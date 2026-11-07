@@ -153,13 +153,8 @@ pub fn install(root: &Path, loc: &Locations, opts: InstallOptions) -> Result<Ins
     let loc = &loc.clone().with_manifest(&manifest);
     let existing = Lockfile::read(&root)?;
     let prefer = if opts.update { None } else { existing.as_ref() };
-    let resolution = crate::resolve::resolve_with(
-        &root,
-        &manifest,
-        loc,
-        prefer,
-        crate::tree_stamp::for_install(&opts),
-    )?;
+    let check = crate::tree_stamp::for_install(&opts);
+    let resolution = crate::resolve::resolve_with(&root, &manifest, loc, prefer, check)?;
     let mut lockfile = to_lockfile(&resolution, &root, &[]);
     lockfile.allow_native = manifest.allow_native.clone();
     lockfile.allow_native.sort();
@@ -170,8 +165,7 @@ pub fn install(root: &Path, loc: &Locations, opts: InstallOptions) -> Result<Ins
         manifest.toolchain.as_deref(),
         &opts,
     )?;
-    let check = crate::tree_stamp::for_install(&opts);
-    let dirs = fetch(loc, resolution.packages.values(), check)?;
+    let dirs = fetch((loc, check), resolution.packages.values())?;
     let native = allow_native::check(
         (&manifest, &root, &resolution.root_dependencies),
         resolution.packages.values(),
@@ -304,9 +298,8 @@ fn settle_lock(
 
 /// Each package's directory: the verified cache entry of a registry package, a path package's own.
 fn fetch<'r>(
-    loc: &Locations,
+    (loc, check): (&Locations, crate::tree_stamp::TreeCheck),
     packages: impl Iterator<Item = &'r ResolvedPackage>,
-    check: crate::tree_stamp::TreeCheck,
 ) -> Result<BTreeMap<String, PathBuf>, String> {
     let mut dirs = BTreeMap::new();
     for pkg in packages {

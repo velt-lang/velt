@@ -70,7 +70,7 @@ pub fn install(
         None => (None, resolution.packages.values().collect()),
     };
     let check = crate::tree_stamp::for_install(&opts);
-    let mut dirs = fetch(&loc, packages.iter().copied(), check)?;
+    let mut dirs = fetch((&loc, check), packages.iter().copied())?;
     if let Some((manifest, dir, _)) = root {
         // A package the member uses may depend back on it.
         dirs.insert(manifest.package.name.clone(), dir.to_path_buf());
