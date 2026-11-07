@@ -244,8 +244,8 @@ with only `url`. A tree without `package.velt` is an error (no npm sources from 
 strip?, path? }` under the package's own name, refusing to replace an entry of that name from
 another source or hash (`url_source::check_replace`).
 
-**Fetched trees** (git checkouts, archives' package directories) are checked against the lock's
-checksum through a stamp in `<cache>/stamps/` (`vpm::tree_stamp`): the checksum with fingerprints
+**Fetched trees** (git checkouts, archives' package directories, registry packages in
+`<cache>/<name>-<version>/`) are checked against the lock's checksum through a stamp in `<cache>/stamps/` (`vpm::tree_stamp`): the checksum with fingerprints
 of the tree's metadata, taken before it is read, and not written for a tree changed within 3 s
 of now. `InstallOptions::tree_check` says how much is looked at:
 - `TreeCheck::Files` (`velt install`, `update`, `add`, the default): every entry's name, type,
@@ -255,9 +255,18 @@ of now. `InstallOptions::tree_check` says how much is looked at:
   no-op, the driver runs `PackageGraph::verify_fetched` (every file) before compiling.
 - `TreeCheck::Bytes` (`velt install --locked`): every byte, whatever a stamp says.
 
-A changed tree's error names what to delete to fetch it again: the git checkout, or for an
-archive its raw tree `<cache>/url/<sha256>/` (`tree_stamp::Fetched::fetched_at`), never only the
-package directory inside it, which the record would still vouch for.
+A changed tree's error names what to delete to fetch it again: the git checkout, the registry
+package, or for an archive its raw tree `<cache>/url/<sha256>/` (`tree_stamp::Fetched::fetched_at`),
+never only the package directory inside it, which the record would still vouch for.
+
+A registry package's checksum is `contents::checksum`, over the files it distributes, where the
+others' is `git::tree_checksum` (`tree_stamp::TreeHash`); the stamp's fingerprint covers every
+entry either way, so a file outside that set only costs a read. `cache::fetch` differs from git and
+url in one way: a cached copy found changed is replaced from the registry instead of being an
+error, at every level of the check above, and so is one with a link leading out of it or a link
+in its place. `PackageGraph::verify_fetched`, which has no registry at hand, reports it like any
+fetched tree. A new copy is verified in a staging directory beside the entry and renamed into
+place (`extract::place`), so a killed or concurrent install never leaves part of a package there.
 
 ## One source per package, and `allowNative` by source (additive, #2367)
 `vpm::resolve`, `vpm::install::allow_native`, `vpm::manifest::allow_native`, `vpm::source_url`.

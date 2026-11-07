@@ -1,7 +1,7 @@
-//! The tree checksum of a fetched tree (a git checkout, an extracted archive), without reading
-//! the whole tree on every build. A fetched source is checked against the lock on every use
-//! (#2367 section 1), and [`crate::git::tree_checksum`] reads every byte: a Vue-sized dependency
-//! made a no-op `velt build` take nine times its instructions.
+//! The checksum of a fetched tree (a git checkout, an extracted archive, a registry package in
+//! the cache), without reading the whole tree on every build. A fetched source is checked against
+//! the lock on every use (#2367 section 1), and hashing it ([`TreeHash`]) reads every byte: a
+//! Vue-sized dependency made a no-op `velt build` take nine times its instructions.
 //!
 //! A stamp records the checksum with a fingerprint of the tree's metadata: each file's path,
 //! type, size and modification time, and on Unix its inode change time, which changes on every
@@ -89,19 +89,19 @@ impl Stamp {
     }
 }
 
-/// The [`crate::git::tree_checksum`] of `dir`, from its stamp while the tree is unchanged, as
-/// far as `depth` looks. With `expected` (the lock's), a different checksum is an error that
-/// `mismatch` words. `check` (what else a tree must pass, such as its links staying inside) runs
-/// whenever the tree is read in full: a stamped tree passed it when it was stamped, and a change
-/// that could make it fail changes the fingerprint.
+/// The checksum of `dir`, from its stamp while the tree is unchanged, as far as `depth` looks.
+/// With `expected` (the lock's), a different checksum is an error that `mismatch` words. `read`
+/// hashes the tree in full, and fails what else a tree must pass, such as its links staying
+/// inside: a stamped tree passed it when it was stamped, and a change that could make it fail
+/// changes the fingerprint.
 pub(crate) fn checksum(
     loc: &Locations,
     dir: &Path,
     expected: (Option<&str>, TreeCheck),
     mismatch: impl FnOnce(&str, &str) -> String,
-    check: impl FnOnce() -> Result<(), String>,
+    read: impl FnOnce() -> Result<String, String>,
 ) -> Result<String, String> {
-    checksum_in(&loc.cache, dir, expected, mismatch, check)
+    checksum_in(&loc.cache, dir, expected, mismatch, read)
 }
 
 /// [`checksum`] with stamps under `cache` (`Locations::cache`).
@@ -110,7 +110,7 @@ fn checksum_in(
     dir: &Path,
     (expected, depth): (Option<&str>, TreeCheck),
     mismatch: impl FnOnce(&str, &str) -> String,
-    check: impl FnOnce() -> Result<(), String>,
+    read: impl FnOnce() -> Result<String, String>,
 ) -> Result<String, String> {
     let path = stamp_path_in(cache, dir);
     let stamp = match depth {
@@ -128,10 +128,7 @@ fn checksum_in(
     let dirs = dirs_fingerprint(dir, &dir_list)?;
     let actual = match stamp.filter(|s| s.files == files) {
         Some(s) => s.checksum,
-        None => {
-            check()?;
-            crate::git::tree_checksum(dir)?
-        }
+        None => read()?,
     };
     let actual = compare(actual, expected, mismatch)?;
     // Only a checksum the lock agrees with (or that nothing locked yet) is stamped, and only
@@ -192,23 +189,50 @@ fn stamp_path_in(cache: &Path, dir: &Path) -> PathBuf {
     cache.join("stamps").join(name)
 }
 
-/// A fetched tree (a git checkout, an archive's package directory) with the checksum its lock
-/// holds, which a build checks file by file once it is no longer a no-op ([`Fetched::verify`]):
-/// a build that isn't one reads files again anyway, and then an edit in place must not reach
-/// it. A no-op build looks only at directories ([`TreeCheck::Directories`]).
+/// How a fetched tree is hashed, which decides what its lock's checksum means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TreeHash {
+    /// Every file ([`crate::git::tree_checksum`]): a git checkout, an archive's package directory.
+    Tree,
+    /// The files a package distributes ([`crate::contents::checksum`]): a registry package.
+    Contents,
+}
+
+impl TreeHash {
+    /// The checksum of `dir`, read in full, once its links are known to stay inside. For
+    /// [`TreeHash::Contents`] that matters beyond the links' text: the hash reads through a link
+    /// and a stamp looks only at the link, so one leading out would hide later edits there.
+    pub(crate) fn read(self, dir: &Path) -> Result<String, String> {
+        crate::git::check_links(dir).map_err(|e| format!("`{}` {e}", dir.display()))?;
+        match self {
+            TreeHash::Tree => crate::git::tree_checksum(dir),
+            TreeHash::Contents => crate::contents::checksum(dir),
+        }
+    }
+}
+
+/// A fetched tree (a git checkout, an archive's package directory, a registry package in the
+/// cache) with the checksum its lock holds, which a build checks file by file once it is no
+/// longer a no-op ([`Fetched::verify`]): a build that isn't one reads files again anyway, and
+/// then an edit in place must not reach it. A no-op build looks only at directories
+/// ([`TreeCheck::Directories`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fetched {
     pub dir: PathBuf,
     pub checksum: String,
-    /// What to delete to fetch the tree again: the git checkout, or the archive's raw tree
-    /// (`dir` is a directory inside it, which the archive's record would still vouch for).
+    /// What to delete to fetch the tree again: the git checkout, the registry package, or the
+    /// archive's raw tree (`dir` is a directory inside it, which the archive's record would still
+    /// vouch for).
     pub fetched_at: PathBuf,
+    /// How `checksum` was computed.
+    pub hash: TreeHash,
     /// `Locations::cache`, where the stamps are.
     pub cache: PathBuf,
 }
 
 /// The fetched trees of `packages`: each git checkout (its checksum covers the whole checkout,
-/// whichever package of it is used) and each archive's package directory.
+/// whichever package of it is used), each archive's package directory and each registry package
+/// in the cache.
 pub(crate) fn fetched<'r>(
     loc: &Locations,
     packages: impl Iterator<Item = &'r crate::resolve::ResolvedPackage>,
@@ -223,7 +247,7 @@ pub(crate) fn fetched<'r>(
                 ..
             } => {
                 let dir = crate::git::checkout_dir(loc, &spec.url, commit);
-                Some((dir.clone(), dir, checksum))
+                Some((dir.clone(), dir, checksum, TreeHash::Tree))
             }
             Source::Url {
                 spec,
@@ -233,13 +257,19 @@ pub(crate) fn fetched<'r>(
                 dir.clone(),
                 crate::url_source::raw_dir(loc, &spec.sha256),
                 checksum,
+                TreeHash::Tree,
             )),
-            Source::Registry { .. } | Source::Path { .. } => None,
+            Source::Registry { checksum, .. } => {
+                let dir = loc.cached_package(&p.name, &p.version);
+                Some((dir.clone(), dir, checksum, TreeHash::Contents))
+            }
+            Source::Path { .. } => None,
         })
-        .map(|(dir, fetched_at, checksum)| Fetched {
+        .map(|(dir, fetched_at, checksum, hash)| Fetched {
             dir,
             checksum: checksum.clone(),
             fetched_at,
+            hash,
             cache: loc.cache.clone(),
         })
         .collect();
@@ -259,9 +289,9 @@ impl Fetched {
                 self.fetched_at.display()
             )
         };
-        let links = || crate::git::check_links(&self.dir);
+        let read = || self.hash.read(&self.dir);
         let expected = (Some(self.checksum.as_str()), TreeCheck::Files);
-        checksum_in(&self.cache, &self.dir, expected, mismatch, links).map(drop)
+        checksum_in(&self.cache, &self.dir, expected, mismatch, read).map(drop)
     }
 }
 
@@ -375,5 +405,7 @@ fn times(meta: &std::fs::Metadata) -> [u8; 32] {
     out
 }
 
+#[cfg(test)]
+mod registry_tests;
 #[cfg(test)]
 mod tests;

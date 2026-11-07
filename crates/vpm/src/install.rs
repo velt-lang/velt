@@ -170,7 +170,8 @@ pub fn install(root: &Path, loc: &Locations, opts: InstallOptions) -> Result<Ins
         manifest.toolchain.as_deref(),
         &opts,
     )?;
-    let dirs = fetch(loc, resolution.packages.values())?;
+    let check = crate::tree_stamp::for_install(&opts);
+    let dirs = fetch(loc, resolution.packages.values(), check)?;
     let native = allow_native::check(
         (&manifest, &root, &resolution.root_dependencies),
         resolution.packages.values(),
@@ -305,12 +306,13 @@ fn settle_lock(
 fn fetch<'r>(
     loc: &Locations,
     packages: impl Iterator<Item = &'r ResolvedPackage>,
+    check: crate::tree_stamp::TreeCheck,
 ) -> Result<BTreeMap<String, PathBuf>, String> {
     let mut dirs = BTreeMap::new();
     for pkg in packages {
         let dir = match &pkg.source {
             Source::Registry { checksum, .. } => {
-                cache::fetch(loc, &pkg.name, &pkg.version, checksum)?
+                cache::fetch(loc, (&pkg.name, &pkg.version), checksum, check)?
             }
             // Checked out (or extracted), and verified against the lock, by the resolution.
             Source::Path { dir } | Source::Git { dir, .. } | Source::Url { dir, .. } => dir.clone(),

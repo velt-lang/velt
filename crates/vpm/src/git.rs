@@ -242,7 +242,8 @@ pub fn checkout(
                 dir.display()
             )
         };
-        crate::tree_stamp::checksum(loc, &dir, (checksum, depth), mismatch, || Ok(()))?;
+        let read = || tree_checksum(&dir);
+        crate::tree_stamp::checksum(loc, &dir, (checksum, depth), mismatch, read)?;
     }
     Ok(dir)
 }

@@ -39,7 +39,8 @@ fn sum(t: &Tree, expected: Option<&str>) -> Result<String, String> {
 
 fn sum_by(t: &Tree, expected: Option<&str>, depth: TreeCheck) -> Result<String, String> {
     let mismatch = |e: &str, a: &str| format!("mismatch: {e} vs {a}");
-    checksum(&t.loc, &t.dir, (expected, depth), mismatch, || Ok(()))
+    let read = || crate::git::tree_checksum(&t.dir);
+    checksum(&t.loc, &t.dir, (expected, depth), mismatch, read)
 }
 
 /// Wait until a change to `dir` can get a later time than it has: Windows's clock ticks about

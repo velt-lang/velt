@@ -155,15 +155,27 @@ pub(crate) enum Place {
 /// renamed to `dest`: what is recorded about the tree is there before anyone can see it.
 pub(crate) fn write_then(
     tree: &Tree,
-    (dest, place): (&Path, Place),
+    (dest, how): (&Path, Place),
     links: Links,
     ready: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
     let exists = dest.symlink_metadata().is_ok();
-    if exists && place == Place::New {
+    if exists && how == Place::New {
         return Err(format!("`{}` already exists", dest.display()));
     }
     let staging = staging(dest)?;
+    let result = write_into(tree, &staging, links)
+        .and_then(|()| ready(&staging))
+        .and_then(|()| place(&staging, dest, exists));
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+    result
+}
+
+/// Rename the ready tree `staging` to `dest`. With `exists`, `dest` is moved aside in one rename
+/// first and removed after: a reader sees the old tree or the new one, never none.
+pub(crate) fn place(staging: &Path, dest: &Path, exists: bool) -> Result<(), String> {
     let moved = |from: &Path, to: &Path| {
         std::fs::rename(from, to).map_err(|e| {
             format!(
@@ -173,32 +185,28 @@ pub(crate) fn write_then(
             )
         })
     };
-    let result = write_into(tree, &staging, links)
-        .and_then(|()| ready(&staging))
-        .and_then(|()| match exists {
-            false => moved(&staging, dest),
-            true => {
-                let mut aside = staging.clone().into_os_string();
-                aside.push(".old");
-                let aside = PathBuf::from(aside);
-                moved(dest, &aside)?;
-                let result = moved(&staging, dest);
-                match &result {
-                    Ok(()) => drop(std::fs::remove_dir_all(&aside)),
-                    // Put back what was there.
-                    Err(_) => drop(std::fs::rename(&aside, dest)),
-                }
-                result
+    if !exists {
+        return moved(staging, dest);
+    }
+    let mut aside = staging.as_os_str().to_os_string();
+    aside.push(".old");
+    let aside = PathBuf::from(aside);
+    moved(dest, &aside)?;
+    let result = moved(staging, dest);
+    match &result {
+        Ok(()) => drop(std::fs::remove_dir_all(&aside)),
+        // Put back what was there, unless a concurrent install filled the place.
+        Err(_) => {
+            if std::fs::rename(&aside, dest).is_err() && dest.symlink_metadata().is_ok() {
+                let _ = std::fs::remove_dir_all(&aside);
             }
-        });
-    if result.is_err() {
-        let _ = std::fs::remove_dir_all(&staging);
+        }
     }
     result
 }
 
 /// A new, empty directory beside `dest`.
-fn staging(dest: &Path) -> Result<PathBuf, String> {
+pub(crate) fn staging(dest: &Path) -> Result<PathBuf, String> {
     let parent = dest
         .parent()
         .ok_or_else(|| format!("`{}` has no parent directory", dest.display()))?;

@@ -240,8 +240,11 @@ pub fn checkout(
             raw.display()
         )
     };
-    let links = || check_chosen_links(&dir, spec);
-    let actual = crate::tree_stamp::checksum(loc, &dir, (checksum, depth), mismatch, links)?;
+    let read = || {
+        check_chosen_links(&dir, spec)?;
+        crate::git::tree_checksum(&dir)
+    };
+    let actual = crate::tree_stamp::checksum(loc, &dir, (checksum, depth), mismatch, read)?;
     Ok((dir, actual))
 }
 

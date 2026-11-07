@@ -143,6 +143,44 @@ fn add_without_version_uses_latest_and_path_deps_work() {
         .contains("\"source\": \"path+../local\""));
 }
 
+/// A no-op build takes a registry package's stamp, and a build that is no longer one checks every
+/// file: an edit in place never reaches the program. `velt install --locked` puts it back.
+#[test]
+fn an_edited_registry_package_never_reaches_a_build() {
+    let s = sandbox();
+    s.ok("", &["new", "mylib", "--lib"]);
+    set_version(&s, "mylib", "1.0.0");
+    s.write("mylib/src/lib.velt", "export const V: i64 = 1;\n");
+    s.ok("mylib", &["publish"]);
+    s.ok("", &["new", "app"]);
+    s.ok("app", &["add", "mylib@^1.0"]);
+    let main = s.read("app/src/main.velt");
+    s.write(
+        "app/src/main.velt",
+        &format!("import {{ V }} from \"mylib\";\nconsole.log(V);\n{main}"),
+    );
+    // The package gets its stamp once its times are past the racy window: wait for what the
+    // build writes, not for a time.
+    let stamps = s.dir.join("home/cache/stamps");
+    let stamped = || std::fs::read_dir(&stamps).is_ok_and(|mut d| d.next().is_some());
+    while !stamped() {
+        s.ok("app", &["build"]);
+    }
+    // Same size, another byte: the directories' times don't move.
+    s.write(
+        "home/cache/mylib-1.0.0/src/lib.velt",
+        "export const V: i64 = 2;\n",
+    );
+    let err = s.fail("app", &["build"]);
+    assert!(err.contains("changed since it was fetched"), "{err}");
+    s.ok("app", &["install", "--locked"]);
+    assert_eq!(
+        s.read("home/cache/mylib-1.0.0/src/lib.velt"),
+        "export const V: i64 = 1;\n"
+    );
+    s.ok("app", &["build"]);
+}
+
 #[test]
 fn package_commands_outside_a_package() {
     let s = sandbox();
