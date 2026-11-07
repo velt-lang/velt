@@ -366,6 +366,9 @@ fn a_build_that_is_no_longer_a_no_op_checks_registry_files() {
     };
     let installed = install(&app, &p.loc, build()).unwrap();
     installed.graph.verify_fetched().unwrap();
+    // With no stamp to go by it hashes the package the way the lock did.
+    std::fs::remove_file(stamp_path(&p.loc, &p.dir)).unwrap();
+    installed.graph.verify_fetched().unwrap();
     p.edit();
     let installed = install(&app, &p.loc, build()).unwrap();
     assert_eq!(p.lib_text(), EDITED);
