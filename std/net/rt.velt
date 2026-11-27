@@ -7,7 +7,6 @@
 import { IoResult } from "velt/native/result";
 import { IoStatus } from "velt/native/status";
 import { moduleStateUsed } from "velt/lang/intrinsics/task";
-import { velt_rt_worker_count } from "velt/task/rt";
 
 /**
  * Defined by no runtime: a WebAssembly program that listens fails to link, with velt_link's note
@@ -116,14 +115,11 @@ function noTls(who: string): IoResult<u64> {
 }
 
 /**
- * The workers that can serve the connections listener `l` accepts (`TcpListener.workers`): the
- * runtime's sockets go to any of them, but in a program with module state only one. Its tasks
- * that touch module state take the process-wide module lock for every poll (rt_abi.md "Module
- * state"), so connections served on several workers would wait for each other on it and serve
- * fewer requests than on one; one until #2726 replaces the module lock.
+ * The workers that can serve the connections listener `l` accepts (`TcpListener.workers`): one, as
+ * in std/net/rt_none.velt (no build that takes this file has sockets to accept on).
  */
 export function listenerWorkers(l: u64): u64 {
-  return connectionsSpread() ? velt_rt_worker_count() : 1;
+  return 1;
 }
 
 /**
