@@ -58,7 +58,8 @@ impl TestHeader {
         self.refs.load(Ordering::SeqCst) == 1
     }
 
-    /// Wake-ups of any kind.
+    /// Wake-ups of any kind (velt_rt_wasm's latch tests count them; velt_rt has none left).
+    #[allow(dead_code)]
     pub(crate) fn woken(&self) -> usize {
         self.wakes.load(Ordering::SeqCst) + self.by_ref.load(Ordering::SeqCst)
     }
