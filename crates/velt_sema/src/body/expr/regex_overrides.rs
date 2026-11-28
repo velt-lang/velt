@@ -21,8 +21,9 @@ const OWN_REPLACE_NOTE: &str = "JavaScript passes the function to the class's `[
 
 /// A program's class that declares its own method for a regex argument.
 pub(super) enum OwnMethod {
-    /// The regex's class, or a class above it: its display name.
-    Of(String),
+    /// The regex's class (`held`) or, when it inherits the method, the class above it that
+    /// declares it.
+    Of { held: String, class: String },
     /// A class below the regex's type (`held`), which the regex may be of.
     Below { held: String, class: String },
 }
@@ -46,7 +47,11 @@ impl FnCx<'_, '_> {
                 break;
             }
             if self.declares_own(d, &key) {
-                return Some(OwnMethod::Of(self.cx.display(t)));
+                let class = self.cx.display(t);
+                return Some(OwnMethod::Of {
+                    held: self.cx.display(held),
+                    class,
+                });
             }
             ty = self.cx.base_of(t);
         }
@@ -78,8 +83,11 @@ impl FnCx<'_, '_> {
     pub(super) fn replacer_for_own_replace(&mut self, e: &ast::Expr) {
         let message = match self.own_regex_method(e, "[Symbol.replace]") {
             None => return,
-            Some(OwnMethod::Of(class)) => format!(
+            Some(OwnMethod::Of { held, class }) if held == class => format!(
                 "a replacer function with a regex of class `{class}`, whose `[Symbol.replace]` takes a string"
+            ),
+            Some(OwnMethod::Of { held, class }) => format!(
+                "a replacer function with a regex of class `{held}`, whose `[Symbol.replace]` (declared by `{class}`) takes a string"
             ),
             Some(OwnMethod::Below { held, class }) => format!(
                 "a replacer function with a regex typed `{held}`, which may be of class `{class}`, whose `[Symbol.replace]` takes a string"
