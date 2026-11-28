@@ -538,7 +538,6 @@ impl FnCx<'_, '_> {
         };
         let ty = match (ann, &init) {
             (Some(t), _) => t,
-            (None, Some(h)) if h.ty == self.cx.ty.never => h.ty,
             (None, Some(h)) => h.ty,
             // Typed by its first assignment (`untyped_let`).
             (None, None) if v.kind == ast::VarKind::Let => self.cx.ty.error,
