@@ -134,9 +134,6 @@ pub(crate) fn check_throws(cx: &mut Ctx) {
             continue;
         };
         let (span, tn) = (cx.fn_info(m).name_span, cx.display(t));
-        if cx.any_call_report(span, t) {
-            continue;
-        }
         cx.error(
             Diagnostic::error(format!("`get message()` of an error class cannot throw (it throws `{tn}`)"), span)
                 .with_note("`String(e)`, `console.log` and the report of an uncaught error read `message`, and the error would have nowhere to go")

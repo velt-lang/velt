@@ -95,8 +95,9 @@ impl FnLower<'_, '_> {
         self.switch_to(no);
     }
 
-    /// Does an `any` thrown here reach a `catch` that takes it, or leave a function whose
-    /// error type holds it (what sema counted for a call through `any`)? `route_error`'s search.
+    /// Does an `any` thrown here reach a `catch` that takes it, or leave a function that throws
+    /// (what sema counted for a call through `any`; `route_error` converts it to the function's
+    /// error type or reports it)? `route_error`'s search.
     fn routes_any_error(&mut self) -> bool {
         if !self.any_call_routes {
             return false;
@@ -112,10 +113,9 @@ impl FnLower<'_, '_> {
         match to {
             Some(Some(ty)) => self.takes_error(ty, any),
             Some(None) => false,
-            None => {
-                let throws = self.throws;
-                throws.is_some_and(|t| self.takes_error(t, any))
-            }
+            // Out of a function that throws: `route_error` converts it to the function's error
+            // type, or reports it as uncaught (`any_error_into`).
+            None => self.throws.is_some(),
         }
     }
 }

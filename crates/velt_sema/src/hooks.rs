@@ -149,9 +149,6 @@ pub(crate) fn check_throws(cx: &mut Ctx) {
             continue;
         };
         let (span, tn) = (cx.fn_info(m).name_span, cx.display(t));
-        if cx.any_call_report(span, t) {
-            continue;
-        }
         let what = match name {
             TO_STRING => "`String(x)` and template literals call it",
             _ => "`JSON.stringify` calls it",

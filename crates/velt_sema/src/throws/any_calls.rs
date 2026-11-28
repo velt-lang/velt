@@ -208,6 +208,15 @@ pub(super) fn note(cx: &mut Ctx) {
     if holds_throwing(cx, &held) {
         cx.fn_sites.found.any_calls_throw = true;
         cx.fn_sites.grew = true;
+        // The methods glue calls that this check, the program's as it was before it is
+        // flagged, finds throwing: the passes that report them don't run in a check that is
+        // checked again (`any_call_report`, `kept_errors`).
+        for d in cx.unit_fns() {
+            if crate::hooks::cannot_throw(cx, d) && throws_some(cx, cx.fn_throws(d)) {
+                let at = cx.fn_info(d).name_span;
+                cx.fn_sites.found.base_reported.insert(at);
+            }
+        }
     }
 }
 
