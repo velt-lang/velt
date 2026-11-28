@@ -15,13 +15,7 @@
 // words (std/lang/map/utf8_key.velt), and LLVM's inline copy must agree bit for bit
 // (str_key.test.velt pins the values).
 
-import {
-  addressLoad,
-  inline,
-  noInline,
-  strByteLen,
-  strDataAddress,
-} from "velt/lang/intrinsics";
+import { addressLoad, inline, noInline, strByteLen, strDataAddress } from "velt/lang/intrinsics";
 
 /** The hash's seed. */
 const SEED: u64 = 0x243f6a8885a308d3;
