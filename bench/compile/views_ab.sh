@@ -14,7 +14,8 @@
 # bench/union_view/discriminant_reads.velt (view and literal, 1M reads); bench/array_view's
 # instr programs (run.sh); hello. Build rows (each side's debug velt, velt only: cachegrind
 # does not follow clang or the linker; a fresh VELT_HOME each): `velt build` of hello, of the
-# 10k-line application of bench/compile/scale/app.py, and of proxy_view_convert.velt.
+# 10k-line application of bench/compile/scale/app.py, of proxy_view_convert.velt, and of a
+# program whose one conversion of an `any` is to a scalar.
 # Prints `row base head change`. ROWS=run, ROWS=array or ROWS=build runs one group only.
 set -euo pipefail
 ROWS=${ROWS:-all}
@@ -26,6 +27,12 @@ W=${5:-${TMPDIR:-/tmp}/views-ab}
 mkdir -p "$W/cg" "$W/app" "$W/bin"
 export VELT_BUILD_CACHE=off VELT_BUILD_STAMP=off
 python3 "$HEAD/bench/compile/scale/app.py" 10000 "$W/app" >/dev/null
+# A conversion of an `any` to a scalar only, which makes no view and loads none of the table.
+cat >"$W/scalar.velt" <<'VELT'
+const a: any = 3;
+const n = a as number;
+console.log(n + 1);
+VELT
 
 tree_of() { [[ $1 == head ]] && echo "$HEAD" || echo "$BASE"; }
 target_of() { [[ $1 == head ]] && echo "$HEAD_T" || echo "$BASE_T"; }
@@ -97,10 +104,15 @@ want build && builds=(
   "build_hello|tests/golden/m1/hello.velt"
   "build_app10k|APP"
   "build_proxy_view_convert|bench/proxy/proxy_view_convert.velt"
+  "build_scalar_conversion|SCALAR"
 )
 for b in "${builds[@]+"${builds[@]}"}"; do
   IFS='|' read -r name src <<<"$b"
-  [[ $src == APP ]] && src="$W/app/main.velt" || src="$HEAD/$src"
+  case $src in
+    APP) src="$W/app/main.velt" ;;
+    SCALAR) src="$W/scalar.velt" ;;
+    *) src="$HEAD/$src" ;;
+  esac
   for side in base head; do
     tree=$(tree_of "$side")
     target=$(target_of "$side")
