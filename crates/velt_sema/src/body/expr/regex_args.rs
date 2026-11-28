@@ -34,9 +34,6 @@ const MATCH: &str = "<match>";
 /// The name of the replacer's subject parameter in the adapter.
 const SUBJECT: &str = "<subject>";
 
-/// The note of a replacer function refused for a class's own `[Symbol.replace]`.
-const OWN_REPLACE_NOTE: &str = "JavaScript passes the function to the class's `[Symbol.replace]`; Velt has no overloads, so it takes a string replacement: pass a string, or call the method yourself (velt-lang/velt#3823)";
-
 impl FnCx<'_, '_> {
     /// `s.<prop>(re, …)` with a `RegExp` first argument: the hook to call instead (with `s`
     /// first), and its other arguments (a replacer function adapted). `None` for any other call.
@@ -83,6 +80,9 @@ impl FnCx<'_, '_> {
             ("replaceAll", true) => h!(replace_all_reg_exp_calling),
             ("match", _) => h!(match_reg_exp),
             ("matchAll", _) => h!(match_all_reg_exp),
+            ("search", _) if self.own_regex_method(&args[0], "[Symbol.search]").is_some() => {
+                h!(search_reg_exp_value)
+            }
             ("search", _) => h!(search_reg_exp),
             _ => h!(split_reg_exp),
         };
@@ -165,7 +165,7 @@ impl FnCx<'_, '_> {
 
     /// The type of `e`, a possible regex argument, without checking it: the class of
     /// `new C(…)`, else what `peek_ty` finds.
-    fn regexp_arg_ty(&mut self, e: &ast::Expr) -> Option<TyId> {
+    pub(super) fn regexp_arg_ty(&mut self, e: &ast::Expr) -> Option<TyId> {
         match &strip_parens(e).kind {
             E::New { class, .. } => {
                 let mark = self.cx.diags.len();
@@ -175,76 +175,6 @@ impl FnCx<'_, '_> {
             }
             _ => self.peek_ty(e),
         }
-    }
-
-    /// A replacer function passed with regex `e`, a program's class (or one below it) declaring
-    /// its own `[Symbol.replace]`: JavaScript would call that method with the function, which
-    /// takes a string in Velt (no overloads), so the call is refused rather than answered
-    /// without it (#3823). A regex that is not `new C(…)` (a variable, a field, a call) may hold
-    /// any class below its type, so a program's class below it that declares its own
-    /// `[Symbol.replace]` refuses the call too.
-    fn replacer_for_own_replace(&mut self, e: &ast::Expr) {
-        let name = ast::Ident {
-            name: "[Symbol.replace]".to_string(),
-            span: e.span,
-        };
-        let key = self.cx.method_key(self.module, &name, false);
-        let Some(held) = self.regexp_arg_ty(e) else {
-            return;
-        };
-        let mut ty = Some(held);
-        while let Some(t) = ty {
-            let TyKind::Adt(d, _) = *self.cx.ty.kind(t) else {
-                return;
-            };
-            if self.cx.declared_in_std(d) {
-                break;
-            }
-            if self.declares_own(d, &key) {
-                let class = self.cx.display(t);
-                self.cx.error(
-                    Diagnostic::error(
-                        format!("a replacer function with a regex of class `{class}`, whose `[Symbol.replace]` takes a string"),
-                        e.span,
-                    )
-                    .with_note(OWN_REPLACE_NOTE),
-                );
-                return;
-            }
-            ty = self.cx.base_of(t);
-        }
-        if matches!(strip_parens(e).kind, E::New { .. }) {
-            return;
-        }
-        let TyKind::Adt(sup, _) = *self.cx.ty.kind(held) else {
-            return;
-        };
-        let below = (0..self.cx.info.len() as u32)
-            .map(crate::hir::DefId)
-            .find(|&c| {
-                c != sup
-                    && self.cx.adt(c).is_some()
-                    && !self.cx.declared_in_std(c)
-                    && self.cx.class_extends(c, sup)
-                    && self.declares_own(c, &key)
-            });
-        if let Some(c) = below {
-            let held = self.cx.display(held);
-            let class = self.cx.adt(c).map(|a| a.name.clone()).unwrap_or_default();
-            self.cx.error(
-                Diagnostic::error(
-                    format!("a replacer function with a regex typed `{held}`, which may be of class `{class}`, whose `[Symbol.replace]` takes a string"),
-                    e.span,
-                )
-                .with_note(OWN_REPLACE_NOTE),
-            );
-        }
-    }
-
-    /// Does class `d` declare its own instance method under `key`?
-    fn declares_own(&self, d: crate::hir::DefId, key: &str) -> bool {
-        (self.cx.adt(d).and_then(|a| a.methods.get(key)))
-            .is_some_and(|m| !m.is_static && self.cx.fn_info(m.def).owner == Some(d))
     }
 
     /// Is `t` the std class with the qualified name `qual`?
