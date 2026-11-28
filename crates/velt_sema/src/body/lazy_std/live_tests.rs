@@ -352,7 +352,7 @@ fn each_intrinsic_that_starts_a_transfer_demands_the_transfer_map() {
 
 /// A conversion of an `any` in the program's own code, or an object put into one, may make a
 /// view: sema demands std's table of views (`Construct::View`). A program that puts only
-/// scalars into an `any` and converts none makes none, and checks none of it.
+/// scalars into an `any` and converts it only to scalars makes none, and checks none of it.
 #[test]
 fn a_conversion_of_an_any_demands_the_table_of_views() {
     for src in [
@@ -366,6 +366,12 @@ fn a_conversion_of_an_any_demands_the_table_of_views() {
         let (present, _) = live(src);
         assert_ne!(present & Construct::View.bit(), 0, "{src}: {present:#b}");
     }
-    let (present, _) = live("function main() { const a: any = 1; console.log(a == 2); }");
-    assert_eq!(present & Construct::View.bit(), 0, "{present:#b}");
+    for src in [
+        "function main() { const a: any = 1; console.log(a == 2); }",
+        "function main() { const a: any = 1; const n = a as number; const s = a as string; \
+         console.log(n, s); }",
+    ] {
+        let (present, _) = live(src);
+        assert_eq!(present & Construct::View.bit(), 0, "{src}: {present:#b}");
+    }
 }
