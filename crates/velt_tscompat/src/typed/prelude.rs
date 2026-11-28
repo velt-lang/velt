@@ -35,6 +35,7 @@ pub(crate) const TS_GLOBALS: &[&str] = &[
     "IteratorResult",
     "JSON",
     "Map",
+    "MapIterator",
     "Math",
     "NaN",
     "Number",
@@ -52,6 +53,7 @@ pub(crate) const TS_GLOBALS: &[&str] = &[
     "ReadonlyMap",
     // TypeScript's `ReadonlySetLike<T>`, which `Set`'s `union` and the others take.
     "ReadonlySetLike",
+    "SetIterator",
     // TypeScript's `Record<K, V>` is a type: as one it means the same.
     "Record",
     "String",
@@ -311,6 +313,9 @@ pub(crate) const TS_MEMBERS: &[(&str, &[&str])] = &[
     ("Iterator", &["next", "return"]),
     ("ArrayIterator", &["next"]),
     ("StringIterator", &["next"]),
+    // `toArray` is ES2025's iterator helper; `toString` is `Object.prototype.toString`'s.
+    ("MapIterator", &["next", "toArray", "toString"]),
+    ("SetIterator", &["next", "toArray", "toString"]),
     (
         "Date",
         &[
