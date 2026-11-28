@@ -100,12 +100,13 @@ impl FnCx<'_, '_> {
             let core = self.cx.ty.core(pty).unwrap_or(pty);
             crate::types::collect_params(&self.cx.ty, core, &mut open.fix);
         } else {
-            self.open_slots(arg, pty, known, &mut open);
             // An object literal leaving out the optional fields that name a slot (`count({})`
             // for `count<S>(o: { input?: S })`, also nested) offers it nothing: as with no
             // candidate (#3116).
             // A field written as `undefined` (`{ input: undefined }`) offers `undefined`, one
-            // written as `null` offers `null`, as TypeScript infers them.
+            // written as `null` offers `null`, as TypeScript infers them. Fixed before the
+            // literal's other fields are tried as candidates (`open_slots`), which would type a
+            // nested `{ input: null }` on its own.
             let left_out = self.left_out_slots(arg, pty);
             let written = (left_out.undefined.iter().map(|&k| (k, true)))
                 .chain(left_out.null.iter().map(|&k| (k, false)));
@@ -120,6 +121,7 @@ impl FnCx<'_, '_> {
                     slots[k] = Some(t);
                 }
             }
+            self.open_slots(arg, pty, known, &mut open);
             // A slot a nested literal leaves out is no sibling's to infer (`{ opts: {} }`).
             open.keep.retain(|s| !left_out.none.contains(s));
             open.fix.extend(left_out.none);

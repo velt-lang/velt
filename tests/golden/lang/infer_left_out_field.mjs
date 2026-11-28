@@ -36,6 +36,9 @@ function nestedSibling(o) {
 function undef(o) {
     return [];
 }
+function deep(o) {
+    return [];
+}
 function both(o) {
     return o.input ?? o.v;
 }
@@ -63,6 +66,8 @@ function main() {
     console.log(none.length, three.length, both({ input: undefined, v: 3 }) + 1);
     console.log(undef({ input: undefined }).length, count({ input: undefined }));
     console.log(undef({ input: null }).length, count({ input: null }));
+    // The same inside nested literals.
+    console.log(deep({ a: { b: { input: null } } }).length, deep({ a: { b: { input: undefined } } }).length, nested({ opts: { input: null } }));
     load({}).then((s) => console.log("load", s));
 }
 main();
