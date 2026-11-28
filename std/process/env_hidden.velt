@@ -50,8 +50,9 @@ function namedBit(name: string, fold: bool): u32 {
 }
 
 /**
- * Whether `name` is one of velt's two variables, whoever set it last: a change of one waits for
- * the program's first read of its arguments (std/lang/hooks/process_argv.velt `argsReady`).
+ * Whether `name` is one of velt's two variables, whoever set it last: a change of one keeps
+ * their values for the program's first read of its arguments (std/lang/hooks/process_argv.velt
+ * `argsPin`).
  */
 export function passedName(name: string, fold: bool): bool {
   return bitOf(name, fold) !== 0;
@@ -75,7 +76,7 @@ function stillVelts(bit: u32): bool {
 
 /**
  * Before the program sets or removes `name`: when it is one of them, it is the program's own from
- * then on, no longer hidden. The program's arguments were read first (`argsReady`).
+ * then on, no longer hidden. The program's arguments are still the ones velt passed (`argsPin`).
  */
 @noInline
 export function ownVar(name: string, fold: bool) {

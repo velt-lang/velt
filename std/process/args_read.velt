@@ -17,18 +17,17 @@
 // environment, and before a change of velt's two (std/process/env_posix.velt `beforeChange`).
 
 import { executablePath, osArgs } from "#args-sys";
-import { passedVar } from "#env-sys";
 import { noInline, strByteAt, strByteLen } from "velt/lang/intrinsics";
 
 declare function velt_rt_str_byte_slice(s: string, start: u64, end: u64, units: u64): string;
 
 /**
  * Every command-line argument, starting with the program path (like C's `argv`): as velt passed
- * them (`VELT_ARGV`), else the OS's. Read once (std/lang/hooks/process_argv.velt `ready`).
+ * them (`passed`: `VELT_ARGV`'s value), else the OS's. Read once (std/lang/hooks/process_argv.velt
+ * `ready`, which gives the variables, read from the environment or kept from before a change).
  */
 @noInline
-export function readArgv(): string[] {
-  const passed = passedVar(true);
+export function readArgv(passed: string | undefined): string[] {
   if (passed !== undefined) {
     const decoded = decodeArgv(passed);
     if (decoded !== undefined) {
@@ -43,16 +42,15 @@ export function readArgv(): string[] {
  * (the program, or `velt` under `velt dev`); the script is the source file under `velt run`,
  * `velt test` and `velt dev`, else the executable again (as for a Node single-executable
  * application). In WebAssembly both are the module's path (WASI) or empty (the browser). Read
- * once, as `readArgv`.
+ * once, as `readArgv` (`passed`: `VELT_ARGV`'s value, `script`: `VELT_SCRIPT`'s).
  */
 @noInline
-export function readNodeArgv(): string[] {
-  const all = readArgv();
+export function readNodeArgv(passed: string | undefined, script: string | undefined): string[] {
+  const all = readArgv(passed);
   let exe = executablePath();
   if (exe.length === 0 && all.length > 0) {
     exe = all[0];
   }
-  const script = passedVar(false);
   const out: string[] = [exe, script ?? exe];
   for (let i: usize = 1; i < all.length; i++) {
     out.push(all[i]);

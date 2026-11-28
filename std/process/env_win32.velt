@@ -89,14 +89,14 @@ function valueOf(n: readonly u16[]): string | undefined {
 }
 
 /**
- * Before a change of variable `name`: when it is `VELT_SCRIPT` or `VELT_ARGV`, the program's
- * first read of its arguments, which takes velt's variables from the environment, done
- * (std/lang/hooks/process_argv.velt `argsReady`), so that the change doesn't change the
- * arguments. Any other change reads none: Windows' own lock keeps the read and the change apart.
+ * Before a change of variable `name`: when it is `VELT_SCRIPT` or `VELT_ARGV`, their values kept
+ * for the program's first read of its arguments, which takes them in place of the environment's
+ * (std/lang/hooks/process_argv.velt `argsPin`), so that the change doesn't change the arguments.
+ * Any other change needs nothing: Windows' own lock keeps the read and the change apart.
  */
 function beforeChange(name: string) {
   if (passedName(name, true)) {
-    hookCall("process_args_ready");
+    hookCall("process_args_pin");
   }
 }
 
