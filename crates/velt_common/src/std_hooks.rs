@@ -609,7 +609,7 @@ with_any_hooks! {
     /// `s.matchAll(re)`.
     match_all_reg_exp => text_regex_string_methods, "matchAllRegExp", sig((&string, &RegExp) -> [RegExpMatch]);
     /// `s.search(re)`.
-    search_reg_exp => text_regex_string_methods, "searchRegExp", sig((&string, &RegExp) -> i64);
+    search_reg_exp => text_regex_string_methods, "searchRegExp", sig((&string, &RegExp) -> f64);
     /// `s.split(re, limit)`.
     split_reg_exp => text_regex_string_methods, "splitRegExp", sig((&string, &RegExp, or_undefined(f64)) -> [string]);
 
