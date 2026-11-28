@@ -161,6 +161,14 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
     if kind == FnKind::Closure && cx.any_sort_found(span, m) {
         return;
     }
+    // The `any` calls through `any` add (`any_calls::any_call_report`).
+    if kind != FnKind::Closure && cx.any_call_report(span, m) {
+        return;
+    }
+    let m = match kind {
+        FnKind::Closure => m,
+        _ => cx.reported_error(d, m, allowed),
+    };
     let at = site_of(cx, d, m);
     let mn = cx.display(m);
     let f = cx.fn_info(d);
@@ -183,6 +191,10 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
             if cx.error_outside(seeded, own).is_none() {
                 return;
             }
+        }
+        // A report the next check drops (the function type's set grew) records nothing.
+        if !matched && cx.any_call_report(span, m) {
+            return;
         }
         let inferred = cx.ty.inferred_fns.contains(&used_as);
         // As written: error-set variables (`vars`) allow nothing.
@@ -286,6 +298,9 @@ fn closure_type(cx: &mut Ctx, d: DefId, allowed: Option<TyId>) -> TyId {
 /// A closure created without an expected error type took what its body was known to throw;
 /// a call inside it reaches a function still being checked (recursion).
 fn closure_too_early(cx: &mut Ctx, d: DefId, m: TyId) {
+    if cx.any_call_report(cx.fn_info(d).span, m) {
+        return;
+    }
     let at = site_of(cx, d, m);
     let mn = cx.display(m);
     cx.error(
@@ -298,6 +313,11 @@ fn closure_too_early(cx: &mut Ctx, d: DefId, m: TyId) {
 }
 
 fn bound_violation(cx: &mut Ctx, d: DefId, m: TyId, b: &super::groups::GroupBound) {
+    if cx.any_call_report(cx.fn_info(d).span, m) {
+        return;
+    }
+    let allowed = super::groups::member_bound(cx, b, d);
+    let m = cx.reported_error(d, m, allowed);
     let at = site_of(cx, d, m);
     let mn = cx.display(m);
     let name = short_name(&cx.fn_info(d).name);
@@ -379,6 +399,12 @@ fn observed(cx: &mut Ctx, c: &ThrowCheck) {
     // A named function as a typed array's comparator that throws `any` (`any_sort_found`).
     let outside = cx.error_outside(obs, fin);
     if !c.exact && outside.is_some_and(|m| cx.any_sort_found(c.span, m)) {
+        return;
+    }
+    // What differs, either way for an exact type: the `any` calls through `any` add
+    // (`any_calls::any_call_report`).
+    let differs = outside.or_else(|| cx.error_outside(fin, obs));
+    if differs.is_some_and(|m| cx.any_call_report(c.span, m)) {
         return;
     }
     let fs = fin.map_or("nothing".to_string(), |t| {

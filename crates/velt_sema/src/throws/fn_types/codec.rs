@@ -15,7 +15,7 @@ crate::units::codec::structs! {
     }
     FnTypeSeeds {
         sites, hints, slots, no_vars, proxy_sites, exact, closure_targets, methods,
-        any_calls_throw, any_sorts,
+        any_calls_throw, any_sorts, base_reported,
     }
 }
 crate::units::codec::enums! {

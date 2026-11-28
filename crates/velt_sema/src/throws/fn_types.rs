@@ -90,6 +90,11 @@ pub(crate) struct FnTypeSeeds {
     /// throw `any` (calling what calls through `any`), by span: they sort as an `any[]`'s
     /// comparators that may throw do (`body/expr/in_place_chain.rs`).
     pub(crate) any_sorts: FxHashSet<Span>,
+    /// Where the checks before the program converted a throwing function to `any` (as it is
+    /// checked without `any_calls_throw`) reported an error type: a written clause, a bound, a
+    /// function type, a type committed to while checking, a method glue calls (`throws::any_calls`
+    /// `any_call_report`). Only those report the `any` that calls through `any` add.
+    pub(crate) base_reported: FxHashSet<Span>,
 }
 
 /// The sites of one check: the sets it applies and what it found.

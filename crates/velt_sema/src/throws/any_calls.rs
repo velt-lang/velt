@@ -111,8 +111,48 @@ impl Ctx<'_> {
         if !crate::hooks::cannot_throw(self, d) {
             return t;
         }
+        // A method the check without the flag found throwing keeps its other errors, which stay
+        // the compile errors they are there; another keeps none (`any_call_report`).
+        let at = self.fn_info(d).name_span;
+        if !self.fn_sites.seeds.base_reported.contains(&at) {
+            return None;
+        }
         let mut open = FxHashSet::default();
         typed_errors(self, d, &mut open)
+    }
+
+    /// The error a report of function `d` names, `m` outside `allowed`: when `m` is the `any`
+    /// of a program whose calls through `any` throw, what `d` throws besides those calls
+    /// ([`typed_errors`]) outside `allowed` names it better (the error base reports there).
+    pub(crate) fn reported_error(
+        &mut self,
+        d: hir::DefId,
+        m: TyId,
+        allowed: Option<TyId>,
+    ) -> TyId {
+        if !self.fn_sites.seeds.any_calls_throw || Some(m) != self.any_type() {
+            return m;
+        }
+        let mut open = FxHashSet::default();
+        let own = typed_errors(self, d, &mut open);
+        self.error_outside(allowed, own).unwrap_or(m)
+    }
+
+    /// A report at `key` (a function's span, a committed type's), of the error `m` outside
+    /// what is allowed there: the errors that calls through `any` add are never a compile error.
+    /// A check of a program that does not convert a throwing function to `any` (`base`) records
+    /// where it reports. In a check that does, a report of `any` where that check reported
+    /// nothing is dropped: the `any` comes from calls through `any` (a collapsed union with it,
+    /// too), and lowering reports it as uncaught where it leaves a function whose type does not
+    /// hold it (velt_vir `route_error`), as base does at the call. True when dropped.
+    pub(crate) fn any_call_report(&mut self, key: Span, m: TyId) -> bool {
+        let sites = &mut self.fn_sites;
+        if !sites.seeds.any_calls_throw {
+            sites.found.base_reported.insert(key);
+            return false;
+        }
+        let reported = sites.seeds.base_reported.contains(&key);
+        !reported && Some(m) == self.any_type()
     }
 }
 

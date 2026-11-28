@@ -37,14 +37,22 @@ impl FnLower<'_, '_> {
             self.goto(handler);
             return;
         }
-        // An `any` a call through `any` threw, leaving a method glue calls (`toString`, which
-        // cannot throw: velt_sema `Ctx::kept_errors`): reported as uncaught, as in a program whose
-        // calls through `any` throw nothing.
-        if self.cx.hir.any_calls_throw && from == self.cx.any_ty() {
-            let to = self.throws;
-            if !to.is_some_and(|t| self.takes_error(t, from)) {
-                return self.uncaught_error(err, from);
-            }
+        // An `any` a call through `any` threw, leaving a function whose error type does not hold
+        // it (a method glue calls, which cannot throw: velt_sema `Ctx::kept_errors`; a clause
+        // that leaves it out: `any_call_report`): an error of a class the type holds goes on
+        // as one (the callee's own `throw`, in a union with the `any`), any other is reported
+        // as uncaught, as in a program whose calls through `any` throw nothing.
+        let leaves_any = self.cx.hir.any_calls_throw && from == self.cx.any_ty();
+        let (err, from) = match leaves_any {
+            true => match self.throws.map(|t| (t, self.takes_error(t, from))) {
+                Some((_, true)) => (err, from),
+                Some((t, false)) => (self.any_error_into(err, t), t),
+                None => return self.uncaught_error(err, from),
+            },
+            false => (err, from),
+        };
+        if self.dead() {
+            return;
         }
         let Some(to) = self.throws else {
             ice("error thrown outside a throwing function or try block")

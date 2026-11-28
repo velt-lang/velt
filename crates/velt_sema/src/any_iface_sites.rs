@@ -325,12 +325,19 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
     // The receivers and slots of the calls through class vtables.
     let mut virtuals: Vec<(TyId, u32)> = vec![];
     let tys = &cx.ty;
+    // A conversion to an interface (`const s: Src = new S()`) is not one to `any`: what is
+    // held is only what reaches `any`, `unknown`, `object` or `Function`.
+    let dynamic = cx.any.map(|a| [a.any, a.unknown, a.object, a.function]);
+    let to_dynamic = move |t: &TyKind| match (t, dynamic) {
+        (TyKind::Dyn(d, _), Some(ds)) => ds.contains(d),
+        _ => false,
+    };
     let mut scan = |at: usize, u: &mut Unit, e: &Expr| match &e.kind {
         E::Call {
             callee: Callee::Intrinsic(Intrinsic::AnyTo),
             ..
         } => u.convs.push((e.ty, e.span)),
-        E::ToDyn { expr, .. } => u.held.push(expr.ty),
+        E::ToDyn { expr, .. } if to_dynamic(tys.kind(e.ty)) => u.held.push(expr.ty),
         E::Call {
             callee:
                 Callee::Dyn {
