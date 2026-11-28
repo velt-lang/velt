@@ -5,7 +5,13 @@
 // and converts the other arguments itself (velt_sema `console_format.rs`).
 
 import { anyString } from "velt/lang/hooks/any_text";
-import { anyReflectInfo, hookCall, inspectNested, strByteAt, strByteLen } from "velt/lang/intrinsics";
+import {
+  anyReflectInfo,
+  hookCall,
+  inspectNested,
+  strByteAt,
+  strByteLen,
+} from "velt/lang/intrinsics";
 
 declare function velt_rt_strbuf_new(cap: u64, out: string);
 declare function velt_rt_strbuf_finish(buf: string, out: string);
@@ -95,7 +101,8 @@ function ownToString(v: any): boolean {
     return false;
   }
   // `o`, `w`, `n`.
-  return strByteAt(info, at + 1) == 111 && strByteAt(info, at + 2) == 119 &&
+  return strByteAt(info, at + 1) == 111 &&
+    strByteAt(info, at + 2) == 119 &&
     strByteAt(info, at + 3) == 110;
 }
 
