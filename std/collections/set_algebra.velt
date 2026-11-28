@@ -16,9 +16,16 @@ export function setUnion<T, O extends ReadonlySetLike<T>>(self: Set<T>, other: O
   other.size;
   const out = new Set<T>(mapKeys(self.items));
   const theirs = other.keys();
-  for (let r = theirs.next(); !r.done; r = theirs.next()) {
-    const x: T = r.value;
-    out.items.set(share(x), true);
+  const all = drained(theirs);
+  if (all != null) {
+    for (const x of all) {
+      out.items.set(share(x), true);
+    }
+  } else {
+    for (let r = theirs.next(); !r.done; r = theirs.next()) {
+      const x: T = r.value;
+      out.items.set(share(x), true);
+    }
   }
   return out;
 }
@@ -37,10 +44,19 @@ export function setIntersection<T, O extends ReadonlySetLike<T>>(self: Set<T>, o
     }
   } else {
     const theirs = other.keys();
-    for (let r = theirs.next(); !r.done; r = theirs.next()) {
-      const x: T = r.value;
-      if (self.items.has(x)) {
-        out.items.set(share(x), true);
+    const all = drained(theirs);
+    if (all != null) {
+      for (const x of all) {
+        if (self.items.has(x)) {
+          out.items.set(share(x), true);
+        }
+      }
+    } else {
+      for (let r = theirs.next(); !r.done; r = theirs.next()) {
+        const x: T = r.value;
+        if (self.items.has(x)) {
+          out.items.set(share(x), true);
+        }
       }
     }
   }
@@ -57,9 +73,16 @@ export function setDifference<T, O extends ReadonlySetLike<T>>(self: Set<T>, oth
   if (self.items.size > otherSize) {
     const out = new Set<T>(mapKeys(self.items));
     const theirs = other.keys();
-    for (let r = theirs.next(); !r.done; r = theirs.next()) {
-      const x: T = r.value;
-      out.items.delete(x);
+    const all = drained(theirs);
+    if (all != null) {
+      for (const x of all) {
+        out.items.delete(x);
+      }
+    } else {
+      for (let r = theirs.next(); !r.done; r = theirs.next()) {
+        const x: T = r.value;
+        out.items.delete(x);
+      }
     }
     return out;
   }
@@ -108,12 +131,23 @@ export function setSymmetricDifference<T, O extends ReadonlySetLike<T>>(
   other.size;
   const theirs = other.keys();
   const out = new Set<T>(mapKeys(self.items));
-  for (let r = theirs.next(); !r.done; r = theirs.next()) {
-    const x: T = r.value;
-    if (self.items.has(x)) {
-      out.items.delete(x);
-    } else {
-      out.items.set(share(x), true);
+  const all = drained(theirs);
+  if (all != null) {
+    for (const x of all) {
+      if (self.items.has(x)) {
+        out.items.delete(x);
+      } else {
+        out.items.set(share(x), true);
+      }
+    }
+  } else {
+    for (let r = theirs.next(); !r.done; r = theirs.next()) {
+      const x: T = r.value;
+      if (self.items.has(x)) {
+        out.items.delete(x);
+      } else {
+        out.items.set(share(x), true);
+      }
     }
   }
   return out;
@@ -138,10 +172,19 @@ export function setIsSupersetOf<T, O extends ReadonlySetLike<T>>(self: Set<T>, o
     return false;
   }
   const theirs = other.keys();
-  for (let r = theirs.next(); !r.done; r = theirs.next()) {
-    const x: T = r.value;
-    if (!self.items.has(x)) {
-      return false;
+  const all = drained(theirs);
+  if (all != null) {
+    for (const x of all) {
+      if (!self.items.has(x)) {
+        return false;
+      }
+    }
+  } else {
+    for (let r = theirs.next(); !r.done; r = theirs.next()) {
+      const x: T = r.value;
+      if (!self.items.has(x)) {
+        return false;
+      }
     }
   }
   return true;
@@ -158,11 +201,33 @@ export function setIsDisjointFrom<T, O extends ReadonlySetLike<T>>(self: Set<T>,
     return true;
   }
   const theirs = other.keys();
-  for (let r = theirs.next(); !r.done; r = theirs.next()) {
-    const x: T = r.value;
-    if (self.items.has(x)) {
-      return false;
+  const all = drained(theirs);
+  if (all != null) {
+    for (const x of all) {
+      if (self.items.has(x)) {
+        return false;
+      }
+    }
+  } else {
+    for (let r = theirs.next(); !r.done; r = theirs.next()) {
+      const x: T = r.value;
+      if (self.items.has(x)) {
+        return false;
+      }
     }
   }
   return true;
+}
+
+// The values a set's or a map's iterator `theirs` (what `other.keys()` gave) has left, read in one
+// pass (`toArray()`), else null (another iterator, read with `next()`). The loops here run no
+// program code between two values, so the array is what `next()` would give one at a time.
+function drained<T>(theirs: Iterator<T>): T[] | null {
+  if (theirs instanceof SetIterator) {
+    return (theirs as SetIterator<T>).toArray();
+  }
+  if (theirs instanceof MapIterator) {
+    return (theirs as MapIterator<T>).toArray();
+  }
+  return null;
 }

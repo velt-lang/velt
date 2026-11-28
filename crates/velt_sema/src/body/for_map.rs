@@ -2,7 +2,8 @@
 //! live, as in JS: entries added by the body are visited, deleted ones are not (#624). So does one
 //! over a `Set` (velt/collections) or its `values()`, `keys()` or `entries()`, whose class declares
 //! the same cursor methods over its map (the set itself as its `values()`: its iterator walks the
-//! same cursor, but allocates). Those methods return iterators that walk the map live too
+//! same cursor, but allocates), and one over a `MapIterator` or `SetIterator` held in a place,
+//! through the iterator's own cursor (the loop moves the iterator, as a protocol loop would). Those methods return iterators that walk the map live too
 //! (`MapIterator`, `SetIterator`); the loop walks the map without one. It is desugared into a
 //! cursor walk over the map's entries (std/prelude/map.velt; "Live iteration" in
 //! std/lang/map/layout.velt):
@@ -138,6 +139,26 @@ impl FnCx<'_, '_> {
             let fixed = self.fixed_source(it, body, true);
             return liftable(iter).then_some((iter, velt_common::std_key!(map_key_at), fixed));
         }
+        if let Some(found) = self.live_call_source(iter, it, body) {
+            return Some(found);
+        }
+        // A `Map`'s or a `Set`'s iterator held in a place walks the map through its own cursor,
+        // which the loop moves (std/prelude/map_iterator.velt).
+        let lasting = [ast::SYMBOL_ITERATOR, "next"];
+        if self.is_std_iterator(it.ty) && !lasting.iter().any(|m| self.overridden(it.ty, m)) {
+            let fixed = self.fixed_source(it, body, false);
+            return liftable(iter).then_some((iter, velt_common::std_key!(map_key_at), fixed));
+        }
+        None
+    }
+
+    /// [`Self::live_map_source`] of a `keys()`, `values()` or `entries()` call on a map or a set.
+    fn live_call_source<'e>(
+        &mut self,
+        iter: &'e ast::Expr,
+        it: &hir::Expr,
+        body: &ast::Block,
+    ) -> Option<(&'e ast::Expr, &'static str, bool)> {
         let ast::ExprKind::Call { callee, args, .. } = &iter.kind else {
             return None;
         };
@@ -171,7 +192,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Does a class extending the class of `t` declare its own method `name`?
-    fn overridden(&self, t: hir::TyId, name: &str) -> bool {
+    pub(super) fn overridden(&self, t: hir::TyId, name: &str) -> bool {
         self.class_subclasses(t).is_some_and(|subs| {
             subs.iter().any(|&s| {
                 self.cx

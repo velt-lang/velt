@@ -3,7 +3,7 @@
 true
 a,d,e,f
 7,g
-7,g;8,h
+[ 7, 'g' ] [ 8, 'h' ] [ 9, 'i' ] true
 x,z
 x,x;z,z;w,w x,z,w
 true false

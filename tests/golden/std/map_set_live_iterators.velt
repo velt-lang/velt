@@ -38,7 +38,9 @@ function live() {
 
   const whole = m[Symbol.iterator]();
   m.set(8, "h");
-  console.log([...whole].join(";"));
+  const first = whole.next();
+  m.set(9, "i");
+  console.log(first.value, whole.next().value, whole.next().value, whole.next().done);
 
   const s = new Set<string>(["x", "y"]);
   const sv = s.values();

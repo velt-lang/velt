@@ -1,8 +1,8 @@
 // Prelude: `SetIterator<T>`, what a `Set`'s `values()`, `keys()` and `entries()` return
 // (velt/collections; a global, as `SetIterator` is in TypeScript).
 
-import { INSPECT } from "velt/lang/hooks/keys";
-import { MapCursor } from "velt/lang/map/cursor";
+import { INSPECT, MAP_ADVANCE, MAP_CURSOR, MAP_KEY_AT } from "velt/lang/hooks/keys";
+import { cursorCopy, MapCursor } from "velt/lang/map/cursor";
 import { MapWalk } from "velt/lang/map/walk";
 
 /**
@@ -29,11 +29,23 @@ export class SetIterator<T> implements IterableIterator<T>, IteratorObject<T> {
     if (this.finished) {
       return { done: true };
     }
-    const r = this.walk.step(this.at);
-    if (r.done) {
+    if (!this.walk.advance(this.at)) {
       this.finished = true;
+      return { done: true };
     }
-    return r;
+    return { value: this.walk.read(this.at), done: false };
+  }
+
+  /**
+   * The values it has left, as an array, leaving it done (ES2025's `Iterator.prototype.toArray`).
+   * A spread or `Array.from` of the iterator takes its values this way, in one pass.
+   */
+  toArray(): T[] {
+    if (this.finished) {
+      return [];
+    }
+    this.finished = true;
+    return this.walk.rest(this.at);
   }
 
   /** The iterator itself. */
@@ -46,12 +58,37 @@ export class SetIterator<T> implements IterableIterator<T>, IteratorObject<T> {
     return "[object Set Iterator]";
   }
 
+  // A `for...of` over an iterator held in a place walks it through these, as one over a map
+  // does (`velt_sema` `for_map.rs`): its own cursor, so the loop moves the iterator.
+
+  /** The iterator's cursor (the same object: moving it moves the iterator). */
+  [MAP_CURSOR](): MapCursor {
+    return this.at;
+  }
+
+  /** Moves `c` (the iterator's cursor) to the next value; false once done. */
+  [MAP_ADVANCE](c: MapCursor): bool {
+    if (this.finished) {
+      return false;
+    }
+    if (!this.walk.advance(c)) {
+      this.finished = true;
+      return false;
+    }
+    return true;
+  }
+
+  /** The value `c` is at. */
+  [MAP_KEY_AT](c: MapCursor): T {
+    return this.walk.read(c);
+  }
+
   /**
    * How `console.log` shows it, as Node does (`[Map Iterator] { 1, 2 }`, `[Map Entries] { … }`):
    * what is left to visit, without moving it (velt_vir's format glue prints it).
    */
   [INSPECT](): { pairs: bool; items: T[] } {
-    const items = this.finished ? [] : this.walk.rest(this.at);
+    const items = this.finished ? [] : this.walk.rest(cursorCopy(this.at));
     return { pairs: this.walk.pairs(), items: items };
   }
 }

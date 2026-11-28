@@ -52,6 +52,16 @@ impl Consumable {
         matches!(self.src, Source::Fresh(_))
     }
 
+    /// A fresh array `h` (a call's result) as a source, which a spread takes as it is.
+    pub(super) fn fresh(h: hir::Expr, elem: TyId) -> Consumable {
+        let span = h.span;
+        Consumable {
+            src: Source::Fresh(h),
+            elem,
+            span,
+        }
+    }
+
     /// The new array of a fresh source (`is_fresh`).
     pub(super) fn into_fresh(self) -> hir::Expr {
         match self.src {
@@ -70,6 +80,51 @@ impl FnCx<'_, '_> {
             && (self.cx.widened(t) == self.cx.ty.str_
                 || self.is_iterable(t)
                 || self.cx.class_of(t).is_some() && self.method_exists(t, "entries"))
+    }
+
+    /// What is left of a `Map`'s or a `Set`'s iterator `h` (or of a map or set itself, which
+    /// iterate as `entries()` and `values()`), as an array through its `toArray()`: one pass over
+    /// the map, no `next()` per value. For consumers that take every value and run nothing
+    /// between them (a spread, `Array.from` without a callback, an array argument), so the
+    /// array is what `next()` would give one by one. `Err(h)`, unchanged, for any other value,
+    /// and while a class in the program overrides a method the consumer would call instead.
+    pub(super) fn drained(&mut self, h: hir::Expr) -> Result<hir::Expr, hir::Expr> {
+        let span = h.span;
+        let via = if self.is_prelude_map(h.ty) {
+            Some("entries")
+        } else if self.is_std_set(h.ty) && !self.overridden(h.ty, ast::SYMBOL_ITERATOR) {
+            Some("values")
+        } else {
+            None
+        };
+        if let Some(m) = via {
+            if self.overridden(h.ty, m) {
+                return Err(h);
+            }
+        } else if !self.is_std_iterator(h.ty) {
+            return Err(h);
+        }
+        let it = match via {
+            Some(m) => match self.method_call_hir(h, m, span) {
+                Some(it) => it,
+                None => return Ok(self.error_expr(span)),
+            },
+            None => h,
+        };
+        let lasting = [ast::SYMBOL_ITERATOR, "next", "toArray"];
+        if lasting.iter().any(|m| self.overridden(it.ty, m)) {
+            return Err(it);
+        }
+        Ok(self
+            .method_call_hir(it, "toArray", span)
+            .unwrap_or_else(|| self.error_expr(span)))
+    }
+
+    /// Is `t` the prelude's `MapIterator<T>` or `SetIterator<T>`?
+    pub(super) fn is_std_iterator(&self, t: TyId) -> bool {
+        matches!(self.cx.ty.kind(t), TyKind::Adt(d, _)
+            if Some(*d) == self.cx.prelude_adt("MapIterator")
+                || Some(*d) == self.cx.prelude_adt("SetIterator"))
     }
 
     /// `src` as a source of values, or `None` when `for...of` cannot iterate it (nothing is
@@ -220,7 +275,14 @@ impl FnCx<'_, '_> {
     /// An argument of `new Map(...)` / `new Set(...)` (`T[]` parameter `param`) that is a
     /// non-array iterable: its values as an array.
     pub(super) fn collected_arg(&mut self, h: hir::Expr, param: TyId) -> hir::Expr {
-        if self.cx.ty.array_elem(param).is_none() || !self.is_consumable(h.ty) {
+        if self.cx.ty.array_elem(param).is_none() {
+            return h;
+        }
+        let h = match self.drained(h) {
+            Ok(values) => return values,
+            Err(h) => h,
+        };
+        if !self.is_consumable(h.ty) {
             return h;
         }
         let span = h.span;
@@ -238,7 +300,13 @@ impl FnCx<'_, '_> {
         f: Option<&Expr>,
         span: Span,
     ) -> Option<hir::Expr> {
-        let h = self.expr(src, None, Want::Borrow);
+        let mut h = self.expr(src, None, Want::Borrow);
+        if f.is_none() {
+            h = match self.drained(h) {
+                Ok(values) => return Some(values),
+                Err(h) => h,
+            };
+        }
         let ty = h.ty;
         let Some(c) = self.consumable(h) else {
             if let Some(f) = f {

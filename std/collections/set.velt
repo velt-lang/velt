@@ -22,7 +22,7 @@ import {
   setSymmetricDifference,
   setUnion,
 } from "./set_algebra";
-import { MapKeyWalk } from "velt/lang/map/key_walk";
+import { keyWalk } from "velt/lang/map/walk";
 import { SetPairWalk } from "./set_pair_walk";
 
 /** An insertion-ordered set of unique values. */
@@ -86,12 +86,12 @@ export class Set<T> implements Iterable<T>, ReadonlySetLike<T> {
    * makes an array of them).
    */
   values(): SetIterator<T> {
-    return new SetIterator<T>(new MapKeyWalk<T, bool>(this.items), this.items[MAP_CURSOR]());
+    return new SetIterator<T>(keyWalk(this.items), this.items[MAP_CURSOR]());
   }
 
   /** The same iterator as `values()` (JS gives sets `keys` for `Map`'s sake). */
   keys(): SetIterator<T> {
-    return new SetIterator<T>(new MapKeyWalk<T, bool>(this.items), this.items[MAP_CURSOR]());
+    return new SetIterator<T>(keyWalk(this.items), this.items[MAP_CURSOR]());
   }
 
   /**
@@ -107,7 +107,7 @@ export class Set<T> implements Iterable<T>, ReadonlySetLike<T> {
    * never a subclass's `values`, as in JS.
    */
   [Symbol.iterator](): Iterator<T> {
-    return new SetIterator<T>(new MapKeyWalk<T, bool>(this.items), this.items[MAP_CURSOR]());
+    return new SetIterator<T>(keyWalk(this.items), this.items[MAP_CURSOR]());
   }
 
   // A `for...of` over `s.values()`, `s.keys()` or `s.entries()` walks the set's map live through

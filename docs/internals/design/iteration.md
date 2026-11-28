@@ -402,8 +402,13 @@ write `E`. The prelude defines:
 |---|---|---|
 | `T[]` | `new ArrayIterator<T>(this)` | a live view: the iterator shares the array and reads the length at each step; once done it stays done |
 | `string` | `new StringIterator(this)` | characters (code points) as strings |
-| `Map<K, V>` | `new ArrayIterator(this.entries())` | the entries as of the call |
-| `Set<T>` (`std/collections/set.velt`) | `new ArrayIterator<T>(this.values())` | the elements as of the call (`Set` declares `implements Iterable<T>`) |
+| `Map<K, V>` | a `MapIterator<[K, V]>`, as `entries()` | a live walk of the entries: added ones are visited, deleted ones are not; once done it stays done |
+| `Set<T>` (`std/collections/set.velt`) | a `SetIterator<T>`, as `values()` | a live walk of the elements, as a map's (`Set` declares `implements Iterable<T>`) |
+
+`Map`'s `keys()`, `values()` and `entries()` return `MapIterator<K>`, `MapIterator<V>` and
+`MapIterator<[K, V]>`, and `Set`'s `SetIterator<T>` (and `SetIterator<[T, T]>`): prelude classes
+holding a `MapWalk<T>` (std/lang/map/walk.velt) and a cursor, so they have only their own type
+argument and work through `any` too. Like JavaScript's they have no `return()`.
 
 So `[1, 2, 3]` converts to an `Iterable<i64>` value (the array's header is boxed unless the
 array is already counted; no element is copied), satisfies an `Iterable<T>` bound, and
@@ -608,8 +613,6 @@ and what to write.
   element, so a loop over plain values does not yield to other work as JavaScript's would.
 - Leaving a loop over a std source does not close the source (Node's stream iterators destroy
   the stream).
-- `Map` and `Set` iterators from `[Symbol.iterator]()` see the entries as of the call;
-  JavaScript's are live. `Map.keys()`, `values()` and `entries()` return arrays.
 - Destructuring an iterable that has fewer values than the pattern panics like a short array
   (JavaScript binds `undefined`), unless the pattern gives defaults. With nested patterns, the
   outer pattern takes all of its values before an inner one takes its own, which only an outer
