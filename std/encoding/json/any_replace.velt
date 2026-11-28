@@ -115,8 +115,14 @@ function replaceAny(
     return jsonReplacedMembers(r, replacer, depth);
   }
   if (!through) {
-    // Nothing in it runs code or is cut: its members are walked as the view holds them.
-    return jsonReplacedMembers(view, replacer, depth);
+    // Nothing in it runs code or is cut: its members are walked as the view holds them, with
+    // `v` on the visit stack (a replacer that returns, for one of them, a value holding `v` makes
+    // a cycle, #3943).
+    const id = identity(v);
+    jsonWalkEnter(id);
+    const out = jsonReplacedMembers(view, replacer, depth);
+    jsonWalkLeave(id);
+    return out;
   }
   return replaceKept(v, t, view, replacer, depth, walkReads, from, end);
 }

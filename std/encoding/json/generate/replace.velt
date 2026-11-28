@@ -8,6 +8,7 @@
 
 import { InstanceRequest, Model, Output, Type } from "velt/generate";
 import {
+  canContainItself,
   className,
   dynamicArms,
   isDynamic,
@@ -226,8 +227,11 @@ function body(req: InstanceRequest, out: Output, hook: bool): void {
   );
   const d = `${w.depth} + 1`;
   // A value that can contain itself is on the visit stack while its members are walked: met
-  // again in them (the replacer kept it), it is Node's circular-structure `TypeError`.
-  const recursive = isRecursive(model, t);
+  // again in them (the replacer kept it), it is Node's circular-structure `TypeError`. So is a
+  // class instance that can hold itself through an array or a record (`kids: Tree[]`), which
+  // the writer leaves to the array: a replacer can return a new value holding it (`{ up: root }`
+  // for a member of `root`), which is no array of its (#3943).
+  const recursive = isRecursive(model, t) || (k == "class" && canContainItself(model, t));
   if (recursive) {
     out.line(`jsonWalkEnter(identity(${v}));`);
   }

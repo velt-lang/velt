@@ -1,0 +1,11 @@
+root TypeError: Converting circular structure to JSON
+,name,kids,up
+grandparent TypeError: Converting circular structure to JSON
+,name,kids,0,name,kids,0,name,kids,up
+parent in an array TypeError: Converting circular structure to JSON
+,name,kids,0,name,kids,0,name,kids,0,1
+replaced {"name":"root","kids":{"up":"the root"}}
+,name,kids,up
+its own member TypeError: Converting circular structure to JSON
+record TypeError: Converting circular structure to JSON
+after {"name":"root","kids":[{"name":"kid","kids":[{"name":"leaf","kids":[]}]}]}
