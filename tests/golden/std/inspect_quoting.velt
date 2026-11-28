@@ -45,3 +45,39 @@ m.set("k'1", "v\"1");
 m.set("k\t2", "v`2");
 console.log(m);
 console.log([["deep", ["x'y"]]]);
+
+// The word-at-a-time scans (inspect_quote.velt `quoteOf`, `nextSpecial`): 40-byte strings built at
+// run time with one special byte or character at each offset 0..15, so that some 8-aligned word
+// holds it whatever the string's address. Each case's tail fixes the quote: `'` alone gives `"`;
+// with `'` at the end, a `"` gives a backtick; with `'"` at the end, a backtick or `${` gives `'`,
+// which is then escaped; the escapes are written inside `'`.
+function placed(at: number, piece: string, tail: string): string {
+  let s = "";
+  for (let i = 0; i < 40 - tail.length; i++) {
+    s += String.fromCharCode(0x61 + (i % 26));
+  }
+  s += tail;
+  return s.slice(0, at) + piece + s.slice(at + 1);
+}
+const cases: string[][] = [
+  ["'", ""],
+  ["\"", "'"],
+  ["`", "'\""],
+  ["${", "'\""],
+  ["'", "\"`"],
+  ["\\", ""],
+  ["\u0001", ""],
+  ["\n", ""],
+  ["\u007f", ""],
+  ["é", ""],
+  ["\u0085", ""],
+  [String.fromCharCode(0xdc00), ""],
+  ["😀", ""],
+];
+for (const c of cases) {
+  const row: string[] = [];
+  for (let at = 0; at < 16; at++) {
+    row.push(placed(at, c[0], c[1]));
+  }
+  console.log(row);
+}

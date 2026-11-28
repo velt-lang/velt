@@ -18,3 +18,22 @@ m.set("k'1", "v\"1");
 m.set("k\t2", "v`2");
 console.log(m);
 console.log([["deep", ["x'y"]]]);
+function placed(at, piece, tail) {
+  let s = "";
+  for (let i = 0; i < 40 - tail.length; i++) {
+    s += String.fromCharCode(0x61 + (i % 26));
+  }
+  s += tail;
+  return s.slice(0, at) + piece + s.slice(at + 1);
+}
+const cases = [
+  ["'", ""], ["\"", "'"], ["`", "'\""], ["${", "'\""], ["'", "\"`"], ["\\", ""], ["\u0001", ""],
+  ["\n", ""], ["\u007f", ""], ["é", ""], ["\u0085", ""], [String.fromCharCode(0xdc00), ""], ["😀", ""],
+];
+for (const c of cases) {
+  const row = [];
+  for (let at = 0; at < 16; at++) {
+    row.push(placed(at, c[0], c[1]));
+  }
+  console.log(row);
+}
