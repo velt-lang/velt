@@ -1,0 +1,185 @@
+// Prelude, loaded on use: `JSON.stringify(value, replacer)` with a replacer of type `Function`
+// (`function (this: any, key, value)`), the one kind of replacer that can read `this` (the
+// compiler calls `jsonStringifyThis`). The walk is JavaScript's SerializeJSONProperty over the
+// value as an `any` (#3943), so `this` is the object or array holding the member, as in Node:
+// - each member is read from its holder when its turn comes, so a replacer's write to `this`
+//   is what the walk reads next;
+// - then the member's own `toJSON(key)` runs, then the replacer, with the holder as `this`;
+// - an object's keys and an array's length are read when the walk enters it.
+// A value met again inside itself is Node's circular-structure `TypeError`; deeper than the
+// replacer's depth limit, its `RangeError`. Other replacers take the typed walks (replace_ops.velt).
+
+import { JsonValue } from "velt/prelude/json/json_value";
+import { StringBuilder } from "velt/text/string_builder";
+import { appendJsonNumber, appendJsonString, appendJsonUint } from "velt/encoding/json/append";
+import { holdsJsonValue, jsonPresent, recordOrder, unsupported } from "velt/encoding/json/any";
+import {
+  jsonReplacedText,
+  jsonReplacerDepth,
+  jsonReplacerDepthNow,
+  jsonReplacerDepthRestore,
+  jsonWalkEnter,
+  jsonWalkLeave,
+} from "velt/encoding/json/replace_ops";
+import { callToJSON, entryCount, entryName, entryValue, identity, typeOf } from "velt/reflect";
+import { endVisitsTo, visitDepth } from "velt/reflect/reflect";
+import { anyIsPromise, noInline } from "velt/lang/intrinsics";
+import { callOn } from "velt/lang/this_fn";
+
+// `JSON.stringify(value, f)` of the replacer `f` of type `Function`, as compact JSON text (the
+// compiler lays it out for `space`): `undefined` for the value itself throws a `TypeError`.
+function jsonStringifyThis(value: any, f: Function): string throws RangeError | TypeError {
+  const mark = visitDepth();
+  const depth = jsonReplacerDepthNow();
+  try {
+    const holder: Record<string, any> = {};
+    holder[""] = value;
+    const w = new StringBuilder();
+    const r = replaced(holder, "", value, f, 0);
+    if (!serializeValue(w, r, f, 0)) {
+      return jsonReplacedText(undefined);
+    }
+    return w.take();
+  } finally {
+    endVisitsTo(mark);
+    jsonReplacerDepthRestore(depth);
+  }
+}
+
+// JavaScript's SerializeJSONProperty for member `key` of `holder`, whose value `v` was just read,
+// up to what to write: its `toJSON(key)`, then the replacer, with `holder` as `this`.
+@noInline
+function replaced(
+  holder: any,
+  key: string,
+  v: any,
+  f: Function,
+  depth: i64,
+): any throws RangeError | TypeError {
+  jsonReplacerDepth(depth);
+  let value = v;
+  if (jsonPresent(value) && !holdsJsonValue(value)) {
+    const t = typeOf(value);
+    if (t.kind == "proxy" || (t.kind == "class" && t.hasHook("toJSON"))) {
+      value = callToJSON(value, key);
+    }
+  }
+  return callOn(f, holder, [key, value]);
+}
+
+// The replaced value `v` written to `w` as JSON; `false` for one without a JSON form.
+function serializeValue(
+  w: StringBuilder,
+  v: any,
+  f: Function,
+  depth: i64,
+): bool throws RangeError | TypeError {
+  if (!jsonPresent(v)) {
+    return false;
+  }
+  if (holdsJsonValue(v)) {
+    w.append(callToJSON(v, "") as string);
+    return true;
+  }
+  const t = typeOf(v);
+  const kind = t.kind;
+  if (kind == "null") {
+    w.append("null");
+  } else if (kind == "boolean") {
+    w.append((v as bool) ? "true" : "false");
+  } else if (kind == "number") {
+    writeNumber(w, v, t.repr);
+  } else if (kind == "string") {
+    appendJsonString(w, v as string);
+  } else if (kind == "array" || kind == "tuple") {
+    serializeElements(w, v, f, depth);
+  } else if (kind == "map" || kind == "set" || t.name == "WeakMap" || t.name == "WeakSet") {
+    // No enumerable own properties, as in Node.
+    w.append("{}");
+  } else if (kind == "object" || kind == "class" || kind == "struct" || kind == "record") {
+    serializeMembers(w, v, kind == "record" ? recordOrder(v) : null, f, depth);
+  } else if (anyIsPromise(v)) {
+    w.append("{}");
+  } else {
+    unsupported();
+  }
+  return true;
+}
+
+// The elements of the array `v`, each replaced with `v` as its holder; one without a JSON form
+// is `null`.
+@noInline
+function serializeElements(
+  w: StringBuilder,
+  v: any,
+  f: Function,
+  depth: i64,
+): void throws RangeError | TypeError {
+  const id = identity(v);
+  jsonWalkEnter(id);
+  const n = entryCount(v);
+  w.append("[");
+  for (let i: i64 = 0; i < n; i++) {
+    if (i > 0) {
+      w.append(",");
+    }
+    if (!serializeValue(w, replaced(v, `${i}`, entryValue(v, i), f, depth + 1), f, depth + 1)) {
+      w.append("null");
+    }
+  }
+  w.append("]");
+  jsonWalkLeave(id);
+}
+
+// The members of the object `v` (in `order`, for a record), each replaced with `v` as its holder
+// and read when its turn comes; one without a JSON form is left out.
+@noInline
+function serializeMembers(
+  w: StringBuilder,
+  v: any,
+  order: i64[] | null,
+  f: Function,
+  depth: i64,
+): void throws RangeError | TypeError {
+  const id = identity(v);
+  jsonWalkEnter(id);
+  const n = entryCount(v);
+  if (n < 0) {
+    unsupported();
+  }
+  const count = order == null ? n : (order.length as i64);
+  const names: string[] = [];
+  for (let k: i64 = 0; k < count; k++) {
+    names.push(entryName(v, order == null ? k : order[k]));
+  }
+  w.append("{");
+  let first = true;
+  for (let k: i64 = 0; k < count; k++) {
+    const x = entryValue(v, order == null ? k : order[k]);
+    const r = replaced(v, names[k], x, f, depth + 1);
+    if (!jsonPresent(r)) {
+      continue;
+    }
+    if (!first) {
+      w.append(",");
+    }
+    first = false;
+    appendJsonString(w, names[k]);
+    w.append(":");
+    serializeValue(w, r, f, depth + 1);
+  }
+  w.append("}");
+  jsonWalkLeave(id);
+}
+
+// A number as its type writes it: an integer exactly, a float as JavaScript does (`null` when
+// not finite).
+function writeNumber(w: StringBuilder, v: any, repr: string): void {
+  if (repr == "f64" || repr == "f32" || repr == "f16" || repr == "bf16") {
+    appendJsonNumber(w, v as f64);
+  } else if (repr.startsWith("u")) {
+    appendJsonUint(w, v as u64);
+  } else {
+    w.appendInt(v as i64);
+  }
+}

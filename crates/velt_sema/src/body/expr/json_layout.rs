@@ -63,8 +63,12 @@ impl FnCx<'_, '_> {
         let text = self.call(callee, type_args, &args[..1], false, None, span);
         let (text, keys, filter) = match self.json_replacer_fn(&args[1]) {
             // A replacer function walks the value as it is written; then only `space` lays it out.
-            Ok(f) => {
-                let text = self.json_replaced_call(text, f, span);
+            Ok(Replacer::Walk(f)) => {
+                let text = self.json_replaced_call(text, f, span, "jsonStringifyReplaced");
+                (text, self.str_lit("", span), false)
+            }
+            Ok(Replacer::This(f)) => {
+                let text = self.json_replaced_call(text, f, span, "jsonStringifyThis");
                 (text, self.str_lit("", span), false)
             }
             Err((keys, filter)) => (text, keys, filter),
@@ -83,18 +87,18 @@ impl FnCx<'_, '_> {
     /// value) is checked as the prelude's `JsonReplacer`,
     /// `(key: string, value: JsonValue) => JsonValue | undefined`, and is returned as `Ok`; an
     /// array of keys or `null` gives `Err` with what `json_replacer` makes of it.
-    fn json_replacer_fn(&mut self, a: &ast::Expr) -> Result<hir::Expr, (hir::Expr, bool)> {
+    fn json_replacer_fn(&mut self, a: &ast::Expr) -> Result<Replacer, (hir::Expr, bool)> {
         let helper = self.cx.prelude_fn("jsonStringifyReplaced");
         let pty = helper.and_then(|d| self.cx.try_fn(d)?.params.get(1).map(|p| p.ty));
         // An arrow or function expression must write its value parameter `JsonValue`
         // (`json_callbacks`); its other parameters take their types from `JsonReplacer`. One
         // written `any` or `unknown` is checked below, as a function value is.
         match self.json_callback_typed(a, "`JSON.stringify`", true) {
-            Some(false) => return Ok(self.error_expr(a.span)),
+            Some(false) => return Ok(Replacer::Walk(self.error_expr(a.span))),
             Some(true) if pty.is_some() => {
                 let pty = pty.expect("ICE: checked");
                 let h = self.expr(a, Some(pty), Want::Borrow);
-                return Ok(self.coerce(h, pty));
+                return Ok(Replacer::Walk(self.coerce(h, pty)));
             }
             _ => {}
         }
@@ -106,43 +110,28 @@ impl FnCx<'_, '_> {
         {
             // One that returns `any`: what it returns is converted as Node writes it.
             let h = match self.json_replacer_of_any(h) {
-                Ok(w) => return Ok(w),
+                Ok(w) => return Ok(Replacer::Walk(w)),
                 Err(h) => h,
             };
             // Any other function is a `JsonReplacer` as a whole, or the error below.
             match self.try_coerce(h, pty) {
-                Ok(h) => return Ok(h),
+                Ok(h) => return Ok(Replacer::Walk(h)),
                 Err(h) => return Err(self.json_replacer(h, a.span)),
             }
         }
         // A `function (this: any, key, value)`, held as a `Function`: called with Node's holder.
-        let h = match self.json_replacer_of_function(h) {
-            Ok(w) => return Ok(w),
-            Err(h) => h,
-        };
+        if self.json_replacer_this(&h) {
+            return Ok(Replacer::This(h));
+        }
         Err(self.json_replacer(h, a.span))
     }
 
-    /// The replacer `h` of type `Function` (`function rep(this: any, k: string, v: any)`): the
-    /// prelude's `jsonReplacerOfFunction(h)`, a `JsonReplacer` that calls it with the object
-    /// holding the member as `this`, as Node does (#3943). `Err(h)` for any other value.
-    fn json_replacer_of_function(&mut self, h: hir::Expr) -> Result<hir::Expr, hir::Expr> {
-        if !matches!(self.cx.dynamic(h.ty), Some(Dynamic::Function)) {
-            return Err(h);
-        }
-        let Some(d) = self.cx.prelude_fn("jsonReplacerOfFunction") else {
-            return Err(h);
-        };
-        let Some((pty, wrapped)) = self.cx.try_fn(d).map(|f| (f.params[0].ty, f.ret)) else {
-            return Err(h);
-        };
-        let span = h.span;
-        let h = self.try_coerce(h, pty)?;
-        let kind = H::Call {
-            callee: Callee::Def(d, vec![]),
-            args: vec![h],
-        };
-        Ok(self.mk(kind, wrapped, span))
+    /// Is the replacer `h` of type `Function` (`function rep(this: any, k: string, v: any)`)? Its
+    /// walk is the prelude's `jsonStringifyThis(value, h)`, which calls it with the object holding
+    /// the member as `this`, as Node does (#3943).
+    fn json_replacer_this(&self, h: &hir::Expr) -> bool {
+        matches!(self.cx.dynamic(h.ty), Some(Dynamic::Function))
+            && self.cx.prelude_fn("jsonStringifyThis").is_some()
     }
 
     /// The replacer function `h` when it returns `any` or `unknown` (`(k: string, v: any): any`):
@@ -177,9 +166,16 @@ impl FnCx<'_, '_> {
     }
 
     /// `JSON.stringify(value)` (`call`, checked) with the replacer function `f`: the prelude's
-    /// `jsonStringifyReplaced<T>(value, f)`, which walks the value as JavaScript does, its
-    /// `toJSON(key)` and the replacer per key (#3774). A call already in error stays one.
-    fn json_replaced_call(&mut self, call: hir::Expr, f: hir::Expr, span: Span) -> hir::Expr {
+    /// `walk`, `jsonStringifyReplaced<T>(value, f)`, which walks the value as JavaScript does, its
+    /// `toJSON(key)` and the replacer per key (#3774), or `jsonStringifyThis(value, f)` for a
+    /// replacer of type `Function` ([`Replacer::This`]). A call already in error stays one.
+    fn json_replaced_call(
+        &mut self,
+        call: hir::Expr,
+        f: hir::Expr,
+        span: Span,
+        walk: &str,
+    ) -> hir::Expr {
         let str_ = self.cx.ty.str_;
         if call.ty == self.cx.ty.error {
             return self.error_expr(span);
@@ -194,12 +190,20 @@ impl FnCx<'_, '_> {
         let (Some(value), true) = (args.pop(), args.is_empty()) else {
             panic!("ICE: `JSON.stringify(value)` checked to a call without one argument");
         };
-        let Some(d) = self.cx.prelude_fn("jsonStringifyReplaced") else {
+        let Some(d) = self.cx.prelude_fn(walk) else {
             self.cx.err(
                 "`JSON.stringify` with a replacer needs the prelude (std/prelude)",
                 span,
             );
             return self.error_expr(span);
+        };
+        // `jsonStringifyThis` walks the value as an `any`.
+        let (value, targs) = match self.cx.fn_info(d).generics.names.is_empty() {
+            true => {
+                let pty = self.cx.fn_info(d).params[0].ty;
+                (self.coerce(value, pty), vec![])
+            }
+            false => (value, targs),
         };
         // The walk throws a `TypeError` for a root replaced by `undefined`, and what the
         // replacer and the `toJSON` methods throw.
@@ -337,4 +341,13 @@ fn is_null(e: &ast::Expr) -> bool {
         ast::ExprKind::Paren(x) => is_null(x),
         _ => false,
     }
+}
+
+/// A replacer function of `JSON.stringify`, checked.
+enum Replacer {
+    /// A `JsonReplacer`, for the typed walks (`jsonStringifyReplaced`).
+    Walk(hir::Expr),
+    /// A `Function` (`function (this: any, key, value)`), for the walk over the value as an `any`
+    /// that gives it its holder as `this` (`jsonStringifyThis`).
+    This(hir::Expr),
 }
