@@ -15,6 +15,8 @@
 "4294967294" undefined undefined
 "4294967295" undefined undefined
 "99999999999" undefined undefined
+"18446744073709551616" undefined undefined
+"18446744073709551617" undefined undefined
 "length" number 5
 3.5 3 undefined
 3 2

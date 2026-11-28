@@ -9,7 +9,7 @@ class Pt {
 
 const xs= [10, "two", { k: 3 }, [4], null];
 const keys = ["0", "1", "2", "3", "4", "5", "01", "00", "1.0", "-0", "+1", " 1", "1 ", "1e0"];
-for (const key of keys.concat(["4294967294", "4294967295", "99999999999", "length"])) {
+for (const key of keys.concat(["4294967294", "4294967295", "99999999999", "18446744073709551616", "18446744073709551617", "length"])) {
   const v = xs[key];
   console.log(JSON.stringify(key), typeof v, v === undefined ? "undefined" : JSON.stringify(v));
 }
