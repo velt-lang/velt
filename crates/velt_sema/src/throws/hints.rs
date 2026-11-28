@@ -3,6 +3,8 @@
 //! ([`FnTypeSeeds::hints`], [`FnTypeSeeds::slots`]), where a call whose callee is still being
 //! checked counts it.
 
+use rustc_hash::FxHashSet;
+
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId};
 
@@ -37,21 +39,27 @@ impl Ctx<'_> {
     /// throw in the final inference for the next check, where a call to one whose body is
     /// still being checked counts it ([`Ctx::recursion_hint`]), as TypeScript has no error
     /// types to annotate. True when the program is checked again for it.
-    pub(crate) fn recursion_found_late(&mut self, srcs: &[crate::defs::ThrowSrc]) -> bool {
+    ///
+    /// `seen` holds the functions an earlier call of the same throw checks walked: their hints
+    /// are kept, with those of every function they call, and adding them again finds nothing
+    /// new. So the checks of a deep chain walk it once between them, not once each.
+    pub(crate) fn recursion_found_late(
+        &mut self,
+        srcs: &[crate::defs::ThrowSrc],
+        seen: &mut FxHashSet<DefId>,
+    ) -> bool {
         if self.fn_sites.last {
             return false;
         }
         let mut grew = false;
         let mut todo = srcs.to_vec();
-        let mut seen: Vec<DefId> = vec![];
         while let Some(s) = todo.pop() {
             let crate::defs::ThrowSrc::Call(d, ..) = s else {
                 continue;
             };
-            if !self.collected(d) || seen.contains(&d) {
+            if !self.collected(d) || !seen.insert(d) {
                 continue;
             }
-            seen.push(d);
             let Some(f) = self.try_fn(d) else {
                 continue;
             };

@@ -2,6 +2,7 @@
 //! what their interface (or base) method declares, and the error types sema committed to while
 //! checking bodies ([`ThrowCheck`]) must agree with the final ones.
 
+use rustc_hash::FxHashSet;
 use velt_common::{Diagnostic, Span};
 
 use super::groups::Groups;
@@ -11,12 +12,22 @@ use crate::ctx::Ctx;
 use crate::defs::{FnKind, ThrowSrc};
 use crate::hir::{DefId, TyId};
 
+/// The functions the late-found walks of one pass of checks went through
+/// ([`slots_found_late`], [`Ctx::recursion_found_late`]): each walks a function once between
+/// all the checks, so the checks of a deep chain walk it once, not once each.
+#[derive(Default)]
+struct LateWalks {
+    slots: FxHashSet<DefId>,
+    recursion: FxHashSet<DefId>,
+}
+
 pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
     // The error-set variables (`vars`): closures created for a site's type throw into its
     // variable; then the sets are solved, and the checks below see solved error types.
     let vars = cx.fn_sites.use_vars && !cx.fn_sites.vars.is_empty();
     let mut into_vars = rustc_hash::FxHashSet::default();
     let mut solved_ok = true;
+    let mut late = LateWalks::default();
     if vars {
         for &d in fns {
             if let Some(decl) = cx.fn_info(d).declared_throws {
@@ -44,7 +55,9 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
             match cx.error_outside(decl.ty, own) {
                 Some(m) if decl.from_body => {
                     let srcs = cx.fn_info(d).throw_srcs.clone();
-                    if !slots_found_late(cx, &srcs) && !cx.recursion_found_late(&srcs) {
+                    if !slots_found_late(cx, &srcs, &mut late.slots)
+                        && !cx.recursion_found_late(&srcs, &mut late.recursion)
+                    {
                         closure_too_early(cx, d, m);
                     }
                 }
@@ -72,7 +85,7 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
     let mut checks = std::mem::take(&mut cx.throw_checks);
     checks.append(&mut cx.object_impls.throw_checks);
     for c in checks {
-        observed(cx, &c);
+        observed(cx, &c, &mut late);
     }
     for (d, what) in std::mem::take(&mut cx.iface_generators) {
         iface_generator(cx, d, &what);
@@ -364,7 +377,7 @@ fn generic_group(cx: &mut Ctx, members: &[DefId]) {
 }
 
 /// A type sema built while checking bodies must agree with the final inference.
-fn observed(cx: &mut Ctx, c: &ThrowCheck) {
+fn observed(cx: &mut Ctx, c: &ThrowCheck, late: &mut LateWalks) {
     let mut fin = super::infer::srcs_final(cx, &c.srcs);
     let mut obs = cx.canon_error(c.observed);
     // A `catch` variable's type assumed the variables in it have the sets known then
@@ -388,7 +401,10 @@ fn observed(cx: &mut Ctx, c: &ThrowCheck) {
     } else {
         cx.error_outside(obs, fin).is_none()
     };
-    if ok || slots_found_late(cx, &c.srcs) || cx.recursion_found_late(&c.srcs) {
+    if ok
+        || slots_found_late(cx, &c.srcs, &mut late.slots)
+        || cx.recursion_found_late(&c.srcs, &mut late.recursion)
+    {
         return;
     }
     let fs = fin.map_or("nothing".to_string(), |t| {
@@ -426,20 +442,21 @@ fn observed(cx: &mut Ctx, c: &ThrowCheck) {
 /// the functions `srcs` call count too, through any depth of calls: an `async` function that
 /// reads the slot after an `await` is checked before the conversion, and its promise's error
 /// type with it.
-fn slots_found_late(cx: &mut Ctx, srcs: &[ThrowSrc]) -> bool {
+///
+/// `seen` holds the functions an earlier call of the same throw checks walked: the slots they
+/// read, through any depth of calls, are kept already, and keeping them again finds nothing new.
+fn slots_found_late(cx: &mut Ctx, srcs: &[ThrowSrc], seen: &mut FxHashSet<DefId>) -> bool {
     let mut again = false;
     let mut todo: Vec<ThrowSrc> = srcs.to_vec();
-    let mut seen: Vec<DefId> = vec![];
     while let Some(s) = todo.pop() {
         match s {
             ThrowSrc::Call(d, ..) => {
                 let Some(f) = cx.try_fn(d) else {
                     continue;
                 };
-                if f.declared_throws.is_some() || seen.contains(&d) {
+                if f.declared_throws.is_some() || !seen.insert(d) {
                     continue;
                 }
-                seen.push(d);
                 todo.extend(f.throw_srcs.iter().cloned());
             }
             ThrowSrc::Slot { iface, slot, .. } => {
