@@ -164,10 +164,27 @@ export class Proxy {
    * proxy is the call on the target (`[PROXY_TARGET]`), since the method's reads and writes of `this`
    * could not tell the difference. (The key traps, `ownKeys`, `deleteProperty`, ..., don't run
    * for a method call.) An array target's methods run through the proxy (`[PROXY_ARRAY_CALL]`).
+   * A target that is a proxy with a `get` trap on its chain reads the method through that trap,
+   * as JavaScript's `[[Get]]` forwards it: no call on the target then.
    */
   [PROXY_PLAIN](): boolean {
     const h = this.#handler;
-    return h.get == null && h.set == null && h.has == null && !this[PROXY_IS_ARRAY]();
+    return (
+      h.get == null &&
+      h.set == null &&
+      h.has == null &&
+      !this[PROXY_IS_ARRAY]() &&
+      !this.targetGets()
+    );
+  }
+
+  // Whether the target is a proxy with a `get` trap, on it or on a proxy it targets.
+  private targetGets(): boolean {
+    const t = this.#target;
+    if (t instanceof Proxy) {
+      return t.#handler.get != null || t.targetGets();
+    }
+    return false;
   }
 
   /**
