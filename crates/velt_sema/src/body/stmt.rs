@@ -576,7 +576,7 @@ impl FnCx<'_, '_> {
             self.cx.error(d);
         }
         let kind = match v.kind {
-            ast::VarKind::Const if alias.is_some() => LocalKind::Using,
+            ast::VarKind::Const | ast::VarKind::Let if alias.is_some() => LocalKind::Using,
             ast::VarKind::Const => LocalKind::Const,
             ast::VarKind::Let => LocalKind::Let,
             ast::VarKind::Using | ast::VarKind::AwaitUsing => LocalKind::Using,

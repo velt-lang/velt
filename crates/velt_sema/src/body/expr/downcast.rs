@@ -222,15 +222,24 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// `const s = m as Sub` (also to a union of subclasses) where `m` is a `using` local: `s` is
-    /// another name for `m`, declared as `using` too, so neither can be moved away and `m` is
-    /// disposed at the end of its block (#3451). Notes the cast for [`Self::downcast_value`] and
-    /// returns its span; `None` for any other declaration.
+    /// `const s = m as Sub` (also to a union of subclasses, or a `let` the function never
+    /// assigns) where `m` is a `using` local: `s` is another name for `m`, declared as `using`
+    /// too, so neither can be moved away and `m` is disposed at the end of its block (#3451).
+    /// Notes the cast for [`Self::downcast_value`] and returns its span; `None` for any other
+    /// declaration.
     pub(crate) fn note_using_alias(&mut self, v: &velt_syntax::ast::VarDecl) -> Option<Span> {
-        use velt_syntax::ast::{ExprKind as E, VarKind};
+        use velt_syntax::ast::{ExprKind as E, PatternKind, VarKind};
         let init = v.init.as_ref().map(super::object_builtins::strip_parens);
+        let fixed = match (&v.kind, &v.pattern.kind) {
+            (VarKind::Const, _) => true,
+            (VarKind::Let, PatternKind::Ident(n)) => {
+                !self.f.assign_ends.contains_key(&n.name)
+                    && !self.f.closure_assigned.contains_key(&n.name)
+            }
+            _ => false,
+        };
         let alias = match init.map(|e| (e, &e.kind)) {
-            Some((e, E::Cast { expr, .. })) if v.kind == VarKind::Const => {
+            Some((e, E::Cast { expr, .. })) if fixed => {
                 match &super::object_builtins::strip_parens(expr).kind {
                     E::Ident(id) => self
                         .declared_local(&id.name)
