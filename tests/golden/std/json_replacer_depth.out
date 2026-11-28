@@ -1,0 +1,3 @@
+toJSON cycle RangeError
+any chain RangeError
+after {"a":1}

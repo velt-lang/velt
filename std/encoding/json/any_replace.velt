@@ -116,9 +116,28 @@ function replaceAny(
   }
   if (!through) {
     // Nothing in it runs code or is cut: its members are walked as the view holds them.
-    return jsonReplacedMembers(view, replacer, depth);
+    return replacedMembersOf(v, view, replacer, depth);
   }
   return replaceKept(v, t, view, replacer, depth, walkReads, from, end);
+}
+
+/**
+ * The members of `v` walked as its `view` holds them, with `v` on the visit stack: a replacer
+ * that returns, for one of them, a value holding `v` makes a cycle (#3943). Out of line, so
+ * that `replaceAny`'s frame, which the replacer's depth limit recurses through, stays as small.
+ */
+@noInline
+function replacedMembersOf(
+  v: any,
+  view: JsonValue,
+  replacer: JsonReplacer,
+  depth: i64,
+): JsonValue | undefined {
+  const id = identity(v);
+  jsonWalkEnter(id);
+  const out = jsonReplacedMembers(view, replacer, depth);
+  jsonWalkLeave(id);
+  return out;
 }
 
 // The largest integer every `f64` up to it holds exactly: 2^53.
