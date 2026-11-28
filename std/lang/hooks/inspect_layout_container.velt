@@ -134,19 +134,11 @@ export class Layout {
     this.atoms = atoms;
     this.i = start;
     this.exact = exact;
+    // What the scanner and the writer read of an earlier value is written before it is read: the
+    // last entry (`eStart` and the rest) where each entry ends, `nodeBreaks` where each container
+    // closes, the writer's places where `renderLayout` starts. These two are only ever set.
     this.changed = false;
     this.unplain = false;
-    this.eStart = 0;
-    this.eEnd = 0;
-    this.eUnits = 0;
-    this.eWidth = 0;
-    this.eLines = false;
-    this.eNumber = false;
-    this.eMore = false;
-    this.nodeBreaks = 0;
-    this.wNode = 0;
-    this.wNodes = 0;
-    this.wSplit = 0;
     // `ent` is empty and its buffer holds at least `entRoom` words: the constructor's room is
     // asked for only beyond that.
     const n = (end - start < 2048 ? end - start : 2048) as usize;
