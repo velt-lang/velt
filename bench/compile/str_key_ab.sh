@@ -52,7 +52,7 @@ RUNS=(bench/hashmap.velt bench/set_algebra.velt bench/strings.velt
   bench/key_order/set_index_keys.velt bench/key_order/record_reads.velt
   bench/stdport/map_get_utf8.velt bench/stdport/string_methods.velt
   bench/stdport/string_methods_long.velt bench/stdport/string_methods_wide.velt
-  bench/stdport/url_parse.velt bench/stdport/url_parse_wide.velt)
+  bench/stdport/url_parse.velt bench/stdport/url_parse_wide.velt bench/string_slices_well_formed.velt)
 for p in "${RUNS[@]}"; do
   n=$(echo "$p" | tr '/' '_' | sed 's/\.velt$//')
   [ -n "$ONLY" ] && [ "$ONLY" != "$n" ] && continue

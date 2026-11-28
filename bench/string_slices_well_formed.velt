@@ -1,0 +1,20 @@
+// The well-formed check of non-ASCII slices (std/lang/string/well_formed.velt): a 52k-unit slice
+// of a non-ASCII text (its buffer counted, with no lone surrogate) repeated 2,000 times and
+// percent-encoded 200 times. The check reads the buffer's count, as the runtime did, instead of
+// scanning the slice each time.
+function main() {
+  let text = "";
+  for (let i = 0; i < 2000; i++) {
+    text += "héllo wörld, ";
+  }
+  text += text;
+  const piece = text.slice(1);
+  let total = 0;
+  for (let i = 0; i < 2000; i++) {
+    total += piece.repeat(2).length;
+  }
+  for (let i = 0; i < 200; i++) {
+    total += encodeURIComponent(piece).length;
+  }
+  console.log(piece.length, total);
+}

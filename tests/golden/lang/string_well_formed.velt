@@ -62,6 +62,14 @@ for (let k = 0; k < 3; k++) {
   console.log(encoded(withLone), encoded(big), encoded(big + "z"), encoded(fromStatic));
 }
 
+// Pieces of a long static literal cut inside a pair (static text, never counted): one ends with
+// the high half, one starts with the low half, one keeps the pair whole.
+const lit = "a static literal long enough to be borrowed, then 😀 and the rest of it";
+const at = lit.indexOf("😀");
+for (const piece of [lit.slice(0, at + 1), lit.slice(at + 1), lit.slice(0, at + 2)]) {
+  console.log(piece.length, encoded(piece), units(piece.repeat(2)));
+}
+
 // A lone high surrogate at the end of one copy and a lone low one at the start of the next pair
 // up when joined.
 const halves = lo + "é".repeat(20) + hi;
