@@ -5,7 +5,7 @@
 
 import { Ptr } from "velt/ffi/ptr";
 import { wideOf, wideText } from "velt/ffi/wide";
-import { hiddenVar, ownVar, withoutHidden } from "./env_hidden";
+import { hiddenVar, ownVar, passedName, withoutHidden } from "./env_hidden";
 import { addressLoad, arraySetLen, arrayWithCapacity, hookCall } from "velt/lang/intrinsics";
 
 declare c("c") function GetEnvironmentVariableW(
@@ -89,12 +89,15 @@ function valueOf(n: readonly u16[]): string | undefined {
 }
 
 /**
- * Before the environment changes: the program's first read of its arguments, which takes velt's
- * variables from it, done (std/lang/hooks/process_argv.velt `argsReady`), so that a change of
- * `VELT_SCRIPT` or `VELT_ARGV` doesn't change the arguments.
+ * Before a change of variable `name`: when it is `VELT_SCRIPT` or `VELT_ARGV`, the program's
+ * first read of its arguments, which takes velt's variables from the environment, done
+ * (std/lang/hooks/process_argv.velt `argsReady`), so that the change doesn't change the
+ * arguments. Any other change reads none: Windows' own lock keeps the read and the change apart.
  */
-function argsReady() {
-  hookCall("process_args_ready");
+function beforeChange(name: string) {
+  if (passedName(name, true)) {
+    hookCall("process_args_ready");
+  }
 }
 
 /** Sets the variable `name` to `value` (a name or value Windows can't hold changes nothing). */
@@ -104,7 +107,7 @@ export function setEnv(name: string, value: string) {
   if (n === null || v === null || !validName(name)) {
     return;
   }
-  argsReady();
+  beforeChange(name);
   // SAFETY: both NUL-terminated.
   unsafe {
     SetEnvironmentVariableW(n, v);
@@ -118,7 +121,7 @@ export function removeEnv(name: string) {
   if (n === null || !validName(name)) {
     return;
   }
-  argsReady();
+  beforeChange(name);
   // SAFETY: a NUL-terminated name; a NULL value removes the variable.
   unsafe {
     SetEnvironmentVariableW$remove(n, null);

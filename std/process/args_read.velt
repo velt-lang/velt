@@ -13,8 +13,8 @@
 //
 // Nothing here keeps state: the readers may be compiled into a prebuilt object (velt_common
 // `std_hooks/prebuilt.rs`), which must share none with the program. So they read velt's
-// variables without the environment's lock: they run once, and std's changes of the environment
-// wait for that (std/process/env_posix.velt `argsReady`).
+// variables without the environment's lock: they run once, never during std's changes of the
+// environment, and before a change of velt's two (std/process/env_posix.velt `beforeChange`).
 
 import { executablePath, osArgs } from "#args-sys";
 import { passedVar } from "#env-sys";
