@@ -21,6 +21,7 @@ import { Layout } from "velt/lang/hooks/inspect_layout_container";
 import {
   addressLoad,
   addressStore,
+  noInline,
   rawAlloc,
   slotSize,
   slotStore,
@@ -28,11 +29,12 @@ import {
 } from "velt/lang/intrinsics";
 import { layoutKeepable } from "#inspect-layout-keep";
 
-/** The block holding this thread's layout, 0 before the first; its word 1 is 1 while it does. */
+/**
+ * The block holding this thread's layout (word 0 its slot, word 1 whether it holds one); 0 before
+ * this thread gave one back, `NOT_KEPT` when layouts are not kept (the block counters are on).
+ */
 const SLOT = new ThreadLocal<u64>(0);
-
-/** Whether layouts are kept: 0 not known yet, 1 kept, 2 not (the block counters are on). */
-const KEEP = new ThreadLocal<u64>(0);
+const NOT_KEPT: u64 = 1;
 
 /** A layout whose arrays have room for more words than this is dropped, not kept. */
 const KEEP_WORDS: u64 = 16384;
@@ -53,7 +55,7 @@ function store(a: usize, v: u64): void {
 /** This thread's layout, taken (the block is empty until `giveLayout`), or a new one. */
 export function takeLayout(): Layout {
   const p = SLOT.get() as usize;
-  if (p != 0 && load(p + 8) == 1) {
+  if (p > (NOT_KEPT as usize) && load(p + 8) == 1) {
     store(p + 8, 0);
     // SAFETY: word 1 said the layout's slot (word 0) holds a value; it is taken once, here.
     return unsafe { slotTake<Layout>(p) };
@@ -67,34 +69,34 @@ export function giveLayout(l: Layout): void {
   // and `pend` holds at most the entries of the open containers.
   const words = (l.node.length + l.entRoom) as u64;
   l.release();
-  if (!keeping() || words > KEEP_WORDS) {
-    return;
-  }
-  let p = SLOT.get() as usize;
+  let p = SLOT.get();
   if (p == 0) {
-    // Word 0 the layout's slot, word 1 whether it holds one.
-    p = rawAlloc(16);
-    store(p + 8, 0);
-    SLOT.set(p as u64);
+    p = firstSlot();
   }
-  if (load(p + 8) == 1) {
+  if (p == NOT_KEPT || words > KEEP_WORDS || load(p as usize + 8) == 1) {
     return;
   }
   // SAFETY: the slot holds no value (word 1), and a `Layout` takes one word (`slotSize`). It is
   // stored as it is, without `slotTransfer`: only this thread takes it back, outside any task
   // switch, and `release` left it holding nothing another object shares.
   unsafe {
-    slotStore<Layout>(p, l);
+    slotStore<Layout>(p as usize, l);
   }
-  store(p + 8, 1);
+  store(p as usize + 8, 1);
 }
 
-/** Are layouts kept on this thread? Not with the block counters on: read once. */
-function keeping(): bool {
-  let k = KEEP.get();
-  if (k == 0) {
-    k = layoutKeepable() && slotSize<Layout>() <= 8 ? 1 : 2;
-    KEEP.set(k);
+/**
+ * This thread's `SLOT` the first time it gives a layout back: `NOT_KEPT` with the block counters
+ * on, else a new empty block. Out of line: once per thread.
+ */
+@noInline
+function firstSlot(): u64 {
+  let p = NOT_KEPT;
+  if (layoutKeepable() && slotSize<Layout>() <= 8) {
+    const a = rawAlloc(16);
+    store(a + 8, 0);
+    p = a as u64;
   }
-  return k == 1;
+  SLOT.set(p);
+  return p;
 }

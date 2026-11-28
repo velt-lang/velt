@@ -66,8 +66,10 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// inspect_layout_pieces and inspect_layout. A real build links it prebuilt
 /// (velt/lang/hooks/inspect_layout_text), but `--emit llvm` compiles it in. A program that
 /// prints only numbers, strings and booleans has none of it
-/// ([`one_proxy_stays_within_its_budget`]).
-const PRINTS_ANY_BUDGET: usize = 45_000;
+/// ([`one_proxy_stays_within_its_budget`]). About 1,000 more since the layout is kept between
+/// values (#3986: `Layout.reuse` and `release`, inspect_layout_cache's `giveLayout` and
+/// `firstSlot`, in place of the constructor), which saves its allocations for every value printed.
+const PRINTS_ANY_BUDGET: usize = 46_000;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {
