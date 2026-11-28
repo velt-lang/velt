@@ -13,6 +13,7 @@ import {
   generatorReturn,
   generatorThrow,
   generatorValue,
+  share,
 } from "velt/lang/intrinsics";
 import { MAP_CURSOR } from "velt/lang/hooks/keys";
 import { MapEntryWalk } from "velt/lang/map/entry_walk";
@@ -135,8 +136,8 @@ extend<K, V> Map<K, V> {
    * An iterator over the entries in insertion order, as `entries()`: it walks the map live, as
    * JS's does. It reads the map itself, never a subclass's `entries`, as in JS.
    */
-  [Symbol.iterator](): Iterator<[K, V]> {
-    return new MapIterator<[K, V]>(new MapEntryWalk<K, V>(this), this[MAP_CURSOR]());
+  [Symbol.iterator](): MapIterator<[K, V]> {
+    return new MapIterator<[K, V]>(new MapEntryWalk<K, V>(share(this)), this[MAP_CURSOR]());
   }
 }
 

@@ -2,9 +2,10 @@
 //! live, as in JS: entries added by the body are visited, deleted ones are not (#624). So does one
 //! over a `Set` (velt/collections) or its `values()`, `keys()` or `entries()`, whose class declares
 //! the same cursor methods over its map (the set itself as its `values()`: its iterator walks the
-//! same cursor, but allocates). The array those methods return is a snapshot (#3842). The loop
-//! is desugared into a cursor walk over the map's entries (std/prelude/map.velt; "Live
-//! iteration" in std/lang/map/layout.velt):
+//! same cursor, but allocates). Those methods return iterators that walk the map live too
+//! (`MapIterator`, `SetIterator`); the loop walks the map without one. It is desugared into a
+//! cursor walk over the map's entries (std/prelude/map.velt; "Live iteration" in
+//! std/lang/map/layout.velt):
 //!
 //! ```text
 //! {
@@ -26,7 +27,9 @@
 //! element, a getter or a call (`ms[0]`, `g.m`, `get()!`) is read once into the hidden local
 //! too, so the loop walks the live map JS iterates (#877); the body may change the map, since
 //! nothing borrows it between steps. A source with an optional chain, a spread or a function
-//! expression iterates the array `entries()`, `keys()` or `values()` returns (`loops.rs`).
+//! expression iterates the iterator `entries()`, `keys()` or `values()` returns (`loops.rs`), and
+//! so does a loop over a `Map` or `Set` value while a class in the program overrides the method
+//! the loop would call.
 
 use velt_syntax::ast;
 
@@ -122,15 +125,16 @@ impl FnCx<'_, '_> {
         it: &hir::Expr,
         body: &ast::Block,
     ) -> Option<(&'e ast::Expr, &'static str, bool)> {
-        if self.is_prelude_map(it.ty) {
+        // A subclass is another type (its own methods run), and while one in the program
+        // overrides the method JS calls (`[Symbol.iterator]`, `keys`, `values`, `entries`), a
+        // `Map` or `Set` value may be one of its instances: the loop calls the method then.
+        if self.is_prelude_map(it.ty) && !self.overridden(it.ty, ast::SYMBOL_ITERATOR) {
             let fixed = self.fixed_source(it, body, false);
             return liftable(iter).then_some((iter, velt_common::std_key!(map_entry_at), fixed));
         }
         // A `Set` itself walks as its `values()` do: the same live walk as its iterator, without
-        // the iterator, its cursor and its results. A subclass is another type (its own
-        // `[Symbol.iterator]` runs), and while one in the program overrides `[Symbol.iterator]`
-        // a `Set` value may be one of its instances: the loop calls the method then.
-        if self.is_std_set(it.ty) && !self.set_iterator_overridden(it.ty) {
+        // the iterator, its cursor and its results.
+        if self.is_std_set(it.ty) && !self.overridden(it.ty, ast::SYMBOL_ITERATOR) {
             let fixed = self.fixed_source(it, body, true);
             return liftable(iter).then_some((iter, velt_common::std_key!(map_key_at), fixed));
         }
@@ -158,18 +162,21 @@ impl FnCx<'_, '_> {
             ("entries", _) => velt_common::std_key!(map_entry_at),
             _ => return None,
         };
-        let live = args.is_empty() && liftable(object) && (set || self.is_prelude_map(recv.ty));
+        let live = args.is_empty()
+            && liftable(object)
+            && (set || self.is_prelude_map(recv.ty))
+            && !self.overridden(recv.ty, &prop.name);
         let fixed = self.fixed_source(recv, body, false);
         live.then_some((&**object, read, fixed))
     }
 
-    /// Does a class extending the class of `t` declare its own `[Symbol.iterator]`?
-    fn set_iterator_overridden(&self, t: hir::TyId) -> bool {
+    /// Does a class extending the class of `t` declare its own method `name`?
+    fn overridden(&self, t: hir::TyId, name: &str) -> bool {
         self.class_subclasses(t).is_some_and(|subs| {
             subs.iter().any(|&s| {
                 self.cx
                     .adt(s)
-                    .and_then(|a| a.methods.get(ast::SYMBOL_ITERATOR))
+                    .and_then(|a| a.methods.get(name))
                     .is_some_and(|m| !m.is_static)
             })
         })

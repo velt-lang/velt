@@ -59,9 +59,7 @@ impl FnLower<'_, '_> {
             self.switch_to(bb);
             let tag = format!("[{kind} {word}]");
             self.within_depth(buf, depth, &format!("[Object {tag}]"), None, |lw, child| {
-                let start = lw.builder_len(buf);
                 lw.push_text(buf, &format!("{tag} "));
-                lw.inspect_atom(buf, start);
                 let arr = lw.content(&items, items_ty);
                 lw.format_braced(buf, &arr, e, &child);
             });
