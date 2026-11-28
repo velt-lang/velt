@@ -9,16 +9,13 @@
 // without a start (`exec(s)`), a `g` or `y` regex starts at `lastIndex` and updates it, as in JS;
 // `exec(s, from)` takes the start explicitly and leaves `lastIndex` alone.
 //
-// The string methods that take a regex (`s.replace(re, …)`, `match`, `matchAll`, `search`,
-// `split`, `replaceAll`) are the functions of velt/text/regex/string_methods, loaded with this
-// file: the compiler calls them when the first argument is a `RegExp` (velt_sema's
-// `regex_args`), and they call this class's methods keyed by velt/text/regex/keys.
-//
 // A `RegExp`'s program never changes once compiled, and `lastIndex` is an `Atomic` in a shared
 // object of the regex's own, so no method needs a receiver it may change.
 //
-// An object of a class that extends `RegExp` may have an `exec` of its own, which JavaScript's
-// methods call: where `isExactClass(this)` is false they take the steps of exec_calls.velt.
+// The string methods that take a regex (velt/text/regex/string_methods, loaded with this file)
+// call this class's `[Symbol.split]` and the others, a subclass's own when it declares one. A
+// subclass may also have an `exec` of its own, which JavaScript's methods call: where
+// `isExactClass(this)` is false they take the steps of exec_calls.velt.
 
 import { Pattern } from "velt/text/regex/pattern";
 import { compileRegExp, sharesProgram } from "velt/text/regex/regexp_compile";
@@ -272,12 +269,15 @@ export class RegExp implements Pattern {
   }
 
   /**
-   * JS `re[Symbol.matchAll](s)`, which `s.matchAll(re)` calls (a `g` regex): every match from
-   * `lastIndex` on, which stays as is.
+   * JS `re[Symbol.matchAll](s)`, which `s.matchAll(re)` calls (after checking for `g`): every
+   * match from `lastIndex` on, which stays as is; without `g`, the one `exec` gives.
    */
   [Symbol.matchAll](s: string): RegExpMatch[] {
     if (!this.global) {
-      panic("TypeError: String.prototype.matchAll called with a non-global RegExp argument");
+      const saved = this.#cursor.at.load();
+      const m = this.exec(s);
+      this.#cursor.at.store(saved);
+      return m == null ? [] : [m];
     }
     if (!isExactClass(this)) {
       return matchAllByExec(this, s);
