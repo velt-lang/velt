@@ -1,6 +1,6 @@
-//! Appending to a string variable or field in place: `s += x`, `s = s + x` and
-//! `` s = `${s}${x}` `` (sema lowers all three to `s = StrConcat(s, …)`). The old value of `s` is
-//! dead after the assignment, so the new text goes onto the end of it with
+//! Appending to a string variable, a module-level `let` or a field in place: `s += x`,
+//! `s = s + x` and `` s = `${s}${x}` `` (sema lowers all three to `s = StrConcat(s, …)`). The old
+//! value of `s` is dead after the assignment, so the new text goes onto the end of it with
 //! `velt_rt_str_append` (amortized O(1): in place when `s` holds the only reference to its
 //! buffer, which grows geometrically) instead of copying the whole string every time, which made
 //! a loop of appends quadratic.
@@ -105,10 +105,18 @@ impl FnLower<'_, '_> {
                     calls_ok: owned && !info.indirect,
                 })
             }
+            // A module-level `let` (its slot of the module state, #3947): it owns its string as a
+            // field does. Any call in the text may reach it, so the text keeps its old value
+            // alive then (`calls_ok: false`).
+            hir::ExprKind::Global(d) if self.slot_of(*d).is_some() => Some(Target {
+                place,
+                calls_ok: false,
+            }),
             hir::ExprKind::Field { base, index, .. } => {
-                // Only paths of fields rooted at a variable: evaluating them again (after the
-                // appended text) has no effect of its own.
-                if !is_field_path(base) {
+                // Only paths of fields rooted at a variable or a module-level `let`: evaluating
+                // them again (after the appended text) has no effect of its own.
+                let slot = |d: hir::DefId| self.slot_of(d).is_some();
+                if !is_field_path(base, &slot) {
                     return None;
                 }
                 if let hir::ExprKind::Local(id, _) = &base.kind {
@@ -227,6 +235,7 @@ fn same_place(read: &hir::Expr, place: &hir::Expr) -> bool {
             _,
         ) if args.len() == 1 => same_place(&args[0], place),
         (K::Local(a, _), K::Local(b, _)) => a == b,
+        (K::Global(a), K::Global(b)) => a == b,
         (
             K::Field {
                 base: rb,
@@ -306,11 +315,12 @@ fn infallible(e: &hir::Expr) -> bool {
     }
 }
 
-/// A variable, or a path of fields rooted at one.
-fn is_field_path(e: &hir::Expr) -> bool {
+/// A variable or a module-level `let` (`slot`), or a path of fields rooted at one.
+fn is_field_path(e: &hir::Expr, slot: &dyn Fn(hir::DefId) -> bool) -> bool {
     match &e.kind {
         hir::ExprKind::Local(..) => true,
-        hir::ExprKind::Field { base, .. } => is_field_path(base),
+        hir::ExprKind::Global(d) => slot(*d),
+        hir::ExprKind::Field { base, .. } => is_field_path(base, slot),
         _ => false,
     }
 }
