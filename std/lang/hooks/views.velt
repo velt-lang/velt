@@ -11,7 +11,9 @@
 // pointer (a record view's key has bit 0 set, which no typed proxy's can), and an array's views
 // by the array's data pointer, each a block holding a map of that array's views by the number
 // lowering gives the view type, plus one (keys are never 0). A map's blocks go when it empties,
-// so a program whose views are all dropped holds nothing here.
+// so a program whose views are all dropped holds nothing here. The removals are calls, never
+// inlined: a view's drop glue sits in the hot code of every value that may be one (a typed
+// proxy's drop tests whether it is a view), which their code would make larger and slower.
 
 import {
   addressAtomicCas,
@@ -94,6 +96,7 @@ export function viewPut(obj: usize, view: usize): void {
 }
 
 /** The drop of `view`, a view of the object at `obj`: its entry goes, if it is still the entry. */
+@noInline
 export function viewRemove(obj: usize, view: usize): void {
   const field = atomicAddress(OBJECTS);
   lock();
@@ -135,6 +138,7 @@ export function arrayViewPut(arr: usize, ty: u64, view: usize): void {
  * dropped or stops being a view: its entry goes, if it is still the entry, which is when the
  * entry's header (`{ data, len, cap }`) holds `object | 1`. Every entry is a live view's box.
  */
+@noInline
 export function arrayViewRemove(arr: usize, ty: u64, object: usize): void {
   const field = atomicAddress(ARRAYS);
   lock();
