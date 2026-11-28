@@ -282,8 +282,9 @@ impl FnCx<'_, '_> {
     }
 
     /// Where no frame holds a hidden local: a module-level function or constant `arg` (named,
-    /// it captures nothing) whose parameter types are wider than `exp`'s, wrapped as `(p…) =>
-    /// f(p…)` calling it by name.
+    /// it captures nothing) whose parameter types are wider than `exp`'s, or whose result type
+    /// differs where `exp` returns `any` or `unknown` (a promise, a number, #4021), wrapped as
+    /// `(p…) => f(p…)` calling it by name.
     pub(super) fn frameless_named_widened(
         &mut self,
         arg: &ast::Expr,
@@ -294,7 +295,10 @@ impl FnCx<'_, '_> {
         }
         let fn_ty = self.cx.ty.core(exp).unwrap_or(exp);
         let TyKind::FnPtr {
-            params: want, rest, ..
+            params: want,
+            ret: want_ret,
+            rest,
+            ..
         } = self.cx.ty.kind(fn_ty).clone()
         else {
             return None;
@@ -302,8 +306,12 @@ impl FnCx<'_, '_> {
         if self.cx.ty.has_error(fn_ty) {
             return None;
         }
-        let (own, own_rest) = match self.named_fn_sig(arg, false) {
-            Some(sig) => (sig.params, sig.rest),
+        let top = matches!(
+            self.cx.dynamic(want_ret),
+            Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
+        );
+        let (own, own_rest, own_ret) = match self.named_fn_sig(arg, top) {
+            Some(sig) => (sig.params, sig.rest, sig.ret),
             // A module-level constant holding a function: its type, read without a trace.
             None => {
                 let mark = Mark::here(self.cx);
@@ -312,7 +320,9 @@ impl FnCx<'_, '_> {
                 mark.rollback(self.cx);
                 self.restore_trial_frames(frames);
                 match self.cx.ty.kind(t) {
-                    TyKind::FnPtr { params, rest, .. } => (params.clone(), *rest),
+                    TyKind::FnPtr {
+                        params, rest, ret, ..
+                    } => (params.clone(), *rest, Some(*ret)),
                     _ => return None,
                 }
             }
@@ -320,12 +330,15 @@ impl FnCx<'_, '_> {
         let shape = Shape::of(want.len(), rest);
         // A function taking fewer parameters gets the first ones (#943).
         let fewer = !own_rest && own.len() < shape.fixed;
+        // Its result converts to `any` or `unknown` in the wrapper.
+        let result = top && own_ret.is_some_and(|r| r != want_ret && !self.cx.ty.has_error(r));
         if !fewer
             && (Shape::of(own.len(), own_rest) != shape
-                || !own
-                    .iter()
-                    .zip(&want)
-                    .any(|(&o, &w)| self.param_differs(o, w)))
+                || !result
+                    && !own
+                        .iter()
+                        .zip(&want)
+                        .any(|(&o, &w)| self.param_differs(o, w)))
         {
             return None;
         }
