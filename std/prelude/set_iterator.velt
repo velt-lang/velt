@@ -1,0 +1,57 @@
+// Prelude: `SetIterator<T>`, what a `Set`'s `values()`, `keys()` and `entries()` return
+// (velt/collections; a global, as `SetIterator` is in TypeScript).
+
+import { INSPECT } from "velt/lang/hooks/keys";
+import { MapCursor } from "velt/lang/map/cursor";
+import { MapWalk } from "velt/lang/map/walk";
+
+/**
+ * A set's iterator (TS's `SetIterator<T>`): `values()`, `keys()` and `[Symbol.iterator]()` give
+ * a `SetIterator<T>`, `entries()` a `SetIterator<[T, T]>`. It walks the set live, as JS does: it
+ * reads the set as it is at each `next()`, so an element added while it runs is visited and one
+ * deleted before it is reached is not. It holds the set's map (another reference, not a copy);
+ * once it reported `done` it stays done. Like JS's, it has no `return()`: a loop left early
+ * leaves it where it was. Only a set makes one.
+ */
+export class SetIterator<T> implements IterableIterator<T>, IteratorObject<T> {
+  private walk: MapWalk<T>;
+  private at: MapCursor;
+  private finished: bool = false;
+
+  /** An iterator reading `walk` from `at` (std only: a set's methods make these). */
+  constructor(walk: MapWalk<T>, at: MapCursor) {
+    this.walk = walk;
+    this.at = at;
+  }
+
+  /** The next element (or `[element, element]` pair), or a `done` result past the end. */
+  next(): IteratorResult<T> {
+    if (this.finished) {
+      return { done: true };
+    }
+    const r = this.walk.step(this.at);
+    if (r.done) {
+      this.finished = true;
+    }
+    return r;
+  }
+
+  /** The iterator itself. */
+  [Symbol.iterator](): Iterator<T> {
+    return this;
+  }
+
+  /** `"[object Set Iterator]"`, as `Object.prototype.toString` writes JS's set iterators. */
+  toString(): string {
+    return "[object Set Iterator]";
+  }
+
+  /**
+   * How `console.log` shows it, as Node does (`[Map Iterator] { 1, 2 }`, `[Map Entries] { … }`):
+   * what is left to visit, without moving it (velt_vir's format glue prints it).
+   */
+  [INSPECT](): { pairs: bool; items: T[] } {
+    const items = this.finished ? [] : this.walk.rest(this.at);
+    return { pairs: this.walk.pairs(), items: items };
+  }
+}

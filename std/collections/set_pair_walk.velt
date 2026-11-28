@@ -1,0 +1,46 @@
+// velt/collections (internal): the walk a `Set`'s `entries()` reads (velt/lang/map/walk.velt).
+
+import { share } from "velt/lang/intrinsics";
+import { MAP_ADVANCE, MAP_KEY_AT } from "velt/lang/hooks/keys";
+import { cursorCopy, MapCursor } from "velt/lang/map/cursor";
+import { MapWalk } from "velt/lang/map/walk";
+
+/** `[element, element]` for each element of a set (each key of its map), read live. */
+export class SetPairWalk<T> implements MapWalk<[T, T]> {
+  private items: Map<T, bool>;
+
+  /** A walk over the keys of `items`, each twice. */
+  constructor(items: Map<T, bool>) {
+    this.items = items;
+  }
+
+  /** The pair of the element after `c`, or a `done` result. */
+  step(c: MapCursor): IteratorResult<[T, T]> {
+    if (!this.items[MAP_ADVANCE](c)) {
+      return { done: true };
+    }
+    return { value: pairAt(this.items, c), done: false };
+  }
+
+  /** The pairs from `c` on. */
+  rest(c: MapCursor): [T, T][] {
+    const out: [T, T][] = [];
+    const at = cursorCopy(c);
+    while (this.items[MAP_ADVANCE](at)) {
+      out.push(pairAt(this.items, at));
+    }
+    return out;
+  }
+
+  /** Entries. */
+  pairs(): bool {
+    return true;
+  }
+}
+
+// `[element, element]` for the key of `items` that `c` is at.
+function pairAt<T>(items: Map<T, bool>, c: MapCursor): [T, T] {
+  const x = items[MAP_KEY_AT](c);
+  const pair: [T, T] = [share(x), x];
+  return pair;
+}

@@ -89,7 +89,12 @@ impl FnCx<'_, '_> {
         }
         let (src, fresh) =
             if self.cx.class_of(src.ty).is_some() && self.method_exists(src.ty, "entries") {
-                (self.entries_of(src, span), true)
+                let entries = self.entries_of(src, span);
+                // A `Map`'s `entries()` is an iterator (a `MapIterator`), another class's may be.
+                if self.is_iterable(entries.ty) {
+                    return self.consumable(entries);
+                }
+                (entries, true)
             } else if src.ty == self.cx.ty.str_ {
                 (self.chars_of(src, span), true)
             } else {

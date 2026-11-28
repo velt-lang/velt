@@ -368,6 +368,10 @@ impl FnCx<'_, '_> {
         }
         if self.cx.class_of(it.ty).is_some() && self.method_exists(it.ty, "entries") {
             it = self.entries_of(it, p.iter_span);
+            // A `Map`'s `entries()` is an iterator (a `MapIterator`), another class's may be.
+            if self.is_iterable(it.ty) {
+                return self.for_of_iterable(it, p, out);
+            }
         }
         if it.ty == self.cx.ty.str_ {
             it = self.chars_of(it, p.iter_span);

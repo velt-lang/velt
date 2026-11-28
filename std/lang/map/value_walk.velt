@@ -1,0 +1,38 @@
+// velt/lang/map (internal): the walk `Map.values()` reads (walk.velt).
+
+import { MAP_ADVANCE, MAP_VALUE_AT } from "velt/lang/hooks/keys";
+import { cursorCopy, MapCursor } from "velt/lang/map/cursor";
+import { MapWalk } from "velt/lang/map/walk";
+
+/** The values of a map, read live. */
+export class MapValueWalk<K, V> implements MapWalk<V> {
+  private map: Map<K, V>;
+
+  /** A walk over the values of `map`. */
+  constructor(map: Map<K, V>) {
+    this.map = map;
+  }
+
+  /** The value of the entry after `c`, or a `done` result. */
+  step(c: MapCursor): IteratorResult<V> {
+    if (!this.map[MAP_ADVANCE](c)) {
+      return { done: true };
+    }
+    return { value: this.map[MAP_VALUE_AT](c), done: false };
+  }
+
+  /** The values from `c` on. */
+  rest(c: MapCursor): V[] {
+    const out: V[] = [];
+    const at = cursorCopy(c);
+    while (this.map[MAP_ADVANCE](at)) {
+      out.push(this.map[MAP_VALUE_AT](at));
+    }
+    return out;
+  }
+
+  /** Not entries. */
+  pairs(): bool {
+    return false;
+  }
+}

@@ -1,0 +1,16 @@
+// velt/lang/map (internal): `MapWalk<T>`, what a `MapIterator<T>` (std/prelude/map_iterator.velt)
+// or a `SetIterator<T>` (velt/collections) reads its map through: one walk per kind of value
+// (key_walk.velt, value_walk.velt, entry_walk.velt; a set's pairs, set_pair_walk.velt), so the
+// iterator's class has only its own type argument and works through `any` too.
+
+import { MapCursor } from "velt/lang/map/cursor";
+
+/** A live walk over a map's entries, reading one kind of value of each. */
+export interface MapWalk<T> {
+  /** Moves `c` to the next entry and gives its value, or a `done` result past the end. */
+  step(c: MapCursor): IteratorResult<T>;
+  /** The values from `c` on (`console.log` of an iterator), without moving `c`. */
+  rest(c: MapCursor): T[];
+  /** Whether the values are entries (`[key, value]`, a set's `[element, element]`). */
+  pairs(): bool;
+}
