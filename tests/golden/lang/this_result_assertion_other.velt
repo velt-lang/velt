@@ -1,0 +1,18 @@
+// `o as this` with `o` another instance than the receiver (#3805): the run-time check fails
+// with "type assertion failed" and ends the program, as Velt's other failed narrowing casts do
+// (`as_narrowing_panics`). Node does not check casts and returns `o`; Velt's `this` result is
+// the receiver itself, so it cannot.
+class Box {
+  n = 0;
+  other(o: Box): this {
+    return o as this;
+  }
+}
+
+function main() {
+  const a = new Box();
+  const b = new Box();
+  console.log(a.other(a) === a);
+  a.other(b);
+  console.log("not reached");
+}

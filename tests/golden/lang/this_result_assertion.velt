@@ -1,0 +1,35 @@
+// check: no leaks
+// `o as this` in a method declared `: this` (#3805): TypeScript does not check the cast, but a
+// call of such a method gives back its receiver, so Velt checks at run time that `o` is the
+// receiver, as its class downcasts are checked: the method returns it then, and another instance
+// throws a `TypeError` ("type assertion failed"). Node returns the other instance there; this
+// program only casts the receiver itself, so both print the same.
+class Node2 {
+  n = 0;
+  parent: Node2 | null = null;
+  self(o: Node2): this {
+    o.n++;
+    return o as this;
+  }
+  viaAlias(): this {
+    const me: Node2 = this;
+    const r = me as this;
+    return r;
+  }
+  rootOrSelf(): this {
+    const p = this.parent ?? this;
+    return p as this;
+  }
+}
+
+class Leaf extends Node2 {
+  leaf(): string {
+    return "leaf " + this.n;
+  }
+}
+
+function main() {
+  const l = new Leaf();
+  console.log(l.self(l).self(l).leaf());
+  console.log(l.viaAlias().rootOrSelf().leaf(), l.rootOrSelf() === l);
+}

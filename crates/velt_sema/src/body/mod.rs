@@ -83,6 +83,7 @@ pub(crate) mod moved_const;
 pub(crate) mod narrow;
 mod narrow_falsy;
 mod narrow_generic;
+mod narrow_join;
 mod nested_pattern;
 mod object_rest;
 mod param_patterns;
@@ -98,6 +99,7 @@ pub(crate) mod recheck;
 pub(crate) mod recursion;
 pub(crate) mod returns;
 mod stmt;
+mod this_patterns;
 pub(crate) use readonly_arrays::is_readonly_array;
 pub(crate) use readonly_arrays::{is_readonly_type, NUMBER_RECORD};
 pub(crate) use stmt::closure_def;
@@ -466,6 +468,10 @@ pub(crate) struct FnCx<'a, 'm> {
     /// `const r = this` (or a `this`-returning call on `this`): `r` is `this` itself, which a
     /// method returning `this` may return (`expr/this_type.rs`).
     pub this_aliases: rustc_hash::FxHashSet<hir::LocalId>,
+    /// Arrows returning `this` (`expr/this_closures.rs`): their calls are `this`.
+    pub this_closures: rustc_hash::FxHashSet<hir::DefId>,
+    /// `o as this` checked to be `this` at run time (`expr/this_type.rs`), by span.
+    pub this_asserted: rustc_hash::FxHashSet<Span>,
     /// `this` cast to another type (`this as A`, `r as A` of such a `const`), by span: typed as
     /// the class, so not `this` (`expr/this_type.rs`).
     pub this_casts: rustc_hash::FxHashSet<Span>,
@@ -571,6 +577,8 @@ impl<'a, 'm> FnCx<'a, 'm> {
             this_calls: Default::default(),
             handed_back: Default::default(),
             this_aliases: Default::default(),
+            this_closures: Default::default(),
+            this_asserted: Default::default(),
             this_casts: Default::default(),
             this_defaulted: Default::default(),
             discard_at: None,
