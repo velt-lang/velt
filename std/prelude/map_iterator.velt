@@ -1,6 +1,6 @@
 // Prelude: `MapIterator<T>`, what a `Map`'s `keys()`, `values()` and `entries()` return.
 
-import { INSPECT, MAP_ADVANCE, MAP_CURSOR, MAP_KEY_AT } from "velt/lang/hooks/keys";
+import { INSPECT, MAP_ADVANCE, MAP_CURSOR, MAP_KEY_AT, MAP_STEP } from "velt/lang/hooks/keys";
 import { cursorCopy, MapCursor } from "velt/lang/map/cursor";
 import { IteratorShown, MapWalk } from "velt/lang/map/walk";
 
@@ -75,6 +75,22 @@ export class MapIterator<T> implements IterableIterator<T>, IteratorObject<T> {
       return false;
     }
     return true;
+  }
+
+  /**
+   * One step of a loop over the iterator that walks its map directly (`velt_sema`
+   * `for_map.rs`): `more` is whether the map's `[MAP_ADVANCE]` moved the iterator's cursor
+   * to another value. False once the iterator is done (also when the loop body's `next()` finished
+   * it), which leaves it done, as `[MAP_ADVANCE]` does.
+   */
+  [MAP_STEP](more: bool): bool {
+    if (this.finished) {
+      return false;
+    }
+    if (!more) {
+      this.finished = true;
+    }
+    return more;
   }
 
   /** The value `c` is at. */

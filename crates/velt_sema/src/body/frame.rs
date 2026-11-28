@@ -127,6 +127,9 @@ pub(crate) struct Frame {
     /// `const c = [2, "y"] as const` (literals of different types): its elements, which an
     /// array pattern taking `c` apart reads as the literal (`literal_patterns`).
     pub as_const_tuples: FxHashMap<LocalId, Vec<velt_syntax::ast::Expr>>,
+    /// `const it = m.keys()` (`values()`, `entries()`, a set's) on a map that cannot change:
+    /// what a loop over `it` walks directly (`for_map.rs`).
+    pub held_iters: FxHashMap<LocalId, super::for_map::HeldIter>,
     /// `const f = (…) => …`: the closure each such local holds, whose parameter defaults a
     /// call `f(…)` fills in.
     pub closure_consts: rustc_hash::FxHashMap<LocalId, DefId>,
@@ -291,6 +294,7 @@ impl Frame {
             readonly_cast_recv: false,
             browser_locals: Default::default(),
             as_const_tuples: Default::default(),
+            held_iters: Default::default(),
             closure_consts: Default::default(),
             named_fns: Default::default(),
             callable_writes: None,

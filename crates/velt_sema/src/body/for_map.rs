@@ -31,7 +31,25 @@
 //! expression iterates the iterator `entries()`, `keys()` or `values()` returns (`loops.rs`), and
 //! so does a loop over a `Map` or `Set` value while a class in the program overrides the method
 //! the loop would call.
+//!
+//! A loop over a `const` iterator made by such a call on a map that cannot change
+//! (`const it = m.keys(); for (const k of it)`, `m` a `const` variable, `this` or a module
+//! `const`) walks that map directly too, as the call's loop does, but on the iterator's own
+//! cursor, with the iterator's `[MAP_STEP]` minding its `done` (a body's `it.next()` moves the
+//! same cursor; once done it stays done): the iterator's own walk costs two indirect calls a
+//! value.
+//!
+//! ```text
+//! {
+//!   let <cursor@N> = it.[MAP_CURSOR]();                         // the iterator's cursor
+//!   label: while (it.[MAP_STEP](m.[MAP_ADVANCE](<cursor@N>))) {
+//!     kind pattern = m.[MAP_KEY_AT](<cursor@N>);
+//!     { body }
+//!   }
+//! }
+//! ```
 
+use crate::hir::DefId;
 use velt_syntax::ast;
 
 use super::for_iter::ForOfParts;
@@ -48,11 +66,30 @@ impl FnCx<'_, '_> {
         p: ForOfParts<'_>,
         out: &mut Vec<hir::Stmt>,
     ) -> bool {
+        if let Some(held) = self.held_iter(iter, it) {
+            let mut names = CursorLoop::new(p.span, &held.map, iter.span);
+            names.held = held.hold;
+            names.step = Some(iter);
+            self.cursor_loop(&names, &p, held.read, out);
+            return true;
+        }
         let Some((recv, read, fixed)) = self.live_map_source(iter, it, p.body) else {
             return false;
         };
         let mut names = CursorLoop::new(p.span, recv, iter.span);
         names.held = !fixed;
+        self.cursor_loop(&names, &p, read, out);
+        true
+    }
+
+    /// The loop `names` describes, reading each value with `read`.
+    fn cursor_loop(
+        &mut self,
+        names: &CursorLoop<'_>,
+        p: &ForOfParts<'_>,
+        read: &str,
+        out: &mut Vec<hir::Stmt>,
+    ) {
         let block = ast::Stmt {
             kind: ast::StmtKind::Block(names.desugar(&p, read)),
             span: p.span,
@@ -69,7 +106,112 @@ impl FnCx<'_, '_> {
                 }
             }
         }
-        true
+    }
+
+    /// Records `const local = init` (`h` checked) as a held iterator a loop can walk on its map
+    /// directly (module docs): a `keys()`, `values()` or `entries()` call without arguments on a
+    /// prelude `Map` or a std `Set` named by a `const` variable, `this` or a module `const`,
+    /// while no class in the program overrides the method.
+    pub(super) fn note_held_iter(&mut self, local: hir::LocalId, init: &ast::Expr, h: &hir::Expr) {
+        if !self.is_std_iterator(h.ty) {
+            return;
+        }
+        let ast::ExprKind::Call {
+            callee,
+            args,
+            optional: false,
+            ..
+        } = &init.kind
+        else {
+            return;
+        };
+        let ast::ExprKind::Member {
+            object,
+            prop,
+            optional: false,
+        } = &callee.kind
+        else {
+            return;
+        };
+        let H::Call { args: hargs, .. } = &h.kind else {
+            return;
+        };
+        let Some(recv) = hargs.first() else {
+            return;
+        };
+        let set = self.is_std_set(recv.ty);
+        if !args.is_empty() || !(set || self.is_prelude_map(recv.ty)) {
+            return;
+        }
+        if self.overridden(recv.ty, &prop.name) {
+            return;
+        }
+        let read = match (prop.name.as_str(), set) {
+            ("keys", _) | ("values", true) => velt_common::std_key!(map_key_at),
+            ("values", false) => velt_common::std_key!(map_value_at),
+            ("entries", _) => velt_common::std_key!(map_entry_at),
+            _ => return,
+        };
+        let Some(names) = self.fixed_map_name(object, recv) else {
+            return;
+        };
+        let held = HeldIter {
+            map: (**object).clone(),
+            names,
+            read,
+            hold: matches!(names, MapName::Global(_)),
+        };
+        self.f.held_iters.insert(local, held);
+    }
+
+    /// What the map expression `object` (checked: `recv`) of a held iterator's initializer names
+    /// when that is always the same map: a `const` variable, `this`, a module `const` the
+    /// module state keeps.
+    fn fixed_map_name(&mut self, object: &ast::Expr, recv: &hir::Expr) -> Option<MapName> {
+        let recv = peel(recv);
+        match (&object.kind, &recv.kind) {
+            (ast::ExprKind::Ident(_), H::Local(id, _)) => matches!(
+                self.local_kind(*id),
+                super::LocalKind::Const | super::LocalKind::Using
+            )
+            .then_some(MapName::Local(*id)),
+            (ast::ExprKind::This, H::Local(id, _)) => {
+                (self.local_kind(*id) == super::LocalKind::This).then_some(MapName::This)
+            }
+            (ast::ExprKind::Ident(_), H::Global(d)) => {
+                let (stored, mutable) = self.cx.global(*d).map(|g| (g.stored, g.mutable))?;
+                let kept = stored || crate::kept_consts::keep(self.cx, *d);
+                (!mutable && kept).then_some(MapName::Global(*d))
+            }
+            _ => None,
+        }
+    }
+
+    /// The held iterator (`note_held_iter`) a loop over `iter` (checked: `it`) walks on its map,
+    /// when `iter` names one and its map expression still names the same map here.
+    fn held_iter(&self, iter: &ast::Expr, it: &hir::Expr) -> Option<HeldIter> {
+        let ast::ExprKind::Ident(_) = &iter.kind else {
+            return None;
+        };
+        let H::Local(id, _) = &peel(it).kind else {
+            return None;
+        };
+        let held = self.f.held_iters.get(id)?;
+        let lasting = [ast::SYMBOL_ITERATOR, "next"];
+        if !self.is_std_iterator(it.ty) || lasting.iter().any(|m| self.overridden(it.ty, m)) {
+            return None;
+        }
+        // An inner declaration may shadow the map's name between the two.
+        let here = match &held.map.kind {
+            ast::ExprKind::Ident(n) => self.declared_local(&n.name),
+            _ => None,
+        };
+        let same = match held.names {
+            MapName::Local(l) => here == Some(l),
+            MapName::This => true,
+            MapName::Global(_) => here.is_none(),
+        };
+        same.then(|| held.clone())
     }
 
     /// The hidden local of a loop over a field (`o.inner.m`) is bound by reference to it
@@ -204,6 +346,38 @@ impl FnCx<'_, '_> {
     }
 }
 
+/// A held iterator a loop walks on its map directly (`FnCx::note_held_iter`).
+#[derive(Clone)]
+pub(crate) struct HeldIter {
+    /// The map expression of the iterator's initializer (`m`), evaluated again at the loop.
+    map: ast::Expr,
+    /// What `map` names, checked again at the loop.
+    names: MapName,
+    /// The cursor method reading each value.
+    read: &'static str,
+    /// The loop holds the map in a hidden local (a module `const`, as a loop over it does).
+    hold: bool,
+}
+
+/// What a held iterator's map expression names.
+#[derive(Clone, Copy, PartialEq)]
+enum MapName {
+    Local(hir::LocalId),
+    This,
+    Global(DefId),
+}
+
+/// `e` without the shares wrapped around a place.
+fn peel(e: &hir::Expr) -> &hir::Expr {
+    match &e.kind {
+        H::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
+            args,
+        } if args.len() == 1 => peel(&args[0]),
+        _ => e,
+    }
+}
+
 /// Can `e` be moved into the hidden local's initializer, where it is checked again: variables,
 /// `this`, literals, and fields (getters too), elements and calls (`ms[0]`, `g.m`, `f(x)!`) of
 /// those, without optional chains, spreads or functions? Every other source iterates an array.
@@ -240,6 +414,9 @@ struct CursorLoop<'e> {
     hold: String,
     /// Whether the loop uses `hold` (otherwise the map expression itself).
     held: bool,
+    /// A held iterator the loop walks on its map (module docs): its cursor is the iterator's,
+    /// and each step goes through the iterator's `[MAP_STEP]`.
+    step: Option<&'e ast::Expr>,
     map: &'e ast::Expr,
     /// The iterated expression: where the value reads point (a diagnostic about them is one
     /// about iterating the map).
@@ -256,6 +433,7 @@ impl<'e> CursorLoop<'e> {
             // velt_vir `FnLower::map_hold` recognizes the hidden map local by this name.
             hold: format!("<map@{}>", span.lo),
             held: true,
+            step: None,
             map,
             iter,
             span,
@@ -265,11 +443,11 @@ impl<'e> CursorLoop<'e> {
 
     /// The block of the module docs; `read` is the cursor method giving each value.
     fn desugar(&self, p: &ForOfParts<'_>, read: &str) -> ast::Block {
-        let cursor = self.var(
-            ast::VarKind::Let,
-            self.ident_pat(&self.cursor),
-            self.on_map(velt_common::std_key!(map_cursor), vec![]),
-        );
+        let start = match self.step {
+            Some(it) => self.call(it.clone(), velt_common::std_key!(map_cursor), vec![]),
+            None => self.on_map(velt_common::std_key!(map_cursor), vec![]),
+        };
+        let cursor = self.var(ast::VarKind::Let, self.ident_pat(&self.cursor), start);
         let value = ast::Expr {
             span: self.iter,
             ..self.on_map(read, vec![self.name()])
@@ -279,8 +457,12 @@ impl<'e> CursorLoop<'e> {
             kind: ast::StmtKind::Block(p.body.clone()),
             span: p.body.span,
         };
+        let mut cond = self.on_map(velt_common::std_key!(map_advance), vec![self.name()]);
+        if let Some(it) = self.step {
+            cond = self.call(it.clone(), velt_common::std_key!(map_step), vec![cond]);
+        }
         let mut lp = self.stmt(ast::StmtKind::While {
-            cond: self.on_map(velt_common::std_key!(map_advance), vec![self.name()]),
+            cond,
             body: self.block(vec![bind, body]),
         });
         if let Some(l) = p.label {
@@ -304,8 +486,13 @@ impl<'e> CursorLoop<'e> {
         } else {
             self.map.clone()
         };
+        self.call(map, method, args)
+    }
+
+    /// `object.method(args)`.
+    fn call(&self, object: ast::Expr, method: &str, args: Vec<ast::Expr>) -> ast::Expr {
         let callee = self.expr(ast::ExprKind::Member {
-            object: Box::new(map),
+            object: Box::new(object),
             prop: self.ident(method),
             optional: false,
         });
