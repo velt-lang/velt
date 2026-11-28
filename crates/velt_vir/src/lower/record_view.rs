@@ -443,7 +443,7 @@ impl FnLower<'_, '_> {
         self.assign(mirror, Rvalue::Use(Operand::Copy(fresh)));
     }
 
-    /// The key of the view of the source the `any` at `p` holds in the runtime's view table:
+    /// The key of the view of the source the `any` at `p` holds in std's table of views:
     /// the object's address with bit 0 set, or for a function its identity (fn_wrappers.rs
     /// `fn_root`, any_fn_props.rs): the environment of the function its wrappers lead to, given
     /// one when it has none (a declared function's value gets the runtime's identity for its
@@ -577,7 +577,7 @@ impl FnLower<'_, '_> {
 
     /// Before the record of the view type `ty` at `r` goes to another thread (moved: its only
     /// reference): a view becomes a plain record of its mirror, brought up to date first; its
-    /// entry leaves the runtime's table, its source is released and field 4 is 0. As in Node,
+    /// entry leaves the table of views, its source is released and field 4 is 0. As in Node,
     /// where what a worker gets is a structured clone. (A shared one is copied: clone glue.)
     pub(super) fn record_view_detach(&mut self, r: &Place, ty: TyId) {
         self.record_view_unview(r, ty, true);
