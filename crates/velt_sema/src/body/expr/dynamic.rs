@@ -88,8 +88,8 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// An `any` / `unknown` where a `never` is expected (also a `bigint`, which is `never`,
-    /// #1088): no value converts.
+    /// An `any` / `unknown` where a `never` is expected (also a `bigint` where velt/math's
+    /// `BigInt` isn't loaded, #1088): no value converts.
     fn dynamic_to_never(&mut self, h: hir::Expr) -> hir::Expr {
         let f = self.cx.display(h.ty);
         let mut d = Diagnostic::error(format!("an `{f}` value cannot be a `never`"), h.span)

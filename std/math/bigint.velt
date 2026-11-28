@@ -7,6 +7,7 @@
 // shifts the other way (`1n << -1n` is `0n`). `[Symbol.dispose]()` frees the block.
 
 import { BigIntError } from "velt/math/errors";
+import { INSPECT } from "velt/lang/hooks/keys";
 import { strByteAt, strByteLen } from "velt/lang/intrinsics";
 import { natAssign, natCmp, natOfWord, natUnfilled } from "velt/math/nat_add";
 import { natFromF64, natToF64 } from "velt/math/nat_bits";
@@ -53,7 +54,7 @@ function fits(ok: bool) {
 }
 
 /** An arbitrary-precision integer (JS `BigInt`); see the module comment. */
-export class BigInt {
+export class BigInt implements Comparable<BigInt> {
   // The number's block; never reassigned, so in-place operations don't modify the object.
   #handle: usize;
 
@@ -165,22 +166,10 @@ export class BigInt {
     return this.add(new BigInt(k));
   }
 
-  subInt(k: i64): BigInt {
-    return this.sub(new BigInt(k));
-  }
-
   mulInt(k: i64): BigInt {
     const out = this.clone();
     out.mulIntAssign(k);
     return out;
-  }
-
-  divInt(k: i64): BigInt {
-    return this.div(new BigInt(k));
-  }
-
-  remInt(k: i64): BigInt {
-    return this.rem(new BigInt(k));
   }
 
   /** `this << n` (a negative `n` shifts right). */
@@ -266,6 +255,11 @@ export class BigInt {
     limbsPut(g, b);
     limbsPut(h, a);
     signSet(h, signOf(g));
+  }
+
+  /** How `console.log` shows a bigint, as Node: its digits and `n` (`10n`). */
+  [INSPECT](): string {
+    return `${this.toString()}n`;
   }
 
   /** -1, 0 or 1 as this is less than, equal to or greater than `other`. */

@@ -18,9 +18,10 @@ use crate::hir::{DefId, Nothing, TyId, TyKind};
 use crate::types::collect_params;
 
 /// The JS `typeof` tags Velt supports, in the order used by diagnostics.
-pub(crate) const TYPEOF_TAGS: [&str; 7] = [
+pub(crate) const TYPEOF_TAGS: [&str; 8] = [
     "string",
     "number",
+    "bigint",
     "boolean",
     "symbol",
     "object",
@@ -177,6 +178,16 @@ impl Ctx<'_> {
 
     /// What JS `typeof` answers for a (non-null) value of type `t`: every number type is
     /// `"number"`, closures and overloaded functions' values `"function"`, classes / structs / arrays / maps / … `"object"`.
+    /// Is `t` velt/math's `BigInt`, which the type `bigint` names?
+    pub fn is_bigint_ty(&self, t: TyId) -> bool {
+        match self.ty.kind(t) {
+            TyKind::Adt(d, _) => self
+                .adt(*d)
+                .is_some_and(|a| a.qual_name == velt_common::std_item!(math_bigint, "BigInt")),
+            _ => false,
+        }
+    }
+
     pub fn typeof_tag(&self, t: TyId) -> &'static str {
         if let Some(base) = self.brand_base(t) {
             return self.typeof_tag(base);
@@ -187,6 +198,9 @@ impl Ctx<'_> {
             || self.is_overload_set(t)
         {
             return "function";
+        }
+        if self.is_bigint_ty(t) {
+            return "bigint";
         }
         match self.ty.kind(t) {
             TyKind::Int(_) | TyKind::Float(_) => "number",
