@@ -550,7 +550,8 @@ pub(super) fn demanded_for(present: ConstructSet) -> ConstructSet {
         | Construct::ErrorMessage.bit()
         | Construct::CharCode.bit()
         | Construct::DynamicNumber.bit()
-        | Construct::DeepEq.bit();
+        | Construct::DeepEq.bit()
+        | Construct::View.bit();
     let (text, write) = (Construct::TextFloat.bit(), Construct::WriteFloat.bit());
     let own = alone | text | write;
     let integer = match present & !own {
@@ -696,6 +697,9 @@ pub(super) fn note_program_code(
 ) {
     cx.lazy.live.texts.extend(&w.texts[first_text..]);
     note_program_dyn(cx, &w.into_any[into_any..]);
+    if may_view(cx, &w.conversions[conversions..], &w.into_any[into_any..]) {
+        cx.lazy.live.present |= Construct::View.bit();
+    }
     if !cx.lazy.record_hooks {
         super::super::record_conversions::note_user_conversions(
             cx,
@@ -704,6 +708,30 @@ pub(super) fn note_program_code(
             &w.into_any[into_any..],
         );
     }
+}
+
+/// May the program's own code with these conversions of an `any` and these `(value, dynamic)`
+/// types put into one make a view ([`Construct::View`])? Lowering makes an array or record view
+/// only where the program's own code converts an `any` (velt_vir `array_view.rs`
+/// `note_array_view`, `record_view.rs` `note_record_view`): explicitly (`AnyTo`), or in the glue
+/// of what it puts into one, a member written or a method called through the `any` converting its
+/// value or arguments. A scalar put into an `any` has no such glue.
+fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
+    let scalar = |t: TyId| {
+        matches!(
+            cx.ty.kind(t),
+            TyKind::Int(_)
+                | TyKind::Float(_)
+                | TyKind::Bool
+                | TyKind::Str
+                | TyKind::Unit
+                | TyKind::Never
+                | TyKind::Symbol
+                | TyKind::Literal(_)
+        )
+    };
+    !conversions.is_empty()
+        || (into_any.iter()).any(|&(v, d)| cx.dynamic(d).is_some() && !scalar(v))
 }
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
