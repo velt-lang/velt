@@ -199,7 +199,6 @@ impl Dev {
             .map_err(|log| format!("no `{line}` on stdout:\n{log}"))
     }
 
-    /// The port from the program's latest `listening on ...<port>` line.
     /// Wait for a stdout line starting with `prefix`; the rest of the latest such line.
     #[allow(dead_code)]
     pub fn stdout_after(&self, prefix: &str) -> Result<String, String> {
@@ -217,6 +216,7 @@ impl Dev {
         Ok(rest.unwrap_or_default())
     }
 
+    /// The port from the program's latest `listening on ...<port>` line.
     pub fn port(&self) -> Result<u16, String> {
         let mut port = None;
         self.wait(|log| {
