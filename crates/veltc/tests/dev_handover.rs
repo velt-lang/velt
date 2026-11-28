@@ -2,13 +2,16 @@
 //! and the program's, which is std's (std/dev/handover_posix.velt, handover_win32.velt): a built
 //! program under `VELT_DEV_SOCKET` serves the socket the supervisor bound, a connection made before
 //! the program started waits in its backlog and is accepted, an `err` reply fails the `listen`
-//! with its message, and a channel nobody serves fails it as "cannot reach the supervisor".
+//! with its message, and a channel nobody serves fails it as "cannot reach the supervisor". On
+//! Linux the program's sockets (the channel's and the listener received) are close-on-exec, so a
+//! child it spawns holds neither.
 
 use std::io::Read;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use no_window::command;
 use veltc::dev::handover::{self, Request, Server};
@@ -25,13 +28,13 @@ async function main() {
   const s = await l.accept();
   console.log("accepted");
   s.close();
-  l.close();
   try {
     await listen("127.0.0.1:1");
     console.log("listened on the refused address");
   } catch (e) {
     console.log(`refused: ${e.message}`);
   }
+  l.close();
 }
 "#;
 
@@ -55,14 +58,68 @@ fn build(dir: &Path) -> PathBuf {
     exe
 }
 
-/// Runs `exe` with `VELT_DEV_SOCKET=socket` and gives its output (stdout, then stderr).
+/// How long the program may run: a regression that leaves it (or the test's supervisor) waiting
+/// fails the test with what it printed, instead of hanging it.
+const LIMIT: Duration = Duration::from_secs(60);
+
+/// Runs `exe` with `VELT_DEV_SOCKET=socket` and gives its output (stdout, then stderr); killed
+/// after [`LIMIT`].
 fn run(exe: &Path, socket: &std::ffi::OsStr) -> (String, String) {
-    let o = command(exe)
+    let mut child = command(exe)
         .env("VELT_DEV_SOCKET", socket)
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .unwrap();
-    let text = |b: &[u8]| String::from_utf8_lossy(b).replace("\r\n", "\n");
-    (text(&o.stdout), text(&o.stderr))
+    let drain = |mut r: Box<dyn Read + Send>| {
+        thread::spawn(move || {
+            let mut b = vec![];
+            let _ = r.read_to_end(&mut b);
+            String::from_utf8_lossy(&b).replace("\r\n", "\n")
+        })
+    };
+    let out = drain(Box::new(child.stdout.take().unwrap()));
+    let err = drain(Box::new(child.stderr.take().unwrap()));
+    let deadline = Instant::now() + LIMIT;
+    let mut timed_out = false;
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            timed_out = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let (out, err) = (out.join().unwrap(), err.join().unwrap());
+    assert!(!timed_out, "still running after {LIMIT:?}:\n{out}{err}");
+    (out, err)
+}
+
+/// The socket descriptors of process `pid` that are not close-on-exec (Linux: `/proc`), as
+/// `<fd>: <flags>` (octal, as fdinfo gives them).
+#[cfg(target_os = "linux")]
+fn inherited_sockets(pid: u32) -> Vec<String> {
+    let mut found = vec![];
+    for entry in std::fs::read_dir(format!("/proc/{pid}/fd")).unwrap() {
+        let fd = entry.unwrap().file_name().to_string_lossy().into_owned();
+        let link = std::fs::read_link(format!("/proc/{pid}/fd/{fd}")).unwrap_or_default();
+        if !link.to_string_lossy().starts_with("socket:") {
+            continue;
+        }
+        let info = std::fs::read_to_string(format!("/proc/{pid}/fdinfo/{fd}")).unwrap_or_default();
+        let flags = info
+            .lines()
+            .find_map(|l| l.strip_prefix("flags:"))
+            .map(|f| f.trim().to_string())
+            .unwrap_or_default();
+        // `O_CLOEXEC` is 02000000.
+        if u32::from_str_radix(&flags, 8).is_ok_and(|f| f & 0o2000000 == 0) {
+            found.push(format!("{fd}: {flags}"));
+        }
+    }
+    found
 }
 
 #[test]
@@ -77,8 +134,14 @@ fn a_program_serves_the_socket_the_supervisor_hands_over() {
     let socket = server.name().to_os_string();
     let supervisor = thread::spawn(move || {
         let mut asked = vec![];
+        #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+        let mut inherited: Vec<String> = vec![];
         for _ in 0..2 {
             let stream = server.accept().unwrap();
+            // While the program waits for the reply: its channel socket, and at the second
+            // request the listener it received at the first, are close-on-exec.
+            #[cfg(target_os = "linux")]
+            inherited.extend(inherited_sockets(handover::peer_pid(&stream).unwrap()));
             match handover::read_request(&stream).unwrap() {
                 Request::Listen(addr) if addr == REFUSED => {
                     handover::reply_err(&stream, REFUSAL).unwrap();
@@ -91,7 +154,7 @@ fn a_program_serves_the_socket_the_supervisor_hands_over() {
                 other => panic!("unexpected request {other:?}"),
             }
         }
-        asked
+        (asked, inherited)
     });
     let (out, err) = run(&exe, &socket);
     assert_eq!(
@@ -99,7 +162,9 @@ fn a_program_serves_the_socket_the_supervisor_hands_over() {
         format!("port {port}\naccepted\nrefused: {REFUSAL}\n"),
         "{err}"
     );
-    assert_eq!(supervisor.join().unwrap(), ["127.0.0.1:0", REFUSED]);
+    let (asked, inherited) = supervisor.join().unwrap();
+    assert_eq!(asked, ["127.0.0.1:0", REFUSED]);
+    assert!(inherited.is_empty(), "a child would inherit: {inherited:?}");
     // The program's end closed the connection it accepted.
     early
         .set_read_timeout(Some(Duration::from_secs(30)))
