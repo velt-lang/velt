@@ -10,3 +10,6 @@ c
 in named
 dispose d
 hello d
+in letNamed
+dispose e
+hello e

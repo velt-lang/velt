@@ -49,6 +49,15 @@ function named() {
   });
 }
 
+function letNamed() {
+  return using(new Sub("e"), (m) => {
+    let s = m;
+    const text = s.hello();
+    console.log("in letNamed");
+    return text;
+  });
+}
+
 function parts() {
   return using(new Base("c"), (m) => {
     const [{ name }] = [m];
@@ -62,3 +71,4 @@ console.log(called());
 console.log(tested());
 console.log(parts());
 console.log(named());
+console.log(letNamed());

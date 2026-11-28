@@ -39,6 +39,15 @@ function named(): string {
   return text;
 }
 
+// A `let` the function never assigns is another name too.
+function letNamed(): string {
+  using m: Base = new Sub("e");
+  let s = m as Sub;
+  const text = s.hello();
+  console.log("in letNamed");
+  return text;
+}
+
 function parts(): string {
   using m = new Base("c");
   const [{ name }] = [m];
@@ -52,4 +61,5 @@ function main() {
   console.log(tested());
   console.log(parts());
   console.log(named());
+  console.log(letNamed());
 }
