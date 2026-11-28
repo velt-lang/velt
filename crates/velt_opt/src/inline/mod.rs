@@ -23,9 +23,11 @@
 //! visited bottom-up, so spent first come, first served, the first ones (deep library code, glue)
 //! could spend it all before a program's own code, nearer the top, got a turn (#2753). So a round
 //! whose calls could want more than is left sets aside for each of the program's own functions
-//! what it wants (`wants`: the calls in its body that would be charged, of callees up to
-//! `SHARE_COST`, each at the size it will have when the caller is visited, with what its own
-//! visit inlines; a bigger callee is more often a slow path than a hot loop's step), and when they
+//! what it wants (`wants`: the calls in its body that would be charged, of the program's own
+//! callees and of the library's up to `SHARE_COST`, each at the size it will have when the caller
+//! is visited, with what its own visit inlines; a bigger library callee is more often a slow path
+//! than a hot loop's step, while a program's own function that its loop calls is the step it
+//! wrote: unionfind's `union`, 359 with its path compression), and when they
 //! want more than is left, no more than a level set so that what is set aside adds up to it (a
 //! max-min fair share, `Budget::share`). A caller may spend what is set aside for it and whatever no caller
 //! still to come has set aside, so what one leaves unspent goes to the next: a hot loop that wants
@@ -100,8 +102,8 @@ const LOOP_COST: u64 = 1_000;
 /// `Number` (910), a regex test (502) or `RegExp.execAt` (358). On the generated 3k-line
 /// application of #2707, clang retires 10.8% fewer instructions (76.3 G to 68.1 G).
 const NESTED_LOOP_COST: u64 = 350;
-/// Calls of callees at most this big are what a function's share of the budget is set aside for
-/// ([`wants`]): a hot loop's steps (`Map.get` with its lookup, 123; a module's state, 78), not a
+/// Calls of the library's callees at most this big are what a function's share of the budget is
+/// set aside for, with those of the program's own at any size ([`wants`]): a hot loop's steps (`Map.get` with its lookup, 123; a module's state, 78), not a
 /// slow path such as `Map.set`'s grow path (929), whose call in the loop competes first come,
 /// first served as before. Set aside for, it made `bench/structs/mapkey_flat` run 3% slower.
 const SHARE_COST: u64 = 350;
@@ -253,28 +255,7 @@ fn level(wants: &[u64], pool: u64) -> Option<u64> {
 /// Inline call sites across the program; returns whether anything was inlined. Into the functions
 /// `served` names too, but their bodies get no pass after it (`crate::optimize_served`).
 pub(crate) fn run(program: &mut Program, budget: &mut Budget, served: crate::Served) -> bool {
-    let graph = CallGraph::of(program);
-    let mut scc_of = vec![0usize; program.funcs.len()];
-    let sccs = graph.sccs_bottom_up();
-    for (i, scc) in sccs.iter().enumerate() {
-        for f in scc {
-            scc_of[f.0 as usize] = i;
-        }
-    }
-    let calls_itself: Vec<bool> = (0..program.funcs.len())
-        .map(|f| graph.callees[f].contains(&FuncId(f as u32)))
-        .collect();
-    let recursive = (0..program.funcs.len())
-        .map(|f| sccs[scc_of[f]].len() > 1 || calls_itself[f])
-        .collect();
-    let mut state = State {
-        loops: vec![],
-        recursive,
-        calls_itself,
-        scc_of,
-        call_sites: graph.call_sites.clone(),
-        address_taken: graph.address_taken,
-    };
+    let (mut state, sccs) = round(program);
     let wants = wants(program, &mut state, budget, &sccs);
     budget.share(wants);
     let mut changed = false;
@@ -300,6 +281,33 @@ pub(crate) fn run(program: &mut Program, budget: &mut Budget, served: crate::Ser
         }
     }
     changed
+}
+
+/// A round's view of the call graph: its state for [`decide`], and the SCCs bottom-up.
+fn round(program: &Program) -> (State, Vec<Vec<FuncId>>) {
+    let graph = CallGraph::of(program);
+    let mut scc_of = vec![0usize; program.funcs.len()];
+    let sccs = graph.sccs_bottom_up();
+    for (i, scc) in sccs.iter().enumerate() {
+        for f in scc {
+            scc_of[f.0 as usize] = i;
+        }
+    }
+    let calls_itself: Vec<bool> = (0..program.funcs.len())
+        .map(|f| graph.callees[f].contains(&FuncId(f as u32)))
+        .collect();
+    let recursive = (0..program.funcs.len())
+        .map(|f| sccs[scc_of[f]].len() > 1 || calls_itself[f])
+        .collect();
+    let state = State {
+        loops: vec![],
+        recursive,
+        calls_itself,
+        scc_of,
+        call_sites: graph.call_sites.clone(),
+        address_taken: graph.address_taken,
+    };
+    (state, sccs)
 }
 
 struct State {
@@ -337,6 +345,9 @@ struct Site<'a> {
     room: u64,
     /// The callee's size: its [`cost`], or in [`wants`] the size it will have by then.
     size: u64,
+    /// In [`wants`], whether the callee will be a leaf by then ([`is_leaf`] once its own visit
+    /// has inlined its calls); `None`: as its body is now.
+    leaf: Option<bool>,
 }
 
 fn decide(
@@ -401,7 +412,7 @@ fn decide(
         NESTED_LOOP_COST
     } else if site.in_loop {
         LOOP_COST
-    } else if size > SMALL_COST && is_leaf(program, target) {
+    } else if size > SMALL_COST && site.leaf.unwrap_or_else(|| is_leaf(program, target)) {
         LEAF_COST
     } else {
         SMALL_COST
@@ -417,12 +428,20 @@ fn decide(
 /// that holds the hot loop, which then runs 1% more instructions. Whether functions doing math
 /// should be leaves is a decision of its own, to measure separately.
 fn is_leaf(program: &Program, func: &Function) -> bool {
+    leaf_unless(program, func, |_| false)
+}
+
+/// [`is_leaf`], where a call of a function that returns is no obstacle when `goes(block)`: in
+/// [`wants`], a call its visit inlines, of a callee that is a leaf by then.
+fn leaf_unless(program: &Program, func: &Function, goes: impl Fn(usize) -> bool) -> bool {
     let math = (func.blocks.iter().flat_map(|b| &b.stmts))
         .any(|s| matches!(s, Stmt::Assign(_, Rvalue::Intrinsic(..))));
     !math
-        && func.blocks.iter().all(|b| match &b.term {
+        && func.blocks.iter().enumerate().all(|(bi, b)| match &b.term {
             Terminator::Call { callee, .. } => match callee {
-                Callee::Func(f) => program.funcs.get(f.0 as usize).is_some_and(never_returns),
+                Callee::Func(f) => {
+                    program.funcs.get(f.0 as usize).is_some_and(never_returns) || goes(bi)
+                }
                 Callee::Extern(e) => program
                     .externs
                     .get(e.0 as usize)
@@ -511,6 +530,7 @@ fn inline_into(
             from: &from[here],
             room: budget.room(),
             size,
+            leaf: None,
         };
         let Some(decision) = decide(state, program, callee, &site, budget) else {
             continue;
@@ -591,10 +611,13 @@ fn passes_static(func: &Function, args: &[Operand]) -> bool {
 }
 
 /// Per function of the program's own (not [`library`]), what this round would charge it with the
-/// budget unlimited: the sizes of the calls in its body that [`decide`] charges for, of callees up
-/// to `SHARE_COST`. Callers are visited bottom-up, so a callee has grown by then: it counts at its
-/// size plus what its own visit would inline (`Map.get` with its lookup), else a hot loop's share
-/// falls short of the call it was set aside for. All zero, which spares the work, when an estimate
+/// budget unlimited: the sizes of the calls in its body that [`decide`] charges for, of the
+/// program's own callees and of the library's up to `SHARE_COST`. Callers are visited bottom-up,
+/// so a callee has changed by then, and is taken as it will be: at its size plus what its own visit
+/// inlines (`Map.get` with its lookup) and what splicing that adds ([`splice::added`]: argument
+/// and return assignments), and a leaf when its visit inlines its only calls (a node reader
+/// calling a helper), else a hot loop's share falls short of the calls it was set aside for: one
+/// call of `union` in the second loop of unionfind's `chain`, 12 short. All zero, which spares the work, when an estimate
 /// says the round's calls fit what is left: every function's calls (the library's too) of callees
 /// up to `SHARE_COST`, at their size when the round starts, though a grown callee counts more here.
 /// Not a bound: one called once may become free, and an inlined body's calls aren't counted.
@@ -615,6 +638,11 @@ fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<Func
     let mut wants = vec![0; n];
     // Per function, its size once visited.
     let mut grown: Vec<u64> = program.funcs.iter().map(cost).collect();
+    // Per function, whether it is a leaf once visited (a reader whose only call, of a helper,
+    // its visit inlines): what `decide` will see when its callers are visited.
+    let mut leaf: Vec<bool> = (program.funcs.iter())
+        .map(|f| is_leaf(program, f))
+        .collect();
     for &caller in sccs.iter().flatten() {
         let fi = caller.0 as usize;
         let func = &program.funcs[fi];
@@ -623,6 +651,8 @@ fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<Func
         };
         let caller_cost = cost(func);
         let (mut want, mut growth) = (0, 0);
+        // The blocks whose call its visit inlines, of a callee that is a leaf by then.
+        let mut goes: Vec<usize> = vec![];
         for (callee, bi) in calls(program, func) {
             let site = Site {
                 caller,
@@ -633,19 +663,27 @@ fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<Func
                 from: &[],
                 room: u64::MAX,
                 size: grown[callee.0 as usize],
+                leaf: Some(leaf[callee.0 as usize]),
             };
-            match decide(state, program, callee, &site, budget) {
+            let target = &program.funcs[callee.0 as usize];
+            let spliced = || splice::added(&program.aggs, func, bi, target);
+            let decision = decide(state, program, callee, &site, budget);
+            if decision.is_some() && leaf[callee.0 as usize] {
+                goes.push(bi);
+            }
+            match decision {
                 Some(Decision::Charged(size)) => {
-                    if size <= SHARE_COST {
+                    if size <= SHARE_COST || !library(target) {
                         want += size;
                     }
-                    growth += size;
+                    growth += size + spliced();
                 }
-                Some(Decision::Free) => growth += site.size,
+                Some(Decision::Free) => growth += site.size + spliced(),
                 None => {}
             }
         }
         grown[fi] += growth;
+        leaf[fi] = leaf_unless(program, func, |bi| goes.contains(&bi));
         if !library(func) {
             wants[fi] = want;
         }
