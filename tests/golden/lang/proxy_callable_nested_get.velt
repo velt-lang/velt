@@ -1,0 +1,24 @@
+// `p.call` / `p.apply` of a proxy without a `get` trap (a trapless one, or one with only an
+// `apply` trap) over a proxy with one read `call` / `apply` through the inner `get` trap, as
+// JavaScript's `[[Get]]` forwards the read, then call the outer proxy (#3978). (Node's `bind`
+// also reads `length` and `name`; its reads are left out of the log here.) The Node twin is
+// proxy_callable_nested_get.mjs.
+const seen: string[] = [];
+const fn = function (this: any, x: number) { return (this === undefined || this === null ? "-" : this.name) + x; };
+const inner: any = new Proxy(fn, {
+  get(t: any, k: any, r: any): any {
+    seen.push("in:" + String(k));
+    return Reflect.get(t, k, r);
+  },
+});
+const o: any = { name: "o" };
+const plain: any = new Proxy(inner, {});
+console.log(plain.call(o, 1), plain.apply(o, [2]));
+const traced: any = new Proxy(inner, {
+  apply(t: any, th: any, a: any[]): any {
+    return "outer " + a.join(",");
+  },
+});
+console.log(traced.call(o, 4), traced.apply(o, [5]));
+console.log(seen.join(","));
+console.log(plain.bind(o)(3), traced.bind(o, 6)(7));

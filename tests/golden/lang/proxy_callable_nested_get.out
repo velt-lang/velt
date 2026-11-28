@@ -1,0 +1,4 @@
+o1 o2
+outer 4 outer 5
+in:call,in:apply,in:call,in:apply
+o3 outer 6,7
