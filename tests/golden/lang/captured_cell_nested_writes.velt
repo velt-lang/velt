@@ -1,0 +1,88 @@
+// A `let` captured by a closure that only reads it, and written by a closure made inside that
+// one, is one variable: the inner closure captures its cell, not a copy of the value (#3973,
+// #3853). The Node twin is captured_cell_nested_writes.mjs.
+
+function attempt(f: () => string): void {
+  console.log(f());
+}
+
+function apply(xs: number[], r: (v: number) => number): number {
+  let s = 0;
+  for (const x of xs) {
+    s += r(x);
+  }
+  return s;
+}
+
+// #3973: a replacer closure inside a closure writes the captured `let`.
+function replacer(): void {
+  let once = 0;
+  attempt(() =>
+    JSON.stringify([1, 2], (k: string, v: JsonValue): JsonValue | undefined => {
+      once = once + 1;
+      return v;
+    }),
+  );
+  console.log(`replacer calls ${once}`);
+}
+
+// The middle closure reads the variable after the inner one wrote it.
+function readsAfter(): void {
+  let n = 10;
+  attempt(() => {
+    const s = apply([1, 2, 3], (v: number): number => {
+      n = n + v;
+      return v;
+    });
+    return `${s} ${n}`;
+  });
+  console.log(`after ${n}`);
+}
+
+// A boolean, two closure levels down, read after the outer call.
+function flag(): void {
+  let seen = false;
+  const outer = (): number =>
+    apply([4], (v: number): number => {
+      seen = true;
+      return v * 2;
+    });
+  console.log(`${outer()} ${seen}`);
+}
+
+// The middle closure writes it too, and a third level writes it again.
+function threeLevels(): void {
+  let total = 0;
+  attempt(() => {
+    total = total + 100;
+    apply([1], (v: number): number => {
+      apply([2, 3], (w: number): number => {
+        total = total + w;
+        return w;
+      });
+      total = total + v;
+      return v;
+    });
+    return `inside ${total}`;
+  });
+  console.log(`outside ${total}`);
+}
+
+// A string, written in the inner closure, read in the middle one and outside.
+function text(): void {
+  let log = "";
+  attempt(() => {
+    apply([1, 2], (v: number): number => {
+      log = log + `<${v}>`;
+      return v;
+    });
+    return `log ${log}`;
+  });
+  console.log(`end ${log}`);
+}
+
+replacer();
+readsAfter();
+flag();
+threeLevels();
+text();
