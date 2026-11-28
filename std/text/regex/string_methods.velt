@@ -60,8 +60,15 @@ export function matchAllRegExp(s: string, re: RegExp): RegExpMatch[] {
   return re[Symbol.matchAll](s);
 }
 
-/** `s.search(re)`: what the regex's `[Symbol.search]` returns, a class's own as it is. */
-export function searchRegExp(s: string, re: RegExp): number {
+/** `s.search(re)`: a position, as std's are, for a regex no class's own `[Symbol.search]` may
+ * answer for (the compiler knows, velt_sema `regex_overrides.rs`). */
+export function searchRegExp(s: string, re: RegExp): i64 {
+  return re[Symbol.search](s) as i64;
+}
+
+/** `s.search(re)` for a regex whose class may declare its own `[Symbol.search]`: what that
+ * returns, as it is. */
+export function searchRegExpValue(s: string, re: RegExp): number {
   return re[Symbol.search](s);
 }
 
