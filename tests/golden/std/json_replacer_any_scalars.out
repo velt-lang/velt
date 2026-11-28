@@ -1,0 +1,32 @@
+[{"id":1,"name":"kid","on":true,"tags":["a","b"],"at":{"x":1.5,"y":-2}},{"id":2,"name":"adult","on":false,"tags":[],"at":{"x":0,"y":3}}]
+:object 0:object id:number name:string on:boolean tags:object 0:string 1:string at:object x:number y:number 1:object id:number name:string on:boolean tags:object at:object x:number y:number
+[{"id":10,"name":"kid","on":true,"tags":["a","b"],"at":{"x":15,"y":-20}},{"id":20,"name":"adult","on":false,"tags":[],"at":{"x":0,"y":30}}]
+[{"id":1,"name":"KID","on":true,"tags":["A","B"],"at":{"x":1.5,"y":-2}},{"id":2,"name":"ADULT","on":false,"tags":[],"at":{"x":0,"y":3}}]
+[{"id":1,"on":true,"tags":["a","b"],"at":{"x":1.5,"y":-2}},{"id":2,"name":"adult","on":false,"tags":[],"at":{"x":0,"y":3}}]
+[{"id":1,"name":"kid","on":"yes","tags":["a","b"],"at":{"x":1.5,"y":-2}},{"id":2,"name":"adult","on":"no","tags":[],"at":{"x":0,"y":3}}]
+[
+ {
+  "id": 101,
+  "name": "kid",
+  "on": true,
+  "tags": [
+   "a",
+   "b"
+  ],
+  "at": {
+   "x": 1.5,
+   "y": -2
+  }
+ },
+ {
+  "id": 102,
+  "name": "adult",
+  "on": false,
+  "tags": [],
+  "at": {
+   "x": 0,
+   "y": 3
+  }
+ }
+]
+{"s":"string","n":"number","b":"boolean"}

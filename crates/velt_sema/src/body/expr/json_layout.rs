@@ -115,7 +115,34 @@ impl FnCx<'_, '_> {
                 Err(h) => return Err(self.json_replacer(h, a.span)),
             }
         }
+        // A `function (this: any, key, value)`, held as a `Function`: called with Node's holder.
+        let h = match self.json_replacer_of_function(h) {
+            Ok(w) => return Ok(w),
+            Err(h) => h,
+        };
         Err(self.json_replacer(h, a.span))
+    }
+
+    /// The replacer `h` of type `Function` (`function rep(this: any, k: string, v: any)`): the
+    /// prelude's `jsonReplacerOfFunction(h)`, a `JsonReplacer` that calls it with the object
+    /// holding the member as `this`, as Node does (#3943). `Err(h)` for any other value.
+    fn json_replacer_of_function(&mut self, h: hir::Expr) -> Result<hir::Expr, hir::Expr> {
+        if !matches!(self.cx.dynamic(h.ty), Some(Dynamic::Function)) {
+            return Err(h);
+        }
+        let Some(d) = self.cx.prelude_fn("jsonReplacerOfFunction") else {
+            return Err(h);
+        };
+        let Some((pty, wrapped)) = self.cx.try_fn(d).map(|f| (f.params[0].ty, f.ret)) else {
+            return Err(h);
+        };
+        let span = h.span;
+        let h = self.try_coerce(h, pty)?;
+        let kind = H::Call {
+            callee: Callee::Def(d, vec![]),
+            args: vec![h],
+        };
+        Ok(self.mk(kind, wrapped, span))
     }
 
     /// The replacer function `h` when it returns `any` or `unknown` (`(k: string, v: any): any`):
