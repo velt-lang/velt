@@ -211,4 +211,12 @@ pub const DELETED: &[&str] = &[
     // (std/lang/string/case_wide.velt over generated tables).
     "velt_rt_str_to_upper",
     "velt_rt_str_to_lower",
+    // #2196: the table of live views of objects and arrays (std/lang/hooks/views.velt).
+    "velt_rt_view_get",
+    "velt_rt_view_put",
+    "velt_rt_view_remove",
+    "velt_rt_array_view_get",
+    "velt_rt_array_view_put",
+    "velt_rt_array_view_remove",
+    "velt_rt_array_view_cold",
 ];

@@ -120,11 +120,18 @@ pub enum Construct {
     /// equality's cycle guard (std/lang/hooks/deep_eq.velt) where a value can hold itself.
     /// `deepEqual` and `toEqual` reach the guard through std's generated code (`hookCall`).
     DeepEq,
+    /// A construct that may make a view (typed proxies, record views, array views: velt_vir
+    /// `any_view.rs`, `record_view.rs`, `array_view.rs`): std's table of live views
+    /// (std/lang/hooks/views.velt), which a view's conversion, drop and transfer reach. Sema
+    /// sets it where live code has the `Proxy` class, the record conversion hooks, or a
+    /// conversion of an `any` its program's own code makes ([`Construct::View`]'s rule in
+    /// velt_sema `lazy_std/live_walk.rs`).
+    View,
 }
 
 impl Construct {
     /// Every construct, in bit order ([`ConstructSet`]).
-    pub const ALL: [Construct; 20] = [
+    pub const ALL: [Construct; 21] = [
         Construct::TextInt,
         Construct::TextUint,
         Construct::Format,
@@ -145,6 +152,7 @@ impl Construct {
         Construct::CharCode,
         Construct::DynamicNumber,
         Construct::DeepEq,
+        Construct::View,
     ];
 
     /// The construct as the ICE names it.
@@ -172,6 +180,7 @@ impl Construct {
             Construct::CharCode => "CharCode (strCharCodeAt: a code unit of a string)",
             Construct::DynamicNumber => "DynamicNumber (Number(s) of a string held as any)",
             Construct::DeepEq => "DeepEq (== on operands that may be aggregates)",
+            Construct::View => "View (a construct that may make a view)",
         }
     }
 
