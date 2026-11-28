@@ -64,8 +64,8 @@ impl FnLower<'_, '_> {
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(either, yes, no);
         self.switch_to(yes);
-        // The object's live view, if it has one (std's table, view_table.rs): a new reference to it,
-        // and the `any` released.
+        // The object's live view, if it has one (std's table, view_table.rs): a new reference to
+        // it, and the `any` released.
         let data = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(proj(p, Proj::Field(0)))));
         let live = Place::local(self.temp(Ty::Ptr));
         self.view_get(data.clone(), live.clone());
@@ -269,8 +269,8 @@ impl FnLower<'_, '_> {
     }
 
     /// In the drop of the class `d` object at `this` (the untagged pointer), before its fields
-    /// drop: a view of a `Proxy`, in a program with views, leaves the runtime's table of live
-    /// views (std's table, view_table.rs), read from the fields themselves (`#view`, `#target`).
+    /// drop: a view of a `Proxy`, in a program with views, leaves std's table of live views
+    /// (view_table.rs), keyed by what the fields themselves hold (`#view`, `#target`).
     pub(in crate::lower) fn proxy_unview(&mut self, this: Operand, d: DefId) {
         if self.cx.boxing.proxy_class != Some(d) || self.cx.view_fn().is_none() || !self.views_on()
         {
