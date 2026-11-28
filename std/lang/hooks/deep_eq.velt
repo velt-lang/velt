@@ -8,8 +8,11 @@
 // - Node 22's (`deepEqual`, `assertEq`: `util.isDeepStrictEqual`'s `handleCycles`): the first
 //   pair is remembered, then the second (a pair met again as the first is equal); from the third
 //   on, every object on the way, of both sides, is in one set, and a pair whose two objects are
-//   both in it already is equal. A pair compared takes its two objects out of the set again, as
-//   Node's does (one that was in it before included). Rings of two lengths are equal.
+//   both in it already is equal. Rings of two lengths are equal. One departure: a pair compared
+//   takes out of the set only the objects it added. Node's takes both out, one an outer pair put
+//   there included, so that object is new again further in, and on a shape like
+//   `a = {kids: [a, a]}` against `b = {kids: [b2, b]}`, `b2 = {kids: [b, b2]}` Node's recursion
+//   never ends (it overflows its stack); here it ends, and answers `true`.
 // - Vitest's (`toEqual`, and `==`): the pairs on the way, from the innermost out: a pair met again
 //   is equal, an object met again with another partner (a cycle on one side, rings of two
 //   lengths) is different.
@@ -166,6 +169,8 @@ const SET_MADE: u64 = 2;
  * other entry is the pair whose objects leave the set. */
 const END_TOP: u64 = 0;
 const END_SECOND: u64 = 1;
+/** In a pair's entry, the side whose object was in the set already: leaving keeps it there. */
+const KEPT: u64 = 2;
 
 /** Node's rule (`handleCycles`): 1 when the pair counts as equal, else 0 and the pair is being
  * compared. */
@@ -205,7 +210,9 @@ function nodeEnter(a: u64, b: u64): u8 {
   if (((withA | withB) & 1) == 0) {
     return 1;
   }
-  nodePush(p, a, b);
+  // Only the objects this pair added leave with it (module docs: where Node's rule recurses
+  // without end).
+  nodePush(p, (withA & 1) != 0 ? a : KEPT, (withB & 1) != 0 ? b : KEPT);
   return 0;
 }
 
@@ -219,8 +226,12 @@ function nodeLeave(): void {
   const y = load(at + 8);
   if (x != 0) {
     const set = load(p + N_SET) as usize;
-    setRemove(set, x);
-    setRemove(set, y);
+    if (x != KEPT) {
+      setRemove(set, x);
+    }
+    if (y != KEPT) {
+      setRemove(set, y);
+    }
   } else if (y == END_SECOND) {
     store(p + N_FLAGS, load(p + N_FLAGS) & ~DEEP);
   } else {

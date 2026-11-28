@@ -54,11 +54,11 @@ describe("deepEqEnter, Node's rule", () => {
     expect(deepEqEnter(b, a, true)).toBe(1);
     expect(deepEqEnter(d, b, true)).toBe(0);
     expect(deepEqEnter(d, a, true)).toBe(1);
-    // Leaving the pair takes both its objects out of the set, as Node does: `b` (on the way
-    // since the first pair) too, so `c` with `b` is compared, and leaving it takes out `c`.
+    // Leaving the pair takes out of the set only the object it added, `d`: `b` (on the way since
+    // the first pair) stays, so `c` with `b` is still equal, and `d` with `a` is compared again.
+    // (Node takes `b` out too, which on some shapes recurses without end: deep_eq.velt.)
     deepEqLeave(true);
-    expect(deepEqEnter(c, b, true)).toBe(0);
-    deepEqLeave(true);
+    expect(deepEqEnter(c, b, true)).toBe(1);
     expect(deepEqEnter(d, a, true)).toBe(0);
     expect(deepEqEnter(e, b, true)).toBe(0);
     deepEqLeave(true);
