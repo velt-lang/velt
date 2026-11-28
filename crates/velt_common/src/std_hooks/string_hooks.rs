@@ -93,15 +93,13 @@ macro_rules! with_string_hooks {
             /// Before std changes one of velt's two variables on WebAssembly: the first read of the
             /// arguments, which takes them from the environment without its lock, done.
             process_args_ready => lang_hooks_process_argv, "argsReady", sig(() -> void), prebuilt;
-            /// Before std changes one of velt's two variables on a native target: their values
-            /// kept for the first read of the arguments, which takes them in place of the
-            /// environment's.
-            process_args_pin => lang_hooks_process_argv, "argsPin", sig(() -> void), prebuilt;
-            /// Before std changes any other variable: no first read of the arguments runs until
-            /// `process_args_release`, and none reads them.
-            process_args_hold => lang_hooks_process_argv, "argsHold", sig(() -> void), prebuilt;
-            /// After that change: the first read may run.
-            process_args_release => lang_hooks_process_argv, "argsRelease", sig(() -> void), prebuilt;
+            /// Around a change of the environment by std on a native target (`step`): before a
+            /// change of any other variable no first read of the arguments runs (0) until after
+            /// it (1); before a change of one of velt's two variables (4, with bit 1 for
+            /// `VELT_ARGV` set, 2 for `VELT_SCRIPT`) their values, the strings, kept for the
+            /// first read, which takes them in place of the environment's. None reads them.
+            process_args_change => lang_hooks_process_argv, "argsChange",
+                sig((u32, &string, &string) -> void), prebuilt;
 
             // velt/lang/hooks/int_store: a `number` stored into an element of an integer array,
             // converted as a typed array stores it (#3182; `velt_sema` `element_store.rs` calls
