@@ -74,6 +74,13 @@ function protocol() {
     break;
   }
   console.log("rest", [...sv].join(","), sv.next().done);
+  const e = m.entries();
+  e.next();
+  e.next();
+  e.next();
+  const end = e.next().done;
+  m.set("d", 4);
+  console.log("done", end, e.next().done);
 }
 
 function tags() {
@@ -118,6 +125,17 @@ function conversions() {
   console.log(Array.from(m.values(), (x) => x * 10).join(","), [...m.entries()].length);
   const s = new Set([3, 1]);
   console.log(Array.from(s.entries()).join(";"), new Set(s.values()).size);
+  const pick = (e, i) => `${e[0]}${i}`;
+  const [first] = m;
+  const which = m.size > 1 ? m : copy;
+  const seen = [];
+  for (const [k, v] of which) {
+    seen.push(k + v);
+    if (k == "a") {
+      m.set("z", 26);
+    }
+  }
+  console.log(Array.from(m, pick).join(","), first[0], first[1], seen.join(","));
 }
 
 let calls = [];

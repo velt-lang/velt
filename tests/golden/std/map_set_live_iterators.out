@@ -13,6 +13,7 @@ then b
 true
 first 1
 rest 2,3 true
+done true true
 [object Map Iterator] [object Map Iterator] [object Map Iterator]
 [object Set Iterator] [object Set Iterator] [object Set Iterator]
 [object Map Iterator] [object Set Iterator]
@@ -127,5 +128,6 @@ rest 2,3 true
 2 3 2 {"a":1,"b":2}
 10,20 2
 3,3;1,1 2
+a0,b1,z2 a 1 a1,b2,z26
 a 11 keys values values
 a false b c true
