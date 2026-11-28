@@ -8,8 +8,8 @@
 // while another sets one reads the old or the new table, never a freed one. The one read without
 // it, of velt's variables when the program first reads its arguments (`getEnvOnce`), never runs
 // during a change: `setEnv` and `removeEnv` keep it out while they change the table
-// (`argsHold`), and a change of one of velt's two variables waits for it first (`argsReady`), so
-// the arguments are the ones velt passed. (C code that reads
+// (`argsHold`), and a change of one of velt's two variables keeps their values for it
+// (`argsPin`), so the arguments are the ones velt passed. (C code that reads
 // the environment outside velt/process, `localtime_r` reading `TZ` say, isn't covered, as for any
 // C library.)
 
@@ -72,12 +72,13 @@ function unlock() {
  * Before a change of variable `name`: the program's first read of its arguments, which takes
  * velt's variables without the lock (`getEnvOnce`), kept out until `afterChange` (by role:
  * std/lang/hooks/process_argv.velt `argsHold`, perhaps a prebuilt object's, which can't share
- * this lock). A change of one of velt's two variables waits for the read instead (`argsReady`),
- * so that the arguments are the ones velt passed; whether the read was kept out is the result.
+ * this lock). A change of one of velt's two variables keeps their values for that read instead
+ * (`argsPin`), which then takes nothing from the environment, so that the arguments are the
+ * ones velt passed; whether the read was kept out is the result. Neither reads the arguments.
  */
 function beforeChange(name: string): bool {
   if (passedName(name, false)) {
-    hookCall("process_args_ready");
+    hookCall("process_args_pin");
     return false;
   }
   hookCall("process_args_hold");
