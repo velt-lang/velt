@@ -3,6 +3,7 @@
 // any_raw.velt writes it, then its members, each at its own key. Writing that view reads the
 // value: what the walk needs of it later is kept then (reads.velt), so each member is read once.
 
+import { noInline } from "velt/lang/intrinsics";
 import { StringBuilder } from "velt/text/string_builder";
 import { JsonReads } from "velt/encoding/json/reads";
 import { holdsJsonValue, jsonPresent, recordOrder } from "velt/encoding/json/any";
@@ -114,16 +115,29 @@ function replaceAny(
     return jsonReplacedMembers(r, replacer, depth);
   }
   if (!through) {
-    // Nothing in it runs code or is cut: its members are walked as the view holds them, with
-    // `v` on the visit stack (a replacer that returns, for one of them, a value holding `v` makes
-    // a cycle, #3943).
-    const id = identity(v);
-    jsonWalkEnter(id);
-    const out = jsonReplacedMembers(view, replacer, depth);
-    jsonWalkLeave(id);
-    return out;
+    // Nothing in it runs code or is cut: its members are walked as the view holds them.
+    return replacedMembersOf(v, view, replacer, depth);
   }
   return replaceKept(v, t, view, replacer, depth, walkReads, from, end);
+}
+
+/**
+ * The members of `v` walked as its `view` holds them, with `v` on the visit stack: a replacer
+ * that returns, for one of them, a value holding `v` makes a cycle (#3943). Out of line, so
+ * that `replaceAny`'s frame, which the replacer's depth limit recurses through, stays as small.
+ */
+@noInline
+function replacedMembersOf(
+  v: any,
+  view: JsonValue,
+  replacer: JsonReplacer,
+  depth: i64,
+): JsonValue | undefined {
+  const id = identity(v);
+  jsonWalkEnter(id);
+  const out = jsonReplacedMembers(view, replacer, depth);
+  jsonWalkLeave(id);
+  return out;
 }
 
 // The largest integer every `f64` up to it holds exactly: 2^53.
