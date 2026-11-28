@@ -89,8 +89,10 @@ function loopback(sa: usize): bool {
   }
 }
 
-// A Unix socket address and a control message header, as on Linux (std/dev/handover_posix.velt;
-// Windows' channel is a named pipe, std/dev/handover_win32.velt, so nothing here uses them).
+/**
+ * A Unix socket address and a control message header, as on Linux (std/dev/handover_posix.velt;
+ * Windows' channel is a named pipe, std/dev/handover_win32.velt, so nothing here uses them).
+ */
 export const SUN_PATH_AT: usize = 2;
 export const SUN_PATH_MAX: usize = 108;
 export const CMSG_LEVEL: usize = 8;

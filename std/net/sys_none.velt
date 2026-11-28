@@ -24,9 +24,11 @@ export function familyOf(sa: usize): i32 {
 /** Before socket `fd` connects to `sa`: nothing here (a refused connect fails at once). */
 export function beforeConnect(fd: i32, sa: usize): void {}
 
-// A Unix socket address (`sockaddr_un`, velt dev's channel, std/dev/handover_posix.velt): a
-// `u16` family, then up to 108 bytes of path. `cmsghdr`: a `size_t` length, the level and type
-// `int`s, then the data.
+/**
+ * A Unix socket address (`sockaddr_un`, velt dev's channel, std/dev/handover_posix.velt): a
+ * `u16` family, then up to 108 bytes of path. `cmsghdr`: a `size_t` length, the level and type
+ * `int`s, then the data.
+ */
 export const SUN_PATH_AT: usize = 2;
 export const SUN_PATH_MAX: usize = 108;
 export const CMSG_LEVEL: usize = 8;
