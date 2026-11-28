@@ -283,17 +283,21 @@ fn arguments_are_read_once() {
     }
 }
 
-/// The arguments are read before the environment first changes (std/process/env_posix.velt,
-/// env_win32.velt and env_wasm.velt `argsReady`): the readers take velt's variables without the
-/// environment's lock, so std's `setEnv` and `removeEnv` finish that read first. A program that
-/// sets or removes the variables before it reads its arguments still sees its own. And once it
-/// has set or removed one, that variable is its own, read back as set, also by a child, as in
-/// Node.
+/// The arguments are read before velt's two variables first change (std/process/env_posix.velt,
+/// env_win32.velt and env_wasm.velt `beforeChange`): the readers take them without the
+/// environment's lock, so std's `setEnv` and `removeEnv` of one of them finish that read first,
+/// and a change of any other variable keeps the read out while it runs, then lets it run
+/// (`argsHold`, `argsRelease`: a hold left in place would leave the read below waiting). A
+/// program that sets or removes the variables before it reads its arguments still sees its own.
+/// And once it has set or removed one, that variable is its own, read back as set, also by a
+/// child, as in Node.
 const CHANGED_FIRST_PROGRAM: &str = r#"import { argv, envAll, removeEnv, setEnv } from "velt/process";
 import { execSync } from "velt/process/child";
 import { platform } from "velt/os";
 
 function main() {
+  setEnv("ROW_OTHER", "1");
+  removeEnv("ROW_OTHER");
   setEnv("VELT_ARGV", "5:other");
   removeEnv("VELT_SCRIPT");
   console.log(process.argv[1].endsWith("changed_first.velt"));

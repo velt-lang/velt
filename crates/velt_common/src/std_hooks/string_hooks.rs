@@ -90,9 +90,14 @@ macro_rules! with_string_hooks {
             process_arg_count => lang_hooks_process_argv, "argCount", sig((u32) -> u64), prebuilt;
             /// Argument `i` of the list `process_arg_count` counts; "" past the last.
             process_arg_at => lang_hooks_process_argv, "argAt", sig((u32, u64) -> string), prebuilt;
-            /// Before std changes the environment: the first read of the arguments, which takes
-            /// velt's variables from it without its lock, done.
+            /// Before std changes one of velt's two variables: the first read of the arguments,
+            /// which takes them from the environment without its lock, done.
             process_args_ready => lang_hooks_process_argv, "argsReady", sig(() -> void), prebuilt;
+            /// Before std changes any other variable: no first read of the arguments runs until
+            /// `process_args_release`, and none reads them.
+            process_args_hold => lang_hooks_process_argv, "argsHold", sig(() -> void), prebuilt;
+            /// After that change: the first read may run.
+            process_args_release => lang_hooks_process_argv, "argsRelease", sig(() -> void), prebuilt;
 
             // velt/lang/hooks/int_store: a `number` stored into an element of an integer array,
             // converted as a typed array stores it (#3182; `velt_sema` `element_store.rs` calls

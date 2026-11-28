@@ -3,7 +3,7 @@
 // the browser). The working directory is `#cwd-sys`' (std/process/cwd_wasm.velt).
 
 import { hookCall } from "velt/lang/intrinsics";
-import { ARGV_VAR, hiddenVar, ownVar, SCRIPT_VAR, withoutHidden } from "./env_hidden";
+import { ARGV_VAR, hiddenVar, ownVar, passedName, SCRIPT_VAR, withoutHidden } from "./env_hidden";
 
 declare function velt_rt_env_get(name: string, out: string): bool;
 declare function velt_rt_env_set(name: string, value: string);
@@ -30,19 +30,27 @@ export function getEnvRaw(name: string): string | undefined {
 }
 
 /**
- * Sets the variable `name`, after the program's first read of its arguments, which takes velt's
- * variables from the environment (std/lang/hooks/process_argv.velt `argsReady`); velt's two are
- * the program's own from then on (env_hidden.velt).
+ * Before a change of variable `name`: when it is one of velt's two, the program's first read of
+ * its arguments, which takes them from the environment, done (std/lang/hooks/process_argv.velt
+ * `argsReady`), so that the change doesn't change the arguments; velt's two are the program's
+ * own from then on (env_hidden.velt). Any other change reads none (one thread).
  */
+function beforeChange(name: string) {
+  if (passedName(name, false)) {
+    hookCall("process_args_ready");
+  }
+}
+
+/** Sets the variable `name` (`beforeChange`). */
 export function setEnv(name: string, value: string) {
-  hookCall("process_args_ready");
+  beforeChange(name);
   velt_rt_env_set(name, value);
   ownVar(name, false);
 }
 
 /** Removes the variable `name`, as `setEnv`. */
 export function removeEnv(name: string) {
-  hookCall("process_args_ready");
+  beforeChange(name);
   velt_rt_env_remove(name);
   ownVar(name, false);
 }

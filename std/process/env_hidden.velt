@@ -39,13 +39,22 @@ function bitOf(name: string, fold: bool): u32 {
   return namedBit(name, fold);
 }
 
-/** `bitOf` of a name as long as one of them. */
+/** `bitOf` of a name as long as one of them: one comparison, against the name of its length. */
 @noInline
 function namedBit(name: string, fold: bool): u32 {
-  if (strByteLen(name) === 11) {
-    return same(name, SCRIPT_C, fold) ? 1 : 0;
+  const script = strByteLen(name) === 11;
+  if (!same(name, script, fold)) {
+    return 0;
   }
-  return same(name, ARGV_C, fold) ? 2 : 0;
+  return script ? 1 : 2;
+}
+
+/**
+ * Whether `name` is one of velt's two variables, whoever set it last: a change of one waits for
+ * the program's first read of its arguments (std/lang/hooks/process_argv.velt `argsReady`).
+ */
+export function passedName(name: string, fold: bool): bool {
+  return bitOf(name, fold) !== 0;
 }
 
 /**
@@ -89,17 +98,17 @@ export function withoutHidden(pairs: string[], fold: bool): string[] {
 }
 
 /**
- * Whether the bytes of `a` are `b`'s before its NUL (upper-case ASCII, as long as `a`); `fold`: a
- * lower-case ASCII letter of `a` as its upper case.
+ * Whether the bytes of `a` are those of `SCRIPT_C` (`script`) or `ARGV_C` before its NUL
+ * (upper-case ASCII, as long as `a`); `fold`: a lower-case ASCII letter of `a` as its upper case.
  */
-function same(a: string, b: readonly u8[], fold: bool): bool {
+function same(a: string, script: bool, fold: bool): bool {
   const n = strByteLen(a);
   for (let i: usize = 0; i < n; i++) {
     let c = strByteAt(a, i as u64);
     if (fold && c >= 97 && c <= 122) {
       c -= 32;
     }
-    if (c !== b[i]) {
+    if (c !== (script ? SCRIPT_C[i] : ARGV_C[i])) {
       return false;
     }
   }

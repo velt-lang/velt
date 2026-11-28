@@ -15,8 +15,10 @@
 //
 // The first call reads both lists (`ready`), one thread at a time: another waits for it. The
 // readers take velt's variables from the environment without the environment's lock, which a
-// copy in the object could not share; std's changes of the environment call `argsReady` first
-// (std/process/env_posix.velt), so none runs during the read, and none comes after it.
+// copy in the object could not share. So std's changes of the environment (std/process/
+// env_posix.velt) keep the read out while they change it (`argsHold`, `argsRelease`), and a
+// change of one of velt's two variables waits for the read first (`argsReady`), so that the
+// arguments are the ones velt passed. Any other change reads no arguments.
 //
 // Each list is one block of the C library's (`keepArgs`: std/process/args_keep.velt), its address
 // in a static atomic; the browser's list, always `["", ""]`, needs none (std/process/args_none.velt).
@@ -29,7 +31,10 @@ import { outOfMemory } from "./heap";
 /** `process.argv`'s list (`argCount`'s `list`); any other picks `argv()`'s. */
 const NODE: u32 = 1;
 
-/** 0: not read yet, 1: being read, 2: both lists kept. */
+/**
+ * 0: not read yet, 1: being read, 2: both lists kept, 3: not read yet and held by a change of
+ * the environment (`argsHold`), which the read waits for.
+ */
 const STATE = new Atomic<u32>(0);
 
 /** The address of `argv()`'s list (`keepArgs`), once `STATE` is 2. */
@@ -45,22 +50,27 @@ function ready() {
   }
 }
 
-/** The first read: this thread's, or another's it waits for. */
+/** The first read: this thread's, or another's (or a change of the environment) it waits for. */
 @noInline
 function readOnce() {
-  if (STATE.compareExchange(0, 1, "acquire", "acquire") === 0) {
-    const all = keepArgs(readArgv());
-    const node = keepArgs(readNodeArgv());
-    if (all === 0 || node === 0) {
-      // The C library has no memory for them (or an argument is over 4 GiB: no OS passes one).
-      outOfMemory(0);
+  while (true) {
+    const s = STATE.compareExchange(0, 1, "acquire", "acquire");
+    if (s === 0) {
+      const all = keepArgs(readArgv());
+      const node = keepArgs(readNodeArgv());
+      if (all === 0 || node === 0) {
+        // The C library has no memory for them (or an argument is over 4 GiB: no OS passes one).
+        outOfMemory(0);
+      }
+      ARGV.store(all, "relaxed");
+      NODE_ARGV.store(node, "relaxed");
+      STATE.store(2, "release");
+      return;
     }
-    ARGV.store(all, "relaxed");
-    NODE_ARGV.store(node, "relaxed");
-    STATE.store(2, "release");
-    return;
-  }
-  while (STATE.load("acquire") !== 2) {
+    if (s === 2) {
+      return;
+    }
+    // Another thread reads them, or changes the environment, which takes microseconds.
     atomicSpinHint();
   }
 }
@@ -81,7 +91,31 @@ export function argAt(list: u32, i: u64): string {
   return keptArg(kept(list), i);
 }
 
-/** Before the environment changes (std/process/env_posix.velt): the first read done. */
+/**
+ * Before velt's two variables change (std/process/env_posix.velt): the first read done, so that
+ * the arguments are the ones velt passed.
+ */
 export function argsReady(): void {
   ready();
+}
+
+/**
+ * Before any other change of the environment: no first read runs until `argsRelease`, as the
+ * readers take velt's variables without the environment's lock. Waits for a read in progress;
+ * after the read, nothing to keep out.
+ */
+export function argsHold(): void {
+  while (true) {
+    const s = STATE.compareExchange(0, 3, "acquire", "acquire");
+    if (s === 0 || s === 2) {
+      return;
+    }
+    // A read, or another change of the environment, which takes microseconds.
+    atomicSpinHint();
+  }
+}
+
+/** After the change `argsHold` kept the read out for: the read may run. */
+export function argsRelease(): void {
+  STATE.compareExchange(3, 0, "release", "relaxed");
 }

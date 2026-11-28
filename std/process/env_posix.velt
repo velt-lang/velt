@@ -6,12 +6,15 @@
 // The C library's `getenv` takes no lock, and `setenv`/`unsetenv` may move the table it reads, so
 // velt/process takes one lock around every use of the environment: a variable read on one thread
 // while another sets one reads the old or the new table, never a freed one. The one read without
-// it, of velt's variables when the program first reads its arguments (`getEnvOnce`), comes before
-// every change: `setEnv` and `removeEnv` wait for it (`argsReady`). (C code that reads
+// it, of velt's variables when the program first reads its arguments (`getEnvOnce`), never runs
+// during a change: `setEnv` and `removeEnv` keep it out while they change the table
+// (`argsHold`), and a change of one of velt's two variables waits for it first (`argsReady`), so
+// the arguments are the ones velt passed. (C code that reads
 // the environment outside velt/process, `localtime_r` reading `TZ` say, isn't covered, as for any
 // C library.)
 
 import { hookCall, ptrFromAddress } from "velt/lang/intrinsics";
+import { passedName } from "./env_hidden";
 import { Ptr } from "velt/ffi/ptr";
 import { readCString } from "velt/ffi/read";
 import { strBytesOf } from "velt/ffi/str_bytes";
@@ -66,13 +69,26 @@ function unlock() {
 }
 
 /**
- * Before the environment changes: the program's first read of its arguments, which takes velt's
- * variables from it without the lock (`getEnvOnce`), done if it wasn't (by role:
- * std/lang/hooks/process_argv.velt `argsReady`, perhaps a prebuilt object's, which can't share
- * this lock).
+ * Before a change of variable `name`: the program's first read of its arguments, which takes
+ * velt's variables without the lock (`getEnvOnce`), kept out until `afterChange` (by role:
+ * std/lang/hooks/process_argv.velt `argsHold`, perhaps a prebuilt object's, which can't share
+ * this lock). A change of one of velt's two variables waits for the read instead (`argsReady`),
+ * so that the arguments are the ones velt passed; whether the read was kept out is the result.
  */
-function argsReady() {
-  hookCall("process_args_ready");
+function beforeChange(name: string): bool {
+  if (passedName(name, false)) {
+    hookCall("process_args_ready");
+    return false;
+  }
+  hookCall("process_args_hold");
+  return true;
+}
+
+/** After the change `beforeChange` kept the read out for (`held`): the read may run. */
+function afterChange(held: bool) {
+  if (held) {
+    hookCall("process_args_release");
+  }
 }
 
 /** Whether `name` can name a variable: not empty, no "=" or NUL. */
@@ -109,7 +125,7 @@ export function getEnv(name: string): string | undefined {
 /**
  * The variable whose NUL-terminated name is `name`, or undefined when it isn't set, read without
  * the lock: only for the program's first read of its arguments (std/process/args_read.velt),
- * which `setEnv` and `removeEnv` wait for (`argsReady`), so that nothing changes the table then.
+ * which `setEnv` and `removeEnv` keep out while they change the table (`beforeChange`).
  */
 export function getEnvOnce(name: readonly u8[]): string | undefined {
   // SAFETY: a NUL-terminated name; no change of the table runs during the first read (above).
@@ -125,13 +141,14 @@ export function setEnv(name: string, value: string) {
   }
   const n = cBytes(name);
   const v = cBytes(value);
-  argsReady();
+  const held = beforeChange(name);
   lock();
   // SAFETY: NUL-terminated name and value; the lock keeps every other use of the table out.
   unsafe {
     setenv(n, v, 1);
   }
   unlock();
+  afterChange(held);
 }
 
 /** Removes the variable `name`. */
@@ -140,13 +157,14 @@ export function removeEnv(name: string) {
     return;
   }
   const n = cBytes(name);
-  argsReady();
+  const held = beforeChange(name);
   lock();
   // SAFETY: as `setEnv`.
   unsafe {
     unsetenv(n);
   }
   unlock();
+  afterChange(held);
 }
 
 /**
