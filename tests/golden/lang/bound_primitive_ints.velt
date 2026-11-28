@@ -1,0 +1,17 @@
+// check: no leaks
+// A type parameter bounded by one of Velt's integer types has that type's methods and
+// operators (#4025), a literal next to it being one of that type; and `valueOf()` of an integer
+// is the integer.
+function show<T extends i64>(x: T): string {
+  return x.toString() + " " + (x + 1);
+}
+function twice<T extends i32>(x: T): i32 {
+  return x * 2;
+}
+function three<T extends i64>(x: T): boolean {
+  return x == 3 && -x < 0;
+}
+const i: i64 = 41;
+console.log(show(i), twice(4 as i32), three(3 as i64), three(4 as i64));
+const v: i64 = 7;
+console.log(v.valueOf() + 1);

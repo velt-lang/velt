@@ -53,6 +53,10 @@ impl FnCx<'_, '_> {
         };
         // A branded value has its primitive's (or its class's) methods.
         let recv = self.unbrand(recv);
+        // `x.valueOf()` of a primitive is the value itself, as in JS (#4025).
+        if prop.name == "valueOf" && args.is_empty() && self.primitive_value(recv.ty) {
+            return self.share_if_place(recv);
+        }
         if prop.name == "revive"
             && matches!(self.cx.ty.kind(recv.ty), TyKind::Adt(d, _) if self.cx.is_json_value(*d))
             && args
