@@ -8,13 +8,13 @@
 // while another sets one reads the old or the new table, never a freed one. The one read without
 // it, of velt's variables when the program first reads its arguments (`getEnvOnce`), never runs
 // during a change: `setEnv` and `removeEnv` keep it out while they change the table
-// (`argsHold`), and a change of one of velt's two variables keeps their values for it
-// (`argsPin`), so the arguments are the ones velt passed. (C code that reads
+// (`ARGS_HOLD`), and a change of one of velt's two variables keeps their values for it
+// (`ARGS_PIN`), so the arguments are the ones velt passed. (C code that reads
 // the environment outside velt/process, `localtime_r` reading `TZ` say, isn't covered, as for any
 // C library.)
 
 import { hookCall, ptrFromAddress } from "velt/lang/intrinsics";
-import { passedName } from "./env_hidden";
+import { ARGS_HOLD, ARGS_PIN, ARGS_RELEASE, ARGV_VAR, SCRIPT_VAR, passedName } from "./env_hidden";
 import { Ptr } from "velt/ffi/ptr";
 import { readCString } from "velt/ffi/read";
 import { strBytesOf } from "velt/ffi/str_bytes";
@@ -71,24 +71,29 @@ function unlock() {
 /**
  * Before a change of variable `name`: the program's first read of its arguments, which takes
  * velt's variables without the lock (`getEnvOnce`), kept out until `afterChange` (by role:
- * std/lang/hooks/process_argv.velt `argsHold`, perhaps a prebuilt object's, which can't share
- * this lock). A change of one of velt's two variables keeps their values for that read instead
- * (`argsPin`), which then takes nothing from the environment, so that the arguments are the
- * ones velt passed; whether the read was kept out is the result. Neither reads the arguments.
+ * std/lang/hooks/process_argv.velt `argsChange`, `ARGS_HOLD`, perhaps a prebuilt object's,
+ * which can't share this lock). A change of one of velt's two variables keeps their values, read
+ * here, for that read instead (`ARGS_PIN`), which then takes nothing from the environment, so
+ * that the arguments are the ones velt passed; whether the read was kept out is the result.
+ * Neither reads the arguments.
  */
 function beforeChange(name: string): bool {
   if (passedName(name, false)) {
-    hookCall("process_args_pin");
+    // Read here, under the lock, so that the hook module reads no variable for a change.
+    const argv = getEnv(ARGV_VAR);
+    const script = getEnv(SCRIPT_VAR);
+    const set: u32 = (argv === undefined ? 0 : 1) | (script === undefined ? 0 : 2);
+    hookCall("process_args_change", ARGS_PIN | set, argv ?? "", script ?? "");
     return false;
   }
-  hookCall("process_args_hold");
+  hookCall("process_args_change", ARGS_HOLD, "", "");
   return true;
 }
 
 /** After the change `beforeChange` kept the read out for (`held`): the read may run. */
 function afterChange(held: bool) {
   if (held) {
-    hookCall("process_args_release");
+    hookCall("process_args_change", ARGS_RELEASE, "", "");
   }
 }
 

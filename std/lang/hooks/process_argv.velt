@@ -7,8 +7,8 @@
 //
 // Prebuilt (velt_common `std_hooks/prebuilt.rs`): `velt cache warm` compiles this module once
 // into an object of the build cache, and a native program calls its entry points
-// (`velt_hook_argCount`, `velt_hook_argAt`, and before changes of the environment
-// `velt_hook_argsHold`, `velt_hook_argsRelease`, `velt_hook_argsPin`) without loading it, so the
+// (`velt_hook_argCount`, `velt_hook_argAt`, and around changes of the environment
+// `velt_hook_argsChange`) without loading it, so the
 // readers and the UTF-8 decoder are compiled once, not into every program that reads its
 // arguments. Only numbers and strings cross, so a list goes one argument at a time. The kept
 // lists and the state of the read (`STATE`, `ARGV`, `NODE_ARGV`) are this module's own (a private
@@ -17,8 +17,8 @@
 // The first call reads both lists (`ready`), one thread at a time: another waits for it. The
 // readers take velt's variables from the environment without the environment's lock, which a
 // copy in the object could not share. So std's changes of the environment (std/process/
-// env_posix.velt) keep the read out while they change it (`argsHold`, `argsRelease`), and the
-// first change of one of velt's two variables keeps their values from before it (`argsPin`),
+// env_posix.velt) keep the read out while they change it (`argsChange`'s `HOLD`, `RELEASE`), and
+// the first change of one of velt's two variables keeps their values from before it (`PIN`),
 // which the read takes then instead of the environment's, so that the arguments are the ones velt
 // passed. No change reads the arguments, and none loads their readers.
 //
@@ -36,13 +36,13 @@ const NODE: u32 = 1;
 
 /**
  * 0: not read yet, 1: being read, 2: both lists kept, 3: not read yet and held by a change of
- * the environment (`argsHold`, `argsPin`), which the read waits for, 4: not read yet, velt's
+ * the environment (`argsChange`), which the read waits for, 4: not read yet, velt's
  * variables kept (`PINNED`), which the read takes in place of the environment's.
  */
 const STATE = new Atomic<u32>(0);
 
 /**
- * Velt's two variables as they were before the program first changed one (`argsPin`): a block
+ * Velt's two variables as they were before the program first changed one (`argsChange`): a block
  * (`keepArgs`) of `VELT_ARGV`'s value, then `VELT_SCRIPT`'s, once `STATE` is 4.
  */
 const PINNED = new Atomic<usize>(0);
@@ -69,8 +69,8 @@ function readOnce() {
   while (true) {
     const s = STATE.compareExchange(0, 1, "acquire", "acquire");
     if (s === 0 || (s === 4 && STATE.compareExchange(4, 1, "acquire", "acquire") === 4)) {
-      // Velt's variables: the environment's (no change runs now: `argsHold`), or those kept from
-      // before the first change of one (`argsPin`), with no use of the environment.
+      // Velt's variables: the environment's (no change runs now: `argsChange`), or those kept from
+      // before the first change of one (`argsChange`), with no use of the environment.
       const argv = s === 0 ? passedVar(true) : pinned(1);
       const script = s === 0 ? passedVar(false) : pinned(2);
       const all = keepArgs(readArgv(argv));
@@ -108,7 +108,7 @@ export function argAt(list: u32, i: u64): string {
   return keptArg(kept(list), i);
 }
 
-/** Velt's variable of `bit` as kept by `argsPin` (1 `VELT_ARGV`, 2 `VELT_SCRIPT`). */
+/** Velt's variable of `bit` as kept by `argsChange` (1 `VELT_ARGV`, 2 `VELT_SCRIPT`). */
 function pinned(bit: u32): string | undefined {
   if ((PINNED_SET.load("relaxed") & bit) === 0) {
     return undefined;
@@ -125,54 +125,57 @@ export function argsReady(): void {
   ready();
 }
 
+/** `argsChange`'s `step`: before a change of any variable but velt's two. */
+const HOLD: u32 = 0;
+
+/** `argsChange`'s `step`: after that change. */
+const RELEASE: u32 = 1;
+
 /**
- * Before a change of one of velt's two variables (std/process/env_posix.velt, env_win32.velt):
- * their values kept for the first read, which takes them in place of the environment's, so that
- * the arguments are the ones velt passed, without reading the arguments now. Once kept or read,
- * nothing to do. Waits for a read in progress, or another change.
+ * `argsChange`'s `step`: before a change of one of velt's two variables, with bit 1 set when
+ * `VELT_ARGV` is (its value `argv`), bit 2 when `VELT_SCRIPT` is (`script`).
  */
-export function argsPin(): void {
+const PIN: u32 = 4;
+
+/**
+ * Around a change of the environment by std (std/process/env_posix.velt, env_win32.velt), one
+ * entry point for its three steps, which the change picks by `step`; none reads the arguments.
+ *
+ * - `HOLD`, before a change of any other variable (macOS and Linux): no first read runs until
+ *   `RELEASE`, as the readers take velt's variables without the environment's lock. Waits for a
+ *   read in progress; after the read, or once velt's variables are kept (`PIN`: the read takes
+ *   no variable from the environment then), nothing to keep out.
+ * - `RELEASE`, after that change: the read may run.
+ * - `PIN` with the set bits, before a change of one of velt's two variables: their values
+ *   (`argv`, `script`, read by the change under the environment's lock) kept for the first read,
+ *   which takes them in place of the environment's, so that the arguments are the ones velt
+ *   passed. Once kept or read, nothing to do. Waits for a read in progress, or another change.
+ *   The change reads the values, not this module, so that a program that only changes its
+ *   environment compiles none of the readers' access to it.
+ */
+export function argsChange(step: u32, argv: string, script: string): void {
+  if (step === RELEASE) {
+    STATE.compareExchange(3, 0, "release", "relaxed");
+    return;
+  }
   while (true) {
     const s = STATE.compareExchange(0, 3, "acquire", "acquire");
-    if (s === 0) {
+    if (s === 0 && step >= PIN) {
       // No read runs, and no change of the table but this thread's own, after this.
-      const argv = passedVar(true);
-      const script = passedVar(false);
-      const block = keepArgs([argv ?? "", script ?? ""]);
+      // Copies: the strings are the change's, borrowed (a prebuilt object's entry takes them so).
+      const block = keepArgs([`${argv}`, `${script}`]);
       if (block === 0) {
         outOfMemory(0);
       }
       PINNED.store(block, "relaxed");
-      PINNED_SET.store((argv === undefined ? 0 : 1) | (script === undefined ? 0 : 2), "relaxed");
+      PINNED_SET.store(step & 3, "relaxed");
       STATE.store(4, "release");
       return;
     }
-    if (s === 2 || s === 4) {
-      return;
-    }
-    // A read, or another change of the environment, which takes microseconds.
-    atomicSpinHint();
-  }
-}
-
-/**
- * Before any other change of the environment: no first read runs until `argsRelease`, as the
- * readers take velt's variables without the environment's lock. Waits for a read in progress;
- * after the read, or once velt's variables are kept (`argsPin`: the read takes no variable from
- * the environment then), nothing to keep out.
- */
-export function argsHold(): void {
-  while (true) {
-    const s = STATE.compareExchange(0, 3, "acquire", "acquire");
     if (s === 0 || s === 2 || s === 4) {
       return;
     }
     // A read, or another change of the environment, which takes microseconds.
     atomicSpinHint();
   }
-}
-
-/** After the change `argsHold` kept the read out for: the read may run. */
-export function argsRelease(): void {
-  STATE.compareExchange(3, 0, "release", "relaxed");
 }

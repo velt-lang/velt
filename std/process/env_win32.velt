@@ -5,7 +5,7 @@
 
 import { Ptr } from "velt/ffi/ptr";
 import { wideOf, wideText } from "velt/ffi/wide";
-import { hiddenVar, ownVar, passedName, withoutHidden } from "./env_hidden";
+import { ARGS_PIN, hiddenVar, ownVar, passedName, withoutHidden } from "./env_hidden";
 import { addressLoad, arraySetLen, arrayWithCapacity, hookCall } from "velt/lang/intrinsics";
 
 declare c("c") function GetEnvironmentVariableW(
@@ -91,12 +91,16 @@ function valueOf(n: readonly u16[]): string | undefined {
 /**
  * Before a change of variable `name`: when it is `VELT_SCRIPT` or `VELT_ARGV`, their values kept
  * for the program's first read of its arguments, which takes them in place of the environment's
- * (std/lang/hooks/process_argv.velt `argsPin`), so that the change doesn't change the arguments.
+ * (std/lang/hooks/process_argv.velt `argsChange`, `ARGS_PIN`), so that the change doesn't change the arguments.
  * Any other change needs nothing: Windows' own lock keeps the read and the change apart.
  */
 function beforeChange(name: string) {
   if (passedName(name, true)) {
-    hookCall("process_args_pin");
+    // Read here, so that the hook module reads no variable for a change.
+    const argv = passedVar(true);
+    const script = passedVar(false);
+    const set: u32 = (argv === undefined ? 0 : 1) | (script === undefined ? 0 : 2);
+    hookCall("process_args_change", ARGS_PIN | set, argv ?? "", script ?? "");
   }
 }
 
