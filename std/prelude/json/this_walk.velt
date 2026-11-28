@@ -6,7 +6,8 @@
 //   is what the walk reads next;
 // - then the member's own `toJSON(key)` runs, then the replacer, with the holder as `this`;
 // - an object's keys and an array's length are read when the walk enters it.
-// A value met again inside itself is Node's circular-structure `TypeError`; deeper than the
+// A value met again inside itself is Node's circular-structure `TypeError` (the walk's own set
+// of the values it is in, so a nested `JSON.stringify` doesn't see them); deeper than the
 // replacer's depth limit, its `RangeError`. Other replacers take the typed walks (replace_ops.velt).
 
 import { JsonValue } from "velt/prelude/json/json_value";
@@ -18,8 +19,6 @@ import {
   jsonReplacerDepth,
   jsonReplacerDepthNow,
   jsonReplacerDepthRestore,
-  jsonWalkEnter,
-  jsonWalkLeave,
 } from "velt/encoding/json/replace_ops";
 import { callToJSON, entryCount, entryName, entryValue, identity, typeOf } from "velt/reflect";
 import { endVisitsTo, visitDepth } from "velt/reflect/reflect";
@@ -36,7 +35,7 @@ function jsonStringifyThis(value: any, f: Function): string throws RangeError | 
     holder[""] = value;
     const w = new StringBuilder();
     const r = replaced(holder, "", value, f, 0);
-    if (!serializeValue(w, r, f, 0)) {
+    if (!serializeValue(w, r, f, [], 0)) {
       return jsonReplacedText(undefined);
     }
     return w.take();
@@ -72,6 +71,7 @@ function serializeValue(
   w: StringBuilder,
   v: any,
   f: Function,
+  seen: u64[],
   depth: i64,
 ): bool throws RangeError | TypeError {
   if (!jsonPresent(v)) {
@@ -92,12 +92,12 @@ function serializeValue(
   } else if (kind == "string") {
     appendJsonString(w, v as string);
   } else if (kind == "array" || kind == "tuple") {
-    serializeElements(w, v, f, depth);
+    serializeElements(w, v, f, seen, depth);
   } else if (kind == "map" || kind == "set" || t.name == "WeakMap" || t.name == "WeakSet") {
     // No enumerable own properties, as in Node.
     w.append("{}");
   } else if (kind == "object" || kind == "class" || kind == "struct" || kind == "record") {
-    serializeMembers(w, v, kind == "record" ? recordOrder(v) : null, f, depth);
+    serializeMembers(w, v, kind == "record" ? recordOrder(v) : null, f, seen, depth);
   } else if (anyIsPromise(v)) {
     w.append("{}");
   } else {
@@ -113,22 +113,24 @@ function serializeElements(
   w: StringBuilder,
   v: any,
   f: Function,
+  seen: u64[],
   depth: i64,
 ): void throws RangeError | TypeError {
-  const id = identity(v);
-  jsonWalkEnter(id);
+  const id = enter(v, seen);
   const n = entryCount(v);
   w.append("[");
   for (let i: i64 = 0; i < n; i++) {
     if (i > 0) {
       w.append(",");
     }
-    if (!serializeValue(w, replaced(v, `${i}`, entryValue(v, i), f, depth + 1), f, depth + 1)) {
+    if (
+      !serializeValue(w, replaced(v, `${i}`, entryValue(v, i), f, depth + 1), f, seen, depth + 1)
+    ) {
       w.append("null");
     }
   }
   w.append("]");
-  jsonWalkLeave(id);
+  leave(id, seen);
 }
 
 // The members of the object `v` (in `order`, for a record), each replaced with `v` as its holder
@@ -139,10 +141,10 @@ function serializeMembers(
   v: any,
   order: i64[] | null,
   f: Function,
+  seen: u64[],
   depth: i64,
 ): void throws RangeError | TypeError {
-  const id = identity(v);
-  jsonWalkEnter(id);
+  const id = enter(v, seen);
   const n = entryCount(v);
   if (n < 0) {
     unsupported();
@@ -166,10 +168,10 @@ function serializeMembers(
     first = false;
     appendJsonString(w, names[k]);
     w.append(":");
-    serializeValue(w, r, f, depth + 1);
+    serializeValue(w, r, f, seen, depth + 1);
   }
   w.append("}");
-  jsonWalkLeave(id);
+  leave(id, seen);
 }
 
 // A number as its type writes it: an integer exactly, a float as JavaScript does (`null` when
@@ -181,5 +183,26 @@ function writeNumber(w: StringBuilder, v: any, repr: string): void {
     appendJsonUint(w, v as u64);
   } else {
     w.appendInt(v as i64);
+  }
+}
+
+// Starts walking the members of `v`: Node's circular-structure `TypeError` when it is being
+// walked already. The walk keeps its own stack of the values it is in, not the visit stack of
+// velt/reflect, so a `JSON.stringify(this)` the replacer makes writes the holder as Node does.
+function enter(v: any, seen: u64[]): u64 throws TypeError {
+  const id = identity(v);
+  if (id != 0) {
+    if (seen.includes(id)) {
+      throw new TypeError("Converting circular structure to JSON");
+    }
+    seen.push(id);
+  }
+  return id;
+}
+
+// Ends what `enter` started for the value with identity `id`.
+function leave(id: u64, seen: u64[]): void {
+  if (id != 0) {
+    seen.pop();
   }
 }

@@ -1,0 +1,8 @@
+a {"a":{"b":1},"list":[1,{"c":2}]}
+b {"b":1}
+0 [1,{"c":2}]
+c {"c":2}
+{"a":{"b":1},"list":[1,{"c":2}]}
+holder of n: {"swapped":true,"n":5}
+{"inner":{"swapped":true,"n":5}}
+end
