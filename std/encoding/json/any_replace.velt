@@ -3,7 +3,6 @@
 // any_raw.velt writes it, then its members, each at its own key. Writing that view reads the
 // value: what the walk needs of it later is kept then (reads.velt), so each member is read once.
 
-import { noInline } from "velt/lang/intrinsics";
 import { StringBuilder } from "velt/text/string_builder";
 import { JsonReads } from "velt/encoding/json/reads";
 import { holdsJsonValue, jsonPresent, recordOrder } from "velt/encoding/json/any";
