@@ -1,0 +1,22 @@
+B 3
+A 3
+B 2
+A 2
+true B 4,0
+B 2
+A 2
+B 2
+A 2
+A 2
+A 2
+B A
+true 4 2 4
+Guarded 3
+Guarded 2
+Hidden 2
+Hidden 2
+true true
+caught too few: 1
+caught too few: 0
+4 3
+after

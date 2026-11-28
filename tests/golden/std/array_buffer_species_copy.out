@@ -1,0 +1,10 @@
+Buf 4
+Buf 3
+true 3 buf3 2,3,4
+Buf 0
+true 0
+Buf 2
+1,2,3,4 3,4
+true 4 0,0,0,0
+caught too few 6
+false 2

@@ -500,7 +500,7 @@ export class @C@ extends TypedArray implements Iterable<number> {
   }
 
   /** A new array of the elements `keep` holds for. */
-  filter<E>(keep: (x: number, i: number) => bool throws E): @C@ throws E {
+  filter<E>(keep: (x: number, i: number) => bool throws E): @C@ {
     const kept: number[] = [];
     for (let i: usize = 0; i < this.len; i++) {
       const x = this.get(i);
@@ -620,7 +620,7 @@ export class @C@ extends TypedArray implements Iterable<number> {
   }
 
   /** A new array of `f`'s results, converted. */
-  map<E>(f: (x: number, i: number) => number throws E): @C@ throws E {
+  map<E>(f: (x: number, i: number) => number throws E): @C@ {
     if (!isExactClass(this)) {
       return this.speciesMap(f);
     }
@@ -717,14 +717,14 @@ export class @C@ extends TypedArray implements Iterable<number> {
   // `slice` of an object of a subclass: the `n` elements from `from` in a new object of its class.
   private speciesSlice(from: usize, n: usize): @C@ {
     const out = this.speciesSized(n);
-    for (let i: usize = 0; i < n; i++) {
-      out.put(i, this.get(from + i));
-    }
+    // The same kind: the bytes, as JS copies them (NaN payloads too).
+    const o = (this.off + from * @N@) as i64;
+    copyBytes(this.buf.bytes, out.buf.bytes, out.off as i64, o, o + ((n * @N@) as i64));
     return out;
   }
 
   // `map` of an object of a subclass: the new object of its class is made before `f` runs.
-  private speciesMap<E>(f: (x: number, i: number) => number throws E): @C@ throws E {
+  private speciesMap<E>(f: (x: number, i: number) => number throws E): @C@ {
     const out = this.speciesSized(this.len);
     for (let i: usize = 0; i < this.len; i++) {
       out.put(i, f(this.get(i), i as number));
@@ -743,17 +743,11 @@ export class @C@ extends TypedArray implements Iterable<number> {
 
   // A subclass's `slice`, `map` and `filter` make their result with its own class, as JS does
   // (TypedArraySpeciesCreate): `new C(n)` (`speciesNew`), which must be at least `n` long. What
-  // the class's constructor throws stops the program (JS: it passes to the caller), so these
-  // methods throw what they did.
+  // the class's constructor throws passes to the caller, as in JS: these methods declare no
+  // throws, so they throw what the program's constructors do (none without a subclass).
   private speciesSized(n: usize): @C@ {
     const length = n as number;
-    let made: @C@ | null = null;
-    try {
-      made = speciesNew(this, length);
-    } catch (e) {
-      panic(String(e));
-    }
-    const out = made ?? @C@.zeros(n);
+    const out = speciesNew(this, length) ?? @C@.zeros(n);
     if (out.len < n) {
       panic("TypeError: Derived TypedArray constructor created an array which was too small");
     }
@@ -765,13 +759,7 @@ export class @C@ extends TypedArray implements Iterable<number> {
     const buffer = this.buf;
     const byteOffset = at as number;
     const length = n as number;
-    let made: @C@ | null = null;
-    try {
-      made = speciesNew(this, buffer, byteOffset, length);
-    } catch (e) {
-      panic(String(e));
-    }
-    return made ?? @C@.view(this.buf, at, n);
+    return speciesNew(this, buffer, byteOffset, length) ?? @C@.view(this.buf, at, n);
   }
 
   /**
@@ -1025,7 +1013,7 @@ def main():
                 + imports(t, LAYOUT_NAMES, "velt/lang/typed_array/layout")
                 + 'import { indexOutOfBounds } from "velt/lang/typed_array/out_of_bounds";\n'
                 + imports(t, KEY_NAMES, "velt/lang/hooks/keys")
-                + 'import { setBytes } from "velt/lang/bytes/copy";\n'
+                + 'import { copyBytes, setBytes } from "velt/lang/bytes/copy";\n'
                 + ('import { inline, isExactClass, speciesNew } from "velt/lang/intrinsics";\n' if c == "Uint8Array"
                    else 'import { isExactClass, speciesNew } from "velt/lang/intrinsics";\n'))
         write(os.path.join(DIR, snake(c) + ".velt"), doc + GENERATED + "\n" + head + t)

@@ -8,8 +8,9 @@
 # -p velt_rt -p velt_rt_shared`). Build rows (the `velt` process only: the linker is not
 # followed): hello, the 10k-line application of the build-speed yardstick (app.py), and programs
 # without a subclass that loop over regex `split`/`matchAll`, typed array
-# `slice`/`map`/`filter`/`subarray` and array `map`/`filter`/`slice`. Run rows: those three
-# programs, built with `--release`. Prints `row base head change`.
+# `slice`/`map`/`filter`/`subarray`, array `map`/`filter`/`slice` and `ArrayBuffer` `slice`, and
+# programs with a `RegExp` and an `Int32Array` subclass. Run rows: those programs,
+# built with `--release`. Prints `row base head change`.
 set -euo pipefail
 BASE=${1:?base tree}
 HEAD=${2:?head tree}
@@ -64,6 +65,51 @@ function main() {
   console.log(n);
 }
 VELT
+cat > "$W/buffer_loop.velt" <<'VELT'
+function main() {
+  const b = new ArrayBuffer(64);
+  let n = 0;
+  for (let i = 0; i < 2000; i++) {
+    n += b.slice(1, 40).byteLength + b.slice(-8).byteLength;
+  }
+  console.log(n);
+}
+VELT
+# With a subclass: the copies are of the class (its constructor runs), which base doesn't make.
+cat > "$W/regex_sub_loop.velt" <<'VELT'
+class R extends RegExp {
+  override exec(s: string) {
+    return super.exec(s);
+  }
+}
+function main() {
+  const re = new R(",\\s*", "g");
+  const s = "a, b,c,  d, e, f, g, h";
+  let n = 0;
+  for (let i = 0; i < 2000; i++) {
+    n += s.split(re).length;
+    for (const m of s.matchAll(re)) {
+      n += m.index;
+    }
+  }
+  console.log(n);
+}
+VELT
+cat > "$W/typed_sub_loop.velt" <<'VELT'
+class Mine extends Int32Array {}
+function main() {
+  const xs = new Mine(64);
+  for (let i = 0; i < 64; i++) {
+    xs[i] = i;
+  }
+  let n = 0;
+  for (let i = 0; i < 2000; i++) {
+    n += xs.slice(1, 40).length + xs.map((x) => x + 1)[3] + xs.filter((x) => x > 30).length;
+    n += xs.subarray(5).length;
+  }
+  console.log(n);
+}
+VELT
 export VELT_BUILD_CACHE=off VELT_BUILD_STAMP=off
 build() { # side tree row args...
   local side=$1 tree=$2 row=$3
@@ -83,7 +129,7 @@ run() { # side row exe
 row() {
   awk -v r="$1" -v b="$2" -v h="$3" 'BEGIN { printf "%-18s %14d %14d %+7.2f%%\n", r, b, h, (h - b) * 100 / b }'
 }
-for name in hello app10k regex_loop typed_loop array_loop; do
+for name in hello app10k regex_loop typed_loop array_loop buffer_loop regex_sub_loop typed_sub_loop; do
   for side in base head; do
     tree=$BASE
     [[ $side == head ]] && tree=$HEAD
@@ -97,7 +143,7 @@ for name in hello app10k regex_loop typed_loop array_loop; do
   done
   row "$name build" "$base_b" "$head_b"
 done
-for name in regex_loop typed_loop array_loop; do
+for name in regex_loop typed_loop array_loop buffer_loop regex_sub_loop typed_sub_loop; do
   for side in base head; do
     tree=$BASE
     [[ $side == head ]] && tree=$HEAD

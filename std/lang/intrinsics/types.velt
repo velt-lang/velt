@@ -24,9 +24,10 @@ export declare function isExactClass<T>(value: T): bool;
  * `speciesNew(receiver, args…)`: a new object of `receiver`'s own class, made by its constructor
  * with `args` (JavaScript's SpeciesConstructor, `new C(args…)`), as the class `T` of `receiver`
  * (a class std declares), or `null` where std makes the copy itself, as a `T`: for `T`'s own
- * objects, and for a subclass whose constructor can't take `args` (the compiler warns where it
- * is declared). `args` are what `T`'s constructor takes, plain local variables or literals. It
- * throws what a subclass's constructor throws. Sema writes it out as a test of the program's
+ * objects, and for a subclass whose constructor can't take `args` or that is generic (the
+ * compiler warns where it is declared). `args` are what `T`'s constructor takes, plain local
+ * variables or literals. It throws what a subclass's constructor throws (a caller that declares
+ * no `throws` passes it on). Sema writes it out as a test of the program's
  * classes that extend `T`, deepest first (`body::expr::species`): with none, it is `null`.
  */
 @intrinsic

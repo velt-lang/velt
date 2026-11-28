@@ -37,6 +37,15 @@ class Failing extends RegExp {
         }
     }
 }
+// The copy's constructor runs before `matchAll` reads the regex's `lastIndex`, as in Node.
+class Bump extends RegExp {
+    constructor(p, f) {
+        if (typeof p !== "string") {
+            p.lastIndex = 2;
+        }
+        super(p, f);
+    }
+}
 const loud = new Loud(",", "g");
 console.log("a,b".split(loud), "calls", loud.calls, "lastIndex", loud.lastIndex);
 loud.lastIndex = 2;
@@ -51,3 +60,5 @@ try {
 catch (e) {
     console.log("caught", e.message);
 }
+const bump = new Bump("a", "g");
+console.log([..."aaaa".matchAll(bump)].length, bump.lastIndex);

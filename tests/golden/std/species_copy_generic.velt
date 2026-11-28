@@ -1,0 +1,15 @@
+// A generic class that extends a typed array (#3817) gets copies of the built-in class from
+// `slice`, `map`, `filter` and `subarray`: a copy has no type arguments to make one of the
+// class with. The warning where it is declared says so (species_copy_generic.stderr). Node
+// makes copies of the class (types are gone at run time): by design there is no Node twin.
+class Gen<T> extends Int32Array {
+  label: T | null = null;
+  override join(sep: string = ","): string {
+    return "gen " + super.join(sep);
+  }
+}
+
+const g = new Gen<string>(3);
+g[1] = 5;
+console.log(g.join(), g.slice(1).join(), g.map((x) => x + 1).join());
+console.log(g.filter((x) => x > 0).join(), g.subarray(1).join());

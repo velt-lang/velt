@@ -1,0 +1,9 @@
+y 0 null aa
+dg 1 aa 4
+true false false
+true false
+true false
+[ 'x', 'y', 'z' ] 2
+Invalid flags supplied to RegExp constructor 'gg'
+Invalid flags supplied to RegExp constructor 'yq'
+Invalid flags supplied to RegExp constructor 'uv'
