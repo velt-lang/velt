@@ -85,18 +85,7 @@ fn a_loop_runs_its_original_for_a_view_through_a_cold_call() {
     // The loop of `sum` is versioned for the box of `xs` (a parameter the loop does not
     // change): the test before it calls std's `viewCold` on the way into the original
     // (for a view), once, and the copy for a plain array calls nothing.
-    let vir = vir_of(
-        "function sum(xs: string[]): number {
-  let n = 0;
-  for (let i = 0; i < xs.length; i++) {
-    n += xs[i].length;
-  }
-  return n;
-}
-const kids: any = [\"a\", \"bc\"];
-console.log(sum(kids as string[]), sum([\"x\"]));
-",
-    );
+    let vir = vir_of(COLD_LOOP);
     let sum: Vec<&str> = vir
         .split("\nfn#")
         .filter(|f| f.lines().next().is_some_and(|l| l.contains("sum(")))
@@ -107,6 +96,53 @@ console.log(sum(kids as string[]), sum([\"x\"]));
         .filter(|l| l.contains("call fn#") && l.contains(velt_common::std_hook_name!(view_cold)))
         .count();
     assert_eq!(cold, 1, "{}", sum[0]);
+}
+
+/// The program of [`a_loop_runs_its_original_for_a_view_through_a_cold_call`].
+const COLD_LOOP: &str = "function sum(xs: string[]): number {
+  let n = 0;
+  for (let i = 0; i < xs.length; i++) {
+    n += xs[i].length;
+  }
+  return n;
+}
+const kids: any = [\"a\", \"bc\"];
+console.log(sum(kids as string[]), sum([\"x\"]));
+";
+
+#[test]
+fn the_cold_call_survives_the_optimizer() {
+    // `viewCold` is an internal function of the program whose only effect is a compare-and-swap
+    // on a word nothing else uses: an optimizer that found it empty (a plain store to that word
+    // goes) would delete it and every call of it, and the loop's original would no longer be
+    // the rare one. The `--release` object still defines it, so a call of it is left.
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), COLD_LOOP).unwrap();
+    let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args([
+            "build",
+            "main.velt",
+            "--release",
+            "--emit",
+            "obj",
+            "-o",
+            "main.o",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let obj = std::fs::read(dir.path().join("main.o")).unwrap();
+    let name = velt_common::std_hook_name!(view_cold).as_bytes();
+    assert!(
+        obj.windows(name.len()).any(|w| w == name),
+        "the `--release` object has no `{}`",
+        velt_common::std_hook_name!(view_cold)
+    );
 }
 
 #[test]

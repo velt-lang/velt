@@ -15,19 +15,11 @@
 // inlined: a view's drop glue sits in the hot code of every value that may be one (a typed
 // proxy's drop tests whether it is a view), which their code would make larger and slower.
 
-import {
-  addressAtomicCas,
-  addressAtomicLoad,
-  addressAtomicStore,
-  atomicAddress,
-  atomicSpinHint,
-  inline,
-  noInline,
-} from "velt/lang/intrinsics";
+import { addressAtomicCas, atomicAddress, inline, noInline } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
 import { mapGet, mapRemove, mapSet } from "./fn_props_map";
 import { alloc, free } from "./fn_props_mem";
-import { ld } from "./weak_mem";
+import { ld, lock as weakLock, unlock as weakUnlock } from "./weak_mem";
 
 /** The table's lock: 0 free, 1 held. */
 const LOCK = new Atomic<u32>(0);
@@ -35,43 +27,19 @@ const LOCK = new Atomic<u32>(0);
 const OBJECTS = new Atomic<u64>(0);
 /** The map of each array's views by array (0: empty). */
 const ARRAYS = new Atomic<u64>(0);
-/** Written by `viewCold`, read by nothing: what keeps its call. */
+/** Changed by `viewCold`'s compare-and-swap, which keeps its call: nothing else uses it. */
 const COLD = new Atomic<u32>(0);
 
-/**
- * Takes the table's lock. It is held for a lookup or a change of one entry, never while anything
- * else runs, so a thread that finds it held spins until it is free.
- */
+/** Takes the table's lock (weak_mem.velt's: it spins a while, then gives the core away). */
 @inline("always")
 function lock(): void {
-  const a = atomicAddress(LOCK);
-  // SAFETY: the lock's word, changed only atomically.
-  if (unsafe { addressAtomicCas<u32>(a, 0, 1, "acquire", "relaxed") } !== 0) {
-    lockSlow(a);
-  }
-}
-
-@noInline
-function lockSlow(a: usize): void {
-  while (true) {
-    // SAFETY: as `lock`; a read first, so waiters don't take the line from the holder.
-    if (unsafe { addressAtomicLoad<u32>(a, "relaxed") } === 0) {
-      // SAFETY: as `lock`.
-      if (unsafe { addressAtomicCas<u32>(a, 0, 1, "acquire", "relaxed") } === 0) {
-        return;
-      }
-    }
-    atomicSpinHint();
-  }
+  weakLock(atomicAddress(LOCK));
 }
 
 /** Gives back the table's lock. */
 @inline("always")
 function unlock(): void {
-  // SAFETY: as `lock`.
-  unsafe {
-    addressAtomicStore<u32>(atomicAddress(LOCK), 0, "release");
-  }
+  weakUnlock(atomicAddress(LOCK));
 }
 
 /** The live view of the object at `obj`, not counted (the caller retains it), or 0. */
@@ -162,14 +130,15 @@ export function arrayViewRemove(arr: usize, ty: u64, object: usize): void {
 /**
  * Does nothing a program sees. The test before a versioned loop (velt_vir lower/view_unswitch.rs)
  * calls it when it finds a view, on the way into the loop's original: it is cold, so the backend
- * treats the plain array's copy of the loop as the hot one, and its one relaxed store keeps the
- * call from being deleted as one without effects.
+ * treats the plain array's copy of the loop as the hot one. Its body is a compare-and-swap on a
+ * word of its own: an atomic read-modify-write, which an optimizer keeps (a plain store to a word
+ * nothing reads goes, and with it the function and every call of it).
  */
 @cold
 @noInline
 export function viewCold(): void {
-  // SAFETY: a word of the module's own, read by nothing.
+  // SAFETY: a word of the module's own, changed only atomically.
   unsafe {
-    addressAtomicStore<u32>(atomicAddress(COLD), 1, "relaxed");
+    addressAtomicCas<u32>(atomicAddress(COLD), 0, 1, "relaxed", "relaxed");
   }
 }

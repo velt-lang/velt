@@ -123,9 +123,10 @@ pub enum Construct {
     /// A construct that may make a view (typed proxies, record views, array views: velt_vir
     /// `any_view.rs`, `record_view.rs`, `array_view.rs`): std's table of live views
     /// (std/lang/hooks/views.velt), which a view's conversion, drop and transfer reach. Sema
-    /// sets it where live code has the `Proxy` class, the record conversion hooks, or a
-    /// conversion of an `any` its program's own code makes ([`Construct::View`]'s rule in
-    /// velt_sema `lazy_std/live_walk.rs`).
+    /// sets it where live code has the `Proxy` class (velt_sema `lazy_std/live.rs`), where the
+    /// record conversion hooks are reached (`lazy_std/mod.rs`), and where the program's own code
+    /// converts an `any` to a type that isn't a scalar or puts such a value into one
+    /// (`lazy_std/live_constructs.rs` `may_view`).
     View,
 }
 
