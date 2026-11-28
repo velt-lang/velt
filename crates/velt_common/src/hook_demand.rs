@@ -109,11 +109,18 @@ pub enum Construct {
     /// `codePointAt`): past its inline ASCII read, lowering calls std's translation of the
     /// position (std/lang/string/positions.velt, #2816), which only a program that reads one loads.
     CharCode,
+    /// A construct that may make a view (typed proxies, record views, array views: velt_vir
+    /// `any_view.rs`, `record_view.rs`, `array_view.rs`): std's table of live views
+    /// (std/lang/hooks/views.velt), which a view's conversion, drop and transfer reach. Sema
+    /// sets it where live code has the `Proxy` class, the record conversion hooks, or a
+    /// conversion of an `any` its program's own code makes ([`Construct::View`]'s rule in
+    /// velt_sema `lazy_std/live_walk.rs`).
+    View,
 }
 
 impl Construct {
     /// Every construct, in bit order ([`ConstructSet`]).
-    pub const ALL: [Construct; 18] = [
+    pub const ALL: [Construct; 19] = [
         Construct::TextInt,
         Construct::TextUint,
         Construct::Format,
@@ -132,6 +139,7 @@ impl Construct {
         Construct::FnProps,
         Construct::ErrorMessage,
         Construct::CharCode,
+        Construct::View,
     ];
 
     /// The construct as the ICE names it.
@@ -157,6 +165,7 @@ impl Construct {
             Construct::FnProps => "FnProps (a write through any: function properties)",
             Construct::ErrorMessage => "ErrorMessage (a get message() on a class extending Error)",
             Construct::CharCode => "CharCode (strCharCodeAt: a code unit of a string)",
+            Construct::View => "View (a construct that may make a view)",
         }
     }
 
