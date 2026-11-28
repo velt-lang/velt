@@ -96,8 +96,6 @@ pub(super) enum Rt {
     MutexLockChecked,
     RwLockInit,
     LkMode,
-    DeepEqEnter,
-    DeepEqLeave,
     LkWrite,
     LkLeave,
     LkLeaveTo,
@@ -112,8 +110,6 @@ pub(super) enum Rt {
     RwLockWriteUnlock,
     MutexUnlock,
     // M4: string builder and JSON pull reader (rt_abi_async.md §12)
-    /// JavaScript's `Number(s)` of a string (`any` == conversions, any.rs).
-    StrToNumber,
     StrbufNew,
     /// A template literal's builder made from a fresh part's buffer (`build_sized`).
     StrbufAdopt,
@@ -229,8 +225,6 @@ impl Rt {
             Rt::MutexUnlock => f("velt_rt_mutex_unlock", vec![Ptr], Unit),
             Rt::RwLockInit => f("velt_rt_rwlock_init", vec![Ptr], Unit),
             Rt::LkMode => f("velt_rt_lk_mode", vec![], U8),
-            Rt::DeepEqEnter => f("velt_rt_deep_eq_enter", vec![U64, U64], U8),
-            Rt::DeepEqLeave => f("velt_rt_deep_eq_leave", vec![], Unit),
             Rt::LkWrite => f("velt_rt_lk_write", vec![Ptr], Unit),
             Rt::LkLeave => f("velt_rt_lk_leave", vec![Ptr, Ptr, Ptr, U8], Unit),
             Rt::LkLeaveTo => f("velt_rt_lk_leave_to", vec![U64], U64),
@@ -252,7 +246,6 @@ impl Rt {
         use Ty::*;
         let f = |s, params, ret| (s, params, ret, false);
         match self {
-            Rt::StrToNumber => f("velt_rt_str_to_number", vec![Ptr], F64),
             Rt::StrbufNew => f("velt_rt_strbuf_new", vec![U64, Ptr], Unit),
             Rt::StrbufAdopt => f("velt_rt_strbuf_adopt", vec![Ptr, Ptr, U64, Ptr], U8),
             Rt::StrbufPushStr => f("velt_rt_strbuf_push_str", vec![Ptr, Ptr], Unit),

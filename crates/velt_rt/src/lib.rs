@@ -16,7 +16,6 @@ pub mod bytes;
 pub mod cell_owner;
 #[cfg(all(debug_assertions, not(velt_rt_host)))]
 pub mod debug_alloc;
-pub mod deep_eq;
 pub mod dev;
 pub mod entry;
 pub mod freed;
