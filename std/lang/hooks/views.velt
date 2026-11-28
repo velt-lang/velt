@@ -15,11 +15,20 @@
 // inlined: a view's drop glue sits in the hot code of every value that may be one (a typed
 // proxy's drop tests whether it is a view), which their code would make larger and slower.
 
-import { addressAtomicCas, atomicAddress, inline, noInline } from "velt/lang/intrinsics";
+import {
+  addressAtomicCas,
+  addressAtomicLoad,
+  addressAtomicStore,
+  atomicAddress,
+  atomicSpinHint,
+  inline,
+  noInline,
+} from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
 import { mapGet, mapRemove, mapSet } from "./fn_props_map";
 import { alloc, free } from "./fn_props_mem";
-import { ld, lock as weakLock, unlock as weakUnlock } from "./weak_mem";
+import { ld } from "./weak_mem";
+import * as os from "#views-os";
 
 /** The table's lock: 0 free, 1 held. */
 const LOCK = new Atomic<u32>(0);
@@ -30,16 +39,47 @@ const ARRAYS = new Atomic<u64>(0);
 /** Changed by `viewCold`'s compare-and-swap, which keeps its call: nothing else uses it. */
 const COLD = new Atomic<u32>(0);
 
-/** Takes the table's lock (weak_mem.velt's: it spins a while, then gives the core away). */
+/**
+ * Takes the table's lock. It is held for a lookup or a change of one entry, so a thread that
+ * finds it held spins a while, then gives its core away until it is free (`#views-os`: the C
+ * library's `sched_yield` or `SwitchToThread`; nothing on a JS host, which has one thread and no
+ * C library, and so never finds it held).
+ */
 @inline("always")
 function lock(): void {
-  weakLock(atomicAddress(LOCK));
+  const a = atomicAddress(LOCK);
+  // SAFETY: the lock's word, changed only atomically.
+  if (unsafe { addressAtomicCas<u32>(a, 0, 1, "acquire", "relaxed") } !== 0) {
+    lockSlow(a);
+  }
+}
+
+@noInline
+function lockSlow(a: usize): void {
+  let spins: u32 = 0;
+  while (true) {
+    // SAFETY: as `lock`; a read first, so waiters don't take the line from the holder.
+    const free = unsafe { addressAtomicLoad<u32>(a, "relaxed") } === 0;
+    // SAFETY: as `lock`: taken by a compare-and-swap once it reads free.
+    if (free && unsafe { addressAtomicCas<u32>(a, 0, 1, "acquire", "relaxed") } === 0) {
+      return;
+    }
+    if (spins < 100) {
+      spins += 1;
+      atomicSpinHint();
+    } else {
+      os.yieldCore();
+    }
+  }
 }
 
 /** Gives back the table's lock. */
 @inline("always")
 function unlock(): void {
-  weakUnlock(atomicAddress(LOCK));
+  // SAFETY: as `lock`.
+  unsafe {
+    addressAtomicStore<u32>(atomicAddress(LOCK), 0, "release");
+  }
 }
 
 /** The live view of the object at `obj`, not counted (the caller retains it), or 0. */
