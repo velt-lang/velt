@@ -72,18 +72,21 @@ export function proxyFnMethod(p: Proxy, key: any, args: any[]): any {
   }
   const rest = args.slice(1);
   if (key === "bind") {
-    // A function that calls the proxy with `thisArg` and `rest` followed by its own arguments:
-    // its `apply` trap, or the first one on the chain of proxies it targets. The trap is the one
-    // the handler had when `bind` ran (Node reads it at each call).
+    // A proxy of the same target whose `apply` trap calls this proxy's with `thisArg` and
+    // `rest` followed by its own arguments (or the first trap on the chain of proxies it
+    // targets), so the bound function is one too: its `call`, `apply` and `bind` run it. The
+    // trap is the one the handler had when `bind` ran (Node reads it at each call).
     const trap = p.applyTrap();
     const t = p[PROXY_TARGET]();
-    return (...more: any[]): any => {
+    const run = (target: any, ignored: any, more: any[]): any => {
       const all = rest.concat(more);
       if (trap != null) {
         return trap(t, thisArg, all);
       }
       return t instanceof Proxy ? t[PROXY_APPLY](thisArg, all) : undefined;
     };
+    const bound: any = new Proxy(t, { apply: run });
+    return bound;
   }
   return proxyApply(p, thisArg, rest);
 }

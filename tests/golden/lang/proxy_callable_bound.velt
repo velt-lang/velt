@@ -1,0 +1,25 @@
+// `p.bind(...)` of a proxy whose call runs an `apply` trap is a function its own `call`,
+// `apply` and `bind` reach, as in Node (#3978): binding the bound function again, and calling it
+// with `call` or `apply`, run the trap with the first `this` and all the bound arguments. The
+// Node twin is proxy_callable_bound.mjs.
+const tp: any = new Proxy((...xs: any[]) => xs.length, {
+  apply(t: any, th: any, a: any[]): any {
+    return "T " + a.join(",");
+  },
+});
+console.log(tp.bind(null, 1).bind(null, 2)(3));
+console.log(tp.bind(null, 1).call(null, 2));
+console.log(tp.bind(null, 1).apply(null, [3]));
+const o: any = { name: "o" };
+const tq: any = new Proxy(function (this: any, ...xs: any[]) { return xs.length; }, {
+  apply(t: any, th: any, a: any[]): any {
+    return "T " + (th === undefined || th === null ? "-" : th.name) + " " + a.join(",");
+  },
+});
+const b: any = tq.bind(o, 1);
+console.log(typeof b, b(2), b.call(null, 3), b.apply(null, [4, 5]));
+const bb: any = b.bind(null, 6);
+console.log(bb(7), bb.bind(null, 8)(9));
+const plain: any = new Proxy(function (this: any, ...xs: any[]) { return (this === undefined ? "-" : this.name) + " " + xs.join(","); }, {});
+const pb: any = plain.bind(o, 1);
+console.log(pb(2), pb.call(null, 3));

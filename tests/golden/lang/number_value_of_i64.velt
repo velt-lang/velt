@@ -1,0 +1,15 @@
+// `valueOf()` of a 64-bit integer is the integer itself, also above 2^53 and without an expected
+// type (#3884): the standard library's integers are `number`s in user code, but this one is the
+// program's own. The Node twin (BigInt for the values above 2^53) is number_value_of_i64.mjs.
+const d: i64 = 9007199254740993;
+console.log(String(d.valueOf()));
+const a = d.valueOf();
+const b: i64 = a;
+console.log(String(b + 1));
+let e: i64 = -9007199254740995;
+console.log(String(e.valueOf()));
+const s: isize = 12;
+const u: usize = 7;
+const k = s.valueOf();
+const m = u.valueOf();
+console.log(String(k), String(m));
