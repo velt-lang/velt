@@ -106,11 +106,11 @@ function shown() {
   k.next();
   console.log(k, new Map().values(), new Set().entries());
   console.log({ a: { b: { c: m.keys() } } }, [m.keys()]);
-  const big = new Map();
-  for (let i = 0; i < 103; i++) {
-    big.set(i, i * 2);
+  const long = new Set();
+  for (let i = 0; i < 5; i++) {
+    long.add(`a longer element number ${i}`);
   }
-  console.log(big.values());
+  console.log(long.values());
 }
 
 function conversions() {
