@@ -715,7 +715,8 @@ pub(super) fn note_program_code(
 /// only where the program's own code converts an `any` (velt_vir `array_view.rs`
 /// `note_array_view`, `record_view.rs` `note_record_view`): explicitly (`AnyTo`), or in the glue
 /// of what it puts into one, a member written or a method called through the `any` converting its
-/// value or arguments. A scalar put into an `any` has no such glue.
+/// value or arguments. A conversion to a scalar (`a as number`) makes none, and a scalar put
+/// into an `any` has no such glue.
 fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
     let scalar = |t: TyId| {
         matches!(
@@ -730,7 +731,7 @@ fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
                 | TyKind::Literal(_)
         )
     };
-    !conversions.is_empty()
+    conversions.iter().any(|&t| !scalar(t))
         || (into_any.iter()).any(|&(v, d)| cx.dynamic(d).is_some() && !scalar(v))
 }
 

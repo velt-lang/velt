@@ -1086,8 +1086,9 @@ generated code never has an odd data pointer: an empty one has an even dangling 
 `viewCold()` does nothing a program sees. The test before a loop versioned for a box
 (`lower/view_unswitch.rs`) calls it when the box is a view, on the way into the loop's
 original. It is `@cold` and `@noInline`, so that the backend treats the loop's copy for a plain
-array as the one that runs, and it stores to a word of its own, so that the call is not deleted
-as one without effects.
+array as the one that runs. Its body is a compare-and-swap on a word of its own, an atomic
+read-modify-write that the optimizer keeps, so that neither the function nor its calls are
+deleted as without effects (a plain store to a word nothing reads would be).
 
 ## Function properties
 
