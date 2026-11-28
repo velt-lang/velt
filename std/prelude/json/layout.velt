@@ -10,11 +10,7 @@ import { hookCall, noInline } from "velt/lang/intrinsics";
 import { StringBuilder } from "velt/text/string_builder";
 import { replaceJsonResult } from "velt/encoding/json/any_replace";
 import { holdsJsonValue, jsonPresent, writeJsonResult } from "velt/encoding/json/any";
-import {
-  jsonReplacerDepthNow,
-  jsonResultFailed,
-  jsonResultWalked,
-} from "velt/encoding/json/replace_ops";
+import { jsonResultFailed, jsonResultWalked } from "velt/encoding/json/replace_ops";
 
 // `JSON.stringify(value, replacer, space)` (the compiler calls these): `text` is
 // `JSON.stringify(value)`; `keys` the replacer array's JSON text, applied when `filter`; `gap`
@@ -41,109 +37,40 @@ function jsonStringifyReplaced<T>(value: T, replacer: JsonReplacer): string {
 // `JsonReplacer` (the compiler calls it): what it returns is the JSON Node writes of it.
 function jsonReplacerOfAny(f: (key: string, value: any) => any): JsonReplacer {
   return (key: string, value: JsonValue): JsonValue | undefined => {
+    // An array, an object or `null` (which may stand for a value cut as a cycle) is given as the
+    // view: returned unedited, the walk goes on through the value it is the view of
+    // (`jsonReplacerKept`). The walk of a replacer's results nests a frame of this and of
+    // `jsonOfAny` per level, so a scalar's locals are in `replacedScalar`'s, which returns before
+    // `jsonOfAny` is called.
     const k = value.kind();
-    if (k == TREE_STRING || k == TREE_NUMBER || k == TREE_BOOL) {
-      return replacedScalar(f, key, value, k);
-    }
-    // An array, an object or `null` (which may stand for a value cut as a cycle) as the view:
-    // returned unedited, the walk goes on through the value it is the view of
-    // (`jsonReplacerKept`). The walk of a replacer's results nests a frame of this per level:
-    // the scalars' locals are in `replacedScalar`'s.
-    return jsonOfAny(f(key, value), key, f);
+    const scalar = k == TREE_STRING || k == TREE_NUMBER || k == TREE_BOOL;
+    return jsonOfAny(scalar ? replacedScalar(f, key, value, k) : f(key, value), key, f);
   };
 }
 
-// `f(key, …)` of the JSON string, number or boolean `value` (`k`: its kind) given as itself
-// (`typeof v === "string"`, `v === "kid"`, as in Node, #3943); returned unchanged, it is `value`
-// again (kept, no new node).
+// What `f(key, value)` returns for the JSON string, number or boolean `value` (`k`: its kind),
+// given as itself (`typeof v === "string"`, `v === "kid"`, as in Node, #3943): `value` again when
+// returned unchanged (kept, no new node; `jsonOfAny` takes a `JsonValue` as it is).
 @noInline
 function replacedScalar(
   f: (key: string, value: any) => any,
   key: string,
   value: JsonValue,
   k: u32,
-): JsonValue | undefined {
+): any {
   if (k == TREE_STRING) {
     const s = value.asString()!;
     const r = f(key, s);
-    return typeof r === "string" && (r as string) == s ? value : jsonOfAny(r, key, f);
+    return typeof r === "string" && (r as string) == s ? value : r;
   }
   if (k == TREE_NUMBER) {
     const n = value.asNumber()!;
     const r = f(key, n);
-    return typeof r === "number" && (r as number) == n ? value : jsonOfAny(r, key, f);
+    return typeof r === "number" && (r as number) == n ? value : r;
   }
   const b = value.asBool()!;
   const r = f(key, b);
-  return typeof r === "boolean" && (r as bool) == b ? value : jsonOfAny(r, key, f);
-}
-
-// A replacer of type `Function` (a `function (this: any, key, value)`, the compiler calls it):
-// called as Node calls it, with the object holding the member as `this` (the value the replacer
-// returned for that object, an array or an object; `{ "": value }` for the value itself) and the
-// value as a replacer declared with `any` gets it (#3943). The holders are known from the depth
-// of each call: the newest value returned for a container above it.
-function jsonReplacerOfFunction(f: Function): JsonReplacer {
-  const holders: any[] = [];
-  const depths: i64[] = [];
-  const g = (key: string, value: any): any => {
-    const d = jsonReplacerDepthNow();
-    while (depths.length > 0 && depths[depths.length - 1] >= d) {
-      depths.pop();
-      holders.pop();
-    }
-    const fn: any = f;
-    const r: any =
-      holders.length > 0
-        ? fn.call(holders[holders.length - 1], key, value)
-        : fn.call(rootHolder(value), key, value);
-    if (typeof r === "object" && r !== null) {
-      depths.push(d);
-      holders.push(r instanceof JsonValue ? anyOfJson(r) : r);
-    }
-    return r;
-  };
-  return jsonReplacerOfAny(g);
-}
-
-// Node's holder of the value itself: an object whose only member, under the key `""`, is it.
-function rootHolder(value: any): any {
-  const o: Record<string, any> = {};
-  o[""] = value instanceof JsonValue ? anyOfJson(value) : value;
-  return o;
-}
-
-// The JSON data `v` as values a replacer's `this` reads (`this.a`, `this[k]`, `k in this`,
-// `this.length`): an object as a record, an array as an array, a scalar as itself.
-function anyOfJson(v: JsonValue): any {
-  if (v.isArray()) {
-    const out: any[] = [];
-    const n = v.len();
-    for (let i: i64 = 0; i < n; i++) {
-      out.push(anyOfJson(v.at(i)!));
-    }
-    return out;
-  }
-  if (v.isObject()) {
-    const o: Record<string, any> = {};
-    for (const k of v.keys()) {
-      o[k] = anyOfJson(v.get(k)!);
-    }
-    return o;
-  }
-  const s = v.asString();
-  if (s != null) {
-    return s;
-  }
-  const n = v.asNumber();
-  if (n != null) {
-    return n;
-  }
-  const b = v.asBool();
-  if (b != null) {
-    return b;
-  }
-  return null;
+  return typeof r === "boolean" && (r as bool) == b ? value : r;
 }
 
 // What a replacer declared with `any` returned for `key`, as JSON: a `JsonValue` as it is;
@@ -163,15 +90,9 @@ function jsonOfAny(
   if (holdsJsonValue(r)) {
     return r as JsonValue;
   }
-  // A string, a finite number or a boolean is its own JSON form.
-  if (typeof r === "string") {
-    return JsonValue.of(r as string);
-  }
-  if (typeof r === "boolean") {
-    return JsonValue.of(r as bool);
-  }
-  if (typeof r === "number" && Number.isFinite(r as number)) {
-    return JsonValue.of(r as number);
+  const scalar = scalarJson(r);
+  if (scalar != null) {
+    return scalar!;
   }
   let walked: JsonValue | null = null;
   try {
@@ -194,6 +115,22 @@ function jsonOfAny(
     panic(`ICE: JSON.stringify wrote text it cannot read back: ${e.message}`);
   }
   return out;
+}
+
+// A string, a finite number or a boolean as its own JSON form, else `null`. Out of line: the walk
+// of a replacer's results nests a frame of `jsonOfAny` per level.
+@noInline
+function scalarJson(r: any): JsonValue | null {
+  if (typeof r === "string") {
+    return JsonValue.of(r as string);
+  }
+  if (typeof r === "boolean") {
+    return JsonValue.of(r as bool);
+  }
+  if (typeof r === "number" && Number.isFinite(r as number)) {
+    return JsonValue.of(r as number);
+  }
+  return null;
 }
 
 function jsonRelayout(text: string, keys: string, filter: bool, gap: string): string {
