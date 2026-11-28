@@ -318,9 +318,9 @@ impl Ctx<'_> {
             && self
                 .lookup_type_item_at(env.module, name, t.span)
                 .is_some_and(|item| self.is_type_item(item));
-        // `bigint` has no values until `BigInt` exists (#1088): `never`, so `string | bigint` is
-        // `string` and `T extends bigint ? …` is never taken, as for every Velt value in TS.
-        let bigint = (name == "bigint").then(|| self.ty.bigint());
+        // `bigint` is velt/math's `BigInt` (the global a module naming the type loads, velt_loader
+        // `globals`); `never` where it isn't loaded (std code that doesn't import it).
+        let bigint = (name == "bigint").then(|| self.bigint_type());
         if let Some(p) = bigint.or_else(|| {
             self.ty
                 .primitive(name)
@@ -621,6 +621,15 @@ impl Ctx<'_> {
     /// Is `d` a standard typed array class or `DataView`?
     fn is_typed_array(&self, d: crate::hir::DefId) -> bool {
         self.std_class(d, TYPED_ARRAYS)
+    }
+
+    /// The type `bigint`: velt/math's `BigInt` where its module is loaded, else `never` (no
+    /// value is one there).
+    fn bigint_type(&mut self) -> TyId {
+        match self.std_def(velt_common::std_item!(math_bigint, "BigInt")) {
+            Some(Item::Def(d)) if self.adt(d).is_some() => self.ty.intern(TyKind::Adt(d, vec![])),
+            _ => self.ty.bigint(),
+        }
     }
 
     /// Is `d` a class of the standard library named one of `names`?

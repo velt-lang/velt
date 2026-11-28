@@ -1,6 +1,5 @@
-// `bigint` has no values yet (#1088): a value of another type is not a `bigint`, as in
-// TypeScript (TS2322, TS2345). An `any` or `unknown` cannot become one either; TypeScript
-// accepts those (lines 11-14), a Velt program has no `bigint` to give them.
+// A value of another type is not a `bigint` (velt/math's `BigInt`, #1088), as in TypeScript
+// (TS2322, TS2345). An `any` or `unknown` converts to one, as TypeScript accepts (lines 10-13).
 function f(x: bigint): number {
   return 1;
 }
