@@ -20,6 +20,16 @@ export interface MapWalk<T> {
   pairs(): bool;
 }
 
+/**
+ * What a map's or a set's iterator gives `console.log` (`[INSPECT]()`): whether it walks entries,
+ * and the values it has left. velt_vir's format glue prints it as Node prints the iterator
+ * (`[Map Iterator] { 1, 2 }`, `[Map Entries] { [ 1, 'a' ] }`).
+ */
+export struct IteratorShown<T> {
+  pairs: bool;
+  items: T[];
+}
+
 /** A walk over the keys of `map` (`Map.keys()`, a `Set`'s `values()`). */
 export function keyWalk<K, V>(map: Map<K, V>): MapWalk<K> {
   return new KeyWalk<K, V>(map);

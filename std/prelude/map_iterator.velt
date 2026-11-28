@@ -2,7 +2,7 @@
 
 import { INSPECT, MAP_ADVANCE, MAP_CURSOR, MAP_KEY_AT } from "velt/lang/hooks/keys";
 import { cursorCopy, MapCursor } from "velt/lang/map/cursor";
-import { MapWalk } from "velt/lang/map/walk";
+import { IteratorShown, MapWalk } from "velt/lang/map/walk";
 
 /**
  * The iterator of a `Map` (TS's `MapIterator<T>`): `keys()` gives a `MapIterator<K>`, `values()`
@@ -86,8 +86,9 @@ export class MapIterator<T> implements IterableIterator<T>, IteratorObject<T> {
    * How `console.log` shows it, as Node does (`[Map Iterator] { 1, 2 }`, `[Map Entries] { … }`):
    * what is left to visit, without moving it (velt_vir's format glue prints it).
    */
-  [INSPECT](): { pairs: bool; items: T[] } {
+  [INSPECT](): IteratorShown<T> {
     const items = this.finished ? [] : this.walk.rest(cursorCopy(this.at));
-    return { pairs: this.walk.pairs(), items: items };
+    const shown: IteratorShown<T> = { pairs: this.walk.pairs(), items: items };
+    return shown;
   }
 }

@@ -2,8 +2,8 @@
 //! set_iterator.velt), as Node prints them: the entries it has left to visit after its tag,
 //! `[Map Iterator] { 1, 2 }`, `[Map Entries] { [ 1, 'a' ] }`, `[Set Iterator] { 'x' }`,
 //! `[Set Entries] { [ 'x', 'x' ] }`; `[Map Iterator] {  }` when none is left, and
-//! `[Object [Map Iterator]]` past the depth limit. The iterator's `[INSPECT]()` gives
-//! `{ pairs, items }`: whether it walks entries, and what is left.
+//! `[Object [Map Iterator]]` past the depth limit. The iterator's `[INSPECT]()` gives std's
+//! `IteratorShown` (std/lang/map/walk.velt): whether it walks entries, and what is left.
 
 use velt_sema::hir::{DefId, TyId, TyKind};
 
@@ -28,7 +28,7 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Print `res`, the `{ pairs, items }` (type `rty`) of the iterator of a `kind` (`"Map"`,
+    /// Print `res`, the `IteratorShown` (type `rty`) of the iterator of a `kind` (`"Map"`,
     /// `"Set"`), at node's depth `depth`.
     pub(super) fn format_std_iterator(
         &mut self,

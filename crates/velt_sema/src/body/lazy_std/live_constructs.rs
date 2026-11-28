@@ -458,6 +458,16 @@ fn reaches_back(
     (found, back)
 }
 
+/// Are `a` (an implementation's type, generic) and `b` (a live type) the same kind of type: the
+/// same class or struct, or both arrays, maps, tuples, strings and so on?
+fn same_head(cx: &Ctx, a: TyId, b: TyId) -> bool {
+    match (cx.ty.kind(a), cx.ty.kind(b)) {
+        (TyKind::Adt(x, _), TyKind::Adt(y, _)) => x == y,
+        (TyKind::Param(_), _) => true,
+        (x, y) => std::mem::discriminant(x) == std::mem::discriminant(y),
+    }
+}
+
 /// Does lowering track a value of type `t` for cycles (`format_once`): a class or struct
 /// instance, a `Map` or a `Set`?
 fn is_tracked(cx: &Ctx, t: TyId) -> bool {
@@ -477,6 +487,17 @@ fn held(cx: &mut Ctx, t: TyId, insts: &Insts) -> Option<Vec<TyId>> {
         // parameter's value into one (its instances are not followed there). std's generic code
         // keeps the `any`s it makes to itself.
         TyKind::Dyn(..) if cx.lazy.dyn_generic => return None,
+        // An interface value holds what live code converts to one, of a type implementing it
+        // (another interface value may be any of those).
+        TyKind::Dyn(i, _) if cx.dynamic(t).is_none() => {
+            let held: Vec<TyId> = cx.lazy.dyn_held.iter().copied().collect();
+            (held.into_iter())
+                .filter(|&h| {
+                    matches!(cx.ty.kind(h), TyKind::Dyn(..))
+                        || (cx.impls.iter()).any(|x| x.iface == i && same_head(cx, x.ty, h))
+                })
+                .collect()
+        }
         TyKind::Dyn(..) => cx.lazy.dyn_held.iter().copied().collect(),
         TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) => vec![e],
         TyKind::Tuple(es) => es,
