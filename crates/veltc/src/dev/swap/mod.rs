@@ -7,9 +7,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use velt_codegen_cl::{DevSession, Reload};
 use crate::dev::handover::reload::{reply_reload, wait_reload, Reloaded};
 use crate::dev::handover::Stream;
+use velt_codegen_cl::{DevSession, Reload};
 
 use super::native::{source_files, Fingerprint};
 use crate::cli::BuildArgs;
