@@ -33,6 +33,12 @@ export const SUN_PATH_MAX: usize = 104;
 export const CMSG_LEVEL: usize = 4;
 export const CMSG_TYPE: usize = 8;
 export const CMSG_DATA: usize = 12;
+/**
+ * No close-on-exec flags at creation or on `recvmsg` here; none is needed: a child gets only the
+ * descriptors its spawn names (`POSIX_SPAWN_CLOEXEC_DEFAULT`, std/lang/hooks/reactor_kqueue.velt).
+ */
+export const SOCK_CLOEXEC: i32 = 0;
+export const MSG_CMSG_CLOEXEC: i32 = 0;
 
 /** Writes the length and family of a Unix socket address at `sa` with a `len`-byte path. */
 export function unixAddress(sa: usize, len: usize): u32 {

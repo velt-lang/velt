@@ -33,6 +33,13 @@ export const SUN_PATH_MAX: usize = 108;
 export const CMSG_LEVEL: usize = 8;
 export const CMSG_TYPE: usize = 12;
 export const CMSG_DATA: usize = 16;
+/**
+ * The channel's socket and the descriptor it receives are close-on-exec, as std's other sockets
+ * (`SOCK_CLOEXEC` at creation, `MSG_CMSG_CLOEXEC` on the `recvmsg`): a child the program spawns
+ * does not hold the supervisor's listener after `velt dev` stops.
+ */
+export const SOCK_CLOEXEC: i32 = 0x80000;
+export const MSG_CMSG_CLOEXEC: i32 = 0x40000000;
 
 /** Writes the family of a Unix socket address at `sa` with a `len`-byte path; its length. */
 export function unixAddress(sa: usize, len: usize): u32 {
