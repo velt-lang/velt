@@ -53,12 +53,16 @@ export function matchRegExp(s: string, re: RegExp): string[] | null {
 
 /** `s.matchAll(re)`: `re` must have the `g` flag. */
 export function matchAllRegExp(s: string, re: RegExp): RegExpMatch[] {
+  // As in JavaScript, before a class's own `[Symbol.matchAll]` is called (#3823).
+  if (!re.global) {
+    panic("TypeError: String.prototype.matchAll called with a non-global RegExp argument");
+  }
   return re[Symbol.matchAll](s);
 }
 
-/** `s.search(re)` */
-export function searchRegExp(s: string, re: RegExp): i64 {
-  return re[Symbol.search](s) as i64;
+/** `s.search(re)`: what the regex's `[Symbol.search]` returns, a class's own as it is. */
+export function searchRegExp(s: string, re: RegExp): number {
+  return re[Symbol.search](s);
 }
 
 /** `s.split(re, limit)` */

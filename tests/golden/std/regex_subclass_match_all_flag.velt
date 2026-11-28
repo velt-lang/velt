@@ -1,0 +1,22 @@
+// `s.matchAll(re)` checks for the `g` flag before it calls the regex's `[Symbol.matchAll]`, a
+// class's own too, as JavaScript's does (#3823): a regex without `g` throws Node's TypeError
+// and the class's method is never called.
+// Expected output: node of regex_subclass_match_all_flag.mjs (exit 101 for Node's uncaught
+// TypeError, its message on stderr).
+import { RegExpMatch } from "velt/text";
+
+class Own extends RegExp {
+  [Symbol.matchAll](s: string): RegExpMatch[] {
+    console.log("own matchAll of", s);
+    return [];
+  }
+}
+
+function count(s: string, re: RegExp): number {
+  return [...s.matchAll(re)].length;
+}
+
+console.log(count("aXa", new Own("a", "g")));
+console.log(count("aXa", /a/g));
+console.log(count("aXa", new Own("a")));
+console.log("not reached");

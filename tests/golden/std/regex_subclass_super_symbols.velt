@@ -1,0 +1,31 @@
+// A class that extends `RegExp` calls `RegExp`'s symbol methods with `super[Symbol.split](…)`
+// and the other four, as in JavaScript (#3823).
+// Expected output: node of regex_subclass_super_symbols.mjs.
+import { RegExpMatch } from "velt/text";
+
+class Wrapped extends RegExp {
+  [Symbol.split](s: string, limit?: number): string[] {
+    return ["<", ...super[Symbol.split](s, limit), ">"];
+  }
+  [Symbol.match](s: string): string[] | null {
+    const m = super[Symbol.match](s);
+    return m == null ? ["none"] : m.map((x) => x.toUpperCase());
+  }
+  [Symbol.matchAll](s: string): RegExpMatch[] {
+    const all = super[Symbol.matchAll](s);
+    return all.filter((m) => m.index > 0);
+  }
+  [Symbol.search](s: string): number {
+    return super[Symbol.search](s) + 100;
+  }
+  [Symbol.replace](s: string, r: string): string {
+    return "[" + super[Symbol.replace](s, r) + "]";
+  }
+}
+
+const w = new Wrapped("a", "g");
+console.log(JSON.stringify("banana".split(w)), JSON.stringify("banana".split(w, 2)));
+console.log(JSON.stringify("banana".match(w)), JSON.stringify("xyz".match(w)));
+console.log([..."abca".matchAll(w)].map((m) => m.index).join(","));
+console.log("banana".search(w), "xyz".search(w));
+console.log("banana".replace(w, "o"), "banana".replaceAll(w, "u"));
