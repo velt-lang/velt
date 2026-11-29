@@ -595,6 +595,14 @@ pub(super) fn edge_states(cx: &Cx, tracked: &[bool], bi: usize, out: State) -> V
     {
         if c.proj.is_empty() {
             if let Some(cond) = out.conds.iter().find(|k| k.c == c.local.0).cloned() {
+                // A branch the state decides takes one edge only: the other is never run, and
+                // what it does (an element store's append path, which calls `push`) reaches no
+                // join.
+                match decide(&out, &cond) {
+                    Some(true) => return vec![(then.0 as usize, out)],
+                    Some(false) => return vec![(els.0 as usize, out)],
+                    None => {}
+                }
                 let mut t = out.clone();
                 assume(cx, tracked, &mut t, &cond, true);
                 let mut e = out;

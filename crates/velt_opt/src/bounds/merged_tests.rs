@@ -39,6 +39,18 @@ enum Shape {
     ReplacedUnchecked,
     /// `big = sel ? a : d`, with `d` never checked.
     Unchecked,
+    /// `h = &other` after the checks: the third check reads another header's length (1).
+    PointerAssigned,
+    /// All three checks compare with `len` (not a read of the header, which a call forgets);
+    /// `a = nine()` (9) after the checks.
+    CallResult,
+    /// `a = d` (a copy) after the checks, with `d` never checked: `a`'s own fact goes.
+    CopiedOver,
+    /// After the checks, a store whose check of `a` (decided) fails to a call that shrinks the
+    /// array, as a store at the length appends with `push`, then joins.
+    AppendPath,
+    /// `AppendPath`, with the store's index `d`, never checked: the call's path is live.
+    AppendUnchecked,
 }
 
 /// `main(len, a, b, d, sel)`: an array header of length `len` read through `h`; returns 101 or
@@ -71,6 +83,12 @@ fn program(shape: Shape) -> (Program, BlockId) {
         fb.ret(b, Operand::Const(Const::Unit, Ty::Unit));
         pb.add(fb.finish())
     };
+    let nine = {
+        let mut fb = FuncBuilder::internal("nine", &[], Ty::I32);
+        let b = fb.block();
+        fb.ret(b, int(9, Ty::I32));
+        pb.add(fb.finish())
+    };
     let params = [Ty::U64, Ty::I32, Ty::I32, Ty::I32, Ty::Bool];
     let mut fb = FuncBuilder::export("main", &params, Ty::U64);
     let (len, mut a, b, d, sel) = (
@@ -89,6 +107,26 @@ fn program(shape: Shape) -> (Program, BlockId) {
         Stmt::Assign(data_of(h), Rvalue::AddrOf(Place::local(buf))),
     );
     fb.push(c1, Stmt::Assign(len_of(h), Rvalue::Use(copy_local(len))));
+    let other = fb.local(Ty::Agg(hdr));
+    if shape == Shape::PointerAssigned {
+        let other_len = Place {
+            local: other,
+            proj: vec![Proj::Field(1)],
+        };
+        fb.push(c1, Stmt::Assign(other_len, Rvalue::Use(int(1, Ty::U64))));
+    }
+    // The checks compare with `len` itself, which no call can change. Two comparisons of a signed
+    // index with the header's length read twice, left unused, open the pass's gate
+    // (`has_repeated_read_check`).
+    let once = (shape == Shape::CallResult).then_some(len);
+    if once.is_some() {
+        for _ in 0..2 {
+            let (cast, l, c) = (fb.local(Ty::U64), fb.local(Ty::U64), fb.local(Ty::Bool));
+            fb.assign(c1, cast, Rvalue::Cast(copy_local(b), Ty::U64));
+            fb.assign(c1, l, Rvalue::Use(copy_place(len_of(h))));
+            fb.assign(c1, c, bin(BinOp::Lt, copy_local(cast), copy_local(l)));
+        }
+    }
     let replaced = matches!(shape, Shape::Replaced | Shape::ReplacedUnchecked);
     if shape == Shape::CopiedEarly || replaced {
         let x = fb.local(Ty::I32);
@@ -102,7 +140,11 @@ fn program(shape: Shape) -> (Program, BlockId) {
         let (l, c) = (fb.local(Ty::U64), fb.local(Ty::Bool));
         fb.assign(blk, cast, Rvalue::Cast(copy_local(ix), Ty::U64));
         fb.assign(blk, u, Rvalue::Use(copy_local(cast)));
-        fb.assign(blk, l, Rvalue::Use(copy_place(len_of(h))));
+        let read = match once {
+            Some(n) => copy_local(n),
+            None => copy_place(len_of(h)),
+        };
+        fb.assign(blk, l, Rvalue::Use(read));
         fb.assign(blk, c, bin(BinOp::Lt, copy_local(u), copy_local(l)));
         fb.branch(blk, c, next, fail);
     };
@@ -180,6 +222,30 @@ fn program(shape: Shape) -> (Program, BlockId) {
         }
         Shape::Reassigned => {
             fb.assign(mid, a, bin(BinOp::Add, copy_local(a), int(1, Ty::I32)));
+        }
+        Shape::PointerAssigned => fb.assign(mid, h, Rvalue::AddrOf(Place::local(other))),
+        Shape::CallResult => {
+            split = fb.call(mid, Callee::Func(nine), vec![], Some(a));
+        }
+        Shape::CopiedOver => fb.assign(mid, a, Rvalue::Use(copy_local(d))),
+        Shape::AppendPath | Shape::AppendUnchecked => {
+            let ix = if shape == Shape::AppendPath { a } else { d };
+            let (store, grow, join) = (fb.block(), fb.block(), fb.block());
+            check(&mut fb, mid, ix, store, grow);
+            let e = fb.local(Ty::Ptr);
+            fb.assign(
+                store,
+                e,
+                bin(BinOp::PtrAdd, copy_place(data_of(h)), int(0, Ty::U64)),
+            );
+            fb.push(
+                store,
+                Stmt::Assign(deref(e, Ty::I32), Rvalue::Use(int(5, Ty::I32))),
+            );
+            fb.goto(store, join);
+            let grown = fb.call(grow, Callee::Func(shrink), vec![copy_local(h)], None);
+            fb.goto(grown, join);
+            split = join;
         }
         _ => {}
     }
@@ -270,6 +336,13 @@ fn an_element_store_keeps_the_length() {
 }
 
 #[test]
+fn a_decided_check_s_failure_path_reaches_no_join() {
+    // The store's own check of `a` is decided, so its append path never runs; with `d` it may.
+    assert_eq!(decide_and_compare(Shape::AppendPath), Some(true));
+    assert_eq!(decide_and_compare(Shape::AppendUnchecked), None);
+}
+
+#[test]
 fn a_store_into_a_local_without_room_for_a_header_keeps_the_length() {
     assert_eq!(decide_and_compare(Shape::Floats), Some(true));
 }
@@ -283,6 +356,7 @@ fn a_write_of_the_length_keeps_the_check() {
         Shape::HeaderFill,
         Shape::Call,
         Shape::WithPointer,
+        Shape::PointerAssigned,
     ] {
         assert_eq!(decide_and_compare(shape), None, "{shape:?}");
     }
@@ -294,6 +368,8 @@ fn a_reassigned_or_unchecked_index_keeps_the_check() {
         Shape::Reassigned,
         Shape::Unchecked,
         Shape::ReplacedUnchecked,
+        Shape::CallResult,
+        Shape::CopiedOver,
     ] {
         assert_eq!(decide_and_compare(shape), None, "{shape:?}");
     }
