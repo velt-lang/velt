@@ -377,6 +377,18 @@ pub enum Intrinsic {
     /// `tl.set(v)`: `(tl: borrow ThreadLocal<T>, v: T)`, this thread's value becomes `v`; the
     /// receiver as for `ThreadLocalGet`. Additive.
     ThreadLocalSet,
+    /// std only (velt/async_context): `contextFrame<F>() -> F | null`, `F` a class: the frame of
+    /// the current async context (hir_encodings.md "Async context"), another reference to it, or
+    /// `null` for the empty context. Additive.
+    ContextFrame,
+    /// std only: `contextEnter<F>(f: borrow F | null) -> u64`: `f` becomes the current frame (not
+    /// counted: the caller keeps it alive until the matching `ContextLeave`), and the word of the
+    /// one it replaces is returned. Lowering notes that the program uses async contexts, so every
+    /// promise state captures the frame current at its creation and polls in it. Additive.
+    ContextEnter,
+    /// std only: `contextLeave(prev: u64)`: the frame `prev` (`ContextEnter`'s result) is current
+    /// again. Additive.
+    ContextLeave,
 
     // M4 JSON (compile-time generated glue over the rt JSON reader)
     /// std only: `strCharCodeAt(s: borrow string, i: i64) -> i64` — the byte at `i`, or -1 when
