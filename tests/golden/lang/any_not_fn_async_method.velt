@@ -1,0 +1,24 @@
+// A call through `any` with a computed key (`o[k]()`) whose member holds no function, in an
+// async method, rejects the method's promise with Node's `TypeError` (#3955,
+// any_not_fn_async.velt), which an `await` in a `try` catches.
+// Node twin: any_not_fn_async_method.mjs.
+const o: any = { ob: 5 };
+const k: string = "ob";
+
+class C {
+  async m(): Promise<number> {
+    o[k]();
+    return 1;
+  }
+}
+
+async function main(): Promise<void> {
+  try {
+    await new C().m();
+    console.log("resolved");
+  } catch (e) {
+    console.log("method", (e as Error).name, (e as Error).message);
+  }
+}
+
+main();

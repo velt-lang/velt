@@ -1,0 +1,79 @@
+// A call through `any` that holds no function, in an async function, rejects its promise with
+// Node's `TypeError` (any_not_fn_async.velt). Where that error reaches a written `throws` clause
+// or an interface method's bound that does not allow it, through a promise, an array of
+// functions, `then`, a function-typed value or an interface method, the program compiles as it
+// did before the error was counted (#3955), and such a call stops the program with Node's
+// message, as before (exit 101; Node rejects, which nothing here catches).
+const o: any = { ob: 5, f: (x: number): number => x + 1 };
+
+async function helper(v: any): Promise<number> {
+  return v.f(1);
+}
+
+async function e1(): Promise<number> throws RangeError {
+  const p = helper(o);
+  return await p;
+}
+
+async function e2(): Promise<number> throws RangeError {
+  const r = await Promise.all([helper(o)]);
+  return r[0];
+}
+
+async function e3(): Promise<number> throws RangeError {
+  const fs = [helper];
+  return await fs[0](o);
+}
+
+async function e4(): Promise<number> throws RangeError {
+  return await helper(o).then((v: number) => v + 1);
+}
+
+async function e5(): Promise<number> throws RangeError {
+  const f: (v: any) => Promise<number> = helper;
+  return await f(o);
+}
+
+async function e6(): Promise<number> throws RangeError {
+  const p = Promise.resolve(1).then(() => helper(o));
+  return await p;
+}
+
+interface Src {
+  get(): Promise<number> throws RangeError;
+}
+
+class S implements Src {
+  async get(): Promise<number> {
+    const p = helper(o);
+    return await p;
+  }
+}
+
+// A method that awaits a call through `any`, next to a clause that allows the `TypeError`.
+interface Doer {
+  go(): Promise<number>;
+}
+
+class D implements Doer {
+  async go(): Promise<number> {
+    return await helper(o);
+  }
+}
+
+async function withTE(): Promise<number> throws TypeError {
+  return o.f(5);
+}
+
+async function main(): Promise<void> {
+  console.log(await e1(), await e2(), await e3(), await e4(), await e5(), await e6());
+  const s: Src = new S();
+  console.log(await s.get());
+  const d: Doer = new D();
+  console.log(await d.go(), await withTE());
+  console.log("before");
+  await helper({ f: 5 });
+  console.log("not reached");
+}
+
+main();

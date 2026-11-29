@@ -707,6 +707,9 @@ struct FnLower<'c, 'h> {
     /// conversion (`any_record_fill`, `any_object_fill`): a member is filled the same way up to
     /// `any_record::FILL_DEPTH` deep, so a type that contains itself ends.
     record_fill: u32,
+    /// The block where Node's `TypeError` for a call through `any` leaves this function, once a
+    /// call needs it, with the locals its message and location are passed in (any_not_fn.rs).
+    not_fn_exit: Option<any_not_fn::NotFnExit>,
     /// The cleanup pads of this function (cleanup.rs).
     pads: cleanup::Pads,
 }

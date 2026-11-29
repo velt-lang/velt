@@ -28,11 +28,13 @@ impl FnSites {
 }
 
 impl FnTypeSeeds {
-    /// The seeds of a check that starts over without `any_calls_throw`
+    /// The seeds of a check that starts over after one with these: without the `TypeError` of
+    /// calls through `any` (`not_fn`: `Ctx::without_not_fn`), else without `any_calls_throw`
     /// (`Ctx::without_any_calls`).
-    pub(in crate::throws) fn without_any_calls() -> Self {
+    pub(in crate::throws) fn starting_over(&self, not_fn: bool) -> Self {
         FnTypeSeeds {
-            any_calls_off: true,
+            not_fn_off: not_fn || self.not_fn_off,
+            any_calls_off: !not_fn || self.any_calls_off,
             ..Default::default()
         }
     }

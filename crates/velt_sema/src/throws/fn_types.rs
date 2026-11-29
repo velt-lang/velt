@@ -81,6 +81,9 @@ pub(crate) struct FnTypeSeeds {
     no_vars: bool,
     /// The sites of std/proxy's `ProxyHandler` traps the previous check met.
     pub(super) proxy_sites: FxHashSet<Span>,
+    /// Calls through `any` leave their `TypeError` out of every function's errors: the check
+    /// that counted it had errors (`throws::not_fn`).
+    pub(super) not_fn_off: bool,
     /// Check without any variable, also for the traps (`FnSites::doubted`).
     exact: bool,
     /// The program converts to `any` a function that throws (`throws::any_calls`): a call
@@ -121,6 +124,8 @@ pub(crate) struct FnSites {
     /// check, by span, that sort as before: one found to throw `any` is added to the seeds'
     /// `any_sorts` ([`Ctx::any_sort_found`]).
     pub(crate) sort_cmps: FxHashSet<Span>,
+    /// A body of this check counted the `TypeError` of a call through `any` (`throws::not_fn`).
+    pub(crate) not_fn_srcs: bool,
     /// Structural matches of a converted value's errors (its type, the sites, the errors),
     /// added at the end of the check unless the value reached a site through its variable
     /// ([`Ctx::flush_structural`]).
