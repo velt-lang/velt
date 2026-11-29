@@ -86,7 +86,11 @@ pub(crate) fn run<'m>(
             }
         }
         union_views::finish(&mut cx);
-        cx.upcast_writes();
+        // Conversions made since the last call (`analysis::analyze_after_phase`), which reported
+        // its own errors.
+        if error_count(&cx) == 0 {
+            cx.upcast_writes();
+        }
         // What these passes and the rounds reported, as after the first check.
         let doubted = "round: doubted throws variables";
         if let Some(s) = cx.without_any_calls() {
