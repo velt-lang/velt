@@ -25,3 +25,15 @@ const plain = new Plain("b");
 console.log("abc".replace(plain, (m) => m.toUpperCase()));
 console.log("abc".replace(held, "-"));
 console.log("abc".replace(new Plain("b"), (m) => m.toUpperCase()));
+
+class Assigned {
+  re = /b/;
+  constructor() {
+    this.re = new R("b");
+  }
+}
+
+let mutable = new R("b");
+console.log("abc".replace(mutable, (m) => m.toUpperCase()));
+const assigned = new Assigned();
+console.log("abc".replace(assigned.re, (m) => m + m));
