@@ -256,7 +256,7 @@ impl FnCx<'_, '_> {
                 let mut all = vec![fh, oh, text];
                 all.extend(boxed);
                 lw.note_any_call();
-                lw.intrinsic(hir::Intrinsic::AnyApplyThis, all, any, span)
+                lw.any_call_op(hir::Intrinsic::AnyApplyThis, all, any, span)
             })
         })
     }
