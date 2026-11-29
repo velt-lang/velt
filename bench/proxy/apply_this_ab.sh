@@ -27,6 +27,7 @@ for row in bench/any_ops/apply/this.velt bench/any_ops/apply/expr.velt bench/any
   bench/any_ops/apply/args.velt bench/any_ops/fn_props.velt bench/closures_this.velt \
   bench/proxy/proxy_signal.velt bench/proxy/proxy_forward_receiver.velt \
   bench/proxy/proxy_array_methods.velt bench/proxy/proxy_get.ts \
+  bench/proxy/member_call_route.velt \
   tests/golden/lang/proxy_callable_arrows.velt tests/golden/lang/any_fn_members_proxy.velt; do
   name=$(basename "$row")
   name=${name%.*}

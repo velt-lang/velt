@@ -37,6 +37,8 @@ impl FnCx<'_, '_> {
         type_args: &[ast::TypeExpr],
         optional: bool,
     ) -> bool {
+        // `(o["t"])(x)`: parentheses keep the reference, as in JavaScript.
+        let callee = super::object_builtins::strip_parens(callee);
         let this_fns = (self.cx)
             .prelude_adt(velt_common::std_hook!(this_fn))
             .is_some();
@@ -58,6 +60,7 @@ impl FnCx<'_, '_> {
         optional: bool,
         span: Span,
     ) -> hir::Expr {
+        let callee = super::object_builtins::strip_parens(callee);
         let (object, object_optional) = match &callee.kind {
             ast::ExprKind::Index {
                 object,

@@ -12,6 +12,8 @@ function main() {
   const k = "t";
   console.log(o.t(1, 2), o[k](1, 2), o["t"](1, 2));
   console.log(o.t?.(3, 4), o?.t(3, 4), o?.[k](3, 4), o?.[k]?.(3, 4));
+  // Parentheses keep the reference.
+  console.log((o.t)(1, 2), (o["t"])(3, 4), (o[k])(5, 6));
   const arr = [traced];
   console.log(arr[0](5, 6), arr[0]?.(5, 6));
   const none = null;
