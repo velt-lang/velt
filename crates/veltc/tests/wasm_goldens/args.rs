@@ -41,3 +41,48 @@ fn arguments_on_webassembly() {
         );
     }
 }
+
+/// A program that changes `VELT_ARGV` before it reads its arguments still reads the ones passed
+/// (std/process/env_wasm.velt `beforeChange`: the first read, which takes the variable from the
+/// environment, is done before the change): set under `velt run`, where the arguments are the
+/// host's, and removed where the host passes them in the variable.
+#[test]
+fn arguments_are_read_before_the_environment_changes_on_wasi() {
+    let target = "wasm32-wasip1";
+    if let Some(missing) = missing_tools(target, "wasmtime") {
+        eprintln!("note: {missing} not available; skipping the changed arguments on {target}");
+        return;
+    }
+    let root = root();
+    let main = root.join("crates/veltc/tests/wasm_args/changed_first.velt");
+    build_runtime(&root, target);
+    let work = own_build_dir(&root, "golden-work-args-changed", target);
+    let module = work.join("changed_first.wasm");
+    let run = |cmd: &mut std::process::Command| {
+        let o = cmd.current_dir(&work).output().expect("run");
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.success(), "{cmd:?}: exit {:?}\n{err}", o.status);
+        String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n")
+    };
+    let velt = env!("CARGO_BIN_EXE_velt");
+    let set = run(crate::no_window::command(velt)
+        .args(["run", "--target", target])
+        .arg(&main)
+        .args(["--", "a", "bb"]));
+    run(crate::no_window::command(velt)
+        .args(["build", "--target", target])
+        .arg(&main)
+        .arg("-o")
+        .arg(&module));
+    let removed = run(crate::no_window::command("wasmtime")
+        .args(["run", "--env", "REMOVE_FIRST=1"])
+        .args(["--env", "VELT_ARGV=1:p1:x2:yz"])
+        .arg(&module)
+        .arg("host"));
+    let _ = std::fs::remove_dir_all(&work);
+    assert_eq!(set, "[\"a\",\"bb\"] [\"a\",\"bb\"]\n5:other\n", "setEnv");
+    assert_eq!(
+        removed, "[\"x\",\"yz\"] [\"x\",\"yz\"]\nunset\n",
+        "removeEnv"
+    );
+}
