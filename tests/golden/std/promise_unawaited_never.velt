@@ -3,9 +3,10 @@
 // wait for good on something else (#4068): only its owner's poll could run such a promise again,
 // so it is listed on its task (std/lang/hooks/sched_node_lost.velt `lone`) and the task is found
 // parked for ever and freed with what it holds. The promise gets there at the end of its first run
-// (`direct`, `viaOne`), or of a later one, after a sleep (`viaLater`, `slept`). Also promises listed
-// that way and then awaited, shared, joined or raced by their owner, dropped, held under a catch,
-// or settled after all.
+// (`direct`, `viaOne`), or of a later one, after a sleep (`viaLater`, `slept`), also through a
+// chain of promises each awaiting the next, whose leaf keeps the waker of the adopted one above it
+// as its awaiter (`deep`, `deepMicro`, `deeper`). Also promises listed that way and then awaited,
+// shared, joined or raced by their owner, dropped, held under a catch, or settled after all.
 class Boom extends Error {}
 
 function never(): Promise<number> {
@@ -14,6 +15,17 @@ function never(): Promise<number> {
 
 async function later(): Promise<number> {
   await sleep(1);
+  return await never();
+}
+
+async function laterM(): Promise<number> {
+  await Promise.resolve(0);
+  return await never();
+}
+
+async function laterY(): Promise<number> {
+  await sleep(1);
+  await yieldNow();
   return await never();
 }
 
@@ -48,6 +60,24 @@ async function viaLater(i: number): Promise<number> {
 
 async function slept(i: number): Promise<number> {
   const p = later();
+  const a = await never();
+  return a + i + (await p);
+}
+
+async function deep(i: number): Promise<number> {
+  const p = one(one(later()));
+  const a = await never();
+  return a + i + (await p);
+}
+
+async function deepMicro(i: number): Promise<number> {
+  const p = one(one(laterM()));
+  const a = await never();
+  return a + i + (await p);
+}
+
+async function deeper(i: number): Promise<number> {
+  const p = one(one(one(laterY())));
   const a = await never();
   return a + i + (await p);
 }
@@ -118,6 +148,9 @@ async function main(): Promise<void> {
     void spawn(viaLater(i));
     void spawn(slept(i));
     void spawn(settles(i));
+    void spawn(deep(i));
+    void spawn(deepMicro(i));
+    void spawn(deeper(i));
     void spawn(awaitedLater(i));
     void spawn(shared(i));
     void spawn(joined(i));

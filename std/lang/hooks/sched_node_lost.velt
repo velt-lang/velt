@@ -388,3 +388,34 @@ export function started(task: usize, n: usize): void {
     lone(task, n);
   }
 }
+
+/**
+ * `lone`'s case for started node `n` of task `task` whose awaiter is another promise `w` of the
+ * task (#4068): an adoption polls one level only (sched_node.velt `pollNode`), so in a chain of
+ * promises each awaiting the next, the one below an adopted one keeps the adopter's waker as its
+ * awaiter. With no waker of its own, only its owner's poll can run it, as `ownerOnly` leaves one:
+ * it is listed and gives the awaiter's waker back, which may have been `w`'s last but its owner's
+ * and its task's (the caller looks at `w` next). Its owner's next poll of it, if one ever comes,
+ * keeps a waker again. `w` if so, else 0.
+ */
+@noInline
+export function chained(task: usize, n: usize): usize {
+  const busy =
+    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nd.CATCHES | nd.PANICKED | nd.DETACHED;
+  const out = nd.ADOPTED | lt.LISTED | sh.HUB_HERE | tr.HANDED_OVER;
+  const w = m.load(n + aw.N_AWAITER);
+  if (
+    (m.load32(n + nd.N_FLAGS) & (nd.STARTED | busy | out)) !== nd.STARTED ||
+    m.load(n + nd.N_REFS) !== 2 ||
+    !nd.ownNode(task, w) ||
+    t.has(task, t.ROOT)
+  ) {
+    return 0;
+  }
+  aw.takePlain(n);
+  nd.setFlags(n, lt.LISTED);
+  lt.list(task, n);
+  // Not the last: `w`'s owner holds one.
+  m.wakerDrop(w);
+  return w;
+}

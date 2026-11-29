@@ -289,7 +289,11 @@ function ranKid(n: usize): bool {
     return false;
   }
   const w = m.load(n + aw.N_AWAITER);
-  return w === 0 || m.ld(w) === t.main() + t.E_ALL_VT || (fl & sh.HUB_HERE) !== 0;
+  if (w === 0 || (fl & sh.HUB_HERE) !== 0) {
+    return true;
+  }
+  const vt = m.ld(w) - t.main();
+  return vt === t.E_ALL_VT || vt === t.E_NODE_VT;
 }
 
 /**
@@ -320,9 +324,19 @@ function after(n: usize): void {
     }
     return;
   }
-  if (m.load(n + aw.N_AWAITER) === 0) {
+  const w = m.load(n + aw.N_AWAITER);
+  if (w === 0) {
     // Nobody awaits it: only its owner's poll can run it (sched_node_lost.velt `lone`, #4068).
     lost.lone(m.ld(n + nd.N_TASK), n);
+    return;
+  }
+  if (m.ld(w) === t.main() + t.E_NODE_VT) {
+    // A promise of the task awaits it, one adoption up a chain of them (sched_node.velt
+    // `pollNode`): it gives that one's waker back, which may have been its last (#4068).
+    const o = lost.chained(m.ld(n + nd.N_TASK), n);
+    if (o !== 0) {
+      after(o);
+    }
     return;
   }
   waited(n);
