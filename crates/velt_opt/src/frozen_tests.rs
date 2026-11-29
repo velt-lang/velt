@@ -115,7 +115,8 @@ pub(crate) fn run(keeps: &[bool], func: &mut Function) -> bool {
 }
 
 /// A test of `p`'s mark that another test of `p` dominates reads the same bit when no block on
-/// a way from the first to the second sets a mark ([`block_keeps`]) or assigns `p`: it copies
+/// a way from the first to the second sets a mark ([`stmts_mark`], [`term_keeps`]) or assigns
+/// `p`: it copies
 /// the first one's local. Consecutive writes of one array (`xs.push(a); xs.push(b)`, whose growth
 /// calls the heap) then test it once, and their error paths after the first go: they can't run.
 fn reuse(keeps: &[bool], func: &mut Function) -> bool {
@@ -127,7 +128,6 @@ fn reuse(keeps: &[bool], func: &mut Function) -> bool {
     let preds = predecessors(func);
     let doms = Dominators::new(func, &preds);
     let defs = assignments(func);
-    let n = func.blocks.len();
     // The locals each test writes, assigned once (the reused one must hold its value).
     let mut once = vec![0u32; func.locals.len()];
     for block in &func.blocks {
@@ -144,7 +144,6 @@ fn reuse(keeps: &[bool], func: &mut Function) -> bool {
         Stmt::Assign(place, _) if place.proj.is_empty() => Some(place.local),
         _ => None,
     };
-    let quiet: Vec<bool> = (0..n).map(|b| block_keeps(keeps, func, b)).collect();
     let mut changed = false;
     for j in 0..tests.len() {
         let t2 = &tests[j];
@@ -185,9 +184,7 @@ fn reuse(keeps: &[bool], func: &mut Function) -> bool {
         let between = region(func, &preds, (t1.block, t1.stmt), (t2.block, t2.stmt));
         let p = t2.object.0 as usize;
         let sets = between.iter().any(|&(b, from, to)| {
-            let whole = from == 0 && to == usize::MAX;
-            (whole && !quiet[b])
-                || stmts_mark(&func.blocks[b].stmts, from, to)
+            stmts_mark(&func.blocks[b].stmts, from, to)
                 || (to == usize::MAX && !term_keeps(keeps, &func.blocks[b].term))
                 || defs[p].contains(&b)
         });
@@ -347,12 +344,6 @@ fn term_keeps(keeps: &[bool], t: &Terminator) -> bool {
         } => false,
         _ => true,
     }
-}
-
-/// Does block `b` keep every mark (no statement sets one, its terminator keeps them)?
-fn block_keeps(keeps: &[bool], func: &Function, b: usize) -> bool {
-    let block = &func.blocks[b];
-    !stmts_mark(&block.stmts, 0, usize::MAX) && term_keeps(keeps, &block.term)
 }
 
 /// The frozen tests: `x = bitand (*q as u64), RC_FROZEN` where `q`'s one assignment in `func` is
