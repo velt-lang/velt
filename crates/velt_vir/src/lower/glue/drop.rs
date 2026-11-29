@@ -406,7 +406,7 @@ impl FnLower<'_, '_> {
         if self.cx.is_class(ty) || self.cx.boxed(ty) {
             self.drop_glue(Place::local(data), ty);
         } else if self.cx.shared_dyn_box(ty) {
-            // A primitive's shared box (any_borrowed.rs): the last reference drops and frees it.
+            // A shared box (any_borrowed.rs): the last reference drops and frees it.
             let vt = self.cx.ty(ty);
             let d = Operand::Copy(Place::local(data));
             self.release(d.clone(), |lw| {
