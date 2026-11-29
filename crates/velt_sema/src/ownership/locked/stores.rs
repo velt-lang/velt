@@ -360,6 +360,12 @@ impl Stores<'_, '_, '_, '_> {
         while let E::Upcast(inner) | E::WrapSome(inner) = &x.kind {
             x = unshared(inner);
         }
+        // A closure literal: what it reaches is checked once the bodies are back
+        // (`super::wrapped_changers`).
+        if let E::Closure(n) = x.kind {
+            self.r.stored_literals.push((self.def, n, value.span));
+            return;
+        }
         let Some(l) = place_root(x).filter(|_| is_place(x)) else {
             return;
         };
@@ -720,6 +726,9 @@ impl VisitMut for Stores<'_, '_, '_, '_> {
                 let x = unshared(init);
                 if matches!(x.kind, E::New { .. } | E::AdtLit { .. } | E::Closure(_)) {
                     self.r.made_locals.insert((self.def, *local));
+                }
+                if let E::Closure(d) = x.kind {
+                    self.r.made_fns.insert((self.def, *local), d);
                 }
                 if let (true, Some(root)) = (is_place(x), place_root(x)) {
                     self.r.link(self.def, *local, root);
