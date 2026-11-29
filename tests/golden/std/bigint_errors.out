@@ -3,8 +3,8 @@ rem RangeError: Division by zero
 divAssign RangeError: Division by zero
 remInt RangeError: Division by zero
 pow RangeError: undefined must be positive
-radix 1 RangeError: toString() radix argument must be between 2 and 36
-radix 37 RangeError: toString() radix argument must be between 2 and 36
+radix 1 (panic) RangeError: toString() radix argument must be between 2 and 36
+radix 37 (panic) RangeError: toString() radix argument must be between 2 and 36
 fromNumber 1.5 RangeError: The number 1.5 cannot be converted to a BigInt because it is not an integer
 fromNumber NaN RangeError: The number NaN cannot be converted to a BigInt because it is not an integer
 fromNumber -Infinity RangeError: The number -Infinity cannot be converted to a BigInt because it is not an integer
