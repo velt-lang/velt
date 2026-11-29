@@ -504,6 +504,13 @@ impl FnLower<'_, '_> {
         let refill = self.refilled_field(place);
         let ty = self.sub(place.ty);
         let shared = self.through_counted(place, ty);
+        if pin.is_none() && refill.is_none() {
+            let at = (v.clone(), ty, shared);
+            if let Some(done) = self.assign_at_length(place, value, &mut pre, at) {
+                self.held_targets.truncate(held);
+                return done;
+            }
+        }
         let p = self.place_expr_with(place, &mut pre);
         self.held_targets.truncate(held);
         let v = match self.cx.needs_drop(ty) {
@@ -519,6 +526,62 @@ impl FnLower<'_, '_> {
             |this| this.drop_unstored(&unstored, ty),
         );
         unit()
+    }
+
+    /// `xs[i] = v` on an array (not a view) where `i` may be its length: an append there, as
+    /// JavaScript grows the array by one (#1526); any other index is the checked store of an
+    /// element, which panics past the end. `None` (nothing emitted) for any other target, and
+    /// in std code, which never writes at the length (that panicked) and whose loops would pay
+    /// for the path (a 5% base64 row). The array and the index are formed as `place_expr_with`
+    /// forms them, after `v`; `shared` (the array is reached through a counted object) goes to
+    /// the element's store as there.
+    fn assign_at_length(
+        &mut self,
+        place: &hir::Expr,
+        value: &hir::Expr,
+        pre: &mut VecDeque<Operand>,
+        (v, ty, shared): (Operand, TyId, bool),
+    ) -> Option<Operand> {
+        let hir::ExprKind::Index { base, index, .. } = &place.kind else {
+            return None;
+        };
+        let bty = self.sub(base.ty);
+        if !self.user_body
+            || !matches!(self.cx.kind(bty), TyKind::Array(_))
+            || self.cx.array_view(bty)
+            || self.captured_root(place)
+            || self.cx.ty(ty) == Ty::Unit
+        {
+            return None;
+        }
+        let arr = self.index_target_base(base, index, pre);
+        if !self.captured_root(base) {
+            self.target_barrier(&arr, bty);
+        }
+        let i = match pre.pop_front() {
+            Some(i) => i,
+            None => self.expr(index),
+        };
+        let v = match self.cx.needs_drop(ty) {
+            true => self.detach(v, place.ty),
+            false => v,
+        };
+        let ity = self.vty(index.ty);
+        // The header itself, for an array boxed in a counted object of its own.
+        let hdr = self.content(&arr, bty);
+        let (append, done) = (self.new_block(), self.new_block());
+        let prev = self.enter_span(place.span);
+        let p = self.elem_place_checked_or(&hdr, bty, i, ity, Some(append));
+        self.restore_loc(prev);
+        let drops = self.cx.needs_drop(ty);
+        self.store_assigned_absent(value, place, p, v.clone(), ty, shared, drops);
+        self.goto(done);
+        self.switch_to(append);
+        let elem = self.elem_ty(bty);
+        self.push_value(&hdr, elem, v);
+        self.goto(done);
+        self.switch_to(done);
+        Some(unit())
     }
 
     /// The store of `place = v` into `p`, dropping the old value when `drops`.
