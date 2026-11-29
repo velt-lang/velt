@@ -73,3 +73,22 @@ const counter: Iterable<bigint> = {
 for (const k of counter) {
   console.log("next", k);
 }
+// A bigint through a primitive guard on a type parameter takes the primitive branch.
+type Primitive = string | number | boolean | bigint | null | undefined;
+
+function isPrimitive(value: unknown): value is Primitive {
+  return value === null || (typeof value !== "object" && typeof value !== "function");
+}
+
+function inner<T>(x: T): string {
+  return `primitive ${typeof x}`;
+}
+
+function kind<T>(x: T): string {
+  if (isPrimitive(x)) {
+    return inner(x);
+  }
+  return "object";
+}
+
+console.log(kind(BigInt(7)), kind([BigInt(1)]), kind(2));

@@ -5,4 +5,5 @@ bigint bigint bigint object bigint bigint
 next 1n
 next 2n
 next 3n
+primitive bigint object primitive number
 25n
