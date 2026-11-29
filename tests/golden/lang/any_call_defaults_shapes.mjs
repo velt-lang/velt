@@ -1,0 +1,44 @@
+// The Node twin of tests/golden/lang/any_call_defaults_shapes.velt; its .out is what Node 22 prints.
+function boom() {
+    throw new Error("boom");
+}
+class T1 {
+    b(x = boom()) {
+        return x;
+    }
+    async a(x = boom()) {
+        return x + 1;
+    }
+}
+class K {
+    nul(x = 5) {
+        return String(x);
+    }
+    ns(s = "d") {
+        return `${s}`;
+    }
+}
+class A {
+    v = 1;
+    set1(x = 3) {
+        this.v = x;
+        return this;
+    }
+    named(s = "n") {
+        return this;
+    }
+}
+async function main() {
+    const t = new T1();
+    console.log(t.b(2), await t.a(3));
+    const k = new K();
+    console.log(k.nul(), k.nul(undefined), k.nul(null), k.nul(2));
+    console.log(k.ns(), k.ns(undefined), k.ns(null), k.ns("e"));
+    const kt = new K();
+    console.log(kt.nul(), kt.nul(undefined), kt.nul(null), kt.ns());
+    const a = new A();
+    console.log(a.set1().v, a.set1(9).v, a.set1().set1(8).v, a.named() === a);
+    const at = new A();
+    console.log(at.set1().v, at.set1(4).set1().v, at.named() === at);
+}
+main();

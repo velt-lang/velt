@@ -1,0 +1,47 @@
+// More defaults filled in through `any` (#4069): a default that may throw (the method builds and
+// runs with the argument given), a `T | null` parameter (`null` passed stays `null`, a missing
+// argument or `undefined` gets the default), and a method returning `this` (a fluent setter,
+// chained). The typed calls print the same. The Node twin is any_call_defaults_shapes.mjs.
+function boom(): number {
+  throw new Error("boom");
+}
+class T1 {
+  b(x: number = boom()): number {
+    return x;
+  }
+  async a(x: number = boom()): Promise<number> {
+    return x + 1;
+  }
+}
+class K {
+  nul(x: number | null = 5): string {
+    return String(x);
+  }
+  ns(s: string | null = "d"): string {
+    return `${s}`;
+  }
+}
+class A {
+  v = 1;
+  set1(x: number = 3): this {
+    this.v = x;
+    return this;
+  }
+  named(s: string = "n"): this {
+    return this;
+  }
+}
+async function main() {
+  const t: any = new T1();
+  console.log(t.b(2), await t.a(3));
+  const k: any = new K();
+  console.log(k.nul(), k.nul(undefined), k.nul(null), k.nul(2));
+  console.log(k.ns(), k.ns(undefined), k.ns(null), k.ns("e"));
+  const kt = new K();
+  console.log(kt.nul(), kt.nul(undefined), kt.nul(null), kt.ns());
+  const a: any = new A();
+  console.log(a.set1().v, a.set1(9).v, a.set1().set1(8).v, a.named() === a);
+  const at = new A();
+  console.log(at.set1().v, at.set1(4).set1().v, at.named() === at);
+}
+main();
