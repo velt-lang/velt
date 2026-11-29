@@ -334,7 +334,7 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
         match &k {
             // The arguments are converted from `any` to the parameter types: not held.
             TyKind::FnPtr { ret, throws, .. } => {
-                if throws_some(cx, Some(*throws)) {
+                if known_throwing(cx, Some(*throws), now) {
                     return true;
                 }
                 todo.push(*ret);
@@ -418,6 +418,18 @@ fn throwing_fn(cx: &mut Ctx, d: hir::DefId, now: bool) -> bool {
         true => super::throws_now(cx, d, &[]),
         false => cx.fn_throws(d),
     };
+    known_throwing(cx, t, now)
+}
+
+/// Is the error type `t` not empty; `now`, while bodies are checked: not empty with what is
+/// known now, an error-set variable (`throws::vars`, solved after inference) counting as
+/// nothing yet.
+fn known_throwing(cx: &mut Ctx, t: Option<TyId>, now: bool) -> bool {
+    if now && t.is_some_and(|t| cx.mentions_err_var(t)) {
+        let Some(t) = t else { return false };
+        let members = cx.error_members(t);
+        return members.into_iter().any(|m| !cx.mentions_err_var(m));
+    }
     throws_some(cx, t)
 }
 
