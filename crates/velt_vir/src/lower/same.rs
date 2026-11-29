@@ -23,6 +23,12 @@ impl FnLower<'_, '_> {
         if self.cx.is_ph(ty) {
             return self.same_glue(a, b, ty);
         }
+        // A bigint by its value (bigint_eq.rs).
+        if self.is_bigint(ty) {
+            if let Some(v) = self.bigint_same(a, b, ty) {
+                return v;
+            }
+        }
         // `any` / `unknown` in generic code: `===` of the values they hold (any_eq.rs).
         if self.cx.is_dynamic(ty) {
             return self.any_same_places(a, b, self.any_cmp());

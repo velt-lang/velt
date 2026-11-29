@@ -1,7 +1,7 @@
-// BigInt's errors carry Node's messages: division by zero, a negative exponent, a radix out of
-// range, a number that is not an integer and a result past V8's largest BigInt are RangeErrors
-// (panics, caught here with `catchPanic`); a string that is not a number throws `BigIntError`
-// with SyntaxError's message. Mixing a BigInt with a number is a compile error
+// BigInt's errors carry Node's messages: division by zero, a negative exponent and a shift or
+// power past V8's largest BigInt throw RangeErrors; a sum or product that large, a radix out of
+// range and a number that is not an integer are RangeErrors that panic (caught here with
+// `catchPanic`); a string that is not a number throws `BigIntError` with SyntaxError's message. Mixing a BigInt with a number is a compile error
 // (lang/errors/operator_bigint.velt), as Node's TypeError.
 import { BigInt } from "velt/math";
 import { catchPanic, PanicError } from "velt/task";
@@ -13,7 +13,7 @@ async function report(name: string, body: () => Promise<string, Error>) {
     if (e instanceof PanicError) {
       console.log(name, e.message.split(" at ")[0]);
     } else {
-      console.log(name, "other error:", (e as Error).message);
+      console.log(name, `${(e as Error).name}: ${(e as Error).message}`);
     }
   }
 }
