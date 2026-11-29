@@ -1,0 +1,104 @@
+// velt/lang/hooks (tests): read mode's set of objects stores kept (read_mode.velt `lkKeptAgain`,
+// `lkKeptBefore`) and what a thread that ends gives back (`releaseThread`), run by `velt test std/`.
+import { describe, expect, it } from "velt/test";
+import { rwRead, rwReadUnlock, WORDS } from "velt/lang/hooks/rw_read";
+import * as h from "velt/lang/hooks/rw_reader";
+import * as rm from "velt/lang/hooks/read_mode";
+import * as mr from "velt/lang/hooks/mem_raw";
+
+/** A new `RwLock`'s words (zero: unlocked, biased). */
+function lock(): usize {
+  return mr.zeroed(WORDS * 8);
+}
+
+/** The addresses `n` distinct objects could be at, 16 bytes apart, from `base`. */
+function at(base: usize, i: i64): usize {
+  return base + (i as usize) * 16;
+}
+
+describe("the objects stores kept", () => {
+  it("answers for each object whether a store in these reads kept it, until the reads end", () => {
+    const p = lock();
+    const how = rwRead(p, 0);
+    // Enough to grow the set several times, at addresses as close as objects get.
+    const n: i64 = 5000;
+    const base: usize = 1048576;
+    for (let i: i64 = 0; i < n; i++) {
+      expect(rm.lkKeptBefore(at(base, i))).toBe(0);
+      expect(rm.lkKeptAgain(at(base, i))).toBe(0);
+    }
+    let again: i64 = 0;
+    let before: i64 = 0;
+    for (let i: i64 = 0; i < n; i++) {
+      again += rm.lkKeptAgain(at(base, i)) as i64;
+      before += rm.lkKeptBefore(at(base, i)) as i64;
+    }
+    expect(again).toBe(n);
+    expect(before).toBe(n);
+    // Not kept: between and past the kept ones.
+    expect(rm.lkKeptBefore(at(base, n))).toBe(0);
+    expect(rm.lkKeptBefore(at(base, 7) + 8)).toBe(0);
+    rwReadUnlock(p, how);
+    // The next reads start with none kept.
+    const next = rwRead(p, 0);
+    expect(rm.lkKeptBefore(at(base, 0))).toBe(0);
+    expect(rm.lkKeptAgain(at(base, 0))).toBe(0);
+    expect(rm.lkKeptAgain(at(base, 0))).toBe(1);
+    rwReadUnlock(p, next);
+  });
+});
+
+describe("the kept set's probing", () => {
+  it("finds objects that start at the same entry of its first table", () => {
+    // Seven objects (the first table, of 16 entries, holds them without growing) at one entry,
+    // and an eighth there that no store keeps. A new record: its table is the first.
+    rm.releaseThread();
+    const base: usize = 1048576;
+    const same: usize[] = [];
+    for (let i: i64 = 0; same.length < 8; i++) {
+      if (rm.keptHash(at(base, i), 16) === rm.keptHash(base, 16)) {
+        same.push(at(base, i));
+      }
+    }
+    const p = lock();
+    const how = rwRead(p, 0);
+    for (let i = 0; i < 7; i++) {
+      expect(rm.lkKeptAgain(same[i])).toBe(0);
+    }
+    let kept: i64 = 0;
+    for (let i = 0; i < 7; i++) {
+      kept += rm.lkKeptBefore(same[i]) as i64;
+    }
+    expect(kept).toBe(7);
+    expect(rm.lkKeptBefore(same[7])).toBe(0);
+    rwReadUnlock(p, how);
+  });
+});
+
+describe("a thread that ends", () => {
+  it("frees its record and gives its block back for the next record", () => {
+    const p = lock();
+    rm.releaseThread();
+    const records = h.records();
+    const first = h.reader();
+    const block = h.slot(first, 0);
+    expect(h.records()).toBe(records + 1);
+    // Read mode's lists in use: a kept object.
+    const how = rwRead(p, 0);
+    expect(rm.lkKeptAgain(1048576)).toBe(0);
+    rwReadUnlock(p, how);
+    rm.releaseThread();
+    expect(h.current()).toBe(0);
+    expect(h.records()).toBe(records);
+    // A read after it: a new record, which claims the block given back (no other is free).
+    const again = rwRead(p, 0);
+    expect(h.records()).toBe(records + 1);
+    expect(h.named(p)).toBe(true);
+    rwReadUnlock(p, again);
+    expect(h.named(p)).toBe(false);
+    expect(h.slot0(h.current())).toBe(block);
+    rm.releaseThread();
+    rm.releaseThread();
+    expect(h.records()).toBe(records);
+  });
+});

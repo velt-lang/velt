@@ -10,8 +10,9 @@
 // reader sees the state.
 //
 // The record holds what a reader needs on every read and what read mode keeps (read_mode.velt),
-// found through one thread-local. Records and blocks come from the C library and are never
-// freed: a thread that ends gives its block back (`release`) for the next one to claim.
+// found through one thread-local. Records and blocks come from the C library. A thread that ends
+// frees its record and gives its block back (`release`) for the next one to claim; blocks are
+// never freed, as writers scan them.
 
 import {
   addressAtomicCas,
@@ -53,15 +54,20 @@ const HEAD = new Atomic<usize>(0);
 /** This thread's record, once made. */
 const SELF = new ThreadLocal<u64>(0);
 
+/** Records made and not released (`records`). */
+const RECORDS = new Atomic<usize>(0);
+
 /** This thread's record. */
 export function reader(): usize {
   const r = SELF.get() as usize;
   return r !== 0 ? r : made();
 }
 
+@noInline
 function made(): usize {
   const r = m.lastingZeroed(RECORD);
   SELF.set(r as u64);
+  RECORDS.add(1, "relaxed");
   return r;
 }
 
@@ -222,13 +228,31 @@ export function stop(message: string): never {
   velt_rt_exit(101);
 }
 
-/** This thread ends: its block goes back for another thread to claim (its slots are clear). */
+/** This thread's record, or 0 before its first read or after `release`. */
+export function current(): usize {
+  return SELF.get() as usize;
+}
+
+/** Records made and not released: what a thread that ends keeps (none, `release`). */
+export function records(): usize {
+  return RECORDS.load("relaxed");
+}
+
+/**
+ * This thread ends, out of every read (read_mode.velt `releaseThread`, which frees read mode's
+ * lists first): its block goes back for another thread to claim (its slots are clear), and its
+ * record is freed. A read after it makes a new record.
+ */
 export function release(): void {
   const r = SELF.get() as usize;
-  if (r === 0 || m.ld(r + R_BLOCK) === 0) {
+  if (r === 0) {
     return;
   }
   const b = m.ld(r + R_BLOCK);
-  m.st(r + R_BLOCK, 0);
-  nameRel(b + K_USED, 0);
+  if (b !== 0) {
+    nameRel(b + K_USED, 0);
+  }
+  SELF.set(0);
+  m.lastingRelease(r);
+  RECORDS.sub(1, "relaxed");
 }
