@@ -176,10 +176,17 @@ impl Cx<'_> {
                 Const::Func(self.func(Work::Glue(Glue::AnyHash, ty))),
             ),
         ];
+        // A string's entry is std's `Number(s)` (about 9,000 lines of IR with the number
+        // parsing it reaches), so it is made, like other types' entries, only in a program that
+        // may convert a string held as `any` to a number (`Boxing::any_number`, noted by
+        // `any_to_number` and by loose `==` of primitives, any_eq.rs). The other readers of
+        // `SLOT_NUMBER` (any_exact.rs, `any_numeric_body`, `any_key_number`, `===` of two
+        // numbers) call it only on a value tagged as a number. Booleans' and numbers' entries
+        // are a few instructions.
         if self.boxing.any_number
             || matches!(
                 self.raw_kind(ty),
-                TyKind::Bool | TyKind::Int(_) | TyKind::Float(_) | TyKind::Str
+                TyKind::Bool | TyKind::Int(_) | TyKind::Float(_)
             )
         {
             e.push((
