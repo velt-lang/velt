@@ -143,25 +143,28 @@ export function freeWaiting(r: usize): void {
 
 /**
  * This thread ends, out of every read: read mode's lists (empty now) are freed, then its record
- * and block go (rw_reader.velt `release`).
+ * and block go (rw_reader.velt `release`). Returns the lists' bytes freed (for tests).
  */
-export function releaseThread(): void {
+export function releaseThread(): usize {
   const r = h.current();
   if (r === 0) {
-    return;
+    return 0;
   }
-  freeList(r, M_WAITING, WAITING);
-  freeList(r, M_LEAVING, LEAVING);
-  freeList(r, M_KEPT, 8);
+  const bytes =
+    freeList(r, M_WAITING, WAITING) + freeList(r, M_LEAVING, LEAVING) + freeList(r, M_KEPT, 8);
   h.release();
+  return bytes;
 }
 
-/** Frees the list at `r + list` of `n`-byte entries. */
-function freeList(r: usize, list: usize, n: usize): void {
+/** Frees the list at `r + list` of `n`-byte entries: its bytes. */
+function freeList(r: usize, list: usize, n: usize): usize {
   const a = m.ld(r + list);
-  if (a !== 0) {
-    m.release(a, m.ld(r + list + 16) * n);
+  if (a === 0) {
+    return 0;
   }
+  const bytes = m.ld(r + list + 16) * n;
+  m.release(a, bytes);
+  return bytes;
 }
 
 /** A `with` or `write` (`method`) is about to lock: in read mode it stops the program. */
@@ -343,16 +346,34 @@ function keptGrow(r: usize): void {
   m.st(r + M_KEPT + 16, to);
 }
 
+/**
+ * Empties the kept set when the outermost read ends. A table far larger than what these reads
+ * kept (one read kept many) goes, so a later read's clear costs what that read kept; the next
+ * `keptAdd` makes a small one.
+ */
 function clearKept(r: usize): void {
-  if (m.ld(r + M_KEPT + 8) === 0) {
+  const n = m.ld(r + M_KEPT + 8);
+  if (n === 0) {
     return;
   }
   const a = m.ld(r + M_KEPT);
   const size = m.ld(r + M_KEPT + 16);
+  m.st(r + M_KEPT + 8, 0);
+  if (size > 64 && n * 8 < size) {
+    m.release(a, size * 8);
+    m.st(r + M_KEPT, 0);
+    m.st(r + M_KEPT + 16, 0);
+    return;
+  }
   for (let i: usize = 0; i < size; i++) {
     m.st(a + i * 8, 0);
   }
-  m.st(r + M_KEPT + 8, 0);
+}
+
+/** The entries of this thread's kept set's table (0 before a store keeps one), for tests. */
+export function keptSize(): usize {
+  const r = h.current();
+  return r === 0 ? 0 : m.ld(r + M_KEPT + 16);
 }
 
 /** A transfer goes into (`enter` 1) or comes out of the parts of an object the readers still reference. */
