@@ -56,5 +56,12 @@ function main() {
   console.log(oldItems.join(","), bag.items.join(","));
   mod[0] = mswap();
   console.log(oldMod.join(","), mod.join(","));
+  // At the length: the append goes to the old array too.
+  const itemsBefore = bag.items;
+  bag.items[bag.items.length] = bswap();
+  console.log(itemsBefore.join(","), bag.items.join(","));
+  const modBefore = mod;
+  mod[mod.length] = mswap();
+  console.log(modBefore.join(","), mod.join(","));
 }
 main();
