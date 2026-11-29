@@ -1,0 +1,41 @@
+// A replacer declared with `any` gets a string, a number or a boolean as that value itself, as in
+// Node (#3943): `typeof v` is `"string"`, `"number"` or `"boolean"`, it compares with `===` and
+// computes, and what it returns is written. The Node twin is json_replacer_any_scalars.mjs.
+interface Row {
+  id: number;
+  name: string;
+  on: boolean;
+  tags: string[];
+  at: { x: number; y: number };
+}
+
+const rows: Row[] = [
+  { id: 1, name: "kid", on: true, tags: ["a", "b"], at: { x: 1.5, y: -2 } },
+  { id: 2, name: "adult", on: false, tags: [], at: { x: 0, y: 3 } },
+];
+const kinds: string[] = [];
+console.log(
+  JSON.stringify(rows, (k: string, v: any): any => {
+    kinds.push(`${k}:${typeof v}`);
+    return v;
+  }),
+);
+console.log(kinds.join(" "));
+console.log(JSON.stringify(rows, (k: string, v: any): any => (typeof v === "number" ? v * 10 : v)));
+console.log(
+  JSON.stringify(rows, (k: string, v: any): any => (typeof v === "string" ? v.toUpperCase() : v)),
+);
+console.log(JSON.stringify(rows, (k: string, v: any): any => (v === "kid" ? undefined : v)));
+console.log(
+  JSON.stringify(
+    rows,
+    (k: string, v: any): any => (typeof v === "boolean" ? (v ? "yes" : "no") : v),
+  ),
+);
+console.log(JSON.stringify(rows, (k: string, v: any): any => (k === "id" ? v + 100 : v), 1));
+console.log(
+  JSON.stringify(
+    { s: "x", n: 2, b: true },
+    (k: string, v: any): any => (typeof v === "object" ? v : `${typeof v}`),
+  ),
+);
