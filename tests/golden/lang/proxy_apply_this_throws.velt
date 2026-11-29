@@ -16,7 +16,18 @@ function inner(o: any): void {
   }
 }
 
+function viaRec(r: Record<string, any> | undefined): void {
+  try {
+    r?.t?.(1, 2);
+    console.log("no call");
+  } catch (e) {
+    console.log("nullable record", (e as Error).message);
+  }
+}
+
 function main(): void {
+  viaRec({ name: "r", t: traced });
+  viaRec(undefined);
   const o: any = { name: "o", t: traced };
   const k = "t";
   const arr: any[] = [traced];
@@ -27,5 +38,8 @@ function main(): void {
   try { (o["t"])(1, 2); } catch (e) { console.log("paren", (e as Error).message); }
   try { o.t(1, 2); } catch (e) { console.log("member", (e as Error).message); }
   try { o?.[k]?.(1, 2); } catch (e) { console.log("optional", (e as Error).message); }
+  const rec: Record<string, any> = { name: "rec", t: traced };
+  try { arr?.[0]?.(1, 2); } catch (e) { console.log("typed elem", (e as Error).message); }
+  try { rec?.t?.(1, 2); } catch (e) { console.log("record", (e as Error).message); }
   console.log("end");
 }

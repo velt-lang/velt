@@ -14,7 +14,18 @@ function inner(o) {
   }
 }
 
+function viaRec(r) {
+  try {
+    r?.t?.(1, 2);
+    console.log("no call");
+  } catch (e) {
+    console.log("nullable record", (e).message);
+  }
+}
+
 function main() {
+  viaRec({ name: "r", t: traced });
+  viaRec(undefined);
   const o = { name: "o", t: traced };
   const k = "t";
   const arr = [traced];
@@ -25,6 +36,9 @@ function main() {
   try { (o["t"])(1, 2); } catch (e) { console.log("paren", (e).message); }
   try { o.t(1, 2); } catch (e) { console.log("member", (e).message); }
   try { o?.[k]?.(1, 2); } catch (e) { console.log("optional", (e).message); }
+  const rec = { name: "rec", t: traced };
+  try { arr?.[0]?.(1, 2); } catch (e) { console.log("typed elem", (e).message); }
+  try { rec?.t?.(1, 2); } catch (e) { console.log("record", (e).message); }
   console.log("end");
 }
 main();
