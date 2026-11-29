@@ -192,6 +192,7 @@ impl FnCx<'_, '_> {
                 DefInfo::Adt(_) if self.cx.prelude_adt("String") == Some(d) => {
                     self.string_call(args, span)
                 }
+                DefInfo::Adt(_) if self.is_bigint_class(d) => self.bigint_call(id, args, span),
                 DefInfo::Adt(_) if self.is_class_def(d) => {
                     self.cx.error(
                         Diagnostic::error(format!("`{}` is a class", id.name), id.span)
