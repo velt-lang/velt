@@ -330,6 +330,8 @@ impl FnCx<'_, '_> {
         let mut out = vec![];
         let met = self.never_slots(slots, sites);
         let slots = met.as_deref().unwrap_or(slots);
+        let result_only = self.result_only_slots(c, slots, span);
+        let slots = result_only.as_deref().unwrap_or(slots);
         if !quiet {
             self.report_uninferred(c, slots, span);
         }
@@ -545,5 +547,40 @@ fn has_literal(e: &ast::Expr) -> bool {
         }),
         ast::ExprKind::Paren(inner) => has_literal(inner),
         _ => crate::body::narrow::literal_of(e).is_some(),
+    }
+}
+
+impl FnCx<'_, '_> {
+    /// The slots of `c` that no parameter mentions, so only the result does (`function u<T>():
+    /// T[]`), and that nothing fixed (no expected type, no type argument): what TypeScript
+    /// infers for them, the default, then the constraint, then `unknown` (#4013;
+    /// `nothing_inferred`). `None` when there is none to fill.
+    fn result_only_slots(
+        &mut self,
+        c: &Callable,
+        slots: &[Option<TyId>],
+        span: Span,
+    ) -> Option<Vec<Option<TyId>>> {
+        // A JSON decoder's type is what the data is checked against: it is written (`uninferred_note`).
+        if c.what == "method `json`" || c.what == "`JSON.parse`" {
+            return None;
+        }
+        let mut named = vec![];
+        for p in &c.params {
+            crate::types::collect_params(&self.cx.ty, p.ty, &mut named);
+        }
+        let open: Vec<usize> = (0..slots.len())
+            .filter(|&k| slots[k].is_none() && !named.contains(&(k as u32)))
+            .collect();
+        if open.is_empty() {
+            return None;
+        }
+        let mut out = slots.to_vec();
+        for k in open {
+            if let Some(t) = self.nothing_inferred(c, k, &out, span) {
+                out[k] = Some(t);
+            }
+        }
+        Some(out)
     }
 }

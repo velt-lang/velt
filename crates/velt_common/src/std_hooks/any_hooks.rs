@@ -110,6 +110,10 @@ macro_rules! with_any_hooks {
             any_record_ctor => lang_hooks_class_object, "anyRecordCtor", sig((move any, move any) -> any);
             /// `v.constructor` of an `any` without an own `constructor`: sema writes the class dispatch.
             any_constructor => lang_hooks_class_object, "anyConstructor", sig((&any) -> any);
+            /// `new f(args)` of an `any` `f`: Node's `TypeError` for no constructor (`velt_sema` `ctor_values.rs`).
+            any_new => lang_hooks_class_object, "anyNew", sig((&any, &string) -> any throws TypeError);
+            /// `new f(args)` of an `any` holding a class it can't construct with those arguments.
+            any_new_class => lang_hooks_class_object, "anyNewClass", sig((&string) -> any throws TypeError);
             /// `v.constructor` of an instance of a class declared in a function.
             any_ctor_local => lang_hooks_class_object, "anyCtorLocal", sig((&string) -> any);
             /// `v.constructor` of an instance of a std class JavaScript doesn't name: an error.
