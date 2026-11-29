@@ -3,7 +3,8 @@
 //! ones marked `// requires: unix` or `// requires: windows` ([`needs_an_os`]), built
 //! with `--target wasm32-wasip1` (debug and `--release`) and run under wasmtime by
 //! `velt run`, must print exactly that output and exit with its `.code` (default 0). The M1, M2
-//! and M3 (async) goldens also run as browser modules (`wasm32-unknown-unknown`) through the JS
+//! and M3 (async) goldens and the `lang` ones of [`BROWSER_LANG`] also run as browser modules
+//! (`wasm32-unknown-unknown`) through the JS
 //! glue under node, in the turns it drives.
 //!
 //! Needs the rustup targets (`rustup target add wasm32-wasip1 wasm32-unknown-unknown`), LLVM's
@@ -17,6 +18,7 @@
 //! of the sorted list), so the test runner spreads them over its threads with everything else
 //! instead of one test running them all at the end.
 
+mod browser_lists;
 mod no_window;
 mod wasm_tools;
 mod work_dir;
@@ -24,64 +26,19 @@ mod work_dir;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use browser_lists::{BROWSER_LANG, NEEDS_FS};
 use wasm_tools::{build_runtime, copy_dir, for_node, missing_tools, root};
 
-/// Goldens that cannot run on WebAssembly: the runtime has no sockets (nor `velt/http`), and a
-/// shared promise settling resumes its waiters at the executor's next step instead of queueing
-/// them as microtasks, so `.then` callbacks and `queueMicrotask` jobs around a `resolve` called
-/// later do not keep Node's order (https://veltlang.com/docs/reference/async/).
+/// Goldens that cannot run on WebAssembly: the runtime has no sockets (nor `velt/http`), and the
+/// WebAssembly stacks are smaller.
 const UNSUPPORTED: &[&str] = &[
-    // wasm's race is still the runtime's, which orders its losers' steps differently from Node
-    // (#3077).
-    "promise_race_array_mixed",
-    // Known to fail on every target (#3079; this runner doesn't read golden_known_failing.txt);
-    // on wasm the race is still the runtime's (#3077).
-    "promise_race_running_call",
     "tcp_echo",
     "http_server",
     "console_std_handles",
-    "await_order_resolve",
-    "promise_shared_inflight",
-    "promise_shared_orphan",
-    "promise_shared_orphan_task",
-    "promise_shared_sync_main",
-    "promise_shared_sync_main_module",
-    // A shared promise settling resumes its waiters at the executor's next step (the order of
-    // the log), and a converted promise's rejection is reported as its own (no views, #1682).
-    "promise_identity_bounded",
-    "promise_identity_converted_rejects",
-    "promise_identity_defer",
-    "promise_identity_defer_rejects",
-    "promise_identity_defer_twice",
-    "promise_identity_rejection",
-    "promise_widen_compare",
-    // The combinators of the executor in Velt settle in the microtask Node runs for their
-    // deciding input, and a promise `resolve` settled resumes its one waiter in the microtask
-    // `resolve` queued; wasm's executor is still the runtime's, which keeps the steps it had.
-    "promise_all_settled_resolver_ticks",
-    "promise_combinator_ticks_pending",
-    "promise_combinator_ticks_settled",
-    "promise_combinator_ticks_stored",
-    "promise_shared_resolve_ticks",
-    // wasm's race is still the runtime's (#3077).
-    "promise_race_inline_children_order",
-    // The executor in Velt gives up a promise nobody can settle and nobody holds; wasm's is
-    // still the runtime's, which keeps it parked (#3247).
-    "promise_abandoned_freed",
-    // The same for a spawned task parked on such a promise (#3126).
-    "task_parked_freed",
-    // wasm's executor is still the runtime's, whose `yieldNow()` wakes at once instead of taking
-    // its turn after the microtasks queued before it, as the executor in Velt does (#3307).
-    "yield_now_order",
-    "yield_now_immediates",
-    "yield_now_due_sleep",
-    "yield_now_turn_passed",
     // Nests 2,000 generators, which a native debug build holds in its 8 MiB stack (#2048); the
     // WebAssembly stacks overflow.
     "deep_generator_frames",
 ];
-/// Goldens that need a file system (not available to browser modules).
-const NEEDS_FS: &[&str] = &["fs"];
 
 fn programs(root: &Path, dirs: &[&str], skip: &[&str], only: Option<&[&str]>) -> Vec<PathBuf> {
     // `VELT_GOLDEN` as in tests/golden.rs: substrings separated by `,`, any of them matches.
@@ -249,10 +206,17 @@ const WASI_DIRS: &[&str] = &["m1", "m2", "m3", "m4", "lang"];
 /// Windows hosts, [`WASI_STD_NOT_ON_WINDOWS_HOSTS`]), and two ephemeron caches, whose trials call between std's weak core and the
 /// compiler's glue.
 const WASI_STD: &[&str] = &[
+    // The executor in Velt on WASI (#3905): `AbortSignal.timeout` on std's signals, and the
+    // program's end with their timers left.
+    "abort_signal_timeout_dropped",
+    "abort_signal_timeout_wait",
     "bytes_search",
     "clock_reads",
     "crypto",
     "crypto_random_int",
+    // Module blocks after the first: std calls their `init` through its address with the C
+    // signature of compiled code (#3905).
+    "events_dispatch",
     "fs_copy_mode",
     "fs_links_errors",
     "fs_mapped_copy_targets",
@@ -266,6 +230,8 @@ const WASI_STD: &[&str] = &[
     "half_dot_bf16_lengths_short",
     "half_dot_lengths",
     "half_dot_lengths_short",
+    // velt/net on WASI fails without the runtime's leaves, whose `cx` std's executor lacks (#3920).
+    "net_connect_fails",
     "random",
     "simd_aes",
     "simd_any",
@@ -412,8 +378,9 @@ fn goldens_in_the_browser_glue() {
     }
     let root = root();
     build_runtime(&root, "wasm32-unknown-unknown");
-    let skip: Vec<&str> = UNSUPPORTED.iter().chain(NEEDS_FS).copied().collect();
-    let files = programs(&root, &["m1", "m2", "m3"], &skip, None);
+    let skip: Vec<&str> = (UNSUPPORTED.iter().chain(NEEDS_FS)).copied().collect();
+    let mut files = programs(&root, &["m1", "m2", "m3"], &skip, None);
+    files.extend(programs(&root, &["lang"], &skip, Some(BROWSER_LANG)));
     let work = work_dir::work_dir(&root, "golden-work-web");
     let failures = run_all(&files, "wasm32-unknown-unknown", &[None], &work, 4);
     let _ = std::fs::remove_dir_all(&work);
