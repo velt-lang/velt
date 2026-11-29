@@ -1,0 +1,1 @@
+module_const_fn_as_any_order.velt:4:35: error: `later` is read before its initializer runs
