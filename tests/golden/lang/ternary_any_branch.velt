@@ -1,0 +1,16 @@
+// A conditional with one `any` branch and nothing expected of it is an `any`, as TypeScript
+// types it (`string | any`): a branch that holds `undefined` (a missing property) is not
+// converted to the other branch's type, which stopped the program.
+function main(): void {
+  const a: any = [1];
+  const b = a === undefined ? "u" : a.name;
+  console.log(typeof b, b);
+  console.log(`${a === undefined ? "u" : a.name}`);
+  const n = a.length > 0 ? a[0] : 0;
+  console.log(typeof n, n + 1);
+  const o: any = { name: "o" };
+  const s = o === undefined ? "u" : o.name;
+  console.log(typeof s, s.length);
+  const m = o.missing ? 1 : o.missing;
+  console.log(m);
+}

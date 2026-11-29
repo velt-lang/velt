@@ -1,0 +1,28 @@
+// A proxy of a function called as a member, `o.t(x)`, `o[k](x)`, `o["t"](x)`, `arr[0](x)` and
+// their optional forms, gets the object as its apply trap's `thisArg`, as in Node, also in a
+// program without function expressions taking `this` (#3999).
+const add = (a: number, b: number) => a + b;
+const traced: any = new Proxy(add, {
+  apply(t: any, thisArg: any, args: any[]): any {
+    const who = thisArg === undefined ? "undefined" : Array.isArray(thisArg) ? "array" : thisArg.name;
+    return `${who}:${t(args[0], args[1])}`;
+  },
+});
+
+function main(): void {
+  const o: any = { name: "o", t: traced };
+  const k = "t";
+  console.log(o.t(1, 2), o[k](1, 2), o["t"](1, 2));
+  console.log(o.t?.(3, 4), o?.t(3, 4), o?.[k](3, 4), o?.[k]?.(3, 4));
+  const arr: any[] = [traced];
+  console.log(arr[0](5, 6), arr[0]?.(5, 6));
+  const none: any = null;
+  console.log(none?.[k](1, 2), o.missing?.(1, 2));
+  const plain = traced;
+  console.log(plain(7, 8));
+  try {
+    o.nothing(1);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
