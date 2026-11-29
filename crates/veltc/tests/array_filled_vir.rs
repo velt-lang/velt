@@ -4,7 +4,7 @@
 //! still shared one by one.
 //!
 //! The check: in the release VIR of a program whose only array is such a one, no function grows
-//! an array for `i32` and for a struct of numbers; for `string` one does.
+//! an array in a loop for `i32`, `u8` and a struct of numbers; for `string` one does.
 
 mod no_window;
 mod test_dir;
@@ -25,19 +25,79 @@ fn release_vir(src: &str) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// The function bodies of the program's own code and of `arrayFilled`'s instances that call
-/// `_Garray_grow`.
+/// The functions of the program's own code and of `arrayFilled`'s instances that grow an array
+/// in the loop that stores its elements: a block calling `_Garray_grow` or the `realloc` it is
+/// inlined to lies on a cycle with a store through a pointer. (A length set once grows the array
+/// in front of the stores, in a loop of its own that stores nothing.)
 fn growing(vir: &str) -> Vec<String> {
     let mut found = vec![];
     for f in vir.split("\nfn#").skip(1) {
         let head = f.lines().next().unwrap_or_default();
         let body = f.split("\n}").next().unwrap_or_default();
         let ours = ["velt_main", "_V4main", "_V4make", "arrayFilled"];
-        if ours.iter().any(|o| head.contains(o)) && body.contains("_Garray_grow(") {
+        if ours.iter().any(|o| head.contains(o)) && grows_in_a_loop(body) {
             found.push(head.to_string());
         }
     }
     found
+}
+
+/// Whether a block of `body` (a function's VIR text) that grows an array is on a cycle with a
+/// block that stores through a pointer (`(*p as T) = v`).
+fn grows_in_a_loop(body: &str) -> bool {
+    use std::collections::{HashMap, HashSet};
+    // Each block's label, successors (every `bbN` after its label), whether it grows and
+    // whether it stores.
+    let mut blocks: HashMap<&str, (Vec<&str>, bool, bool)> = HashMap::new();
+    let mut current = None;
+    for line in body.lines() {
+        let t = line.trim();
+        if let Some(label) = t.strip_suffix(':').filter(|l| l.starts_with("bb")) {
+            current = Some(label);
+            blocks.entry(label).or_default();
+            continue;
+        }
+        let Some(label) = current else { continue };
+        let entry = blocks.entry(label).or_default();
+        entry.1 |= t.contains("_Garray_grow(") || t.contains("velt_rt_realloc(");
+        entry.2 |= t.starts_with("(*");
+        for word in t.split(|c: char| !c.is_ascii_alphanumeric()) {
+            if word.len() > 2
+                && word.starts_with("bb")
+                && word[2..].bytes().all(|b| b.is_ascii_digit())
+            {
+                entry.0.push(word);
+            }
+        }
+    }
+    // The blocks reachable from `start`, following `next`.
+    let reach = |start: &str, next: &dyn Fn(&str) -> Vec<String>| {
+        let mut seen = HashSet::new();
+        let mut work = next(start);
+        while let Some(b) = work.pop() {
+            if seen.insert(b.clone()) {
+                work.extend(next(&b));
+            }
+        }
+        seen
+    };
+    let succs = |b: &str| -> Vec<String> {
+        let e = blocks.get(b);
+        e.map(|e| e.0.iter().map(|s| s.to_string()).collect())
+            .unwrap_or_default()
+    };
+    let preds = |b: &str| -> Vec<String> {
+        (blocks.iter())
+            .filter(|(_, e)| e.0.contains(&b))
+            .map(|(l, _)| l.to_string())
+            .collect()
+    };
+    blocks.iter().filter(|(_, e)| e.1).any(|(label, _)| {
+        let (from, to) = (reach(label, &succs), reach(label, &preds));
+        // The blocks on a cycle through `label`.
+        from.intersection(&to)
+            .any(|b| blocks.get(b.as_str()).is_some_and(|e| e.2))
+    })
 }
 
 fn program(elem: &str, value: &str) -> String {
