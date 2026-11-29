@@ -16,6 +16,14 @@ function count(n: BigInt | i64): i64 {
 }
 
 extend BigInt {
+  /** `this.toString(radix)` (sema calls this for one): JS's RangeError outside 2 to 36. */
+  toStringRadix(radix: i64): string throws RangeError {
+    if (radix < 2 || radix > 36) {
+      throw new RangeError("toString() radix argument must be between 2 and 36");
+    }
+    return this.toString(radix);
+  }
+
   /** `this + k`. */
   addInt(k: i64): BigInt {
     return this.add(new BigInt(k));

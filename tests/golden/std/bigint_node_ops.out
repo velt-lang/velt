@@ -12,4 +12,8 @@ pow RangeError undefined must be positive
 big RangeError Maximum BigInt size exceeded
 ok 3n
 divAssign RangeError 5n
+2 11111111
+36 73
+1 RangeError toString() radix argument must be between 2 and 36
+37 RangeError toString() radix argument must be between 2 and 36
 end

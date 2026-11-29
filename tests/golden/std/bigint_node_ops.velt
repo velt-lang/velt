@@ -2,7 +2,8 @@
 // literal stands for; `++` and `--` add and take `1n`; through a type parameter `typeof` is
 // "bigint" and `===` compares the numbers, and so does a `switch`; dividing by zero, a negative
 // exponent and a result past V8's largest BigInt throw RangeErrors a `catch` stops, also in a
-// compound assignment, which leaves its target as it was.
+// compound assignment, which leaves its target as it was; so does `toString` of a radix outside
+// 2 to 36.
 function eqT<T>(p: T, q: T): boolean {
   return p === q;
 }
@@ -70,5 +71,12 @@ try {
   x /= zero;
 } catch (e) {
   console.log("divAssign", (e as Error).name, x);
+}
+for (const r of [2, 36, 1, 37]) {
+  try {
+    console.log(r, BigInt(255).toString(r));
+  } catch (e) {
+    console.log(r, (e as Error).name, (e as Error).message);
+  }
 }
 console.log("end");

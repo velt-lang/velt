@@ -57,6 +57,20 @@ impl FnCx<'_, '_> {
         if prop.name == "valueOf" && args.is_empty() && self.primitive_value(recv.ty) {
             return self.share_if_place(recv);
         }
+        // `b.toString(radix)` of a bigint: its `toStringRadix`, which throws JS's RangeError
+        // for a radix outside 2 to 36. `toString()` itself is the hook `String(b)` calls, which
+        // can't throw (`hooks::check_throws`). Not in std, where `toStringRadix` calls the hook.
+        let std = self.cx.scopes[self.module].is_std;
+        if prop.name == "toString" && args.len() == 1 && type_args.is_empty() && !std {
+            let t = self.cx.widened(recv.ty);
+            if self.is_bigint(t) {
+                let radix = ast::Ident {
+                    name: "toStringRadix".to_string(),
+                    span: prop.span,
+                };
+                return self.method_call_on(recv, &radix, type_args, args, exp, span);
+            }
+        }
         if prop.name == "revive"
             && matches!(self.cx.ty.kind(recv.ty), TyKind::Adt(d, _) if self.cx.is_json_value(*d))
             && args
