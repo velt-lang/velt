@@ -1,0 +1,64 @@
+// velt/process (internal): the environment's variables under a JS host (`#env-sys`' default
+// variant, std/imports.velt), which has no environment: it starts empty, and what the program
+// sets is kept here, in the order it was first set, as `process.env` keeps it. velt passes no
+// arguments in a variable there, so velt's two (env_hidden.velt) are the program's own.
+
+import { hiddenVar, ownVar, withoutHidden } from "./env_hidden";
+
+/** The variables, as `[name, value, …]`. */
+let vars: string[] = [];
+
+/** The index of `name` in `vars`, or -1. */
+function indexOf(name: string): i64 {
+  for (let i: i64 = 0; i < vars.length; i += 2) {
+    if (vars[i] == name) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/** The variable `name`, or undefined when it isn't set or is one velt passes (env_hidden.velt). */
+export function getEnv(name: string): string | undefined {
+  return hiddenVar(name, false) ? undefined : getEnvRaw(name);
+}
+
+/** The variable `name` as it is, the hidden ones included. */
+export function getEnvRaw(name: string): string | undefined {
+  const i = indexOf(name);
+  return i < 0 ? undefined : vars[i + 1];
+}
+
+/** `VELT_ARGV` or `VELT_SCRIPT`: never passed under a JS host. */
+export function passedVar(argv: bool): string | undefined {
+  return undefined;
+}
+
+/** Sets the variable `name` (one with "=" or a NUL in its name, or a NUL in its value, isn't). */
+export function setEnv(name: string, value: string) {
+  if (name.length == 0 || name.includes("=") || name.includes("\0") || value.includes("\0")) {
+    return;
+  }
+  const i = indexOf(name);
+  if (i < 0) {
+    vars.push(name);
+    vars.push(value);
+  } else {
+    vars[i + 1] = value;
+  }
+  ownVar(name, false);
+}
+
+/** Removes the variable `name`. */
+export function removeEnv(name: string) {
+  const i = indexOf(name);
+  if (i >= 0) {
+    vars.splice(i, 2);
+  }
+  ownVar(name, false);
+}
+
+/** Every variable as `[name, value, …]`, in the order they were first set. */
+export function envPairs(): string[] {
+  return withoutHidden(vars.slice(), false);
+}

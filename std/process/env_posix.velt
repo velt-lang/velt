@@ -1,7 +1,8 @@
-// velt/process (internal): the environment's variables on macOS and Linux, through the C library
-// (`#env-sys`' darwin and linux variants, std/process/env_darwin.velt and env_linux.velt, which
-// say where `environ` is). Nothing here throws, and it imports no error type: the executor reads
-// variables (`processEnv`) and loads this module with it. The working directory is `#cwd-sys`'.
+// velt/process (internal): the environment's variables on macOS, Linux and WASI, through the C
+// library (`#env-sys`' darwin, linux and wasi variants, std/process/env_darwin.velt,
+// env_linux.velt and env_wasi.velt, which say where `environ` is). Nothing here throws, and it
+// imports no error type: the executor reads variables (`processEnv`) and loads this module with
+// it. The working directory is `#cwd-sys`'.
 //
 // The C library's `getenv` takes no lock, and `setenv`/`unsetenv` may move the table it reads, so
 // velt/process takes one lock around every use of the environment: a variable read on one thread
@@ -176,9 +177,9 @@ export function removeEnv(name: string) {
 /**
  * Every variable as `[name, value, name, value, …]`, in the order of the table at `table` (the
  * address of `environ`'s first entry, read under the lock by `environ`), entries without "=" or
- * with an empty name left out.
+ * with an empty name left out. `width`: the bytes of a pointer (8, or 4 on wasm32).
  */
-export function envPairs(environ: () => usize): string[] {
+export function envPairs(environ: () => usize, width: usize): string[] {
   const out: string[] = [];
   lock();
   const table = environ();
@@ -186,7 +187,7 @@ export function envPairs(environ: () => usize): string[] {
     let i: usize = 0;
     while (true) {
       // SAFETY: an entry of the NULL-terminated table, which the lock keeps in place.
-      const entry = unsafe { addressLoad<usize>(table + 8 * i) };
+      const entry = unsafe { addressLoad<usize>(table + width * i) };
       if (entry === 0) {
         break;
       }

@@ -323,7 +323,7 @@ fn only_webassemblys_host_side_runs_its_goldens_on_windows_and_macos() {
         // The guest: the same module everywhere, though Windows and macOS check the rest.
         ("crates/velt_codegen_llvm/src/target.rs", linux),
         ("crates/velt_rt_wasm/src/fs/paths.rs", linux),
-        ("std/process/cwd_wasm.velt", linux),
+        ("std/process/env_wasi.velt", linux),
         // No WebAssembly at all.
         (".github/workflows/ci.yml", "[]"),
         ("crates/velt_rt/src/timer.rs", "[]"),
