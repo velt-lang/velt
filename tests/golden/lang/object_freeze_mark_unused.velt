@@ -1,0 +1,28 @@
+// check: no leaks
+// `Object.freeze(x);` of a value used no more after it, of an object type the program writes and
+// of an array (#3513): the value is released with the statement, as in any other program.
+interface Config {
+  port: number;
+}
+
+function setPort(c: Config, port: number): void {
+  try {
+    c.port = port;
+  } catch (e) {
+    console.log("frozen", (e as Error).message);
+  }
+}
+
+const once: Config = { port: 80 };
+Object.freeze(once);
+const other: Config = { port: 81 };
+setPort(other, 82);
+
+const rows: number[] = [1, 2];
+Object.freeze(rows);
+
+function size(xs: number[]): number {
+  return xs.length;
+}
+
+console.log(other.port, size([3, 4, 5]));

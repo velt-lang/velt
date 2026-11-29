@@ -27,15 +27,19 @@ impl Emitter<'_> {
             },
         };
         for (i, proj) in p.proj.iter().enumerate() {
-            // A scalar read through a pointer into an array's data buffer, straight from the
-            // local that holds it (tbaa.rs).
-            let element = i == 0 && self.element_pointers[index];
-            loc = self.project(loc, proj, element)?;
+            // A scalar read through a pointer into an array's data buffer, or a frozen mark's
+            // count word, straight from the local that holds it (tbaa.rs).
+            let tag = match i == 0 {
+                true if self.element_pointers[index] => Some(Access::Element),
+                true if self.frozen_mark_reads.get(index) == Some(&true) => Some(Access::Count),
+                _ => None,
+            };
+            loc = self.project(loc, proj, tag)?;
         }
         Ok(loc)
     }
 
-    fn project(&mut self, loc: Loc, proj: &Proj, element: bool) -> CodegenResult<Loc> {
+    fn project(&mut self, loc: Loc, proj: &Proj, deref: Option<Access>) -> CodegenResult<Loc> {
         Ok(match (proj, loc) {
             (
                 Proj::Field(n),
@@ -79,7 +83,7 @@ impl Emitter<'_> {
                     base_align: align,
                     ty: *pointee,
                     root: None,
-                    tbaa: (element && pointee.is_scalar()).then_some(Access::Element),
+                    tbaa: deref.filter(|_| pointee.is_scalar()),
                 }
             }
             (

@@ -112,6 +112,7 @@ mod fn_union_call;
 mod fn_widen;
 mod frameless_fn;
 mod frozen;
+mod frozen_array;
 mod frozen_write;
 mod gen_closure;
 mod gen_value;

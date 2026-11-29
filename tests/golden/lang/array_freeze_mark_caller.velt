@@ -1,0 +1,17 @@
+// A frozen array's write raises Node's `TypeError` to a `try` of its own function only (#3513,
+// owner decision q105, as for a call through `any`: lang/any_not_fn_catch): a `try` in a caller
+// doesn't catch it, and the program ends with Node's uncaught `TypeError` and exit code 1. (Node
+// catches it in the caller; the gap is #3955's.)
+function record(log: string[], line: string): void {
+  log.push(line);
+}
+
+const log: string[] = ["start"];
+Object.freeze(log);
+try {
+  record(log, "more");
+  console.log("written");
+} catch (e) {
+  console.log("caught in the caller", (e as Error).message);
+}
+console.log("not reached");
