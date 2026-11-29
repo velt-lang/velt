@@ -207,7 +207,7 @@ impl FnCx<'_, '_> {
         let open = open && self.cx.dynamic(inner.ty).is_some();
         let target = match open {
             true => self.open_promise_error(target),
-            false => target,
+            false => self.cast_keeps_rejections(&inner, target),
         };
         let h = match self.assert_value(inner, target, span) {
             Ok(h) => h,
