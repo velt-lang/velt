@@ -1,0 +1,26 @@
+// Prelude: `SuppressedError`, what a `using` declaration's cleanup throws when the block it
+// leaves threw too (https://veltlang.com/docs/reference/memory/ "Resource cleanup").
+
+import { ERROR_NAME, noMessage } from "velt/lang/hooks/error";
+
+/**
+ * An error thrown while another one was already leaving: the `[Symbol.dispose]()` of a `using`
+ * declaration (or the `[Symbol.asyncDispose]()` of an `await using` one) threw `error` while the
+ * block it ends was left by `suppressed`.
+ */
+export class SuppressedError extends Error {
+  /** The error thrown last: the cleanup's. */
+  error: any;
+  /** The error that was leaving the block when the cleanup threw. */
+  suppressed: any;
+
+  /** `error` thrown while `suppressed` was leaving, with the given `message`. */
+  constructor(error: any, suppressed: any, message: string = noMessage()) {
+    super(message);
+    // Its `name`, as on its prototype in JavaScript: written to `Error`'s `#name`, never through
+    // the accessor a subclass may override.
+    this[ERROR_NAME]("SuppressedError");
+    this.error = error;
+    this.suppressed = suppressed;
+  }
+}

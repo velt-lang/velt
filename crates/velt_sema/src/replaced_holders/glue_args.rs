@@ -149,6 +149,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::ModuleStateUsed
         | I::MayAlias
         | I::IsUnique
+        | I::DropDisposed
         | I::WeakRead
         | I::Freeze
         | I::IsFrozen

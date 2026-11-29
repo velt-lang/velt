@@ -75,6 +75,11 @@ impl FnCx<'_, '_> {
                     self.await_using(v, s.span, &stmts[i + 1..], out);
                     return;
                 }
+                if v.kind == ast::VarKind::Using {
+                    // The rest of the block runs in a `try` whose `finally` disposes.
+                    self.sync_using(v, s.span, &stmts[i + 1..], out);
+                    return;
+                }
                 // `const f = fn as T; f.a = …;`: the cast may take the writes (#921).
                 if let Some(pending) = callable_writes(v, &stmts[i + 1..]) {
                     let outer = self.f.callable_writes.replace(pending);
