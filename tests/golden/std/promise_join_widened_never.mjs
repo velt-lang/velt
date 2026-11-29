@@ -16,16 +16,20 @@ async function anyTwo(i) { return await Promise.any([rejects(), rejects(), later
 async function raceMixed(i) { return await Promise.race([later(), quietErr()]); }
 async function anyMixed(i) { return await Promise.any([later(), quietErr()]); }
 async function raceWide(i) { const each = [later()]; return await Promise.race(each); }
+async function rejectsLate() { await sleep(3); throw new Boom("late"); }
+let caught = 0;
+async function allGivesUp(i) { try { const each = [later(), rejectsLate()]; const r = await Promise.all(each); return r[0]; } catch (e) { caught += 1; return 1; } }
 async function settles(i) { const r = await Promise.all([soon(i), rejectsNever()]); return r[0]; }
 async function rejectsNever() { return await soon(1); }
 async function main() {
   for (let i = 0; i < 50; i++) {
     void anyFirst(i); void anyLast(i); void anyNow(i); void anyLeaf(i);
-    void anyTwo(i); void raceMixed(i); void anyMixed(i); void raceWide(i);
+    void anyTwo(i); void raceMixed(i); void anyMixed(i); void raceWide(i); void allGivesUp(i);
   }
   const done = [];
   for (let i = 0; i < 5; i++) done.push(settles(i));
   for (const p of done) landed += await p;
-  console.log("landed", landed);
+  for (let i = 0; i < 200 && caught < 50; i++) await sleep(1);
+  console.log("landed", landed, "caught", caught);
 }
 await main();
