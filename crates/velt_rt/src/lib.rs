@@ -28,7 +28,6 @@ pub mod mem;
 pub mod mutex;
 pub mod net;
 pub mod panic;
-pub mod process;
 pub mod read_mode;
 pub mod result;
 pub mod rwlock_write;
