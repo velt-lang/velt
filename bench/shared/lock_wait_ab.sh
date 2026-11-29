@@ -12,7 +12,9 @@
 #     the task that takes the lock 300 times while <hogs> tasks keep taking it.
 #   tp <side> k=<tasks>: lock_mix_tiny.velt mutex <tasks> 50, VELT_THREADS=8; M operations/s.
 # Prints the load before and after, then a median per row (and the best throughput).
-# WORK defaults to $CARGO_TARGET_DIR/lock-wait-ab. Needs: cargo, a C linker, git.
+# STAGE=build stops after the builds, STAGE=run runs what they built (build while the machine is
+# busy, measure once it is quiet). WORK defaults to $CARGO_TARGET_DIR/lock-wait-ab. Needs: cargo,
+# a C linker, git.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
@@ -28,6 +30,7 @@ sed "s/^const N: i64 = .*;/const N: i64 = $OPS;/" "$ROOT/bench/shared/lock_mix_t
 cp "$ROOT/bench/shared/lock_fair.velt" "$R/fair.velt"
 
 for v in base head; do
+  [[ ${STAGE:-} == run ]] && break
   ref=$BASE; [[ $v == head ]] && ref=$HEAD_REF
   rm -rf "$W/$v-src"; mkdir -p "$W/$v-src"
   git -C "$ROOT" archive "$ref" | tar -x -C "$W/$v-src"
@@ -39,6 +42,7 @@ for v in base head; do
   done
 done
 for p in fair lms; do cp "$R/$p.base" "$R/$p.base2"; done
+[[ ${STAGE:-} == build ]] && exit 0
 
 SIDES="base head base2"
 echo "start: $(uptime)"
