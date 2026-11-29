@@ -1,0 +1,71 @@
+// A bigint's `+ - *` and `toString(<literal radix>)` can't throw (#1088: a result past V8's
+// largest BigInt panics), so they can be used where Velt allows no throw: a sort comparator, a
+// Promise executor, a class's `toString` and `toJSON`, an iterator's `next`. `typeof` of a bigint
+// through a type parameter (a union, an option, an array element, a generic class's field) is
+// "bigint", as in Node.
+function tag<T>(v: T): string {
+  return typeof v;
+}
+
+function opt<T>(v: T | null): string {
+  return typeof v;
+}
+
+function arr<T>(v: T[]): string {
+  return typeof v[0];
+}
+
+class G<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+  t(): string {
+    return typeof this.v;
+  }
+}
+
+console.log(
+  tag<bigint | string>(BigInt(2)),
+  tag<bigint | number>(BigInt(2)),
+  opt(BigInt(2)),
+  opt<bigint>(null),
+  arr([BigInt(2)]),
+  new G(BigInt(2)).t(),
+);
+const xs = [BigInt(3), BigInt(1), BigInt(2)];
+xs.sort((a, b) => Number(a - b));
+console.log(xs);
+const v = BigInt(5);
+new Promise<bigint>((res) => {
+  res(v * v);
+}).then((r) => console.log(r));
+
+class Frac {
+  n: bigint;
+  d: bigint;
+  constructor(n: bigint, d: bigint) {
+    this.n = n;
+    this.d = d;
+  }
+  toString(): string {
+    return `${this.n + this.d} ${this.d.toString(16)}`;
+  }
+  toJSON(): string {
+    return (this.n * this.n).toString();
+  }
+}
+
+console.log(`${new Frac(BigInt(1), BigInt(2))}`, JSON.stringify(new Frac(BigInt(3), BigInt(1))));
+let i = BigInt(0);
+const counter: Iterable<bigint> = {
+  [Symbol.iterator]: () => ({
+    next: (): IteratorResult<bigint> => {
+      i = i + BigInt(1);
+      return i > BigInt(3) ? { done: true, value: undefined } : { done: false, value: i };
+    },
+  }),
+};
+for (const k of counter) {
+  console.log("next", k);
+}

@@ -12,7 +12,7 @@ use rustc_hash::FxHashMap;
 
 use velt_common::Span;
 
-use crate::ctx::Ctx;
+use crate::ctx::{Ctx, Item};
 use crate::defs::{DefInfo, EnumInfo, Generics, VariantInfo};
 use crate::hir::{DefId, Nothing, TyId, TyKind};
 use crate::types::collect_params;
@@ -176,8 +176,6 @@ impl Ctx<'_> {
         Some(payloads.into_iter().map(|p| self.subst(p, &args)).collect())
     }
 
-    /// What JS `typeof` answers for a (non-null) value of type `t`: every number type is
-    /// `"number"`, closures and overloaded functions' values `"function"`, classes / structs / arrays / maps / … `"object"`.
     /// Is `t` velt/math's `BigInt`, which the type `bigint` names?
     pub fn is_bigint_ty(&self, t: TyId) -> bool {
         match self.ty.kind(t) {
@@ -188,6 +186,17 @@ impl Ctx<'_> {
         }
     }
 
+    /// The type `bigint`: velt/math's `BigInt` where its module is loaded, else `never` (no
+    /// value is one there).
+    pub(crate) fn bigint_type(&mut self) -> TyId {
+        match self.std_def(velt_common::std_item!(math_bigint, "BigInt")) {
+            Some(Item::Def(d)) if self.adt(d).is_some() => self.ty.intern(TyKind::Adt(d, vec![])),
+            _ => self.ty.bigint(),
+        }
+    }
+
+    /// What JS `typeof` answers for a (non-null) value of type `t`: every number type is
+    /// `"number"`, closures and overloaded functions' values `"function"`, classes / structs / arrays / maps / … `"object"`.
     pub fn typeof_tag(&self, t: TyId) -> &'static str {
         if let Some(base) = self.brand_base(t) {
             return self.typeof_tag(base);

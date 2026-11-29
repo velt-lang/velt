@@ -2,12 +2,13 @@
 //! a bigint is a value in JavaScript, so `p === q` of a `T` (`Intrinsic::Same`) compares the
 //! numbers, through the class's `compareTo` (its `Comparable<BigInt>` implementation), where
 //! another class compares by identity; sema does the same where the type is known. `typeof` is
-//! `"bigint"` (param_any.rs).
+//! `"bigint"`, folded for a type parameter (param_any.rs) and asked of an `any` by its descriptor.
 
 use velt_sema::hir::{self, TyId, TyKind};
 
+use super::glue::VtableKey;
 use super::{cint, FnLower};
-use crate::vir::{BinOp, Operand, Place, Rvalue, Ty};
+use crate::vir::{self, BinOp, Operand, Place, Rvalue, Ty};
 
 /// The qualified name of velt/math's `BigInt`.
 const BIGINT: &str = velt_common::std_item!(math_bigint, "BigInt");
@@ -19,6 +20,31 @@ impl FnLower<'_, '_> {
             return false;
         };
         matches!(self.cx.hir.def(d), hir::Def::Adt(a) if a.name == BIGINT)
+    }
+
+    /// In `typeof` of an `any` whose tag is an object's (any.rs): when the program has velt/math's
+    /// `BigInt`, a branch that writes `"bigint"` to `out` and goes to `done` for a descriptor
+    /// that is the class's (a bigint boxed from a union or through a type parameter).
+    pub(super) fn bigint_typeof(&mut self, desc: Operand, out: &Place, done: vir::BlockId) {
+        let hir = self.cx.hir;
+        let Some(d) =
+            (hir.defs.iter()).position(|d| matches!(d, hir::Def::Adt(a) if a.name == BIGINT))
+        else {
+            return;
+        };
+        let Some(imp) = hir.any_impl else {
+            return;
+        };
+        let t = self.cx.intern(TyKind::Adt(hir::DefId(d as u32), vec![]));
+        let bdesc = self.vtable_addr(VtableKey::Impl(imp, t));
+        let is_b = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, bdesc));
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(is_b, yes, no);
+        self.switch_to(yes);
+        let s = self.str_lit("bigint");
+        self.assign(out.clone(), Rvalue::Use(s));
+        self.goto(done);
+        self.switch_to(no);
     }
 
     /// `a === b` (`Intrinsic::Same`) of two bigints at two places: `a.compareTo(b) == 0`, where

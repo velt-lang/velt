@@ -1,0 +1,7 @@
+bigint bigint bigint object bigint bigint
+[ 1n, 2n, 3n ]
+3 2 "9"
+next 1n
+next 2n
+next 3n
+25n
