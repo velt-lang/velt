@@ -42,6 +42,12 @@ impl FnCx<'_, '_> {
         if sigs.is_empty() {
             return f;
         }
+        // The result as written (`m(x): A | B { … }`): in a module constant the method may be
+        // wrapped as the slot's function type, whose result (`any`) no longer shows it (#4021).
+        let ret = match v.and_then(written_ret) {
+            Some(t) => self.resolve_quiet(t).unwrap_or(ret),
+            None => ret,
+        };
         // Each call passes the slot's arguments, `undefined` for those it leaves out, where Node
         // passes only the call's: a rest parameter would see them.
         if rest || v.is_some_and(written_rest) {
@@ -161,6 +167,16 @@ impl FnCx<'_, '_> {
         self.cx.dynamic(t).is_some()
             || self.cx.ty.has_error(t)
             || (self.cx.ty.nothing_of(t)).is_some_and(|n| hir::Nothing::Undefined.within(n))
+    }
+}
+
+/// The result type written on a method written as an arrow (`None` for another expression, or
+/// none written).
+fn written_ret(v: &ast::Expr) -> Option<&ast::TypeExpr> {
+    match &v.kind {
+        ast::ExprKind::Paren(x) => written_ret(x),
+        ast::ExprKind::Arrow { ret, .. } => ret.as_ref(),
+        _ => None,
     }
 }
 
