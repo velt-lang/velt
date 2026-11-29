@@ -67,3 +67,20 @@ for (let i = 0; i < 300; i++) {
   total += keys.get(huge + BigInt(i)) + keys.get(wide + BigInt(i)) + keys.get(-huge - BigInt(i));
 }
 console.log(keys.size, total, keys.has(huge + BigInt(300)));
+// `Number` of a dynamic sum of bigints converts it too.
+const five = BigInt(5);
+console.log(Number(five + five), Number(five + BigInt(0)), Number(BigInt(0) + five));
+// Strings with another number of digits, `"-0"`, and a sign before a radix prefix (no bigint).
+const bigger = BigInt(2) ** BigInt(70);
+console.log(two < "10", a > "99", bigger > "9007199254740993", a < "1000", neg > "-10");
+console.log(zero == "-0", zero < "-0", BigInt(-255) == "-0xff", zero > "-0xff");
+// Keys past 2^1024 that differ only above their lowest limb.
+const middle = new Map();
+for (let i = 0; i < 300; i++) {
+  middle.set(huge + (BigInt(i) << BigInt(64)), i);
+}
+let found = 0;
+for (let i = 0; i < 300; i++) {
+  found += middle.get(huge + (BigInt(i) << BigInt(64)));
+}
+console.log(middle.size, found);

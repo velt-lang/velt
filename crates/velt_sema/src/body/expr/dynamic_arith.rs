@@ -21,6 +21,17 @@ pub(crate) const TAG_NUMBER: u128 = 3;
 /// `Intrinsic::AnyTag` of a function; it and objects convert with `ToPrimitive`.
 pub(crate) const TAG_FUNCTION: u128 = 6;
 
+/// How [`FnCx::number_of_sum`] converts an `anyAdd` result (a bigint sum among them).
+#[derive(Clone, Copy)]
+enum SumTo {
+    /// `ToNumber` ([`ToNum::Plain`]): an operand of a binary operator, or `+(a + b)`.
+    Plain,
+    /// `Number(a + b)` ([`ToNum::Convert`]).
+    Convert,
+    /// `-(a + b)`, `~(a + b)`, whose result Node gives as a bigint ([`ToNum::Beside`] itself).
+    Itself,
+}
+
 /// How [`FnCx::op_number_as`] converts a bigint an `any` operand holds.
 #[derive(Clone, Copy)]
 enum ToNum {
@@ -239,8 +250,8 @@ impl FnCx<'_, '_> {
             return self.dynamic_operator(super::ops::op_str(op), &l, &r, span);
         }
         // A `+` operand converts to a number anyway: its sum stays an `f64`.
-        let l = self.number_of_sum(l).unwrap_or_else(|h| h);
-        let r = self.number_of_sum(r).unwrap_or_else(|h| h);
+        let l = self.number_of_sum(l, SumTo::Plain).unwrap_or_else(|h| h);
+        let r = self.number_of_sum(r, SumTo::Plain).unwrap_or_else(|h| h);
         let mut stmts = Vec::new();
         let direct = !crate::effects::may_change_memory(&r);
         let a = self.op_side_read(l, &mut stmts, direct);
@@ -323,7 +334,7 @@ impl FnCx<'_, '_> {
     /// `ToNumber` of `h` when it is a dynamic `+` (`dynamic_add`'s block) feeding another
     /// arithmetic operator (`a + b - 1`): the numbers' sum stays an `f64`, and only the other
     /// path (`anyAdd`) is converted. `Err` gives `h` back otherwise.
-    fn number_of_sum(&mut self, h: hir::Expr) -> Result<hir::Expr, hir::Expr> {
+    fn number_of_sum(&mut self, h: hir::Expr, to: SumTo) -> Result<hir::Expr, hir::Expr> {
         let f64_ = self.cx.ty.f64;
         let H::Block(b) = &h.kind else { return Err(h) };
         let Some(v) = &b.value else { return Err(h) };
@@ -354,7 +365,14 @@ impl FnCx<'_, '_> {
         };
         let mut stmts = Vec::new();
         let n = match self.op_side(*els, &mut stmts) {
-            Some(side) => self.op_number(side, span),
+            Some(side) => {
+                let how = match to {
+                    SumTo::Plain => ToNum::Plain,
+                    SumTo::Convert => ToNum::Convert,
+                    SumTo::Itself => ToNum::Beside(side),
+                };
+                self.op_number_as(side, how, span)
+            }
             None => return Err(self.error_expr(span)),
         };
         let slow = self.op_block(stmts, n, span);
@@ -389,7 +407,13 @@ impl FnCx<'_, '_> {
             self.unknown_use_error(span);
             return self.error_expr(span);
         }
-        let inner = self.number_of_sum(inner).unwrap_or_else(|h| h);
+        // `Number(a + b)` of a bigint sum converts it; `-(a + b)` is a bigint in Node.
+        let to = match (op, number) {
+            (_, true) => SumTo::Convert,
+            (ast::UnaryOp::Plus, _) => SumTo::Plain,
+            _ => SumTo::Itself,
+        };
+        let inner = self.number_of_sum(inner, to).unwrap_or_else(|h| h);
         let mut stmts = Vec::new();
         let Some(a) = self.op_side_read(inner, &mut stmts, true) else {
             return self.error_expr(span);

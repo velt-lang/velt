@@ -34,6 +34,11 @@ extend BigInt {
     return this.toString(radix);
   }
 
+  /** Does this equal `other` (as `===` of two bigints)? */
+  equals(other: BigInt): bool {
+    return this.compareTo(other) == 0;
+  }
+
   /** `this += k`, in place. */
   addIntAssign(k: i64) {
     this.addAssign(new BigInt(k));

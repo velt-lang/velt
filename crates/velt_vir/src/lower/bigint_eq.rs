@@ -84,21 +84,15 @@ impl FnLower<'_, '_> {
     }
 
     /// The hash of the bigint at `place` as a `Map` or `Set` key, agreeing with comparing them
-    /// by value (`KeyEq` is [`Self::bigint_same`]'s): its nearest number and its low 64 bits,
-    /// which equal bigints share. The low bits tell apart keys a number can't (past 2^53, where
-    /// numbers round, and past 2^1024, where every one is `Infinity`). (U64 operand.)
+    /// by value (`KeyEq` is [`Self::bigint_same`]'s): its `hashKey()`, a hash of its sign and
+    /// every limb, which tells apart any two bigints that differ. (U64 operand.)
     pub(super) fn bigint_hash(&mut self, place: &Place, t: TyId) -> Operand {
         let TyKind::Adt(d, _) = self.cx.kind(t) else {
             ice("bigint_hash of a type that is not BigInt");
         };
-        let to_number = self.class_method(d, "toNumber");
-        let low = self.class_method(d, "toI64");
-        let x = self.call_def(to_number, vec![], vec![Operand::Copy(place.clone())], &[]);
-        let bits = self.key_float_bits(x, Ty::F64);
-        let h = self.fx_combine(cint(0, Ty::U64), bits);
-        let w = self.call_def(low, vec![], vec![Operand::Copy(place.clone())], &[]);
-        let w = self.cast_to(w, Ty::I64, Ty::U64);
-        self.fx_combine(h, w)
+        let hash_key = self.class_method(d, "hashKey");
+        let x = self.call_def(hash_key, vec![], vec![Operand::Copy(place.clone())], &[]);
+        self.fx_combine(cint(0, Ty::U64), x)
     }
 
     /// Is the bigint at `place` other than `0n` (truthiness, as in JavaScript)? (Bool operand.)
