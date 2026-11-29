@@ -1,0 +1,46 @@
+// check: no leaks
+// Writes of an array type the program freezes, with `i64` indexes and arguments (#3513): an
+// element store, `splice`, `fill` and `copyWithin` compile as they do in a program that freezes
+// nothing, write an array that is not frozen, and throw Node's `TypeError` on a frozen one.
+const names: string[] = ["a", "b", "c", "d"];
+Object.freeze(names);
+
+function setAt(xs: string[], i: i64, v: string): void {
+  xs[i] = v;
+}
+
+function edit(xs: string[], s: i64, e: i64): string {
+  xs.splice(s, 1);
+  xs.fill("f", s, e);
+  xs.copyWithin(s, 0);
+  return xs.join(",");
+}
+
+function attempt(what: string, run: () => string): void {
+  try {
+    console.log(what, run());
+  } catch (err) {
+    console.log(what, (err as Error).message);
+  }
+}
+
+const open: string[] = ["p", "q", "r", "s"];
+const at: Map<string, i64> = new Map([["q", 1]]);
+setAt(open, at.get("q")!, "Q");
+console.log(open.join(","));
+attempt("edit open", () => edit(open, 1, 2));
+attempt("set frozen", () => {
+  setAt(names, 2, "z");
+  return "written";
+});
+attempt("splice frozen", () => edit(names, 1, 3));
+const k: i64 = 3;
+attempt("fill frozen", () => {
+  names.fill("f", k, k);
+  return names.join(",");
+});
+attempt("copyWithin frozen", () => {
+  names.copyWithin(k, 0);
+  return "written";
+});
+console.log(names.join(","), Object.isFrozen(names), Object.isFrozen(open));

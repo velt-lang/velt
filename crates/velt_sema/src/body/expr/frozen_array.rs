@@ -139,9 +139,12 @@ impl FnCx<'_, '_> {
         let f64_ = self.cx.ty.f64;
         match e {
             Some(e) => {
-                let h = self.expr(e, Some(f64_), Want::Borrow);
+                // Checked as the method or the store checks it (an `i64` index stays one), then
+                // converted for the message.
+                let h = self.expr(e, None, Want::Borrow);
                 match self.cx.ty.is_numeric(h.ty) {
-                    true => self.coerce(h, f64_),
+                    true if h.ty == f64_ => h,
+                    true => self.mk(H::Cast(Box::new(h)), f64_, span),
                     false => {
                         // Evaluated for its effects; not a number the error reads.
                         let stmt = hir::Stmt {
