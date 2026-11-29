@@ -274,10 +274,10 @@ pub(crate) fn run(program: &mut Program, budget: &mut Budget, served: crate::Ser
                 crate::frozen::run(&program.aggs, f);
                 // Checks of inlined callees (a node read through helpers) and the caller's own
                 // range check are in one function now, while its frozen params still name the
-                // array lengths.
-                if f.param_attrs.iter().any(|a| a.frozen) {
-                    crate::bounds::run(&program.aggs, f);
-                }
+                // array lengths, and while it is small: a slow path inlined into it (`union`'s
+                // `findSlow`) no longer hides, behind a call, that its checked indices and the
+                // array's length stay what they were.
+                crate::bounds::run(&program.aggs, f);
             }
         }
     }
