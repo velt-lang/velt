@@ -378,6 +378,14 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
                     DynMemberKind::Method if called => crate::hand_back::value_entry(cx, def),
                     _ => def,
                 };
+                // A default its callers fill in is filled in by the entry (#4069), also for
+                // the methods a conversion calls by name (`valueOf`, `toJSON`).
+                let def = match kind {
+                    DynMemberKind::Method if !crate::hand_back::hands_back(cx, def) => {
+                        crate::any_defaults::default_entry(cx, def)
+                    }
+                    _ => def,
+                };
                 members.push(DynMember {
                     name,
                     kind,
