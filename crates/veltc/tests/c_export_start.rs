@@ -214,6 +214,73 @@ async function main() {
 }
 "#;
 
+/// A promise of an object shared on a C library's thread and awaited by two tasks, which may run
+/// on two workers: each must get an object of its own (the transfer glue of a holder handed to
+/// a task), as both count references to it at once.
+const OBJECT_LIB: &str = r#"import { Ptr, export as cExport } from "velt/ffi";
+
+declare c("early") function early_run(): i64;
+
+class Bag {
+  items: string[] = [String(1) + "x"];
+}
+
+const DONE = new Atomic<i64>(0);
+
+async function make(): Promise<Bag> {
+  await sleep(1);
+  return new Bag();
+}
+
+/** Awaits the shared bag and holds it in arrays many times over. */
+async function hammer(p: Promise<Bag>): Promise<void> {
+  const b = await p;
+  let held = 0;
+  for (let i = 0; i < 200; i++) {
+    const many: Bag[] = [];
+    for (let j = 0; j < 1000; j++) {
+      many.push(b);
+    }
+    held += many.length;
+  }
+  if (held === 200000 && b.items.length === 1) {
+    DONE.add(1);
+  }
+}
+
+/** Runs on the C library's thread: two holders of one promise, each handed to a task. */
+@cExport("early_worker")
+function worker(arg: Ptr<void> | null): Ptr<void> | null {
+  const p = make();
+  const q = p;
+  spawn(hammer(p));
+  spawn(hammer(q));
+  return arg;
+}
+
+export function runEarly(): i64 {
+  // SAFETY: it starts a thread on `early_worker` and joins it.
+  return unsafe { early_run() };
+}
+
+export function done(): i64 {
+  return DONE.load();
+}
+"#;
+
+const OBJECT_MAIN: &str = r#"import { done, runEarly } from "early";
+
+async function main() {
+  for (let i = 0; i < 20; i++) {
+    runEarly();
+  }
+  while (done() < 40) {
+    await sleep(5);
+  }
+  console.log("hammered", done());
+}
+"#;
+
 /// Two C threads share and drop promises at once (the off-task hub's table of originals, under
 /// its lock): every block made is freed.
 const RACE_LIB: &str = r#"import { Ptr, export as cExport } from "velt/ffi";
@@ -460,6 +527,39 @@ fn holders_made_on_a_c_thread_and_on_tasks_are_one_promise() {
         }
         let runs = lines.iter().filter(|l| **l == "body ran").count();
         assert_eq!(runs, 1, "{env:?}: {out}");
+    }
+}
+
+#[test]
+fn a_shared_object_promise_awaited_on_two_workers_gives_each_its_own_object() {
+    let Some(_zig) = zig_env::zig("build C sources calling exported functions") else {
+        return;
+    };
+    reload_support::build_runtime();
+    let dir = test_dir::TestDir::new();
+    let home = home(dir.path());
+    let app = project_with(&dir.path().join("object"), OBJECT_LIB, OBJECT_MAIN);
+    for profile in [&["build"][..], &["build", "--release"][..]] {
+        let (code, out) = velt(&app, &home, profile, &[]);
+        assert_eq!(code, Some(0), "{profile:?}: {out}");
+        let run = if profile.len() == 1 {
+            vec!["run"]
+        } else {
+            vec!["run", "--release"]
+        };
+        let env = [("VELT_THREADS", "4"), ("VELT_RT_DEBUG_ALLOC", "1")];
+        for round in 0..5 {
+            let (code, out) = velt(&app, &home, &run, &env);
+            assert_eq!(code, Some(0), "{profile:?} run {round}: {out}");
+            assert!(
+                out.contains("hammered 40"),
+                "{profile:?} run {round}: {out}"
+            );
+            assert!(
+                !out.contains("velt debug-alloc:"),
+                "{profile:?} run {round}: {out}"
+            );
+        }
     }
 }
 
