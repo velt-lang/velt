@@ -324,13 +324,11 @@ fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> V
 }
 
 /// The std files whose declarations velt_rt may lack, bindings WebAssembly builds use:
-/// std/fs/rt_sync.velt (the calls of `#fs-rt`'s WebAssembly variant: velt_rt_wasm's alone, a
-/// native build uses rt_sched.velt), std/process/tty_wasm.velt (`#tty`'s default variant: native
-/// builds ask the OS from std), std/host/rt.velt (`#host-rt`'s default variant: a native program
-/// has no JS host, std/host/rt_native.velt) and std/lang/hooks/out_rt.velt (`#stdout-sys`'
-/// default variant: native builds write stdout and stderr from std, out_hooked.velt) (#2196).
+/// std/process/tty_wasm.velt (`#tty`'s default variant: native builds ask the OS from std),
+/// std/host/rt.velt (`#host-rt`'s default variant: a native program has no JS host,
+/// std/host/rt_native.velt) and std/lang/hooks/out_rt.velt (`#stdout-sys`' default variant:
+/// native builds write stdout and stderr from std, out_hooked.velt) (#2196).
 const WASM_ONLY_BINDINGS: &[&str] = &[
-    "std/fs/rt_sync.velt",
     "std/host/rt.velt",
     "std/lang/hooks/out_rt.velt",
     "std/process/tty_wasm.velt",
@@ -413,9 +411,10 @@ fn std_declarations_match_velt_rt() {
 #[test]
 fn only_the_wasm_bindings_may_declare_what_velt_rt_lacks() {
     let wasm = rust_definitions(&runtime_sources("velt_rt_wasm"));
-    let name = "velt_rt_fs_read_file_bytes_sync";
+    let name = "velt_rt_process_cwd";
     assert!(wasm.contains_key(name), "velt_rt_wasm defines {name}");
-    let bindings = repo().join(WASM_ONLY_BINDINGS[0]);
+    assert!(WASM_ONLY_BINDINGS.contains(&"std/process/cwd_wasm.velt"));
+    let bindings = repo().join("std/process/cwd_wasm.velt");
     let other = repo().join("std/process/rt.velt");
     assert!(wasm_only_leaf(name, std::slice::from_ref(&bindings), &wasm));
     assert!(!wasm_only_leaf(name, std::slice::from_ref(&other), &wasm));

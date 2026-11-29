@@ -1,0 +1,19 @@
+// velt/fs (internal): the default variant of `#fs-file-calls` (std/imports.velt): the C library's
+// file and directory calls whole files and directories make (std/fs/whole/posix.velt,
+// posix_calls.velt, std/fs/tree/posix.velt), which are `#fd-system`'s on macOS and Linux. WASI
+// has its own (std/fs/fd/wasi.velt).
+
+export {
+  closeFd,
+  fstatFd,
+  lastError,
+  listDir,
+  makeDir,
+  openPath,
+  readInto,
+  removeDir,
+  removeTree,
+  statPath,
+  unlinkPath,
+  writeFrom,
+} from "#fd-system";
