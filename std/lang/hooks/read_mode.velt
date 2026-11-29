@@ -16,7 +16,8 @@
 //
 // The lists read mode keeps per thread (objects waiting to be freed, objects leaving at the end
 // of the reads, and the set of objects stores kept) are in the thread's record from `R_MODE` on:
-// arrays that grow, emptied when the outermost read ends.
+// arrays that grow, emptied when the outermost read ends. Their memory is the C library's, as the
+// record's is: it lives as long as the thread, outside the debug build's block counts.
 
 import { addressLoad, addressStore, noInline, stateDrop } from "velt/lang/intrinsics";
 import * as h from "./rw_reader";
@@ -71,11 +72,11 @@ function append(r: usize, list: usize, n: usize): usize {
   const cap = m.ld(r + list + 16);
   if (len === cap) {
     const to = cap === 0 ? 8 : cap * 2;
-    const a = m.alloc(to * n);
+    const a = m.lastingZeroed(to * n);
     const old = m.ld(r + list);
     if (old !== 0) {
       m.copy(a, old, len * n);
-      m.release(old, cap * n);
+      m.lastingRelease(old);
     }
     m.st(r + list, a);
     m.st(r + list + 16, to);
@@ -163,7 +164,7 @@ function freeList(r: usize, list: usize, n: usize): usize {
     return 0;
   }
   const bytes = m.ld(r + list + 16) * n;
-  m.release(a, bytes);
+  m.lastingRelease(a);
   return bytes;
 }
 
@@ -332,7 +333,7 @@ function keptGrow(r: usize): void {
   const old = m.ld(r + M_KEPT);
   const size = m.ld(r + M_KEPT + 16);
   const to = size === 0 ? 16 : size * 2;
-  const a = m.zeroed(to * 8);
+  const a = m.lastingZeroed(to * 8);
   for (let i: usize = 0; i < size; i++) {
     const v = m.ld(old + i * 8);
     if (v !== 0) {
@@ -340,7 +341,7 @@ function keptGrow(r: usize): void {
     }
   }
   if (old !== 0) {
-    m.release(old, size * 8);
+    m.lastingRelease(old);
   }
   m.st(r + M_KEPT, a);
   m.st(r + M_KEPT + 16, to);
@@ -360,7 +361,7 @@ function clearKept(r: usize): void {
   const size = m.ld(r + M_KEPT + 16);
   m.st(r + M_KEPT + 8, 0);
   if (size > 64 && n * 8 < size) {
-    m.release(a, size * 8);
+    m.lastingRelease(a);
     m.st(r + M_KEPT, 0);
     m.st(r + M_KEPT + 16, 0);
     return;
