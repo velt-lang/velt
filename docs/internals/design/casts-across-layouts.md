@@ -64,8 +64,13 @@ per member, which returns whether it converted), and one implementing none panic
 `TypeError`. Node keeps the object, so a value implementing two members could tell the difference
 by `"k" in u` for a member `k` of the one not chosen: that narrowing is refused while compiling
 when an interface extending a member declares `k` (an object made as it may implement both), as
-for any interface value that may hold such an object (velt_sema `other_holder_declaring`). Unions of std's `lib.dom` interfaces convert to the first member unchecked, as no
-DOM value exists on a server.
+for any interface value that may hold such an object (velt_sema `other_holder_declaring`). A cast
+from such a union to one of its members (`u as K`) tests the object when the program has a type
+that is both members (an interface extending both, or an object type or class implementing both):
+a value the union holds as `J` converts as an `any` to `K`, checked as above (velt_sema
+`sibling_iface_cast`), so the object made as both passes where Node goes on; for other unions a
+value held as another member panics with the `TypeError`. Unions of std's `lib.dom` interfaces
+convert to the first member unchecked, as no DOM value exists on a server.
 
 The casts that stay `cannot cast`:
 

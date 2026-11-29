@@ -23,4 +23,10 @@ function make(): (...a: number[]) => number {
   return (...a: number[]) => a.length;
 }
 const made = make() as () => number;
-console.log(h(), k(5), i(), j(), one(1), field(), made());
+// A generic call written in the cast, whose type parameter the cast's type would decide.
+function id<T>(x: T): T {
+  return x;
+}
+const counted = (...xs: number[]) => xs.length;
+const through = id(counted) as () => number;
+console.log(h(), k(5), i(), j(), one(1), field(), made(), through());

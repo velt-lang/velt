@@ -12,3 +12,25 @@ const m = b;
 console.log(m?.sides);
 const n = b;
 console.log(n?.name());
+console.log(u.sides, u.name());
+function sidesOf(v) {
+  return v.sides;
+}
+console.log(sidesOf(u));
+const us = [b].map((e) => e);
+console.log(us[0].sides, us[0].name());
+
+class Chapter {
+  title() {
+    return "one";
+  }
+  count() {
+    return 12;
+  }
+}
+
+function countOf(v) {
+  return v.count();
+}
+const counted = { count: () => 5 };
+console.log(countOf(new Chapter()), countOf(counted));

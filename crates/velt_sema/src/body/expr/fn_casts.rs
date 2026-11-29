@@ -329,6 +329,15 @@ impl FnCx<'_, '_> {
                 Some(sig) => (sig.params.len() - usize::from(sig.rest), sig.rest),
                 None => return false,
             },
+            // A generic call checked in the cast's context takes its type from it (`id(f) as
+            // Zero` infers `T` as `Zero` and converts `f` to it): its own type, checked alone,
+            // when the cast could drop a rest parameter at all.
+            ast::ExprKind::Call { .. } if self.passes_no_rest(target) => {
+                return match self.trial_type(x) {
+                    Some(t) => self.dropped_rest_value(t, target, span),
+                    None => false,
+                };
+            }
             _ => return false,
         };
         own_rest && self.rest_dropped(own_fixed, target, span)
@@ -350,6 +359,17 @@ impl FnCx<'_, '_> {
         };
         let (fixed, rest) = (params.len() - usize::from(*rest), *rest);
         rest && self.rest_dropped(fixed, target, span)
+    }
+
+    /// Is `target` a function type (or callable object type) without a rest parameter?
+    fn passes_no_rest(&mut self, target: TyId) -> bool {
+        if self.cx.ty.has_error(target) {
+            return false;
+        }
+        let Some(f) = self.call_type(target) else {
+            return false;
+        };
+        matches!(self.cx.ty.kind(f), TyKind::FnPtr { rest: false, .. })
     }
 
     /// Would a function taking `own_fixed` parameters and then a rest parameter be called with

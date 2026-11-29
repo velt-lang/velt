@@ -207,6 +207,72 @@ impl FnCx<'_, '_> {
         true
     }
 
+    /// Are `a` and `b` two interfaces of the program (not std's) that one of its interfaces
+    /// extends, or one of its object types or classes implements, both (`Both extends Named,
+    /// Sided`)? A value made as such a type is held by a `Named | Sided` as the first member it
+    /// implements (velt_vir `union_iface`), while it is a `Sided` too (#3073).
+    pub(super) fn sibling_ifaces(&mut self, a: TyId, b: TyId) -> bool {
+        let (&TyKind::Dyn(x, _), &TyKind::Dyn(y, _)) = (self.cx.ty.kind(a), self.cx.ty.kind(b))
+        else {
+            return false;
+        };
+        let std =
+            |cx: &crate::ctx::Ctx, d: DefId| cx.iface(d).is_none_or(|i| cx.scopes[i.module].is_std);
+        if x == y || std(self.cx, x) || std(self.cx, y) {
+            return false;
+        }
+        for d in (0..self.cx.info.len() as u32).map(DefId) {
+            if d == x || d == y {
+                continue;
+            }
+            if let Some(i) = self.cx.iface(d) {
+                if !self.cx.scopes[i.module].is_std
+                    && self.cx.iface_extends_def(d, x, 0)
+                    && self.cx.iface_extends_def(d, y, 0)
+                {
+                    return true;
+                }
+                continue;
+            }
+            let Some(a) = self.cx.adt(d) else { continue };
+            if !self.cx.scopes[a.module].is_std && self.implements(d, x) && self.implements(d, y) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Value `v` of interface type `from` as interface `to`, the two [`Self::sibling_ifaces`]
+    /// (another member of a union cast to its member `to`): the value as an `any`, converted to
+    /// `to`, which tests at run time that the object implements `to`, as
+    /// [`Self::related_iface_cast`] does for an extension; a value that doesn't stops the
+    /// program with a `TypeError`. Records `to` as a target of conversions from `any`, so that
+    /// each type implementing both gets its implementation of `to`.
+    pub(super) fn sibling_iface_cast(
+        &mut self,
+        v: hir::Expr,
+        to: TyId,
+        span: velt_common::Span,
+    ) -> hir::Expr {
+        let TyKind::Dyn(have, _) = *self.cx.ty.kind(v.ty) else {
+            return self.error_expr(span);
+        };
+        let Some(any) = self.any_ty() else {
+            return self.error_expr(span);
+        };
+        self.note_dynamic_iface(to, span);
+        self.note_object_fill(to);
+        self.note_fn_views(to, span);
+        self.cx.note_dyn_object_target(to);
+        self.cx.note_iface_downcast(have);
+        if let TyKind::Dyn(want, args) = self.cx.ty.kind(to).clone() {
+            self.cx.note_extension_upcasts(want, &args);
+        }
+        let a = self.compared_operand(v, any);
+        let text = self.str_lit("type assertion failed", span);
+        self.intrinsic(hir::Intrinsic::AnyTo, vec![a, text], to, span)
+    }
+
     /// Is `from as to` a cast to a union of interfaces each checked as [`Self::checked_downcast`]
     /// checks one (`s as Named | Sided`), or to one or such a union with `undefined` (`s as Named
     /// | undefined`, also from a `Shape | undefined`, whose `undefined` passes through), outside

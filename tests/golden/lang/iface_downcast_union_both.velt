@@ -1,7 +1,8 @@
 // A value made as an interface extending two members of a union (`Both extends Named, Sided`),
 // seen as a `Shape`, cast to the union and to each member (#3073): it converts to the union's
-// first member it implements, and keeps every member it has. Narrowing such a union by `in`
-// is refused while compiling (iface_union_in_ambiguous).
+// first member it implements, and keeps every member it has: a cast from the union to another
+// member tests the object, as Node keeps it. Narrowing such a union by `in` is refused while
+// compiling (iface_union_in_ambiguous).
 interface Shape {
   area(): number;
 }
@@ -29,3 +30,35 @@ const m = b as Sided | undefined;
 console.log(m?.sides);
 const n = b as Named | undefined;
 console.log(n?.name());
+// From the union to a member: the object is tested, whichever member the union holds it as.
+console.log((u as Sided).sides, (u as Named).name());
+function sidesOf(v: Named | Sided): number {
+  return (v as Sided).sides;
+}
+console.log(sidesOf(u));
+const us = [b].map((e) => e as Named | Sided);
+console.log((us[0] as Sided).sides, (us[0] as Named).name());
+
+// A class implementing two interfaces, held by their union as the first.
+interface Titled {
+  title(): string;
+}
+
+interface Counted {
+  count(): number;
+}
+
+class Chapter implements Titled, Counted {
+  title(): string {
+    return "one";
+  }
+  count(): number {
+    return 12;
+  }
+}
+
+function countOf(v: Titled | Counted): number {
+  return (v as Counted).count();
+}
+const counted: Counted = { count: () => 5 };
+console.log(countOf(new Chapter()), countOf(counted));
