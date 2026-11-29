@@ -158,9 +158,7 @@ impl FnLower<'_, '_> {
             self.retain_of(c, ty);
             d
         } else if self.cx.shared_dyn_box(ty) {
-            // It never changes in place: its box is shared (any_borrowed.rs). A tuple in it is a
-            // second name for the one that was put there.
-            self.cx.note_tuple_copy(ty);
+            // It never changes in place: its box is shared (any_borrowed.rs).
             self.retain(d.clone());
             d
         } else if matches!(
