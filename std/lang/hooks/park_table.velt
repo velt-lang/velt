@@ -45,7 +45,7 @@ const TABLE = new Atomic<usize>(0);
 const SELF = new ThreadLocal<u64>(0);
 
 /** The bucket of address `key`. */
-function bucketOf(key: usize): usize {
+export function bucketOf(key: usize): usize {
   let t = TABLE.load("acquire");
   if (t === 0) {
     t = makeTable();
@@ -86,7 +86,7 @@ function cas32(a: usize, from: u32, to: u32): u32 {
 }
 
 /** Locks bucket `b`: held for a few loads and stores, so it spins a little before it sleeps. */
-function lock(b: usize): void {
+export function lock(b: usize): void {
   if (cas32(b + B_LOCK, 0, HELD) !== 0) {
     lockSlow(b);
   }
@@ -120,7 +120,8 @@ function lockSlow(b: usize): void {
   }
 }
 
-function unlock(b: usize): void {
+/** Unlocks bucket `b`, held by this thread, and wakes a thread asleep on its lock, if any. */
+export function unlock(b: usize): void {
   if (cas32(b + B_LOCK, HELD, 0) !== HELD) {
     // SAFETY: as `load32`; held by this thread.
     unsafe {
