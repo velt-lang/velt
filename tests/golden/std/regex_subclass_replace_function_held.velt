@@ -1,0 +1,60 @@
+// A replacer function passed with a regex held in a variable, a parameter or a field typed
+// `RegExp` (or a class above the one declaring its own `[Symbol.replace]`) is refused too
+// (#3823): the regex may be of a class whose `[Symbol.replace]` JavaScript would call with the
+// function (node of regex_subclass_replace_function_held.mjs prints `own:` for each), and that
+// method takes a string replacement in Velt. So is one held in a `let`, in a `readonly` field
+// its constructor assigns, or in a `readonly` field initialized with a literal that a class below
+// declares again. A string replacement is fine; `new C(…)` of a class without its own
+// `[Symbol.replace]`, and a regex known to be a `RegExp` exactly
+// (regex_subclass_replace_function_exact), take the function as `RegExp` does.
+class R extends RegExp {
+  [Symbol.replace](s: string, r: string): string {
+    return "own:" + r;
+  }
+}
+
+class Plain extends RegExp {}
+
+class Holder {
+  re: RegExp = new R("b");
+}
+
+function viaParam(re: RegExp): string {
+  return "abc".replace(re, (m) => m.toUpperCase());
+}
+
+const held: RegExp = new R("b");
+console.log("abc".replace(held, (m) => m.toUpperCase()));
+const holder = new Holder();
+console.log("abc".replace(holder.re, (m) => m + m));
+console.log(viaParam(new R("b")));
+const plain: Plain = new Plain("b");
+console.log("abc".replace(plain, (m) => m.toUpperCase()));
+console.log("abc".replace(held, "-"));
+console.log("abc".replace(new Plain("b"), (m) => m.toUpperCase()));
+
+class Assigned {
+  readonly re: RegExp = /b/;
+  constructor() {
+    this.re = new R("b");
+  }
+}
+
+let mutable: RegExp = new R("b");
+console.log("abc".replace(mutable, (m) => m.toUpperCase()));
+const assigned = new Assigned();
+console.log("abc".replace(assigned.re, (m) => m + m));
+
+class Plainly {
+  readonly re: RegExp = /b/;
+}
+
+class Redeclared extends Plainly {
+  readonly re: RegExp = new R("b");
+}
+
+function viaHolder(h: Plainly): string {
+  return "abc".replace(h.re, (m) => m.toUpperCase());
+}
+
+console.log(viaHolder(new Redeclared()));

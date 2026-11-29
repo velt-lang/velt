@@ -1,0 +1,50 @@
+// A replacer function passed with a regex whose class is known exactly is accepted in a program
+// that declares a class with its own `[Symbol.replace]` (#3823): a regex literal held in a
+// `const` (a local, an alias of one, one a closure captures, a module constant), `new RegExp(…)`
+// held in one, and a `readonly` field initialized with a literal that its constructor does not
+// assign hold a `RegExp`, never an `R`, so the function goes to `RegExp`'s own steps, as in Node
+// (regex_subclass_replace_function_exact.mjs). With such a `const`, `s.search(re)` stays an `i64`
+// position although the program has a class with its own `[Symbol.search]`. The regexes that may
+// be an `R` are refused: regex_subclass_replace_function_held.
+class R extends RegExp {
+  [Symbol.replace](s: string, r: string): string {
+    return "own:" + s + ":" + r;
+  }
+}
+
+class Half extends RegExp {
+  [Symbol.search](s: string): number {
+    return s.length / 2;
+  }
+}
+
+class Holder {
+  readonly re = /c/g;
+  readonly made = new RegExp("a");
+  readonly typed: RegExp = /b/;
+}
+
+const MODULE = /o/g;
+
+function main(): void {
+  const re = /b/g;
+  console.log("abcb".replace(re, (m) => m + m));
+  const alias = re;
+  console.log("bob".replaceAll(alias, (m) => m.toUpperCase()));
+  const made = new RegExp("c");
+  console.log("abcc".replace(made, (m) => m.toUpperCase()));
+  const typed: RegExp = /a/;
+  console.log("aba".replace(typed, (m) => "[" + m + "]"));
+  const inner = () => "xbx".replace(re, (m) => "<" + m + ">");
+  console.log(inner());
+  console.log("foo".replace(MODULE, (m) => m.toUpperCase()));
+  const h = new Holder();
+  console.log("cac".replace(h.re, (m) => m + m), "aa".replace(h.made, (m) => "x"));
+  console.log("bb".replace(h.typed, (m) => "y"));
+  console.log("abc".replace(new R("b"), "Z"));
+  const l = /l/;
+  const at: i64 = "hello".search(l);
+  console.log(at, "hello".slice(at), "hello".search(new Half("x")));
+}
+
+main();

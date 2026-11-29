@@ -69,6 +69,7 @@ impl FnCx<'_, '_> {
             if let Some(adapter) = self.replacer_adapter(f, groups, &args[0]) {
                 out[1] = adapter;
                 calling = true;
+                self.replacer_for_own_replace(&args[0]);
             }
         }
         use velt_common::std_hook as h;
@@ -79,6 +80,9 @@ impl FnCx<'_, '_> {
             ("replaceAll", true) => h!(replace_all_reg_exp_calling),
             ("match", _) => h!(match_reg_exp),
             ("matchAll", _) => h!(match_all_reg_exp),
+            ("search", _) if self.own_regex_method(&args[0], "[Symbol.search]").is_some() => {
+                h!(search_reg_exp_value)
+            }
             ("search", _) => h!(search_reg_exp),
             _ => h!(split_reg_exp),
         };
@@ -146,15 +150,7 @@ impl FnCx<'_, '_> {
     /// Is `e` a `RegExp`: `new RegExp(…)` (a regex literal is one) or a variable or field path
     /// of that type? Other expressions take the string method (and its type errors).
     fn is_regexp_arg(&mut self, e: &ast::Expr) -> bool {
-        let ty = match &strip_parens(e).kind {
-            E::New { class, .. } => {
-                let mark = self.cx.diags.len();
-                let t = self.resolve(class);
-                self.cx.diags.truncate(mark);
-                Some(t)
-            }
-            _ => self.peek_ty(e),
-        };
+        let ty = self.regexp_arg_ty(e);
         // A class that extends `RegExp` is one too: the hooks take it as a `RegExp`, and its
         // own `exec` is called as JavaScript calls it (std/text/regex/exec_calls.velt).
         let mut ty = ty;
@@ -165,6 +161,20 @@ impl FnCx<'_, '_> {
             ty = self.cx.base_of(t);
         }
         false
+    }
+
+    /// The type of `e`, a possible regex argument, without checking it: the class of
+    /// `new C(…)`, else what `peek_ty` finds.
+    pub(super) fn regexp_arg_ty(&mut self, e: &ast::Expr) -> Option<TyId> {
+        match &strip_parens(e).kind {
+            E::New { class, .. } => {
+                let mark = self.cx.diags.len();
+                let t = self.resolve(class);
+                self.cx.diags.truncate(mark);
+                Some(t)
+            }
+            _ => self.peek_ty(e),
+        }
     }
 
     /// Is `t` the std class with the qualified name `qual`?
@@ -536,7 +546,7 @@ fn adapter(
 }
 
 /// Is the class of a `new` written `RegExp`?
-fn is_named_regexp(class: &ast::TypeExpr) -> bool {
+pub(super) fn is_named_regexp(class: &ast::TypeExpr) -> bool {
     matches!(&class.kind, ast::TypeExprKind::Named { path, .. }
         if path.len() == 1 && path[0].name == "RegExp")
 }

@@ -1,0 +1,21 @@
+// The array methods that change it in place (#3760): `sort`, `reverse`, `fill` and `copyWithin`
+// called on their own line and chained, in a loop, on numbers and strings.
+function main() {
+  const xs: number[] = [];
+  const words: string[] = [];
+  for (let i = 0; i < 200; i++) {
+    xs.push((i * 7919) % 1000);
+    words.push(`w${(i * 31) % 97}`);
+  }
+  let n = 0;
+  for (let i = 0; i < 2000; i++) {
+    xs.sort((a, b) => a - b);
+    xs.reverse();
+    n += xs.sort().length + xs[0];
+    words.sort();
+    n += words.reverse().length;
+    xs.copyWithin(0, 100);
+    xs.fill(i % 7, 190);
+  }
+  console.log(n);
+}
