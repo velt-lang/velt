@@ -87,7 +87,11 @@ pub fn is_synthesized_import(import: &ast::Import) -> bool {
 /// Is `import` the one of [`ast::SUPPRESSED_ERROR_CLASS`] the parser adds to a module with a
 /// `using` or `await using` declaration (which the loader leaves out of std's modules)?
 pub fn is_suppressed_error_import(import: &ast::Import) -> bool {
-    hidden_import(import, ast::SUPPRESSED_ERROR_MODULE, ast::SUPPRESSED_ERROR_CLASS)
+    hidden_import(
+        import,
+        ast::SUPPRESSED_ERROR_MODULE,
+        ast::SUPPRESSED_ERROR_CLASS,
+    )
 }
 
 /// Is `import` the parser's of `alias` from `from`: an empty specifier span, one name, that alias?

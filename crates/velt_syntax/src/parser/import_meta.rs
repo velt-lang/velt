@@ -114,7 +114,11 @@ impl<'a> Parser<'a> {
     /// (velt_sema `body/using.rs`). As [`Self::import_meta_import`], not in the source; the
     /// loader leaves it out of a std module, whose hooks don't throw.
     pub(super) fn suppressed_error_import(&self) -> Item {
-        self.hidden_import("SuppressedError", SUPPRESSED_ERROR_CLASS, SUPPRESSED_ERROR_MODULE)
+        self.hidden_import(
+            "SuppressedError",
+            SUPPRESSED_ERROR_CLASS,
+            SUPPRESSED_ERROR_MODULE,
+        )
     }
 
     /// `import { name as alias } from "from"`, with an empty span at the start of the file.

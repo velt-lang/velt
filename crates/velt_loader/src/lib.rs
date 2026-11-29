@@ -419,13 +419,7 @@ impl Loader<'_, '_> {
         };
         import_meta::fill(&mut ast, path, canonical == "main");
         if is_std {
-            // std's `using` hooks don't throw, so their cleanup never names `SuppressedError`:
-            // loading it would let every program's `Error`s hold `any`s
-            // (std/lang/suppressed_error).
-            ast.items.retain(|i| {
-                !matches!(&i.kind, ast::ItemKind::Import(imp)
-                    if velt_syntax::is_suppressed_error_import(imp))
-            });
+            import_meta::no_suppressed_error(&mut ast);
         }
         let index = self.modules.len();
         self.by_file.insert(key, index);
