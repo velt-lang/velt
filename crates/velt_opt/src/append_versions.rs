@@ -132,20 +132,29 @@ pub(crate) fn fresh_addresses(appends: &[bool], func: &mut Function) {
 }
 
 /// Whether the append that block `b` calls appends to an array held in a local of `func`: its
-/// address argument is assigned `&x` in the block, `x` a local itself.
+/// address argument is a local assigned once, `&x` with `x` a local (in the block, or where copy
+/// propagation moved it), and set by no call.
 pub(crate) fn of_local(func: &Function, b: usize) -> bool {
-    let block = &func.blocks[b];
-    let Terminator::Call { args, .. } = &block.term else {
+    let Terminator::Call { args, .. } = &func.blocks[b].term else {
         return false;
     };
     let Some(Operand::Copy(a)) = args.first() else {
         return false;
     };
-    a.proj.is_empty()
-        && block.stmts.iter().any(|st| {
-            matches!(st, Stmt::Assign(d, Rvalue::AddrOf(x))
-                if d.local == a.local && d.proj.is_empty() && x.proj.is_empty())
-        })
+    if !a.proj.is_empty() {
+        return false;
+    }
+    // Its address local's one assignment, wherever it is (copy propagation may have moved it
+    // to the entry): `a = &x`, `x` a local.
+    let mut defs = (func.blocks.iter().flat_map(|b| &b.stmts)).filter_map(|st| match st {
+        Stmt::Assign(d, rv) if d.local == a.local => Some((d, rv)),
+        _ => None,
+    });
+    let addr = matches!(defs.next(), Some((d, Rvalue::AddrOf(x))) if d.proj.is_empty() && x.proj.is_empty());
+    let calls_set = (func.blocks.iter()).any(|b| {
+        matches!(&b.term, Terminator::Call { dest: Some(d), .. } if d.local == a.local)
+    });
+    addr && defs.next().is_none() && !calls_set && (a.local.0 as usize) >= func.params.len()
 }
 
 /// The block's terminator calls an append.
