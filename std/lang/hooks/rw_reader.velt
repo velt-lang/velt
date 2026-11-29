@@ -10,9 +10,10 @@
 // reader sees the state.
 //
 // The record holds what a reader needs on every read and what read mode keeps (read_mode.velt),
-// found through one thread-local. Records and blocks come from the C library. A thread that ends
-// frees its record and gives its block back (`release`) for the next one to claim; blocks are
-// never freed, as writers scan them.
+// found through one thread-local. Each record is in a block of its own, on the block's third
+// cache line, which writers never read: a thread that ends gives its block back with its
+// record (`release`) for the next thread to claim, which zeroes the record. Blocks come from
+// the C library and are never freed, as writers scan them.
 
 import {
   addressAtomicCas,
@@ -26,12 +27,16 @@ import * as m from "./mem_raw";
 export const READ_SLOTS: usize = 16;
 const SLOTS: usize = 17;
 
-/** A block: its slots, whether a thread owns it, the next in the list; 128-byte aligned. */
+/**
+ * A block: its slots, whether a thread owns it, the next in the list, then its thread's record;
+ * 128-byte aligned.
+ */
 const K_USED: usize = 136;
 const K_NEXT: usize = 144;
-const BLOCK: usize = 256;
+const K_RECORD: usize = 256;
+const BLOCK: usize = 384;
 
-/** A record: its block (0 until the thread first reads), then read mode's and the readers'. */
+/** A record: its block, then read mode's and the readers'. */
 const R_BLOCK: usize = 0;
 /** The read callbacks the thread is in (`push`), with `FREES_WAIT`: in read mode when not 0. */
 export const R_DEPTH: usize = 8;
@@ -54,9 +59,6 @@ const HEAD = new Atomic<usize>(0);
 /** This thread's record, once made. */
 const SELF = new ThreadLocal<u64>(0);
 
-/** Records made and not released (`records`). */
-const RECORDS = new Atomic<usize>(0);
-
 /** This thread's record. */
 export function reader(): usize {
   const r = SELF.get() as usize;
@@ -65,9 +67,14 @@ export function reader(): usize {
 
 @noInline
 function made(): usize {
-  const r = m.lastingZeroed(RECORD);
+  const b = claim();
+  const r = b + K_RECORD;
+  // A block given back holds its last thread's record.
+  for (let i: usize = 0; i < RECORD; i += 8) {
+    m.st(r + i, 0);
+  }
+  m.st(r + R_BLOCK, b);
   SELF.set(r as u64);
-  RECORDS.add(1, "relaxed");
   return r;
 }
 
@@ -76,17 +83,12 @@ export function depth(r: usize): usize {
   return (m.ld32(r + R_DEPTH) & ~FREES_WAIT) as usize;
 }
 
-/** The address of slot `i` of record `r`'s block, claimed on first use. */
+/** The address of slot `i` of record `r`'s block. */
 export function slot(r: usize, i: usize): usize {
-  let b = m.ld(r + R_BLOCK);
-  if (b === 0) {
-    b = claim();
-    m.st(r + R_BLOCK, b);
-  }
-  return b + i * 8;
+  return m.ld(r + R_BLOCK) + i * 8;
 }
 
-/** Slot 0's address, once record `r` has a block; else 0. */
+/** Slot 0's address. */
 export function slot0(r: usize): usize {
   return m.ld(r + R_BLOCK);
 }
@@ -233,26 +235,16 @@ export function current(): usize {
   return SELF.get() as usize;
 }
 
-/** Records made and not released: what a thread that ends keeps (none, `release`). */
-export function records(): usize {
-  return RECORDS.load("relaxed");
-}
-
 /**
  * This thread ends, out of every read (read_mode.velt `releaseThread`, which frees read mode's
- * lists first): its block goes back for another thread to claim (its slots are clear), and its
- * record is freed. A read after it makes a new record.
+ * lists first): its block, with its record, goes back for another thread to claim (its slots
+ * are clear). A read after it claims a block again.
  */
 export function release(): void {
   const r = SELF.get() as usize;
   if (r === 0) {
     return;
   }
-  const b = m.ld(r + R_BLOCK);
-  if (b !== 0) {
-    nameRel(b + K_USED, 0);
-  }
   SELF.set(0);
-  m.lastingRelease(r);
-  RECORDS.sub(1, "relaxed");
+  nameRel(m.ld(r + R_BLOCK) + K_USED, 0);
 }

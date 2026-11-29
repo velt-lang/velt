@@ -116,7 +116,7 @@ export function rwRead(p: usize, reader: usize): usize {
   // A lock this thread last found revoked: `lock` at once, leaving `state` unread.
   if (m.ld(r + h.R_REVOKED) !== p) {
     if (state(p) === 0) {
-      const s = h.slot0(r) !== 0 ? h.slot0(r) : h.slot(r, 0);
+      const s = h.slot0(r);
       if (nameBiased(s, p)) {
         m.st32(r + h.R_DEPTH, 1);
         return r | FAST;
