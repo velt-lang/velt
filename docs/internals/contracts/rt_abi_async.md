@@ -333,8 +333,7 @@ promise started after arming takes it), takes the handle, awaits `settled`, and 
 A native program runs on the executor in Velt (std/lang/hooks/sched*.velt): lowering calls its
 hooks (`sched_block_on`, `sched_spawn`, `sched_spawn_fut`, `sched_yield`, `sched_finish`) in place
 of the runtime's task functions, which are gone (#2196), and so does a WebAssembly program
-(#3905). The symbols below are velt_rt's; it runs its own tasks on its host (below), which also
-runs the runtime's Rust glue (child processes on Windows, file streams).
+(#3905). The symbols below are velt_rt's, except where a row says that no runtime defines it.
 
 | Symbol | Signature | Notes |
 |---|---|---|
