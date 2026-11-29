@@ -7,7 +7,7 @@
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::glue::VtableKey;
-use super::{cint, FnLower};
+use super::{cint, ice, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Rvalue, Ty};
 
 /// The qualified name of velt/math's `BigInt`.
@@ -56,6 +56,44 @@ impl FnLower<'_, '_> {
         let args = vec![Operand::Copy(a.clone()), Operand::Copy(b.clone())];
         let c = self.call_def(def, targs, args, &[]);
         Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, c, cint(0, Ty::I64))))
+    }
+
+    /// `AnySame` of two bigints (any.rs, data pointers `a`, `b`): a bigint is a value in
+    /// JavaScript, so two compare by their numbers. `None` for another type.
+    pub(super) fn any_bigint_same(
+        &mut self,
+        a: vir::Local,
+        b: vir::Local,
+        ty: TyId,
+    ) -> Option<Operand> {
+        if !self.is_bigint(ty) {
+            return None;
+        }
+        self.bigint_same(&Place::local(a), &Place::local(b), ty)
+    }
+
+    /// The hash of the bigint at `place` as a `Map` or `Set` key, agreeing with comparing them
+    /// by value (`KeyEq` is [`Self::bigint_same`]'s): the hash of its nearest number, which equal
+    /// bigints share (U64 operand).
+    pub(super) fn bigint_hash(&mut self, place: &Place, t: TyId) -> Operand {
+        let TyKind::Adt(d, _) = self.cx.kind(t) else {
+            ice("bigint_hash of a type that is not BigInt");
+        };
+        let to_number = self.class_method(d, "toNumber");
+        let x = self.call_def(to_number, vec![], vec![Operand::Copy(place.clone())], &[]);
+        let bits = self.key_float_bits(x, Ty::F64);
+        self.fx_combine(cint(0, Ty::U64), bits)
+    }
+
+    /// Is the bigint at `place` other than `0n` (truthiness, as in JavaScript)? (Bool operand.)
+    pub(super) fn bigint_truthy(&mut self, place: &Place, t: TyId) -> Operand {
+        let TyKind::Adt(d, _) = self.cx.kind(t) else {
+            ice("bigint_truthy of a type that is not BigInt");
+        };
+        let compare = self.class_method(d, "compareToInt");
+        let args = vec![Operand::Copy(place.clone()), cint(0, Ty::I64)];
+        let c = self.call_def(compare, vec![], args, &[]);
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, c, cint(0, Ty::I64)))
     }
 
     /// The `Comparable` implementation for `t` and its `compareTo` slot.

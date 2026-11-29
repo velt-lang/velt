@@ -158,6 +158,8 @@ impl FnLower<'_, '_> {
                 let p = self.deref_param(data, ty);
                 self.hash_value(&p, ty)
             }
+            // A bigint: its value, agreeing with `AnySame` (any.rs, bigint_eq.rs).
+            _ if self.is_bigint(ty) => self.bigint_hash(&Place::local(data), ty),
             // An object: its pointer (a class object, a counted box, or the `any`'s own box).
             _ if self.cx.is_class(ty) || self.cx.boxed(ty) || self.cx.is_object(ty) => {
                 let x = self.cast_to(Operand::Copy(Place::local(data)), Ty::Ptr, Ty::U64);

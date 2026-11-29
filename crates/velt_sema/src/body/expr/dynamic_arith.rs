@@ -104,6 +104,21 @@ impl FnCx<'_, '_> {
         f.emit(self, ret, span)
     }
 
+    /// The operand `s` as an `any`: the one it is, borrowed, or its number boxed.
+    fn side_as_any(&mut self, s: Side, span: Span) -> hir::Expr {
+        match s {
+            Side::Dyn(t, d) => self.side_any(t, d, span),
+            Side::Num(t) => {
+                let f64_ = self.cx.ty.f64;
+                let n = self.mk(H::Local(t, UseMode::Copy), f64_, span);
+                match self.any_ty() {
+                    Some(any) => self.coerce(n, any),
+                    None => n,
+                }
+            }
+        }
+    }
+
     /// The `any` in `t`, borrowed.
     pub(crate) fn side_any(&mut self, t: LocalId, d: TyId, span: Span) -> hir::Expr {
         self.mk(H::Local(t, UseMode::Borrow), d, span)
@@ -132,6 +147,12 @@ impl FnCx<'_, '_> {
 
     /// The operand as JavaScript's `ToNumber` converts it (`ToPrimitive` first for an object).
     pub(crate) fn op_number(&mut self, s: Side, span: Span) -> hir::Expr {
+        self.op_number_beside(s, None, span)
+    }
+
+    /// [`Self::op_number`] of an operand of a binary operator whose other operand is `other`
+    /// (`anyOperandNumber`: a bigint stops with the error its other operand calls for).
+    fn op_number_beside(&mut self, s: Side, other: Option<Side>, span: Span) -> hir::Expr {
         let f64_ = self.cx.ty.f64;
         let (t, d) = match s {
             Side::Num(t) => return self.mk(H::Local(t, UseMode::Copy), f64_, span),
@@ -140,7 +161,17 @@ impl FnCx<'_, '_> {
         let is_obj = self.tag_test(t, d, BinOp::GtEq, TAG_FUNCTION, span);
         let read = self.side_any(t, d, span);
         let site = self.text_site(span);
-        let call = hooks::any_object_number(ty::Any::of(read), ty::Str::of(site));
+        let call = match other {
+            Some(o) => {
+                let any = self.side_as_any(o, span);
+                let site = ty::Str::of(site);
+                let call = hooks::any_operand_number(ty::Any::of(read), ty::Any::of(any), site);
+                let obj = self.dyn_helper_call(call, f64_, span);
+                let prim = self.op_prim_number(t, d, span);
+                return self.op_choose(is_obj, obj, prim, f64_, span);
+            }
+            None => hooks::any_object_number(ty::Any::of(read), ty::Str::of(site)),
+        };
         let obj = self.dyn_helper_call(call, f64_, span);
         let prim = self.op_prim_number(t, d, span);
         self.op_choose(is_obj, obj, prim, f64_, span)
@@ -205,8 +236,8 @@ impl FnCx<'_, '_> {
         let (Some(a), Some(b)) = (a, self.op_side_read(r, &mut stmts, true)) else {
             return self.error_expr(span);
         };
-        let x = self.op_number(a, span);
-        let y = self.op_number(b, span);
+        let x = self.op_number_beside(a, Some(b), span);
+        let y = self.op_number_beside(b, Some(a), span);
         let v = self.binary_checked(op, x, y, span);
         self.op_block(stmts, v, span)
     }
@@ -374,7 +405,16 @@ impl FnCx<'_, '_> {
                 let r = if op == ast::BinaryOp::Add {
                     self.dynamic_concat(cur, v, span)
                 } else {
-                    self.dynamic_arith(op, cur, v, span)
+                    // `x -= b` of a bigint `b`: the bigint operator, as `x = x - b` is.
+                    match self.bigint_beside_any(op, cur, v) {
+                        Ok((l, r)) => {
+                            match self.binary_operator(op, (value, value), l, r, None, span) {
+                                Ok(h) => h,
+                                Err(lr) => self.dynamic_arith(op, lr.0, lr.1, span),
+                            }
+                        }
+                        Err(lr) => self.dynamic_arith(op, lr.0, lr.1, span),
+                    }
                 };
                 Some((self.coerce(r, any), None))
             }

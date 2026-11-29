@@ -1,0 +1,80 @@
+// velt/lang/hooks (internal): operators on `any` values holding a bigint (velt/math's
+// `BigInt`, #1088), as JavaScript runs them. `+` of two bigints is their sum, with a string their
+// text; the comparisons and `==` compare by value, also with a number. A bigint can't take part
+// in an operator TypeScript types `number` (`-`, `*`, ..., where Node gives a bigint), and a
+// bigint mixed with a number in arithmetic is Node's TypeError: both stop, as a symbol does.
+// Velt calls the class's own methods through the `any` (`v.add(w)`), so this module names no
+// math type.
+
+/** Node's TypeError for a bigint mixed with another type in arithmetic. */
+const MIXED = "TypeError: Cannot mix BigInt and other types, use explicit conversions";
+
+/** Between bigints held as `any`, where Node's result is a bigint (the decided stop, #1088). */
+const BIG_RESULT =
+  "TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`";
+
+/**
+ * A bigint as an operand of an operator TypeScript types `number` (`-`, `*`, `/`, `%`, `**`,
+ * the bitwise ones, unary `-`, `~`, `+`) beside `other` (the bigint itself for a unary one)
+ * stops. Beside a value that is no bigint this is Node's TypeError; between bigints Node
+ * computes a bigint, which the `number` the operator gives can't hold.
+ */
+export function anyBigNumber(other: any): never {
+  if (typeof other !== "bigint") {
+    panic(MIXED);
+  }
+  panic(BIG_RESULT);
+}
+
+/** `a + b` where either holds a bigint and neither a string (`anyAdd`). */
+export function anyBigAdd(a: any, b: any): any {
+  if (typeof a !== "bigint" || typeof b !== "bigint") {
+    panic(MIXED);
+  }
+  return a.add(b);
+}
+
+/**
+ * The order of `a` and `b`, either holding a bigint and the other a primitive (`anyRelational`):
+ * -1, 0 or 1, `NaN` where no ordering holds. A bigint and a number or a string compare by value,
+ * as JavaScript compares them (`10n < 10.5`, `2n < "3"`).
+ */
+export function anyBigCompare(a: any, b: any): number {
+  if (typeof a === "bigint" && typeof b === "bigint") {
+    const c: i64 = a.compareTo(b);
+    return c as number;
+  }
+  if (typeof a === "bigint") {
+    const c: number = a.compareNumber(+b);
+    return c;
+  }
+  const c: number = b.compareNumber(+a);
+  return -c;
+}
+
+/**
+ * `a == b` where either holds a bigint (`anyLooseEq`): two bigints and a bigint with a number or
+ * a boolean compare by value (`1n == 1`, `1n == true`); a string is read as a number first
+ * (`255n == "255"`; exact up to 2^53); `null` and `undefined` equal no bigint.
+ */
+export function anyBigLooseEq(a: any, b: any): boolean {
+  return typeof a === "bigint" ? bigLooseEq(a, b) : bigLooseEq(b, a);
+}
+
+/** `big == v` of a bigint `big` ([`anyBigLooseEq`]). */
+function bigLooseEq(big: any, v: any): boolean {
+  const t = typeof v;
+  if (t === "bigint") {
+    const c: i64 = big.compareTo(v);
+    return c == 0;
+  }
+  if (t === "number" || t === "boolean" || t === "string") {
+    const x = +v;
+    if (t === "string" && !Number.isInteger(x)) {
+      return false;
+    }
+    const c: number = big.compareNumber(x);
+    return c === 0;
+  }
+  return false;
+}

@@ -88,6 +88,10 @@ macro_rules! with_any_hooks {
             any_prim_then => lang_hooks_any_ops, "anyPrimThen", sig((move any, &Fn(() -> any)) -> any);
             /// `ToNumber` of an object an `any` holds, for `-`, `*`, `<`, `+x` (`dynamic_arith.rs`).
             any_object_number => lang_hooks_any_ops, "anyObjectNumber", sig((&any, &string) -> f64);
+            /// `anyObjectNumber` of one operand of a binary `-`, `*`, `/`, ... beside the other, which tells a bigint's two errors apart (`dynamic_arith.rs`).
+            any_operand_number => lang_hooks_any_ops, "anyOperandNumber", sig((&any, &any, &string) -> f64);
+            /// The `any` operand of an arithmetic operator whose other operand is a bigint, checked to hold one (`ops.rs`).
+            any_big_operand => lang_hooks_any_ops, "anyBigOperand", sig((move any) -> any);
             /// `a + b` of dynamic values one of which holds a string or an object (`dynamic_arith.rs`).
             any_add => lang_hooks_any_ops, "anyAdd", sig((move any, move any, &string) -> any);
             /// `<`, `>`, `<=`, `>=` of dynamic values one of which holds an object (`dynamic_relational.rs`).
