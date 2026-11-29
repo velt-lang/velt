@@ -486,6 +486,7 @@ mod half;
 mod inlining;
 mod placement;
 mod static_symbols;
+mod str_hook;
 mod target_features;
 mod tbaa;
 mod units;

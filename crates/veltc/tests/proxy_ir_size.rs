@@ -87,6 +87,28 @@ fn printing_an_any_stays_within_its_budget() {
     );
 }
 
+/// std's `strEquals` (std/lang/hooks/str_key.velt) is a string's `==` in every program that
+/// compares strings, `any` tables included. The LLVM backend replaces each call with its own
+/// helper (`velt.str_eq`), so a release module leaves the Velt body (about 1,200 lines) out.
+#[test]
+fn string_equality_is_the_backends_helper_in_release() {
+    for src in [
+        PRINTS_ANY,
+        "const a = process.argv[0];\nconsole.log(a == \"x\");\n",
+    ] {
+        let ir = release_ir(src);
+        assert!(
+            !ir.contains("strEquals"),
+            "the body of `strEquals` in a release module"
+        );
+    }
+    let ir = release_ir("const a = process.argv[0];\nconsole.log(a == process.argv[1]);\n");
+    assert!(
+        ir.contains("@velt.str_eq"),
+        "`==` of two strings without the helper"
+    );
+}
+
 #[test]
 fn array_algorithms_only_when_a_method_can_be_called() {
     let ir = release_ir(READ);
