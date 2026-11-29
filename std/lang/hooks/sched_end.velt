@@ -17,7 +17,7 @@
 // native target lacks. Only a park reads any of this, nothing per poll.
 // Tasks that wait only for each other (a promise nobody settles, a channel nobody sends on) can
 // never be woken then. With `main` still running, the program ends as the runtime's
-// `exit_unfinished`: a top-level `await` waiting (the last `velt_rt_tla_at`) writes Node's warning
+// `exit_unfinished`: a top-level `await` waiting (the last `schedTlaAt`) writes Node's warning
 // and exits with 13, anything else exits with 0 (stdout flushed). After `main`, the tasks left
 // are given up and the program's normal end follows (sched.velt `schedFinish`).
 //

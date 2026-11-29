@@ -33,12 +33,6 @@ pub(super) enum Rt {
     FAbs,
     RcInc,
     RcDec,
-    /// The debug runtime's cell owner check (`LowerOptions::cell_checks`, cells.rs).
-    CellNew,
-    CellUse,
-    CellGive,
-    CellCopy,
-    CellFree,
     // M3: futures and tasks (rt_abi_async.md §1, §2, §8, §9)
     FutPeek,
     /// Another holder of a promise (shared promises, #212).
@@ -152,11 +146,6 @@ impl Rt {
             Rt::FAbs => math(MathOp::Abs),
             Rt::RcInc => ("velt_rt_rc_inc", vec![Ptr], Unit, false),
             Rt::RcDec => ("velt_rt_rc_dec", vec![Ptr], U8, false),
-            Rt::CellNew => ("velt_rt_cell_new", vec![Ptr, Ptr], Unit, false),
-            Rt::CellUse => ("velt_rt_cell_use", vec![Ptr], Unit, false),
-            Rt::CellGive => ("velt_rt_cell_give", vec![Ptr], Unit, false),
-            Rt::CellCopy => ("velt_rt_cell_copy", vec![Ptr, Ptr], Unit, false),
-            Rt::CellFree => ("velt_rt_cell_free", vec![Ptr], Unit, false),
             _ => self.sig_m3(),
         }
     }
