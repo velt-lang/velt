@@ -105,7 +105,11 @@ impl Signed {
             fb.assign(b, w, Rvalue::Cast(copy_local(i), Ty::U64));
             fb.assign(b, w, bin(BinOp::Mul, copy_local(w), int(1 << 20, Ty::U64)));
             fb.assign(b, r, bin(BinOp::Add, copy_local(r), copy_local(w)));
-            fb.assign(b, r, bin(BinOp::Add, copy_local(r), int(extra.into(), Ty::U64)));
+            fb.assign(
+                b,
+                r,
+                bin(BinOp::Add, copy_local(r), int(extra.into(), Ty::U64)),
+            );
             fb.ret(b, copy_local(r));
         };
         finish(&mut fb, exit, 0);
@@ -174,12 +178,20 @@ impl Signed {
             fb.assign(cur, sum, bin(BinOp::Add, copy_local(sum), copy_local(u)));
         }
         fb.assign(cur, sum, bin(BinOp::Add, copy_local(sum), int(1, Ty::U64)));
-        fb.assign(cur, count, bin(BinOp::Add, copy_local(count), int(1, Ty::U64)));
+        fb.assign(
+            cur,
+            count,
+            bin(BinOp::Add, copy_local(count), int(1, Ty::U64)),
+        );
         if !incremented {
             increment(&mut fb, cur);
         }
         let (more, capped) = (fb.local(Ty::Bool), fb.block());
-        fb.assign(cur, more, bin(BinOp::Lt, copy_local(count), int(CAP.into(), Ty::U64)));
+        fb.assign(
+            cur,
+            more,
+            bin(BinOp::Lt, copy_local(count), int(CAP.into(), Ty::U64)),
+        );
         fb.branch(cur, more, head, capped);
         finish(&mut fb, capped, 63);
         pb.add(fb.finish());
