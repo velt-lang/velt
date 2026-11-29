@@ -5,6 +5,9 @@ runA TypeError true
 runV TypeError true
 finally after throw TypeError true
 finally after return TypeError true
+finally past catch TypeError true
+odd 3
+finally past catch TypeError true
 1
 async gen TypeError true
 await operand TypeError true

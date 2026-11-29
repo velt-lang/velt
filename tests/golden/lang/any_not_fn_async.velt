@@ -87,6 +87,26 @@ async function afterAwait(): Promise<number> {
   return o.ob(v);
 }
 
+// A `finally` run on a `return` edge out of a `try` whose `catch` takes no `TypeError`: the edge
+// has left that `catch` too.
+class Odd extends Error {
+  n: number = 3;
+}
+
+async function finallyPastCatch(x: number): Promise<number> {
+  try {
+    if (x > 1) {
+      throw new Odd("odd");
+    }
+    return 1;
+  } catch (e) {
+    console.log("odd", e.n);
+    return 2;
+  } finally {
+    o.ob();
+  }
+}
+
 // The `catch` around a `try` whose `finally` calls through `any` takes the error, also in a
 // sync function.
 function finallyInTry(): void {
@@ -130,6 +150,8 @@ async function main(): Promise<void> {
   );
   await report("finally after throw", finallyAfterThrow());
   await report("finally after return", finallyAfterReturn());
+  await report("finally past catch", finallyPastCatch(1));
+  await report("finally past catch", finallyPastCatch(2));
   const g = agen();
   console.log((await g.next()).value);
   await report("async gen", g.next());

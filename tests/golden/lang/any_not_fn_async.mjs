@@ -76,6 +76,22 @@ async function afterAwait() {
   return o.ob(v);
 }
 
+class Odd extends Error {
+  n = 3;
+}
+
+async function finallyPastCatch(x) {
+  try {
+    if (x > 1) throw new Odd("odd");
+    return 1;
+  } catch (e) {
+    console.log("odd", e.n);
+    return 2;
+  } finally {
+    o.ob();
+  }
+}
+
 function finallyInTry() {
   try {
     try {
@@ -114,6 +130,8 @@ async function main() {
   }));
   await report("finally after throw", finallyAfterThrow());
   await report("finally after return", finallyAfterReturn());
+  await report("finally past catch", finallyPastCatch(1));
+  await report("finally past catch", finallyPastCatch(2));
   const g = agen();
   console.log((await g.next()).value);
   await report("async gen", g.next());
