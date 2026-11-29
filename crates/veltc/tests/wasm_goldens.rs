@@ -24,6 +24,9 @@ mod work_dir;
 /// The command-line arguments on both WebAssembly targets.
 #[path = "wasm_goldens/args.rs"]
 mod args;
+/// The environment and the working directory under a JS host.
+#[path = "wasm_goldens/env.rs"]
+mod env;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -246,6 +249,7 @@ const WASI_DIRS: &[&str] = &["m1", "m2", "m3", "m4", "lang"];
 /// the std code written with them, `random` (its seed is WASI's, through wasi-libc),
 /// `crypto`, `crypto_random_int` and `uuid` (the OS's random bytes are WASI's too,
 /// std/lang/random/os_wasi.velt), `clock_reads` (the clocks are WASI's too),
+/// `process_env_cwd_portable` (the environment and working directory are wasi-libc's),
 /// `fs_mapped_file_portable`, `fs_mapped_counted_portable` and `fs_mapped_copy_targets` (a
 /// `MappedFile` is memory of its own there), `fs_rename_copy`, `fs_links_errors`, `fs_symlinks`
 /// and `fs_copy_mode` (renaming, copying with Node's modes, and links are wasi-libc's calls,
@@ -270,6 +274,7 @@ const WASI_STD: &[&str] = &[
     "half_dot_bf16_lengths_short",
     "half_dot_lengths",
     "half_dot_lengths_short",
+    "process_env_cwd_portable",
     "random",
     "simd_aes",
     "simd_any",

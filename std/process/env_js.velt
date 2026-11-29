@@ -8,14 +8,14 @@ import { hiddenVar, ownVar, withoutHidden } from "./env_hidden";
 /** The variables, as `[name, value, …]`. */
 let vars: string[] = [];
 
-/** The index of `name` in `vars`, or -1. */
-function indexOf(name: string): i64 {
-  for (let i: i64 = 0; i < vars.length; i += 2) {
+/** The index of `name` in `vars`, or `vars.length` when it is not there. */
+function indexOf(name: string): usize {
+  for (let i: usize = 0; i < vars.length; i += 2) {
     if (vars[i] == name) {
       return i;
     }
   }
-  return -1;
+  return vars.length;
 }
 
 /** The variable `name`, or undefined when it isn't set or is one velt passes (env_hidden.velt). */
@@ -26,7 +26,7 @@ export function getEnv(name: string): string | undefined {
 /** The variable `name` as it is, the hidden ones included. */
 export function getEnvRaw(name: string): string | undefined {
   const i = indexOf(name);
-  return i < 0 ? undefined : vars[i + 1];
+  return i === vars.length ? undefined : vars[i + 1];
 }
 
 /** `VELT_ARGV` or `VELT_SCRIPT`: never passed under a JS host. */
@@ -40,7 +40,7 @@ export function setEnv(name: string, value: string) {
     return;
   }
   const i = indexOf(name);
-  if (i < 0) {
+  if (i === vars.length) {
     vars.push(name);
     vars.push(value);
   } else {
@@ -52,8 +52,8 @@ export function setEnv(name: string, value: string) {
 /** Removes the variable `name`. */
 export function removeEnv(name: string) {
   const i = indexOf(name);
-  if (i >= 0) {
-    vars.splice(i, 2);
+  if (i < vars.length) {
+    vars.splice(i as i64, 2);
   }
   ownVar(name, false);
 }

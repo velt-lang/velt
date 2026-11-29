@@ -186,8 +186,12 @@ export function envPairs(environ: () => usize, width: usize): string[] {
   if (table !== 0) {
     let i: usize = 0;
     while (true) {
-      // SAFETY: an entry of the NULL-terminated table, which the lock keeps in place.
-      const entry = unsafe { addressLoad<usize>(table + width * i) };
+      // SAFETY: an entry of the NULL-terminated table, which the lock keeps in place; a 4-byte
+      // one read as such (`usize` is 8 bytes on every target).
+      const at = table + width * i;
+      const entry = width === 4
+        ? unsafe { addressLoad<u32>(at) as usize }
+        : unsafe { addressLoad<usize>(at) };
       if (entry === 0) {
         break;
       }

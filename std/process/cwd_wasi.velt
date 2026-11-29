@@ -1,0 +1,22 @@
+// velt/process (internal): the working directory under WASI (`#cwd-sys`' wasi variant,
+// std/imports.velt): std/process/cwd_posix.velt over wasi-libc's `getcwd` and `chdir`. wasi-libc
+// keeps the working directory as a string of its own and stores what `chdir` was given, joined to
+// it, without resolving "." and ".." (`chdir("..")` from "/a" reads back "/a/.."), where an OS
+// keeps the directory itself; so `changeDir` passes the absolute path with those resolved, as
+// `getcwd` reports it natively.
+
+import { normalize } from "velt/path/posix";
+import { changeDirTo, cwd as posixCwd } from "./cwd_posix";
+
+export function cwd(): string {
+  return posixCwd();
+}
+
+/** Changes the working directory to `path`, made absolute and normalized (see above). */
+export function changeDir(path: string) {
+  let target = normalize(path.startsWith("/") ? path : `${posixCwd()}/${path}`);
+  if (target.length > 1 && target.endsWith("/")) {
+    target = target.slice(0, -1);
+  }
+  changeDirTo(target, path);
+}
