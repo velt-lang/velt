@@ -98,6 +98,9 @@ pub(crate) struct FnTypeSeeds {
     /// A check that found the flag while bodies were checked, and the program converting no
     /// throwing function after all: this one finds it after inference only (`Ctx::any_calls_now`).
     pub(super) no_early: bool,
+    /// The `catch` clauses (by span) that keep the type they had without the calls through
+    /// `any` (`body/expr/catch_any_call.rs`).
+    pub(crate) kept_catches: FxHashSet<Span>,
 }
 
 /// Where a check stands on `FnTypeSeeds::any_calls_throw` before inference ends, when its
@@ -155,6 +158,9 @@ pub(crate) struct FnSites {
     /// The `catch` clauses (by span) that keep the type they had without the calls through
     /// `any` (`body/expr/catch_any_call.rs`).
     pub(crate) kept_catches: FxHashSet<Span>,
+    /// The `catch` clauses (by span, with their bodies' spans) whose variable's type holds the
+    /// `any` of calls through `any` (`body/expr/catch_any_call.rs`).
+    pub(crate) any_catches: Vec<(Span, Span)>,
     /// Where this check stands on the flag before inference ends (`throws::any_calls`).
     pub(crate) any_now: AnyNow,
     /// Structural matches of a converted value's errors (its type, the sites, the errors),

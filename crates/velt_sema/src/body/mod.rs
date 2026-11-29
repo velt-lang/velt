@@ -339,9 +339,6 @@ pub(crate) struct FnCx<'a, 'm> {
     /// Node's `TypeError` (`expr::catch_any`): decided once, not once per trial check of an
     /// enclosing `catch` body (exponential in their nesting).
     pub catch_choices: FxHashMap<(Span, Vec<NamedLocal>), bool>,
-    /// The same for whether a `catch` body checks with a variable whose type holds the `any`
-    /// of calls through `any` (`expr::catch_any_call`), by its type too.
-    pub any_catch_choices: FxHashMap<(Span, TyId, Vec<NamedLocal>), bool>,
     /// What scans of each arrow's syntax found (`arrow_scans`).
     pub arrow_scans: arrow_scans::ArrowScans,
     /// Checking an expression outside any body (a field initializer, a parameter default, a
@@ -541,7 +538,6 @@ impl<'a, 'm> FnCx<'a, 'm> {
             trial_closures: FxHashMap::default(),
             arrow_trials: FxHashMap::default(),
             catch_choices: FxHashMap::default(),
-            any_catch_choices: FxHashMap::default(),
             arrow_scans: Default::default(),
             detached: false,
             immediate_hint: None,
