@@ -18,6 +18,14 @@ class K {
         return `${s}`;
     }
 }
+class W {
+    b(x = 2, f = () => 7) {
+        return x + f();
+    }
+    async c(x = 2, f = () => x * 3) {
+        return x + f();
+    }
+}
 class A {
     v = 1;
     set1(x = 3) {
@@ -31,6 +39,13 @@ class A {
 async function main() {
     const t = new T1();
     console.log(t.b(2), await t.a(3));
+    try {
+        t.b();
+    } catch (e) {
+        console.log("caught", e.message);
+    }
+    const w = new W();
+    console.log(w.b(3, () => 1), w.b(3), w.b(), await w.c(), await w.c(1, () => 5));
     const k = new K();
     console.log(k.nul(), k.nul(undefined), k.nul(null), k.nul(2));
     console.log(k.ns(), k.ns(undefined), k.ns(null), k.ns("e"));
