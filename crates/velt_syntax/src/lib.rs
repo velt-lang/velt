@@ -74,7 +74,8 @@ use velt_common::{Diagnostics, FileId};
 /// Is `import` one the parser adds, not one written in the source? For `import.meta` (its class,
 /// [`ast::IMPORT_META_CLASS`]) its specifier's span is empty, which a written string literal's
 /// never is: the same import written by hand is the user's, and the loader checks it as such.
-/// So for `SuppressedError` in a module with a `using` declaration ([`is_suppressed_error_import`]).
+/// So for `SuppressedError` in a module with a `using` declaration
+/// ([`is_suppressed_error_import`]).
 /// For an `import("m")` type it binds a name no written import can.
 /// Tools that list or place imports skip it.
 pub fn is_synthesized_import(import: &ast::Import) -> bool {
