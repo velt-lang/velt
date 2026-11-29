@@ -21,6 +21,7 @@
 
 import { addressLoad, fnAddress, futDrop, futPoll, stateDrop } from "velt/lang/intrinsics";
 import * as al from "./sched_all";
+import * as jd from "./sched_join_dead";
 import * as st from "./sched_all_step";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
@@ -102,6 +103,7 @@ function racePoll(f: usize, cx: usize): u32 {
         return st.settled(j, cx, via);
       }
     }
+    jd.quiet(j);
     return 0;
   }
   // One batch a poll, as the join's (sched_all.velt). A child whose wake queued the awaiter waits
@@ -119,6 +121,7 @@ function racePoll(f: usize, cx: usize): u32 {
     }
     c = next;
   }
+  jd.quiet(j);
   return 0;
 }
 
