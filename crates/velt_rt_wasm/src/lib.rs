@@ -6,9 +6,7 @@
 //! Two kinds of modules:
 //! - **shared with velt_rt**, compiled from `crates/velt_rt/src` (`#[path]`): strings, string
 //!   methods and builders, number formatting, byte buffers
-//!   and their bulk operations, BigInts, results, object handles, HTML escaping, memory,
-//!   the fs operations and the
-//!   `*_sync` fs calls. Their
+//!   and their bulk operations, BigInts, results, object handles, HTML escaping and memory. Their
 //!   `repr(C)` types put a pointer only where an 8-byte field follows, so on wasm32 each pointer
 //!   occupies the first half of its 8-byte VIR slot (see `velt_codegen_llvm`'s
 //!   `Target::wide_pointer_slots`): identical layouts, identical behavior.
@@ -21,8 +19,9 @@
 //!
 //! No executor here: programs run their tasks on std's (std/lang/hooks/sched.velt, #3905), on
 //! WASI's one thread or in the turns a JS host drives. Not provided: TCP, the HTTP server and
-//! child processes (programs using them fail to link, with a note). velt/net's operations, which
-//! the `fetch` client (Velt code) reaches, fail with `ENOTSUP` in std (std/net/rt_none.velt), so
+//! child processes (programs using them fail to link, with a note), nor files: velt/fs is std's,
+//! over wasi-libc under WASI (std/fs/fd/wasi.velt, std/fs/paths/wasi.velt). velt/net's operations,
+//! which the `fetch` client (Velt code) reaches, fail with `ENOTSUP` in std (std/net/rt_none.velt), so
 //! programs that only build `Response`s run.
 #![allow(clippy::missing_safety_doc)]
 
@@ -32,7 +31,6 @@ pub mod cell_owner;
 pub mod entry;
 #[path = "../../velt_rt/src/freed.rs"]
 pub mod freed;
-pub mod fs;
 pub mod handle;
 pub mod host;
 #[cfg(any(test, all(target_family = "wasm", target_os = "unknown")))]

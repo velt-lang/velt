@@ -1,0 +1,55 @@
+// velt/fs's whole files and directories under a JS host, which has no file system: each call
+// fails with ENOTSUP, naming the call and the path as Node names them (wasm_goldens.rs
+// `files_fail_on_js_hosts`), the async forms as the sync ones, and nothing exists.
+
+import * as fs from "velt/fs";
+import { IoError } from "velt/io";
+
+function attempt(what: string, f: () => void) {
+  try {
+    f();
+    console.log(what, "no error");
+  } catch (e) {
+    console.log(what, (e as IoError).code, (e as Error).message);
+  }
+}
+
+async function main() {
+  attempt("readFileSync", () => {
+    fs.readFileSync("a.txt");
+  });
+  attempt("readFileBytesSync", () => {
+    fs.readFileBytesSync("a.txt");
+  });
+  attempt("writeFileSync", () => fs.writeFileSync("a.txt", "x"));
+  attempt("appendFileSync", () => fs.appendFileSync("a.txt", "x"));
+  attempt("statSync", () => {
+    fs.statSync("a.txt");
+  });
+  attempt("lstatSync", () => {
+    fs.lstatSync("a.txt");
+  });
+  attempt("readDirSync", () => {
+    fs.readDirSync("d");
+  });
+  attempt("readDirEntriesSync", () => {
+    fs.readDirEntriesSync("d");
+  });
+  attempt("mkdirSync", () => fs.mkdirSync("d"));
+  attempt("mkdirSync recursive", () => fs.mkdirSync("d/e", { recursive: true }));
+  attempt("removeSync", () => fs.removeSync("d", { recursive: true }));
+  console.log("existsSync", fs.existsSync("a.txt"));
+  try {
+    await fs.readFile("b.txt");
+  } catch (e) {
+    console.log("readFile", (e as Error).message);
+  }
+  try {
+    await fs.mkdir("d");
+  } catch (e) {
+    console.log("mkdir", (e as Error).message);
+  }
+  console.log("exists", await fs.exists("b.txt"));
+}
+
+await main();

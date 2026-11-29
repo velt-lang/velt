@@ -1,0 +1,42 @@
+// velt/fs (internal): the `#fs-whole` variant of JS hosts (wasm32-unknown-unknown;
+// std/imports.velt), which have no file system: reading, writing and describing a file each fail
+// with `ENOTSUP`, the code and message the runtime's file functions gave there (`ENOTSUP:
+// operation not supported on this platform, open 'x'`), and nothing exists.
+
+import { IoError } from "velt/io/error";
+import { Stats } from "velt/fs/stats";
+import { Done } from "velt/fs/whole/done";
+import { utf8Encode } from "velt/encoding/utf8";
+
+/** A failed `syscall` on `path`, as std/fs/paths/js.velt reports one. */
+function unsupported<T>(syscall: string, path: string): Done<T> {
+  const message = `ENOTSUP: operation not supported on this platform, ${syscall} '${path}'`;
+  return { value: null, error: new IoError("ENOTSUP", message) };
+}
+
+export function readBytes(c: readonly u8[], path: string): Done<u8[]> {
+  return unsupported("open", path);
+}
+
+export function readText(c: readonly u8[], path: string): Done<string> {
+  return unsupported("open", path);
+}
+
+export function writeText(c: readonly u8[], path: string, data: string, append: bool): Done<bool> {
+  return unsupported("open", path);
+}
+
+export function statOf(c: readonly u8[], path: string, follow: bool): Done<Stats> {
+  return unsupported(follow ? "stat" : "lstat", path);
+}
+
+export function existsAt(c: readonly u8[], path: string): bool {
+  return false;
+}
+
+/** `path` as the C bytes the functions here take: its UTF-8 and a 0 (it holds no 0). */
+export function cBytes(path: string): u8[] {
+  const c = utf8Encode(path);
+  c.push(0);
+  return c;
+}

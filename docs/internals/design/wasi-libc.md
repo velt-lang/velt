@@ -124,7 +124,10 @@ declarations.
   WebAssembly targets. `crates/veltc/tests/wasm_goldens.rs` runs the `std/random`, `std/crypto`,
   `std/crypto_random_int` and `std/uuid` goldens under WASI, and `std/fs_rename_copy`,
   `std/fs_links_errors` and `std/fs_symlinks` (velt/fs's renaming, copying and links over
-  wasi-libc, std/fs/paths/wasi.velt, with Node's errors from `errno()`);
+  wasi-libc, std/fs/paths/wasi.velt, with Node's errors from `errno()`), and
+  `std/fs_whole_files`, `std/fs_whole_paths`, `std/fs_tree`, `std/fs_dirents` and the
+  directory errors (whole files and directories over wasi-libc, std/fs/fd/wasi.velt);
+  `files_fail_on_js_hosts` checks the `ENOTSUP` of each under a JS host;
   `crypto_random_bytes_fill_large_draws_on_webassembly` draws up to 200,000 bytes on both targets,
   past the JS host's 65,536 bytes a call; `math_random_seeds_each_run_on_webassembly` runs a program twice under wasmtime and twice
   in the browser glue under Node and expects different numbers; `a_failed_wasi_seed_panics` runs
