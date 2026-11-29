@@ -51,6 +51,15 @@ pub(crate) fn default_entry(cx: &mut Ctx, def: DefId, called: bool) -> DefId {
         .unwrap_or_default();
     let short = fname.rsplit('.').next().unwrap_or_default();
     let name = format!("{qual}.<any {short}>");
+    // The `any` table is made after `readonly::erase`, which gave the program's definitions
+    // their final types (error-set variables solved: a closure parameter's `() => number`),
+    // not `fn_info`: the entry's parameters take `def`'s.
+    let mut fparams = fparams;
+    if let Some(Def::Fn(fd)) = &cx.defs[def.0 as usize] {
+        for (p, hp) in fparams.iter_mut().zip(fd.params.iter().skip(1)) {
+            p.ty = hp.ty;
+        }
+    }
     let (params, defaults) = entry_params(cx, fparams, &filled);
     let mut_this = this_mode == Some(PassMode::BorrowMut);
     let target = Target::Default(def, args);

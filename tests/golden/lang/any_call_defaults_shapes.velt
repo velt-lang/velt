@@ -1,5 +1,6 @@
 // More defaults filled in through `any` (#4069): a default that may throw (the method builds and
-// runs with the argument given), a `T | null` parameter (`null` passed stays `null`, a missing
+// runs with the argument given, and the error of the missing argument is caught), a closure
+// default next to another default, a `T | null` parameter (`null` passed stays `null`, a missing
 // argument or `undefined` gets the default), and a method returning `this` (a fluent setter,
 // chained). The typed calls print the same. The Node twin is any_call_defaults_shapes.mjs.
 function boom(): number {
@@ -21,6 +22,14 @@ class K {
     return `${s}`;
   }
 }
+class W {
+  b(x: number = 2, f: () => number = () => 7): number {
+    return x + f();
+  }
+  async c(x: number = 2, f: () => number = () => x * 3): Promise<number> {
+    return x + f();
+  }
+}
 class A {
   v = 1;
   set1(x: number = 3): this {
@@ -34,6 +43,13 @@ class A {
 async function main() {
   const t: any = new T1();
   console.log(t.b(2), await t.a(3));
+  try {
+    t.b();
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  const w: any = new W();
+  console.log(w.b(3, () => 1), w.b(3), w.b(), await w.c(), await w.c(1, () => 5));
   const k: any = new K();
   console.log(k.nul(), k.nul(undefined), k.nul(null), k.nul(2));
   console.log(k.ns(), k.ns(undefined), k.ns(null), k.ns("e"));
