@@ -731,18 +731,15 @@ impl FnLower<'_, '_> {
         };
         let out = self.temp(avt);
         let oa = self.addr(Place::local(out));
-        // `f(args)` of a proxy whose `apply` trap may throw: the trap called directly, so its
-        // error reaches the caller's `catch` (proxy_apply.rs).
-        let routed = match (&ka, this.is_none()) {
-            (None, true) => self.proxy_apply_route((&data, &desc), (&argv, &argc, &oa)),
-            _ => None,
+        // `f(args)` / `o[k](args)` of a proxy whose `apply` trap may throw: the trap called
+        // directly (with `o` as `this`), so its error reaches the caller's `catch` (proxy_apply.rs).
+        let routed = match &ka {
+            None => self.proxy_apply_route((&data, &desc, this.as_ref()), (&argv, &argc, &oa)),
+            Some(_) => None,
         };
         let st = match &ka {
-            Some(ka) => {
-                let a = vec![data, ka.clone(), argv, argc, oa];
-                let p = vec![Ty::Ptr, Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
-                self.any_slot(desc, SLOT_CALL, a, p)
-            }
+            // The slot call; a proxy member whose trap may throw is called here (proxy_apply.rs).
+            Some(ka) => self.member_call_slot((&data, &desc, ka), (&argv, &argc, out)),
             None => {
                 let via_this = match this {
                     Some(t) => {
