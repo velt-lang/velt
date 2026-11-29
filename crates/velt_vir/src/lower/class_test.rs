@@ -261,20 +261,46 @@ impl FnLower<'_, '_> {
         Operand::Copy(Place::local(id))
     }
 
-    /// The object of a narrowed value `v` of type `from`: the data pointer of an interface
-    /// value (of the value its adapters wrap, adapters.rs), a class object as it is. `owned`
-    /// when `v` is moved out of a local, so the object is passed on in its place.
-    pub(super) fn downcast_value(&mut self, v: Operand, from: TyId, owned: bool) -> Operand {
+    /// The object of a narrowed value `v` of type `from`, as type `to`: the data pointer of an
+    /// interface value (of the value its adapters wrap, adapters.rs), a class object as it is.
+    /// `owned` when `v` is moved out of a local, so the object is passed on in its place;
+    /// `taken` when `v` is the caller's to give up (`consume`). A type held in the interface
+    /// value's box (an accessor interface's object type, sema's iface_from_object.rs, in a
+    /// program that never counts it, #3126) is the box's contents: read in place, or, `taken`,
+    /// moved out of the box (`dyn_box_take`).
+    pub(super) fn downcast_value(
+        &mut self,
+        v: Operand,
+        (from, to): (TyId, TyId),
+        owned: bool,
+        taken: bool,
+    ) -> Operand {
         let from = self.sub(from);
         if !matches!(self.cx.kind(from), TyKind::Dyn(..)) || self.dead() {
             return v;
         }
+        let to = self.sub(to);
         let p = self.place_of(v, from);
-        if owned {
-            return self.owned_through_adapters(p, from);
+        let data = match owned {
+            true => self.owned_through_adapters(p, from),
+            false => Operand::Copy(proj(&self.through_adapters(&p, from), Proj::Field(0))),
+        };
+        if !self.in_dyn_box(to) {
+            return data;
         }
-        let p = self.through_adapters(&p, from);
-        Operand::Copy(proj(&p, Proj::Field(0)))
+        if taken {
+            return self.dyn_box_take(data, to);
+        }
+        let vt = self.cx.ty(to);
+        let dp = self.operand_place(data, Ty::Ptr);
+        Operand::Copy(proj(&dp, Proj::Deref(vt)))
+    }
+
+    /// Is a value of type `to` an interface value's box's contents (`value_to_dyn`), not its
+    /// data pointer (a class object, a boxed value): a type that is no pointer, nor itself an
+    /// interface value?
+    fn in_dyn_box(&mut self, to: TyId) -> bool {
+        !matches!(self.cx.kind(to), TyKind::Dyn(..)) && self.cx.ty(to) != Ty::Ptr
     }
 
     /// [`downcast_value`](Self::downcast_value) of the value at place `p`.
