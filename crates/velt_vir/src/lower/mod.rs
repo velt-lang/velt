@@ -675,6 +675,9 @@ struct FnLower<'c, 'h> {
     /// `Intrinsic::ClosureSibling` locals only ever called: calls go straight to the member
     /// (frame_envs.rs).
     direct_siblings: FxHashMap<LocalId, DefId>,
+    /// Closures of this body only ever called while it runs, the frame ones among them
+    /// (frame_envs.rs `Found::called_here`).
+    called_here: FxHashSet<DefId>,
     /// The env param of the closure being lowered (`Intrinsic::ClosureSibling`).
     self_env: Option<Local>,
     /// This function loads an `Atomic` of a `shared` value, so it runs in an epoch section
