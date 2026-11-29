@@ -808,6 +808,15 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   the mark of a freezable type's value; `false` for another object type, none of whose values
   can be frozen. Sema answers `Object.isFrozen` of other values itself (a primitive is frozen, a
   value of a frozen literal's readonly type is frozen, other values are not).
+  Arrays (#3513): `Freeze` and `IsFrozen` also take an array (`T[]`). Lowering counts an array
+  type `Freeze` is given a value of (velt_vir `Boxing::frozen_arrays`, from the next lowering
+  pass on); its box carries `RC_FROZEN` as a freezable object does, with the same release and
+  uniqueness rules, and it is never in a lock set. `IsFrozen` of another array type is `false`.
+  In the freezable round, sema tests the mark before each write of an array type the program
+  freezes (an element store, `length =`, and `push`, `pop`, `shift`, `unshift`, `splice`,
+  `fill`, `copyWithin`, `sort`, `reverse`) and calls `frozenArrayWrite` / `frozenArrayFail`
+  (std/lang/hooks/frozen.velt), which throw the `TypeError` of the first write Node's algorithm
+  makes. No `Program` field: which array types are frozen is a lowering fact.
 - `FieldDef::private` (additive): the field is declared `private` (in the type or the base class
   that declares it; interface fields never are). `console.log` / `inspect` leave out private
   fields of zero size (std's `runtime` markers); other `private` fields show, as in Node; `#x`

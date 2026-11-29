@@ -13,6 +13,8 @@
 //! set is closed over the types sharing a value's storage (`object_copies::related`), so a
 //! write through a view type is tested too (`hir::Program::freezable`).
 //!
+//! Arrays (#3513) are keyed by their element type (`frozen_array.rs`); lowering finds their types.
+//!
 //! A type is freezable when it is an object type without type parameters (not a class, nor an
 //! interface with methods, whose objects' own writes aren't followed, nor a generic object
 //! type: those keep the "not supported yet" error).
