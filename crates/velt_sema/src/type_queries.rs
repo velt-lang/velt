@@ -305,7 +305,7 @@ impl Ctx<'_> {
         };
         let params = params.iter().map(|&p| self.subst(p, &targs)).collect();
         let ret = self.subst(ret, &targs);
-        let throws = crate::throws::throws_now(self, d, &targs).unwrap_or(never);
+        let throws = crate::body::returns::throws_now(self, d, &targs, span).unwrap_or(never);
         let rest = crate::body::defaults::has_rest(self, d);
         self.ty.intern(TyKind::FnPtr {
             params,

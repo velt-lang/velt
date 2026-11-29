@@ -15,7 +15,7 @@ use velt_syntax::ast;
 use super::{ensure_body, FnCx, Want};
 use crate::any::Dynamic;
 use crate::ctx::Ctx;
-use crate::defs::{BodyState, RetSource, RetWant};
+use crate::defs::{BodyState, RetSource, RetWant, ThrowSrc};
 use crate::hir::{self, DefId, ExprKind as H, Nothing, StmtKind as S, TyId, TyKind};
 use crate::visit::{self, VisitMut};
 
@@ -56,6 +56,62 @@ struct Value {
 /// chain of unannotated functions is reported instead of overflowing the stack.
 fn stack_exhausted(cx: &Ctx) -> bool {
     cx.stack_base.saturating_sub(crate::stack_address()) > cx.stack_budget
+}
+
+/// What calling `d<targs>` throws, from what is known now, for a type built while a body is
+/// checked (an async call's promise, a generator's `E`, a function value's type). Knowing it
+/// checks `d`'s body inside this one, so a chain of async functions awaiting each other nests
+/// one body check per function (#3974). Once that has used up the stack budget, `d`'s body is
+/// left for later (the driver checks it) and what the previous check inferred `d` throws
+/// counts (nothing in the first check), as for a call into a recursion: the throw check pushed
+/// here compares it with the final inference, which checks the program again when they differ
+/// (`Ctx::recursion_found_late`), so a chain of any length gets the types of a shallow one.
+pub(crate) fn throws_now(cx: &mut Ctx, d: DefId, targs: &[TyId], at: Span) -> Option<TyId> {
+    if !(stack_exhausted(cx) && checked_later(cx, d)) {
+        return crate::throws::throws_now(cx, d, targs);
+    }
+    later_throws(cx, d, targs, at)
+}
+
+/// What the throw sources `srcs` throw, from what is known now, within the stack budget as
+/// [`throws_now`] (a `catch` variable's type, a closure's error type).
+pub(crate) fn srcs_now(cx: &mut Ctx, srcs: &[ThrowSrc]) -> Option<TyId> {
+    let later =
+        |cx: &mut Ctx, s: &ThrowSrc| matches!(s, ThrowSrc::Call(d, ..) if checked_later(cx, *d));
+    if !stack_exhausted(cx) || !srcs.iter().any(|s| later(cx, s)) {
+        return crate::throws::srcs_now(cx, srcs);
+    }
+    let (calls, now): (Vec<ThrowSrc>, Vec<ThrowSrc>) =
+        srcs.iter().cloned().partition(|s| later(cx, s));
+    let mut t = crate::throws::srcs_now(cx, &now);
+    for s in calls {
+        if let ThrowSrc::Call(d, targs, at) = s {
+            let e = later_throws(cx, d, &targs, at);
+            t = cx.join_errors(t, e);
+        }
+    }
+    t
+}
+
+/// Is `d` a function whose errors come from its body, which is not checked yet (so asking for
+/// them now checks it inside the body being checked)?
+fn checked_later(cx: &mut Ctx, d: DefId) -> bool {
+    cx.try_fn(d).is_some_and(|f| {
+        f.state == BodyState::Unchecked && f.source.is_some() && f.declared_throws.is_none()
+    }) && cx.throw_groups().group_of(d).is_none()
+}
+
+/// What `d<targs>` throws by the previous check's hint, checked against the final inference.
+fn later_throws(cx: &mut Ctx, d: DefId, targs: &[TyId], at: Span) -> Option<TyId> {
+    let hint = cx.recursion_hint(d).map(|t| cx.subst(t, targs));
+    let observed = cx.canon_error(hint);
+    cx.throw_checks.push(crate::throws::ThrowCheck {
+        srcs: vec![ThrowSrc::Call(d, targs.to_vec(), at)],
+        observed,
+        exact: true,
+        span: at,
+    });
+    observed
 }
 
 /// The result type of function `d` (used at `at`), inferring it from the body if needed.
