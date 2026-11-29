@@ -10,8 +10,9 @@ import { noInline } from "velt/lang/intrinsics";
 import { beginVisit, endVisit } from "velt/reflect";
 import { JsonValue } from "velt/prelude/json/json_value";
 import { JsonReplacer } from "velt/prelude/json/layout";
+import { jsonViewCut } from "velt/encoding/json/deep";
 import {
-  JSON_CALLBACK_DEPTH,
+  jsonCallbackDeep,
   jsonCallbackTooDeep,
   pushRevived,
   setRevived,
@@ -75,7 +76,7 @@ export function jsonResultRestore(s: u64): void {
 
 /** Throws Node's stack overflow `RangeError` past the replacer walk's depth limit. */
 export function jsonReplacerDepth(depth: i64): void {
-  if (depth > JSON_CALLBACK_DEPTH) {
+  if (jsonCallbackDeep(depth)) {
     throw jsonCallbackTooDeep();
   }
   JSON_REPLACER_DEPTH.set(depth);
@@ -113,10 +114,16 @@ export function jsonWalkLeave(id: u64): void {
   }
 }
 
-/** The replacer's view of a value: `raw` when its parent's view holds it, else `text` read. */
+/**
+ * The replacer's view of a value: `raw` when its parent's view holds it, else `text` read. A
+ * value too deep for the stack to write it whole is Node's stack overflow `RangeError`.
+ */
 export function jsonReplacerView(raw: JsonValue | null, text: string): JsonValue {
   if (raw != null) {
     return raw;
+  }
+  if (jsonViewCut()) {
+    throw jsonCallbackTooDeep();
   }
   let view = JsonValue.of(null);
   try {
