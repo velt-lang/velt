@@ -79,7 +79,7 @@ impl FnCx<'_, '_> {
                     return;
                 }
                 // `const f = fn as T; f.a = …;`: the cast may take the writes (#921).
-                if let Some(pending) = callable_writes(v, &stmts[i + 1..]) {
+                if let Some(pending) = super::expr::callable_writes(v, &stmts[i + 1..]) {
                     let outer = self.f.callable_writes.replace(pending);
                     self.stmt(s, out);
                     let done = std::mem::replace(&mut self.f.callable_writes, outer);
@@ -780,26 +780,4 @@ pub(crate) fn closure_def(h: &hir::Expr) -> Option<crate::hir::DefId> {
         hir::ExprKind::Block(b) => b.value.as_deref().and_then(closure_def),
         _ => None,
     }
-}
-
-/// The property writes after declaration `v` (`const f = <cast>;`) that a cast of a function
-/// to a callable object type may take (`expr::callables`), or `None`.
-fn callable_writes(v: &ast::VarDecl, rest: &[ast::Stmt]) -> Option<super::expr::PendingWrites> {
-    let ast::PatternKind::Ident(name) = &v.pattern.kind else {
-        return None;
-    };
-    let init = v.init.as_ref()?;
-    let mut e = init;
-    while let ast::ExprKind::Paren(x) = &e.kind {
-        e = x;
-    }
-    if !matches!(e.kind, ast::ExprKind::Cast { .. }) {
-        return None;
-    }
-    let writes = super::expr::property_writes(&name.name, rest);
-    (!writes.is_empty()).then(|| super::expr::PendingWrites {
-        cast: e.span,
-        writes,
-        used: vec![],
-    })
 }
