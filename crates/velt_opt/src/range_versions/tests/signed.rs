@@ -27,6 +27,13 @@ enum Twist {
     Away,
     /// `a`'s indices subtract `b0`: `i - b0 + k`.
     MinusBase,
+    /// `a`'s indices subtract the counter: `k - i`, or `b0 - i` with a base.
+    MinusCounter,
+    /// `a`'s first index is a temporary assigned only in the first iterations (`count < 3`),
+    /// on one branch, and read after the join: later iterations check its old value.
+    BranchTemp,
+    /// The head is written the other way round: `D > i` for `i < D`, and so on.
+    HeadSwapped,
 }
 
 /// `for (i = i0; i <op> D; i += step)` (or `-= step` going down), whose body checks, in order,
@@ -96,7 +103,21 @@ impl Signed {
             (true, false) => BinOp::Ge,
         };
         let c = fb.local(Ty::Bool);
-        fb.assign(head, c, bin(op, copy_local(i), bound));
+        let test = if self.twist == Twist::HeadSwapped {
+            let swapped = match op {
+                BinOp::Lt => BinOp::Gt,
+                BinOp::Le => BinOp::Ge,
+                BinOp::Gt => BinOp::Lt,
+                _ => BinOp::Le,
+            };
+            bin(swapped, bound, copy_local(i))
+        } else {
+            bin(op, copy_local(i), bound)
+        };
+        fb.assign(head, c, test);
+        // `BranchTemp`'s temporary, given a value in front of the loop.
+        let temp = fb.local(Ty::I32);
+        fb.assign(entry, temp, Rvalue::Use(int(0, Ty::I32)));
         let (body, exit) = (fb.block(), fb.block());
         fb.branch(head, c, body, exit);
         let finish = |fb: &mut FuncBuilder, b: BlockId, extra: u64| {
@@ -147,18 +168,43 @@ impl Signed {
                 t
             };
             let mut s = i;
-            if of_a && self.twist == Twist::DoubleCounter {
-                s = add(&mut fb, cur, s, copy_local(i));
+            if of_a && self.twist == Twist::MinusCounter {
+                // `k - i`, or `b0 - i`.
+                let from = if bases.is_empty() {
+                    int(k.into(), Ty::I32)
+                } else {
+                    copy_local(b0)
+                };
+                s = fb.local(Ty::I32);
+                fb.assign(cur, s, bin(BinOp::Sub, from, copy_local(i)));
+            } else {
+                if of_a && self.twist == Twist::DoubleCounter {
+                    s = add(&mut fb, cur, s, copy_local(i));
+                }
+                for b in bases {
+                    s = add(&mut fb, cur, s, copy_local(b));
+                }
+                if of_a && self.twist == Twist::MinusBase {
+                    let t = fb.local(Ty::I32);
+                    fb.assign(cur, t, bin(BinOp::Sub, copy_local(s), copy_local(b0)));
+                    s = t;
+                }
+                s = add(&mut fb, cur, s, int(k.into(), Ty::I32));
             }
-            for b in bases {
-                s = add(&mut fb, cur, s, copy_local(b));
+            if of_a && number == 1 && self.twist == Twist::BranchTemp {
+                // `if (count < 3) temp = s;` then the check of `temp`.
+                let (early, set, join) = (fb.local(Ty::Bool), fb.block(), fb.block());
+                fb.assign(
+                    cur,
+                    early,
+                    bin(BinOp::Lt, copy_local(count), int(3, Ty::U64)),
+                );
+                fb.branch(cur, early, set, join);
+                fb.assign(set, temp, Rvalue::Use(copy_local(s)));
+                fb.goto(set, join);
+                cur = join;
+                s = temp;
             }
-            if of_a && self.twist == Twist::MinusBase {
-                let t = fb.local(Ty::I32);
-                fb.assign(cur, t, bin(BinOp::Sub, copy_local(s), copy_local(b0)));
-                s = t;
-            }
-            s = add(&mut fb, cur, s, int(k.into(), Ty::I32));
             if self.twist == Twist::CastAfterIncrement && !incremented {
                 increment(&mut fb, cur);
                 incremented = true;
@@ -224,7 +270,7 @@ fn grid() -> Vec<[u64; 6]> {
     let mut grid = vec![];
     for la in lens {
         for lb in [60, 0] {
-            for b0 in [-5, 0, i32::MAX - 1, i32::MIN] {
+            for b0 in [-5, 0, i32::MAX - 1, i32::MAX, i32::MIN] {
                 for d in EDGES {
                     for i0 in EDGES {
                         grid.push([la, lb, arg(b0), arg(2), arg(d), arg(i0)]);
@@ -325,7 +371,7 @@ fn steps_offsets_and_bases_other_than_one_agree() {
             (3, 0, vec![0], vec![]),
             (3, 2, vec![-4, 0, 7], vec![1, -2]),
             (1, 3, vec![5], vec![0]),
-            (2, 1, vec![], vec![-1, 0, 1]),
+            (2, 1, vec![0], vec![-1, 0, 1]),
         ] {
             let shape = Signed {
                 down,
@@ -349,6 +395,22 @@ fn the_other_forms_of_the_check_and_of_the_step_are_read() {
         },
         Signed {
             twist: Twist::AddNegative,
+            ..Signed::down()
+        },
+        Signed {
+            twist: Twist::HeadSwapped,
+            ..Signed::up()
+        },
+        Signed {
+            twist: Twist::HeadSwapped,
+            ..Signed::down()
+        },
+        // Down to `MIN + 1` and below by 2: one step past the last value wraps to `MAX`.
+        Signed {
+            strict: false,
+            step: 2,
+            a_offsets: vec![0],
+            b_offsets: vec![],
             ..Signed::down()
         },
     ] {
@@ -402,6 +464,8 @@ fn checks_the_counter_does_not_bound_are_not_decided() {
             Twist::DoubleCounter,
             Twist::Away,
             Twist::MinusBase,
+            Twist::MinusCounter,
+            Twist::BranchTemp,
         ] {
             let shape = Signed {
                 down,

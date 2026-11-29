@@ -26,9 +26,11 @@
 //!   are no obstacle: every value the checks read is in a local whose address is not taken (a
 //!   length is in one where `invariant_reads` read it in front of the loop).
 //!
-//! **Why no value wraps.** The check tests that the first and last values `lo <= hi` of the
-//! counter are in order and that one step past the last is an `i32`, so by induction the counter
-//! never wraps and stays between them wherever it holds the tested value. For each limit it
+//! **Why no value wraps.** Let `lo` and `hi` be the counter's first and last tested values (its
+//! value on entry and the bound, in the loop's order). Where `lo > hi` the head fails at once, so
+//! no decided check runs. Otherwise the check tests that one step past the last is an `i32`, so
+//! by induction the counter never wraps and stays between them wherever it holds the tested
+//! value. For each limit it
 //! tests that `lo + bases + k` is at least 0 for the smallest `k`, and that `hi + bases + k` for
 //! the largest is below the limit and at most `i32`'s largest value, so every checked index,
 //! computed modulo 2^32, is its mathematical value, which is not negative and below the limit:
@@ -488,12 +490,12 @@ fn front(func: &mut Function, plan: &Plan, fast: BlockId, j: Local, added: &[Add
     } else {
         (entry, inner)
     };
-    let ok = chain.local(Ty::Bool);
-    stmts.push(bin(ok, BinOp::Le, copy(lo), copy(hi)));
-    chain.test(stmts, ok);
+    // No test of `lo <= hi`: where they are out of order the loop runs no iteration, so no
+    // decided check is reached. The statements above go in front of the first test.
+    let mut pre = stmts;
     // One step past the last value, unless that is the bound.
     if !plan.strict || plan.step != 1 {
-        let mut stmts = vec![];
+        let mut stmts = std::mem::take(&mut pre);
         let ok = chain.local(Ty::Bool);
         if plan.down {
             let past = plus(&mut chain, &mut stmts, lo, int(-plan.step));
@@ -507,7 +509,7 @@ fn front(func: &mut Function, plan: &Plan, fast: BlockId, j: Local, added: &[Add
     // Each sum of locals, once.
     let mut sums: Vec<(&[Local], Option<Local>)> = vec![];
     for r in &plan.ranges {
-        let mut stmts = vec![];
+        let mut stmts = std::mem::take(&mut pre);
         let base = match sums.iter().find(|s| s.0 == r.bases.as_slice()) {
             Some(s) => s.1,
             None => {
