@@ -6,9 +6,9 @@
 // readers that hold it in units of `ONE_READER`, `PARKED` while threads may be parked on its
 // address waiting for `WRITER` to go, and `WRITER_PARKED` while the writer that set `WRITER` is
 // parked on the address plus one, waiting for the last reader. A writer that set `WRITER` holds
-// new readers back, so writers don't starve; a read nested in another of the same lock on its
-// thread (`lockSharedNested`) goes past it while readers hold the lock, or it would wait for
-// itself.
+// new readers back, so writers don't starve; a read nested in another read on its thread (of
+// another lock: rw_read.velt, `lockSharedNested`) goes past it while readers hold the lock, or
+// readers nesting reads of two locks in opposite orders would wait for each other's writers.
 //
 // A thread that finds the lock taken spins a little, then parks; an exclusive unlock with threads
 // parked wakes all of them, and they try again.
@@ -60,7 +60,7 @@ export function tryLockShared(p: usize): bool {
   return tryShared(p, false);
 }
 
-/** As `tryLockShared`, for a read nested in another of the same lock on this thread. */
+/** As `tryLockShared`, for a read nested in another read on this thread. */
 export function tryLockSharedNested(p: usize): bool {
   return tryShared(p, true);
 }
@@ -78,10 +78,15 @@ function tryShared(p: usize, nested: bool): bool {
   return false;
 }
 
-/** Takes the lock at `p` exclusively if it can at once. */
+/**
+ * Takes the lock at `p` exclusively if it can at once: no reader and no writer holds it. Threads
+ * parked on it (`PARKED`, which a parked thread leaves until an exclusive unlock wakes it) don't
+ * stop it.
+ */
 export function tryLockExclusive(p: usize): bool {
+  const s = load(p) & PARKED;
   // SAFETY: as `load`.
-  return unsafe { addressAtomicCas<u64>(p, 0, WRITER, "acquire", "relaxed") } === 0;
+  return unsafe { addressAtomicCas<u64>(p, s, s | WRITER, "acquire", "relaxed") } === s;
 }
 
 /** Takes the lock at `p` shared, waiting while a writer holds it or waits for its readers. */
@@ -91,7 +96,7 @@ export function lockShared(p: usize): void {
   }
 }
 
-/** As `lockShared`, for a read nested in another of the same lock on this thread. */
+/** As `lockShared`, for a read nested in another read on this thread. */
 export function lockSharedNested(p: usize): void {
   if (!tryShared(p, true)) {
     lockSharedSlow(p, true);
@@ -106,6 +111,11 @@ function lockSharedSlow(p: usize, nested: bool): void {
       return;
     }
     const s = load(p);
+    // Readable again since the try: take it, rather than mark threads parked on a lock nobody
+    // waits for (`PARKED` would stay until the next exclusive unlock).
+    if (readable(s, nested)) {
+      continue;
+    }
     if ((s & PARKED) === 0) {
       if (spins < SPINS) {
         spin(spins);
