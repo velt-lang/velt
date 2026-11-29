@@ -168,6 +168,19 @@ fn hook_symbols() -> &'static (String, String) {
     })
 }
 
+/// The function of `program` that is std's `strEquals` with the signature whose every call
+/// [`hook_fast_path`] replaces (`velt.str_eq`), when it is internal. `strHash` is not one: its
+/// helper calls it for strings past 8 bytes.
+pub(crate) fn replaced_hook(program: &velt_vir::vir::Program) -> Option<usize> {
+    let eq = &hook_symbols().0;
+    program.funcs.iter().position(|f| {
+        &f.symbol == eq
+            && f.params == [Ty::Ptr, Ty::Ptr]
+            && f.ret == Ty::Bool
+            && f.linkage == velt_vir::vir::Linkage::Internal
+    })
+}
+
 /// The helper to call instead of the std function `symbol` (of VIR signature `params -> ret`)
 /// when it is `strEquals` or `strHash`, with the module-level definitions it needs; `None` for
 /// other functions. `ptr32`: the target's pointers and `size_t` are 32 bits (wasm32).
