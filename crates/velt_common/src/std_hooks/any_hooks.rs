@@ -74,6 +74,16 @@ macro_rules! with_any_hooks {
             record_view_sync_all => lang_hooks_any_record, "recordViewSyncAll", sig((&RecordViewSource) -> Map(string, any)), lowered;
             /// A view's mirror entries for another record's keys written to its source after a spread.
             record_view_write_all => lang_hooks_any_record, "recordViewWriteAll", sig((&RecordViewSource, &Map(string, any), move Map(string, any)) -> void), lowered;
+            /// A value written to a view's source under one key (1), or, where its fixed shape can't
+            /// take it (the `i32`: what the source's own write answered), to the view's mirror
+            /// brought up to date (0: the view is to become that copy).
+            record_view_try_set_one => lang_hooks_any_record, "recordViewTrySetOne", sig((&mut RecordViewSource, &mut Map(string, any), &string, move any, i32) -> i32), lowered;
+            /// Whether a delete through a view makes the view a copy first: its source has a fixed shape.
+            record_view_delete_copies => lang_hooks_any_record, "recordViewDeleteCopies", sig((&mut RecordViewSource) -> bool), lowered;
+            /// Whether writing another record's keys to a view's source makes the view a copy first.
+            record_view_flush_copies => lang_hooks_any_record, "recordViewFlushCopies", sig((&mut RecordViewSource, move Map(string, any)) -> bool), lowered;
+            /// A key deleted from the mirror of a view made a copy.
+            record_view_copy_delete => lang_hooks_any_record, "recordViewCopyDelete", sig((&mut Map(string, any), &string) -> void), lowered;
 
             // any_ops.velt: operators on `any` values holding objects (`ToPrimitive` first).
             /// `ToPrimitive(v, hint)` of an `any` holding an object or a function.

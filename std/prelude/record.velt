@@ -250,11 +250,14 @@ export class Record<K, V> {
   [RECORD_EXTEND](other: Record<K, V>) {
     recordViewSync(this);
     recordViewSync(other);
-    if (mapCopyFrom(this.entries, other.entries)) {
+    // Copied into the entries at once: a view's mirror, whose new keys go to its source after.
+    const copied = mapCopyFrom(this.entries, other.entries);
+    if (copied) {
       // Into a record that never held a key: the same entries in the same order, so the same
       // keys are array indices.
       this.unordered = this.unordered || other.unordered;
     } else {
+      // One by one: through a view, each to its source already (the mirror is not written).
       for (const [k, v] of other[RECORD_ENTRIES]()) {
         this[RECORD_SET](k, v);
       }
@@ -266,7 +269,9 @@ export class Record<K, V> {
         this[RECORD_PUT_SYM](s, v);
       }
     }
-    recordViewFlush(this, other);
+    if (copied) {
+      recordViewFlush(this, other);
+    }
   }
 
   /** `{ ...other }` of a record that may be `null` or `undefined`: nothing when it is. */
