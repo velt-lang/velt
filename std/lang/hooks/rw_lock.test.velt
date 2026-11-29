@@ -8,7 +8,11 @@ import {
   lockShared,
   lockSharedNested,
   ONE_READER,
+  PARK,
   PARKED,
+  RETRY,
+  sharedStep,
+  SPINS,
   tryLockExclusive,
   tryLockShared,
   tryLockSharedNested,
@@ -74,6 +78,21 @@ describe("the lock word", () => {
     expect(ld(p)).toBe(0);
     st(p, PARKED | ONE_READER);
     expect(tryLockExclusive(p)).toBe(false);
+    free(p, 8);
+  });
+
+  it("has a waiting reader take a lock readable again rather than mark it parked", () => {
+    // Readable since the try failed (what a race leaves): retry, the word unchanged.
+    const p = word(0);
+    expect(sharedStep(p, false, SPINS)).toBe(RETRY);
+    expect(ld(p)).toBe(0);
+    st(p, WRITER | ONE_READER);
+    expect(sharedStep(p, true, SPINS)).toBe(RETRY);
+    expect(ld(p)).toBe(WRITER | ONE_READER);
+    // Held by a writer, past the spins: marked parked.
+    st(p, WRITER);
+    expect(sharedStep(p, false, SPINS)).toBe(PARK);
+    expect(ld(p)).toBe(WRITER | PARKED);
     free(p, 8);
   });
 
