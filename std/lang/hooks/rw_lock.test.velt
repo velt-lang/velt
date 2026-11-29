@@ -8,6 +8,7 @@ import {
   lockShared,
   lockSharedNested,
   ONE_READER,
+  PARKED,
   tryLockExclusive,
   tryLockShared,
   tryLockSharedNested,
@@ -59,6 +60,20 @@ describe("the lock word", () => {
     expect(tryLockSharedNested(p)).toBe(false);
     unlockExclusive(p);
     expect(ld(p)).toBe(0);
+    free(p, 8);
+  });
+
+  it("gives a writer a lock nobody holds at once, with threads marked parked on it", () => {
+    // `PARKED` alone: a parked thread's mark whose waking exclusive unlock has not come yet.
+    const p = word(PARKED);
+    expect(tryLockExclusive(p)).toBe(true);
+    expect(ld(p)).toBe(WRITER | PARKED);
+    expect(tryLockExclusive(p)).toBe(false);
+    // The unlock wakes the (here no) parked threads and clears the mark.
+    unlockExclusive(p);
+    expect(ld(p)).toBe(0);
+    st(p, PARKED | ONE_READER);
+    expect(tryLockExclusive(p)).toBe(false);
     free(p, 8);
   });
 
