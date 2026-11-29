@@ -390,6 +390,18 @@ export function started(task: usize, n: usize): void {
 }
 
 /**
+ * Started node `n` of task `task`, its owner gone, lost a waker it held no other way (a promise
+ * below it gave it back: `chained`, sched_join_dead.velt `after`): given up when its task's is its
+ * only reference, as a run that leaves it so gives it up (`parked`, which holds the run's too).
+ */
+@noInline
+export function dropped(task: usize, n: usize): void {
+  if (unreachable(n, 1)) {
+    giveUp(task, n);
+  }
+}
+
+/**
  * `lone`'s case for started node `n` of task `task` whose awaiter is another promise `w` of the
  * task (#4068): an adoption polls one level only (sched_node.velt `pollNode`), so in a chain of
  * promises each awaiting the next, the one below an adopted one keeps the adopter's waker as its

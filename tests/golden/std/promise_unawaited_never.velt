@@ -5,8 +5,9 @@
 // parked for ever and freed with what it holds. The promise gets there at the end of its first run
 // (`direct`, `viaOne`), or of a later one, after a sleep (`viaLater`, `slept`), also through a
 // chain of promises each awaiting the next, whose leaf keeps the waker of the adopted one above it
-// as its awaiter (`deep`, `deepMicro`, `deeper`). Also promises listed that way and then awaited,
-// shared, joined or raced by their owner, dropped, held under a catch, or settled after all.
+// as its awaiter (`deep`, `deepMicro`, `deeper`), and such chains dropped while their leaf still
+// waits (`voidDeep`, `droppedDeep`). Also promises listed that way and then awaited, shared,
+// joined or raced by their owner, dropped, held under a catch, or settled after all.
 class Boom extends Error {}
 
 function never(): Promise<number> {
@@ -82,6 +83,19 @@ async function deeper(i: number): Promise<number> {
   return a + i + (await p);
 }
 
+async function voidDeep(i: number): Promise<number> {
+  void one(one(later()));
+  return await never();
+}
+
+async function droppedDeep(i: number): Promise<number> {
+  {
+    const p = one(one(laterM()));
+  }
+  await sleep(2);
+  return await never();
+}
+
 async function settles(i: number): Promise<number> {
   const p = soon();
   const a = await never();
@@ -151,6 +165,8 @@ async function main(): Promise<void> {
     void spawn(deep(i));
     void spawn(deepMicro(i));
     void spawn(deeper(i));
+    void spawn(voidDeep(i));
+    void spawn(droppedDeep(i));
     void spawn(awaitedLater(i));
     void spawn(shared(i));
     void spawn(joined(i));
