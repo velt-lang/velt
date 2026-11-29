@@ -311,7 +311,9 @@ impl FnCx<'_, '_> {
             Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
         );
         let sig = self.named_fn_sig(arg, top);
-        let constant = sig.is_none();
+        // A module constant (not a generic function, which has no signature here either: it is
+        // wrapped by name, its type arguments inferred from `exp` in the wrapper).
+        let constant = sig.is_none() && self.names_module_constant(arg);
         let (own, own_rest, own_ret) = match sig {
             Some(sig) => (sig.params, sig.rest, sig.ret),
             // A module-level constant holding a function: its type, read without a trace.
@@ -356,6 +358,23 @@ impl FnCx<'_, '_> {
             return Some(w);
         }
         Some(self.wrapped_constant(arg, fn_ty, w))
+    }
+
+    /// Does `arg` name a module-level value that is no function declaration (a `const`)?
+    fn names_module_constant(&mut self, arg: &ast::Expr) -> bool {
+        let ast::ExprKind::Ident(id) = &arg.kind else {
+            return false;
+        };
+        if self.peek_local_ty(&id.name).is_some() {
+            return false;
+        }
+        match self.cx.lookup_item_at(self.module, &id.name, id.span) {
+            Some(crate::ctx::Item::Def(d)) => {
+                !matches!(self.cx.info[d.0 as usize], crate::defs::DefInfo::Fn(_))
+            }
+            Some(_) => true,
+            None => false,
+        }
     }
 
     /// A module constant `arg` converted to `exp`: `(() => arg)()`, the arrow typed `() => exp`,
