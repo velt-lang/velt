@@ -350,7 +350,7 @@ pub(crate) fn plain_try(b: &hir::Block, outer: usize, never: TyId) -> bool {
 }
 
 /// Does the name `name` occur in `blk` (nested functions included)?
-fn used(blk: &ast::Block, name: &str) -> bool {
+pub(super) fn used(blk: &ast::Block, name: &str) -> bool {
     struct Uses<'n>(&'n str, bool);
     impl<'a> velt_syntax::visit::Visit<'a> for Uses<'_> {
         fn expr(&mut self, e: &'a ast::Expr) {
@@ -395,7 +395,7 @@ fn shorthand_uses(props: &[ast::ObjectProp], name: &str) -> usize {
 }
 
 /// `blk` as an arrow's body, for the expression visitor.
-fn wrap(blk: &ast::Block) -> ast::Expr {
+pub(super) fn wrap(blk: &ast::Block) -> ast::Expr {
     ast::Expr {
         id: ast::NodeId(u32::MAX),
         kind: ast::ExprKind::Arrow {
