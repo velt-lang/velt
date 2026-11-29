@@ -1,0 +1,79 @@
+// `+=` on a module-level string, or a field of a module-level object, appends in place (#3947:
+// each append copied the whole string).
+// JS reads the string before the right-hand side runs, so a right-hand side that reads or
+// replaces it, or throws, sees and leaves what JS does.
+let s = "";
+let log = "";
+let count = 0;
+
+// A field of a module-level object appends in place too.
+class State {
+  text = "";
+}
+let state = new State();
+
+function swapState(): string {
+  state = new State();
+  state.text = "[new]";
+  return "s";
+}
+
+function bump(): string {
+  count++;
+  s = "[replaced]";
+  return "f";
+}
+
+function grow(): string {
+  s += "<inner>";
+  return "g";
+}
+
+function fails(): string {
+  throw new Error("boom");
+}
+
+const reader = (): number => s.length;
+
+async function later(n: number): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    await null;
+    log += `a${i}`;
+  }
+}
+
+function main(): void {
+  for (let i = 0; i < 100000; i++) {
+    s += "0123456789";
+  }
+  console.log(s.length, reader(), s.slice(0, 12));
+  s = "x";
+  s += s;
+  s = s + s + "!";
+  s = `${s}${s.length}`;
+  console.log(s);
+  s = "a";
+  s += bump();
+  console.log(s, count);
+  s = "b";
+  s += grow();
+  console.log(s);
+  s = "c";
+  try {
+    s += fails();
+  } catch (e) {
+    console.log("caught", (e as Error).message, s);
+  }
+  s = "d";
+  s += `-${count}-${reader()}`;
+  console.log(s);
+  for (let i = 0; i < 50000; i++) {
+    state.text += "xy";
+  }
+  console.log(state.text.length);
+  state.text = "t";
+  state.text += state.text + swapState();
+  console.log(state.text);
+  later(3).then(() => console.log(log));
+  log += "sync;";
+}

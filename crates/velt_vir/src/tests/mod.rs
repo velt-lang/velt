@@ -44,6 +44,7 @@ mod m3_io;
 mod m3_state;
 mod m3_tasks;
 mod member_slots;
+mod module_append;
 mod mutex_held;
 mod numeric;
 mod param_attrs;
