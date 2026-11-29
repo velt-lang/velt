@@ -23,6 +23,7 @@ mod browser_lists;
 mod executor_object;
 mod golden_marks;
 mod no_window;
+mod wasm_fs;
 mod wasm_tools;
 mod work_dir;
 
@@ -170,8 +171,11 @@ const WASI_DIRS: &[&str] = &["m1", "m2", "m3", "m4", "lang"];
 /// `MappedFile` is memory of its own there), `fs_rename_copy`, `fs_links_errors`, `fs_symlinks`
 /// and `fs_copy_mode` (renaming, copying with Node's modes, and links are wasi-libc's calls,
 /// std/fs/paths/wasi.velt, with Node's errors from WASI's errno numbers; the links not on
-/// Windows hosts, [`WASI_STD_NOT_ON_WINDOWS_HOSTS`]), and two ephemeron caches, whose trials call between std's weak core and the
-/// compiler's glue.
+/// Windows hosts, [`WASI_STD_NOT_ON_WINDOWS_HOSTS`]), the whole files and directories of
+/// `fs_whole_files`, `fs_whole_paths`, `fs_tree`, `fs_dirents`, `fs_nul_path`,
+/// `fs_directory_errors` and `fs_directory_separator_errors` (wasi-libc's calls too,
+/// std/fs/fd/wasi.velt), and two ephemeron caches, whose trials call between std's weak core
+/// and the compiler's glue.
 const WASI_STD: &[&str] = &[
     // The executor in Velt on WASI (#3905): `AbortSignal.timeout` on std's signals, and the
     // program's end with their timers left.
@@ -185,13 +189,21 @@ const WASI_STD: &[&str] = &[
     // signature of compiled code (#3905).
     "events_dispatch",
     "fs_copy_mode",
+    // Whole files and directories over wasi-libc (std/fs/fd/wasi.velt), with Node's errors.
+    "fs_directory_errors",
+    "fs_directory_separator_errors",
+    "fs_dirents",
     "fs_links_errors",
     "fs_mapped_copy_targets",
     "fs_mapped_counted_portable",
     "fs_mapped_file_getters",
     "fs_mapped_file_portable",
+    "fs_nul_path",
     "fs_rename_copy",
     "fs_symlinks",
+    "fs_tree",
+    "fs_whole_files",
+    "fs_whole_paths",
     "half_dot",
     "half_dot_bf16_lengths",
     "half_dot_bf16_lengths_short",
