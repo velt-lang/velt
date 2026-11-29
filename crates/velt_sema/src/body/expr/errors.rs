@@ -145,7 +145,7 @@ impl FnCx<'_, '_> {
 
     /// The union of what `srcs` throw (`never` when nothing), re-checked after inference.
     fn catch_type(&mut self, srcs: Vec<ThrowSrc>, span: Span) -> TyId {
-        let t = crate::throws::srcs_now(self.cx, &srcs);
+        let t = crate::body::returns::srcs_now(self.cx, &srcs);
         // The error-set variables in it have the sets known now (`throws::var_known`).
         let t = self.cx.assume_vars_known(t);
         self.cx.throw_checks.push(ThrowCheck {

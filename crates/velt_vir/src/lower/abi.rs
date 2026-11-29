@@ -542,10 +542,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// A Copy aggregate param the body modifies gets its own copy: calls through the borrow ABI
     /// (function values, vtables) pass a pointer to the caller's value, which must not change.
-    /// (Not for `Mutex.with` callbacks, which write the locked value on purpose.)
+    /// (Not for `Mutex.with` callbacks, which write the locked value on purpose, nor for a
+    /// captured cell: its local is the cell pointer, which a closure made here captures in turn
+    /// and through which every write must go, #3853 #3973.)
     fn copy_modified_param(&mut self, f: &FnDef, p: &hir::Param) {
         let l = p.local.0 as usize;
-        if p.mode != PassMode::Copy || !f.body.locals[l].mutable {
+        if p.mode != PassMode::Copy || !f.body.locals[l].mutable || self.info[l].in_cell {
             return;
         }
         // A tuple the body changes is the caller's tuple in JavaScript: its type is counted once

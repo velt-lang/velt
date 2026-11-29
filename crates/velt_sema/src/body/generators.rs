@@ -333,7 +333,7 @@ impl FnCx<'_, '_> {
         let srcs = self.f.tries.pop().expect("ICE: try stack");
         self.f.finally_loops = loops;
         self.f.finally_depth -= 1;
-        let thrown = crate::throws::srcs_now(self.cx, &srcs);
+        let thrown = crate::body::returns::srcs_now(self.cx, &srcs);
         // Error-set variables are assumed empty (`throws::vars`).
         let thrown = self.cx.assume_vars_empty(thrown);
         if let Some(t) = thrown.filter(|t| *t != self.cx.ty.never) {
@@ -354,7 +354,7 @@ impl FnCx<'_, '_> {
     /// The result type of calling generator `d` (declared `ret`, with `E = never`): `ret` with
     /// what `d` is known to throw now as `E`, re-checked after inference.
     pub(crate) fn generator_call_ret(&mut self, d: DefId, ret: TyId, span: Span) -> TyId {
-        let e = crate::throws::throws_now(self.cx, d, &[]);
+        let e = crate::body::returns::throws_now(self.cx, d, &[], span);
         let never = self.cx.ty.never;
         self.cx.throw_checks.push(ThrowCheck {
             srcs: vec![ThrowSrc::Call(d, vec![], span)],

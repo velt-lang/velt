@@ -145,12 +145,12 @@ impl FnCx<'_, '_> {
     fn body_error_now(&mut self, frame: &Frame) -> Option<TyId> {
         let me = self.body_def.filter(|d| self.cx.checking.contains(d));
         let Some(me) = me.filter(|d| self.cx.fn_info(*d).throw_srcs.is_empty()) else {
-            return crate::throws::srcs_now(self.cx, &frame.uncaught);
+            return crate::body::returns::srcs_now(self.cx, &frame.uncaught);
         };
         let base = self.outer.first().unwrap_or(&self.f);
         let so_far = base.uncaught.clone();
         self.cx.fn_info_mut(me).throw_srcs = so_far;
-        let t = crate::throws::srcs_now(self.cx, &frame.uncaught);
+        let t = crate::body::returns::srcs_now(self.cx, &frame.uncaught);
         self.cx.fn_info_mut(me).throw_srcs = vec![];
         // A program checked again for the error types of function types written without
         // `throws` (`throws::fn_types`): a call back counts what the function threw in the
