@@ -15,6 +15,7 @@ mod wasm_tools;
 
 /// The module the programs import: the test hooks by role.
 const PROBE: &str = r#"import { hookCall } from "velt/lang/intrinsics";
+import { STR_EPOCH } from "velt/lang/hooks/process_statics";
 
 /** `probeText` by role. */
 export function digits(x: f64, n: i64): string {
@@ -23,20 +24,40 @@ export function digits(x: f64, n: i64): string {
 
 /** `probeValue` by role. */
 export function value(s: string, start: usize, end: usize): f64 {
-  return hookCall("prebuilt_probe_value", s, start, end);
+  return hookCall("prebuilt_probe_value", s, start, end, false);
+}
+
+/** `probeValue` by role, negated: a `bool` crosses. */
+export function negated(s: string, start: usize, end: usize): f64 {
+  return hookCall("prebuilt_probe_value", s, start, end, true);
+}
+
+/** `probeEpoch` by role: `STR_EPOCH` as the hook reads it. */
+export function epoch(): u64 {
+  return hookCall("prebuilt_probe_epoch");
+}
+
+/** `STR_EPOCH` as the program reads it. */
+export function ownEpoch(): u64 {
+  return STR_EPOCH.load();
+}
+
+/** Bump `STR_EPOCH` by `n`, as the runtime does. */
+export function bump(n: u64): void {
+  STR_EPOCH.add(n);
 }
 "#;
 
-/// A program calling both hooks.
-const FIRST: &str = r#"import { digits, value } from "velt/zz_prebuilt";
+/// A program calling both hooks, the second with a `bool` either way.
+const FIRST: &str = r#"import { digits, negated, value } from "velt/zz_prebuilt";
 
 function main() {
   console.log(digits(9876543.5, 4), digits(-42, 9), digits(0, 1));
   const s = "ab12c3d4" + "5";
-  console.log(value(s, 2, s.length as usize), value(s, 0, 3));
+  console.log(value(s, 2, s.length as usize), value(s, 0, 3), negated(s, 0, 4));
 }
 "#;
-const FIRST_OUT: &str = "9876 -42 0\n12345 1\n";
+const FIRST_OUT: &str = "9876 -42 0\n12345 1 -12\n";
 
 /// Another program: its own `u8[]`s, classes held in arrays and a sorted array of objects
 /// holding strings (whole-program facts that change how `u8[]` and `string` parameters are
@@ -68,6 +89,21 @@ function main() {
 }
 "#;
 const SECOND_OUT: &str = "r11r21r31r41r51 123 1121314151\n";
+
+/// A program bumping std's process static `STR_EPOCH` and reading it through the hook: the
+/// object reads the program's word, which the runtime bumps (`prebuilt.rs` "State").
+const EPOCH: &str = r#"import { bump, epoch, ownEpoch } from "velt/zz_prebuilt";
+
+function main() {
+  const before = epoch();
+  bump(3);
+  const after = epoch();
+  console.log(after - before, after == ownEpoch());
+  bump(1);
+  console.log(epoch() - after, epoch() == ownEpoch());
+}
+"#;
+const EPOCH_OUT: &str = "3 true\n1 true\n";
 
 /// A std with `velt/zz_prebuilt` added, in `dir` (made once).
 fn std_in(dir: &Path) -> PathBuf {
@@ -254,6 +290,132 @@ fn cache_warm_stores_every_prebuilt_module() {
             ("object", FIRST_OUT),
             "{mode:?}"
         );
+    }
+}
+
+/// An object reading a process static imports the program's word: it sees each bump, in debug and
+/// release builds, where a copy of its own would stay at 0.
+#[test]
+fn an_object_reads_the_programs_process_static() {
+    for mode in [&["run", "--release"][..], &["run"]] {
+        let tmp = test_dir::TestDir::new();
+        let dir = tmp.path();
+        let filled = velt(dir, "e.velt", EPOCH, mode, &[FILL]);
+        assert_eq!(
+            (found(&filled), text(&filled.stdout).as_str()),
+            ("module", EPOCH_OUT)
+        );
+        let served = velt(dir, "e.velt", EPOCH, mode, &[]);
+        assert_eq!(
+            (found(&served), text(&served.stdout).as_str()),
+            ("object", EPOCH_OUT),
+            "{mode:?}"
+        );
+    }
+}
+
+/// A program reading `charCodeAt` of non-ASCII heap strings, each freed before the next is built
+/// (often at the same address): the translation's cache (std/lang/string/positions.velt, the
+/// object of `lang_string_positions`) keeps an entry only under the program's `STR_EPOCH`, which
+/// the runtime bumps when such a buffer is freed. Node 22 prints the same.
+const CODE_UNITS: &str = r#"function built(piece: string, n: i64): string {
+  let s = "";
+  for (let i: i64 = 0; i < n; i++) {
+    s += piece;
+  }
+  return s;
+}
+
+function readAt(piece: string, n: i64, at: i64): string {
+  const s = built(piece, n);
+  return `${s.charCodeAt(at)} ${s.charCodeAt(at + 1)} ${s.charCodeAt(at - 1)}`;
+}
+
+function main() {
+  const out: string[] = [];
+  for (let round: i64 = 0; round < 2; round++) {
+    out.push(readAt("é日😀a", 100, 250));
+    out.push(readAt("😀é日a", 100, 250));
+    out.push(readAt("a😀日é", 100, 251));
+  }
+  console.log(out.join("|"));
+}
+"#;
+const CODE_UNITS_OUT: &str =
+    "233 26085 97|55357 56832 97|55357 56832 97|233 26085 97|55357 56832 97|55357 56832 97\n";
+
+/// `charCodeAt` of non-ASCII text calls the object of positions.velt where the cache holds it,
+/// with the output of the module loaded, in debug and release builds.
+#[test]
+fn char_code_at_calls_the_positions_object() {
+    for mode in [&["run", "--release"][..], &["run"]] {
+        let tmp = test_dir::TestDir::new();
+        let dir = tmp.path();
+        let filled = velt(dir, "c.velt", CODE_UNITS, mode, &[FILL]);
+        assert_eq!(text(&filled.stdout), CODE_UNITS_OUT, "{mode:?}");
+        let served = velt(dir, "c.velt", CODE_UNITS, mode, &[]);
+        let err = text(&served.stderr);
+        assert!(
+            err.contains("std/lang/string/positions: object found"),
+            "{err}"
+        );
+        assert_eq!(text(&served.stdout), CODE_UNITS_OUT, "{mode:?}");
+    }
+}
+
+/// The same kind of program cutting its strings with `slice`, `charAt` and `substring` (#2816):
+/// the object's `sliceWide` translates both ends through the same cache, and its cut of a pair's
+/// half is a lone surrogate. Node 22 prints the same.
+const SLICES: &str = r#"function built(piece: string, n: i64): string {
+  let s = "";
+  for (let i: i64 = 0; i < n; i++) {
+    s += piece;
+  }
+  return s;
+}
+
+function codes(s: string): string {
+  const out: string[] = [];
+  for (let i = 0; i < s.length; i++) {
+    out.push(`${s.charCodeAt(i)}`);
+  }
+  return out.join(" ");
+}
+
+function cut(piece: string, n: i64, at: i64): string {
+  const s = built(piece, n);
+  return `${codes(s.slice(at, at + 3))} ${codes(s.charAt(at + 1))} ${s.substring(at, 0).length}`;
+}
+
+function main() {
+  const out: string[] = [];
+  for (let round: i64 = 0; round < 2; round++) {
+    out.push(cut("é日😀a", 100, 250));
+    out.push(cut("😀é日a", 100, 250));
+    out.push(cut("a😀日é", 100, 251));
+  }
+  console.log(out.join("|"));
+}
+"#;
+const SLICES_OUT: &str = "233 26085 55357 26085 250|55357 56832 233 56832 250|55357 56832 26085 56832 251|\
+                          233 26085 55357 26085 250|55357 56832 233 56832 250|55357 56832 26085 56832 251\n";
+
+/// `slice` of non-ASCII text calls the object of positions.velt where the cache holds it, with
+/// the output of the module loaded, in debug and release builds.
+#[test]
+fn slice_calls_the_positions_object() {
+    for mode in [&["run", "--release"][..], &["run"]] {
+        let tmp = test_dir::TestDir::new();
+        let dir = tmp.path();
+        let filled = velt(dir, "s.velt", SLICES, mode, &[FILL]);
+        assert_eq!(text(&filled.stdout), SLICES_OUT, "{mode:?}");
+        let served = velt(dir, "s.velt", SLICES, mode, &[]);
+        let err = text(&served.stderr);
+        assert!(
+            err.contains("std/lang/string/positions: object found"),
+            "{err}"
+        );
+        assert_eq!(text(&served.stdout), SLICES_OUT, "{mode:?}");
     }
 }
 

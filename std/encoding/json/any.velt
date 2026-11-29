@@ -38,7 +38,7 @@ export function checkJsonTop(v: any): void {
   }
 }
 
-function unsupported(): never {
+export function unsupported(): never {
   panic("TypeError: `JSON.stringify` through `any` is not supported for this value yet (#924)");
 }
 
@@ -102,12 +102,12 @@ export function writeJsonAny(w: StringBuilder, v: any, key: string): void {
 }
 
 /** Whether `v` holds a `JsonValue` (a test that leaves the caller's `v` an `any`). */
-function holdsJsonValue(v: any): bool {
+export function holdsJsonValue(v: any): bool {
   return v instanceof JsonValue;
 }
 
 /** Starts writing `v`, which is a cycle when it is being written already. */
-function enter(v: any): void {
+export function enter(v: any): void {
   if (!beginVisit(identity(v))) {
     circular();
   }
@@ -132,12 +132,17 @@ function writeHooked(w: StringBuilder, v: any, key: string): void {
 /**
  * Appends `r`, what a `toJSON(key)` returned, as JavaScript writes it: the result's own `toJSON`
  * is not called (#3732), so an instance of a class with one (the value itself, after
- * `return this`, or another) is written by its members; anything else as `writeJsonAny` writes it.
+ * `return this`, or another) is written by its members (a `Date` has none: `{}`); anything else as `writeJsonAny` writes it.
  */
 export function writeJsonResult(w: StringBuilder, r: any, key: string): void {
   if (jsonPresent(r) && !holdsJsonValue(r)) {
     const t = typeOf(r);
     if (t.kind == "class" && t.hasHook("toJSON")) {
+      if (t.name == "Date") {
+        // No enumerable own properties, as in Node.
+        w.append("{}");
+        return;
+      }
       enter(r);
       writeMembers(w, r, null);
       endVisit();
@@ -216,7 +221,7 @@ function arrayIndex(s: string): i64 {
  * The entry positions of the record `v` in JavaScript's key order (array indices first,
  * ascending, then the other keys in insertion order), or null for insertion order.
  */
-function recordOrder(v: any): i64[] | null {
+export function recordOrder(v: any): i64[] | null {
   const n = entryCount(v);
   const idx: i64[] = [];
   const rank: i64[] = [];

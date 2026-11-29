@@ -148,6 +148,9 @@ impl FnLower<'_, '_> {
             .into_iter()
             .filter(|(_, n, t, private)| {
                 !n.starts_with('#') && !(*private && self.is_empty_struct(*t))
+                // A `never` member of an object converted from `any` holds no value (#3121):
+                // it shows as a member the object lacks.
+                && !self.cx.is_never(*t)
             })
             .filter_map(|(i, n, t, _)| self.field_prop(d, &n).map(|p| (i, p, t)))
             .collect();
@@ -215,7 +218,7 @@ impl FnLower<'_, '_> {
 
     /// `before`, then the key `n` and its `: `. A symbol key whose description holds what line
     /// breaking reads as structure (a quote, a bracket, `, `) is kept as one piece, as a custom
-    /// inspect's text is (`velt_rt_strbuf_inspect_atom`).
+    /// inspect's text is (std's `inspectAtom`).
     fn push_key(&mut self, buf: &Operand, before: &str, n: &str) {
         let special = |c: char| " ,:<'\"`{[()]}".contains(c);
         let kept = n

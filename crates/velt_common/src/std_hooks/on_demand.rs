@@ -75,6 +75,9 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/mutex",
     // The errors of a write to a frozen object (#2623), demanded by sema's test of the mark.
     "std/lang/hooks/frozen",
+    // The transfer map (#3584), demanded by a construct that can start a transfer
+    // (`Construct::Transfer`).
+    "std/lang/hooks/transfer",
     // The count of held `Mutex`es (#3467), demanded by a `with` in a `velt dev` build
     // (`Construct::MutexHeld`); the executor's module lock imports it too.
     "std/lang/hooks/mutex_held",
@@ -86,6 +89,9 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/string/split",
     "std/lang/string/replace",
     "std/lang/string/case",
+    // A code unit of a string that is not ASCII (#2816), demanded by `strCharCodeAt`
+    // (`Construct::CharCode`).
+    "std/lang/string/positions",
     // `Date`'s zone name and its table, which the prelude's `toTimeString` calls by role (#3152).
     "std/lang/hooks/date_zone_name",
     // A byte range as a string, which the prelude's `utf8Slice` calls by role (#2196).

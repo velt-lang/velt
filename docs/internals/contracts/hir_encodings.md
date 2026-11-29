@@ -1124,7 +1124,12 @@ see. Lowering may look up by name only what is live with it: the prelude helpers
 lowering's code), the free functions of the modules in `BY_NAME`, and the methods of a type where it
 has a value of that type. Lowering's only other use of `unchecked` is to do without a hook that
 waits for the program to need it: `any_to_record`'s, the `fallback` hooks, and the executor's
-hooks (`sched_exit`, `program_thread`) in a program that runs nothing on the executor.
+hooks (`sched_exit`, `program_thread`) in a program that runs nothing on the executor. It does
+without such a hook also where the program doesn't load the hook's module; a module the program
+loads without the hook is an ICE naming both (`crates/velt_vir/src/lower/std_defs.rs`), never a
+feature quietly switched off, and so is a hook found only under a second name of its module (a
+module the loader named as std's by a path that leaves std's root, `std/../…`, ending in `/` and
+the hook's module, as in #3731).
 
 A hook whose `velt_common` `std_hooks.rs` entry lists `constructs(…)` (the integer text hooks
 `intText`, `uintText`, `intPush`, `uintPush`, `intWrite`, `uintWrite`, the `inspect…` and
@@ -1582,7 +1587,14 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   each argument is boxed and moved in, `text` is a string literal naming the callee for a
   `TypeError` (`x.m is not a function`), and the result is an `any`. A call with a spread
   argument passes one argument instead, an `any[]` (the array literal `[a..., ...xs]`, never a
-  boxed `any`), whose elements move into the call. An `unknown` receiver is
+  boxed `any`), whose elements move into the call. In a program with function expressions
+  taking `this` (std/lang/this_fn's `ThisFn`), a member call whose function is a value read
+  some other way (`o[k](a...)`, `o.m?.(a...)`, `arr[0](a...)`, a typed `o` with an `any` or
+  `Function` member `m`) is `AnyApplyThis(f, this, text, a...)` (#3931): `f` the member read
+  and `this` the object, both borrowed `any`s held in temporaries, read before the arguments.
+  A `ThisFn` gets `this`; any other value is called as by `AnyApply`, its result and `TypeError`
+  as `AnyApply`'s. It is one call of a glue function per program (velt_vir `this_fn.rs`), not a
+  table slot. An `unknown` receiver is
   an error until narrowed. When a program has any of these, `Program::dyn_members` lists the
   methods and accessors (`DynMember`: name, kind, def, declaring type, and whether a method's
   last parameter is a rest parameter, which a call by name packs its remaining arguments into)
@@ -1644,12 +1656,6 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `replaced_holders::glue_args`). The `any` tables get slot 15 `AnyDelete (data, key) -> u8`
   (velt_vir `lower/any_delete.rs`; 0 false, 1 true, 2 not supported yet, a `TypeError`) only when
   the program has such a call.
-- `Intrinsic::ProxyArrayCall(x, op)` (std only, `proxyArrayCall`) and
-  `Intrinsic::ProxyArrayHole(x, index, op)` (std only, `proxyArrayHole`), with `x`
-  an `any` (borrowed, passed by its data pointer: the target of an array method running on a
-  proxy, which the proxy keeps alive, or the array a `Reflect` call reaches) and `index` / `op`
-  `i64`, of type `i64`, are calls of `velt_rt_proxy_array_call` and `velt_rt_proxy_array_hole`
-  (rt_abi.md "Array methods on a proxy"). They run no user code.
 - `Intrinsic::AnyKeys(x)` is `Object.keys(x)` on an `any`, `object` or `Function` `x` (borrowed),
   of type `string[]`: the own enumerable string keys of the value held, in JavaScript's order.
   It sets `Program::dyn_members` (a record's keys are its `[RECORD_KEY_NAMES]()`). The `any` tables
@@ -1684,7 +1690,20 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `[PROXY_SET](key, value, receiver)` and `[PROXY_HAS](key)` (keys of std/lang/hooks/keys.velt;
   velt_vir `lower/any_proxy.rs`), which run the handler's traps or forward to the target; its
   keys slot (`AnyKeys`) calls `[PROXY_KEYS]()` (the `ownKeys` and `getOwnPropertyDescriptor`
-  traps). `delete o.k` / `delete o[k]` of an `any` or `object` is a
+  traps). A proxy of a function is a function (#3978): `typeof` asks `[PROXY_IS_FUNCTION]()`,
+  and its `AnyApply` slot, a member call that reads one (`AnyCall` of an object or a proxy) and
+  `AnyApplyThis` call `[PROXY_CALLEE]()`, then the handler's `apply` trap
+  (`[PROXY_APPLY](thisArg, args)`) or the target with the same `this` (velt_vir
+  `lower/proxy_apply.rs`); `p.call` / `p.apply` / `p.bind` of one with a trap are
+  `[PROXY_FN_METHOD](key, args)`, after the `get` trap read `call` / `apply` / `bind` (which
+  `Reflect.get` answers `undefined` for where the value has no such member: JavaScript's
+  `Function.prototype` methods). An `apply` trap's error reaches the caller's `catch` for `f(args)` in a user module
+  (`AnyApply` is a throw source of `[PROXY_APPLY]`, sema `any_op`; lowering calls it directly
+  for a proxy whose call runs a trap); from glue (member calls, `call` / `apply`) it is
+  uncaught. A class object called through `any` (`AnyApply` of a `classObject` closure, also
+  through a proxy) answers status 3 with Node's message in `*out`, which the call site throws
+  as a `TypeError` where a `catch` of the function takes one (std's `classCallError`; velt_vir
+  `any_not_fn.rs`), else stops with it. `delete o.k` / `delete o[k]` of an `any` or `object` is a
   call of the hook `anyDeleteMember(o, k)` (`anyDeleteProxy` once `Proxy` is loaded: a proxy's
   `deleteProperty` trap; another value's `Intrinsic::AnyDelete`, std only, through slot 15
   `AnyDelete (data, key: *string) -> u8` of its table, velt_vir `lower/any_delete.rs`), and the

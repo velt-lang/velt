@@ -7,12 +7,14 @@
 # (tests/tscompat-oracle), the benchmarks' instruction counts against the last accepted ones
 # (bench/nightly.sh), the build-speed yardstick (bench/compile/scale/yardstick.py), the
 # WebAssembly goldens on Windows and macOS, every golden by units (`golden-units`, `VELT_UNITS=2`,
-# #2943, in shards), and the deletion of superseded build caches
+# #2943, in shards, and the goldens of overrides and classes with `VELT_UNITS=1`), and the
+# deletion of superseded build caches
 # (`cache-prune`). At 05:07 UTC, when the macOS runners are less busy, a second run
 # has only the timing-sensitive tests, run many times on Windows and macOS (`flake`). A manual run
 # can pick one job: `gh workflow run nightly -f only=stress` (`all` includes `flake`). `c-headers`
-# checks `declare c` against C headers through the pinned zig whatever changed; pull requests and
-# the queue run it only when a change touches what it checks.
+# checks `declare c` against C headers through the pinned zig whatever changed, and `ct-counts`
+# std/crypto's constant time under valgrind; pull requests and the queue run each only when a
+# change touches what it checks.
 name: nightly
 
 on:
@@ -25,7 +27,7 @@ on:
       only:
         description: Run only one job (all = every job, flake included).
         type: choice
-        options: [all, gate, stress, oracle, workerd, bench, yardstick, wasm, flake, cache, headers, units]
+        options: [all, gate, stress, oracle, workerd, bench, yardstick, wasm, flake, cache, headers, units, ct]
         default: all
       bench_baseline:
         description: >-
@@ -44,8 +46,24 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # The whole gate (`cargo xtask check --full`, what scripts/check-all.sh runs) in four shards: in
+  # one job it outgrew 180 minutes (2026-11-21: 156; 2026-11-27: cancelled, the unit tests alone
+  # 104 of them). The tests in two (`VELT_TEST_SHARD`, every other test of each binary; shard 1
+  # also lints and takes the steps that aren't nextest tests, crates/xtask/src/check/shard.rs) and
+  # the goldens with the VIR identity in two (`VELT_GOLDEN_SHARD`, every other golden): together
+  # exactly what one unsharded run checks, each once. A failed shard leaves the others alone.
   gate-with-services:
     if: github.event.schedule != '7 5 * * *' && ((inputs.only || 'all') == 'all' || inputs.only == 'gate')
+    name: gate-with-services (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: tests 1/2, part: "lint,test", test-shard: 1/2, golden-shard: "" }
+          - { name: tests 2/2, part: test, test-shard: 2/2, golden-shard: "" }
+          - { name: goldens 1/2, part: golden, test-shard: "", golden-shard: 1/2 }
+          # The difftest steps below run here, the shard that finishes first.
+          - { name: goldens 2/2, part: golden, test-shard: "", golden-shard: 2/2, difftest: true }
     runs-on: ubuntu-latest
     timeout-minutes: 180
     services:
@@ -93,26 +111,40 @@ jobs:
       - uses: ./.github/actions/zig
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-      # Every golden's release object and the other tests', for the merge queue and pull requests
-      # (only a run on `main` saves what other branches can restore; pushes to it add what changed,
-      # ci.yml). From an empty cache, so entries no program uses any more go with it; the limit
-      # keeps them all (.cargo/config.toml has 500M for local builds).
-      - run: scripts/check-all.sh
+      # From an empty cache: every object this shard's programs use is new (`gate-cache` merges
+      # the shards' into one cache entry).
+      - name: note clang's objects
+        run: bash .github/actions/setup/clang-objects.sh list
+      - name: cargo xtask check --full --part ${{ matrix.part }}
         env:
+          VELT_TEST_SHARD: ${{ matrix.test-shard }}
+          VELT_GOLDEN_SHARD: ${{ matrix.golden-shard }}
           VELT_BUILD_CACHE_SIZE: 4G
+        run: |
+          # The golden test and the VIR identity read an empty VELT_GOLDEN_SHARD as a bad value.
+          [ -n "$VELT_GOLDEN_SHARD" ] || unset VELT_GOLDEN_SHARD
+          cargo xtask check --full --part "${{ matrix.part }}"
       - name: disk used by the gate
         if: ${{ !cancelled() }}
         run: df -h /
-      - uses: actions/cache/save@v4
+      # Every golden's release object and the other tests', for the merge queue and pull requests
+      # (only a run on `main` saves what other branches can restore; pushes to it add what changed,
+      # ci.yml): `gate-cache` saves the four shards' as one entry.
+      - name: pack clang's objects
+        if: success() && github.ref == 'refs/heads/main'
+        run: bash .github/actions/setup/clang-objects.sh pack clang-objects.tar
+      - uses: actions/upload-artifact@v4
         if: success() && github.ref == 'refs/heads/main'
         with:
-          path: target/velt-build-cache/v*/llvm
-          key: velt-clang-objects-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}
+          name: clang-objects-gate-${{ strategy.job-index }}
+          path: clang-objects.tar
+          if-no-files-found: ignore
+          retention-days: 1
       # Node is the oracle: the hand-written corpus and short generated runs must agree with it.
       # All three run even when one finds a mismatch (each finds different bugs); the step fails
       # at the end if any did.
       - name: difftest (corpus, short fuzz)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.difftest }}
         timeout-minutes: 45
         run: |
           status=0
@@ -122,13 +154,37 @@ jobs:
           exit "$status"
       # The failing programs, shrunk, with what differed (tests/difftest/README.md).
       - name: difftest reproducers
-        if: failure()
+        if: failure() && matrix.difftest
         uses: actions/upload-artifact@v4
         with:
           name: difftest-out
           path: tests/difftest/out
           if-no-files-found: ignore
 
+  # The clang objects of the four gate shards as one cache entry, as the unsharded job saved them:
+  # only when every shard passed, so an entry never lacks a shard's share. The objects (`large/`)
+  # merge; the small entries in packs don't (clang-objects.sh), so a job compiles those again.
+  gate-cache:
+    needs: gate-with-services
+    if: success() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/actions/setup/clang-objects.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: clang-objects-gate-*
+          path: ${{ runner.temp }}/clang-objects
+      - name: clang's objects from the shards
+        run: bash .github/actions/setup/clang-objects.sh unpack "$RUNNER_TEMP/clang-objects"
+      - uses: actions/cache/save@v4
+        with:
+          path: target/velt-build-cache/v*/llvm
+          key: velt-clang-objects-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}
   # A debug build (Cranelift) of long_main_16000 must stay under 2 GB of peak memory and print the
   # right result (#42, #189). The script prints the stage times and the peak; the summary shows them.
   compile-stress:
@@ -235,23 +291,48 @@ jobs:
       - name: the pinned zig downloads
         run: env -u VELT_ZIG cargo test -p velt_toolchain zig -- --ignored
 
+  # std/crypto's constant-time check under valgrind (ci.yml's `ct-counts`), whatever changed: a
+  # change to the optimizer or the code generator can turn a mask into a branch too (#3368), and
+  # pull requests and the queue run it only for a change to std/crypto or the check.
+  ct-counts:
+    if: github.event.schedule != '7 5 * * *' && ((inputs.only || 'all') == 'all' || inputs.only == 'ct')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          tools: false
+      - name: valgrind
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends valgrind libc6-dbg
+      - name: the runtime
+        run: cargo build -p velt_rt
+      - name: secrets change neither the instructions executed nor a branch or an address
+        env:
+          VELT_CT_TESTS: "1"
+        run: cargo test --workspace --test ct_counts -- --nocapture --test-threads 1
+
   # Every golden by units (`VELT_UNITS=2`, #2943): std checked as a unit of its own and frozen,
   # the program checked against it, and the program built from that check (which lowers and
   # starts all of std, docs/internals/design/build-architecture.md "Units in sema"). Each golden
   # checks all of std again (12-15G instructions a build, 9-50 times a whole build's), about 2.5
   # hours of one runner over the suite, so it is nightly, not on pull requests, and split into
   # shards (`VELT_GOLDEN_SHARD`). Each shard builds the workspace on its own runner first, so a
-  # night costs those eight builds besides the goldens (a shard's goldens took about 27 minutes). The goldens listed `units` in
-  # golden_known_failing.txt (#2943's U6 list) only report how they failed; any other failure
-  # fails the shard, and so does a listed one that passes, to be taken off the list. The reports
-  # go to the job summary (`VELT_GOLDEN_REPORT`).
+  # night costs those eight builds besides the goldens (a shard's goldens took about 27 minutes).
+  # A ninth leg checks std and the program in one context (`VELT_UNITS=1`, std's bodies first),
+  # whose state no other run has: what std's stage builds and the program's stage reads (#3887,
+  # where std's dispatch groups outlived std's stage). It runs the goldens of overrides, async
+  # dispatch and classes, about 150 files (`VELT_GOLDEN`). The goldens listed `units` in
+  # golden_known_failing.txt (#2943's U6 list), or `units=<mode>` for the leg's mode, only report
+  # how they failed; any other failure fails the leg, and so does a listed one that passes, to be
+  # taken off the list. The reports go to the job summary (`VELT_GOLDEN_REPORT`).
   golden-units:
     if: github.event.schedule != '7 5 * * *' && ((inputs.only || 'all') == 'all' || inputs.only == 'units')
-    name: golden-units (${{ matrix.shard }}/8)
+    name: golden-units (${{ matrix.shard }})
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: ["1/8", "2/8", "3/8", "4/8", "5/8", "6/8", "7/8", "8/8", "one context"]
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -262,9 +343,16 @@ jobs:
       - name: the runtime
         run: cargo build -p velt_rt
       - name: every golden of the shard by units
+        if: matrix.shard != 'one context'
         env:
           VELT_UNITS: "2"
-          VELT_GOLDEN_SHARD: ${{ matrix.shard }}/8
+          VELT_GOLDEN_SHARD: ${{ matrix.shard }}
+        run: VELT_GOLDEN_REPORT="$GITHUB_STEP_SUMMARY" cargo test --workspace --test golden
+      - name: the goldens of overrides and classes by units in one context
+        if: matrix.shard == 'one context'
+        env:
+          VELT_UNITS: "1"
+          VELT_GOLDEN: override,virtual,abstract,super,getter,extends,async_dispatch,subclass,inherit
         run: VELT_GOLDEN_REPORT="$GITHUB_STEP_SUMMARY" cargo test --workspace --test golden
 
   # The differential test of C structs by value natively on each convention CI can run but the

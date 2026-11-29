@@ -98,6 +98,7 @@ fn std_defines(target: &str) -> Vec<(String, String)> {
 /// #3022 lists, and are brought under the check file by file there. This list only grows: a file
 /// leaves it only when it no longer declares C functions.
 const CHECKED: &[&str] = &[
+    "dev/stop_win32.velt",
     "ffi/errno_darwin.velt",
     "ffi/errno_linux.velt",
     "ffi/errno_windows.velt",
@@ -126,10 +127,8 @@ const CHECKED: &[&str] = &[
     "lang/hooks/reactor_epoll.velt",
     "lang/hooks/reactor_kqueue.velt",
     "lang/hooks/sched_cells.velt",
-    "lang/hooks/sched_end.velt",
     "lang/hooks/sched_io_write.velt",
     "lang/hooks/sched_node_loc.velt",
-    "lang/hooks/sched_peek.velt",
     "lang/hooks/sched_read.velt",
     "lang/hooks/sched_wake.velt",
     "lang/hooks/sched_workers.velt",
@@ -140,7 +139,6 @@ const CHECKED: &[&str] = &[
     "lang/random/os_win32.velt",
     "net/calls_posix.velt",
     "net/fd_io.velt",
-    "net/rt_later_flush.velt",
     "net/udp/udp_sched.velt",
     "os/machine_darwin.velt",
     "os/machine_win32.velt",
@@ -151,10 +149,13 @@ const CHECKED: &[&str] = &[
     "os/win_registry.velt",
     "process/child/child_win32.velt",
     "process/child/command_line_win32.velt",
+    "process/child/exec_sync_win32.velt",
     "process/child/exit_win32.velt",
     "process/child/handle_list_win32.velt",
     "process/child/pipes_win32.velt",
     "process/child/spawn_win32.velt",
+    "process/child/sync_io_win32.velt",
+    "process/child/sync_pipe_win32.velt",
     "process/cwd_posix.velt",
     "process/cwd_win32.velt",
     "process/env_darwin.velt",
@@ -291,8 +292,8 @@ mod tests {
     #[test]
     fn only_the_runtime_s_exports_are_skipped() {
         let exports = runtime_exports();
-        assert!(exports.contains("velt_rt_timer_unref_due"));
-        assert!(exports.contains("velt_rt_keep_alive_acquire"));
+        assert!(exports.contains("velt_rt_tcp_listen"));
+        assert!(exports.contains("velt_rt_latch_new"));
         assert!(!exports.contains("velt_rt_not_exported"));
         assert!(!exports.contains("strlen"));
         // The WebAssembly runtime's lines are not velt_rt's.

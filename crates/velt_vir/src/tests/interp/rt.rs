@@ -124,11 +124,12 @@ impl Interp<'_> {
                 b.extend(self.str_bytes(a[1]));
                 self.new_str(a[2], &b);
             }
-            // Bytes `start..end` of a string (std's line breaking replaces a builder's tail).
+            // Bytes `start..end` of a string (std's line breaking replaces a builder's tail); the
+            // piece's unit count (`a[3]`) is the runtime's to keep.
             "velt_rt_str_byte_slice" => {
                 let b = self.str_bytes(a[0]);
                 let (start, end) = (a[1] as usize, (a[2] as usize).min(b.len()));
-                self.new_str(a[3], &b[start.min(end)..end]);
+                self.new_str(a[4], &b[start.min(end)..end]);
             }
             "velt_test_str_from_f64" => self.new_str(a[1], js_num(f64::from_bits(a[0])).as_bytes()),
             "velt_rt_str_from_bool" => {
@@ -150,11 +151,6 @@ impl Interp<'_> {
                 // Code-unit order, as the runtime's (#377 phase 2b).
                 let (x, y) = (self.str_text(a[0]), self.str_text(a[1]));
                 return Ok(x.encode_utf16().cmp(y.encode_utf16()) as i32 as u32 as u64);
-            }
-            "velt_rt_str_char_code_at" => {
-                let units: Vec<u16> = self.str_text(a[0]).encode_utf16().collect();
-                let unit = usize::try_from(a[1] as i64).ok().and_then(|i| units.get(i));
-                return Ok(unit.map_or(-1, |&u| u as i64) as u64);
             }
             "velt_rt_write_str" => {
                 let s = self.str_text(a[1]);

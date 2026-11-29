@@ -7,7 +7,7 @@
 
 use velt_sema::hir::{self, DefId, DynMember, DynMemberKind, Nothing, TyId, TyKind};
 
-use super::any_member::{SLOT_APPLY, ST_NOT_FN, ST_OK, ST_UNSUPPORTED};
+use super::any_member::{SLOT_APPLY, ST_CLASS_CALL, ST_NOT_FN, ST_OK, ST_UNSUPPORTED};
 use super::any_proxy::ProxyKey;
 use super::glue::Glue;
 use super::operand::proj;
@@ -181,6 +181,11 @@ impl FnLower<'_, '_> {
         if unboxable || (promise && !field && !self.cx.boxing.any_applies) {
             self.any_drop_args(argv, 0, argc);
             return self.ret_status(ST_UNSUPPORTED);
+        }
+        // A class's object (velt/lang/hooks/class_object): called without `new`, Node's
+        // `TypeError`, whose message it keeps (any_not_fn.rs `class_call_check`).
+        if self.class_call_body(fp, fty, (argv, argc), out) {
+            return;
         }
         // What the function throws leaves the slot with `ST_THREW` in a program whose calls
         // through `any` throw, and as uncaught in another (any_threw.rs).
@@ -400,16 +405,11 @@ impl FnLower<'_, '_> {
     /// `undefined`, as Node reads a brand from a primitive. Continues in the block for another
     /// key.
     pub(super) fn program_symbol_undefined(&mut self, key: vir::Local, out: &Place) {
-        let k = Operand::Copy(Place::local(key));
-        let unit = Place::local(self.temp(Ty::I64));
-        self.call_rt(
-            Rt::StrCharCodeAt,
-            vec![k, cint(0, Ty::I64)],
-            Some(unit.clone()),
-        );
+        // U+FFFF is `EF BF BF`.
+        let lead = self.str_lead_bytes(&Operand::Copy(Place::local(key)), 3);
         let m = self.rvalue_temp(
             Ty::Bool,
-            Rvalue::Binary(BinOp::Eq, Operand::Copy(unit), cint(0xffff, Ty::I64)),
+            Rvalue::Binary(BinOp::Eq, lead, cint(0xef_bf_bf, Ty::I64)),
         );
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(m, yes, no);
@@ -493,12 +493,12 @@ impl FnLower<'_, '_> {
         if self.fn_props(ty) {
             self.fn_prop_call((data, key, argv, argc, out), ty);
         }
-        if let Some(prefix) = self.builtin_prefix(ty) {
-            return self.any_builtin_call(prefix, (data, key, argv, argc, out), ty);
+        if let Some(r) = self.builtin_receiver(ty) {
+            return self.any_builtin_call(r, (data, key, argv, argc, out), ty);
         }
         self.this_fn_call_keys((data, key, argv, argc, out), ty);
         if self.prelude_record(ty).is_some() {
-            // The prelude's `__anyRec_` functions (std/lang/record/reflect.velt: what
+            // std's methods of a record (std/lang/record/reflect.velt: what
             // `Reflect` does to a record's symbol keys); a record's function values come later.
             return self.any_record_call((data, key, argv, argc, out), ty);
         }
@@ -638,6 +638,16 @@ impl FnLower<'_, '_> {
                 self.any_drop_args(argv, 0, argc);
                 self.ret_status(ST_UNSUPPORTED);
             }
+            // A proxy: of a function, its `apply` trap or its target (proxy_apply.rs).
+            TyKind::Adt(..) if self.is_proxy(ty) => {
+                let call = (argv, argc, out);
+                self.proxy_apply_call(
+                    (data, ty),
+                    super::proxy_apply::ProxyThis::Undefined,
+                    call,
+                    None,
+                )
+            }
             // An array method (`Reflect.get(array, "push")`, `Array.prototype[k]`) called plainly
             // runs as a `ThisFn` does, with `undefined` as `this` (std/lang/proxy/array.velt).
             TyKind::Adt(..) if self.cx.is_this_fn(ty) || self.cx.is_array_method(ty) => {
@@ -659,5 +669,39 @@ impl FnLower<'_, '_> {
                 self.ret_status(ST_NOT_FN);
             }
         }
+    }
+
+    /// In the apply slot of the function value at `fp` (of type `fty`): when it is a class's
+    /// object (`classObject` / `classObjectStatics`; not the `Number` kind's, which converts),
+    /// the arguments dropped, its message (the closure's second capture) into `*out` and
+    /// `ST_CLASS_CALL`. `false` for any other function.
+    fn class_call_body(
+        &mut self,
+        fp: &Place,
+        fty: TyId,
+        (argv, argc): (vir::Local, vir::Local),
+        out: &Place,
+    ) -> bool {
+        let Some(tag) = self.class_object_tag(fty) else {
+            return false;
+        };
+        let hook = match self.cx.kind(tag) {
+            TyKind::Bool => velt_common::std_hook!(class_object_statics),
+            TyKind::Str => velt_common::std_hook!(class_object),
+            _ => return false,
+        };
+        let Some(def) = self.prelude_closure(hook) else {
+            return false;
+        };
+        self.any_drop_args(argv, 0, argc);
+        let ea = self.cx.env_agg(def, &[]);
+        let env = proj(fp, Proj::Field(1));
+        let second = self.cx.env_header(def) + 1;
+        let msg = proj(&proj(&env, Proj::Deref(Ty::Agg(ea))), Proj::Field(second));
+        let str_ty = self.cx.intern(TyKind::Str);
+        let v = self.share_value(Operand::Copy(msg), str_ty);
+        self.any_box_into(v, str_ty, out);
+        self.ret_status(ST_CLASS_CALL);
+        true
     }
 }

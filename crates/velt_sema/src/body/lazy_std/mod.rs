@@ -31,6 +31,7 @@ use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo};
 use crate::hir::{self, DefId, ExprKind as E, TyId, TyKind};
 
+mod demanded;
 mod hook_stubs;
 mod live;
 mod number_text;
@@ -79,19 +80,17 @@ const HELPERS: &[&str] = &[
     velt_common::std_dir!(ffi),
 ];
 
-/// The prelude methods (and the few other names) lowering looks up by name: every `"__…"` name
-/// in the code of lowering, the optimizer and the backends
+/// The prelude methods lowering looks up by name, each by its key (`std_key!`, a symbol of
+/// std/lang/hooks/keys.velt: the Proxy traps, a record's and a map's methods). No `"__…"` literal
+/// in the code of lowering, the optimizer and the backends names std code
 /// (`tests::every_name_lowering_looks_up_is_a_helper`). The compiler's hooks lowering calls are
-/// marked `lowered` in velt_common's `std_hooks.rs` instead.
+/// marked `lowered` in velt_common's `std_hooks.rs` instead, and the built-in methods of an `any`
+/// are its `method(…)` rows.
 pub(crate) const HELPER_NAMES: &[&str] = &[
-    "__any",
     velt_common::std_key!(this_fn_apply),
     velt_common::std_key!(proxy_array_call),
     velt_common::std_key!(this_fn_bind),
-    "__debug_line",
     velt_common::std_key!(record_decoded),
-    "__defineGetter__",
-    "__defineSetter__",
     velt_common::std_key!(record_delete),
     velt_common::std_key!(map_entry_at),
     velt_common::std_key!(record_get),
@@ -104,24 +103,25 @@ pub(crate) const HELPER_NAMES: &[&str] = &[
     velt_common::std_key!(record_key_names),
     velt_common::std_key!(proxy_keys),
     velt_common::std_key!(map_live_at),
-    "__lookupGetter__",
-    "__lookupSetter__",
-    "__placeholder",
     velt_common::std_key!(proxy_plain),
     velt_common::std_key!(record_positions),
-    "__proto__",
     velt_common::std_key!(record_set),
     velt_common::std_key!(proxy_target),
     velt_common::std_key!(proxy_get),
     velt_common::std_key!(proxy_set),
     velt_common::std_key!(proxy_has),
     velt_common::std_key!(proxy_delete),
+    velt_common::std_key!(proxy_callee),
+    velt_common::std_key!(proxy_apply),
+    velt_common::std_key!(proxy_is_function),
+    velt_common::std_key!(proxy_fn_method),
     velt_common::std_key!(map_value_at),
 ];
 
 /// Is the definition `qualified` (its full name) one of the compiler's helpers: a hook lowering
 /// calls (`velt_common::std_hooks`, `lowered`), a name in [`HELPER_NAMES`], or a built-in method
-/// of a value held as `any` (`any<Type>_<method>`, `velt_vir` `builtin_methods`)?
+/// of a value held as `any` (a `method(…)` row of the table, `velt_common::std_hooks::any_methods`,
+/// which `velt_vir` `builtin_methods` calls), by its last name segment.
 pub(crate) fn is_helper(qualified: &str) -> bool {
     let name = qualified.rsplit(['.', ':']).next().unwrap_or(qualified);
     (velt_common::std_hooks::is_lowered(qualified)
@@ -132,9 +132,7 @@ pub(crate) fn is_helper(qualified: &str) -> bool {
                 && !MODULE_HOOKS.contains(&qualified)
         }))
         || HELPER_NAMES.contains(&name)
-        || name
-            .strip_prefix("any")
-            .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_uppercase()) && r.contains('_'))
+        || velt_common::std_hooks::any_methods::is_any_method(name)
 }
 
 /// The hooks that convert an `any` holding an object to a `Record<string, V>` (`velt_vir`
@@ -151,6 +149,7 @@ pub(crate) const RECORD_HOOKS: &[&str] = &[
     velt_common::std_hook!(record_view_sync_all),
     velt_common::std_hook!(record_view_get_one),
     velt_common::std_hook!(record_view_has_one),
+    velt_common::std_hook!(record_view_in_one),
     velt_common::std_hook!(record_view_set_one),
     velt_common::std_hook!(record_view_delete_one),
     velt_common::std_hook!(record_view_write_all),
@@ -231,6 +230,8 @@ pub(crate) struct Lazy {
     /// In a check by units, the last [`units_live_set`] with the numbers of definitions and of
     /// definition records it was found for: asked again with none added, it is the same.
     pub(crate) units_live_memo: Option<(usize, usize, FxHashSet<DefId>)>,
+    /// The constructs the walk of [`units_live_memo`](Self::units_live_memo) found in that code.
+    pub(crate) units_live_constructs: velt_common::std_hooks::ConstructSet,
 }
 
 impl Lazy {
@@ -265,6 +266,7 @@ impl Lazy {
             live: live::Live::new(),
             stubs: hook_stubs::Stubs::default(),
             units_live_memo: None,
+            units_live_constructs: 0,
         }
     }
 
@@ -413,10 +415,8 @@ pub(crate) fn reach(cx: &mut Ctx) {
             cx.lazy.live.late.record_conversion = true;
         } else if !cx.lazy.record_hooks && record_hooks_needed(cx) {
             cx.demand_std(velt_common::std_module!(lang_hooks_any_record));
-            let hooks: Vec<DefId> = RECORD_HOOKS
-                .iter()
-                .filter_map(|h| cx.prelude_fn(h))
-                .collect();
+            let mut hooks: Vec<DefId> = vec![];
+            demanded::hooks(cx, RECORD_HOOKS, &mut hooks);
             if !hooks.is_empty() {
                 cx.lazy.record_hooks = true;
                 found.extend(hooks);
@@ -538,10 +538,10 @@ fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
     cx.demand_std(velt_common::std_module!(lang_hooks_sched));
     cx.demand_std(velt_common::std_module!(lang_hooks_program_thread));
     cx.demand_std(velt_common::std_module!(lang_hooks_sched_spawn));
-    found.extend(SCHED_HOOKS.iter().filter_map(|h| cx.prelude_fn(h)));
+    demanded::hooks(cx, SCHED_HOOKS, found);
     if cfg!(debug_assertions) {
         cx.demand_std(velt_common::std_module!(lang_hooks_sched_cells));
-        found.extend(SCHED_CELL_HOOKS.iter().filter_map(|h| cx.prelude_fn(h)));
+        demanded::hooks(cx, SCHED_CELL_HOOKS, found);
     }
 }
 
@@ -581,7 +581,7 @@ fn module_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
         return;
     }
     cx.demand_std(velt_common::std_module!(lang_hooks_module_blocks));
-    found.extend(MODULE_HOOKS.iter().filter_map(|h| cx.prelude_fn(h)));
+    demanded::hooks(cx, MODULE_HOOKS, found);
 }
 
 /// Adds std's `cpuStart` (std/lang/hooks/cpu.velt) to `found` the first time: `velt_main` calls
@@ -593,7 +593,7 @@ fn cpu_hook(cx: &mut Ctx, found: &mut Vec<DefId>) {
     }
     cx.lazy.cpu_hook = true;
     cx.demand_std(velt_common::std_module!(lang_hooks_cpu));
-    found.extend(cx.prelude_fn(velt_common::std_hook!(cpu_start)));
+    found.extend(demanded::hook(cx, velt_common::std_hook!(cpu_start)));
 }
 
 /// Check the definition `d` if it is deferred and unchecked: whether it did.
@@ -740,7 +740,7 @@ crate::units::codec::structs! {
         on, check_all, native_executor, jit, modules, subclasses, user_record, generic_any,
         record_conversion, record_hooks, sched_hooks, cpu_hook, float_text, dyn_held,
         dyn_generic, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
-        units_live_memo,
+        units_live_memo, units_live_constructs,
     }
     Mode {
         whole, named,

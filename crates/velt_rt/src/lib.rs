@@ -1,6 +1,6 @@
-//! Velt runtime: process entry, allocation, strings, printing, panics, and the tokio-based async
-//! host for fs, TCP and HTTP, plus the string-method and string-builder support used by
-//! generated code. Exposes a C ABI documented in docs/internals/contracts/rt_abi.md
+//! Velt runtime: process entry, allocation, strings, printing, panics, velt dev's listener
+//! handover and the leaves std's executor polls, plus the string-method and string-builder
+//! support used by generated code. Exposes a C ABI documented in docs/internals/contracts/rt_abi.md
 //! (sync core) and docs/internals/contracts/rt_abi_async.md (async, std/fs, std/net, std/http, process).
 
 //!
@@ -11,12 +11,9 @@
 
 #[cfg(velt_rt_host)]
 pub mod abi_symbols;
-pub mod array;
 pub mod build_profile;
 pub mod bytes;
 pub mod cell_owner;
-pub mod child;
-pub mod db_rows;
 #[cfg(all(debug_assertions, not(velt_rt_host)))]
 pub mod debug_alloc;
 pub mod deep_eq;
@@ -26,20 +23,14 @@ pub mod freed;
 pub mod handle;
 pub mod hash;
 pub mod hazard;
-pub mod host;
 pub mod inspect;
-mod inspect_cycles;
-mod inspect_layout;
 pub mod io;
-pub mod math;
 pub mod mem;
 pub mod mutex;
 pub mod net;
 pub mod panic;
 pub mod process;
-pub mod proxy_array;
 pub mod read_mode;
-pub mod registry;
 pub mod result;
 pub mod rwlock_write;
 pub mod shared;
@@ -50,7 +41,6 @@ pub mod str_ops;
 pub mod strbuf;
 pub mod task;
 pub mod top_level_await;
-pub mod transfer_map;
 pub mod view;
 
 pub use crate::str::VeltStr;

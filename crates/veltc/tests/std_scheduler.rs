@@ -1,6 +1,6 @@
 //! The executor in Velt (std/lang/hooks/sched.velt, #2649 step 3.1): a program compiled with
 //! `VELT_SCHEDULER=std` runs its root, its spawned tasks and `yieldNow` there, and the runtime's
-//! leaves (a sleep on the runtime's tokio thread, channels) wake its tasks through their C
+//! leaves (channels) wake its tasks through their C
 //! waker. Each program is built, run with `VELT_THREADS=1`, and must print what Node prints, with
 //! the executor's code in its binary. A few programs run with more workers, or against a copy of
 //! std with a module added, and check one thing (the worker count's bound, a latch's buffer of
@@ -769,10 +769,9 @@ fn a_program_without_imports_builds_for_every_reactor() {
     }
 }
 
-/// A promise nobody can settle keeps nothing alive, as in Node and the runtime (quiet.rs): once
-/// the worker would park with no keep-alive reference, no pending I/O and no runtime leaf
-/// outstanding, the program ends with code 0 (stdout flushed), or with Node's 13 when the top
-/// level waits at an `await` (sched_end.velt).
+/// A promise nobody can settle keeps nothing alive, as in Node: once the worker would park with
+/// no keep-alive reference and no pending I/O, the program ends with code 0 (stdout flushed), or
+/// with Node's 13 when the top level waits at an `await` (sched_end.velt).
 #[test]
 fn a_never_settled_promise_exits_like_the_runtime() {
     prints(

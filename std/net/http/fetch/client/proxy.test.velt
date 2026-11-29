@@ -1,0 +1,308 @@
+// velt/net/http (tests): white-box tests, run by `velt test std/`.
+//
+// White-box test of which proxy `fetch` goes through (velt/net/http/fetch/client/proxy): the
+// environment's variables, used by default and read as Bun reads them, `NO_PROXY`
+// (velt/net/http/fetch/client/no_proxy), and proxy URLs. tests/golden/std/http_server/
+// fetch_env_proxy.velt and fetch_env_proxy_bun.velt run the same rules end to end.
+import { describe, expect, it } from "velt/test";
+import { platform } from "velt/os";
+import { removeEnv, setEnv } from "velt/process";
+import { fromEnv, parseProxy, proxyFor } from "velt/net/http/fetch/client/proxy";
+import { noProxy } from "velt/net/http/fetch/client/no_proxy";
+
+/**
+ * Whether `http_proxy` and `HTTP_PROXY` are one variable: on Windows names ignore case (as
+ * `process.env` in Node there), so of two spellings set the later one is the value.
+ */
+const ONE_NAME = platform() == "win32";
+
+/** The variables `fromEnv` reads. */
+function proxyVars(): string[] {
+  return [
+    "https_proxy",
+    "HTTPS_PROXY",
+    "http_proxy",
+    "HTTP_PROXY",
+    "all_proxy",
+    "ALL_PROXY",
+    "no_proxy",
+    "NO_PROXY",
+  ];
+}
+
+/** The proxy address `fromEnv` picks with only `vars` set ("" for none). */
+function pick(https: bool, hostname: string, vars: string[]): string {
+  for (const name of proxyVars()) {
+    removeEnv(name);
+  }
+  for (let i = 0; i + 1 < vars.length; i += 2) {
+    setEnv(vars[i], vars[i + 1]);
+  }
+  const via = fromEnv(https, hostname, https ? 443 : 80);
+  for (const name of proxyVars()) {
+    removeEnv(name);
+  }
+  return via == null ? "" : via.addr;
+}
+
+/** Whether `list` sends `host` on `port` directly, as `host port true|false`. */
+function direct(list: string, host: string, port: i64): string {
+  return `${host} ${port} ${noProxy(list, host, port)}`;
+}
+
+describe("the environment's proxy", () => {
+  it("is on by default, whatever NODE_USE_ENV_PROXY says, read at each request", () => {
+    for (const name of proxyVars()) {
+      removeEnv(name);
+    }
+    setEnv("NODE_USE_ENV_PROXY", "0");
+    setEnv("http_proxy", "http://p:1");
+    setEnv("https_proxy", "http://s:2");
+    expect(proxyFor(false, "example.com", 80, null)?.addr).toBe("p:1");
+    expect(proxyFor(true, "example.com", 443, null)?.addr).toBe("s:2");
+    // Read again at the next request, as in Bun.
+    setEnv("http_proxy", "http://q:3");
+    expect(proxyFor(false, "example.com", 80, null)?.addr).toBe("q:3");
+    removeEnv("http_proxy");
+    expect(proxyFor(false, "example.com", 80, null)).toBe(null);
+    setEnv("NO_PROXY", "*");
+    expect(proxyFor(true, "example.com", 443, null)).toBe(null);
+    removeEnv("NO_PROXY");
+    removeEnv("NODE_USE_ENV_PROXY");
+    removeEnv("https_proxy");
+  });
+
+  it("is the scheme's variable, lowercase first, uppercase HTTP_PROXY too", () => {
+    const all = ["https_proxy", "http://s:1", "http_proxy", "http://p:2"];
+    expect(pick(true, "example.com", all)).toBe("s:1");
+    expect(pick(false, "example.com", all)).toBe("p:2");
+    expect(pick(false, "example.com", ["HTTP_PROXY", "http://u:3"])).toBe("u:3");
+    expect(pick(true, "example.com", ["HTTPS_PROXY", "http://u:4"])).toBe("u:4");
+    expect(pick(true, "example.com", ["HTTPS_PROXY", "u:4", "https_proxy", "l:5"])).toBe("l:5");
+    expect(pick(false, "example.com", ["HTTP_PROXY", "u:4", "http_proxy", "l:5"])).toBe("l:5");
+    expect(pick(true, "example.com", [])).toBe("");
+  });
+
+  it("for https: is never the http: one, as in Bun", () => {
+    expect(pick(true, "example.com", ["HTTP_PROXY", "http://h:1"])).toBe("");
+    expect(pick(true, "example.com", ["http_proxy", "h:1", "https_proxy", ""])).toBe("");
+    // Nor the other way round.
+    expect(pick(false, "example.com", ["HTTPS_PROXY", "http://s:1"])).toBe("");
+  });
+
+  it("reads the uppercase variable when the lowercase one is empty, as Bun", () => {
+    expect(pick(false, "example.com", ["http_proxy", "", "HTTP_PROXY", "u:1"])).toBe("u:1");
+    expect(pick(true, "example.com", ["https_proxy", "", "HTTPS_PROXY", "u:1"])).toBe("u:1");
+    // On Windows the two spellings are one variable, whose value is the later one ("").
+    const later = ["HTTP_PROXY", "u:1", "http_proxy", ""];
+    expect(pick(false, "example.com", later)).toBe(ONE_NAME ? "" : "u:1");
+  });
+
+  it("takes a lowercase `\"\"` or `''`, which is no proxy, as Bun", () => {
+    // Not empty, so taken over the uppercase one (on Windows the later value is the one).
+    const quoted = ["http_proxy", `""`, "HTTP_PROXY", "u:2"];
+    expect(pick(false, "example.com", quoted)).toBe(ONE_NAME ? "u:2" : "");
+    expect(pick(false, "example.com", ["http_proxy", "''"])).toBe("");
+    // No proxy, so `ALL_PROXY` is read.
+    expect(pick(false, "example.com", ["http_proxy", "''", "ALL_PROXY", "a:1"])).toBe("a:1");
+  });
+
+  it("takes ALL_PROXY when the scheme's variable is unset, as Bun", () => {
+    expect(pick(false, "example.com", ["ALL_PROXY", "a:3"])).toBe("a:3");
+    expect(pick(true, "example.com", ["ALL_PROXY", "a:3"])).toBe("a:3");
+    const both = ["all_proxy", "a:4", "ALL_PROXY", "a:3"];
+    expect(pick(true, "example.com", both)).toBe(ONE_NAME ? "a:3" : "a:4");
+    const scheme = ["http_proxy", "h:1", "ALL_PROXY", "a:3"];
+    expect(pick(false, "example.com", scheme)).toBe("h:1");
+    expect(pick(true, "example.com", scheme)).toBe("a:3");
+    expect(pick(true, "example.com", ["ALL_PROXY", "socks5://a:3"])).toBe("");
+  });
+
+  it("takes https:// proxies, and ignores a kind this client does not speak (socks)", () => {
+    expect(pick(true, "example.com", ["https_proxy", "https://s:1"])).toBe("s:1");
+    expect(pick(false, "example.com", ["http_proxy", "HTTPS://s"])).toBe("s:443");
+    expect(pick(false, "example.com", ["http_proxy", "HTTP://h:1"])).toBe("h:1");
+    expect(pick(false, "example.com", ["http_proxy", "socks5://s:1"])).toBe("");
+    expect(pick(false, "example.com", ["HTTP_PROXY", " SOCKS5h://s:1"])).toBe("");
+    // Ignored as no proxy: the lowercase one was taken, so `ALL_PROXY` is read next, not the
+    // uppercase one (on Windows the later value is the one).
+    const next = ["https_proxy", "socks5://s:1", "HTTPS_PROXY", "http://u:2"];
+    expect(pick(true, "example.com", next)).toBe(ONE_NAME ? "u:2" : "");
+    expect(pick(true, "example.com", ["https_proxy", "socks5://s:1", "ALL_PROXY", "a:3"])).toBe(
+      "a:3",
+    );
+    expect(pick(true, "example.com", ["ALL_PROXY", "https://a:3"])).toBe("a:3");
+    expect(proxyFor(true, "example.com", 443, "https://given")?.addr).toBe("given:443");
+    // The `proxy` option refuses another kind.
+    let message = "";
+    try {
+      proxyFor(true, "example.com", 443, "socks5://s:1");
+    } catch (e) {
+      message = e.code;
+    }
+    expect(message).toBe("EINVAL");
+  });
+
+  it("is used for this machine too, unless NO_PROXY lists it", () => {
+    const p = ["https_proxy", "p:1"];
+    for (const host of ["localhost", "127.0.0.1", "[::1]"]) {
+      expect(pick(true, host, p)).toBe("p:1");
+    }
+    expect(pick(true, "localhost", ["https_proxy", "p:1", "NO_PROXY", "localhost"])).toBe("");
+    // `no_proxy` wins over `NO_PROXY`; on Windows they are one variable, whose value is the
+    // later one.
+    const both = ["https_proxy", "p:1", "no_proxy", "example.com", "NO_PROXY", "example.org"];
+    expect(pick(true, "example.com", both)).toBe(ONE_NAME ? "p:1" : "");
+    expect(pick(true, "example.org", both)).toBe(ONE_NAME ? "" : "p:1");
+    // An empty `no_proxy` counts as unset, as in Bun.
+    const empty = ["https_proxy", "p:1", "no_proxy", "", "NO_PROXY", "example.org"];
+    expect(pick(true, "example.org", empty)).toBe("");
+  });
+
+  it("is replaced by the request's option", () => {
+    setEnv("https_proxy", "http://env:1");
+    expect(proxyFor(true, "example.com", 443, "")).toBe(null);
+    expect(proxyFor(true, "localhost", 443, "http://given:2")?.addr).toBe("given:2");
+    removeEnv("https_proxy");
+  });
+});
+
+describe("NO_PROXY", () => {
+  it("names a domain and its subdomains, written as name, .name or *.name", () => {
+    const list = "b.test,.c.test,*.d.test,*e.test";
+    const want: [string, bool][] = [
+      ["b.test", true],
+      ["x.b.test", true],
+      ["xb.test", false],
+      ["c.test", true],
+      ["x.c.test", true],
+      ["d.test", true],
+      ["x.y.d.test", true],
+      // `*` is no pattern but before a `.`.
+      ["e.test", false],
+      ["xe.test", false],
+    ];
+    for (const [host, bypass] of want) {
+      expect(direct(list, host, 80)).toBe(`${host} 80 ${bypass}`);
+    }
+    expect(direct("example.com.", "example.com", 80)).toBe("example.com 80 true");
+    expect(direct("example.com", "x.example.com.", 80)).toBe("x.example.com. 80 true");
+  });
+
+  it("splits on commas and any white space, and ignores case", () => {
+    const list = " a.test\tb.test\nc.test  d.test,,E.TEST f.test ";
+    for (const host of ["a.test", "b.test", "c.test", "d.test", "e.test", "f.test", "D.TEST"]) {
+      expect(direct(list, host, 443)).toBe(`${host} 443 true`);
+    }
+    expect(direct(list, "g.test", 443)).toBe("g.test 443 false");
+  });
+
+  it("takes a port, which covers only that port", () => {
+    expect(direct("a.test:8080", "a.test", 8080)).toBe("a.test 8080 true");
+    expect(direct("a.test:8080", "a.test", 80)).toBe("a.test 80 false");
+    expect(direct("a.test:443", "a.test", 443)).toBe("a.test 443 true");
+    expect(direct("a.test:0", "a.test", 81)).toBe("a.test 81 false");
+    expect(direct("a.test:99999999999", "a.test", 80)).toBe("a.test 80 false");
+    expect(direct("a.test:8_0", "a.test", 80)).toBe("a.test 80 false");
+    expect(direct(".b.test:81", "x.b.test", 81)).toBe("x.b.test 81 true");
+    expect(direct(".b.test:81", "x.b.test", 80)).toBe("x.b.test 80 false");
+    expect(direct("127.0.0.1:81", "127.0.0.1", 81)).toBe("127.0.0.1 81 true");
+  });
+
+  it("takes IP addresses, IPv6 with or without brackets", () => {
+    expect(direct("[::1]", "[::1]", 80)).toBe("[::1] 80 true");
+    expect(direct("::1", "[::1]", 80)).toBe("[::1] 80 true");
+    expect(direct("[::1]:8080", "[::1]", 8080)).toBe("[::1] 8080 true");
+    expect(direct("[::1]:8080", "[::1]", 80)).toBe("[::1] 80 false");
+    expect(direct("0:0:0:0:0:0:0:1", "[::1]", 80)).toBe("[::1] 80 true");
+    expect(direct("[FD00::1]", "[fd00::1]", 80)).toBe("[fd00::1] 80 true");
+    expect(direct("fd00::2", "[fd00::1]", 80)).toBe("[fd00::1] 80 false");
+    expect(direct("127.0.0.1", "127.0.0.1", 80)).toBe("127.0.0.1 80 true");
+    expect(direct("::ffff:127.0.0.1", "127.0.0.1", 80)).toBe("127.0.0.1 80 true");
+    expect(direct("127.0.0.1", "[::ffff:7f00:1]", 80)).toBe("[::ffff:7f00:1] 80 true");
+    // An address as the host is never a domain's subdomain.
+    expect(direct("0.0.1", "10.0.0.1", 80)).toBe("10.0.0.1 80 false");
+    expect(direct("127.000.0.1", "127.0.0.1", 80)).toBe("127.0.0.1 80 false");
+  });
+
+  it("takes CIDR blocks", () => {
+    const list = "10.0.0.0/8,172.16.0.0/12,fd00::/8,::ffff:192.168.0.0/112";
+    const want: [string, bool][] = [
+      ["10.1.2.3", true],
+      ["11.0.0.1", false],
+      ["172.31.255.255", true],
+      ["172.32.0.0", false],
+      ["[fd12::1]", true],
+      ["[fe00::1]", false],
+      ["192.168.4.5", true],
+      ["192.169.0.1", false],
+      ["example.com", false],
+    ];
+    for (const [host, bypass] of want) {
+      expect(direct(list, host, 80)).toBe(`${host} 80 ${bypass}`);
+    }
+    expect(direct("127.0.0.0/33", "127.0.0.1", 80)).toBe("127.0.0.1 80 false");
+    expect(direct("127.0.0.0/x", "127.0.0.1", 80)).toBe("127.0.0.1 80 false");
+    expect(direct("0.0.0.0/0", "8.8.8.8", 80)).toBe("8.8.8.8 80 true");
+    expect(direct("10.0.0.0/8", "[::1]", 80)).toBe("[::1] 80 false");
+  });
+
+  it("is everything for *, nothing when empty", () => {
+    expect(noProxy("*", "anything.example", 443)).toBe(true);
+    expect(noProxy("x.test,*", "anything.example", 443)).toBe(true);
+    expect(noProxy("", "example.org", 443)).toBe(false);
+    expect(noProxy(" , ", "example.org", 443)).toBe(false);
+  });
+});
+
+describe("proxy URLs", () => {
+  it("give the address and the credentials", () => {
+    const a = parseProxy("http://proxy.example:3128/", "$X");
+    expect(`${a.addr} [${a.authorization}]`).toBe("proxy.example:3128 []");
+    expect(parseProxy("proxy.example", "$X").addr).toBe("proxy.example:80");
+    expect(parseProxy("HTTP://[::1]:9", "$X").addr).toBe("[::1]:9");
+    // base64("al@ice:p:w")
+    expect(parseProxy("http://al%40ice:p%3Aw@proxy:8080", "$X").authorization).toBe(
+      "Basic YWxAaWNlOnA6dw==",
+    );
+    // Only with both, as undici's `ProxyAgent`.
+    expect(parseProxy("http://user@proxy:8080", "$X").authorization).toBe("");
+    expect(parseProxy("http://:pw@proxy:8080", "$X").authorization).toBe("");
+    expect(parseProxy("http://user:@proxy:8080", "$X").authorization).toBe("");
+  });
+
+  it("are spoken to over TLS for https:, port 443 by default", () => {
+    const a = parseProxy("https://u:p@proxy.example", "$X");
+    expect(`${a.addr} ${a.tls} ${a.host} ${a.authorization}`).toBe(
+      "proxy.example:443 true proxy.example Basic dTpw",
+    );
+    const b = parseProxy("https://[::1]:8443/", "$X");
+    expect(`${b.addr} ${b.tls} ${b.host}`).toBe("[::1]:8443 true ::1");
+    const c = parseProxy("proxy:3128", "$X");
+    expect(`${c.addr} ${c.tls}`).toBe("proxy:3128 false");
+  });
+
+  it("are refused when not http: or https:, naming the variable but not the password", () => {
+    const bad = [
+      "socks5://proxy:1080",
+      "ftp://proxy:21",
+      "http://user:secret@",
+      "http://user:sec%0Aret@proxy:1",
+      // Only an origin, as undici's `parseOrigin`.
+      "http://user:secret@proxy:1/path",
+      "proxy:1/path",
+      "http://proxy:1/?q",
+      "http://proxy:1/#f",
+    ];
+    for (const url of bad) {
+      let message = "";
+      try {
+        parseProxy(url, "$HTTPS_PROXY");
+      } catch (e) {
+        message = `${e.code} ${e.message}`;
+      }
+      expect(message.startsWith("EINVAL fetch failed: invalid proxy in $HTTPS_PROXY: ")).toBe(true);
+      expect(message.includes("secret")).toBe(false);
+    }
+  });
+});

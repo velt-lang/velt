@@ -621,6 +621,9 @@ pub enum Intrinsic {
     /// std only: `recordViewHas<K, V>(r: borrow Record<K, V>, key: borrow K): bool` — whether the
     /// view `r`'s source has the own key `key`.
     RecordViewHas,
+    /// std only: `recordViewIn<K, V>(r: borrow Record<K, V>, key: borrow K): bool` — `key in` the
+    /// view `r`'s source through `any`: its own keys and what it inherits (a class's methods).
+    RecordViewIn,
     /// std only: `recordViewSet<K, V>(r: borrow Record<K, V>, key: borrow K, value: owned V)`:
     /// `value` written to the view `r`'s source through `any` (a `TypeError` if it can't hold it).
     RecordViewSet,
@@ -672,6 +675,12 @@ pub enum Intrinsic {
     /// `(f: borrow any, text: string, args: owned any...) -> any`: calling the function value `f`
     /// holds (`text` as for `AnyCall`).
     AnyApply,
+    /// `(f: borrow any, this: borrow any, text: string, args: owned any...) -> any`: `AnyApply`
+    /// with `this` for a function expression taking `this` (std/lang/this_fn's `ThisFn`), the
+    /// member call `o[k](args)` of a member `f` already read from `o` (`this` = `o`); any other
+    /// value is called as by `AnyApply`, a proxy through its own apply. A program with
+    /// such functions only (velt_sema this_fn_call.rs). Additive (#3931).
+    AnyApplyThis,
     /// `(x: borrow any, key: borrow string | any, v: owned any) -> void`: `x.key = v` / `x[key] =
     /// v` (an `any` key holding a number: as `AnySetIndex`): `v` converted to the member's type as
     /// by `AnyTo` and stored, or passed to its setter; a `TypeError` for a `null` / `undefined`
@@ -711,16 +720,6 @@ pub enum Intrinsic {
     NoteStdUse,
     /// std only: `(name: string literal) -> bool`, a constant: is `NoteStdUse(name)` reachable?
     StdUsed,
-    /// std only: `(x: borrow any, op: i64) -> i64`, an array method running on a proxy of the array
-    /// `x` holds (velt/lang/proxy/array; identified by its data pointer): `op` 1 starts it, -1 ends
-    /// it and answers the first hole it leaves (or -1), 2 and -2 start and end a trap call of it
-    /// (`velt_rt_proxy_array_call`, rt_abi.md "Array methods on a proxy").
-    ProxyArrayCall,
-    /// std only: `(x: borrow any, index: i64, op: i64) -> i64`, the holes those methods made in the
-    /// array `x` holds (identified by its data pointer): `op` 0 tests element `index`, 1 records it
-    /// (only in a trap call of a method on `x`, else -1), 2 forgets it, 3 forgets those from
-    /// `index` on, 4 gives the first below `index` (or -1) (`velt_rt_proxy_array_hole`).
-    ProxyArrayHole,
     /// `(x: borrow T) -> bool`, made by sema only: whether the value of the class or object type
     /// `T` is a typed proxy (velt_vir's tagged pointer, proxy_typed.rs); `false` for a type that
     /// cannot hold one. A test of a bit, so a plain value keeps its own code path.

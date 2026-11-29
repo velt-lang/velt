@@ -40,7 +40,6 @@ impl<'h> Cx<'h> {
             prelude_defs: std::cell::OnceCell::new(),
             weak_targets: std::cell::OnceCell::new(),
             to_primitive_classes: std::cell::OnceCell::new(),
-            uses_placement: false,
             cell_checks: false,
             heap_hooks: false,
             target: String::new(),
@@ -483,10 +482,10 @@ impl<'h> Cx<'h> {
             Rt::Free => velt_common::std_hook!(heap_free),
             _ => return,
         };
-        let def = (self.prelude_def(name)).filter(|d| !self.hir.unchecked.contains(d));
-        let Some(def) = def else {
-            ice(format_args!("std without the hook `{name}`"))
-        };
+        let def = self.std_hook(name);
+        if self.hir.unchecked.contains(&def) {
+            ice(format_args!("std hook `{name}` left unchecked"))
+        }
         self.func_for(def, vec![]);
     }
 
@@ -548,11 +547,6 @@ impl<'h> Cx<'h> {
         ret: Ty,
         noreturn: bool,
     ) -> ExternId {
-        // Only pinning selects the per-core scheduler: `workerCount()` sizes pools of unpinned
-        // tasks, which run faster on the stealing one.
-        if symbol == "velt_rt_spawn_target" {
-            self.uses_placement = true;
-        }
         if let Some(&id) = self.extern_map.get(symbol) {
             let e = &self.externs[id.0 as usize];
             if e.params != params || e.ret != ret || e.variadic {

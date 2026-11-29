@@ -7,7 +7,7 @@
 //! - **shared with velt_rt**, compiled from `crates/velt_rt/src` (`#[path]`): strings, string
 //!   methods and builders, number formatting, byte buffers
 //!   and their bulk operations, BigInts, results, object handles, hashing (also `velt/hash`'s
-//!   FNV-1a), HTML escaping, math, memory, the fs operations and the
+//!   FNV-1a), HTML escaping, memory, the fs operations and the
 //!   `*_sync` fs calls. Their
 //!   `repr(C)` types put a pointer only where an 8-byte field follows, so on wasm32 each pointer
 //!   occupies the first half of its 8-byte VIR slot (see `velt_codegen_llvm`'s
@@ -45,13 +45,7 @@ pub mod host_promise;
 pub mod host_turn;
 #[path = "../../velt_rt/src/inspect.rs"]
 pub mod inspect;
-#[path = "../../velt_rt/src/inspect_cycles.rs"]
-mod inspect_cycles;
-#[path = "../../velt_rt/src/inspect_layout/mod.rs"]
-mod inspect_layout;
 pub mod io;
-#[path = "../../velt_rt/src/math.rs"]
-pub mod math;
 #[path = "../../velt_rt/src/mem.rs"]
 pub mod mem;
 pub mod memory_usage;
@@ -59,8 +53,6 @@ pub mod net;
 pub mod panic;
 pub mod platform;
 pub mod process;
-#[path = "../../velt_rt/src/proxy_array.rs"]
-pub mod proxy_array;
 #[path = "../../velt_rt/src/result.rs"]
 pub mod result;
 pub mod shared;
@@ -77,8 +69,6 @@ pub mod strbuf;
 pub mod task;
 #[path = "../../velt_rt/src/top_level_await.rs"]
 pub mod top_level_await;
-#[path = "../../velt_rt/src/transfer_map.rs"]
-pub mod transfer_map;
 #[path = "../../velt_rt/src/view.rs"]
 pub mod view;
 

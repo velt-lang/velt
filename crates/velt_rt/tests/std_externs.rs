@@ -192,8 +192,8 @@ fn rust_class(ty: &str, aliases: &BTreeMap<String, String>) -> String {
     while let Some(target) = aliases.get(ty) {
         ty = target;
     }
-    if ty.starts_with("Handle<") || ty.starts_with("Key<") {
-        // `handle::Handle<T>` and `registry::Key<T>` are `repr(transparent)` over `u64`.
+    if ty.starts_with("Handle<") {
+        // `handle::Handle<T>` is `repr(transparent)` over `u64`.
         return "u64".to_string();
     }
     if ty.starts_with('*')
@@ -277,8 +277,9 @@ fn render((params, ret): &Sig) -> String {
 fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> Vec<String> {
     let mut out = vec![];
     for (name, (want, velt_path)) in velt_declarations() {
-        // The SIMD operations and the `velt_math_*` math operations are emitted inline by the
-        // backends (rt_abi.md "SIMD", "Math operations"): no runtime defines them. `velt_vir`'s
+        // The SIMD operations and the math operations (`velt_math_*`, and `velt_rt_math_*`, which
+        // keep the names they had in velt_rt) are emitted inline by the backends (rt_abi.md
+        // "SIMD", "Math operations"): no runtime defines them. `velt_vir`'s
         // `simd` tests and the verifier (math) check their declarations. The `velt_eh_*` family
         // (`velt_eh_try`, `velt_eh_catches`, `velt_eh_personality`) is defined by the backend in
         // each object (docs/internals/design/unwinding.md), never by a runtime. velt/arch's
@@ -290,6 +291,7 @@ fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> V
             || name.starts_with("velt_field_")
             || name.starts_with("velt_arch_")
             || name.starts_with("velt_math_")
+            || name.starts_with("velt_rt_math_")
             || name.starts_with("velt_eh_")
         {
             continue;
@@ -324,10 +326,16 @@ fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> V
 /// std/process/tty_wasm.velt, env_wasm.velt, cwd_wasm.velt and memory_wasm.velt (`#tty`'s,
 /// `#env-sys`', `#cwd-sys`' and `#memory-sys`'s default variants: native builds ask the OS
 /// from std), std/task/catch_rt.velt (`#task-catch`'s default variant: native builds catch
-/// panics on the executor in Velt, catch_sched.velt), and std/task/signal_rt.velt
-/// (`#task-signal`'s default variant: native builds keep abort signals in std) (#2196).
+/// panics on the executor in Velt, catch_sched.velt), std/task/signal_rt.velt
+/// (`#task-signal`'s default variant: native builds keep abort signals in std),
+/// std/host/rt.velt (`#host-rt`'s default variant: a native program has no JS host,
+/// std/host/rt_native.velt), and std/task/rt.velt (the workers of `#task-workers`' and
+/// `#net-tcp`'s default variants: native builds ask the executor in Velt,
+/// worker_index_sched.velt and std/net/tcp_sched.velt) (#2196).
 const WASM_ONLY_BINDINGS: &[&str] = &[
     "std/fs/rt.velt",
+    "std/host/rt.velt",
+    "std/task/rt.velt",
     "std/task/catch_rt.velt",
     "std/task/signal_rt.velt",
     "std/process/tty_wasm.velt",
@@ -349,7 +357,30 @@ const EXECUTOR_ONLY: &[&str] = &[
     "velt_rt_timer_again",
     "velt_rt_timer_clear",
     "velt_rt_timer_free",
+    // The process lifetime's, since velt_rt's went (#2196).
+    "velt_rt_keep_alive_acquire",
+    "velt_rt_keep_alive_release",
+    "velt_rt_timer_unref_due",
 ];
+
+/// `#net-tcp`'s default variant (std/imports.velt), which only WebAssembly builds compile: native
+/// builds take std/net/tcp_sched.velt, which imports from it only `velt_rt_tcp_listen` (velt dev's
+/// listener, which velt_rt defines). Its other declarations are velt_rt_wasm's where it has them,
+/// and otherwise undefined there on purpose: a WebAssembly program that uses TCP fails to link,
+/// with velt_link's note that it cannot (crates/velt_link/src/wasm.rs `explain_missing_symbols`).
+const WASM_TCP_BINDINGS: &str = "std/net/rt.velt";
+
+/// Whether `name`, declared in `paths` and not defined by velt_rt, is declared only in
+/// [`WASM_TCP_BINDINGS`].
+fn wasm_tcp_binding(paths: &[PathBuf]) -> bool {
+    let Ok(bindings) = repo().join(WASM_TCP_BINDINGS).canonicalize() else {
+        return false;
+    };
+    !paths.is_empty()
+        && paths
+            .iter()
+            .all(|p| p.canonicalize().is_ok_and(|p| p == bindings))
+}
 
 /// Whether `name`, declared in `paths` and not defined by velt_rt, is a WebAssembly-only leaf:
 /// declared in one file of `WASM_ONLY_BINDINGS` and nowhere else, and defined by velt_rt_wasm (whose check
@@ -386,6 +417,7 @@ fn std_declarations_match_velt_rt() {
             let name = m.split_once(':').map_or("", |(n, _)| n);
             let paths = declared_in.get(name).map_or(&[][..], Vec::as_slice);
             let wasm_only = wasm_only_leaf(name, paths, &wasm)
+                || wasm_tcp_binding(paths)
                 || (EXECUTOR_ONLY.contains(&name) && wasm.contains_key(name));
             !(m.ends_with(", not defined") && wasm_only)
         })
@@ -516,14 +548,16 @@ fn velt_rt_wasm_defines_what_mirrored_directories_export() {
 #[test]
 fn the_parsers_see_the_whole_abi() {
     let decls = velt_declarations();
-    assert!(decls.len() > 150, "found only {} declarations", decls.len());
+    assert!(decls.len() > 50, "found only {} declarations", decls.len());
     let (params, ret) = &decls["velt_rt_fs_read_file_bytes"].0;
     assert_eq!(
         (params.as_slice(), ret.as_str()),
         (&["ptr".to_string()][..], "ptr")
     );
     // A floor that shows the parser reads the sources, not the size of the ABI: velt_rt shrinks
-    // as std takes its functions over (#2196, #2563), 199 at the time of writing.
+    // as std takes its functions over (#2196, #2563): 199 when this was written, 148 on
+    // 2026-11-28. Lower it again when the runtime crosses it; it must stay above what a parser
+    // that misreads the files would find (none or a handful).
     let defs = rust_definitions(&runtime_sources("velt_rt"));
-    assert!(defs.len() > 150, "found only {} definitions", defs.len());
+    assert!(defs.len() > 50, "found only {} definitions", defs.len());
 }

@@ -206,7 +206,8 @@ fn a_program_with_every_construct_keeps_them_all() {
                m.set(k, 1); const t = Date.now(); const q = performance.now(); const p = 2.5 ** q; const n: i64 = 7 ** 1; \
                const u: u32 = 7; const xs = [\"a\"]; const a: any = \"s\"; \
                const mu = new Mutex<i64>(1); const g = mu.with((v) => v + 1); \
-               console.log(`n=${n}`, String(u), xs[n - 7], m.has(k), p, t, a == \"t\", g); }";
+               const c = \"é\".charCodeAt(0); \
+               console.log(`n=${n}`, String(u), xs[n - 7], m.has(k), p, t, a == \"t\", g, c); }";
     let (present, _) = live(src);
     for c in [
         TextInt,
@@ -219,6 +220,7 @@ fn a_program_with_every_construct_keeps_them_all() {
         Construct::Clock,
         Construct::Weak,
         Construct::Mutex,
+        Construct::CharCode,
     ] {
         assert!(
             present & c.bit() != 0,
@@ -322,4 +324,28 @@ fn a_module_demanded_after_the_passes_is_an_internal_error() {
             .any(|m| m.starts_with("ICE: std module `std/lang/hooks/no_such_module`")),
         "{late:?}"
     );
+}
+
+/// Each intrinsic that starts a transfer marks `Construct::Transfer` in the walk, so sema
+/// demands std's transfer map wherever lowering starts one for it (velt_vir's `transfer_sites`
+/// checks lowering's sites against the same list).
+#[test]
+fn each_intrinsic_that_starts_a_transfer_demands_the_transfer_map() {
+    let ty = crate::types::Types::new();
+    for &i in crate::transfer_starts::INTRINSICS {
+        let call = crate::hir::Expr {
+            kind: crate::hir::ExprKind::Call {
+                callee: crate::hir::Callee::Intrinsic(i),
+                args: vec![],
+            },
+            ty: ty.unit,
+            span: velt_common::Span::default(),
+        };
+        let mut w = super::Walk::default();
+        super::walk_expr(&ty, &call, &mut w);
+        assert!(
+            w.constructs & Construct::Transfer.bit() != 0,
+            "{i:?} starts a transfer but the walk does not mark `Construct::Transfer`"
+        );
+    }
 }

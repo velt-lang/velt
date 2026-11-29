@@ -351,6 +351,7 @@ impl FnCx<'_, '_> {
                 self.cx.note_written_type(name.span, t.span);
             }
             self.decl_keeping_arms(v, name, ann, span, out);
+            self.note_std_const(v, name, out);
             // `const f = () => …`: a function with no `this` of its own (`literal_this.rs`).
             if v.kind == ast::VarKind::Const && v.init.as_ref().is_some_and(super::expr::is_arrow) {
                 if let Some(l) = self.declared_local(&name.name) {
@@ -490,6 +491,7 @@ impl FnCx<'_, '_> {
             };
             return self.simple_decl(&v, name, ann, span, out);
         }
+        let alias = self.note_using_alias(v); // `const s = m as Sub` of a `using` `m`
         let init = match self.borrowed_const(v, name, ann, span, out) {
             Ok(()) => return,
             Err(Some(h)) => Some(h),
@@ -536,7 +538,6 @@ impl FnCx<'_, '_> {
         };
         let ty = match (ann, &init) {
             (Some(t), _) => t,
-            (None, Some(h)) if h.ty == self.cx.ty.never => h.ty,
             (None, Some(h)) => h.ty,
             // Typed by its first assignment (`untyped_let`).
             (None, None) if v.kind == ast::VarKind::Let => self.cx.ty.error,
@@ -574,6 +575,7 @@ impl FnCx<'_, '_> {
             self.cx.error(d);
         }
         let kind = match v.kind {
+            ast::VarKind::Const | ast::VarKind::Let if alias.is_some() => LocalKind::Using,
             ast::VarKind::Const => LocalKind::Const,
             ast::VarKind::Let => LocalKind::Let,
             ast::VarKind::Using | ast::VarKind::AwaitUsing => LocalKind::Using,
@@ -639,7 +641,8 @@ impl FnCx<'_, '_> {
             self.check_disposable(ty, false, v.span);
         }
         // `let u: string | number = "x"` holds a `string` until it is assigned (TS).
-        let cast = v.init.as_ref().is_some_and(super::assign_narrow::is_cast);
+        let cast = v.init.as_ref().is_some_and(super::assign_narrow::is_cast)
+            && !init.as_ref().is_some_and(|h| self.never_comes(h));
         if let (Some(_), Some(h), false) = (ann, &init, cast) {
             self.narrow_to_assigned(local, ty, h);
         }

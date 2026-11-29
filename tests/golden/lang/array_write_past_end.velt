@@ -1,0 +1,11 @@
+// A write past an array's end stops the program, as before #1526's write at the length: Node
+// would leave holes (`[ <2 empty items>, 'z' ]`), which a `string[]` can't hold; that case waits
+// for a decision (#1526). The writes inside the array and at the length run first.
+function main(): void {
+  const xs: string[] = ["a"];
+  xs[0] = "b";
+  xs[1] = "c";
+  console.log(xs.length, xs.join(","));
+  xs[3] = "z";
+  console.log("not reached");
+}

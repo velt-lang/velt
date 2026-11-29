@@ -22,9 +22,11 @@
 //! moved value or a share of a borrowed one: [`Own`]) and returns a [`Call`], which emits the call
 //! the way the site needs it ([`Call::emit`], [`Call::emit_to`], [`Call::emit_std`],
 //! [`Call::emit_owned`]). A hook lowering cannot do without is an ICE when std lacks it; a
-//! `fallback` hook's builder returns `None` when it is missing or unchecked, and the caller calls
-//! the runtime instead. The builder of a hook whose entry lists `constructs(…)` takes the
-//! [`Construct`] the call site lowers, and asserts (in release compilers too: one bit test) that
+//! `fallback` hook's builder returns `None` when the program doesn't load its module or sema left
+//! it unchecked (its module loaded without it is an ICE: std_defs.rs), and the caller writes the
+//! value another way (another hook, or lowering's own glue), never with a runtime extern the hook
+//! replaces (velt_common `hook_replaces.rs`). The builder of a hook whose entry lists
+//! `constructs(…)` takes the [`Construct`] the call site lowers, and asserts (in release compilers too: one bit test) that
 //! sema demanded the hook (`hir::Program::hooks_demanded`, velt_common `hook_demand.rs`): a
 //! construct missing from the table is an ICE naming it. A `prebuilt` hook whose module the
 //! program doesn't load is a call of the function sema declared for it in the module's object
@@ -66,7 +68,8 @@ pub mod ty {
         HostSettled,
         Map,
         Ptr,
-        Record
+        Record,
+        Set
     );
     pub struct Array<E>(PhantomData<E>);
     pub struct OrNull<E>(PhantomData<E>);
@@ -271,7 +274,13 @@ impl Target {
     fn of(lw: &mut FnLower<'_, '_>, def: DefId, targs: Vec<TyId>) -> Self {
         if let hir::Def::ExternFn(x) = lw.cx.hir.def(def) {
             let (symbol, ret) = (x.symbol.clone(), x.ret);
-            let params: Vec<Ty> = x.params.clone().into_iter().map(|p| lw.cx.ty(p)).collect();
+            // An aggregate (a `&string` of a prebuilt hook) by address, as `extern_call` passes it.
+            let params: Vec<Ty> = (x.params.clone().into_iter())
+                .map(|p| match lw.cx.ty(p) {
+                    Ty::Agg(_) => Ty::Ptr,
+                    t => t,
+                })
+                .collect();
             let ret = lw.cx.ty(ret);
             return Target::Extern(lw.cx.extern_sym(&symbol, params, ret, false));
         }
@@ -298,8 +307,8 @@ impl Target {
 }
 
 impl<R> Call<R> {
-    /// The call of hook `name` (a fallback hook): `None` when std lacks it or sema left it
-    /// unchecked.
+    /// The call of hook `name` (a fallback hook): `None` when the program doesn't load its module
+    /// or sema left it unchecked; its module loaded without it is an ICE (std_defs.rs).
     #[inline]
     fn find<const N: usize>(
         lw: &mut FnLower<'_, '_>,
@@ -307,7 +316,7 @@ impl<R> Call<R> {
         targs: Vec<TyId>,
         args: [Passed; N],
     ) -> Option<Self> {
-        let def = (lw.cx.prelude_def(name)).filter(|d| !lw.cx.hir.unchecked.contains(d))?;
+        let def = lw.cx.std_hook_live(name)?;
         Some(Self::with(lw, def, targs, args))
     }
 
@@ -320,7 +329,7 @@ impl<R> Call<R> {
         args: [Passed; N],
     ) -> Self {
         let task = super::module_state::executor_task_hook(name);
-        let Some(def) = lw.cx.prelude_def(name) else {
+        let Some(def) = lw.cx.std_hook_if_loaded(name) else {
             // A prebuilt hook whose module the program doesn't load: sema declared it.
             if let Some(hook) = prebuilt_named(name) {
                 return Self::declared(lw, hook, args);
@@ -331,7 +340,7 @@ impl<R> Call<R> {
                      nothing on it (no live async code or executor extern, velt_sema `lazy_std` \
                      `sched_hooks`)"
                 )),
-                None => ice(format_args!("std without the hook `{name}`")),
+                None => ice(format_args!("std hook `{name}` missing")),
             }
         };
         lw.cx.sched_used |= task.is_some();
@@ -363,7 +372,7 @@ impl<R> Call<R> {
             hook.name,
             c.name()
         );
-        if hook.prebuilt && lw.cx.prelude_def(name).is_none() {
+        if hook.prebuilt && lw.cx.std_hook_if_loaded(name).is_none() {
             return Self::declared(lw, hook, args);
         }
         Self::must(lw, name, targs, args)
@@ -371,7 +380,8 @@ impl<R> Call<R> {
 
     /// The call of prebuilt hook `hook` in its module's object: the function sema declared for
     /// it in place of loading its module (`velt_sema` `lazy_std/hook_stubs.rs`
-    /// `declared_lowered`), which takes and returns numbers and `bool`s by value.
+    /// `declared_lowered`), which takes numbers and `bool`s by value and a `&string` as the address
+    /// of the caller's value (velt_common `prebuilt.rs`), and returns numbers and `bool`s.
     fn declared<const N: usize>(
         lw: &mut FnLower<'_, '_>,
         hook: &velt_common::std_hooks::Hook,
@@ -386,8 +396,8 @@ impl<R> Call<R> {
         };
         let argv = (args.into_iter())
             .map(|Passed(how, mode)| match (how, mode) {
-                (How::As(op), Mode::Value) => op,
-                _ => ice("a prebuilt hook's argument not passed by value"),
+                (How::As(op), Mode::Value | Mode::Borrow) => op,
+                _ => ice("a prebuilt hook's argument neither a number nor a borrowed string"),
             })
             .collect();
         Call {

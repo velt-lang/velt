@@ -34,6 +34,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::AnyIndex
         | I::AnyCall
         | I::AnyApply
+        | I::AnyApplyThis
         | I::AnySet
         | I::AnySetIndex
         // `key in p` runs a proxy's `has` trap (and a proxy's `get` / `set` slots its traps).
@@ -181,8 +182,6 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::PromiseWiden
         | I::PromiseSame
         | I::PerfNow
-        | I::ProxyArrayCall
-        | I::ProxyArrayHole
         | I::IsTypedProxy
         | I::DateNow
         | I::SharedAdd
@@ -230,6 +229,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::RecordViewIs
         | I::RecordViewGet
         | I::RecordViewHas
+        | I::RecordViewIn
         | I::RecordViewSet
         | I::RecordViewDelete
         | I::RecordViewFlush => false,

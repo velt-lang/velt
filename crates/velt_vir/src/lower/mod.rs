@@ -162,6 +162,7 @@ mod param_attrs;
 mod pattern;
 mod place;
 mod program;
+mod proxy_apply;
 mod proxy_call;
 mod proxy_method;
 mod proxy_throws;
@@ -185,6 +186,7 @@ mod spread_object;
 mod srcloc;
 mod stabilize;
 mod static_atomic;
+mod std_defs;
 mod stmt;
 mod str_data;
 mod strbuf;
@@ -198,6 +200,7 @@ mod this_fn;
 mod thread_local;
 mod track_caller;
 mod transfer;
+mod transfer_map;
 mod truthy;
 mod type_kinds;
 mod type_tests;
@@ -270,18 +273,16 @@ struct Cx<'h> {
     /// The standard library's functions by qualified name, built on the first lookup of the
     /// JSON glue (json/reader.rs `json_std_fn`): one map, not a scan of every def per call.
     std_fns: std::cell::OnceCell<FxHashMap<&'h str, DefId>>,
-    /// The first function or class of each name, built on the first `prelude_def` lookup
-    /// (array_view.rs): one map, not a scan of every def per call (7% of a build's lowering).
-    prelude_defs: std::cell::OnceCell<FxHashMap<&'h str, DefId>>,
+    /// The first function or class of each name and their modules, built on the first lookup
+    /// of a std definition (std_defs.rs): one map, not a scan of every def per call (7% of a
+    /// build's lowering).
+    prelude_defs: std::cell::OnceCell<std_defs::StdDefs<'h>>,
     /// The class roots of the targets of `weak` fields, built on first use (weak_fields.rs
     /// `slot_target`).
     weak_targets: std::cell::OnceCell<FxHashSet<DefId>>,
     /// The classes declaring a `[Symbol.toPrimitive]` method, built on first use (`%s` of one,
     /// console_format.rs `own_to_primitive`).
     to_primitive_classes: std::cell::OnceCell<FxHashSet<DefId>>,
-    /// The program pins a task (`spawn(…, { worker })`): `velt_main` selects the per-core
-    /// scheduler. Known once every function but `velt_main` is lowered, hence built last.
-    uses_placement: bool,
     /// Report every use of a captured variable's cell to the debug runtime (cells.rs,
     /// `LowerOptions::cell_checks`).
     cell_checks: bool,

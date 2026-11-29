@@ -40,11 +40,9 @@ pub fn init_stdout() {
 }
 
 /// Called after every poll of a compiled future by the runtime: makes this thread's output visible
-/// in order before the task can continue on another thread, then sends the socket writes the poll
-/// deferred (`TcpStream.writeLater`, net/later.rs).
+/// in order before the task can continue on another thread.
 pub fn publish_thread_output() {
     stdout::publish_local();
-    crate::net::later::flush_due();
 }
 
 /// Called before this task hands work to another one, ahead of the change the other task sees:
@@ -73,11 +71,6 @@ pub(crate) mod handoff_probe {
     pub(crate) fn published() -> bool {
         super::stdout::local_len() == 0
     }
-}
-
-/// Runtime idle hook (a worker is about to park): write pending output to the OS.
-pub fn flush_idle() {
-    stdout::flush_idle();
 }
 
 fn os_write_stderr(bytes: &[u8]) {

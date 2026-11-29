@@ -1,5 +1,5 @@
 //! Errors of functions called through `any` (#1938, #2353; hir_encodings.md "Member reads and
-//! calls"). A call through `any` (`AnyApply`, `AnyCall`) runs whatever function the value holds,
+//! calls"). A call through `any` (`AnyApply`, `AnyApplyThis`, `AnyCall`) runs whatever function the value holds,
 //! which may throw, as in JavaScript. Sema can't tell which, so in a program that converts to
 //! `any` a value holding a function that throws (a function value, a closure, a method or
 //! accessor of a class or object, in the value itself or in its fields, elements and options),
@@ -27,7 +27,7 @@ use crate::hir::{self, TyId, TyKind};
 const MAX_TYPES: usize = 1 << 14;
 
 impl FnCx<'_, '_> {
-    /// Call `i` through an `any` (`AnyApply` or `AnyCall`): in a user module of a program that
+    /// Call `i` through an `any` (`AnyApply`, `AnyApplyThis` or `AnyCall`): in a user module of a program that
     /// converts a throwing function to `any` (module docs), it throws `any`; so does one in a
     /// standard library module that calls through `any` on its caller's behalf
     /// (`ANY_CALL_MODULES`).
@@ -61,7 +61,7 @@ impl FnCx<'_, '_> {
                 }
             }
         }
-        self.intrinsic(i, args, ty, span)
+        self.any_op(i, args, ty, span)
     }
 
     /// Does the error type `t` a closure is checked against leave out `any` (a function type

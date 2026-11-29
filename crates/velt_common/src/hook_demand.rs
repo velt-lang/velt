@@ -85,6 +85,13 @@ pub enum Construct {
     /// `**` on integers (`a ** b`, `a **= b` on a declared integer type): std's `powI64`
     /// (std/lang/hooks/pow_int.velt), which only a program that has one loads.
     PowInt,
+    /// A construct that can start a transfer of a value to another thread (std's transfer map,
+    /// std/lang/hooks/transfer.velt, #3584): `spawn` (its arguments, captures and result),
+    /// sema's `Transfer` of a stored value, `slotPut` / `slotTransfer` (channels), `shared(x)`,
+    /// a lock's callback (`Mutex.with`, `RwLock.read` / `write`, a shared read), and an async
+    /// closure that copies its captures for each call. Without one no transfer is ever open,
+    /// and lowering answers the map's other calls as outside a transfer.
+    Transfer,
     /// A [`Construct::Mutex`] in a build for the `velt dev` JIT: lowering counts the `Mutex` a
     /// `with` holds for std's module lock (std/lang/hooks/mutex_held.velt, #3467), since code
     /// swapped in there can reach module state from the callback. Sema sets it for such a build
@@ -98,11 +105,15 @@ pub enum Construct {
     /// glue of an error held as `any` reads its `message` through std's `errorMessage`. Sema
     /// sets it in such a program only.
     ErrorMessage,
+    /// A code unit of a string that may not be ASCII (`strCharCodeAt`: `charCodeAt`,
+    /// `codePointAt`): past its inline ASCII read, lowering calls std's translation of the
+    /// position (std/lang/string/positions.velt, #2816), which only a program that reads one loads.
+    CharCode,
 }
 
 impl Construct {
     /// Every construct, in bit order ([`ConstructSet`]).
-    pub const ALL: [Construct; 16] = [
+    pub const ALL: [Construct; 18] = [
         Construct::TextInt,
         Construct::TextUint,
         Construct::Format,
@@ -116,9 +127,11 @@ impl Construct {
         Construct::TextFloat,
         Construct::WriteFloat,
         Construct::PowInt,
+        Construct::Transfer,
         Construct::MutexHeld,
         Construct::FnProps,
         Construct::ErrorMessage,
+        Construct::CharCode,
     ];
 
     /// The construct as the ICE names it.
@@ -137,9 +150,13 @@ impl Construct {
             Construct::TextFloat => "TextFloat (a float to text, or glue that may print one)",
             Construct::WriteFloat => "WriteFloat (console.log of a float)",
             Construct::PowInt => "PowInt (`**` on integers)",
+            Construct::Transfer => {
+                "Transfer (a construct that can start a transfer to another thread)"
+            }
             Construct::MutexHeld => "MutexHeld (a Mutex's with in a velt dev build)",
             Construct::FnProps => "FnProps (a write through any: function properties)",
             Construct::ErrorMessage => "ErrorMessage (a get message() on a class extending Error)",
+            Construct::CharCode => "CharCode (strCharCodeAt: a code unit of a string)",
         }
     }
 
@@ -150,7 +167,7 @@ impl Construct {
 }
 
 /// A set of [`Construct`]s, one bit each ([`Construct::bit`]).
-pub type ConstructSet = u16;
+pub type ConstructSet = u32;
 
 /// The words of a [`HookSet`]: one bit per entry of [`crate::std_hooks::HOOKS`].
 const WORDS: usize = crate::std_hooks::HOOKS.len().div_ceil(64);

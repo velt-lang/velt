@@ -1,6 +1,6 @@
 //! Async executor ABI (docs/internals/contracts/rt_abi_async.md): the awaitable protocol shared by compiled
 //! state machines and runtime leaf futures. Programs spawn, join and run `main` on the executor in
-//! Velt (std/lang/hooks/sched.velt); the runtime keeps only its own tasks (runtime/).
+//! Velt (std/lang/hooks/sched.velt); the runtime runs no tasks of its own.
 //!
 //! * A compiled `async function` is a state machine: `poll(state, cx) -> u32` (0 = Pending,
 //!   1 = Ready, result at offset 0 of the state) and `drop(state)`. Awaiting a compiled child whose
@@ -12,12 +12,9 @@
 //!   header starting with a table of C functions (waker.rs), passed through as an opaque
 //!   pointer. Runtime leaves get a Rust `Context` for it with [`with_context`].
 
-pub mod abort;
 pub mod identity;
 pub mod latch;
 pub mod leaf;
-pub(crate) mod quiet;
-pub mod runtime;
 pub mod shared;
 pub mod waker;
 
@@ -52,23 +49,6 @@ pub struct VeltFut {
 }
 
 const _: () = assert!(std::mem::size_of::<VeltFut>() == FUT_RESULT_OFFSET);
-
-/// A raw pointer owned by generated code that crosses threads with its task.
-///
-/// Generated states are `Send` by construction (values are owned; sharing uses atomic `shared()`),
-/// so moving their addresses between tokio workers is sound. `repr(transparent)`: it also serves
-/// as a pointer-typed result slot. Only the unit tests (tests/abi) hand such pointers around now.
-#[cfg(test)]
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct SendPtr<T>(pub *mut T);
-
-// SAFETY: see the type docs; the pointee is only ever accessed by the task that owns it.
-#[cfg(test)]
-unsafe impl<T> Send for SendPtr<T> {}
-// SAFETY: shared read-only use is the contract of the ABI.
-#[cfg(test)]
-unsafe impl<T> Sync for SendPtr<T> {}
 
 /// The await word of every poll the runtime makes: always 0, since no task of the executor in
 /// Velt is being polled there (an `await` goes straight on).

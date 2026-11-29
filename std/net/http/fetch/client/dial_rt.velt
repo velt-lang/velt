@@ -1,8 +1,8 @@
 // velt/net/http (internal): `fetch`'s connections in a build without the executor in Velt (not a
 // native one): the `default` variant of `#fetch-dial` (std/imports.velt; the other is
 // dial_sched.velt). conn.velt's `dial` calls `dialPlain` only where std/net/tcp_sched.velt's pool
-// is compiled, never in this build: every connection is the runtime's, and so is the keep-alive
-// pool (crates/velt_rt/src/net/park.rs). The TLS client in Velt needs the executor in Velt, so
+// is compiled, never in this build: every connection is the runtime's (velt_rt_wasm's), and so
+// is the keep-alive pool. The TLS client in Velt needs the executor in Velt, so
 // this build (WebAssembly, which has no network either) has no `https:`.
 
 import { IoError } from "velt/io/error";
@@ -21,6 +21,14 @@ export async function dialPlain(
   addr: string,
   signal: AbortSignal | null,
 ): Promise<TcpStream, IoError | AbortError> {
+  panic("ICE: fetch dials on the reactor only with the executor in Velt");
+}
+
+/** Not reached in this build. */
+export async function dialFd(
+  addr: string,
+  signal: AbortSignal | null,
+): Promise<u64, IoError | AbortError> {
   panic("ICE: fetch dials on the reactor only with the executor in Velt");
 }
 
@@ -50,4 +58,14 @@ export async function tlsOn(
   // stores (`TlsOn`) made a JS host's check of a Worker that serves and fetches take minutes.
   velt_rt_tcp_close(fd);
   throw new IoError("ENOTSUP", `fetch failed: no TLS in this build (connecting to ${addr})`);
+}
+
+/** `c.readableWithin(ms)`: this build's waits are the runtime's (no HTTP/2 session reaches it). */
+export async function idleReadable(c: TcpStream, ms: i64): Promise<bool> {
+  return await c.readableWithin(ms as number);
+}
+
+/** Never: this build's waits are the runtime's. */
+export function idleEnding(): bool {
+  return false;
 }

@@ -1,21 +1,20 @@
 // velt/lang/hooks (internal): the process lifetime under the executor in Velt (sched.velt,
-// #2649), as the runtime's (velt_rt task/quiet.rs) and Node's: the program runs while something
-// can still happen, and ends when the worker would park with nothing left that can wake it:
+// #2649), as Node's: the program runs while something can still happen, and ends when the
+// worker would park with nothing left that can wake it:
 // - no task queued (worker 0's queue and its inbox are empty: it is about to park), and every
 //   other worker asleep in its reactor with nothing queued, no wait linked into its sources and
 //   no pending `sleep` (a worker that parks while worker 0 sleeps wakes it to look again:
 //   sched_run.velt `parkable`);
 // - no keep-alive reference (a ref'd timer: std/prelude/timers.velt's externs route here);
-// - no wait linked into a source of the Velt reactor (a socket read, an accept, a deadline);
+// - no wait linked into a source of the Velt reactor (a socket read, an accept, a deadline) but
+//   an idle one (sched_io_wait.velt `waitIdle`, as Node's unref'd sockets);
 // - no pending `sleep` (sched_sleep.velt; Node's timers count through their keep-alive
-//   references, so an `unref()`'d one does not);
-// - no runtime leaf outstanding: a Rust leaf polled `PENDING` that waits for a timer or I/O
-//   counts until it is ready or dropped. The runtime counts those itself (leaf.rs `External`,
-//   child processes, native futures); the executor asks it with the runtime's own question of a
-//   due `unref()`'d timer (`velt_rt_timer_unref_due`, quiet.rs `UnrefDue`: ready with 0 when a
-//   leaf is pending, a keep-alive reference held or a task queued in the runtime; pending when
-//   nothing of that is left), polled once with a waker that does nothing and dropped. No new
-//   runtime entry, nothing per poll: only a park reads any of this.
+//   references, so an `unref()`'d one does not).
+// The runtime is not asked: what a program waits for on native is the executor's (its timers,
+// its reactor's sockets, its blocking pool). The runtime leaves std still awaits there are the
+// listener `velt dev`'s supervisor hands over, which holds a keep-alive reference while it waits,
+// and the runtime's TCP streams std/net/tcp_sched.velt falls back to without a reactor, which no
+// native target lacks. Only a park reads any of this, nothing per poll.
 // Tasks that wait only for each other (a promise nobody settles, a channel nobody sends on) can
 // never be woken then. With `main` still running, the program ends as the runtime's
 // `exit_unfinished`: a top-level `await` waiting (the last `velt_rt_tla_at`) writes Node's warning
@@ -24,7 +23,7 @@
 //
 // A due `unref()`'d timer asks whether the process is ending (`schedUnrefDue`): when its turn came
 // in a pass that began alive (sched_order_alive.velt), or something else can still happen (a
-// keep-alive reference, pending I/O or leaf, a queued task), its callback runs at once; otherwise
+// keep-alive reference, pending I/O, a queued task), its callback runs at once; otherwise
 // it waits for the next park, which ends the process (the callback never runs, as in Node) or
 // finds something pending and wakes it to ask again. A worker that never parks (code that keeps
 // yielding) wakes it every I/O tick, and after a second it runs, as the runtime's patience does.
@@ -33,14 +32,11 @@ import { export as cExport } from "velt/ffi";
 import {
   exportedAddress,
   fnAddress,
-  futDrop,
-  futPoll,
   noInline,
   slotPut,
   slotTake,
   stdUsed,
 } from "velt/lang/intrinsics";
-import * as dt from "./sched_detach";
 import * as give from "./sched_order_give";
 import * as io from "./sched_io";
 import * as tb from "./sched_io_table";
@@ -52,9 +48,6 @@ import * as q from "./sched_queue";
 import * as sl from "./sched_sleep";
 import * as t from "./sched_task";
 import * as wk from "./sched_wake";
-
-/** The runtime's question of a due `unref()`'d timer, asked as a probe (a heap future). */
-declare c("c") function velt_rt_timer_unref_due$probe(): usize;
 
 /** How long a due `unref()`'d timer waits for the worker to park, in nanoseconds. */
 const PATIENCE: u64 = 1000000000;
@@ -70,7 +63,10 @@ const U_LINKED: usize = 48;
 const U_SINCE: usize = 56;
 const U_SIZE: usize = 64;
 
-/** Sets up the probe's waker (a table whose entries do nothing) and `cx` in executor `e`. */
+/**
+ * Sets up the probe's waker (a table whose entries do nothing) and `cx` in executor `e`, for a
+ * poll whose waker is brought by another (std/net/rt_later_flush.velt `prime`).
+ */
 export function open(e: usize): void {
   // SAFETY: `@export`ed functions of a waker table's slots' C signatures.
   unsafe {
@@ -116,22 +112,6 @@ export function tlaAt(e: usize, site: string): void {
     slotPut<string>(e + t.E_TLA, site.slice(0));
   }
   m.st(e + t.E_TLA_SET, 1);
-}
-
-/** Has the runtime nothing outstanding: no pending leaf, keep-alive reference or queued task? */
-function runtimeQuiet(e: usize): bool {
-  // SAFETY: the runtime's entry takes nothing and returns a new heap future, owned here.
-  const f = unsafe { velt_rt_timer_unref_due$probe() };
-  // SAFETY: `f` is a live heap future; the probe's `cx` lives in the executor.
-  const r = unsafe { futPoll(f, e + t.E_PROBE_CX) };
-  // The probe's contract (quiet.rs `UnrefDue`): pending while the runtime may be quiet, ready
-  // with 1 when it saw its own end (quiet too), ready with 0 when something is outstanding.
-  const quiet = r === 0 || (m.ld(f + U_RESULT) & 255) !== 0;
-  // SAFETY: owned, polled no more.
-  unsafe {
-    futDrop(f);
-  }
-  return quiet;
 }
 
 /** Has worker `w` a pending `sleep`? */
@@ -199,16 +179,6 @@ function unparks(g: usize): usize {
  * worker 0's block, which holds what is process-wide. `asking`: as `workerBusy`'s.
  */
 function busy(g: usize, self: usize, asking: bool): bool {
-  if (veltBusy(g, self, asking)) {
-    return true;
-  }
-  // The runtime first, the inbox again after: a leaf counts until its task polled it ready, and
-  // its wake reaches the inbox before that.
-  return !runtimeQuiet(g) || m.load(self + t.E_INBOX) !== 0;
-}
-
-/** `busy` but for what the runtime has outstanding. */
-function veltBusy(g: usize, self: usize, asking: bool): bool {
   // Keep-alive references, and tasks in the monitor's hands between two workers.
   if (m.load(g + t.E_KEEP) !== 0 || m.load(g + t.E_MOVING) !== 0) {
     return true;
@@ -250,9 +220,6 @@ function quiet(e: usize): bool {
  */
 @noInline
 export function mayPark(e: usize): bool {
-  if (stdUsed("rt-later") && m.ld(e + t.E_ROOT) === 0) {
-    detached(e);
-  }
   if (quiet(e)) {
     const root = m.ld(e + t.E_ROOT);
     if (root !== 0) {
@@ -272,6 +239,16 @@ export function mayPark(e: usize): bool {
       if (askAgain(e) !== 0 || gave) {
         return false;
       }
+    }
+    // And its idle waits (sched_io_wait.velt `endIdle`): this worker's expire now, another's
+    // once it wakes, so their tasks end and give back what they hold.
+    if (wk.counting() && wt.endIdle()) {
+      wt.expire(m.ld(e + t.E_IO));
+      const n = m.load(e + t.E_STARTED);
+      for (let i: usize = 1; i < n; i++) {
+        wk.unpark(t.worker(i));
+      }
+      return false;
     }
     if (root !== 0) {
       // The root is done, its task not (promises it started after the root's end wait for
@@ -322,20 +299,6 @@ function askAgain(e: usize): u32 {
   return asked;
 }
 
-/**
- * After `main`, the flushers of bytes deferred on runtime streams (sched_detach.velt) are the only
- * live tasks and nothing else of the executor's can happen: their writes are dropped, as the
- * runtime's background sending never keeps the process alive. What the runtime has outstanding
- * besides them still counts in the scan that follows.
- */
-@noInline
-function detached(e: usize): void {
-  const n = dt.count();
-  if (n !== 0 && n === mk.live(e) && !veltBusy(e, e, false)) {
-    dt.giveUp();
-  }
-}
-
 /** `main` can never finish: the runtime's `exit_unfinished` (module docs). */
 function unfinished(e: usize): never {
   // Every worker is idle: the send buffers of the streams left open go, as at a normal end.
@@ -348,17 +311,17 @@ function unfinished(e: usize): never {
   // `path:line:col`: Node names the line.
   let at = site;
   const colon = site.lastIndexOf(":");
-  if (colon > 0 && ((colon + 1) as usize) < site.length && allDigits(site, (colon + 1) as usize)) {
+  if (colon > 0 && ((colon + 1) as usize) < site.length && allDigits(site.slice(colon + 1))) {
     at = site.slice(0, colon);
   }
   console.error(`Warning: Detected unsettled top-level await at ${at}`);
   process.exit(13);
 }
 
-function allDigits(s: string, from: usize): bool {
-  for (let i = from; i < s.length; i++) {
-    const c = s.charCodeAt(i as i64);
-    if (c < 48 || c > 57) {
+/** Is every character of `s` a digit? (`for of` walks a string's bytes: no position, #2816.) */
+function allDigits(s: string): bool {
+  for (const c of s) {
+    if (c < "0" || c > "9") {
       return false;
     }
   }

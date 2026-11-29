@@ -204,7 +204,7 @@ impl FnCx<'_, '_> {
     }
 
     /// The key `name` as a string literal.
-    fn key_lit(&mut self, name: &str, span: Span) -> hir::Expr {
+    pub(super) fn key_lit(&mut self, name: &str, span: Span) -> hir::Expr {
         let ty = self.cx.ty.str_;
         self.mk(H::Lit(Lit::Str(name.to_string())), ty, span)
     }
@@ -651,6 +651,12 @@ impl FnCx<'_, '_> {
                 t => Some(format!("-{t}")),
             },
             H::Cast(x) => self.value_text(x),
+            // An element of a typed array or tuple (`arr[0]`).
+            H::Index { base, index, .. } => Some(format!(
+                "{}[{}]",
+                self.value_text(base)?,
+                self.value_text(index)?
+            )),
             H::Call {
                 callee: hir::Callee::Intrinsic(i @ (Intrinsic::AnyGet | Intrinsic::AnyIndex)),
                 args,

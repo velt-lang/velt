@@ -34,9 +34,8 @@ export const imports: Imports = {
     default: "./ffi/errno_none.velt",
   },
   // How a Velt panic under `catchUnwind` is raised and taken (docs/internals/design/unwinding.md):
-  // with `_Unwind_RaiseException` where generated code catches it (the Itanium unwinder), with
-  // `RaiseException` on Windows (structured exceptions); on WebAssembly nothing is raised and no
-  // unwinder function is named.
+  // `_Unwind_RaiseException` where generated code catches it (Itanium), `RaiseException` on
+  // Windows (structured exceptions); WebAssembly raises nothing and names no unwinder function.
   "#unwind-raise": {
     win32: "./lang/hooks/unwind_seh.velt",
     native: "./lang/hooks/unwind_itanium.velt",
@@ -63,10 +62,9 @@ export const imports: Imports = {
     js: "./lang/symbol/record_mem_js.velt",
     default: "./lang/symbol/record_mem.velt",
   },
-  // The clocks of `Date.now()` and `performance.now()` (std/lang/hooks/clock.velt): the C
-  // library's `clock_gettime` on macOS and Linux, the performance counter and the precise system
-  // time on Windows, WASI's `clock_time_get`, a JS host's own. No default: a target without one
-  // fails here, at compile time.
+  // The clocks of `Date.now()` and `performance.now()` (std/lang/hooks/clock.velt): `clock_gettime`
+  // on macOS and Linux, the performance counter and precise system time on Windows, WASI's
+  // `clock_time_get`, a JS host's own. No default: elsewhere it fails here, at compile time.
   "#clock": {
     darwin: "./lang/hooks/clock_darwin.velt",
     linux: "./lang/hooks/clock_linux.velt",
@@ -74,6 +72,8 @@ export const imports: Imports = {
     wasi: "./lang/hooks/clock_wasi.velt",
     js: "./lang/hooks/clock_js.velt",
   },
+  // The transfer map's memory (lang/hooks/transfer.velt): the C library's; the browser's allocator.
+  "#xfer-mem": { js: "./lang/hooks/xfer_mem_js.velt", default: "./lang/hooks/xfer_mem_c.velt" },
   // The C library calls of the weak core (std/lang/hooks/weak_mem.velt), apart from the
   // executor's so a program without tasks loads none of it: memory, and `sched_yield` or on
   // Windows `SwitchToThread` while its lock is contended.
@@ -128,10 +128,7 @@ export const imports: Imports = {
     "std-scheduler": "./lang/promise/race_step_sched.velt",
     default: "./lang/promise/race_step_rt.velt",
   },
-  // velt/net's TCP functions: the runtime's (std/net/rt.velt), or, compiled with the executor in
-  // Velt (`VELT_SCHEDULER=std`, the `std-scheduler` condition), non-blocking sockets on its
-  // reactor (std/net/tcp_sched.velt), which hands the runtime's handles (TLS, `fetch`'s pool) and
-  // an OS without a reactor back to the runtime.
+  // The OS's socket constants and layouts for the reactor's sockets (std/net/sys_*.velt).
   "#net-sys": {
     darwin: "./net/sys_darwin.velt",
     linux: "./net/sys_linux.velt",
@@ -168,6 +165,9 @@ export const imports: Imports = {
     js: "./sync/channel_entry_wasm.velt",
     default: "./sync/channel_entry.velt",
   },
+  // velt/net's TCP functions: compiled with the executor in Velt (the `std-scheduler` condition),
+  // non-blocking sockets on its reactor (std/net/tcp_sched.velt; an OS without a reactor gets
+  // `ENOTSUP`), else the runtime's (std/net/rt.velt: WebAssembly's, without a network).
   "#net-tcp": { "std-scheduler": "./net/tcp_sched.velt", default: "./net/rt.velt" },
   // The C library's socket functions those sockets call (std/net/fd_socket.velt, fd_io.velt,
   // fd_addr.velt, std/lang/hooks/sched_io_write.velt), or Winsock's under the same names.
@@ -186,7 +186,7 @@ export const imports: Imports = {
   // velt/fs's and velt/process's runtime functions: the runtime's (std/fs/rt.velt, std/process/
   // rt.velt), or, compiled with the executor in Velt (`VELT_SCHEDULER=std`), the same names with
   // whole-file operations and standard input read on its blocking pool (std/lang/hooks/
-  // sched_blocking.velt) instead of the runtime's leaves on tokio's blocking threads.
+  // sched_blocking.velt); the runtime's are WebAssembly's.
   "#fs-rt": { "std-scheduler": "./fs/rt_sched.velt", default: "./fs/rt.velt" },
   // `readAt`'s read off the calling task's thread: on the executor's blocking pool in a native
   // program; on the calling thread elsewhere, where there are no file descriptors to read.
@@ -198,6 +198,8 @@ export const imports: Imports = {
   // A thread lock on an 8-byte word (standard input's buffer): std's inline one on native
   // targets, the runtime's elsewhere (wasm's runtime keeps its own `Mutex` lock).
   "#thread-lock": { native: "./lang/hooks/mutex.velt", default: "./process/thread_lock_rt.velt" },
+  /** `HostRef`'s release and clone: nothing natively (no JS host); wasm's runtime elsewhere. */
+  "#host-rt": { native: "./host/rt_native.velt", default: "./host/rt.velt" },
   // Reading standard input (std/process/stdin_buffer.velt's refills): `read` on fd 0 on macOS,
   // Linux and WASI (wasi-libc's), the console's or a pipe's own read on Windows, none under a JS
   // host.
@@ -207,10 +209,10 @@ export const imports: Imports = {
     wasi: "./process/stdin_posix.velt",
     default: "./process/stdin_none.velt",
   },
-  // velt/process/child's runtime functions: the runtime's (std/process/child/rt.velt, which
-  // WebAssembly can't run), or, compiled with the executor in Velt, its own (child_sched.velt),
-  // which `#child-os` serves: `posix_spawn` with the exit and the pipes on its reactor, or on
-  // Windows `CreateProcessW` with the exit wait and the pipes on its blocking pool.
+  // velt/process/child's child processes: with the executor in Velt (native builds) its own
+  // (child_sched.velt), which `#child-os` serves: `posix_spawn` with the exit and pipes on its
+  // reactor, or `CreateProcessW` with the exit wait and pipes on its blocking pool on Windows;
+  // otherwise (WebAssembly) rt.velt, where no child starts (`ENOTSUP`).
   "#child-rt": {
     "std-scheduler": "./process/child/child_sched.velt",
     default: "./process/child/rt.velt",
@@ -219,18 +221,18 @@ export const imports: Imports = {
     win32: "./process/child/child_win32.velt",
     default: "./process/child/child_posix.velt",
   },
-  // `execSync`'s start: on macOS and Linux std's (`posix_spawn`, as `spawn` and `exec` start
-  // theirs, and a `poll` loop on the pipes, without the executor); on Windows the runtime's,
-  // after the program is found and checked as `exec` does it; elsewhere (WebAssembly) the
-  // runtime's alone.
+  // `execSync`'s start, in std without the executor: on macOS and Linux `posix_spawn` (as
+  // `spawn` and `exec` start theirs) and a `poll` loop on the pipes; on Windows `CreateProcessW`
+  // (as `spawn` starts it) and a `WaitForMultipleObjects` loop on overlapped pipes; elsewhere
+  // (WebAssembly) none: it fails with `ENOTSUP`.
   "#exec-sync": {
     darwin: "./process/child/exec_sync_posix.velt",
     linux: "./process/child/exec_sync_posix.velt",
     win32: "./process/child/exec_sync_win32.velt",
     default: "./process/child/exec_sync.velt",
   },
-  // `fetch`'s plain-TCP connections: under the executor in Velt (every native build) sockets on
-  // its reactor, pooled in Velt (`https:` stays the runtime's); otherwise the runtime's.
+  // `fetch`'s connections: under the executor in Velt (every native build) sockets on its
+  // reactor, plain or TLS in Velt, pooled in Velt; otherwise the runtime's (WebAssembly: none).
   "#fetch-dial": {
     "std-scheduler": "./net/http/fetch/client/dial_sched.velt",
     default: "./net/http/fetch/client/dial_rt.velt",
@@ -274,8 +276,15 @@ export const imports: Imports = {
    * file descriptors (`#fd-system`), or Win32's handles on Windows.
    */
   "#fs-stream-os": { win32: "./fs/stream_os/win32.velt", default: "./fs/stream_os/posix.velt" },
-  // What a `MappedFile` is made of (velt/fs): a mapping of the file (`mmap` through
-  // `#fd-system`, Win32's file mappings on Windows), the file read into memory on WebAssembly.
+  /**
+   * How `velt dev`'s stop request reaches a program (std/dev/stop.velt): SIGTERM, or the stop
+   * channel on Windows.
+   */
+  "#dev-stop": { win32: "./dev/stop_win32.velt", default: "./dev/stop_posix.velt" },
+  /**
+   * What a `MappedFile` is made of (velt/fs): a mapping of the file (`mmap` through
+   * `#fd-system`, Win32's file mappings on Windows), the file read into memory on WebAssembly.
+   */
   "#mapped-source": {
     win32: "./fs/mapped_win32.velt",
     wasi: "./fs/mapped_buffer.velt",

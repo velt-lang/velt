@@ -5,7 +5,7 @@
 //! layout it was allocated with.
 
 use super::*;
-use crate::str_ops::slice::{velt_rt_str_char_code_at, velt_rt_str_slice};
+use crate::str_ops::slice::{char_code_at, unit_slice};
 
 /// Does `s` point into the buffer of `parent`'s bytes?
 fn inside(s: &VeltStr, parent: &VeltStr) -> bool {
@@ -13,13 +13,12 @@ fn inside(s: &VeltStr, parent: &VeltStr) -> bool {
     (p..p + n).contains(&(bytes(s).as_ptr() as usize))
 }
 
-/// `s.slice(a, b)` in code units, through the ABI entry generated code calls.
+/// `s.slice(a, b)` in code units (`a`, `b` not negative, clamped), as std's `sliceWide` cuts it
+/// at whole code points: both ends translated, then the ABI entry with the piece's units.
 fn js_slice(s: &VeltStr, a: i64, b: i64) -> VeltStr {
-    let mut out = std::mem::MaybeUninit::<VeltStr>::uninit();
-    unsafe {
-        velt_rt_str_slice(s, a, b, out.as_mut_ptr());
-        out.assume_init()
-    }
+    let n = s.units();
+    let (a, b) = ((a as usize).min(n), (b as usize).min(n));
+    unsafe { unit_slice(s, a, b.max(a)) }
 }
 
 /// UTF-16 of a string, the reference model.
@@ -154,7 +153,7 @@ fn char_code_at_loop_work(tail: &VeltStr, want: &[u16]) -> usize {
     work::least_work(|| {
         let before = work::total();
         for (i, &u) in want.iter().enumerate() {
-            let got = unsafe { velt_rt_str_char_code_at(tail, i as i64) };
+            let got = unsafe { char_code_at(tail, i as i64) };
             assert_eq!(got, u as i64, "unit {i}");
         }
         work::total() - before
@@ -224,7 +223,7 @@ fn a_cost_count_ignores_other_threads_freeing_strings() {
                         std::thread::yield_now();
                     }
                 }
-                let got = unsafe { velt_rt_str_char_code_at(&tail.0, i as i64) };
+                let got = unsafe { char_code_at(&tail.0, i as i64) };
                 assert_eq!(got, u as i64, "unit {i}");
             }
             work::total() - before
@@ -249,10 +248,7 @@ fn a_remembered_slice_buffer_bumps_the_epoch_when_freed() {
     unsafe { t.0.unit_to_byte(150) };
     let want = text.encode_utf16().take(300).collect::<Vec<_>>();
     for (i, &u) in want.iter().enumerate().step_by(37) {
-        assert_eq!(
-            unsafe { velt_rt_str_char_code_at(&p.0, i as i64) },
-            u as i64
-        );
+        assert_eq!(unsafe { char_code_at(&p.0, i as i64) }, u as i64);
     }
 }
 

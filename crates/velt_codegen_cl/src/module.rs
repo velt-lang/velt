@@ -245,10 +245,7 @@ fn baseline_isa(
     {
         return Ok(None);
     }
-    let optimize = isa.flags().opt_level() != cranelift_codegen::settings::OptLevel::None;
-    let jit = !isa.flags().is_pic();
-    let triple = isa.triple().to_string();
-    crate::isa::make_isa(&triple, Some("baseline"), optimize, jit).map(Some)
+    crate::isa::baseline_of(isa).map(Some)
 }
 
 /// A function translated and compiled by a worker, ready to define.
@@ -438,10 +435,9 @@ pub(crate) fn declare_all<M: Module>(
             continue;
         }
         // Operations emitted inline (function/simd.rs, function/atomic.rs, and the math
-        // operations no runtime defines: `inline_math`): nothing to link, so no undefined
+        // operations: `math_value`): nothing to link, so no undefined
         // symbol in the object either.
-        let inline_math =
-            velt_vir::math::MathOp::of_extern(e).is_some_and(|op| !op.has_runtime_function());
+        let inline_math = velt_vir::math::MathOp::of_extern(e).is_some();
         if velt_vir::simd::SimdCall::of_symbol(&e.symbol).is_some()
             || velt_vir::atomic::AtomicCall::of_symbol(&e.symbol).is_some()
             || velt_vir::field::FieldOp::of_symbol(&e.symbol).is_some()

@@ -82,8 +82,10 @@ pub(crate) struct Live {
     /// The functions lowering looks up by name that take a value only live code can give
     /// ([`gate`]), with what they take: live once live code has one.
     gated: Vec<(DefId, Vec<Gate>)>,
-    /// The live classes, interfaces and kinds when [`open`] last ran.
-    opened: Option<(usize, usize, u32)>,
+    /// Live code has an `Atomic` whose word may hold a reference ([`Gate::RefAtomic`]).
+    ref_atomic: bool,
+    /// The live classes, interfaces and kinds, and `ref_atomic`, when [`open`] last ran.
+    opened: Option<(usize, usize, u32, bool)>,
     /// The hooks that wait for what the program does ([`super::RECORD_HOOKS`], the float hooks):
     /// live, but checked only when [`super::reach`] finds they are needed. Lowering does without
     /// them until then.
@@ -148,6 +150,10 @@ enum Gate {
     Adt(DefId),
     Iface(DefId),
     Kind(u32),
+    /// An `Atomic` whose word may hold a reference (`shared<T>`, `shared<T> | null`, `string`, or
+    /// a type parameter): lowering calls `velt/sync/epoch` only for those
+    /// ([`roots::ref_atomic`]). An `Atomic` of a number or a `bool` needs none of it.
+    RefAtomic,
 }
 
 /// What walking live code found.
@@ -208,15 +214,19 @@ impl Walk {
 /// The hooks lowering may call (`hir::Program::hooks_demanded`): those the constructs of live
 /// code demand; when nothing is deferred (laziness off), every hook but std's panic path, which
 /// only a live `catchUnwind` asks for and laziness off doesn't look for (its programs then panic
-/// through the runtime, as every program did before; the VIR stays the same either way).
-pub(crate) fn demanded(cx: &Ctx) -> HookSet {
+/// through the runtime, as every program did before; the VIR stays the same either way). A check
+/// by units has all of std checked too, and the panic path when the std code the program has
+/// calls `catchUnwind` (`units_catch`), as lazy std demands it: without it a panic under
+/// `catchPanic` gets no cleanup pads to unwind through and ends the process (#3948).
+pub(crate) fn demanded(cx: &mut Ctx) -> HookSet {
     #[cfg(test)]
     tests::note_demanded(cx);
     match cx.lazy.modules.is_empty() && !cx.lazy.live.units {
         true => {
             let mut all = HookSet::default();
+            let catches = cx.units && units_walk::units_catch(cx);
             let catch_only = |h: &velt_common::std_hooks::Hook| {
-                h.constructs == [Construct::CatchUnwind].as_slice()
+                !catches && h.constructs == [Construct::CatchUnwind].as_slice()
             };
             for (i, _) in HOOKS.iter().enumerate().filter(|(_, h)| !catch_only(h)) {
                 all.insert(i);
@@ -342,6 +352,7 @@ fn walk_set(cx: &mut Ctx) {
                 pending.push(d);
                 continue;
             }
+            roots::forget_own_atomic(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);
             if program_code(cx, d) {
                 constructs::note_program_code(cx, &w, start);
@@ -449,7 +460,12 @@ fn open(cx: &mut Ctx) {
     }
     class_methods::open_methods(cx);
     let live = &cx.lazy.live;
-    let now = (live.adts.len(), live.ifaces.len(), live.kinds);
+    let now = (
+        live.adts.len(),
+        live.ifaces.len(),
+        live.kinds,
+        live.ref_atomic,
+    );
     if live.opened == Some(now) {
         return;
     }
@@ -487,6 +503,7 @@ fn open_gates(cx: &mut Ctx) {
         Gate::Adt(d) => live.adts.contains(&d),
         Gate::Iface(d) => live.ifaces.contains(&d),
         Gate::Kind(bit) => live.kinds & bit != 0,
+        Gate::RefAtomic => live.ref_atomic,
     };
     let (now, still): (Vec<_>, Vec<_>) = gated
         .into_iter()
@@ -540,7 +557,10 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
             };
             cx.lazy.live.present |= bit;
             todo.extend(crate::types::contents(&kind));
-            if let TyKind::Adt(d, _) = kind {
+            if let TyKind::Adt(d, args) = kind {
+                if !cx.lazy.live.ref_atomic && roots::ref_atomic(cx, d, &args) {
+                    cx.lazy.live.ref_atomic = true;
+                }
                 adts.push(d);
             }
             continue;

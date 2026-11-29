@@ -48,6 +48,18 @@ pub const DELETED: &[&str] = &[
     "velt_rt_weakref_word",
     "velt_rt_weakref_deref",
     "velt_rt_weakref_drop",
+    // #3584: the transfer map (std/lang/hooks/transfer.velt): lowering's transfer hooks, and std's
+    // catch (std/task/unwind.velt).
+    "velt_rt_xfer_begin",
+    "velt_rt_xfer_keep_begin",
+    "velt_rt_xfer_share_begin",
+    "velt_rt_xfer_keeps",
+    "velt_rt_xfer_end",
+    "velt_rt_xfer_find",
+    "velt_rt_xfer_record",
+    "velt_rt_xfer_defer",
+    "velt_rt_xfer_suspend",
+    "velt_rt_xfer_resume",
     // #2196: velt/os's facts (std/os/sys_*.velt over the C library and Win32, the build's
     // `x64`/`arm64` condition for the architecture), which only std called.
     "velt_rt_os_platform",
@@ -69,6 +81,12 @@ pub const DELETED: &[&str] = &[
     // #2196: the generator (std/lang/random/wyrand), which only std called, so no hook replaces it.
     "velt_rt_prng_f64",
     "velt_rt_prng_range",
+    // #2816: `charCodeAt` past an ASCII string (the `string_char_code_at` hook,
+    // std/lang/string/positions.velt).
+    "velt_rt_str_char_code_at",
+    // #2816: `slice`, `substring`, `charAt` and `at` past an ASCII string (the `string_slice`
+    // hook, std/lang/string/positions.velt).
+    "velt_rt_str_slice",
     // #2196: `**` on floats (std/lang/math/pow, #1676).
     "velt_rt_pow_f64",
     // #2196: `**` on integers (std/lang/hooks/pow_int).
@@ -161,4 +179,11 @@ pub const DELETED: &[&str] = &[
     "velt_rt_fnprop_key",
     "velt_rt_fnprop_identity",
     "velt_rt_fnprop_identity_of",
+    // #2196: `console.log`'s line breaking (std/lang/hooks/inspect_layout*.velt), with the pieces
+    // a custom inspect writes and the builder's length, which only std's `%s` and `JsonValue`
+    // printing still called.
+    "velt_rt_strbuf_inspect_layout",
+    "velt_rt_strbuf_inspect_begin",
+    "velt_rt_strbuf_inspect_atom",
+    "velt_rt_strbuf_len",
 ];

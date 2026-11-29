@@ -1,0 +1,64 @@
+// An async function's loop over views of `any` (a cast of an `any[]` element to an object type,
+// in a program that has `Proxy`) whose bound is a parameter: the copy of the loop without the
+// view side (view_unswitch.rs) reads the parameter from the state, as the loop does (#4031).
+// It used to be an internal error ("local rounds may be used before it is assigned"). Also the
+// array methods that change the array, a captured bound, an async generator and a sync loop.
+// The Node twin is async_view_loop_param.mjs.
+const pp: any = new Proxy({ id: 7 }, {});
+type Item = { id: number };
+async function mutate(rounds: number, step: number): Promise<string> {
+  const objs: any[] = [{ id: 1 }, { id: 2 }, { id: 3 }];
+  const keep: Item[] = [];
+  for (let r = 0; r < rounds; r += step) {
+    keep.push(objs[r % 3] as Item);
+    if (keep.length > 4) {
+      keep.shift();
+      keep.unshift(objs[0] as Item);
+      keep.reverse();
+      keep.sort((a, b) => a.id - b.id);
+    }
+  }
+  return keep.map((k) => k.id).join(",");
+}
+function syncMutate(rounds: number): number {
+  const objs: any[] = [{ id: 5 }];
+  let t = 0;
+  for (let r = 0; r < rounds; r++) {
+    t += (objs[0] as Item).id;
+  }
+  return t;
+}
+async function* gen(rounds: number): AsyncGenerator<number> {
+  const objs: any[] = [{ id: 4 }];
+  for (let r = 0; r < rounds; r++) {
+    yield (objs[0] as Item).id + r;
+  }
+}
+async function hammer(rounds: number): Promise<number> {
+  const objs: any[] = [{ id: 1 }];
+  let t = 0;
+  for (let r = 0; r < rounds; r++) {
+    t += (objs[0] as Item).id;
+  }
+  return t;
+}
+async function main(): Promise<void> {
+  console.log(await hammer(3));
+  console.log(await mutate(10, 1), await mutate(9, 2), syncMutate(3), pp.id);
+  const bound = 3;
+  const arrow = async (): Promise<number> => {
+    const objs: any[] = [{ id: 2 }];
+    let t = 0;
+    for (let r = 0; r < bound; r++) {
+      t += (objs[0] as Item).id;
+    }
+    return t;
+  };
+  console.log(await arrow());
+  const got: number[] = [];
+  for await (const v of gen(3)) {
+    got.push(v);
+  }
+  console.log(got.join(","));
+}
+await main();

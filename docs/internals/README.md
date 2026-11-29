@@ -150,13 +150,14 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    system linker (MSVC `link.exe`, or `cc`), with the runtime library ([Linking](linking.md)).
 
 The **runtime** (`velt_rt`) is a Rust static library: memory allocation (mimalloc), strings,
-formatting, JSON, regular expressions, promise combinators, and the tokio-based I/O the standard
-library builds on (file system, sockets, timers, processes). TLS (`std/net/tls`) and HTTP are
+formatting, JSON, regular expressions, promise combinators, and velt dev's listener handover. The
+standard library does its own I/O (file system, sockets, timers, processes) on its executor's
+reactor (`std/lang/hooks/reactor_*.velt`). TLS (`std/net/tls`) and HTTP are
 written in Velt (`std/net/http`), and the database drivers are packages (`packages/sqlite`,
 `packages/postgres`, `packages/redis`). On native targets the executor that runs tasks, microtasks
 and timers is written in Velt (`std/lang/hooks/sched.velt`): lowering calls its hooks where it would
-call the runtime's executor (`crates/velt_vir/src/lower/sched.rs`), and the runtime's I/O wakes its
-tasks through a C waker. `velt_rt_wasm` is the single-threaded WebAssembly runtime, which keeps its
+call the runtime's executor (`crates/velt_vir/src/lower/sched.rs`), and the runtime's few remaining
+leaves wake its tasks through a C waker. `velt_rt_wasm` is the single-threaded WebAssembly runtime, which keeps its
 own executor.
 
 ## Crates
@@ -176,7 +177,7 @@ own executor.
 | `velt_rt_shared` | the same runtime built as a shared library, which debug builds link against |
 | `velt_rt_wasm` | the WebAssembly runtime and its JavaScript glue |
 | `velt_rt_host` | the runtime's sources built as an rlib, which hosts JIT-compiled programs in `velt dev` |
-| `velt_text` | Velt's string encoding, number formatting and database JSON, shared by the runtime and std's native libraries |
+| `velt_text` | Velt's string encoding and number formatting, for the runtime and the compiler |
 | `velt_build_cache` | the machine-wide build cache: compiled code keyed by content, bounded in size |
 | `velt_fmt` | formatter |
 | `velt_lsp` | language server |
@@ -296,8 +297,9 @@ whether it is implemented, partly implemented, accepted or proposed.
   Directories marked `.pending` (such as `tests/golden/bugs/`, known bugs) and the goldens listed
   in `crates/veltc/tests/golden_known_failing.txt` (each with its issue) are run, but their
   failures fail the run only with `VELT_GOLDEN_STRICT=1`. An entry marked `units` fails only in a
-  run by units (`VELT_UNITS=2`, the nightly's `golden-units`, #2943): there it is reported with how
-  it failed, and it fails the run once it passes, to be taken off the list. The WebAssembly goldens
+  run by units (`VELT_UNITS=2` or `1`, the nightly's `golden-units`, #2943), `units=2` or `units=1`
+  only in that mode: there it is reported with how it failed, and it fails the run once it passes,
+  to be taken off the list. The WebAssembly goldens
   (`crates/veltc/tests/wasm_goldens.rs`) run most of the M1-M4 and `lang` goldens on WebAssembly.
 - **Documentation tests**: every `ts` code block in the repository's own user-facing Markdown (the
   README, the docs of `packages/http-server` and `packages/web`) is compiled
