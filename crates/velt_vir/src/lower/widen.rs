@@ -254,7 +254,7 @@ impl FnLower<'_, '_> {
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(hit, yes, no);
             self.switch_to(yes);
-            let obj = self.downcast_value(Operand::Copy(Place::local(src)), any, true);
+            let obj = self.downcast_value(Operand::Copy(Place::local(src)), (any, c), true, false);
             let w = self.widen_error(obj, c, to);
             self.assign(Place::local(dst), Rvalue::Use(w));
             self.goto(join);
