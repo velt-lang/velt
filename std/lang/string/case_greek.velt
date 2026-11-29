@@ -4,7 +4,7 @@
 // becomes a capital `Ι` after the letter. Three things keep what the accent said:
 //
 // - an `ι` or `υ` after a vowel that had an accent (a diphthong broken by it, `"άι"`) takes a
-//   dialytika: `"ΑΪ"`;
+//   dialytika: `"ΑΪ"`, combining (U+0308 after the capital) when the accent was;
 // - a vowel with a dialytika keeps it (`Ϊ`, `Ϋ` precomposed when the letter was);
 // - `ή` on its own (the disjunctive "or": not after a cased letter, nor before one, as for the
 //   final sigma) keeps its accent: `Ή`.
@@ -31,9 +31,11 @@ const HAS_COMBINING_DIALYTIKA: u32 = 0x10000;
 const HAS_OTHER_GREEK_DIACRITIC: u32 = 0x20000;
 const HAS_EITHER_DIALYTIKA: u32 = HAS_DIALYTIKA | HAS_COMBINING_DIALYTIKA;
 
-// The state between characters.
+// The state between characters: after a cased letter; after a vowel whose accent went, precomposed
+// with it or a combining mark after it (the dialytika it adds takes the same form).
 const AFTER_CASED: u32 = 1;
-const AFTER_VOWEL_WITH_ACCENT: u32 = 2;
+const AFTER_VOWEL_WITH_PRECOMPOSED_ACCENT: u32 = 2;
+const AFTER_VOWEL_WITH_COMBINING_ACCENT: u32 = 4;
 
 /** The 21 bits in the three bytes of `t` at `at`. */
 function bits21(t: string, at: u64): u32 {
@@ -130,10 +132,13 @@ export function greekUpper(s: string): string {
     let upper = data & UPPER_MASK;
     if (
       (data & HAS_VOWEL) != 0 &&
-      (state & AFTER_VOWEL_WITH_ACCENT) != 0 &&
+      (state & (AFTER_VOWEL_WITH_PRECOMPOSED_ACCENT | AFTER_VOWEL_WITH_COMBINING_ACCENT)) != 0 &&
       (upper == 0x399 || upper == 0x3a5)
     ) {
-      data |= HAS_DIALYTIKA;
+      data |=
+        (state & AFTER_VOWEL_WITH_PRECOMPOSED_ACCENT) != 0
+          ? HAS_DIALYTIKA
+          : HAS_COMBINING_DIALYTIKA;
     }
     let ypogegrammeni: u32 = (data & HAS_YPOGEGRAMMENI) != 0 ? 1 : 0;
     const precomposedAccent = (data & HAS_ACCENT) != 0;
@@ -150,7 +155,8 @@ export function greekUpper(s: string): string {
       i += 2;
     }
     if ((data & (HAS_VOWEL | HAS_ACCENT | HAS_DIALYTIKA)) == (HAS_VOWEL | HAS_ACCENT)) {
-      next |= AFTER_VOWEL_WITH_ACCENT;
+      next |=
+        precomposedAccent ? AFTER_VOWEL_WITH_PRECOMPOSED_ACCENT : AFTER_VOWEL_WITH_COMBINING_ACCENT;
     }
     let addTonos = false;
     if (

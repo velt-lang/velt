@@ -13,6 +13,7 @@
 
 import {
   arraySetLen,
+  inline,
   arrayWithCapacity,
   strAsciiWords,
   strByteLen,
@@ -73,7 +74,11 @@ function hasLetter(s: string, n: usize, first: u8): bool {
   return false;
 }
 
-/** The ASCII `s` with its letters from `first` on in the other case. */
+/**
+ * The ASCII `s` with its letters from `first` on in the other case, inlined wherever it is called:
+ * with the callers `toLocaleUpperCase` adds, LLVM kept it out of a loop calling `toUpperCase`.
+ */
+@inline("always")
 function withCase(s: string, first: u8): string {
   const n = strByteLen(s);
   if (!hasLetter(s, n, first)) {
@@ -103,6 +108,22 @@ function withCase(s: string, first: u8): string {
   let out = "";
   velt_rt_strbuf_finish(buf, out);
   return out;
+}
+
+/**
+ * `toUpperCase` and `toLowerCase` inlined where they are called: `toLocaleUpperCase()` and
+ * `toLocaleLowerCase()` without locales (std/lang/string/case_locale.velt), which a loop then
+ * runs as fast as one calling `toUpperCase()`.
+ */
+@inline("always")
+export function upperInline(s: string): string {
+  return strLen(s) == strByteLen(s) ? withCase(s, 0x61) : upperWide(s);
+}
+
+/** As [`upperInline`], for `toLowerCase`. */
+@inline("always")
+export function lowerInline(s: string): string {
+  return strLen(s) == strByteLen(s) ? withCase(s, 0x41) : lowerWide(s);
 }
 
 /** `s.toUpperCase()`. */

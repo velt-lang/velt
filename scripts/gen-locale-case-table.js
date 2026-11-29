@@ -122,7 +122,11 @@ exports.main = function main({ NODE_MAJOR, ICU, UNICODE }) {
         } catch {
           continue;
         }
-        if (LANGS.includes(to)) aliases.push(`${tag}-${to}`);
+        if (LANGS.includes(to)) {
+          // locale_tag.velt reads a two-letter language as it is, without the aliases.
+          if (tag.length === 2) throw new Error(`a two-letter alias: ${tag} is ${to}`);
+          aliases.push(`${tag}-${to}`);
+        }
       }
     }
   }

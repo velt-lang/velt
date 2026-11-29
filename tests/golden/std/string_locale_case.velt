@@ -98,6 +98,16 @@ function greek(): void {
     "ϒ\u0301",
     "Ω\u0301",
     "άλφα βήτα γάμμα",
+    // A diphthong broken by an accent: the dialytika added takes the accent's form.
+    "άι",
+    "άυ",
+    "Άϊ",
+    "ᾶι",
+    "α\u0301ι",
+    "α\u0301υ",
+    "α\u0301ϊ",
+    "ά\u0308ι",
+    "έι ήυ όι",
   ]) {
     both("el", s);
   }
@@ -132,6 +142,12 @@ function others(): void {
     "tr-t-en",
     "en-t-tr",
     "tr-Latn-TR-u-nu-latn",
+    "tr-u-co",
+    "tr-u-attr-co-trad",
+    "tr-u-1ab",
+    "tr-t-en-latn-us-h0-hybrid",
+    "tr-t-es-419",
+    "tr-t-h0-abc-def",
   ]) {
     console.log(
       tag,
@@ -165,6 +181,23 @@ function errors(): void {
     "tr-a-bc-a-de",
     "tr-x-abcdefghi",
     "tr-u-abc-defghijkl",
+    "abcdefghi",
+    // The grammar of the `u` and `t` extensions.
+    "tr-u-a1",
+    "lt-U-a1-phonebk",
+    "tr-U-12-1234-12",
+    "az-U-419-12",
+    "tr-U-AZ-12-co-aa",
+    "lt-1234-U-m0",
+    "az-el-U-tur-a1",
+    "tr-t-12",
+    "tr-t-d0",
+    "az-t-true-1901",
+    "az-t-polyton-k0",
+    "el-1994-t-1a",
+    "el-t-latn-u-TR",
+    "el-true-t-en-s0-tr",
+    "en-t-h0-el-ca",
   ]) {
     try {
       console.log("no error", "i".toLocaleUpperCase(tag));

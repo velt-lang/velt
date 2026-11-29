@@ -51,6 +51,8 @@ function greek() {
     "άλφα", "Άλφα", "ή", "ή ή", "αή", "ή α", "ή\u0300", "η\u0301", "άι", "άυ", "αϊ", "ΐ", "ΰ",
     "ᾳ", "ᾼ", "ᾷ", "ᾳ\u0345", "ἀ\u0345", "ἄλφα", "ὤ", "ϊ\u0301", "α\u0308\u0301", "ευ\u0301", "Ͱ\u0301",
     "ϐ\u0301", "ϒ\u0301", "Ω\u0301", "άλφα βήτα γάμμα",
+    // A diphthong broken by an accent: the dialytika added takes the accent's form.
+    "άι", "άυ", "Άϊ", "ᾶι", "α\u0301ι", "α\u0301υ", "α\u0301ϊ", "ά\u0308ι", "έι ήυ όι",
   ]) {
     both("el", s);
   }
@@ -66,6 +68,7 @@ function others() {
   for (const tag of [
     "TR", "tr-TR", "tur", "aze", "azj", "AZ-Latn-AZ", "az-Cyrl", "lit", "LT-lt", "gre", "ell",
     "tr-u-co-trad", "tr-x-private", "tr-1901", "tr-t-en", "en-t-tr", "tr-Latn-TR-u-nu-latn",
+    "tr-u-co", "tr-u-attr-co-trad", "tr-u-1ab", "tr-t-en-latn-us-h0-hybrid", "tr-t-es-419", "tr-t-h0-abc-def",
   ]) {
     console.log(tag, "i".toLocaleUpperCase(tag), "I".toLocaleLowerCase(tag),
       "i\u0307".toLocaleUpperCase(tag), "ά".toLocaleUpperCase(tag));
@@ -77,6 +80,11 @@ function errors() {
     "", "tr_TR", "x-tr", "i-klingon", "root", "trtr", "-tr", "tr--tr", "tr-tr-tr", "en-gb-oed",
     "tr-\u00e4", "tr-", "tr-u", "tr-u-a", "tr-x", "ab-c", "TR-1901-1901", "tr-a-bc-a-de",
     "tr-x-abcdefghi", "tr-u-abc-defghijkl",
+    "abcdefghi",
+    // The grammar of the `u` and `t` extensions.
+    "tr-u-a1", "lt-U-a1-phonebk", "tr-U-12-1234-12", "az-U-419-12", "tr-U-AZ-12-co-aa", "lt-1234-U-m0",
+    "az-el-U-tur-a1", "tr-t-12", "tr-t-d0", "az-t-true-1901", "az-t-polyton-k0", "el-1994-t-1a",
+    "el-t-latn-u-TR", "el-true-t-en-s0-tr", "en-t-h0-el-ca",
   ]) {
     try {
       console.log("no error", "i".toLocaleUpperCase(tag));

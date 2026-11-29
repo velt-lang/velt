@@ -3,41 +3,50 @@
 // which are not in every program. `locales` is a string, an array whose first element is one, or
 // anything else, which Node reads as no locales (a number, `undefined`). As the other methods
 // called through `any`, a hook doesn't throw: Node's RangeError or TypeError is a panic with the
-// same text.
+// same text, found before any mapping.
 
 import { anyArg } from "./any_methods";
-import { localeLower, localeUpper } from "velt/lang/string/case_locale";
+import { anyString } from "./any_text";
+import { lowerIn, upperIn } from "velt/lang/string/case_locale";
+import { CASE_DEFAULT, TAG_INCORRECT, tagCode, tagError } from "velt/lang/string/locale_tag";
 
-/** The first of `locales` (`args[0]`) as a tag, or `undefined` for none. */
-function tagOf(args: any[]): string | undefined {
-  const l = anyArg(args, 0);
+/** The first of the locales `l` as a tag, or `undefined` for none. */
+function tagOf(l: any): string | undefined {
+  if (l === null) {
+    panic("TypeError: Cannot convert undefined or null to object");
+  }
   if (typeof l === "string") {
-    return l;
+    return anyString(l, "");
   }
   if (Array.isArray(l) && l.length > 0) {
     const first = l[0];
     if (typeof first === "string") {
-      return first;
+      return anyString(first, "");
     }
     panic("TypeError: Language ID should be string or object.");
   }
   return undefined;
 }
 
-export function anyStr_toLocaleUpperCase(s: string, args: any[]): any {
-  const tag = tagOf(args);
-  try {
-    return localeUpper(s, tag);
-  } catch (e) {
-    panic(String(e));
+/**
+ * The case language of the tag `tag` (none: the default); a tag Node refuses is a panic with its
+ * RangeError, before any mapping, so the hooks throw nothing.
+ */
+function languageOf(tag: string | undefined): u32 {
+  if (tag === undefined) {
+    return CASE_DEFAULT;
   }
+  const code = tagCode(tag);
+  if (code >= TAG_INCORRECT) {
+    panic(`RangeError: ${tagError(code, tag)}`);
+  }
+  return code;
+}
+
+export function anyStr_toLocaleUpperCase(s: string, args: any[]): any {
+  return upperIn(s, languageOf(tagOf(anyArg(args, 0))));
 }
 
 export function anyStr_toLocaleLowerCase(s: string, args: any[]): any {
-  const tag = tagOf(args);
-  try {
-    return localeLower(s, tag);
-  } catch (e) {
-    panic(String(e));
-  }
+  return lowerIn(s, languageOf(tagOf(anyArg(args, 0))));
 }
