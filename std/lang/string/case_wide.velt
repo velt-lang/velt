@@ -100,7 +100,7 @@ function special(c: u32, table: string, count: u64): u64 {
 }
 
 /** The character of `s` whose sequence, not ASCII, starts with `lead` at `i`. */
-function decode(s: string, i: usize, lead: u32): u32 {
+export function decode(s: string, i: usize, lead: u32): u32 {
   if (lead < 0xe0) {
     return ((lead & 0x1f) << 6) | ((strByteAt(s, (i + 1) as u64) & 0x3f) as u32);
   }
@@ -108,7 +108,7 @@ function decode(s: string, i: usize, lead: u32): u32 {
 }
 
 /** How many bytes the character `c` takes. */
-function width(c: u32): usize {
+export function width(c: u32): usize {
   if (c < 0x80) {
     return 1;
   }
@@ -142,7 +142,7 @@ function asciiIgnored(c: u32): u32 {
 }
 
 /** The kind of `c` (`CASE_KINDS`): 1 for cased, 2 for ignored by case, 0 for neither. */
-function caseKind(c: u32): u32 {
+export function caseKind(c: u32): u32 {
   if (c < 0x80) {
     const letter = c | 0x20;
     return letter >= 0x61 && letter <= 0x7a ? 1 : asciiIgnored(c);
@@ -296,6 +296,47 @@ function mapWide(s: string, upper: bool, first: u8): string {
   let out = "";
   velt_rt_strbuf_finish(buf, out);
   return out;
+}
+
+/** Appends the bytes of character `c` to `out`. */
+export function pushChar(out: u8[], c: u32): void {
+  const bytes = encoded(c);
+  const w = width(c);
+  for (let k: usize = 0; k < w; k++) {
+    out.push(((bytes >> ((8 * k) as u32)) & 0xff) as u8);
+  }
+}
+
+/**
+ * Appends to `out` the character `c` of `s` (`n` bytes), at byte `here`, as `toUpperCase` (`upper`)
+ * or `toLowerCase` maps it: the language-sensitive mappings' (std/lang/string/case_locale.velt) way
+ * to the others, one character at a time.
+ */
+export function pushMapped(out: u8[], c: u32, upper: bool, s: string, n: usize, here: usize): void {
+  if (c < 0x80) {
+    const first: u32 = upper ? 0x61 : 0x41;
+    pushChar(out, c >= first && c < first + 26 ? c ^ 0x20 : c);
+    return;
+  }
+  const k = classOf(c, upper);
+  if (k == SPECIAL) {
+    const table = upper ? UPPER_SPECIAL : LOWER_SPECIAL;
+    const from = special(c, table, upper ? UPPER_SPECIALS : LOWER_SPECIALS);
+    for (let j: u64 = 0; j < 9; j += 3) {
+      const to = bits21(table, from + j);
+      if (to == 0) {
+        break;
+      }
+      pushChar(out, to);
+    }
+  } else if (k != 0) {
+    pushChar(
+      out,
+      !upper && c == SIGMA && isFinalSigma(s, n, here) ? FINAL_SIGMA : c + delta(k, upper),
+    );
+  } else {
+    pushChar(out, c);
+  }
 }
 
 /** `s.toUpperCase()` for an `s` that is not ASCII. */
