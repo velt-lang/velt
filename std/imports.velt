@@ -72,6 +72,14 @@ export const imports: Imports = {
     wasi: "./lang/hooks/clock_wasi.velt",
     js: "./lang/hooks/clock_js.velt",
   },
+  // The lowest address of this thread's stack (std/lang/hooks/stack.velt), for the deep walks'
+  // checks: the thread's attributes on Linux and macOS, its limits on Windows; elsewhere not known.
+  "#stack-bounds": {
+    darwin: "./lang/hooks/stack_darwin.velt",
+    linux: "./lang/hooks/stack_linux.velt",
+    win32: "./lang/hooks/stack_win32.velt",
+    default: "./lang/hooks/stack_none.velt",
+  },
   // The transfer map's memory (lang/hooks/transfer.velt): the C library's; the browser's allocator.
   "#xfer-mem": { js: "./lang/hooks/xfer_mem_js.velt", default: "./lang/hooks/xfer_mem_c.velt" },
   // The C library calls of the weak core (std/lang/hooks/weak_mem.velt), apart from the

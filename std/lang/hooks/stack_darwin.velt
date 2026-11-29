@@ -1,0 +1,26 @@
+// velt/lang/hooks (internal): `#stack-bounds` on macOS: the lowest address of this thread's stack,
+// from its start (the highest address, `pthread_get_stackaddr_np`) and size
+// (`pthread_get_stacksize_np`: the main thread's from its `RLIMIT_STACK`, a thread std started the
+// size it was created with).
+
+import { Ptr } from "velt/ffi/ptr";
+import * as m from "./mem_raw";
+
+// `pthread_t` is a pointer on macOS.
+declare c("c") function pthread_self$stack(): Ptr<u8> | null;
+declare c("c") function pthread_get_stackaddr_np(thread: Ptr<u8> | null): Ptr<u8> | null;
+declare c("c") function pthread_get_stacksize_np(thread: Ptr<u8> | null): usize;
+
+/** Whether this platform says where a thread's stack ends. */
+export const STACK_BOUNDS: bool = true;
+
+/** The lowest address of this thread's stack; 0 when not known. */
+export function stackLowest(): usize {
+  // SAFETY: `pthread_self` has no precondition, and the two others take the thread it returned.
+  unsafe {
+    const t = pthread_self$stack();
+    const top = m.addr(pthread_get_stackaddr_np(t));
+    const size = pthread_get_stacksize_np(t);
+    return top > size ? top - size : 0;
+  }
+}
