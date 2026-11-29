@@ -231,7 +231,7 @@ impl FnCx<'_, '_> {
     /// throw (`throws::any_calls`), the arrow or function expression calls something (a read
     /// through `any` throws nothing there; a named comparator is found by
     /// [`Self::typed_sort_name`]). Any other comparator sorts as before, at its cost.
-    fn may_throw(&self, cmp: &ast::Expr) -> bool {
+    fn may_throw(&mut self, cmp: &ast::Expr) -> bool {
         use velt_syntax::visit::{walk_expr, Visit};
         struct Seen {
             throws: bool,
