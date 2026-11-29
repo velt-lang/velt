@@ -258,11 +258,19 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
         }
     }
     if dead || !saved || cx.fn_sites.grew || cx.fn_sites.is_last() {
-        cx.fn_sites.grew = true;
-        crate::timings::mark(match dead {
-            true => "mark: any_calls checked again (a type committed without)",
-            false => "mark: any_calls checked again",
+        let s = &cx.fn_sites;
+        crate::timings::mark(if dead {
+            "mark: any_calls checked again (a type committed without)"
+        } else if s.grew {
+            "mark: any_calls checked again (another round anyway)"
+        } else if s.use_vars && !s.vars.is_empty() {
+            "mark: any_calls checked again (error-set variables)"
+        } else if cx.units {
+            "mark: any_calls checked again (by units)"
+        } else {
+            "mark: any_calls checked again (the last round)"
         });
+        cx.fn_sites.grew = true;
         return false;
     }
     cx.fn_sites.any_now.flagged = true;
