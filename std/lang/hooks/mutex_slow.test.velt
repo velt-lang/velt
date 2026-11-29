@@ -1,9 +1,18 @@
 // velt/lang/hooks (tests): a `Mutex`'s waiting (mutex_slow.velt), run by `velt test std/`: the lock
-// word an unlock with sleepers leaves, and threads that contend for a lock.
+// word an unlock with sleepers leaves, a park on a word that changed, and threads that contend
+// for a lock.
 import { describe, expect, it } from "velt/test";
-import { addressLoad, addressStore, rawAlloc, rawFree } from "velt/lang/intrinsics";
+import {
+  addressAtomicLoad,
+  addressLoad,
+  addressStore,
+  rawAlloc,
+  rawFree,
+} from "velt/lang/intrinsics";
 import { mutexLock, mutexUnlock } from "velt/lang/hooks/mutex";
 import { mutexLockSlow, mutexUnlockSlow } from "velt/lang/hooks/mutex_slow";
+import { bucketOf, lock, park, unlock } from "velt/lang/hooks/park_table";
+import { workerCount } from "velt/task";
 
 const LOCKED: u64 = 1;
 const PARKED: u64 = 2;
@@ -42,6 +51,18 @@ describe("the lock word", () => {
     };
     expect(after(0, both)).toBe(0);
   });
+
+  it("is not parked on once an unlock changed it", () => {
+    // The unlock came between the lock's look and its park: the park sees the word changed and
+    // returns at once; a park that slept would wait for a wake nobody sends.
+    let token: u32 = 9;
+    expect(
+      after(LOCKED, (p) => {
+        token = park(p, LOCKED | PARKED);
+      }),
+    ).toBe(LOCKED);
+    expect(token).toBe(0);
+  });
 });
 
 class Count {
@@ -67,6 +88,40 @@ async function add(m: shared<Mutex<Count>>, rounds: i64, pauses: i64): Promise<i
   }
   return seen;
 }
+
+/** Takes and releases bucket `b`'s lock, from another thread. */
+async function takeBucket(b: usize): Promise<i64> {
+  lock(b);
+  unlock(b);
+  return 1;
+}
+
+/** Bucket `b`'s lock word. */
+function bucketWord(b: usize): u32 {
+  // SAFETY: the bucket's lock word, in the table, which is never freed.
+  return unsafe { addressAtomicLoad<u32>(b, "relaxed") };
+}
+
+describe("a bucket of parked threads", () => {
+  it("wakes the thread asleep on its lock when it is unlocked", async () => {
+    if (workerCount() < 2) {
+      return;
+    }
+    const key = rawAlloc(8);
+    const b = bucketOf(key);
+    lock(b);
+    const t = spawn(takeBucket(b));
+    // Until the other thread sleeps on the lock (2: held, slept on), or 5 s.
+    const start = performance.now();
+    while (bucketWord(b) !== 2 && performance.now() - start < 5000) {}
+    unlock(b);
+    expect(await t).toBe(1);
+    // SAFETY: `key` holds 8 bytes, this test's.
+    unsafe {
+      rawFree(key, 8);
+    }
+  });
+});
 
 describe("threads that contend", () => {
   it("take the lock one at a time", async () => {
