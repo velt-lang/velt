@@ -192,4 +192,9 @@ pub const DELETED: &[&str] = &[
     "velt_rt_strbuf_inspect_begin",
     "velt_rt_strbuf_inspect_atom",
     "velt_rt_strbuf_len",
+    // #2196: the command-line arguments and Node's `process.argv`, std's
+    // (std/process/args_read.velt, each OS's reader in `#args-sys`), with the runtime's capture of
+    // `main`'s `argv`.
+    "velt_rt_process_args",
+    "velt_rt_process_node_argv",
 ];
