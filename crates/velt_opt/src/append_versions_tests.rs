@@ -1,0 +1,175 @@
+//! Unit tests for copying the loops around appends, on hand-built VIR run in the interpreter
+//! before and after the pass.
+
+use super::*;
+use crate::interp::{Arg, Interp, RecordingHost};
+use crate::testkit::builder::*;
+use crate::testkit::validate::assert_valid;
+use velt_vir::vir::{BinOp, FuncId, Local, Operand, Program, Rvalue, Ty};
+
+/// `_Garray_append_t(v)`: reports `v` through the extern `note`, so a run's appends show.
+fn append_fn(pb: &mut ProgramBuilder) -> FuncId {
+    let note = pb.ext("note", &[Ty::U64], Ty::Unit, false);
+    let sym = format!("{}t", velt_vir::ARRAY_APPEND_PREFIX);
+    let mut fb = FuncBuilder::internal(&sym, &[Ty::U64], Ty::Unit);
+    let b = fb.block();
+    let next = fb.call(b, Callee::Extern(note), vec![copy_local(fb.param(0))], None);
+    fb.ret(next, Operand::Const(velt_vir::vir::Const::Unit, Ty::Unit));
+    pb.add(fb.finish())
+}
+
+/// `main(n, m, inner)`: `for i < n { if i % m == 0 { append(i) } if i % m == 1 { append(i +
+/// 1000) } s = s * 3 + i; for j < inner { s += j } }`, returning `s`. With `outer`, all of it runs `n` times in a loop around it (the
+/// index `k * n + i` deciding the appends), with `s ^= k` after each run of the middle loop.
+/// Returns the program and the middle loop's head.
+fn program(outer: bool) -> (Program, usize) {
+    let mut pb = ProgramBuilder::new();
+    let append = append_fn(&mut pb);
+    let u = Ty::U64;
+    let mut fb = FuncBuilder::export("main", &[u, u, u], u);
+    let (n, m, inner) = (fb.param(0), fb.param(1), fb.param(2));
+    let [i, j, k, s, x, r] = [(); 6].map(|_| fb.local(u));
+    let c = fb.local(Ty::Bool);
+    let [b0, oh, ob, head, body, app, mid, app2, join, ih, ib, latch, olatch, exit] =
+        [(); 14].map(|_| fb.block());
+    let add = |a: Local, b: Operand| bin(BinOp::Add, copy_local(a), b);
+    fb.assign(b0, s, Rvalue::Use(int(0, u)));
+    fb.assign(b0, k, Rvalue::Use(int(0, u)));
+    fb.goto(b0, if outer { oh } else { ob });
+    // The outer loop (only with `outer`).
+    fb.assign(oh, c, bin(BinOp::Lt, copy_local(k), copy_local(n)));
+    fb.branch(oh, c, ob, exit);
+    fb.assign(ob, i, Rvalue::Use(int(0, u)));
+    fb.goto(ob, head);
+    fb.assign(head, c, bin(BinOp::Lt, copy_local(i), copy_local(n)));
+    fb.branch(head, c, body, if outer { olatch } else { exit });
+    fb.assign(body, x, bin(BinOp::Mul, copy_local(k), copy_local(n)));
+    fb.assign(body, x, add(x, copy_local(i)));
+    fb.assign(body, r, bin(BinOp::Rem, copy_local(x), copy_local(m)));
+    fb.assign(body, c, bin(BinOp::Eq, copy_local(r), int(0, u)));
+    fb.branch(body, c, app, mid);
+    let after = fb.call(app, Callee::Func(append), vec![copy_local(x)], None);
+    fb.goto(after, mid);
+    fb.assign(mid, c, bin(BinOp::Eq, copy_local(r), int(1, u)));
+    fb.branch(mid, c, app2, join);
+    fb.assign(app2, x, add(x, int(1000, u)));
+    let after = fb.call(app2, Callee::Func(append), vec![copy_local(x)], None);
+    fb.goto(after, join);
+    fb.assign(join, s, bin(BinOp::Mul, copy_local(s), int(3, u)));
+    fb.assign(join, s, add(s, copy_local(i)));
+    fb.assign(join, j, Rvalue::Use(int(0, u)));
+    fb.goto(join, ih);
+    fb.assign(ih, c, bin(BinOp::Lt, copy_local(j), copy_local(inner)));
+    fb.branch(ih, c, ib, latch);
+    fb.assign(ib, s, add(s, copy_local(j)));
+    fb.assign(ib, j, add(j, int(1, u)));
+    fb.goto(ib, ih);
+    fb.assign(latch, i, add(i, int(1, u)));
+    fb.goto(latch, head);
+    fb.assign(olatch, s, bin(BinOp::BitXor, copy_local(s), copy_local(k)));
+    fb.assign(olatch, k, add(k, int(1, u)));
+    fb.goto(olatch, oh);
+    fb.ret(exit, copy_local(s));
+    pb.add(fb.finish());
+    (pb.finish(), head.0 as usize)
+}
+
+/// `main`'s result and the values its appends reported.
+fn run_main(p: &Program, args: [u64; 3]) -> (u64, Vec<u64>) {
+    let mut interp = Interp::new(p, RecordingHost::default());
+    let s = interp.call_symbol("main", &args).expect("main runs");
+    let notes = (interp.host.calls.iter())
+        .map(|c| match c.args[..] {
+            [Arg::Bits(v)] => v,
+            _ => panic!("note takes one number"),
+        })
+        .collect();
+    (s, notes)
+}
+
+/// Run the pass on `main`; returns whether it changed it.
+fn optimize(p: &mut Program) -> bool {
+    let appends = appends(&p.funcs);
+    let main = p.funcs.len() - 1;
+    let changed = run(&appends, &mut p.funcs[main]);
+    assert_valid(p);
+    changed
+}
+
+/// The calls in the natural loop of `main` whose head is `head`, which must still be one.
+fn calls_in_loop(p: &Program, head: usize) -> usize {
+    let f = p.funcs.last().expect("main");
+    let preds = predecessors(f);
+    let doms = Dominators::new(f, &preds);
+    let loops = natural_loops(f, &preds, &doms).expect("the loops stay natural");
+    let lp = (loops.iter().find(|l| l.head == head)).expect("the loop is still one");
+    (f.blocks.iter().enumerate())
+        .filter(|(b, block)| lp.body[*b] && matches!(block.term, Terminator::Call { .. }))
+        .count()
+}
+
+const RUNS: [[u64; 3]; 7] = [
+    [0, 1, 2],
+    [5, 1, 0],
+    [5, 1, 3],
+    [7, 3, 2],
+    [9, 4, 1],
+    [6, 100, 2],
+    [4, 2, 4],
+];
+
+#[test]
+fn an_append_in_a_loop_leaves_the_loop_and_the_run_is_the_same() {
+    for outer in [false, true] {
+        let (mut p, head) = program(outer);
+        let before: Vec<_> = RUNS.iter().map(|&a| run_main(&p, a)).collect();
+        assert_eq!(
+            calls_in_loop(&p, head),
+            2,
+            "the appends are in the loop at first"
+        );
+        assert!(optimize(&mut p));
+        assert_eq!(calls_in_loop(&p, head), 0, "outer: {outer}");
+        let calls = count_calls(p.funcs.last().expect("main"));
+        assert_eq!(
+            calls, 4,
+            "the appends are left in the copies (outer: {outer})"
+        );
+        for (args, before) in RUNS.iter().zip(before) {
+            assert_eq!(run_main(&p, *args), before, "{args:?} (outer: {outer})");
+        }
+    }
+}
+
+#[test]
+fn appends_every_iteration_and_never() {
+    // Every iteration appends (m = 1), or only the first two do (m past n * n).
+    let (mut p, _) = program(true);
+    let runs = [[8, 1, 2], [8, 65, 2], [3, 1, 5]];
+    let before: Vec<_> = runs.iter().map(|&a| run_main(&p, a)).collect();
+    assert!(optimize(&mut p));
+    for (args, before) in runs.iter().zip(before) {
+        assert_eq!(run_main(&p, *args), before, "{args:?}");
+    }
+    assert_eq!(run_main(&p, [3, 1, 0]).1, (0..9).collect::<Vec<_>>());
+    assert_eq!(run_main(&p, [8, 65, 2]).1, vec![0, 1001]);
+}
+
+#[test]
+fn a_function_without_appends_in_loops_is_left_alone() {
+    let mut pb = ProgramBuilder::new();
+    let append = append_fn(&mut pb);
+    let mut fb = FuncBuilder::export("main", &[Ty::U64, Ty::U64, Ty::U64], Ty::U64);
+    let b = fb.block();
+    let next = fb.call(b, Callee::Func(append), vec![copy_local(fb.param(0))], None);
+    fb.ret(next, copy_local(fb.param(1)));
+    pb.add(fb.finish());
+    let mut p = pb.finish();
+    let before = format!("{:?}", p.funcs);
+    assert!(!optimize(&mut p), "an append outside every loop stays");
+    assert_eq!(format!("{:?}", p.funcs), before);
+    let (mut p, _) = program(false);
+    let none = vec![false; p.funcs.len()];
+    let main = p.funcs.len() - 1;
+    assert!(!run(&none, &mut p.funcs[main]), "no function is an append");
+}
