@@ -13,6 +13,11 @@ async function settlesLater(i) { const r = await Promise.allSettled([later(), la
 async function settlesShared(i) { const s = later(); const r = await Promise.allSettled([one(s), one(s)]); return r.length + i; }
 let held = 0;
 let allHeld = () => {};
+async function racing() { return await Promise.race([later(), later()]); }
+async function anyOf() { return await Promise.any([later(), one(never())]); }
+async function racesRaces() { return await Promise.race([racing(), one(never())]); }
+async function anyAnys() { return await Promise.any([anyOf(), anyOf()]); }
+async function settlesJoins(i) { const r = await Promise.allSettled([racing(), racesRaces()]); const s = await Promise.allSettled([anyOf(), anyAnys()]); return r.length + s.length + i; }
 async function holder(p) { try { await timeout(p, 5); } catch (e) { console.log("timed out"); } held += 1; if (held === 3) allHeld(); }
 async function handsOn(i) {
   const ps = [never()];
@@ -23,7 +28,7 @@ async function handsOn(i) {
   return r.length + i;
 }
 async function main() {
-  for (let i = 0; i < 100; i++) { void settles(i); void settlesLater(i); void settlesShared(i); }
+  for (let i = 0; i < 100; i++) { void settles(i); void settlesLater(i); void settlesShared(i); void settlesJoins(i); }
   const holdersDone = new Promise((res) => { allHeld = res; });
   for (let i = 0; i < 3; i++) void handsOn(i);
   await holdersDone;

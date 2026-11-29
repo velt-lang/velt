@@ -16,7 +16,6 @@
 // another; sched_lock.velt says when); wakes happen after the lock is given back.
 
 import { inline, noInline } from "velt/lang/intrinsics";
-import * as jd from "./sched_join_dead";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
 import * as lk from "./sched_lock";
@@ -247,13 +246,7 @@ function settleNow(task: usize, n: usize): void {
   nd.run(task, n, false, 1);
   m.st(e + t.E_ADOPTING, adopting);
   m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) - 1);
-  // A child of a join that only the join's record may have been waiting for
-  // (sched_join_dead.velt).
-  if (jd.spawned(task) && jd.lone(n)) {
-    jd.release(n);
-  } else {
-    nd.release(n);
-  }
+  nd.release(n);
 }
 
 /**

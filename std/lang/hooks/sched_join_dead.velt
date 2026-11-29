@@ -21,11 +21,12 @@
 //
 // Looked at when a poll of the join ends pending (`quiet`), when a run of a child of its own
 // leaves it suspended with the join's record as its awaiter (`ranKid`: woken, a microtask's, a
-// timer's turn, a `resolve`'s: sched_run.velt, sched_fire.velt, sched_latch.velt), when a join
-// its awaiter waits in gives up its waker (`check`: joins over joins), and when a hub holding a
-// clone of its records is listed (`heldIn`): each may have taken away the last thing that could
-// wake it. The end of a run of a shared promise lists its hub, as a wait of its holders would
-// (`after`): its holders, a join's children say, may have waited before it had no waker left.
+// timer's turn: sched_run.velt, sched_fire.velt; a `resolve` runs only a `new Promise`'s function
+// in place, which finishes there: sched_latch.velt `settleNow`), when a join its awaiter waits
+// in gives up its waker (`check`: joins over joins), and when a hub holding a clone of its
+// records is listed (`heldIn`): each may have taken away the last thing that could wake it. The
+// end of a run of a shared promise lists its hub, as a wait of its holders would (`after`): its
+// holders, a join's children say, may have waited before it had no waker left.
 
 import { fnAddress, inline, noInline } from "velt/lang/intrinsics";
 import * as all from "./sched_all";
@@ -138,12 +139,13 @@ export function check(j: usize): void {
   }
   const a = m.swap(j + all.J_WAKER, 0);
   // The awaiter may be a promise of the task that this waker was the last one of, itself waiting
-  // in a join (an outer `Promise.all` over functions that each await one): that one is looked at
-  // next. Still referenced by its owner and its task, it outlives the drop.
+  // in a join (an outer `Promise.all` over functions that each await one) or shared (the inputs of
+  // `Promise.allSettled` are): that one is looked at next, as at the end of a run of it (`after`).
+  // Still referenced by its owner and its task, it outlives the drop.
   const outer = a !== 0 && m.ld(a) === t.main() + t.E_NODE_VT && m.load(a + nd.N_REFS) >= 3;
   all.dropAwaiter(j, a);
   if (outer) {
-    waited(a);
+    after(a);
   }
 }
 
@@ -209,8 +211,9 @@ function ranKid(n: usize): bool {
 }
 
 /**
- * Started node `n` lost a waker: a join it awaits gave up its waker (`check`), or its run is over
- * (`after`). When its awaiter is a join's record, that join may be one nothing can wake now.
+ * Started node `n` lost a waker: its run is over (`after`), or it was listed waiting in a hub
+ * (sched_share_listed.velt `waiting`). When its awaiter is a join's record, that join may be one
+ * nothing can wake now.
  */
 export function waited(n: usize): void {
   const w = m.load(n + aw.N_AWAITER);
@@ -226,8 +229,12 @@ export function waited(n: usize): void {
  */
 @noInline
 function after(n: usize): void {
-  if ((m.load32(n + nd.N_FLAGS) & sh.HUB_HERE) !== 0) {
-    ls.relist(m.ld(n + sh.N_HUB));
+  const fl = m.load32(n + nd.N_FLAGS);
+  if ((fl & sh.HUB_HERE) !== 0) {
+    // sched_share_listed.velt `relist`, written out: a join's look may come back here.
+    if ((fl & lt.LISTED) === 0 && m.load(n + nd.N_REFS) === 2) {
+      ls.relistSlow(n);
+    }
     return;
   }
   waited(n);

@@ -213,8 +213,9 @@ export function relist(h: usize): void {
   relistSlow(n);
 }
 
+/** `relist`'s node `n` (shared here, not listed, its hub's and its task's references only). */
 @noInline
-function relistSlow(n: usize): void {
+export function relistSlow(n: usize): void {
   const task = m.ld(n + nd.N_TASK);
   const e = t.here();
   if (e !== 0 && m.ld(e + t.E_CURRENT) === task) {

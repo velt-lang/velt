@@ -4,7 +4,8 @@
 // children wait in those promises' hubs, and are listed with them as promises nothing can wake
 // (std/lang/hooks/sched_share_listed.velt): at the join's first poll, once an input that slept
 // first waits for good (`settlesLater`), and through an input shared itself, waiting in the hub of
-// one it awaits (`settlesShared`). In the second part a copy of the promise is handed to another
+// one it awaits (`settlesShared`), or through inputs that wait in races and anys over such
+// promises themselves (`settlesJoins`). In the second part a copy of the promise is handed to another
 // task while it is listed, which waits on it with a timeout and drops it: the children count as
 // woken by it meanwhile, and as dead once more after the drop.
 import { timeout } from "velt/task";
@@ -38,6 +39,28 @@ async function settlesShared(i: number): Promise<number> {
   return r.length + i;
 }
 
+async function racing(): Promise<number> {
+  return await Promise.race([later(), later()]);
+}
+
+async function anyOf(): Promise<number> {
+  return await Promise.any([later(), one(never())]);
+}
+
+async function racesRaces(): Promise<number> {
+  return await Promise.race([racing(), one(never())]);
+}
+
+async function anyAnys(): Promise<number> throws AggregateError {
+  return await Promise.any([anyOf(), anyOf()]);
+}
+
+async function settlesJoins(i: number): Promise<number> {
+  const r = await Promise.allSettled([racing(), racesRaces()]);
+  const s = await Promise.allSettled([anyOf(), anyAnys()]);
+  return r.length + s.length + i;
+}
+
 let held = 0;
 let allHeld: () => void = () => {};
 
@@ -67,6 +90,7 @@ async function main(): Promise<void> {
     void spawn(settles(i));
     void spawn(settlesLater(i));
     void spawn(settlesShared(i));
+    void spawn(settlesJoins(i));
   }
   const holdersDone = new Promise<void>((res) => {
     allHeld = res;
