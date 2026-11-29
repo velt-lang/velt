@@ -45,6 +45,134 @@ impl FnCx<'_, '_> {
         Ok(self.intrinsic(hir::Intrinsic::AnyTo, vec![boxed], exp, span))
     }
 
+    /// The primitive bounding type parameter `t` (`f64` for `T extends number` and `T extends 1 |
+    /// 2`, `string` for `T extends "a" | "b"`, `i64` for `T extends i64`), unless `t` also has
+    /// interface bounds.
+    pub(crate) fn primitive_bound(&mut self, t: TyId) -> Option<TyId> {
+        let TyKind::Param(p) = *self.cx.ty.kind(t) else {
+            return None;
+        };
+        if self.bounds.get(p as usize).is_some_and(|b| !b.is_empty()) {
+            return None;
+        }
+        // Down a chain of bounds (`B extends A`, `A extends number`) to its end: a circular one
+        // (`A extends B`, `B extends A`) has none.
+        let mut seen = vec![p];
+        let mut c = self.cx.constraint_of(p)?;
+        while let TyKind::Param(q) = *self.cx.ty.kind(c) {
+            if seen.contains(&q) || self.bounds.get(q as usize).is_some_and(|b| !b.is_empty()) {
+                return None;
+            }
+            seen.push(q);
+            c = self.cx.constraint_of(q)?;
+        }
+        if self.cx.has_type_params(c) {
+            return None;
+        }
+        let base = match self.cx.string_bound(c) {
+            true => self.cx.ty.str_,
+            false => self.cx.widened(c),
+        };
+        // Number literals (`T extends 1 | 2 | 3`) are TypeScript's `number`, whatever type the
+        // literals default to here: the value is a number at run time either way.
+        let base = match base != c && self.cx.ty.is_int(base) {
+            true => self.cx.ty.f64,
+            false => base,
+        };
+        matches!(
+            self.cx.ty.kind(base),
+            TyKind::Str | TyKind::Bool | TyKind::Int(_) | TyKind::Float(_)
+        )
+        .then_some(base)
+    }
+
+    /// A receiver of a type parameter bounded by a primitive (`x.toFixed(1)` with `T extends
+    /// number`, `s.toUpperCase()` with `T extends string`; #4025) as that primitive, whose
+    /// methods TypeScript gives it: the value through an `any`, as every instantiation (the
+    /// primitive, a literal type of it, a union of those) is that primitive there. `Err(h)` for
+    /// any other value.
+    pub(crate) fn primitive_bound_value(&mut self, h: hir::Expr) -> Result<hir::Expr, hir::Expr> {
+        let Some(base) = self.primitive_bound(h.ty) else {
+            return Err(h);
+        };
+        let span = h.span;
+        let boxed = self.generic_as_any(h)?;
+        Ok(self.intrinsic(hir::Intrinsic::AnyTo, vec![boxed], base, span))
+    }
+
+    /// A value of a type parameter bounded by a primitive (`x: T`, `T extends number`) where that
+    /// primitive, or a union holding it, is expected (`const n: number = x`, `return x`,
+    /// `Math.max(x, 2)`; #4025): `primitive_bound_value`, as TypeScript reads every instantiation
+    /// as the bound there. `Err(h)` for any other value or expected type.
+    pub(super) fn primitive_bound_target(
+        &mut self,
+        h: hir::Expr,
+        exp: TyId,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let Some(base) = self.primitive_bound(h.ty) else {
+            return Err(h);
+        };
+        if base != exp
+            && !self
+                .cx
+                .union_members(exp)
+                .is_some_and(|m| m.contains(&base))
+        {
+            return Err(h);
+        }
+        let v = self.primitive_bound_value(h)?;
+        match v.ty == exp {
+            true => Ok(v),
+            false => self.try_coerce_value(v, exp),
+        }
+    }
+
+    /// Is `t` a primitive with no `valueOf` method of its own (a string, a boolean, a number type
+    /// or a literal type of one), whose `valueOf()` is itself?
+    pub(crate) fn primitive_value(&mut self, t: TyId) -> bool {
+        let base = self.cx.widened(t);
+        matches!(
+            self.cx.ty.kind(base),
+            TyKind::Str | TyKind::Bool | TyKind::Int(_) | TyKind::Float(_)
+        ) && !self.method_exists(t, "valueOf")
+    }
+
+    /// `h` for a parameter std declares an integer (`declared`: `"ab".repeat(x)`): as its
+    /// primitive bound, a `number` converted there as any (#4025); else as it is.
+    pub(crate) fn bound_int_arg(&mut self, h: hir::Expr, declared: bool) -> hir::Expr {
+        match declared {
+            true => self.bound_operand(h),
+            false => h,
+        }
+    }
+
+    /// A `switch` scrutinee `h` of a type parameter bounded by a primitive: as its bound where
+    /// that is a union of literals (`T extends "a" | "b"`, so the cases can cover every member),
+    /// else as the primitive (`bound_operand`).
+    pub(crate) fn bound_scrutinee(&mut self, h: hir::Expr) -> hir::Expr {
+        let mut c = h.ty;
+        let mut seen = vec![];
+        while let TyKind::Param(p) = *self.cx.ty.kind(c) {
+            match self.cx.constraint_of(p).filter(|_| !seen.contains(&p)) {
+                Some(b) => (seen.push(p), c = b).1,
+                None => break,
+            }
+        }
+        if c != h.ty && self.cx.union_def(c).is_some() {
+            if let Ok(u) = self.try_coerce(h.clone(), c) {
+                return u;
+            }
+        }
+        self.bound_operand(h)
+    }
+
+    /// `h` as its primitive bound (`primitive_bound_value`), else as it is.
+    pub(crate) fn bound_operand(&mut self, h: hir::Expr) -> hir::Expr {
+        match self.primitive_bound_value(h) {
+            Ok(h) | Err(h) => h,
+        }
+    }
+
     /// A value of a type parameter bounded by an array type (`xs: T`, `T extends readonly
     /// number[]`) as that array type, where the body needs it as one (`for...of`, an argument
     /// of the bound's type; issue #1212): the value through an `any`, checked at run time as

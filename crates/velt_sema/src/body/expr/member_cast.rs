@@ -77,6 +77,9 @@ impl FnCx<'_, '_> {
         };
         // A literal type casts as its base type (`k as f64` with `k: 1 | 2`).
         let inner = self.widen_value(inner);
+        // A value of a type parameter bounded by a primitive as that primitive (`x as number`
+        // with `T extends number`, #4025).
+        let inner = self.bound_operand(inner);
         // An integer from the standard library made a number (`xs.length as usize`,
         // `s.charCodeAt(i) as i64`) converts from the integer itself: the same value, since
         // such numbers are below 2^53, without a round trip through `f64`.

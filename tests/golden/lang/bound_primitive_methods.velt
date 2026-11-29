@@ -1,0 +1,78 @@
+// check: no leaks
+// A type parameter bounded by a primitive has that primitive's methods and operators (#4025):
+// `T extends number` (also number literals), `T extends string` (also string literals) and
+// `T extends boolean`, in functions, arrows, methods and async functions; and `valueOf()` of a
+// primitive is the value itself.
+function fix<T extends number>(x: T): string {
+  return x.toFixed(1);
+}
+function val<T extends number>(x: T): number {
+  return x.valueOf();
+}
+function up<T extends string>(s: T): string {
+  return s.toUpperCase();
+}
+function len<T extends string>(s: T): number {
+  return s.length;
+}
+function str<T extends number>(x: T): string {
+  return x.toString();
+}
+function sum<T extends number>(a: T, b: T): number {
+  return a + b;
+}
+function bool<T extends boolean>(b: T): string {
+  return b.toString();
+}
+console.log(fix(5), val(5), up("abc"), len("abcd"), str(7), sum(1, 2), bool(true));
+type Lit = "a" | "b";
+console.log(up<Lit>("a"), fix<3>(3));
+
+type Dir = "up" | "down";
+function shout<T extends Dir>(d: T): string {
+  return d.toUpperCase() + d.length;
+}
+function neg<T extends number>(x: T): number {
+  return -x * 2 + +x;
+}
+function less<T extends number>(a: T, b: T): boolean {
+  return a < b;
+}
+function cat<T extends string>(a: T, b: T): string {
+  return a + b;
+}
+function tpl<T extends number>(x: T): string {
+  return `${x.toFixed(2)}!`;
+}
+function chars<T extends string>(s: T): string[] {
+  const out: string[] = [];
+  for (const c of s) {
+    out.push(c);
+  }
+  return out;
+}
+function same<T extends number>(a: T, b: T): boolean {
+  return a === b;
+}
+function one<T extends number>(x: T): boolean {
+  return x === 1 || 2 === x;
+}
+class Fmt {
+  show<T extends number>(x: T): string {
+    return x.toPrecision(3);
+  }
+}
+async function later<T extends string>(s: T): Promise<string> {
+  await null;
+  return s.slice(1).padStart(4, "-");
+}
+const ints = <T extends 1 | 2 | 3>(x: T): string => x.toFixed(1);
+function scaled<T extends 1 | 2 | 3>(x: T): number {
+  return x * 1.5;
+}
+console.log(shout("up"), neg(4), less(1, 2), cat("a", "b"), tpl(1.005), chars("hey").join("|"));
+console.log(same(3, 3), one(1), one(2), one(5));
+console.log(new Fmt().show(3.14159), ints(2), scaled(3));
+const n: number = 5;
+console.log(n.valueOf(), "s".valueOf(), true.valueOf());
+later("abc").then((s) => console.log(s));

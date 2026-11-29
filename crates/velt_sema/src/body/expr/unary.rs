@@ -67,6 +67,7 @@ impl FnCx<'_, '_> {
                     _ => self.payload_expr(operand, num_exp, Want::Borrow),
                 };
                 let inner = self.unbrand(inner);
+                let inner = self.bound_operand(inner);
                 let inner = self.record_operand(inner);
                 if self.cx.maybe_dynamic(inner.ty) {
                     return self.dynamic_unary(op, inner, span);
@@ -96,6 +97,7 @@ impl FnCx<'_, '_> {
             ast::UnaryOp::Plus => {
                 let mut inner = self.payload_expr(operand, num_exp, Want::Borrow);
                 inner = self.unbrand(inner);
+                inner = self.bound_operand(inner);
                 inner = self.record_operand(inner);
                 if self.cx.maybe_dynamic(inner.ty) {
                     return self.dynamic_unary(op, inner, span);
@@ -117,6 +119,7 @@ impl FnCx<'_, '_> {
                 let int_exp = exp.filter(|t| self.cx.ty.is_int(*t));
                 let inner = self.payload_expr(operand, int_exp, Want::Borrow);
                 let inner = self.unbrand(inner);
+                let inner = self.bound_operand(inner);
                 let inner = self.record_operand(inner);
                 if self.cx.maybe_dynamic(inner.ty) {
                     return self.dynamic_unary(op, inner, span);

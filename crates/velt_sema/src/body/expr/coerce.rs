@@ -108,7 +108,11 @@ impl FnCx<'_, '_> {
         }
     }
 
-    fn try_coerce_value(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
+    pub(super) fn try_coerce_value(
+        &mut self,
+        h: hir::Expr,
+        exp: TyId,
+    ) -> Result<hir::Expr, hir::Expr> {
         if self.cx.is_generic_fn(h.ty) && matches!(self.cx.ty.kind(exp), TyKind::FnPtr { .. }) {
             return self.generic_as_fn(h, exp);
         }
@@ -121,6 +125,10 @@ impl FnCx<'_, '_> {
         };
         let h = match self.string_bound_value(h, exp) {
             Ok(s) => return Ok(s),
+            Err(h) => h,
+        };
+        let h = match self.primitive_bound_target(h, exp) {
+            Ok(p) => return Ok(p),
             Err(h) => h,
         };
         let h = match self.union_bound_value(h, exp) {
