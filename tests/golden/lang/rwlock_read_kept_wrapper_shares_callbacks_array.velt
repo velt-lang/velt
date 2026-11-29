@@ -52,21 +52,20 @@ function later(): void {
   console.log(n);
 }
 
-// The closure also reads the caller's array: the stored wrapper keeps it alive after the
-// caller let go of it (`keep_callers` in the shared env).
+// The closure also reads the caller's array, made and kept in the `read` callback itself: the
+// stored wrapper keeps that array alive after the caller let go of it (`keep_callers` in the
+// shared env).
 function keepLen(v: number[], fs: (() => number)[]): number {
   const lock = new RwLock<{ items: number[] }>({ items: [1] });
   let n = 0;
   lock.read((x) => {
-    [1, 2].forEach((k) => {
-      const mine: number[] = [];
-      const take = () => {
-        mine.push(v.length + k);
-        return mine.length + v[0];
-      };
-      fs.push(() => take());
-      n += take();
-    });
+    const mine: number[] = [];
+    const take = () => {
+      mine.push(v.length);
+      return mine.length + v[0];
+    };
+    fs.push(() => take());
+    n += take();
     n += x.items.length;
   });
   return n;
@@ -81,8 +80,36 @@ function callers(): void {
   console.log(n, fs.length);
 }
 
+// Two wrappers of the same closure kept: the caller's array is counted for the env once.
+function twice(v: number[], fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    const mine: number[] = [];
+    const take = () => {
+      mine.push(v[0]);
+      return mine.length + v.length;
+    };
+    fs.push(() => take());
+    fs.push(() => take() * 2);
+    n += take();
+    n += x.items.length;
+  });
+  return n;
+}
+
+function wrappers(): void {
+  const fs: (() => number)[] = [];
+  let n = twice([3, 4], fs);
+  for (const f of fs) {
+    n += f();
+  }
+  console.log(n, fs.length);
+}
+
 for (let i = 0; i < 2; i++) {
   after();
   later();
   callers();
+  wrappers();
 }

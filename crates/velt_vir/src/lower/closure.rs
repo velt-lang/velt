@@ -149,8 +149,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // too) and keeps none of it. It runs as part of that callback, so its code is a
         // `Work::ReadOwn` too, which knows the caller's containers among what it captured
         // through the callback and those around it (leave_levels.rs `caller_capture`).
+        // Beyond a frame closure of the callback itself, only one that takes an element out of
+        // a container it captured and drops it there, which the `Checked` code would leave
+        // counted (takes_out.rs): any other keeps that code, which runs it right without read
+        // mode's deferred frees.
+        let frame_own = in_frame && !borrowed && !self.own_nested();
+        let reached = self.called_here.contains(&def) || borrowed;
         let inner = !read_callback
-            && (self.called_here.contains(&def) || borrowed)
+            && (frame_own || reached && super::takes_out::drops_taken(self.cx.hir, def))
             && self.mode == LkMode::Read
             && self.own_captures
             && !self.own_deep;

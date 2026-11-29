@@ -25,13 +25,13 @@ pub(super) const OUT: u8 = 2;
 /// the lock, so a part of it may go into the value as it is, but not into the outside state.
 pub(super) const MOVED: u8 = 4;
 
-type Key = (DefId, LocalId);
+pub(super) type Key = (DefId, LocalId);
 
 /// The regions of the locals of a callback and its closures.
 pub(super) struct Regions {
     bits: FxHashMap<Key, u8>,
     /// A closure's capture local → the captured variable (in the creating body).
-    alias: FxHashMap<Key, Key>,
+    pub(super) alias: FxHashMap<Key, Key>,
     /// The callback's parameter and captures: storing into them is a store across the boundary
     /// (assigning any other local only rebinds it).
     homes: FxHashSet<Key>,

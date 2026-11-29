@@ -277,12 +277,35 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.branch(kept, in_use, cloning);
         lw.switch_to(in_use);
         let base = proj(&Place::local(env), Proj::Deref(Ty::Agg(ea)));
-        for &(field, mode, ty) in &caps {
-            let uncounted =
-                callers.contains(&field) && !lw.callers_own_type(ty) && lw.cx.reaches_lock_set(ty);
-            if mode == PassMode::Owned && uncounted {
+        let uncounted: Vec<(u32, TyId)> = (caps.iter())
+            .filter(|&&(field, mode, ty)| {
+                mode == PassMode::Owned
+                    && callers.contains(&field)
+                    && !lw.callers_own_type(ty)
+                    && lw.cx.reaches_lock_set(ty)
+            })
+            .map(|&(field, _, ty)| (field, ty))
+            .collect();
+        if !uncounted.is_empty() {
+            // Once per env in these reads: a second closure kept with it (`fs.push(() => take())`
+            // twice) finds the caller's objects counted already (velt_rt `velt_rt_lk_kept_again`).
+            let again = lw.temp(Ty::U8);
+            let ev = Operand::Copy(Place::local(env));
+            lw.call_rt(Rt::LkKeptAgain, vec![ev], Some(Place::local(again)));
+            let seen = Rvalue::Binary(
+                BinOp::Eq,
+                Operand::Copy(Place::local(again)),
+                cint(1, Ty::U8),
+            );
+            let seen = lw.rvalue_temp(Ty::Bool, seen);
+            let (done, first) = (lw.new_block(), lw.new_block());
+            lw.branch(seen, done, first);
+            lw.switch_to(first);
+            for (field, ty) in uncounted {
                 lw.transfer_in_place(proj(&base, Proj::Field(field)), ty);
             }
+            lw.goto(done);
+            lw.switch_to(done);
         }
         lw.terminate(Terminator::Return(Operand::Copy(Place::local(env))));
         lw.switch_to(cloning);
