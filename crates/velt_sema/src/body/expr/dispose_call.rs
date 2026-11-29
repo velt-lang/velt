@@ -93,6 +93,11 @@ impl FnCx<'_, '_> {
         self.f.using_hook = outer;
         let local = &self.f.locals[l.0 as usize];
         let (lty, lspan) = (local.ty, local.span);
+        // A hook that takes `this` by value (it stores it, as a pool's `release(this)` does)
+        // gets a share, which the drop below still releases (`crate::ownership::soft`).
+        if !self.f.soft_moves.contains(&recv.span) {
+            self.f.soft_moves.push(recv.span);
+        }
         let whole = self.mk(H::Local(l, UseMode::Borrow), lty, lspan);
         let unit = self.cx.ty.unit;
         let drop = H::Call {
