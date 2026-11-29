@@ -14,6 +14,7 @@
 //!   callee bodies on demand; a cycle counts as not throwing yet). They are re-checked against
 //!   the final inference ([`checks`]): recursion may need a `throws` clause.
 
+mod any_calls;
 mod checks;
 mod conventions;
 mod fn_flows;
@@ -25,6 +26,7 @@ mod hints;
 mod infer;
 mod inits;
 mod method_sites;
+mod not_fn;
 mod promise_sites;
 mod promise_vars;
 mod recheck;
@@ -44,6 +46,7 @@ pub(crate) use fn_types::FnTypeSeeds;
 pub(crate) use groups::Groups;
 pub(crate) use infer::infer_all;
 pub(crate) use inits::InitsSeen;
+pub(crate) use not_fn::not_fn_src;
 pub(crate) use promise_sites::written_init_type;
 pub(crate) use recheck::{adds_errors, first_check_only};
 

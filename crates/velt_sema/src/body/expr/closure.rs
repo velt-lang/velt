@@ -249,6 +249,7 @@ impl FnCx<'_, '_> {
         frame.asserted_ret = ret.is_none() && self.asserted_fn == Some(e.span);
         frame.never_end = ret.is_none() && (exp.is_none() || promise_callback);
         frame.is_async = is_async;
+        frame.promise_callback = promise_callback;
         frame.return_site.ret_span = ret.filter(|_| !is_async).map(|t| t.span);
         frame.return_site.closure_at = Some(span);
         // Lowered in the same instantiation, so under the same type tests.
@@ -264,6 +265,7 @@ impl FnCx<'_, '_> {
         frame.truthy_returns =
             std_callback.is_some() && ret.is_none() && ret_ty == Some(self.cx.ty.bool_);
         frame.trap_key = self.trap_key_of(e);
+        frame.any_calls_kept = declared_err.is_some_and(|t| self.allows_no_any(t));
         let saved = std::mem::replace(&mut self.f, frame);
         self.outer.push(saved);
         if let Some((g, m, _)) = member {

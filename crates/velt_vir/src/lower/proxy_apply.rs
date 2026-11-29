@@ -15,8 +15,9 @@
 //! | `p(args)` (the proxy's `AnyApply` slot) | `undefined` |
 //! | `o.p(args)`, `o[k](args)` of a proxy member (`this_fn_method_call`, `AnyApplyThis`) | `o` |
 //!
-//! Errors: a call from glue ends the process with an error the trap throws (`Uncaught …`, as
-//! for any function called through `any`). Where a trap of the program may throw,
+//! Errors: a slot called from glue ends the process with an error the trap throws (`Uncaught …`,
+//! as for any function called through `any`); in a program whose calls through `any` throw the
+//! slot carries it back to a call in a user module (any_threw.rs). Where a trap of the program may throw,
 //! `p(args)` in a user module (`AnyApply`, whose throw source sema adds: `any_op`) tests for a
 //! proxy whose call runs a trap and calls `[PROXY_APPLY]` directly, as a call of a throwing
 //! function (`proxy_apply_route`, proxy_throws.rs), so the error reaches the caller's `catch`.
@@ -95,15 +96,10 @@ impl FnLower<'_, '_> {
         let (arr, arr_ty) = self.argv_array(argv, argc);
         let outp = self.any_out(out);
         let args = vec![(tv, any), (arr, arr_ty)];
-        let st = match self.proxy_invoke(velt_common::std_key!(proxy_apply), data, ty, args, &outp)
-        {
-            true => ST_OK,
-            false => ST_UNSUPPORTED,
-        };
-        self.drop_glue(c.clone(), any);
-        if let Some((p, t)) = drop {
-            self.drop_glue(p.clone(), t);
-        }
+        let key = velt_common::std_key!(proxy_apply);
+        let mut after = vec![(c.clone(), any)];
+        after.extend(drop.map(|(p, t)| (p.clone(), t)));
+        let st = self.slot_invoke(key, (data, ty), args, &outp, after);
         self.ret_status(st);
         // A function (or `undefined`): its own call, with the same `this`.
         self.switch_to(no);
@@ -188,13 +184,8 @@ impl FnLower<'_, '_> {
             let outp = self.any_out(out);
             let args = vec![(k, any), (arr, arr_ty)];
             let m = velt_common::std_key!(proxy_fn_method);
-            let st = match self.proxy_invoke(m, data, ty, args, &outp) {
-                true => ST_OK,
-                false => ST_UNSUPPORTED,
-            };
-            if let Some(f) = &f {
-                self.drop_glue(f.clone(), any);
-            }
+            let after = f.iter().map(|f| (f.clone(), any)).collect();
+            let st = self.slot_invoke(m, (data, ty), args, &outp, after);
             self.ret_status(st);
             // No function (`undefined`): the read's own `TypeError`.
             self.switch_to(no);

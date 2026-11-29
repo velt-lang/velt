@@ -20,11 +20,8 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return;
         }
-        let handler = self
-            .scopes
-            .iter()
-            .enumerate()
-            .rev()
+        let handler = (self.scopes.iter().enumerate().rev())
+            .filter(|(i, _)| !self.left_by_edge(*i))
             .find_map(|(i, s)| match s.kind {
                 ScopeKind::Try { handler, slot, ty } => Some(Some((i, handler, slot, ty))),
                 ScopeKind::Uncaught => Some(None),
@@ -38,6 +35,23 @@ impl FnLower<'_, '_> {
             self.store(Place::local(slot), err);
             self.emit_drops_from(depth + 1);
             self.goto(handler);
+            return;
+        }
+        // An `any` a call through `any` threw, leaving a function whose error type does not hold
+        // it (a method glue calls, which cannot throw: velt_sema `Ctx::kept_errors`; a clause
+        // that leaves it out: `any_call_report`): an error of a class the type holds goes on
+        // as one (the callee's own `throw`, in a union with the `any`), any other is reported
+        // as uncaught, as in a program whose calls through `any` throw nothing.
+        let leaves_any = self.cx.hir.any_calls_throw && from == self.cx.any_ty();
+        let (err, from) = match leaves_any {
+            true => match self.throws.map(|t| (t, self.takes_error(t, from))) {
+                Some((_, true)) => (err, from),
+                Some((t, false)) => (self.any_error_into(err, t), t),
+                None => return self.uncaught_error(err, from),
+            },
+            false => (err, from),
+        };
+        if self.dead() {
             return;
         }
         let Some(to) = self.throws else {
@@ -57,7 +71,7 @@ impl FnLower<'_, '_> {
 
     /// An error that leaves a module state initializer (`ScopeKind::Uncaught`): print
     /// `Uncaught …` and end the process with 1.
-    fn uncaught_error(&mut self, err: Operand, from: TyId) {
+    pub(super) fn uncaught_error(&mut self, err: Operand, from: TyId) {
         let vt = self.cx.ty(from);
         let p = match vt {
             Ty::Unit => Place::local(self.temp(Ty::U8)),
@@ -71,7 +85,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Write `Err(err)` through the out-pointer (`ret_ty` is the declared or implied Result).
-    fn write_err(&mut self, err: Operand) {
+    pub(super) fn write_err(&mut self, err: Operand) {
         let rty = match self.throws {
             Some(e) => {
                 let ret = self.ret_ty.unwrap_or_else(|| ice("ret"));
@@ -114,13 +128,18 @@ impl FnLower<'_, '_> {
         if self.cx.locs.is_none() || self.dead() {
             return;
         }
+        let at = self.throw_loc_here();
+        self.call_rt(Rt::SetThrowLoc, vec![at], None);
+    }
+
+    /// The location [`FnLower::record_throw_loc`] records for a throw here.
+    pub(super) fn throw_loc_here(&mut self) -> Operand {
         let tracked = self.panic_loc() == Some(super::srcloc::ARG_LOC);
-        let at = if self.in_std() || !tracked && self.panic_suffix().is_empty() {
+        if self.in_std() || !tracked && self.panic_suffix().is_empty() {
             cint(0, Ty::Ptr)
         } else {
             self.panic_at()
-        };
-        self.call_rt(Rt::SetThrowLoc, vec![at], None);
+        }
     }
 
     /// Before the `finally` blocks of scopes `depth..` run on the way out of an error: the

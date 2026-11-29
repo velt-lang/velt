@@ -1,6 +1,8 @@
 //! The `catch` of Node's `TypeError` for a call through `any` that holds no function (#1422).
 //! velt_vir throws that error to the innermost `catch` of the same function when the `catch`'s
-//! type takes a `TypeError` (velt_vir any_not_fn.rs). Typing never grows for it, with one
+//! type takes a `TypeError` (velt_vir any_not_fn.rs); outside every `catch` of the function,
+//! it is one of the function's errors where those are inferred (`throws::not_fn`). A `catch`'s
+//! typing never grows for it, with one
 //! exception that changes no program that compiles: a `catch` whose `try` throws nothing (its
 //! variable is `never`) but calls through `any` gets the type `TypeError` when its body does not
 //! use the variable (a `never` variable read ends the path there, which a `TypeError` would
@@ -60,10 +62,32 @@ struct Trial {
 
 impl FnCx<'_, '_> {
     /// A call through `any` was made here (dynamic_member.rs): counted in user modules only,
-    /// where velt_vir throws the `TypeError`.
+    /// where velt_vir throws the `TypeError`; outside every `catch` of an async function or a
+    /// promise callback it is one of the function's errors (`throws::not_fn`).
     pub(crate) fn note_any_call(&mut self) {
         if !self.cx.scopes[self.module].is_std {
             self.f.any_calls += 1;
+            // Outside every `catch` of an async function or a `then` / `catch` / `finally`
+            // callback, the `TypeError` rejects a promise, as in Node (`throws::not_fn`); a
+            // generator's `finally` block cannot throw.
+            let rejects = self.f.is_async || self.f.promise_callback;
+            let gen_finally = self.f.yield_ty.is_some() && self.f.finally_depth > 0;
+            if rejects && self.f.catch_depth == 0 && !gen_finally {
+                // A declared function's written clause (a closure's error type may be inferred
+                // from what is stored into its function type: it counts the error).
+                let clause = (self.outer.is_empty())
+                    .then(|| self.body_def.and_then(|d| self.cx.try_fn(d)))
+                    .flatten()
+                    .and_then(|f| f.declared_throws)
+                    .filter(|t| !t.from_body)
+                    .map(|t| t.ty);
+                if !self.cx.not_fn_counts(clause) {
+                    return;
+                }
+                if let Some(s) = crate::throws::not_fn_src(self.cx) {
+                    self.throw_src(s);
+                }
+            }
         }
     }
 

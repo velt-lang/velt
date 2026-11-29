@@ -47,6 +47,9 @@ pub(crate) struct Frame {
     pub never_end: bool,
     /// Body of an `async` function / arrow: `await` is allowed.
     pub is_async: bool,
+    /// An arrow passed to a promise's `then` / `catch` / `finally`: what it throws rejects the
+    /// promise the call returns (`expr::catch_any`, `note_any_call`).
+    pub promise_callback: bool,
     /// The program's top-level statements (the root file's generated `async main`): its
     /// `await`s tell the runtime where they wait (`expr/top_level_await.rs`); the top-level
     /// `await`s whose operand is being checked (innermost last).
@@ -66,6 +69,10 @@ pub(crate) struct Frame {
     /// Nesting depth of the `try` blocks with a `catch` being checked: in a program that calls
     /// a generator's `throw()`, a `yield` in one may throw (`generators.rs`).
     pub catch_depth: u32,
+    /// Body of a closure whose function type allows no `any` error (a comparator of a typed
+    /// `sort`, a callback stored as `(x: T) => void`): a call through `any` in it throws only
+    /// to a `catch` in it (`throws::any_calls`).
+    pub any_calls_kept: bool,
     /// Body of a named generator function expression: its name (not in scope there).
     pub fn_expr_name: Option<String>,
     /// Nesting depth of the `finally` blocks being checked (`yield` is not allowed in them).
@@ -266,12 +273,14 @@ impl Frame {
             asserted_ret: false,
             never_end: false,
             is_async: false,
+            promise_callback: false,
             top_level: false,
             top_level_outer: vec![],
             yield_ty: None,
             infer_yields: None,
             next_ty: None,
             catch_depth: 0,
+            any_calls_kept: false,
             fn_expr_name: None,
             finally_depth: 0,
             adopted: vec![],
