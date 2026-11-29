@@ -202,6 +202,7 @@ function giveUpAll(j: usize): void {
     const k = m.ld(c + al.C_FUT);
     if (k !== 0) {
       m.st(c + al.C_FUT, 0);
+      jd.unhold(c);
       // SAFETY: the race owns `k`; a started promise runs on without its handle.
       unsafe {
         futDrop(k);
