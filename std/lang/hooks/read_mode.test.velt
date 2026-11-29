@@ -140,29 +140,28 @@ describe("a thread that ends", () => {
     expect(rm.releaseThread()).toBe(0);
   });
 
-  it("frees its record and gives its block back for the next record", () => {
+  it("gives its block back with its record, which the next thread's claim zeroes", () => {
     const p = lock();
     rm.releaseThread();
-    const records = h.records();
     const first = h.reader();
     const block = h.slot(first, 0);
-    expect(h.records()).toBe(records + 1);
-    // Read mode's lists in use: a kept object.
+    // Read mode's lists in use (a kept object), and a count the next record must not see.
     const how = rwRead(p, 0);
     expect(rm.lkKeptAgain(1048576)).toBe(0);
     rwReadUnlock(p, how);
+    mr.st32(first + h.R_TOOK, 5);
     rm.releaseThread();
     expect(h.current()).toBe(0);
-    expect(h.records()).toBe(records);
-    // A read after it: a new record, which claims the block given back (no other is free).
+    // A read after it claims the block given back (no other is free), and its record.
     const again = rwRead(p, 0);
-    expect(h.records()).toBe(records + 1);
+    expect(h.current()).toBe(first);
+    expect(h.slot0(first)).toBe(block);
+    expect(mr.ld32(first + h.R_TOOK)).toBe(0);
     expect(h.named(p)).toBe(true);
     rwReadUnlock(p, again);
     expect(h.named(p)).toBe(false);
-    expect(h.slot0(h.current())).toBe(block);
     rm.releaseThread();
     rm.releaseThread();
-    expect(h.records()).toBe(records);
+    expect(h.current()).toBe(0);
   });
 });
