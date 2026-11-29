@@ -1,0 +1,47 @@
+// Replacers that recurse to the replacer's depth limit (4096 levels), built `--release` too
+// (#3943): a class whose `toJSON` returns a new object each time, given back by an `any`
+// replacer and by one that reads `this` under one of its members, and a chain 5000 deep. Node's
+// RangeError, and the program goes on; a chain 3000 deep is written.
+class WJ {
+  name: string = "w";
+  kids: WJ[] = [];
+  toJSON(): any {
+    return { nm: this.name, kids: this.kids };
+  }
+}
+
+function chain(n: number): any {
+  let v: any = { end: true };
+  for (let i = 0; i < n; i++) {
+    v = { next: v };
+  }
+  return v;
+}
+
+function attempt(what: string, f: () => string): void {
+  try {
+    console.log(what, f().length);
+  } catch (e) {
+    console.log(what, (e as Error).name);
+  }
+}
+
+const wj = new WJ();
+wj.kids.push(new WJ());
+attempt("any toJSON cycle", () =>
+  JSON.stringify(wj, (k: string, v: any): any => (k === "nm" ? { up: wj } : v)),
+);
+attempt("this toJSON cycle", () =>
+  JSON.stringify(wj, function (this: any, k: string, v: any): any {
+    return k === "nm" && this !== null ? { up: wj } : v;
+  }),
+);
+let calls = 0;
+function counted(this: any, k: string, v: any): any {
+  calls += k in this ? 1 : 0;
+  return v;
+}
+attempt("this 3000", () => JSON.stringify(chain(3000), counted));
+console.log(calls);
+attempt("this 5000", () => JSON.stringify(chain(5000), counted));
+attempt("after", () => JSON.stringify({ a: 1 }, counted));

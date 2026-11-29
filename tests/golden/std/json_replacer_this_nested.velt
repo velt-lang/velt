@@ -1,0 +1,31 @@
+// `JSON.stringify(this)` inside a replacer that reads `this` (#3943): the holder being walked is
+// written as Node writes it, at the root, in a nested object and in an array, and after the
+// replacer replaced it. The nested call has its own record of the values it is in, so the outer
+// walk's holders are no cycle for it. The Node twin is
+// json_replacer_this_nested.mjs.
+const o: any = { a: { b: 1 }, list: [1, { c: 2 }] };
+try {
+  console.log(
+    JSON.stringify(o, function (this: any, k: string, v: any): any {
+      if (k === "b" || k === "0" || k === "c" || k === "a") {
+        console.log(k, JSON.stringify(this));
+      }
+      return v;
+    }),
+  );
+} catch (e) {
+  console.log("caught", (e as Error).name);
+}
+
+const swapped = JSON.stringify({ inner: { n: 1 } }, function (this: any, k: string, v: any): any {
+  if (k === "inner") {
+    return { swapped: true, n: 5 };
+  }
+  if (k === "n") {
+    console.log("holder of n:", JSON.stringify(this));
+  }
+  return v;
+});
+console.log(swapped);
+
+console.log("end");
