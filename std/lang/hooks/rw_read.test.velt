@@ -172,6 +172,12 @@ function countDrop(slot: Ptr<u8> | null): void {
   mr.st(c, mr.ld(c) + 1);
 }
 
+/** `countDrop`'s C address, as lowering hands drop glue to read mode. */
+function dropGlue(): usize {
+  // SAFETY: an `@export` function's address, called only as drop glue on a slot.
+  return unsafe { exportedAddress(countDrop) };
+}
+
 function word(v: u64): usize {
   const p = rawAlloc(8);
   st(p, v);
@@ -180,7 +186,7 @@ function word(v: u64): usize {
 
 describe("read mode", () => {
   it("follows read callbacks and counts what leaves them", () => {
-    const glue = unsafe { exportedAddress(countDrop) };
+    const glue = dropGlue();
     const drops = word(0);
     const r = h.reader();
     expect(rm.lkMode()).toBe(0);
@@ -222,7 +228,7 @@ describe("read mode", () => {
   });
 
   it("keeps a shared store's counts until the reads end", () => {
-    const glue = unsafe { exportedAddress(countDrop) };
+    const glue = dropGlue();
     const drops = word(0);
     const r = h.reader();
     h.push(r);
@@ -247,7 +253,7 @@ describe("read mode", () => {
   });
 
   it("frees what waited when the outermost read ends", () => {
-    const glue = unsafe { exportedAddress(countDrop) };
+    const glue = dropGlue();
     const drops = word(0);
     const p = lock();
     const how = rwRead(p, 0);

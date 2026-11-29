@@ -163,15 +163,17 @@ export function nameSc(s: usize, p: usize): void {
   }
 }
 
+/** Takes block `b` if no thread owns it. */
+function take(b: usize): bool {
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicCas<usize>(b + K_USED, 0, 1, "acquire", "relaxed") } === 0;
+}
+
 /** A free block, or a new one pushed onto the list. */
 function claim(): usize {
   let h = HEAD.load("acquire");
   while (h !== 0) {
-    // SAFETY: as `load`.
-    if (
-      load(h + K_USED) === 0 &&
-      unsafe { addressAtomicCas<usize>(h + K_USED, 0, 1, "acquire", "relaxed") } === 0
-    ) {
+    if (load(h + K_USED) === 0 && take(h)) {
       return h;
     }
     h = load(h + K_NEXT);
