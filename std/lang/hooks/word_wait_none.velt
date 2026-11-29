@@ -6,3 +6,8 @@ export function wordWait(word: usize, expected: u32): void {}
 
 /** Nothing sleeps here. */
 export function wordWake(word: usize): void {}
+
+/** No wait to time here. */
+export function wordClock(): u64 {
+  return 0;
+}

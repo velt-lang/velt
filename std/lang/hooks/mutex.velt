@@ -1,6 +1,6 @@
 // velt/lang/hooks (internal): a `Mutex`'s lock (#2196), which lowering calls for `m.with(f)` on a
-// native target (velt_vir `async_fn/sync.rs`). The lock is the first 32 bits of the `Mutex`'s
-// 8-byte lock word (its bits: mutex_slow.velt). An uncontended lock or unlock is one
+// native target (velt_vir `async_fn/sync.rs`). The lock is the `Mutex`'s 8-byte lock
+// word (its bits: mutex_slow.velt). An uncontended lock or unlock is one
 // compare-and-swap here; the slow paths (mutex_slow.velt, by role, so that their prebuilt object
 // serves) run only when the lock is held (it spins a little, then the thread sleeps) or when
 // threads are asleep on it (the unlock wakes one). `with` callbacks never await and are short, so
@@ -11,13 +11,13 @@
 import { addressAtomicCas, hookCall, inline } from "velt/lang/intrinsics";
 
 /** The lock word's held bit (the others are mutex_slow.velt's). */
-const LOCKED: u32 = 1;
+const LOCKED: u64 = 1;
 
 /** Locks the `Mutex` whose lock word is at `p`. */
 @inline("always")
 export function mutexLock(p: usize): void {
   // SAFETY: `p` is a `Mutex`'s lock word, changed only atomically.
-  if (unsafe { addressAtomicCas<u32>(p, 0, LOCKED, "acquire", "relaxed") } !== 0) {
+  if (unsafe { addressAtomicCas<u64>(p, 0, LOCKED, "acquire", "relaxed") } !== 0) {
     hookCall("mutex_lock_slow", p);
   }
 }
@@ -25,9 +25,9 @@ export function mutexLock(p: usize): void {
 /** Unlocks the `Mutex` whose lock word is at `p`, which this thread locked. */
 @inline("always")
 export function mutexUnlock(p: usize): void {
-  // SAFETY: as `mutexLock`. A word that is not `LOCKED` alone has threads asleep on it, one of
-  // which the slow path wakes.
-  if (unsafe { addressAtomicCas<u32>(p, LOCKED, 0, "release", "relaxed") } !== LOCKED) {
+  // SAFETY: as `mutexLock`. A word that is not `LOCKED` alone has threads that wait (the slow
+  // path wakes one) or that were woken and have not come back.
+  if (unsafe { addressAtomicCas<u64>(p, LOCKED, 0, "release", "relaxed") } !== LOCKED) {
     hookCall("mutex_unlock_slow", p);
   }
 }
