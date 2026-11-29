@@ -19,6 +19,7 @@ import {
   addressAtomicRmw,
   addressAtomicStore,
   atomicSpinHint,
+  inline,
   noInline,
 } from "velt/lang/intrinsics";
 import { finishUnpark, finishUnparkAll, parkMasked, takeAll, takeFirst } from "./park_table";
@@ -30,7 +31,7 @@ export const ONE_READER: u64 = 16;
 const READERS: u64 = ~(ONE_READER - 1);
 
 /** Rounds of spinning (2, 4, 8… pauses, 64 at most) before parking. */
-const SPINS: u32 = 10;
+export const SPINS: u32 = 10;
 
 function load(p: usize): u64 {
   // SAFETY: a lock word, alive while a thread locks or unlocks it, changed only atomically.
@@ -103,6 +104,35 @@ export function lockSharedNested(p: usize): void {
   }
 }
 
+/** What a waiting reader does after a failed try (`sharedStep`). */
+export const RETRY: u32 = 0;
+export const SPUN: u32 = 1;
+export const PARK: u32 = 2;
+
+/**
+ * A waiting reader's step after its try failed, at spin round `spins`: `RETRY` when the lock is
+ * readable again (taken rather than marked: `PARKED` on a lock nobody waits for would stay until
+ * the next exclusive unlock) or the mark lost a race, `SPUN` after a round of spinning, `PARK`
+ * once `PARKED` is set.
+ */
+@inline("always")
+export function sharedStep(p: usize, nested: bool, spins: u32): u32 {
+  const s = load(p);
+  if (readable(s, nested)) {
+    return RETRY;
+  }
+  if ((s & PARKED) === 0) {
+    if (spins < SPINS) {
+      spin(spins);
+      return SPUN;
+    }
+    if (!cas(p, s, s | PARKED)) {
+      return RETRY;
+    }
+  }
+  return PARK;
+}
+
 @noInline
 function lockSharedSlow(p: usize, nested: bool): void {
   let spins: u32 = 0;
@@ -110,21 +140,13 @@ function lockSharedSlow(p: usize, nested: bool): void {
     if (tryShared(p, nested)) {
       return;
     }
-    const s = load(p);
-    // Readable again since the try: take it, rather than mark threads parked on a lock nobody
-    // waits for (`PARKED` would stay until the next exclusive unlock).
-    if (readable(s, nested)) {
+    const step = sharedStep(p, nested, spins);
+    if (step === SPUN) {
+      spins++;
       continue;
     }
-    if ((s & PARKED) === 0) {
-      if (spins < SPINS) {
-        spin(spins);
-        spins++;
-        continue;
-      }
-      if (!cas(p, s, s | PARKED)) {
-        continue;
-      }
+    if (step === RETRY) {
+      continue;
     }
     // Parked while the lock is still unreadable with threads parked: a writer holding it or
     // waiting for readers (with no readers, for a nested read).
