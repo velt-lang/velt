@@ -200,6 +200,7 @@ fn build(
     let extension_impls = collect::ext_impls::hir_bounds(&cx);
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
     let live = body::lazy_std::live_defs(&mut cx, &unchecked);
+    let any_calls_throw = cx.any_calls_flagged();
     let ctx::Ctx {
         ty,
         defs,
@@ -251,7 +252,7 @@ fn build(
         any_call_names,
         generator_throw: gen_throw,
         nothing_slots: cx.nothing_slots,
-        any_calls_throw: cx.any_calls_flagged(),
+        any_calls_throw,
         super_calls: super_calls.into_iter().collect(),
         upcasts,
         upcast_impls,
