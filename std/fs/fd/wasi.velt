@@ -100,6 +100,21 @@ const S_IFDIR: u32 = 0o40000;
 /** What `open` with `O_NOFOLLOW | O_DIRECTORY` gives for a link. */
 const ELOOP: i32 = 40;
 
+/**
+ * Whether the C path `path` is the empty one, which names nothing (Node: `ENOENT`), where
+ * wasi-libc would take it for the preopened directory itself: `errno` is then `ENOENT`.
+ */
+function emptyPath(path: readonly u8[]): bool {
+  if (path.length > 1) {
+    return false;
+  }
+  // SAFETY: writes this thread's own `errno`, as a failed call would.
+  unsafe {
+    setErrno(ENOENT);
+  }
+  return true;
+}
+
 /** wasi-libc's `errno` now: the error of the call that just failed (`EIO` if it left none). */
 export function lastError(): i32 {
   // SAFETY: only reads this thread's `errno`, which the failed call just left.
@@ -109,10 +124,14 @@ export function lastError(): i32 {
 
 /**
  * `open(path, oflag, mode)` with wasi-libc's flags: a descriptor, or -1. A directory opened to
- * write is `EISDIR`, as on Linux (WASI's `path_open` gives `EINVAL`).
+ * write is `EISDIR`, as on Linux: wasmtime on a Windows host gives `EINVAL` for it (on Linux
+ * hosts `EISDIR` already).
  */
 export function openPath(path: readonly u8[], oflag: i32, mode: u32): i32 {
   checkPath("open", path);
+  if (emptyPath(path)) {
+    return -1;
+  }
   // SAFETY: `path` ends with its only 0 byte (checked above); `open` keeps no pointer to it, and
   // its third argument is `mode_t`, which a `u32` passes (WASI ignores it).
   const fd = unsafe { open$fdw(path, oflag, mode) };
@@ -136,6 +155,9 @@ export function closeFd(fd: i32): i32 {
 /** `unlink(path)`: 0, or -1. */
 export function unlinkPath(path: readonly u8[]): i32 {
   checkPath("unlink", path);
+  if (emptyPath(path)) {
+    return -1;
+  }
   // SAFETY: `path` ends with its only 0 byte (checked above); C keeps no pointer to it.
   return unsafe { unlink$fdw(path) };
 }
@@ -224,6 +246,9 @@ export function fstatFd(fd: i32): Stat | null {
 /** `stat(path)` (`follow`) or `lstat(path)`'s fields, or `null`. */
 export function statPath(path: readonly u8[], follow: bool): Stat | null {
   checkPath(follow ? "stat" : "lstat", path);
+  if (emptyPath(path)) {
+    return null;
+  }
   const st: u8[] = Buffer.alloc(STAT_SIZE);
   // SAFETY: as `fstatFd`'s; `path` ends with its only 0 byte (checked above).
   const rc = follow ? unsafe { stat$fdw(path, st) } : unsafe { lstat$fdw(path, st) };
@@ -233,6 +258,9 @@ export function statPath(path: readonly u8[], follow: bool): Stat | null {
 /** `mkdir(path, mode)`: 0, or -1. */
 export function makeDir(path: readonly u8[], mode: u32): i32 {
   checkPath("mkdir", path);
+  if (emptyPath(path)) {
+    return -1;
+  }
   // SAFETY: `path` ends with its only 0 byte (checked above); C keeps no pointer to it.
   return unsafe { mkdir$fdw(path, mode) };
 }
@@ -240,6 +268,9 @@ export function makeDir(path: readonly u8[], mode: u32): i32 {
 /** `rmdir(path)`: 0, or -1. */
 export function removeDir(path: readonly u8[]): i32 {
   checkPath("rmdir", path);
+  if (emptyPath(path)) {
+    return -1;
+  }
   // SAFETY: `path` ends with its only 0 byte (checked above); C keeps no pointer to it.
   return unsafe { rmdir$fdw(path) };
 }
@@ -324,6 +355,9 @@ export function listDir(
   unknown: ((child: readonly u8[]) => u8) | null,
 ): i32 {
   checkPath("opendir", path);
+  if (emptyPath(path)) {
+    return ENOENT;
+  }
   // SAFETY: `path` ends with its only 0 byte (checked above); C keeps no pointer to it.
   const dir = unsafe { opendir$fdw(path) };
   if (dir === null) {
@@ -360,6 +394,10 @@ export function listDir(
 
 /** Removes the directory at `path` and everything in it, following no link: 0, or the errno. */
 export function removeTree(path: readonly u8[]): i32 {
+  checkPath("openat", path);
+  if (emptyPath(path)) {
+    return ENOENT;
+  }
   return removeTreeAt(AT_FDCWD, path, true);
 }
 
