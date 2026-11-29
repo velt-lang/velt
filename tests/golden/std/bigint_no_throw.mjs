@@ -55,3 +55,16 @@ const counter = {
 for (const k of counter) {
   console.log("next", k);
 }
+function isPrimitive(value) {
+  return value === null || (typeof value !== "object" && typeof value !== "function");
+}
+function inner(x) {
+  return `primitive ${typeof x}`;
+}
+function kind(x) {
+  if (isPrimitive(x)) {
+    return inner(x);
+  }
+  return "object";
+}
+console.log(kind(BigInt(7)), kind([BigInt(1)]), kind(2));

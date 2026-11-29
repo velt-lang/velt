@@ -526,7 +526,9 @@ impl super::Cx<'_> {
             | TyKind::Tuple(_)
             | TyKind::FnPtr { .. }
             | TyKind::Closure(_) => true,
-            TyKind::Adt(d, _) => matches!(self.hir.def(*d), hir::Def::Adt(_)),
+            // Not velt/math's `BigInt`, a primitive in JavaScript (#1088).
+            TyKind::Adt(d, _) => matches!(self.hir.def(*d),
+                hir::Def::Adt(a) if a.name != velt_common::std_item!(math_bigint, "BigInt")),
             _ => false,
         }
     }
