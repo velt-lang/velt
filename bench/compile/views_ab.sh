@@ -14,8 +14,10 @@
 # bench/union_view/discriminant_reads.velt (view and literal, 1M reads); bench/array_view's
 # instr programs (run.sh); hello. Build rows (each side's debug velt, velt only: cachegrind
 # does not follow clang or the linker; a fresh VELT_HOME each): `velt build` of hello, of the
-# 10k-line application of bench/compile/scale/app.py, of proxy_view_convert.velt, and of a
-# program whose one conversion of an `any` is to a scalar.
+# 10k-line application of bench/compile/scale/app.py, of proxy_view_convert.velt, of a
+# program whose one conversion of an `any` is to a scalar, and of one that puts objects into an
+# `any` but makes no view; for that one, hello and app10k also `velt build --release` and
+# `velt check`.
 # Prints `row base head change`. ROWS=run, ROWS=array or ROWS=build runs one group only.
 set -euo pipefail
 ROWS=${ROWS:-all}
@@ -27,6 +29,23 @@ W=${5:-${TMPDIR:-/tmp}/views-ab}
 mkdir -p "$W/cg" "$W/app" "$W/bin"
 export VELT_BUILD_CACHE=off VELT_BUILD_STAMP=off
 python3 "$HEAD/bench/compile/scale/app.py" 10000 "$W/app" >/dev/null
+# A program that puts objects of 20 classes into an `any` and reads them back with `typeof` and
+# `instanceof`, converting nothing out of it: it loads std's table of views (a non-scalar put
+# into an `any` may make one) but never makes a view.
+{
+  for i in $(seq 1 20); do
+    printf 'class C%d {\n  v: number = %d;\n  name: string = "c%d";\n}\n' "$i" "$i" "$i"
+  done
+  printf 'const boxed: any[] = [];\n'
+  for i in $(seq 1 20); do
+    printf 'boxed.push(new C%d());\n' "$i"
+  done
+  printf 'let n = 0;\nfor (const b of boxed) {\n  if (typeof b === "object") {\n    n++;\n  }\n'
+  for i in $(seq 1 20); do
+    printf '  if (b instanceof C%d) {\n    n += %d;\n  }\n' "$i" "$i"
+  done
+  printf '}\nconsole.log(n);\n'
+} >"$W/boxed.velt"
 # A conversion of an `any` to a scalar only, which makes no view and loads none of the table.
 cat >"$W/scalar.velt" <<'VELT'
 const a: any = 3;
@@ -105,12 +124,20 @@ want build && builds=(
   "build_app10k|APP"
   "build_proxy_view_convert|bench/proxy/proxy_view_convert.velt"
   "build_scalar_conversion|SCALAR"
+  "build_boxed_any|BOXED"
+  "build_release_boxed_any|BOXED|--release"
+  "check_boxed_any|BOXED|check"
+  "build_release_hello|tests/golden/m1/hello.velt|--release"
+  "check_hello|tests/golden/m1/hello.velt|check"
+  "build_release_app10k|APP|--release"
+  "check_app10k|APP|check"
 )
 for b in "${builds[@]+"${builds[@]}"}"; do
-  IFS='|' read -r name src <<<"$b"
+  IFS='|' read -r name src how <<<"$b"
   case $src in
     APP) src="$W/app/main.velt" ;;
     SCALAR) src="$W/scalar.velt" ;;
+    BOXED) src="$W/boxed.velt" ;;
     *) src="$HEAD/$src" ;;
   esac
   for side in base head; do
@@ -119,8 +146,13 @@ for b in "${builds[@]+"${builds[@]}"}"; do
     home="$W/home-$side-$name"
     rm -rf "$home"
     mkdir -p "$home"
+    case $how in
+      check) cmd=(check "$src") ;;
+      --release) cmd=(build --release "$src" -o "$W/bin/$name-$side") ;;
+      *) cmd=(build "$src" -o "$W/bin/$name-$side") ;;
+    esac
     n=$(cd "$W" && VELT_HOME=$home VELT_STD=$tree/std instr "build-$side-$name" \
-      "$target/debug/velt" build "$src" -o "$W/bin/$name-$side")
+      "$target/debug/velt" "${cmd[@]}")
     eval "${side}_n=$n"
   done
   row "$name" "$base_n" "$head_n"
