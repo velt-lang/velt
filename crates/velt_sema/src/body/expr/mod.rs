@@ -507,8 +507,12 @@ impl FnCx<'_, '_> {
             // `xs as const`: TS narrows the type to literals and `readonly`; the value is the
             // same (`readonly_arrays::as_const`).
             A::Cast { expr, ty } if member::is_as_const(ty) => self.as_const(expr, exp, want),
+            // `o as this` in a method declared `: this`: a plain cast, noted for a `const`
+            // holding it that the method returns (`this_type::asserted_return`).
             A::Cast { expr, ty } if self.is_this_assertion(expr, ty) => {
-                self.this_assertion(expr, ty, want, span)
+                let h = self.cast(expr, ty, want, span);
+                self.this_cast_spans.insert(h.span);
+                h
             }
             A::Cast { expr, ty } => self.cast(expr, ty, want, span),
             A::InstanceOf { expr, ty } => self.instanceof(expr, ty, span),

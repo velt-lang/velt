@@ -623,8 +623,7 @@ impl FnCx<'_, '_> {
         }
         // A closure, or a method value (`const f = o.greet`, a block ending in its closure).
         if let (LocalKind::Const, Some(d)) = (kind, init.as_ref().and_then(closure_def)) {
-            self.f.closure_consts.insert(local, d);
-            self.note_this_closure(d, v.init.as_ref());
+            self.note_closure_const(local, d, v.init.as_ref());
         }
         let root = v.init.as_ref().and_then(super::expr::read_root);
         if let (LocalKind::Const, Some(o)) = (kind, root.filter(|o| o.name != name.name)) {
@@ -727,7 +726,7 @@ impl FnCx<'_, '_> {
                 Self::push(out, S::Return(Some(h)), span);
             }
             Some(e) => {
-                let h = self.returned(e, ret);
+                let h = self.returned_checked(e, ret);
                 if std::mem::take(&mut self.f.adopt_stmt) {
                     // A promise to adopt: stored, then the scopes are left (`async_returned`).
                     Self::push(out, S::Expr(h), span);

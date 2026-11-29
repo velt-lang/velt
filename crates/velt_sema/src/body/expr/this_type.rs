@@ -112,6 +112,9 @@ impl FnCx<'_, '_> {
                 self.f.this_arrays.insert(local, xs.len());
             }
         }
+        if kind == LocalKind::Const && h.is_some_and(|h| self.this_cast_spans.contains(&h.span)) {
+            self.this_cast_consts.insert(local);
+        }
         if fixed && typed_this && h.is_some_and(|h| self.is_this_value(h)) {
             self.this_aliases.insert(local);
         }
@@ -216,21 +219,41 @@ impl FnCx<'_, '_> {
                 .is_some_and(|d| self.cx.fn_info(d).returns_this())
     }
 
-    /// `o as this` in a method declared `: this` (#3805): TypeScript does not check it, but a
-    /// call of such a method gives back its receiver (`crate::hand_back`), so the value is
-    /// checked to be `this` at run time, as the class downcasts are: `o === this ? this : throw
-    /// TypeError`. A value that is not of the class is cast (and refused) as before.
-    pub(super) fn this_assertion(
-        &mut self,
-        expr: &ast::Expr,
-        ty: &ast::TypeExpr,
-        want: crate::body::Want,
-        span: Span,
-    ) -> hir::Expr {
-        let class = self.trial_with(|lw| lw.expr(expr, None, crate::body::Want::Borrow).ty);
-        if !class.is_some_and(|t| self.cx.class_of(t).is_some()) {
-            return self.cast(expr, ty, want, span);
+    /// The value of `return e;` (the function's result type `ret`), checked to be `this` where
+    /// [`Self::asserted_return`] says so.
+    pub(crate) fn returned_checked(&mut self, e: &ast::Expr, ret: TyId) -> hir::Expr {
+        match self.asserted_return(e) {
+            Some(h) => h,
+            None => self.returned(e, ret),
         }
+    }
+
+    /// The value of `return e;` in a method declared `: this` when `e` is `o as this` of
+    /// another value, or a `const` holding one (#3805): TypeScript does not check the cast, but
+    /// a call of such a method gives back its receiver (`crate::hand_back`), so the value the
+    /// method returns is checked to be `this` at run time, as the class downcasts are:
+    /// `o === this ? this : throw TypeError`. Elsewhere the cast is a plain one, as before.
+    /// `None` for any other `return`.
+    fn asserted_return(&mut self, e: &ast::Expr) -> Option<hir::Expr> {
+        let value = match &unparen(e).kind {
+            ast::ExprKind::Cast { expr, ty } if self.is_this_assertion(expr, ty) => &**expr,
+            ast::ExprKind::Ident(id) if self.outer.is_empty() => {
+                let l = self.declared_local(&id.name)?;
+                if !self.this_cast_consts.contains(&l) {
+                    return None;
+                }
+                e
+            }
+            _ => return None,
+        };
+        let class = self.trial_with(|lw| lw.expr(value, None, crate::body::Want::Borrow).ty);
+        class.filter(|t| self.cx.class_of(*t).is_some())?;
+        Some(self.this_assertion(value, e.span))
+    }
+
+    /// `value === this ? this : <type assertion failed>` ([`Self::asserted_return`]).
+    fn this_assertion(&mut self, expr: &ast::Expr, span: Span) -> hir::Expr {
+        let want = crate::body::Want::Move;
         let this = made(ast::ExprKind::This, span);
         let h = self.operand_once(expr, span, |cx, v| {
             let same = made(

@@ -475,6 +475,10 @@ pub(crate) struct FnCx<'a, 'm> {
     pub this_closures: rustc_hash::FxHashSet<hir::DefId>,
     /// `o as this` checked to be `this` at run time (`expr/this_type.rs`), by span.
     pub this_asserted: rustc_hash::FxHashSet<Span>,
+    /// `o as this` of another value, as written and not checked (`expr/this_type.rs`), by
+    /// span, and the `const`s holding one: checked where the method returns them.
+    pub this_cast_spans: rustc_hash::FxHashSet<Span>,
+    pub this_cast_consts: rustc_hash::FxHashSet<hir::LocalId>,
     /// `this` cast to another type (`this as A`, `r as A` of such a `const`), by span: typed as
     /// the class, so not `this` (`expr/this_type.rs`).
     pub this_casts: rustc_hash::FxHashSet<Span>,
@@ -583,6 +587,8 @@ impl<'a, 'm> FnCx<'a, 'm> {
             this_aliases: Default::default(),
             this_closures: Default::default(),
             this_asserted: Default::default(),
+            this_cast_spans: Default::default(),
+            this_cast_consts: Default::default(),
             this_casts: Default::default(),
             this_defaulted: Default::default(),
             discard_at: None,
