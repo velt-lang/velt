@@ -158,3 +158,119 @@ function main(): void {
 }
 
 main();
+
+// Not a loop of its own start: it runs again (an outer loop, a closure called twice, after a
+// throw), or something else names the iterator (a shorthand property, a closure written before, a
+// default, the loop's body).
+function again(): void {
+  const m = new Map<string, number>([["a", 1], ["b", 2], ["c", 3]]);
+  const out: string[] = [];
+  const it = m.keys();
+  for (let i = 0; i < 3; i++) {
+    for (const k of it) {
+      out.push(`${i}${k}`);
+    }
+  }
+  show("outer-loop", out);
+
+  out.length = 0;
+  const resumed = m.keys();
+  let n = 0;
+  while (n < 5) {
+    n++;
+    for (const k of resumed) {
+      out.push(`${n}${k}`);
+      break;
+    }
+  }
+  show("resumed", out);
+
+  out.length = 0;
+  const thrown = m.entries();
+  for (let i = 0; i < 2; i++) {
+    try {
+      for (const [k] of thrown) {
+        out.push(k);
+        if (k === "a") {
+          throw new Error("x");
+        }
+      }
+    } catch (e) {
+      out.push("!");
+    }
+  }
+  show("thrown", out);
+
+  out.length = 0;
+  const called = m.values();
+  const run = (): void => {
+    for (const v of called) {
+      out.push(`${v}`);
+    }
+  };
+  run();
+  run();
+  show("called-twice", out);
+}
+
+function named(): void {
+  const s = new Set<string>(["a", "b", "c", "d"]);
+  const out: string[] = [];
+  const it = s.values();
+  const o = { it };
+  out.push(`first ${o.it.next().value}`);
+  for (const x of it) {
+    out.push(x);
+  }
+  show("shorthand", out);
+
+  out.length = 0;
+  const skip = (): void => {
+    late.next();
+  };
+  const late = s.values();
+  skip();
+  for (const x of late) {
+    out.push(x);
+  }
+  show("closure-before", out);
+
+  out.length = 0;
+  const dflt = s.values();
+  const read = (v: IteratorResult<string> = dflt.next()): boolean => v.done === true;
+  out.push(`${read()}`);
+  for (const x of dflt) {
+    out.push(x);
+  }
+  show("default", out);
+
+  out.length = 0;
+  const pairs = s.values();
+  for (const x of pairs) {
+    for (const y of pairs) {
+      out.push(x + y);
+      break;
+    }
+  }
+  show("pairs", out);
+
+  out.length = 0;
+  const plain = s.values();
+  s.add("e");
+  all: for (const x of plain) {
+    for (const y of ["1", "2"]) {
+      if (x === "b") {
+        continue all;
+      }
+      out.push(x + y);
+    }
+    if (x === "a") {
+      s.delete("c");
+      s.add("f");
+    }
+  }
+  show("own-start", out);
+}
+
+again();
+named();

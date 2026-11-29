@@ -133,7 +133,10 @@ fn a_loop_over_a_held_iterator_walks_its_map() {
     ));
     assert!(!calls_method("held", walk));
     assert!(calls_method("only", map));
-    assert!(calls_method("only", concat!("Map.", velt_common::std_key!(map_cursor))));
+    assert!(calls_method(
+        "only",
+        concat!("Map.", velt_common::std_key!(map_cursor))
+    ));
     assert!(!calls_method("only", step));
     assert!(!calls_method("only", walk));
     for f in ["letMap", "letIt"] {

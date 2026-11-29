@@ -2,9 +2,9 @@
 //! `const it = m.keys()` (`values()`, `entries()`, a set's) on a map that always names the same
 //! map, recorded where it is declared, and read by the loop over `it`.
 
-use rustc_hash::FxHashSet;
+use velt_common::Span;
 use velt_syntax::ast;
-use velt_syntax::visit::{walk_block, Visit};
+use velt_syntax::visit::{walk_expr, walk_pattern, walk_stmt, Visit};
 
 use super::FnCx;
 use crate::hir::{self, DefId, ExprKind as H};
@@ -150,10 +150,13 @@ fn peel(e: &hir::Expr) -> &hir::Expr {
 }
 
 /// The span of the source of the one loop that reads the iterator `v` declares when nothing else
-/// in its block (`stmts`, closures included) names it: `const it = m.keys(); for (const k of it)`.
-/// Such a loop walks the map from its start on a cursor of its own, as a loop over `m.keys()`
-/// does: nothing else sees the iterator move.
-pub(super) fn loop_only_source(v: &ast::VarDecl, stmts: &[ast::Stmt]) -> Option<velt_common::Span> {
+/// in the rest of its block (`stmts`, closures included) names it and the loop is a statement of
+/// that block: `const it = m.keys(); for (const k of it)`. Such a loop runs at most once per
+/// iterator and nothing else sees the iterator move, so it walks the map from its start on a
+/// cursor of its own, as a loop over `m.keys()` does. (A loop inside another loop or a closure
+/// may run again, where the iterator goes on.) A closure before the declaration that names the
+/// iterator makes it a late `const` (`forward_consts`), which no loop walks so.
+pub(super) fn loop_only_source(v: &ast::VarDecl, stmts: &[ast::Stmt]) -> Option<Span> {
     let ast::PatternKind::Ident(name) = &v.pattern.kind else {
         return None;
     };
@@ -167,37 +170,72 @@ pub(super) fn loop_only_source(v: &ast::VarDecl, stmts: &[ast::Stmt]) -> Option<
     {
         return None;
     }
-    struct Uses<'n> {
-        name: &'n str,
-        uses: Vec<velt_common::Span>,
-        sources: FxHashSet<velt_common::Span>,
+    let source = stmts.iter().find_map(|s| source_named(s, &name.name))?;
+    let mut uses = Uses {
+        name: &name.name,
+        count: 0,
+    };
+    stmts.iter().for_each(|s| walk_stmt(s, &mut uses));
+    (uses.count == 1).then_some(source)
+}
+
+/// The source of loop `s` (with its labels) when it is the name `name`.
+fn source_named(s: &ast::Stmt, name: &str) -> Option<Span> {
+    match &s.kind {
+        ast::StmtKind::Labeled { body, .. } => source_named(body, name),
+        ast::StmtKind::ForOf { iter, .. } => {
+            matches!(&iter.kind, ast::ExprKind::Ident(i) if i.name == name).then_some(iter.span)
+        }
+        _ => None,
     }
-    impl<'a> Visit<'a> for Uses<'_> {
-        fn stmt(&mut self, s: &'a ast::Stmt) {
-            if let ast::StmtKind::ForOf { iter, .. } = &s.kind {
-                if matches!(&iter.kind, ast::ExprKind::Ident(i) if i.name == self.name) {
-                    self.sources.insert(iter.span);
+}
+
+/// Counts the expressions naming `name`, those the visitor leaves to its callbacks included
+/// (shorthand properties, defaults of patterns and of arrow parameters).
+struct Uses<'n> {
+    name: &'n str,
+    count: usize,
+}
+
+impl<'a> Visit<'a> for Uses<'_> {
+    fn stmt(&mut self, s: &'a ast::Stmt) {
+        match &s.kind {
+            ast::StmtKind::ForOf { pattern, .. } => walk_pattern(pattern, self),
+            ast::StmtKind::Try {
+                catch: Some((Some(pattern), _)),
+                ..
+            } => walk_pattern(pattern, self),
+            _ => {}
+        }
+    }
+
+    fn var_decl(&mut self, v: &'a ast::VarDecl) {
+        walk_pattern(&v.pattern, self);
+    }
+
+    fn function(&mut self, sig: &'a ast::FnSig, _body: &'a ast::Block) {
+        let patterns = sig.params.iter().filter_map(|p| p.pattern.as_ref());
+        patterns.for_each(|p| walk_pattern(p, self));
+    }
+
+    fn expr(&mut self, e: &'a ast::Expr) {
+        match &e.kind {
+            ast::ExprKind::Ident(i) => self.count += usize::from(i.name == self.name),
+            ast::ExprKind::Object(props) | ast::ExprKind::StructLit { props, .. } => {
+                let named = |p: &&ast::ObjectProp| matches!(p, ast::ObjectProp::Shorthand(i) if i.name == self.name);
+                self.count += props.iter().filter(named).count();
+            }
+            ast::ExprKind::Arrow { params, .. } => {
+                for p in params {
+                    if let Some(p) = &p.pattern {
+                        walk_pattern(p, self);
+                    }
+                    if let Some(d) = &p.default {
+                        walk_expr(d, self);
+                    }
                 }
             }
+            _ => {}
         }
-        fn expr(&mut self, e: &'a ast::Expr) {
-            if matches!(&e.kind, ast::ExprKind::Ident(i) if i.name == self.name) {
-                self.uses.push(e.span);
-            }
-        }
-    }
-    let block = ast::Block {
-        stmts: stmts.to_vec(),
-        span: velt_common::Span::new(v.span.file, v.span.lo, v.span.lo),
-    };
-    let mut u = Uses {
-        name: &name.name,
-        uses: vec![],
-        sources: FxHashSet::default(),
-    };
-    walk_block(&block, &mut u);
-    match u.uses[..] {
-        [one] if u.sources.contains(&one) => Some(one),
-        _ => None,
     }
 }
