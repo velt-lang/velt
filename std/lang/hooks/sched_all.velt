@@ -38,6 +38,7 @@ import {
   noInline,
   stateDrop,
 } from "velt/lang/intrinsics";
+import * as jd from "./sched_join_dead";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
 import * as st from "./sched_all_step";
@@ -55,7 +56,8 @@ import * as workers from "./sched_workers";
  * (0: none; while it runs, the entry a child's wake queued for the awaiter: `allWakeByRef`; once
  * it settled, `settleStep`'s), the executor's last ticket where Node queued that reaction (when
  * the join was made, or a child woke it with no awaiter to queue; its top bit `PEND` while a join
- * that settled when made has not decided its step), then the children's records.
+ * that settled when made has not decided its step), the child sched_join_dead.velt `check` found
+ * able to wake it last and whether a child may be dead (its `MAYBE`), then the children's records.
  */
 export const J_N: usize = 16;
 export const J_SIZE: usize = 24;
@@ -73,7 +75,9 @@ export const J_CX: usize = 112;
 export const J_BYTES: usize = 128;
 export const J_TICKET: usize = 136;
 export const J_MADE: usize = 144;
-export const J_KIDS: usize = 152;
+export const J_LOOK: usize = 152;
+export const J_MAYBE: usize = 160;
+export const J_KIDS: usize = 168;
 
 /**
  * A child's record (its waker): the table, the join, the child's future (0 once it finished or was
@@ -157,6 +161,8 @@ export function core(futs: usize, n: usize, bytes: usize, e: usize): usize {
   m.st(j + J_CX + 8, 0);
   m.st(j + J_TICKET, 0);
   m.st(j + J_MADE, e === 0 ? 0 : m.ld(e + t.E_TICKET));
+  m.st(j + J_LOOK, 0);
+  m.st(j + J_MAYBE, 0);
   // Worker 0's waker table (before the start, on a C library's thread: the pending block's).
   let g = t.main();
   if (g === 0) {
@@ -219,6 +225,7 @@ function joinPoll(j: usize, cx: usize): u32 {
     m.st(j + J_STATE, COMPLETE);
     return st.settled(j, cx, via);
   }
+  jd.quiet(j);
   return 0;
 }
 
