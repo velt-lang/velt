@@ -78,7 +78,7 @@ async function main() {
   try {
     await asyncBody();
   } catch (e) {
-    const s = e as SuppressedError;
+    const s: any = e;
     console.log(`caught ${s.message}`);
     console.log(`error ${(s.error as Error).message}`);
     console.log(`suppressed ${(s.suppressed as Error).message}`);

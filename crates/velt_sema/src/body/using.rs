@@ -268,8 +268,10 @@ impl FnCx<'_, '_> {
 }
 
 /// The class a `using` declaration's cleanup throws when the block it leaves threw too
-/// (std/prelude/suppressed_error.velt).
-const SUPPRESSED_ERROR: &str = "SuppressedError";
+/// (std/lang/suppressed_error), under the name the parser imports it as into a module with a
+/// `using` declaration. std's modules don't get it: their hooks don't throw, so the `catch` that
+/// names it is never checked (`using_tries`).
+const SUPPRESSED_ERROR: &str = ast::SUPPRESSED_ERROR_CLASS;
 
 /// Its message there, TS's (`__disposeResources`).
 const SUPPRESSED_MESSAGE: &str = "An error was suppressed during disposal.";

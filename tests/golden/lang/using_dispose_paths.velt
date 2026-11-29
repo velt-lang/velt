@@ -89,7 +89,7 @@ async function main() {
   try {
     nested();
   } catch (e) {
-    const s = e as SuppressedError;
+    const s: any = e;
     console.log(`nested ${s.message}`);
     console.log(`nested error ${(s.error as Error).message}`);
     console.log(`nested suppressed ${(s.suppressed as Error).message}`);

@@ -1,5 +1,10 @@
-// Prelude: `SuppressedError`, what a `using` declaration's cleanup throws when the block it
-// leaves threw too (https://veltlang.com/docs/reference/memory/ "Resource cleanup").
+// velt/lang/suppressed_error: what a `using` declaration's cleanup throws when the block it
+// leaves threw too (https://veltlang.com/docs/reference/memory/ "Resource cleanup"). The parser
+// imports `SuppressedError` (as `__SuppressedError`) into every module outside std that has a
+// `using` or `await using` declaration, whose cleanup the compiler writes with it (std's own
+// hooks don't throw). Not part of the public API, and not in the prelude: its fields are `any`s,
+// and an `Error` may be one of its instances, so in every program dropping an `Error` would count
+// as running any class's hooks.
 
 import { ERROR_NAME, noMessage } from "velt/lang/hooks/error";
 

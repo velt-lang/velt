@@ -40,7 +40,6 @@ import "./set_like";
 import "./sort";
 import "./string";
 import "./string_iterator";
-import "./suppressed_error";
 import "./sync";
 import "./thread_local";
 import "./timers";

@@ -73,7 +73,7 @@ function main() {
   try {
     bodyThrows();
   } catch (e) {
-    const s = e as SuppressedError;
+    const s: any = e;
     console.log(`caught ${s.name}: ${s.message}`);
     console.log(`error ${(s.error as Error).message}`);
     console.log(`suppressed ${(s.suppressed as Error).message}`);
