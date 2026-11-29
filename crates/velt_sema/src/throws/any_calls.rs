@@ -108,6 +108,9 @@ impl Ctx<'_> {
     /// convert a throwing function after all is checked again with the flag ([`note`]).
     pub(crate) fn any_calls_now(&mut self) -> bool {
         let s = &self.fn_sites;
+        if s.any_now.without {
+            return false;
+        }
         if s.seeds.any_calls_throw || s.any_now.live || s.any_now.flagged {
             return true;
         }

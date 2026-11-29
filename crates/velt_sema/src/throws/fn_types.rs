@@ -123,6 +123,9 @@ pub(crate) struct AnyNow {
     /// With the flag `live`, the check without it reported an `any`, or found a method glue
     /// calls throwing one: base's own, or the types committed with it (`any_calls::note`).
     pub(crate) unclear: bool,
+    /// What is asked now counts the calls through `any` as nothing, the flag aside: the type
+    /// a `catch` had without them (`body/expr/catch_any_call.rs`).
+    pub(crate) without: bool,
 }
 
 /// The sites of one check: the sets it applies and what it found.
@@ -149,6 +152,9 @@ pub(crate) struct FnSites {
     /// check, by span, that sort as before: one found to throw `any` is added to the seeds'
     /// `any_sorts` ([`Ctx::any_sort_found`]).
     pub(crate) sort_cmps: FxHashSet<Span>,
+    /// The `catch` clauses (by span) that keep the type they had without the calls through
+    /// `any` (`body/expr/catch_any_call.rs`).
+    pub(crate) kept_catches: FxHashSet<Span>,
     /// Where this check stands on the flag before inference ends (`throws::any_calls`).
     pub(crate) any_now: AnyNow,
     /// Structural matches of a converted value's errors (its type, the sites, the errors),
