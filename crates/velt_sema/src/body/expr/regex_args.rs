@@ -546,7 +546,7 @@ fn adapter(
 }
 
 /// Is the class of a `new` written `RegExp`?
-fn is_named_regexp(class: &ast::TypeExpr) -> bool {
+pub(super) fn is_named_regexp(class: &ast::TypeExpr) -> bool {
     matches!(&class.kind, ast::TypeExprKind::Named { path, .. }
         if path.len() == 1 && path[0].name == "RegExp")
 }
