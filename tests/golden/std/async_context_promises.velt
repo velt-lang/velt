@@ -1,3 +1,4 @@
+// check: no leaks
 // velt/async_context: a promise keeps the context of its call at every resumption (#386). Two
 // calls made in different `run`s interleave on one task through gates resolved out of order; each
 // sees its own value after every `await`, and so does an async function it awaits. A promise made

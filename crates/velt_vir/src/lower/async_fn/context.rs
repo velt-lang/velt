@@ -91,10 +91,16 @@ impl FnLower<'_, '_> {
             // tag store right before a return (spill.rs `suspending_blocks`). They don't read
             // the word.
             let stmts = std::mem::take(&mut self.blocks[b].0);
+            let locs = std::mem::take(&mut self.block_locs[b].0);
+            let (at, outer) = (self.block_locs[b].1, self.loc);
             self.switch_to(BlockId(b as u32));
             self.context_leave_poll(c);
-            self.blocks[self.cur.0 as usize].0.extend(stmts);
+            let end = self.cur.0 as usize;
+            self.blocks[end].0.extend(stmts);
+            self.block_locs[end].0.extend(locs);
+            self.loc = at;
             self.terminate(Terminator::Return(r));
+            self.loc = outer;
         }
     }
 

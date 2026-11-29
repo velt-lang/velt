@@ -1,3 +1,4 @@
+// check: no leaks
 // velt/async_context: a spawned task starts from the empty context (#386, step 1 of the design
 // on the issue), since it may run on another thread; the task that spawned it keeps its value.
 // Node has no `spawn`.
