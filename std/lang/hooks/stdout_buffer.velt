@@ -11,23 +11,14 @@
 // completed line is written at once (line buffering, like C's stdio).
 
 import { Ptr } from "velt/ffi/ptr";
-import { mutexLock, mutexUnlock } from "#thread-lock";
-import {
-  osWrite,
-  pauseMs,
-  stdoutIsTerminal,
-  unwatchThreadExit,
-  watchThreadExit,
-  yieldThread,
-} from "#stdout-os";
+import { osWrite, stdoutIsTerminal, unwatchThreadExit, watchThreadExit } from "#stdout-os";
+import { lockForExit, lockShared, unlockShared } from "./stdout_lock";
 import { HEADER, freeBlock, grow, lenOf, newBlock, put, setLen, sizeOf } from "./stdout_block";
 import {
-  addressAtomicCas,
   addressLoad,
   addressStore,
   strAsciiWords,
   strDataAddress,
-  atomicAddress,
   inline,
   noInline,
 } from "velt/lang/intrinsics";
@@ -58,13 +49,9 @@ const NEWLINE: i32 = 10;
 const LOCAL = new ThreadLocal<u64>(0);
 /** Whether this thread's buffer may hold bytes: the hand-offs' cheap check. */
 const BUFFERED = new ThreadLocal<bool>(false);
-/** Whether this thread holds the shared buffer's lock: an exit under it must not wait for it. */
-const HOLDS_SHARED = new ThreadLocal<bool>(false);
 
-/** The shared buffer (a block's address), 0 before the first publish. Changed under `LOCK`. */
+/** The shared buffer (a block's address), 0 before the first publish. Changed under the lock (stdout_lock.velt). */
 const SHARED = new Atomic<u64>(0);
-/** The shared buffer's lock word (velt/lang/hooks/mutex: parks a waiting thread). */
-const LOCK = new Atomic<u64>(0);
 /** Set while the shared buffer holds bytes not yet written (the idle flush's cheap check). */
 const DIRTY = new Atomic<bool>(false);
 /** 0: not asked yet; 1: block buffering (a pipe or a file); 2: line buffering (a terminal). */
@@ -103,15 +90,13 @@ function osOut(p: usize, n: usize): void {
   }
 }
 
-/** Takes the shared buffer's lock (exported for the tests, stdout_buffer.test.velt). */
-export function lockShared(): void {
-  mutexLock(atomicAddress(LOCK));
-  HOLDS_SHARED.set(true);
-}
-
-export function unlockShared(): void {
-  HOLDS_SHARED.set(false);
-  mutexUnlock(atomicAddress(LOCK));
+/** The bytes the shared buffer holds (for the tests, stdout_thread.test.velt). */
+export function sharedLen(): usize {
+  lockShared();
+  const s = SHARED.load("relaxed") as usize;
+  const n = s === 0 ? 0 : lenOf(s);
+  unlockShared();
+  return n;
 }
 
 /** Writes the shared buffer to the OS and empties it (the lock held). */
@@ -161,9 +146,15 @@ function local(): usize {
 @noInline
 function newLocal(): usize {
   const b = newBlock(CAP + 64);
-  LOCAL.set(b as u64);
-  watchThreadExit();
+  setLocal(b);
   return b;
+}
+
+/** This thread's buffer is at `b` (new, or moved), where the thread's end finds it. */
+@noInline
+function setLocal(b: usize): void {
+  LOCAL.set(b as u64);
+  watchThreadExit(b);
 }
 
 /**
@@ -212,7 +203,7 @@ function appendSlow(p: usize, n: usize): void {
       publish(p, n);
       return;
     }
-    LOCAL.set(to as u64);
+    setLocal(to);
   }
   BUFFERED.set(true);
   if (start + n >= CAP) {
@@ -300,7 +291,7 @@ function publishAll(b: usize): void {
       unsafe {
         addressStore<u64>(moved + 8, (CAP + 64) as u64);
       }
-      LOCAL.set(moved as u64);
+      setLocal(moved);
     }
   }
 }
@@ -354,6 +345,27 @@ export function releaseLocal(): void {
   }
 }
 
+/**
+ * The end of a thread that wrote stdout and gave no buffer back (a C library's, which calls no
+ * `threadEnd`): the buffer at `b` published and given back. The thread passes it: its
+ * thread-local values may be gone by now. While the process ends it never waits for the shared
+ * lock forever (`flushForExit`).
+ */
+export function endThread(b: usize): void {
+  if (lenOf(b) > 0) {
+    if (EXITING.load("relaxed")) {
+      writeLast(b);
+    } else {
+      publish(b + HEADER, lenOf(b));
+    }
+  }
+  if (LOCAL.get() as usize === b) {
+    LOCAL.set(0);
+    BUFFERED.set(false);
+  }
+  freeBlock(b);
+}
+
 /** `publishLocal` when this thread may hold output: one load otherwise. */
 @inline("always")
 export function publishIfBuffered(): void {
@@ -404,11 +416,19 @@ export function flushIdle(): void {
  */
 export function flushForExit(): void {
   EXITING.store(true, "relaxed");
+  writeLast(LOCAL.get() as usize);
+}
+
+/**
+ * Writes the shared buffer, then the thread buffer at `b` (none when 0), with no endless wait for
+ * the shared lock.
+ */
+@noInline
+export function writeLast(b: usize): void {
   const locked = lockForExit(2000);
   if (locked) {
     writeShared();
   }
-  const b = LOCAL.get() as usize;
   if (b !== 0) {
     osOut(b + HEADER, lenOf(b));
     setLen(b, 0);
@@ -416,41 +436,6 @@ export function flushForExit(): void {
   BUFFERED.set(false);
   if (locked) {
     unlockShared();
-  }
-}
-
-/**
- * Whether the flush on the way out takes the shared lock: not when this thread holds it already,
- * else if it comes free within about `ms` milliseconds.
- */
-export function lockForExit(ms: u32): bool {
-  return !HOLDS_SHARED.get() && tryLockFor(ms);
-}
-
-/**
- * Takes the shared lock if it comes free within about `ms` milliseconds: a hundred tries that give
- * the core away between them, then one after each pause (`#stdout-os`' `pauseMs`, which says how
- * long it waited). Not by std's clock: its per-thread buffer would be state the writer's prebuilt
- * object shares with the program.
- */
-export function tryLockFor(ms: u32): bool {
-  const a = atomicAddress(LOCK);
-  let tries: u32 = 0;
-  let waited: u32 = 0;
-  while (true) {
-    // SAFETY: the lock's word, changed only atomically (velt/lang/hooks/mutex).
-    if (unsafe { addressAtomicCas<u32>(a, 0, 1, "acquire", "relaxed") } === 0) {
-      HOLDS_SHARED.set(true);
-      return true;
-    }
-    if (tries < 100) {
-      yieldThread();
-      tries += 1;
-    } else if (waited < ms) {
-      waited += pauseMs();
-    } else {
-      return false;
-    }
   }
 }
 
