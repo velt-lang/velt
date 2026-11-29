@@ -91,46 +91,6 @@ pub extern "C" fn velt_rt_throw_loc() -> *const VeltStr {
     THROW_LOC.with(|c| c.get())
 }
 
-/// The throw location of one thread, carried to another with a task's result.
-#[derive(Clone, Copy)]
-pub(crate) struct ThrowLoc(*const VeltStr);
-
-// SAFETY: compiled code records only static strings (read-only data) or null.
-unsafe impl Send for ThrowLoc {}
-
-impl ThrowLoc {
-    /// No location.
-    pub(crate) const NONE: ThrowLoc = ThrowLoc(std::ptr::null());
-
-    /// This thread's location (of the last `throw` here).
-    pub(crate) fn current() -> ThrowLoc {
-        ThrowLoc(velt_rt_throw_loc())
-    }
-
-    /// Make it this thread's location.
-    pub(crate) fn restore(self) {
-        velt_rt_set_throw_loc(self.0);
-    }
-
-    /// Make it this thread's location if it is known (a task that threw nothing keeps the
-    /// taker's location).
-    pub(crate) fn restore_if_known(self) {
-        if !self.0.is_null() {
-            velt_rt_set_throw_loc(self.0);
-        }
-    }
-
-    /// Make it this thread's location and return the one it replaces.
-    pub(crate) fn replace(self) -> ThrowLoc {
-        ThrowLoc(THROW_LOC.with(|c| c.replace(self.0)))
-    }
-
-    /// Is a location recorded?
-    pub(crate) fn is_known(self) -> bool {
-        !self.0.is_null()
-    }
-}
-
 /// The thread reporting an uncaught error ([`velt_rt_uncaught_report`]); 0: none.
 static REPORTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
