@@ -261,7 +261,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 continue;
             }
             let slot = proj(&base, Proj::Field(field));
-            match callers.contains(&field) && lw.callers_own_type(ty) {
+            // The caller's object as any object, or one that holds none of the lock set's: a
+            // kept closure shares it with the caller (`unless_kept`). A copy of a counted object
+            // outside the lock set (`out: N[]` beside an `RwLock<{ items: number[] }>`) would
+            // be changed in its place (`fs.push(() => out.push(new N()))` in a closure a `read`
+            // callback's call borrows, #3126).
+            let shares = lw.callers_own_type(ty) || !lw.cx.reaches_lock_set(ty);
+            match callers.contains(&field) && shares {
                 true => lw.unless_kept(|lw| lw.transfer_in_place(slot, ty)),
                 false => lw.transfer_in_place(slot, ty),
             }
