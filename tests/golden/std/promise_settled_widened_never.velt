@@ -4,8 +4,9 @@
 // given, and in an array of `Promise<number, Boom>`s each `Promise<number>` is a lazy wrapper:
 // the copy shares it as a lazy promise, which the first that waits for it drives with its own
 // poll. That waiter's entry in the promise's hub is then dead with it
-// (std/lang/hooks/sched_share_drive.velt). Also `Promise.all` over such a copy, and widened
-// promises that do settle.
+// (std/lang/hooks/sched_share_drive.velt), and so are those of others waiting after it: two joins
+// over one copy, a join held but not awaited, the same promise twice, and a started driver next to
+// a join. Also `Promise.all` over such a copy, and widened promises that do settle.
 class Boom extends Error {}
 
 function never(): Promise<number> {
@@ -54,12 +55,50 @@ async function copied(i: number): Promise<number> throws Boom {
   return r[0] + i;
 }
 
+async function twoJoins(i: number): Promise<number> {
+  const ps: Promise<number, Boom>[] = [later()];
+  const c = ps.slice();
+  const r = await Promise.allSettled([Promise.allSettled(c), Promise.allSettled(c)]);
+  return r.length + i;
+}
+
+async function heldJoin(i: number): Promise<number> {
+  const ps: Promise<number, Boom>[] = [later()];
+  const c = ps.slice();
+  const a = Promise.allSettled(c);
+  const b = Promise.allSettled(c);
+  const r = await a;
+  return r.length + i;
+}
+
+async function twice(i: number): Promise<number> {
+  const ps: Promise<number, Boom>[] = [later()];
+  const r = await Promise.allSettled([ps[0], ps[0]]);
+  return r.length + i;
+}
+
+async function drive(c: Promise<number, Boom>[]): Promise<number> throws Boom {
+  return await c[0];
+}
+
+async function driverAndJoin(i: number): Promise<number> {
+  const ps: Promise<number, Boom>[] = [later()];
+  const c = ps.slice();
+  const d = drive(c);
+  const r = await Promise.allSettled(c);
+  return r.length + i;
+}
+
 async function main(): Promise<void> {
   for (let i = 0; i < 50; i++) {
     void spawn(mixed(i));
     void spawn(wide(i));
     void spawn(oneSettles(i));
     void spawn(copied(i));
+    void spawn(twoJoins(i));
+    void spawn(heldJoin(i));
+    void spawn(twice(i));
+    void spawn(driverAndJoin(i));
   }
   const r = await Promise.allSettled([soon(1), okErr(), soon(2)]);
   let sum = 0;

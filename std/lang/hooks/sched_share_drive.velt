@@ -8,9 +8,10 @@
 // task, the hub is noted in its side block (`X_DRIVES`, flag `DRIVES`). The entry is woken only
 // when the lazy promise settles, which only the waiter's own poll can bring about: once a run of
 // the promise below leaves the waiter with that entry's reference and its owner's and its task's
-// only (sched_join_dead.velt `after`), nothing else can wake it, and the entry holds it without a
-// reference (`UNCOUNTED`, as a listed hub's entries do: sched_share_listed.velt), so the waiter
-// counts as one nothing can wake.
+// only (sched_join_dead.velt `release`), nothing else can wake it, and the entry holds it without
+// a reference (`UNCOUNTED`, as a listed hub's entries do: sched_share_listed.velt), so the waiter
+// counts as one nothing can wake. Nor can anyone else drive the promise: the entries of those
+// waiting after it are taken as a listed hub's are (`sweep`).
 
 import { inline, noInline } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
@@ -64,5 +65,8 @@ export function idle(n: usize): bool {
   m.st(at + 8, n | ls.UNCOUNTED);
   // Not the last: its owner's and its task's are left.
   m.dec(n + nd.N_REFS);
+  // Nobody else drives the promise, so the entries of those waiting after it are dead with it
+  // too, as the entries of a hub listed as one nothing can wake are (sched_share_listed.velt).
+  ls.sweep(m.ld(n + nd.N_TASK), h);
   return true;
 }
