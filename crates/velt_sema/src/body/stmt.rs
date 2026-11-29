@@ -611,6 +611,9 @@ impl FnCx<'_, '_> {
             if let Some(shape) = self.regex_const_shape(e, h.ty) {
                 self.f.regex_consts.insert(local, shape);
             }
+            if let Some(t) = self.new_const_class(e, h.ty) {
+                self.f.new_consts.insert(local, t);
+            }
         }
         if let (None, Some(h)) = (ann, &init) {
             self.literal_decl(local, &name.name, h);
