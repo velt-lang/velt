@@ -62,7 +62,7 @@ fn table_covers_the_documented_abi() {
     for known in [
         "velt_rt_exit",
         "velt_rt_rwlock_write",
-        "velt_rt_cell_new",
+        "velt_rt_lk_mode",
         "velt_rt_mutex_lock_slow",
     ] {
         assert!(
