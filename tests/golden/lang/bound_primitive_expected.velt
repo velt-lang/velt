@@ -1,0 +1,46 @@
+// check: no leaks
+// A value of a type parameter bounded by a primitive where that primitive is expected (#4025):
+// an assignment, a return, an argument, a compound assignment, a conditional, an optional
+// result. TypeScript reads every instantiation as the bound there.
+function assign<T extends number>(x: T): number {
+  const n: number = x;
+  return n;
+}
+function back<T extends number>(x: T): number {
+  return x;
+}
+function compound<T extends number>(x: T): number {
+  let s = 1;
+  s -= x;
+  s *= x;
+  return s;
+}
+function args<T extends number>(x: T): number {
+  return Math.max(x, 2) + Math.abs(x);
+}
+function either<T extends number>(x: T, c: boolean): number {
+  const w = c ? x : 1;
+  return w;
+}
+function typed<T extends number>(x: T, c: boolean): number {
+  const z: number = c ? x : -x;
+  return z;
+}
+function sum<T extends number>(x: T): number {
+  let s = 0;
+  s += x;
+  s = s + (x > 2 ? x : 0);
+  return s;
+}
+function maybe<T extends number>(x: T): number | undefined {
+  return x;
+}
+function text<T extends string>(s: T, c: boolean): string {
+  const w = c ? s : "none";
+  let out = "";
+  out += s;
+  return w + out;
+}
+console.log(assign(1), back(2), compound(3), args(-5));
+console.log(either(3, true), either(3, false), typed(4, false), sum(5), maybe(6));
+console.log(text("q", true), text("q", false));

@@ -546,7 +546,10 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let (lty, unit) = (place.ty, self.cx.ty.unit);
         let storage = self.cx.ty.is_storage_float(lty);
+        // A brand, and a value of a type parameter bounded by a primitive (`s -= x` with `T
+        // extends number`, #4025), as its primitive, as for `s - x`.
         let v = self.unbrand(v);
+        let v = self.bound_operand(v);
         // An `any` on the right needs `as`, as for `=`.
         if storage && self.cx.dynamic(v.ty).is_some() {
             return self.any_as_storage(lty, span);

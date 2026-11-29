@@ -90,6 +90,33 @@ impl FnCx<'_, '_> {
         Ok(self.intrinsic(hir::Intrinsic::AnyTo, vec![boxed], base, span))
     }
 
+    /// A value of a type parameter bounded by a primitive (`x: T`, `T extends number`) where that
+    /// primitive, or a union holding it, is expected (`const n: number = x`, `return x`,
+    /// `Math.max(x, 2)`; #4025): `primitive_bound_value`, as TypeScript reads every instantiation
+    /// as the bound there. `Err(h)` for any other value or expected type.
+    pub(super) fn primitive_bound_target(
+        &mut self,
+        h: hir::Expr,
+        exp: TyId,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let Some(base) = self.primitive_bound(h.ty) else {
+            return Err(h);
+        };
+        if base != exp
+            && !self
+                .cx
+                .union_members(exp)
+                .is_some_and(|m| m.contains(&base))
+        {
+            return Err(h);
+        }
+        let v = self.primitive_bound_value(h)?;
+        match v.ty == exp {
+            true => Ok(v),
+            false => self.try_coerce_value(v, exp),
+        }
+    }
+
     /// Is `t` a primitive with no `valueOf` method of its own (a string, a boolean, a number type
     /// or a literal type of one), whose `valueOf()` is itself?
     pub(crate) fn primitive_value(&mut self, t: TyId) -> bool {

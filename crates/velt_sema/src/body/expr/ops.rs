@@ -280,11 +280,8 @@ impl FnCx<'_, '_> {
         // Branded values are operands as their primitives.
         let (l, r) = (self.unbrand(l), self.unbrand(r));
         // So are values of a type parameter bounded by a primitive (`a + b` with `T extends
-        // number`, #4025); two of one type parameter are compared as they are.
-        let (l, r) = match op {
-            B::Eq | B::NotEq if l.ty == r.ty => (l, r),
-            _ => (self.bound_operand(l), self.bound_operand(r)),
-        };
+        // number`, #4025).
+        let (l, r) = (self.bound_operand(l), self.bound_operand(r));
         // A class, struct, vector or type parameter: its operator method (`operators.rs`).
         let (l, r) = match self.may_call_operator(op, &l, &r) {
             true => match self.binary_operator(op, (lhs, rhs), l, r, exp, span) {
