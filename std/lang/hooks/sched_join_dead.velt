@@ -324,6 +324,12 @@ function after(n: usize): void {
     }
     return;
   }
+  if ((fl & nd.DETACHED) !== 0) {
+    // Its owner dropped it, and a promise below gave its waker back (`chained`): nothing but its
+    // task's reference may be left (sched_node_lost.velt `dropped`).
+    lost.dropped(m.ld(n + nd.N_TASK), n);
+    return;
+  }
   const w = m.load(n + aw.N_AWAITER);
   if (w === 0) {
     // Nobody awaits it: only its owner's poll can run it (sched_node_lost.velt `lone`, #4068).

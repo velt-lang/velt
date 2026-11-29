@@ -16,6 +16,8 @@ async function slept(i) { const p = later(); const a = await never(); return a +
 async function deep(i) { const p = one(one(later())); const a = await never(); return a + i + (await p); }
 async function deepMicro(i) { const p = one(one(laterM())); const a = await never(); return a + i + (await p); }
 async function deeper(i) { const p = one(one(one(laterY()))); const a = await never(); return a + i + (await p); }
+async function voidDeep(i) { void one(one(later())); return await never(); }
+async function droppedDeep(i) { { const p = one(one(laterM())); } await sleep(2); return await never(); }
 async function settles(i) { const p = soon(); const a = await never(); return a + i + (await p); }
 async function awaitedLater(i) { const p = one(never()); await sleep(2); reached += 1; return await p; }
 async function shared(i) { const p = one(never()); const q = p; await sleep(1); reached += 1; return (await q) + (await p); }
@@ -26,7 +28,7 @@ async function caught(i) { const p = one(never()); try { return await fails(); }
 async function held(i) { const p = one(soon()); await sleep(1); const v = await p; settled += v; return await never(); }
 async function main() {
   for (let i = 0; i < 50; i++) {
-    void direct(i); void viaLater(i); void slept(i); void settles(i); void deep(i); void deepMicro(i); void deeper(i); void awaitedLater(i); void shared(i);
+    void direct(i); void viaLater(i); void slept(i); void settles(i); void deep(i); void deepMicro(i); void deeper(i); void voidDeep(i); void droppedDeep(i); void awaitedLater(i); void shared(i);
     void joined(i); void raced(i); void dropped(i); void caught(i); void held(i);
   }
   for (let k = 0; k < 200 && (reached < 250 || settled < 250); k++) await sleep(1);
