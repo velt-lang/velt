@@ -15,5 +15,7 @@ export const L_ID: usize = 8;
 export const L_HANDLE: usize = 16;
 /** The poll of an original of the hub. */
 export const L_ORIG: usize = 24;
+/** `shareOffTransfer` taking its arguments as one block `[holder, transfer glue]`. */
+export const L_TRANSFER: usize = 32;
 /** The block's bytes. */
-export const L_BYTES: usize = 32;
+export const L_BYTES: usize = 40;
