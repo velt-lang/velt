@@ -23,6 +23,7 @@ mod assign_pattern;
 mod atomic;
 mod bound_values;
 mod catch_any;
+mod catch_any_call;
 mod lit_members;
 mod never_write;
 mod raw_memory;
