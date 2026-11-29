@@ -1,3 +1,4 @@
+// check: no leaks
 // velt/async_context: `AsyncLocalStorage` in synchronous code (#386). `run` gives a storage its
 // value for the callback and returns what the callback returns; storages are independent; an
 // inner `run` of the same storage replaces its value for that callback only; `exit` unsets it;

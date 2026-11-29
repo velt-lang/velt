@@ -10,7 +10,7 @@ use velt_sema::hir::{self, Intrinsic, TyId};
 
 use super::{ice, unit, FnLower};
 use crate::tls::TlsCall;
-use crate::vir::{Operand, Rvalue, Ty};
+use crate::vir::{Operand, Place, Rvalue, Ty};
 
 /// The word's storage, named as a `ThreadLocal<u64>` constant of that name would be.
 fn word() -> (u64, u32, u64) {
@@ -31,7 +31,11 @@ impl FnLower<'_, '_> {
                 let ty = self.sub(ty);
                 // `run` reads the frame it extends: a program that enters a context reads it.
                 self.cx.note_contexts(ty);
-                self.share_value(p, ty)
+                let v = self.share_value(p, ty);
+                let vt = self.cx.ty(ty);
+                let tmp = self.temp(vt);
+                self.assign(Place::local(tmp), Rvalue::Use(v));
+                self.owned_result(Some(tmp), ty)
             }
             (Intrinsic::ContextEnter, [f]) => {
                 let f = self.expr(f);
