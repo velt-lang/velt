@@ -20,17 +20,19 @@ declare c("c") function clock$wait(): i32;
 const FOREVER: u32 = 0xffffffff;
 
 /**
- * The word a thread sleeps on while it is 0 (mutex_slow.velt: no grant): `WaitOnAddress` compares
- * with a value in memory. An atomic, never changed, whose word is static (an array constant is
- * made at each use, and gone before the call).
+ * The words a thread sleeps on (park_table.velt: a thread's park word, a bucket's lock with threads
+ * waiting): `WaitOnAddress` compares with a value in memory. Atomics, never changed, whose words
+ * are static (an array constant is made at each use, and gone before the call).
  */
-const ZERO = new Atomic<u32>(0);
+const ONE = new Atomic<u32>(1);
+const TWO = new Atomic<u32>(2);
 
-/** Sleeps while the `u32` at `word` is `expected`, which is 0 (`ZERO`); it may return early. */
+/** Sleeps while the `u32` at `word` is `expected`, 1 or 2 (`ONE`, `TWO`); it may return early. */
 export function wordWait(word: usize, expected: u32): void {
-  // SAFETY: `word` is an aligned word, alive at the call; `ZERO`'s is static.
+  const same = expected === 1 ? atomicAddress(ONE) : atomicAddress(TWO);
+  // SAFETY: `word` is an aligned word, alive at the call; the one at `same` is static.
   unsafe {
-    WaitOnAddress(m.ptr(word), m.ptr(atomicAddress(ZERO)), 4, FOREVER);
+    WaitOnAddress(m.ptr(word), m.ptr(same), 4, FOREVER);
   }
 }
 

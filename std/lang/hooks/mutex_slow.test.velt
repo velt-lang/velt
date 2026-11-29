@@ -6,10 +6,7 @@ import { mutexLock, mutexUnlock } from "velt/lang/hooks/mutex";
 import { mutexLockSlow, mutexUnlockSlow } from "velt/lang/hooks/mutex_slow";
 
 const LOCKED: u64 = 1;
-const STARVING: u64 = 2;
-const HANDOFF: u64 = 4;
-const WAITER: u64 = 8;
-const GRANT: u64 = 0x100000000;
+const PARKED: u64 = 2;
 
 /** The word `s` after `f` ran on a lock word holding it, alone. */
 function after(s: u64, f: (p: usize) => void): u64 {
@@ -28,31 +25,14 @@ function after(s: u64, f: (p: usize) => void): u64 {
 }
 
 describe("the lock word", () => {
-  it("gives a waiter a grant at an unlock", () => {
-    const one = LOCKED + WAITER;
-    expect(after(one, (p) => mutexUnlockSlow(p))).toBe(GRANT);
-    expect(after(one, (p) => mutexUnlock(p))).toBe(GRANT);
-    expect(after(LOCKED + 3 * WAITER, (p) => mutexUnlock(p))).toBe(2 * WAITER + GRANT);
+  it("is free after an unlock that finds nobody parked", () => {
+    expect(after(LOCKED | PARKED, (p) => mutexUnlock(p))).toBe(0);
+    expect(after(LOCKED, (p) => mutexUnlockSlow(p))).toBe(0);
   });
 
-  it("is handed over at the unlock after a waiter starved", () => {
-    const s = LOCKED + STARVING + 2 * WAITER;
-    expect(after(s, (p) => mutexUnlock(p))).toBe(LOCKED + HANDOFF + WAITER + GRANT);
-    // Nobody waits any more: the request goes.
-    expect(after(LOCKED + STARVING, (p) => mutexUnlock(p))).toBe(0);
-  });
-
-  it("keeps what others wait for when a thread running takes it or gives it back", () => {
-    expect(after(2 * WAITER, (p) => mutexLock(p))).toBe(LOCKED + 2 * WAITER);
-    expect(after(GRANT, (p) => mutexLock(p))).toBe(LOCKED + GRANT);
-    expect(after(LOCKED + GRANT, (p) => mutexUnlock(p))).toBe(GRANT);
+  it("keeps the parked bit when a thread running takes it", () => {
+    expect(after(PARKED, (p) => mutexLock(p))).toBe(LOCKED | PARKED);
     expect(after(0, (p) => mutexLockSlow(p))).toBe(LOCKED);
-  });
-
-  it("comes with a grant handed over", () => {
-    // Held for this thread: it counts itself in, takes the grant there is and owns the lock.
-    const s = LOCKED + HANDOFF + WAITER + GRANT;
-    expect(after(s, (p) => mutexLock(p))).toBe(LOCKED + 2 * WAITER);
   });
 
   it("is free after a lock and its unlock", () => {
