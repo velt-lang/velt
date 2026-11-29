@@ -368,12 +368,12 @@ impl FnCx<'_, '_> {
         if self.peek_local_ty(&id.name).is_some() {
             return false;
         }
+        // An imported name is its defining item's (`Item::Def`), also through a re-export.
         match self.cx.lookup_item_at(self.module, &id.name, id.span) {
             Some(crate::ctx::Item::Def(d)) => {
                 !matches!(self.cx.info[d.0 as usize], crate::defs::DefInfo::Fn(_))
             }
-            Some(_) => true,
-            None => false,
+            _ => false,
         }
     }
 

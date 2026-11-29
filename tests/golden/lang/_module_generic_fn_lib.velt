@@ -1,0 +1,18 @@
+// The module module_generic_fn_imported.velt imports: a generic async function, a generic
+// sync one and a module constant holding a function.
+export class Ctx<V> {
+  vars: V;
+  constructor(vars: V) {
+    this.vars = vars;
+  }
+}
+
+export async function fallback<V>(c: Ctx<V>): Promise<string> {
+  return `fallback ${c.vars}`;
+}
+
+export function label<V>(c: Ctx<V>): string {
+  return `label ${c.vars}`;
+}
+
+export const typed = async (x: number): Promise<number> => x + 1;
