@@ -211,4 +211,9 @@ pub const DELETED: &[&str] = &[
     // (std/lang/string/case_wide.velt over generated tables).
     "velt_rt_str_to_upper",
     "velt_rt_str_to_lower",
+    // #2196: a `Mutex`'s waiting (std/lang/hooks/mutex_slow.velt), and the lock word's
+    // initialization, which lowering does.
+    "velt_rt_mutex_init",
+    "velt_rt_mutex_lock_slow",
+    "velt_rt_mutex_unlock_slow",
 ];

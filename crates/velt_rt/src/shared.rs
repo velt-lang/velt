@@ -1,10 +1,10 @@
 //! Primitives behind `shared<T>`: the thread yield of `velt/sync` and the `RwLock<T>` lock
-//! (`velt_rt_rwlock_*`); the `Mutex<T>` lock is in [`crate::mutex`]. Atomics (`Atomic<T>`,
-//! `shared<int>`'s `add`/`get`/`set`) and reference counts (velt_vir `glue/rc.rs`) are
-//! instructions the backends emit inline (rt_abi.md "Atomics").
+//! (`velt_rt_rwlock_*`); the `Mutex<T>` lock is std's (std/lang/hooks/mutex.velt). Atomics
+//! (`Atomic<T>`, `shared<int>`'s `add`/`get`/`set`) and reference counts (velt_vir `glue/rc.rs`)
+//! are instructions the backends emit inline (rt_abi.md "Atomics").
 //!
-//! All operate on memory owned by generated code (an 8-byte lock word inside the shared
-//! object), so none of them allocates.
+//! All operate on memory owned by generated code (the lock words inside the shared object), so
+//! none of them allocates.
 
 use lock_api::{RawRwLock as _, RawRwLockRecursive as _};
 use parking_lot::RawRwLock;
@@ -422,9 +422,6 @@ fn read_unlock_nested(r: &crate::hazard::Reader, how: u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mutex::{
-        lock as velt_rt_mutex_lock, unlock as velt_rt_mutex_unlock, velt_rt_mutex_init,
-    };
     use crate::rwlock_write::{velt_rt_rwlock_write, velt_rt_rwlock_write_unlock};
 
     fn tag(how: u64) -> u8 {
@@ -558,80 +555,4 @@ mod tests {
         assert_eq!(c.value, [2000, 2000]);
     }
 
-    #[test]
-    fn mutex_serializes_threads() {
-        struct Cell {
-            lock: u64,
-            items: Vec<u32>,
-        }
-        let shared = Box::into_raw(Box::new(Cell {
-            lock: 0,
-            items: Vec::new(),
-        })) as usize;
-        unsafe { velt_rt_mutex_init(&mut (*(shared as *mut Cell)).lock) };
-        let threads: Vec<_> = (0..8)
-            .map(|t| {
-                std::thread::spawn(move || {
-                    let c = shared as *mut Cell;
-                    for i in 0..1000 {
-                        unsafe {
-                            velt_rt_mutex_lock(&mut (*c).lock);
-                            (*c).items.push(t * 1000 + i);
-                            velt_rt_mutex_unlock(&mut (*c).lock);
-                        }
-                    }
-                })
-            })
-            .collect();
-        for t in threads {
-            t.join().unwrap();
-        }
-        let cell = unsafe { Box::from_raw(shared as *mut Cell) };
-        assert_eq!(cell.items.len(), 8000);
-    }
-
-    #[test]
-    fn a_parked_thread_gets_the_lock_from_threads_that_keep_taking_it() {
-        use std::sync::atomic::{AtomicBool, AtomicU64};
-        use std::time::{Duration, Instant};
-        // Liveness under the worst pattern for a waiter: four threads take the lock again right
-        // after releasing it, so a thread that parks loses most races for it. (The hand-off
-        // bounds the wait; here, on an M4, it took the 50 acquisitions from ~200 ms to ~10 ms.
-        // A bound that tight would be flaky on a loaded machine, so this checks only progress.)
-        let lock = Box::leak(Box::new(AtomicU64::new(0))).as_ptr() as usize;
-        let stop = std::sync::Arc::new(AtomicBool::new(false));
-        let hogs: Vec<_> = (0..4)
-            .map(|_| {
-                let stop = stop.clone();
-                std::thread::spawn(move || {
-                    while !stop.load(Ordering::Relaxed) {
-                        unsafe {
-                            velt_rt_mutex_lock(lock as *mut u64);
-                            for _ in 0..2000 {
-                                std::hint::spin_loop();
-                            }
-                            velt_rt_mutex_unlock(lock as *mut u64);
-                        }
-                    }
-                })
-            })
-            .collect();
-        std::thread::sleep(Duration::from_millis(20));
-        let start = Instant::now();
-        for _ in 0..50 {
-            unsafe {
-                velt_rt_mutex_lock(lock as *mut u64);
-                velt_rt_mutex_unlock(lock as *mut u64);
-            }
-        }
-        let took = start.elapsed();
-        stop.store(true, Ordering::Relaxed);
-        for h in hogs {
-            h.join().unwrap();
-        }
-        assert!(
-            took < Duration::from_secs(5),
-            "50 acquisitions took {took:?}"
-        );
-    }
 }

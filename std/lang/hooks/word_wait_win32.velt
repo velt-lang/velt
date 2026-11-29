@@ -1,0 +1,51 @@
+// velt/lang/hooks (internal): a thread's sleep on a word of memory on Windows (`#word-wait`), for a
+// `Mutex`'s slow path (mutex_slow.velt): `WaitOnAddress` (the synchronization library). The
+// executor's waits are wait_win32.velt's, with timeouts and a buffer of the thread's for the
+// compared value; this one needs neither.
+
+import { Ptr } from "velt/ffi/ptr";
+import { atomicAddress } from "velt/lang/intrinsics";
+import * as m from "./mem_raw";
+
+declare c("c") function WaitOnAddress(
+  word: Ptr<u8> | null,
+  compare: Ptr<u8> | null,
+  size: usize,
+  ms: u32,
+): i32;
+declare c("c") function WakeByAddressSingle(word: Ptr<u8> | null): void;
+
+/** `INFINITE`. */
+const FOREVER: u32 = 0xffffffff;
+
+/**
+ * The lock words a thread sleeps on (mutex_slow.velt: held, held for a starving sleeper, free for
+ * the sleepers), never changed: `WaitOnAddress` compares with a value in memory. Atomics, whose
+ * words are static (an array constant is made at each use, and gone before the call).
+ */
+const HELD = new Atomic<u32>(3);
+const KEPT = new Atomic<u32>(6);
+const STARVED = new Atomic<u32>(7);
+
+/**
+ * Sleeps while the `u32` at `word` is `expected`, one of `HELD`, `KEPT` and `STARVED`; it may
+ * return early, so the caller looks again.
+ */
+export function wordWait(word: usize, expected: u32): void {
+  const same =
+    expected === 3
+      ? atomicAddress(HELD)
+      : expected === 6 ? atomicAddress(KEPT) : atomicAddress(STARVED);
+  // SAFETY: `word` is an aligned word, alive at the call; the one at `same` is static.
+  unsafe {
+    WaitOnAddress(m.ptr(word), m.ptr(same), 4, FOREVER);
+  }
+}
+
+/** Wakes one thread sleeping on the `u32` at `word`, if any. */
+export function wordWake(word: usize): void {
+  // SAFETY: only the address is used, as a key.
+  unsafe {
+    WakeByAddressSingle(m.ptr(word));
+  }
+}
