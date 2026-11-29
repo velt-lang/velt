@@ -13,7 +13,7 @@
 
 use velt_sema::hir::TyId;
 
-use super::any_member::ST_THREW;
+use super::any_member::{ST_NOT_FN, ST_OK, ST_THREW};
 use super::{FnLower, ScopeKind};
 use crate::vir::{BinOp, Operand, Place, Rvalue, Terminator, Ty};
 
@@ -93,6 +93,54 @@ impl FnLower<'_, '_> {
             self.terminate(Terminator::Unreachable);
         }
         self.switch_to(no);
+    }
+
+    /// After a slot call: a `TypeError` for a status other than `ST_OK`. `not_fn`: the callee's
+    /// text for `ST_NOT_FN`, and whether the error is thrown where a `catch` of this function
+    /// takes it (a call through `any` in user code, any_not_fn.rs) rather than a panic.
+    /// `threw`: a call slot's `*out`, and whether a function's error it holds (`ST_THREW`) is
+    /// thrown here or reported as uncaught (any_threw.rs).
+    pub(super) fn any_status_check(
+        &mut self,
+        st: Operand,
+        unsupported: (&str, Option<&Operand>, &str),
+        not_fn: Option<(&str, bool)>,
+        threw: Option<(&Place, bool)>,
+    ) {
+        let ok = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Eq, st.clone(), super::cint(ST_OK, Ty::U8)),
+        );
+        let (good, bad) = (self.new_block(), self.new_block());
+        self.branch(ok, good, bad);
+        self.switch_to(bad);
+        if let Some((out, routed)) = threw {
+            self.any_threw_check(&st, out, routed);
+        }
+        if let Some((text, thrown)) = not_fn {
+            let nf = self.rvalue_temp(
+                Ty::Bool,
+                Rvalue::Binary(BinOp::Eq, st, super::cint(ST_NOT_FN, Ty::U8)),
+            );
+            let (yes, no) = (self.new_block(), self.new_block());
+            self.branch(nf, yes, no);
+            self.switch_to(yes);
+            match thrown {
+                true => self.not_fn_error(text),
+                false => {
+                    self.panic_msg(&format!("TypeError: {text} is not a function"));
+                    self.terminate(Terminator::Unreachable);
+                }
+            }
+            self.switch_to(no);
+        }
+        let (before, key, after) = unsupported;
+        match key {
+            Some(k) => self.panic_with_key(before, k, after),
+            None => self.panic_msg(&format!("{before}{after}")),
+        }
+        self.terminate(Terminator::Unreachable);
+        self.switch_to(good);
     }
 
     /// Does an `any` thrown here reach a `catch` that takes it, or leave a function that throws

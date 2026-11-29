@@ -27,6 +27,17 @@ impl FnSites {
     }
 }
 
+impl FnTypeSeeds {
+    /// The seeds of a check that starts over without `any_calls_throw`
+    /// (`Ctx::without_any_calls`).
+    pub(in crate::throws) fn without_any_calls() -> Self {
+        FnTypeSeeds {
+            any_calls_off: true,
+            ..Default::default()
+        }
+    }
+}
+
 impl FnSites {
     /// The sites of a check with `seeds`; `last`: the program is not checked again whatever
     /// this check finds.

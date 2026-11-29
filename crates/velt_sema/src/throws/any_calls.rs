@@ -12,6 +12,13 @@
 //! types written without `throws` (`fn_types`): `FnTypeSeeds::any_calls_throw`, and the program
 //! is checked again with it. A program that converts no throwing function to `any`, or calls
 //! nothing through `any` in its own code, is checked and compiled as before.
+//!
+//! The errors that calls through `any` add are never a compile error, and never change where an
+//! error goes that a program without them catches. A report of the `any` is dropped
+//! ([`Ctx::any_call_report`]) where lowering can send what the `any` holds on as the allowed
+//! error type (objects of its classes); where it can't, or where the check has other errors (a
+//! `catch` variable that is an `any` now), the program is checked again without the flag
+//! ([`Ctx::without_any_calls`]), as it was before.
 
 use rustc_hash::FxHashSet;
 use velt_common::std_modules::ANY_CALL_MODULES;
@@ -140,14 +147,46 @@ impl Ctx<'_> {
     /// nothing is dropped: the `any` comes from calls through `any` (a collapsed union with it,
     /// too), and lowering reports it as uncaught where it leaves a function whose type does not
     /// hold it (velt_vir `route_error`), as base does at the call. True when dropped.
-    pub(crate) fn any_call_report(&mut self, key: Span, m: TyId) -> bool {
+    /// `allowed`: the error type at `key`; where lowering can't tell its values from others
+    /// ([`Ctx::any_error_sorted`]), the program is checked again without the flag.
+    pub(crate) fn any_call_report(&mut self, key: Span, m: TyId, allowed: Option<TyId>) -> bool {
         let sites = &mut self.fn_sites;
         if !sites.seeds.any_calls_throw {
             sites.found.base_reported.insert(key);
             return false;
         }
         let reported = sites.seeds.base_reported.contains(&key);
-        !reported && Some(m) == self.any_type()
+        if reported || Some(m) != self.any_type() {
+            return false;
+        }
+        if !allowed.is_none_or(|t| self.any_error_sorted(t)) {
+            self.fn_sites.found.any_calls_off = true;
+        }
+        true
+    }
+
+    /// Can lowering send an `any` that leaves for error type `t` on as a value of `t` when it
+    /// holds one (velt_vir `any_error_into`: an object of a class, by its class id)? Not a
+    /// string, a number, an array or an object type, nor a generic class, whose type arguments
+    /// its objects don't hold.
+    fn any_error_sorted(&mut self, t: TyId) -> bool {
+        self.error_members(t).into_iter().all(|m| {
+            let TyKind::Adt(d, args) = self.ty.kind(m) else {
+                return false;
+            };
+            args.is_empty() && self.adt(*d).is_some_and(|a| a.kind == hir::AdtKind::Class)
+        })
+    }
+
+    /// The seeds to check the program with again when this check, of a program whose calls
+    /// through `any` throw, has errors, or dropped a report whose `any` can't leave as what it
+    /// holds ([`Ctx::any_call_report`]): the program's check is the one without the flag, as
+    /// before (module docs). What the checks so far found may rest on the `any` (the sets of
+    /// function types it was stored into), so the next check starts over.
+    pub(crate) fn without_any_calls(&self) -> Option<super::FnTypeSeeds> {
+        let sites = &self.fn_sites;
+        let off = sites.found.any_calls_off || crate::error_count(self) > 0;
+        (sites.seeds.any_calls_throw && off).then(super::FnTypeSeeds::without_any_calls)
     }
 }
 
@@ -196,6 +235,9 @@ fn traced(cx: &mut Ctx, g: hir::DefId) -> bool {
 /// (module docs).
 pub(super) fn note(cx: &mut Ctx) {
     let sites = &cx.fn_sites;
+    if sites.seeds.any_calls_off {
+        return;
+    }
     if !sites.any_calls || sites.seeds.any_calls_throw || sites.found.any_calls_throw {
         return;
     }

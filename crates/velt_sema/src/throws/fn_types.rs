@@ -92,6 +92,9 @@ pub(crate) struct FnTypeSeeds {
     pub(crate) any_sorts: FxHashSet<Span>,
     /// Where the checks before the program was flagged reported errors (`Ctx::any_call_report`).
     pub(crate) base_reported: FxHashSet<Span>,
+    /// The program is checked as one that converts no throwing function to `any`, whatever it
+    /// converts (`Ctx::without_any_calls`).
+    pub(super) any_calls_off: bool,
 }
 
 /// The sites of one check: the sets it applies and what it found.

@@ -89,6 +89,12 @@ pub(crate) fn run<'m>(
         cx.upcast_writes();
         // What these passes and the rounds reported, as after the first check.
         let doubted = "round: doubted throws variables";
+        if let Some(s) = cx.without_any_calls() {
+            (first, kept_first) = (None, false);
+            (seeds, rounds, held) = (s, 0, true);
+            (cx, entry) = new_cx("round: without any_calls", held, &seeds, false, &views);
+            continue 'check;
+        }
         if let Some((f, e)) = first.take().filter(|(f, _)| throws::adds_errors(f, &cx)) {
             (cx, entry, kept_first) = (f, e, true);
         } else if let Some(s) = cx.checked_again(doubt(&cx) && !kept_first) {
@@ -121,6 +127,12 @@ pub(crate) fn run<'m>(
                 )))
             }
         };
+        if let Some(s) = cx.without_any_calls() {
+            (first, kept_first) = (None, false);
+            (seeds, rounds, held) = (s, 0, true);
+            (cx, entry) = new_cx("round: without any_calls", held, &seeds, false, &views);
+            continue 'check;
+        }
         if let Some(s) = cx.checked_again(doubt(&cx) && !kept_first) {
             seeds = s;
             (cx, entry) = new_cx(doubted, held, &seeds, rounds == FN_SITE_ROUNDS, &views);

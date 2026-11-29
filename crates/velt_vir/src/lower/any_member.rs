@@ -456,54 +456,6 @@ impl FnLower<'_, '_> {
         self.call_rt(Rt::Panic, vec![allp], None);
     }
 
-    /// After a slot call: a `TypeError` for a status other than `ST_OK`. `not_fn`: the callee's
-    /// text for `ST_NOT_FN`, and whether the error is thrown where a `catch` of this function
-    /// takes it (a call through `any` in user code, any_not_fn.rs) rather than a panic.
-    /// `threw`: a call slot's `*out`, and whether a function's error it holds (`ST_THREW`) is
-    /// thrown here or reported as uncaught (any_threw.rs).
-    pub(super) fn any_status_check(
-        &mut self,
-        st: Operand,
-        unsupported: (&str, Option<&Operand>, &str),
-        not_fn: Option<(&str, bool)>,
-        threw: Option<(&Place, bool)>,
-    ) {
-        let ok = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_OK, Ty::U8)),
-        );
-        let (good, bad) = (self.new_block(), self.new_block());
-        self.branch(ok, good, bad);
-        self.switch_to(bad);
-        if let Some((out, routed)) = threw {
-            self.any_threw_check(&st, out, routed);
-        }
-        if let Some((text, thrown)) = not_fn {
-            let nf = self.rvalue_temp(
-                Ty::Bool,
-                Rvalue::Binary(BinOp::Eq, st, cint(ST_NOT_FN, Ty::U8)),
-            );
-            let (yes, no) = (self.new_block(), self.new_block());
-            self.branch(nf, yes, no);
-            self.switch_to(yes);
-            match thrown {
-                true => self.not_fn_error(text),
-                false => {
-                    self.panic_msg(&format!("TypeError: {text} is not a function"));
-                    self.terminate(Terminator::Unreachable);
-                }
-            }
-            self.switch_to(no);
-        }
-        let (before, key, after) = unsupported;
-        match key {
-            Some(k) => self.panic_with_key(before, k, after),
-            None => self.panic_msg(&format!("{before}{after}")),
-        }
-        self.terminate(Terminator::Unreachable);
-        self.switch_to(good);
-    }
-
     /// `AnyGet`: `o[k]` with a string key, or an `any` key read by its `typeof`.
     pub(super) fn any_get(&mut self, o: &hir::Expr, k: &hir::Expr, ty: TyId) -> Operand {
         let ty = self.sub(ty);

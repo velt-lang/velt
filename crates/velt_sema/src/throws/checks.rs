@@ -45,7 +45,7 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
                 Some(m) if decl.from_body => {
                     let srcs = cx.fn_info(d).throw_srcs.clone();
                     if !slots_found_late(cx, &srcs) && !cx.recursion_found_late(&srcs) {
-                        closure_too_early(cx, d, m);
+                        closure_too_early(cx, d, m, decl.ty);
                     }
                 }
                 Some(m) => clause_violation(cx, d, m, decl.ty, decl.span),
@@ -182,7 +182,7 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
         return;
     }
     // The `any` calls through `any` add (`any_calls::any_call_report`).
-    if kind != FnKind::Closure && cx.any_call_report(span, m) {
+    if kind != FnKind::Closure && cx.any_call_report(span, m, allowed) {
         return;
     }
     let m = match kind {
@@ -213,7 +213,7 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
             }
         }
         // A report the next check drops (the function type's set grew) records nothing.
-        if !matched && cx.any_call_report(span, m) {
+        if !matched && cx.any_call_report(span, m, allowed) {
             return;
         }
         let inferred = cx.ty.inferred_fns.contains(&used_as);
@@ -317,8 +317,8 @@ fn closure_type(cx: &mut Ctx, d: DefId, allowed: Option<TyId>) -> TyId {
 
 /// A closure created without an expected error type took what its body was known to throw;
 /// a call inside it reaches a function still being checked (recursion).
-fn closure_too_early(cx: &mut Ctx, d: DefId, m: TyId) {
-    if cx.any_call_report(cx.fn_info(d).span, m) {
+fn closure_too_early(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>) {
+    if cx.any_call_report(cx.fn_info(d).span, m, allowed) {
         return;
     }
     let at = site_of(cx, d, m);
@@ -333,10 +333,10 @@ fn closure_too_early(cx: &mut Ctx, d: DefId, m: TyId) {
 }
 
 fn bound_violation(cx: &mut Ctx, d: DefId, m: TyId, b: &super::groups::GroupBound) {
-    if cx.any_call_report(cx.fn_info(d).span, m) {
+    let allowed = super::groups::member_bound(cx, b, d);
+    if cx.any_call_report(cx.fn_info(d).span, m, allowed) {
         return;
     }
-    let allowed = super::groups::member_bound(cx, b, d);
     let m = cx.reported_error(d, m, allowed);
     let at = site_of(cx, d, m);
     let mn = cx.display(m);
@@ -424,7 +424,9 @@ fn observed(cx: &mut Ctx, c: &ThrowCheck) {
     // What differs, either way for an exact type: the `any` calls through `any` add
     // (`any_calls::any_call_report`).
     let differs = outside.or_else(|| cx.error_outside(fin, obs));
-    if differs.is_some_and(|m| cx.any_call_report(c.span, m)) {
+    // The error type there is `obs`; one wider than `fin` holds all of it.
+    let held = obs.filter(|_| outside.is_some());
+    if differs.is_some_and(|m| cx.any_call_report(c.span, m, held)) {
         return;
     }
     let fs = fin.map_or("nothing".to_string(), |t| {
