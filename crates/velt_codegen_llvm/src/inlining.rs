@@ -126,6 +126,10 @@ pub(crate) struct Caps {
     pub grown: Vec<u64>,
     /// Per function: the blocks whose call stays a call (ascending).
     pub kept: Vec<Vec<usize>>,
+    /// A function left out of the module: one whose every call is replaced by a helper of the
+    /// backend's (std's `strEquals`, strings.rs `hook_fast_path`), internal, and whose address
+    /// nothing takes. Its Velt body is for the other backends.
+    pub left_out: Option<usize>,
 }
 
 impl Caps {
@@ -166,6 +170,7 @@ impl Caps {
         let mut caps = Caps {
             grown: vec![0; n],
             kept: vec![Vec::new(); n],
+            left_out: crate::strings::replaced_hook(program).filter(|&f| !taken[f]),
         };
         // Whether LLVM may inline a function at all (its own attributes, function/mod.rs).
         let inlinable = |f: &vir::Function| {
