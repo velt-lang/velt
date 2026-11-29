@@ -286,6 +286,34 @@ impl FnCx<'_, '_> {
             kind => (vec![], hir::Expr { kind, ..recv }),
         };
         let unit = self.cx.ty.unit;
+        // A frozen array's test around the call (`frozen_array.rs`): the test and the call run
+        // first, then the place is read again.
+        if let H::If { cond, els, .. } = &recv.kind {
+            let tested = matches!(
+                cond.kind,
+                H::Call {
+                    callee: hir::Callee::Intrinsic(hir::Intrinsic::IsFrozen),
+                    ..
+                }
+            );
+            let place = match &els.kind {
+                H::Call { args, .. }
+                    if tested && recv.ty == unit && in_place_call(object).is_some() =>
+                {
+                    args.first()
+                        .filter(|a| self.cx.ty.array_elem(a.ty).is_some() && is_pure_place(a))
+                }
+                _ => None,
+            };
+            if let Some(again) = place.cloned() {
+                let span = recv.span;
+                before.push(stmt(S::Expr(recv), span));
+                return Receiver {
+                    before,
+                    recv: again,
+                };
+            }
+        }
         let array = match &mut recv.kind {
             H::Call { args, .. } if recv.ty == unit && in_place_call(object).is_some() => args
                 .first_mut()

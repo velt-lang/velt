@@ -147,7 +147,9 @@ impl Cx<'_> {
                 }
                 TyKind::Array(e) => {
                     if self.counted_in(b, t) {
-                        if b.weak.contains(&t) {
+                        // A frozen array's mark (frozen_mark.rs) shares no count word with
+                        // read mode.
+                        if b.weak.contains(&t) || b.frozen_arrays.contains(&t) {
                             return false;
                         }
                         boxes.insert(t);

@@ -1,0 +1,7 @@
+// A frozen array converted to `any`: a write through it would not test the array's frozen mark,
+// and Node refuses it (#3513), so the conversion is refused.
+const xs: number[] = [1, 2];
+Object.freeze(xs);
+const d: any = xs;
+d.push(3);
+console.log(xs.length);

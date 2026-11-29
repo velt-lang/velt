@@ -166,6 +166,10 @@ pub(crate) struct Frame {
     /// How many calls through `any` this function's user code has made so far (a `try` whose
     /// body makes one may catch Node's `TypeError`, `expr::catch_any`).
     pub any_calls: u32,
+    /// How many writes of a frozen value's type this function's user code has made so far: each
+    /// may raise Node's `TypeError`, a runtime fault outside the typed throw sets that a `catch`
+    /// of the same function catches as it does a call through `any`'s (`expr::catch_any`).
+    pub frozen_faults: u32,
     pub uncaught: Vec<ThrowSrc>,
     /// `super(...)` is allowed here: a root-level statement of a constructor that is the call
     /// itself, before any other `super(...)` (`stmt` sets it; the call takes it).
@@ -318,6 +322,7 @@ impl Frame {
             caught: vec![],
             chain_texts: vec![],
             any_calls: 0,
+            frozen_faults: 0,
             uncaught: vec![],
             super_ok: false,
             super_called: false,
