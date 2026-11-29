@@ -614,6 +614,12 @@ impl FnCx<'_, '_> {
                 self.any_callback = Some(a.span);
             }
             let h = self.expr(a, Some(any), Want::Move);
+            // In a `try` with a `catch`, a variable passed is shared, not moved: a `try` body that
+            // moves one keeps its `catch` from taking the call's `TypeError` (catch_any.rs).
+            let h = match self.f.catch_depth > 0 {
+                true => self.share_if_place(h),
+                false => h,
+            };
             out.push(self.coerce(h, any));
         }
         Some(out)

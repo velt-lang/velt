@@ -55,6 +55,24 @@ export function classObjectStatics(
 }
 
 /**
+ * `new f(args)` of an `any` `f` (velt_sema `ctor_any.rs`), once `f` and the arguments are
+ * evaluated, when `f` holds none of the program's classes: Node's `TypeError` (`text` is how the
+ * program wrote `f`).
+ */
+export function anyNew(f: any, text: string): any {
+  throw new TypeError(`${text} is not a constructor`);
+}
+
+/**
+ * `new f(args)` of an `any` `f` holding class `name`, which those arguments can't construct.
+ */
+export function anyNewClass(name: string): any {
+  throw new TypeError(
+    `\`new\` of class \`${name}\` held as \`any\` with these arguments is not supported yet (#4041)`,
+  );
+}
+
+/**
  * `v.constructor` of an `any` (or `object`) `v` that holds no class instance: its kind's object
  * (`o` for an object, `a` an array, `n` a number, `s` a string, `b` a boolean, `f` a function).
  */
