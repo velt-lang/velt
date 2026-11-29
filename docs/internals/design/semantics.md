@@ -164,7 +164,8 @@ that may run on other threads.
 
 - **Shared values** (`Ctx::is_shared_value`): everything that is not Copy (strings, objects,
   arrays, maps, closures, interface values, promises). Object literals are objects and never
-  Copy. A share of a promise is another holder of the same future (`velt_rt_fut_share`,
+  Copy. A share of a promise is another holder of the same future (std's `schedShare`, or its
+  off-task hub's `shareOff` where no task is current;
   [rt_abi_async.md §1.2](../contracts/rt_abi_async.md)).
 - **Soft moves** (`crates/velt_sema/src/ownership/soft.rs`): a move stays a move where the
   place is dead and becomes a share where it is used again or cannot be moved from. By-value
