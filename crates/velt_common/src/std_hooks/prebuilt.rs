@@ -116,6 +116,14 @@ const PRIVATE: &[(&str, &[&str])] = &[
         "lang_hooks_module_blocks",
         &["std/lang/hooks/module_blocks"],
     ),
+    // A `Mutex`'s waiting: on Windows, the constant words its sleep compares with.
+    (
+        "lang_hooks_mutex_slow",
+        &[
+            "std/lang/hooks/mutex_slow",
+            "std/lang/hooks/word_wait_win32",
+        ],
+    ),
 ];
 
 /// Per prebuilt module (its table entry): the std modules whose thread-local values its object

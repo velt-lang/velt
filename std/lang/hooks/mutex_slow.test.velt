@@ -1,0 +1,94 @@
+// velt/lang/hooks (tests): a `Mutex`'s waiting (mutex_slow.velt), run by `velt test std/`: the lock
+// word an unlock with sleepers leaves, and threads that contend for a lock.
+import { describe, expect, it } from "velt/test";
+import { addressLoad, addressStore, rawAlloc, rawFree } from "velt/lang/intrinsics";
+import { mutexLock, mutexUnlock } from "velt/lang/hooks/mutex";
+import { mutexLockSlow, mutexUnlockSlow } from "velt/lang/hooks/mutex_slow";
+
+/** The word `s` after `f` ran on a lock word holding it, alone. */
+function after(s: u32, f: (p: usize) => void): u32 {
+  const p = rawAlloc(8);
+  // SAFETY: `p` holds 8 bytes, this function's until it frees them.
+  unsafe {
+    addressStore<u64>(p, s as u64);
+  }
+  f(p);
+  // SAFETY: as above.
+  unsafe {
+    const now = addressLoad<u32>(p);
+    rawFree(p, 8);
+    return now;
+  }
+}
+
+describe("the lock word", () => {
+  it("is free after an unlock with sleepers", () => {
+    expect(after(1 | 2, (p) => mutexUnlockSlow(p))).toBe(0);
+    expect(after(1 | 2, (p) => mutexUnlock(p))).toBe(0);
+  });
+
+  it("is kept for the sleepers after the unlock of a starving one", () => {
+    expect(after(1 | 2 | 4, (p) => mutexUnlockSlow(p))).toBe(2 | 4);
+  });
+
+  it("keeps the sleepers' bit when a thread running takes it", () => {
+    expect(after(2, (p) => mutexLockSlow(p))).toBe(1 | 2);
+    expect(after(0, (p) => mutexLockSlow(p))).toBe(1);
+    expect(after(0, (p) => mutexLock(p))).toBe(1);
+  });
+
+  it("is the same after a lock and its unlock", () => {
+    const both = (p: usize) => {
+      mutexLock(p);
+      mutexUnlock(p);
+    };
+    expect(after(0, both)).toBe(0);
+  });
+});
+
+class Count {
+  n: i64 = 0;
+  last: i64 = -1;
+}
+
+/** `rounds` increments of `m`'s count, each holding it for `pauses` steps. */
+async function add(m: shared<Mutex<Count>>, rounds: i64, pauses: i64): Promise<i64> {
+  let seen: i64 = 0;
+  for (let i: i64 = 0; i < rounds; i++) {
+    seen += m.with((c) => {
+      const n = c.n;
+      let x: i64 = n;
+      for (let k: i64 = 0; k < pauses; k++) {
+        x = (x * 31 + k) & 0xffff;
+      }
+      // A second thread inside would lose an increment.
+      c.n = n + 1;
+      c.last = x;
+      return (x === -1 ? 1 : 0) as i64;
+    });
+  }
+  return seen;
+}
+
+describe("threads that contend", () => {
+  it("take the lock one at a time", async () => {
+    const m = shared(new Mutex<Count>(new Count()));
+    const tasks: Promise<i64>[] = [];
+    for (let t: i64 = 0; t < 8; t++) {
+      tasks.push(spawn(add(m, 20000, 0)));
+    }
+    await Promise.all(tasks);
+    expect(m.with((c) => c.n)).toBe(160000);
+  });
+
+  it("all get it while others hold it for long", async () => {
+    // Holds long enough that the waiters sleep; every task ends only if none is left asleep.
+    const m = shared(new Mutex<Count>(new Count()));
+    const tasks: Promise<i64>[] = [];
+    for (let t: i64 = 0; t < 8; t++) {
+      tasks.push(spawn(add(m, 200, 20000)));
+    }
+    await Promise.all(tasks);
+    expect(m.with((c) => c.n)).toBe(1600);
+  });
+});
