@@ -59,7 +59,14 @@ function bigIntCompareNumber(b: BigInt, x: number): number {
     return x > 0 ? -1 : 1;
   }
   const t = Math.trunc(x);
-  const c = b.compareTo(BigInt.fromNumber(t));
+  let c = 0;
+  try {
+    c = b.compareTo(BigInt.fromNumber(t));
+  } catch (e) {
+    // Never: `t` is an integer. Caught so that the comparison can't throw (a sort comparator,
+    // a `toString` compare bigints with numbers).
+    return NaN;
+  }
   if (c != 0) {
     return c as number;
   }

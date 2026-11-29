@@ -21,6 +21,9 @@ console.log(tag(BigInt(2)), tag(BigInt(2)), opt(BigInt(2)), opt(null), arr([BigI
 const xs = [BigInt(3), BigInt(1), BigInt(2)];
 xs.sort((a, b) => Number(a - b));
 console.log(xs);
+const ys = [BigInt(3), BigInt(1), BigInt(2)];
+ys.sort((p, q) => (p < 1.5 ? -1 : q > 2 ? 1 : 0));
+console.log(ys, ys.filter((y) => y >= 2));
 const v = BigInt(5);
 new Promise((res) => {
   res(v * v);

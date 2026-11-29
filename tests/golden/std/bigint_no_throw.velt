@@ -1,8 +1,8 @@
 // A bigint's `+ - *` and `toString(<literal radix>)` can't throw (#1088: a result past V8's
-// largest BigInt panics), so they can be used where Velt allows no throw: a sort comparator, a
-// Promise executor, a class's `toString` and `toJSON`, an iterator's `next`. `typeof` of a bigint
-// through a type parameter (a union, an option, an array element, a generic class's field) is
-// "bigint", as in Node.
+// largest BigInt panics), and neither can comparing a bigint with a number (`p < 1.5`), so they
+// can be used where Velt allows no throw: a sort comparator, a Promise executor, a class's
+// `toString` and `toJSON`, an iterator's `next`. `typeof` of a bigint through a type parameter
+// (a union, an option, an array element, a generic class's field) is "bigint", as in Node.
 function tag<T>(v: T): string {
   return typeof v;
 }
@@ -36,6 +36,10 @@ console.log(
 const xs = [BigInt(3), BigInt(1), BigInt(2)];
 xs.sort((a, b) => Number(a - b));
 console.log(xs);
+// Ordering against a number in a comparator (by value, as in Node).
+const ys = [BigInt(3), BigInt(1), BigInt(2)];
+ys.sort((p, q) => (p < 1.5 ? -1 : q > 2 ? 1 : 0));
+console.log(ys, ys.filter((y) => y >= 2));
 const v = BigInt(5);
 new Promise<bigint>((res) => {
   res(v * v);
