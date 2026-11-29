@@ -120,6 +120,9 @@ pub(crate) struct AnyNow {
     /// [`Ctx::any_calls_now`] is looking at `held`: what the functions there throw counts their
     /// calls through `any` as nothing.
     pub(crate) deciding: bool,
+    /// With the flag `live`, the check without it reported an `any`, or found a method glue
+    /// calls throwing one: base's own, or the types committed with it (`any_calls::note`).
+    pub(crate) unclear: bool,
 }
 
 /// The sites of one check: the sets it applies and what it found.
