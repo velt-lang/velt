@@ -124,12 +124,7 @@ impl Ctx<'_> {
     /// The error a report of function `d` names, `m` outside `allowed`: when `m` is the `any`
     /// of a program whose calls through `any` throw, what `d` throws besides those calls
     /// ([`typed_errors`]) outside `allowed` names it better (the error base reports there).
-    pub(crate) fn reported_error(
-        &mut self,
-        d: hir::DefId,
-        m: TyId,
-        allowed: Option<TyId>,
-    ) -> TyId {
+    pub(crate) fn reported_error(&mut self, d: hir::DefId, m: TyId, allowed: Option<TyId>) -> TyId {
         if !self.fn_sites.seeds.any_calls_throw || Some(m) != self.any_type() {
             return m;
         }
