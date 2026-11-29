@@ -66,6 +66,9 @@ impl FnCx<'_, '_> {
                 }
                 self.note_field_write(obj.ty, prop);
                 self.frozen_write_check(object, obj.ty, prop, target.span);
+                if prop.name == "length" && self.cx.ty.array_elem(obj.ty).is_some() {
+                    self.frozen_array_write_check(object, obj.ty, None, target.span);
+                }
                 if let Some(ok) = self.iface_write_target(obj.ty, prop) {
                     return ok.then_some(AssignTarget::Setter(obj));
                 }
@@ -145,6 +148,8 @@ impl FnCx<'_, '_> {
                     Ok(k) => return k.map(|(obj, key)| AssignTarget::Keyed(obj, key)),
                     Err(obj) => obj,
                 };
+                // An element of a frozen array (`frozen_array.rs`).
+                self.frozen_array_write_check(object, obj.ty, Some(index), target.span);
                 let place = self.index_of(obj, index, Want::BorrowMut, target.span);
                 if self.cx.ty.is_bottom(place.ty) || self.temp_tuple_write(&place, target.span) {
                     return None;

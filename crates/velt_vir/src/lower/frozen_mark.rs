@@ -4,7 +4,9 @@
 //! sema tests it before each write of the type. Such a type's release compares the count
 //! without the bit (`release_frozen`, and the weak release masks it too); every uniqueness test
 //! keeps comparing the whole word with 1, so a frozen object is never unique and is never
-//! written in place by copy-on-write. Lock sets never hold one (boxing/locks.rs).
+//! written in place by copy-on-write. Lock sets never hold one (boxing/locks.rs). An array type
+//! `Object.freeze` is given a value of (#3513) is one too (`Boxing::frozen_arrays`): counted from
+//! the next lowering pass on, its box's count word carrying the mark.
 
 use super::{cint, FnLower};
 use crate::vir::{BinOp, Operand, Rvalue, Ty};
@@ -17,6 +19,9 @@ impl super::Cx<'_> {
     /// Is `t` a freezable object type (`hir::Program::freezable`), whose count word may carry
     /// [`FROZEN`]?
     pub(in crate::lower) fn freezable(&mut self, t: TyId) -> bool {
+        if self.frozen_array(t) {
+            return true;
+        }
         if self.hir.freezable.is_empty() {
             return false;
         }
@@ -24,12 +29,27 @@ impl super::Cx<'_> {
         matches!(self.raw_kind(t), TyKind::Adt(d, _) if self.hir.freezable.contains(d))
             && self.boxed(t)
     }
+
+    /// Is `t` an array type `Object.freeze` was given a value of (`Boxing::frozen_arrays`, #3513),
+    /// counted, whose count word may carry [`FROZEN`]?
+    pub(in crate::lower) fn frozen_array(&mut self, t: TyId) -> bool {
+        if self.boxing.frozen_arrays.is_empty() {
+            return false;
+        }
+        let t = self.ph_rep(t);
+        self.boxing.frozen_arrays.contains(&t) && self.boxed(t)
+    }
 }
 
 impl FnLower<'_, '_> {
     /// `Object.freeze(v)` of a freezable type's value (`Intrinsic::Freeze`): `v`, its mark set.
     pub(super) fn freeze_object(&mut self, a: &hir::Expr) -> Operand {
         let t = self.sub(a.ty);
+        // An array type: counted from the next pass on, with its mark (#3513).
+        if matches!(self.cx.raw_kind(t), TyKind::Array(_)) {
+            let r = self.cx.ph_rep(t);
+            self.cx.facts.frozen_arrays.insert(r);
+        }
         let v = self.expr(a);
         if self.dead() || !self.cx.freezable(t) || !self.cx.counted(t) {
             return v;
