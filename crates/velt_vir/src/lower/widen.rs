@@ -265,13 +265,6 @@ impl FnLower<'_, '_> {
         Operand::Copy(Place::local(dst))
     }
 
-    /// Does error type `t` hold a class ([`Self::any_error_into`] takes its objects)?
-    pub(super) fn holds_error_classes(&mut self, t: TyId) -> bool {
-        let mut classes = vec![];
-        self.error_classes(t, &mut classes);
-        !classes.is_empty()
-    }
-
     /// The classes error type `t` holds: itself, or its union's members.
     fn error_classes(&mut self, t: TyId, out: &mut Vec<TyId>) {
         if self.cx.is_union(t) {

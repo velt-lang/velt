@@ -31,17 +31,6 @@ impl FnLower<'_, '_> {
             return self.uncaught_error(err, from);
         }
         if let Some(Some((depth, handler, slot, ty))) = handler {
-            // The `any` of calls through `any` at a `catch` that keeps the type it had without
-            // them (velt_sema `body/expr/catch_any_call.rs`): taken as an object of a class the
-            // type holds, else reported as uncaught here.
-            let leaves_any = self.cx.hir.any_calls_throw && from == self.cx.any_ty();
-            let (err, from) = match leaves_any && !self.takes_error(ty, from) {
-                true => (self.any_error_into(err, ty), ty),
-                false => (err, from),
-            };
-            if self.dead() {
-                return;
-            }
             let err = self.widen_error(err, from, ty);
             self.store(Place::local(slot), err);
             self.emit_drops_from(depth + 1);

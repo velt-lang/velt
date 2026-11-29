@@ -82,14 +82,7 @@ impl FnCx<'_, '_> {
         calls_any: (super::catch_any::AnyTry, bool),
         span: Span,
     ) -> (Option<LocalId>, hir::Block) {
-        let ety = match self.any_call_kept_catch(&srcs, span) {
-            Some(t) => t,
-            None => {
-                let t = self.catch_type(srcs.clone(), span);
-                self.note_any_catch(t, span, blk.span);
-                t
-            }
-        };
+        let ety = self.catch_type(srcs.clone(), span);
         let ety = self.not_fn_catch_type(ety, calls_any, pat, blk, &srcs, span);
         self.handler(srcs, pat, blk, ety, span)
     }

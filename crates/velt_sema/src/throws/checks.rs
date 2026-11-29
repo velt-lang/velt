@@ -429,12 +429,6 @@ fn observed(cx: &mut Ctx, c: &ThrowCheck, late: &mut LateWalks) {
     if !c.exact && outside.is_some_and(|m| cx.any_sort_found(c.span, m)) {
         return;
     }
-    // A `catch` that keeps the type it had without the calls through `any`
-    // (`body/expr/catch_any_call.rs`): the `any` is lowering's to sort (velt_vir `route_error`).
-    let kept = cx.fn_sites.kept_catches.contains(&c.span);
-    if kept && !c.exact && outside.is_some() && outside == cx.any_type() {
-        return;
-    }
     let fs = fin.map_or("nothing".to_string(), |t| {
         format!("`{}`", shown_errors(cx, t))
     });

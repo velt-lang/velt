@@ -108,9 +108,6 @@ impl Ctx<'_> {
     /// convert a throwing function after all is checked again with the flag ([`note`]).
     pub(crate) fn any_calls_now(&mut self) -> bool {
         let s = &self.fn_sites;
-        if s.any_now.without {
-            return false;
-        }
         if s.seeds.any_calls_throw || s.any_now.live || s.any_now.flagged {
             return true;
         }
@@ -231,45 +228,15 @@ impl Ctx<'_> {
     /// through `any` throw, has errors, or dropped a report whose `any` can't leave as what it
     /// holds ([`Ctx::any_call_report`]): the program's check is the one without the flag, as
     /// before (module docs). What the checks so far found may rest on the `any` (the sets of
-    /// function types it was stored into), so the next check starts over. When its errors all
-    /// lie in the bodies of `catch`es whose variable holds the `any`, it starts over with the
-    /// flag and those `catch`es keeping the type they had before ([`Self::kept_catches`]).
+    /// function types it was stored into), so the next check starts over.
     pub(crate) fn without_any_calls(&self) -> Option<super::FnTypeSeeds> {
         let sites = &self.fn_sites;
         let off = sites.found.any_calls_off || crate::error_count(self) > 0;
-        if !self.any_calls_flagged() || !off {
-            return None;
+        let again = self.any_calls_flagged() && off;
+        if again {
+            crate::timings::mark("mark: any_calls started over without the flag");
         }
-        if let Some(kept) = self.kept_catches().filter(|_| !sites.found.any_calls_off) {
-            crate::timings::mark("mark: any_calls started over with catches kept");
-            let mut seeds = sites.found.clone();
-            seeds.any_calls_throw = true;
-            seeds.kept_catches.extend(kept);
-            return Some(seeds);
-        }
-        crate::timings::mark("mark: any_calls started over without the flag");
-        Some(super::FnTypeSeeds::without_any_calls())
-    }
-
-    /// The `catch` clauses whose bodies hold every error of this check, each holding one, when
-    /// their variables hold the `any` of calls through `any` and none was kept already
-    /// (`body/expr/catch_any_call.rs`).
-    fn kept_catches(&self) -> Option<Vec<Span>> {
-        let sites = &self.fn_sites;
-        let inside =
-            |at: Span, body: Span| at.file == body.file && body.lo <= at.lo && at.hi <= body.hi;
-        let mut kept = vec![];
-        for d in self.diags.iter().filter(|d| d.is_error()) {
-            let at = d.labels.first()?.span;
-            // The innermost `catch` around it.
-            let around = sites.any_catches.iter().filter(|(_, b)| inside(at, *b));
-            let (span, _) = around.min_by_key(|(_, b)| b.hi - b.lo)?;
-            if !kept.contains(span) {
-                kept.push(*span);
-            }
-        }
-        let fresh = kept.iter().all(|s| !sites.seeds.kept_catches.contains(s));
-        (!kept.is_empty() && fresh).then_some(kept)
+        again.then(super::FnTypeSeeds::without_any_calls)
     }
 }
 

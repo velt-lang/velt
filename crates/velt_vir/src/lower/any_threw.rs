@@ -159,9 +159,7 @@ impl FnLower<'_, '_> {
             _ => None,
         });
         match to {
-            // A `catch` that keeps the type it had without the calls through `any` (velt_sema
-            // `body/expr/catch_any_call.rs`) takes the objects of its classes (`route_error`).
-            Some(Some(ty)) => self.takes_error(ty, any) || self.holds_error_classes(ty),
+            Some(Some(ty)) => self.takes_error(ty, any),
             Some(None) => false,
             // Out of a function that throws: `route_error` converts it to the function's error
             // type, or reports it as uncaught (`any_error_into`).
