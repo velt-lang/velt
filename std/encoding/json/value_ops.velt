@@ -3,7 +3,8 @@
 // replacer or reviver (how deep that walk may go).
 
 import { Reader } from "velt/encoding/json/reader";
-import { noInline } from "velt/lang/intrinsics";
+import { inline, noInline } from "velt/lang/intrinsics";
+import { stackNearlyOut } from "velt/lang/hooks/stack";
 import { parseTape, parseWith } from "velt/encoding/json/tape_parse";
 import { Tape } from "velt/encoding/json/tape";
 import { TapeError } from "velt/encoding/json/tape_error";
@@ -117,13 +118,24 @@ export function jsonValueRevived(value: JsonValue, reviver: JsonReplacer): JsonV
 /**
  * How deep a replacer or reviver walks before a `RangeError`, as Node runs out of stack: each
  * level is a native call of these functions, so a deeper value (the parser allows any depth
- * with `maxDepth`) would overflow the native stack instead.
+ * with `maxDepth`) would overflow the native stack instead. The walks also stop where the
+ * thread's stack is nearly out before that depth (`jsonCallbackDeep`): how much stack a level
+ * takes depends on how the program was compiled (#4040).
  */
 export const JSON_CALLBACK_DEPTH: i64 = 4096;
 
+/**
+ * Whether a replacer's or reviver's walk at `depth` goes no deeper: past `JSON_CALLBACK_DEPTH`,
+ * or with this thread's stack nearly out.
+ */
+@inline("always")
+export function jsonCallbackDeep(depth: i64): bool {
+  return depth > JSON_CALLBACK_DEPTH || stackNearlyOut();
+}
+
 export function jsonCallbackTooDeep(): RangeError {
   return new RangeError(
-    `Maximum call stack size exceeded (a JSON replacer or reviver over values nested deeper than ${JSON_CALLBACK_DEPTH})`,
+    `Maximum call stack size exceeded (a JSON replacer or reviver over values nested deeper than ${JSON_CALLBACK_DEPTH}, or than the stack has room for)`,
   );
 }
 
@@ -134,7 +146,7 @@ export function jsonRevived(
   reviver: JsonReplacer,
   depth: i64,
 ): JsonValue | undefined {
-  if (depth > JSON_CALLBACK_DEPTH) {
+  if (jsonCallbackDeep(depth)) {
     throw jsonCallbackTooDeep();
   }
   if (value.isArray()) {

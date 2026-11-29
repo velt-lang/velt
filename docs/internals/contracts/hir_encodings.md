@@ -740,6 +740,11 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   `Intrinsic::ModuleStateUsed()` (std only, additive, #2744): a constant `bool`, whether the
   program has module state (`Program::module_state`) or writes through `any` (a function's
   properties are module state), so that its tasks may take the module lock.
+  `Intrinsic::FrameAddress()` (std only, additive, #4040): a `usize`, an address in the calling
+  function's stack frame (in its caller's when inlined). Lowering takes a fresh local, stores 0
+  in it and casts its `AddrOf` to the result, so the local lives in memory in that frame; no
+  runtime call, and VIR has no new operation. std compares it with the thread's stack bounds
+  (std/lang/hooks/stack.velt) to stop deep walks before the stack runs out.
   `Intrinsic::MayAlias(value)` (std only, value borrowed and not evaluated): a constant `bool`,
   whether a value of that type borrowed by a call can be reached through another reference while
   the call runs (lowering counts the type or borrows values of it inside counted objects, so

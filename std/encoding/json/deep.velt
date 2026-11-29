@@ -1,0 +1,70 @@
+// velt/encoding/json (internal): how deep the writers of JSON text go (#4040): each level of a value
+// is a native call of theirs, so they stop where this thread's stack is nearly out
+// (std/lang/hooks/stack.velt). The walks that run a replacer or a reviver have their own limit
+// (`jsonCallbackDeep`, value_ops.velt). Apart from value_ops.velt, so that a program that writes
+// an `any` checks none of `JsonValue` for it.
+
+import { noInline } from "velt/lang/intrinsics";
+import { STACK_MEASURED, stackNearlyOut } from "velt/lang/hooks/stack";
+import { endVisitsTo, visitDepth } from "velt/reflect/reflect";
+
+/**
+ * How many values a view is written inside of at most where the stack isn't measured: as many as
+ * a walk and the views it takes may hold.
+ */
+const VIEW_LEVELS: u64 = 8192;
+
+/** How many values that can contain themselves the typed writers are inside (generated.velt). */
+export const JSON_DEPTH = new ThreadLocal<u64>(0);
+
+// Whether a view was cut where the stack is nearly out (`jsonViewDeep`) since last asked.
+const JSON_VIEW_CUT = new ThreadLocal<bool>(false);
+
+/**
+ * Whether the writing of a replacer's view (the value's text, written before the replacer sees
+ * the value) goes no deeper. The view is then cut there, and the walk that takes it throws
+ * (`jsonViewCut`).
+ */
+export function jsonViewDeep(): bool {
+  if (STACK_MEASURED ? !stackNearlyOut() : visitDepth() <= VIEW_LEVELS) {
+    return false;
+  }
+  JSON_VIEW_CUT.set(true);
+  return true;
+}
+
+/** Whether the view just written was cut by `jsonViewDeep` (once). */
+export function jsonViewCut(): bool {
+  if (!JSON_VIEW_CUT.get()) {
+    return false;
+  }
+  JSON_VIEW_CUT.set(false);
+  return true;
+}
+
+/**
+ * Panics with Node's error where this thread's stack is nearly out: in the writers of
+ * `JSON.stringify(value)`, which don't throw (a cycle panics there too).
+ */
+export function jsonWriteDepth(): void {
+  if (stackNearlyOut()) {
+    jsonWriteTooDeep();
+  }
+}
+
+/**
+ * Before the writers panic: none is left on this thread's stack where the panic is caught
+ * (`catchPanic`, a task), so what they count and have on the visit stack ends here.
+ */
+export function jsonWritersEnd(): void {
+  JSON_DEPTH.set(0);
+  endVisitsTo(0);
+}
+
+@noInline
+function jsonWriteTooDeep(): never {
+  jsonWritersEnd();
+  panic(
+    "RangeError: Maximum call stack size exceeded (JSON.stringify of a value nested too deep for the stack)",
+  );
+}
