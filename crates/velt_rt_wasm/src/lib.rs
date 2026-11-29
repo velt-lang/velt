@@ -69,7 +69,5 @@ pub mod strbuf;
 pub mod task;
 #[path = "../../velt_rt/src/top_level_await.rs"]
 pub mod top_level_await;
-#[path = "../../velt_rt/src/view.rs"]
-pub mod view;
 
 pub use crate::str::VeltStr;

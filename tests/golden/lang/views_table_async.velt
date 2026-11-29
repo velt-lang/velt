@@ -1,0 +1,54 @@
+// check: no leaks
+// The table of live views (std/lang/hooks/views.velt, #2196) is one for the process: tasks,
+// which move between worker threads at an `await`, make, find and drop views of their own
+// objects and of shared ones at the same time, and each conversion still finds the live view
+// (`===`), as in Node, where every cast is a no-op. The Node twin is views_table_async.mjs.
+type Item = { id: number };
+
+class Thing {
+  id: number;
+  tag: string = "t";
+  constructor(id: number) {
+    this.id = id;
+  }
+}
+
+async function tick(): Promise<void> {
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+}
+
+async function worker(k: number, shared: any[]): Promise<number> {
+  let same = 0;
+  for (let round = 0; round < 20; round++) {
+    const own: any = new Thing(k * 100 + round);
+    const v = own as Item;
+    const s = shared[round % shared.length] as Item;
+    const xs: any = [`${k}`, `${round}`];
+    const a = xs as string[];
+    await tick();
+    if (v === (own as Item) && s === (shared[round % shared.length] as Item)) {
+      same++;
+    }
+    if (a === (xs as string[]) && a[1] === `${round}`) {
+      same++;
+    }
+  }
+  return same;
+}
+
+async function main(): Promise<void> {
+  const p: any = new Proxy({ id: -1 }, {});
+  console.log(`proxy: ${(p as Item).id}`);
+  const shared: any[] = [];
+  for (let i = 0; i < 5; i++) {
+    shared.push(new Thing(i));
+  }
+  const runs: Promise<number>[] = [];
+  for (let k = 0; k < 8; k++) {
+    runs.push(worker(k, shared));
+  }
+  const counts = await Promise.all(runs);
+  console.log(`same: ${counts.join(" ")}`);
+}
+
+await main();

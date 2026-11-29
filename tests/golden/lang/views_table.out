@@ -1,0 +1,5 @@
+proxy: -1
+objects: 100 same, 100 again, 50 kept, write 1000
+records: 100 same, write 2000
+arrays: 100 same, 100 again, write w
+objects: 100 same, 100 again, 50 kept, write 1000
