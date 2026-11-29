@@ -49,6 +49,12 @@ impl FnCx<'_, '_> {
     /// 2`, `string` for `T extends "a" | "b"`, `i64` for `T extends i64`), unless `t` also has
     /// interface bounds.
     pub(crate) fn primitive_bound(&mut self, t: TyId) -> Option<TyId> {
+        self.primitive_bound_in(t, 0)
+    }
+
+    /// `primitive_bound` of `t`, `depth` type parameters down a chain of bounds (`B extends A`,
+    /// `A extends number`).
+    fn primitive_bound_in(&mut self, t: TyId, depth: u32) -> Option<TyId> {
         let TyKind::Param(p) = *self.cx.ty.kind(t) else {
             return None;
         };
@@ -56,6 +62,9 @@ impl FnCx<'_, '_> {
             return None;
         }
         let c = self.cx.constraint_of(p)?;
+        if matches!(self.cx.ty.kind(c), TyKind::Param(_)) && depth < 8 {
+            return self.primitive_bound_in(c, depth + 1);
+        }
         if self.cx.has_type_params(c) {
             return None;
         }
@@ -125,6 +134,15 @@ impl FnCx<'_, '_> {
             self.cx.ty.kind(base),
             TyKind::Str | TyKind::Bool | TyKind::Int(_) | TyKind::Float(_)
         ) && !self.method_exists(t, "valueOf")
+    }
+
+    /// `h` for a parameter std declares an integer (`declared`: `"ab".repeat(x)`): as its
+    /// primitive bound, a `number` converted there as any (#4025); else as it is.
+    pub(crate) fn bound_int_arg(&mut self, h: hir::Expr, declared: bool) -> hir::Expr {
+        match declared {
+            true => self.bound_operand(h),
+            false => h,
+        }
     }
 
     /// `h` as its primitive bound (`primitive_bound_value`), else as it is.

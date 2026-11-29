@@ -1,0 +1,67 @@
+// check: no leaks
+// A value of a type parameter bounded by a primitive in more places its primitive goes (#4025):
+// an index, a std method's integer argument, a spread into a rest parameter, `switch` cases,
+// `as number` and `as string`, and a bound that is another bounded type parameter.
+function used<T extends number>(x: T, s: string[]): string {
+  const parts = [s[x], s.slice(x).length, "abc".charCodeAt(x), "abc".slice(x), "ab".repeat(x)];
+  const more = ["a".padEnd(x, "-"), s.at(x), [0, 0, 0].fill(1, x).join(), Math.max(...[x])];
+  return parts.join("") + more.join("");
+}
+
+function sw<T extends number>(x: T): string {
+  switch (x) {
+    case 1:
+      return "one";
+    default:
+      return "other";
+  }
+}
+
+function sws<T extends ("a" | "b")>(x: T): string {
+  switch (x) {
+    case "a":
+      return "A";
+    default:
+      return "B";
+  }
+}
+
+function swAny<T extends string>(x: T): string {
+  switch (x) {
+    case "a":
+      return "A";
+    default:
+      return "?";
+  }
+}
+
+function cast<T extends number>(x: T): number {
+  return (x as number) + 1;
+}
+
+function castStr<T extends ("a" | "b")>(x: T): string {
+  return (x as string).toUpperCase();
+}
+
+function chain<A extends number, B extends A>(a: A, b: B): number {
+  const n: number = b;
+  return n + (a + b);
+}
+
+function chainStr<A extends string, B extends A>(b: B): string {
+  const t: string = b;
+  return t;
+}
+
+function spread<T extends number>(xs: T[]): number {
+  return Math.max(...xs);
+}
+
+console.log(used(1, ["p", "q"]), sw(1), sw(2), sws("a"), sws("b"), swAny("a"), swAny("z"));
+console.log(
+  cast(2),
+  castStr("b"),
+  chain<number, number>(1, 2),
+  chainStr<string, string>("s"),
+  spread([3, 9, 4]),
+);
