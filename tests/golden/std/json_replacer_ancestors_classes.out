@@ -1,0 +1,7 @@
+plain TypeError ,name,up
+map TypeError ,name,m,up
+array TypeError ,name,0
+holder TypeError ,label,p,name,n,back
+held TypeError ,label,p,name,n,back
+other TypeError ,label,p,name,n,back,name,n,back
+no cycle {"label":"h","p":{"name":"q","n":{"copy":"p"}}} ,label,p,name,n,copy

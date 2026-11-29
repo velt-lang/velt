@@ -1,0 +1,38 @@
+// `JSON.stringify(value, replacer)` over a class tree that holds itself through arrays (`kids:
+// Node[]`), whose nodes the replacer's walk keeps on its visit stack (#3943): the cost of that
+// check (bench/json/replacer_tree_ab.sh compares it with the std of a git ref).
+class Node {
+  id: i64;
+  name: string;
+  kids: Node[] = [];
+  constructor(id: i64) {
+    this.id = id;
+    this.name = `n${id}`;
+  }
+}
+
+function tree(depth: i64, id: i64): Node {
+  const n = new Node(id);
+  if (depth > 0) {
+    for (let i: i64 = 0; i < 4; i++) {
+      n.kids.push(tree(depth - 1, id * 4 + i));
+    }
+  }
+  return n;
+}
+
+function keep(k: string, v: any): any {
+  return v;
+}
+
+function main(): void {
+  const t = tree(5, 1);
+  let total = 0;
+  for (let round = 0; round < 5; round++) {
+    total += JSON.stringify(t, keep).length;
+    total += JSON.stringify(t, (k: string, v: JsonValue): JsonValue | undefined => v).length;
+  }
+  console.log(total);
+}
+
+main();
