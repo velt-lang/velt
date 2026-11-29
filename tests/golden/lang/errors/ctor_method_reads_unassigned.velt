@@ -1,0 +1,58 @@
+// A constructor that calls a method on `this` which reads a field the constructor hasn't
+// assigned yet (#4082): directly, through another method, from an `async` method, and from a
+// subclass's override, which reads a field the subclass sets only after `super(...)` returns.
+// JavaScript reads `undefined` there; Velt's slot holds no value (a segfault before). Refused.
+class Box {
+  v: number[] = [1];
+}
+class Direct {
+  box: Box;
+  constructor() {
+    this.show();
+    this.box = new Box();
+  }
+  show(): void {
+    console.log(this.box.v.length);
+  }
+}
+class Chain {
+  box: Box;
+  constructor() {
+    this.a();
+    this.box = new Box();
+  }
+  a(): void {
+    this.b();
+  }
+  b(): void {
+    console.log(this.box.v.length);
+  }
+}
+class Later {
+  box: Box;
+  constructor() {
+    void this.load();
+    this.box = new Box();
+  }
+  async load(): Promise<void> {
+    console.log(this.box.v.length);
+  }
+}
+class Base {
+  constructor() {
+    this.hook();
+  }
+  hook(): void {
+    console.log("base");
+  }
+}
+class Sub extends Base {
+  box: Box = new Box();
+  constructor() {
+    super();
+  }
+  override hook(): void {
+    console.log(this.box.v.length);
+  }
+}
+console.log(new Direct(), new Chain(), new Later(), new Sub());

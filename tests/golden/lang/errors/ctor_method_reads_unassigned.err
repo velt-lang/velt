@@ -1,0 +1,4 @@
+ctor_method_reads_unassigned.velt:11:5: error: this call reads `this.box` before the constructor of `Direct` assigns it
+ctor_method_reads_unassigned.velt:21:5: error: this call reads `this.box` before the constructor of `Chain` assigns it
+ctor_method_reads_unassigned.velt:34:10: error: this call reads `this.box` before the constructor of `Later` assigns it
+ctor_method_reads_unassigned.velt:43:5: error: this call in the constructor of `Base` reads `this.box` of `Sub` before it is set

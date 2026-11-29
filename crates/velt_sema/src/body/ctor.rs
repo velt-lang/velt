@@ -14,7 +14,7 @@ use velt_syntax::ast;
 use super::stmt::is_super_call;
 use super::FnCx;
 use crate::defs::FnInfo;
-use crate::hir::{self, DefId, ExprKind as H, LocalId, StmtKind as S, TyId};
+use crate::hir::{self, DefId, LocalId, TyId};
 
 impl FnCx<'_, '_> {
     /// Sets up the `super(...)` rules before a constructor body is checked.
@@ -116,7 +116,7 @@ impl FnCx<'_, '_> {
         if let Some(base) = base.filter(|_| !self.f.super_called) {
             self.missing_super(f, &class, base);
         }
-        let assigned = assigned_fields(block, LocalId(0));
+        let assigned = self.reads_before_assignment(owner, block, &needed);
         for (idx, name) in needed {
             if !assigned.contains(&idx) {
                 self.cx.error(
@@ -130,6 +130,65 @@ impl FnCx<'_, '_> {
                 );
             }
         }
+    }
+
+    /// TS2565: a read of an own field without a default (`needed`) on a path where the
+    /// constructor has not assigned it yet, such as through a `catch` that skipped the `try`'s
+    /// assignment (#4082). The slot holds no value there, where JavaScript reads `undefined`.
+    /// Returns the fields assigned on every path that leaves the constructor (its end and each
+    /// `return`): a `try`'s assignments count only when its `catch` makes them too or doesn't
+    /// complete.
+    fn reads_before_assignment(
+        &mut self,
+        class: DefId,
+        block: &hir::Block,
+        needed: &[(u32, String)],
+    ) -> Vec<u32> {
+        let mut flow = crate::ctor_reads::ReadFlow {
+            this: LocalId(0),
+            needed: needed.iter().map(|(i, _)| *i).collect(),
+            reported: vec![],
+            exits: None,
+            calls: vec![],
+        };
+        let end = flow.block(block, Some(vec![]));
+        let exits = flow.exits.take();
+        // The standard library's constructors are not checked (its unit ends before the check
+        // runs, ctor_reads.rs).
+        let calls = std::mem::take(&mut flow.calls);
+        let calls = match self.cx.scopes[self.module].is_std {
+            true => vec![],
+            false => calls,
+        };
+        for (target, span, unassigned) in calls {
+            self.cx.ctor_this_calls.push(crate::ctor_reads::ThisCall {
+                class,
+                target,
+                span,
+                unassigned,
+            });
+        }
+        for (idx, span) in flow.reported {
+            let name = needed
+                .iter()
+                .find(|(i, _)| *i == idx)
+                .map_or("", |(_, n)| n);
+            self.cx.error(
+                Diagnostic::error(
+                    format!("field `this.{name}` is read before the constructor assigns it"),
+                    span,
+                )
+                .with_note(format!(
+                    "on a path to this read, `this.{name}` is not assigned yet (a `catch` or `finally` runs without the `try`'s assignments, a loop's without its body's), where JavaScript reads `undefined`"
+                ))
+                .with_note(format!(
+                    "assign `this.{name}` on every path before reading it, or give the field a default"
+                )),
+            );
+        }
+        // No path leaves the constructor normally (it always throws): every field counts.
+        crate::ctor_reads::meet(end, exits)
+            .unwrap_or_else(|| needed.iter().map(|(i, _)| *i).collect())
     }
 
     /// TS2377: a derived constructor without `super(...)`, also when no base class has a
@@ -206,37 +265,6 @@ fn super_sites(s: &ast::Stmt, out: &mut Vec<velt_common::Span>) {
     for st in branches.into_iter().flatten() {
         if super_on_every_path(st) {
             super_sites(st, out);
-        }
-    }
-}
-
-/// Fields of `this` assigned on every path through `b` (conservative).
-fn assigned_fields(b: &hir::Block, this: LocalId) -> Vec<u32> {
-    let mut out = vec![];
-    for s in &b.stmts {
-        match &s.kind {
-            S::Expr(e) => field_assign(e, this, &mut out),
-            S::Block(inner) => out.extend(assigned_fields(inner, this)),
-            S::If {
-                then,
-                els: Some(els),
-                ..
-            } => {
-                let (t, e) = (assigned_fields(then, this), assigned_fields(els, this));
-                out.extend(t.into_iter().filter(|x| e.contains(x)));
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
-fn field_assign(e: &hir::Expr, this: LocalId, out: &mut Vec<u32>) {
-    if let H::Assign { place, .. } = &e.kind {
-        if let H::Field { base, index, .. } = &place.kind {
-            if matches!(base.kind, H::Local(l, _) if l == this) {
-                out.push(*index);
-            }
         }
     }
 }

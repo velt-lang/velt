@@ -1,0 +1,8 @@
+ctor_read_before_assign_paths.velt:18:19: error: field `this.box` is read before the constructor assigns it
+ctor_read_before_assign_paths.velt:32:19: error: field `this.box` is read before the constructor assigns it
+ctor_read_before_assign_paths.velt:24:3: error: field `box` is not initialized by the constructor of `Nested`
+ctor_read_before_assign_paths.velt:45:19: error: field `this.box` is read before the constructor assigns it
+ctor_read_before_assign_paths.velt:56:16: error: field `this.box` is read before the constructor assigns it
+ctor_read_before_assign_paths.velt:65:17: error: field `this.box` is read before the constructor assigns it
+ctor_read_before_assign_paths.velt:61:3: error: field `box` is not initialized by the constructor of `Loop`
+ctor_read_before_assign_paths.velt:71:17: error: field `this.name` is read before the constructor assigns it
