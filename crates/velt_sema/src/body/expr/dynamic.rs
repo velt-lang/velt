@@ -60,6 +60,18 @@ impl FnCx<'_, '_> {
             let v = self.coerce_dynamic(h, symbol, checked_from_unknown)?;
             return Ok(self.checked_unique(v, d, exp));
         }
+        // An `any` (`unknown`, `object`) as a record of `unknown` values is a view of its object,
+        // as one of `any` values is (record_view_cast.rs): lowering sees `Record<string, any>`.
+        // Not in std, whose conversions make no views (velt_vir lower/record_view.rs).
+        if from.is_some() && to.is_none() && !self.cx.scopes[self.module].is_std {
+            if self.record_of_unknown(exp) {
+                self.cx.any_unknown_views = true;
+            }
+            // A record a write through which may reach an object (`Write::view`).
+            if self.record_of_dynamic(exp) {
+                self.cx.object_copies.dynamic_records = true;
+            }
+        }
         match (from, to) {
             (None, None) => Err(h),
             (None, Some(d)) if !self.takes_static(d, h.ty) => Err(h),

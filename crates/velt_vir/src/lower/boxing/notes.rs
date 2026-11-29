@@ -81,6 +81,11 @@ impl Cx<'_> {
         self.facts.any_set = true;
     }
 
+    /// Record that a record view's source is written through its try-write slot.
+    pub(in crate::lower) fn note_any_try_set(&mut self) {
+        self.facts.any_try_set = true;
+    }
+
     /// Record that `key in x` is tested on an `any`.
     pub(in crate::lower) fn note_any_has(&mut self) {
         self.facts.any_has = true;

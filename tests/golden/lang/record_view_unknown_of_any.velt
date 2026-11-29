@@ -1,0 +1,55 @@
+// check: no leaks
+// `x as Record<string, unknown>` of an `any` (or `unknown`, `object`) holding an object is a
+// view of that object, as one of `any` values is (#4003): a write through either name reaches
+// the other, and the two are `===`, as in Node where they are one object.
+class Product {
+  name = "pen";
+  n = 1;
+}
+
+const x: any = new Product();
+const r = x as Record<string, unknown>;
+r.name = "through the record";
+console.log(x.name, r.name);
+x.n = 4;
+console.log(r.n, r === x, (r as any) === x);
+
+function view(o: any): Record<string, unknown> {
+  return o as Record<string, unknown>;
+}
+view(x).name = "returned";
+console.log(x.name);
+
+const typed: Record<string, unknown> = x;
+typed.name = "assigned";
+x.n = 6;
+console.log(x.name, typed.n, Object.keys(typed).join(","), JSON.stringify(typed));
+
+const maybe = x as Record<string, unknown> | null;
+if (maybe !== null) {
+  maybe.name = "nullable";
+}
+console.log(x.name);
+
+const u: unknown = x;
+const fromUnknown = u as Record<string, unknown>;
+fromUnknown.name = "from unknown";
+console.log(x.name, fromUnknown === x);
+
+const ob: object = new Product();
+const fromObject = ob as Record<string, unknown>;
+fromObject.name = "from object";
+console.log((ob as Product).name);
+
+const list: any = [new Product(), new Product()];
+const rows = list as Record<string, unknown>[];
+rows[0].name = "in an array";
+console.log(list[0].name, list[1].name);
+
+async function later(): Promise<void> {
+  const v: any = await Promise.resolve(x);
+  const rv = v as Record<string, unknown>;
+  rv.n = 9;
+  console.log(x.n);
+}
+later();
