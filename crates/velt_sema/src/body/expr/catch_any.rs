@@ -182,7 +182,7 @@ impl FnCx<'_, '_> {
                 if self.cx.try_fn(*g).is_some_and(|f| self.cx.scopes[f.module].is_std));
             let never = self.cx.ty.never;
             let quiet = std_call
-                && crate::throws::srcs_now(self.cx, std::slice::from_ref(s))
+                && crate::body::returns::srcs_now(self.cx, std::slice::from_ref(s))
                     .is_none_or(|t| t == never);
             if !quiet {
                 return false;

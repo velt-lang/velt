@@ -34,6 +34,9 @@ mod traps;
 mod union_names;
 mod var_known;
 mod vars;
+mod walk;
+#[cfg(test)]
+mod walk_tests;
 
 use rustc_hash::FxHashSet;
 
@@ -52,13 +55,25 @@ use crate::defs::ThrowSrc;
 use crate::hir::{DefId, TyId};
 
 /// What a resolution of throw sources has already counted.
-#[derive(Default)]
 struct Visited {
     /// Functions whose bodies' sources are counted (in their own generic context).
     fns: FxHashSet<DefId>,
     /// Entries of `Ctx::provisional_slots` counted.
     provisional: FxHashSet<usize>,
     inits: InitsSeen,
+    /// The stack address below which the walk continues on the heap ([`walk::on_heap`]).
+    heap_below: usize,
+}
+
+impl Visited {
+    fn new(cx: &Ctx) -> Visited {
+        Visited {
+            fns: FxHashSet::default(),
+            provisional: FxHashSet::default(),
+            inits: InitsSeen::default(),
+            heap_below: cx.stack_base.saturating_sub(cx.stack_budget),
+        }
+    }
 }
 
 /// A type sema built from what `srcs` throw at checking time; the final inference must agree
@@ -73,14 +88,14 @@ pub(crate) struct ThrowCheck {
 
 /// What calling `d` with type args `targs` throws, from what is known now.
 pub(crate) fn throws_now(cx: &mut Ctx, d: DefId, targs: &[TyId]) -> Option<TyId> {
-    let mut visited = Visited::default();
+    let mut visited = Visited::new(cx);
     let t = def_now(cx, d, &mut visited);
     subst_error(cx, t, targs)
 }
 
 /// What the throw sources `srcs` throw, from what is known now.
 pub(crate) fn srcs_now(cx: &mut Ctx, srcs: &[ThrowSrc]) -> Option<TyId> {
-    let mut visited = Visited::default();
+    let mut visited = Visited::new(cx);
     srcs_now_in(cx, srcs, &mut visited)
 }
 
@@ -180,7 +195,12 @@ fn own_now(cx: &mut Ctx, d: DefId, visited: &mut Visited) -> Option<TyId> {
     let in_progress = cx.try_fn(d)?.state == crate::defs::BodyState::InProgress;
     crate::body::ensure_body(cx, d);
     let srcs = cx.try_fn(d)?.throw_srcs.clone();
-    let t = srcs_now_in(cx, &srcs, visited);
+    // A chain of calls tens of thousands deep (#3974): once the walk has used the stack budget,
+    // the rest of it keeps its frames on the heap ([`walk`]).
+    let t = match walk::on_heap(visited) {
+        true => walk::srcs(cx, srcs, visited),
+        false => srcs_now_in(cx, &srcs, visited),
+    };
     if !in_progress {
         return t;
     }
