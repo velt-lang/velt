@@ -232,7 +232,8 @@ environments on the heap are counted blocks too; the drop function in their head
 reference.
 
 **Frozen mark** (#2623). Bit 60 (`RC_FROZEN`) of the count word of a counted object of a
-freezable type (hir `Program::freezable`) is set once `Object.freeze` froze it, and stays set
+freezable type (hir `Program::freezable`, or an array type the program freezes, #3513) is set
+once `Object.freeze` froze it, and stays set
 for the object's life; compiled code reads it before each write of the type's fields
 (`Object.isFrozen`, the write check). Such a type's count is bits 0..59: its release tests
 `(c & !RC_FROZEN) == 1` (and its weak-capable release, below, compares the count without the bit

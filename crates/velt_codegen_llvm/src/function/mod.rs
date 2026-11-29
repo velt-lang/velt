@@ -113,6 +113,9 @@ struct Emitter<'a> {
     objects: Vec<bool>,
     /// Per local: it only ever points into an array's data buffer (`tbaa::element_pointers`).
     element_pointers: Vec<bool>,
+    /// Per local: it only ever points at a count word whose frozen mark is read
+    /// (`tbaa::frozen_mark_reads`).
+    frozen_mark_reads: Vec<bool>,
     /// The program uses SIMD (it declares a `velt_simd_*` extern): on WebAssembly every
     /// function then asks for the SIMD instructions, the ones without vectors too, because a
     /// vector is passed differently with and without them.
@@ -186,6 +189,7 @@ pub(crate) fn emit_function(
         text: crate::tbaa::text_agg(program),
         objects: crate::tbaa::object_aggs(program),
         element_pointers: crate::tbaa::element_pointers(program, function, array),
+        frozen_mark_reads: crate::tbaa::frozen_mark_reads(function),
         uses_simd: program
             .externs
             .iter()

@@ -1,0 +1,71 @@
+// check: no leaks
+// A write of a type the program freezes adds nothing to what its function throws (#3513, #2623,
+// owner decision q105): a `catch` of a function's own errors keeps their type (a server's
+// command loop reading `e.detail`), a `throws MyError` function may write a frozen type, and
+// a frozen write's `TypeError` goes to a `try` of the same function, as a call through `any`'s
+// does (lang/any_not_fn_catch).
+class CommandError extends Error {
+  detail: string | null;
+  constructor(message: string, detail: string | null) {
+    super(message);
+    this.detail = detail;
+  }
+}
+
+interface Limits {
+  max: number;
+}
+
+const reserved: string[] = ["QUIT"];
+Object.freeze(reserved);
+const limits: Limits = { max: 2 };
+Object.freeze(limits);
+
+function run(log: string[], name: string): void throws CommandError {
+  if (name === "") {
+    throw new CommandError("ERR empty command", "empty");
+  }
+  if (log.length >= 3) {
+    throw new CommandError("ERR log full", null);
+  }
+  log.push(name);
+}
+
+function execute(log: string[], name: string): string {
+  try {
+    run(log, name);
+    return "+OK";
+  } catch (e) {
+    const detail = e.detail;
+    return detail != null ? `-${detail}` : `-${e.message}`;
+  }
+}
+
+function setMax(l: Limits, n: number): void throws CommandError {
+  if (n < 0) {
+    throw new CommandError("ERR negative", null);
+  }
+  try {
+    l.max = n;
+  } catch (e) {
+    console.log("setMax", e instanceof TypeError, (e as Error).message);
+  }
+}
+
+const log: string[] = [];
+console.log(execute(log, "GET"), execute(log, ""), execute(log, "SET"), execute(log, "DEL"));
+console.log(execute(log, "PING"), log.join(","));
+try {
+  setMax(limits, -1);
+} catch (e) {
+  console.log("caught", e.message);
+}
+setMax(limits, 5);
+const open: Limits = { max: 1 };
+setMax(open, 7);
+try {
+  reserved.push("EXIT");
+} catch (e) {
+  console.log("reserved", e instanceof TypeError, (e as Error).message);
+}
+console.log(limits.max, open.max, reserved.join(","), Object.isFrozen(reserved));

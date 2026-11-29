@@ -1,6 +1,7 @@
 //! The test of a frozen mark before a field write (`crate::freezable`, #2623): in the round
 //! that knows the freezable types, `o.f = v` (and `o.f += v`, `o.f ??= v`, `o.f++`) of one
-//! runs `if (IsFrozen(o)) frozenWriteError("f")`, an ordinary throw of Node's `TypeError`: after
+//! runs `if (IsFrozen(o)) frozenWriteError("f")`, Node's `TypeError` as a runtime fault (a
+//! `catch` of the same function takes it: `catch_any.rs`, `hook_calls::Call::emit_fault`): after
 //! the value is evaluated, as in Node (`Self::frozen_after_value`). A write of an absent optional
 //! field throws Node's other message, `frozenAddError`; `Object.defineProperty`'s writes throw
 //! its own (`frozenDefineError`, `frozenDefineAddError`).
@@ -50,10 +51,10 @@ impl FnCx<'_, '_> {
             let name = cx.str_lit(&prop.name, prop.span);
             let name = ty::Str::of(name);
             match (cx.defining, add) {
-                (true, false) => hooks::frozen_define_error(name).emit(cx, unit, span),
-                (true, true) => hooks::frozen_define_add_error(name).emit(cx, unit, span),
-                (false, false) => hooks::frozen_write_error(name).emit(cx, unit, span),
-                (false, true) => hooks::frozen_add_error(name).emit(cx, unit, span),
+                (true, false) => hooks::frozen_define_error(name).emit_fault(cx, unit, span),
+                (true, true) => hooks::frozen_define_add_error(name).emit_fault(cx, unit, span),
+                (false, false) => hooks::frozen_write_error(name).emit_fault(cx, unit, span),
+                (false, true) => hooks::frozen_add_error(name).emit_fault(cx, unit, span),
             }
         };
         // An optional field left out is added by the write: Node's "Cannot add property".

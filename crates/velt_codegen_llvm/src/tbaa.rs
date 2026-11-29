@@ -6,7 +6,7 @@
 //! param, which a counted array (one the program shares between variables) never is: a byte
 //! loop in a server then loads the header once per byte, and a vector loop once per vector.
 //!
-//! Three tags, under one root, and every other access untagged (untagged accesses may alias
+//! Four tags, under one root, and every other access untagged (untagged accesses may alias
 //! anything, so they stay correct whatever they touch):
 //! - **header**: a field of an array header, wherever the header lives (behind an array
 //!   value, inline in an object or async frame, in a local);
@@ -18,6 +18,10 @@
 //!   for every class: an object is read through its own layout and its base classes' (prefixes
 //!   of it). A typed array's element access reads its buffer from such a field, so this keeps
 //!   the field in a register across the element stores too.
+//! - **count word**: the read of a frozen mark (`bitand (*(p - 8) as u64), RC_FROZEN`, velt_vir
+//!   `frozen_mark.rs`, #3513; [`frozen_mark_reads`]), so the test before each write of a type the
+//!   program freezes stays out of a loop of element stores. Every other access of a count word
+//!   (retain, release, `Object.freeze`'s store) is untagged.
 //!
 //! No two of them touch the same memory: element memory is an array's data buffer of scalars or
 //! a string's text, and no header lives in a buffer of scalars (an array of arrays holds pointers to headers, an
@@ -26,7 +30,7 @@
 //! header stored inline in an object is reached by projecting its own fields, which get the
 //! header tag, and an object layout has no overlapping fields (async frames and enum views,
 //! which do, are not object layouts and stay untagged). The reference count before an object
-//! is read through an offset pointer and stays untagged. A string's text is its own buffer, or
+//! is read through an offset pointer and stays untagged, but for the frozen mark's read above. A string's text is its own buffer, or
 //! the bytes of the 24-byte string value itself (an inline string), wherever that value lives:
 //! a string field of an object is reached by projecting the string's own words, which get no
 //! tag (as do whole-string copies, `memcpy`), so a store that changes an inline string's text
@@ -40,6 +44,7 @@ pub(crate) enum Access {
     Header,
     Element,
     Field,
+    Count,
 }
 
 impl Access {
@@ -59,7 +64,140 @@ impl Access {
                 ", !tbaa !{!{!\"velt object field\", !{!\"velt\"}, i64 0}, \
                  !{!\"velt object field\", !{!\"velt\"}, i64 0}, i64 0}"
             }
+            Access::Count => {
+                ", !tbaa !{!{!\"velt count word\", !{!\"velt\"}, i64 0}, \
+                 !{!\"velt count word\", !{!\"velt\"}, i64 0}, i64 0}"
+            }
         }
+    }
+}
+
+/// The frozen mark of a counted object (bit 60 of its count word, velt_vir `frozen_mark.rs`).
+const RC_FROZEN: i128 = 1 << 60;
+
+/// Per local of `function`: whether it only ever points at a count word whose frozen mark is
+/// read (`Intrinsic::IsFrozen`, velt_vir `frozen_mark.rs`): a `Ptr` local that is not a param,
+/// whose address is never taken, assigned once `ptradd p, -8`, and used only as
+/// `bitand (*l as u64), RC_FROZEN`. Such a read gets the **count word** tag: a count word lives
+/// in front of a counted object's value (rt_abi.md "Counted objects"), never in an array header,
+/// an element buffer or an object's fields, so an element store doesn't change it and LLVM keeps
+/// the test out of a loop that only stores elements (the loop still vectorizes). Every other
+/// access of a count word (retain, release, `Object.freeze`'s store) stays untagged, which may
+/// alias it.
+pub(crate) fn frozen_mark_reads(function: &vir::Function) -> Vec<bool> {
+    let n = function.locals.len();
+    let mut defs = vec![0u32; n];
+    let mut ok: Vec<bool> = (0..n)
+        .map(|i| i >= function.params.len() && function.locals[i].ty == Ty::Ptr)
+        .collect();
+    let mut uses = vec![0u32; n];
+    let mut tests = vec![0u32; n];
+    let mark = |l: &Place| -> Option<usize> {
+        match l.proj.as_slice() {
+            [Proj::Deref(Ty::U64)] => Some(l.local.0 as usize),
+            _ => None,
+        }
+    };
+    for block in &function.blocks {
+        for stmt in &block.stmts {
+            let Stmt::Assign(place, rvalue) = stmt else {
+                continue;
+            };
+            if place.proj.is_empty() {
+                let d = place.local.0 as usize;
+                defs[d] += 1;
+                let offset = matches!(
+                    rvalue,
+                    Rvalue::Binary(
+                        vir::BinOp::PtrAdd,
+                        Operand::Copy(_),
+                        Operand::Const(vir::Const::Int(-8), _)
+                    )
+                );
+                if !offset {
+                    ok[d] = false;
+                }
+            } else {
+                ok[place.local.0 as usize] = false;
+            }
+            if let Rvalue::Binary(
+                vir::BinOp::BitAnd,
+                Operand::Copy(p),
+                Operand::Const(vir::Const::Int(RC_FROZEN), _),
+            ) = rvalue
+            {
+                if let Some(l) = mark(p) {
+                    tests[l] += 1;
+                }
+            }
+            rvalue_locals(rvalue, &mut |l| uses[l] += 1);
+        }
+        for stmt in &block.stmts {
+            other_locals(Some(stmt), None, &mut |l| uses[l] += 1);
+        }
+        other_locals(None, Some(&block.term), &mut |l| uses[l] += 1);
+    }
+    (0..n)
+        .map(|i| ok[i] && defs[i] == 1 && tests[i] > 0 && uses[i] == tests[i])
+        .collect()
+}
+
+/// Each local `rvalue` mentions (as an operand or the base of a place), once per mention.
+fn rvalue_locals(rvalue: &Rvalue, f: &mut impl FnMut(usize)) {
+    match rvalue {
+        Rvalue::Use(o) | Rvalue::Unary(_, o) | Rvalue::Cast(o, _) => operand_locals(o, f),
+        Rvalue::Binary(_, a, b) => {
+            operand_locals(a, f);
+            operand_locals(b, f);
+        }
+        Rvalue::AddrOf(p) => f(p.local.0 as usize),
+        Rvalue::Aggregate(_, ops) | Rvalue::Intrinsic(_, ops) => {
+            ops.iter().for_each(|o| operand_locals(o, f))
+        }
+    }
+}
+
+fn operand_locals(o: &Operand, f: &mut impl FnMut(usize)) {
+    if let Operand::Copy(p) = o {
+        f(p.local.0 as usize);
+    }
+}
+
+/// Each local a statement other than an assignment, or a terminator, mentions.
+fn other_locals(stmt: Option<&Stmt>, term: Option<&Terminator>, f: &mut impl FnMut(usize)) {
+    match stmt {
+        Some(Stmt::MemCopy { dst, src, .. }) => {
+            operand_locals(dst, f);
+            operand_locals(src, f);
+        }
+        Some(Stmt::MemCopyDyn { dst, src, len, .. }) => {
+            operand_locals(dst, f);
+            operand_locals(src, f);
+            operand_locals(len, f);
+        }
+        Some(Stmt::MemSet { dst, byte, len }) => {
+            operand_locals(dst, f);
+            operand_locals(byte, f);
+            operand_locals(len, f);
+        }
+        _ => {}
+    }
+    match term {
+        Some(Terminator::Branch { cond: o, .. })
+        | Some(Terminator::Switch { value: o, .. })
+        | Some(Terminator::Return(o)) => operand_locals(o, f),
+        Some(Terminator::Call {
+            callee, args, dest, ..
+        }) => {
+            if let vir::Callee::Ptr { target, .. } = callee {
+                operand_locals(target, f);
+            }
+            args.iter().for_each(|o| operand_locals(o, f));
+            if let Some(d) = dest {
+                f(d.local.0 as usize);
+            }
+        }
+        _ => {}
     }
 }
 

@@ -60,6 +60,10 @@ impl FnCx<'_, '_> {
             let v = self.coerce_dynamic(h, symbol, checked_from_unknown)?;
             return Ok(self.checked_unique(v, d, exp));
         }
+        // A frozen array's writes through `any` would not test its mark (`frozen_array.rs`).
+        if to.is_some() && from.is_none() && self.reject_frozen_array_dynamic(&h, exp) {
+            return Ok(self.error_expr(h.span));
+        }
         match (from, to) {
             (None, None) => Err(h),
             (None, Some(d)) if !self.takes_static(d, h.ty) => Err(h),

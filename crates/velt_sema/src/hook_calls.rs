@@ -317,6 +317,24 @@ impl<R> Call<R, hir::Expr> {
         cx.mk(kind, ret, span)
     }
 
+    /// The call of one of the errors of a write to a frozen value (std/lang/hooks/frozen.velt),
+    /// of type `ret`: a runtime fault outside the typed throw sets (#3513), so it adds no throw
+    /// source; velt_vir throws its `TypeError` to a `catch` of the same function that takes one
+    /// and ends the process with Node's report anywhere else, as for a call through `any` that
+    /// holds no function (`catch_any.rs`, whose `catch` typing it shares).
+    #[inline]
+    pub(crate) fn emit_fault(self, cx: &mut FnCx<'_, '_>, ret: TyId, span: Span) -> hir::Expr {
+        let d = (cx.cx.prelude_fn(self.name))
+            .unwrap_or_else(|| panic!("ICE: the prelude without `{}`", self.name));
+        debug_check(cx.cx, d, self.name, &self.targs, &self.args, ret);
+        cx.note_frozen_fault();
+        let kind = H::Call {
+            callee: Callee::Def(d, self.targs),
+            args: self.args,
+        };
+        cx.mk(kind, ret, span)
+    }
+
     /// The call, of type `ret`, with no throw source (a hook that cannot throw, or code checked
     /// before throws are inferred); `None` when std lacks the hook.
     #[inline]
