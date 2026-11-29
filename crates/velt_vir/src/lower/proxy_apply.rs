@@ -33,7 +33,7 @@ use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// An `AnyCall` slot's status when its member is a proxy whose `apply` trap may throw: left
 /// uncalled in `*out`, the arguments still the caller's, which calls it (`proxy_trap_member`).
-const ST_PROXY_TRAP: i128 = 4;
+const ST_PROXY_TRAP: i128 = 5;
 
 /// The `this` of a call of a proxy.
 pub(super) enum ProxyThis {
