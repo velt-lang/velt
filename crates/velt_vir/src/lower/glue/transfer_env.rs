@@ -258,6 +258,34 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let one = lw.count_is_one(Operand::Copy(Place::local(env)));
         lw.branch(one, unique, shared);
         lw.switch_to(shared);
+        // A transfer that keeps (`unless_kept`) stays on this thread, and the reader still
+        // uses a shared env (a closure the callback calls and a closure it stores both hold
+        // `take`): it goes on as itself. What the reader made in it stays the reader's, counted
+        // by read mode's counts (`mine`, which `take` changes: a clone would give the stored
+        // closure a copy, and a move would stop the reader's next change, #3126); the caller's
+        // objects read mode holds uncounted get the caller's reference (`keep_callers`).
+        let cloning = lw.new_block();
+        let keeps = lw.temp(Ty::U8);
+        lw.xfer_keeps(Place::local(keeps));
+        let kept = Rvalue::Binary(
+            BinOp::Ne,
+            Operand::Copy(Place::local(keeps)),
+            cint(0, Ty::U8),
+        );
+        let kept = lw.rvalue_temp(Ty::Bool, kept);
+        let in_use = lw.new_block();
+        lw.branch(kept, in_use, cloning);
+        lw.switch_to(in_use);
+        let base = proj(&Place::local(env), Proj::Deref(Ty::Agg(ea)));
+        for &(field, mode, ty) in &caps {
+            let uncounted =
+                callers.contains(&field) && !lw.callers_own_type(ty) && lw.cx.reaches_lock_set(ty);
+            if mode == PassMode::Owned && uncounted {
+                lw.transfer_in_place(proj(&base, Proj::Field(field)), ty);
+            }
+        }
+        lw.terminate(Terminator::Return(Operand::Copy(Place::local(env))));
+        lw.switch_to(cloning);
         if let Some(t) = uncopyable {
             // The function value is still used here (or held elsewhere), so the task would
             // need a copy of its environment.
@@ -287,13 +315,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 continue;
             }
             let slot = proj(&base, Proj::Field(field));
-            // The caller's object as any object, or one that holds none of the lock set's: a
-            // kept closure shares it with the caller (`unless_kept`). A copy of a counted object
+            // The caller's object as any object, or any that holds none of the lock set's: a
+            // kept closure shares it (`unless_kept`). A copy of a counted object
             // outside the lock set (`out: N[]` beside an `RwLock<{ items: number[] }>`) would
             // be changed in its place (`fs.push(() => out.push(new N()))` in a closure a `read`
             // callback's call borrows, #3126).
-            let shares = lw.callers_own_type(ty) || !lw.cx.reaches_lock_set(ty);
-            match callers.contains(&field) && shares {
+            let shares = callers.contains(&field) && lw.callers_own_type(ty);
+            match shares || !lw.cx.reaches_lock_set(ty) {
                 true => lw.unless_kept(|lw| lw.transfer_in_place(slot, ty)),
                 false => lw.transfer_in_place(slot, ty),
             }

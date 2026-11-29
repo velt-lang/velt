@@ -1,0 +1,58 @@
+// check: no leaks
+// A closure that a call in a `read` callback borrows (`forEach`) makes an array, a closure
+// changing it that it calls, and a wrapper of that closure it stores: called after the read, or
+// in a later read, the wrapper changes the same array, not a copy, as in JavaScript (#3126).
+function after(): void {
+  const lock = new RwLock<{ items: number[] }>({ items: [1, 2, 3] });
+  const fs: (() => number)[] = [];
+  let n = 0;
+  lock.read((x) => {
+    [1, 2].forEach((k) => {
+      const mine: number[] = [k];
+      const take = () => {
+        mine.push(k);
+        return mine.length;
+      };
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  for (const f of fs) {
+    n += f();
+  }
+  console.log(n);
+}
+
+function later(): void {
+  const lock = new RwLock<{ items: number[] }>({ items: [1, 2, 3] });
+  const lock2 = new RwLock<{ q: number[] }>({ q: [1] });
+  const fs: (() => number)[] = [];
+  let n = 0;
+  lock.read((x) => {
+    [1, 2].forEach((k) => {
+      const mine: number[] = [k];
+      const take = () => {
+        mine.push(k);
+        return mine.length;
+      };
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  lock2.read((y) => {
+    for (const f of fs) {
+      n += f() + y.q.length;
+    }
+  });
+  for (const f of fs) {
+    n += f();
+  }
+  console.log(n);
+}
+
+for (let i = 0; i < 2; i++) {
+  after();
+  later();
+}
