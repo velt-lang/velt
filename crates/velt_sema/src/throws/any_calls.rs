@@ -185,6 +185,11 @@ impl Ctx<'_> {
     /// ([`Ctx::any_error_sorted`]), the program is checked again without the flag.
     pub(crate) fn any_call_report(&mut self, key: Span, m: TyId, allowed: Option<TyId>) -> bool {
         if !self.any_calls_flagged() {
+            // Types committed once the flag was live while bodies were checked hold the `any`
+            // already: a report of it may be base's or theirs ([`note`]).
+            if self.fn_sites.any_now.live && Some(m) == self.any_type() {
+                self.fn_sites.any_now.unclear = true;
+            }
             self.fn_sites.found.base_reported.insert(key);
             return false;
         }
@@ -241,7 +246,8 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
     let held = crate::any_iface_sites::held_types(cx);
     if !holds_throwing(cx, &held, false) {
         if cx.fn_sites.any_now.live {
-            cx.fn_sites.found.no_early = true;
+            // What this check found rests on the types committed with the `any`.
+            cx.fn_sites.found = super::FnTypeSeeds::without_early();
             cx.fn_sites.grew = true;
             crate::timings::mark("mark: any_calls found early, wrongly");
         }
@@ -251,11 +257,30 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
     // The methods glue calls that this check, the program's as it was before it is
     // flagged, finds throwing: the passes that report them don't run in a check that is
     // checked again (`any_call_report`, `kept_errors`).
+    let any = cx.any_type();
     for d in cx.unit_fns() {
         if crate::hooks::cannot_throw(cx, d) && throws_some(cx, cx.fn_throws(d)) {
             let at = cx.fn_info(d).name_span;
             cx.fn_sites.found.base_reported.insert(at);
+            let t = cx.fn_throws(d);
+            let held = match (t, any) {
+                (Some(t), Some(a)) => t == a || cx.error_members(t).contains(&a),
+                _ => false,
+            };
+            if cx.fn_sites.any_now.live && held {
+                cx.fn_sites.any_now.unclear = true;
+            }
         }
+    }
+    // With the flag live while bodies were checked, the types committed hold the `any`, so
+    // this check, inference without the flag, can't tell an `any` of the program's own from
+    // theirs where it reports one: the program is checked again as one without the flag,
+    // finding it after inference only, as before.
+    if cx.fn_sites.any_now.unclear && !cx.fn_sites.is_last() {
+        cx.fn_sites.found = super::FnTypeSeeds::without_early();
+        cx.fn_sites.grew = true;
+        crate::timings::mark("mark: any_calls checked again (an unclear report)");
+        return false;
     }
     if dead || !saved || cx.fn_sites.grew || cx.fn_sites.is_last() {
         let s = &cx.fn_sites;
