@@ -1,15 +1,21 @@
-//! Interface values (`any` above all) holding a string, a number or a boolean (#2057).
+//! Interface values (`any` above all) holding a string, a number or a boolean (#2057), or a value
+//! type that owns parts and is never changed in place (`ShareKind::Value`: above all an object
+//! literal no field of which is assigned, #4045).
 //!
-//! **Shared boxes.** Such a value's data pointer is a heap box holding it. Primitives never
-//! change in place, so the box is counted (the count in front of the value, as a counted
+//! **Shared boxes.** Such a value's data pointer is a heap box holding it. The value never
+//! changes in place, so the box is counted (the count in front of the value, as a counted
 //! object's) and a copy of the interface value shares it: `DynShare` adds a reference instead
-//! of allocating a box and copying the value into it, `DynDrop` releases one, and a conversion
-//! out of an owned value (`any_unbox`) moves the value out of a box it holds the only reference
-//! to and shares it out of any other. `DynClone` (a deep copy) still makes a box of its own, and
-//! so does a transfer to another thread of a box that is still shared (the counts are not
-//! atomic). Programs with a lock set (velt/sync locks over module state, boxing/locks.rs) keep
-//! a box per copy: values there are counted through the read-mode-aware scheme, which these
-//! boxes do not take part in.
+//! of allocating a box and copying the value into it (part by part, down every `any` a literal
+//! holds: a walk over a chain of literals was quadratic), `DynDrop` releases one, and a
+//! conversion out of an owned value (`any_unbox`) moves the value out of a box it holds the only
+//! reference to and shares it out of any other. What can change inside the value is shared by
+//! both ways: an array is one counted array, a method's captured variables are its
+//! environment's, and a tuple written in place anywhere is counted (`DynShare` records the
+//! value's tuples as copied, boxing/tuples.rs). `DynClone` (a deep copy) still makes a box of
+//! its own, and so does a transfer to another thread of a box that is still shared (the counts
+//! are not atomic). Programs with a lock set (velt/sync locks over module state,
+//! boxing/locks.rs) keep a box per copy: values there are counted through the read-mode-aware
+//! scheme, which these boxes do not take part in.
 //!
 //! **Reads without a share.** `AnyTo(Share(x))` to a primitive type (`typeof x === "string"`
 //! narrowing, `x as number`, an argument of type `string`): sema shares the `any` first because
@@ -19,6 +25,7 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
+use super::boxing::ShareKind;
 use super::glue::VtableKey;
 use super::operand::proj;
 use super::{cint, Cx};
@@ -27,12 +34,14 @@ use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 impl Cx<'_> {
     /// Is an interface value's box of a `ty` value counted and shared by copies (module docs)?
-    pub(super) fn shared_dyn_box(&self, ty: TyId) -> bool {
-        matches!(
-            self.kind(ty),
-            TyKind::Str | TyKind::Float(_) | TyKind::Int(_) | TyKind::Bool
-        ) && !self.boxed(ty)
-            && !self.has_lock_set()
+    pub(super) fn shared_dyn_box(&mut self, ty: TyId) -> bool {
+        if self.has_lock_set() {
+            return false;
+        }
+        match self.kind(ty) {
+            TyKind::Str | TyKind::Float(_) | TyKind::Int(_) | TyKind::Bool => !self.boxed(ty),
+            _ => self.share_kind(ty) == ShareKind::Value,
+        }
     }
 }
 
@@ -80,7 +89,7 @@ impl FnLower<'_, '_> {
         Operand::Copy(out)
     }
 
-    /// A primitive's shared box (any_borrowed.rs) at `data`, about to enter another thread: a
+    /// A shared box (any_borrowed.rs) at `data`, about to enter another thread: a
     /// box of its own (a copy of the value) when other references share it, since its count is
     /// not atomic; the sender's reference to the old one is given up.
     pub(super) fn unshare_dyn_box(&mut self, data: crate::vir::Local, ty: TyId) {
