@@ -371,11 +371,13 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
                 }
                 // A call through `any` gives the method's result, the receiver for one that
                 // hands it back (`crate::hand_back`): a method of that name the program calls
-                // through `any` gets a method returning it.
+                // through `any` gets a method returning it. A default its callers fill in is
+                // filled in by the entry (#4069), also for the methods a conversion calls by
+                // name (`valueOf`, `toJSON`).
                 let called = cx.method_facts.call_names.contains(&name);
                 let rest = kind == DynMemberKind::Method && cx.fn_info(def).rest;
                 let def = match kind {
-                    DynMemberKind::Method if called => crate::hand_back::value_entry(cx, def),
+                    DynMemberKind::Method => crate::any_defaults::default_entry(cx, def, called),
                     _ => def,
                 };
                 members.push(DynMember {
