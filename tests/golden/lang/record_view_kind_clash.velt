@@ -1,0 +1,28 @@
+// check: no leaks
+// A value of another kind written through a view to a field that holds a primitive (`r.n = "s"`
+// for a number field, `x as Record<string, unknown>` of an `any` holding a class instance): the
+// field's type can't hold it, so the view becomes a copy of the object there and takes it
+// (std/lang/hooks/any_record.velt), as the conversion's copy did before views, never a stop.
+// Node stores the string in the object itself (a documented difference). The same key's later
+// writes are tested again, also when they were written before; a spread too.
+class P {
+  n = 1;
+  s = "a";
+}
+const x: any = new P();
+const r = x as Record<string, unknown>;
+r.n = 2;
+console.log(x.n, r.n);
+r.n = "two";
+console.log(x.n, r.n, Object.keys(r).join(","));
+
+const y: any = new P();
+const ry = y as Record<string, unknown>;
+ry.s = "b";
+Object.assign(ry, { s: 3 });
+console.log(y.s, ry.s);
+
+const xs: any = [1, 2];
+const rx = xs as Record<string, unknown>;
+rx["0"] = "one";
+console.log(xs[0], rx["0"]);
