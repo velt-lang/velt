@@ -8,7 +8,6 @@ import {
   addressAtomicLoad,
   addressAtomicStore,
   exportedAddress,
-  rawAlloc,
   rawFree,
 } from "velt/lang/intrinsics";
 import { nameBiased, rwRead, rwReadUnlock, MUTEX, W_STATE, WORDS } from "velt/lang/hooks/rw_read";
@@ -19,9 +18,12 @@ import * as rm from "velt/lang/hooks/read_mode";
 import * as mr from "velt/lang/hooks/mem_raw";
 import { workerCount } from "velt/task";
 
-/** A new `RwLock`'s words (zero: unlocked, biased), then two counts a writer keeps equal. */
+/**
+ * A new `RwLock`'s words (zero: unlocked, biased), then two counts a writer keeps equal. From the
+ * C library, as the tests' other words: they live to the end of the run, outside the block counts.
+ */
 function lock(): usize {
-  return mr.zeroed(WORDS * 8 + 16);
+  return mr.lastingZeroed(WORDS * 8 + 16);
 }
 
 function ld(p: usize): u64 {
@@ -231,7 +233,7 @@ function dropGlue(): usize {
 }
 
 function word(v: u64): usize {
-  const p = rawAlloc(8);
+  const p = mr.lastingZeroed(8);
   st(p, v);
   return p;
 }

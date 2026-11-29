@@ -10,7 +10,7 @@ import * as mr from "velt/lang/hooks/mem_raw";
 
 /** A new `RwLock`'s words (zero: unlocked, biased). */
 function lock(): usize {
-  return mr.zeroed(WORDS * 8);
+  return mr.lastingZeroed(WORDS * 8);
 }
 
 /** The addresses `n` distinct objects could be at, 16 bytes apart, from `base`. */
@@ -33,7 +33,7 @@ function dropGlue(): usize {
 
 /** A new word holding `v`. */
 function word(v: usize): usize {
-  const p = mr.zeroed(8);
+  const p = mr.lastingZeroed(8);
   mr.st(p, v);
   return p;
 }
