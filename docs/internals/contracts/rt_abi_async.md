@@ -370,9 +370,8 @@ the runtime's Rust glue (child processes on Windows, file streams).
 | `velt_rt_timer_unref_due` | `() -> VeltFut*` (result `bool`) | WebAssembly only (velt_rt_wasm): ready at once with false, as its one thread runs the timers and decides the end. On native targets lowering calls the executor in Velt's hook (std/lang/hooks/sched_end.velt `unrefDue`): a due `unref()`'d timer asks whether to drop its callback, true once the process was seen with nothing left that can happen, as Node exits without running it (std/prelude/timers.velt). |
 | `velt_rt_spawn_fut` | `(VeltFut* f, u64 result_size, void (*result_drop)(void* slot)) -> VeltFut*` | WebAssembly only (velt_rt_wasm); native programs run on the executor in Velt (#2196). `spawn(p)` where `p` is already a heap future (boxed promise, leaf); takes ownership of `f`; `result_drop` as for `velt_rt_spawn` |
 | `velt_rt_spawn_target` | `(i64 worker)` | WebAssembly only (velt_rt_wasm); native programs run on the executor in Velt (#2196). `spawn(p, { worker })` (#211): the next spawn on this thread pins its task to `worker`. Called right after the task's arguments are evaluated, immediately before `velt_rt_spawn` / `_transfer` / `_detached` / `_fut`. Out of range (`worker < 0` or `≥ velt_rt_worker_count()`): panic `spawn: worker <w> is out of range (the runtime has <n> workers)`. In range, velt_rt spawns the task as usual (its host has one worker). |
-| `velt_rt_worker_count` | `() -> u64` | the configured workers, `VELT_THREADS` (a positive integer) or one per core, fixed for the process (1 on WebAssembly): `workerCount()` on WebAssembly (std/task/worker_index.velt; on native targets the executor in Velt answers), and std/net's listener worker count (std/net/rt.velt). |
-| `velt_rt_current_worker` | `() -> u64` | an index for this thread, always below `velt_rt_worker_count()`: `currentWorker()` on WebAssembly. |
-| `velt_rt_set_scheduler` | `(u32 kind)` | A no-op, kept for programs compiled before the executor in Velt and for `velt_vir`'s `Rt::SetScheduler`. `1`: what `velt_main` calls first when the program pins a task (`spawn(p, { worker })`). `2`: each thread of the executor in Velt calls it before it polls its first task (std/lang/hooks/sched_workers.velt, spare workers too). |
+| `velt_rt_worker_count` | `() -> u64` | WebAssembly only (velt_rt_wasm): 1, `workerCount()` there (std/task/worker_index.velt) and std/net's listener worker count (std/net/rt.velt). On native targets the executor in Velt answers both (std/lang/hooks/sched.velt `schedWorkerCount`, std/net/tcp_sched.velt). |
+| `velt_rt_current_worker` | `() -> u64` | WebAssembly only (velt_rt_wasm): 0, `currentWorker()` there; on native targets std/lang/hooks/sched.velt `schedCurrentWorker`. |
 
 velt_rt has no async runtime of its own: it starts no threads and runs no tasks. Its remaining
 leaves (`velt_rt_tcp_listen`, velt dev's listener handover) are polled by the executor in Velt
@@ -598,10 +597,8 @@ their own forms); functions taking one never accept the other.
 
 | Symbol | Signature |
 |---|---|
-| `velt_rt_bytes_drop` | `(VeltBytes* b)` — frees if `cap > 0`, zeroes. Never given an array whose `cap` has bit 63 set (an owner, `rt_abi.md` "Array length limit") |
 | `velt_rt_bytes_from_str` | `(const VeltStr* s, VeltBytes* out)` — copy |
 | `velt_rt_bytes_to_str` | `(const VeltBytes* b, IoResult<VeltStr>* out)` — copy, `EILSEQ` if invalid |
-| `velt_rt_str_array_drop` | `(VeltStrArray* a)` — drops elements + buffer, zeroes |
 
 ## 5. std/fs
 
@@ -771,12 +768,6 @@ Neither runtime has clock functions.
 | `velt_rt_lk_write` | `(u64* count)` | a write of the lock-set object whose count word is at `count`: stops the program in read mode unless the reader made the object (§9.1) |
 | `velt_rt_free_after_reads` | `(void* obj, void (*drop)(void** slot))` | the last reference to the lock-set object `obj` (count still 1) went in code changing the caller's containers inside a read: `drop` (its drop glue) frees it now, or in read mode once this thread's outermost read ends (§9.1) |
 | `velt_rt_str_hash` | `(const VeltStr* s) -> u64` | string Map/Set keys; fixed seed (deterministic), not flood-resistant |
-| `velt_rt_math_sqrt` / `_floor` / `_ceil` / `_round` / `_trunc` / `_fabs` | `(f64) -> f64` | `round` = JS `Math.round` (ties toward +∞, keeps `-0`) |
-| `velt_rt_math_to_int32` | `(f64) -> i32` | JS ToInt32 (bitwise operators on numbers); backends emit the case of magnitude below 2^63 inline and call it only for the rest |
-| `velt_rt_math_mul_int32` | `(i32 a, i32 b) -> i32` | JS `(a * b) \| 0`: the exact product rounded like the double multiply, low 32 bits; emitted inline |
-| `velt_rt_math_add_int32` | `(i32 a, f64 x) -> i32` | JS `(a + x) \| 0`; emitted inline, integer add when `x` is a whole number of at most 2^52 |
-| `velt_rt_math_clz32` | `(i32) -> i32` | `Math.clz32` of the 32-bit pattern (32 for 0); emitted as one instruction |
-| `velt_rt_math_clz64` / `_ctz64` / `_popcount64` | `(u64) -> u64` | `x.leadingZeros()` (64 for 0), `x.trailingZeros()` (64 for 0) and `x.countOnes()` of a 64-bit pattern (std/prelude/bits.velt); emitted as one instruction |
 
 ### 9.1 Read mode (`RwLock.read`)
 
@@ -984,12 +975,9 @@ buffer grows. An adopted string's head must not lie in its buffer.
 | `velt_rt_strbuf_push_inspect_key` | `(VeltStrBuf* b, const VeltStr* s)` | an object key as `console.log` shows it: bare if it matches `[A-Za-z_][A-Za-z0-9_]*` (node quotes `$`), else quoted like `push_inspect_str` |
 | `velt_rt_strbuf_push_bool` | `(VeltStrBuf* b, u8 v)` | `true`/`false` |
 | `velt_rt_strbuf_push_byte` | `(VeltStrBuf* b, u8 c)` | punctuation in generated glue |
-| `velt_rt_strbuf_len` | `(const VeltStrBuf* b) -> u64` | byte length: where the next value's text starts (for `inspect_layout`) |
-| `velt_rt_strbuf_inspect_layout` | `(VeltStrBuf* b, u64 start)` | re-lays out the text of one printed value, from byte `start` to the end, the way node's `util.inspect` breaks it across lines. Compiled code does not call it: std's `inspectLayout` (std/lang/hooks/inspect_layout.velt) lays out what `console.log`, `${}` and `String(x)` print (docs/internals/design/inspect-shapes.md "Line breaking"). Only std's `inspectJsonValue` (std/encoding/json/value_inspect.velt) calls it, for a top-level `JsonValue` array or object |
 | `velt_rt_strbuf_finish` | `(VeltStrBuf* b, VeltStr* out)` | moves the text to `*out`; `*b` becomes empty (reusable, nothing to free) |
 | `velt_rt_strbuf_commit` | `(VeltStrBuf* b, u64 n, u8 ascii)` | the `n` bytes written after the text, in the builder's spare room (a unique heap buffer), become part of it: UTF-8, ASCII when `ascii` is 1 (not counted then) |
 | `velt_rt_strbuf_drop` | `(VeltStrBuf* b)` | abandon an unfinished builder (exception path); zeroes it |
-| `velt_rt_rows_exact_i64` | `(f64 v, i64* out) -> u8` | 1 and the integer when `v` is one exactly (an integer field from a float cell of a `RowSource`), else 0 |
 
 ### 12.2 String methods
 
@@ -1019,7 +1007,6 @@ runtime keeps the functions below.
 | `velt_rt_str_to_upper` / `_to_lower` | `(const VeltStr* s, VeltStr* out)` | full Unicode default case mapping (`ß` → `SS`, final sigma), like JS, for text that is not ASCII; ASCII text is mapped in std (std/lang/string/case.velt), which calls these for the rest |
 | `velt_rt_str_from_char_code` | `(i64 code, VeltStr* out)` | JS `ToUint16(code)`; a surrogate gives a lone surrogate, as JS. std makes the string of an ASCII unit itself (inline, no call) and calls this for the others |
 | `velt_rt_str_to_number` | `(const VeltStr* s) -> f64` | exact JS `Number(s)`: trimmed; `""` ⇒ 0; `0x`/`0o`/`0b` (unsigned); `±Infinity`; whole string must be a decimal literal, else NaN |
-| `velt_rt_str_array_drop` | `(VeltStrArray* a)` | already in §4 |
 
 ### 12.3 JSON pull reader (`JSON.parse<T>`)
 

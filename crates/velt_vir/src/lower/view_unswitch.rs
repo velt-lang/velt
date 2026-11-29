@@ -361,7 +361,8 @@ impl FnLower<'_, '_> {
             self.live[c.0 as usize] = true;
             map.insert(b, c);
         }
-        // The copy's own locals: those only the loop mentions (not the parameters) are new in
+        // The copy's own locals: those only the loop mentions (not the parameters, nor a poll
+        // function's inputs, which the state gives the body unassigned: async_fn) are new in
         // the copy, so that each temporary keeps its single assignment. A local whose address
         // the loop takes (a string buffer, a `let` a closure captures) is shared: the copy's
         // pointers to it stay valid in the original when the copy goes on there.
@@ -377,6 +378,7 @@ impl FnLower<'_, '_> {
                 _ => None,
             })
             .collect();
+        outside.extend(self.poll_inputs());
         for (i, (stmts, term)) in self.blocks.iter_mut().enumerate().take(copies) {
             if self.live[i] && !inside.contains(&BlockId(i as u32)) {
                 let mut note = |l: &mut Local| {

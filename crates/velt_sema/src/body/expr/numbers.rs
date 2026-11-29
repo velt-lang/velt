@@ -72,7 +72,12 @@ impl FnCx<'_, '_> {
                 callee: hir::Callee::Def(d, _),
                 ..
             } => {
-                let ret = self.cx.fn_info(*d).ret;
+                let f = self.cx.fn_info(*d);
+                let ret = f.ret;
+                // `n.valueOf()` hands back the program's own integer (#3884), not one of std's.
+                if f.name.ends_with(".valueOf") && f.this.as_ref().is_some_and(|t| t.ty == ret) {
+                    return false;
+                }
                 self.is_js_api(*d) && self.cx.ty.is_int(ret) && ret != self.cx.ty.u64
             }
             // A call after the temporaries it needs (`t.indexOf(x)` of a tuple).

@@ -111,6 +111,10 @@ pub(crate) const HELPER_NAMES: &[&str] = &[
     velt_common::std_key!(proxy_set),
     velt_common::std_key!(proxy_has),
     velt_common::std_key!(proxy_delete),
+    velt_common::std_key!(proxy_callee),
+    velt_common::std_key!(proxy_apply),
+    velt_common::std_key!(proxy_is_function),
+    velt_common::std_key!(proxy_fn_method),
     velt_common::std_key!(map_value_at),
 ];
 
@@ -145,6 +149,7 @@ pub(crate) const RECORD_HOOKS: &[&str] = &[
     velt_common::std_hook!(record_view_sync_all),
     velt_common::std_hook!(record_view_get_one),
     velt_common::std_hook!(record_view_has_one),
+    velt_common::std_hook!(record_view_in_one),
     velt_common::std_hook!(record_view_set_one),
     velt_common::std_hook!(record_view_delete_one),
     velt_common::std_hook!(record_view_write_all),

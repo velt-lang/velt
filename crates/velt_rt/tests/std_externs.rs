@@ -192,8 +192,8 @@ fn rust_class(ty: &str, aliases: &BTreeMap<String, String>) -> String {
     while let Some(target) = aliases.get(ty) {
         ty = target;
     }
-    if ty.starts_with("Handle<") || ty.starts_with("Key<") {
-        // `handle::Handle<T>` and `registry::Key<T>` are `repr(transparent)` over `u64`.
+    if ty.starts_with("Handle<") {
+        // `handle::Handle<T>` is `repr(transparent)` over `u64`.
         return "u64".to_string();
     }
     if ty.starts_with('*')
@@ -277,8 +277,9 @@ fn render((params, ret): &Sig) -> String {
 fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> Vec<String> {
     let mut out = vec![];
     for (name, (want, velt_path)) in velt_declarations() {
-        // The SIMD operations and the `velt_math_*` math operations are emitted inline by the
-        // backends (rt_abi.md "SIMD", "Math operations"): no runtime defines them. `velt_vir`'s
+        // The SIMD operations and the math operations (`velt_math_*`, and `velt_rt_math_*`, which
+        // keep the names they had in velt_rt) are emitted inline by the backends (rt_abi.md
+        // "SIMD", "Math operations"): no runtime defines them. `velt_vir`'s
         // `simd` tests and the verifier (math) check their declarations. The `velt_eh_*` family
         // (`velt_eh_try`, `velt_eh_catches`, `velt_eh_personality`) is defined by the backend in
         // each object (docs/internals/design/unwinding.md), never by a runtime. velt/arch's
@@ -290,6 +291,7 @@ fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> V
             || name.starts_with("velt_field_")
             || name.starts_with("velt_arch_")
             || name.starts_with("velt_math_")
+            || name.starts_with("velt_rt_math_")
             || name.starts_with("velt_eh_")
         {
             continue;
@@ -324,10 +326,16 @@ fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> V
 /// std/process/tty_wasm.velt, env_wasm.velt, cwd_wasm.velt and memory_wasm.velt (`#tty`'s,
 /// `#env-sys`', `#cwd-sys`' and `#memory-sys`'s default variants: native builds ask the OS
 /// from std), std/task/catch_rt.velt (`#task-catch`'s default variant: native builds catch
-/// panics on the executor in Velt, catch_sched.velt), and std/task/signal_rt.velt
-/// (`#task-signal`'s default variant: native builds keep abort signals in std) (#2196).
+/// panics on the executor in Velt, catch_sched.velt), std/task/signal_rt.velt
+/// (`#task-signal`'s default variant: native builds keep abort signals in std),
+/// std/host/rt.velt (`#host-rt`'s default variant: a native program has no JS host,
+/// std/host/rt_native.velt), and std/task/rt.velt (the workers of `#task-workers`' and
+/// `#net-tcp`'s default variants: native builds ask the executor in Velt,
+/// worker_index_sched.velt and std/net/tcp_sched.velt) (#2196).
 const WASM_ONLY_BINDINGS: &[&str] = &[
     "std/fs/rt.velt",
+    "std/host/rt.velt",
+    "std/task/rt.velt",
     "std/task/catch_rt.velt",
     "std/task/signal_rt.velt",
     "std/process/tty_wasm.velt",
