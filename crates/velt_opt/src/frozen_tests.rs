@@ -32,7 +32,7 @@ use crate::noalias::add_block;
 use crate::visit::successors_mut;
 
 /// The frozen mark (velt_vir `frozen_mark.rs`).
-const RC_FROZEN: i128 = 1 << 60;
+pub(crate) const RC_FROZEN: i128 = 1 << 60;
 
 /// The start of the symbols of std/lang/hooks/frozen.velt's functions (velt_vir mangling).
 const FROZEN_HOOKS: &str = "_V3stdP4langP5hooksP6frozenN";
@@ -43,10 +43,10 @@ const FROZEN_HOOKS: &str = "_V3stdP4langP5hooksP6frozenN";
 const MARK_KEEPING_GLUE: [&str; 2] = ["_Garray_grow", "_Garray_too_long"];
 
 /// A frozen test in `func`: block, statement, the pointer `p` whose count word it reads.
-struct Test {
-    block: usize,
-    stmt: usize,
-    object: Local,
+pub(crate) struct Test {
+    pub(crate) block: usize,
+    pub(crate) stmt: usize,
+    pub(crate) object: Local,
 }
 
 /// The functions a loop may call and still keep every frozen mark: the heap wrappers
@@ -111,228 +111,31 @@ pub(crate) fn run(keeps: &[bool], func: &mut Function) -> bool {
     }
     // Then a test another test of the same object dominates, with nothing between that sets a
     // mark, reads what that one read.
-    reuse(keeps, func) || changed
+    crate::frozen_reuse::reuse(keeps, func) || changed
 }
 
-/// A test of `p`'s mark that another test of `p` dominates reads the same bit when no block on
-/// a way from the first to the second sets a mark ([`stmts_mark`], [`term_keeps`]) or assigns
-/// `p`: it copies
-/// the first one's local. Consecutive writes of one array (`xs.push(a); xs.push(b)`, whose growth
-/// calls the heap) then test it once, and their error paths after the first go: they can't run.
-fn reuse(keeps: &[bool], func: &mut Function) -> bool {
-    let tests = find_tests(func);
-    // A function of thousands of writes keeps its tests rather than take quadratic time.
-    if tests.len() < 2 || tests.len() > 4096 {
-        return false;
-    }
-    let preds = predecessors(func);
-    let doms = Dominators::new(func, &preds);
-    let defs = assignments(func);
-    // The locals each test writes, assigned once (the reused one must hold its value).
-    let mut once = vec![0u32; func.locals.len()];
-    for block in &func.blocks {
-        for stmt in &block.stmts {
-            if let Stmt::Assign(place, _) = stmt {
-                once[place.local.0 as usize] += 1;
-            }
-        }
-        if let Terminator::Call { dest: Some(d), .. } = &block.term {
-            once[d.local.0 as usize] += 1;
-        }
-    }
-    let result = |func: &Function, t: &Test| match &func.blocks[t.block].stmts[t.stmt] {
-        Stmt::Assign(place, _) if place.proj.is_empty() => Some(place.local),
-        _ => None,
-    };
-    let mut changed = false;
-    for j in 0..tests.len() {
-        let t2 = &tests[j];
-        // The nearest earlier test of the same object that dominates this one.
-        let mut best: Option<usize> = None;
-        for (i, t1) in tests.iter().enumerate() {
-            if i == j || t1.object != t2.object {
-                continue;
-            }
-            let dominates = match t1.block == t2.block {
-                true => t1.stmt < t2.stmt,
-                false => doms.dominates(t1.block, t2.block),
-            };
-            if !dominates {
-                continue;
-            }
-            let nearer = best.is_none_or(|b| {
-                let tb = &tests[b];
-                match tb.block == t1.block {
-                    true => t1.stmt > tb.stmt,
-                    false => doms.dominates(tb.block, t1.block),
-                }
-            });
-            if nearer {
-                best = Some(i);
-            }
-        }
-        let Some(i) = best else {
-            continue;
-        };
-        let t1 = &tests[i];
-        let Some(x1) = result(func, t1) else {
-            continue;
-        };
-        if once[x1.0 as usize] != 1 {
-            continue;
-        }
-        let between = region(func, &preds, (t1.block, t1.stmt), (t2.block, t2.stmt));
-        let p = t2.object.0 as usize;
-        let sets = between.iter().any(|&(b, from, to)| {
-            stmts_mark(&func.blocks[b].stmts, from, to)
-                || (to == usize::MAX && !term_keeps(keeps, &func.blocks[b].term))
-                || defs[p].contains(&b)
-        });
-        if sets || defs[p].contains(&usize::MAX) {
-            continue;
-        }
-        if let Stmt::Assign(_, rv) = &mut func.blocks[t2.block].stmts[t2.stmt] {
-            *rv = Rvalue::Use(Operand::Copy(Place::local(x1)));
-            changed = true;
-        }
-        // Where the first test's frozen branch (its error) can't lead to the second, the second
-        // is reached only with the bit clear: its own error path goes (`simplify_cfg`).
-        let (Some(x2), Some((fail1, _))) = (result(func, t2), guard_branch(func, t1)) else {
-            continue;
-        };
-        if once[x2.0 as usize] == 1 && !reaches(func, fail1, t2.block) {
-            if let Some((_, clear)) = guard_branch(func, t2) {
-                func.blocks[t2.block].term = Terminator::Goto(BlockId(clear as u32));
-            }
-        }
-    }
-    changed
-}
-
-/// The test `t`'s branch: `c = ne x, 0` after it in its block and the block's terminator
-/// `branch c, frozen, clear`, as velt_vir's guard lowers it; `(frozen, clear)`.
-fn guard_branch(func: &Function, t: &Test) -> Option<(usize, usize)> {
-    let block = &func.blocks[t.block];
-    let Stmt::Assign(xp, _) = &block.stmts[t.stmt] else {
-        return None;
-    };
-    let Terminator::Branch {
-        cond: Operand::Copy(c),
-        then,
-        els,
-    } = &block.term
-    else {
-        return None;
-    };
-    let tested = block.stmts[t.stmt + 1..].iter().any(|s| {
-        matches!(s, Stmt::Assign(d, Rvalue::Binary(BinOp::Ne, Operand::Copy(x), Operand::Const(Const::Int(0), _)))
-            if d == c && x == xp)
-    });
-    // Nothing else assigns `c` after the comparison.
-    let last = block.stmts[t.stmt + 1..]
-        .iter()
-        .rev()
-        .find(|s| matches!(s, Stmt::Assign(d, _) if d.local == c.local));
-    let compares = matches!(
-        last,
-        Some(Stmt::Assign(_, Rvalue::Binary(BinOp::Ne, Operand::Copy(x), _))) if x == xp
-    );
-    (tested && compares && c.proj.is_empty() && then != els)
-        .then_some((then.0 as usize, els.0 as usize))
-}
-
-/// Can block `to` be reached from block `from` (`from` itself included)?
-fn reaches(func: &Function, from: usize, to: usize) -> bool {
-    let n = func.blocks.len();
-    let mut seen = vec![false; n];
-    let mut work = vec![from];
-    while let Some(b) = work.pop() {
-        if b == to {
-            return true;
-        }
-        if b < n && !std::mem::replace(&mut seen[b], true) {
-            work.extend(
-                crate::visit::successors(&func.blocks[b].term)
-                    .into_iter()
-                    .map(|x| x.0 as usize),
-            );
-        }
-    }
-    false
-}
-
-/// The parts of the blocks on a way from statement `a` to statement `b` (each `(block, first
-/// statement, last statement or usize::MAX for the whole rest and the terminator)`): the rest
-/// of `a`'s block, every block reachable from it that reaches `b`'s, and `b`'s block up to `b`.
-/// A block met again on the way (a loop) is taken whole.
-fn region(
-    func: &Function,
-    preds: &[Vec<usize>],
-    (ab, ai): (usize, usize),
-    (bb, bi): (usize, usize),
-) -> Vec<(usize, usize, usize)> {
-    if ab == bb && ai < bi {
-        // Straight on in one block, unless the block can be left and reached again: then the
-        // loop counts too (handled below as for two blocks).
-        return vec![(ab, ai + 1, bi)];
-    }
-    let n = func.blocks.len();
-    let mut fwd = vec![false; n];
-    let mut work: Vec<usize> = crate::visit::successors(&func.blocks[ab].term)
-        .into_iter()
-        .map(|b| b.0 as usize)
-        .collect();
-    while let Some(b) = work.pop() {
-        if b < n && !std::mem::replace(&mut fwd[b], true) {
-            work.extend(
-                crate::visit::successors(&func.blocks[b].term)
-                    .into_iter()
-                    .map(|x| x.0 as usize),
-            );
-        }
-    }
-    let mut back = vec![false; n];
-    let mut work: Vec<usize> = preds[bb].clone();
-    while let Some(b) = work.pop() {
-        if !std::mem::replace(&mut back[b], true) {
-            work.extend(preds[b].iter().copied());
-        }
-    }
-    let mut out = vec![];
-    for b in 0..n {
-        if fwd[b] && back[b] {
-            out.push((b, 0, usize::MAX));
-        }
-    }
-    if !out.iter().any(|&(b, _, _)| b == ab) {
-        out.push((ab, ai + 1, usize::MAX));
-    }
-    if !out.iter().any(|&(b, _, _)| b == bb) {
-        out.push((bb, 0, bi));
-    }
-    out
-}
-
-/// Does a statement of `stmts[from..to]` set a frozen mark (`bitor` with `RC_FROZEN`)?
-fn stmts_mark(stmts: &[Stmt], from: usize, to: usize) -> bool {
+/// Does a statement of `stmts[from..to]` set a frozen mark ([`sets_mark`])?
+pub(crate) fn stmts_mark(stmts: &[Stmt], from: usize, to: usize) -> bool {
     let to = to.min(stmts.len());
-    stmts.get(from..to).is_some_and(|s| {
-        s.iter().any(|s| {
-            matches!(
-                s,
-                Stmt::Assign(
-                    _,
-                    Rvalue::Binary(BinOp::BitOr, Operand::Const(Const::Int(RC_FROZEN), _), _)
-                        | Rvalue::Binary(BinOp::BitOr, _, Operand::Const(Const::Int(RC_FROZEN), _))
-                )
-            )
-        })
-    })
+    stmts
+        .get(from..to)
+        .is_some_and(|s| s.iter().any(|s| matches!(s, Stmt::Assign(_, Rvalue::Binary(BinOp::BitOr, a, b)) if sets_mark(a) || sets_mark(b))))
+}
+
+/// May a `bitor` with operand `o` set a frozen mark? The literal `RC_FROZEN` (`Object.freeze`),
+/// or a word read from memory (the transfer glue's `bitor (*count), bit`, velt_vir
+/// `copy_frozen_mark`, whose bit is computed).
+fn sets_mark(o: &Operand) -> bool {
+    match o {
+        Operand::Const(Const::Int(v), _) => v & RC_FROZEN != 0,
+        Operand::Copy(p) => p.proj.iter().any(|p| matches!(p, Proj::Deref(_))),
+        _ => false,
+    }
 }
 
 /// Does terminator `t` keep every mark: no call, or a call of an extern or of a function that
 /// keeps them (`keeps`)?
-fn term_keeps(keeps: &[bool], t: &Terminator) -> bool {
+pub(crate) fn term_keeps(keeps: &[bool], t: &Terminator) -> bool {
     match t {
         Terminator::Call {
             callee: Callee::Func(f),
@@ -348,7 +151,7 @@ fn term_keeps(keeps: &[bool], t: &Terminator) -> bool {
 
 /// The frozen tests: `x = bitand (*q as u64), RC_FROZEN` where `q`'s one assignment in `func` is
 /// `q = ptradd p, -8` of a local `p`.
-fn find_tests(func: &Function) -> Vec<Test> {
+pub(crate) fn find_tests(func: &Function) -> Vec<Test> {
     let n = func.locals.len();
     let mut offset_of: Vec<Option<Local>> = vec![None; n];
     let mut count = vec![0u32; n];
@@ -409,7 +212,7 @@ fn find_tests(func: &Function) -> Vec<Test> {
 /// Per local: the blocks that assign it (a block once per assignment). A store through the
 /// local (`(*p).len = n`) assigns the memory it points at, not the local; a local whose address
 /// is taken counts as assigned everywhere (`usize::MAX`).
-fn assignments(func: &Function) -> Vec<Vec<usize>> {
+pub(crate) fn assignments(func: &Function) -> Vec<Vec<usize>> {
     let mut defs = vec![vec![]; func.locals.len()];
     for (bi, block) in func.blocks.iter().enumerate() {
         for stmt in &block.stmts {
@@ -442,16 +245,7 @@ fn quiet(keeps: &[bool], func: &Function, body: &[bool]) -> bool {
         if body.get(bi) != Some(&true) {
             return true;
         }
-        let marks = block.stmts.iter().any(|s| {
-            matches!(
-                s,
-                Stmt::Assign(
-                    _,
-                    Rvalue::Binary(BinOp::BitOr, Operand::Const(Const::Int(RC_FROZEN), _), _)
-                        | Rvalue::Binary(BinOp::BitOr, _, Operand::Const(Const::Int(RC_FROZEN), _))
-                )
-            )
-        });
+        let marks = stmts_mark(&block.stmts, 0, usize::MAX);
         let calls = match &block.term {
             Terminator::Call {
                 callee: Callee::Func(f),
