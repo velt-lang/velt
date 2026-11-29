@@ -1,0 +1,2 @@
+rwlock_read_kept_wrapper_changes_callbacks_array.velt:16:15: error: this gives the caller's containers a closure that calls `take`, which the `read` callback made and still calls afterwards, and `take` changes `mine`
+rwlock_read_kept_wrapper_changes_callbacks_array.velt:25:15: error: this gives the caller's containers a closure that calls `take`, which the `read` callback made and still calls afterwards, and `take` changes `mine`
