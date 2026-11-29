@@ -11,7 +11,10 @@
 //! is evaluated only then, once. Typed calls still call the method itself: they cost nothing
 //! more. A default that reads an earlier parameter, `this` or a closure is applied by the method
 //! itself already, its parameter being `T | undefined` to callers (`defaults::in_callee`), and a
-//! method with type parameters of its own keeps its own entry.
+//! method with type parameters of its own keeps its own entry. A `T | null` parameter's entry
+//! takes a `T | null | undefined`, so a passed `null` stays `null`; a method that hands back its
+//! receiver (`crate::hand_back`) gets an entry that also returns `this`; and the entry throws
+//! what its defaults throw, as a typed call placing them does.
 
 use crate::collect::forwarders::{synth_method, Host, Target};
 use crate::ctx::Ctx;
@@ -19,24 +22,25 @@ use crate::defs::ParamSig;
 use crate::hir::{self, Def, DefId, ExprKind as H, LocalId, Nothing, PassMode, TyId, TyKind};
 
 /// The entry of method `def` in the `any` table (module docs): `def` itself, or a method that
-/// fills in the defaults its callers fill in.
-pub(crate) fn default_entry(cx: &mut Ctx, def: DefId) -> DefId {
-    let f = cx.fn_info(def);
-    // A rest parameter's "default" is its empty array, which the call packs (`any_rest`).
-    let rest = f.rest.then(|| f.params.len().wrapping_sub(1));
-    let filled: Vec<usize> = (f.params.iter().enumerate())
-        .filter(|&(i, p)| p.default.is_some() && Some(i) != rest && !takes_undefined(cx, p.ty))
-        .map(|(i, _)| i)
-        .collect();
-    let Some(owner) = f.owner.filter(|_| !filled.is_empty()) else {
+/// fills in the defaults its callers fill in. A method that hands back its receiver
+/// (`crate::hand_back`) and is `called` through `any` by name returns `this` from its entry,
+/// as its [`crate::hand_back::value_entry`] does.
+pub(crate) fn default_entry(cx: &mut Ctx, def: DefId, called: bool) -> DefId {
+    let hands_back = crate::hand_back::hands_back(cx, def);
+    if hands_back && !called {
         return def;
+    }
+    let filled = filled_params(cx, def);
+    let f = cx.fn_info(def);
+    let Some(owner) = f.owner.filter(|_| !filled.is_empty()) else {
+        return crate::hand_back::value_entry(cx, def);
     };
     let (own_generics, has_this) = (f.generics.len(), f.this.is_some());
     let (fname, fparams, ret) = (f.name.clone(), f.params.clone(), f.ret);
     let this_mode = f.this.as_ref().map(|t| t.mode);
     let host = Host::adt(cx, owner);
     if own_generics != host.generics.len() || !has_this {
-        return def;
+        return crate::hand_back::value_entry(cx, def);
     }
     let args: Vec<TyId> = (0..host.generics.len() as u32)
         .map(|i| cx.ty.param(i))
@@ -47,55 +51,105 @@ pub(crate) fn default_entry(cx: &mut Ctx, def: DefId) -> DefId {
         .unwrap_or_default();
     let short = fname.rsplit('.').next().unwrap_or_default();
     let name = format!("{qual}.<any {short}>");
-    let defaults: Vec<Option<hir::Expr>> = fparams.iter().map(|p| p.default.clone()).collect();
-    let mut params: Vec<ParamSig> = fparams;
-    for (i, p) in params.iter_mut().enumerate() {
-        p.default = None;
-        if filled.contains(&i) {
-            p.ty = cx.ty.intern(TyKind::Option(p.ty, Nothing::Undefined));
-            p.mode = PassMode::Owned;
-        }
-    }
+    let (params, defaults) = entry_params(cx, fparams, &filled);
     let mut_this = this_mode == Some(PassMode::BorrowMut);
     let target = Target::Default(def, args);
     let entry = synth_method(cx, &host, self_ty, name, params, ret, mut_this, target);
-    fill_defaults(cx, entry, &filled, defaults);
+    if hands_back {
+        crate::hand_back::return_receiver(cx, entry);
+    }
+    fill_defaults(cx, entry, 1, &filled, defaults);
     entry
 }
 
-/// Does a parameter of type `t` take `undefined` as it is (`any`, `unknown`, `T | undefined`),
-/// so that its callers pass `undefined` for a default the function applies itself?
-fn takes_undefined(cx: &Ctx, t: TyId) -> bool {
-    cx.dynamic(t).is_some() || cx.ty.nothing_of(t).is_some()
+/// The parameters of `def` whose defaults its callers fill in (module docs): not one of a
+/// type that takes `undefined` as it is, whose default the function applies itself, and not a
+/// rest parameter, whose "default" is its empty array, which the call packs (`any_rest`).
+fn filled_params(cx: &Ctx, def: DefId) -> Vec<usize> {
+    let f = cx.fn_info(def);
+    let rest = f.rest.then(|| f.params.len().wrapping_sub(1));
+    (f.params.iter().enumerate())
+        .filter(|&(i, p)| p.default.is_some() && Some(i) != rest && !takes_undefined(cx, p.ty))
+        .map(|(i, _)| i)
+        .collect()
 }
 
-/// In synthesized method `entry`, whose body is `return callee(this, p1, …);`, the arguments of
-/// parameters `filled` become `p === undefined ? default : p` (`defaults`, per parameter).
-fn fill_defaults(cx: &mut Ctx, entry: DefId, filled: &[usize], defaults: Vec<Option<hir::Expr>>) {
+/// An entry's parameters (those `filled` made to take `undefined`, and owned) and the defaults
+/// it fills in, per parameter. A `T | null` becomes a `T | null | undefined`, whose `undefined`
+/// is the outer option's nothing, so `null` stays a given value.
+fn entry_params(
+    cx: &mut Ctx,
+    mut params: Vec<ParamSig>,
+    filled: &[usize],
+) -> (Vec<ParamSig>, Vec<Option<hir::Expr>>) {
+    let defaults = params.iter().map(|p| p.default.clone()).collect();
+    for (i, p) in params.iter_mut().enumerate() {
+        p.default = None;
+        if filled.contains(&i) {
+            p.ty = match *cx.ty.kind(p.ty) {
+                TyKind::Option(t, Nothing::Null) => cx.ty.option_of(t, Nothing::Both),
+                _ => cx.ty.option_of(p.ty, Nothing::Undefined),
+            };
+            p.mode = PassMode::Owned;
+        }
+    }
+    (params, defaults)
+}
+
+/// Does a parameter of type `t` take `undefined` as it is (`any`, `unknown`, `T | undefined`,
+/// `T | null | undefined`), so that its callers pass `undefined` for a default the function
+/// applies itself? A `T | null` doesn't: its `undefined` would be `null`.
+fn takes_undefined(cx: &Ctx, t: TyId) -> bool {
+    cx.dynamic(t).is_some() || cx.ty.nothing_of(t).is_some_and(Nothing::has_undefined)
+}
+
+/// In synthesized function `entry`, whose body calls `callee(this, p1, …)` (`first`: the
+/// arguments before the parameters, the receiver of a method) in its last call statement, the
+/// arguments of parameters `filled` become `p === undefined ? default : p` (`defaults`, per
+/// parameter), and the entry throws what the defaults throw.
+fn fill_defaults(
+    cx: &mut Ctx,
+    entry: DefId,
+    first: usize,
+    filled: &[usize],
+    defaults: Vec<Option<hir::Expr>>,
+) {
     let Some(Def::Fn(mut f)) = cx.defs[entry.0 as usize].take() else {
         panic!("ICE: fill_defaults on a synthesized method");
     };
     let span = f.span;
-    let call = match f.body.block.stmts.last_mut().map(|s| &mut s.kind) {
-        Some(hir::StmtKind::Return(Some(call)) | hir::StmtKind::Expr(call)) => call,
-        _ => panic!("ICE: a synthesized method ends in its call"),
-    };
+    let call = (f.body.block.stmts.iter_mut().rev())
+        .find_map(|s| match &mut s.kind {
+            hir::StmtKind::Return(Some(c)) | hir::StmtKind::Expr(c)
+                if matches!(c.kind, H::Call { .. }) =>
+            {
+                Some(c)
+            }
+            _ => None,
+        })
+        .expect("ICE: a synthesized method calls its target");
+    let mut throws = vec![];
     let call_args = match &mut call.kind {
         H::Call { args, .. } => std::mem::take(args),
         _ => panic!("ICE: a synthesized method ends in its call"),
     };
     let mut args = vec![];
     for (k, a) in call_args.into_iter().enumerate() {
-        // The receiver is argument 0; parameter `i` is argument `i + 1`.
-        let i = k.wrapping_sub(1);
-        let Some(Some(d)) = (k > 0 && filled.contains(&i)).then(|| defaults[i].clone()) else {
+        // Parameter `i` is argument `i + first`.
+        let i = k.wrapping_sub(first);
+        let Some(Some(d)) = (k >= first && filled.contains(&i)).then(|| defaults[i].clone()) else {
             args.push(a);
             continue;
         };
+        // What the default may throw, which a call placing it throws too (`placed_default`).
+        if let Some(t) = cx.default_throws.get(&d.span) {
+            throws.extend(t.iter().map(|s| s.used_at(span, |t| t)));
+        }
+        // Taken as it is passed (`hand_back::return_receiver` gives the callee's modes).
+        f.params[k].mode = PassMode::Owned;
         let opt = f.params[k].ty;
-        let TyKind::Option(inner, _) = *cx.ty.kind(opt) else {
-            panic!("ICE: a filled parameter is `T | undefined`");
-        };
+        // A `T | null | undefined`'s payload is its `T | null` (`TyTable::payload`).
+        let inner = (cx.ty.opt_payload(opt)).expect("ICE: a filled parameter is `T | undefined`");
         let H::Local(p, _) = a.kind else {
             panic!("ICE: a synthesized method passes its parameters");
         };
@@ -161,5 +215,17 @@ fn fill_defaults(cx: &mut Ctx, entry: DefId, filled: &[usize], defaults: Vec<Opt
     if let H::Call { args: slot, .. } = &mut call.kind {
         *slot = args;
     }
+    let info = cx.fn_info_mut(entry);
+    for &i in filled {
+        info.params[i].mode = PassMode::Owned;
+    }
+    info.throw_srcs.extend(throws);
+    // The `any` table is made after the errors are inferred (`throws::infer`): the entry's are
+    // what its call and its defaults throw, with the inferred errors (no body is checked now).
+    let srcs = cx.fn_info(entry).throw_srcs.clone();
+    let t = crate::throws::srcs_final(cx, &srcs);
+    let t = cx.join_errors(cx.fn_info(entry).throws, t);
+    cx.fn_info_mut(entry).throws = t;
+    f.throws = t.or(f.throws);
     cx.defs[entry.0 as usize] = Some(Def::Fn(f));
 }
