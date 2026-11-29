@@ -56,6 +56,7 @@ mod for_in_nullable;
 pub(crate) mod for_in_proxy;
 mod for_iter;
 mod for_map;
+mod for_map_held;
 mod forward_consts;
 mod frame;
 mod gated;

@@ -129,7 +129,10 @@ pub(crate) struct Frame {
     pub as_const_tuples: FxHashMap<LocalId, Vec<velt_syntax::ast::Expr>>,
     /// `const it = m.keys()` (`values()`, `entries()`, a set's) on a map that cannot change:
     /// what a loop over `it` walks directly (`for_map.rs`).
-    pub held_iters: FxHashMap<LocalId, super::for_map::HeldIter>,
+    pub held_iters: FxHashMap<LocalId, super::for_map_held::HeldIter>,
+    /// The sources of loops that are the only readers of their held iterator
+    /// (`for_map_held::loop_only_source`).
+    pub loop_only_iters: rustc_hash::FxHashSet<velt_common::Span>,
     /// `const f = (…) => …`: the closure each such local holds, whose parameter defaults a
     /// call `f(…)` fills in.
     pub closure_consts: rustc_hash::FxHashMap<LocalId, DefId>,
@@ -295,6 +298,7 @@ impl Frame {
             browser_locals: Default::default(),
             as_const_tuples: Default::default(),
             held_iters: Default::default(),
+            loop_only_iters: Default::default(),
             closure_consts: Default::default(),
             named_fns: Default::default(),
             callable_writes: None,

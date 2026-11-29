@@ -100,13 +100,15 @@ fn for_of_over_a_map_iterates_entries() {
 #[test]
 fn a_loop_over_a_held_iterator_walks_its_map() {
     // `const it = m.keys()` on a map that cannot change: the loop walks `m` on the iterator's
-    // cursor, each step through the iterator's `[MAP_STEP]` (`body/for_map.rs`); on a `let` map,
-    // or over a `let` iterator, it walks the iterator.
+    // cursor, each step through the iterator's `[MAP_STEP]` (`body/for_map.rs`); when nothing
+    // else names `it`, on a cursor of its own as a loop over `m.keys()` does; on a `let` map, or
+    // over a `let` iterator, it walks the iterator.
     let p = ok_src(
-        "function held() { const m = new Map<string, i64>(); const it = m.keys(); for (const k of it) { console.log(k); } }
+        "function held() { const m = new Map<string, i64>(); const it = m.keys(); it.next(); for (const k of it) { console.log(k); } }
+         function only() { const m = new Map<string, i64>(); const it = m.keys(); for (const k of it) { console.log(k); } }
          function letMap() { let m = new Map<string, i64>(); const it = m.values(); m = new Map<string, i64>(); for (const v of it) { console.log(v); } }
          function letIt() { const m = new Map<string, i64>(); let it = m.entries(); for (const [k, v] of it) { console.log(k, v); } }
-         function main() { held(); letMap(); letIt(); }",
+         function main() { held(); only(); letMap(); letIt(); }",
     );
     let method = |name: &str| {
         p.defs
@@ -125,8 +127,15 @@ fn a_loop_over_a_held_iterator_walks_its_map() {
     let map = concat!("Map.", velt_common::std_key!(map_advance));
     assert!(calls_method("held", step));
     assert!(calls_method("held", map));
-    assert!(calls_method("held", concat!("Map.", velt_common::std_key!(map_key_at))));
+    assert!(calls_method(
+        "held",
+        concat!("Map.", velt_common::std_key!(map_key_at))
+    ));
     assert!(!calls_method("held", walk));
+    assert!(calls_method("only", map));
+    assert!(calls_method("only", concat!("Map.", velt_common::std_key!(map_cursor))));
+    assert!(!calls_method("only", step));
+    assert!(!calls_method("only", walk));
     for f in ["letMap", "letIt"] {
         assert!(calls_method(f, walk), "{f}");
         assert!(!calls_method(f, step), "{f}");

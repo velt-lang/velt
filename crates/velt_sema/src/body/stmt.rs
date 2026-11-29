@@ -70,6 +70,9 @@ impl FnCx<'_, '_> {
                 self.forward_declare(stmts, &forward, i, out);
             }
             if let ast::StmtKind::Var(v) = &s.kind {
+                if let Some(src) = super::for_map_held::loop_only_source(v, &stmts[i + 1..]) {
+                    self.f.loop_only_iters.insert(src);
+                }
                 if v.kind == ast::VarKind::AwaitUsing {
                     // The rest of the block runs in a `try` whose `finally` awaits the cleanup.
                     self.await_using(v, s.span, &stmts[i + 1..], out);
