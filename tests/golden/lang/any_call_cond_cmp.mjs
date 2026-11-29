@@ -16,3 +16,8 @@ function order(desc) {
 
 console.log(order(true));
 console.log(order(false));
+try {
+  table.check(-1);
+} catch (e) {
+  console.log("caught", `${e}`);
+}

@@ -63,7 +63,6 @@ impl FnCx<'_, '_> {
                     let seen = |s: &ThrowSrc| matches!(s, ThrowSrc::Direct(t, _) if *t == any);
                     if !list.iter().any(seen) {
                         self.throw_src(ThrowSrc::Direct(any, span));
-                        self.cx.fn_sites.any_call_srcs.insert(span);
                     }
                 }
             }
@@ -104,12 +103,12 @@ impl Ctx<'_> {
         true
     }
 
-    /// The error type `t` inferred for function `d`, or, when `d` is a method glue calls, which
-    /// cannot throw (`hooks::cannot_throw`), in a program whose calls through `any` throw: what
-    /// it throws besides what calls through `any` throw ([`typed_errors`]). Such an error
-    /// throws nothing out of it, and lowering reports it as uncaught where it leaves the method
-    /// (velt_vir `route_error`), as in a program that converts no throwing function. Its other
-    /// errors stay the compile errors they are there.
+    /// The error type `t` inferred for function `d`, or nothing when `d` is a method glue calls,
+    /// which cannot throw (`hooks::cannot_throw`), in a program whose calls through `any` throw:
+    /// lowering reports what they throw as uncaught where it leaves the method (velt_vir
+    /// `route_error`), as in a program that converts no throwing function. A method the check
+    /// without the flag found throwing keeps its error type: it is the compile error it is there
+    /// ([`Ctx::without_any_calls`]).
     pub(crate) fn kept_errors(&mut self, d: hir::DefId, t: Option<TyId>) -> Option<TyId> {
         let any = self.any_type();
         if t.is_none() || any.is_none() || !self.fn_sites.seeds.any_calls_throw {
@@ -118,29 +117,11 @@ impl Ctx<'_> {
         if !crate::hooks::cannot_throw(self, d) {
             return t;
         }
-        // A method the check without the flag found throwing keeps its other errors, which stay
-        // the compile errors they are there; another keeps none (`any_call_report`).
         let at = self.fn_info(d).name_span;
-        if !self.fn_sites.seeds.base_reported.contains(&at) {
-            return None;
-        }
-        let mut open = FxHashSet::default();
-        typed_errors(self, d, &mut open)
+        t.filter(|_| self.fn_sites.seeds.base_reported.contains(&at))
     }
 
-    /// The error a report of function `d` names, `m` outside `allowed`: when `m` is the `any`
-    /// of a program whose calls through `any` throw, what `d` throws besides those calls
-    /// ([`typed_errors`]) outside `allowed` names it better (the error base reports there).
-    pub(crate) fn reported_error(&mut self, d: hir::DefId, m: TyId, allowed: Option<TyId>) -> TyId {
-        if !self.fn_sites.seeds.any_calls_throw || Some(m) != self.any_type() {
-            return m;
-        }
-        let mut open = FxHashSet::default();
-        let own = typed_errors(self, d, &mut open);
-        self.error_outside(allowed, own).unwrap_or(m)
-    }
-
-    /// A report at `key` (a function's span, a committed type's), of the error `m` outside
+    /// A report at `key` (a function's span), of the error `m` outside
     /// what is allowed there: the errors that calls through `any` add are never a compile error.
     /// A check of a program that does not convert a throwing function to `any` (`base`) records
     /// where it reports. In a check that does, a report of `any` where that check reported
@@ -188,46 +169,6 @@ impl Ctx<'_> {
         let off = sites.found.any_calls_off || crate::error_count(self) > 0;
         (sites.seeds.any_calls_throw && off).then(super::FnTypeSeeds::without_any_calls)
     }
-}
-
-/// What function `d`'s body throws besides what its calls through `any` throw
-/// (`FnSites::any_call_srcs`), following the calls of functions whose error type is inferred:
-/// a callee's `any` covers whatever else it throws, so its own sources are read instead. Any
-/// other source counts with its whole error type, so an `any` that can't be traced to calls
-/// through `any` (a call through a function value or an interface, a `throw` of an `any`)
-/// stays an error. `open`: the functions being read (a recursive call adds nothing more).
-fn typed_errors(cx: &mut Ctx, d: hir::DefId, open: &mut FxHashSet<hir::DefId>) -> Option<TyId> {
-    if !open.insert(d) {
-        return None;
-    }
-    let srcs = cx.fn_info(d).throw_srcs.clone();
-    let mut all: Vec<TyId> = vec![];
-    for s in &srcs {
-        let t = match s {
-            ThrowSrc::Direct(_, span) if cx.fn_sites.any_call_srcs.contains(span) => None,
-            ThrowSrc::Call(g, targs, _) if traced(cx, *g) => {
-                let t = typed_errors(cx, *g, open);
-                t.map(|t| subst(cx, t, targs))
-            }
-            _ => super::infer::src_final(cx, s),
-        };
-        if let Some(t) = t {
-            all.extend(cx.error_members(t));
-        }
-    }
-    open.remove(&d);
-    cx.error_union(&all)
-}
-
-/// Is `g` a function whose error type is inferred from its body's sources ([`typed_errors`]
-/// reads them): no written clause, a body checked here, not a member of a dispatch group (an
-/// override's errors are its group's)?
-fn traced(cx: &mut Ctx, g: hir::DefId) -> bool {
-    let f = cx.fn_info(g);
-    if f.declared_throws.is_some() || f.source.is_none() {
-        return false;
-    }
-    cx.throw_groups().group_of(g).is_none()
 }
 
 /// After inference: when user code calls through `any` and the program converts a throwing

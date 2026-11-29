@@ -97,3 +97,8 @@ console.log(JSON.stringify({ h: new H5() }));
 console.log(new H8().message);
 console.log(String(new H9()));
 console.log(String(new G6()));
+try {
+  table.check(-1);
+} catch (e) {
+  console.log("caught", `${e}`);
+}

@@ -4,17 +4,24 @@
 // a sort. In a program that converts a throwing function to `any` (`table.check`), the errors
 // that calls through `any` add are never a compile error (#3916): each compiles, and prints
 // what Node prints, as before.
+// The caught call at the end tells a program whose calls through `any` throw from one checked
+// again without them.
 // Node twin: any_call_glue_reach.mjs.
 function check(x: number): number {
-  if (x < 0) throw new RangeError("neg " + x);
+  if (x < 0) {
+    throw new RangeError("neg " + x);
+  }
   return x;
 }
+
 const table: any = { check, show: (): string => "shown" };
+
 function helper(x: number): number {
   return table.check(x) as number;
 }
 
 const f = (x: number): string => String(helper(x));
+
 class H1 {
   n = 1;
   toString(): string {
@@ -25,16 +32,19 @@ class H1 {
 interface Shower {
   show(n: number): string;
 }
+
 class Plain implements Shower {
   show(n: number): string {
     return "plain " + n;
   }
 }
+
 class ViaHelper implements Shower {
   show(n: number): string {
     return "helper " + helper(n);
   }
 }
+
 class H2 {
   n = 2;
   s: Shower;
@@ -54,6 +64,7 @@ class Base0 {
     return this.label(2);
   }
 }
+
 class Sub0 extends Base0 {
   override label(n: number): string {
     return "sub " + helper(n);
@@ -63,6 +74,7 @@ class Sub0 extends Base0 {
 function fmt(n: number, g: (x: number) => number): string {
   return "fmt " + g(n);
 }
+
 class H4 {
   n = 4;
   toString(): string {
@@ -71,6 +83,7 @@ class H4 {
 }
 
 const g = (x: number): number => helper(x) * 2;
+
 class H5 {
   n = 5;
   toJSON(): number {
@@ -106,3 +119,8 @@ console.log(JSON.stringify({ h: new H5() }));
 console.log(new H8().message);
 console.log(String(new H9()));
 console.log(String(new G6()));
+try {
+  table.check(-1);
+} catch (e) {
+  console.log("caught", `${e}`);
+}

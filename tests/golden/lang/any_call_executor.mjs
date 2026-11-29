@@ -11,6 +11,11 @@ function helper(x) {
 async function main() {
   const v = await new Promise ((res) => res(helper(4)));
   console.log(v);
+  try {
+    table.check(-1);
+  } catch (e) {
+    console.log("caught", `${e}`);
+  }
 }
 
 main();

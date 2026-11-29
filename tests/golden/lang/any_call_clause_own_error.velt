@@ -1,3 +1,4 @@
+// check: no leaks
 // A function that throws an error itself and calls through `any`, called under a `throws`
 // clause that allows that error: in a program that converts a throwing function to `any`, its
 // error type is `any`, which the clause does not hold. That error still reaches the clause's

@@ -133,15 +133,7 @@ impl FnLower<'_, '_> {
         let dst = self.temp(dt);
         let join = self.new_block();
         self.for_each_member(&Place::local(src), from, |lw, payload, m| {
-            // The `any` calls through `any` add, which sema leaves out of what `to` must hold
-            // (velt_sema `any_call_report`): as `route_error` sends it (`any_error_into`).
-            let w = match lw.cx.hir.any_calls_throw && lw.cx.is_dynamic(m) {
-                true if !lw.takes_error(to, m) => lw.any_error_into(payload, to),
-                _ => lw.widen_error(payload, m, to),
-            };
-            if lw.dead() {
-                return;
-            }
+            let w = lw.widen_error(payload, m, to);
             lw.assign(Place::local(dst), Rvalue::Use(w));
             lw.goto(join);
         });

@@ -1,3 +1,4 @@
+// check: no leaks
 // The errors of functions that read `this` (a `ThisFn`) and of proxies of functions, through each
 // call of one held as an `any`, reach the caller's `catch` (#1938): plain, member, computed member,
 // optional, element, `call`, `bind`, a trap and a trapless proxy.

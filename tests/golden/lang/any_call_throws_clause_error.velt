@@ -1,3 +1,4 @@
+// check: no leaks
 // In a program that converts a throwing function to `any`, a call through `any` throws `any`
 // (#1938). The errors calls through `any` add are never a compile error (#3916): a function
 // whose written `throws` clause doesn't allow `any` compiles, as before, and the error reaches

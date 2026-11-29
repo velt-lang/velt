@@ -6,3 +6,4 @@ fmt 4
 message 3
 k2
 1,2,3
+caught RangeError: neg -1
