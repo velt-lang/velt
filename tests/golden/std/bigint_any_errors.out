@@ -7,6 +7,7 @@ a & b (panic) TypeError: the result of this operator on a bigint held as `any` i
 a << n (panic) TypeError: Cannot mix BigInt and other types, use explicit conversions
 -a (panic) TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
 ~a (panic) TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
++a (panic) TypeError: Cannot convert a BigInt value to a number
 a + 1 (panic) TypeError: Cannot mix BigInt and other types, use explicit conversions
 n + a (panic) TypeError: Cannot mix BigInt and other types, use explicit conversions
 JSON a (panic) TypeError: Do not know how to serialize a BigInt

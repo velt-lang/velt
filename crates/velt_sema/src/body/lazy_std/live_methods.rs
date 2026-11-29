@@ -40,9 +40,9 @@ use crate::hooks;
 /// The plain names lowering's glue or sema's desugarings call on a class value by name: the
 /// `toJSON` hook, the clone glue's `clone`, `valueOf` (`any_prim.rs`), the iteration protocol
 /// (`for_iter.rs`, generators), the thenable protocol (`await_value.rs`), `Comparable`'s
-/// `compareTo` (velt_vir `ops.rs`), and velt/math's `BigInt`'s `toNumber` and `compareToInt`
-/// (velt_vir `bigint_eq.rs`: a bigint's hash as a key, its truthiness). The `toString` hook has a
-/// rule of its own ([`note_texts`]).
+/// `compareTo` (velt_vir `ops.rs`), and velt/math's `BigInt`'s `toNumber`, `toI64` and
+/// `compareToInt` (velt_vir `bigint_eq.rs`: a bigint's hash as a key, its truthiness). The
+/// `toString` hook has a rule of its own ([`note_texts`]).
 const BY_NAME: &[&str] = &[
     "toJSON",
     "valueOf",
@@ -55,6 +55,7 @@ const BY_NAME: &[&str] = &[
     "finally",
     "compareTo",
     "toNumber",
+    "toI64",
     "compareToInt",
 ];
 

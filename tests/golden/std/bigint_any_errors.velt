@@ -1,8 +1,9 @@
 // A bigint held as `any` (#1088) in an operator TypeScript types `number` stops the program, as
 // a symbol does (a panic, printed here with "(panic)" through `catchPanic`): beside another type
 // with Node's "Cannot mix BigInt and other types", and between bigints, where Node's result is a
-// bigint, which the operator's `number` can't hold. `JSON.stringify` of one stops with Node's
-// TypeError, as a circular structure does. Other values held as `any` still convert.
+// bigint, which the operator's `number` can't hold; `+a` (`ToNumber`) with Node's "Cannot convert
+// a BigInt value to a number". `JSON.stringify` of one stops with Node's TypeError, as a circular
+// structure does. Other values held as `any` still convert.
 import { catchPanic, PanicError } from "velt/task";
 
 async function report(name: string, body: () => Promise<string, Error>) {
@@ -30,6 +31,7 @@ async function main() {
   await report("a << n", async () => `${a << n}`);
   await report("-a", async () => `${-a}`);
   await report("~a", async () => `${~a}`);
+  await report("+a", async () => `${+a}`);
   await report("a + 1", async () => `${a + 1}`);
   await report("n + a", async () => `${n + a}`);
   await report("JSON a", async () => JSON.stringify(a));

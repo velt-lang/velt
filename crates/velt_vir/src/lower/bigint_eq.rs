@@ -26,18 +26,9 @@ impl FnLower<'_, '_> {
     /// `BigInt`, a branch that writes `"bigint"` to `out` and goes to `done` for a descriptor
     /// that is the class's (a bigint boxed from a union or through a type parameter).
     pub(super) fn bigint_typeof(&mut self, desc: Operand, out: &Place, done: vir::BlockId) {
-        let hir = self.cx.hir;
-        let Some(d) =
-            (hir.defs.iter()).position(|d| matches!(d, hir::Def::Adt(a) if a.name == BIGINT))
-        else {
+        let Some(is_b) = self.desc_is_bigint(desc) else {
             return;
         };
-        let Some(imp) = hir.any_impl else {
-            return;
-        };
-        let t = self.cx.intern(TyKind::Adt(hir::DefId(d as u32), vec![]));
-        let bdesc = self.vtable_addr(VtableKey::Impl(imp, t));
-        let is_b = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, bdesc));
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(is_b, yes, no);
         self.switch_to(yes);
@@ -45,6 +36,26 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(s));
         self.goto(done);
         self.switch_to(no);
+    }
+
+    /// Is the `any` descriptor `desc` velt/math's `BigInt`'s? (Bool operand; `None` in a program
+    /// without the class.)
+    pub(super) fn desc_is_bigint(&mut self, desc: Operand) -> Option<Operand> {
+        let hir = self.cx.hir;
+        let d =
+            (hir.defs.iter()).position(|d| matches!(d, hir::Def::Adt(a) if a.name == BIGINT))?;
+        let imp = hir.any_impl?;
+        let t = self.cx.intern(TyKind::Adt(hir::DefId(d as u32), vec![]));
+        let bdesc = self.vtable_addr(VtableKey::Impl(imp, t));
+        Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, bdesc)))
+    }
+
+    /// Is either of the `any` descriptors `a` and `b` `BigInt`'s? (Bool operand; `None` in a
+    /// program without the class.)
+    pub(super) fn either_bigint(&mut self, a: &Operand, b: &Operand) -> Option<Operand> {
+        let x = self.desc_is_bigint(a.clone())?;
+        let y = self.desc_is_bigint(b.clone())?;
+        Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, x, y)))
     }
 
     /// `a === b` (`Intrinsic::Same`) of two bigints at two places: `a.compareTo(b) == 0`, where
@@ -73,16 +84,21 @@ impl FnLower<'_, '_> {
     }
 
     /// The hash of the bigint at `place` as a `Map` or `Set` key, agreeing with comparing them
-    /// by value (`KeyEq` is [`Self::bigint_same`]'s): the hash of its nearest number, which equal
-    /// bigints share (U64 operand).
+    /// by value (`KeyEq` is [`Self::bigint_same`]'s): its nearest number and its low 64 bits,
+    /// which equal bigints share. The low bits tell apart keys a number can't (past 2^53, where
+    /// numbers round, and past 2^1024, where every one is `Infinity`). (U64 operand.)
     pub(super) fn bigint_hash(&mut self, place: &Place, t: TyId) -> Operand {
         let TyKind::Adt(d, _) = self.cx.kind(t) else {
             ice("bigint_hash of a type that is not BigInt");
         };
         let to_number = self.class_method(d, "toNumber");
+        let low = self.class_method(d, "toI64");
         let x = self.call_def(to_number, vec![], vec![Operand::Copy(place.clone())], &[]);
         let bits = self.key_float_bits(x, Ty::F64);
-        self.fx_combine(cint(0, Ty::U64), bits)
+        let h = self.fx_combine(cint(0, Ty::U64), bits);
+        let w = self.call_def(low, vec![], vec![Operand::Copy(place.clone())], &[]);
+        let w = self.cast_to(w, Ty::I64, Ty::U64);
+        self.fx_combine(h, w)
     }
 
     /// Is the bigint at `place` other than `0n` (truthiness, as in JavaScript)? (Bool operand.)

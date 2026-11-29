@@ -36,3 +36,34 @@ let x = BigInt(5);
 x -= BigInt(1);
 x **= BigInt(2);
 console.log(x);
+// A string beside a bigint is read as a bigint (StringToBigInt): exact at every size, and one
+// that is no integer literal orders nothing and equals nothing.
+const two = BigInt(2);
+const neg = BigInt(-3);
+const exact = BigInt("9007199254740993");
+console.log(two < "2.5", two <= "2.5", two < "1e3", zero < "2.5", neg < "1e3", two < "3", "3" > two);
+console.log(two == "2.0", two == "1e0", exact == "9007199254740993", exact == 9007199254740992);
+console.log(a == " 0xff ", a == "0o377", a == "0b11111111", zero == "", zero == "  ", a == "-0x1", a == "+255", a == "000255");
+console.log(3 < a, "300" > a, 300 >= a, "-4" < neg, BigInt(1) == true, zero == false, two == undefined);
+// `==` with an object compares its `ToPrimitive`.
+const arr = [2];
+const num = { valueOf: () => 2 };
+const big = { valueOf: () => BigInt(2) };
+const text = { toString: () => "2" };
+console.log(two == arr, two == num, two == big, two != text, two === arr);
+// `Number` converts a bigint held as `any`.
+console.log(Number(a), Number(neg), Number(exact), Number(a) + 1);
+// Keys past 2^53 and past 2^1024 (where every number is `Infinity`) are told apart.
+const keys = new Map();
+const huge = BigInt(2) ** BigInt(1100);
+const wide = BigInt(2) ** BigInt(62);
+for (let i = 0; i < 300; i++) {
+  keys.set(huge + BigInt(i), i);
+  keys.set(wide + BigInt(i), -i);
+  keys.set(-huge - BigInt(i), 1000 + i);
+}
+let total = 0;
+for (let i = 0; i < 300; i++) {
+  total += keys.get(huge + BigInt(i)) + keys.get(wide + BigInt(i)) + keys.get(-huge - BigInt(i));
+}
+console.log(keys.size, total, keys.has(huge + BigInt(300)));

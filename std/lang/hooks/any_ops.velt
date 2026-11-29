@@ -11,7 +11,7 @@ import {
   anyToPrimitive,
   share,
 } from "velt/lang/intrinsics";
-import { anyBigAdd, anyBigCompare, anyBigLooseEq, anyBigNumber } from "./any_bigint";
+import { anyBigAdd, anyBigCompare, anyBigLooseEq, anyBigNumber, TO_NUMBER } from "./any_bigint";
 import { anyJoin, anyOwnFn, anyPrimText, anyText } from "./any_text";
 
 // Past this many arguments Node's stack is out, and past `ANY_LIST_MAX` its array is.
@@ -155,9 +155,21 @@ export function anyPrimThen(r: any, next: () => any): any {
  */
 export function anyObjectNumber(v: any, at: string): number {
   if (typeof v === "bigint") {
-    anyBigNumber(v);
+    panic(TO_NUMBER);
   }
   return +anyPrimitive(v, "number", at);
+}
+
+/**
+ * `Number(v)` of an object, a function or a bigint an `any` holds: `anyObjectNumber`, but a
+ * bigint gives its nearest number (`Number(2n)` is 2), as JavaScript's `Number` converts it.
+ */
+export function anyNumberOf(v: any, at: string): number {
+  if (typeof v === "bigint") {
+    const n: number = v.toNumber();
+    return n;
+  }
+  return anyObjectNumber(v, at);
 }
 
 /**
@@ -247,7 +259,8 @@ export function anyRelational(a: any, b: any, op: i64, at: string): boolean {
  * `[1, 2] == "1,2"`, an object by its `valueOf()`).
  */
 export function anyLooseEq(a: any, b: any, at: string): boolean {
-  if (typeof a === "bigint" || typeof b === "bigint") {
+  const big = typeof a === "bigint" || typeof b === "bigint";
+  if (big && !anyHoldsObject(a) && !anyHoldsObject(b)) {
     // Shares of the values, which the comparison takes (`a` and `b` are borrowed).
     return anyBigLooseEq(share(a), share(b));
   }

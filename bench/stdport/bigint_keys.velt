@@ -1,0 +1,16 @@
+// A `Map<bigint, number>` keyed by bigints past 2^53 (ids, hashes) and past 2^1024, where every
+// bigint's nearest number is `Infinity`: 20,000 keys of each set and read back. The keys' hash
+// must tell them apart (velt_vir bigint_eq.rs `bigint_hash`), or the map turns quadratic.
+function run(base: bigint, n: number): number {
+  const m = new Map<bigint, number>();
+  for (let i = 0; i < n; i++) {
+    m.set(base + BigInt(i), i);
+  }
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    sum += m.get(base + BigInt(i))!;
+  }
+  return sum + m.size;
+}
+
+console.log(run(BigInt(2) ** BigInt(62), 20000), run(BigInt(2) ** BigInt(1100), 20000));

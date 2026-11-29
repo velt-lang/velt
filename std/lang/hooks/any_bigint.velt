@@ -13,6 +13,9 @@ const MIXED = "TypeError: Cannot mix BigInt and other types, use explicit conver
 const BIG_RESULT =
   "TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`";
 
+/** Node's TypeError for `ToNumber` of a bigint (`+b`, `Math.floor(b)`). */
+export const TO_NUMBER = "TypeError: Cannot convert a BigInt value to a number";
+
 /**
  * A bigint as an operand of an operator TypeScript types `number` (`-`, `*`, `/`, `%`, `**`,
  * the bitwise ones, unary `-`, `~`, `+`) beside `other` (the bigint itself for a unary one)
@@ -36,26 +39,88 @@ export function anyBigAdd(a: any, b: any): any {
 
 /**
  * The order of `a` and `b`, either holding a bigint and the other a primitive (`anyRelational`):
- * -1, 0 or 1, `NaN` where no ordering holds. A bigint and a number or a string compare by value,
- * as JavaScript compares them (`10n < 10.5`, `2n < "3"`).
+ * -1, 0 or 1, `NaN` where no ordering holds. A bigint and a number compare by value (`10n <
+ * 10.5`); a string is read as a bigint, as JavaScript's StringToBigInt reads it (`2n < "3"`; `2n
+ * < "2.5"` has no order).
  */
 export function anyBigCompare(a: any, b: any): number {
-  if (typeof a === "bigint" && typeof b === "bigint") {
-    const c: i64 = a.compareTo(b);
+  return typeof a === "bigint" ? bigCompare(a, b) : -bigCompare(b, a);
+}
+
+/** The order of the bigint `big` and the primitive `v` ([`anyBigCompare`]). */
+function bigCompare(big: any, v: any): number {
+  const t = typeof v;
+  if (t === "bigint") {
+    const c: i64 = big.compareTo(v);
     return c as number;
   }
-  if (typeof a === "bigint") {
-    const c: number = a.compareNumber(+b);
-    return c;
+  if (t === "string") {
+    return bigCompareText(big, v as string);
   }
-  const c: number = b.compareNumber(+a);
-  return -c;
+  const c: number = big.compareNumber(+v);
+  return c;
 }
 
 /**
- * `a == b` where either holds a bigint (`anyLooseEq`): two bigints and a bigint with a number or
- * a boolean compare by value (`1n == 1`, `1n == true`); a string is read as a number first
- * (`255n == "255"`; exact up to 2^53); `null` and `undefined` equal no bigint.
+ * The order of the bigint `big` and the integer the string `s` holds, read as JavaScript's
+ * StringToBigInt reads it: surrounding whitespace, a sign only on decimal digits, a `0x`, `0o` or
+ * `0b` prefix, `""` is `0`; `NaN` for anything else (`"2.5"`, `"1e3"`). Exact at every size: the
+ * digits are compared with `big`'s own in the string's radix.
+ */
+function bigCompareText(big: any, s: string): number {
+  const t = s.trim();
+  let radix = 10;
+  let digits = t;
+  let negative = false;
+  const p = t.length > 2 && t[0] == "0" ? t[1].toLowerCase() : "";
+  if (p == "x" || p == "o" || p == "b") {
+    radix = p == "x" ? 16 : p == "o" ? 8 : 2;
+    digits = t.slice(2).toLowerCase();
+  } else if (t.length > 0 && (t[0] == "+" || t[0] == "-")) {
+    negative = t[0] == "-";
+    digits = t.slice(1);
+  }
+  if (t.length == 0) {
+    digits = "0";
+  }
+  if (digits.length == 0) {
+    return NaN;
+  }
+  const n = digits.length as i64;
+  for (let i: i64 = 0; i < n; i++) {
+    const d = "0123456789abcdefghijklmnopqrstuvwxyz".indexOf(digits[i]);
+    if (d < 0 || d >= radix) {
+      return NaN;
+    }
+  }
+  let lead: i64 = 0;
+  while (lead + 1 < n && digits[lead] == "0") {
+    lead++;
+  }
+  digits = digits.slice(lead);
+  if (digits == "0") {
+    negative = false;
+  }
+  const own: string = big.toString(radix);
+  const below = own.startsWith("-");
+  if (below != negative) {
+    return below ? -1 : 1;
+  }
+  const mine = below ? own.slice(1) : own;
+  let c = 0;
+  if (mine.length != digits.length) {
+    c = mine.length < digits.length ? -1 : 1;
+  } else if (mine != digits) {
+    c = mine < digits ? -1 : 1;
+  }
+  return below ? -c : c;
+}
+
+/**
+ * `a == b` where either holds a bigint and neither an object (`anyLooseEq` takes an object's
+ * `ToPrimitive` first): two bigints and a bigint with a number or a boolean compare by value
+ * (`1n == 1`, `1n == true`), a string read as StringToBigInt reads it (`255n == "255"`, exact at
+ * every size; `2n == "2.0"` is false); `null` and `undefined` equal no bigint.
  */
 export function anyBigLooseEq(a: any, b: any): boolean {
   return typeof a === "bigint" ? bigLooseEq(a, b) : bigLooseEq(b, a);
@@ -64,17 +129,8 @@ export function anyBigLooseEq(a: any, b: any): boolean {
 /** `big == v` of a bigint `big` ([`anyBigLooseEq`]). */
 function bigLooseEq(big: any, v: any): boolean {
   const t = typeof v;
-  if (t === "bigint") {
-    const c: i64 = big.compareTo(v);
-    return c == 0;
-  }
-  if (t === "number" || t === "boolean" || t === "string") {
-    const x = +v;
-    if (t === "string" && !Number.isInteger(x)) {
-      return false;
-    }
-    const c: number = big.compareNumber(x);
-    return c === 0;
+  if (t === "bigint" || t === "number" || t === "boolean" || t === "string") {
+    return bigCompare(big, v) === 0;
   }
   return false;
 }
