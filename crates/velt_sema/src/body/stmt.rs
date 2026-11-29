@@ -491,6 +491,7 @@ impl FnCx<'_, '_> {
             };
             return self.simple_decl(&v, name, ann, span, out);
         }
+        let alias = self.note_using_alias(v); // `const s = m as Sub` of a `using` `m`
         let init = match self.borrowed_const(v, name, ann, span, out) {
             Ok(()) => return,
             Err(Some(h)) => Some(h),
@@ -537,7 +538,6 @@ impl FnCx<'_, '_> {
         };
         let ty = match (ann, &init) {
             (Some(t), _) => t,
-            (None, Some(h)) if h.ty == self.cx.ty.never => h.ty,
             (None, Some(h)) => h.ty,
             // Typed by its first assignment (`untyped_let`).
             (None, None) if v.kind == ast::VarKind::Let => self.cx.ty.error,
@@ -575,6 +575,7 @@ impl FnCx<'_, '_> {
             self.cx.error(d);
         }
         let kind = match v.kind {
+            ast::VarKind::Const | ast::VarKind::Let if alias.is_some() => LocalKind::Using,
             ast::VarKind::Const => LocalKind::Const,
             ast::VarKind::Let => LocalKind::Let,
             ast::VarKind::Using | ast::VarKind::AwaitUsing => LocalKind::Using,
