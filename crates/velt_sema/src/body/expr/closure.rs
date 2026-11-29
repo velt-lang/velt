@@ -404,7 +404,21 @@ impl FnCx<'_, '_> {
     /// `let p = <default>;` for an arrow parameter that is never passed (see `closure`).
     fn defaulted_local(&mut self, p: &ast::ArrowParam, ty: TyId) -> hir::Stmt {
         let e = p.default.as_ref().expect("ICE: a defaulted parameter");
-        let init = self.expr_coerce(e, ty, Want::Move);
+        // A `T | undefined` parameter whose default the arrow applies itself is a `T` once it
+        // is applied (`default_prologue`), unless the default may be `undefined`.
+        let inner = crate::body::defaults::undefined_only(self.cx, ty)
+            .filter(|_| crate::body::defaults::in_callee(self.cx, e, ty) && !p.optional);
+        let (init, ty) = match inner {
+            Some(inner) => {
+                let d = self.expr(e, Some(ty), Want::Move);
+                let undef = (self.cx.ty.nothing_of(d.ty)).is_some_and(|n| n.has_undefined());
+                match undef || self.cx.dynamic(d.ty).is_some() {
+                    true => (self.coerce(d, ty), ty),
+                    false => (self.coerce(d, inner), inner),
+                }
+            }
+            None => (self.expr_coerce(e, ty, Want::Move), ty),
+        };
         let local = self.declare_local_mut(&p.name, ty, LocalKind::Let, true);
         hir::Stmt {
             kind: S::Let {

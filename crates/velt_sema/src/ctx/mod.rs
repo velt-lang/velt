@@ -20,18 +20,6 @@ mod slots;
 pub(crate) use def_table::DefTable;
 
 impl Ctx<'_> {
-    /// Freeze every definition there is now: a finished unit's (`crate::units`).
-    pub(crate) fn freeze_defs(&mut self) {
-        self.defs.freeze();
-        self.info.freeze();
-        self.def_spans.freeze();
-    }
-
-    /// Is `d` a finished unit's definition (`crate::units`), which nothing writes any more?
-    pub(crate) fn is_frozen(&self, d: DefId) -> bool {
-        self.info.is_frozen(d.0 as usize)
-    }
-
     /// The checked functions of the unit being checked (from [`Ctx::unit_base`] on): what a
     /// pass over function bodies after the bodies' check goes through.
     pub(crate) fn unit_fns(&self) -> Vec<DefId> {
@@ -39,13 +27,6 @@ impl Ctx<'_> {
             .filter(|d| d.0 >= self.unit_base)
             .filter(|d| self.fn_info(*d).state == crate::defs::BodyState::Done)
             .collect()
-    }
-
-    /// Lift the freeze: the passes that still run over every unit at once.
-    pub(crate) fn thaw_defs(&mut self) {
-        self.defs.thaw();
-        self.info.thaw();
-        self.def_spans.thaw();
     }
 }
 
@@ -322,6 +303,9 @@ pub(crate) struct Ctx<'m> {
     pub fn_defs: Vec<DefId>,
     /// Named functions used as values (`FnRef`) with type arguments, checked after ownership.
     pub fn_values: Vec<(DefId, Vec<TyId>, Span)>,
+    /// The entry each function with defaults its callers fill in is used through as a value
+    /// (`any_defaults::value_entry`), one per function.
+    pub value_entries: FxHashMap<DefId, DefId>,
     /// Declarations of the `for…of` bindings over a value read out of a `shared` (or what a
     /// method of one returns): the ownership pass refuses changing them
     /// (`ownership::finish::frozen_bindings`).
@@ -702,6 +686,7 @@ impl<'m> Ctx<'m> {
             dropped_closures: FxHashMap::default(),
             fn_defs: vec![],
             fn_values: vec![],
+            value_entries: FxHashMap::default(),
             frozen_elems: FxHashSet::default(),
             loop_roots: FxHashMap::default(),
             frozen_reads: false,

@@ -71,6 +71,132 @@ pub(crate) fn default_entry(cx: &mut Ctx, def: DefId, called: bool) -> DefId {
     entry
 }
 
+/// The function a named function `def` is as a value (`const f: any = plain`, #4069): `def`
+/// itself, or one entry per function (`Ctx::value_entries`, so the value is the same function
+/// wherever it is taken) whose defaulted parameters are `T | undefined`, which calls `def` with
+/// each default where its argument is `undefined`, as [`default_entry`] does for a method.
+/// Its type is TypeScript's for the function (`(x?: number) => string`), so a call through the
+/// value that leaves the argument out, typed or through `any`, gets the default; a direct call
+/// still calls `def`. An async function or a generator keeps its value (not supported yet).
+pub(crate) fn value_entry(cx: &mut Ctx, def: DefId, ret: TyId) -> DefId {
+    if let Some(&e) = cx.value_entries.get(&def) {
+        return e;
+    }
+    let filled = filled_params(cx, def);
+    let f = cx.fn_info(def);
+    let plain = f.kind == crate::defs::FnKind::Free
+        && f.this.is_none()
+        && !f.is_async
+        && !f.is_async_gen
+        && !f.is_generator;
+    if filled.is_empty() || !plain {
+        return def;
+    }
+    // `f#value`: the function's own name to `hir::declared_fn_name` (its `name` as a value), and
+    // its span, which keys its `length` (`hir::Program::fn_shapes`).
+    let (name, span, module) = (format!("{}#value", f.name), f.span, f.module);
+    let (generics, fparams, rest) = (f.generics.clone(), f.params.clone(), f.rest);
+    let (params, defaults) = entry_params(cx, fparams, &filled);
+    let mut info = crate::collect::fn_placeholder(
+        name.clone(),
+        span,
+        span,
+        module,
+        crate::defs::FnKind::Free,
+        None,
+    );
+    let targs: Vec<TyId> = (0..generics.len() as u32).map(|i| cx.ty.param(i)).collect();
+    info.generics = generics;
+    info.rest = rest;
+    info.params = params.clone();
+    info.ret = ret;
+    info.fixed_modes = true;
+    info.state = crate::defs::BodyState::Done;
+    info.local_kinds = params
+        .iter()
+        .map(|_| crate::body::LocalKind::Param)
+        .collect();
+    info.throw_srcs = vec![crate::defs::ThrowSrc::Call(def, targs.clone(), span)];
+    let entry = cx.alloc_def(span, crate::defs::DefInfo::Fn(Box::new(info)));
+    let read = |i: usize, p: &ParamSig| hir::Expr {
+        kind: H::Local(
+            LocalId(i as u32),
+            match p.mode {
+                PassMode::Owned => hir::UseMode::Move,
+                PassMode::Copy => hir::UseMode::Copy,
+                PassMode::BorrowMut => hir::UseMode::BorrowMut,
+                PassMode::Borrow => hir::UseMode::Borrow,
+            },
+        ),
+        ty: p.ty,
+        span,
+    };
+    let call = hir::Expr {
+        kind: H::Call {
+            callee: hir::Callee::Def(def, targs),
+            args: params.iter().enumerate().map(|(i, p)| read(i, p)).collect(),
+        },
+        ty: ret,
+        span,
+    };
+    let unit = cx.ty.unit;
+    let stmt = match ret == unit {
+        true => hir::StmtKind::Expr(call),
+        false => hir::StmtKind::Return(Some(call)),
+    };
+    let locals = (params.iter())
+        .map(|p| hir::LocalDef {
+            name: p.name.clone(),
+            ty: p.ty,
+            mutable: false,
+            boxed: false,
+            weak: false,
+            span,
+        })
+        .collect();
+    cx.defs[entry.0 as usize] = Some(Def::Fn(hir::FnDef {
+        name,
+        generics: targs_len(cx, entry),
+        params: (params.iter().enumerate())
+            .map(|(i, p)| hir::Param {
+                local: LocalId(i as u32),
+                ty: p.ty,
+                mode: p.mode,
+            })
+            .collect(),
+        ret,
+        is_async: false,
+        is_generator: false,
+        self_ty: None,
+        captures: vec![],
+        shares_captures: false,
+        body: hir::Body {
+            locals,
+            block: hir::Block {
+                stmts: vec![hir::Stmt { kind: stmt, span }],
+                value: None,
+                span,
+            },
+        },
+        throws: None,
+        span,
+    }));
+    fill_defaults(cx, entry, 0, &filled, defaults);
+    cx.value_entries.insert(def, entry);
+    entry
+}
+
+/// The function `d` is the value of: `d` itself, or the function of a [`value_entry`].
+pub(crate) fn value_target(cx: &Ctx, d: DefId) -> DefId {
+    (cx.value_entries.iter())
+        .find(|(_, &e)| e == d)
+        .map_or(d, |(&f, _)| f)
+}
+
+fn targs_len(cx: &Ctx, d: DefId) -> u32 {
+    cx.fn_info(d).generics.len() as u32
+}
+
 /// The parameters of `def` whose defaults its callers fill in (module docs): not one of a
 /// type that takes `undefined` as it is, whose default the function applies itself, and not a
 /// rest parameter, whose "default" is its empty array, which the call packs (`any_rest`).

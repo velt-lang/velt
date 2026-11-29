@@ -625,13 +625,15 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         self.reject_unsafe_value(d, name, span);
-        let f = self.cx.fn_info(d);
-        let (params, is_async) = (
-            f.params.iter().map(|p| p.ty).collect::<Vec<_>>(),
-            f.is_async,
-        );
         let ret = crate::body::returns::ret_of(self.cx, d, span);
-        let fn_ty = self.fn_value_type(d, params, ret, is_async);
+        // The value is `d`'s entry that fills in its defaults (`any_defaults::value_entry`).
+        let entry = crate::any_defaults::value_entry(self.cx, d, ret);
+        let params = (self.cx.fn_info(entry).params.iter())
+            .map(|p| p.ty)
+            .collect::<Vec<_>>();
+        let is_async = self.cx.fn_info(d).is_async;
+        // What the value throws: the function's errors and its defaults' (the entry's).
+        let fn_ty = self.fn_value_type(entry, params, ret, is_async);
         if let Some(e) = self.hint(exp) {
             self.cx.match_ty(fn_ty, e, &mut slots);
             // Called through an `any`, each call passes `any`s: the type parameters are `any`.
@@ -654,8 +656,8 @@ impl FnCx<'_, '_> {
         }
         let ty = self.cx.subst(fn_ty, &args);
         let ty = self.fn_value_errors(d, &args, ty, exp, span);
-        self.cx.fn_values.push((d, args.clone(), span));
-        self.mk(H::FnRef(d, args), ty, span)
+        self.cx.fn_values.push((entry, args.clone(), span));
+        self.mk(H::FnRef(entry, args), ty, span)
     }
 
     /// The function type of named function `d` used as a value, with what it is known to throw
