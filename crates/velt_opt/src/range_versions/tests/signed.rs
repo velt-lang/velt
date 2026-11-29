@@ -347,6 +347,41 @@ fn the_other_forms_of_the_check_and_of_the_step_are_read() {
 }
 
 #[test]
+fn ranges_that_just_fit_are_copied() {
+    // `a[i - 1]`, `a[i]` and `a[i + 1]`: going up from 1, the last index (`d - 1 + 1`, or
+    // `d + 1` with `<=`) is `a`'s last element; going down to `d`, the first (`d + 1 - 1`, or
+    // `d - 1`) is element 0.
+    for down in [false, true] {
+        for strict in [true, false] {
+            let shape = Signed {
+                down,
+                strict,
+                bases: 0,
+                a_offsets: vec![-1, 0, 1],
+                b_offsets: vec![],
+                ..Signed::up()
+            };
+            let p = shape.program();
+            let (q, changed) = versioned(&p);
+            assert!(changed, "{shape:?}");
+            let gap = i32::from(strict);
+            let point = if down {
+                [4000, 4000, 0, 0, arg(1 - gap), arg(70)]
+            } else {
+                [(70 - gap + 2) as u64, 4000, 0, 0, arg(70), arg(1)]
+            };
+            let ((before, r), (after, s)) = (steps(&p, &point), steps(&q, &point));
+            assert_eq!(r, s, "{shape:?}");
+            assert!(r.is_ok_and(|r| r % 64 == 0), "{shape:?}: every check holds");
+            assert!(
+                after + 90 <= before,
+                "{shape:?}: {before} steps before, {after} after"
+            );
+        }
+    }
+}
+
+#[test]
 fn checks_the_counter_does_not_bound_are_not_decided() {
     for down in [false, true] {
         for twist in [
