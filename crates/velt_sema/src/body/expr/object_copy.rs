@@ -313,11 +313,20 @@ impl FnCx<'_, '_> {
     }
 
     /// Does an optional field of type `from` (`T | undefined`) convert to one of type `to` for
-    /// a copy, as its value would (`oldValue?: any` into `oldValue?: number`, #2145)?
+    /// a copy, as its value would (`oldValue?: any` into `oldValue?: number`, #2145; `inner?:
+    /// { deep?: string }` into `inner?: unknown`, a present `undefined` boxed as one, #3992)?
     fn optional_converts(&mut self, from: TyId, to: TyId, depth: u32) -> bool {
         match (self.cx.ty.kind(from).clone(), self.cx.ty.kind(to).clone()) {
             (TyKind::Option(f, n), TyKind::Option(t, m)) if n == m => {
                 self.field_converts(f, t, false, depth)
+            }
+            (TyKind::Option(f, _), TyKind::Dyn(..))
+                if matches!(
+                    self.cx.dynamic(to),
+                    Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
+                ) =>
+            {
+                self.field_converts(f, to, false, depth)
             }
             _ => false,
         }
@@ -388,6 +397,9 @@ fn boxes_shared(cx: &mut crate::ctx::Ctx, t: TyId, depth: u32) -> bool {
     match cx.ty.kind(t) {
         TyKind::Tuple(_) => false,
         TyKind::Adt(d, _) => match cx.adt(*d) {
+            // An object literal type is held by reference as a class instance is (`const u:
+            // unknown = o.inner` sees a later `o.inner.deep = …`, #3992).
+            Some(a) if a.kind == crate::hir::AdtKind::Anon => true,
             Some(a) => a.kind == crate::hir::AdtKind::Class,
             // A union (an enum of members): each member.
             None => match cx.union_members(t) {
