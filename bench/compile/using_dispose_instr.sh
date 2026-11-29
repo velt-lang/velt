@@ -74,3 +74,9 @@ done
 (cd "$w" && VELT_STD="$ht/std" "$hv" build --release using_loop.velt -o uh > /dev/null 2>&1)
 echo "using_loop base: $("$w/ub")  head: $("$w/uh")"
 row "using_loop run --release" "$(run_instr "$w/ub")" "$(run_instr "$w/uh")"
+# The same objects dropped without `using` (using_drop_loops.velt): must stay flat.
+cp "$here/using_drop_loops.velt" "$w/drop_loop.velt"
+(cd "$w" && VELT_STD="$bt/std" "$bv" build --release drop_loop.velt -o db > /dev/null 2>&1)
+(cd "$w" && VELT_STD="$ht/std" "$hv" build --release drop_loop.velt -o dh > /dev/null 2>&1)
+echo "drop_loop base: $("$w/db")  head: $("$w/dh")"
+row "drop_loop run --release" "$(run_instr "$w/db")" "$(run_instr "$w/dh")"
