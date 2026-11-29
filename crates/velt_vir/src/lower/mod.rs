@@ -69,6 +69,7 @@ mod atomic;
 mod atomic_ref;
 mod atomic_str;
 mod attempt;
+mod bigint_eq;
 mod bits;
 mod boxes;
 mod boxing;

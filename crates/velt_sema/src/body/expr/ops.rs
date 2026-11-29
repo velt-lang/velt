@@ -328,6 +328,11 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         use ast::BinaryOp as B;
+        // Two bigints are equal by value, as in JavaScript (`compareTo`, `bigint_eq`).
+        let (l, r) = match self.bigint_eq(op, l, r, span) {
+            Ok(h) => return h,
+            Err(lr) => *lr,
+        };
         // An open record's read is its `V` in arithmetic and ordering (`record_present`).
         // Text (`"k" + r[k]`) writes a missing value as `undefined`, as in Node.
         let text = op == B::Add && (l.ty == self.cx.ty.str_ || r.ty == self.cx.ty.str_);

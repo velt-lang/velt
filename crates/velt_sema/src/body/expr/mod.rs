@@ -21,6 +21,7 @@ mod assign_local;
 pub(crate) mod assign_paths;
 mod assign_pattern;
 mod atomic;
+mod bigint_call;
 mod bound_values;
 mod catch_any;
 mod lit_members;

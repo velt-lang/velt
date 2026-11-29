@@ -334,6 +334,7 @@ fn walk_set(cx: &mut Ctx) {
             if cx.lazy.live.seeded < cx.info.len() {
                 seed(cx);
             }
+            bigint_root(cx);
             assumed_live(cx);
             open(cx);
             if cx.lazy.live.todo.is_empty() {
@@ -521,6 +522,16 @@ pub(super) fn mark(cx: &mut Ctx, d: DefId) -> bool {
         cx.lazy.live.todo.push(d);
     }
     new
+}
+
+/// velt/math's `BigInt` is live once it is loaded, which a program naming the type `bigint`
+/// does (#1088): a type holding it (`type Primitive = string | bigint`) gets its drop and
+/// printing glue, which call its methods, though no live code needs to have a value of it.
+fn bigint_root(cx: &mut Ctx) {
+    let t = cx.bigint_type();
+    if cx.is_bigint_ty(t) && !cx.lazy.live.types.contains(&t) {
+        live_types(cx, vec![t]);
+    }
 }
 
 /// Record the types `todo` and their parts as live: their constructs, and the methods live with

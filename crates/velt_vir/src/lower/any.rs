@@ -450,6 +450,7 @@ impl FnLower<'_, '_> {
             if k == TAG_OBJECT as usize {
                 // A proxy of a function is one (proxy_apply.rs).
                 self.proxy_typeof((data.clone(), desc.clone()), &out, done);
+                self.bigint_typeof(desc.clone(), &out, done);
             }
             let s = self.str_lit(TYPEOF[k]);
             self.assign(out.clone(), Rvalue::Use(s));
