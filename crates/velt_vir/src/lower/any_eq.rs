@@ -351,6 +351,13 @@ impl FnLower<'_, '_> {
             set(self, r);
             // Booleans, numbers and strings of different types: compared as numbers.
             self.switch_to(prim_bb);
+            if !objects {
+                // `x == null`: one side is a nothing, the other isn't, so they differ. No
+                // `ToNumber` either (a string's entry is made only where one is needed).
+                set(self, Operand::Const(Const::Bool(false), Ty::Bool));
+                self.switch_to(done);
+                return Operand::Copy(out);
+            }
             let a_p = self.any_tag_primitive(&tag_a);
             let b_p = self.any_tag_primitive(&tag_b);
             let prims = self.rvalue_temp(
@@ -360,6 +367,8 @@ impl FnLower<'_, '_> {
             let (conv_bb, no_bb) = (self.new_block(), self.new_block());
             self.branch(prims, conv_bb, no_bb);
             self.switch_to(conv_bb);
+            // A string compared with a number or a boolean: its `ToNumber` entry (`any_entries`).
+            self.cx.note_any_number();
             let r = self.any_numbers_equal(&da, &xa, &db, &xb);
             set(self, r);
             // An object and a boolean, number or string: the object's `ToPrimitive` compared

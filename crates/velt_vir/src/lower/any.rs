@@ -24,7 +24,7 @@
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::glue::{Glue, VtableKey};
-use super::rt::Rt;
+use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::{cint, Cx, FnLower, Work};
 use crate::vir::{
     self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG,
@@ -175,10 +175,17 @@ impl Cx<'_> {
                 Const::Func(self.func(Work::Glue(Glue::AnyHash, ty))),
             ),
         ];
+        // A string's entry is std's `Number(s)` (about 9,000 lines of IR with the number
+        // parsing it reaches), so it is made, like other types' entries, only in a program that
+        // may convert a string held as `any` to a number (`Boxing::any_number`, noted by
+        // `any_to_number` and by loose `==` of primitives, any_eq.rs). The other readers of
+        // `SLOT_NUMBER` (any_exact.rs, `any_numeric_body`, `any_key_number`, `===` of two
+        // numbers) call it only on a value tagged as a number. Booleans' and numbers' entries
+        // are a few instructions.
         if self.boxing.any_number
             || matches!(
                 self.raw_kind(ty),
-                TyKind::Bool | TyKind::Int(_) | TyKind::Float(_) | TyKind::Str
+                TyKind::Bool | TyKind::Int(_) | TyKind::Float(_)
             )
         {
             e.push((
@@ -289,10 +296,10 @@ impl FnLower<'_, '_> {
         let v = Operand::Copy(p.clone());
         let r = match self.cx.kind(ty) {
             TyKind::Str => {
-                let out = Place::local(self.temp(Ty::F64));
                 let a = self.addr(p);
-                self.call_rt(Rt::StrToNumber, vec![a], Some(out.clone()));
-                Operand::Copy(out)
+                hooks::str_to_number(self, Construct::DynamicNumber, ty::Str::arg(a))
+                    .emit(self)
+                    .op()
             }
             TyKind::Bool => {
                 let n = self.rvalue_temp(Ty::U8, Rvalue::Cast(v, Ty::U8));

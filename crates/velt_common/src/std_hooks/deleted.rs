@@ -30,6 +30,12 @@ pub const DELETED: &[&str] = &[
     // std/lang/hooks/str_key.velt).
     "velt_rt_str_eq",
     "velt_rt_str_hash",
+    // #2196: `Number(s)` of a string held as `any` (the `str_to_number` hook,
+    // std/lang/hooks/string_number.velt), and deep equality's cycle guard (the `deep_eq_enter` and
+    // `deep_eq_leave` hooks, std/lang/hooks/deep_eq.velt).
+    "velt_rt_str_to_number",
+    "velt_rt_deep_eq_enter",
+    "velt_rt_deep_eq_leave",
     // #2196: standard input (std/process/stdin_buffer.velt over `#stdin-sys`), which only std
     // called.
     "velt_rt_stdin_read_line_sync",
