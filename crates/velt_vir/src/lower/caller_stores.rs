@@ -710,6 +710,11 @@ impl FnLower<'_, '_> {
                 self.goto(done);
                 self.switch_to(done);
             }
+            // An option of a boxed array (`out.pop()` of an `xs[][]`): the array, when there
+            // is one (`hand_boxed` tests for null). Handed nothing, the lock-set objects in it
+            // stayed counted by the counts outside read mode, and a keep storing it back
+            // counted them once more (`out.unshift(out.pop()!)` leaked them, #3126).
+            TyKind::Option(e, _) if self.cx.ty(ty) == Ty::Ptr => self.hand_boxed(p, e),
             _ if self.inline_parts(ty) => {
                 let tys = self.cx.part_types(ty);
                 for (i, t) in tys.into_iter().enumerate() {
