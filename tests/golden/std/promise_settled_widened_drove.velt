@@ -1,0 +1,64 @@
+// check: no leaks
+// A promise that drove a copied lazy shared promise to its settling, and lives on after the hub
+// of that promise is gone (#3126): the call that owned the array and its copy returned, and the
+// driver then waits on sleeps, suspended with exactly the references a driver whose drive is
+// dead with it would have. Its note of the hub goes with the drive's end
+// (std/lang/hooks/sched_share_drive.velt `done`), so nothing reads the freed hub.
+class Boom extends Error {}
+
+async function soonL(n: number): Promise<number> {
+  await sleep(1);
+  return n;
+}
+
+async function take(i: number): Promise<number> throws Boom {
+  const ps: Promise<number, Boom>[] = [soonL(i)];
+  const c = ps.slice();
+  return await c[0];
+}
+
+async function drv(i: number): Promise<number> throws Boom {
+  const v = await take(i);
+  await sleep(2);
+  await sleep(2);
+  return v;
+}
+
+async function direct(i: number): Promise<number> throws Boom {
+  const ps: Promise<number, Boom>[] = [soonL(i)];
+  const c = ps.slice();
+  return await c[0];
+}
+
+async function after(i: number): Promise<number> throws Boom {
+  const v = await direct(i);
+  await sleep(2);
+  await sleep(2);
+  return v;
+}
+
+async function group(i: number): Promise<number> throws Boom {
+  const a = drv(i);
+  const b = after(i);
+  await sleep(1);
+  return (await a) + (await b);
+}
+
+async function main(): Promise<void> {
+  const ks: Promise<number, Boom>[] = [];
+  for (let i = 0; i < 20; i++) {
+    ks.push(group(i));
+  }
+  let t = 0;
+  for (let i = 0; i < 20; i++) {
+    t += await spawn(group(i));
+  }
+  for (const k of ks) {
+    t += await k;
+  }
+  console.log("t", t);
+}
+
+await main();
+// timing: the sleeps order the drive's end before the hub's drop and the driver's later waits,
+// which is what the test checks.
