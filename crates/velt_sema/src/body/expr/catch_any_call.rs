@@ -13,30 +13,40 @@ use velt_syntax::ast;
 
 use crate::body::FnCx;
 use crate::defs::ThrowSrc;
+use crate::hir::TyId;
 
 impl FnCx<'_, '_> {
-    /// The throw sources the type of the `catch` (`pat`, `blk`) of a `try` that throws `srcs`
-    /// is made of: `srcs`, or, where a body that uses the variable reports with the calls
-    /// through `any` in it, `srcs` without them (module docs).
-    pub(crate) fn any_call_catch_srcs(
+    /// The type of the variable of the `catch` (`pat`, `blk`) of a `try` that throws `srcs`,
+    /// when it keeps the type it had without the calls through `any` (module docs): its body
+    /// uses the variable and reports with them. The `catch` is recorded
+    /// (`FnSites::kept_catches`), with the check of its type against the final inference.
+    pub(crate) fn any_call_kept_catch(
         &mut self,
         srcs: &[ThrowSrc],
         pat: Option<&ast::Pattern>,
         blk: &ast::Block,
         span: Span,
-    ) -> Vec<ThrowSrc> {
-        let calls = |s: &ThrowSrc| matches!(s, ThrowSrc::AnyCall(_));
+    ) -> Option<TyId> {
         let name = match pat.map(|p| &p.kind) {
             Some(ast::PatternKind::Ident(n)) => n.name.as_str(),
-            _ => return srcs.to_vec(),
+            _ => return None,
         };
-        if !srcs.iter().any(calls) || !super::catch_any::used(blk, name) {
-            return srcs.to_vec();
+        if !self.cx.fn_sites.any_calls || !super::catch_any::used(blk, name) {
+            return None;
         }
-        let without: Vec<ThrowSrc> = srcs.iter().filter(|s| !calls(s)).cloned().collect();
+        let any = self.cx.any_type()?;
         let with = crate::throws::srcs_now(self.cx, srcs);
-        if with == crate::throws::srcs_now(self.cx, &without) {
-            return srcs.to_vec();
+        if with.is_none_or(|t| t != any && !self.cx.error_members(t).contains(&any)) {
+            return None;
+        }
+        // What `srcs` throw with the calls through `any` counting as nothing (the bodies they
+        // reach were checked for `with`).
+        self.cx.fn_sites.any_now.without = true;
+        let without = crate::throws::srcs_now(self.cx, srcs);
+        self.cx.fn_sites.any_now.without = false;
+        let without = self.cx.assume_vars_known(without);
+        if without == with || without.is_some_and(|t| self.cx.error_members(t).contains(&any)) {
+            return None;
         }
         let ety = with.map_or(self.cx.ty.never, |t| {
             self.cx.assume_vars_known(Some(t)).unwrap_or(t)
@@ -54,13 +64,18 @@ impl FnCx<'_, '_> {
                 fits
             }
         };
-        match fits {
-            true => srcs.to_vec(),
-            false => {
-                crate::timings::mark("mark: any_calls catch kept as before");
-                without
-            }
+        if fits {
+            return None;
         }
+        crate::timings::mark("mark: any_calls catch kept as before");
+        self.cx.fn_sites.kept_catches.insert(span);
+        self.cx.throw_checks.push(crate::throws::ThrowCheck {
+            srcs: srcs.to_vec(),
+            observed: without,
+            exact: false,
+            span,
+        });
+        Some(without.unwrap_or(self.cx.ty.never))
     }
 
     /// Does the `catch` body `blk` check without a diagnostic with a variable of type `ety`? A
@@ -70,7 +85,7 @@ impl FnCx<'_, '_> {
         srcs: &[ThrowSrc],
         pat: Option<&ast::Pattern>,
         blk: &ast::Block,
-        ety: crate::hir::TyId,
+        ety: TyId,
         span: Span,
     ) -> bool {
         let mark = crate::body::recheck::Mark::here(self.cx);
