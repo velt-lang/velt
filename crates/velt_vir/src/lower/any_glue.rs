@@ -357,6 +357,7 @@ impl FnLower<'_, '_> {
         match self.cx.kind(ty) {
             TyKind::Tuple(es) => self.any_tuple_get(key, &outp, es.len()),
             TyKind::Array(_) | TyKind::Str => {
+                self.array_index_key(data, key, &outp, ty);
                 let next = self.on_key(key, "length");
                 let vp = self.any_value_place(data, ty);
                 let n = match self.cx.kind(ty) {
