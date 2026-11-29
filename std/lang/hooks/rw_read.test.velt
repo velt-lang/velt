@@ -4,12 +4,7 @@
 // hold it, threads that contend, and read mode's counts.
 import { describe, expect, it } from "velt/test";
 import { Ptr, export as cExport } from "velt/ffi";
-import {
-  addressAtomicLoad,
-  addressAtomicStore,
-  exportedAddress,
-  rawFree,
-} from "velt/lang/intrinsics";
+import { addressAtomicLoad, addressAtomicStore, exportedAddress } from "velt/lang/intrinsics";
 import { nameBiased, rwRead, rwReadUnlock, MUTEX, W_STATE, WORDS } from "velt/lang/hooks/rw_read";
 import { ONE_READER, WRITER } from "velt/lang/hooks/rw_lock";
 import { rwWrite, rwWriteUnlock } from "velt/lang/hooks/rw_write";
@@ -253,10 +248,8 @@ function nestedDrop(slot: Ptr<u8> | null): void {
   if (mr.ld(at) !== c) {
     mr.st(n + 16, mr.ld(n + 16) + 1);
   }
-  // SAFETY: `c` is the test's word, `word` made it with `rawAlloc(8)`, and nothing else holds it.
-  unsafe {
-    rawFree(c, 8);
-  }
+  // `c` is the test's word: `word` made it from the C library, and nothing else holds it.
+  mr.lastingRelease(c);
 }
 
 function word(v: u64): usize {
