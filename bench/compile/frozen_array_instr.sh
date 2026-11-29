@@ -4,8 +4,9 @@
 # hello and a generated 10,000-line application (scale/app.py); and what `--release` programs
 # execute for a loop of array writes (`xs[i] = v`, `push`, `pop`, `xs.length = n`) of a type
 # the program freezes (`frozen`: each write tests the array's frozen mark) and of one it doesn't
-# (`plain`, the same loop without the `Object.freeze`, which a base compiler builds too). Linux
-# only (valgrind).
+# (`plain`, the same loop without the `Object.freeze`, which a base compiler builds too;
+# `boxed`, the same with `number[]` counted because the program shares one, which is what the
+# frozen program's arrays are: the frozen row's own baseline). Linux only (valgrind).
 #
 #   bench/compile/frozen_array_instr.sh BASE_TREE HEAD_TREE [WORK]
 #
@@ -19,10 +20,11 @@ mkdir -p "$work"
 here=$(cd "$(dirname "$0")" && pwd)
 printf 'console.log("hello");\n' > "$work/hello.velt"
 python3 "$here/scale/app.py" 10000 "$work/app10k" > /dev/null
-loop() { # <freeze: 1|0>
+loop() { # <freeze: 1, share: 2, neither: 0>
   cat <<EOF
 const table: number[] = [1, 2, 3];
 $([ "$1" = 1 ] && echo 'Object.freeze(table);')
+$([ "$1" = 2 ] && echo 'const shared = { a: table, b: table };')
 function fill(xs: number[], n: number): number {
   let s = 0;
   for (let r = 0; r < 200; r++) {
@@ -44,6 +46,7 @@ console.log(fill(xs, 5000), table.length, Object.isFrozen(table));
 EOF
 }
 loop 1 > "$work/frozen.velt"
+loop 2 > "$work/boxed.velt"
 loop 0 > "$work/plain.velt"
 grind() { # <command...>: instructions of the command
   valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null "$@" 2>&1 >/dev/null |
@@ -70,6 +73,6 @@ for spec in hello::hello.velt:check hello::hello.velt:vir app10k:app10k:main.vel
   row "$name" "$mode" "$(compile "$base" "$work/$dir" "$mode" "$file")" \
     "$(compile "$head" "$work/$dir" "$mode" "$file")"
 done
-for name in plain frozen; do
+for name in plain boxed frozen; do
   row "$name" run "$(run "$base" "$name.velt")" "$(run "$head" "$name.velt")"
 done

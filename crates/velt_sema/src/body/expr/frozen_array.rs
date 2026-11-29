@@ -182,9 +182,12 @@ impl FnCx<'_, '_> {
             ty::F64::of(b),
             ty::F64::of(c),
         );
-        let then =
-            hooks::frozen_array_write(name, args.0, args.1, args.2, args.3, ty::F64::of(one))
-                .emit(self, unit, span);
+        // An element or `length` store always fails on a frozen array: a call that never
+        // returns, so the test stays out of a loop of stores (velt_codegen_llvm `tbaa.rs`).
+        let never = self.cx.ty.never;
+        let fail = hooks::frozen_array_fail(name, args.0, args.1, args.2, args.3, ty::F64::of(one))
+            .emit(self, never, span);
+        let then = self.coerce(fail, unit);
         let kind = H::If {
             cond: Box::new(cond),
             then: Box::new(then),

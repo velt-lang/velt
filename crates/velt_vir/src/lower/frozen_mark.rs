@@ -36,8 +36,7 @@ impl super::Cx<'_> {
         if self.boxing.frozen_arrays.is_empty() {
             return false;
         }
-        let t = self.ph_rep(t);
-        self.boxing.frozen_arrays.contains(&t) && self.boxed(t)
+        self.boxing.frozen_arrays.contains(&self.ph_rep(t)) && self.boxed(t)
     }
 }
 
@@ -50,9 +49,12 @@ impl FnLower<'_, '_> {
             let r = self.cx.ph_rep(t);
             self.cx.facts.frozen_arrays.insert(r);
         }
-        let v = self.expr(a);
+        // The value is moved in and handed back owned, so a result nothing takes (the
+        // statement `Object.freeze(x);` of an `x` not used again) is dropped with the
+        // statement's temporaries.
+        let v = self.consume(a);
         if self.dead() || !self.cx.freezable(t) || !self.cx.counted(t) {
-            return v;
+            return self.own_value(v, t);
         }
         // A boxed object type's value is the pointer to its payload.
         let v = self.rvalue_temp(Ty::Ptr, Rvalue::Use(v));
@@ -67,7 +69,7 @@ impl FnLower<'_, '_> {
             ),
         );
         self.assign(c, Rvalue::Use(n));
-        v
+        self.own_value(v, t)
     }
 
     /// `Object.isFrozen(v)` of an object type's value (`Intrinsic::IsFrozen`): its mark, or
