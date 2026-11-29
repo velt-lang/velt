@@ -460,6 +460,10 @@ pub enum Intrinsic {
     /// std only: `slotSizeOfFirst() -> usize`, behind std's `slotSize<T>()`: the size of the
     /// enclosing instance's first type argument (std/lang/intrinsics/slot.velt). Additive.
     SlotSize,
+    /// std only: `frameAddress() -> usize`: an address in the calling function's own stack frame
+    /// (of a local the call takes for it), for std's checks of how much of the thread's stack is
+    /// left (std/lang/stack). Lowered to the address of a fresh local; no runtime call. Additive.
+    FrameAddress,
     /// std only: `slotPut<T>(at: usize, value: T)`: `value` moved to `*(T*)at`, transferred as a
     /// channel send's value is. Additive.
     SlotPut,
