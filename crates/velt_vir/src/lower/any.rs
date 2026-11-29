@@ -25,7 +25,6 @@ use velt_sema::hir::{self, TyId, TyKind};
 
 use super::glue::{Glue, VtableKey};
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
-use super::rt::Rt;
 use super::{cint, Cx, FnLower, Work};
 use crate::vir::{
     self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG,
