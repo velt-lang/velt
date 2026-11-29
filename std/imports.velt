@@ -51,6 +51,16 @@ export const imports: Imports = {
     win32: "./lang/hooks/reactor_afd.velt",
     default: "./lang/hooks/reactor_none.velt",
   },
+  /**
+   * A thread's sleep on a word of memory, and its wake, for a `Mutex`'s slow path
+   * (std/lang/hooks/mutex_slow.velt), which native programs alone reach.
+   */
+  "#word-wait": {
+    darwin: "./lang/hooks/word_wait_darwin.velt",
+    linux: "./lang/hooks/word_wait_linux.velt",
+    win32: "./lang/hooks/word_wait_win32.velt",
+    default: "./lang/hooks/word_wait_none.velt",
+  },
   // The two OS calls the executor in Velt's core makes whatever its reactor (std/lang/hooks/
   // sched_mem.velt, sched_io_wait.velt): `sched_yield` and `clock_gettime`, or on Windows
   // `SwitchToThread` and the performance counter.
@@ -183,20 +193,26 @@ export const imports: Imports = {
   // (WebAssembly) none, `ENOTSUP`.
   "#net-udp": { "std-scheduler": "./net/udp/udp_sched.velt", default: "./net/udp/rt.velt" },
   "#net-dns": { "std-scheduler": "./net/dns/rt_sched.velt", default: "./net/dns/rt.velt" },
-  // velt/fs's and velt/process's runtime functions: the runtime's (std/fs/rt.velt, std/process/
-  // rt.velt), or, compiled with the executor in Velt (`VELT_SCHEDULER=std`), the same names with
-  // whole-file operations and standard input read on its blocking pool (std/lang/hooks/
-  // sched_blocking.velt); the runtime's are WebAssembly's.
+  /**
+   * velt/fs's and velt/process's runtime functions: the runtime's (std/fs/rt.velt, std/process/
+   * rt.velt), or, compiled with the executor in Velt (`VELT_SCHEDULER=std`), the same names with
+   * whole-file operations and standard input read on its blocking pool (std/lang/hooks/
+   * sched_blocking.velt); the runtime's are WebAssembly's.
+   */
   "#fs-rt": { "std-scheduler": "./fs/rt_sched.velt", default: "./fs/rt.velt" },
-  // `readAt`'s read off the calling task's thread: on the executor's blocking pool in a native
-  // program; on the calling thread elsewhere, where there are no file descriptors to read.
+  /**
+   * `readAt`'s read off the calling task's thread: on the executor's blocking pool in a native
+   * program; on the calling thread elsewhere, where there are no file descriptors to read.
+   */
   "#fs-read-at": {
     "std-scheduler": "./fs/fd/read_at_sched.velt",
     default: "./fs/fd/read_at_inline.velt",
   },
   "#process-rt": { "std-scheduler": "./process/rt_sched.velt", default: "./process/rt.velt" },
-  // A thread lock on an 8-byte word (standard input's buffer): std's inline one on native
-  // targets, the runtime's elsewhere (wasm's runtime keeps its own `Mutex` lock).
+  /**
+   * A thread lock on an 8-byte word (standard input's buffer): std's inline one on native
+   * targets, the runtime's elsewhere (wasm's runtime keeps its own `Mutex` lock).
+   */
   "#thread-lock": { native: "./lang/hooks/mutex.velt", default: "./process/thread_lock_rt.velt" },
   /** `HostRef`'s release and clone: nothing natively (no JS host); wasm's runtime elsewhere. */
   "#host-rt": { native: "./host/rt_native.velt", default: "./host/rt.velt" },
