@@ -263,8 +263,6 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
             "mark: any_calls checked again (a type committed without)"
         } else if s.grew {
             "mark: any_calls checked again (another round anyway)"
-        } else if s.use_vars && !s.vars.is_empty() {
-            "mark: any_calls checked again (error-set variables)"
         } else if cx.units {
             "mark: any_calls checked again (by units)"
         } else {
@@ -278,26 +276,26 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
     true
 }
 
-/// What the checks after inference change, saved before them when the check may go on with
-/// the flag ([`note`]): they run again from it.
+/// What inference and the checks after it change, saved before them when the check may go on
+/// with the flag ([`note`]): they run again from it. The sites hold what the error-set
+/// variables were solved to (`throws::vars`) and what the checks found for the next check.
 pub(super) struct Before {
     diags: usize,
     throw_checks: Vec<super::ThrowCheck>,
     impl_checks: Vec<super::ThrowCheck>,
     iface_generators: Vec<(hir::DefId, String)>,
-    found: super::FnTypeSeeds,
-    structural: Vec<(TyId, Vec<Span>, Vec<super::fn_types::Portable>)>,
+    sites: Box<super::FnSites>,
 }
 
 impl Before {
-    /// The state before the checks, when [`note`] may go on with the flag: the program calls
+    /// The state before inference, when [`note`] may go on with the flag: the program calls
     /// through `any` in user code, no type committed while bodies were checked counted them
-    /// as nothing, and the check has no error-set variables, which the checks solve.
+    /// as nothing, and it is checked as a whole (not by units, whose finished units hold
+    /// error types inference raises: `units::raised`).
     pub(super) fn save(cx: &Ctx) -> Option<Before> {
         let s = &cx.fn_sites;
         let plain = !s.seeds.any_calls_off && !s.seeds.any_calls_throw && !s.any_now.flagged;
-        let vars = s.use_vars && !s.vars.is_empty();
-        if !plain || !s.any_calls || s.any_now.dead || s.grew || vars || cx.units {
+        if !plain || !s.any_calls || s.any_now.dead || s.grew || cx.units {
             return None;
         }
         Some(Before {
@@ -305,23 +303,22 @@ impl Before {
             throw_checks: cx.throw_checks.clone(),
             impl_checks: cx.object_impls.throw_checks.clone(),
             iface_generators: cx.iface_generators.clone(),
-            found: s.found.clone(),
-            structural: s.structural.clone(),
+            sites: Box::new(s.clone()),
         })
     }
 
-    /// Back to the state saved, keeping where the checks without the flag reported and the
-    /// flag found (`base_reported`, `any_calls_throw`).
+    /// Back to the state saved, keeping where the checks without the flag reported, and with
+    /// the flag (`base_reported`, `any_calls_throw`, `AnyNow::flagged`).
     pub(super) fn restore(self, cx: &mut Ctx) {
         cx.diags.truncate(self.diags);
         cx.throw_checks = self.throw_checks;
         cx.object_impls.throw_checks = self.impl_checks;
         cx.iface_generators = self.iface_generators;
         let reported = std::mem::take(&mut cx.fn_sites.found.base_reported);
-        cx.fn_sites.found = self.found;
+        cx.fn_sites = *self.sites;
         cx.fn_sites.found.base_reported = reported;
         cx.fn_sites.found.any_calls_throw = true;
-        cx.fn_sites.structural = self.structural;
+        cx.fn_sites.any_now.flagged = true;
     }
 }
 

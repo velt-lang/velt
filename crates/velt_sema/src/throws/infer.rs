@@ -20,11 +20,11 @@ pub(crate) fn infer_all(cx: &mut Ctx) {
     // nothing; what inference and its checks ask later counts as the result does.
     let dead = cx.fn_sites.any_now.dead;
     loop {
-        let groups = settle(cx, &fns);
         // A program found to convert a throwing function to `any` goes on with the flag when
         // no committed type counted the calls through `any` as nothing (`any_calls::note`):
-        // the inference and the checks run again with them, from the state before the checks.
+        // inference and its checks run again with them, from the state before inference.
         let saved = super::any_calls::Before::save(cx);
+        let groups = settle(cx, &fns);
         super::checks::check_all(cx, &fns, &groups);
         let again = super::any_calls::note(cx, dead, saved.is_some());
         match saved {
