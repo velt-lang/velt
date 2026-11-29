@@ -3,8 +3,8 @@
 //! reads it. In the round that knows the array types the program freezes
 //! (`Ctx::frozen_array_checked`), each write of one tests the mark first and calls std's
 //! `frozenArrayWrite` / `frozenArrayFail` (std/lang/hooks/frozen.velt), which throw the
-//! `TypeError` of the first write Node's algorithm makes, after the write's operands are
-//! evaluated, as in Node:
+//! `TypeError` of the first write Node's algorithm makes (a runtime fault that a `catch` of the
+//! same function takes: `catch_any.rs`), after the write's operands are evaluated, as in Node:
 //!
 //! | write | test |
 //! |---|---|
@@ -189,7 +189,7 @@ impl FnCx<'_, '_> {
         // returns, so the test stays out of a loop of stores (velt_codegen_llvm `tbaa.rs`).
         let never = self.cx.ty.never;
         let fail = hooks::frozen_array_fail(name, args.0, args.1, args.2, args.3, ty::F64::of(one))
-            .emit(self, never, span);
+            .emit_fault(self, never, span);
         let then = self.coerce(fail, unit);
         let kind = H::If {
             cond: Box::new(cond),
@@ -346,7 +346,7 @@ impl FnCx<'_, '_> {
                     nums.3,
                     ty::F64::of(argc),
                 )
-                .emit(self, unit, span);
+                .emit_fault(self, unit, span);
                 lets.push(hir::Stmt {
                     kind: hir::StmtKind::Expr(check),
                     span,
@@ -371,7 +371,7 @@ impl FnCx<'_, '_> {
                     nums.3,
                     ty::F64::of(argc),
                 )
-                .emit(self, never, span);
+                .emit_fault(self, never, span);
                 self.coerce(fail, ret)
             }
         };

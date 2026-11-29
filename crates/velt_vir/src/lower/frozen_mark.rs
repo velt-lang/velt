@@ -8,9 +8,14 @@
 //! `Object.freeze` is given a value of (#3513) is one too (`Boxing::frozen_arrays`): counted from
 //! the next lowering pass on, its box's count word carrying the mark.
 
-use super::{cint, FnLower};
+use super::{cint, FnLower, ScopeKind};
 use crate::vir::{BinOp, Operand, Rvalue, Ty};
 use velt_sema::hir::{self, TyId, TyKind};
+
+/// The start of the names of std/lang/hooks/frozen.velt's functions, the errors of a write to a
+/// frozen value: a call of one from the program's code is a [`FnLower::frozen_fault`] (the
+/// hooks' own calls of each other are ordinary).
+pub(super) const FROZEN_HOOKS: &str = concat!(velt_common::std_dir!(lang_hooks), "frozen::");
 
 /// The frozen bit of a counted object's count word.
 pub(super) const FROZEN: i128 = 1 << 60;
@@ -115,6 +120,21 @@ impl FnLower<'_, '_> {
         self.assign(c, Rvalue::Use(m));
         self.goto(join);
         self.switch_to(join);
+    }
+
+    /// The call `call` makes of an error of a write to a frozen value (std/lang/hooks/frozen.velt;
+    /// #3513). It is a runtime fault outside the typed throw sets, the way a call through
+    /// `any` of a value that is no function is (any_not_fn.rs, #3967). Its `TypeError` goes to
+    /// the innermost `catch` of this function when that `catch` takes one. Anywhere else it ends
+    /// the process with Node's `Uncaught TypeError: …` report: it never leaves the function.
+    pub(super) fn frozen_fault(&mut self, call: impl FnOnce(&mut Self) -> Operand) -> Operand {
+        if self.routes_type_error() {
+            return call(self);
+        }
+        self.push_scope(ScopeKind::Uncaught);
+        let v = call(self);
+        self.scopes.pop();
+        v
     }
 
     /// The frozen bit of the counted object `from`, copied onto `to` (the transfer glue's copy of

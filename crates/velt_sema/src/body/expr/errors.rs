@@ -38,16 +38,26 @@ impl FnCx<'_, '_> {
         self.f.tries.push(vec![]);
         let catches = u32::from(catch.is_some());
         self.f.catch_depth += catches;
-        let any_calls = self.f.any_calls;
+        let (any_calls, faults) = (self.f.any_calls, self.f.frozen_faults);
         let (outer, before) = (self.f.locals.len(), self.narrow_state());
         let b = self.block(body);
         // A member read may meet a view of a nothing (`null!` in a `Foo` slot), whose
         // `TypeError` lowering throws to this `catch` as it does for a call through `any`.
-        let calls_any = self.f.any_calls != any_calls || super::catch_any::reads_member(body);
-        let calls_any = match calls_any {
+        let called_any = self.f.any_calls != any_calls;
+        let calls_any = called_any || super::catch_any::reads_member(body);
+        // A write of a frozen value raises its `TypeError` the same way (`emit_fault`); the
+        // writes it guards (a member's or an element's) don't make the `try` any less plain.
+        let faulted = self.f.frozen_faults != faults;
+        let fault_defs = (faulted && !called_any).then(|| self.frozen_fault_defs());
+        let calls_any = match calls_any || faulted {
             false => super::catch_any::AnyTry::No,
             true if before == self.narrow_state()
-                && super::catch_any::plain_try(&b, outer, self.cx.ty.never) =>
+                && super::catch_any::plain_try(
+                    &b,
+                    outer,
+                    self.cx.ty.never,
+                    fault_defs.as_deref(),
+                ) =>
             {
                 super::catch_any::AnyTry::Plain
             }

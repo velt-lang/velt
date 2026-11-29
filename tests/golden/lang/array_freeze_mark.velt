@@ -1,261 +1,441 @@
 // check: no leaks
 // `Object.freeze(xs)` of an array (#3513): the array gets a frozen mark, `Object.isFrozen` reads
 // it, and each write of a frozen array throws the `TypeError` of the first write Node's algorithm
-// makes, which `try` catches; where that algorithm writes nothing, nothing happens. Arrays of
-// the same type that are not frozen are written as before.
-type Write = [string, number[], (a: number[]) => void];
+// makes, which a `try` in the same function catches; where that algorithm writes nothing,
+// nothing happens. Arrays of the same type that are not frozen are written as before.
+type Write = [string, number[], (a: number[]) => Error | null];
 
 const writes: Write[] = [
   [
     "a[0] = 9",
     [1, 2, 3],
     (a) => {
-      a[0] = 9;
+      try {
+        a[0] = 9;
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "a[5] = 9",
     [1, 2, 3],
     (a) => {
-      a[5] = 9;
+      try {
+        a[5] = 9;
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "a[0] += 1",
     [1, 2, 3],
     (a) => {
-      a[0] += 1;
+      try {
+        a[0] += 1;
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "a[1]++",
     [1, 2, 3],
     (a) => {
-      a[1]++;
+      try {
+        a[1]++;
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "a.length = 0",
     [1, 2, 3],
     (a) => {
-      a.length = 0;
+      try {
+        a.length = 0;
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "push(4)",
     [1, 2, 3],
     (a) => {
-      a.push(4);
+      try {
+        a.push(4);
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "push()",
     [1, 2, 3],
     (a) => {
-      a.push();
+      try {
+        a.push();
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "pop()",
     [1, 2, 3],
     (a) => {
-      a.pop();
+      try {
+        a.pop();
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "pop() of []",
     [],
     (a) => {
-      a.pop();
+      try {
+        a.pop();
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "shift()",
     [1, 2, 3],
     (a) => {
-      a.shift();
+      try {
+        a.shift();
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "shift() of [5]",
     [5],
     (a) => {
-      a.shift();
+      try {
+        a.shift();
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "unshift(0)",
     [1, 2, 3],
     (a) => {
-      a.unshift(0);
+      try {
+        a.unshift(0);
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "unshift()",
     [1, 2],
     (a) => {
-      a.unshift();
+      try {
+        a.unshift();
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "unshift(1, 2) of []",
     [],
     (a) => {
-      a.unshift(1, 2);
+      try {
+        a.unshift(1, 2);
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "splice(0, 1)",
     [1, 2, 3],
     (a) => {
-      a.splice(0, 1);
+      try {
+        a.splice(0, 1);
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "splice(0, 0)",
     [1, 2, 3],
     (a) => {
-      a.splice(0, 0);
+      try {
+        a.splice(0, 0);
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "splice(1, 0, 9)",
     [1, 2],
     (a) => {
-      a.splice(1, 0, 9);
+      try {
+        a.splice(1, 0, 9);
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "splice(2, 0, 9)",
     [1, 2],
     (a) => {
-      a.splice(2, 0, 9);
+      try {
+        a.splice(2, 0, 9);
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "splice(2, 1)",
     [1, 2, 3],
     (a) => {
-      a.splice(2, 1);
+      try {
+        a.splice(2, 1);
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "splice(0, 1, 9)",
     [1, 2, 3],
     (a) => {
-      a.splice(0, 1, 9);
+      try {
+        a.splice(0, 1, 9);
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "splice(0, 2, 9)",
     [1, 2, 3],
     (a) => {
-      a.splice(0, 2, 9);
+      try {
+        a.splice(0, 2, 9);
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "splice(1, 1, 8, 9)",
     [1, 2, 3],
     (a) => {
-      a.splice(1, 1, 8, 9);
+      try {
+        a.splice(1, 1, 8, 9);
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "splice(1)",
     [1, 2, 3],
     (a) => {
-      a.splice(1);
+      try {
+        a.splice(1);
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "splice(-1, 1)",
     [1, 2, 3],
     (a) => {
-      a.splice(-1, 1);
+      try {
+        a.splice(-1, 1);
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "sort()",
     [3, 1, 2],
     (a) => {
-      a.sort();
+      try {
+        a.sort();
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "sort() of [5]",
     [5],
     (a) => {
-      a.sort();
+      try {
+        a.sort();
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "reverse()",
     [1, 2],
     (a) => {
-      a.reverse();
+      try {
+        a.reverse();
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "reverse() of [5]",
     [5],
     (a) => {
-      a.reverse();
+      try {
+        a.reverse();
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "fill(0)",
     [1, 2, 3],
     (a) => {
-      a.fill(0);
+      try {
+        a.fill(0);
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "fill(0, 1)",
     [1, 2],
     (a) => {
-      a.fill(0, 1);
+      try {
+        a.fill(0, 1);
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "fill(0, 2)",
     [1, 2],
     (a) => {
-      a.fill(0, 2);
+      try {
+        a.fill(0, 2);
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "fill(0, -1)",
     [1, 2, 3],
     (a) => {
-      a.fill(0, -1);
+      try {
+        a.fill(0, -1);
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "copyWithin(0, 1)",
     [1, 2, 3],
     (a) => {
-      a.copyWithin(0, 1);
+      try {
+        a.copyWithin(0, 1);
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "copyWithin(0, 2)",
     [1, 2],
     (a) => {
-      a.copyWithin(0, 2);
+      try {
+        a.copyWithin(0, 2);
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "copyWithin(1, 0)",
     [1, 2, 3],
     (a) => {
-      a.copyWithin(1, 0);
+      try {
+        a.copyWithin(1, 0);
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
   [
     "copyWithin(2, 0, 1)",
     [1, 2, 3, 4],
     (a) => {
-      a.copyWithin(2, 0, 1);
+      try {
+        a.copyWithin(2, 0, 1);
+      } catch (e) {
+        return e as Error;
+      }
+      return null;
     },
   ],
 ];
@@ -263,11 +443,11 @@ const writes: Write[] = [
 for (const [what, init, write] of writes) {
   const a = init.slice();
   Object.freeze(a);
-  try {
-    write(a);
+  const e = write(a);
+  if (e === null) {
     console.log(what, "writes nothing", JSON.stringify(a));
-  } catch (e) {
-    console.log(what, e instanceof TypeError, (e as Error).message, JSON.stringify(a));
+  } else {
+    console.log(what, e instanceof TypeError, e.message, JSON.stringify(a));
   }
 }
 
@@ -308,14 +488,16 @@ try {
 } catch (e) {
   console.log((e as Error).message);
 }
-let compared = 0;
+// (The `catch` reads only `const`s, as for a call through `any`: lang/any_not_fn_catch.)
+const compared = { n: 0 };
+const byValue = (a: number, b: number): number => {
+  compared.n++;
+  return a - b;
+};
 try {
-  xs.sort((a, b) => {
-    compared++;
-    return a - b;
-  });
+  xs.sort(byValue);
 } catch (e) {
-  console.log(compared > 0, (e as Error).message);
+  console.log(compared.n > 0, (e as Error).message);
 }
 try {
   console.log(xs.reverse().join(","));
@@ -327,39 +509,43 @@ console.log(JSON.stringify(xs), Object.isFrozen(xs), xs.includes(2), xs.indexOf(
 // A field, a parameter and a generic function: the same mark.
 class Bag {
   items: string[] = ["a"];
+  // (A `try` that moves a variable declared outside it, here `s`, needs a `catch` that ends
+  // with `return` or `throw`, as for a call through `any`.)
   add(s: string): void {
-    this.items.push(s);
+    try {
+      this.items.push(s);
+    } catch (e) {
+      console.log("field", (e as Error).message);
+      return;
+    }
   }
 }
 
 const bag = new Bag();
 bag.add("b");
 Object.freeze(bag.items);
-try {
-  bag.add("c");
-} catch (e) {
-  console.log("field", (e as Error).message);
-}
+bag.add("c");
 
 function fill(ys: string[], v: string): void {
-  ys.fill(v);
+  try {
+    ys.fill(v);
+  } catch (e) {
+    console.log("parameter", (e as Error).message);
+  }
 }
 
-try {
-  fill(bag.items, "q");
-} catch (e) {
-  console.log("parameter", (e as Error).message);
-}
+fill(bag.items, "q");
 
 function setFirst<T>(ys: T[], v: T): void {
-  ys[0] = v;
+  try {
+    ys[0] = v;
+  } catch (e) {
+    console.log("generic", (e as Error).message);
+    return;
+  }
 }
 
-try {
-  setFirst(bag.items, "g");
-} catch (e) {
-  console.log("generic", (e as Error).message);
-}
+setFirst(bag.items, "g");
 const nums = [1, 2];
 setFirst(nums, 5);
 console.log(JSON.stringify(bag.items), JSON.stringify(nums));

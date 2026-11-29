@@ -1,6 +1,7 @@
 // `Object.freeze(x)` of a value made before, of an object type the program writes: the object
 // gets a frozen mark, `Object.isFrozen` reads it, and a write to a frozen object's field
-// throws Node's `TypeError`, which `try` catches (#2623).
+// throws Node's `TypeError`, which a `try` in the same function catches (#2623; a caller's
+// `try` doesn't: lang/object_freeze_mark_caller).
 interface ServerAppConfig {
   name: string;
   claimedBases?: string[];
@@ -16,13 +17,8 @@ function stamp(config: ServerAppConfig): ServerAppConfig {
   return config;
 }
 
-function attempt(what: string, write: () => void): void {
-  try {
-    write();
-    console.log(what, "written");
-  } catch (e) {
-    console.log(what, e instanceof TypeError, (e as Error).message);
-  }
+function report(what: string, e: unknown): void {
+  console.log(what, e instanceof TypeError, (e as Error).message);
 }
 
 const frozen: ServerAppConfig = { name: "app", hits: 0 };
@@ -31,21 +27,36 @@ stamp(frozen);
 stamp(frozen);
 console.log(Object.isFrozen(frozen), Object.isFrozen(open), frozen.claimedBases?.length);
 
-attempt("assign", () => {
+try {
   frozen.name = "x";
-});
-attempt("compound", () => {
+  console.log("assign", "written");
+} catch (e) {
+  report("assign", e);
+}
+try {
   frozen.hits += 1;
-});
-attempt("increment", () => {
+  console.log("compound", "written");
+} catch (e) {
+  report("compound", e);
+}
+try {
   frozen.hits++;
-});
-attempt("logical", () => {
+  console.log("increment", "written");
+} catch (e) {
+  report("increment", e);
+}
+try {
   frozen.claimedBases ??= ["never"];
-});
-attempt("bracket", () => {
+  console.log("logical", "written");
+} catch (e) {
+  report("logical", e);
+}
+try {
   frozen["name"] = "y";
-});
+  console.log("bracket", "written");
+} catch (e) {
+  report("bracket", e);
+}
 // Freeze is shallow: the array a frozen object holds stays writable.
 frozen.claimedBases?.push("/api");
 open.hits += 2;
@@ -65,12 +76,16 @@ console.log(Object.isFrozen(p), Object.isFrozen(q));
 // The same object seen through another type of the same fields: the write is checked too.
 type Pair = { x: number; y: number };
 function bump(v: Pair): void {
-  v.x += 10;
+  try {
+    v.x += 10;
+  } catch (e) {
+    report("view", e);
+  }
 }
 const r: Pair = { x: 5, y: 6 };
 bump(r);
 Object.freeze(r);
-attempt("view", () => bump(r));
+bump(r);
 console.log(r.x);
 
 // Primitives are frozen; other values Velt can't freeze are not.

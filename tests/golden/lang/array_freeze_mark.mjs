@@ -1,50 +1,483 @@
 // Node twin of array_freeze_mark.velt (#3513): prints array_freeze_mark.out.
+"use strict";
 const writes = [
-    ["a[0] = 9", [1, 2, 3], (a) => { a[0] = 9; }],
-    ["a[5] = 9", [1, 2, 3], (a) => { a[5] = 9; }],
-    ["a[0] += 1", [1, 2, 3], (a) => { a[0] += 1; }],
-    ["a[1]++", [1, 2, 3], (a) => { a[1]++; }],
-    ["a.length = 0", [1, 2, 3], (a) => { a.length = 0; }],
-    ["push(4)", [1, 2, 3], (a) => { a.push(4); }],
-    ["push()", [1, 2, 3], (a) => { a.push(); }],
-    ["pop()", [1, 2, 3], (a) => { a.pop(); }],
-    ["pop() of []", [], (a) => { a.pop(); }],
-    ["shift()", [1, 2, 3], (a) => { a.shift(); }],
-    ["shift() of [5]", [5], (a) => { a.shift(); }],
-    ["unshift(0)", [1, 2, 3], (a) => { a.unshift(0); }],
-    ["unshift()", [1, 2], (a) => { a.unshift(); }],
-    ["unshift(1, 2) of []", [], (a) => { a.unshift(1, 2); }],
-    ["splice(0, 1)", [1, 2, 3], (a) => { a.splice(0, 1); }],
-    ["splice(0, 0)", [1, 2, 3], (a) => { a.splice(0, 0); }],
-    ["splice(1, 0, 9)", [1, 2], (a) => { a.splice(1, 0, 9); }],
-    ["splice(2, 0, 9)", [1, 2], (a) => { a.splice(2, 0, 9); }],
-    ["splice(2, 1)", [1, 2, 3], (a) => { a.splice(2, 1); }],
-    ["splice(0, 1, 9)", [1, 2, 3], (a) => { a.splice(0, 1, 9); }],
-    ["splice(0, 2, 9)", [1, 2, 3], (a) => { a.splice(0, 2, 9); }],
-    ["splice(1, 1, 8, 9)", [1, 2, 3], (a) => { a.splice(1, 1, 8, 9); }],
-    ["splice(1)", [1, 2, 3], (a) => { a.splice(1); }],
-    ["splice(-1, 1)", [1, 2, 3], (a) => { a.splice(-1, 1); }],
-    ["sort()", [3, 1, 2], (a) => { a.sort(); }],
-    ["sort() of [5]", [5], (a) => { a.sort(); }],
-    ["reverse()", [1, 2], (a) => { a.reverse(); }],
-    ["reverse() of [5]", [5], (a) => { a.reverse(); }],
-    ["fill(0)", [1, 2, 3], (a) => { a.fill(0); }],
-    ["fill(0, 1)", [1, 2], (a) => { a.fill(0, 1); }],
-    ["fill(0, 2)", [1, 2], (a) => { a.fill(0, 2); }],
-    ["fill(0, -1)", [1, 2, 3], (a) => { a.fill(0, -1); }],
-    ["copyWithin(0, 1)", [1, 2, 3], (a) => { a.copyWithin(0, 1); }],
-    ["copyWithin(0, 2)", [1, 2], (a) => { a.copyWithin(0, 2); }],
-    ["copyWithin(1, 0)", [1, 2, 3], (a) => { a.copyWithin(1, 0); }],
-    ["copyWithin(2, 0, 1)", [1, 2, 3, 4], (a) => { a.copyWithin(2, 0, 1); }],
+    [
+        "a[0] = 9",
+        [1, 2, 3],
+        (a) => {
+            try {
+                a[0] = 9;
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "a[5] = 9",
+        [1, 2, 3],
+        (a) => {
+            try {
+                a[5] = 9;
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "a[0] += 1",
+        [1, 2, 3],
+        (a) => {
+            try {
+                a[0] += 1;
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "a[1]++",
+        [1, 2, 3],
+        (a) => {
+            try {
+                a[1]++;
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "a.length = 0",
+        [1, 2, 3],
+        (a) => {
+            try {
+                a.length = 0;
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "push(4)",
+        [1, 2, 3],
+        (a) => {
+            try {
+                a.push(4);
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "push()",
+        [1, 2, 3],
+        (a) => {
+            try {
+                a.push();
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "pop()",
+        [1, 2, 3],
+        (a) => {
+            try {
+                a.pop();
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "pop() of []",
+        [],
+        (a) => {
+            try {
+                a.pop();
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "shift()",
+        [1, 2, 3],
+        (a) => {
+            try {
+                a.shift();
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "shift() of [5]",
+        [5],
+        (a) => {
+            try {
+                a.shift();
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "unshift(0)",
+        [1, 2, 3],
+        (a) => {
+            try {
+                a.unshift(0);
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "unshift()",
+        [1, 2],
+        (a) => {
+            try {
+                a.unshift();
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "unshift(1, 2) of []",
+        [],
+        (a) => {
+            try {
+                a.unshift(1, 2);
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "splice(0, 1)",
+        [1, 2, 3],
+        (a) => {
+            try {
+                a.splice(0, 1);
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "splice(0, 0)",
+        [1, 2, 3],
+        (a) => {
+            try {
+                a.splice(0, 0);
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "splice(1, 0, 9)",
+        [1, 2],
+        (a) => {
+            try {
+                a.splice(1, 0, 9);
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "splice(2, 0, 9)",
+        [1, 2],
+        (a) => {
+            try {
+                a.splice(2, 0, 9);
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "splice(2, 1)",
+        [1, 2, 3],
+        (a) => {
+            try {
+                a.splice(2, 1);
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "splice(0, 1, 9)",
+        [1, 2, 3],
+        (a) => {
+            try {
+                a.splice(0, 1, 9);
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "splice(0, 2, 9)",
+        [1, 2, 3],
+        (a) => {
+            try {
+                a.splice(0, 2, 9);
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "splice(1, 1, 8, 9)",
+        [1, 2, 3],
+        (a) => {
+            try {
+                a.splice(1, 1, 8, 9);
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "splice(1)",
+        [1, 2, 3],
+        (a) => {
+            try {
+                a.splice(1);
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "splice(-1, 1)",
+        [1, 2, 3],
+        (a) => {
+            try {
+                a.splice(-1, 1);
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "sort()",
+        [3, 1, 2],
+        (a) => {
+            try {
+                a.sort();
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "sort() of [5]",
+        [5],
+        (a) => {
+            try {
+                a.sort();
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "reverse()",
+        [1, 2],
+        (a) => {
+            try {
+                a.reverse();
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "reverse() of [5]",
+        [5],
+        (a) => {
+            try {
+                a.reverse();
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "fill(0)",
+        [1, 2, 3],
+        (a) => {
+            try {
+                a.fill(0);
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "fill(0, 1)",
+        [1, 2],
+        (a) => {
+            try {
+                a.fill(0, 1);
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "fill(0, 2)",
+        [1, 2],
+        (a) => {
+            try {
+                a.fill(0, 2);
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "fill(0, -1)",
+        [1, 2, 3],
+        (a) => {
+            try {
+                a.fill(0, -1);
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "copyWithin(0, 1)",
+        [1, 2, 3],
+        (a) => {
+            try {
+                a.copyWithin(0, 1);
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "copyWithin(0, 2)",
+        [1, 2],
+        (a) => {
+            try {
+                a.copyWithin(0, 2);
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "copyWithin(1, 0)",
+        [1, 2, 3],
+        (a) => {
+            try {
+                a.copyWithin(1, 0);
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
+    [
+        "copyWithin(2, 0, 1)",
+        [1, 2, 3, 4],
+        (a) => {
+            try {
+                a.copyWithin(2, 0, 1);
+            }
+            catch (e) {
+                return e;
+            }
+            return null;
+        },
+    ],
 ];
 for (const [what, init, write] of writes) {
     const a = init.slice();
     Object.freeze(a);
-    try {
-        write(a);
+    const e = write(a);
+    if (e === null) {
         console.log(what, "writes nothing", JSON.stringify(a));
     }
-    catch (e) {
+    else {
         console.log(what, e instanceof TypeError, e.message, JSON.stringify(a));
     }
 }
@@ -80,15 +513,17 @@ try {
 catch (e) {
     console.log(e.message);
 }
-let compared = 0;
+// (The `catch` reads only `const`s, as for a call through `any`: lang/any_not_fn_catch.)
+const compared = { n: 0 };
+const byValue = (a, b) => {
+    compared.n++;
+    return a - b;
+};
 try {
-    xs.sort((a, b) => {
-        compared++;
-        return a - b;
-    });
+    xs.sort(byValue);
 }
 catch (e) {
-    console.log(compared > 0, e.message);
+    console.log(compared.n > 0, e.message);
 }
 try {
     console.log(xs.reverse().join(","));
@@ -100,37 +535,41 @@ console.log(JSON.stringify(xs), Object.isFrozen(xs), xs.includes(2), xs.indexOf(
 // A field, a parameter and a generic function: the same mark.
 class Bag {
     items = ["a"];
+    // (A `try` that moves a variable declared outside it, here `s`, needs a `catch` that ends
+    // with `return` or `throw`, as for a call through `any`.)
     add(s) {
-        this.items.push(s);
+        try {
+            this.items.push(s);
+        }
+        catch (e) {
+            console.log("field", e.message);
+            return;
+        }
     }
 }
 const bag = new Bag();
 bag.add("b");
 Object.freeze(bag.items);
-try {
-    bag.add("c");
-}
-catch (e) {
-    console.log("field", e.message);
-}
+bag.add("c");
 function fill(ys, v) {
-    ys.fill(v);
+    try {
+        ys.fill(v);
+    }
+    catch (e) {
+        console.log("parameter", e.message);
+    }
 }
-try {
-    fill(bag.items, "q");
-}
-catch (e) {
-    console.log("parameter", e.message);
-}
+fill(bag.items, "q");
 function setFirst(ys, v) {
-    ys[0] = v;
+    try {
+        ys[0] = v;
+    }
+    catch (e) {
+        console.log("generic", e.message);
+        return;
+    }
 }
-try {
-    setFirst(bag.items, "g");
-}
-catch (e) {
-    console.log("generic", e.message);
-}
+setFirst(bag.items, "g");
 const nums = [1, 2];
 setFirst(nums, 5);
 console.log(JSON.stringify(bag.items), JSON.stringify(nums));
@@ -148,4 +587,3 @@ catch (e) {
     console.log("rows", e.message);
 }
 console.log(JSON.stringify(rows), JSON.stringify(objs), Object.isFrozen(objs[0]), Object.freeze(objs) === objs);
-export {};

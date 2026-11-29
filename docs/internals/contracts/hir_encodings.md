@@ -801,7 +801,11 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   shared. Sema tests the mark before each write of such a type's field (an assignment, compound
   or logical assignment, `++`/`--`, and the writes `Object.assign`, `Object.defineProperty` and
   destructuring make): `if (IsFrozen(o)) frozenWriteError("f")` (`frozenDefineError` for a
-  definition), std/lang/hooks/frozen.velt, an ordinary throw of Node's `TypeError`.
+  definition), std/lang/hooks/frozen.velt, Node's `TypeError`. A call of one of that file's
+  functions from a user module's body is a runtime fault (q105): sema adds it to no throws set,
+  and lowering throws its `TypeError` to the innermost `catch` of the same function that takes
+  one, and anywhere else ends the process with Node's `Uncaught TypeError: …` report, as for a
+  call through `any` that holds no function (#1422).
   `Intrinsic::Freeze(value)` (additive, units codec tag 230; `(T) -> T`, the value moved):
   `Object.freeze(value)` of a freezable type's value, the value with its mark set.
   `Intrinsic::IsFrozen(value)` (additive, tag 231; `(borrow T) -> bool`, `T` an object type):

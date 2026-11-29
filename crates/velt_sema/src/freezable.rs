@@ -3,7 +3,9 @@
 //! to a frozen object's field, so such a type keeps a mark on each object (`RC_FROZEN` in its
 //! count word, rt_abi.md "Counted objects"): `Intrinsic::Freeze` sets it, `Intrinsic::IsFrozen`
 //! reads it, and every field write of the type tests it first and calls std's
-//! `frozenWriteError`, an ordinary throw (`try` catches it, throws inference sees it).
+//! `frozenWriteError`, whose `TypeError` is a runtime fault outside the typed throw sets: a
+//! `catch` of the same function catches it, and it ends the program anywhere else
+//! (`body::expr::catch_any`, owner decision q105).
 //!
 //! Which types need the mark is known once every body is checked (`object_copies::check`
 //! gathers the writes and the `Object.freeze` sites), so a program that finds such types is

@@ -1,6 +1,9 @@
 // velt/lang/hooks (internal): the errors of a write to a frozen object's field (`Object.freeze`,
 // #2623): velt_sema `freezable.rs` tests the object's frozen mark before each write of a
-// freezable type and calls these, which throw Node's strict-mode `TypeError`.
+// freezable type and calls these, which throw Node's strict-mode `TypeError`. Called from a
+// program's code, each is a runtime fault outside the typed throw sets (velt_vir
+// `frozen_mark.rs`, owner decision q105): a `catch` of the calling function that takes a
+// `TypeError` catches it, and anywhere else it ends the program with Node's report.
 
 /** A write to field `name` of a frozen object. */
 export function frozenWriteError(name: string): void {
