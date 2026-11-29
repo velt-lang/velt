@@ -22,4 +22,4 @@ for (const desc of [true, false]) {
 }
 const pick = (n: number): ((a: number, b: number) => number) | null =>
   n > 0 ? (a, b) => helper(a) - helper(b) : null;
-console.log([3, 1, 2].sort(pick(1) ?? ((a, b) => a - b))
+console.log([3, 1, 2].sort(pick(1) ?? ((a, b) => a - b)).join(","));
