@@ -1,5 +1,6 @@
 //! Method calls that pass their object as `this` to a function expression with a `this: any`
-//! parameter (`this_fn_expr.rs`), in a program that has one (it loads std/lang/this_fn/index.velt). A call
+//! parameter (`this_fn_expr.rs`), in a program that has one (it loads std/lang/this_fn/index.velt),
+//! or to a proxy's apply as its `thisArg`, in a program that has `Proxy` (#3999). A call
 //! `o.m(x)` on an `any` is a slot call that does so already (velt_vir this_fn.rs); the other
 //! member calls whose function is a dynamic value read here are one call of the member read,
 //! `AnyApplyThis(<o.m>, o, "<text>", x)` (velt_vir this_fn.rs, one glue function per program):
@@ -28,19 +29,20 @@ use crate::hir;
 
 impl FnCx<'_, '_> {
     /// Does the call `callee(..)` go through `callOn` (module docs)? Only in a user module of
-    /// a program with function expressions taking `this`.
+    /// a program with function expressions taking `this`, or with `Proxy`, whose apply gets
+    /// the object as its `thisArg` (`o[k](x)`, #3999).
     pub(super) fn this_fn_call_site(
         &mut self,
         callee: &ast::Expr,
         type_args: &[ast::TypeExpr],
         optional: bool,
     ) -> bool {
+        let this_fns = (self.cx)
+            .prelude_adt(velt_common::std_hook!(this_fn))
+            .is_some();
         if !type_args.is_empty()
             || self.cx.scopes[self.module].is_std
-            || self
-                .cx
-                .prelude_adt(velt_common::std_hook!(this_fn))
-                .is_none()
+            || !(this_fns || self.uses_proxy())
             || self.object_assign_callee(callee)
         {
             return false;

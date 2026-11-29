@@ -261,6 +261,15 @@ impl FnCx<'_, '_> {
         if let Some(ty) = joined {
             return (t, f, ty);
         }
+        // `c ? "u" : o.name` with an `any` `o` and nothing expected: an `any`, as TypeScript
+        // types it (`string | any`), the other branch boxed. Converting the `any` branch to the
+        // other's type instead stopped the program when it held another value (`undefined`).
+        if exp.is_none() && self.is_any(t.ty) != self.is_any(f.ty) {
+            let any = if self.is_any(t.ty) { t.ty } else { f.ty };
+            let t = self.coerce(t, any);
+            let f = self.coerce(f, any);
+            return (t, f, any);
+        }
         // A failed conversion may give back a changed branch (a literal no longer written as
         // one), so each is tried on a copy: the branch as checked still converts to `exp` (#3370).
         let tt = t.ty;
