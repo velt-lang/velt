@@ -3,14 +3,22 @@
 //! which may throw, as in JavaScript. Sema can't tell which, so in a program that converts to
 //! `any` a value holding a function that throws (a function value, a closure, a method or
 //! accessor of a class or object, in the value itself or in its fields, elements and options),
-//! every such call in a user module throws `any` ([`FnCx::any_call_op`]), and lowering carries
-//! the function's error back from the slot to the caller's `catch` (velt_vir
-//! `lower/any_member.rs`, status `ST_THREW`).
+//! every such call in a user module throws `any` ([`FnCx::any_call_op`], a
+//! `ThrowSrc::AnyCall`), and lowering carries the function's error back from the slot to the
+//! caller's `catch` (velt_vir `lower/any_member.rs`, status `ST_THREW`).
 //!
 //! Whether the program does is a fact of the whole program: what a function throws is known
-//! once inference ends. So it is found after inference ([`note`]), like the sets of function
-//! types written without `throws` (`fn_types`): `FnTypeSeeds::any_calls_throw`, and the program
-//! is checked again with it. A program that converts no throwing function to `any`, or calls
+//! once inference ends. A type committed while bodies are checked (a `catch` variable's, a
+//! closure's errors, a sort) asks earlier ([`Ctx::any_calls_now`]): yes once user code
+//! converted to `any` a value holding a function known to throw then (`AnyNow::live`), else no
+//! (`AnyNow::dead`). After inference [`note`] decides from the whole program, as
+//! `FnTypeSeeds::any_calls_throw`: when no committed type said no, inference and its checks
+//! run again with the flag in the same check (`infer_all`, [`Before`]); otherwise the program
+//! is checked again with it, like the sets of function types written without `throws`
+//! (`fn_types`). An early yes that the whole program doesn't confirm, or that leaves the check
+//! without the flag unable to tell its own `any` from the committed types' (`AnyNow::unclear`),
+//! checks the program again from clean seeds, finding the flag after inference only
+//! (`FnTypeSeeds::no_early`). A program that converts no throwing function to `any`, or calls
 //! nothing through `any` in its own code, is checked and compiled as before.
 //!
 //! The errors that calls through `any` add are never a compile error, and never change where an
