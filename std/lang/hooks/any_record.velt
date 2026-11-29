@@ -47,10 +47,11 @@ function anyEntry(o: any, k: string): any {
 // mirror, the copy the conversion made before views, and the key goes there, where Node adds or
 // deletes it on the object itself: `recordViewTrySetOne` writes the mirror instead of the source
 // and says so, and lowering asks before a delete or the write of a spread's keys
-// (`recordViewDeleteCopies`, `recordViewFlushCopies`). So does a write of a primitive a field's
-// type can't hold (a string for a `number` field, which velt_vir's `AnyTrySet` finds), where Node
-// stores it in the object. Another value of another type stops with a `TypeError`, as it does
-// written through `any`.
+// (`recordViewDeleteCopies`, `recordViewFlushCopies`). So does a write of a class instance's or
+// object type's key that no member takes the value for (velt_vir's `AnyTrySet` decides): a value
+// the field's type can't hold (a string or `null` for a `number` field, an object literal for a
+// class field), a method, `constructor`, a `readonly` field, a getter alone. Node stores such a
+// value in the object; here the object keeps its own, and the view holds the value.
 
 /** The source of a record view: the object an `any` held when it was converted. */
 export class RecordViewSource {

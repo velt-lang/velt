@@ -3,7 +3,9 @@
 // conversion made before views does (std/lang/hooks/any_record.velt): reading a method through
 // the view gives `undefined` (Node: the function), and writing a get-only accessor makes the view
 // the copy that holds the value, with no `TypeError` (Node throws one in strict code); later
-// writes go to that copy. A field reads and writes through the view, and a getter reads.
+// writes go to that copy. A field reads and writes through the view, and a getter reads. `null`
+// written to a `number` field makes a fresh view the copy that holds it, the object keeping its
+// number (Node stores the `null` in the object).
 class Q {
   n = 1;
   lit: "a" | "b" = "a";
@@ -29,3 +31,7 @@ try {
 console.log(threw, r.only, x.only);
 r.n = 2;
 console.log(x.n, r.n);
+const y: any = new Q();
+const ry = y as Record<string, unknown>;
+ry.n = null;
+console.log(y.n, ry.n);
