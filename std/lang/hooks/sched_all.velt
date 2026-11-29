@@ -316,7 +316,7 @@ function giveUpAll(j: usize): void {
     const c = kid(j, k);
     const f = m.ld(c + C_FUT);
     if (f !== 0) {
-      m.st(c + C_FUT, 0);
+      jd.leave(c);
       // SAFETY: the join owns `f`; a started promise runs on without its handle.
       unsafe {
         futDrop(f);

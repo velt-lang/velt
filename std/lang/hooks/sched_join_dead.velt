@@ -140,7 +140,7 @@ export function held(fl: u32): usize {
  * inside it. The join can see `n` only through the record then, which holds a reference to it for
  * as long as the child is the join's: `n` has no waker, so it never settles and the child is
  * never polled again; the child leaves the join only given up or dropped with it (`unhold`, before
- * its drop drops `n` in turn).
+ * its drop drops `n` in turn: sched_all.velt and sched_race.velt `giveUpAll`).
  */
 @noInline
 function hide(c: usize, n: usize): void {
@@ -160,9 +160,16 @@ function hide(c: usize, n: usize): void {
   m.st(c + C_HOLD, n);
 }
 
+/** Child `c` of a join is given up (`giveUpAll`): its promise is the join's no more, nor its hold. */
+@inline("always")
+export function leave(c: usize): void {
+  m.st(c + all.C_FUT, 0);
+  unhold(c);
+}
+
 /** Child `c` of a join is no longer the join's: the reference its record holds goes (`hide`). */
 @inline("always")
-export function unhold(c: usize): void {
+function unhold(c: usize): void {
   const h = m.ld(c + C_HOLD);
   if (h !== 0) {
     dropHold(c, h);
