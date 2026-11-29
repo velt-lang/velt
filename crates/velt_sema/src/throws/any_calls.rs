@@ -235,7 +235,11 @@ impl Ctx<'_> {
     pub(crate) fn without_any_calls(&self) -> Option<super::FnTypeSeeds> {
         let sites = &self.fn_sites;
         let off = sites.found.any_calls_off || crate::error_count(self) > 0;
-        (self.any_calls_flagged() && off).then(super::FnTypeSeeds::without_any_calls)
+        let again = self.any_calls_flagged() && off;
+        if again {
+            crate::timings::mark("mark: any_calls started over without the flag");
+        }
+        again.then(super::FnTypeSeeds::without_any_calls)
     }
 }
 
