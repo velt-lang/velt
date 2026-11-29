@@ -183,10 +183,10 @@ impl Ctx<'_> {
     /// holds ([`Ctx::any_call_report`]): the program's check is the one without the flag, as
     /// before (module docs). What the checks so far found may rest on the `any` (the sets of
     /// function types it was stored into), so the next check starts over.
-    pub(crate) fn without_any_calls(&self) -> Option<super::FnTypeSeeds> {
+    pub(super) fn without_any_calls(&self) -> Option<super::FnTypeSeeds> {
         let sites = &self.fn_sites;
         let off = sites.found.any_calls_off || crate::error_count(self) > 0;
-        (sites.seeds.any_calls_throw && off).then(super::FnTypeSeeds::without_any_calls)
+        (sites.seeds.any_calls_throw && off).then(|| sites.seeds.starting_over(false))
     }
 }
 
@@ -281,7 +281,7 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId]) -> bool {
                 continue;
             }
             TyKind::Closure(d) => {
-                if throws_some(cx, cx.fn_throws(*d)) {
+                if fn_throwing(cx, *d) {
                     return true;
                 }
                 todo.push(cx.fn_info(*d).ret);
@@ -309,7 +309,7 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId]) -> bool {
                     .collect();
                 let base = a.base;
                 for m in methods {
-                    if throws_some(cx, cx.fn_throws(m)) {
+                    if fn_throwing(cx, m) {
                         return true;
                     }
                     let r = cx.fn_info(m).ret;
@@ -349,6 +349,24 @@ fn subst(cx: &mut Ctx, t: TyId, args: &[TyId]) -> TyId {
         true => t,
         false => cx.subst(t, args),
     }
+}
+
+/// Does function `d` throw: its error type is not empty, and holds more than the `TypeError`
+/// of its calls through `any` (`throws::not_fn`), which a call through `any` throws already
+/// when the value holds no function.
+fn fn_throwing(cx: &mut Ctx, d: hir::DefId) -> bool {
+    if !throws_some(cx, cx.fn_throws(d)) {
+        return false;
+    }
+    if !cx.fn_sites.not_fn_srcs {
+        return true;
+    }
+    let groups = cx.throw_groups();
+    let members = match groups.group_of(d) {
+        Some(g) => groups.list[g].members.clone(),
+        None => vec![],
+    };
+    cx.throws_beyond_not_fn(d, &members)
 }
 
 /// Is the error type `t` (an error-set variable solved) not empty?

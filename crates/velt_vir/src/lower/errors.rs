@@ -85,7 +85,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Write `Err(err)` through the out-pointer (`ret_ty` is the declared or implied Result).
-    fn write_err(&mut self, err: Operand) {
+    pub(super) fn write_err(&mut self, err: Operand) {
         let rty = match self.throws {
             Some(e) => {
                 let ret = self.ret_ty.unwrap_or_else(|| ice("ret"));
@@ -128,13 +128,18 @@ impl FnLower<'_, '_> {
         if self.cx.locs.is_none() || self.dead() {
             return;
         }
+        let at = self.throw_loc_here();
+        self.call_rt(Rt::SetThrowLoc, vec![at], None);
+    }
+
+    /// The location [`FnLower::record_throw_loc`] records for a throw here.
+    pub(super) fn throw_loc_here(&mut self) -> Operand {
         let tracked = self.panic_loc() == Some(super::srcloc::ARG_LOC);
-        let at = if self.in_std() || !tracked && self.panic_suffix().is_empty() {
+        if self.in_std() || !tracked && self.panic_suffix().is_empty() {
             cint(0, Ty::Ptr)
         } else {
             self.panic_at()
-        };
-        self.call_rt(Rt::SetThrowLoc, vec![at], None);
+        }
     }
 
     /// Before the `finally` blocks of scopes `depth..` run on the way out of an error: the

@@ -1,0 +1,44 @@
+// An async method that calls through `any` a value holding no function rejects with Node's
+// `TypeError`; that error does not make the program's calls through `any` throw `any` (as a
+// method that throws would, `throws::any_calls`): a call through `any` throws it already when
+// the value holds no function. So a clause allowing only `TypeError` in a function that calls
+// through `any` still holds (#3955).
+// Node twin: any_not_fn_iface_async.mjs.
+const o: any = { ob: 5, f: (x: number): number => x + 1 };
+
+interface Doer {
+  go(): Promise<number>;
+}
+
+class D implements Doer {
+  async go(): Promise<number> {
+    return o.ob();
+  }
+}
+
+async function withTE(): Promise<number> throws TypeError {
+  return o.ob();
+}
+
+async function main(): Promise<void> {
+  const d: Doer = new D();
+  try {
+    await d.go();
+  } catch (e) {
+    console.log("go", (e as Error).name, (e as Error).message);
+  }
+  try {
+    await withTE();
+  } catch (e) {
+    console.log("withTE", (e as Error).name, (e as Error).message);
+  }
+  const a: any = d;
+  try {
+    await a.go();
+  } catch (e) {
+    console.log("through any", (e as Error).message);
+  }
+  console.log(o.f(1));
+}
+
+main();

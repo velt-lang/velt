@@ -102,6 +102,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             user_body: false,
             record_fill: 0,
             pads: Default::default(),
+            not_fn_exit: None,
         };
         lw.mode = lw.cx.cur_mode;
         lw.own_captures = lw.cx.cur_own;
@@ -541,6 +542,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         self.pop_scope();
         self.pop_scope();
+        self.finish_not_fn_exit();
         self.note_read_params(f);
     }
 

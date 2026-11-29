@@ -1,0 +1,38 @@
+// The `TypeError` of a call through `any` that holds no function (any_not_fn_async.velt) does
+// not change what a program that compiled before may do with what it catches: where a `catch`
+// variable's or a `catch` callback's use does not take the `TypeError`, the program is checked
+// without it (#3955).
+const o: any = { f: (x: number): number => x + 1 };
+
+class MyErr extends Error {
+  code: number;
+  constructor(code: number) {
+    super("my");
+    this.code = code;
+  }
+}
+
+async function helper(n: number): Promise<number> {
+  if (n > 1) throw new MyErr(n);
+  return o.f(n);
+}
+
+function show(e: MyErr): void {
+  console.log("show", e.code);
+}
+
+async function main(): Promise<void> {
+  try {
+    console.log(await helper(1));
+    console.log(await helper(2));
+  } catch (e) {
+    console.log("code", e.code);
+  }
+  try {
+    console.log(await helper(3));
+  } catch (e) {
+    show(e);
+  }
+}
+
+main();
