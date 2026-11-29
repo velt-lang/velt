@@ -1,0 +1,113 @@
+// `JSON.stringify` of a value nested deeper than the thread's stack has room for: the writers stop
+// with a panic that says Node's `RangeError` (they don't throw: a cycle panics too, where Node
+// throws), not with an overflowed stack (#4040), in the dynamic and the typed writers, a `toJSON`
+// that never ends and the layout (with an indent or a list of
+// keys). And the replacer's view of such a value is the `RangeError` itself, thrown.
+import { catchPanic, PanicError } from "velt/task";
+
+class Link {
+  v: number = 0;
+  next: Link | null = null;
+}
+
+class Grow {
+  toJSON(): any {
+    return { a: new Grow() };
+  }
+}
+
+const keep = (k: string, v: any): any => v;
+
+// (An object written to through `any`: a program without one copies an `any`'s object literals
+// part by part, each level's read the rest of the chain, #4045.)
+function anyChain(n: number): any {
+  const o: any = { next: null as any };
+  let last: any = o;
+  for (let i = 0; i < n; i++) {
+    const m: any = { next: null as any };
+    last.next = m;
+    last = m;
+  }
+  return o;
+}
+
+function linkChain(n: number): Link {
+  let l = new Link();
+  for (let i = 0; i < n; i++) {
+    const m = new Link();
+    m.v = i;
+    m.next = l;
+    l = m;
+  }
+  return l;
+}
+
+function nestedArrays(n: i64): JsonValue {
+  return JSON.parseValue("[".repeat(n) + "1" + "]".repeat(n), { maxDepth: n + 1 });
+}
+
+async function write(what: string): Promise<string> {
+  await yieldNow();
+  switch (what) {
+    case "any":
+      return JSON.stringify(anyChain(150000));
+    case "typed":
+      return JSON.stringify(linkChain(150000));
+    case "toJSON":
+      return JSON.stringify(new Grow());
+    case "toJSON in any":
+      return JSON.stringify({ g: new Grow() } as any);
+    case "cycle": {
+      const a: any = { name: "a", next: null as any };
+      a.next = { name: "b", next: a };
+      return JSON.stringify(a);
+    }
+    case "list of keys":
+      // Parsed JSON is written without calls per level; its text is then laid out with them.
+      return JSON.stringify(nestedArrays(150000), ["a"]);
+    default:
+      return JSON.stringify(linkChain(20), null, 1);
+  }
+}
+
+async function panics(what: string): Promise<void> {
+  try {
+    const s = await catchPanic(() => write(what));
+    console.log(what, "written", s.length);
+  } catch (e) {
+    if (e instanceof PanicError) {
+      console.log(what, "PanicError:", e.message.split(" (")[0].split(" at ")[0]);
+    }
+  }
+}
+
+function throwsRange(what: string, f: () => string): void {
+  try {
+    console.log(what, "written", f().length);
+  } catch (e) {
+    console.log(what, (e as Error).name, (e as Error).message.split(" (")[0]);
+  }
+}
+
+async function main() {
+  for (const what of [
+    "any",
+    "typed",
+    "toJSON",
+    "toJSON in any",
+    "cycle",
+    "list of keys",
+    "shallow",
+  ]) {
+    await panics(what);
+  }
+  // The writers' state is as it was: the next ones write (over memory the cut ones had, too).
+  console.log(JSON.stringify(linkChain(2)), JSON.stringify(anyChain(2)));
+  console.log(JSON.stringify(linkChain(18)).length, JSON.stringify(anyChain(18)).length);
+  throwsRange("any view", () => JSON.stringify(anyChain(150000), keep));
+  throwsRange("typed view", () => JSON.stringify(linkChain(150000), keep));
+  throwsRange("after", () => JSON.stringify(linkChain(18), keep));
+  // A shared part written after a cut: no state of the cut is left.
+  const c = linkChain(30);
+  throwsRange("after, again", () => JSON.stringify([c, c], keep));
+}

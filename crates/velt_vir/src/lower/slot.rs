@@ -18,6 +18,17 @@ use crate::vir::{AggId, AggLayout, Operand, Place, Proj, Rvalue, Ty};
 const RAW_ALIGN: i128 = 8;
 
 impl FnLower<'_, '_> {
+    /// `frameAddress()`: the address of a fresh local of this function, which lives in its stack
+    /// frame (its address is taken), as `ty` (`usize`). std compares it with the thread's stack
+    /// bounds; inlined into a caller, it is an address in the caller's frame, as good for that.
+    pub(super) fn frame_address(&mut self, ty: TyId) -> Operand {
+        let slot = Place::local(self.temp(Ty::U64));
+        self.assign(slot.clone(), Rvalue::Use(cint(0, Ty::U64)));
+        let at = self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(slot));
+        let rt = self.vty(ty);
+        self.rvalue_temp(rt, Rvalue::Cast(at, rt))
+    }
+
     /// `slotSize()`: the size of the enclosing instance's first type argument (the intrinsics
     /// are only called from methods of a generic std class over the value's type), as `ty`.
     pub(super) fn slot_size(&mut self, ty: TyId) -> Operand {
