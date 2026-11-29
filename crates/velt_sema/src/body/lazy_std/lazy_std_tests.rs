@@ -154,11 +154,12 @@ fn every_std_definition_lowering_names_is_a_root() {
     const INTERFACES: &[(&str, &str)] = &[("std/db/row_source", "RowSource")];
     // Names lowering compares the callee of a call with (it compiles such a call its own way),
     // or a value's type with (`RegExpMatch`: its `AnyIndex` reads `at`, a member live with the
-    // type's `any` table), never looks up: a call of one is checked code calling a checked
-    // function.
+    // type's `any` table; `BigInt`: `===` and `typeof` of one, bigint_eq.rs), never looks up: a
+    // call of one is checked code calling a checked function.
     const RECOGNIZED: &[(&str, &str)] = &[
         ("std/text/string_builder", "StringBuilder.append"),
         ("std/text/regex/regexp_match", "RegExpMatch"),
+        ("std/math/bigint", "BigInt"),
     ];
     let missing: Vec<_> = (names.iter())
         .filter(|(m, name)| !INTERFACES.contains(&(m.as_str(), name.as_str())))

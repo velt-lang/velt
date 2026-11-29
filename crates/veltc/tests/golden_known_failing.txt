@@ -89,3 +89,7 @@ tests/golden/std/species_copy_fallback.velt                        #2943 units
 tests/golden/std/species_copy_generic.velt                         #2943 units
 tests/golden/std/typed_array_species_copy.velt                     #2943 units
 tests/golden/std/typed_array_species_too_small.velt                #2943 units
+# Fail by units since `BigInt` is a global (std/prelude/global/bigint.velt, #1088): an `i64` that a
+# `BigInt` method returns is printed as a number (`f.toI64()` in `console.log`), in both modes.
+tests/golden/std/bigint.velt                                       #2943 units
+tests/golden/std/bigint_radix.velt                                 #2943 units
