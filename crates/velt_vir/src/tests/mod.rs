@@ -49,6 +49,7 @@ mod mutex_held;
 mod numeric;
 mod param_attrs;
 mod programs_m3;
+mod rc_inline;
 mod shape_dicts;
 mod shape_guard;
 mod srclocs;
