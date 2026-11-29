@@ -99,7 +99,9 @@ pub(super) fn counted(aggs: &[AggLayout], func: &Function, usage: &Usage, lp: &L
 
 /// The `bool`s assigned once in the function, by a statement of the loop, and that statement: a
 /// read of one in the loop is of the value the statement gave it (a later iteration's statement
-/// gives it the same comparison of that iteration's values).
+/// gives it the same comparison of that iteration's values). No pointer writes one: `counted`
+/// is asked only of a quiet loop, and a loop that assigns a local whose address is taken is not
+/// quiet (`LoopFacts::of`), so such a `bool` never gets here.
 fn kept(func: &Function, usage: &Usage, lp: &Loop) -> HashMap<u32, (usize, usize)> {
     let mut kept = HashMap::new();
     for (bi, block) in func.blocks.iter().enumerate() {
@@ -109,7 +111,7 @@ fn kept(func: &Function, usage: &Usage, lp: &Loop) -> HashMap<u32, (usize, usize
         for (si, s) in block.stmts.iter().enumerate() {
             let Stmt::Assign(d, _) = s else { continue };
             let u = usage.get(d.local);
-            let once = u.defs == 1 && u.partial_defs == 0 && !u.address_taken;
+            let once = u.defs == 1 && u.partial_defs == 0;
             if d.proj.is_empty() && once && func.locals[d.local.0 as usize].ty == Ty::Bool {
                 kept.insert(d.local.0, (bi, si));
             }
