@@ -3,7 +3,7 @@
 // (which throws on `b + 3`) and TypeScript (TS2365): mixed arithmetic is the named twins
 // (`addInt`, `mulIntAssign`, ...), which skip building a BigInt for the small operand. Shift
 // counts and exponents are an `i64` or a BigInt. Division truncates and `%` takes the dividend's
-// sign, like JS; dividing by zero and a negative exponent panic with JS's RangeError.
+// sign, like JS; dividing by zero and a negative exponent throw JS's RangeError.
 
 import { BigInt } from "velt/math/bigint";
 
@@ -16,6 +16,18 @@ function count(n: BigInt | i64): i64 {
 }
 
 extend BigInt {
+  /** `this + k`. */
+  addInt(k: i64): BigInt {
+    return this.add(new BigInt(k));
+  }
+
+  /** `this * k`. */
+  mulInt(k: i64): BigInt {
+    const out = this.clone();
+    out.mulIntAssign(k);
+    return out;
+  }
+
   /** `this - k`. */
   subInt(k: i64): BigInt {
     return this.sub(new BigInt(k));

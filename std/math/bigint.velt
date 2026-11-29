@@ -3,8 +3,9 @@
 // (nat_*.velt, bigint_signed.velt). `a.add(b)` or `a + b` returns a new BigInt; `a.addAssign(b)`
 // or `a += b` changes `a` in place, reusing its buffer (bigint_ops.velt has the operators), and
 // the `Int` twins (`mulIntAssign(k)`) take a machine integer. Division truncates and `rem` takes
-// the dividend's sign; dividing by zero panics with JS's RangeError; a negative shift count
-// shifts the other way (`1n << -1n` is `0n`). `[Symbol.dispose]()` frees the block.
+// the dividend's sign; dividing by zero throws JS's RangeError, as do a negative exponent and a
+// result past V8's largest BigInt; a negative shift count shifts the other way (`1n << -1n` is
+// `0n`). `[Symbol.dispose]()` frees the block.
 
 import { BigIntError } from "velt/math/errors";
 import { INSPECT } from "velt/lang/hooks/keys";
@@ -44,12 +45,23 @@ import {
   storeReplace,
 } from "velt/math/bigint_store";
 
-const TOO_BIG = "RangeError: Maximum BigInt size exceeded";
+const TOO_BIG = "Maximum BigInt size exceeded";
 
-/** Panics with V8's size error unless `ok`; callers have put their magnitudes back. */
+/**
+ * Panics with V8's size error unless `ok`; callers have put their magnitudes back. Sums and
+ * products past 2^30 bits panic, so the hot operations declare no throws; shifts and powers,
+ * which reach that size from small operands, throw it ([`grown`]).
+ */
 function fits(ok: bool) {
   if (!ok) {
-    panic(TOO_BIG);
+    panic(`RangeError: ${TOO_BIG}`);
+  }
+}
+
+/** Throws V8's size error unless `ok`, as JS does; callers have put their magnitudes back. */
+function grown(ok: bool): void throws RangeError {
+  if (!ok) {
+    throw new RangeError(TOO_BIG);
   }
 }
 
@@ -112,10 +124,12 @@ export class BigInt implements Comparable<BigInt> {
   }
 
   div(other: BigInt): BigInt {
+    this.divisor(other);
     return this.binary(other, DIV);
   }
 
   rem(other: BigInt): BigInt {
+    this.divisor(other);
     return this.binary(other, REM);
   }
 
@@ -141,7 +155,7 @@ export class BigInt implements Comparable<BigInt> {
     const r = signedNot(signOf(h), a);
     limbsPut(h, a);
     if (r == null) {
-      panic(TOO_BIG);
+      throw new RangeError(TOO_BIG);
     }
     return BigInt.of(!signOf(h), r);
   }
@@ -150,26 +164,16 @@ export class BigInt implements Comparable<BigInt> {
   pow(e: i64): BigInt {
     if (e < 0) {
       // V8's message, word for word.
-      panic("RangeError: undefined must be positive");
+      throw new RangeError("undefined must be positive");
     }
     const h = this.#handle;
     const a = limbsTake(h);
     const r = signedPow(a, e);
     limbsPut(h, a);
     if (r == null) {
-      panic(TOO_BIG);
+      throw new RangeError(TOO_BIG);
     }
     return BigInt.of(signOf(h) && (e & 1) != 0, r);
-  }
-
-  addInt(k: i64): BigInt {
-    return this.add(new BigInt(k));
-  }
-
-  mulInt(k: i64): BigInt {
-    const out = this.clone();
-    out.mulIntAssign(k);
-    return out;
   }
 
   /** `this << n` (a negative `n` shifts right). */
@@ -346,13 +350,17 @@ export class BigInt implements Comparable<BigInt> {
     return out;
   }
 
+  // JS's RangeError for a divisor of zero.
+  private divisor(other: BigInt): void throws RangeError {
+    if (limbCount(other.#handle) == 0) {
+      throw new RangeError("Division by zero");
+    }
+  }
+
   // `this op other` for a binary operation of bigint_signed.velt; `x op x` reads one magnitude.
   private binary(other: BigInt, op: u32): BigInt {
     const h = this.#handle;
     const g = other.#handle;
-    if ((op == DIV || op == REM) && limbCount(g) == 0) {
-      panic("RangeError: Division by zero");
-    }
     const out = new BigInt();
     const a = limbsTake(h);
     let ok = true;
@@ -401,7 +409,7 @@ export class BigInt implements Comparable<BigInt> {
     const a = limbsTake(h);
     const ok = signedShift(signOf(h), a, n, left, out.#handle);
     limbsPut(h, a);
-    fits(ok);
+    grown(ok);
     return out;
   }
 
@@ -415,7 +423,7 @@ export class BigInt implements Comparable<BigInt> {
     const a = limbsTake(h);
     const ok = signedWrap(signOf(h), a, bits as u64, signed, out.#handle);
     limbsPut(h, a);
-    fits(ok);
+    grown(ok);
     return out;
   }
 }

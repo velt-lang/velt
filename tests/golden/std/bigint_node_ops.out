@@ -1,0 +1,15 @@
+9007199254740992n 100000000000000000000n -9007199254740992n 9007199254740992n -12n
+2n 2n 4n 4n 2n 2n
+[ 6n ]
+true false false true
+bigint number string object
+one
+two
+other 3n
+div RangeError Division by zero
+rem RangeError Division by zero
+pow RangeError undefined must be positive
+big RangeError Maximum BigInt size exceeded
+ok 3n
+divAssign RangeError 5n
+end

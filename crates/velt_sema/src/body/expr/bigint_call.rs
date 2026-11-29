@@ -1,8 +1,8 @@
 //! JS's `BigInt(x)` (#1088): the global `BigInt` is velt/math's class, which JavaScript calls as a
-//! function. A bigint is itself; an integer literal is `new BigInt(k)`; a number, a string and a
-//! boolean go through the global's `bigIntOfNumber` / `bigIntOfString` / `bigIntOfBoolean`
-//! (std/prelude/bigint/convert.velt), which throw JS's `RangeError` and `SyntaxError`. Any other
-//! argument is TypeScript's TS2345.
+//! function. A bigint is itself; an integer literal up to 2^53 is `new BigInt(k)`; a number, a
+//! string and a boolean go through the global's `bigIntOfNumber` / `bigIntOfString` /
+//! `bigIntOfBoolean` (std/prelude/bigint/convert.velt), which throw JS's `RangeError` and
+//! `SyntaxError`. Any other argument is TypeScript's TS2345.
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -13,7 +13,7 @@ use crate::hir::{self, DefId, ExprKind as H, TyId};
 impl FnCx<'_, '_> {
     /// `l == r` / `l != r` (strict or not) of two bigints: by value, `l.compareTo(r) == 0`, where
     /// a class compares by identity. `Err` gives the operands back for any other comparison.
-    pub(super) fn bigint_eq(
+    pub(crate) fn bigint_eq(
         &mut self,
         op: ast::BinaryOp,
         l: hir::Expr,
@@ -153,15 +153,20 @@ impl FnCx<'_, '_> {
     }
 }
 
-/// Is `e` an integer literal, maybe negated (`BigInt(10)`, `BigInt(-1)`)?
+/// Is `e` an integer literal, maybe negated (`BigInt(10)`, `BigInt(-1)`), that a number holds
+/// exactly (at most 2^53)? A larger one is the double it stands for in JavaScript
+/// (`BigInt(9007199254740993)` is `9007199254740992n`), converted as a number is.
 fn int_lit(e: &ast::Expr) -> bool {
+    const EXACT: u128 = 1 << 53;
     match &e.kind {
         ast::ExprKind::Paren(inner) => int_lit(inner),
-        ast::ExprKind::Lit(ast::Lit::Int { .. }) => true,
+        ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => *value <= EXACT,
         ast::ExprKind::Unary {
             op: ast::UnaryOp::Neg,
             expr,
-        } => matches!(&expr.kind, ast::ExprKind::Lit(ast::Lit::Int { .. })),
+        } => {
+            matches!(&expr.kind, ast::ExprKind::Lit(ast::Lit::Int { value, .. }) if *value <= EXACT)
+        }
         _ => false,
     }
 }
