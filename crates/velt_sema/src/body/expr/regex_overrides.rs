@@ -179,6 +179,11 @@ impl FnCx<'_, '_> {
         let TyKind::Adt(mut d, _) = *self.cx.ty.kind(ty) else {
             return false;
         };
+        // The object may be of a class below its type, which may declare the field again (or
+        // assign it in its constructor) with a regex of another class.
+        if self.field_redeclared_below(d, &prop.name) {
+            return false;
+        }
         loop {
             let Some(decl) = self.cx.adt(d).and_then(|a| a.decl) else {
                 return false;
@@ -204,6 +209,25 @@ impl FnCx<'_, '_> {
                 _ => return false,
             };
         }
+    }
+
+    /// Does a program class below class `sup` declare the instance field `name`, or assign it
+    /// in its constructor?
+    fn field_redeclared_below(&self, sup: DefId, name: &str) -> bool {
+        (0..self.cx.info.len() as u32).map(DefId).any(|c| {
+            c != sup
+                && !self.cx.declared_in_std(c)
+                && self.cx.class_extends(c, sup)
+                && self.cx.adt(c).and_then(|a| a.decl).is_some_and(|decl| {
+                    decl.fields
+                        .iter()
+                        .any(|f| !f.is_static && f.name.name == name)
+                        || decl.constructor.as_ref().is_some_and(|k| {
+                            crate::body::assigned::this_fields_assigned(&k.body.stmts)
+                                .contains_key(name)
+                        })
+                })
+        })
     }
 
     /// Does class `d` declare its own instance method under `key`?

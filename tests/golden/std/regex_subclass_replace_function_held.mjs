@@ -37,3 +37,17 @@ let mutable = new R("b");
 console.log("abc".replace(mutable, (m) => m.toUpperCase()));
 const assigned = new Assigned();
 console.log("abc".replace(assigned.re, (m) => m + m));
+
+class Plainly {
+  re = /b/;
+}
+
+class Redeclared extends Plainly {
+  re = new R("b");
+}
+
+function viaHolder(h) {
+  return "abc".replace(h.re, (m) => m.toUpperCase());
+}
+
+console.log(viaHolder(new Redeclared()));
