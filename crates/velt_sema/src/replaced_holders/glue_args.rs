@@ -53,7 +53,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         I::AddressCallWord | I::AddressCall3 => true,
         I::SlotPut | I::SlotTake => true,
         I::SlotTransfer => true,
-        I::FnAddress | I::SlotSize | I::SlotStore | I::PromiseAt | I::RawAlloc => false,
+        I::FnAddress | I::FrameAddress | I::SlotSize | I::SlotStore | I::PromiseAt | I::RawAlloc => false,
         I::SymbolAddress | I::SymbolAt => false,
         I::RawFree => false,
         // Shares the promise an `any` holds into a wrapper; formats and copies nothing.

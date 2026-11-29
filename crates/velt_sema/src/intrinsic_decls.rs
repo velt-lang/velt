@@ -145,6 +145,8 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     // unwind.velt
     ("catchUnwind", Op(I::CatchUnwind)),
     ("catchUnwindAt", Op(I::CatchUnwindAt)),
+    // stack.velt
+    ("frameAddress", Op(I::FrameAddress)),
     // slot.velt
     ("promiseAt", Op(I::PromiseAt)),
     ("rawAlloc", Op(I::RawAlloc)),
