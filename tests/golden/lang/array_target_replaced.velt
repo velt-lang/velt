@@ -1,3 +1,4 @@
+// check: no leaks
 // An assignment to an element whose right-hand side replaces the array writes into the array
 // that was there, as JavaScript fixes the target before the right-hand side runs; the new array
 // keeps its value (`=` and `+=`, string and number elements, an array in a field of a replaced

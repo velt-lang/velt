@@ -65,7 +65,9 @@ impl FnCx<'_, '_> {
 
     /// Binds a share of the string `cur` (a read of the place being updated) to a temporary
     /// (appended to `stmts`), and returns that temporary: the read happens there, before the
-    /// right-hand side runs.
+    /// right-hand side runs. The temporary is read, not moved: the concatenation only reads its
+    /// operands, so a move left the share undropped (one string per update, #4020); read, it is
+    /// dropped at the end of the block `with_temps` makes.
     pub(super) fn hoist_value(&mut self, cur: hir::Expr, stmts: &mut Vec<hir::Stmt>) -> hir::Expr {
         let (ty, span) = (cur.ty, cur.span);
         let tmp = self.new_local("<current>", ty, false, span, LocalKind::Temp);
@@ -77,7 +79,8 @@ impl FnCx<'_, '_> {
             },
             span,
         });
-        self.mk(H::Local(tmp, UseMode::Move), ty, span)
+        let mode = self.use_mode(ty, Want::Borrow);
+        self.mk(H::Local(tmp, mode), ty, span)
     }
 
     /// `st.b.items[0] = change()`: the object `place` writes into goes through a narrowed field
