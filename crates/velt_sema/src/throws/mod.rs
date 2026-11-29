@@ -105,6 +105,7 @@ fn srcs_now_in(cx: &mut Ctx, srcs: &[ThrowSrc], visited: &mut Visited) -> Option
     for s in srcs {
         let t = match s {
             ThrowSrc::Direct(t, _) => cx.trap_call_error(*t).unwrap_or(Some(*t)),
+            ThrowSrc::AnyCall(_) => cx.any_type().filter(|_| cx.any_calls_now()),
             ThrowSrc::Indirect(t, site, _) => cx.indirect_error(*t, *site),
             ThrowSrc::Call(g, targs, _) => {
                 let t = def_now(cx, *g, visited);

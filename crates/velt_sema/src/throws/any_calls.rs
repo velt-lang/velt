@@ -56,14 +56,14 @@ impl FnCx<'_, '_> {
             // program that converts no throwing function (`any_threw_check`): such a closure
             // compiles as it does there.
             let kept = self.f.any_calls_kept && self.f.catch_depth == 0;
-            if self.cx.fn_sites.seeds.any_calls_throw && !kept {
-                if let Some(any) = self.cx.any_type() {
-                    // One source per list: a body's calls through `any` throw the same `any`.
-                    let list = self.f.tries.last().unwrap_or(&self.f.uncaught);
-                    let seen = |s: &ThrowSrc| matches!(s, ThrowSrc::Direct(t, _) if *t == any);
-                    if !list.iter().any(seen) {
-                        self.throw_src(ThrowSrc::Direct(any, span));
-                    }
+            let off = self.cx.fn_sites.seeds.any_calls_off;
+            if !off && !kept && self.cx.any_type().is_some() {
+                // One source per list: a body's calls through `any` throw the same `any`, or
+                // all nothing ([`Ctx::any_calls_now`]).
+                let list = self.f.tries.last().unwrap_or(&self.f.uncaught);
+                let seen = |s: &ThrowSrc| matches!(s, ThrowSrc::AnyCall(_));
+                if !list.iter().any(seen) {
+                    self.throw_src(ThrowSrc::AnyCall(span));
                 }
             }
         }
@@ -86,6 +86,58 @@ impl FnCx<'_, '_> {
 }
 
 impl Ctx<'_> {
+    /// Do the calls through `any` throw `any` in this check's inference and the checks after
+    /// it: its seeds say so, or its inference found it ([`note`]).
+    pub(crate) fn any_calls_flagged(&self) -> bool {
+        let s = &self.fn_sites;
+        s.seeds.any_calls_throw || s.any_now.flagged
+    }
+
+    /// Do the calls through `any` throw `any` for a type committed now, while bodies are
+    /// checked (a `catch` variable's type, a closure's errors, a promise's, a sort)? Yes when
+    /// the seeds say so, or once user code converted to `any` a value holding a function known
+    /// to throw (`live`). Otherwise no, and the check remembers it (`dead`): a program found to
+    /// convert a throwing function after all is checked again with the flag ([`note`]).
+    pub(crate) fn any_calls_now(&mut self) -> bool {
+        let s = &self.fn_sites;
+        if s.seeds.any_calls_throw || s.any_now.live || s.any_now.flagged {
+            return true;
+        }
+        if s.seeds.any_calls_off {
+            return false;
+        }
+        // Looking at `held` checks bodies, whose types are committed as nothing too.
+        let looking = s.any_now.deciding;
+        if !looking && !s.seeds.no_early && s.any_now.held.len() > s.any_now.tried {
+            let new = s.any_now.held[s.any_now.tried..].to_vec();
+            self.fn_sites.any_now.tried = self.fn_sites.any_now.held.len();
+            self.fn_sites.any_now.deciding = true;
+            let live = holds_throwing(self, &new, true);
+            self.fn_sites.any_now.deciding = false;
+            if live {
+                self.fn_sites.any_now.live = true;
+                crate::timings::mark("mark: any_calls found while checking");
+                return true;
+            }
+        }
+        self.fn_sites.any_now.dead = true;
+        false
+    }
+
+    /// User code converts a value of type `t` to `any` (or `unknown`, `object`, `Function`):
+    /// what [`Ctx::any_calls_now`] looks at. Types with type parameters are left to [`note`],
+    /// which sees each instance.
+    pub(crate) fn note_any_held(&mut self, t: TyId) {
+        let s = &self.fn_sites;
+        if s.seeds.any_calls_throw || s.seeds.any_calls_off || s.any_now.live {
+            return;
+        }
+        if s.seeds.no_early || self.has_type_params(t) || s.any_now.held.contains(&t) {
+            return;
+        }
+        self.fn_sites.any_now.held.push(t);
+    }
+
     /// The comparator at `span` of a typed array's `sort` or `toSorted` call that sorts as
     /// before (`FnSites::sort_cmps`) throws `m`, which the comparator type of that sort does not
     /// allow: when `m` is `any` (it calls what calls through `any`), the program is checked
@@ -111,14 +163,15 @@ impl Ctx<'_> {
     /// ([`Ctx::without_any_calls`]).
     pub(crate) fn kept_errors(&mut self, d: hir::DefId, t: Option<TyId>) -> Option<TyId> {
         let any = self.any_type();
-        if t.is_none() || any.is_none() || !self.fn_sites.seeds.any_calls_throw {
+        if t.is_none() || any.is_none() || !self.any_calls_flagged() {
             return t;
         }
         if !crate::hooks::cannot_throw(self, d) {
             return t;
         }
         let at = self.fn_info(d).name_span;
-        t.filter(|_| self.fn_sites.seeds.base_reported.contains(&at))
+        // `found` holds the seeds' and what this check's inference without the flag found.
+        t.filter(|_| self.fn_sites.found.base_reported.contains(&at))
     }
 
     /// A report at `key` (a function's span), of the error `m` outside
@@ -131,12 +184,11 @@ impl Ctx<'_> {
     /// `allowed`: the error type at `key`; where lowering can't tell its values from others
     /// ([`Ctx::any_error_sorted`]), the program is checked again without the flag.
     pub(crate) fn any_call_report(&mut self, key: Span, m: TyId, allowed: Option<TyId>) -> bool {
-        let sites = &mut self.fn_sites;
-        if !sites.seeds.any_calls_throw {
-            sites.found.base_reported.insert(key);
+        if !self.any_calls_flagged() {
+            self.fn_sites.found.base_reported.insert(key);
             return false;
         }
-        let reported = sites.seeds.base_reported.contains(&key);
+        let reported = self.fn_sites.found.base_reported.contains(&key);
         if reported || Some(m) != self.any_type() {
             return false;
         }
@@ -167,41 +219,108 @@ impl Ctx<'_> {
     pub(crate) fn without_any_calls(&self) -> Option<super::FnTypeSeeds> {
         let sites = &self.fn_sites;
         let off = sites.found.any_calls_off || crate::error_count(self) > 0;
-        (sites.seeds.any_calls_throw && off).then(super::FnTypeSeeds::without_any_calls)
+        (self.any_calls_flagged() && off).then(super::FnTypeSeeds::without_any_calls)
     }
 }
 
 /// After inference: when user code calls through `any` and the program converts a throwing
-/// function to `any`, and this check didn't assume it, the program is checked again with it
-/// (module docs).
-pub(super) fn note(cx: &mut Ctx) {
+/// function to `any`, and this check didn't assume it, the check goes on with it (true: the
+/// inference and its checks run again, `infer_all`), or, when a type committed while bodies
+/// were checked counted the calls through `any` as nothing (`dead`), or the check is checked
+/// again anyway, the program is checked again with it (module docs). A check that counted
+/// them as `any` while bodies were checked ([`Ctx::any_calls_now`]) of a program found to
+/// convert no throwing function is checked again, finding the flag here only.
+pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
     let sites = &cx.fn_sites;
-    if sites.seeds.any_calls_off {
-        return;
+    if sites.seeds.any_calls_off || sites.any_now.flagged {
+        return false;
     }
     if !sites.any_calls || sites.seeds.any_calls_throw || sites.found.any_calls_throw {
-        return;
+        return false;
     }
     let held = crate::any_iface_sites::held_types(cx);
-    if holds_throwing(cx, &held) {
-        cx.fn_sites.found.any_calls_throw = true;
-        cx.fn_sites.grew = true;
-        // The methods glue calls that this check, the program's as it was before it is
-        // flagged, finds throwing: the passes that report them don't run in a check that is
-        // checked again (`any_call_report`, `kept_errors`).
-        for d in cx.unit_fns() {
-            if crate::hooks::cannot_throw(cx, d) && throws_some(cx, cx.fn_throws(d)) {
-                let at = cx.fn_info(d).name_span;
-                cx.fn_sites.found.base_reported.insert(at);
-            }
+    if !holds_throwing(cx, &held, false) {
+        if cx.fn_sites.any_now.live {
+            cx.fn_sites.found.no_early = true;
+            cx.fn_sites.grew = true;
+            crate::timings::mark("mark: any_calls found early, wrongly");
         }
+        return false;
+    }
+    cx.fn_sites.found.any_calls_throw = true;
+    // The methods glue calls that this check, the program's as it was before it is
+    // flagged, finds throwing: the passes that report them don't run in a check that is
+    // checked again (`any_call_report`, `kept_errors`).
+    for d in cx.unit_fns() {
+        if crate::hooks::cannot_throw(cx, d) && throws_some(cx, cx.fn_throws(d)) {
+            let at = cx.fn_info(d).name_span;
+            cx.fn_sites.found.base_reported.insert(at);
+        }
+    }
+    if dead || !saved || cx.fn_sites.grew || cx.fn_sites.is_last() {
+        cx.fn_sites.grew = true;
+        crate::timings::mark(match dead {
+            true => "mark: any_calls checked again (a type committed without)",
+            false => "mark: any_calls checked again",
+        });
+        return false;
+    }
+    cx.fn_sites.any_now.flagged = true;
+    crate::timings::mark("mark: any_calls flagged in the check");
+    true
+}
+
+/// What the checks after inference change, saved before them when the check may go on with
+/// the flag ([`note`]): they run again from it.
+pub(super) struct Before {
+    diags: usize,
+    throw_checks: Vec<super::ThrowCheck>,
+    impl_checks: Vec<super::ThrowCheck>,
+    iface_generators: Vec<(hir::DefId, String)>,
+    found: super::FnTypeSeeds,
+    structural: Vec<(TyId, Vec<Span>, Vec<super::fn_types::Portable>)>,
+}
+
+impl Before {
+    /// The state before the checks, when [`note`] may go on with the flag: the program calls
+    /// through `any` in user code, no type committed while bodies were checked counted them
+    /// as nothing, and the check has no error-set variables, which the checks solve.
+    pub(super) fn save(cx: &Ctx) -> Option<Before> {
+        let s = &cx.fn_sites;
+        let plain = !s.seeds.any_calls_off && !s.seeds.any_calls_throw && !s.any_now.flagged;
+        let vars = s.use_vars && !s.vars.is_empty();
+        if !plain || !s.any_calls || s.any_now.dead || s.grew || vars || cx.units {
+            return None;
+        }
+        Some(Before {
+            diags: cx.diags.len(),
+            throw_checks: cx.throw_checks.clone(),
+            impl_checks: cx.object_impls.throw_checks.clone(),
+            iface_generators: cx.iface_generators.clone(),
+            found: s.found.clone(),
+            structural: s.structural.clone(),
+        })
+    }
+
+    /// Back to the state saved, keeping where the checks without the flag reported and the
+    /// flag found (`base_reported`, `any_calls_throw`).
+    pub(super) fn restore(self, cx: &mut Ctx) {
+        cx.diags.truncate(self.diags);
+        cx.throw_checks = self.throw_checks;
+        cx.object_impls.throw_checks = self.impl_checks;
+        cx.iface_generators = self.iface_generators;
+        let reported = std::mem::take(&mut cx.fn_sites.found.base_reported);
+        cx.fn_sites.found = self.found;
+        cx.fn_sites.found.base_reported = reported;
+        cx.fn_sites.found.any_calls_throw = true;
+        cx.fn_sites.structural = self.structural;
     }
 }
 
 /// Does a value of one of the types `held` hold a function that throws: itself, its fields,
 /// elements, options and results, a class's methods and accessors (its subclasses' overrides
 /// share their error type: `groups`), the implementations of an interface?
-fn holds_throwing(cx: &mut Ctx, held: &[TyId]) -> bool {
+fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
     let mut seen: FxHashSet<TyId> = FxHashSet::default();
     let mut todo: Vec<TyId> = held.to_vec();
     while let Some(t) = todo.pop() {
@@ -222,7 +341,7 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId]) -> bool {
                 continue;
             }
             TyKind::Closure(d) => {
-                if throws_some(cx, cx.fn_throws(*d)) {
+                if throwing_fn(cx, *d, now) {
                     return true;
                 }
                 todo.push(cx.fn_info(*d).ret);
@@ -250,7 +369,7 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId]) -> bool {
                     .collect();
                 let base = a.base;
                 for m in methods {
-                    if throws_some(cx, cx.fn_throws(m)) {
+                    if throwing_fn(cx, m, now) {
                         return true;
                     }
                     let r = cx.fn_info(m).ret;
@@ -290,6 +409,16 @@ fn subst(cx: &mut Ctx, t: TyId, args: &[TyId]) -> TyId {
         true => t,
         false => cx.subst(t, args),
     }
+}
+
+/// Does function `d` throw: by its inferred error type, or (`now`, while bodies are checked)
+/// by what it is known to throw now, its body checked first if it wasn't.
+fn throwing_fn(cx: &mut Ctx, d: hir::DefId, now: bool) -> bool {
+    let t = match now {
+        true => super::throws_now(cx, d, &[]),
+        false => cx.fn_throws(d),
+    };
+    throws_some(cx, t)
 }
 
 /// Is the error type `t` (an error-set variable solved) not empty?

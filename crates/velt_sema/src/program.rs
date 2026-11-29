@@ -251,7 +251,7 @@ fn build(
         any_call_names,
         generator_throw: gen_throw,
         nothing_slots: cx.nothing_slots,
-        any_calls_throw: cx.fn_sites.seeds.any_calls_throw,
+        any_calls_throw: cx.any_calls_flagged(),
         super_calls: super_calls.into_iter().collect(),
         upcasts,
         upcast_impls,
