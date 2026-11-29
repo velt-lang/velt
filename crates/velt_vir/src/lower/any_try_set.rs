@@ -22,7 +22,6 @@ use super::any::{TAG_NULL, TAG_NUMBER, TAG_STRING, TAG_UNDEFINED};
 use super::any_member::{ST_OK, ST_UNSUPPORTED};
 use super::glue::Glue;
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
@@ -191,10 +190,7 @@ impl FnLower<'_, '_> {
             for l in &lits {
                 let lit = self.str_lit(l);
                 let la = self.operand_addr(lit, Ty::Agg(STR_AGG));
-                let r = Place::local(self.temp(Ty::U8));
-                self.call_rt(Rt::StrEq, vec![data.clone(), la], Some(r.clone()));
-                let eq = Rvalue::Binary(BinOp::Ne, Operand::Copy(r), cint(0, Ty::U8));
-                let eq = self.rvalue_temp(Ty::Bool, eq);
+                let eq = self.str_eq(data.clone(), la);
                 any_eq = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, any_eq, eq));
             }
             self.assign(out.clone(), Rvalue::Use(any_eq));
