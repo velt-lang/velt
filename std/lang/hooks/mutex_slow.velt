@@ -3,23 +3,27 @@
 // Prebuilt (velt_common `std_hooks/prebuilt.rs`): `velt cache warm` compiles this module once into
 // an object of the build cache. All the state there is is the lock word.
 //
-// The lock word is 32 bits:
-// - `LOCKED`: held;
-// - `PARKED`: threads may be asleep on it (an unlock then wakes one);
-// - `STARVING`: a sleeper was woken `MAX_LOSSES` times and found the lock taken again each time.
-//   The next unlock keeps the bit: the word is free, but only a thread that has slept takes it
-//   (the one that unlock wakes, or another), so threads that keep taking the lock cannot starve
-//   the sleepers. Taking it clears the bit.
+// The lock word is 64 bits, all 0 when the lock is free and nobody waits:
+// - bit 0, `LOCKED`: held;
+// - bit 1, `STARVING`: a thread found the lock taken again `PATIENCE` or more after its first
+//   sleep. The next unlock with sleepers hands the lock over: `HANDOFF`, and `LOCKED` stays, so
+//   threads that keep taking the lock cannot starve a sleeper. Not at every wake-up: a lock handed
+//   over is idle until the woken thread runs;
+// - bit 2, `HANDOFF`: the next thread to take a grant owns the lock;
+// - bits 3 to 31: the threads that wait for a grant, less the grants given (`WAITER` each);
+// - bits 32 to 63: the grants given and not taken (`GRANT` each), which the threads sleep on
+//   (`#word-wait` of the upper half, while it is 0).
 //
 // `with` callbacks never await and are short, so a thread that finds the lock held spins briefly
-// without leaving the CPU, then sleeps on the word (`#word-wait`: a futex, `__ulock`,
-// `WaitOnAddress`). It does not yield its core in between: under contention (many tasks sending
-// to the same WebSocket connections from several threads) those system calls were most of what
-// the waiting threads did.
+// without leaving the CPU (again after each grant), then counts itself in and sleeps until it takes
+// a grant (`#word-wait`: a futex, `__ulock`, `WaitOnAddress`). It does not yield its core in
+// between: under contention (many tasks sending to the same WebSocket connections from several
+// threads) those system calls were most of what the waiting threads did.
 //
-// A thread that slept takes the lock with `PARKED` set, since others may be asleep still: the
-// last sleeper's unlock wakes nobody, one system call. An unlock leaves 0 otherwise, so that the
-// threads running take the lock on mutex.velt's fast path while the woken one gets here.
+// An unlock with threads waiting gives one a grant and wakes it, so each unlock brings one more
+// thread back to the lock, until none waits: the count is exact (a grant is kept until a thread
+// takes it), so an unlock after that is mutex.velt's compare-and-swap again. A thread running may
+// take a free lock before the one granted: it waits again then, with no grant of its own.
 //
 // The wake comes after the release, when another thread may have locked, unlocked and freed the
 // `Mutex`: it only names the address, as futex mutexes do, and a sleeper elsewhere that it wakes
@@ -31,18 +35,21 @@ import {
   atomicSpinHint,
   noInline,
 } from "velt/lang/intrinsics";
-import { wordWait, wordWake } from "#word-wait";
+import { wordClock, wordWait, wordWake } from "#word-wait";
 import { mutexLock } from "./mutex";
 
-const LOCKED: u32 = 1;
-const PARKED: u32 = 2;
-const STARVING: u32 = 4;
+const LOCKED: u64 = 1;
+const STARVING: u64 = 2;
+const HANDOFF: u64 = 4;
+const WAITER: u64 = 8;
+const WAITERS: u64 = 0xfffffff8;
+const GRANT: u64 = 0x100000000;
 
 /** Rounds of spinning (1, 2, 4… pauses, 16 at most) before sleeping. */
 const SPINS: u32 = 10;
 
-/** Sleeps that ended with the lock taken by another thread before the lock is handed over. */
-const MAX_LOSSES: u32 = 16;
+/** Microseconds from a thread's first sleep to when it asks for the lock to be handed over. */
+const PATIENCE: u64 = 2000;
 
 declare function velt_rt_flush(): void;
 declare function velt_rt_write_str(stream: u32, s: string): void;
@@ -51,23 +58,23 @@ declare function velt_rt_exit(code: i32): never;
 /** 1 when this thread is inside a `read` callback (velt_rt read_mode.rs). */
 declare c("c") function velt_rt_lk_mode(): u8;
 
-/** Locks the `Mutex` whose lock word is at `p`, which `mutexLock` found taken. */
+/** Locks the `Mutex` whose lock word is at `p`, which `mutexLock` found taken or waited for. */
 @noInline
 export function mutexLockSlow(p: usize): void {
   let spins: u32 = 0;
-  let losses: u32 = 0;
-  let slept: u32 = 0;
+  let slept = false;
+  let since: u64 = 0;
   let s = load(p);
   while (true) {
-    if ((s & LOCKED) === 0 && ((s & STARVING) === 0 || slept !== 0)) {
-      const was = cas(p, s, LOCKED | slept | (s & PARKED));
+    if ((s & LOCKED) === 0) {
+      const was = cas(p, s, s | LOCKED);
       if (was === s) {
         return;
       }
       s = was;
       continue;
     }
-    if ((s & PARKED) === 0 && spins < SPINS) {
+    if (spins < SPINS) {
       for (let i: u32 = 0; i < (1 as u32) << (spins < 4 ? spins : 4); i++) {
         atomicSpinHint();
       }
@@ -75,35 +82,64 @@ export function mutexLockSlow(p: usize): void {
       s = load(p);
       continue;
     }
-    const asleep = s | PARKED | (losses >= MAX_LOSSES ? STARVING : 0);
-    if (asleep !== s) {
-      const was = cas(p, s, asleep);
-      if (was !== s) {
-        s = was;
-        continue;
-      }
+    let waiting = s + WAITER;
+    if (!slept) {
+      since = since === 0 ? wordClock() : since;
+    } else if (wordClock() - since >= PATIENCE) {
+      waiting |= STARVING;
     }
-    wordWait(p, asleep);
-    slept = PARKED;
-    losses++;
+    const was = cas(p, s, waiting);
+    if (was !== s) {
+      s = was;
+      continue;
+    }
+    if (takeGrant(p)) {
+      return;
+    }
+    slept = true;
     spins = 0;
     s = load(p);
   }
 }
 
-/** Unlocks the `Mutex` whose lock word is at `p`, held by this thread, with threads asleep. */
+/** Waits for a grant of the lock word at `p` and takes it: whether the lock came with it. */
+function takeGrant(p: usize): bool {
+  let s = load(p);
+  while (true) {
+    if (s < GRANT) {
+      wordWait(p + 4, 0);
+      s = load(p);
+      continue;
+    }
+    const was = cas(p, s, (s - GRANT) & ~HANDOFF);
+    if (was === s) {
+      return (s & HANDOFF) !== 0;
+    }
+    s = was;
+  }
+}
+
+/** Unlocks the `Mutex` whose lock word is at `p`, held by this thread, whose word says more. */
 @noInline
 export function mutexUnlockSlow(p: usize): void {
   let s = load(p);
   while (true) {
-    const was = cas(p, s, (s & STARVING) !== 0 ? STARVING | PARKED : 0);
+    const waited = (s & WAITERS) !== 0;
+    let free = s & ~(LOCKED | STARVING);
+    if (waited) {
+      free = free - WAITER + GRANT;
+      if ((s & STARVING) !== 0) {
+        free |= LOCKED | HANDOFF;
+      }
+    }
+    const was = cas(p, s, free);
     if (was === s) {
-      break;
+      if (waited) {
+        wordWake(p + 4);
+      }
+      return;
     }
     s = was;
-  }
-  if ((s & PARKED) !== 0) {
-    wordWake(p);
   }
 }
 
@@ -133,13 +169,13 @@ function refuse(): never {
 }
 
 /** The lock word at `p`. */
-function load(p: usize): u32 {
+function load(p: usize): u64 {
   // SAFETY: a `Mutex`'s lock word, changed only atomically.
-  return unsafe { addressAtomicLoad<u32>(p, "relaxed") };
+  return unsafe { addressAtomicLoad<u64>(p, "relaxed") };
 }
 
 /** Makes the word at `p` `to` if it is `from`; what it was. A lock and an unlock both use it. */
-function cas(p: usize, from: u32, to: u32): u32 {
+function cas(p: usize, from: u64, to: u64): u64 {
   // SAFETY: as `load`.
-  return unsafe { addressAtomicCas<u32>(p, from, to, "acqrel", "relaxed") };
+  return unsafe { addressAtomicCas<u64>(p, from, to, "acqrel", "relaxed") };
 }

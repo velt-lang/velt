@@ -14,31 +14,23 @@ declare c("c") function WaitOnAddress(
   ms: u32,
 ): i32;
 declare c("c") function WakeByAddressSingle(word: Ptr<u8> | null): void;
+declare c("c") function clock$wait(): i32;
 
 /** `INFINITE`. */
 const FOREVER: u32 = 0xffffffff;
 
 /**
- * The lock words a thread sleeps on (mutex_slow.velt: held, held for a starving sleeper, free for
- * the sleepers), never changed: `WaitOnAddress` compares with a value in memory. Atomics, whose
- * words are static (an array constant is made at each use, and gone before the call).
+ * The word a thread sleeps on while it is 0 (mutex_slow.velt: no grant): `WaitOnAddress` compares
+ * with a value in memory. An atomic, never changed, whose word is static (an array constant is
+ * made at each use, and gone before the call).
  */
-const HELD = new Atomic<u32>(3);
-const KEPT = new Atomic<u32>(6);
-const STARVED = new Atomic<u32>(7);
+const ZERO = new Atomic<u32>(0);
 
-/**
- * Sleeps while the `u32` at `word` is `expected`, one of `HELD`, `KEPT` and `STARVED`; it may
- * return early, so the caller looks again.
- */
+/** Sleeps while the `u32` at `word` is `expected`, which is 0 (`ZERO`); it may return early. */
 export function wordWait(word: usize, expected: u32): void {
-  const same =
-    expected === 3
-      ? atomicAddress(HELD)
-      : expected === 6 ? atomicAddress(KEPT) : atomicAddress(STARVED);
-  // SAFETY: `word` is an aligned word, alive at the call; the one at `same` is static.
+  // SAFETY: `word` is an aligned word, alive at the call; `ZERO`'s is static.
   unsafe {
-    WaitOnAddress(m.ptr(word), m.ptr(same), 4, FOREVER);
+    WaitOnAddress(m.ptr(word), m.ptr(atomicAddress(ZERO)), 4, FOREVER);
   }
 }
 
@@ -48,4 +40,14 @@ export function wordWake(word: usize): void {
   unsafe {
     WakeByAddressSingle(m.ptr(word));
   }
+}
+
+/**
+ * A monotonic clock in microseconds, which advances by the millisecond: the UCRT's `clock`, the
+ * time since the process started (not its CPU time, as elsewhere), needs no buffer for its result.
+ */
+export function wordClock(): u64 {
+  // SAFETY: no precondition. Negative after 24 days: as unsigned, differences stay right but for
+  // the wrap, which counts as one long wait.
+  return ((unsafe { clock$wait() } as u32) as u64) * 1000;
 }
