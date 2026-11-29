@@ -225,11 +225,12 @@ pub(crate) use velt_vir::math::{effects, Effects};
 /// grows an array sees the same call as with the runtime's functions.
 ///
 /// mimalloc's own functions, which a release build's generated code calls through std's hooks
-/// (std/lang/hooks/heap.velt, #2196), get the same memory effects and a `noalias` result, so
-/// loads stay in registers across a `push` as before; but no `allockind`: with it LLVM deletes
-/// an allocation whose block is never read together with the hook's null check, so a request
-/// larger than memory would no longer stop the program (tests/golden/lang/
-/// array_from_past_memory.velt), which the runtime's functions, whose check LLVM can't see, do.
+/// (std/lang/hooks/heap.velt, #2196), get the same attributes, `allockind` and the family
+/// included, so an object whose block never escapes is not allocated at all (#4104), as with the
+/// runtime's functions. LLVM then deletes the hook's null check with the call it removes, which
+/// is right: a block nothing uses can't run out of memory. A block that is used keeps its call
+/// and its check, so a request larger than memory still stops the program
+/// (tests/golden/lang/array_from_past_memory.velt).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Allocator {
     /// `velt_rt_alloc(size: u64, align: u64) -> ptr`
@@ -292,7 +293,13 @@ impl Allocator {
     pub(crate) fn param_attrs(self, i: usize) -> &'static str {
         match (self, i) {
             (Allocator::Realloc | Allocator::Free, 0) => " noundef allocptr",
+            (Allocator::MiRealloc | Allocator::MiReallocAligned | Allocator::MiFree, 0) => {
+                " allocptr"
+            }
             (Allocator::Alloc, 1) | (Allocator::Realloc, 2) => " noundef allocalign",
+            (Allocator::MiMallocAligned, 1) | (Allocator::MiReallocAligned, 2) => {
+                " noundef allocalign"
+            }
             _ => " noundef",
         }
     }
@@ -313,12 +320,26 @@ impl Allocator {
                 "free",
                 "memory(argmem: readwrite, inaccessiblemem: readwrite)",
             ),
-            Allocator::MiMalloc | Allocator::MiMallocAligned => {
-                return "nounwind memory(inaccessiblemem: readwrite)".to_string()
-            }
-            Allocator::MiRealloc | Allocator::MiReallocAligned | Allocator::MiFree => {
-                return "nounwind memory(argmem: readwrite, inaccessiblemem: readwrite)".to_string()
-            }
+            Allocator::MiMalloc => (
+                "alloc,uninitialized",
+                "allocsize(0) memory(inaccessiblemem: readwrite)",
+            ),
+            Allocator::MiMallocAligned => (
+                "alloc,uninitialized,aligned",
+                "allocsize(0) memory(inaccessiblemem: readwrite)",
+            ),
+            Allocator::MiRealloc => (
+                "realloc",
+                "allocsize(1) memory(argmem: readwrite, inaccessiblemem: readwrite)",
+            ),
+            Allocator::MiReallocAligned => (
+                "realloc,aligned",
+                "allocsize(1) memory(argmem: readwrite, inaccessiblemem: readwrite)",
+            ),
+            Allocator::MiFree => (
+                "free",
+                "memory(argmem: readwrite, inaccessiblemem: readwrite)",
+            ),
         };
         format!("nounwind allockind(\"{kind}\") {rest} {ALLOC_FAMILY}")
     }
@@ -354,7 +375,7 @@ mod tests {
         );
         // A different signature is not the runtime allocator.
         assert_eq!(Allocator::of("velt_rt_alloc", &[Ty::U64], Ty::Ptr), None);
-        // mimalloc's functions keep their memory effects, without `allockind` (the type's docs).
+        // mimalloc's functions are allocators to LLVM, of the runtime's family (the type's docs).
         let mi = Allocator::of("mi_malloc", &[Ty::U64], Ty::Ptr);
         assert_eq!(mi, Some(Allocator::MiMalloc));
         let attrs = Allocator::MiMalloc.function_attrs();
@@ -362,7 +383,14 @@ mod tests {
             attrs.contains("memory(inaccessiblemem: readwrite)"),
             "{attrs}"
         );
-        assert!(!attrs.contains("allockind"), "{attrs}");
+        assert!(
+            attrs.contains("allockind(\"alloc,uninitialized\")"),
+            "{attrs}"
+        );
+        assert!(attrs.contains("allocsize(0)"), "{attrs}");
+        assert!(attrs.contains(ALLOC_FAMILY), "{attrs}");
+        let free = Allocator::MiFree.function_attrs();
+        assert!(free.contains("allockind(\"free\")"), "{free}");
         assert_eq!(
             Allocator::of("mi_free", &[Ty::Ptr], Ty::Unit),
             Some(Allocator::MiFree)
