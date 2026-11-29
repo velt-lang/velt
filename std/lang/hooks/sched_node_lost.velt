@@ -17,6 +17,8 @@ import * as hand from "./sched_share_hand";
 import * as aw from "./sched_node_await";
 import * as lk from "./sched_lock";
 import * as nc from "./sched_node_catch";
+import * as tr from "./sched_node_transfer";
+import * as sh from "./sched_share";
 import * as nw from "./sched_node_wake";
 import * as t from "./sched_task";
 import * as lt from "./sched_task_lost";
@@ -349,4 +351,40 @@ function giveUp(task: usize, n: usize): void {
   }
   m.st(task + t.T_LOCALS, m.ld(task + t.T_LOCALS) - 1);
   nd.release(n);
+}
+
+/**
+ * A run of started node `n` of task `task` left it suspended with its owner's and its task's
+ * references only, and nobody awaits it (#4068): no leaf holds its waker and no awaiter's poll runs
+ * it, so only its owner's own poll of it (an adoption, sched_node.velt `pollNode`) can run it again,
+ * as `ownerOnly` leaves one. Its task lists it, so a task that waits for good on something else
+ * while it holds such a promise can be found parked for ever (sched_task_lost.velt). Not a shared
+ * one (its hub lists it: sched_share_listed.velt) nor one handed to another task.
+ */
+@noInline
+export function lone(task: usize, n: usize): void {
+  const busy =
+    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nd.CATCHES | nd.PANICKED | nd.DETACHED;
+  const out = nd.ADOPTED | lt.LISTED | sh.HUB_HERE | tr.HANDED_OVER;
+  if (
+    (m.load32(n + nd.N_FLAGS) & (nd.STARTED | busy | out)) !== nd.STARTED ||
+    m.load(n + nd.N_REFS) !== 2 ||
+    m.load(n + aw.N_AWAITER) !== 0 ||
+    t.has(task, t.ROOT)
+  ) {
+    return;
+  }
+  nd.setFlags(n, lt.LISTED);
+  lt.list(task, n);
+}
+
+/**
+ * The first run of started node `n` of task `task` is over (sched_node.velt `start`): `lone`? Not
+ * in `main`'s root task, which is never found parked: there it costs a test of the task's flags.
+ */
+@inline("always")
+export function started(task: usize, n: usize): void {
+  if (!t.has(task, t.ROOT) && m.load(n + nd.N_REFS) === 2) {
+    lone(task, n);
+  }
 }
