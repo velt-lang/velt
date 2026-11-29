@@ -74,6 +74,12 @@ impl FnCx<'_, '_> {
             } => (object, *o),
             _ => unreachable!("ICE: a this-function call of another callee"),
         };
+        // `arr?.[0]?.(x)` on a typed object that can't be `null` / `undefined`: the object is read
+        // as it is, with nothing to short-circuit (an `any`, or a typed `T | undefined`, can).
+        let object_optional = object_optional
+            && self.trial_type(object).is_some_and(|t| {
+                self.cx.dynamic(t).is_some() || self.cx.ty.nothing_of(t).is_some()
+            });
         self.call_on(callee, object, args, (object_optional, optional), span)
     }
 
@@ -102,9 +108,12 @@ impl FnCx<'_, '_> {
         }
         let ot = self.trial_type(object)?;
         let dynamic_object = self.cx.dynamic(ot).is_some();
-        if object_optional && !dynamic_object {
-            return None;
-        }
+        // `r?.t?.(x)` on a typed `T | undefined`: the member of `T` (`call_on` reads it as
+        // `r!.t` once `r` is not `null` / `undefined`).
+        let ot = match object_optional && !dynamic_object {
+            true => self.cx.ty.core(ot).unwrap_or(ot),
+            false => ot,
+        };
         let ct = match (&callee.kind, dynamic_object) {
             // `o.m?.(x)` on an `any`: its member is an `any`; `o.m(x)` is the slot call.
             (ast::ExprKind::Member { .. }, true) => return optional.then_some(&**object),
@@ -207,7 +216,14 @@ impl FnCx<'_, '_> {
             let Some(any) = lw.any_ty() else {
                 return lw.error_expr(span);
             };
-            lw.undefined_if_nullish(o, any, span, |lw| build(lw, o))
+            // A typed `T | undefined` is read as the `T` it holds once it is not `null` /
+            // `undefined` (`r?.t?.(x)`: `r!.t`, with `r!` as `this`).
+            let typed = lw.trial_type(o).is_some_and(|t| lw.cx.dynamic(t).is_none());
+            let held = match typed {
+                true => synth(ast::ExprKind::NonNull(Box::new(o.clone())), o.span),
+                false => o.clone(),
+            };
+            lw.undefined_if_nullish(o, any, span, |lw| build(lw, &held))
         })
     }
 

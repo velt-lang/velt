@@ -7,7 +7,17 @@ const traced = new Proxy(add, {
   },
 });
 
+// A typed receiver that may be `undefined`: the receiver when it is defined, else `undefined`.
+function viaArr(a) {
+  return a?.[0]?.(1, 2);
+}
+
+function viaRec(r) {
+  return r?.t?.(3, 4);
+}
+
 function main() {
+  console.log(viaArr([traced]), viaArr(undefined), viaRec({ name: "r", t: traced }), viaRec(undefined));
   const o = { name: "o", t: traced };
   const k = "t";
   console.log(o.t(1, 2), o[k](1, 2), o["t"](1, 2));
@@ -16,6 +26,12 @@ function main() {
   console.log((o.t)(1, 2), (o["t"])(3, 4), (o[k])(5, 6));
   const arr = [traced];
   console.log(arr[0](5, 6), arr[0]?.(5, 6));
+  // An optional read of a typed object (`any[]`, a record) that can't be `null`.
+  const rec = { name: "rec", t: traced };
+  console.log(arr?.[0]?.(1, 1), arr?.[0](2, 2), rec?.t?.(3, 3), rec?.[k]?.(4, 4), rec?.t(5, 5));
+  const maybe = [traced];
+  const gone = undefined;
+  console.log(maybe?.[0]?.(6, 6), gone?.[0]?.(7, 7));
   const none = null;
   console.log(none?.[k](1, 2), o.missing?.(1, 2));
   const plain = traced;
