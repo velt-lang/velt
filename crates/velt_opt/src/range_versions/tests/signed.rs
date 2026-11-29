@@ -136,8 +136,7 @@ impl Signed {
         let a_bases: Vec<Local> = [b0, b1, b0].into_iter().take(self.bases).collect();
         let checks = (self.a_offsets.iter()).map(|&k| (la, a_bases.clone(), k, true));
         let checks = checks.chain(self.b_offsets.iter().map(|&k| (lb, vec![], k, false)));
-        let mut number = 1;
-        for (limit, bases, k, of_a) in checks.collect::<Vec<_>>() {
+        for (number, (limit, bases, k, of_a)) in (1..).zip(checks.collect::<Vec<_>>()) {
             let add = |fb: &mut FuncBuilder, b: BlockId, s: Local, x: Operand| {
                 let t = fb.local(Ty::I32);
                 fb.assign(b, t, bin(BinOp::Add, copy_local(s), x));
@@ -171,7 +170,6 @@ impl Signed {
             let (yes, no) = (fb.block(), fb.block());
             fb.branch(cur, ok, yes, no);
             finish(&mut fb, no, number);
-            number += 1;
             cur = yes;
             fb.assign(cur, sum, bin(BinOp::Add, copy_local(sum), copy_local(u)));
         }
