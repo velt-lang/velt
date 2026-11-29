@@ -122,6 +122,22 @@ const PRIVATE: &[(&str, &[&str])] = &[
         "lang_hooks_module_blocks",
         &["std/lang/hooks/module_blocks"],
     ),
+    // std's writer of stdout and stderr (#2196): its buffers, its lock and its counts, which the
+    // program reaches through its entries alone (std/lang/hooks/out_hooked.velt).
+    (
+        "lang_hooks_out_native",
+        &[
+            "std/lang/hooks/out_native",
+            "std/lang/hooks/stdout_buffer",
+            "std/lang/hooks/stdout_block",
+            "std/lang/hooks/stdout_lock",
+            "std/lang/hooks/out_atexit",
+            "std/lang/hooks/out_posix",
+            "std/lang/hooks/out_darwin",
+            "std/lang/hooks/out_linux",
+            "std/lang/hooks/out_win32",
+        ],
+    ),
 ];
 
 /// Per prebuilt module (its table entry): the std modules whose thread-local values its object
