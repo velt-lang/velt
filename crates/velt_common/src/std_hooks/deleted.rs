@@ -203,4 +203,9 @@ pub const DELETED: &[&str] = &[
     // `main`'s `argv`.
     "velt_rt_process_args",
     "velt_rt_process_node_argv",
+    // #2196: a `Mutex`'s waiting (std/lang/hooks/mutex_slow.velt), and the lock word's
+    // initialization, which lowering does.
+    "velt_rt_mutex_init",
+    "velt_rt_mutex_lock_slow",
+    "velt_rt_mutex_unlock_slow",
 ];
