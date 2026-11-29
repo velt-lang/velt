@@ -1,0 +1,9 @@
+// A module constant converted to a function type returning `any` (#4021) still reads the
+// constant it converts where it is made: read before that constant's initializer runs, it is
+// refused, as Node throws a `ReferenceError` there (tsc: TS2448).
+const early: (x: number) => any = later;
+const later: (x: number) => Promise<number> = async (x: number) => x + 1;
+
+async function main() {
+  console.log(await early(1));
+}

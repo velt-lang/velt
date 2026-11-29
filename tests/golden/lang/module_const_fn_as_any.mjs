@@ -55,6 +55,7 @@ async function run() {
   console.log(await holder.f(1), await holder.g(1), await new Box().f(1), await new Box().g(1));
   console.log(await list[0](1), await list[1](1));
   console.log(typeof arrow, typeof arrow(1));
+  console.log(viaConst === typed, named === plusA, syncNamed === twice);
 }
 
 run();

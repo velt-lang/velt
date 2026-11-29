@@ -310,7 +310,9 @@ impl FnCx<'_, '_> {
             self.cx.dynamic(want_ret),
             Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
         );
-        let (own, own_rest, own_ret) = match self.named_fn_sig(arg, top) {
+        let sig = self.named_fn_sig(arg, top);
+        let constant = sig.is_none();
+        let (own, own_rest, own_ret) = match sig {
             Some(sig) => (sig.params, sig.rest, sig.ret),
             // A module-level constant holding a function: its type, read without a trace.
             None => {
@@ -347,9 +349,61 @@ impl FnCx<'_, '_> {
             false => shape.same(),
         };
         let callee = super::callback::Callee::Named(arg.clone());
-        self.widen_trial(fn_ty, |s| {
+        let w = self.widen_trial(fn_ty, |s| {
             s.wrap(callee, shape, &plan, Wrap::Call, Some(exp))
-        })
+        })?;
+        if !constant {
+            return Some(w);
+        }
+        Some(self.wrapped_constant(arg, fn_ty, w))
+    }
+
+    /// A module constant `arg` converted to `exp`: `(() => arg)()`, the arrow typed `() => exp`,
+    /// so the conversion is made in its body, where a frame holds the hidden local, and the
+    /// value stands for the constant's function (`viaConst === typed`, as in Node, `hir::
+    /// Program::fn_wrappers`); `w`, the wrapper calling it by name, when the arrow doesn't
+    /// check. The constant is read where the value is made too, so a read before its
+    /// initializer runs is reported as for any other (`crate::module_state`, #4021).
+    fn wrapped_constant(&mut self, arg: &ast::Expr, exp: TyId, w: hir::Expr) -> hir::Expr {
+        let span = arg.span;
+        let thunk = ast::Expr {
+            id: ast::NodeId(u32::MAX),
+            kind: ast::ExprKind::Arrow {
+                type_params: vec![],
+                params: vec![],
+                ret: None,
+                throws: None,
+                body: ast::ArrowBody::Expr(Box::new(arg.clone())),
+                is_async: false,
+            },
+            span,
+        };
+        let thunk_ty = self.cx.ty.intern(TyKind::FnPtr {
+            params: vec![],
+            ret: exp,
+            throws: self.cx.ty.never,
+            rest: false,
+        });
+        let made = self.widen_trial(exp, |s| {
+            let c = s.closure(&thunk, Some(thunk_ty), false);
+            let call = H::Call {
+                callee: hir::Callee::Indirect(Box::new(c)),
+                args: vec![],
+            };
+            s.mk(call, exp, span)
+        });
+        let value = made.unwrap_or(w);
+        let read = self.expr(arg, None, crate::body::Want::Move);
+        let (ty, span) = (value.ty, value.span);
+        let block = hir::Block {
+            stmts: vec![hir::Stmt {
+                kind: hir::StmtKind::Expr(read),
+                span,
+            }],
+            value: Some(Box::new(value)),
+            span,
+        };
+        self.mk(H::Block(block), ty, span)
     }
 
     /// `make()` kept when it reports nothing and gives a `fn_ty`, else rolled back.

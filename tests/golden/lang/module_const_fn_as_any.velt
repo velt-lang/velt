@@ -2,7 +2,8 @@
 // constant's function type returns (#4021): an async arrow, a function returning a promise, a
 // named async function, a constant holding one, a function expression, an arrow declared to
 // return a number, and the same in an object literal, a class field and an array. Each is
-// wrapped where it is used, and its promise is the `any` the caller awaits. The Node twin is
+// wrapped where it is used, and its promise is the `any` the caller awaits; the converted
+// value is the same function (`===`), as in Node. The Node twin is
 // module_const_fn_as_any.mjs.
 class Boom extends Error {}
 
@@ -65,6 +66,7 @@ async function run(): Promise<void> {
   console.log(await holder.f(1), await holder.g(1), await new Box().f(1), await new Box().g(1));
   console.log(await list[0](1), await list[1](1));
   console.log(typeof arrow, typeof arrow(1));
+  console.log(viaConst === typed, named === plusA, syncNamed === twice);
 }
 
 run();
