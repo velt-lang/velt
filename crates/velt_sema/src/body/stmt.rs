@@ -550,8 +550,7 @@ impl FnCx<'_, '_> {
                 self.cx.ty.error
             }
         };
-        // `let f = () => {}`: assigning `f` a closure that throws makes it throw
-        // (`throws::fn_types`).
+        // `let f = () => {}`: assigning a throwing closure makes `f` throw (`throws::fn_types`).
         let (ty, init) = match init {
             Some(h) if ann.is_none() && v.kind == ast::VarKind::Let => {
                 let site = self.cx.untyped_let_site(ty, name.span, self.module);
