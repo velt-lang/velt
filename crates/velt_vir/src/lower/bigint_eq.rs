@@ -92,7 +92,24 @@ impl FnLower<'_, '_> {
         };
         let hash_key = self.class_method(d, "hashKey");
         let x = self.call_def(hash_key, vec![], vec![Operand::Copy(place.clone())], &[]);
+        // MurmurHash3's finalizer: `hashKey`'s xor-multiply only carries bits upward, so keys
+        // that differ only in a limb's high bits would share their low bits (the bucket).
+        let x = self.xor_shift(x, 33);
+        let k = cint(0xff51afd7ed558ccd_u64 as i128, Ty::U64);
+        let x = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Mul, x, k));
+        let x = self.xor_shift(x, 33);
         self.fx_combine(cint(0, Ty::U64), x)
+    }
+
+    /// `x ^ (x >>> n)` of the `u64` `x`.
+    fn xor_shift(&mut self, x: Operand, n: i128) -> Operand {
+        let x = self.copy_to_temp(x, Ty::U64);
+        let (a, b) = (
+            Operand::Copy(Place::local(x)),
+            Operand::Copy(Place::local(x)),
+        );
+        let hi = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::UShr, a, cint(n, Ty::U64)));
+        self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitXor, b, hi))
     }
 
     /// Is the bigint at `place` other than `0n` (truthiness, as in JavaScript)? (Bool operand.)

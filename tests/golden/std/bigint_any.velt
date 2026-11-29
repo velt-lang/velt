@@ -115,3 +115,14 @@ for (let i = 0; i < 300; i++) {
   found += middle.get(huge + (BigInt(i) << BigInt(64)))!;
 }
 console.log(middle.size, found);
+// Keys that differ only in the high bits of a limb.
+const tops = new Set<bigint>();
+for (let i = 0; i < 300; i++) {
+  tops.add(BigInt(i) << BigInt(56));
+  tops.add(huge + (BigInt(i) << BigInt(120)));
+}
+console.log(
+  tops.size,
+  tops.has(BigInt(299) << BigInt(56)),
+  tops.has(huge + (BigInt(300) << BigInt(120))),
+);

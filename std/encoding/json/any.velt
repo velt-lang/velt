@@ -52,6 +52,7 @@ function circular(): never {
 
 /** A bigint has no JSON form (#1088): Node's `TypeError`, a stop as `circular()`'s is. */
 function bigintValue(): never {
+  jsonWritersEnd();
   panic("TypeError: Do not know how to serialize a BigInt");
 }
 
