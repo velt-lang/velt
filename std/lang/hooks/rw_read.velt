@@ -22,6 +22,7 @@ import {
   addressAtomicCas,
   addressAtomicLoad,
   atomicSpinHint,
+  inline,
   noInline,
 } from "velt/lang/intrinsics";
 import { monotonicNs } from "#clock";
@@ -116,13 +117,10 @@ export function rwRead(p: usize, reader: usize): usize {
   if (m.ld(r + h.R_REVOKED) !== p) {
     if (state(p) === 0) {
       const s = h.slot0(r) !== 0 ? h.slot0(r) : h.slot(r, 0);
-      h.nameSc(s, p);
-      if (ld64Sc(p + W_STATE) === 0) {
+      if (nameBiased(s, p)) {
         m.st32(r + h.R_DEPTH, 1);
         return r | FAST;
       }
-      // A writer revokes the bias and may wait for this slot (the read has read nothing).
-      h.nameRel(s, 0);
     }
     m.st(r + h.R_REVOKED, p);
   }
@@ -137,6 +135,23 @@ export function rwRead(p: usize, reader: usize): usize {
     look(r, p);
   }
   return r | TOOK;
+}
+
+/**
+ * A read of the `RwLock` at `p`, which it found biased, names it in its slot at `s`, then looks at
+ * `state` again: whether the bias still holds, so the read goes ahead. If not, a writer revokes
+ * it and may wait for this slot, which is cleared (the read has read nothing). Both looks are
+ * needed: the first keeps reads of a revoked lock from writing the slot writers scan, the second
+ * is what orders the read against a revoker's scan.
+ */
+@inline("always")
+export function nameBiased(s: usize, p: usize): bool {
+  h.nameSc(s, p);
+  if (ld64Sc(p + W_STATE) === 0) {
+    return true;
+  }
+  h.nameRel(s, 0);
+  return false;
 }
 
 /** An outermost read whose `lock` a writer holds: one that waited looks at the bias at once. */
@@ -184,11 +199,9 @@ function readNested(r: usize, p: usize): usize {
     if (s === 0) {
       tooDeep();
     }
-    h.nameSc(s, p);
-    if (ld64Sc(p + W_STATE) === 0) {
+    if (nameBiased(s, p)) {
       return FAST;
     }
-    h.nameRel(s, 0);
     h.leave(r);
   }
   // Past a waiting writer, as a recursive read is: a writer waiting for it would wait for this

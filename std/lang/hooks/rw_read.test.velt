@@ -11,7 +11,8 @@ import {
   rawAlloc,
   rawFree,
 } from "velt/lang/intrinsics";
-import { rwRead, rwReadUnlock, MUTEX, W_STATE, WORDS } from "velt/lang/hooks/rw_read";
+import { nameBiased, rwRead, rwReadUnlock, MUTEX, W_STATE, WORDS } from "velt/lang/hooks/rw_read";
+import { ONE_READER, WRITER } from "velt/lang/hooks/rw_lock";
 import { rwWrite, rwWriteUnlock } from "velt/lang/hooks/rw_write";
 import * as h from "velt/lang/hooks/rw_reader";
 import * as rm from "velt/lang/hooks/read_mode";
@@ -77,6 +78,57 @@ describe("a read", () => {
     rwReadUnlock(p, outer);
     expect(h.named(p)).toBe(false);
     expect(h.depth(h.reader())).toBe(0);
+  });
+
+  it("that a writer revoked after its first look clears its slot and does not go ahead", () => {
+    const p = lock();
+    const s = h.slot(h.reader(), 0);
+    // The first look saw `state` 0, then a writer revoked: the second look sees it.
+    st(p + W_STATE, MUTEX);
+    expect(nameBiased(s, p)).toBe(false);
+    expect(h.named(p)).toBe(false);
+    st(p + W_STATE, 0);
+    expect(nameBiased(s, p)).toBe(true);
+    expect(h.named(p)).toBe(true);
+    h.nameRel(s, 0);
+  });
+
+  it("nested in a read of another lock goes past a writer waiting for the readers", () => {
+    // Revoked, held shared by another task, and a writer waiting for that reader.
+    const p = lock();
+    st(p + W_STATE, MUTEX);
+    st(p, WRITER | ONE_READER);
+    const q = lock();
+    const outer = rwRead(q, 0);
+    const inner = rwRead(p, outer & ~(7 as usize));
+    expect(inner & 7).toBe(1);
+    expect(ld(p)).toBe(WRITER | (2 * ONE_READER));
+    rwReadUnlock(p, inner);
+    expect(ld(p)).toBe(WRITER | ONE_READER);
+    rwReadUnlock(q, outer);
+    expect(h.depth(h.reader())).toBe(0);
+  });
+
+  it("biases a revoked lock again after its revocation, on a read that looks", () => {
+    const p = lock();
+    rwWriteUnlock(p, rwWrite(p, 0));
+    expect(ld(p + W_STATE)).toBe(MUTEX);
+    // Past `until` (at most `MAX_INHIBIT`, 10 ms).
+    const start = performance.now();
+    while (performance.now() - start < 30) {}
+    // Every 1024th read holding the lock looks at the bias.
+    const r = h.reader();
+    mr.st32(r + h.R_TOOK, 0);
+    let first: i64 = -1;
+    for (let i: i64 = 0; i < 1100; i++) {
+      const how = rwRead(p, 0);
+      if ((how & 7) === 0 && first < 0) {
+        first = i;
+      }
+      rwReadUnlock(p, how);
+    }
+    expect(ld(p + W_STATE)).toBe(0);
+    expect(first).toBe(1024);
   });
 });
 
