@@ -1,0 +1,3 @@
+warning: the constructor of `Named` can't take `(RegExp, string)`, the arguments of `RegExp`'s that built-in methods make copies with: `split` and `matchAll` of a `Named` run on the regex itself, not on a copy made with its constructor
+warning: `Gen` is generic: `split` and `matchAll` of a `Gen` run on the regex itself, not on a copy made with its constructor
+warning: the constructor of `Sized` can't take `(ArrayBuffer, f64, f64)`, the arguments of `Uint8Array`'s that built-in methods make copies with: the copies built-in methods make of a `Sized` are `Uint8Array`s

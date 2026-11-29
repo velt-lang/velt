@@ -353,6 +353,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The call about to be checked is a weak operation of the prelude's `WeakMap`, `WeakSet`
     /// or `WeakRef`: its first argument is a weak key (`dynamic.rs` `weak_key_coerce`).
     pub weak_key_args: bool,
+    /// The `new C(...)` being checked is a species copy (`expr/species.rs`): the class's own
+    /// construction, which JavaScript makes whatever the constructor's access modifier.
+    pub species_ctor: bool,
     /// The compound assignment or update being checked has an asserted target
     /// (`crate::asserted_targets`), until its read uses the mark (`expr/asserted_rmw.rs`).
     pub asserted_target: bool,
@@ -543,6 +546,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             immediate_hint: None,
             collect_iterable_args: false,
             weak_key_args: false,
+            species_ctor: false,
             asserted_target: false,
             system_args: false,
             c_args: false,

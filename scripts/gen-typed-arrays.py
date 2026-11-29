@@ -500,13 +500,16 @@ export class @C@ extends TypedArray implements Iterable<number> {
   }
 
   /** A new array of the elements `keep` holds for. */
-  filter<E>(keep: (x: number, i: number) => bool throws E): @C@ throws E {
+  filter<E>(keep: (x: number, i: number) => bool throws E): @C@ {
     const kept: number[] = [];
     for (let i: usize = 0; i < this.len; i++) {
       const x = this.get(i);
       if (keep(x, i as number)) {
         kept.push(x);
       }
+    }
+    if (!isExactClass(this)) {
+      return this.speciesOf(kept);
     }
     return @C@.ofArray(kept);
   }
@@ -617,7 +620,10 @@ export class @C@ extends TypedArray implements Iterable<number> {
   }
 
   /** A new array of `f`'s results, converted. */
-  map<E>(f: (x: number, i: number) => number throws E): @C@ throws E {
+  map<E>(f: (x: number, i: number) => number throws E): @C@ {
+    if (!isExactClass(this)) {
+      return this.speciesMap(f);
+    }
     const out = @C@.zeros(this.len);
     for (let i: usize = 0; i < this.len; i++) {
       out.put(i, f(this.get(i), i as number));
@@ -700,9 +706,60 @@ export class @C@ extends TypedArray implements Iterable<number> {
     const from = relative(toInteger(start), len);
     const stop = relative(toInteger(end), len);
     const n = stop > from ? stop - from : 0;
+    if (!isExactClass(this)) {
+      return this.speciesSlice(from, n);
+    }
     const o = (this.off + from * @N@) as i64;
     const bytes = this.buf.bytes.slice(o, o + ((n * @N@) as i64));
     return @C@.view(ArrayBuffer.adopt(bytes), 0, n);
+  }
+
+  // `slice` of an object of a subclass: the `n` elements from `from` in a new object of its class.
+  private speciesSlice(from: usize, n: usize): @C@ {
+    const out = this.speciesSized(n);
+    // The same kind: the bytes, as JS copies them (NaN payloads too).
+    const o = (this.off + from * @N@) as i64;
+    copyBytes(this.buf.bytes, out.buf.bytes, out.off as i64, o, o + ((n * @N@) as i64));
+    return out;
+  }
+
+  // `map` of an object of a subclass: the new object of its class is made before `f` runs.
+  private speciesMap<E>(f: (x: number, i: number) => number throws E): @C@ {
+    const out = this.speciesSized(this.len);
+    for (let i: usize = 0; i < this.len; i++) {
+      out.put(i, f(this.get(i), i as number));
+    }
+    return out;
+  }
+
+  // `filter` of an object of a subclass: the elements kept, in a new object of its class.
+  private speciesOf(kept: number[]): @C@ {
+    const out = this.speciesSized(kept.length);
+    for (let i: usize = 0; i < kept.length; i++) {
+      out.put(i, kept[i]);
+    }
+    return out;
+  }
+
+  // A subclass's `slice`, `map` and `filter` make their result with its own class, as JS does
+  // (TypedArraySpeciesCreate): `new C(n)` (`speciesNew`), which must be at least `n` long. What
+  // the class's constructor throws passes to the caller, as in JS: these methods declare no
+  // throws, so they throw what the program's constructors do (none without a subclass).
+  private speciesSized(n: usize): @C@ {
+    const length = n as number;
+    const out = speciesNew(this, length) ?? @C@.zeros(n);
+    if (out.len < n) {
+      panic("TypeError: Derived TypedArray constructor created an array which was too small");
+    }
+    return out;
+  }
+
+  // A subclass's `subarray`: `new C(buffer, byteOffset, length)` of its own class.
+  private speciesView(at: usize, n: usize): @C@ {
+    const buffer = this.buf;
+    const byteOffset = at as number;
+    const length = n as number;
+    return speciesNew(this, buffer, byteOffset, length) ?? @C@.view(this.buf, at, n);
   }
 
   /**
@@ -736,6 +793,9 @@ export class @C@ extends TypedArray implements Iterable<number> {
     if (at > (this.buf.bytes.length as usize)) {
       // Not even the view's start is left: an empty view with a buffer of its own.
       return @C@.zeros(0);
+    }
+    if (!isExactClass(this)) {
+      return this.speciesView(at, n);
     }
     return @C@.view(this.buf, at, n);
   }
@@ -953,8 +1013,9 @@ def main():
                 + imports(t, LAYOUT_NAMES, "velt/lang/typed_array/layout")
                 + 'import { indexOutOfBounds } from "velt/lang/typed_array/out_of_bounds";\n'
                 + imports(t, KEY_NAMES, "velt/lang/hooks/keys")
-                + 'import { setBytes } from "velt/lang/bytes/copy";\n'
-                + ('import { inline } from "velt/lang/intrinsics";\n' if c == "Uint8Array" else ""))
+                + 'import { copyBytes, setBytes } from "velt/lang/bytes/copy";\n'
+                + ('import { inline, isExactClass, speciesNew } from "velt/lang/intrinsics";\n' if c == "Uint8Array"
+                   else 'import { isExactClass, speciesNew } from "velt/lang/intrinsics";\n'))
         write(os.path.join(DIR, snake(c) + ".velt"), doc + GENERATED + "\n" + head + t)
 
     # Two globals: `Uint8Array` with `ArrayBuffer` and `DataView` (what `TextEncoder` and `fetch`

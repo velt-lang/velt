@@ -1,0 +1,49 @@
+// A class whose constructor can't take the arguments a built-in method makes its copy with
+// (#3817), or a generic one, gets no copy of its own class there, with a warning where it is
+// declared (species_copy_fallback.stderr). JavaScript calls the constructor anyway (with
+// arguments it doesn't expect, and without type arguments), so Node prints other lines here: by
+// design there is no Node twin.
+// - `Named` takes a `string` where `split` and `matchAll` pass a `RegExp`, and `Gen` is generic:
+//   the regex itself plays the copy, as before copies, so its own `exec` runs (with its own
+//   flags) and its `lastIndex` is put back.
+// - `Sized` takes a `number` where `subarray` passes a buffer, an offset and a length: the copy
+//   is a `Uint8Array`. Where the constructor takes them (`Sized`'s `slice`), it is of the class.
+class Named extends RegExp {
+  constructor(p: string) {
+    console.log("Named ctor", p);
+    super(p, "g");
+  }
+  exec(s: string) {
+    console.log("Named exec", this.lastIndex);
+    return super.exec(s);
+  }
+}
+
+class Gen<T> extends RegExp {
+  tag: T | null = null;
+  override exec(s: string) {
+    console.log("gen exec", this.flags, this.lastIndex);
+    return super.exec(s);
+  }
+}
+
+class Sized extends Uint8Array {
+  constructor(n: number) {
+    console.log("Sized", n);
+    super(n);
+  }
+}
+
+const n = new Named(",");
+console.log("a,b".split(n), n instanceof Named);
+n.lastIndex = 1;
+console.log([..."a,b,c".matchAll(n)].length, n.lastIndex);
+const g = new Gen<number>(",", "g");
+g.lastIndex = 2;
+console.log("a,b".split(g), g.lastIndex, [..."a,b".matchAll(g)].length, g.lastIndex);
+const z = new Sized(3);
+z[1] = 7;
+console.log(z.slice(1).join(), z.slice(1) instanceof Sized);
+const v = z.subarray(1);
+v[0] = 9;
+console.log(v.join(), v instanceof Sized, z.join());

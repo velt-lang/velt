@@ -21,7 +21,7 @@
 // methods call: where `isExactClass(this)` is false they take the steps of exec_calls.velt.
 
 import { Pattern } from "velt/text/regex/pattern";
-import { compileRegExp } from "velt/text/regex/regexp_compile";
+import { compileRegExp, sharesProgram } from "velt/text/regex/regexp_compile";
 import { foundByExec, replaceFound, splitting } from "velt/text/regex/exec_calls";
 import { find, findAll } from "velt/text/regex/find";
 import { CURSOR, MATCH, MATCH_ALL, REPLACE_CALLING, SEARCH, SPLIT } from "velt/text/regex/keys";
@@ -59,14 +59,14 @@ export class RegExp implements Pattern {
   #prog: shared<Program>;
   #names: string[];
   #cursor: shared<Cursor>;
-  /** The pattern as given, which `new RegExp(re, flags)` compiles again. */
+  /** The pattern as given, which `new RegExp(re, flags)` compiles again for other `i m s u v`. */
   #pattern: string;
 
   /**
    * Throws `RegExpError` for an invalid pattern or flags. Given a regex, as in JavaScript: its
-   * pattern, with `flags` if given, else its own (then sharing its program, as copies do), and a
-   * `lastIndex` of 0. The group names are copied: a few strings, which a `shared` would cost
-   * more to make for every regex.
+   * pattern, with `flags` if given, else its own (then sharing its program, as copies do, and
+   * with flags that differ only in `d g y`), and a `lastIndex` of 0. The group names are copied:
+   * a few strings, which a `shared` would cost more to make for every regex.
    */
   constructor(pattern: string | RegExp, flags?: string) {
     if (typeof pattern === "string") {
@@ -78,16 +78,17 @@ export class RegExp implements Pattern {
       this.source = sourceText(pattern);
       this.flags = flagsText(f);
       this.#cursor = shared(new Cursor());
-    } else if (flags === undefined) {
-      // Read into a local first: a deep copy runs this on one regex from several threads at once
-      // (`clone`), and passing a field of `pattern` to a call would count `pattern` up and down,
-      // which is not atomic (std/shared_fn_regex_counted).
+    } else if (flags === undefined || sharesProgram(pattern.flags, flags)) {
+      // The same program, shared: a copy, or flags that differ only in `d g y` (the copy `split`
+      // and `matchAll` run on, #3817). Read into a local first: a deep copy runs this on one
+      // regex from several threads at once (`clone`), and passing a field of `pattern` to a call
+      // would count `pattern` up and down, which is not atomic (std/shared_fn_regex_counted).
       const cursor = pattern.#cursor;
       this.#prog = pattern.#prog;
       this.#names = pattern.#names.clone();
       this.#pattern = pattern.#pattern;
       this.source = pattern.source;
-      this.flags = pattern.flags;
+      this.flags = flags === undefined ? pattern.flags : flagsText(flags);
       this.#cursor = cursorCopy(cursor);
     } else {
       const names: string[] = [];
@@ -407,13 +408,14 @@ export class RegExp implements Pattern {
 
   // The built-in `exec` of an object of a subclass: as `exec`, and for the regex a `split` is
   // running on (exec_calls.velt) exactly at `lastIndex`, as its sticky copy does in JavaScript.
+  // A sticky one too, without the quick tables: `split`'s copy (#3817) calls it at each position.
   private execOwn(s: string, from?: usize): RegExpMatch | null {
-    const split = from == null && splitting(this);
-    if (!split && (from != null || !(this.global || this.sticky))) {
+    const stuck = from == null && (this.sticky || splitting(this));
+    if (!stuck && (from != null || !this.global)) {
       return this.execAt(s, from ?? 0);
     }
     const start = this.#cursor.at.load() as usize;
-    const m = start > s.length ? null : split ? this.execStuck(s, start) : this.execAt(s, start);
+    const m = start > s.length ? null : stuck ? this.execStuck(s, start) : this.execAt(s, start);
     this.#cursor.at.store(m == null ? 0 : m.end);
     return m;
   }
