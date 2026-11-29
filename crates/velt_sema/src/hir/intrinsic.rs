@@ -379,12 +379,13 @@ pub enum Intrinsic {
     ThreadLocalSet,
     /// std only (velt/async_context): `contextFrame<F>() -> F | null`, `F` a class: the frame of
     /// the current async context (hir_encodings.md "Async context"), another reference to it, or
-    /// `null` for the empty context. Additive.
+    /// `null` for the empty context. A program that lowers one (`run` reads the frame it extends)
+    /// gives every async function's state the frame current where it is made, and polls it in that
+    /// frame (hir_encodings.md "Async context"). Additive.
     ContextFrame,
     /// std only: `contextEnter<F>(f: borrow F | null) -> u64`: `f` becomes the current frame (not
     /// counted: the caller keeps it alive until the matching `ContextLeave`), and the word of the
-    /// one it replaces is returned. Lowering notes that the program uses async contexts, so every
-    /// promise state captures the frame current at its creation and polls in it. Additive.
+    /// one it replaces is returned. Additive.
     ContextEnter,
     /// std only: `contextLeave(prev: u64)`: the frame `prev` (`ContextEnter`'s result) is current
     /// again. Additive.

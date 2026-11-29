@@ -1037,6 +1037,25 @@ whose receiver is always `Global(d)` of a module `const` initialized by such an 
 `thread_locals` reports any other). Lowering never evaluates the receiver: `d` names the value
 (`velt_tls_*` externs, rt_abi.md "Thread-local values") and the literal is its starting value.
 
+## Async context (velt/async_context; additive)
+
+`AsyncLocalStorage` (std/async_context) keeps the current frame of the async context, an
+immutable std `Frame` object, behind three std-only intrinsics:
+- `Call { Intrinsic(ContextFrame), [] }` of type `F | null` (`F` the frame class): another
+  reference to the current frame, `null` for the empty context;
+- `Call { Intrinsic(ContextEnter), [f] }` of type `u64`, `f: F | null` borrowed: `f` becomes the
+  current frame, not counted (the caller keeps it alive), and the word it replaces is the result;
+- `Call { Intrinsic(ContextLeave), [prev] }`: the word `prev` is current again.
+
+The current frame is one word of thread-local storage (`velt_tls_*`, named as a
+`ThreadLocal<u64>` constant `velt/async_context::frame` would be). In a program that lowers a
+`ContextFrame`, every async function's state (not a generator's) holds another reference to the
+frame current where the state is made, the empty context for a spawned call, whose task may run on
+another thread. Its poll makes that frame current at the start of each dispatch case and gives the
+replaced word back before each return and at the end of an unwind, and the machine releases the
+frame where it ends (done, threw, cancelled, unwound). The word therefore never crosses threads.
+A program with no `ContextFrame` lowers as before.
+
 ## `Atomic<T>` (docs/internals/design/atomics.md; additive)
 
 `new Atomic<T>(x)` is the prelude struct's `AdtLit` (`{ v: x }`), `T` an integer type, `f32`,
