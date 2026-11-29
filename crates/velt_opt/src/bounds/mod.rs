@@ -13,9 +13,17 @@
 //!   is known about is itself plus 0.
 //! - **Facts:** `x + K <= y`, mathematical (not modulo), for locals `x` (or 0) and `y`, from the
 //!   edges of branches on comparisons, and copied along with a copy of either local.
+//! - **Terms besides locals** (`transfer::Cx`): a frozen param's field, one value for the call; a
+//!   field read through a pointer local (`(*p as T[]).1`), the value in memory until a write
+//!   that may reach it (a store through a pointer but an element's, one into a local that may
+//!   hold a header, a `memset` or copy, a call, `p` assigned);
+//!   and a signed local as `u64`, which `cast s as u64` reads and a copy `t = s` passes on, so
+//!   a check of a copy of a checked index is decided (`big = sa <= sb ? ra : rb` after `ra` and
+//!   `rb` were checked).
 //! - **Kills:** assigning a local forgets its value, every value based on it and every fact naming
 //!   it, so facts stay true although VIR locals are assigned more than once (loops).
-//! - **Joins** keep what all predecessors agree on, and widen the intervals of a join reached
+//! - **Joins** keep what all predecessors agree on (a local that is one value on one path and
+//!   another on the other keeps the facts both have), and widen the intervals of a join reached
 //!   repeatedly; a loop's own test then bounds its counter again on the edge into the body.
 //!
 //! **The no-wrap argument.** A proof that `b + hi <= y - d` with `x + K <= y` facts uses only
@@ -24,7 +32,9 @@
 //! mathematical ones. A comparison so decided becomes a constant, and `simplify_cfg` drops the
 //! dead panic path.
 
-use velt_vir::vir::{AggLayout, BinOp, Const, Function, Operand, Rvalue, Stmt, Terminator, Ty};
+use velt_vir::vir::{
+    AggLayout, BinOp, Const, Function, Operand, Place, Proj, Rvalue, Stmt, Terminator, Ty,
+};
 
 use crate::visit::successors;
 
@@ -32,7 +42,9 @@ mod domain;
 mod transfer;
 
 use domain::{meet, unsigned, widen, State, WIDEN_AFTER};
-use transfer::{decide, edge_states, frozen_fields, transfer_block, Cx};
+use transfer::{
+    decide, edge_states, frozen_fields, header_locals, pointer_reads, transfer_block, Cx,
+};
 
 /// Decide the comparisons of `func`'s branches that earlier checks prove; returns whether any
 /// was decided.
@@ -41,7 +53,7 @@ pub(crate) fn run(aggs: &[AggLayout], func: &mut Function) -> bool {
     if n == 0 {
         return false;
     }
-    if !has_range_check(func) {
+    if !has_range_check(func) && !has_repeated_read_check(func) {
         return false;
     }
     let threaded = thread_bool_copies(func);
@@ -76,6 +88,76 @@ fn has_range_check(func: &Function) -> bool {
     func.blocks.iter().flat_map(|b| &b.stmts).any(|s| {
         matches!(s, Stmt::Assign(_, Rvalue::Binary(BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge, a, b)) if is_sub(a) || is_sub(b))
     })
+}
+
+/// Whether `func` compares signed locals as `u64` with one field read through a pointer more than
+/// once (`i32` indices checked against `(*p as T[]).1`): the shape of an array's checks one after
+/// another, which a check earlier on every path may prove (`union(a, b)` checks `ra` and `rb`,
+/// then the `big` and `small` that are each one of them). Unsigned ones don't count: the backend
+/// finds the same comparison made twice.
+fn has_repeated_read_check(func: &Function) -> bool {
+    let read_of = |rv: &Rvalue| match rv {
+        Rvalue::Use(Operand::Copy(p)) if matches!(p.proj.first(), Some(Proj::Deref(_))) => {
+            Some(p.clone())
+        }
+        _ => None,
+    };
+    let local = |op: &Operand| match op {
+        Operand::Copy(p) if p.proj.is_empty() => Some(p.local.0 as usize),
+        _ => None,
+    };
+    // Per local, a read through a pointer it is assigned (one, should there be several), and
+    // whether it is a signed local as `u64`.
+    let mut reads: Vec<Option<Place>> = vec![None; func.locals.len()];
+    let mut signed = vec![false; func.locals.len()];
+    let mut n = 0;
+    for s in func.blocks.iter().flat_map(|b| &b.stmts) {
+        let Stmt::Assign(pl, rv) = s else { continue };
+        if !pl.proj.is_empty() {
+            continue;
+        }
+        let v = pl.local.0 as usize;
+        match rv {
+            Rvalue::Cast(op, Ty::U64) => {
+                signed[v] |= local(op).is_some_and(|l| func.locals[l].ty.is_signed());
+            }
+            Rvalue::Use(op) => signed[v] |= local(op).is_some_and(|l| signed[l]),
+            _ => {}
+        }
+        if let Some(p) = read_of(rv) {
+            reads[v] = Some(p);
+            n += 1;
+        }
+    }
+    if n < 2 {
+        return false;
+    }
+    let mut compared: Vec<&Place> = vec![];
+    for s in func.blocks.iter().flat_map(|b| &b.stmts) {
+        let Stmt::Assign(_, Rvalue::Binary(BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge, a, b)) =
+            s
+        else {
+            continue;
+        };
+        for (op, index) in [(a, b), (b, a)] {
+            if !local(index).is_some_and(|l| signed[l]) {
+                continue;
+            }
+            let Operand::Copy(p) = op else { continue };
+            let read = if p.proj.is_empty() {
+                reads.get(p.local.0 as usize).and_then(Option::as_ref)
+            } else {
+                Some(p)
+            };
+            if let Some(r) = read {
+                if compared.contains(&r) {
+                    return true;
+                }
+                compared.push(r);
+            }
+        }
+    }
+    false
 }
 
 /// Thread branches on a bool that a predecessor just copied from another: `a || b` lowered as
@@ -185,9 +267,25 @@ fn analyse(aggs: &[AggLayout], func: &Function) -> Vec<(usize, bool)> {
     if n * tracked.iter().filter(|t| **t).count() > MAX_WORK {
         return vec![];
     }
+    let frozen = frozen_fields(aggs, func);
+    let array = (aggs.iter().position(|a| a.name == velt_vir::ARRAY_AGG_NAME))
+        .map(|a| velt_vir::vir::AggId(a as u32));
+    let elem = match array {
+        Some(array) => crate::invariant_reads::elements::element_pointers(aggs, func, array),
+        None => vec![],
+    };
+    let reads = pointer_reads(aggs, func, array, &elem, &frozen);
+    let mut through = vec![false; func.locals.len()];
+    for (p, _) in &reads {
+        through[*p as usize] = true;
+    }
     let cx = Cx {
         func,
-        frozen: frozen_fields(aggs, func),
+        frozen,
+        reads,
+        through,
+        elem,
+        headers: header_locals(aggs, func),
         tracked: tracked.clone(),
     };
     let preds = predecessors(func);
@@ -256,7 +354,7 @@ fn analyse(aggs: &[AggLayout], func: &Function) -> Vec<(usize, bool)> {
 }
 
 /// Locals this pass reasons about: integers and bools never given away by address (signed ones
-/// only as casts of unsigned values).
+/// as casts of unsigned values, and as the `u64` they are cast to).
 fn tracked_locals(func: &Function) -> Vec<bool> {
     let mut t: Vec<bool> = func
         .locals
@@ -380,3 +478,6 @@ fn predecessors(func: &Function) -> Vec<u32> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod merged_tests;
