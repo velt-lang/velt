@@ -178,7 +178,9 @@ impl FnCx<'_, '_> {
     /// ```
     ///
     /// The `catch` types its error by what `rest` throws and the rethrow keeps that type, so
-    /// the function's errors stay precise. The names cannot be written in a program.
+    /// the function's errors stay precise; a `try` whose body throws nothing gets no `catch`
+    /// (`using_tries`), so a hook that cannot throw adds no `SuppressedError`. The names cannot
+    /// be written in a program.
     fn dispose_after(
         &mut self,
         rest: &[ast::Stmt],
@@ -186,6 +188,7 @@ impl FnCx<'_, '_> {
         span: Span,
         out: &mut Vec<hir::Stmt>,
     ) {
+        self.f.using_tries.push(span);
         let b = Build { span };
         let thrown = b.ident("<using thrown>");
         let error = b.ident("<using error>");

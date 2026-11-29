@@ -107,6 +107,9 @@ pub(crate) struct Frame {
     /// `x[Symbol.dispose]()` call its desugaring writes, which calls the hook as a method (its
     /// error goes to the enclosing code) and then drops `x` without it (`dispose_call.rs`).
     pub using_disposes: Vec<(Span, LocalId)>,
+    /// The spans of the `try` statements of `using` desugarings: one whose body throws nothing
+    /// gets no handler (`errors.rs` `try_stmt`).
+    pub using_tries: Vec<Span>,
     /// Checking the hook call of such a cleanup: `[Symbol.dispose]()` is called as a method.
     pub using_hook: bool,
     /// Marks of locals: [`READONLY`] for one declared with a read-only array or collection type,
@@ -309,6 +312,7 @@ impl Frame {
             using_alias: None,
             using_disposes: vec![],
             using_hook: false,
+            using_tries: vec![],
             local_marks: Default::default(),
             assign_hint: None,
             record_reads: Default::default(),

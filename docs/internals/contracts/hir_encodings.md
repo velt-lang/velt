@@ -698,6 +698,16 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
 - `Intrinsic::Attempt` (`attempt(f)`): see `hir/intrinsic.rs`; lowering calls `f` with the Result
   ABI and converts `Ok(v)` / `Err(e)` into the call's type by widening (`T | E`), or `null` / the
   error for `E | null`.
+- `using x = e; rest` of a class value with a `[Symbol.dispose]()` hook (outside generators) is
+  desugared by sema (`body/using.rs`, #3902): `rest` is a `Try` whose `catch` keeps the error
+  leaving it (rethrown with its own type, or wrapped with the hook's as the prelude's
+  `SuppressedError`) and whose `finally` disposes when nothing was caught. The cleanup is
+  `if (isUnique(x)) { try { x[Symbol.dispose]() } finally { dropDisposed(x) } }`: the hook an
+  ordinary method call (`Direct` or `Virtual`), so its error is the enclosing code's, then
+  `Intrinsic::DropDisposed` (additive), which drops the object without the hook and leaves `x`
+  `null` (the `catch` and the `finally` each hold a cleanup, so it borrows `x`). An object
+  another reference holds keeps its hook for its last drop (the drop glue, whose error is
+  uncaught). `await using` has the same shape around `await x[Symbol.asyncDispose]()`.
 - Uncaught errors in `main` (or a detached task) print `Uncaught `, the error's text (what
   `Intrinsic::ErrorText` gives: `Bad [Error]: bad 3` for an error class, a string raw, another
   value as `console.log` shows it) and the throw's location to stderr, and exit 1.
