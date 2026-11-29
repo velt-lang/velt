@@ -1,0 +1,160 @@
+// check: no leaks
+// The object literal an `any` (or an interface value) holds is shared by the copies of the `any`
+// (#4045), in a program that neither writes to an object nor reads a member through `any`. What a
+// literal holds stays what it was: arrays changed in place, the captured variables of its
+// methods, a tuple changed through another name. A value taken out of a shared literal leaves the
+// other references as they are. The Node twin is any_literal_shared.mjs.
+interface Shape {
+  area(): number;
+  tags(): string[];
+}
+
+type Counter = { inc: () => number; seen: () => string };
+type Point = { x: number; label: string };
+type Pair = { pair: [number, string]; name: string };
+type Outer = { in: any; name: string };
+
+function counter(): any {
+  let n = 0;
+  const seen: number[] = [];
+  return {
+    inc: (): number => {
+      n++;
+      seen.push(n);
+      return n;
+    },
+    seen: (): string => seen.join("-"),
+  };
+}
+
+function shape(side: number): Shape {
+  const list: string[] = [`side${side}`];
+  return { area: () => side * side, tags: () => list };
+}
+
+function take(a: any): string {
+  const p = a as Point;
+  return `${p.label}:${p.x}`;
+}
+
+function bump(t: [number, string]) {
+  t[0] += 1;
+}
+
+function methods() {
+  const c = counter();
+  const d: any = c;
+  const all: any[] = [c, d];
+  (c as Counter).inc();
+  (d as Counter).inc();
+  for (const a of all) {
+    (a as Counter).inc();
+  }
+  console.log((c as Counter).seen(), (d as Counter).seen(), (all[0] as Counter).seen());
+}
+
+function taken() {
+  const label = "a longer label than fits inline in a string";
+  const a: any = { x: 4, label };
+  const b: any = a;
+  const list: any[] = [a, b, a];
+  console.log(take(a), take(b));
+  const p = a as Point;
+  list.pop();
+  console.log(p.x, p.label, take(b), list.length);
+  console.log(JSON.stringify(a), JSON.stringify(list));
+  console.log(take({ x: 9, label: "only" + label.length }));
+  const one: any = { x: 5, label: label + "!" };
+  const q = one as Point;
+  console.log(q.label, take(one));
+}
+
+function arrays() {
+  const items = ["one"];
+  const r: any = { items, name: "row" + items.length };
+  const r2: any = r;
+  const rows: any[] = [r, r2];
+  items.push("two");
+  console.log(JSON.stringify(r), JSON.stringify(r2), JSON.stringify(rows));
+}
+
+function tuples() {
+  const pair: [number, string] = [1, "p"];
+  const h: any = { pair, name: "h" + pair[1] };
+  const h2: any = h;
+  bump(pair);
+  const q = h2 as Pair;
+  console.log(q.pair[0], (h as Pair).pair[0], pair[0], JSON.stringify([h, h2]));
+  bump((h as Pair).pair);
+  console.log(q.pair[0], (h2 as Pair).pair[0], pair[0]);
+}
+
+function shapes() {
+  const s = shape(3);
+  const list: Shape[] = [s, s, shape(2)];
+  s.tags().push("extra");
+  console.log(list.map((v) => `${v.area()}:${v.tags().join("+")}`).join(" "));
+  const u: unknown = { in: "held", name: "holds" + list.length };
+  const v: unknown = u;
+  console.log((u as Outer).name, (v as Outer).in as string);
+}
+
+function nested(n: number): any {
+  let o: any = "core";
+  for (let i = 0; i < n; i++) {
+    o = { in: o, name: `level${i}` };
+  }
+  return o;
+}
+
+function kept() {
+  const deep = nested(50);
+  const m = new Map<string, any>([
+    ["k", deep],
+    ["l", deep],
+  ]);
+  const f = () => (m.get("l") as Outer).name;
+  m.delete("k");
+  console.log(m.size, f());
+  m.set("k", (deep as Outer).in);
+  m.set("k", deep);
+  let total = 0;
+  for (let i = 0; i < 20; i++) {
+    let at: any = m.get("k");
+    for (let j = 0; j < 50; j++) {
+      const o = at as Outer;
+      total += o.name.length;
+      at = o.in;
+    }
+    total += (at as string).length;
+  }
+  console.log(total, JSON.stringify(nested(2)));
+  try {
+    throw deep;
+  } catch (e) {
+    console.log((e as Outer).name);
+  }
+  const { in: part, name } = deep as Outer;
+  console.log(name, (part as Outer).name);
+}
+
+function maybe(i: number): any {
+  return i % 2 === 0 ? { x: i, label: `l${i}` } : null;
+}
+
+function nulls() {
+  const xs: any[] = [0, 1, 2, 3].map((i) => maybe(i));
+  const ys = xs.slice();
+  console.log(xs.map((v) => (v ? take(v) : "none")).join(), ys.length);
+  xs.reverse();
+  ys.length = 1;
+  console.log(take(xs[1]), take(ys[0]));
+}
+
+methods();
+taken();
+arrays();
+tuples();
+shapes();
+kept();
+nulls();
