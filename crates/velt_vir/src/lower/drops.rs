@@ -250,8 +250,16 @@ impl FnLower<'_, '_> {
         let moved = info.moved_fields.clone();
         let gen = info.gen.clone();
         let place = self.local_place(id);
+        // What the caller made, held by a variable of a `read` callback (stmt.rs `let_stmt`):
+        // released by the counts outside read mode and freed after the reads.
+        let caller_made = self.mode == super::LkMode::Read && self.caller_bound.contains(&id);
         let drop_whole = |lw: &mut Self, place: Place| match &gen {
             Some(g) => lw.drop_gen_local(place, g),
+            None if caller_made => {
+                let mode = std::mem::replace(&mut lw.mode, super::LkMode::Deferred);
+                lw.drop_glue(place, ty);
+                lw.mode = mode;
+            }
             None => lw.drop_glue(place, ty),
         };
         if let Some(flag) = flag {

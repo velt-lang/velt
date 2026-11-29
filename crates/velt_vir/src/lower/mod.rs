@@ -678,6 +678,9 @@ struct FnLower<'c, 'h> {
     /// Closures of this body only ever called while it runs, the frame ones among them
     /// (frame_envs.rs `Found::called_here`).
     called_here: FxHashSet<DefId>,
+    /// Variables of a `read` callback bound to what a captured variable of the caller holds and
+    /// never assigned: dropped by the counts outside read mode (stmt.rs `let_stmt`).
+    caller_bound: FxHashSet<LocalId>,
     /// The env param of the closure being lowered (`Intrinsic::ClosureSibling`).
     self_env: Option<Local>,
     /// This function loads an `Atomic` of a `shared` value, so it runs in an epoch section
