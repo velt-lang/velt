@@ -19,7 +19,13 @@ import { CLOSED, READABLE, ReadableStreamDefaultController } from "velt/io/strea
 import { ReadableStreamDefaultReader } from "velt/io/streams/reader";
 import { ReadFlags, readFor } from "velt/io/streams/read_flags";
 import { invalidState } from "velt/io/streams/settle";
-import { CancelReason, QueuingStrategy, Reason, UnderlyingSource } from "velt/io/streams/types";
+import {
+  CancelReason,
+  QueuingStrategy,
+  ReadableStreamIteratorOptions,
+  Reason,
+  UnderlyingSource,
+} from "velt/io/streams/types";
 import { INSPECT } from "velt/lang/hooks/keys";
 
 // For the globals' module (std/prelude/global/streams.velt), which imports them from here.
@@ -91,7 +97,19 @@ export class ReadableStream<R> extends ByteSource {
 
   /** `for await (const chunk of stream)`: reads to the end; leaving the loop early cancels the stream. */
   [Symbol.asyncIterator](): AsyncIterator<R, Reason> {
-    return new StreamIterator<R>(this.getReader(), this.ctl);
+    // Built here, not through `values()`: its `AsyncIterableIterator` cost the loop a boxing
+    // per chunk (+3.7%).
+    return new StreamIterator<R>(this.getReader(), this.ctl, false);
+  }
+
+  /**
+   * The stream's chunks for `for await`, holding a reader until the loop ends. Leaving the loop
+   * early cancels the stream, unless `preventCancel` is set: then the reader is released and the
+   * stream left as it is, so another reader reads the rest. A `TypeError` while a reader holds
+   * the stream.
+   */
+  values(options: ReadableStreamIteratorOptions = {}): AsyncIterableIterator<R, Reason> {
+    return new StreamIterator<R>(this.getReader(), this.ctl, options.preventCancel ?? false);
   }
 
   /**
@@ -114,18 +132,30 @@ export class ReadableStream<R> extends ByteSource {
 // while the last one's promise is the current one runs after it has settled, and gives its read's
 // promise adopted; a read's result clears the current promise, so the `next()` after it reads at
 // once. `return()` cancels, lets the stream go at once, then waits for the cancel (#3717).
-class StreamIterator<R> implements AsyncIterator<R, Reason> {
+class StreamIterator<R> implements AsyncIterator<R, Reason>, AsyncIterable<R, Reason>, AsyncIterableIterator<R, Reason> {
   private reader: ReadableStreamDefaultReader<R>;
   private ctl: ReadableStreamDefaultController<R>;
+  // `values({ preventCancel: true })`: `return()` releases the reader without cancelling.
+  private preventCancel: bool;
   private current: Promise<IteratorResult<R>, unknown> | null = null;
   private started: bool = false;
   private done: bool = false;
   // The read waiting in the controller, until its answer is caught up with (read_flags.velt).
   private reading: ReadFlags | null = null;
 
-  constructor(reader: ReadableStreamDefaultReader<R>, ctl: ReadableStreamDefaultController<R>) {
+  constructor(
+    reader: ReadableStreamDefaultReader<R>,
+    ctl: ReadableStreamDefaultController<R>,
+    preventCancel: bool,
+  ) {
     this.reader = reader;
     this.ctl = ctl;
+    this.preventCancel = preventCancel;
+  }
+
+  /** The iterator itself, as Node's is (`for await (const v of stream.values())`). */
+  [Symbol.asyncIterator](): AsyncIterator<R, Reason> {
+    return this;
   }
 
   // The read request's steps for an answered read, as they ran when the controller answered it:
@@ -206,6 +236,11 @@ class StreamIterator<R> implements AsyncIterator<R, Reason> {
       return Promise.resolve<IteratorResult<R>>({ done: true });
     }
     this.done = true;
+    if (this.preventCancel) {
+      // Node's `returnSteps` with `preventCancel`: the reader is released, nothing awaited.
+      this.reader.releaseLock();
+      return Promise.resolve<IteratorResult<R>>({ done: true });
+    }
     const cancelled = this.reader.cancel(null);
     this.reader.releaseLock();
     return cancelled.then(
