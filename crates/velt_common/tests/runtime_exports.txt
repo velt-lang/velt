@@ -5,8 +5,6 @@ velt_rt velt_rt_array_view_cold
 velt_rt velt_rt_array_view_get
 velt_rt velt_rt_array_view_put
 velt_rt velt_rt_array_view_remove
-velt_rt velt_rt_bytes_from_str
-velt_rt velt_rt_bytes_to_str
 velt_rt velt_rt_bytes_zeroed
 velt_rt velt_rt_cell_copy
 velt_rt velt_rt_cell_free

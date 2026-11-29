@@ -595,10 +595,8 @@ Heap buffers come from the rt allocator (`velt_rt_alloc(cap, 1)` / `(cap*24, 8)`
 code may adopt them as `u8[]` / `string[]` storage. `VeltBytes` is not a `VeltStr` (strings have
 their own forms); functions taking one never accept the other.
 
-| Symbol | Signature |
-|---|---|
-| `velt_rt_bytes_from_str` | `(const VeltStr* s, VeltBytes* out)` — copy |
-| `velt_rt_bytes_to_str` | `(const VeltBytes* b, IoResult<VeltStr>* out)` — copy, `EILSEQ` if invalid |
+A string's UTF-8 bytes (`std/lang/bytes/encodings.velt`) and bytes as a string, strictly
+(`std/lang/bytes/utf8_text.velt`, `EILSEQ` if invalid), are Velt code.
 
 ## 5. std/fs
 
