@@ -1,6 +1,4 @@
-// `bigint` has no values yet (#1088), so `bigint[]` is `never[]`: an error about a `never`
-// in a program that names `bigint` says so (#1266). (An array method such as `find` applies to
-// a `never[]`, as `extend<T> Array<T>` does with `T` = `never`; a method arrays don't have is
-// still an error.)
+// `bigint` is velt/math's `BigInt` (#1088), so `bigint[]` is `BigInt[]`, not the `never[]` it was
+// before bigints had values (#1266): a method arrays don't have is an error about a `BigInt[]`.
 const xs: bigint[] = [];
 console.log(xs.nope());
