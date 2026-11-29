@@ -10,7 +10,7 @@
 //! |---|---|
 //! | `any`, `unknown`, a type parameter of the class | none |
 //! | a primitive, a literal, a class, a promise | the test of a union member (`member_test_on`: `typeof`, `===`, `instanceof`) |
-//! | `T \| null`, `T \| undefined` | `null` or `undefined`, or the test of `T` |
+//! | `T \| null`, `T \| undefined` | the nothing the type allows (`null`, `undefined`, or both), or the test of `T` |
 //! | a union | the test of one of its members |
 //! | `T[]` | `Array.isArray`, and the test of `T` for each element |
 //!
@@ -20,7 +20,7 @@
 use velt_common::Span;
 
 use crate::body::{FnCx, LocalKind};
-use crate::hir::{self, ExprKind as H, Intrinsic, LocalId, TyId, TyKind, UseMode};
+use crate::hir::{self, ExprKind as H, Intrinsic, LocalId, Nothing, TyId, TyKind, UseMode};
 
 /// How deep the test of nested types goes (`T[][]`, a union of tuples); deeper: no test.
 const MAX_DEPTH: u32 = 6;
@@ -49,14 +49,18 @@ impl FnCx<'_, '_> {
             }
         }
         match self.cx.ty.kind(t).clone() {
-            TyKind::Option(inner, _) => {
-                let nothing = self.fit_nothing(x, span);
+            TyKind::Option(inner, which) => {
+                let nothing = self.fit_nothing(x, which, span);
                 let some = self.fit_at(x, inner, depth + 1, span)?;
                 Some(self.fit_any(vec![nothing, some], span))
             }
             TyKind::Array(e) => {
-                let elems = self.fit_elements(x, e, 0, depth, span)?;
                 let is_array = self.fit_is_array(x, span);
+                // Elements of any value: no loop over them.
+                if self.cx.dynamic(e).is_some() || matches!(self.cx.ty.kind(e), TyKind::Param(_)) {
+                    return Some(is_array);
+                }
+                let elems = self.fit_elements(x, e, 0, depth, span)?;
                 Some(self.fit_all(vec![is_array, elems], span))
             }
             // A tuple: an array held as `any` doesn't convert to one (its elements are `any`s).
@@ -210,13 +214,20 @@ impl FnCx<'_, '_> {
     }
 
     /// The `any` in `x` holds `undefined` or `null` (`typeof` tags 0 and 1).
-    fn fit_nothing(&mut self, x: LocalId, span: Span) -> hir::Expr {
+    /// The `any` in `x` holds a nothing the type allows (`which`): `typeof` tag 0 for
+    /// `undefined`, 1 for `null`, either for both. The conversion takes only those.
+    fn fit_nothing(&mut self, x: LocalId, which: Nothing, span: Span) -> hir::Expr {
         let any = self.f.locals[x.0 as usize].ty;
         let read = self.mk(H::Local(x, UseMode::Borrow), any, span);
         let i64_ = self.cx.ty.i64;
         let tag = self.intrinsic(Intrinsic::AnyTag, vec![read], i64_, span);
-        let one = self.mk(H::Lit(hir::Lit::Int(1)), i64_, span);
-        self.fit_binary(hir::BinOp::LtEq, tag, one, span)
+        let (op, n) = match which {
+            Nothing::Undefined => (hir::BinOp::Eq, 0),
+            Nothing::Null => (hir::BinOp::Eq, 1),
+            Nothing::Both => (hir::BinOp::LtEq, 1),
+        };
+        let n = self.mk(H::Lit(hir::Lit::Int(n)), i64_, span);
+        self.fit_binary(op, tag, n, span)
     }
 
     fn fit_any(&mut self, tests: Vec<hir::Expr>, span: Span) -> hir::Expr {

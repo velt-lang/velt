@@ -8,5 +8,8 @@ class true `new` of class `O` held as `any` with these arguments is not supporte
 spread true `new` of class `N` held as `any` with these arguments is not supported yet (#4041)
 rest true `new` of class `R` held as `any` with these arguments is not supported yet (#4041)
 spread rest true `new` of class `R` held as `any` with these arguments is not supported yet (#4041)
+null for an optional true `new` of class `Named` held as `any` with these arguments is not supported yet (#4041)
+undefined for a null true `new` of class `OrDate` held as `any` with these arguments is not supported yet (#4041)
+undefined for a number or null true `new` of class `Maybe` held as `any` with these arguments is not supported yet (#4041)
 fits 3
 end

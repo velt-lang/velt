@@ -180,6 +180,11 @@ impl FnCx<'_, '_> {
             let new = |s: &mut Self| s.new_class(c, slots.clone(), (span, None), args, None, span);
             if self.attempt(|s| drop(new(s))) {
                 let h = new(self);
+                // A type argument inferred from nothing the arguments give (an `any[]` spread's
+                // element for a generic class's `T[]`) is no type: try the next slots.
+                if self.has_error_type(&h) {
+                    continue;
+                }
                 return Some(self.coerce(h, any));
             }
             if n == 0 {
@@ -187,6 +192,13 @@ impl FnCx<'_, '_> {
             }
         }
         None
+    }
+
+    /// Does `h` or a part of it have an error type (no type)?
+    fn has_error_type(&self, h: &hir::Expr) -> bool {
+        let mut bad = false;
+        crate::visit_ref::exprs_in(h, &mut |x| bad |= self.cx.ty.has_error(x.ty));
+        bad
     }
 
     /// The classes `new` of an `any` constructs (module docs), in declaration order.

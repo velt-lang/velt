@@ -35,6 +35,21 @@ class Maybe {
     this.v = v;
   }
 }
+class Unset {
+  constructor(v) {
+    this.v = v;
+  }
+}
+class OrDate {
+  constructor(d) {
+    this.d = d;
+  }
+}
+class Gen {
+  constructor(vs) {
+    this.vs = vs;
+  }
+}
 class Rest {
   constructor(p, ...xs) {
     this.p = p;
@@ -72,6 +87,10 @@ make(Arr, "array", (C) => String(new C([1, 2, 3]).xs.length));
 make(Arr, "empty array", (C) => String(new C([]).xs.length));
 make(Uni, "literal union", (C) => new C("b").k);
 make(Maybe, "nullable", (C) => String(new C(null).v) + String(new C(4).v));
+make(Unset, "undefined", (C) => String(new C(undefined).v) + String(new C(5).v));
+make(OrDate, "date or null", (C) => String(new C(null).d));
+make(Named, "optional left out", (C) => String(new C("o", undefined).p));
+make(Gen, "generic", (C) => String(new C(...[[1, 2]]).vs.length));
 make(Rest, "spread", (C) => {
   const r = new C(...[new Pt(5, 6), "x", "y"]);
   return r.p.x + r.xs.join("");

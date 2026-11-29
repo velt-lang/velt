@@ -3,7 +3,8 @@
 // literal union (#4071): each argument is tested to fit its parameter when the program runs,
 // then converted, so these classes are constructed as Node constructs them. Subclasses of `Set`,
 // `Date` and `RegExp`; a class and an optional class; `number[]`; `"a" | "b"`; `number | null`;
-// a spread with a class element and a rest of strings. An `any` part way along a typed path
+// a spread with a class element and a rest of strings; a generic class's `T[]`; each nothing
+// where its type allows it. An `any` part way along a typed path
 // (`holder.inner.k.constructor`, a field `k: any`) is read through, at the top level and in a
 // function. The Node twin is new_any_fits.mjs.
 class MySet extends Set<string> {
@@ -35,6 +36,16 @@ class Uni {
 }
 class Maybe {
   constructor(public v: number | null) {}
+}
+class Unset {
+  constructor(public v: number | undefined) {}
+}
+class OrDate {
+  constructor(public d: Date | null) {}
+}
+// A generic class taking `T[]`: every spread `new` of an `any` tries it too.
+class Gen<T> {
+  constructor(public vs: T[]) {}
 }
 class Rest {
   xs: string[];
@@ -76,6 +87,10 @@ make(Arr, "array", (C) => String(new C([1, 2, 3]).xs.length));
 make(Arr, "empty array", (C) => String(new C([]).xs.length));
 make(Uni, "literal union", (C) => new C("b").k);
 make(Maybe, "nullable", (C) => String(new C(null).v) + String(new C(4).v));
+make(Unset, "undefined", (C) => String(new C(undefined).v) + String(new C(5).v));
+make(OrDate, "date or null", (C) => String(new C(null).d));
+make(Named, "optional left out", (C) => String(new C("o", undefined).p));
+make(Gen, "generic", (C) => String(new C(...[[1, 2]]).vs.length));
 make(Rest, "spread", (C) => {
   const r = new C(...[new Pt(5, 6), "x", "y"]);
   return r.p.x + r.xs.join("");

@@ -7,6 +7,10 @@ array 3
 empty array 0
 literal union b
 nullable null4
+undefined undefined5
+date or null null
+optional left out undefined
+generic 2
 spread 5xy
 rest 8z
 path 12
