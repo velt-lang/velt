@@ -237,9 +237,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             mode != PassMode::Owned
                 || !lw.cx.reaches_lock_set(ty)
                 || callers.contains(&field) && lw.callers_own_type(ty)
-        }) && (cells.iter()).all(|&(field, ty)| {
-            callers.contains(&field) || !lw.cx.reaches_lock_set(ty)
-        });
+        }) && (cells.iter())
+            .all(|&(field, ty)| callers.contains(&field) || !lw.cx.reaches_lock_set(ty));
         if kept_whole {
             let keeps = lw.temp(Ty::U8);
             lw.xfer_keeps(Place::local(keeps));
