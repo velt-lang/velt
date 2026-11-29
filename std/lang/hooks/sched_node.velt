@@ -308,6 +308,7 @@ export function start(
   m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) + 1);
   runIn(task, n, false, 0);
   m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) - 1);
+  lost.started(task, n);
 }
 
 /**
@@ -334,6 +335,7 @@ export function firstRun(task: usize, n: usize): void {
   m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) + 1);
   run(task, n, false, 0);
   m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) - 1);
+  lost.started(task, n);
 }
 
 /**

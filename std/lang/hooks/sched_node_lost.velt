@@ -17,6 +17,8 @@ import * as hand from "./sched_share_hand";
 import * as aw from "./sched_node_await";
 import * as lk from "./sched_lock";
 import * as nc from "./sched_node_catch";
+import * as tr from "./sched_node_transfer";
+import * as sh from "./sched_share";
 import * as nw from "./sched_node_wake";
 import * as t from "./sched_task";
 import * as lt from "./sched_task_lost";
@@ -349,4 +351,83 @@ function giveUp(task: usize, n: usize): void {
   }
   m.st(task + t.T_LOCALS, m.ld(task + t.T_LOCALS) - 1);
   nd.release(n);
+}
+
+/**
+ * A run of started node `n` of task `task` left it suspended with its owner's and its task's
+ * references only, and nobody awaits it (#4068): no leaf holds its waker and no awaiter's poll runs
+ * it, so only its owner's own poll of it (an adoption, sched_node.velt `pollNode`) can run it again,
+ * as `ownerOnly` leaves one. Its task lists it, so a task that waits for good on something else
+ * while it holds such a promise can be found parked for ever (sched_task_lost.velt). Not a shared
+ * one (its hub lists it: sched_share_listed.velt) nor one handed to another task.
+ */
+@noInline
+export function lone(task: usize, n: usize): void {
+  const busy =
+    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nd.CATCHES | nd.PANICKED | nd.DETACHED;
+  const out = nd.ADOPTED | lt.LISTED | sh.HUB_HERE | tr.HANDED_OVER;
+  if (
+    (m.load32(n + nd.N_FLAGS) & (nd.STARTED | busy | out)) !== nd.STARTED ||
+    m.load(n + nd.N_REFS) !== 2 ||
+    m.load(n + aw.N_AWAITER) !== 0 ||
+    t.has(task, t.ROOT)
+  ) {
+    return;
+  }
+  nd.setFlags(n, lt.LISTED);
+  lt.list(task, n);
+}
+
+/**
+ * The first run of started node `n` of task `task` is over (sched_node.velt `start`): `lone`? Not
+ * in `main`'s root task, which is never found parked: there it costs a test of the task's flags.
+ */
+@inline("always")
+export function started(task: usize, n: usize): void {
+  if (!t.has(task, t.ROOT) && m.load(n + nd.N_REFS) === 2) {
+    lone(task, n);
+  }
+}
+
+/**
+ * Started node `n` of task `task`, its owner gone, lost a waker it held no other way (a promise
+ * below it gave it back: `chained`, sched_join_dead.velt `after`): given up when its task's is its
+ * only reference, as a run that leaves it so gives it up (`parked`, which holds the run's too).
+ */
+@noInline
+export function dropped(task: usize, n: usize): void {
+  if (unreachable(n, 1)) {
+    giveUp(task, n);
+  }
+}
+
+/**
+ * `lone`'s case for started node `n` of task `task` whose awaiter is another promise `w` of the
+ * task (#4068): an adoption polls one level only (sched_node.velt `pollNode`), so in a chain of
+ * promises each awaiting the next, the one below an adopted one keeps the adopter's waker as its
+ * awaiter. With no waker of its own, only its owner's poll can run it, as `ownerOnly` leaves one:
+ * it is listed and gives the awaiter's waker back, which may have been `w`'s last but its owner's
+ * and its task's (the caller looks at `w` next). Its owner's next poll of it, if one ever comes,
+ * keeps a waker again. `w` if so, else 0.
+ */
+@noInline
+export function chained(task: usize, n: usize): usize {
+  const busy =
+    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nd.CATCHES | nd.PANICKED | nd.DETACHED;
+  const out = nd.ADOPTED | lt.LISTED | sh.HUB_HERE | tr.HANDED_OVER;
+  const w = m.load(n + aw.N_AWAITER);
+  if (
+    (m.load32(n + nd.N_FLAGS) & (nd.STARTED | busy | out)) !== nd.STARTED ||
+    m.load(n + nd.N_REFS) !== 2 ||
+    !nd.ownNode(task, w) ||
+    t.has(task, t.ROOT)
+  ) {
+    return 0;
+  }
+  aw.takePlain(n);
+  nd.setFlags(n, lt.LISTED);
+  lt.list(task, n);
+  // Not the last: `w`'s owner holds one.
+  m.wakerDrop(w);
+  return w;
 }
