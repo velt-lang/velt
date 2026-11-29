@@ -9,7 +9,7 @@
 
 import { BigIntError } from "velt/math/errors";
 import { INSPECT } from "velt/lang/hooks/keys";
-import { strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { noInline, strByteAt, strByteLen } from "velt/lang/intrinsics";
 import { natAssign, natCmp, natOfWord, natUnfilled } from "velt/math/nat_add";
 import { natFromF64, natToF64 } from "velt/math/nat_bits";
 import { natMulWordInto } from "velt/math/nat_mul";
@@ -47,22 +47,17 @@ import {
 
 const TOO_BIG = "Maximum BigInt size exceeded";
 
-/**
- * Panics with V8's size error unless `ok`; callers have put their magnitudes back. Sums and
- * products past 2^30 bits panic, so the hot operations declare no throws; shifts and powers,
- * which reach that size from small operands, throw it ([`grown`]).
- */
-function fits(ok: bool) {
+/** Throws V8's size error unless `ok`, as JS does; callers have put their magnitudes back. */
+function fits(ok: bool): void throws RangeError {
   if (!ok) {
-    panic(`RangeError: ${TOO_BIG}`);
+    throw tooBig();
   }
 }
 
-/** Throws V8's size error unless `ok`, as JS does; callers have put their magnitudes back. */
-function grown(ok: bool): void throws RangeError {
-  if (!ok) {
-    throw new RangeError(TOO_BIG);
-  }
+/** The size error, built out of line so that the operations' hot paths only test and branch. */
+@noInline
+function tooBig(): RangeError {
+  return new RangeError(TOO_BIG);
 }
 
 /** An arbitrary-precision integer (JS `BigInt`); see the module comment. */
@@ -75,11 +70,11 @@ export class BigInt implements Comparable<BigInt> {
     this.#handle = storeNew(value < 0, natOfWord(value < 0 ? 0 - (value as u64) : value as u64));
   }
 
-  /** JS `BigInt(x)` for a number: panics with JS's RangeError when `x` is not an integer. */
+  /** JS `BigInt(x)` for a number: throws JS's RangeError when `x` is not an integer. */
   static fromNumber(x: f64): BigInt {
     if (x != x || x - x != 0.0 || Math.trunc(x) != x) {
-      panic(
-        `RangeError: The number ${x} cannot be converted to a BigInt because it is not an integer`,
+      throw new RangeError(
+        `The number ${x} cannot be converted to a BigInt because it is not an integer`,
       );
     }
     return BigInt.of(x < 0, natFromF64(x));
@@ -155,7 +150,7 @@ export class BigInt implements Comparable<BigInt> {
     const r = signedNot(signOf(h), a);
     limbsPut(h, a);
     if (r == null) {
-      throw new RangeError(TOO_BIG);
+      throw tooBig();
     }
     return BigInt.of(!signOf(h), r);
   }
@@ -171,7 +166,7 @@ export class BigInt implements Comparable<BigInt> {
     const r = signedPow(a, e);
     limbsPut(h, a);
     if (r == null) {
-      throw new RangeError(TOO_BIG);
+      throw tooBig();
     }
     return BigInt.of(signOf(h) && (e & 1) != 0, r);
   }
@@ -409,21 +404,21 @@ export class BigInt implements Comparable<BigInt> {
     const a = limbsTake(h);
     const ok = signedShift(signOf(h), a, n, left, out.#handle);
     limbsPut(h, a);
-    grown(ok);
+    fits(ok);
     return out;
   }
 
   // JS's asIntN / asUintN: `x mod 2^bits`, as a signed `bits`-bit value when `signed`.
   private wrapped(bits: i64, signed: bool): BigInt {
     if (bits < 0 || bits > 9007199254740991) {
-      panic("RangeError: Invalid value: not (convertible to) a safe integer");
+      throw new RangeError("Invalid value: not (convertible to) a safe integer");
     }
     const h = this.#handle;
     const out = new BigInt();
     const a = limbsTake(h);
     const ok = signedWrap(signOf(h), a, bits as u64, signed, out.#handle);
     limbsPut(h, a);
-    grown(ok);
+    fits(ok);
     return out;
   }
 }
