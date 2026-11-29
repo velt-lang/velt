@@ -328,19 +328,24 @@ fn is_cpu_start(symbol: &str) -> bool {
 /// files behind `#stdout-sys`, #2196): printing is not input, as the runtime's writer was not
 /// (`write` in [`PURE_RUNTIME`]). What it calls besides `write` doesn't change what the program
 /// computes either: whether stdout is a terminal (line flushing), `VELT_STDOUT_STATS`, waiting on
-/// a full pipe or for its lock at an exit, `sched_yield` at its lock, the end of the process's
-/// flush it registers, and ending the process on a closed pipe as `SIGPIPE` would.
+/// a full pipe or for its lock at an exit, `sched_yield` at its lock, the flushes it
+/// registers for the end of the process and of a thread, the clock it times a wait by, and ending
+/// the process on a closed pipe as `SIGPIPE` would.
 fn is_output_writer(symbol: &str) -> bool {
     /// The writer's files as their symbols name them, through the `N` before the item: the
     /// mangling doubles an underscore, and the length counts it doubled.
-    const FILES: [&str; 7] = [
+    const FILES: [&str; 11] = [
         "6stdoutN",
         "11out__nativeN",
         "11out__hookedN",
+        "11out__atexitN",
         "10out__posixN",
+        "11out__darwinN",
+        "10out__linuxN",
         "10out__win32N",
         "14stdout__bufferN",
         "13stdout__blockN",
+        "12stdout__lockN",
     ];
     if symbol == "std_stdout_flush_at_exit" {
         return true;
@@ -688,10 +693,14 @@ mod tests {
             "stdout",
             "out_native",
             "out_hooked",
+            "out_atexit",
             "out_posix",
+            "out_darwin",
+            "out_linux",
             "out_win32",
             "stdout_buffer",
             "stdout_block",
+            "stdout_lock",
         ] {
             let name = file.replace('_', "__");
             let symbol = format!("_V3stdP4langP5hooksP{}{name}N5flush", name.len());

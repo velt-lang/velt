@@ -1,4 +1,4 @@
-// velt/lang/hooks (tests): the exit flush's wait for the shared buffer's lock (stdout_buffer.velt
+// velt/lang/hooks (tests): the exit flush's wait for the shared buffer's lock (stdout_lock.velt
 // `lockForExit`, `tryLockFor`). An exit must never wait forever for another thread's write:
 // - a thread that holds the lock itself (an exit under it) doesn't wait for it at all;
 // - a lock held elsewhere is waited for a bounded time, about as long as asked: by what the
@@ -8,7 +8,7 @@
 // The test holds the lock on its own thread, so `tryLockFor`, which doesn't look at who holds
 // it, sees it as another thread's. Nothing prints while it is held.
 import { describe, expect, it } from "velt/test";
-import * as buf from "./stdout_buffer";
+import * as buf from "./stdout_lock";
 
 describe("the exit flush's lock", () => {
   it("is not waited for by the thread that holds it", () => {

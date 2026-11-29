@@ -9,19 +9,18 @@
 import { Ptr } from "velt/ffi/ptr";
 import { errno } from "velt/ffi/errno";
 import { noInline } from "velt/lang/intrinsics";
+import { newKey, nowMs, setKey } from "#out-libc";
+
+export { registerAtExit } from "./out_atexit";
 
 declare c("c") function write$out(fd: i32, buf: Ptr<u8> | null, n: usize): isize;
-declare c("c") function signal$out(sig: i32, handler: usize): usize;
+// `handler`, and the result: function pointers (`Ptr<void>` until `CFunction`).
+declare c("c") function signal$out(sig: i32, handler: Ptr<void> | null): Ptr<void> | null;
 declare c("c") function raise$out(sig: i32): i32;
 declare c("c") function _exit$out(code: i32): void;
 declare c("c") function sched_yield$out(): i32;
 declare c("c") function usleep$out(us: u32): i32;
 declare c("c") function isatty$out(fd: i32): i32;
-declare c("c") function __cxa_atexit(
-  f: Ptr<u8> | null,
-  arg: Ptr<u8> | null,
-  dso: Ptr<u8> | null,
-): i32;
 
 const EINTR: i32 = 4;
 const EPIPE: i32 = 32;
@@ -48,37 +47,54 @@ export function stdoutIsTerminal(): bool {
 }
 
 /**
- * Waits about a millisecond (the exit flush's wait for the writer's lock): the milliseconds
- * waited, 1 (`usleep`'s wait is that long, give or take its wake-up).
+ * Waits a millisecond or more (the exit flush's wait for the writer's lock): the milliseconds
+ * waited, by the clock. `usleep(1000)` lasts many times as long on a busy machine (a loaded macOS
+ * wakes late), so a count of calls would wait that many times as long as asked.
  */
 export function pauseMs(): u32 {
+  const from = nowMs();
   // SAFETY: no precondition.
   unsafe {
     usleep$out(1000);
   }
-  return 1;
+  const ms = nowMs() - from;
+  return ms < 1 ? 1 : ms as u32;
 }
 
+/** Whether a thread's end may be the process's, whose last output it writes: never here. */
+export const END_WRITES: bool = false;
+
+/** The thread key whose values are the threads' buffers (`registerThreadEnd`), plus one: 0 is none. */
+const END_KEY = new Atomic<u64>(0);
+
 /**
- * Has the C library's `exit` call the C function at `f`, of C type `void f(void *)`: glibc's
- * `atexit` is in its static part, which the dev JIT's loaded C library lacks; `__cxa_atexit` is
- * exported by it and by macOS's.
- * Out of line: the call stays the writer's, which the build stamp's record of what a program
- * reaches outside itself leaves out (veltc `outside.rs`), however its callers are inlined.
+ * Has the end of every thread that writes stdout (`watchThreadExit`) call the C function at `f`,
+ * of C type `void f(void *)`, with that thread's buffer: a thread a C library starts calls no
+ * `threadEnd`. Out of line, as `registerAtExit`.
  */
 @noInline
-export function registerAtExit(f: usize): void {
-  // SAFETY: `f` is a C function taking a `void *` (null here); no shared object owns it.
-  unsafe {
-    __cxa_atexit(Ptr.orNull<u8>(f), null, null);
+export function registerThreadEnd(f: usize): void {
+  if (END_KEY.load("acquire") === 0) {
+    END_KEY.store(newKey(f), "release");
   }
 }
 
-/** This thread writes stdout: nothing to do, `exit` runs the flush from any thread. */
-export function watchThreadExit(): void {}
+/**
+ * This thread writes stdout, to the buffer at `b`: its end gives that back. (`exit` runs the
+ * flush from any thread.)
+ */
+@noInline
+export function watchThreadExit(b: usize): void {
+  const key = END_KEY.load("acquire");
+  if (key !== 0) {
+    setKey(key, b);
+  }
+}
 
-/** This thread gave its buffer back: nothing to do. */
-export function unwatchThreadExit(): void {}
+/** This thread gave its buffer back (`threadEnd`): its end has nothing to do. */
+export function unwatchThreadExit(): void {
+  watchThreadExit(0);
+}
 
 /** Writes the `n` bytes at `p` to file descriptor `fd` (1 or 2). */
 export function osWrite(fd: i32, p: usize, n: usize): void {
@@ -117,9 +133,9 @@ export function osWrite(fd: i32, p: usize, n: usize): void {
 
 /** Ends the program by `SIGPIPE`, its default action (141 if that doesn't end it). */
 function dieOfBrokenPipe(): never {
-  // SAFETY: the default action (`SIG_DFL` is 0) back, then the signal: the process ends.
+  // SAFETY: the default action (`SIG_DFL` is null) back, then the signal: the process ends.
   unsafe {
-    signal$out(SIGPIPE, 0);
+    signal$out(SIGPIPE, null);
     raise$out(SIGPIPE);
     _exit$out(141);
   }

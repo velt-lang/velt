@@ -16,7 +16,7 @@
 
 import * as buf from "./stdout_buffer";
 import { export as cExport } from "velt/ffi";
-import { osWrite, registerAtExit } from "#stdout-os";
+import { END_WRITES, osWrite, registerAtExit, registerThreadEnd } from "#stdout-os";
 import { envAddress } from "velt/lang/cpu/check";
 import {
   addressLoad,
@@ -159,18 +159,34 @@ export function initOutput(): void {
  */
 export function registerExitFlush(): void {
   // SAFETY: `flushAtExit` is `@cExport`ed as `void f(void *)`, what `exit` calls.
-  registerAtExit(unsafe { exportedAddress(flushAtExit) });
+  const f = unsafe { exportedAddress(flushAtExit) };
+  registerAtExit(f);
+  registerThreadEnd(f);
 }
 
 /**
  * The flush the end of the process runs: for an exit the runtime takes by itself (a fatal error
  * in its Rust, as misusing a `RwLock` or an allocation it refuses; `velt dev`'s stop of a server),
  * which compiled code doesn't flush before. Every other exit flushed already, and this finds
- * nothing left; it never reports `VELT_STDOUT_STATS` (`flushForExit` did).
+ * nothing left; it never reports `VELT_STDOUT_STATS` (`flushForExit` did). With `arg`, the end of a
+ * thread that wrote stdout to the buffer there and gave it back nowhere (a C library's thread that
+ * called into Velt): what it printed is published, as at `threadEnd`. On Windows the two are one
+ * callback, which writes what is left (`END_WRITES`).
  */
 @cExport("std_stdout_flush_at_exit")
 function flushAtExit(arg: usize): void {
-  buf.flushForExit();
+  if (arg === 0) {
+    buf.flushForExit();
+    return;
+  }
+  // 1: no buffer yet (Windows' slot on the main thread).
+  const b = arg > 1 ? arg : 0;
+  if (END_WRITES) {
+    buf.writeLast(b);
+  }
+  if (b !== 0) {
+    buf.endThread(b);
+  }
 }
 
 /**

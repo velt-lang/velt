@@ -13,7 +13,8 @@ import { HEADER, freeBlock, newBlock } from "./stdout_block";
 
 declare c("c") function GetStdHandle(which: u32): Ptr<void> | null;
 declare c("c") function SwitchToThread$out(): i32;
-declare c("c") function FlsAlloc$out(callback: Ptr<u8> | null): u32;
+// `callback`: a function pointer (`Ptr<void>` until `CFunction`).
+declare c("c") function FlsAlloc$out(callback: Ptr<void> | null): u32;
 declare c("c") function FlsSetValue$out(slot: u32, value: Ptr<u8> | null): i32;
 declare c("c") function Sleep$out(ms: u32): void;
 declare c("c") function GetTickCount64$out(): u64;
@@ -83,42 +84,45 @@ const EXIT_SLOT = new Atomic<u32>(0);
  * Has the end of the process call the C function at `f`, of C type `void f(void *)`. The runtime's
  * own exits end the process with `ExitProcess`, which runs no `atexit` function, but it does run
  * the exiting thread's fiber-local callbacks: `f` is the callback of a fiber-local slot, set on
- * every thread that writes stdout (`watchThreadExit`). It also runs when such a thread ends
- * without giving its buffer back, which then goes out.
+ * every thread that writes stdout (`watchThreadExit`), with that thread's buffer. It also runs
+ * when such a thread ends without giving its buffer back, which then goes out.
  * Out of line: the calls stay the writer's (veltc `outside.rs`), however its callers are inlined.
  */
 @noInline
 export function registerAtExit(f: usize): void {
   // SAFETY: `f` is a C function taking a `void *`, as `FlsAlloc`'s callback is.
-  const slot = unsafe { FlsAlloc$out(Ptr.orNull<u8>(f)) };
+  const slot = unsafe { FlsAlloc$out(Ptr.orNull<void>(f)) };
   if (slot !== NO_SLOT) {
     EXIT_SLOT.store(slot + 1, "release");
-    watchThreadExit();
+    watchThreadExit(1);
   }
 }
 
-/** This thread writes stdout: the end of the process from it, or its own end, runs the flush. */
+/**
+ * This thread writes stdout, to the buffer at `b` (1: none yet): the end of the process from it,
+ * or its own end, runs the callback with `b`.
+ */
 @noInline
-export function watchThreadExit(): void {
+export function watchThreadExit(b: usize): void {
   const slot = EXIT_SLOT.load("acquire");
   if (slot !== 0) {
     // SAFETY: a slot `FlsAlloc` gave; any value but null has the callback run.
     unsafe {
-      FlsSetValue$out(slot - 1, Ptr.orNull<u8>(1));
+      FlsSetValue$out(slot - 1, Ptr.orNull<u8>(b));
     }
   }
 }
 
+/** Whether a thread's end may be the process's, whose last output it writes: one callback. */
+export const END_WRITES: bool = true;
+
+/** The callback's other end: `registerAtExit`'s slot covers the threads' ends too. */
+export function registerThreadEnd(f: usize): void {}
+
 /** This thread gave its buffer back (`threadEnd`): its end runs no flush. */
-@noInline
 export function unwatchThreadExit(): void {
-  const slot = EXIT_SLOT.load("acquire");
-  if (slot !== 0) {
-    // SAFETY: a slot `FlsAlloc` gave; null runs no callback.
-    unsafe {
-      FlsSetValue$out(slot - 1, null);
-    }
-  }
+  // Null runs no callback.
+  watchThreadExit(0);
 }
 
 /**

@@ -122,6 +122,8 @@ const CHECKED: &[&str] = &[
     "lang/hooks/clock_win32.velt",
     "lang/hooks/mem_raw.velt",
     "lang/hooks/os_posix.velt",
+    "lang/hooks/out_darwin.velt",
+    "lang/hooks/out_linux.velt",
     "lang/hooks/out_posix.velt",
     "lang/hooks/out_win32.velt",
     "lang/hooks/pid_posix.velt",
