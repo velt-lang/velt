@@ -2,9 +2,11 @@
 //! (`Intrinsic::AnyGet`, any_glue.rs): a key that names none of the value's properties is
 //! `undefined`, as in Node (`[1, 2].type`, `"s".kind`, `p.foo`). A promise's
 //! `[Symbol.toStringTag]` is `"Promise"`; its `then`, `catch` and `finally` are read through
-//! sema (`any_promise_members.rs`). A member of the prototype (a method, `[Symbol.iterator]`), one
-//! of `Object.prototype`'s and an element index stay `ST_UNSUPPORTED`: a method or an element
-//! read through `any` comes later (#924). The tables are Node's
+//! sema (`any_promise_members.rs`). An array's element is read by its canonical index key
+//! (`a["0"]`, `a["12"]`; `undefined` past the end and for another key of digits, `"01"` or
+//! `"1.0"`, as Node: [`FnLower::array_index_key`]). A member of the prototype (a method,
+//! `[Symbol.iterator]`), one of `Object.prototype`'s and a string's index stay `ST_UNSUPPORTED`: a
+//! method read through `any` comes later (#924). The tables are Node's
 //! `Reflect.ownKeys(String.prototype)` and so on, without `length` and `Object.prototype`'s
 //! names (`scripts/any-has-tables.mjs` checks them).
 
@@ -12,8 +14,9 @@ use velt_sema::hir::{Nothing, TyId, TyKind};
 
 use super::any_has_builtin::PROMISE_PROTO;
 use super::any_member::{ST_OK, ST_UNSUPPORTED};
+use super::operand::proj;
 use super::{cint, FnLower};
-use crate::vir::{self, BinOp, Operand, Place, Rvalue, Ty};
+use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 use velt_sema::js_protos::{ARRAY_PROTO, NUMBER_PROTO, OBJECT_PROTO, STRING_PROTO};
 
 /// The key text of `[Symbol.toStringTag]`.
@@ -42,7 +45,8 @@ impl FnLower<'_, '_> {
         let Some((names, indexed)) = builtin_names(&self.cx.kind(ty)) else {
             return false;
         };
-        if indexed {
+        // An array's digit keys are read by `array_index_key`, before.
+        if indexed && !matches!(self.cx.kind(ty), TyKind::Array(_)) {
             self.digit_key_unsupported(key);
         }
         if matches!(self.cx.kind(ty), TyKind::Promise(..)) {
@@ -64,6 +68,121 @@ impl FnLower<'_, '_> {
         self.any_nothing_into(Nothing::Undefined, out);
         self.ret_status(ST_OK);
         true
+    }
+
+    /// `a[key]` of the array `data` (of type `ty`) with a key that starts with a digit: the element
+    /// for a canonical array index (decimal digits without a leading `0`, below 2^32 - 1), as in
+    /// JavaScript, `undefined` past the end and for any other key of that kind (no member name
+    /// starts with a digit); continues in the block for another key.
+    pub(super) fn array_index_key(
+        &mut self,
+        data: vir::Local,
+        key: vir::Local,
+        out: &Place,
+        ty: TyId,
+    ) {
+        let TyKind::Array(elem) = self.cx.kind(ty) else {
+            return;
+        };
+        let k = Operand::Copy(Place::local(key));
+        let c = self.str_lead_bytes(&k, 1);
+        let off = Rvalue::Binary(BinOp::Sub, c.clone(), cint(b'0' as i128, Ty::I64));
+        let off = self.rvalue_temp(Ty::I64, off);
+        let off = self.rvalue_temp(Ty::U64, Rvalue::Cast(off, Ty::U64));
+        let digit = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, off, cint(10, Ty::U64)));
+        let (digits, other) = (self.new_block(), self.new_block());
+        self.branch(digit, digits, other);
+        self.switch_to(digits);
+        let undef = self.new_block();
+        let p = proj(&Place::local(key), Proj::Deref(Ty::Agg(STR_AGG)));
+        let n = self.str_bytes(&p);
+        let text = self.str_data(&p);
+        // At most 10 digits, and no leading `0` but in "0" itself.
+        let long = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Gt, n.clone(), cint(10, Ty::U64)),
+        );
+        let fits = self.new_block();
+        self.branch(long, undef, fits);
+        self.switch_to(fits);
+        let zero = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Eq, c, cint(b'0' as i128, Ty::I64)),
+        );
+        let more = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Gt, n.clone(), cint(1, Ty::U64)),
+        );
+        let lead = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, zero, more));
+        let scan = self.new_block();
+        self.branch(lead, undef, scan);
+        self.switch_to(scan);
+        let (i, v) = (self.temp(Ty::U64), self.temp(Ty::U64));
+        self.assign(Place::local(i), Rvalue::Use(cint(0, Ty::U64)));
+        self.assign(Place::local(v), Rvalue::Use(cint(0, Ty::U64)));
+        let (head, body, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.goto(head);
+        self.switch_to(head);
+        let iv = Operand::Copy(Place::local(i));
+        let left = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, iv.clone(), n));
+        self.branch(left, body, done);
+        self.switch_to(body);
+        let b = self.text_byte_at(text, iv.clone());
+        let b = self.rvalue_temp(Ty::U64, Rvalue::Cast(b, Ty::U64));
+        let d = self.rvalue_temp(
+            Ty::U64,
+            Rvalue::Binary(BinOp::Sub, b, cint(b'0' as i128, Ty::U64)),
+        );
+        let bad = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Ge, d.clone(), cint(10, Ty::U64)),
+        );
+        let add = self.new_block();
+        self.branch(bad, undef, add);
+        self.switch_to(add);
+        let vv = Operand::Copy(Place::local(v));
+        let ten = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Mul, vv, cint(10, Ty::U64)));
+        self.assign(Place::local(v), Rvalue::Binary(BinOp::Add, ten, d));
+        self.assign(
+            Place::local(i),
+            Rvalue::Binary(BinOp::Add, iv, cint(1, Ty::U64)),
+        );
+        self.goto(head);
+        self.switch_to(done);
+        let idx = Operand::Copy(Place::local(v));
+        let big = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Gt, idx.clone(), cint(4_294_967_294, Ty::U64)),
+        );
+        let small = self.new_block();
+        self.branch(big, undef, small);
+        self.switch_to(small);
+        let vp = self.any_value_place(data, ty);
+        let arr = self.content(&vp, ty);
+        let len = Operand::Copy(proj(&arr, Proj::Field(1)));
+        let inside = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, idx.clone(), len));
+        let read = self.new_block();
+        self.branch(inside, read, undef);
+        self.switch_to(read);
+        if self.cx.any_boxable(elem) {
+            let ep = self.elem_place(&arr, idx, elem);
+            let x = self.share_value(Operand::Copy(ep), elem);
+            self.any_box_into(x, elem, out);
+            self.ret_status(ST_OK);
+        } else if self.union_like(elem) {
+            // A union element (`[1, "two"]` as `any`): the member it holds.
+            let ep = self.elem_place(&arr, idx, elem);
+            let x = self.share_value(Operand::Copy(ep), elem);
+            let any = self.cx.any_ty();
+            self.any_into(x, elem, any, out);
+            self.ret_status(ST_OK);
+        } else {
+            self.ret_status(ST_UNSUPPORTED);
+        }
+        self.switch_to(undef);
+        self.any_nothing_into(Nothing::Undefined, out);
+        self.ret_status(ST_OK);
+        self.switch_to(other);
     }
 
     /// `ST_UNSUPPORTED` for a key that starts with a digit (an element index, or no property:
