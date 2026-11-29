@@ -118,6 +118,14 @@ const PRIVATE: &[(&str, &[&str])] = &[
     ),
     // The command-line arguments, read once and kept (#2196): `argList` reaches them by role.
     ("lang_hooks_process_argv", &["std/lang/hooks/process_argv"]),
+    // A `Mutex`'s waiting: on Windows, the constant words its sleep compares with.
+    (
+        "lang_hooks_mutex_slow",
+        &[
+            "std/lang/hooks/mutex_slow",
+            "std/lang/hooks/word_wait_win32",
+        ],
+    ),
 ];
 
 /// Per prebuilt module (its table entry): the std modules whose thread-local values its object

@@ -1,0 +1,145 @@
+// velt/lang/hooks (internal): how a thread waits for a `Mutex` another one holds (#2196), and how
+// an unlock wakes one that waits: the slow paths of mutex.velt's lock, which calls them by role.
+// Prebuilt (velt_common `std_hooks/prebuilt.rs`): `velt cache warm` compiles this module once into
+// an object of the build cache. All the state there is is the lock word.
+//
+// The lock word is 32 bits:
+// - `LOCKED`: held;
+// - `PARKED`: threads may be asleep on it (an unlock then wakes one);
+// - `STARVING`: a sleeper was woken `MAX_LOSSES` times and found the lock taken again each time.
+//   The next unlock keeps the bit: the word is free, but only a thread that has slept takes it
+//   (the one that unlock wakes, or another), so threads that keep taking the lock cannot starve
+//   the sleepers. Taking it clears the bit.
+//
+// `with` callbacks never await and are short, so a thread that finds the lock held spins briefly
+// without leaving the CPU, then sleeps on the word (`#word-wait`: a futex, `__ulock`,
+// `WaitOnAddress`). It does not yield its core in between: under contention (many tasks sending
+// to the same WebSocket connections from several threads) those system calls were most of what
+// the waiting threads did.
+//
+// A thread that slept takes the lock with `PARKED` set, since others may be asleep still: the
+// last sleeper's unlock wakes nobody, one system call. An unlock leaves 0 otherwise, so that the
+// threads running take the lock on mutex.velt's fast path while the woken one gets here.
+//
+// The wake comes after the release, when another thread may have locked, unlocked and freed the
+// `Mutex`: it only names the address, as futex mutexes do, and a sleeper elsewhere that it wakes
+// looks again.
+
+import {
+  addressAtomicCas,
+  addressAtomicLoad,
+  atomicSpinHint,
+  noInline,
+} from "velt/lang/intrinsics";
+import { wordWait, wordWake } from "#word-wait";
+import { mutexLock } from "./mutex";
+
+const LOCKED: u32 = 1;
+const PARKED: u32 = 2;
+const STARVING: u32 = 4;
+
+/** Rounds of spinning (1, 2, 4… pauses, 16 at most) before sleeping. */
+const SPINS: u32 = 10;
+
+/** Sleeps that ended with the lock taken by another thread before the lock is handed over. */
+const MAX_LOSSES: u32 = 16;
+
+declare function velt_rt_flush(): void;
+declare function velt_rt_write_str(stream: u32, s: string): void;
+declare function velt_rt_exit(code: i32): never;
+
+/** 1 when this thread is inside a `read` callback (velt_rt read_mode.rs). */
+declare c("c") function velt_rt_lk_mode(): u8;
+
+/** Locks the `Mutex` whose lock word is at `p`, which `mutexLock` found taken. */
+@noInline
+export function mutexLockSlow(p: usize): void {
+  let spins: u32 = 0;
+  let losses: u32 = 0;
+  let slept: u32 = 0;
+  let s = load(p);
+  while (true) {
+    if ((s & LOCKED) === 0 && ((s & STARVING) === 0 || slept !== 0)) {
+      const was = cas(p, s, LOCKED | slept | (s & PARKED));
+      if (was === s) {
+        return;
+      }
+      s = was;
+      continue;
+    }
+    if ((s & PARKED) === 0 && spins < SPINS) {
+      for (let i: u32 = 0; i < (1 as u32) << (spins < 4 ? spins : 4); i++) {
+        atomicSpinHint();
+      }
+      spins++;
+      s = load(p);
+      continue;
+    }
+    const asleep = s | PARKED | (losses >= MAX_LOSSES ? STARVING : 0);
+    if (asleep !== s) {
+      const was = cas(p, s, asleep);
+      if (was !== s) {
+        s = was;
+        continue;
+      }
+    }
+    wordWait(p, asleep);
+    slept = PARKED;
+    losses++;
+    spins = 0;
+    s = load(p);
+  }
+}
+
+/** Unlocks the `Mutex` whose lock word is at `p`, held by this thread, with threads asleep. */
+@noInline
+export function mutexUnlockSlow(p: usize): void {
+  let s = load(p);
+  while (true) {
+    const was = cas(p, s, (s & STARVING) !== 0 ? STARVING | PARKED : 0);
+    if (was === s) {
+      break;
+    }
+    s = was;
+  }
+  if ((s & PARKED) !== 0) {
+    wordWake(p);
+  }
+}
+
+/**
+ * Locks the `Mutex` whose lock word is at `p` in code that may run in a `read` callback (velt_vir:
+ * code not known to run outside one). There it stops the program, before locking: the callback
+ * shares the `RwLock`'s value without counting it, which a `with` callback could not tell from
+ * what it changes. As the runtime stopped it: not a panic a `catchUnwind` catches, and the message
+ * names no location. The unlock is `mutexUnlock`, as any lock's.
+ */
+export function mutexLockChecked(p: usize): void {
+  // SAFETY: reads this thread's read-callback depth; no arguments.
+  if (unsafe { velt_rt_lk_mode() } !== 0) {
+    refuse();
+  }
+  mutexLock(p);
+}
+
+@noInline
+function refuse(): never {
+  velt_rt_flush();
+  velt_rt_write_str(
+    2,
+    "panic: `with` cannot run inside a `read` callback, nor what locks (a promise's resolver, clearing a timer): the callback shares the `RwLock`'s value with other readers without counting it, which `with` could not tell from what it changes (return what you need from `read` and lock, resolve or clear after it)\n",
+  );
+  velt_rt_exit(101);
+}
+
+/** The lock word at `p`. */
+function load(p: usize): u32 {
+  // SAFETY: a `Mutex`'s lock word, changed only atomically.
+  return unsafe { addressAtomicLoad<u32>(p, "relaxed") };
+}
+
+/** Makes the word at `p` `to` if it is `from`; what it was. A lock and an unlock both use it. */
+function cas(p: usize, from: u32, to: u32): u32 {
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicCas<u32>(p, from, to, "acqrel", "relaxed") };
+}
