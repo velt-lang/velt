@@ -1,0 +1,31 @@
+// A conditional of two arrows as a sort's comparator, each calling through `any`, in a program
+// that converts a throwing function to `any`: it compiles (#3916) and sorts as Node does.
+// The caught call at the end tells a program whose calls through `any` throw from one checked
+// again without them.
+// Node twin: any_call_cond_cmp.mjs.
+function check(x: number): number {
+  if (x < 0) {
+    throw new RangeError("neg " + x);
+  }
+  return x;
+}
+
+const table: any = { check, show: (): string => "shown" };
+
+function helper(x: number): number {
+  return table.check(x) as number;
+}
+
+function order(desc: boolean): string {
+  const zs = [2, 3, 1];
+  zs.sort(desc ? (a, b) => helper(b) - helper(a) : (a, b) => helper(a) - helper(b));
+  return zs.join(",");
+}
+
+console.log(order(true));
+console.log(order(false));
+try {
+  table.check(-1);
+} catch (e) {
+  console.log("caught", `${e}`);
+}

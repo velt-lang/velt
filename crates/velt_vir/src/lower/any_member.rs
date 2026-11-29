@@ -17,7 +17,9 @@
 //! dropped). The status is `ST_OK` (`*out` written), `ST_UNSUPPORTED` (a member this phase
 //! cannot reach yet), `ST_NOT_FN` (the member is not a function) or `ST_CLASS_CALL` (a class
 //! object called without `new`, its message in `*out`: any_not_fn.rs); the caller turns the
-//! last three into a `TypeError`. The slots exist only when `Program::dyn_members` is set.
+//! last three into a `TypeError`. A call slot also returns `ST_THREW` (the function threw, its
+//! error boxed in `*out`) in a program whose calls through `any` throw (any_threw.rs). The slots
+//! exist only when `Program::dyn_members` is set.
 
 use velt_sema::hir::{self, Nothing, TyId, TyKind};
 
@@ -53,6 +55,8 @@ pub(super) const ST_OK: i128 = 0;
 pub(super) const ST_UNSUPPORTED: i128 = 1;
 pub(super) const ST_NOT_FN: i128 = 2;
 pub(super) const ST_CLASS_CALL: i128 = 3;
+/// The function called threw: `*out` holds its error, boxed (any_threw.rs).
+pub(super) const ST_THREW: i128 = 4;
 
 impl Cx<'_> {
     /// The type `any`.
@@ -452,48 +456,6 @@ impl FnLower<'_, '_> {
         self.call_rt(Rt::Panic, vec![allp], None);
     }
 
-    /// After a slot call: a `TypeError` for a status other than `ST_OK`. `not_fn`: the callee's
-    /// text for `ST_NOT_FN`, and whether the error is thrown where a `catch` of this function
-    /// takes it (a call through `any` in user code, any_not_fn.rs) rather than a panic.
-    pub(super) fn any_status_check(
-        &mut self,
-        st: Operand,
-        unsupported: (&str, Option<&Operand>, &str),
-        not_fn: Option<(&str, bool)>,
-    ) {
-        let ok = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_OK, Ty::U8)),
-        );
-        let (good, bad) = (self.new_block(), self.new_block());
-        self.branch(ok, good, bad);
-        self.switch_to(bad);
-        if let Some((text, thrown)) = not_fn {
-            let nf = self.rvalue_temp(
-                Ty::Bool,
-                Rvalue::Binary(BinOp::Eq, st, cint(ST_NOT_FN, Ty::U8)),
-            );
-            let (yes, no) = (self.new_block(), self.new_block());
-            self.branch(nf, yes, no);
-            self.switch_to(yes);
-            match thrown {
-                true => self.not_fn_error(text),
-                false => {
-                    self.panic_msg(&format!("TypeError: {text} is not a function"));
-                    self.terminate(Terminator::Unreachable);
-                }
-            }
-            self.switch_to(no);
-        }
-        let (before, key, after) = unsupported;
-        match key {
-            Some(k) => self.panic_with_key(before, k, after),
-            None => self.panic_msg(&format!("{before}{after}")),
-        }
-        self.terminate(Terminator::Unreachable);
-        self.switch_to(good);
-    }
-
     /// `AnyGet`: `o[k]` with a string key, or an `any` key read by its `typeof`.
     pub(super) fn any_get(&mut self, o: &hir::Expr, k: &hir::Expr, ty: TyId) -> Operand {
         let ty = self.sub(ty);
@@ -590,7 +552,7 @@ impl FnLower<'_, '_> {
         } else {
             "' through `any` is not supported for this value yet (#924)"
         };
-        self.any_status_check(st, ("TypeError: reading '", Some(&key), tail), None);
+        self.any_status_check(st, ("TypeError: reading '", Some(&key), tail), None, None);
         self.proxy_join(done);
     }
 
@@ -625,6 +587,7 @@ impl FnLower<'_, '_> {
                 None,
                 "",
             ),
+            None,
             None,
         );
         self.proxy_join(done);
@@ -771,8 +734,9 @@ impl FnLower<'_, '_> {
         self.class_call_check(&st, Place::local(out), ty);
         let what = "TypeError: calling '";
         let tail = "' through `any` is not supported for this value yet (#924)";
+        let threw = Some((&Place::local(out), true));
         match &ka {
-            Some(k) => self.any_status_check(st, (what, Some(k), tail), Some((&text, true))),
+            Some(k) => self.any_status_check(st, (what, Some(k), tail), Some((&text, true)), threw),
             None => self.any_status_check(
                 st,
                 (
@@ -781,6 +745,7 @@ impl FnLower<'_, '_> {
                     "",
                 ),
                 Some((&text, true)),
+                threw,
             ),
         }
         self.own_value(Operand::Copy(Place::local(out)), ty)
