@@ -313,12 +313,11 @@ export class BigInt implements Comparable<BigInt> {
 
   /** Digits in `radix` (2 to 36), lowercase, with a leading `-` when negative. */
   toString(radix: i64 = 10): string {
-    if (radix < 2 || radix > 36) {
-      panic("RangeError: toString() radix argument must be between 2 and 36");
-    }
+    // A radix out of range is refused by `toStringRadix`, which `b.toString(r)` calls (sema):
+    // this one is also the hook `String(b)` calls, which can't throw.
     const h = this.#handle;
     const a = limbsTake(h);
-    const digits = natToString(a, radix as u64);
+    const digits = natToString(a, radix < 2 || radix > 36 ? 10 : radix as u64);
     limbsPut(h, a);
     return signOf(h) ? "-" + digits : digits;
   }

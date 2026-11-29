@@ -67,4 +67,11 @@ try {
 } catch (e) {
   console.log("divAssign", e.name, x);
 }
+for (const r of [2, 36, 1, 37]) {
+  try {
+    console.log(r, BigInt(255).toString(r));
+  } catch (e) {
+    console.log(r, e.name, e.message);
+  }
+}
 console.log("end");
