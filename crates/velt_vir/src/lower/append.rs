@@ -1,6 +1,6 @@
-//! Appending to a string variable or field in place: `s += x`, `s = s + x` and
-//! `` s = `${s}${x}` `` (sema lowers all three to `s = StrConcat(s, …)`). The old value of `s` is
-//! dead after the assignment, so the new text goes onto the end of it with
+//! Appending to a string variable, a module-level `let` or a field in place: `s += x`,
+//! `s = s + x` and `` s = `${s}${x}` `` (sema lowers all three to `s = StrConcat(s, …)`). The old
+//! value of `s` is dead after the assignment, so the new text goes onto the end of it with
 //! `velt_rt_str_append` (amortized O(1): in place when `s` holds the only reference to its
 //! buffer, which grows geometrically) instead of copying the whole string every time, which made
 //! a loop of appends quadratic.
@@ -29,6 +29,10 @@ struct Target<'e> {
     /// Direct calls are allowed in the text: the target is a plain local no other code can
     /// reach (not captured by a closure, not a parameter written in place).
     calls_ok: bool,
+    /// An array element (`xs[i] += x`): its place is formed after the text, so the text must
+    /// leave everything alone (no call, no assignment that could move the index or the
+    /// array); otherwise the assignment is not an append.
+    element: bool,
 }
 
 impl FnLower<'_, '_> {
@@ -85,6 +89,13 @@ impl FnLower<'_, '_> {
             Part::Text(_) => true,
             Part::Str(e) | Part::Format(e, _) => leaves_alone(e, &target, &is_fn),
         });
+        // A guard, not a case any program reaches today: an element target is taken only when
+        // the text calls and assigns nothing (`append_target`), so the text reading the element
+        // is all that makes it not alone, and that path shares the element before appending.
+        // The element's place is formed after the text; keep it to texts that leave it alone.
+        if target.element && !alone {
+            return None;
+        }
         Some(match alone {
             true => self.append_now(place, rest, ty),
             false => self.append_keeping_old(place, rest, ty),
@@ -94,7 +105,7 @@ impl FnLower<'_, '_> {
     /// Can `place` be appended to in place: does it own its string, the way an assignment
     /// drops the old value? Fields moved out of a local (re-initialized by the assignment) and
     /// locals that only borrow their value are not.
-    fn append_target<'e>(&self, place: &'e hir::Expr) -> Option<Target<'e>> {
+    fn append_target<'e>(&mut self, place: &'e hir::Expr) -> Option<Target<'e>> {
         match &place.kind {
             hir::ExprKind::Local(id, _) => {
                 let info = &self.info[id.0 as usize];
@@ -103,12 +114,36 @@ impl FnLower<'_, '_> {
                 (owned || info.indirect).then_some(Target {
                     place,
                     calls_ok: owned && !info.indirect,
+                    element: false,
+                })
+            }
+            // A module-level `let` (its slot of the module state, #3947): it owns its string as a
+            // field does. Any call in the text may reach it, so the text keeps its old value
+            // alive then (`calls_ok: false`).
+            hir::ExprKind::Global(d) if self.slot_of(*d).is_some() => Some(Target {
+                place,
+                calls_ok: false,
+                element: false,
+            }),
+            // An element of an array of strings, at an index that is a variable or a constant,
+            // in an array reached by a field path (`xs[i] += x`, `this.parts[k] += x`): evaluating
+            // the path and the index again reads the same element while nothing changes them.
+            hir::ExprKind::Index { base, index, .. } => {
+                let bty = self.sub(base.ty);
+                let array = matches!(self.cx.kind(bty), TyKind::Array(_));
+                let slot = |d: hir::DefId| self.slot_of(d).is_some();
+                let simple = matches!(index.kind, hir::ExprKind::Local(..) | hir::ExprKind::Lit(_));
+                (simple && array && is_field_path(base, &slot)).then_some(Target {
+                    place,
+                    calls_ok: false,
+                    element: true,
                 })
             }
             hir::ExprKind::Field { base, index, .. } => {
-                // Only paths of fields rooted at a variable: evaluating them again (after the
-                // appended text) has no effect of its own.
-                if !is_field_path(base) {
+                // Only paths of fields rooted at a variable or a module-level `let`: evaluating
+                // them again (after the appended text) has no effect of its own.
+                let slot = |d: hir::DefId| self.slot_of(d).is_some();
+                if !is_field_path(base, &slot) {
                     return None;
                 }
                 if let hir::ExprKind::Local(id, _) = &base.kind {
@@ -119,6 +154,7 @@ impl FnLower<'_, '_> {
                 Some(Target {
                     place,
                     calls_ok: false,
+                    element: false,
                 })
             }
             _ => None,
@@ -227,6 +263,7 @@ fn same_place(read: &hir::Expr, place: &hir::Expr) -> bool {
             _,
         ) if args.len() == 1 => same_place(&args[0], place),
         (K::Local(a, _), K::Local(b, _)) => a == b,
+        (K::Global(a), K::Global(b)) => a == b,
         (
             K::Field {
                 base: rb,
@@ -239,6 +276,26 @@ fn same_place(read: &hir::Expr, place: &hir::Expr) -> bool {
                 ..
             },
         ) => ri == pi && same_place(rb, pb),
+        // The same element: the same array at the same variable or constant index.
+        (
+            K::Index {
+                base: rb,
+                index: ri,
+                ..
+            },
+            K::Index {
+                base: pb,
+                index: pi,
+                ..
+            },
+        ) => {
+            let same_index = match (&ri.kind, &pi.kind) {
+                (K::Local(a, _), K::Local(b, _)) => a == b,
+                (K::Lit(a), K::Lit(b)) => a == b,
+                _ => false,
+            };
+            same_index && same_place(rb, pb)
+        }
         _ => false,
     }
 }
@@ -256,7 +313,10 @@ fn leaves_alone(e: &hir::Expr, t: &Target, is_fn: &dyn Fn(TyId) -> bool) -> bool
             let same_field = matches!(&t.place.kind, K::Field { index: i, .. } if i == index);
             !same_field && alone(base)
         }
-        K::Index { base, index, .. } => alone(base) && alone(index),
+        // An element of the target's array may be the target itself (`xs[0] += xs[i]`). A guard:
+        // an `Index` part is never infallible, so it is never appended part by part, and a
+        // single `xs[i]` part is shared before `velt_rt_str_append`, which copies it.
+        K::Index { base, index, .. } => !t.element && alone(base) && alone(index),
         K::Unary { expr, .. } | K::Cast(expr) | K::Upcast(expr) => alone(expr),
         K::Binary { lhs, rhs, .. } => alone(lhs) && alone(rhs),
         K::If { cond, then, els } => alone(cond) && alone(then) && alone(els),
@@ -306,11 +366,12 @@ fn infallible(e: &hir::Expr) -> bool {
     }
 }
 
-/// A variable, or a path of fields rooted at one.
-fn is_field_path(e: &hir::Expr) -> bool {
+/// A variable or a module-level `let` (`slot`), or a path of fields rooted at one.
+fn is_field_path(e: &hir::Expr, slot: &dyn Fn(hir::DefId) -> bool) -> bool {
     match &e.kind {
         hir::ExprKind::Local(..) => true,
-        hir::ExprKind::Field { base, .. } => is_field_path(base),
+        hir::ExprKind::Global(d) => slot(*d),
+        hir::ExprKind::Field { base, .. } => is_field_path(base, slot),
         _ => false,
     }
 }
