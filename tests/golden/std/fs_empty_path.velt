@@ -1,0 +1,83 @@
+// The empty path names nothing: every whole-file, directory, rename, copy and link call on "" fails
+// with Node's ENOENT and touches nothing, also under WASI, where wasi-libc would take "" for the
+// preopened directory itself (a recursive remove of "" emptied it). The file made first is still
+// there at the end. The expected output is Node's (fs_empty_path.mjs).
+import * as fs from "velt/fs";
+import { IoError } from "velt/io";
+import { cwd } from "velt/process";
+
+/** The message as Node prints it on Linux: on Windows it names the path absolute, with `\`. */
+function portable(m: string): string {
+  return m.split(`${cwd()}\\`).join("").split("\\").join("/");
+}
+
+function attempt(what: string, f: () => void) {
+  try {
+    f();
+    console.log(what, "no error");
+  } catch (e) {
+    console.log(what, (e as IoError).code, portable((e as Error).message));
+  }
+}
+
+async function attemptAsync(what: string, f: () => Promise<void>) {
+  try {
+    await f();
+    console.log(what, "no error");
+  } catch (e) {
+    console.log(what, (e as IoError).code, portable((e as Error).message));
+  }
+}
+
+async function main() {
+  const keep = "velt_fs_empty_path_keep.txt";
+  fs.writeFileSync(keep, "kept");
+  attempt("readFileSync", () => {
+    fs.readFileSync("");
+  });
+  attempt("readFileBytesSync", () => {
+    fs.readFileBytesSync("");
+  });
+  attempt("writeFileSync", () => fs.writeFileSync("", "x"));
+  attempt("appendFileSync", () => fs.appendFileSync("", "x"));
+  attempt("statSync", () => {
+    fs.statSync("");
+  });
+  attempt("lstatSync", () => {
+    fs.lstatSync("");
+  });
+  console.log("existsSync", fs.existsSync(""));
+  attempt("readDirSync", () => {
+    fs.readDirSync("");
+  });
+  attempt("readDirEntriesSync", () => {
+    fs.readDirEntriesSync("");
+  });
+  attempt("mkdirSync", () => fs.mkdirSync(""));
+  attempt("removeSync", () => fs.removeSync(""));
+  attempt("removeSync recursive", () => fs.removeSync("", { recursive: true }));
+  attempt("renameSync from", () => fs.renameSync("", "velt_fs_empty_path_x.txt"));
+  attempt("renameSync to", () => fs.renameSync(keep, ""));
+  attempt("copyFileSync from", () => fs.copyFileSync("", "velt_fs_empty_path_x.txt"));
+  attempt("copyFileSync to", () => fs.copyFileSync(keep, ""));
+  attempt("readlinkSync", () => {
+    fs.readlinkSync("");
+  });
+  await attemptAsync("readFile", async () => {
+    await fs.readFile("");
+  });
+  await attemptAsync("stat", async () => {
+    await fs.stat("");
+  });
+  await attemptAsync("readDir", async () => {
+    await fs.readDir("");
+  });
+  await attemptAsync("remove recursive", async () => {
+    await fs.remove("", { recursive: true });
+  });
+  console.log("exists", await fs.exists(""));
+  console.log("kept", fs.existsSync(keep), fs.readFileSync(keep));
+  fs.removeSync(keep);
+}
+
+await main();
