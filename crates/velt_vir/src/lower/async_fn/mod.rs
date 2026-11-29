@@ -101,6 +101,9 @@ pub(super) struct AsyncCx {
     /// The poll function of an async generator: also `await`s suspend (PENDING, 0), and the
     /// results are the `GEN_*` codes plus one (generator.rs `gen_code`).
     async_gen: bool,
+    /// The locals holding the parameters and captures, which the state gives the body
+    /// (spill.rs stores them): nothing in the body assigns them.
+    inputs: Vec<Local>,
 }
 
 impl Cx<'_> {
@@ -210,6 +213,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             next_tag: 1,
             generator: f.is_generator,
             async_gen: f.is_generator && f.is_async,
+            inputs: vec![],
         });
         self.switch_to(start);
         if f.is_generator {
@@ -221,6 +225,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.ref_bindings = scan.ref_bindings.iter().copied().collect();
         self.epoch_exempt = f.name.starts_with(super::epoch_sections::EPOCH_MODULE);
         let inputs = self.declare_async_locals(def, f);
+        self.actx().inputs = inputs.iter().flatten().copied().collect();
         self.declare_drop_flags(f, &scan);
         self.lower_body(f);
         self.emit_dispatch();
@@ -297,6 +302,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             None => self.cx.ty(ret),
         }
+    }
+
+    /// The locals of a poll function's parameters and captures (empty outside one): values the
+    /// state gives the body, so a copy of the body made later (view_unswitch.rs) keeps them.
+    pub(super) fn poll_inputs(&self) -> Vec<Local> {
+        self.asyncx.as_ref().map_or(vec![], |a| a.inputs.clone())
     }
 
     fn actx(&mut self) -> &mut AsyncCx {
