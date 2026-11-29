@@ -151,9 +151,8 @@ pub(crate) fn of_local(func: &Function, b: usize) -> bool {
         _ => None,
     });
     let addr = matches!(defs.next(), Some((d, Rvalue::AddrOf(x))) if d.proj.is_empty() && x.proj.is_empty());
-    let calls_set = (func.blocks.iter()).any(|b| {
-        matches!(&b.term, Terminator::Call { dest: Some(d), .. } if d.local == a.local)
-    });
+    let calls_set = (func.blocks.iter())
+        .any(|b| matches!(&b.term, Terminator::Call { dest: Some(d), .. } if d.local == a.local));
     addr && defs.next().is_none() && !calls_set && (a.local.0 as usize) >= func.params.len()
 }
 

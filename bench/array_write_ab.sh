@@ -39,9 +39,34 @@ function main(): i32 {
 }
 EOF
 
+# A push loop, then a loop whose store may append, of an array a function is given (#4064's
+# `plain` loop, bench/compile/frozen_array_instr.sh): the push loop must keep the array's header
+# in registers (#4109's review).
+cat > "$work/push_then_store.velt" <<'EOF'
+function fill(xs: number[], n: number): number {
+  let s = 0;
+  for (let r = 0; r < 200; r++) {
+    xs.length = 0;
+    for (let i = 0; i < n; i++) {
+      xs.push(i);
+    }
+    for (let i = 0; i < n; i++) {
+      xs[i] = xs[i] * 2 + r;
+    }
+    while (xs.length > n / 2) {
+      s += xs.pop() ?? 0;
+    }
+  }
+  return s;
+}
+const xs: number[] = [];
+console.log(fill(xs, 5000));
+EOF
+
 for row in bench/ops/matmul_index.velt bench/ops/dot_number.velt bench/typical/sortcmp.velt \
   bench/typical/grid.velt bench/typical/graph.velt bench/typical/trees.velt bench/nbody.velt \
-  bench/stdport/base64.velt bench/hashmap.velt "$work/append_at_length.velt"; do
+  bench/stdport/base64.velt bench/hashmap.velt "$work/append_at_length.velt" \
+  "$work/push_then_store.velt"; do
   case $row in /*) path=$row ;; *) path=$tree/$row ;; esac
   name=$(basename "$row" .velt)
   for mode in release debug; do

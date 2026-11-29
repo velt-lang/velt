@@ -173,3 +173,59 @@ fn a_function_without_appends_in_loops_is_left_alone() {
     let main = p.funcs.len() - 1;
     assert!(!run(&none, &mut p.funcs[main]), "no function is an append");
 }
+
+/// `main(n)`: `xs` a local array; `a = &xs` in block `at` (0: the entry, where copy propagation
+/// moves it; 1: the append's block), then `append(a, n)`.
+fn local_append(at: usize) -> (Program, usize) {
+    let mut pb = ProgramBuilder::new();
+    let hdr = pb.agg(
+        velt_vir::ARRAY_AGG_NAME,
+        24,
+        8,
+        &[(Ty::Ptr, 0), (Ty::U64, 8), (Ty::U64, 16)],
+    );
+    let sym = format!("{}t", velt_vir::ARRAY_APPEND_PREFIX);
+    let mut fb = FuncBuilder::internal(&sym, &[Ty::Ptr, Ty::U64], Ty::Unit);
+    let b = fb.block();
+    fb.ret(b, Operand::Const(velt_vir::vir::Const::Unit, Ty::Unit));
+    let append = pb.add(fb.finish());
+    let mut fb = FuncBuilder::export("main", &[Ty::U64], Ty::U64);
+    let n = fb.param(0);
+    let xs = fb.local(Ty::Agg(hdr));
+    let a = fb.local(Ty::Ptr);
+    let [b0, b1] = [(); 2].map(|_| fb.block());
+    let zero = |t| Operand::Const(velt_vir::vir::Const::Int(0), t);
+    let empty = Rvalue::Aggregate(hdr, vec![zero(Ty::Ptr), zero(Ty::U64), zero(Ty::U64)]);
+    fb.assign(b0, xs, empty);
+    let addr = Rvalue::AddrOf(Place::local(xs));
+    fb.assign([b0, b1][at], a, addr);
+    fb.goto(b0, b1);
+    let next = fb.call(
+        b1,
+        Callee::Func(append),
+        vec![copy_local(a), copy_local(n)],
+        None,
+    );
+    fb.ret(next, copy_local(n));
+    pb.add(fb.finish());
+    let p = pb.finish();
+    assert_valid(&p);
+    (p, b1.0 as usize)
+}
+
+#[test]
+fn an_append_to_a_local_array_is_found_where_its_address_was_moved() {
+    for at in [0, 1] {
+        let (p, call) = local_append(at);
+        let main = p.funcs.last().expect("main");
+        assert!(of_local(main, call), "the address assigned in block {at}");
+    }
+    // A parameter's array is not a local one.
+    let (mut p, call) = local_append(1);
+    let main = p.funcs.last_mut().expect("main");
+    let Terminator::Call { args, .. } = &mut main.blocks[call].term else {
+        panic!("the append's block calls it");
+    };
+    args[0] = copy_local(Local(0));
+    assert!(!of_local(main, call));
+}

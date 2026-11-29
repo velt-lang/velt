@@ -465,6 +465,32 @@ mod tests {
     }
 
     #[test]
+    fn a_call_of_an_append_keeps_every_mark() {
+        // `xs[i] = v` at the length calls `_Garray_append_<T>` (#4037): it writes the header
+        // and the elements it is given, never a count word, so the test still leaves the loop.
+        let call = Terminator::Call {
+            callee: Callee::Func(velt_vir::vir::FuncId(0)),
+            args: vec![],
+            dest: None,
+            next: BlockId(1),
+            unwind: None,
+        };
+        let mut program = velt_vir::vir::Program::default();
+        for symbol in [
+            format!("{}t", velt_vir::ARRAY_APPEND_PREFIX),
+            "g".to_string(),
+        ] {
+            let f = Function::new(symbol, vec![], Ty::Unit, velt_vir::vir::Linkage::Internal);
+            program.funcs.push(f);
+        }
+        let keeps = mark_keeping(&program);
+        assert_eq!(keeps, [true, false]);
+        let mut f = looped(Some(call), false);
+        assert!(run(&keeps, &mut f));
+        assert!(!reads_in_loop(&f));
+    }
+
+    #[test]
     fn a_mark_set_in_the_loop_keeps_the_test_there() {
         let mut f = looped(None, true);
         assert!(!run(&[], &mut f));
