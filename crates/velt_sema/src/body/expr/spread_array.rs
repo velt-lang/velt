@@ -89,6 +89,7 @@ impl FnCx<'_, '_> {
             // `[...x]` of an `any`: an array, converted as `x as any[]` is (what `for...of`
             // through `any` iterates). Another value is a `TypeError` (#924).
             if self.cx.dynamic(h.ty) == Some(crate::any::Dynamic::Any) {
+                h = self.any_iterator_values(h);
                 let elems = self.cx.ty.array(h.ty);
                 h = match self.try_coerce(h, elems) {
                     Ok(h) | Err(h) => h,

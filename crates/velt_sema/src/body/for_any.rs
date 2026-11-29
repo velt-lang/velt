@@ -7,6 +7,8 @@
 //!     kind pattern = <array>[<index>]; body } }
 //! ```
 //!
+//! A `Map`'s or a `Set`'s iterator (`MapIterator`, `SetIterator`) is first replaced by the values
+//! it has left (`toArray()`, [`FnCx::any_iterator_values`]), which a spread of an `any` takes too.
 //! Another value (a string, a `Map`, an iterable object) stops the program with a `TypeError`
 //! saying it is not supported through `any` yet, never a loop over the wrong values.
 
@@ -31,6 +33,7 @@ impl FnCx<'_, '_> {
         self.push_scope_until(span.hi);
         let mut stmts = vec![];
         let init = self.share_if_place(it);
+        let init = self.any_iterator_values(init);
         let dty = init.ty;
         let array = self.hidden_local(syn.ident(&syn.array), init, false, &mut stmts);
         // Not an array: a `TypeError`.
@@ -113,5 +116,35 @@ impl FnCx<'_, '_> {
             span,
         };
         Self::push(out, S::Block(block), span);
+    }
+
+    /// The `any` `h`, or the values it has left as an array when it holds a `Map`'s or a `Set`'s
+    /// iterator: `{ const <any@N> = h; <any@N> instanceof MapIterator || <any@N> instanceof
+    /// SetIterator ? <any@N>.toArray() : <any@N> }`. A loop or spread through `any` takes
+    /// arrays; the iterators these methods returned were arrays before they were iterators.
+    pub(super) fn any_iterator_values(&mut self, h: hir::Expr) -> hir::Expr {
+        let (ty, span) = (h.ty, h.span);
+        let syn = Synth::new(span, self.f.locals.len());
+        let name = format!("<any@{}>", self.f.locals.len());
+        self.push_scope_until(span.hi);
+        let mut lets = vec![];
+        self.hidden_local(syn.ident(&name), h, false, &mut lets);
+        let is = |class: &str| {
+            syn.expr(E::InstanceOf {
+                expr: Box::new(syn.name(&name)),
+                ty: syn.named_type(class),
+            })
+        };
+        let test = syn.binary(ast::BinaryOp::Or, is("MapIterator"), is("SetIterator"));
+        let values = syn.call(syn.member(syn.name(&name), "toArray"), vec![]);
+        let pick = syn.expr(E::Cond {
+            cond: Box::new(test),
+            then: Box::new(values),
+            els: Box::new(syn.name(&name)),
+        });
+        let value = self.expr(&pick, Some(ty), super::Want::Move);
+        let value = self.coerce(value, ty);
+        self.pop_scope();
+        self.with_lets(lets, value)
     }
 }
