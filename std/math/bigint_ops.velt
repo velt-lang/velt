@@ -16,8 +16,18 @@ function count(n: BigInt | i64): i64 {
 }
 
 extend BigInt {
-  /** `this.toString(radix)` (sema calls this for one): JS's RangeError outside 2 to 36. */
-  toStringRadix(radix: i64): string throws RangeError {
+  /**
+   * `this.toString(radix)` (sema calls this for a radix that isn't a literal of 2 to 36): JS's
+   * RangeError outside 2 to 36, after JS's ToIntegerOrInfinity (`undefined` is 10, `2.5` is 2).
+   */
+  toStringRadix(radix?: number): string throws RangeError {
+    const r = radix === undefined ? 10 : Math.trunc(radix!);
+    // NaN and the infinities are out of range too, as 0 is.
+    return this.toStringRadixInt(r >= 2 && r <= 36 ? (r as i64) : 0);
+  }
+
+  /** `toStringRadix` of a machine-integer radix, which sema calls for one that is not a literal. */
+  toStringRadixInt(radix: i64): string throws RangeError {
     if (radix < 2 || radix > 36) {
       throw new RangeError("toString() radix argument must be between 2 and 36");
     }

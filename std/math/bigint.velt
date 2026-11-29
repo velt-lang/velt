@@ -4,8 +4,8 @@
 // or `a += b` changes `a` in place, reusing its buffer (bigint_ops.velt has the operators), and
 // the `Int` twins (`mulIntAssign(k)`) take a machine integer. Division truncates and `rem` takes
 // the dividend's sign; dividing by zero throws JS's RangeError, as do a negative exponent and a
-// result past V8's largest BigInt; a negative shift count shifts the other way (`1n << -1n` is
-// `0n`). `[Symbol.dispose]()` frees the block.
+// power past V8's largest BigInt (another result that large panics); a negative shift count
+// shifts the other way (`1n << -1n` is `0n`). `[Symbol.dispose]()` frees the block.
 
 import { BigIntError } from "velt/math/errors";
 import { INSPECT } from "velt/lang/hooks/keys";
@@ -47,8 +47,19 @@ import {
 
 const TOO_BIG = "Maximum BigInt size exceeded";
 
+/**
+ * Panics with V8's size error unless `ok`; callers have put their magnitudes back. Results past
+ * 2^30 bits are an allocation limit, like a string that is too long, so the hot operations
+ * declare no throws; a power, which reaches that size from small operands, throws it.
+ */
+function fits(ok: bool) {
+  if (!ok) {
+    panic(`RangeError: ${TOO_BIG}`);
+  }
+}
+
 /** Throws V8's size error unless `ok`, as JS does; callers have put their magnitudes back. */
-function fits(ok: bool): void throws RangeError {
+function grown(ok: bool): void throws RangeError {
   if (!ok) {
     throw tooBig();
   }
@@ -150,7 +161,7 @@ export class BigInt implements Comparable<BigInt> {
     const r = signedNot(signOf(h), a);
     limbsPut(h, a);
     if (r == null) {
-      throw tooBig();
+      panic(`RangeError: ${TOO_BIG}`);
     }
     return BigInt.of(!signOf(h), r);
   }
@@ -417,7 +428,7 @@ export class BigInt implements Comparable<BigInt> {
     const a = limbsTake(h);
     const ok = signedWrap(signOf(h), a, bits as u64, signed, out.#handle);
     limbsPut(h, a);
-    fits(ok);
+    grown(ok);
     return out;
   }
 }

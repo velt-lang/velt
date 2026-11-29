@@ -54,14 +54,26 @@ impl FnCx<'_, '_> {
         // A branded value has its primitive's (or its class's) methods.
         let recv = self.unbrand(recv);
         // `b.toString(radix)` of a bigint: its `toStringRadix`, which throws JS's RangeError
-        // for a radix outside 2 to 36. `toString()` itself is the hook `String(b)` calls, which
-        // can't throw (`hooks::check_throws`). Not in std, where `toStringRadix` calls the hook.
+        // for a radix outside 2 to 36 (and takes `undefined` as 10). `toString()` itself is the
+        // hook `String(b)` calls, which can't throw (`hooks::check_throws`), and a literal radix
+        // of 2 to 36 calls it directly, so code that can't throw (a sort comparator, another
+        // `toString`) can write `b.toString(16)`. A machine-integer radix (velt/math's own
+        // `toString(radix: i64)`) is `toStringRadixInt`'s. Not in std, where they call it.
         let std = self.cx.scopes[self.module].is_std;
-        if prop.name == "toString" && args.len() == 1 && type_args.is_empty() && !std {
+        let checked = args.len() == 1 && !std && !radix_literal(&args[0]);
+        if prop.name == "toString" && checked && type_args.is_empty() {
             let t = self.cx.widened(recv.ty);
             if self.is_bigint(t) {
+                let int = self
+                    .trial_type(&args[0])
+                    .is_some_and(|r| self.cx.ty.is_int(r));
+                let name = if int {
+                    "toStringRadixInt"
+                } else {
+                    "toStringRadix"
+                };
                 let radix = ast::Ident {
-                    name: "toStringRadix".to_string(),
+                    name: name.to_string(),
                     span: prop.span,
                 };
                 return self.method_call_on(recv, &radix, type_args, args, exp, span);
@@ -693,5 +705,14 @@ impl FnCx<'_, '_> {
                 self.cx.dynamic(t),
                 Some(crate::any::Dynamic::Function | crate::any::Dynamic::Any)
             )
+    }
+}
+
+/** Is `e` an integer literal of 2 to 36, a radix `toString` always takes? */
+fn radix_literal(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Paren(inner) => radix_literal(inner),
+        ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => (2..=36).contains(value),
+        _ => false,
     }
 }

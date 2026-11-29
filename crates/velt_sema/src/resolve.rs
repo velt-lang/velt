@@ -623,15 +623,6 @@ impl Ctx<'_> {
         self.std_class(d, TYPED_ARRAYS)
     }
 
-    /// The type `bigint`: velt/math's `BigInt` where its module is loaded, else `never` (no
-    /// value is one there).
-    fn bigint_type(&mut self) -> TyId {
-        match self.std_def(velt_common::std_item!(math_bigint, "BigInt")) {
-            Some(Item::Def(d)) if self.adt(d).is_some() => self.ty.intern(TyKind::Adt(d, vec![])),
-            _ => self.ty.bigint(),
-        }
-    }
-
     /// Is `d` a class of the standard library named one of `names`?
     pub(crate) fn std_class(&self, d: crate::hir::DefId, names: &[&str]) -> bool {
         match &self.info[d.0 as usize] {

@@ -48,7 +48,6 @@ fn name_ref(name: &str, span: Span) -> ast::Expr {
     )
 }
 
-/// `1`, what `++` adds.
 /// `new BigInt(1)`, by the class's qualified name (no source can write it; `Ctx::std_def`): what
 /// `b++` adds to a bigint.
 fn bigint_one(span: Span) -> ast::Expr {
@@ -72,6 +71,7 @@ fn bigint_one(span: Span) -> ast::Expr {
     )
 }
 
+/// `1`, what `++` adds.
 fn one(span: Span) -> ast::Expr {
     synth(
         ast::ExprKind::Lit(ast::Lit::Int {

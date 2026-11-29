@@ -59,7 +59,6 @@ const zero = BigInt(0);
 attempt("div", () => one / zero);
 attempt("rem", () => one % zero);
 attempt("pow", () => one ** BigInt(-1));
-attempt("big", () => one << (BigInt(2) ** BigInt(40)));
 attempt("ok", () => BigInt(7) / BigInt(2));
 let x = BigInt(5);
 try {
@@ -74,4 +73,36 @@ for (const r of [2, 36, 1, 37]) {
     console.log(r, e.name, e.message);
   }
 }
+class Box {
+  constructor(v) {
+    this.v = v;
+  }
+  kind() {
+    return typeof this.v;
+  }
+}
+
+function radix(b, r) {
+  return b.toString(r);
+}
+
+const u = BigInt(3);
+const w = "w";
+console.log(tag(u), tag(w), typeof u);
+console.log(new Box(BigInt(1)).kind(), new Box(BigInt(2)).kind(), new Box(1).kind());
+console.log(BigInt(255).toString(undefined), radix(BigInt(255)), radix(BigInt(255), 2));
+try {
+  console.log(radix(BigInt(255), 40));
+} catch (e) {
+  console.log(e.name, e.message);
+}
+class Hex {
+  constructor(b) {
+    this.b = b;
+  }
+  toString() {
+    return `0x${this.b.toString(16)}`;
+  }
+}
+console.log(`${new Hex(BigInt(255))}`, [BigInt(3), BigInt(1)].sort((p, q) => p.toString(2).length - q.toString(2).length));
 console.log("end");
