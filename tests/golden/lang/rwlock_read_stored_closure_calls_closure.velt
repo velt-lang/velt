@@ -1,0 +1,81 @@
+// check: no leaks
+// A closure a `read` callback stores that calls another closure the callback made, or that a
+// closure the callback calls stores: called after the read, it changes the caller's array, not
+// a copy of it (#3126).
+class N {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+class H {
+  fs: (() => void)[] = [];
+}
+
+function calls(): void {
+  const lock = new RwLock<{ k: number; items: number[] }>({ k: 1, items: [1] });
+  const out: { v: number }[] = [];
+  const kept: (() => void)[] = [];
+  lock.read((x) => {
+    const add = () => {
+      out.push({ v: 5 });
+    };
+    kept.push(() => {
+      add();
+    });
+    add();
+  });
+  kept[0]();
+  console.log(JSON.stringify(out));
+}
+
+function chain(): void {
+  const lock = new RwLock<{ k: number; items: number[] }>({ k: 1, items: [1] });
+  const out: { v: number }[] = [];
+  const kept: (() => void)[] = [];
+  lock.read((x) => {
+    const add = () => {
+      out.push({ v: 5 });
+    };
+    const keep = () => {
+      kept.push(() => {
+        add();
+      });
+    };
+    const both = () => {
+      keep();
+      add();
+    };
+    both();
+  });
+  kept[0]();
+  console.log(JSON.stringify(out));
+}
+
+function nested(): void {
+  const lock = new RwLock<{ k: number; items: number[] }>({ k: 1, items: [1] });
+  const b = new RwLock<{ k: number; items: number[] }>({ k: 1, items: [1] });
+  const out: N[] = [];
+  const h = new H();
+  lock.read((x) => {
+    b.read((y) => {
+      const take = () => {
+        out.push(new N(5));
+      };
+      const give = () => {
+        h.fs.push(take);
+      };
+      give();
+    });
+  });
+  h.fs[0]();
+  h.fs[0]();
+  console.log(JSON.stringify(out), out.length);
+}
+
+for (let i = 0; i < 2; i++) {
+  calls();
+  chain();
+  nested();
+}

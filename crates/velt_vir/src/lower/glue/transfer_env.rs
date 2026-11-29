@@ -227,6 +227,34 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.many_check(proj(&cp, Proj::Deref(vt)), ty);
             }
         });
+        let callers = callers_captures(lw.cx, def);
+        // In a transfer that keeps what code outside the reads holds (`unless_kept`), an env
+        // whose every capture it would keep stays as it is, also one other values share: a
+        // `read` callback's closure (`add`, capturing the caller's `out`) that a closure it
+        // stores calls (`kept.push(() => add())`). Its clone would copy what it captured, and
+        // the stored closure would change the copy (#3126).
+        let kept_whole = (caps.iter()).all(|&(field, mode, ty)| {
+            mode != PassMode::Owned
+                || !lw.cx.reaches_lock_set(ty)
+                || callers.contains(&field) && lw.callers_own_type(ty)
+        }) && (cells.iter()).all(|&(field, ty)| {
+            callers.contains(&field) || !lw.cx.reaches_lock_set(ty)
+        });
+        if kept_whole {
+            let keeps = lw.temp(Ty::U8);
+            lw.xfer_keeps(Place::local(keeps));
+            let kept = Rvalue::Binary(
+                BinOp::Ne,
+                Operand::Copy(Place::local(keeps)),
+                cint(0, Ty::U8),
+            );
+            let kept = lw.rvalue_temp(Ty::Bool, kept);
+            let (stays, go) = (lw.new_block(), lw.new_block());
+            lw.branch(kept, stays, go);
+            lw.switch_to(stays);
+            lw.terminate(Terminator::Return(Operand::Copy(Place::local(env))));
+            lw.switch_to(go);
+        }
         let (unique, shared) = (lw.new_block(), lw.new_block());
         let one = lw.count_is_one(Operand::Copy(Place::local(env)));
         lw.branch(one, unique, shared);
@@ -255,7 +283,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.goto(unique);
         lw.switch_to(unique);
         let base = proj(&Place::local(out), Proj::Deref(Ty::Agg(ea)));
-        let callers = callers_captures(lw.cx, def);
         for (field, mode, ty) in caps {
             if mode != PassMode::Owned {
                 continue;
