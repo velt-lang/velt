@@ -20,7 +20,7 @@ row() {
   awk -v r="$1" -v b="$2" -v h="$3" 'BEGIN { printf "%-28s %14d %14d %+7.2f%%\n", r, b, h, (h - b) * 100 / b }'
 }
 std_of() { if [ "$1" = base ]; then echo "$WORK/base/std"; else echo "$ROOT/std"; fi; }
-for b in replacer replacer_any_hooked replacer_any_plain replacer_tree recursive any_write edit stringify; do
+for b in replacer replacer_any_hooked replacer_any_plain replacer_tree recursive any_write revive edit stringify; do
   for side in base head; do
     VELT_HOME=$WORK/home-$side VELT_STD=$(std_of $side) "$VELT" build --release "$ROOT/bench/json/$b.velt" \
       -o "$WORK/$b-$side" > /dev/null
