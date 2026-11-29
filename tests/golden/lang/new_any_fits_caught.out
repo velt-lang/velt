@@ -1,0 +1,12 @@
+number true `new` of class `N` held as `any` with these arguments is not supported yet (#4041)
+string true `new` of class `S` held as `any` with these arguments is not supported yet (#4041)
+boolean true `new` of class `S` held as `any` with these arguments is not supported yet (#4041)
+literal true `new` of class `L` held as `any` with these arguments is not supported yet (#4041)
+element true `new` of class `Arr` held as `any` with these arguments is not supported yet (#4041)
+not an array true `new` of class `Arr` held as `any` with these arguments is not supported yet (#4041)
+class true `new` of class `O` held as `any` with these arguments is not supported yet (#4041)
+spread true `new` of class `N` held as `any` with these arguments is not supported yet (#4041)
+rest true `new` of class `R` held as `any` with these arguments is not supported yet (#4041)
+spread rest true `new` of class `R` held as `any` with these arguments is not supported yet (#4041)
+fits 3
+end
