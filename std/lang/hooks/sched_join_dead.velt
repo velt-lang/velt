@@ -71,6 +71,7 @@ export function quiet(j: usize): void {
 @noInline
 export function awaits(n: usize, cw: usize): void {
   if (m.ld(cw) === t.main() + t.E_ALL_VT && spawned(m.ld(n + nd.N_TASK))) {
+    hide(cw, n);
     m.st(m.ld(cw + all.C_JOIN) + all.J_MAYBE, MAYBE);
   }
 }
@@ -85,20 +86,101 @@ const DEAD: u32 = 1;
 /** `kidState`: the child holds a clone of its record and is not dead: it may wake the join. */
 const LIVE: u32 = 2;
 
+/**
+ * The started promise that holds the clone of child `c`'s record (a join's) as its awaiter: the
+ * child's own promise `f`, else the one the record holds (`hide`), else 0.
+ */
+function holderOf(c: usize, f: usize): usize {
+  if (f === 0) {
+    return 0;
+  }
+  if (m.ld(f) === fnAddress(nd.nodePoll)) {
+    const n = nd.nodeOf(f);
+    if (m.load(n + aw.N_AWAITER) === c) {
+      return n;
+    }
+  }
+  const h = m.ld(c + C_HOLD);
+  return h !== 0 && m.load(h + aw.N_AWAITER) === c ? h : 0;
+}
+
 /** Child `c` (record) of a join, its promise `f`: is it dead (module docs)? */
 function kidState(c: usize, f: usize): u32 {
-  if (f === 0 || m.ld(f) !== fnAddress(nd.nodePoll)) {
+  const n = holderOf(c, f);
+  if (n === 0) {
     return NONE;
   }
-  const n = nd.nodeOf(f);
-  if (m.load(n + aw.N_AWAITER) !== c) {
-    return NONE;
-  }
+  const fl = m.load32(n + nd.N_FLAGS);
   const dead =
-    (m.load32(n + nd.N_FLAGS) & (nd.STARTED | BUSY)) === nd.STARTED &&
-    m.load(n + nd.N_REFS) === 2 &&
+    (fl & (nd.STARTED | BUSY)) === nd.STARTED &&
+    m.load(n + nd.N_REFS) - held(fl) === 2 &&
     lost.joinOf(c, m.ld(n + nd.N_TASK));
   return dead ? DEAD : LIVE;
+}
+
+/** A child's record (sched_all.velt): the started promise it holds (`hide`), or 0. */
+export const C_HOLD: usize = 48;
+
+/**
+ * A node's flag: a join's record holds a reference to it (`hide`), which the counts of its own
+ * references leave out.
+ */
+export const HELD: u32 = 4194304;
+
+/** The reference a join's record holds to a node with flags `fl`: 1 or 0 (`HELD`). */
+@inline("always")
+export function held(fl: u32): usize {
+  return (fl & HELD) !== 0 ? 1 : 0;
+}
+
+/**
+ * Started node `n` takes the clone of child `c`'s record as its awaiter while the child's own
+ * promise is another: a promise of a different type (a `Promise<T>` in an array of
+ * `Promise<T, E>`s), boxed by the compiler in a lazy wrapper the join polls, which awaits `n`
+ * inside it. The join can see `n` only through the record then, which holds a reference to it for
+ * as long as the child is the join's: `n` has no waker, so it never settles and the child is
+ * never polled again; the child leaves the join only given up or dropped with it (`unhold`, before
+ * its drop drops `n` in turn: sched_all.velt and sched_race.velt `giveUpAll`).
+ */
+@noInline
+function hide(c: usize, n: usize): void {
+  const f = m.ld(c + all.C_FUT);
+  if (f === 0 || (m.ld(f) === fnAddress(nd.nodePoll) && nd.nodeOf(f) === n)) {
+    return;
+  }
+  const old = m.ld(c + C_HOLD);
+  if (old === n) {
+    return;
+  }
+  if (old !== 0) {
+    dropHold(c, old);
+  }
+  m.inc(n + nd.N_REFS);
+  nd.setFlags(n, HELD);
+  m.st(c + C_HOLD, n);
+}
+
+/** Child `c` of a join is given up (`giveUpAll`): its promise is the join's no more, nor its hold. */
+@inline("always")
+export function leave(c: usize): void {
+  m.st(c + all.C_FUT, 0);
+  unhold(c);
+}
+
+/** Child `c` of a join is no longer the join's: the reference its record holds goes (`hide`). */
+@inline("always")
+function unhold(c: usize): void {
+  const h = m.ld(c + C_HOLD);
+  if (h !== 0) {
+    dropHold(c, h);
+  }
+}
+
+@noInline
+function dropHold(c: usize, h: usize): void {
+  m.st(c + C_HOLD, 0);
+  m.and32(h + nd.N_FLAGS, ~HELD);
+  nd.release(h);
 }
 
 /**
@@ -134,7 +216,7 @@ export function check(j: usize): void {
     const c = all.kid(j, i);
     const f = m.ld(c + all.C_FUT);
     if (kidState(c, f) === DEAD) {
-      list(nd.nodeOf(f));
+      list(holderOf(c, f));
     }
   }
   const a = m.swap(j + all.J_WAKER, 0);
@@ -218,6 +300,7 @@ function ranKid(n: usize): bool {
 export function waited(n: usize): void {
   const w = m.load(n + aw.N_AWAITER);
   if (w !== 0 && m.ld(w) === t.main() + t.E_ALL_VT) {
+    hide(w, n);
     look(m.ld(w + all.C_JOIN));
   }
 }
