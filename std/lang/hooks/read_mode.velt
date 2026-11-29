@@ -15,10 +15,10 @@
 // - a reader that writes a store object, through any reference, stops the program (`lkWrite`).
 //
 // The lists read mode keeps per thread (objects waiting to be freed, objects leaving at the end
-// of the reads, objects stores kept) are in the thread's record from `R_MODE` on: arrays from the
-// C library that grow, emptied when the outermost read ends.
+// of the reads, and the set of objects stores kept) are in the thread's record from `R_MODE` on:
+// arrays that grow, emptied when the outermost read ends.
 
-import { addressLoad, addressStore, stateDrop } from "velt/lang/intrinsics";
+import { addressLoad, addressStore, noInline, stateDrop } from "velt/lang/intrinsics";
 import * as h from "./rw_reader";
 import * as m from "./mem_raw";
 
@@ -141,6 +141,29 @@ export function freeWaiting(r: usize): void {
   m.release(e, LEAVING);
 }
 
+/**
+ * This thread ends, out of every read: read mode's lists (empty now) are freed, then its record
+ * and block go (rw_reader.velt `release`).
+ */
+export function releaseThread(): void {
+  const r = h.current();
+  if (r === 0) {
+    return;
+  }
+  freeList(r, M_WAITING, WAITING);
+  freeList(r, M_LEAVING, LEAVING);
+  freeList(r, M_KEPT, 8);
+  h.release();
+}
+
+/** Frees the list at `r + list` of `n`-byte entries. */
+function freeList(r: usize, list: usize, n: usize): void {
+  const a = m.ld(r + list);
+  if (a !== 0) {
+    m.release(a, m.ld(r + list + 16) * n);
+  }
+}
+
 /** A `with` or `write` (`method`) is about to lock: in read mode it stops the program. */
 export function refuseInRead(method: string): void {
   if (inRead(h.reader())) {
@@ -248,24 +271,87 @@ export function lkKeptAgain(obj: usize): u8 {
   if (keptHas(r, obj)) {
     return 1;
   }
-  const e = append(r, M_KEPT, 8);
-  m.st(e, obj);
+  keptAdd(r, obj);
   waits(r);
   return 0;
 }
 
+// The objects stores kept (`M_KEPT`): a set, as the runtime's was, so a callback keeping n objects
+// costs O(n). A table of addresses open-addressed by linear probing (0: an empty entry, as no
+// object is at 0), its entries, its size: a power of two at least twice the entries. Emptied, not
+// freed, when the outermost read ends.
+
+/** The table entry `obj` probes from in a table of `size` entries. */
+export function keptHash(obj: usize, size: usize): usize {
+  return ((((obj as u64) * 0x9E3779B97F4A7C15) >> 32) as usize) & (size - 1);
+}
+
 function keptHas(r: usize, obj: usize): bool {
+  const size = m.ld(r + M_KEPT + 16);
+  if (size === 0) {
+    return false;
+  }
   const a = m.ld(r + M_KEPT);
-  const n = m.ld(r + M_KEPT + 8);
-  for (let i: usize = 0; i < n; i++) {
-    if (m.ld(a + i * 8) === obj) {
+  let i = keptHash(obj, size);
+  while (true) {
+    const v = m.ld(a + i * 8);
+    if (v === obj) {
       return true;
     }
+    if (v === 0) {
+      return false;
+    }
+    i = (i + 1) & (size - 1);
   }
-  return false;
+}
+
+function keptAdd(r: usize, obj: usize): void {
+  const n = m.ld(r + M_KEPT + 8);
+  if ((n + 1) * 2 > m.ld(r + M_KEPT + 16)) {
+    keptGrow(r);
+  }
+  keptPut(m.ld(r + M_KEPT), m.ld(r + M_KEPT + 16), obj);
+  m.st(r + M_KEPT + 8, n + 1);
+}
+
+/** Puts `obj` (not in it) into the table at `a` of `size` entries, which has an empty one. */
+function keptPut(a: usize, size: usize, obj: usize): void {
+  let i = keptHash(obj, size);
+  while (m.ld(a + i * 8) !== 0) {
+    i = (i + 1) & (size - 1);
+  }
+  m.st(a + i * 8, obj);
+}
+
+/** Doubles the table (16 entries at first), moving its entries. */
+@noInline
+function keptGrow(r: usize): void {
+  const old = m.ld(r + M_KEPT);
+  const size = m.ld(r + M_KEPT + 16);
+  const to = size === 0 ? 16 : size * 2;
+  const a = m.zeroed(to * 8);
+  for (let i: usize = 0; i < size; i++) {
+    const v = m.ld(old + i * 8);
+    if (v !== 0) {
+      keptPut(a, to, v);
+    }
+  }
+  if (old !== 0) {
+    m.release(old, size * 8);
+  }
+  m.st(r + M_KEPT, a);
+  m.st(r + M_KEPT + 16, to);
 }
 
 function clearKept(r: usize): void {
+  if (m.ld(r + M_KEPT + 8) === 0) {
+    return;
+  }
+  const a = m.ld(r + M_KEPT);
+  const size = m.ld(r + M_KEPT + 16);
+  for (let i: usize = 0; i < size; i++) {
+    m.st(a + i * 8, 0);
+  }
   m.st(r + M_KEPT + 8, 0);
 }
 
