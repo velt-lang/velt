@@ -4,12 +4,15 @@
 //! non-ASCII text, quotes, an empty one and options Velt also has, and the program sits in a
 //! directory whose name has a space. Compared with `node` when it is installed.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use no_window::command;
 
 mod no_window;
+mod process_tree;
 mod runtime_support;
 mod test_dir;
 
@@ -68,9 +71,47 @@ fn velt() -> Command {
     command(env!("CARGO_BIN_EXE_velt"))
 }
 
-fn stdout(o: &std::process::Output) -> String {
+fn stdout(o: &Output) -> String {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n")
+}
+
+/// `cmd`'s output. After `limit` it and every process it started (`velt run`'s program) are
+/// killed and the test fails: a read of the arguments left waiting would otherwise run on.
+fn output_within(cmd: &mut Command, limit: Duration) -> Output {
+    cmd.stdin(Stdio::null());
+    let mut tree =
+        process_tree::ProcessTree::spawn(cmd.stdout(Stdio::piped()).stderr(Stdio::piped()))
+            .unwrap();
+    // Read on threads, so a full pipe never blocks the program.
+    let drain = |mut pipe: Box<dyn Read + Send>| {
+        std::thread::spawn(move || {
+            let mut bytes = vec![];
+            let _ = pipe.read_to_end(&mut bytes);
+            bytes
+        })
+    };
+    let out = drain(Box::new(tree.child().stdout.take().unwrap()));
+    let err = drain(Box::new(tree.child().stderr.take().unwrap()));
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = tree.child().try_wait().unwrap() {
+            break status;
+        }
+        // timing: a hang guard, not an order: a run that ends in time is the result.
+        if start.elapsed() > limit {
+            tree.kill();
+            let _ = tree.child().wait();
+            panic!("{cmd:?} was still running after {limit:?}: killed");
+        }
+        // timing: polls for the exit the hang guard above bounds.
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    Output {
+        status,
+        stdout: out.join().unwrap(),
+        stderr: err.join().unwrap(),
+    }
 }
 
 /// The output expected for [`ARGS`], without the last line (`argv[0]`).
@@ -319,14 +360,16 @@ fn arguments_are_read_before_the_environment_changes() {
     std::fs::write(&src, CHANGED_FIRST_PROGRAM).unwrap();
     let want = "true\n[\"a b\",\"\",\"ü\"]\n5:other true\n/fake/script.velt true\ntrue true\n";
     for mode in [&["run"][..], &["run", "--release"], &["dev", "--host"]] {
-        let out = velt()
-            .args(mode)
-            .arg(&src)
-            .arg("--")
-            .args(["a b", "", "ü"])
-            .current_dir(dir.path())
-            .output()
-            .unwrap();
+        // Compiling included, on a busy machine too.
+        let out = output_within(
+            velt()
+                .args(mode)
+                .arg(&src)
+                .arg("--")
+                .args(["a b", "", "ü"])
+                .current_dir(dir.path()),
+            Duration::from_secs(300),
+        );
         assert_eq!(stdout(&out), want, "velt {mode:?}");
     }
 }
@@ -539,7 +582,7 @@ fn test_files_see_themselves_as_the_script() {
 /// flushes stdout first: the caller reading it can answer. Without the flush both would wait.
 #[test]
 fn stdout_is_flushed_before_stdin_is_read() {
-    use std::io::{Read, Write};
+    use std::io::Write;
     runtime_support::build_native_runtime(Path::new(env!("CARGO_MANIFEST_DIR")));
     let dir = test_dir::TestDir::new();
     let file = dir.path().join("prompt.velt");
