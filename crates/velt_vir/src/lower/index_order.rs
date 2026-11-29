@@ -91,6 +91,33 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// [`place_indices`](Self::place_indices) of an assignment target whose right-hand side is
+    /// `value`. The array of a target `base[index]` is held as well when `value` may replace it
+    /// ([`index_holds`](Self::index_holds) of `value`): JavaScript fixes the array before the
+    /// right-hand side runs, so `arr[0] += swap()` (or `arr[0] = arr[0] + swap()`), where `swap`
+    /// stores another array into `arr`, writes into the old one, and the new one keeps its value.
+    pub(super) fn assign_target_indices(
+        &mut self,
+        place: &hir::Expr,
+        value: &hir::Expr,
+        out: &mut std::collections::VecDeque<Operand>,
+    ) {
+        if let hir::ExprKind::Index { base, index, .. } = &place.kind {
+            if !self.dead()
+                && !self.frozen_root(base)
+                && !self.index_holds(base, index)
+                && self.index_holds(base, value)
+            {
+                let h = self.hold_base(base);
+                (self.held_targets).push((base.as_ref() as *const hir::Expr as usize, h));
+                let i = self.expr(index);
+                out.push_back(self.freeze(i, index.ty));
+                return;
+            }
+        }
+        self.place_indices(place, out);
+    }
+
     /// The array of the target `base[index]`: the base [`place_indices`] held before the index
     /// ran, or held now before `index_target` evaluates the index (a target formed without
     /// `place_indices`, `xs[f()] += 1`), else its place.

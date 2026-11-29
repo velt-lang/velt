@@ -1,0 +1,8 @@
+v1 locked false rest 2
+v1 s cancel locked false rest done
+v1 s cancel locked false rest done
+v1 v2 v3 locked false
+TypeError Invalid state: ReadableStream is locked
+true
+1 false
+true false

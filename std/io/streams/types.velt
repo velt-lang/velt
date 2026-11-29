@@ -41,3 +41,12 @@ export type PullCallback<R> =
 export type CancelCallback =
   | ((reason: CancelReason) => void throws unknown)
   | ((reason: CancelReason) => Promise<void, unknown> | undefined throws unknown);
+
+/**
+ * How `stream.values(options)` iterates: with `preventCancel`, a `for await` that stops early
+ * releases the stream's reader without cancelling the stream, so another reader reads on.
+ */
+export interface ReadableStreamIteratorOptions {
+  /** Leave the stream as it is when the loop stops early, instead of cancelling it. */
+  preventCancel?: bool;
+}
