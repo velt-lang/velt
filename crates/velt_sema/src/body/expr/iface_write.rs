@@ -222,6 +222,13 @@ impl FnCx<'_, '_> {
         let recv = self.receiver(recv, None, PassMode::BorrowMut, false);
         let mut args = vec![recv];
         args.extend(ck.args);
+        // A setter may throw (`set v(x) { throw … }`): the write throws what the slot does.
+        self.throw_src(crate::defs::ThrowSrc::Slot {
+            iface: f.iface,
+            slot,
+            args: f.args.clone(),
+            span,
+        });
         let callee = if f.on_param {
             Callee::ParamMethod {
                 iface: f.iface,

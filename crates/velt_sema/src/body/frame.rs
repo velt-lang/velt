@@ -198,6 +198,13 @@ pub(crate) struct Frame {
     /// Where this function's own code last assigns each variable (`assign_ends`): closures
     /// created before that do not see the variable's narrowing.
     pub assign_ends: FxHashMap<String, u32>,
+    /// In a method returning `this`, the names its body assigns something other than `this`
+    /// (`assigned::assigned_but_this`): a `let` of `this` not among them holds `this`.
+    pub assigned_but_this: Option<rustc_hash::FxHashSet<String>>,
+    /// There, the names it uses only as the value of array patterns (`this_patterns`), and the
+    /// `const` arrays of `this` among them, with their lengths.
+    pub destructured_only: rustc_hash::FxHashSet<String>,
+    pub this_arrays: FxHashMap<LocalId, usize>,
     /// A callback of the JS API returning a number: an integer it returns converts
     /// (`returns::returned`).
     pub int_returns_number: bool,
@@ -321,6 +328,9 @@ impl Frame {
             closure_assigned: FxHashMap::default(),
             checked_copies: Default::default(),
             assign_ends: FxHashMap::default(),
+            assigned_but_this: None,
+            destructured_only: Default::default(),
+            this_arrays: FxHashMap::default(),
             int_returns_number: false,
             checked_predicates: FxHashMap::default(),
             truthy_returns: false,
