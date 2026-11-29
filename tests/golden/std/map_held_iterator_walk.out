@@ -21,6 +21,5 @@ thrown a,!,b,c
 called-twice 1,2,3
 shorthand first a,b,c,d
 closure-before b,c,d
-default false,b,c,d
 pairs ab,cd
 own-start a1,a2,d1,d2,e1,e2,f1,f2

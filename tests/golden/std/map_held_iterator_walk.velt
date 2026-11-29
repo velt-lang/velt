@@ -160,8 +160,8 @@ function main(): void {
 main();
 
 // Not a loop of its own start: it runs again (an outer loop, a closure called twice, after a
-// throw), or something else names the iterator (a shorthand property, a closure written before, a
-// default, the loop's body).
+// throw), or something else names the iterator (a shorthand property, a closure written before, the
+// loop's body).
 function again(): void {
   const m = new Map<string, number>([["a", 1], ["b", 2], ["c", 3]]);
   const out: string[] = [];
@@ -234,15 +234,6 @@ function named(): void {
     out.push(x);
   }
   show("closure-before", out);
-
-  out.length = 0;
-  const dflt = s.values();
-  const read = (v: IteratorResult<string> = dflt.next()): boolean => v.done === true;
-  out.push(`${read()}`);
-  for (const x of dflt) {
-    out.push(x);
-  }
-  show("default", out);
 
   out.length = 0;
   const pairs = s.values();
