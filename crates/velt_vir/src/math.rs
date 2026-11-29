@@ -399,8 +399,6 @@ pub enum Effects {
     ReadCaching,
     /// Touches no memory: every [`MathOp`].
     None,
-    /// Does nothing; a call marks the way it is on as rare (`velt_rt_array_view_cold`).
-    Cold,
 }
 
 impl Effects {
@@ -421,11 +419,10 @@ impl Effects {
 pub const CHAR_CODE_AT_ENTRY: &str = "velt_hook_string_char_code_at";
 
 /// The runtime functions besides the [`MathOp`]s whose effects are not [`Effects::Any`].
-const EFFECTS: [(&str, Effects); 4] = [
+const EFFECTS: [(&str, Effects); 3] = [
     ("velt_rt_str_cmp", Effects::ReadOnly),
     ("velt_rt_str_eq", Effects::ReadOnly),
     ("velt_rt_str_hash", Effects::ReadOnly),
-    ("velt_rt_array_view_cold", Effects::Cold),
 ];
 
 /// What the runtime function `symbol` may do to memory.
@@ -558,7 +555,6 @@ mod tests {
             assert_eq!(effects(op.symbol()), Effects::None, "{op:?}");
         }
         assert_eq!(effects("velt_rt_str_cmp"), Effects::ReadOnly);
-        assert_eq!(effects("velt_rt_array_view_cold"), Effects::Cold);
         assert_eq!(effects("velt_simd_u8x16_eq"), Effects::ReadOnly);
         assert_eq!(effects("velt_simd_u8x16_load"), Effects::ReadOnly);
         assert_eq!(effects("velt_simd_u8x16_store"), Effects::Any);
@@ -567,7 +563,7 @@ mod tests {
         assert_eq!(effects("velt_simd_f32x8_mul_add"), Effects::Any);
         assert_eq!(effects("velt_simd_f32x8_load"), Effects::Any);
         assert_eq!(effects("velt_rt_write_str"), Effects::Any);
-        assert!(!Effects::Cold.writes_nothing_visible());
+        assert!(!Effects::Any.writes_nothing_visible());
         assert!(Effects::ReadOnly.writes_nothing_visible());
         assert!(Effects::ReadCaching.writes_nothing_visible());
         assert_eq!(effects(CHAR_CODE_AT_ENTRY), Effects::ReadCaching);

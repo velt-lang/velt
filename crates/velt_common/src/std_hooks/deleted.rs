@@ -186,4 +186,12 @@ pub const DELETED: &[&str] = &[
     "velt_rt_strbuf_inspect_begin",
     "velt_rt_strbuf_inspect_atom",
     "velt_rt_strbuf_len",
+    // #2196: the table of live views of objects and arrays (std/lang/hooks/views.velt).
+    "velt_rt_view_get",
+    "velt_rt_view_put",
+    "velt_rt_view_remove",
+    "velt_rt_array_view_get",
+    "velt_rt_array_view_put",
+    "velt_rt_array_view_remove",
+    "velt_rt_array_view_cold",
 ];

@@ -1,0 +1,98 @@
+// velt/lang/hooks (tests): the table of live views (views.velt), run by `velt test std/`. The
+// keys are made-up addresses (the table reads no object but an array view's box), except the
+// boxes of array views, whose first word the removal reads: blocks of their own here.
+import { describe, expect, it } from "velt/test";
+import { alloc, free } from "velt/lang/hooks/fn_props_mem";
+import {
+  arrayViewGet,
+  arrayViewPut,
+  arrayViewRemove,
+  viewGet,
+  viewPut,
+  viewRemove,
+} from "velt/lang/hooks/views";
+import { st } from "velt/lang/hooks/weak_mem";
+
+/** A view's box whose header holds the view object `object`, tagged. */
+function boxOf(object: usize): usize {
+  const bx = alloc(24);
+  st(bx, object | 1);
+  return bx;
+}
+
+describe("views", () => {
+  it("finds a view until it is removed", () => {
+    const [obj, view, other]: usize[] = [0x1000, 0x2000, 0x3000];
+    expect(viewGet(obj)).toBe(0);
+    viewPut(obj, view);
+    expect(viewGet(obj)).toBe(view);
+    // Another view's drop leaves the entry.
+    viewRemove(obj, other);
+    expect(viewGet(obj)).toBe(view);
+    viewRemove(obj, view);
+    expect(viewGet(obj)).toBe(0);
+    // The address may hold a new object, with a view of its own.
+    viewPut(obj, other);
+    expect(viewGet(obj)).toBe(other);
+    viewRemove(obj, other);
+    expect(viewGet(obj)).toBe(0);
+  });
+
+  it("keeps the live view through a put of another", () => {
+    const [obj, view, copy]: usize[] = [0x4000, 0x5000, 0x6000];
+    viewPut(obj, view);
+    // A copied view whose object was not copied is no second entry for the object.
+    viewPut(obj, copy);
+    expect(viewGet(obj)).toBe(view);
+    viewRemove(obj, copy);
+    expect(viewGet(obj)).toBe(view);
+    // A transfer takes the view out, then puts it back under its (new) object.
+    viewRemove(obj, view);
+    viewPut(copy, view);
+    expect(viewGet(obj)).toBe(0);
+    expect(viewGet(copy)).toBe(view);
+    viewRemove(copy, view);
+    expect(viewGet(copy)).toBe(0);
+  });
+
+  it("keeps the views of many objects apart", () => {
+    let found: usize = 0;
+    for (let i: usize = 1; i <= 300; i++) {
+      viewPut(0x10_0000 + i * 64, i);
+    }
+    for (let i: usize = 1; i <= 300; i += 2) {
+      viewRemove(0x10_0000 + i * 64, i);
+    }
+    for (let i: usize = 1; i <= 300; i++) {
+      const want: usize = i % 2 === 0 ? i : 0;
+      if (viewGet(0x10_0000 + i * 64) === want) {
+        found++;
+      }
+      viewRemove(0x10_0000 + i * 64, i);
+    }
+    expect(found).toBe(300);
+  });
+
+  it("keeps an array's views per view type", () => {
+    const arr: usize = 0x7000;
+    const [oa, ob]: usize[] = [0x7100, 0x7200];
+    const [a, b] = [boxOf(oa), boxOf(ob)];
+    expect(arrayViewGet(arr, 1)).toBe(0);
+    arrayViewPut(arr, 1, a);
+    arrayViewPut(arr, 2, b);
+    // A second view of one type, made at the same time on another thread, is no second entry.
+    arrayViewPut(arr, 1, b);
+    expect(arrayViewGet(arr, 1)).toBe(a);
+    expect(arrayViewGet(arr, 2)).toBe(b);
+    // That view's drop leaves the entry; object views are another table.
+    arrayViewRemove(arr, 1, ob);
+    expect(arrayViewGet(arr, 1)).toBe(a);
+    expect(viewGet(arr)).toBe(0);
+    arrayViewRemove(arr, 1, oa);
+    arrayViewRemove(arr, 2, ob);
+    expect(arrayViewGet(arr, 1)).toBe(0);
+    expect(arrayViewGet(arr, 2)).toBe(0);
+    free(a);
+    free(b);
+  });
+});

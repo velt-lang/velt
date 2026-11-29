@@ -1,0 +1,6 @@
+// velt/lang/hooks (internal): `#views-os` on a JS host (the browser, workers): one thread, so the
+// lock of the table of views (views.velt) is never found held, and no C library to give the core
+// away with (views_os_c.velt elsewhere).
+
+/** Nothing: no other thread holds the lock. */
+export function yieldCore(): void {}
