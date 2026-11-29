@@ -230,6 +230,33 @@ function dropGlue(): usize {
   return unsafe { exportedAddress(countDrop) };
 }
 
+/** `[drops, depth, wrong]`: what `nestedDrop` counts. */
+const NESTED = new Atomic<usize>(0);
+
+/**
+ * Drop glue that frees another object outside every read from inside itself (`freeAfterReads`),
+ * `depth` times in all, then checks its slot still names its own object: the scratch word of
+ * each depth is its own (read_mode.velt `dropWith`).
+ */
+@cExport("std_test_rw_nested_drop")
+function nestedDrop(slot: Ptr<u8> | null): void {
+  const at = mr.addr(slot);
+  const c = mr.ld(at);
+  const n = NESTED.load("relaxed");
+  mr.st(n, mr.ld(n) + 1);
+  if (mr.ld(n) < mr.ld(n + 8)) {
+    // SAFETY: as `dropGlue`.
+    rm.freeAfterReads(word(0), unsafe { exportedAddress(nestedDrop) });
+  }
+  if (mr.ld(at) !== c) {
+    mr.st(n + 16, mr.ld(n + 16) + 1);
+  }
+  // SAFETY: `c` is the test's word, `word` made it with `rawAlloc(8)`, and nothing else holds it.
+  unsafe {
+    rawFree(c, 8);
+  }
+}
+
 function word(v: u64): usize {
   const p = rawAlloc(8);
   st(p, v);
@@ -302,6 +329,33 @@ describe("read mode", () => {
     rm.freeWaiting(r);
     expect(ld(made)).toBe(1);
     expect(ld(drops)).toBe(1);
+  });
+
+  it("frees an object whose drop frees others, nested past the record's scratch words", () => {
+    const n = mr.zeroed(24);
+    mr.st(n + 8, 20);
+    NESTED.store(n, "relaxed");
+    const r = h.reader();
+    // SAFETY: as `dropGlue`.
+    rm.freeAfterReads(word(0), unsafe { exportedAddress(nestedDrop) });
+    expect(mr.ld(n)).toBe(20);
+    expect(mr.ld(n + 16)).toBe(0);
+    expect(mr.ld(r + h.R_DROPS)).toBe(0);
+    // The drops deeper than the record's words took words of their own: the record after its
+    // scratch words (unused, zero) is untouched.
+    for (let i: usize = 0; i < 7; i++) {
+      expect(mr.ld(r + h.R_SCRATCH + h.R_SCRATCH_WORDS * 8 + i * 8)).toBe(0);
+    }
+    mr.release(n, 24);
+  });
+
+  it("frees 100,000 objects outside every read", () => {
+    const glue = dropGlue();
+    const drops = word(0);
+    for (let i = 0; i < 100000; i++) {
+      rm.freeAfterReads(drops, glue);
+    }
+    expect(ld(drops)).toBe(100000);
   });
 
   it("frees what waited when the outermost read ends", () => {

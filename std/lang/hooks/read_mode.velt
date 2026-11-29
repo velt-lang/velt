@@ -95,15 +95,26 @@ function takeLast(r: usize, list: usize, n: usize, out: usize): bool {
   return true;
 }
 
-/** Releases the object `p` (count 1) with its drop glue `drop`, given a pointer to it. */
-function dropWith(p: usize, drop: usize): void {
-  const slot = m.alloc(8);
+/**
+ * Releases the object `p` (count 1) with its drop glue `drop`, which takes a pointer to the
+ * reference: a scratch word of the record `r` of this thread, one per depth, as the glue may drop
+ * other such objects in turn (their `freeAfterReads`) while it still reads its own. Deeper than
+ * the record's words, a word of its own.
+ */
+function dropWith(r: usize, p: usize, drop: usize): void {
+  const depth = m.ld(r + h.R_DROPS);
+  const own = depth >= h.R_SCRATCH_WORDS;
+  const slot = own ? m.alloc(8) : r + h.R_SCRATCH + depth * 8;
+  m.st(r + h.R_DROPS, depth + 1);
   m.st(slot, p);
   // SAFETY: `drop` is the drop glue of `p`'s type, which takes the reference in the slot.
   unsafe {
     stateDrop(drop, slot);
   }
-  m.release(slot, 8);
+  m.st(r + h.R_DROPS, depth);
+  if (own) {
+    m.release(slot, 8);
+  }
 }
 
 /**
@@ -113,7 +124,7 @@ function dropWith(p: usize, drop: usize): void {
 export function freeAfterReads(p: usize, drop: usize): void {
   const r = h.reader();
   if (!inRead(r)) {
-    dropWith(p, drop);
+    dropWith(r, p, drop);
     return;
   }
   const e = append(r, M_WAITING, WAITING);
@@ -133,10 +144,10 @@ export function freeWaiting(r: usize): void {
     // `lkLeave` took it with one more reference, its count word and its drop glue.
     const c = m.ld(e);
     st64(c, ld64(c) & ~(LOCAL | STORED));
-    dropWith(m.ld(e + 8), m.ld(e + 16));
+    dropWith(r, m.ld(e + 8), m.ld(e + 16));
   }
   while (takeLast(r, M_WAITING, WAITING, e)) {
-    dropWith(m.ld(e), m.ld(e + 8));
+    dropWith(r, m.ld(e), m.ld(e + 8));
   }
   m.release(e, LEAVING);
 }
