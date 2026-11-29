@@ -25,8 +25,8 @@ export function mutexLock(p: usize): void {
 /** Unlocks the `Mutex` whose lock word is at `p`, which this thread locked. */
 @inline("always")
 export function mutexUnlock(p: usize): void {
-  // SAFETY: as `mutexLock`. A word that is not `LOCKED` alone has threads that wait (the slow
-  // path wakes one) or that were woken and have not come back.
+  // SAFETY: as `mutexLock`. A word that is not `LOCKED` alone has threads parked on it, one
+  // of which the slow path wakes.
   if (unsafe { addressAtomicCas<u64>(p, LOCKED, 0, "release", "relaxed") } !== LOCKED) {
     hookCall("mutex_unlock_slow", p);
   }
