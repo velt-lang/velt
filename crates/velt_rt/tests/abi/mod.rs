@@ -5,9 +5,7 @@
 
 #[path = "../../../../tests/common/command.rs"]
 pub(crate) mod command;
-mod fake;
 mod js_table;
-mod shared;
 mod strings;
 mod text_perf;
 mod utf16_model;
