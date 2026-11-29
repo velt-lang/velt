@@ -89,6 +89,10 @@ impl FnLower<'_, '_> {
             Part::Text(_) => true,
             Part::Str(e) | Part::Format(e, _) => leaves_alone(e, &target, &is_fn),
         });
+        // A guard, not a case any program reaches today: an element target is taken only when
+        // the text calls and assigns nothing (`append_target`), so the text reading the element
+        // is all that makes it not alone, and that path shares the element before appending.
+        // The element's place is formed after the text; keep it to texts that leave it alone.
         if target.element && !alone {
             return None;
         }
@@ -309,7 +313,9 @@ fn leaves_alone(e: &hir::Expr, t: &Target, is_fn: &dyn Fn(TyId) -> bool) -> bool
             let same_field = matches!(&t.place.kind, K::Field { index: i, .. } if i == index);
             !same_field && alone(base)
         }
-        // An element of the target's array may be the target itself (`xs[0] += xs[i]`).
+        // An element of the target's array may be the target itself (`xs[0] += xs[i]`). A guard:
+        // an `Index` part is never infallible, so it is never appended part by part, and a
+        // single `xs[i]` part is shared before `velt_rt_str_append`, which copies it.
         K::Index { base, index, .. } => !t.element && alone(base) && alone(index),
         K::Unary { expr, .. } | K::Cast(expr) | K::Upcast(expr) => alone(expr),
         K::Binary { lhs, rhs, .. } => alone(lhs) && alone(rhs),
