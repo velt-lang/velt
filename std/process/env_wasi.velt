@@ -11,6 +11,7 @@ import * as posix from "./env_posix";
 
 /** C's `char **environ`: the table of "name=value" strings. */
 declare c("c") let environ: Ptr<void> | null;
+
 /** Fills `environ` from WASI's environment, once (wasi-libc's libc-bottom-half). */
 declare c("c") function __wasilibc_ensure_environ(): void;
 

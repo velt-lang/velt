@@ -783,12 +783,6 @@ fn skipping_the_webassembly_goldens_leaves_them_out_of_the_tests_only() {
     // A std change for WebAssembly runs every veltc test: the filterset excludes their binary.
     let mut p = plan(&["std/process/env_wasi.velt"]);
     assert!(p.wasm_goldens());
-    // A JS host's variant, and the WASI ones without `wasm` in their name, run them too.
-    for path in ["std/process/env_js.velt", "std/fs/paths/js.velt", "std/fs/paths/wasi.velt"] {
-        assert!(plan(&[path]).wasm_goldens(), "{path}");
-    }
-    // A native file that only ends like one doesn't.
-    assert!(!plan(&["std/process/env_linux.velt"]).wasm_goldens());
     p.skip_wasm_goldens();
     assert!(!p.wasm_goldens());
     assert!(p

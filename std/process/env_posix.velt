@@ -175,6 +175,21 @@ export function removeEnv(name: string) {
 }
 
 /**
+ * The pointer at `at`, an entry of `environ`'s table, `width` bytes wide (`usize` is 8 bytes on
+ * every target, so a 4-byte one is read as such).
+ *
+ * Unsafe: `at` must be an entry of the table, kept in place by the lock.
+ */
+unsafe function entryAt(at: usize, width: usize): usize {
+  if (width === 4) {
+    // SAFETY: the caller's.
+    return unsafe { addressLoad<u32>(at) } as usize;
+  }
+  // SAFETY: the caller's.
+  return unsafe { addressLoad<usize>(at) };
+}
+
+/**
  * Every variable as `[name, value, name, value, …]`, in the order of the table at `table` (the
  * address of `environ`'s first entry, read under the lock by `environ`), entries without "=" or
  * with an empty name left out. `width`: the bytes of a pointer (8, or 4 on wasm32).
@@ -186,12 +201,8 @@ export function envPairs(environ: () => usize, width: usize): string[] {
   if (table !== 0) {
     let i: usize = 0;
     while (true) {
-      // SAFETY: an entry of the NULL-terminated table, which the lock keeps in place; a 4-byte
-      // one read as such (`usize` is 8 bytes on every target).
-      const at = table + width * i;
-      const entry = width === 4
-        ? unsafe { addressLoad<u32>(at) as usize }
-        : unsafe { addressLoad<usize>(at) };
+      // SAFETY: an entry of the NULL-terminated table, which the lock keeps in place.
+      const entry = unsafe { entryAt(table + width * i, width) };
       if (entry === 0) {
         break;
       }

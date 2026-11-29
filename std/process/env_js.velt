@@ -1,22 +1,18 @@
 // velt/process (internal): the environment's variables under a JS host (`#env-sys`' default
-// variant, std/imports.velt), which has no environment: it starts empty, and what the program
-// sets is kept here, in the order it was first set, as `process.env` keeps it. velt passes no
-// arguments in a variable there, so velt's two (env_hidden.velt) are the program's own.
+// variant, std/imports.velt), which passes none: the glue's `velt:env` table (velt_web.mjs
+// `envHost`), empty at the start, holds what the program sets, in the order first set, as
+// `process.env` keeps it. Not a table of this module's: the executor's workers read variables,
+// and their code uses no module state. velt passes no arguments in a variable there, so velt's
+// two (env_hidden.velt) are the program's own.
 
 import { hiddenVar, ownVar, withoutHidden } from "./env_hidden";
 
-/** The variables, as `[name, value, …]`. */
-let vars: string[] = [];
-
-/** The index of `name` in `vars`, or `vars.length` when it is not there. */
-function indexOf(name: string): usize {
-  for (let i: usize = 0; i < vars.length; i += 2) {
-    if (vars[i] == name) {
-      return i;
-    }
-  }
-  return vars.length;
-}
+declare host("velt:env") function has(name: string): bool;
+declare host("velt:env") function get(name: string): string;
+declare host("velt:env") function set(name: string, value: string): void;
+declare host("velt:env") function remove(name: string): void;
+/** Every variable as `name\0value\0…` ("" for none). */
+declare host("velt:env") function all(): string;
 
 /** The variable `name`, or undefined when it isn't set or is one velt passes (env_hidden.velt). */
 export function getEnv(name: string): string | undefined {
@@ -25,8 +21,7 @@ export function getEnv(name: string): string | undefined {
 
 /** The variable `name` as it is, the hidden ones included. */
 export function getEnvRaw(name: string): string | undefined {
-  const i = indexOf(name);
-  return i === vars.length ? undefined : vars[i + 1];
+  return has(name) ? get(name) : undefined;
 }
 
 /** `VELT_ARGV` or `VELT_SCRIPT`: never passed under a JS host. */
@@ -34,31 +29,26 @@ export function passedVar(argv: bool): string | undefined {
   return undefined;
 }
 
-/** Sets the variable `name` (one with "=" or a NUL in its name, or a NUL in its value, isn't). */
+/**
+ * Sets the variable `name`; one with "=" or a NUL in its name, or a NUL in its value, isn't, as
+ * the C library's `setenv` and Win32 refuse them.
+ */
 export function setEnv(name: string, value: string) {
   if (name.length == 0 || name.includes("=") || name.includes("\0") || value.includes("\0")) {
     return;
   }
-  const i = indexOf(name);
-  if (i === vars.length) {
-    vars.push(name);
-    vars.push(value);
-  } else {
-    vars[i + 1] = value;
-  }
+  set(name, value);
   ownVar(name, false);
 }
 
 /** Removes the variable `name`. */
 export function removeEnv(name: string) {
-  const i = indexOf(name);
-  if (i < vars.length) {
-    vars.splice(i as i64, 2);
-  }
+  remove(name);
   ownVar(name, false);
 }
 
 /** Every variable as `[name, value, …]`, in the order they were first set. */
 export function envPairs(): string[] {
-  return withoutHidden(vars.slice(), false);
+  const text = all();
+  return withoutHidden(text.length == 0 ? [] : text.split("\0"), false);
 }

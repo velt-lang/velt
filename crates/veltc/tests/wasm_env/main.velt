@@ -28,10 +28,14 @@ function main() {
   removeEnv("NEVER_SET");
   setEnv("B", "back");
   console.log(Object.keys(snapshot), Object.keys(envAll()), process.env.B);
-  console.log(tryCwd(() => {
-    cwd();
-  }));
-  console.log(tryCwd(() => {
-    chdir("..");
-  }));
+  console.log(
+    tryCwd(() => {
+      cwd();
+    }),
+  );
+  console.log(
+    tryCwd(() => {
+      chdir("..");
+    }),
+  );
 }
