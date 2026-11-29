@@ -25,9 +25,21 @@ struct Names<'a> {
 }
 
 impl FnCx<'_, '_> {
+    /// `const local = init` of closure `def` (`init` its source): `local` holds the closure
+    /// (`Frame::closure_consts`), whose calls are `this` when it is an arrow returning `this`.
+    pub(crate) fn note_closure_const(
+        &mut self,
+        local: hir::LocalId,
+        def: DefId,
+        init: Option<&ast::Expr>,
+    ) {
+        self.f.closure_consts.insert(local, def);
+        self.note_this_closure(def, init);
+    }
+
     /// `const local = init` of closure `def` (`init` its source): an arrow returning `this`
     /// (module docs) in a method declared `: this`, whose calls are `this` (`is_this_value`).
-    pub(crate) fn note_this_closure(&mut self, def: DefId, init: Option<&ast::Expr>) {
+    fn note_this_closure(&mut self, def: DefId, init: Option<&ast::Expr>) {
         if !self.outer.is_empty() || self.f.assigned_but_this.is_none() {
             return;
         }
