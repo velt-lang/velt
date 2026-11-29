@@ -1,7 +1,7 @@
 // check: no leaks
-// A closure a `read` callback stores that calls another closure the callback made, or that a
-// closure the callback calls stores: called after the read, it changes the caller's array, not
-// a copy of it (#3126).
+// A closure a `read` callback stores (itself, in a closure a call borrows, or in one it calls)
+// that calls another closure the callback made: called after the read, it changes the caller's
+// array, not a copy of it (#3126).
 class N {
   v: number;
   constructor(v: number) {
@@ -53,6 +53,24 @@ function chain(): void {
   console.log(JSON.stringify(out));
 }
 
+function through(): void {
+  const lock = new RwLock<{ k: number; items: number[] }>({ k: 1, items: [1] });
+  const out: N[] = [];
+  const fs: (() => void)[] = [];
+  lock.read((x) => {
+    const take = () => {
+      out.push(new N(5));
+    };
+    [1].forEach((k) => {
+      fs.push(() => {
+        take();
+      });
+    });
+  });
+  fs[0]();
+  console.log(JSON.stringify(out), out.length);
+}
+
 function nested(): void {
   const lock = new RwLock<{ k: number; items: number[] }>({ k: 1, items: [1] });
   const b = new RwLock<{ k: number; items: number[] }>({ k: 1, items: [1] });
@@ -77,5 +95,6 @@ function nested(): void {
 for (let i = 0; i < 2; i++) {
   calls();
   chain();
+  through();
   nested();
 }
