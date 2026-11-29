@@ -535,4 +535,73 @@ mod tests {
         assert!(reads_first(&f));
         assert!(matches!(f.blocks[3].term, Terminator::Branch { .. }));
     }
+    /// Two tests of `p` (param 0) in one block, with `mid` between them.
+    fn same_block(mid: Vec<Stmt>) -> Function {
+        let mut f = Function::new("g".to_string(), vec![Ty::Ptr], Ty::Unit, Linkage::Internal);
+        // _1 q1, _2 bit1, _3 q2, _4 bit2, _5 scratch
+        for ty in [Ty::Ptr, Ty::U64, Ty::Ptr, Ty::U64, Ty::U64] {
+            f.locals.push(LocalDecl::new(ty, None));
+        }
+        let c = |v: i128, t: Ty| Operand::Const(Const::Int(v), t);
+        let cp = |l: u32| Operand::Copy(Place::local(Local(l)));
+        let test = |q: u32, bit: u32| {
+            [
+                Stmt::Assign(
+                    Place::local(Local(q)),
+                    Rvalue::Binary(BinOp::PtrAdd, cp(0), c(-8, Ty::I64)),
+                ),
+                Stmt::Assign(
+                    Place::local(Local(bit)),
+                    Rvalue::Binary(
+                        BinOp::BitAnd,
+                        Operand::Copy(Place {
+                            local: Local(q),
+                            proj: vec![Proj::Deref(Ty::U64)],
+                        }),
+                        c(crate::frozen_tests::RC_FROZEN, Ty::U64),
+                    ),
+                ),
+            ]
+        };
+        let mut stmts = test(1, 2).to_vec();
+        stmts.extend(mid);
+        stmts.extend(test(3, 4));
+        f.blocks = vec![BasicBlock {
+            stmts,
+            term: Terminator::Return(Operand::Const(Const::Unit, Ty::Unit)),
+        }];
+        f
+    }
+
+    #[test]
+    fn a_mark_set_between_two_tests_of_one_block_keeps_the_second() {
+        let reads_first = |f: &Function, at: usize| matches!(&f.blocks[0].stmts[at], Stmt::Assign(_, Rvalue::Use(Operand::Copy(p))) if p.local == Local(2));
+        let mut f = same_block(vec![]);
+        assert!(reuse(&[], &mut f));
+        assert!(reads_first(&f, 3));
+        let mark = Stmt::Assign(
+            Place::local(Local(5)),
+            Rvalue::Binary(
+                BinOp::BitOr,
+                Operand::Copy(Place::local(Local(5))),
+                Operand::Const(Const::Int(crate::frozen_tests::RC_FROZEN), Ty::U64),
+            ),
+        );
+        let mut f = same_block(vec![mark]);
+        assert!(!reuse(&[], &mut f));
+        assert!(!reads_first(&f, 4));
+    }
+
+    /// The first test's local assigned again between: it no longer holds the bit, so the second
+    /// test keeps its own read.
+    #[test]
+    fn a_first_bit_assigned_again_keeps_the_second_test() {
+        let again = Stmt::Assign(
+            Place::local(Local(3)),
+            Rvalue::Use(Operand::Const(Const::Int(0), Ty::U64)),
+        );
+        let mut f = between(vec![again], None);
+        assert!(!reuse(&[], &mut f));
+        assert!(!reads_first(&f));
+    }
 }
