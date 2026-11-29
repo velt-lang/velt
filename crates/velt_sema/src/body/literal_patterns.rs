@@ -133,6 +133,10 @@ impl FnCx<'_, '_> {
     /// `kind [p1, p2] = [e1, e2, …]` without a type annotation, element by element (module
     /// docs); `false` (nothing done) for any other declaration.
     pub(super) fn literal_pattern_decl(&mut self, v: &VarDecl, out: &mut Vec<hir::Stmt>) -> bool {
+        // `const { r } = { r: this }` (`this_patterns`).
+        if self.this_object_pattern_decl(v, out) {
+            return true;
+        }
         let (P::Array { elems, rest: None }, None, Some(init)) = (&v.pattern.kind, &v.ty, &v.init)
         else {
             return false;

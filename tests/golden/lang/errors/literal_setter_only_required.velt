@@ -1,0 +1,21 @@
+// A required interface field given only a setter is refused, with why: reading it gives
+// `undefined` (Node), which `number` does not hold in Velt. An optional field takes it
+// (`literal_setter_only_field`).
+interface S {
+  v: number;
+  m(): number;
+}
+
+function main() {
+  let seen = 0;
+  const s: S = {
+    set v(x: number) {
+      seen = x;
+    },
+    m() {
+      return seen;
+    },
+  } as S;
+  s.v = 5;
+  console.log(s.m());
+}
