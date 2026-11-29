@@ -10,12 +10,12 @@
 //! Whether the program does is a fact of the whole program: what a function throws is known
 //! once inference ends. A type committed while bodies are checked (a `catch` variable's, a
 //! closure's errors, a sort) asks earlier ([`Ctx::any_calls_now`]): yes once user code
-//! converted to `any` a value holding a function known to throw then (`AnyNow::live`), else no
-//! (`AnyNow::dead`). After inference [`note`] decides from the whole program, as
-//! `FnTypeSeeds::any_calls_throw`: when no committed type said no, inference and its checks
-//! run again with the flag in the same check (`infer_all`, [`Before`]); otherwise the program
-//! is checked again with it, like the sets of function types written without `throws`
-//! (`fn_types`). An early yes that the whole program doesn't confirm, or that leaves the check
+//! called through `any` and converted to `any` a value holding a function known to throw then
+//! (`AnyNow::live`), else no (`AnyNow::dead`). After inference [`note`] decides from the whole
+//! program, as `FnTypeSeeds::any_calls_throw`: when no committed type said no, inference and
+//! its checks run again with the flag in the same check (`infer_all`, [`Before`]); otherwise
+//! the program is checked again with it, like the sets of function types written without
+//! `throws` (`fn_types`). An early yes that the whole program doesn't confirm, or that leaves the check
 //! without the flag unable to tell its own `any` from the committed types' (`AnyNow::unclear`),
 //! checks the program again from clean seeds, finding the flag after inference only
 //! (`FnTypeSeeds::no_early`). A program that converts no throwing function to `any`, or calls
@@ -103,9 +103,10 @@ impl Ctx<'_> {
 
     /// Do the calls through `any` throw `any` for a type committed now, while bodies are
     /// checked (a `catch` variable's type, a closure's errors, a promise's, a sort)? Yes when
-    /// the seeds say so, or once user code converted to `any` a value holding a function known
-    /// to throw (`live`). Otherwise no, and the check remembers it (`dead`): a program found to
-    /// convert a throwing function after all is checked again with the flag ([`note`]).
+    /// the seeds say so, or once user code called through `any` and converted to `any` a value
+    /// holding a function known to throw (`live`). Otherwise no, and the check remembers it
+    /// (`dead`): a program found to convert a throwing function and call through `any` after
+    /// all is checked again with the flag ([`note`]).
     pub(crate) fn any_calls_now(&mut self) -> bool {
         let s = &self.fn_sites;
         if s.seeds.any_calls_throw || s.any_now.live || s.any_now.flagged {
@@ -114,9 +115,11 @@ impl Ctx<'_> {
         if s.seeds.any_calls_off {
             return false;
         }
-        // Looking at `held` checks bodies, whose types are committed as nothing too.
+        // Looking at `held` checks bodies, whose types are committed as nothing too. Until user
+        // code calls through `any`, no call throws: a program that never does is not flagged.
         let looking = s.any_now.deciding;
-        if !looking && !s.seeds.no_early && s.any_now.held.len() > s.any_now.tried {
+        let new = s.any_now.held.len() > s.any_now.tried;
+        if !looking && !s.seeds.no_early && s.any_calls && new {
             let new = s.any_now.held[s.any_now.tried..].to_vec();
             self.fn_sites.any_now.tried = self.fn_sites.any_now.held.len();
             self.fn_sites.any_now.deciding = true;
@@ -246,17 +249,22 @@ impl Ctx<'_> {
 /// were checked counted the calls through `any` as nothing (`dead`), or the check is checked
 /// again anyway, the program is checked again with it (module docs). A check that counted
 /// them as `any` while bodies were checked ([`Ctx::any_calls_now`]) of a program found to
-/// convert no throwing function is checked again, finding the flag here only.
+/// convert no throwing function, or to call nothing through `any` in its own code, is checked
+/// again, finding the flag here only.
 pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
     let sites = &cx.fn_sites;
     if sites.seeds.any_calls_off || sites.any_now.flagged {
         return false;
     }
-    if !sites.any_calls || sites.seeds.any_calls_throw || sites.found.any_calls_throw {
+    if sites.seeds.any_calls_throw || sites.found.any_calls_throw {
         return false;
     }
-    let held = crate::any_iface_sites::held_types(cx);
-    if !holds_throwing(cx, &held, false) {
+    // A program whose own code calls nothing through `any` is not flagged, whatever it converts.
+    let throwing = sites.any_calls && {
+        let held = crate::any_iface_sites::held_types(cx);
+        holds_throwing(cx, &held, false)
+    };
+    if !throwing {
         if cx.fn_sites.any_now.live {
             // What this check found rests on the types committed with the `any`.
             cx.fn_sites.found = super::FnTypeSeeds::without_early();

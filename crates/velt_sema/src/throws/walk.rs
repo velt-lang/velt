@@ -150,6 +150,7 @@ fn resume(cx: &mut Ctx, f: &mut Frame, ret: Option<Option<TyId>>, v: &mut Visite
             while let Some(s) = srcs.get(*i as usize) {
                 let t = match s {
                     ThrowSrc::Direct(t, _) => cx.trap_call_error(*t).unwrap_or(Some(*t)),
+                    ThrowSrc::AnyCall(_) => cx.any_type().filter(|_| cx.any_calls_now()),
                     ThrowSrc::Indirect(t, site, _) => cx.indirect_error(*t, *site),
                     ThrowSrc::Call(g, ..) => return Step::Def(*g),
                     ThrowSrc::Slot { iface, slot, .. } => return Step::Slot(*iface, *slot),
