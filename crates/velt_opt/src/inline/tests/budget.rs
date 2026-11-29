@@ -221,6 +221,35 @@ fn a_share_is_what_the_visit_charges() {
 }
 
 #[test]
+fn a_share_counts_what_free_callees_add() {
+    // `step` grows by callees inlined without a charge, a trivial one called several times and a
+    // bigger one called only here: each adds its body and what splicing it adds (an argument and
+    // a return), and `main`'s share is its two copies at the size `step` has once visited.
+    for (adds, times) in [(TRIVIAL_COST as usize - 2, 5), (100, 1)] {
+        let mut pb = ProgramBuilder::new();
+        let helper = pb.add(adder("helper", adds, Linkage::Internal));
+        let step = pb.add(caller_named("step", &[helper], times, Linkage::Internal));
+        pb.add(caller_named("other", &[step], 1, Linkage::Export));
+        let main = pb.add(looping_caller(&[step]));
+        let p = pb.finish();
+        let free = cost(&p.funcs[helper.0 as usize]);
+        assert!((free <= TRIVIAL_COST) == (times > 1), "{free}");
+        let wants = wants_of(&p);
+        assert_eq!(
+            wants[step.0 as usize], 0,
+            "{adds}: inlined without a charge"
+        );
+        let mut q = p.clone();
+        inline(&mut q);
+        assert_eq!(calls_to(&q.funcs[step.0 as usize], helper), 0);
+        assert_eq!(calls_to(&q.funcs[main.0 as usize], step), 0);
+        let visited = cost(&q.funcs[step.0 as usize]);
+        assert!(visited > SMALL_COST, "{visited}");
+        assert_eq!(wants[main.0 as usize], 2 * visited, "{adds}");
+    }
+}
+
+#[test]
 fn a_share_is_not_set_aside_for_a_large_library_callee() {
     // The same step in std: a library callee past `SHARE_COST` gets nothing set aside.
     let (p, main, step) = stepping("_V3stdP4stepN4step", 11);

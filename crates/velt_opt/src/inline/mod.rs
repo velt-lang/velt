@@ -103,9 +103,10 @@ const LOOP_COST: u64 = 1_000;
 /// application of #2707, clang retires 10.8% fewer instructions (76.3 G to 68.1 G).
 const NESTED_LOOP_COST: u64 = 350;
 /// Calls of the library's callees at most this big are what a function's share of the budget is
-/// set aside for, with those of the program's own at any size ([`wants`]): a hot loop's steps (`Map.get` with its lookup, 123; a module's state, 78), not a
-/// slow path such as `Map.set`'s grow path (929), whose call in the loop competes first come,
-/// first served as before. Set aside for, it made `bench/structs/mapkey_flat` run 3% slower.
+/// set aside for, with those of the program's own at any size ([`wants`]): a hot loop's steps
+/// (`Map.get` with its lookup, 123; a module's state, 78), not a slow path such as `Map.set`'s
+/// grow path (929), whose call in the loop competes first come, first served as before. Set aside
+/// for, it made `bench/structs/mapkey_flat` run 3% slower.
 const SHARE_COST: u64 = 350;
 /// Recursive callees at most this big are inlined into loops of outside callers (while the
 /// growth budget lasts).
@@ -617,10 +618,11 @@ fn passes_static(func: &Function, args: &[Operand]) -> bool {
 /// inlines (`Map.get` with its lookup) and what splicing that adds ([`splice::added`]: argument
 /// and return assignments), and a leaf when its visit inlines its only calls (a node reader
 /// calling a helper), else a hot loop's share falls short of the calls it was set aside for: one
-/// call of `union` in the second loop of unionfind's `chain`, 12 short. All zero, which spares the work, when an estimate
-/// says the round's calls fit what is left: every function's calls (the library's too) of callees
-/// up to `SHARE_COST`, at their size when the round starts, though a grown callee counts more here.
-/// Not a bound: one called once may become free, and an inlined body's calls aren't counted.
+/// call of `union` in the second loop of unionfind's `chain`, 12 short. All zero, which spares the
+/// work, when an estimate says the round's calls fit what is left: every function's calls (the
+/// library's too) of callees up to `SHARE_COST`, at their size when the round starts, though a
+/// grown callee counts more here. Not a bound: one called once may become free, and an inlined
+/// body's calls aren't counted.
 fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<FuncId>]) -> Vec<u64> {
     let n = program.funcs.len();
     let most: u64 = (program.funcs.iter())
@@ -652,7 +654,7 @@ fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<Func
         let caller_cost = cost(func);
         let (mut want, mut growth) = (0, 0);
         // The blocks whose call its visit inlines, of a callee that is a leaf by then.
-        let mut goes: Vec<usize> = vec![];
+        let mut goes = vec![false; func.blocks.len()];
         for (callee, bi) in calls(program, func) {
             let site = Site {
                 caller,
@@ -669,7 +671,7 @@ fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<Func
             let spliced = || splice::added(&program.aggs, func, bi, target);
             let decision = decide(state, program, callee, &site, budget);
             if decision.is_some() && leaf[callee.0 as usize] {
-                goes.push(bi);
+                goes[bi] = true;
             }
             match decision {
                 Some(Decision::Charged(size)) => {
@@ -683,7 +685,7 @@ fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<Func
             }
         }
         grown[fi] += growth;
-        leaf[fi] = leaf_unless(program, func, |bi| goes.contains(&bi));
+        leaf[fi] = leaf_unless(program, func, |bi| goes[bi]);
         if !library(func) {
             wants[fi] = want;
         }
