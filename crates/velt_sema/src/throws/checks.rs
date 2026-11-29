@@ -457,6 +457,8 @@ fn slots_found_late(cx: &mut Ctx, srcs: &[ThrowSrc], seen: &mut FxHashSet<DefId>
                 if f.declared_throws.is_some() || !seen.insert(d) {
                     continue;
                 }
+                #[cfg(test)]
+                super::walk_tests::count_late();
                 todo.extend(f.throw_srcs.iter().cloned());
             }
             ThrowSrc::Slot { iface, slot, .. } => {

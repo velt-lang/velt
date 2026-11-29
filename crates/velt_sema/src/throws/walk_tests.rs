@@ -15,6 +15,13 @@ thread_local! {
     pub(super) static HEAP: Cell<bool> = const { Cell::new(false) };
     /// How many frames of each [`Kind`] the heap walk pushed.
     static FRAMES: Cell<[u32; KINDS]> = const { Cell::new([0; KINDS]) };
+    /// How many functions the late-found walks of the throw checks went through
+    /// (`slots_found_late`, `Ctx::recursion_found_late`).
+    static LATE: Cell<u64> = const { Cell::new(0) };
+}
+
+pub(super) fn count_late() {
+    LATE.set(LATE.get() + 1);
 }
 
 const KINDS: usize = 6;
@@ -145,4 +152,57 @@ fn the_heap_walk_finds_what_the_recursive_walk_finds() {
             files.len()
         );
     }
+}
+
+/// The throw checks of a deep throwing chain walk the functions below them (to keep their
+/// slots and hints for the next check) once between all of them: a few steps per function, not
+/// one walk of the chain below per check (#4018; about 50 million steps here, and minutes).
+#[test]
+fn the_late_found_walks_of_a_deep_chain_take_linear_steps() {
+    let n = 10_000;
+    let mut src = String::new();
+    for i in 0..n {
+        let next = i + 1;
+        src.push_str(&format!(
+            "async function f{i}(): Promise<number> {{ return (await f{next}()) + 1; }}\n"
+        ));
+    }
+    src.push_str(&format!(
+        "async function f{n}(): Promise<number> {{ if (Math.random() < 2) {{ throw new RangeError(\"deep\"); }} return 0; }}\n\
+         async function top(): Promise<number> throws TypeError {{ return await f0(); }}\n\
+         function main() {{}}\n"
+    ));
+    let file = programs::repo_root().join("tests/inline/main.velt");
+    let l = programs::load_src_lenient_at(&file, &src);
+    let (modules, root) = (&l.modules, l.root);
+    let run = || {
+        LATE.set(0);
+        let (_, diags) = crate::check_on_current_thread(
+            modules,
+            root,
+            CheckOptions::default(),
+            &[],
+            None,
+            None,
+            SEMA_STACK_BUDGET,
+        );
+        let shown: Vec<String> = diags.iter().map(|d| d.message.clone()).collect();
+        (shown, LATE.get())
+    };
+    let (shown, steps) = std::thread::scope(|s| {
+        let spawned = std::thread::Builder::new()
+            .stack_size(SEMA_STACK_BYTES)
+            .spawn_scoped(s, run);
+        spawned.expect("sema thread").join().expect("sema thread")
+    });
+    assert!(
+        shown
+            .iter()
+            .any(|m| m
+                .contains("`top` throws `RangeError`, which its `throws` clause does not allow")),
+        "{shown:?}"
+    );
+    // Both walks, in each check of the program (it is checked again for the hints).
+    assert!(steps > n as u64, "{steps} steps: the walks did not run");
+    assert!(steps < 20 * n as u64, "{steps} steps for {n} functions");
 }

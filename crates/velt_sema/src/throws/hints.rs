@@ -60,6 +60,8 @@ impl Ctx<'_> {
             if !self.collected(d) || !seen.insert(d) {
                 continue;
             }
+            #[cfg(test)]
+            super::walk_tests::count_late();
             let Some(f) = self.try_fn(d) else {
                 continue;
             };

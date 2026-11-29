@@ -105,28 +105,6 @@ fn a_deep_chain_carries_the_bottom_error_to_the_top() {
 }
 
 #[test]
-fn a_ten_thousand_deep_throwing_chain_checks_in_linear_time() {
-    // Every promise above the stack budget is checked against the final inference, and each
-    // check that differs keeps the hints of the functions below it for the next check: walked
-    // once between all the checks, not once per check (about 650 s at this depth when each
-    // check walked the chain below it with a list of the functions seen, a few seconds now).
-    // The bound is far above the time taken, also on a busy machine, and far below the
-    // walk per check.
-    let src = chain(10_000, true);
-    let start = std::time::Instant::now();
-    let r = err_src(&format!(
-        "{src}async function top(): Promise<number> throws TypeError {{ return await f0(); }}
-         function main() {{}}"
-    ));
-    let took = start.elapsed();
-    assert!(
-        r.contains("`top` throws `RangeError`, which its `throws` clause does not allow"),
-        "{r}"
-    );
-    assert!(took < std::time::Duration::from_secs(90), "took {took:?}");
-}
-
-#[test]
 fn a_deep_chain_of_catches_checks() {
     let mut src = String::new();
     let n = 3_000;
