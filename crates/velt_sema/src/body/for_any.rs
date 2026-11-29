@@ -7,8 +7,17 @@
 //!     kind pattern = <array>[<index>]; body } }
 //! ```
 //!
-//! A `Map`'s or a `Set`'s iterator (`MapIterator`, `SetIterator`) is first replaced by the values
-//! it has left (`toArray()`, [`FnCx::any_iterator_values`]), which a spread of an `any` takes too.
+//! A `Map`'s or a `Set`'s iterator (`MapIterator`, `SetIterator`) is walked live on its own cursor,
+//! as a loop over one held in a variable is (`for_map.rs`), so a loop left early leaves the rest:
+//!
+//! ```text
+//!   if (<array> instanceof MapIterator || <array> instanceof SetIterator) {
+//!     const <cursor> = <array>[MAP_CURSOR]();
+//!     while (<array>[MAP_ADVANCE](<cursor>)) { kind pattern = <array>[MAP_KEY_AT](<cursor>); body }
+//!   } else { the loop above }
+//! ```
+//!
+//! A spread of an `any` takes such an iterator's values in one pass ([`FnCx::any_iterator_values`]).
 //! Another value (a string, a `Map`, an iterable object) stops the program with a `TypeError`
 //! saying it is not supported through `any` yet, never a loop over the wrong values.
 
@@ -33,7 +42,6 @@ impl FnCx<'_, '_> {
         self.push_scope_until(span.hi);
         let mut stmts = vec![];
         let init = self.share_if_place(it);
-        let init = self.any_iterator_values(init);
         let dty = init.ty;
         let array = self.hidden_local(syn.ident(&syn.array), init, false, &mut stmts);
         // Not an array: a `TypeError`.
@@ -44,7 +52,8 @@ impl FnCx<'_, '_> {
             p.iter_span,
         );
         let stop = self.intrinsic(Intrinsic::Panic, vec![msg], never, p.iter_span);
-        stmts.push(hir::Stmt {
+        let mut check = vec![];
+        check.push(hir::Stmt {
             kind: S::If {
                 cond: is_array,
                 then: hir::Block {
@@ -104,11 +113,34 @@ impl FnCx<'_, '_> {
                 init: Some(Box::new(init)),
                 cond: Some(cond),
                 update: Some(update),
-                body: syn.block(vec![decl, body]),
+                body: syn.block(vec![decl, body.clone()]),
             },
             span,
         };
-        self.loop_stmt(&lp, p.label, &mut stmts);
+        // An iterator walks on its cursor; anything else is checked to be an array first.
+        let walk = self.any_iterator_walk(&syn, &p, body, span);
+        let test = std_iterator_test(&syn, &syn.array);
+        let test = self.expr(&test, Some(bool_), super::Want::Move);
+        let mut then = vec![];
+        self.push_scope_until(span.hi);
+        self.stmt(&walk, &mut then);
+        self.pop_scope();
+        self.push_scope_until(span.hi);
+        self.loop_stmt(&lp, p.label, &mut check);
+        self.pop_scope();
+        let block = |stmts: Vec<hir::Stmt>| hir::Block {
+            stmts,
+            value: None,
+            span,
+        };
+        stmts.push(hir::Stmt {
+            kind: S::If {
+                cond: test,
+                then: block(then),
+                els: Some(block(check)),
+            },
+            span,
+        });
         self.pop_scope();
         let block = hir::Block {
             stmts,
@@ -116,6 +148,53 @@ impl FnCx<'_, '_> {
             span,
         };
         Self::push(out, S::Block(block), span);
+    }
+
+    /// The loop over the `Map`'s or `Set`'s iterator in the `any` named `syn.array`, on its own
+    /// cursor (the module docs), labelled as the `for...of` is.
+    fn any_iterator_walk(
+        &mut self,
+        syn: &Synth,
+        p: &ForOfParts<'_>,
+        body: ast::Stmt,
+        span: velt_common::Span,
+    ) -> ast::Stmt {
+        let cursor = format!("<cursor@{}>", span.lo);
+        let on = |method: &str, args: Vec<ast::Expr>| {
+            syn.call(syn.member(syn.name(&syn.array), method), args)
+        };
+        let start = syn.stmt(ast::StmtKind::Var(ast::VarDecl {
+            kind: ast::VarKind::Const,
+            pattern: syn.ident_pat(&cursor),
+            ty: None,
+            init: Some(on(velt_common::std_key!(map_cursor), vec![])),
+            span: syn.at,
+            c_const: false,
+            c_global: None,
+        }));
+        let decl = syn.stmt(ast::StmtKind::Var(ast::VarDecl {
+            kind: p.kind,
+            pattern: p.pattern.clone(),
+            ty: None,
+            init: Some(on(
+                velt_common::std_key!(map_key_at),
+                vec![syn.name(&cursor)],
+            )),
+            span: p.pattern.span,
+            c_const: false,
+            c_global: None,
+        }));
+        let mut lp = syn.stmt(ast::StmtKind::While {
+            cond: on(velt_common::std_key!(map_advance), vec![syn.name(&cursor)]),
+            body: syn.block(vec![decl, body]),
+        });
+        if let Some(l) = p.label {
+            lp = syn.stmt(ast::StmtKind::Labeled {
+                label: l.clone(),
+                body: Box::new(lp),
+            });
+        }
+        syn.stmt(ast::StmtKind::Block(syn.block(vec![start, lp])))
     }
 
     /// The `any` `h`, or the values it has left as an array when it holds a `Map`'s or a `Set`'s
@@ -129,13 +208,7 @@ impl FnCx<'_, '_> {
         self.push_scope_until(span.hi);
         let mut lets = vec![];
         self.hidden_local(syn.ident(&name), h, false, &mut lets);
-        let is = |class: &str| {
-            syn.expr(E::InstanceOf {
-                expr: Box::new(syn.name(&name)),
-                ty: syn.named_type(class),
-            })
-        };
-        let test = syn.binary(ast::BinaryOp::Or, is("MapIterator"), is("SetIterator"));
+        let test = std_iterator_test(&syn, &name);
         let values = syn.call(syn.member(syn.name(&name), "toArray"), vec![]);
         let pick = syn.expr(E::Cond {
             cond: Box::new(test),
@@ -147,4 +220,15 @@ impl FnCx<'_, '_> {
         self.pop_scope();
         self.with_lets(lets, value)
     }
+}
+
+/// `<name> instanceof MapIterator || <name> instanceof SetIterator`.
+fn std_iterator_test(syn: &Synth, name: &str) -> ast::Expr {
+    let is = |class: &str| {
+        syn.expr(E::InstanceOf {
+            expr: Box::new(syn.name(name)),
+            ty: syn.named_type(class),
+        })
+    };
+    syn.binary(ast::BinaryOp::Or, is("MapIterator"), is("SetIterator"))
 }

@@ -1,0 +1,169 @@
+// velt/lang/map (internal): ES2025's iterator helpers of a `MapIterator`, a `SetIterator` and the
+// `IteratorHelper` they make (std/prelude/iterator_helper.velt): `map`, `filter`, `flatMap`,
+// `take` and `drop` give a lazy `IteratorHelper` that reads its source one value at a time, as
+// Node's do; `reduce`, `some`, `every`, `find` and `forEach` read the source until they have their
+// answer. A callback gets the value and its position (from 0), as in JavaScript. Unlike
+// JavaScript's, a lazy helper's callback may not throw, and `reduce` takes its first value.
+
+/** `src.map(f)`: `f` of each value, as they are read. */
+export function iterMap<T, U>(src: Iterator<T>, f: (x: T, i: i64) => U): IteratorHelper<U> {
+  let at: i64 = 0;
+  return new IteratorHelper<U>(() => {
+    const r = src.next();
+    if (r.done) {
+      const end: IteratorResult<U> = { done: true };
+      return end;
+    }
+    const v = f(r.value, at);
+    at++;
+    const out: IteratorResult<U> = { value: v, done: false };
+    return out;
+  });
+}
+
+/** `src.filter(keep)`: the values `keep` accepts, as they are read. */
+export function iterFilter<T>(src: Iterator<T>, keep: (x: T, i: i64) => bool): IteratorHelper<T> {
+  let at: i64 = 0;
+  return new IteratorHelper<T>(() => {
+    while (true) {
+      const r = src.next();
+      if (r.done) {
+        const end: IteratorResult<T> = { done: true };
+        return end;
+      }
+      const v = r.value;
+      const i = at;
+      at++;
+      if (keep(v, i)) {
+        const out: IteratorResult<T> = { value: v, done: false };
+        return out;
+      }
+    }
+  });
+}
+
+/** `src.flatMap(f)`: the values of each iterable `f` gives, in turn. */
+export function iterFlatMap<T, U>(
+  src: Iterator<T>,
+  f: (x: T, i: i64) => Iterable<U>,
+): IteratorHelper<U> {
+  let at: i64 = 0;
+  let inner: Iterator<U> | null = null;
+  return new IteratorHelper<U>(() => {
+    while (true) {
+      if (inner != null) {
+        const r = inner!.next();
+        if (!r.done) {
+          const out: IteratorResult<U> = { value: r.value, done: false };
+          return out;
+        }
+        inner = null;
+      }
+      const s = src.next();
+      if (s.done) {
+        const end: IteratorResult<U> = { done: true };
+        return end;
+      }
+      inner = f(s.value, at)[Symbol.iterator]();
+      at++;
+    }
+  });
+}
+
+/** `src.take(n)`: the first `n` values. */
+export function iterTake<T>(src: Iterator<T>, n: number): IteratorHelper<T> {
+  let left = n;
+  return new IteratorHelper<T>(() => {
+    if (left <= 0) {
+      const end: IteratorResult<T> = { done: true };
+      return end;
+    }
+    left--;
+    return src.next();
+  });
+}
+
+/** `src.drop(n)`: the values after the first `n`. */
+export function iterDrop<T>(src: Iterator<T>, n: number): IteratorHelper<T> {
+  let skip = n;
+  return new IteratorHelper<T>(() => {
+    while (skip > 0) {
+      skip--;
+      if (src.next().done) {
+        const end: IteratorResult<T> = { done: true };
+        return end;
+      }
+    }
+    return src.next();
+  });
+}
+
+/** `src.reduce(f, init)`: `f` over the values, from `init`. */
+export function iterReduce<T, A, E>(
+  src: Iterator<T>,
+  f: (acc: A, x: T, i: i64) => A throws E,
+  init: A,
+): A throws E {
+  let acc = init;
+  let at: i64 = 0;
+  for (let r = src.next(); !r.done; r = src.next()) {
+    acc = f(acc, r.value, at);
+    at++;
+  }
+  return acc;
+}
+
+/** `src.some(pred)`: whether a value passes, reading up to the first that does. */
+export function iterSome<T, E>(
+  src: Iterator<T>,
+  pred: (x: T, i: i64) => bool throws E,
+): bool throws E {
+  let at: i64 = 0;
+  for (let r = src.next(); !r.done; r = src.next()) {
+    if (pred(r.value, at)) {
+      return true;
+    }
+    at++;
+  }
+  return false;
+}
+
+/** `src.every(pred)`: whether every value passes, reading up to the first that does not. */
+export function iterEvery<T, E>(
+  src: Iterator<T>,
+  pred: (x: T, i: i64) => bool throws E,
+): bool throws E {
+  let at: i64 = 0;
+  for (let r = src.next(); !r.done; r = src.next()) {
+    if (!pred(r.value, at)) {
+      return false;
+    }
+    at++;
+  }
+  return true;
+}
+
+/** `src.find(pred)`: the first value that passes, or `undefined`. */
+export function iterFind<T, E>(
+  src: Iterator<T>,
+  pred: (x: T, i: i64) => bool throws E,
+): T | undefined throws E {
+  let at: i64 = 0;
+  for (let r = src.next(); !r.done; r = src.next()) {
+    const v = r.value;
+    if (pred(v, at)) {
+      return v;
+    }
+    at++;
+  }
+  return undefined;
+}
+
+/** `src.forEach(f)`: `f` of each value. */
+export function iterForEach<T, E>(src: Iterator<T>, f: (x: T, i: i64) => void throws E) throws E {
+  let at: i64 = 0;
+  for (let r = src.next(); !r.done; r = src.next()) {
+    f(r.value, at);
+    at++;
+  }
+}

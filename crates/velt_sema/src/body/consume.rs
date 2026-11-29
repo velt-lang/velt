@@ -88,7 +88,7 @@ impl FnCx<'_, '_> {
     /// between them (a spread, `Array.from` without a callback, an array argument), so the
     /// array is what `next()` would give one by one. `Err(h)`, unchanged, for any other value,
     /// and while a class in the program overrides a method the consumer would call instead.
-    pub(super) fn drained(&mut self, h: hir::Expr) -> Result<hir::Expr, hir::Expr> {
+    pub(in crate::body) fn drained(&mut self, h: hir::Expr) -> Result<hir::Expr, hir::Expr> {
         let span = h.span;
         let via = if self.is_prelude_map(h.ty) {
             Some("entries")
@@ -120,8 +120,73 @@ impl FnCx<'_, '_> {
             .unwrap_or_else(|| self.error_expr(span)))
     }
 
+    /// Two values a conditional, `??`, `||` or `&&` may give, where one is a `Map`'s or a `Set`'s
+    /// iterator and the other an array or the other kind of iterator (`m?.keys() ?? []`,
+    /// `b ? m.keys() : s.values()`): each iterator as the array of the values it has left, which
+    /// the join then types as an array (what these methods returned before they were iterators).
+    /// Both unchanged otherwise.
+    pub(in crate::body) fn iterator_join(
+        &mut self,
+        a: hir::Expr,
+        b: hir::Expr,
+    ) -> (hir::Expr, hir::Expr) {
+        let (ia, ib) = (self.is_std_iterator(a.ty), self.is_std_iterator(b.ty));
+        let array = |s: &Self, t: TyId| s.cx.ty.array_elem(t).is_some();
+        let mixed = ia && ib && a.ty != b.ty;
+        if !(mixed || ia && array(self, b.ty) || ib && array(self, a.ty)) {
+            return (a, b);
+        }
+        let values = |s: &mut Self, h: hir::Expr, it: bool| match it {
+            true => {
+                let span = h.span;
+                s.method_call_hir(h, "toArray", span)
+                    .unwrap_or_else(|| s.error_expr(span))
+            }
+            false => h,
+        };
+        let a = values(self, a, ia);
+        let b = values(self, b, ib);
+        (a, b)
+    }
+
+    /// `[m.keys(), s.values()]`: elements that are a `Map`'s and a `Set`'s iterators (or of other
+    /// values), each as the array of the values it has left (`iterator_join`), when they then
+    /// have one type. `None` (nothing changed) otherwise.
+    pub(in crate::body) fn iterator_elems(
+        &mut self,
+        out: &mut [Option<hir::Expr>],
+    ) -> Option<TyId> {
+        let tys: Vec<TyId> = out.iter().flatten().map(|h| h.ty).collect();
+        let first = *tys.first()?;
+        if tys.iter().all(|&t| t == first) || !tys.iter().all(|&t| self.is_std_iterator(t)) {
+            return None;
+        }
+        let arrays: Vec<TyId> = (tys.iter())
+            .map(|&t| self.cx.ty.array(self.std_iterator_elem(t)))
+            .collect();
+        if arrays.iter().any(|&a| a != arrays[0]) {
+            return None;
+        }
+        for slot in out.iter_mut() {
+            if let Some(h) = slot.take() {
+                let span = h.span;
+                let values = self.method_call_hir(h, "toArray", span);
+                *slot = Some(values.unwrap_or_else(|| self.error_expr(span)));
+            }
+        }
+        Some(arrays[0])
+    }
+
+    /// The `T` of a `MapIterator<T>` or `SetIterator<T>`.
+    pub(in crate::body) fn std_iterator_elem(&self, t: TyId) -> TyId {
+        match self.cx.ty.kind(t) {
+            TyKind::Adt(_, args) if args.len() == 1 => args[0],
+            _ => self.cx.ty.error,
+        }
+    }
+
     /// Is `t` the prelude's `MapIterator<T>` or `SetIterator<T>`?
-    pub(super) fn is_std_iterator(&self, t: TyId) -> bool {
+    pub(in crate::body) fn is_std_iterator(&self, t: TyId) -> bool {
         matches!(self.cx.ty.kind(t), TyKind::Adt(d, _)
             if Some(*d) == self.cx.prelude_adt("MapIterator")
                 || Some(*d) == self.cx.prelude_adt("SetIterator"))

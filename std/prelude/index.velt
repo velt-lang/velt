@@ -25,6 +25,7 @@ import "./errors";
 import "./int_arith";
 import "./int_arith_wide";
 import "./iter";
+import "./iterator_helper";
 import "./map";
 import "./map_iterator";
 import "./map_utf8";

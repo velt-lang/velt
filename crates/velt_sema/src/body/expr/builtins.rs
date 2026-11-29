@@ -140,6 +140,13 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> Option<hir::Expr> {
+        // `Promise.all(ps)` and the others take any iterable, as in TypeScript: a `Map`'s or a
+        // `Set`'s iterator (or a generator) is collected into the array they take.
+        if ns.name == "Promise"
+            && matches!(prop.name.as_str(), "all" | "race" | "allSettled" | "any")
+        {
+            self.collect_iterable_args = true;
+        }
         let simple = match (ns.name.as_str(), prop.name.as_str()) {
             // A program's own exit goes through the prelude, which tells the leak counters'
             // report that live frames keep what they hold (std/prelude/process.velt

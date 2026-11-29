@@ -1,0 +1,119 @@
+// Prelude: `IteratorHelper<T>`, what the lazy iterator helpers (`map`, `filter`, `flatMap`,
+// `take`, `drop`) of a `MapIterator`, a `SetIterator` or another helper return (ES2025's
+// `%IteratorHelperPrototype%`; std/lang/map/iterator_helpers.velt).
+
+import { INSPECT } from "velt/lang/hooks/keys";
+import { share } from "velt/lang/intrinsics";
+import {
+  iterDrop,
+  iterEvery,
+  iterFilter,
+  iterFind,
+  iterFlatMap,
+  iterForEach,
+  iterMap,
+  iterReduce,
+  iterSome,
+  iterTake,
+} from "velt/lang/map/iterator_helpers";
+
+/**
+ * An iterator a helper makes: each `next()` reads its source as far as the helper needs, so
+ * values are computed when they are asked for, as in JavaScript. Once it reported `done` it
+ * stays done.
+ */
+export class IteratorHelper<T> implements IterableIterator<T>, IteratorObject<T> {
+  private step: () => IteratorResult<T>;
+  private finished: bool = false;
+
+  /** A helper whose values `step` gives (std only: the helpers make these). */
+  constructor(step: () => IteratorResult<T>) {
+    this.step = step;
+  }
+
+  /** The next value, or a `done` result past the end. */
+  next(): IteratorResult<T> {
+    if (this.finished) {
+      return { done: true };
+    }
+    const r = this.step();
+    if (r.done) {
+      this.finished = true;
+    }
+    return r;
+  }
+
+  /** The iterator itself. */
+  [Symbol.iterator](): Iterator<T> {
+    return this;
+  }
+
+  /** `"[object Iterator Helper]"`, as `Object.prototype.toString` writes Node's. */
+  toString(): string {
+    return "[object Iterator Helper]";
+  }
+
+  /** How `console.log` shows it, as Node does. */
+  [INSPECT](): string {
+    return "Object [Iterator Helper] {}";
+  }
+
+  /** The values it has left, as an array, leaving it done. */
+  toArray(): T[] {
+    const out: T[] = [];
+    for (let r = this.next(); !r.done; r = this.next()) {
+      out.push(r.value);
+    }
+    return out;
+  }
+
+  /** `f` of each value, as they are read. */
+  map<U>(f: (x: T, i: i64) => U): IteratorHelper<U> {
+    return iterMap(share(this), f);
+  }
+
+  /** The values `keep` accepts, as they are read. */
+  filter(keep: (x: T, i: i64) => bool): IteratorHelper<T> {
+    return iterFilter(share(this), keep);
+  }
+
+  /** The values of each iterable `f` gives, in turn. */
+  flatMap<U>(f: (x: T, i: i64) => Iterable<U>): IteratorHelper<U> {
+    return iterFlatMap(share(this), f);
+  }
+
+  /** The first `n` values. */
+  take(n: number): IteratorHelper<T> {
+    return iterTake(share(this), n);
+  }
+
+  /** The values after the first `n`. */
+  drop(n: number): IteratorHelper<T> {
+    return iterDrop(share(this), n);
+  }
+
+  /** `f` over the values, from `init`. */
+  reduce<A, E>(f: (acc: A, x: T, i: i64) => A throws E, init: A): A throws E {
+    return iterReduce(share(this), f, init);
+  }
+
+  /** Whether a value passes `pred`. */
+  some<E>(pred: (x: T, i: i64) => bool throws E): bool throws E {
+    return iterSome(share(this), pred);
+  }
+
+  /** Whether every value passes `pred`. */
+  every<E>(pred: (x: T, i: i64) => bool throws E): bool throws E {
+    return iterEvery(share(this), pred);
+  }
+
+  /** The first value that passes `pred`, or `undefined`. */
+  find<E>(pred: (x: T, i: i64) => bool throws E): T | undefined throws E {
+    return iterFind(share(this), pred);
+  }
+
+  /** `f` of each value. */
+  forEach<E>(f: (x: T, i: i64) => void throws E) throws E {
+    iterForEach(share(this), f);
+  }
+}
