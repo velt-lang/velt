@@ -90,9 +90,23 @@ impl FnCx<'_, '_> {
         class && self.f.yield_ty.is_none() && self.disposal_of(ty, is_await) == Some(Disposal::Sync)
     }
 
+    /// `using` or `await using` declaration `v` followed by the rest of its block (`rest`).
+    pub(super) fn using_decl(
+        &mut self,
+        v: &ast::VarDecl,
+        span: Span,
+        rest: &[ast::Stmt],
+        out: &mut Vec<hir::Stmt>,
+    ) {
+        match v.kind {
+            ast::VarKind::AwaitUsing => self.await_using(v, span, rest, out),
+            _ => self.sync_using(v, span, rest, out),
+        }
+    }
+
     /// `using` declaration `v` followed by the rest of its block (`rest`): the rest in a `try`
     /// that disposes of the value on every way out (module docs).
-    pub(super) fn sync_using(
+    fn sync_using(
         &mut self,
         v: &ast::VarDecl,
         span: Span,
@@ -119,7 +133,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `await using` declaration `v` followed by the rest of its block (`rest`).
-    pub(super) fn await_using(
+    fn await_using(
         &mut self,
         v: &ast::VarDecl,
         span: Span,
