@@ -45,6 +45,20 @@ export function isOffHolder(f: usize): bool {
   return poll === m.ld(l + link.L_HANDLE) || poll === m.ld(l + link.L_ORIG);
 }
 
+/** `velt_rt_fut_transfer` of `f`, a holder of the off-task hub, with transfer glue `glue`. */
+@noInline
+export function offTransfer(f: usize, glue: usize): void {
+  const l = link.LINK.load("acquire") as usize;
+  const a = m.alloc(16);
+  m.st(a, f);
+  m.st(a + 8, glue);
+  // SAFETY: the hub's `transferAt`, which takes the block of the two arguments.
+  unsafe {
+    addressCall(m.ld(l + link.L_TRANSFER), a);
+  }
+  m.release(a, 16);
+}
+
 /** The identity of `g`: its original's for a handle of the off-task hub, else its own. */
 export function offId(g: usize): u64 {
   const l = link.LINK.load("acquire") as usize;
