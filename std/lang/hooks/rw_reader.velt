@@ -116,11 +116,17 @@ function watchEnd(r: usize): void {
 /**
  * A thread ends with end cell `cell` (`watchEnd`): its record, if it has one still, goes back,
  * and the cell is freed. The C library (or Windows) calls it, with no module state reached.
+ * Code can still run on the thread after it (another key's destructor, a C library's cleanup
+ * calling an exported function), so the thread is left with no record and no cell: a read
+ * there makes a record of its own and asks for the call again, instead of using the block
+ * given back, which another thread may claim meanwhile.
  */
 @cExport("std_rw_thread_end")
-function threadEnd(cell: Ptr<u8> | null): void {
+export function threadEnd(cell: Ptr<u8> | null): void {
   const c = m.addr(cell);
   const r = m.ld(c);
+  setSelfRecord(0);
+  setEndCell(0);
   if (r !== 0) {
     releaseRecord(r);
   }

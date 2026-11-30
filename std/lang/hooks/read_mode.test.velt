@@ -168,6 +168,27 @@ describe("a thread that ends", () => {
     expect(h.current()).toBe(0);
   });
 
+  it("reads after the thread's end call with a record and block of its own", () => {
+    const p = lock();
+    rm.releaseThread();
+    h.reader();
+    const cell = rs.endCell();
+    expect(cell === 0).toBe(false);
+    // The end call, then more code on the thread (a later key's destructor, a C library's
+    // cleanup): it reads with a block it owns, not the one the call gave back.
+    h.threadEnd(mr.ptrTo<u8>(cell));
+    expect(h.current()).toBe(0);
+    expect(rs.endCell()).toBe(0);
+    const how = rwRead(p, 0);
+    const r = h.current();
+    expect(r === 0).toBe(false);
+    expect(load(h.slot0(r) + rs.K_USED) === 0).toBe(false);
+    expect(rs.endCell() === 0).toBe(false);
+    rwReadUnlock(p, how);
+    rm.releaseThread();
+    expect(h.current()).toBe(0);
+  });
+
   it("gives back the block of a thread the C library started when that thread ends", () => {
     const out = word(0);
     // SAFETY: an `@export`ed `void* f(void*)`, what the thread runs.
