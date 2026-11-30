@@ -115,9 +115,11 @@ export function hidden(model: Model, f: Field): bool {
   if (hiddenKey(f)) {
     return true;
   }
-  let t = model.type(f.type);
+  const t = model.type(f.type);
   if (t.kind == "option") {
-    t = model.type(t.args[0]);
+    // An option of `never` that isn't optional is the type `null`, and holds it.
+    const p = model.type(t.args[0]);
+    return p.kind == "function" || (f.optional && p.kind == "never");
   }
   return t.kind == "function" || t.kind == "never";
 }

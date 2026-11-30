@@ -32,3 +32,15 @@ console.log(JSON.stringify(rawBox as Box<never>));
 const held: any = w;
 console.log(JSON.stringify(held), JSON.stringify([held]));
 console.log(JSON.stringify({ ...w }));
+
+// A member of type `null` is no `never`: it holds `null`, and JSON writes it.
+interface Z {
+  tag: string;
+  v: null;
+  n: never;
+  m?: never;
+}
+const rawZ: any = { tag: "z", v: null, n: undefined };
+const z = rawZ as Z;
+const heldZ: any = z;
+console.log(JSON.stringify(z), JSON.stringify(heldZ));

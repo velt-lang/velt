@@ -11,3 +11,8 @@ console.log(JSON.stringify(rawBox));
 const held = w;
 console.log(JSON.stringify(held), JSON.stringify([held]));
 console.log(JSON.stringify({ ...w }));
+
+const rawZ = { tag: "z", v: null, n: undefined };
+const z = rawZ;
+const heldZ = z;
+console.log(JSON.stringify(z), JSON.stringify(heldZ));
