@@ -18,10 +18,17 @@ pub(super) fn check_for(src: &str, target: &str) -> (hir::Program, SourceMap) {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut sm = SourceMap::new();
     let mut diags = vec![];
+    // The executor in Velt, which a WASI program runs too (#3905): loaded up front, as sema's
+    // demands load it in a build (this check serves none).
+    let mut preload = vec![];
+    if target == "wasm32-wasip1" {
+        preload.push(velt_common::std_module!(lang_hooks_sched).to_string());
+    }
     let opts = velt_loader::LoadOptions {
         std_root: Some(std_root()),
         root_source: Some(src.to_string()),
         target: Some(target.to_string()),
+        preload: &preload,
         ..Default::default()
     };
     let root = manifest.join("src/tests/main.velt");
