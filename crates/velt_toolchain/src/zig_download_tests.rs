@@ -3,6 +3,9 @@ use std::time::Duration;
 
 use super::*;
 
+/// A SHA-256 no test body has.
+const SHA: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
 fn temp(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("velt-zig-dl-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -54,19 +57,51 @@ fn a_silent_server_costs_one_build_its_limit() {
         total: Duration::from_secs(600),
         max_body: 1 << 20,
     };
-    let err = crate::zig::fetch(&dir, &url, limits, 1000).unwrap_err();
+    let err = crate::zig::fetch(&dir, &url, SHA, limits, 1000).unwrap_err();
     assert!(connected(&listener), "the first fetch connects");
     assert!(err.contains(&url), "{err}");
     assert!(failed(&dir, 1000).is_some(), "remembered");
-    let err = crate::zig::fetch(&dir, &url, limits, 1000 + 60).unwrap_err();
+    let err = crate::zig::fetch(&dir, &url, SHA, limits, 1000 + 60).unwrap_err();
     assert!(!connected(&listener), "the second fetch didn't connect");
     assert!(err.contains("could not be downloaded 60 s ago"), "{err}");
     assert!(
         err.contains("velt doctor") && err.contains("VELT_ZIG"),
         "{err}"
     );
-    crate::zig::fetch(&dir, &url, limits, 1000 + RETRY_AFTER).unwrap_err();
+    crate::zig::fetch(&dir, &url, SHA, limits, 1000 + RETRY_AFTER).unwrap_err();
     assert!(connected(&listener), "tried again after the time");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A body that isn't the archive (a captive portal's page answered with 200) is a failure too:
+/// remembered, so the next fetch doesn't download it again.
+#[test]
+fn a_body_that_is_not_the_archive_is_remembered() {
+    use std::io::{Read, Write};
+    let dir = temp("portal");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/zig.tar.xz", listener.local_addr().unwrap());
+    let server = listener.try_clone().unwrap();
+    // Answers the first connection only; later ones wait in the backlog, where they are counted.
+    let portal = std::thread::spawn(move || {
+        let (mut c, _) = server.accept().unwrap();
+        let mut request = [0u8; 4096];
+        let _ = c.read(&mut request);
+        let page = "<html>sign in</html>";
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{page}",
+            page.len()
+        );
+        c.write_all(reply.as_bytes()).unwrap();
+    });
+    let limits = super::limits(1 << 20);
+    let err = crate::zig::fetch(&dir, &url, SHA, limits, 1000).unwrap_err();
+    portal.join().unwrap();
+    assert!(err.contains("SHA-256") || err.contains("checksum"), "{err}");
+    assert!(failed(&dir, 1000).is_some(), "remembered");
+    let err = crate::zig::fetch(&dir, &url, SHA, limits, 1000 + 60).unwrap_err();
+    assert!(!connected(&listener), "downloaded again");
+    assert!(err.contains("could not be downloaded"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

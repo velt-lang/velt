@@ -101,13 +101,8 @@ pub fn zig(home: &Path) -> Result<PathBuf, String> {
         "tar.xz"
     };
     let url = format!("https://ziglang.org/download/{VERSION}/zig-{host}-{VERSION}.{ext}");
-    let bytes = fetch(
-        &dir,
-        &url,
-        zig_download::limits(MAX_ARCHIVE),
-        zig_download::now(),
-    )?;
-    verify(&bytes, sha, &url)?;
+    let limits = zig_download::limits(MAX_ARCHIVE);
+    let bytes = fetch(&dir, &url, sha, limits, zig_download::now())?;
     let top = format!("zig-{host}-{VERSION}");
     install(&dir, &top, &exe, |into| match ext {
         "zip" => unzip(&bytes, into),
@@ -151,11 +146,13 @@ fn host_or_err() -> Result<&'static str, String> {
     })
 }
 
-/// The archive at `url` with `limits`, unless a download into `dir` failed lately (at `now`); a
-/// failure is remembered there, and a success takes back what was.
+/// The archive at `url` with `limits`, checked against `sha`, unless a download into `dir`
+/// failed lately (at `now`). A failure, a body that isn't the archive (a captive portal's page, a
+/// damaged mirror) included, is remembered there; an archive that checks takes back what was.
 pub(crate) fn fetch(
     dir: &Path,
     url: &str,
+    sha: &str,
     limits: velt_http::Limits,
     now: u64,
 ) -> Result<Vec<u8>, String> {
@@ -171,7 +168,8 @@ pub(crate) fn fetch(
         "Downloading zig {VERSION} for release builds and C headers and sources (once): {url}"
     );
     let got = crate::install::download_within(url, limits)
-        .and_then(|bytes| bytes.ok_or_else(|| format!("{url} does not exist")));
+        .and_then(|bytes| bytes.ok_or_else(|| format!("{url} does not exist")))
+        .and_then(|bytes| verify(&bytes, sha, url).map(|()| bytes));
     match got {
         Ok(bytes) => {
             zig_download::forget(dir, now);
