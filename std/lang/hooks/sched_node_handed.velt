@@ -135,6 +135,11 @@ export function boundary(): void {
 
 @noInline
 function boundarySlow(g: usize): void {
+  const w = t.here();
+  if (w !== 0) {
+    // What this worker holds is old work, if a flip came since its last run or boundary.
+    tw.boundary(w);
+  }
   const k = lock(g);
   const upTo = tw.drained(g, m.ld(g + t.E_HR_HEAD) !== 0);
   unlock(g, k);

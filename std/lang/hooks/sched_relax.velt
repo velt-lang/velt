@@ -42,6 +42,7 @@ import * as st from "./sched_stats";
 import * as tq from "./sched_take";
 import * as t from "./sched_task";
 import * as wk from "./sched_wake";
+import * as tw from "./sched_turn_work";
 
 /**
  * Ticks the spares stay idle, worker 0 not stalled in a poll, before the monitor takes the rescue
@@ -310,6 +311,7 @@ function handOn(e: usize, g: usize): void {
   if (k === 0) {
     return;
   }
+  tw.moved();
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
     m.st(k + t.T_HOME, g);
@@ -381,6 +383,7 @@ export function relax(g: usize): bool {
 
 /** Makes worker `g` the home of the tasks of the chain from `k` (a queue of its own). */
 function homeAll(g: usize, k: usize): void {
+  tw.moved();
   while (k !== 0) {
     m.st(k + t.T_HOME, g);
     k = m.ld(k + t.T_NEXT);

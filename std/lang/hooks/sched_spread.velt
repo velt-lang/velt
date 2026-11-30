@@ -27,6 +27,7 @@ import * as sc from "./sched_sleep_carry";
 import * as tq from "./sched_take";
 import * as t from "./sched_task";
 import * as wk from "./sched_wake";
+import * as tw from "./sched_turn_work";
 
 /** How long each measurement runs (nanoseconds). */
 export const WINDOW: usize = 10000000;
@@ -230,6 +231,7 @@ export function steal(e: usize): bool {
     if (k === 0) {
       continue;
     }
+    tw.moved();
     const mode = m.ld32(e + t.E_MODE);
     q.lock(e, mode);
     while (k !== 0) {
@@ -286,6 +288,7 @@ export function borrow(e: usize): bool {
       continue;
     }
     k = q.reverse(k);
+    tw.moved();
     const mode = m.ld32(e + t.E_MODE);
     q.lock(e, mode);
     while (k !== 0) {

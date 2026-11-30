@@ -46,6 +46,7 @@ import * as tq from "./sched_take";
 import * as t from "./sched_task";
 import * as workers from "./sched_workers";
 import * as wk from "./sched_wake";
+import * as tw from "./sched_turn_work";
 
 /** The monitor's tick (nanoseconds). */
 const TICK: usize = 1000000;
@@ -445,6 +446,7 @@ export function startSpare(g: usize, now: usize): usize {
 
 /** Makes worker `h` the home of task `k`, queues it in its inbox and wakes it. */
 export function handOver(h: usize, k: usize): void {
+  tw.moved();
   m.st(k + t.T_HOME, h);
   m.pushStack(h + t.E_INBOX, k, t.T_NEXT);
   wk.unpark(h);
@@ -452,6 +454,7 @@ export function handOver(h: usize, k: usize): void {
 
 /** Returns task `k`, taken from worker `w`, to its inbox and wakes it. */
 export function sendBack(w: usize, k: usize): void {
+  tw.moved();
   m.pushStack(w + t.E_INBOX, k, t.T_NEXT);
   wk.unpark(w);
 }

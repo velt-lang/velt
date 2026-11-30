@@ -4,57 +4,47 @@
 // continuations, a task spawned or woken by a settlement, and so on, however long the chain)
 // handles it, and a claim from a later turn (a timer, I/O, a yield) does not.
 //
-// Here a turn is a poll that nothing of the turn before woke: a task's first poll after a timer,
-// I/O, a yield, or a wake from a thread that runs no task. Its work is that poll and every task it
-// spawns or wakes from inside the run (a settlement, a join waking its joiner), then everything
-// those polls spawn or wake, and so on. Each run belongs to one of two buckets (`E_TURN`): a new
-// turn's to the bucket new turns start in (`E_TURN_NOW`), a task's spawned or woken by a run to
-// that run's bucket (the task's mark, `T_SKIPPED`'s `TURN` and `TURN_B`).
-//
-// A decision flips the bucket new turns start in (`flip`, as a rejection is listed), then waits
-// until the old bucket's work has all run (`drained`): every turn begun before the flip, with all
-// its work. Then the rejections listed before the flip are decided. Turns begun after the flip do
-// not hold it, so a program that keeps a timer or I/O busy still decides; only a chain of work
-// that never ends does, as Node's microtask queue never drains then. Where the work runs does not
-// matter: a task offered to, borrowed by or rescued to another worker, or in an inbox, keeps its
-// mark.
-//
-// Nothing shared is written on the way (#4147 review: one handover made every poll pay for a
-// shared count):
-// - A new turn's run counts nothing: its worker's `E_TURN` says its bucket, and the decision waits
-//   while a worker is in a new turn of the old bucket.
-// - A mark and the end of a marked run each add one to a count of the worker's own (`E_TURN_M*`,
-//   `E_TURN_E*`), which only grow. The bucket's work has all run when the ends, summed over the
-//   workers first, equal the marks summed after them: each end comes after its mark, so the sums
-//   were equal at a point between the two reads, with nothing marked left (SRCU's argument).
+// A listing flips (`flip`), and the decision waits until the work of the turns begun before the
+// flip has all run (`drained`). Nothing is counted while no decision waits: a program pays one
+// load per run, spawn and wake for it (#4147 review). While one waits:
+// - The work queued at the flip is the old turns'. Each worker marks what it holds as its first
+//   run or boundary after the flip begins (`ack`): its queues, inbox, next slot and the task it
+//   took. A run under way at the flip is old too, and its worker has not acknowledged until it
+//   ends.
+// - An old run's work is old: a task it spawns or wakes from inside the run (a settlement, a join
+//   waking its joiner) is marked (`TURN`, in `T_SKIPPED`), and its run is old in turn. A new turn
+//   (a poll after a timer, I/O, a yield, or of a task nobody marked) marks nothing.
+// - A mark and the end of a marked run each add one to a count of the worker's own
+//   (`E_TURN_M`, `E_TURN_E`), which only grow. The old work has all run when every worker has
+//   acknowledged the flip (or is parked with nothing to run) and the ends, summed over the workers
+//   first, equal the marks summed after them: each end comes after its mark, so the sums were
+//   equal at a point between the two reads, with nothing marked left (SRCU's argument).
+// - A task that moves between workers (an offer taken, input borrowed, the monitor's rescue, a
+//   retired spare's hand-on, a gather) may leave one that has not acknowledged for one that has,
+//   unmarked: every such move counts (`moved`), and a decision that finds moves since the flip
+//   flips again instead, so each worker marks what it holds then. A move is late at worst.
+// Turns begun after the flip never hold the decision, so a program that keeps a timer or I/O busy
+// still decides; only a chain of work that never ends does, as Node's microtask queue never
+// drains then.
 //
 // Only programs that hand promises over carry this (`stdUsed("handedRejections")`).
 
 import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
+import * as q from "./sched_queue";
 import * as t from "./sched_task";
 
-/**
- * `T_SKIPPED`'s bits: the task is marked as work of a turn (`TURN`), of bucket 1 (`TURN_B`), by
- * its spawn (`TURN_NEW`: nothing else can mark it before its first poll).
- */
+/** `T_SKIPPED`'s bit: the task is the work of a turn begun before the flip (`TURN`). */
 export const TURN: u32 = 16;
-export const TURN_B: u32 = 32;
-export const TURN_NEW: u32 = 64;
 
-/** `E_TURN`: 0 outside a run, else the run's bucket plus one, plus two for a marked task's run. */
-const MARKED: usize = 2;
+/** `E_TURN`: a run begun with no decision waiting (0), a new turn's run, a marked run. */
+const NEW: usize = 1;
+const OLD: usize = 2;
 
-/** The mark's bits of bucket `b`. */
+/** Does a decision wait (one load)? */
 @inline("always")
-function bits(b: usize): u32 {
-  return b === 0 ? TURN : TURN | TURN_B;
-}
-
-/** The bucket of mark `mark` (one with `TURN`). */
-@inline("always")
-function bucketOf(mark: u32): usize {
-  return (mark & TURN_B) === 0 ? 0 : 1;
+function waiting(): bool {
+  return m.loadRelaxed(t.main() + t.E_TURN_FLIP) !== 0;
 }
 
 /** Adds one to worker `w`'s own count at `at` (its thread only). */
@@ -63,93 +53,68 @@ function bump(w: usize, at: usize): void {
   m.storeRelease(w + at, m.ld(w + at) + 1);
 }
 
-/**
- * Task `k` was just spawned on this thread (`w`: its worker, 0 off the workers), by the run it is
- * in (if any): that run's turn's work.
- */
+/** Is the run worker `w` is in the old turns' work: marked, or begun before the flip? */
+@inline("always")
+function runOld(w: usize): bool {
+  const at = m.ld(w + t.E_TURN);
+  return at === OLD || (at === 0 && m.ld(w + t.E_TURN_ACK) !== m.load(t.main() + t.E_TURN_EP));
+}
+
+/** Task `k` was just spawned on this thread (`w`: its worker, 0 off the workers). */
 @inline("always")
 export function spawned(w: usize, k: usize): void {
-  if (stdUsed("handedRejections") && w !== 0) {
-    const at = m.ld(w + t.E_TURN);
-    if (at !== 0) {
-      const b = (at - 1) & 1;
-      // Counted before the mark: the run that takes the mark counts its end.
-      bump(w, b === 0 ? t.E_TURN_M0 : t.E_TURN_M1);
-      // Not seen by any other thread yet: a plain store.
-      m.st32(k + t.T_SKIPPED, m.ld32(k + t.T_SKIPPED) | bits(b) | TURN_NEW);
-    }
+  if (stdUsed("handedRejections") && w !== 0 && waiting()) {
+    spawnedSlow(w, k);
+  }
+}
+
+@noInline
+function spawnedSlow(w: usize, k: usize): void {
+  if (runOld(w)) {
+    // Counted before the mark: the run that takes the mark counts its end. Not seen by any other
+    // thread yet: a plain store.
+    bump(w, t.E_TURN_M);
+    m.st32(k + t.T_SKIPPED, m.ld32(k + t.T_SKIPPED) | TURN);
   }
 }
 
 /**
- * Task `k` is to be woken by the run this thread is in (`w`: its worker, 0 off the workers), not
- * by a reactor turn's or timers' wakes (`D_INPUT`): a settlement's, or a join's of its joiner
- * (`D_OUTPUT`, sched_join.velt `joinDone`). Marked before the wake changes the task's state
- * (sched_wake.velt `wake`), so the poll the wake brings about takes the mark. A task marked
- * already in the bucket new turns start in, by a run of the bucket that drains, moves to that one:
- * it is that turn's work too. Yields queue their task again without a wake (sched_run.velt
- * `requeue`).
+ * Task `k` is to be woken on this thread (`w`: its worker, 0 off the workers), not by a reactor
+ * turn's or timers' wakes (`D_INPUT`): a settlement's, or a join's of its joiner (`D_OUTPUT`,
+ * sched_join.velt `joinDone`). Marked before the wake changes the task's state (sched_wake.velt
+ * `wake`), so the poll the wake brings about takes the mark. Yields queue their task again
+ * without a wake (sched_run.velt `requeue`).
  */
 @inline("always")
 export function woken(k: usize, w: usize): void {
-  if (stdUsed("handedRejections") && w !== 0) {
-    const at = m.ld(w + t.E_TURN);
-    if (at !== 0 && m.ld32(w + t.E_DISPATCH) !== t.D_INPUT) {
-      const b = (at - 1) & 1;
-      const s = m.load32Relaxed(k + t.T_SKIPPED);
-      if ((s & TURN) === 0) {
-        // Counted before the mark is seen: the run that takes the mark counts its end.
-        bump(w, b === 0 ? t.E_TURN_M0 : t.E_TURN_M1);
-        if (m.cas32(k + t.T_SKIPPED, s, s | bits(b)) !== s) {
-          // The word changed meanwhile: not marked, the count ends, and the loop looks again.
-          bump(w, b === 0 ? t.E_TURN_E0 : t.E_TURN_E1);
-          wokenMoves(k, w, b);
-        }
-      } else if ((s & (TURN | TURN_B)) !== bits(b)) {
-        wokenMoves(k, w, b);
-      }
-    }
+  if (stdUsed("handedRejections") && w !== 0 && waiting()) {
+    wokenSlow(k, w);
   }
 }
 
-/**
- * `woken` of task `k` by a run of bucket `b` on worker `w`, again: its word changed under the
- * first try, or it is marked in the other bucket, and moves to `b` when that is the bucket that
- * drains.
- */
 @noInline
-function wokenMoves(k: usize, w: usize, b: usize): void {
-  const want = bits(b);
-  let s = m.load32(k + t.T_SKIPPED);
-  while (true) {
-    const mark = s & (TURN | TURN_B);
-    if (mark === want) {
-      return;
-    }
-    if (mark !== 0 && b !== (m.load(t.main() + t.E_TURN_NOW) ^ 1)) {
-      // Marked in the other bucket, and this run's is not the one that drains: it stays there.
-      return;
-    }
-    // Counted before the mark is seen: the run that takes the mark counts its end.
-    bump(w, b === 0 ? t.E_TURN_M0 : t.E_TURN_M1);
-    const was = m.cas32(k + t.T_SKIPPED, s, (s & ~(TURN | TURN_B)) | want);
-    if (was === s) {
-      if (mark !== 0) {
-        // Moved from the other bucket: its mark there ends here.
-        bump(w, bucketOf(mark) === 0 ? t.E_TURN_E0 : t.E_TURN_E1);
-      }
-      return;
-    }
-    // Not marked after all: the count ends too.
-    bump(w, b === 0 ? t.E_TURN_E0 : t.E_TURN_E1);
-    s = was;
+function wokenSlow(k: usize, w: usize): void {
+  if (m.ld32(w + t.E_DISPATCH) === t.D_INPUT || !runOld(w)) {
+    return;
+  }
+  mark(w, k);
+}
+
+/** Marks task `k` as old work, on worker `w`'s count, unless it is marked already. */
+function mark(w: usize, k: usize): void {
+  if ((m.load32(k + t.T_SKIPPED) & TURN) !== 0) {
+    return;
+  }
+  bump(w, t.E_TURN_M);
+  if ((m.or32(k + t.T_SKIPPED, TURN) & TURN) !== 0) {
+    // Marked meanwhile: this mark ends at once.
+    bump(w, t.E_TURN_E);
   }
 }
 
 /**
- * A run of task `k` starts on worker `w`, its state not yet `RUNNING` (sched_run.velt `run`). Its
- * bucket: its mark's, taken off it, or the bucket new turns start in. Returns the `E_TURN` of the
- * run this one is in, if any, for `ended`.
+ * A run of task `k` starts on worker `w`, its state not yet `RUNNING` (sched_run.velt `run`).
+ * Returns the `E_TURN` of the run this one is in, for `ended`.
  */
 @inline("always")
 export function starts(w: usize, k: usize): usize {
@@ -157,50 +122,49 @@ export function starts(w: usize, k: usize): usize {
     return 0;
   }
   const outer = m.ld(w + t.E_TURN);
-  let s = m.load32Relaxed(k + t.T_SKIPPED);
-  if ((s & TURN) === 0) {
-    // A new turn. A mark that comes after this read stays for the next run (its count with it).
-    // Its bucket is published before the bucket new turns start in is read again, as a flip
-    // swaps that and then reads this (`drained`): either the decision sees this run in the old
-    // bucket, or this run sees the flip.
-    const g = t.main();
-    const guess = m.loadRelaxed(g + t.E_TURN_NOW) + 1;
-    m.swap(w + t.E_TURN, guess);
-    const now = m.load(g + t.E_TURN_NOW) + 1;
-    if (now !== guess) {
-      m.st(w + t.E_TURN, now);
-    }
-    return outer;
+  if (waiting()) {
+    startsSlow(w, k);
   }
-  if ((s & TURN_NEW) !== 0) {
-    // Its first run: no wake can have marked it, nor can until it runs.
-    m.st32(k + t.T_SKIPPED, s & ~(TURN | TURN_B | TURN_NEW));
-  } else {
-    // A wake may mark it meanwhile: taken with the read that clears it.
-    s = m.and32(k + t.T_SKIPPED, ~(TURN | TURN_B | TURN_NEW));
-  }
-  m.st(w + t.E_TURN, bucketOf(s) + 1 + MARKED);
   return outer;
+}
+
+@noInline
+function startsSlow(w: usize, k: usize): void {
+  if (m.ld(w + t.E_TURN_ACK) !== m.load(t.main() + t.E_TURN_EP)) {
+    // The first run since the flip: what this worker holds is old work, this task too (taken
+    // from the queue just now).
+    ack(w);
+    mark(w, k);
+  }
+  if ((m.load32(k + t.T_SKIPPED) & TURN) !== 0) {
+    // A wake may mark it again meanwhile: taken with the change that clears it.
+    m.and32(k + t.T_SKIPPED, ~TURN);
+    m.st(w + t.E_TURN, OLD);
+  } else {
+    m.st(w + t.E_TURN, NEW);
+  }
 }
 
 /** The run `starts` began on worker `w` ended: a marked one's end counts, `outer` comes back. */
 @inline("always")
 export function ended(w: usize, outer: usize): void {
-  if (!stdUsed("handedRejections")) {
-    return;
+  if (stdUsed("handedRejections") && m.ld(w + t.E_TURN) !== 0) {
+    endedSlow(w, outer);
   }
-  const at = m.ld(w + t.E_TURN);
-  if (at > MARKED) {
-    bump(w, ((at - 1) & 1) === 0 ? t.E_TURN_E0 : t.E_TURN_E1);
-  }
-  // After the end's count (a release): a decision that sees this sees that.
-  m.storeRelease(w + t.E_TURN, outer);
 }
 
-/** Is a decision waiting for a bucket to drain (`drained` may decide at a run's end)? */
+@noInline
+function endedSlow(w: usize, outer: usize): void {
+  if (m.ld(w + t.E_TURN) === OLD) {
+    bump(w, t.E_TURN_E);
+  }
+  m.st(w + t.E_TURN, outer);
+}
+
+/** Is a decision waiting for the old turns' work (`drained` may decide at a run's end)? */
 @inline("always")
 export function waits(): bool {
-  return stdUsed("handedRejections") && m.loadRelaxed(t.main() + t.E_TURN_FLIP) !== 0;
+  return stdUsed("handedRejections") && waiting();
 }
 
 /**
@@ -209,37 +173,93 @@ export function waits(): bool {
  */
 @inline("always")
 export function freed(k: usize): void {
-  if (stdUsed("handedRejections")) {
-    const mark = m.load32(k + t.T_SKIPPED) & (TURN | TURN_B);
-    if (mark !== 0) {
-      freedMarked(bucketOf(mark));
-    }
+  if (stdUsed("handedRejections") && (m.load32(k + t.T_SKIPPED) & TURN) !== 0) {
+    freedMarked();
   }
 }
 
 @noInline
-function freedMarked(b: usize): void {
+function freedMarked(): void {
   const w = t.here();
   if (w !== 0) {
-    bump(w, b === 0 ? t.E_TURN_E0 : t.E_TURN_E1);
+    bump(w, t.E_TURN_E);
   } else {
-    m.inc(t.main() + (b === 0 ? t.E_TURN_X0 : t.E_TURN_X1));
+    m.inc(t.main() + t.E_TURN_X);
   }
 }
 
 /**
- * Under the list's lock (sched_node_handed.velt), with entries listed and no flip waiting: new
- * turns go to the other bucket from now on, and the entries listed so far (up to the last number)
- * wait for the old one to drain.
+ * Tasks move between workers (an offer taken or taken back, input borrowed, the monitor's
+ * rescue, a retired spare's hand-on, a gather): while a decision waits, counted, and that decision
+ * flips again (`drained`).
  */
-export function flip(g: usize): void {
-  m.st(g + t.E_TURN_FLIP, m.ld(g + t.E_HR_SEQ));
-  m.swap(g + t.E_TURN_NOW, m.load(g + t.E_TURN_NOW) ^ 1);
+@inline("always")
+export function moved(): void {
+  if (stdUsed("handedRejections") && waiting()) {
+    m.inc(t.main() + t.E_TURN_MOVED);
+  }
+}
+
+/** Worker `w` is at a boundary (a park, an I/O tick): it acknowledges a flip it has not. */
+@inline("always")
+export function boundary(w: usize): void {
+  if (waiting() && m.ld(w + t.E_TURN_ACK) !== m.load(t.main() + t.E_TURN_EP)) {
+    ack(w);
+  }
 }
 
 /**
- * Under the list's lock: the last number listed before the flip, once its old bucket has drained
- * (0: not yet, or no flip). A flip is made first when none waits and `pending` (entries listed).
+ * Worker `w`, on its own thread between runs, acknowledges the last flip: every task it holds (its
+ * inbox, taken into its queues first, its two queues, its next slot, the task its last run woke)
+ * is old work, marked. Its offer is not walked (others take it): a task taken from it counts as
+ * moved.
+ */
+@noInline
+function ack(w: usize): void {
+  const mode = m.ld32(w + t.E_MODE);
+  q.lock(w, mode);
+  q.takeInbox(w);
+  markList(w, m.ld(w + t.E_IHEAD));
+  markList(w, m.ld(w + t.E_HEAD));
+  markOne(w, m.ld(w + t.E_NEXT));
+  markOne(w, m.ld(w + t.E_AGAIN));
+  markOne(w, m.ld(w + t.E_PWAKE));
+  markList(w, m.ld(w + t.E_PLIST));
+  markList(w, m.load(w + t.E_PIO));
+  markList(w, m.load(w + t.E_PREST));
+  q.unlock(w, mode);
+  m.storeRelease(w + t.E_TURN_ACK, m.load(t.main() + t.E_TURN_EP));
+}
+
+function markList(w: usize, k: usize): void {
+  let at = k;
+  while (at !== 0) {
+    mark(w, at);
+    at = m.ld(at + t.T_NEXT);
+  }
+}
+
+function markOne(w: usize, k: usize): void {
+  if (k !== 0) {
+    mark(w, k);
+  }
+}
+
+/**
+ * Under the list's lock (sched_node_handed.velt), with entries listed: new turns from now on are
+ * later than the entries listed so far (up to the last number), which wait for the old turns'
+ * work to run.
+ */
+export function flip(g: usize): void {
+  m.swap(g + t.E_TURN_FLIP_MOVED, m.load(g + t.E_TURN_MOVED));
+  m.swap(g + t.E_TURN_EP, m.load(g + t.E_TURN_EP) + 1);
+  m.swap(g + t.E_TURN_FLIP, m.ld(g + t.E_HR_SEQ));
+}
+
+/**
+ * Under the list's lock: the last number listed before the flip, once the old turns' work has all
+ * run (0: not yet, or no flip). A flip is made first when none waits and `pending` (entries
+ * listed); another when tasks moved since the last one.
  */
 export function drained(g: usize, pending: bool): usize {
   if (m.ld(g + t.E_TURN_FLIP) === 0) {
@@ -248,23 +268,29 @@ export function drained(g: usize, pending: bool): usize {
     }
     flip(g);
   }
-  const old = m.load(g + t.E_TURN_NOW) ^ 1;
+  if (m.load(g + t.E_MOVING) !== 0) {
+    return 0;
+  }
+  const ep = m.load(g + t.E_TURN_EP);
   const all = m.load(g + t.E_STARTED);
-  // No worker is in a new turn of the old bucket (begun before the flip: `starts`). A marked run
-  // is counted below; one of the new bucket is a later turn.
   for (let i: usize = 0; i < all; i++) {
-    if (m.load(t.worker(i) + t.E_TURN) === old + 1) {
+    const w = t.worker(i);
+    if (m.load(w + t.E_TURN_ACK) !== ep && !(m.load32(w + t.E_PARK) !== 0 && idle(w))) {
       return 0;
     }
   }
+  if (m.load(g + t.E_TURN_MOVED) !== m.ld(g + t.E_TURN_FLIP_MOVED)) {
+    flip(g);
+    return 0;
+  }
   // The ends first, then the marks.
-  let ends = m.load(g + (old === 0 ? t.E_TURN_X0 : t.E_TURN_X1));
+  let ends = m.load(g + t.E_TURN_X);
   for (let i: usize = 0; i < all; i++) {
-    ends += m.load(t.worker(i) + (old === 0 ? t.E_TURN_E0 : t.E_TURN_E1));
+    ends += m.load(t.worker(i) + t.E_TURN_E);
   }
   let marks: usize = 0;
   for (let i: usize = 0; i < all; i++) {
-    marks += m.load(t.worker(i) + (old === 0 ? t.E_TURN_M0 : t.E_TURN_M1));
+    marks += m.load(t.worker(i) + t.E_TURN_M);
   }
   if (ends !== marks) {
     return 0;
@@ -272,4 +298,10 @@ export function drained(g: usize, pending: bool): usize {
   const upTo = m.ld(g + t.E_TURN_FLIP);
   m.st(g + t.E_TURN_FLIP, 0);
   return upTo;
+}
+
+/** Has parked worker `w` nothing to run or offer? */
+function idle(w: usize): bool {
+  const a = m.load(w + t.E_INBOX) | m.load(w + t.E_HEAD) | m.load(w + t.E_IHEAD);
+  return (a | m.load(w + t.E_NEXT) | m.load(w + t.E_OFFER)) === 0;
 }
