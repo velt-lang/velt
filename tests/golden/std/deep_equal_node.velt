@@ -185,3 +185,18 @@ const bg3: any = big3;
 const bma: any = bm1;
 const bmb: any = bm2;
 line("any large", [deepEqual(bg1, bg2), deepEqual(bg1, bg3), deepEqual(bma, bmb)]);
+
+// A live `""` key against a map or record whose deleted entry also lists as `""`.
+const e1 = new Map<string, number>([["x", 1], ["y", 2]]);
+e1.delete("x");
+e1.set("", 1);
+const e2 = new Map<string, number>([["", 1], ["y", 2]]);
+const er1: Record<string, number> = { x: 1, y: 2 };
+delete er1["x"];
+er1[""] = 1;
+const er2: Record<string, number> = { "": 1, y: 2 };
+const ea: any = e1;
+const eb: any = e2;
+const ec: any = er1;
+const ed: any = er2;
+line("any empty key", [deepEqual(eb, ea), deepEqual(ea, eb), deepEqual(ed, ec), deepEqual(ec, ed)]);

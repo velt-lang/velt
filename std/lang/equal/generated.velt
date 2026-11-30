@@ -201,11 +201,11 @@ function equalByName(a: any, b: any, deep: bool): bool {
     }
     live += 1;
     let j: i64 = -1;
-    if (i < m && anyReflectName(b, i) == name) {
+    if (i < m && hasName(b, i, name)) {
       j = i;
     } else if (m <= NAME_SCAN) {
       for (let k: i64 = 0; k < m; k++) {
-        if (anyReflectName(b, k) == name) {
+        if (hasName(b, k, name)) {
           j = k;
           break;
         }
@@ -242,6 +242,11 @@ function namesOf(v: any, m: i64): Map<string, i64> {
     }
   }
   return out;
+}
+
+/** Is entry `k` of `v` a live entry named `name` (a deleted one lists as `""` too)? */
+function hasName(v: any, k: i64, name: string): bool {
+  return anyReflectName(v, k) == name && (name != "" || !deleted(name, anyReflectValue(v, k)));
 }
 
 /** Is an entry listed as `name` holding `value` a deleted entry of a `Map` or a `Record`? */
