@@ -6,7 +6,6 @@ use velt_sema::hir::{TyId, TyKind};
 
 use super::{Glue, SLOT_DROP};
 use crate::lower::operand::proj;
-use crate::lower::rt::Rt;
 use crate::lower::{cint, ice, unit, DropEntry, FnLower, ScopeKind};
 use crate::vir::{self, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -261,17 +260,7 @@ impl FnLower<'_, '_> {
         let done = self.new_block();
         let nn = self.non_null(ptr.clone());
         self.when(nn, done);
-        let z = self.temp(Ty::U8);
-        self.call_rt(Rt::RcDec, vec![ptr.clone()], Some(Place::local(z)));
-        let last = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(
-                vir::BinOp::Ne,
-                Operand::Copy(Place::local(z)),
-                cint(0, Ty::U8),
-            ),
-        );
-        self.when(last, done);
+        self.rc_dec(ptr.clone(), done);
         let bp = self.operand_place(ptr.clone(), Ty::Ptr);
         self.drop_glue(
             proj(&proj(&bp, Proj::Deref(Ty::Agg(bx))), Proj::Field(1)),
