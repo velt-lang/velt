@@ -117,9 +117,9 @@ export function hidden(model: Model, f: Field): bool {
   }
   const t = model.type(f.type);
   if (t.kind == "option") {
-    // An option of `never` that isn't optional is the type `null`, and holds it.
-    const p = model.type(t.args[0]);
-    return p.kind == "function" || (f.optional && p.kind == "never");
+    // An option of `never` is the type `null`, and holds it. An optional `never` member
+    // (`n?: never`) is always absent, which JSON leaves out as any absent optional member.
+    return model.type(t.args[0]).kind == "function";
   }
   return t.kind == "function" || t.kind == "never";
 }

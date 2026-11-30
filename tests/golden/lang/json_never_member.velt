@@ -44,3 +44,14 @@ const rawZ: any = { tag: "z", v: null, n: undefined };
 const z = rawZ as Z;
 const heldZ: any = z;
 console.log(JSON.stringify(z), JSON.stringify(heldZ));
+
+// An optional `null` member: written when set, left out when absent, as on main.
+interface Y {
+  tag: string;
+  a?: null;
+}
+const ySet: Y = { tag: "s", a: null };
+const yLeft: Y = { tag: "l" };
+const yCast = ({ tag: "v", a: null } as any) as Y;
+const yHeld: any = ySet;
+console.log(JSON.stringify(ySet), JSON.stringify(yLeft), JSON.stringify(yCast), JSON.stringify(yHeld));

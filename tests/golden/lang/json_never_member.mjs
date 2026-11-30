@@ -16,3 +16,9 @@ const rawZ = { tag: "z", v: null, n: undefined };
 const z = rawZ;
 const heldZ = z;
 console.log(JSON.stringify(z), JSON.stringify(heldZ));
+
+const ySet = { tag: "s", a: null };
+const yLeft = { tag: "l" };
+const yCast = { tag: "v", a: null };
+const yHeld = ySet;
+console.log(JSON.stringify(ySet), JSON.stringify(yLeft), JSON.stringify(yCast), JSON.stringify(yHeld));
