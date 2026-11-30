@@ -51,6 +51,16 @@ impl FnLower<'_, '_> {
         self.cx.ty(ty) == Ty::Ptr && self.cx.counted(t) && !self.cx.lock_counted(t)
     }
 
+    /// Is `ty` an object of a counted class outside the lock set (or an option of one), which
+    /// every holder counts as any object?
+    pub(super) fn outside_object(&mut self, ty: TyId) -> bool {
+        let t = match self.cx.kind(ty) {
+            TyKind::Option(e, _) => e,
+            _ => ty,
+        };
+        self.cx.is_class(t) && self.cx.ty(ty) == Ty::Ptr && self.callers_own_type(ty)
+    }
+
     /// Is `e`, in a `read` callback that code outside read mode calls, one of that code's own
     /// objects as a whole: a variable the callback captured from it (`caller_capture`) that
     /// nothing can assign during the reads, since it lives in no cell (`LocalDef::boxed`: any
