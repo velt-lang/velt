@@ -624,6 +624,23 @@ fn worker_0_woken_but_not_run_yet_counts_as_calm() {
 /// run yet, or one preempted before its next poll.
 const WAKE_HOLD: (&str, &str) = ("VELT_SCHED_HANDLE_PAUSE", "wake");
 
+/// [`worker_0s_lines_keep_their_order_while_it_turns_shared_and_lazy_again`] with worker 0 held,
+/// computing, for 200 ms as it takes on the shared mode a rescue gave it, once its queue is
+/// unlocked with `main` in it after its `await` ([`ADOPT_HOLD`]): the monitor takes it for stalled
+/// and moves `main` to a spare meanwhile, so `main` stores `GO` and the task prints its last line
+/// while worker 0 is held. What worker 0 printed while lazy (`main r moved`) is published before
+/// its queue opens (#4184): published after, it came out after `task r last`, and after
+/// `main r done` that `main` printed on the spare (every run; once in a few thousand on a loaded
+/// runner without the hold).
+#[test]
+fn worker_0s_lazy_lines_come_out_before_what_a_task_it_hands_on_prints() {
+    flip_rounds(&flip_output(TIMER_WAIT), 5, &[ADOPT_HOLD]);
+}
+
+/// `VELT_SCHED_HANDLE_PAUSE=adopt` (read only in counted runs, sched_debug.velt): worker 0 is held
+/// computing for 200 ms in sched_loop.velt `adopt`, after its queue's unlock.
+const ADOPT_HOLD: (&str, &str) = ("VELT_SCHED_HANDLE_PAUSE", "adopt");
+
 /// The `locks-on` of a run of five rounds whose pauses each wait for worker 0 to relax
 /// ([`FLIP_OUTPUT`], [`WOKEN_BY_SPARE`]): five, however long each step took. Worker 0 starts lazy
 /// and relaxes only out of the shared mode a rescue gave it, and the rescue of a lazy worker 0
