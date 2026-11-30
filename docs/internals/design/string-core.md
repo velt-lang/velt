@@ -24,18 +24,21 @@ changes what a program sees; each is measured against its base by cachegrind (ro
   (`strDataAddress`), and writes the inline and static forms (`strAsciiWords`,
   `strBorrowedWords`); the string hash is computed in Velt by std/lang/map/utf8_key.velt with the
   runtime's constants.
-- **Equality and hashing, `Number(s)`** (#3983, #4002) are std hooks once those land.
+- **Equality, hashing and well-formedness** (#3983), **`Number(s)`** (#4002) and **case mapping
+  past ASCII** (#4080) are std code.
+- **`u8[]` to strings and back** (#4072, step S1's first part): std/lang/bytes/utf8_text.velt;
+  `velt_rt_bytes_from_str` and `velt_rt_bytes_to_str` are gone.
 
 ## Steps
 
 | Step | Moves | Externs deleted | Rows |
 |---|---|---|---|
 | S0 | the runtime's position translation (str/crumbs.rs `unit_to_byte`, `byte_to_unit`, their tests); the table's layout and its free stay | none (no exports) | none: dead code |
-| S1 | `u8[]` and strings (bytes.rs, except what str/ needs) | `velt_rt_bytes_from_str`, `_to_str`, `_zeroed` | stdport bytes_utf8, utf8_decode, utf8_valid, base64, hex |
+| S1 | `u8[]` and strings (bytes.rs, except what str/ needs): the conversions went with #4072; left the zeroed buffer | `velt_rt_bytes_zeroed` | stdport bytes_utf8, utf8_decode, utf8_valid, base64, hex |
 | S2 | the builder (strbuf.rs) as std's StringBuilder's hooks | the `velt_rt_strbuf_*` (13; 11 once #3998 lands) | strings.velt, string_methods*, json rows, template rows of bench/typical, number text rows |
 | S3 | concat, append, join, `from_bool`, `own`, ordering (push.rs, join.rs, order.rs) | `velt_rt_str_concat`, `_append`, `_join`, `_from_bool`, `_own`, `_cmp` | strings.velt, string_methods*, sort rows, template rows |
 | S4 | the buffer (heap.rs, stats.rs, invariants.rs): alloc, retain, release, grow, the header move | `velt_rt_str_clone`, `_drop` | every row: clone and drop are the hottest calls; hello and medium build cost |
-| S5 | slices and characters (slice.rs, str_ops/slice.rs, case.rs), the table's free and the epoch (crumbs.rs, recent.rs) | `velt_rt_str_byte_slice`, `_from_char_code`, `_to_upper`, `_to_lower` | strings_utf16, string_methods_wide, split/trim rows, regex rows |
+| S5 | slices and characters (slice.rs, str_ops/slice.rs; case mapping went with #4080), the table's free and the epoch (crumbs.rs, recent.rs) | `velt_rt_str_byte_slice`, `_from_char_code` | strings_utf16, string_methods_wide, split/trim rows, regex rows |
 
 After S5 velt_rt has no string code, and velt_rt_wasm drops its `#[path]` copies of str/,
 strbuf.rs, bytes.rs and str_array.rs in the steps that delete them.
