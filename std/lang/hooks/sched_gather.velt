@@ -14,8 +14,13 @@
 //   worker with nothing to run. A busy worker takes its inbox with tasks queued, which ends the
 //   run, so a burst's spread stays (the hysteresis against offers).
 // - Worker 0 not loaded: fewer than `sp.BORROW_MIN` tasks queued (`E_QUEUED`, as borrowers read).
-// - A task that may move goes as it is; an anchored one only when it can carry its sleeps
-//   (sched_sleep_carry.velt); a pinned one, or one anchored for good, stays.
+// - Only an anchored task goes, and only when it can carry its sleeps (sched_sleep_carry.velt); a
+//   pinned one, or one anchored for good, stays. A task that may move stays too: a call from
+//   another worker's running task runs it in that worker's slot instead of waking its home, so it
+//   pays no wake-up per call; it reaches an inbox mostly when it is spawned or offered there. A
+//   fan-out's blocks are such tasks, one per idle worker each round: every take finds nothing
+//   else queued, and gathering them ran spectral-norm's main_mt on about two cores instead of
+//   six (#4090).
 
 import * as m from "./sched_mem";
 import * as mon from "./sched_monitor";
@@ -44,13 +49,12 @@ export function gathers(e: usize, g: usize): bool {
 
 /** Idle worker `e` hands task `k` (from its inbox) to worker 0 (`g`): whether it did. */
 export function give(e: usize, g: usize, k: usize): bool {
-  if (!t.movable(k)) {
-    if (!t.has(k, t.ANCHORED) || !t.carryable(k) || !sc.canCarry(e)) {
-      return false;
-    }
-    m.st(k + t.T_NEXT, 0);
-    sc.carry(e, k);
+  // Anchored (so not a task that may move), and able to carry its sleeps.
+  if (!t.has(k, t.ANCHORED) || !t.carryable(k) || !sc.canCarry(e)) {
+    return false;
   }
+  m.st(k + t.T_NEXT, 0);
+  sc.carry(e, k);
   m.st(k + t.T_HOME, g);
   m.pushStack(g + t.E_INBOX, k, t.T_NEXT);
   return true;

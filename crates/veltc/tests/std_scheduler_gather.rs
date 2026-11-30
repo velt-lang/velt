@@ -203,3 +203,89 @@ fn actors_a_burst_spread_come_back_to_worker_0() {
     }
     assert!(spread > 0, "no actor spread in any run");
 }
+
+/// A fan-out (spectral-norm's main_mt shape, #4090): every round spawns blocks of work that may
+/// move, from worker 0, and joins them. Each block reaches an idle worker's inbox alone, so after
+/// 16 such takes (a few rounds) the worker counts as idle; gather-back must leave such tasks where
+/// they are (only anchored ones go back), or worker 0 runs most later rounds' blocks itself.
+const FAN_OUT: &str = r#"import { currentWorker } from "velt/task";
+
+async function block(round: i64, i: i64): Promise<i64> {
+  let x = 0;
+  for (let j = 0; j < 200000; j++) {
+    x += (j + round + i) % 7;
+  }
+  return x < 0 ? -1 : currentWorker();
+}
+
+const ROUNDS = 60;
+const BLOCKS = 8;
+
+async function main() {
+  let away = 0;
+  for (let r = 0; r < ROUNDS; r++) {
+    const tasks: Promise<i64>[] = [];
+    for (let i = 0; i < BLOCKS; i++) {
+      tasks.push(spawn(block(r, i)));
+    }
+    const workers = await Promise.all(tasks);
+    // The last 20 rounds come after any run of idle takes could gather the blocks.
+    if (r >= ROUNDS - 20) {
+      for (const w of workers) {
+        if (w != 0) {
+          away++;
+        }
+      }
+    }
+  }
+  console.log(`away ${away}`);
+}
+"#;
+
+#[test]
+fn a_fan_out_s_blocks_stay_spread_over_the_workers() {
+    if !has_threads() {
+        return;
+    }
+    runtime_support::build_native_runtime(manifest());
+    let dir = test_dir::TestDir::new();
+    let file = dir.path().join("fan_out.velt");
+    std::fs::write(&file, FAN_OUT).unwrap();
+    let exe = dir.path().join(format!(
+        "fan_out{}",
+        if cfg!(windows) { ".exe" } else { "" }
+    ));
+    let o = command(env!("CARGO_BIN_EXE_velt"))
+        .arg("build")
+        .arg(&file)
+        .arg("-o")
+        .arg(&exe)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    // 160 blocks in the last 20 rounds, 3 of 4 workers away from worker 0. Measured on a quiet
+    // machine and at load 25, debug build: 86-101 run away with gather-back leaving them, 26-74
+    // when it hands them back (more under load: busy takes end idle runs). Most runs, not all,
+    // must show the spread.
+    let mut spread = 0;
+    let mut seen = Vec::new();
+    for _ in 0..6 {
+        let (code, out) = run(&exe, &[("VELT_THREADS", "4")]);
+        assert_eq!(code, Some(0), "{out}");
+        assert!(balanced(&out), "blocks not balanced: {out}");
+        let away: u32 = out
+            .lines()
+            .find_map(|l| l.strip_prefix("away "))
+            .and_then(|n| n.trim().parse().ok())
+            .unwrap_or_else(|| panic!("no away line: {out}"));
+        seen.push(away);
+        if away >= 80 {
+            spread += 1;
+        }
+    }
+    assert!(
+        spread >= 4,
+        "the blocks went back to worker 0: away {seen:?} of 160"
+    );
+}
