@@ -342,8 +342,9 @@ with_stdout_hooks! {
     sched_export_exit => lang_hooks_sched, "schedExportExit", sig(() -> void), lowered;
     /// `velt_rt_block_on`'s job: `(poll, state)`.
     sched_block_on => lang_hooks_sched, "schedBlockOn", sig((usize, usize, u64) -> void), lowered;
-    /// `velt_rt_spawn`'s: `(poll, drop, state, size, align, result_size, result_drop)`, the handle.
-    sched_spawn => lang_hooks_sched_spawn, "schedSpawn", sig((usize, usize, usize, u64, u64, u64, usize, usize) -> usize), lowered;
+    /// `velt_rt_spawn`'s: `(poll, drop, state, size, align, result_size, result_drop, transfer)`,
+    /// then whether the result is a `Result` (the root can reject); the handle.
+    sched_spawn => lang_hooks_sched_spawn, "schedSpawn", sig((usize, usize, usize, u64, u64, u64, usize, usize, bool) -> usize), lowered;
     // The yields' rows: yield_hooks.rs.
     /// The end of `velt_main` with its exit code (0: the tasks left run).
     sched_finish => lang_hooks_sched, "schedFinish", sig((i32) -> void), lowered;
@@ -397,9 +398,10 @@ with_stdout_hooks! {
     sched_keep_alive_release => lang_hooks_sched, "schedKeepAliveRelease", sig(() -> void), lowered;
     sched_unref_due => lang_hooks_sched, "schedUnrefDue", sig(() -> usize), lowered;
     sched_tla_at => lang_hooks_sched, "schedTlaAt", sig((&string) -> void), lowered;
-    /// `velt_rt_spawn_fut`'s: `(f, result_size, result_drop)`, the handle; then
+    /// `velt_rt_spawn_fut`'s: `(f, result_size, result_drop)`, then whether the result is a
+    /// `Result` (the root can reject), the handle; then
     /// `velt_rt_spawn_target`'s (`(worker)`: the next spawn is pinned to that worker).
-    sched_spawn_fut => lang_hooks_sched_spawn, "schedSpawnFut", sig((usize, u64, usize) -> usize), lowered;
+    sched_spawn_fut => lang_hooks_sched_spawn, "schedSpawnFut", sig((usize, u64, usize, bool) -> usize), lowered;
     sched_pinned => lang_hooks_sched, "schedPinned", sig((i64) -> void), lowered;
     /// `velt_rt_sleep`'s: `(ms)`, a heap future; then the Node timer order's `velt_rt_timer_new`,
     /// `_turn`, `_again`, `_clear`, `_free`, then `velt_rt_uncaught_now`.

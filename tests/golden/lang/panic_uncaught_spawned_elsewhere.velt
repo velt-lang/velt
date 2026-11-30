@@ -1,0 +1,21 @@
+// check: also with VELT_THREADS=4
+// An error a spawned task threw on another worker than its joiner's, rethrown by `await` and
+// escaping `main`, reports where the task threw it, not the `await` (#4128): `main` keeps its
+// worker busy until the task is done, so the task runs on another one when there is one.
+class Overheated extends Error {}
+
+async function measure(limit: i64): Promise<i64> {
+  await yieldNow();
+  if (limit > 100) {
+    throw new Overheated(`over ${limit}`);
+  }
+  return limit;
+}
+
+async function main() {
+  const hot = spawn(measure(150));
+  const start = performance.now();
+  while (performance.now() - start < 200) {}
+  console.log("awaiting");
+  console.log(await hot);
+}
