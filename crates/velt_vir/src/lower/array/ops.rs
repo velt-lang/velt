@@ -576,56 +576,6 @@ impl FnLower<'_, '_> {
         self.array_value(ty, Operand::Copy(Place::local(data)), cint(0, Ty::U64), cap)
     }
 
-    /// `arrayZeroed<T>(n)`: as [`Self::with_capacity`] of `n`, with every element 0 and the length
-    /// `n`. The buffer is std's zeroed allocation in a build with std's heap hooks (the lowered
-    /// hook `heapAllocZeroed`: mimalloc's `mi_zalloc`, whose fresh pages are already zero and
-    /// stay untouched until written), else the runtime's allocation and a memset, so the debug
-    /// allocator checks and counts it as any block.
-    pub(in crate::lower) fn zeroed(&mut self, n: Operand, ty: TyId) -> Operand {
-        let ty = self.sub(ty);
-        let elem = self.elem_ty(ty);
-        let data = self.temp(Ty::Ptr);
-        self.assign(Place::local(data), Rvalue::Use(cint(0, Ty::Ptr)));
-        let (stride, align) = self.stride(elem);
-        let limit = cint(i128::from(max_elems(stride)), Ty::U64);
-        let less = self.rvalue_temp(
-            Ty::U64,
-            Rvalue::Binary(BinOp::Sub, n.clone(), cint(1, Ty::U64)),
-        );
-        let fits = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, less, limit));
-        let (alloc_bb, other, join) = (self.new_block(), self.new_block(), self.new_block());
-        self.branch(fits, alloc_bb, other);
-        self.switch_to(other);
-        let empty = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(BinOp::Eq, n.clone(), cint(0, Ty::U64)),
-        );
-        let over = self.new_block();
-        self.branch(empty, join, over);
-        self.switch_to(over);
-        let f = self.cx.func(Work::ArrayTooLong);
-        self.call(vir::Callee::Func(f), vec![], None, false);
-        self.terminate(vir::Terminator::Unreachable);
-        self.switch_to(alloc_bb);
-        let size = self.rvalue_temp(
-            Ty::U64,
-            Rvalue::Binary(BinOp::Mul, n.clone(), cint(stride as i128, Ty::U64)),
-        );
-        let p = if self.cx.heap_hooks {
-            let def = self.cx.std_hook(velt_common::std_hook!(heap_alloc_zeroed));
-            let at = self.call_std_hook(def, vec![], vec![size, cint(align as i128, Ty::U64)]);
-            self.cast_to(at, Ty::U64, Ty::Ptr)
-        } else {
-            let p = self.alloc_elems(n.clone(), elem);
-            self.mem_set(p.clone(), cint(0, Ty::U8), size);
-            p
-        };
-        self.assign(Place::local(data), Rvalue::Use(p));
-        self.goto(join);
-        self.switch_to(join);
-        self.array_value(ty, Operand::Copy(Place::local(data)), n.clone(), n)
-    }
-
     fn push(&mut self, arr: &Place, elem: TyId, x: &hir::Expr) -> Operand {
         let v = self.consume(x);
         self.push_value(arr, elem, v);
