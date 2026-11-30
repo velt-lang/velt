@@ -189,6 +189,9 @@ function equalByName(a: any, b: any, deep: bool): bool {
   if (m < 0) {
     return false;
   }
+  // `b`'s entry of each name: tried at the same index first, so entries in one order cost one
+  // read each; else found by a scan of a small `b`, or in an index of a large one, made once.
+  let index: Map<string, i64> | null = null;
   let live: i64 = 0;
   for (let i: i64 = 0; i < n; i++) {
     const name = anyReflectName(a, i);
@@ -197,11 +200,23 @@ function equalByName(a: any, b: any, deep: bool): bool {
       continue;
     }
     live += 1;
-    let j: i64 = 0;
-    while (j < m && anyReflectName(b, j) != name) {
-      j += 1;
+    let j: i64 = -1;
+    if (i < m && anyReflectName(b, i) == name) {
+      j = i;
+    } else if (m <= NAME_SCAN) {
+      for (let k: i64 = 0; k < m; k++) {
+        if (anyReflectName(b, k) == name) {
+          j = k;
+          break;
+        }
+      }
+    } else {
+      if (index == null) {
+        index = namesOf(b, m);
+      }
+      j = index.get(name) ?? -1;
     }
-    if (j == m || !equalDynamic(value, anyReflectValue(b, j), deep)) {
+    if (j < 0 || !equalDynamic(value, anyReflectValue(b, j), deep)) {
       return false;
     }
   }
@@ -212,6 +227,21 @@ function equalByName(a: any, b: any, deep: bool): bool {
     }
   }
   return live == liveB;
+}
+
+/** Up to how many entries `equalByName` scans for a name out of place, past which it indexes. */
+const NAME_SCAN: i64 = 32;
+
+/** The index of each name of `v`'s `m` entries, deleted ones left out. */
+function namesOf(v: any, m: i64): Map<string, i64> {
+  const out = new Map<string, i64>();
+  for (let j: i64 = 0; j < m; j++) {
+    const name = anyReflectName(v, j);
+    if (!deleted(name, anyReflectValue(v, j))) {
+      out.set(name, j);
+    }
+  }
+  return out;
 }
 
 /** Is an entry listed as `name` holding `value` a deleted entry of a `Map` or a `Record`? */

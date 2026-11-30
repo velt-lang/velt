@@ -151,3 +151,22 @@ line("any keys", [
   deepEqual(sm2, sm4),
   deepEqual([k1, sm1], [k2, sm2]),
 ]);
+
+const big1 = {};
+const big2 = {};
+const big3 = {};
+const bm1 = new Map();
+const bm2 = new Map();
+for (let i = 0; i < 40; i++) {
+  big1["k" + String(i)] = i;
+  big2["k" + String(39 - i)] = 39 - i;
+  big3["k" + String(39 - i)] = i == 5 ? 0 : 39 - i;
+  bm1.set("k" + String(i), i);
+  bm2.set("k" + String(39 - i), 39 - i);
+}
+const bg1 = big1;
+const bg2 = big2;
+const bg3 = big3;
+const bma = bm1;
+const bmb = bm2;
+line("any large", [deepEqual(bg1, bg2), deepEqual(bg1, bg3), deepEqual(bma, bmb)]);
