@@ -55,7 +55,8 @@ pub(super) fn build(
     cpu: Option<&str>,
 ) -> Result<Built, String> {
     let wasm = velt_codegen_llvm::is_wasm(target);
-    let hooks: Vec<usize> = prebuilt::of_object(module_entry, wasm)
+    let host = super::prebuilt::js_host(target);
+    let hooks: Vec<usize> = prebuilt::of_object(module_entry, wasm, host)
         .map(|(i, _)| i)
         .collect();
     if hooks.is_empty() {
@@ -111,7 +112,11 @@ pub(super) fn build(
     drop(hir);
     program.files.clear();
     program.funcs.iter_mut().for_each(|f| f.locs.clear());
-    let entries = entry_points(&mut program, &hooks)?;
+    let entries = entry_points(
+        &mut program,
+        &hooks,
+        prebuilt::kept_exports(module_entry, host),
+    )?;
     import_process_statics(&mut program);
     velt_opt::optimize(&mut program, velt_opt::OptLevel::Speed);
     // The entry stays declared (`dead_funcs` drops a declaration nothing calls).
@@ -224,8 +229,13 @@ fn root_source(hooks: &[usize], facts: &[&str]) -> Result<String, String> {
 }
 
 /// Make each hook of `hooks` an exported entry point under its symbol, and every other function
-/// internal (the root's `main` with them, which nothing calls then): their `entry` lines.
-fn entry_points(program: &mut vir::Program, hooks: &[usize]) -> Result<Vec<String>, String> {
+/// internal (the root's `main` with them, which nothing calls then) but the C functions of
+/// `kept` (`prebuilt::kept_exports`, which a JS host's glue calls): their `entry` lines.
+fn entry_points(
+    program: &mut vir::Program,
+    hooks: &[usize],
+    kept: &[&str],
+) -> Result<Vec<String>, String> {
     let mut entries = vec![];
     let mut is_entry = vec![false; program.funcs.len()];
     for &i in hooks {
@@ -256,7 +266,7 @@ fn entry_points(program: &mut vir::Program, hooks: &[usize]) -> Result<Vec<Strin
         is_entry[at] = true;
     }
     for (f, entry) in program.funcs.iter_mut().zip(is_entry) {
-        if !entry && f.linkage == Linkage::Export {
+        if !entry && f.linkage == Linkage::Export && !kept.contains(&f.symbol.as_str()) {
             f.linkage = Linkage::Internal;
         }
     }
