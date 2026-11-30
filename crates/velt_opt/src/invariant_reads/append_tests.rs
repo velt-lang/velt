@@ -221,3 +221,124 @@ fn an_append_given_an_address_the_loop_makes_takes_nothing_out() {
     );
     assert!(!run(&aggs, &kinds, &mut p.funcs[1]));
 }
+
+/// `main(n, m)`: a local array header `h` (`p = &h`) and `for k < n { for i < m { s += (*p).len;
+/// if i % 2 == 0 { append(p) } (padding) } s += (*p).len }`: the outer loop reads the length the
+/// inner loop's appends change. The inner loop is larger than `append_versions::MAX_COPY_LOOP`.
+fn nested_appending_loop() -> Program {
+    let mut pb = ProgramBuilder::new();
+    let u = Ty::U64;
+    let hdr = pb.agg(
+        velt_vir::ARRAY_AGG_NAME,
+        24,
+        8,
+        &[(Ty::Ptr, 0), (u, 8), (u, 16)],
+    );
+    let len = |l: Local| Place {
+        local: l,
+        proj: vec![Proj::Deref(Ty::Agg(hdr)), Proj::Field(1)],
+    };
+    let sym = format!("{}t", velt_vir::ARRAY_APPEND_PREFIX);
+    let mut fb = FuncBuilder::internal(&sym, &[Ty::Ptr], Ty::Unit);
+    let a = fb.param(0);
+    let b = fb.block();
+    let bump = bin(BinOp::Add, copy_place(len(a)), int(1, u));
+    fb.push(b, Stmt::Assign(len(a), bump));
+    fb.ret(b, Operand::Const(Const::Unit, Ty::Unit));
+    let append = pb.add(fb.finish());
+    let mut fb = FuncBuilder::export("main", &[u, u], u);
+    let (n, m) = (fb.param(0), fb.param(1));
+    let h = fb.local(Ty::Agg(hdr));
+    let p = fb.local(Ty::Ptr);
+    let [k, i, s, l, r] = [(); 5].map(|_| fb.local(u));
+    let c = fb.local(Ty::Bool);
+    let [b0, oh, ob, ih, ib, app, il, ol, exit] = [(); 9].map(|_| fb.block());
+    let zero = |t| Operand::Const(Const::Int(0), t);
+    let three = Operand::Const(Const::Int(3), u);
+    fb.assign(
+        b0,
+        h,
+        Rvalue::Aggregate(hdr, vec![zero(Ty::Ptr), three, zero(u)]),
+    );
+    fb.assign(b0, p, Rvalue::AddrOf(Place::local(h)));
+    fb.assign(b0, k, Rvalue::Use(zero(u)));
+    fb.assign(b0, s, Rvalue::Use(zero(u)));
+    fb.goto(b0, oh);
+    // The outer loop.
+    fb.assign(oh, c, bin(BinOp::Lt, copy_local(k), copy_local(n)));
+    fb.branch(oh, c, ob, exit);
+    fb.assign(ob, i, Rvalue::Use(zero(u)));
+    fb.goto(ob, ih);
+    // The inner loop, padded past a copy loop's size.
+    fb.assign(ih, c, bin(BinOp::Lt, copy_local(i), copy_local(m)));
+    fb.branch(ih, c, ib, ol);
+    let mut at = ib;
+    for _ in 0..crate::append_versions::MAX_COPY_LOOP {
+        let next = fb.block();
+        fb.goto(at, next);
+        at = next;
+    }
+    // As a bounds check would, the inner loop reads the length too.
+    fb.assign(at, l, Rvalue::Use(copy_place(len(p))));
+    fb.assign(at, s, bin(BinOp::Add, copy_local(s), copy_local(l)));
+    fb.assign(at, r, bin(BinOp::Rem, copy_local(i), int(2, u)));
+    fb.assign(at, c, bin(BinOp::Eq, copy_local(r), zero(u)));
+    fb.branch(at, c, app, il);
+    let after = fb.call(app, Callee::Func(append), vec![copy_local(p)], None);
+    fb.goto(after, il);
+    fb.assign(il, i, bin(BinOp::Add, copy_local(i), int(1, u)));
+    fb.goto(il, ih);
+    // After the inner loop: the outer loop reads the length.
+    fb.assign(ol, l, Rvalue::Use(copy_place(len(p))));
+    fb.assign(ol, s, bin(BinOp::Add, copy_local(s), copy_local(l)));
+    fb.assign(ol, k, bin(BinOp::Add, copy_local(k), int(1, u)));
+    fb.goto(ol, oh);
+    fb.ret(exit, copy_local(s));
+    pb.add(fb.finish());
+    pb.finish()
+}
+
+#[test]
+fn an_outer_loop_reads_again_what_an_inner_loop_appends() {
+    // The outer loop's length read leaves it; the inner loop's appends make it again, so each
+    // run of the outer loop sees the length the appends left.
+    let before = nested_appending_loop();
+    let appends: Vec<bool> = before.funcs.iter().map(crate::inline::is_append).collect();
+    let run_it = |p: &Program, n: u64, m: u64| {
+        Interp::new(p, RecordingHost::default()).call_symbol("main", &[n, m])
+    };
+    let mut after = before.clone();
+    let (aggs, externs) = (after.aggs.clone(), after.externs.clone());
+    let kinds = Kinds::of(&aggs, &externs).with_appends(appends);
+    assert!(run(&aggs, &kinds, &mut after.funcs[1]));
+    assert_valid(&after);
+    // n = 1, m = 3: reads 3, append, 4, 4, append, then 5 after the inner loop.
+    assert_eq!(run_it(&before, 1, 3), Ok(3 + 4 + 4 + 5));
+    for (n, m) in [(0, 1), (1, 0), (2, 4), (3, 5), (5, 1), (4, 9)] {
+        assert_eq!(
+            run_it(&after, n, m),
+            run_it(&before, n, m),
+            "n = {n}, m = {m}"
+        );
+    }
+    // No read of the length is left in the outer loop's own blocks: it is in front of the loop
+    // and after the append.
+    let f = &after.funcs[1];
+    let preds = predecessors(f);
+    let doms = Dominators::new(f, &preds);
+    let loops = natural_loops(f, &preds, &doms).expect("reducible");
+    let outer = loops.iter().max_by_key(|lp| lp.size).expect("two loops");
+    let inner = loops.iter().min_by_key(|lp| lp.size).expect("two loops");
+    let reads_len = |b: &velt_vir::vir::BasicBlock| b.stmts.iter().any(derefs_in);
+    let outer_only = (0..f.blocks.len()).filter(|&b| outer.body[b] && !inner.body[b]);
+    let after_append = |b: usize| {
+        (f.blocks.iter())
+            .any(|x| matches!(&x.term, Terminator::Call { next, .. } if next.0 as usize == b))
+    };
+    for b in outer_only {
+        assert!(
+            !reads_len(&f.blocks[b]) || after_append(b),
+            "bb{b} reads the length in the loop"
+        );
+    }
+}
