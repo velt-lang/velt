@@ -565,7 +565,8 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             t.time("null_exits", || null_exits::run(program));
         }
     }
-    t.time("heap_calls", || heap_calls::run(program));
+    let speed = matches!(level, OptLevel::Speed);
+    t.time("heap_calls", || heap_calls::run(program, speed));
     t.time("dead_funcs", || dead_funcs::run(program));
 }
 
