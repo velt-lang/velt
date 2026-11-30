@@ -200,8 +200,10 @@ fn the_hooks_allocate_grow_and_free() {
 
 /// `main` built for release stops with exit code 101 and `message` on stderr.
 /// `body` between two lines of output stops the program with `message`. The line after it prints
-/// the last block the probe made: the block is used, so LLVM keeps its allocation (an allocation
-/// nothing uses is deleted with its out-of-memory check, as for the runtime's functions).
+/// the last block the probe made, so the block is used. Only a direct `heapRealloc` needs that: a
+/// `realloc` whose result nothing uses is deleted with its out-of-memory check, while an `alloc`
+/// of more than 1 MiB is out of line and stays (std/lang/hooks/heap.velt `allocLarge`). Generated
+/// code grows arrays through the realloc wrapper, which returns the block.
 fn stops(dir: &test_dir::TestDir, name: &str, body: &str, message: &str) {
     let main = format!(
         "import {{ alloc, caught, free, last, realloc }} from \"velt/zz_probe\";\n\
@@ -355,9 +357,11 @@ fn release_builds_call_the_hooks_and_debug_builds_the_runtime() {
     }
 }
 
-/// The wrappers are the runtime's allocator to LLVM (rt_abi.md "Memory"): their definitions
-/// carry `velt_rt_alloc`'s and `velt_rt_realloc`'s attributes, and stay out of line, so a loop
-/// that grows an array sees the same call as with the runtime's.
+/// The wrappers stay out of line and carry the runtime allocator's memory effects (rt_abi.md
+/// "Memory"), so a loop that grows an array sees the same call as with the runtime's:
+/// `velt_rt_realloc`'s attributes on the realloc wrapper; on the alloc wrapper the `noalias`
+/// result, `allocsize` and the memory effects, but no `allockind` nor family, so its call stays
+/// when nothing frees the block (velt_codegen_llvm `Allocator`).
 #[test]
 fn the_wrappers_carry_the_runtime_allocators_attributes() {
     let dir = test_dir::TestDir::new();
@@ -378,7 +382,7 @@ fn the_wrappers_carry_the_runtime_allocators_attributes() {
     };
     let alloc = define("velt.heap.alloc");
     assert!(alloc.contains(" noalias noundef ptr "), "{alloc}");
-    assert!(alloc.contains("i64 noundef allocalign"), "{alloc}");
+    assert!(!alloc.contains("allocalign"), "{alloc}");
     let realloc = define("velt.heap.realloc");
     assert!(realloc.contains(" noalias noundef ptr "), "{realloc}");
     assert!(realloc.contains("ptr noundef allocptr"), "{realloc}");
@@ -391,9 +395,10 @@ fn the_wrappers_carry_the_runtime_allocators_attributes() {
     };
     let alloc_groups = attrs(alloc);
     assert!(alloc_groups.contains("noinline"), "{alloc_groups}");
-    assert!(alloc_groups.contains("allockind(\"alloc,uninitialized,aligned\")"));
-    assert!(alloc_groups.contains("allocsize(0)"));
-    assert!(alloc_groups.contains("\"alloc-family\"=\"velt_rt_alloc\""));
+    assert!(!alloc_groups.contains("allockind"), "{alloc_groups}");
+    assert!(alloc_groups.contains("allocsize(0)"), "{alloc_groups}");
+    assert!(alloc_groups.contains("memory(inaccessiblemem: readwrite)"));
+    assert!(!alloc_groups.contains("alloc-family"), "{alloc_groups}");
     let realloc_groups = attrs(realloc);
     assert!(realloc_groups.contains("noinline"), "{realloc_groups}");
     assert!(realloc_groups.contains("allockind(\"realloc,aligned\")"));
