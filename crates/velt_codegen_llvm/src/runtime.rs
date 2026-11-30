@@ -221,8 +221,9 @@ pub(crate) use velt_vir::math::{effects, Effects};
 /// call mimalloc (or the Rust global allocator) and abort on failure. So do velt_opt's wrappers
 /// of std's hooks (`velt.heap.alloc`, `velt.heap.realloc`: std/lang/hooks/heap.velt), which a
 /// release build calls in their place for an allocation of a run-time size and for growth: their
-/// definitions get the same attributes, and they stay out of line (`noinline`), so a loop that
-/// grows an array sees the same call as with the runtime's functions.
+/// definitions get the same attributes, but for the alloc wrapper's `allockind` and family (below),
+/// and they stay out of line (`noinline`), so a loop that grows an array sees the same call as with
+/// the runtime's functions.
 ///
 /// mimalloc's own functions, which a release build's generated code calls through std's hooks
 /// (std/lang/hooks/heap.velt, #2196), get the same attributes, `allockind` included, so an
@@ -231,9 +232,12 @@ pub(crate) use velt_vir::math::{effects, Effects};
 /// right for a request that can't fail: one larger than memory must stop the program whether or
 /// not its block is used (tests/golden/lang/array_alloc_past_memory.velt). So a size that can
 /// fail goes through a call LLVM can't delete:
-/// - A run-time size goes through the wrapper, and mimalloc's functions are of another family
-///   (`"mimalloc"`): the wrapper's block, freed by `mi_free`, is not a pair to delete, as before
-///   mimalloc's functions were allocators.
+/// - A run-time size goes through the alloc wrapper, which is no allocator to LLVM: the
+///   `noalias` result, `allocsize` and the memory effects, but no `allockind` and no family, so
+///   its call stays even when nothing frees the block (the program exits first:
+///   tests/golden/lang/array_alloc_runtime_exit_past_memory.velt). mimalloc's functions are of
+///   another family (`"mimalloc"`) than the realloc wrapper's, so a block it grew, freed by
+///   `mi_free`, is not a pair to delete either.
 /// - `heapAlloc` sends a constant size above its bound to a function of its own, out of line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Allocator {
@@ -243,6 +247,9 @@ pub(crate) enum Allocator {
     Realloc,
     /// `velt_rt_free(p: ptr, size: u64, align: u64)`
     Free,
+    /// velt_opt's `velt.heap.alloc(size: u64, align: u64) -> ptr`: not an allocator to LLVM
+    /// (the type's docs).
+    AllocWrapper,
     /// `mi_malloc(size) -> ptr`
     MiMalloc,
     /// `mi_malloc_aligned(size, alignment) -> ptr`
@@ -271,7 +278,8 @@ impl Allocator {
         let (kind, want_params, want_ret): (_, &[Ty], _) = match symbol {
             // velt_opt's wrappers of std's hooks are these functions where a release build
             // allocates through mimalloc (velt_opt's heap_calls), with the same contract.
-            "velt_rt_alloc" | velt_vir::heap::ALLOC_WRAPPER => (Allocator::Alloc, &[U64, U64], Ptr),
+            "velt_rt_alloc" => (Allocator::Alloc, &[U64, U64], Ptr),
+            velt_vir::heap::ALLOC_WRAPPER => (Allocator::AllocWrapper, &[U64, U64], Ptr),
             "velt_rt_realloc" | velt_vir::heap::REALLOC_WRAPPER => {
                 (Allocator::Realloc, &[Ptr, U64, U64, U64], Ptr)
             }
@@ -289,7 +297,7 @@ impl Allocator {
     /// Attributes of the returned pointer (`noalias`: fresh memory, like `malloc`).
     pub(crate) fn return_attrs(self) -> &'static str {
         match self {
-            Allocator::Alloc | Allocator::Realloc => "noalias noundef ",
+            Allocator::Alloc | Allocator::Realloc | Allocator::AllocWrapper => "noalias noundef ",
             // As clang declares `malloc`: null on failure, else a fresh block.
             Allocator::MiMalloc
             | Allocator::MiMallocAligned
@@ -318,6 +326,11 @@ impl Allocator {
     /// ones LLVM gives libc `malloc` / `realloc` / `free`.
     pub(crate) fn function_attrs(self) -> String {
         let (kind, rest) = match self {
+            // The memory effects, without `allockind`: a call whose block nothing frees (the
+            // program exits first) must not be deleted with its out-of-memory stop.
+            Allocator::AllocWrapper => {
+                return "nounwind allocsize(0) memory(inaccessiblemem: readwrite)".to_string()
+            }
             Allocator::Alloc => (
                 "alloc,uninitialized,aligned",
                 "allocsize(0) memory(inaccessiblemem: readwrite)",
@@ -405,6 +418,15 @@ mod tests {
         assert!(attrs.contains(MI_FAMILY), "{attrs}");
         // Not the wrappers' family: a wrapper's block freed by `mi_free` is not a pair.
         assert!(!attrs.contains(ALLOC_FAMILY), "{attrs}");
+        // The alloc wrapper keeps the memory effects, not `allockind` (the type's docs).
+        let wrapper = Allocator::of(velt_vir::heap::ALLOC_WRAPPER, &[Ty::U64, Ty::U64], Ty::Ptr);
+        assert_eq!(wrapper, Some(Allocator::AllocWrapper));
+        let w = Allocator::AllocWrapper.function_attrs();
+        assert!(w.contains("memory(inaccessiblemem: readwrite)"), "{w}");
+        assert!(
+            !w.contains("allockind") && !w.contains("alloc-family"),
+            "{w}"
+        );
         let free = Allocator::MiFree.function_attrs();
         assert!(free.contains("allockind(\"free\")"), "{free}");
         assert_eq!(
