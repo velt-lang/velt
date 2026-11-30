@@ -63,10 +63,11 @@ const HOLDER: u32 = 0xff00;
 const EPOCH: u32 = 0xffff0000;
 
 /**
- * `E_TURN` of a marked run (until its end counts, at its worker's next run or boundary), and of a
- * run of a task a yield queued (`YRUN`: a later turn than any flip it sees, unless it lists a
- * rejection itself). A gate there is odd, and 0 is a run begun before its worker acknowledged the
- * flip (or with no decision waiting).
+ * `E_TURN`, below `GATE_STEP`: 0, a run begun before its worker acknowledged the flip, or a task's
+ * state it was queued in, stored as its run began with no decision waiting (`running`). Either is
+ * old for a flip during it, unless a yield queued the task (`S_YIELD` set: `YRUN`, a later turn
+ * than any flip it sees, unless it lists a rejection itself). A marked run is `OLD` (until its end
+ * counts, at its worker's next run or boundary); a new turn's run, the gate it began at.
  */
 const OLD: usize = 2;
 const YRUN: usize = S_YIELD as usize;
@@ -80,10 +81,18 @@ const LOOKING: usize = 6;
 const CARRY: usize = 0x8000000000000000;
 
 /**
- * The gate: the flips made, times two, plus one while a decision waits. Changed under the list's
- * lock (sched_node_handed.velt), so no value comes twice.
+ * The gate: the flips made, times `GATE_STEP`, plus one while a decision waits. Changed under the
+ * list's lock (sched_node_handed.velt), so no value comes twice; above every value `E_TURN` holds
+ * otherwise.
  */
 const GATE = new Atomic<u64>(0);
+const GATE_STEP: usize = 256;
+
+/** Does `E_TURN` value `at` (not `OLD`, below `GATE_STEP`) say a yield queued the run's task? */
+@inline("always")
+function yieldRun(at: usize): bool {
+  return at < GATE_STEP && (at & YRUN) !== 0;
+}
 
 /** Does a decision wait (one load)? */
 @inline("always")
@@ -106,28 +115,32 @@ function bump(w: usize, at: usize): void {
 /** Is the run worker `w` is in (or its code between runs) the old turns' work at gate `g`? */
 function runOld(w: usize, g: usize): bool {
   const at = m.ld(w + t.E_TURN);
-  if (at === YRUN) {
-    return false;
+  if (at === OLD) {
+    return true;
   }
-  if (at === 0 || at === LOOKING) {
-    // Begun with no decision waiting, so before this flip (a worker acknowledges between runs
-    // only); or between runs, old until the worker acknowledged.
-    return m.ld(w + t.E_TURN_ACK) !== g;
+  if (at < GATE_STEP) {
+    // A yield queued its task: a later turn. Else begun with no decision waiting, so before this
+    // flip (a worker acknowledges between runs only); or between runs, old until the worker
+    // acknowledged.
+    return (at & YRUN) === 0 && m.ld(w + t.E_TURN_ACK) !== g;
   }
-  // Marked (`OLD`), or a new turn's at an earlier gate.
+  // A new turn's at an earlier gate.
   return at !== g;
 }
 
 /** Task `k` was just spawned on this thread (`w`: its worker, 0 off the workers). */
 @inline("always")
 export function spawned(w: usize, k: usize): void {
-  if (stdUsed("handedRejections") && waiting() && w !== 0) {
+  if (stdUsed("handedRejections") && waiting()) {
     spawnedSlow(w, k);
   }
 }
 
 @noInline
 function spawnedSlow(w: usize, k: usize): void {
+  if (w === 0) {
+    return;
+  }
   const g = gate();
   m.st(w + t.E_TURN_SEEN, g);
   if (runOld(w, g)) {
@@ -274,17 +287,20 @@ function mark(w: usize, k: usize): void {
 /**
  * A run of task `k` starts on worker `w` (sched_run.velt `run`), its state changed to `RUNNING`
  * from `was` by a swap (a wake can no longer clear `S_YIELD`): before its `E_CURRENT` (a release),
- * which the decision reads first (`inLaterTurn`). Whether the caller tries a decision: this
- * worker acknowledged a flip, or a marked run before ended.
+ * which the decision reads first (`inLaterTurn`); `mode`: its `E_MODE`. Whether the caller tries a
+ * decision: this worker acknowledged a flip, or a marked run before ended.
  */
 @inline("always")
-export function running(w: usize, k: usize, was: u32): bool {
+export function running(w: usize, k: usize, was: u32, mode: u32): bool {
   if (waiting()) {
     return runningSlow(w, k, was);
   }
-  // A run begun with no decision waiting is old for a flip during it (0), unless a yield queued
-  // its task (`YRUN` is `S_YIELD`).
-  m.st(w + t.E_TURN, (was & S_YIELD) as usize);
+  if (mode !== 0) {
+    // A run begun with no decision waiting is old for a flip during it, unless a yield queued its
+    // task: its state, `S_YIELD` and all. (The only thread at the executor, mode 0, is in no
+    // other worker's decision, and a flip during its run is that run's listing, `listed`.)
+    m.st(w + t.E_TURN, was as usize);
+  }
   return false;
 }
 
@@ -339,7 +355,7 @@ export function waits(): bool {
  */
 export function listed(): void {
   const w = t.here();
-  if (w !== 0 && m.ld(w + t.E_TURN) === YRUN) {
+  if (w !== 0 && yieldRun(m.ld(w + t.E_TURN))) {
     m.st(w + t.E_TURN, 0);
   }
 }
@@ -381,7 +397,7 @@ function inLaterTurn(w: usize): bool {
   }
   const cur = m.load(w + t.E_CURRENT);
   const at = m.load(w + t.E_TURN);
-  return cur !== 0 ? at === YRUN : at === LOOKING;
+  return cur !== 0 ? yieldRun(at) : at === LOOKING;
 }
 
 
@@ -517,7 +533,7 @@ function holder(w: usize): u32 {
 
 /** With debug counters on: task `k`, at gate `g`, is held by worker `w`. */
 function stamp(k: usize, g: usize, w: usize): void {
-  const s = ((((g >> 1) & 0xffff) << 16) as u32) | holder(w);
+  const s = ((((g / GATE_STEP) & 0xffff) << 16) as u32) | holder(w);
   let old = m.load32(k + t.T_SKIPPED);
   while (true) {
     const was = m.cas32(k + t.T_SKIPPED, old, (old & ~(EPOCH | HOLDER)) | s);
@@ -538,7 +554,7 @@ function checkStamp(w: usize, k: usize, g: usize): void {
   if ((s & HOLDER) === 0) {
     return;
   }
-  if ((s & EPOCH) === ((((g >> 1) & 0xffff) << 16) as u32) && (s & HOLDER) !== holder(w)) {
+  if ((s & EPOCH) === ((((g / GATE_STEP) & 0xffff) << 16) as u32) && (s & HOLDER) !== holder(w)) {
     panic("ICE: a task moved between workers without sched_turn_work.velt `carried`");
   }
   m.and32(k + t.T_SKIPPED, ~HOLDER);
@@ -552,7 +568,7 @@ function checkStamp(w: usize, k: usize, g: usize): void {
 export function flip(g: usize): void {
   m.swap(g + t.E_TURN_FLIP_RACED, m.load(g + t.E_TURN_RACED));
   m.swap(g + t.E_TURN_FLIP, m.ld(g + t.E_HR_SEQ));
-  GATE.store((GATE.load() | 1) + 2);
+  GATE.store((GATE.load() & ~1) + (GATE_STEP as u64) + 1);
 }
 
 /**
