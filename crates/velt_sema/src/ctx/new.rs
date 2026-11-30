@@ -42,6 +42,7 @@ impl<'m> Ctx<'m> {
             unit_sums: Default::default(),
             units_stage: crate::units::Stage::Both,
             wasm32: false,
+            js_host: false,
             scopes,
             prelude: FxHashMap::default(),
             prelude_type_keys: false,

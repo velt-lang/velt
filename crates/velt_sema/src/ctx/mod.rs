@@ -111,15 +111,14 @@ pub(crate) struct Ctx<'m> {
     pub def_spans: DefTable<Span>,
     /// The check is by units (`CheckOptions::units`, `crate::units`).
     pub units: bool,
-    /// What the passes after the bodies keep of a finished unit, which a later unit's check
-    /// starts from (`crate::units`).
+    /// What the passes after the bodies keep of a finished unit, for later units (`crate::units`).
     pub unit_sums: crate::units::Summaries,
     /// Which part of a check by units this context checks (`crate::units`).
     pub units_stage: crate::units::Stage,
-    /// Where the unit being checked starts (`crate::units`): the passes after the bodies take
-    /// their functions from here ([`Ctx::unit_fns`]). 0 in a whole-program check.
+    /// Where the unit being checked starts (`crate::units`, [`Ctx::unit_fns`]); 0 for the whole.
     pub unit_base: u32,
-    pub wasm32: bool, // the target is wasm32 (`CheckOptions::wasm32`)
+    pub wasm32: bool,  // the target is wasm32 (`CheckOptions::wasm32`)
+    pub js_host: bool, // the target is a JS host (`CheckOptions::js_host`)
     pub scopes: Vec<ModuleScope>,
     /// Exports of `std/prelude/*` modules, visible everywhere.
     pub prelude: FxHashMap<String, Item>,

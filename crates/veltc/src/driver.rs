@@ -438,6 +438,11 @@ pub(crate) fn wasm32(opts: &BuildOptions) -> bool {
     (opts.target.as_deref()).is_some_and(|t| t.trim().starts_with("wasm32"))
 }
 
+/// Is the build's target a JS host (`velt_sema::CheckOptions::js_host`)?
+pub(crate) fn js_host(opts: &BuildOptions) -> bool {
+    (opts.target.as_deref()).is_some_and(|t| t.trim() == "wasm32-unknown-unknown")
+}
+
 /// Front half of the pipeline: source file → verified VIR. Stops after the first stage with errors.
 pub fn compile_to_vir(sess: &mut Session, opts: &BuildOptions) -> Result<vir::Program, BuildError> {
     compile_to_vir_linking(sess, opts, VirFor::Other)
