@@ -153,10 +153,39 @@ fn a_small_program_with_tasks_is_one_codegen_unit() {
         .expect("run velt");
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let more = more_units();
-    assert!(
-        more.is_empty(),
-        "bench/async/await_chain.velt was split: unit objects {more:?} beside the first"
-    );
+    if !more.is_empty() {
+        let weight = vir_weight(&root.join("bench/async/await_chain.velt"), &work);
+        panic!(
+            "bench/async/await_chain.velt was split: unit objects {more:?} beside the first \
+             (its weight: {weight} statements; the bound is velt_codegen_llvm's ONE_UNIT_BELOW)"
+        );
+    }
+}
+
+/// The planner's weight of program `f` (velt_codegen_llvm/src/units/mod.rs `weight`: each
+/// function's statements and terminators), read from its release VIR (`--emit vir`), where each
+/// statement and terminator is a line indented by four spaces inside a function's body.
+fn vir_weight(f: &Path, work: &Path) -> usize {
+    let o = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "--release", "--emit", "vir"])
+        .arg(f)
+        .current_dir(work)
+        .env("VELT_BUILD_CACHE", "off")
+        .output()
+        .expect("run velt");
+    let vir = String::from_utf8_lossy(&o.stdout);
+    let mut in_fn = false;
+    let mut weight = 0;
+    for line in vir.lines() {
+        if line.starts_with("fn#") {
+            in_fn = true;
+        } else if line.starts_with('}') {
+            in_fn = false;
+        } else if in_fn && line.starts_with("    ") {
+            weight += 1;
+        }
+    }
+    weight
 }
 
 /// Runs one golden in a release build through LLVM with `units` codegen units; returns the
