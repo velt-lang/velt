@@ -69,6 +69,12 @@ impl FnCx<'_, '_> {
             // Reported; the callback is not checked again (without its parameters' types).
             return Ok(self.error_expr(span));
         }
+        if self.cx.loads.is_none() && self.cx.std_def(&format!("{MODULE}::iterMap")).is_none() {
+            // A check that cannot load the helpers (the editor's): the callbacks are checked
+            // with the parameter types the helper gives them.
+            self.unloaded_helper_args(&f, recv.ty, args);
+            return Ok(self.error_expr(span));
+        }
         // The helpers read a helper: a map's or a set's iterator is wrapped first.
         let recv = self.open_helper(recv);
         Ok(self.std_helper_call(&f, recv, args, span))
@@ -114,10 +120,9 @@ impl FnCx<'_, '_> {
             l.kept.refuse_served(CLASS_MODULE);
         }
         let Some(Item::Def(d)) = self.cx.std_def(&format!("{module}::{f}")) else {
-            // A check that cannot load (the editor's without a load callback) leaves it
-            // unchecked, as an unloaded hook's call is (`hook_call.rs`).
-            // Its callbacks are not checked either: without the helper's parameter types an
-            // arrow's would be reported as needing annotations.
+            // A check that cannot load (the editor's without a load callback): the callbacks were
+            // checked by `unloaded_helper_args`; a join's arm is left unchecked, as an unloaded
+            // hook's call is (`hook_call.rs`).
             if self.cx.loads.is_some() {
                 let msg = format!("ICE: the iterator helper `{f}` ({module}) is not loaded");
                 self.cx.error(Diagnostic::error(msg, span));
@@ -136,6 +141,45 @@ impl FnCx<'_, '_> {
         let call = self.fn_call(d, f, &[], &args, None, span);
         self.pop_scope();
         self.with_lets(lets, call)
+    }
+
+    /// The arguments of helper `f` (`iterMap`, …) on a `recv` iterator checked as the helper takes
+    /// them, where its module cannot be loaded: a callback as a function of the value (and the
+    /// accumulator, for `reduce`) and its `number` position, a count as a `number`.
+    fn unloaded_helper_args(&mut self, f: &str, recv: TyId, args: &[ast::Expr]) {
+        let (f64_, error) = (self.cx.ty.f64, self.cx.ty.error);
+        let elem = self.std_iterator_elem(recv);
+        let callback = |s: &mut Self, params: Vec<TyId>| {
+            s.cx.ty.intern(TyKind::FnPtr {
+                params,
+                ret: error,
+                throws: error,
+                rest: false,
+            })
+        };
+        let base = f.trim_end_matches('E');
+        match (base, args) {
+            ("iterTake" | "iterDrop", [n, ..]) => {
+                self.expr(n, Some(f64_), super::Want::Move);
+            }
+            ("iterReduce", [cb, init, ..]) => {
+                let init = self.expr(init, None, super::Want::Move);
+                let fty = callback(self, vec![init.ty, elem, f64_]);
+                self.expr(cb, Some(fty), super::Want::Move);
+            }
+            ("iterReduceFirst", [cb, ..]) => {
+                let fty = callback(self, vec![elem, elem, f64_]);
+                self.expr(cb, Some(fty), super::Want::Move);
+            }
+            (_, [cb, ..]) => {
+                let fty = callback(self, vec![elem, f64_]);
+                self.expr(cb, Some(fty), super::Want::Move);
+            }
+            _ => {}
+        }
+        if let Some(extra) = args.get(if base == "iterReduce" { 2 } else { 1 }..) {
+            self.check_args_loose(extra);
+        }
     }
 
     /// Is `t` the prelude's `MapIterator<T>`, `SetIterator<T>` or `IteratorHelper<T, E>`?
