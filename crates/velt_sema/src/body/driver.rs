@@ -635,7 +635,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     };
     fcx.reused_assign_targets(&mut block);
     if f.kind == FnKind::Ctor {
-        fcx.check_ctor(&f, &block);
+        fcx.check_ctor(def, &f, &block);
     }
     let frame_ret = match frame_ret {
         Some(r) => r,
