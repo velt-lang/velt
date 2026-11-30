@@ -593,9 +593,9 @@ fn a_store_through_a_pointer_into_the_header_is_a_write() {
 }
 
 /// `main(n, m)`: a local array header `h` (`p = &h`), and a loop `for i < n { s += (*p).len; if
-/// i % m == 0 { append(p) } }`, where the append adds one to the length (#4110). Returns the
-/// program.
-fn appending_loop() -> Program {
+/// i % m == 0 { append(p) } }`, where the append adds one to the length (#4110), with `pad`
+/// empty blocks in the body. Returns the program.
+fn appending_loop(pad: usize) -> Program {
     let mut pb = ProgramBuilder::new();
     let u = Ty::U64;
     let hdr = pb.agg(
@@ -636,11 +636,17 @@ fn appending_loop() -> Program {
     fb.goto(b0, head);
     fb.assign(head, c, bin(BinOp::Lt, copy_local(i), copy_local(n)));
     fb.branch(head, c, body, exit);
-    fb.assign(body, l, Rvalue::Use(copy_place(len(p))));
-    fb.assign(body, s, bin(BinOp::Add, copy_local(s), copy_local(l)));
-    fb.assign(body, r, bin(BinOp::Rem, copy_local(i), copy_local(m)));
-    fb.assign(body, c, bin(BinOp::Eq, copy_local(r), zero(u)));
-    fb.branch(body, c, app, latch);
+    let mut at = body;
+    for _ in 0..pad {
+        let next = fb.block();
+        fb.goto(at, next);
+        at = next;
+    }
+    fb.assign(at, l, Rvalue::Use(copy_place(len(p))));
+    fb.assign(at, s, bin(BinOp::Add, copy_local(s), copy_local(l)));
+    fb.assign(at, r, bin(BinOp::Rem, copy_local(i), copy_local(m)));
+    fb.assign(at, c, bin(BinOp::Eq, copy_local(r), zero(u)));
+    fb.branch(at, c, app, latch);
     let after = fb.call(app, Callee::Func(append), vec![copy_local(p)], None);
     fb.goto(after, latch);
     fb.assign(latch, i, bin(BinOp::Add, copy_local(i), int(1, u)));
@@ -652,7 +658,14 @@ fn appending_loop() -> Program {
 
 #[test]
 fn an_append_lets_the_reads_out_and_they_are_made_again_after_it() {
-    let before = appending_loop();
+    // A loop of copy size (`append_versions::MAX_COPY_LOOP` blocks or fewer) is copied there,
+    // so its reads stay: the copy's loop keeps plain reads.
+    let mut small = appending_loop(0);
+    let (aggs, externs) = (small.aggs.clone(), small.externs.clone());
+    let appends: Vec<bool> = small.funcs.iter().map(crate::inline::is_append).collect();
+    let kinds = Kinds::of(&aggs, &externs).with_appends(appends);
+    assert!(!run(&aggs, &kinds, &mut small.funcs[1]));
+    let before = appending_loop(crate::append_versions::MAX_COPY_LOOP);
     let appends: Vec<bool> = before.funcs.iter().map(crate::inline::is_append).collect();
     let run_it = |p: &Program, n: u64, m: u64| {
         Interp::new(p, RecordingHost::default()).call_symbol("main", &[n, m])
