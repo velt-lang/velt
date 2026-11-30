@@ -41,6 +41,16 @@ enum Extra {
     /// The local's address is stored in memory (`*pe = &l`, as a closure's environment holds
     /// it), and the loop stores a string through the pointer it loads back (`*(*pe) = s2`).
     Escapes,
+    /// The address copied into a local whose address is taken (`q = &l`, `pq = &q`), loaded
+    /// back through that (`*(*pq) = s2`).
+    EscapesTaken,
+    /// The address in an aggregate (`env = { &l }`), loaded back from its field.
+    EscapesAggregate,
+    /// The address handed to a call that returns a pointer (`back = id(&l)`).
+    EscapesCall,
+    /// The address handed to a call through a function pointer, which stores it
+    /// (`(stash)(&l, &e)`), loaded back from where it went.
+    EscapesIndirect,
 }
 
 /// Where the translation is: the program's Velt functions, or the object's entry points.
@@ -156,6 +166,25 @@ fn program(extra: Extra, form: Form) -> Program {
             Callee::Extern(pb.ext(CHAR_CODE_AT_ENTRY, &[Ty::Ptr, Ty::I64], Ty::I64, false))
         }
     };
+    let env = pb.agg("env", 8, 8, &[(Ty::Ptr, 0)]);
+    // `id(p) = p`, and `stash(p, at)`: `*at = p`.
+    let id = pb.add({
+        let mut t = FuncBuilder::internal("id", &[Ty::Ptr], Ty::Ptr);
+        let b = t.block();
+        t.ret(b, copy_local(t.param(0)));
+        t.finish()
+    });
+    let stash = pb.add({
+        let mut t = FuncBuilder::internal("stash", &[Ty::Ptr, Ty::Ptr], Ty::Unit);
+        let b = t.block();
+        let (q, at) = (t.param(0), t.param(1));
+        t.push(
+            b,
+            Stmt::Assign(deref(at, Ty::Ptr), Rvalue::Use(copy_local(q))),
+        );
+        t.ret(b, Operand::Const(Const::Unit, Ty::Unit));
+        t.finish()
+    });
     let touch = pb.add({
         let mut t = FuncBuilder::internal("touch", &[], Ty::Unit);
         let b = t.block();
@@ -190,6 +219,36 @@ fn program(extra: Extra, form: Form) -> Program {
     };
     let i = f.local(Ty::I64);
     let mut start = entry;
+    // Where the escaping shapes leave a pointer to the string, which the loop stores through.
+    let back = f.local(Ty::Ptr);
+    match extra {
+        Extra::EscapesTaken => {
+            let (q, pq) = (f.local(Ty::Ptr), f.local(Ty::Ptr));
+            f.assign(entry, pq, Rvalue::AddrOf(Place::local(q)));
+            f.assign(entry, q, Rvalue::Use(copy_local(p)));
+            f.assign(entry, back, Rvalue::Use(copy_place(deref(pq, Ty::Ptr))));
+        }
+        Extra::EscapesAggregate => {
+            let e = f.local(Ty::Agg(env));
+            f.assign(entry, e, Rvalue::Aggregate(env, vec![copy_local(p)]));
+            f.assign(entry, back, Rvalue::Use(copy_place(field(e, 0))));
+        }
+        Extra::EscapesCall => {
+            start = f.call(entry, Callee::Func(id), vec![copy_local(p)], Some(back));
+        }
+        Extra::EscapesIndirect => {
+            let (e, pe) = (f.local(Ty::Ptr), f.local(Ty::Ptr));
+            f.assign(entry, pe, Rvalue::AddrOf(Place::local(e)));
+            let callee = Callee::Ptr {
+                target: Operand::Const(Const::Func(stash), Ty::Ptr),
+                params: vec![Ty::Ptr, Ty::Ptr],
+                ret: Ty::Unit,
+            };
+            start = f.call(entry, callee, vec![copy_local(p), copy_local(pe)], None);
+            f.assign(start, back, Rvalue::Use(copy_local(e)));
+        }
+        _ => {}
+    }
     if extra == Extra::NoLoop {
         f.assign(entry, i, Rvalue::Use(int(0, Ty::I64)));
         start = read(&mut f, entry, i, d);
@@ -267,6 +326,18 @@ fn program(extra: Extra, form: Form) -> Program {
             f.assign(entry, s2, Rvalue::Aggregate(STR, zero));
             let back = f.local(Ty::Ptr);
             f.assign(at, back, Rvalue::Use(copy_place(deref(pe, Ty::Ptr))));
+            f.push(
+                at,
+                Stmt::Assign(deref(back, Ty::Agg(STR)), Rvalue::Use(copy_local(s2))),
+            );
+        }
+        Extra::EscapesTaken
+        | Extra::EscapesAggregate
+        | Extra::EscapesCall
+        | Extra::EscapesIndirect => {
+            let s2 = f.local(Ty::Agg(STR));
+            let zero = vec![int(0, Ty::U64), int(0, Ty::U64), int(0, Ty::U64)];
+            f.assign(entry, s2, Rvalue::Aggregate(STR, zero));
             f.push(
                 at,
                 Stmt::Assign(deref(back, Ty::Agg(STR)), Rvalue::Use(copy_local(s2))),
@@ -398,6 +469,10 @@ fn a_loop_that_may_change_its_string_keeps_the_plain_call() {
             Extra::MovingPointer,
             Extra::StoreString,
             Extra::Escapes,
+            Extra::EscapesTaken,
+            Extra::EscapesAggregate,
+            Extra::EscapesCall,
+            Extra::EscapesIndirect,
         ] {
             let (p, q, changed) = run_pass(extra, form);
             assert!(!changed, "{extra:?} {form:?}");

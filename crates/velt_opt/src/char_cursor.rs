@@ -331,59 +331,59 @@ fn holder_of(func: &Function, p: Local, depth: u32) -> Holder {
     }
 }
 
-/// Whether the address of local `l` may reach a place [`keeps`] does not follow: a pointer to it
-/// stored anywhere but in a whole local whose address is not taken (a field, through a pointer,
-/// an aggregate's operand), or handed to a call that returns a pointer or through a function
-/// pointer, which may hand it back.
+/// Whether the address of local `l` may reach a place [`keeps`] does not follow. A pointer to `l`
+/// goes into:
+/// - a place that is not a whole local (a field, through a pointer: a closure's environment);
+/// - a whole local whose address is taken, which code may then load through another pointer
+///   (and copy by `MemCopy`);
+/// - an aggregate's or an intrinsic's operand;
+/// - a call that returns a pointer, which may be this one;
+/// - a call through a function pointer, whose callee nothing here knows.
+///
+/// Every pointer to `l` [`pointers_to`] follows is assigned one of these ways or into a whole
+/// local whose address is not taken, the only place it stays known.
 fn escapes(func: &Function, l: Local) -> bool {
     let ptr = pointers_to(func, Holder::Local(l));
     let usage = crate::locals::Usage::of(func);
-    let taken = |q: Local| {
-        usage
-            .locals
-            .get(q.0 as usize)
-            .is_some_and(|u| u.address_taken)
-    };
+    let taken = |q: Local| (usage.locals.get(q.0 as usize)).is_some_and(|u| u.address_taken);
     let points = |op: &Operand| matches!(op, Operand::Copy(q) if q.proj.is_empty() && ptr[q.local.0 as usize]);
-    if (0..ptr.len()).any(|q| ptr[q] && taken(Local(q as u32))) {
-        return true;
-    }
     for block in &func.blocks {
         for s in &block.stmts {
-            match s {
-                Stmt::Assign(dest, rv) => {
-                    let whole = dest.proj.is_empty() && !taken(dest.local);
-                    let escapes = match rv {
-                        Rvalue::AddrOf(q) => q.local == l && !whole,
-                        Rvalue::Use(op) | Rvalue::Cast(op, _) => points(op) && !whole,
-                        Rvalue::Binary(_, a, b) => (points(a) || points(b)) && !whole,
-                        Rvalue::Unary(_, op) => points(op),
-                        Rvalue::Aggregate(_, ops) | Rvalue::Intrinsic(_, ops) => {
-                            ops.iter().any(points)
-                        }
-                    };
-                    if escapes {
+            let Stmt::Assign(dest, rv) = s else {
+                continue;
+            };
+            let carried = match rv {
+                Rvalue::AddrOf(q) => q.local == l,
+                Rvalue::Use(op) | Rvalue::Cast(op, _) | Rvalue::Unary(_, op) => points(op),
+                Rvalue::Binary(_, a, b) => points(a) || points(b),
+                Rvalue::Aggregate(_, ops) | Rvalue::Intrinsic(_, ops) => {
+                    if ops.iter().any(points) {
                         return true;
                     }
+                    false
                 }
-                Stmt::MemCopy { src, .. } | Stmt::MemCopyDyn { src, .. } => {
-                    // A copy of a pointer local's own words.
-                    if matches!(src, Operand::Copy(q) if q.proj.is_empty() && taken(q.local)) {
-                        return true;
-                    }
-                }
-                Stmt::MemSet { .. } | Stmt::Nop => {}
+            };
+            if carried && !dest.proj.is_empty() {
+                return true;
+            }
+            if carried && taken(dest.local) {
+                return true;
             }
         }
         if let Terminator::Call {
             callee, args, dest, ..
         } = &block.term
         {
+            if !args.iter().any(points) {
+                continue;
+            }
             let hands_back = dest.as_ref().is_some_and(|d| {
                 matches!(crate::locals::place_ty(&[], func, d), Some(Ty::Ptr) | None)
             });
-            let indirect = matches!(callee, Callee::Ptr { .. });
-            if (hands_back || indirect) && args.iter().any(points) {
+            if hands_back {
+                return true;
+            }
+            if matches!(callee, Callee::Ptr { .. }) {
                 return true;
             }
         }
