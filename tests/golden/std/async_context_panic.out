@@ -1,0 +1,4 @@
+sync panic caught, store outer
+async panic caught, store outer
+after await, store outer
+outside, store -
