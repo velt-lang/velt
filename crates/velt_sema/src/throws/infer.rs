@@ -337,7 +337,7 @@ pub(super) fn own_final(cx: &mut Ctx, d: DefId) -> Option<TyId> {
     srcs_final(cx, &srcs)
 }
 
-pub(super) fn srcs_final(cx: &mut Ctx, srcs: &[ThrowSrc]) -> Option<TyId> {
+pub(crate) fn srcs_final(cx: &mut Ctx, srcs: &[ThrowSrc]) -> Option<TyId> {
     // The union of what the sources throw, made once: many sources throw the same set.
     let mut all: Vec<TyId> = vec![];
     for s in srcs {

@@ -1,21 +1,7 @@
-//! Primitives behind `shared<T>` (rt_abi_async.md §9): reference counts, atomic integers and
-//! the `Mutex<T>` lock word. The WebAssembly runtime runs one thread, so these are plain memory
-//! operations; a lock word is 1 while held, and locking a held lock is a deadlock (reported).
-
-/// `shared.clone()`: increment the refcount at `p`.
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_rc_inc(p: *mut u64) {
-    *p = (*p)
-        .checked_add(1)
-        .unwrap_or_else(|| crate::panic::fatal("reference count overflow"));
-}
-
-/// Drop one reference: 1 if it was the last one (the caller drops and frees), else 0.
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_rc_dec(p: *mut u64) -> u8 {
-    *p -= 1;
-    u8::from(*p == 0)
-}
+//! Primitives behind `shared<T>` (rt_abi_async.md §9): atomic integers and the `Mutex<T>` lock
+//! word; reference counts are instructions (velt_vir `glue/rc.rs`). The WebAssembly runtime runs
+//! one thread, so these are plain memory operations; a lock word is 1 while held, and locking a
+//! held lock is a deadlock (reported).
 
 /// `velt_rt_thread_yield`: one thread, nothing to yield to.
 #[no_mangle]
@@ -283,13 +269,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn counts_atomics_and_locks() {
-        let mut rc = 1u64;
+    fn locks() {
         let mut lock = 7u64;
         unsafe {
-            velt_rt_rc_inc(&mut rc);
-            assert_eq!(velt_rt_rc_dec(&mut rc), 0);
-            assert_eq!(velt_rt_rc_dec(&mut rc), 1);
             velt_rt_mutex_init(&mut lock);
             velt_rt_mutex_lock(&mut lock);
             assert_eq!(lock, 1);

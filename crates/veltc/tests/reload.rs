@@ -371,6 +371,52 @@ fn sigterm_stops_the_program() {
     assert!(get(port, "/").is_err(), "the program outlived velt dev");
 }
 
+/// The listener `velt dev` hands over is close-on-exec in the program (Linux; macOS children get
+/// only the descriptors their spawn names): a child the program spawned doesn't hold the port
+/// after `velt dev` stops, so the next `velt dev` can bind it while the child still runs.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_spawned_child_does_not_keep_the_port() {
+    const PROGRAM: &str = r#"import { serve } from "http-server";
+import { spawn } from "velt/process/child";
+
+async function main() {
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    return new Response("v1");
+  });
+  const child = spawn("sleep", ["60"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  console.log(`child ${child.pid}`);
+  console.log(`listening on ${server.port}`);
+  await sleep(1000000000);
+}
+"#;
+    let dir = TestDir::new();
+    apply(&root().join("tests/reload/hello_server/1"), dir.path());
+    std::fs::write(dir.path().join("main.velt"), PROGRAM).unwrap();
+    let mut dev = Dev::start(dir.path(), &[]);
+    let port = dev.port().unwrap_or_else(|e| panic!("{e}"));
+    let child: i32 = dev
+        .stdout_after("child ")
+        .unwrap_or_else(|e| panic!("{e}"))
+        .trim()
+        .parse()
+        .expect("the child's pid");
+    dev.signal(libc::SIGTERM);
+    assert_eq!(
+        dev.wait_exit(Duration::from_secs(30)),
+        Some(128 + libc::SIGTERM)
+    );
+    let alive = std::path::Path::new(&format!("/proc/{child}")).exists();
+    let bound = std::net::TcpListener::bind(("0.0.0.0", port));
+    // SAFETY: plain syscall on the child the program spawned (it was alive a moment ago).
+    unsafe { libc::kill(child, libc::SIGKILL) };
+    assert!(alive, "the child ended before the check");
+    assert!(
+        bound.is_ok(),
+        "port {port} still held after velt dev stopped: {bound:?}"
+    );
+}
+
 /// After a restart, the next reload starts a spare host beside the running one (Linux): a
 /// failed build's diagnostics appear once, and the spare is killed when the running host fails
 /// the build or swaps the change in.
