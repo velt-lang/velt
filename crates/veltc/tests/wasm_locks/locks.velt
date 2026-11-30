@@ -1,0 +1,20 @@
+// A Mutex and an RwLock on WebAssembly's one thread, which lock with std's code (#4079): `with`,
+// shared reads, writes, nested reads, and a read-mode refusal caught by nothing.
+function main() {
+  const m = shared(new Mutex<number>(0));
+  for (let i = 0; i < 3; i++) {
+    m.with((v) => v + 1);
+  }
+  console.log(m.with((v) => v));
+  const r = shared(new RwLock<number[]>([1, 2]));
+  console.log(r.read((a) => a.length));
+  r.write((a) => {
+    a.push(3);
+  });
+  console.log(r.read((a) => r.read((b) => a[2] + b[0])));
+  const names = shared(new RwLock<Map<string, number>>(new Map()));
+  names.write((n) => {
+    n.set("a", 1);
+  });
+  console.log(names.read((n) => n.get("a")));
+}

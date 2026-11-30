@@ -1,0 +1,8 @@
+function main() {
+  const m = shared(new Mutex<number>(0));
+  m.with((v) => {
+    m.with((w) => w + 1);
+    return v;
+  });
+  console.log("not reached");
+}

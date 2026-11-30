@@ -1,0 +1,7 @@
+function main() {
+  const r = shared(new RwLock<number[]>([1]));
+  r.write((a) => {
+    console.log(r.read((b) => b.length));
+  });
+  console.log("not reached");
+}
