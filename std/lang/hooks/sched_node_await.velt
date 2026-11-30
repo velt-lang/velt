@@ -28,6 +28,7 @@ import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
 import * as t from "./sched_task";
+import * as tr from "./sched_node_transfer";
 import * as wk from "./sched_wake";
 import * as wp from "./sched_wake_pause";
 
@@ -50,6 +51,13 @@ export function awaitNode(n: usize, cx: usize): u32 {
     awaitedIdle(n, cw);
     return r;
   }
+  if ((m.load32(n + nd.N_FLAGS) & tr.HANDED_OVER) !== 0) {
+    // Handed over: its task's last run may give its reference back after the count above was
+    // read (sched_join_dead.velt `release`), so the count is read again after the store.
+    const r = awaitWith(n, cw);
+    awaitedIdle(n, cw);
+    return r;
+  }
   return awaitWith(n, cw);
 }
 
@@ -68,8 +76,10 @@ function awaitedIdle(n: usize, cw: usize): void {
   if (m.ld(cw) !== t.main() + t.E_VT || cw === m.ld(n + nd.N_TASK)) {
     return;
   }
-  // Read again after the store, though the count read 2 just before it and no waker of `n` can
-  // appear without a poll of it: a guard, not part of the argument (`awaitNode`).
+  // Read after the store, which is what decides: its task's last run gives the run's reference
+  // back and then swaps the word (sched_join_dead.velt `release`, sched_node_lost.velt
+  // `awayIdle`), this thread stores and then reads the count, so either that swap finds the
+  // waker or this read finds 2 references.
   const busy = nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nd.CATCHES | nd.PANICKED;
   if (
     (m.load32(n + nd.N_FLAGS) & (nd.STARTED | busy)) !== nd.STARTED || m.load(n + nd.N_REFS) !== 2

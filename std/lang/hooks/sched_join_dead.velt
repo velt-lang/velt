@@ -39,6 +39,7 @@ import * as ls from "./sched_share_listed";
 import * as wt from "./sched_share_wait";
 import * as dr from "./sched_share_drive";
 import * as t from "./sched_task";
+import * as wp from "./sched_wake_pause";
 import * as tr from "./sched_node_transfer";
 import * as lt from "./sched_task_lost";
 
@@ -311,6 +312,10 @@ export function release(n: usize): void {
   }
   const kid = ranKid(n);
   const task = m.ld(n + nd.N_TASK);
+  if ((m.load32(n + nd.N_FLAGS) & tr.HANDED_OVER) !== 0) {
+    // Held open in tests (sched_wake_pause.velt `VELT_SCHED_RELEASE_PAUSE`).
+    wp.beforeRelease(n + aw.N_AWAITER);
+  }
   nd.release(n);
   if (kid === AWAY) {
     // Decided while the run's reference was held (`ranKid`): `awayIdle` reads only the waker its
@@ -341,16 +346,17 @@ function ranKid(n: usize): u32 {
   if ((fl & (nd.STARTED | BUSY)) !== nd.STARTED) {
     return 0;
   }
+  if ((fl & (tr.HANDED_OVER | sh.HUB_HERE | nd.DETACHED)) === tr.HANDED_OVER) {
+    // Its owner is on another task, which may store or take its waker in the word at any time
+    // (sched_node_await.velt `awaitNode`): only `awayIdle`'s swap reads it, after the run's
+    // reference goes, whatever the word holds now (#4108).
+    return AWAY;
+  }
   const w = m.load(n + aw.N_AWAITER);
   if (w === 0 || (fl & sh.HUB_HERE) !== 0) {
     return AFTER;
   }
-  // Read while the run's reference is held: the awaiter cannot give its waker back meanwhile
-  // (sched_node_await.velt `awaitedIdle` gives up at anything but 2 references).
   const vt = m.ld(w) - t.main();
-  if (vt === t.E_VT && (fl & tr.HANDED_OVER) !== 0) {
-    return AWAY;
-  }
   return vt === t.E_ALL_VT || vt === t.E_NODE_VT ? AFTER : 0;
 }
 
