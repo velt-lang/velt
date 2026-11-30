@@ -30,6 +30,26 @@ const ARG: &str = "<async call arg>";
 const CALL: &str = "<async call>";
 const CAUGHT: &str = "<default error>";
 
+/// What the defaults of async function `d` (not a generator) may throw: its promise rejects
+/// with it, as JavaScript evaluates them in the function, so its error type includes it (the
+/// calls catch it where they place the defaults: [`FnCx::guarded_call`]).
+pub(crate) fn async_default_srcs(cx: &mut crate::ctx::Ctx, d: hir::DefId) -> Vec<ThrowSrc> {
+    let f = cx.fn_info(d);
+    if !f.is_async || f.is_generator || f.is_async_gen {
+        return vec![];
+    }
+    // Checked on first use (a method's, once its class is known).
+    crate::body::defaults::param_defaults(cx, d);
+    let f = cx.fn_info(d);
+
+    (f.params.iter())
+        .filter_map(|p| p.default.as_ref())
+        .filter_map(|e| cx.default_throws.get(&e.span))
+        .flatten()
+        .cloned()
+        .collect()
+}
+
 /// A call's arguments that run code, held in order before the call (`pre`), and what the
 /// defaults placed for it may throw (`srcs`).
 pub(crate) struct Guard {
@@ -191,7 +211,7 @@ impl FnCx<'_, '_> {
         };
         let err = match err == self.cx.ty.never {
             true => d,
-            false => self.cx.union_of(&[err, d], false, id.span),
+            false => self.cx.join_errors(Some(err), Some(d)).unwrap_or(err),
         };
         let ret = self.cx.ty.promise_rejecting(value, err);
         self.cx.ty.intern(TyKind::FnPtr {
@@ -241,21 +261,22 @@ impl FnCx<'_, '_> {
             srcs.into_iter().for_each(|s| self.throw_src(s));
             return self.with_pre(pre, call);
         };
-        if srcs.is_empty() || self.awaited_call == Some(span) {
-            // Awaited where it is made: the defaults throw at the `await` (`await_expr`).
-            srcs.into_iter().for_each(|s| self.throw_src(s));
+        if srcs.is_empty() {
             pre.extend(inside);
             if !pre.is_empty() && self.awaited_call == Some(span) {
                 self.split_await = Some(span);
             }
             return self.with_pre(pre, call);
         }
+        if self.awaited_call == Some(span) {
+            return self.awaited_guard(call, (pre, inside, srcs), value);
+        }
         let caught = self.catch_type(srcs.clone(), span);
         let never = self.cx.ty.never;
         let err = match (err == never, caught == never) {
             (_, true) => err,
             (true, false) => caught,
-            (false, false) => self.cx.union_of(&[err, caught], false, span),
+            (false, false) => self.cx.join_errors(Some(err), Some(caught)).unwrap_or(err),
         };
         let pty = self.cx.ty.promise_rejecting(value, err);
         let res = self.new_local(CALL, pty, true, span, LocalKind::Temp);
@@ -290,6 +311,64 @@ impl FnCx<'_, '_> {
         pre.push(stmt(kind, span));
         let value = self.read_temp(res, pty, span);
         self.with_pre(pre, value)
+    }
+
+    /// A guarded call awaited where it is made (`await_expr` awaits the call itself, which
+    /// lowering embeds): the arguments that place defaults are computed into temporaries in a
+    /// `try` first, whose `catch` awaits the rejected promise, so the error is thrown at the
+    /// `await` one tick later, as the rejection would be.
+    fn awaited_guard(
+        &mut self,
+        mut call: hir::Expr,
+        (mut pre, inside, srcs): (Vec<hir::Stmt>, Vec<hir::Stmt>, Vec<ThrowSrc>),
+        value: TyId,
+    ) -> hir::Expr {
+        let span = call.span;
+        let caught = self.catch_type(srcs, span);
+        let mut body = inside;
+        if let H::Call { args, .. } = &mut call.kind {
+            for a in args.iter_mut().filter(|a| !pure(a)) {
+                let (ty, at) = (a.ty, a.span);
+                let l = self.new_local(ARG, ty, true, at, LocalKind::Temp);
+                pre.push(stmt(
+                    S::Let {
+                        local: l,
+                        init: None,
+                    },
+                    at,
+                ));
+                let placed = std::mem::replace(a, self.read_temp(l, ty, at));
+                body.push(self.assign_to(l, ty, placed, at));
+            }
+        }
+        self.push_scope();
+        let name = ast::Ident {
+            name: CAUGHT.into(),
+            span,
+        };
+        let e = self.declare_local(&name, caught, LocalKind::Const);
+        let reason = super::setters::synth(ast::ExprKind::Ident(name), span);
+        let pty = self.cx.ty.promise_rejecting(value, caught);
+        let what = "Promise.reject";
+        let rejected =
+            self.prelude_call("promiseReject", what, &[value], &[reason], Some(pty), span);
+        let awaited = self.await_checked(rejected, span);
+        // The `await` throws: the `throw` after it (never reached) says so to the checks of
+        // what is initialized after the `try`.
+        let again = self.read_temp(e, caught, span);
+        self.throw_src(ThrowSrc::Direct(caught, span));
+        let never = self.cx.ty.never;
+        let again = self.mk(H::Throw(Box::new(again)), never, span);
+        let handler = vec![stmt(S::Expr(awaited), span), stmt(S::Expr(again), span)];
+        self.pop_scope();
+        let kind = S::Try {
+            body: super::accessor_rmw::block(body, None, span),
+            catch: Some((Some(e), super::accessor_rmw::block(handler, None, span))),
+            finally: None,
+        };
+        pre.push(stmt(kind, span));
+        self.split_await = Some(span);
+        self.with_pre(pre, call)
     }
 
     /// `pre`, then `value`.
