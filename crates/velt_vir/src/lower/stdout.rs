@@ -50,7 +50,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Is the function being lowered part of the writer (`WRITER_MODULES`)?
-    fn in_writer(&self) -> bool {
+    pub(super) fn in_writer(&self) -> bool {
         let Some(d) = self.cx.cur_def else {
             return false;
         };
