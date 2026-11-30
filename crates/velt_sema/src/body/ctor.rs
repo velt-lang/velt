@@ -100,7 +100,10 @@ impl FnCx<'_, '_> {
         let needed: Vec<(u32, String)> = a.fields[a.own_fields_start..]
             .iter()
             .enumerate()
-            .filter(|(_, fl)| !fl.has_default)
+            // A field whose type takes `undefined` (`box: Box | undefined`) holds it until it
+            // is assigned, as in JavaScript: tsc requires neither an assignment nor one before a
+            // read.
+            .filter(|(_, fl)| !fl.has_default && !takes_undefined(&self.cx.ty, fl.ty))
             .map(|(i, fl)| ((a.own_fields_start + i) as u32, fl.name.clone()))
             .collect();
         let class = a.name.clone();
@@ -144,13 +147,8 @@ impl FnCx<'_, '_> {
         block: &hir::Block,
         needed: &[(u32, String)],
     ) -> Vec<u32> {
-        let mut flow = crate::ctor_reads::ReadFlow {
-            this: LocalId(0),
-            needed: needed.iter().map(|(i, _)| *i).collect(),
-            reported: vec![],
-            exits: None,
-            calls: vec![],
-        };
+        let mut flow =
+            crate::ctor_reads::ReadFlow::new(LocalId(0), needed.iter().map(|(i, _)| *i).collect());
         let end = flow.block(block, Some(vec![]));
         let exits = flow.exits.take();
         // The standard library's constructors are not checked (its unit ends before the check
@@ -267,4 +265,13 @@ fn super_sites(s: &ast::Stmt, out: &mut Vec<velt_common::Span>) {
             super_sites(st, out);
         }
     }
+}
+
+/// Is `undefined` a value of type `t` (`T | undefined`, `T | null | undefined`)?
+fn takes_undefined(ty: &crate::types::Types, t: TyId) -> bool {
+    use crate::hir::{Nothing, TyKind};
+    matches!(
+        ty.kind(t),
+        TyKind::Option(_, Nothing::Undefined | Nothing::Both)
+    )
 }

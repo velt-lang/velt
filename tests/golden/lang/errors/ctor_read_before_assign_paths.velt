@@ -1,8 +1,9 @@
 // Reads of a field on a path where the constructor hasn't assigned it yet (#4082), each refused
 // as tsc refuses it (TS2565): in a `finally` (it may run before the `try`'s assignment), after an
 // inner `try` whose `catch` skipped it, in a `catch` before its own assignment, after an `if`
-// without `else`, after a loop (its body may not run), and a plain read before the assignment
-// (also of a `string`, which read the empty slot as `""`).
+// without `else`, after a loop (its body may not run), after the right side of an `&&`, after a
+// `switch` without `default`, and a plain read before the assignment (also of a `string`, which
+// read the empty slot as `""`).
 function boom(): void {
   throw new Error("boom");
 }
@@ -71,4 +72,23 @@ class Plain {
     this.name = this.name + "!";
   }
 }
+class HalfAnd {
+  box: Box;
+  constructor(c: boolean) {
+    c && (this.box = new Box());
+    console.log(this.box.v.length);
+  }
+}
+class SwitchNoDefault {
+  box: Box;
+  constructor(k: number) {
+    switch (k) {
+      case 1:
+        this.box = new Box();
+        break;
+    }
+    console.log(this.box.v.length);
+  }
+}
 console.log(new InFinally(), new Nested(), new InCatch(), new NoElse(true), new Loop(1), new Plain());
+console.log(new HalfAnd(true), new SwitchNoDefault(1));

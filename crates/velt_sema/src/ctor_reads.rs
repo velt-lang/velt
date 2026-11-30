@@ -217,13 +217,7 @@ impl Reads {
             (method_owner(cx, m), cx.defs.get(m.0 as usize))
         {
             let n = cx.adt(owner).map_or(0, |a| a.fields.len()) as u32;
-            let mut flow = ReadFlow {
-                this: LocalId(0),
-                needed: (0..n).collect(),
-                reported: vec![],
-                exits: None,
-                calls: vec![],
-            };
+            let mut flow = ReadFlow::new(LocalId(0), (0..n).collect());
             flow.block(&f.body.block, Some(vec![]));
             for (i, _) in std::mem::take(&mut flow.reported) {
                 let d = (declarer(cx, owner, i), i);
@@ -281,27 +275,20 @@ fn method_owner(cx: &Ctx, m: DefId) -> Option<DefId> {
     f.owner
 }
 
-pub(crate) fn field_assign(e: &hir::Expr, this: LocalId, out: &mut Vec<u32>) {
-    if let E::Assign { place, .. } = &e.kind {
-        if let E::Field { base, index, .. } = &place.kind {
-            if matches!(base.kind, E::Local(l, _) if l == this) {
-                out.push(*index);
-            }
-        }
-    }
-}
-
-/// The own fields a constructor has assigned at each point of its body, in order (`None`: no
-/// path reaches it), and the first read of each field where it isn't yet (TS2565).
+/// The own fields a constructor (or method) has assigned at each point of its body, in the
+/// order it runs, statements and the expressions in them alike (`None`: no path reaches it),
+/// and the first read of each field in `needed` where it isn't yet (TS2565).
 pub(crate) struct ReadFlow {
     pub this: LocalId,
     pub needed: Vec<u32>,
     pub reported: Vec<(u32, velt_common::Span)>,
     /// The fields assigned on every `return` seen so far (`None`: none seen).
     pub exits: Option<Vec<u32>>,
-    /// Each method call on `this`, and the own fields without a default not assigned where it
-    /// runs (ctor_reads.rs checks what the method reads).
+    /// Each method call on `this`, and the fields of `needed` not assigned where it runs.
     pub calls: Vec<(Target, velt_common::Span, Vec<u32>)>,
+    /// The loops the walk is in, innermost last: each one's label and what is assigned on
+    /// every `break` that leaves it so far.
+    pub loops: Vec<(Option<String>, Option<Vec<u32>>)>,
 }
 
 /// The fields assigned on both of two paths that meet.
@@ -312,51 +299,65 @@ pub(crate) fn meet(a: Option<Vec<u32>>, b: Option<Vec<u32>>) -> Option<Vec<u32>>
     }
 }
 
+type Set = Option<Vec<u32>>;
+
 impl ReadFlow {
-    pub fn block(&mut self, b: &hir::Block, mut set: Option<Vec<u32>>) -> Option<Vec<u32>> {
+    pub(crate) fn new(this: LocalId, needed: Vec<u32>) -> Self {
+        ReadFlow {
+            this,
+            needed,
+            reported: vec![],
+            exits: None,
+            calls: vec![],
+            loops: vec![],
+        }
+    }
+
+    pub fn block(&mut self, b: &hir::Block, mut set: Set) -> Set {
         for st in &b.stmts {
             set = self.stmt(st, set);
         }
-        if let (Some(e), Some(now)) = (&b.value, &set) {
-            let now = now.clone();
-            self.reads(e, &now);
+        match &b.value {
+            Some(e) => self.expr(e, set),
+            None => set,
         }
-        set
     }
 
-    fn stmt(&mut self, st: &hir::Stmt, set: Option<Vec<u32>>) -> Option<Vec<u32>> {
+    fn stmt(&mut self, st: &hir::Stmt, set: Set) -> Set {
         // No path reaches it: nothing to check.
-        let now = set.clone()?;
+        set.as_ref()?;
         match &st.kind {
-            SK::Let { init, .. } => {
-                if let Some(e) = init {
-                    self.reads(e, &now);
-                }
-                set
-            }
-            SK::LetPat { init, .. } => {
-                self.reads(init, &now);
-                set
-            }
-            SK::Expr(e) => {
-                self.reads(e, &now);
-                if matches!(e.kind, E::Throw(_)) {
-                    return None;
-                }
-                let mut set = now;
-                field_assign(e, self.this, &mut set);
-                Some(set)
-            }
+            SK::Let { init, .. } => match init {
+                Some(e) => self.expr(e, set),
+                None => set,
+            },
+            SK::LetPat { init, .. } => self.expr(init, set),
+            SK::Expr(e) => self.expr(e, set),
             SK::Return(e) => {
-                if let Some(e) = e {
-                    self.reads(e, &now);
-                }
-                self.exits = meet(self.exits.take(), Some(now));
+                let now = match e {
+                    Some(e) => self.expr(e, set),
+                    None => set,
+                };
+                self.exits = meet(self.exits.take(), now);
                 None
             }
-            SK::Break(_) | SK::Continue(_) => None,
+            SK::Break(label) => {
+                let at = match label {
+                    None => self.loops.len().checked_sub(1),
+                    Some(l) => self
+                        .loops
+                        .iter()
+                        .rposition(|(n, _)| n.as_deref() == Some(l)),
+                };
+                if let Some(at) = at {
+                    let prev = self.loops[at].1.take();
+                    self.loops[at].1 = meet(prev, set);
+                }
+                None
+            }
+            SK::Continue(_) => None,
             SK::If { cond, then, els } => {
-                self.reads(cond, &now);
+                let set = self.expr(cond, set);
                 let t = self.block(then, set.clone());
                 let e = match els {
                     Some(els) => self.block(els, set),
@@ -364,21 +365,37 @@ impl ReadFlow {
                 };
                 meet(t, e)
             }
-            // A loop's body may run no time: what it assigns isn't assigned after it.
+            // A loop's body may run no time, unless its condition is `true` (also a `do`'s
+            // body, `while (true) { body; if (!c) break; }`): then it is left only through a
+            // `break`, with what each `break` has assigned.
             SK::While {
-                cond, body, step, ..
+                label,
+                cond,
+                body,
+                step,
             } => {
-                self.reads(cond, &now);
-                let after = self.block(body, set.clone());
-                if let (Some(step), Some(after)) = (step, after) {
-                    self.reads(step, &after);
+                let forever = matches!(cond.kind, E::Lit(hir::Lit::Bool(true)));
+                let set = self.expr(cond, set);
+                self.loops.push((label.clone(), None));
+                let end = self.block(body, set.clone());
+                if let Some(step) = step {
+                    // A `continue` reaches the step too: what the loop entered with is safe.
+                    self.expr(step, meet(end, set.clone()));
                 }
-                set
+                let (_, breaks) = self.loops.pop().unwrap_or((None, None));
+                match forever {
+                    true => breaks,
+                    false => meet(set, breaks),
+                }
             }
-            SK::ForOf { iter, body, .. } => {
-                self.reads(iter, &now);
+            SK::ForOf {
+                label, iter, body, ..
+            } => {
+                let set = self.expr(iter, set);
+                self.loops.push((label.clone(), None));
                 self.block(body, set.clone());
-                set
+                let (_, breaks) = self.loops.pop().unwrap_or((None, None));
+                meet(set, breaks)
             }
             // A `catch` may run before any statement of the `try` did; a `finally`, before any
             // statement of either.
@@ -398,8 +415,7 @@ impl ReadFlow {
                 match finally {
                     Some(f) => {
                         let f = self.block(f, set)?;
-                        after.map(|a| {
-                            let mut a = a;
+                        after.map(|mut a| {
                             a.extend(f.into_iter().filter(|x| !a.contains(x)).collect::<Vec<_>>());
                             a
                         })
@@ -411,48 +427,142 @@ impl ReadFlow {
         }
     }
 
-    /// The reads of `this.f` in `e` (not the field an assignment writes), where `set` holds
-    /// the fields assigned so far.
-    fn reads(&mut self, e: &hir::Expr, set: &[u32]) {
+    /// `e`, in the order it runs: what is assigned after it, each read of `this.f` checked
+    /// against what is assigned where it runs, and each call on `this` recorded.
+    fn expr(&mut self, e: &hir::Expr, set: Set) -> Set {
+        set.as_ref()?;
         let this = self.this;
-        let mut written = vec![];
-        crate::visit_ref::exprs_in(e, &mut |x| {
-            if let E::Assign { place, .. } = &x.kind {
-                written.push(&**place as *const hir::Expr);
-            }
-        });
-        let mut found = vec![];
-        crate::visit_ref::exprs_in(e, &mut |x| {
-            if let E::Field { base, index, .. } = &x.kind {
-                if matches!(base.kind, E::Local(l, _) if l == this)
-                    && !written.contains(&(x as *const hir::Expr))
-                {
-                    found.push((*index, x.span));
+        match &e.kind {
+            E::Assign { place, value } => {
+                let set = self.expr(value, set);
+                match &place.kind {
+                    E::Field { base, index, .. } if is_this(base, this) => set.map(|mut s| {
+                        if !s.contains(index) {
+                            s.push(*index);
+                        }
+                        s
+                    }),
+                    _ => self.expr(place, set),
                 }
             }
-        });
-        let mut calls = vec![];
-        crate::visit_ref::exprs_in(e, &mut |x| {
-            if let Some(target) = this_call(x, this) {
-                calls.push((target, x.span));
+            E::Field { base, index, .. } if is_this(base, this) => {
+                self.read(*index, e.span, set.as_deref().unwrap_or(&[]));
+                set
             }
-        });
-        for (target, span) in calls {
-            let unassigned = self
-                .needed
-                .iter()
-                .copied()
-                .filter(|f| !set.contains(f))
-                .collect();
-            self.calls.push((target, span, unassigned));
-        }
-        for (idx, span) in found {
-            if self.needed.contains(&idx)
-                && !set.contains(&idx)
-                && !self.reported.iter().any(|(i, _)| *i == idx)
-            {
-                self.reported.push((idx, span));
+            E::If { cond, then, els } => {
+                let set = self.expr(cond, set);
+                let t = self.expr(then, set.clone());
+                let e = self.expr(els, set);
+                meet(t, e)
+            }
+            E::Logical { lhs, rhs, .. } => {
+                let set = self.expr(lhs, set);
+                let r = self.expr(rhs, set.clone());
+                meet(set, r)
+            }
+            E::Match { scrutinee, arms } => {
+                let set = self.expr(scrutinee, set);
+                let mut out: Set = None;
+                for a in arms {
+                    let s = match &a.guard {
+                        Some(g) => self.expr(g, set.clone()),
+                        None => set.clone(),
+                    };
+                    let s = self.expr(&a.body, s);
+                    out = meet(out, s);
+                }
+                if arms.is_empty() {
+                    return set;
+                }
+                out
+            }
+            E::Block(b) => self.block(b, set),
+            E::Throw(x) => {
+                self.expr(x, set);
+                None
+            }
+            E::Call { callee, args } => {
+                let mut set = set;
+                if let Callee::Indirect(c) = callee {
+                    set = self.expr(c, set);
+                }
+                for a in args {
+                    set = self.expr(a, set);
+                }
+                if let (Some(target), Some(now)) = (this_call(e, this), &set) {
+                    let unassigned = self
+                        .needed
+                        .iter()
+                        .copied()
+                        .filter(|f| !now.contains(f))
+                        .collect();
+                    self.calls.push((target, e.span, unassigned));
+                }
+                set
+            }
+            _ => {
+                // Any other expression: its parts in order.
+                let mut set = set;
+                for x in children(e) {
+                    set = self.expr(x, set);
+                }
+                set
             }
         }
+    }
+
+    /// A read of field `idx` of `this` where `set` is assigned.
+    fn read(&mut self, idx: u32, span: velt_common::Span, set: &[u32]) {
+        if self.needed.contains(&idx)
+            && !set.contains(&idx)
+            && !self.reported.iter().any(|(i, _)| *i == idx)
+        {
+            self.reported.push((idx, span));
+        }
+    }
+}
+
+/// The subexpressions of `e` in the order they run (closures and literals have none).
+fn children(e: &hir::Expr) -> Vec<&hir::Expr> {
+    match &e.kind {
+        E::Lit(_)
+        | E::ConstArray(_)
+        | E::Global(_)
+        | E::FnRef(..)
+        | E::Closure(_)
+        | E::Local(..) => {
+            vec![]
+        }
+        E::Unary { expr: x, .. }
+        | E::Cast(x)
+        | E::Await(x)
+        | E::WrapSome(x)
+        | E::UnwrapSome(x, _)
+        | E::UnwrapVariant { expr: x, .. }
+        | E::Upcast(x)
+        | E::Downcast(x)
+        | E::ToDyn { expr: x, .. }
+        | E::Throw(x)
+        | E::Field { base: x, .. } => vec![&**x],
+        E::Binary { lhs, rhs, .. } | E::Logical { lhs, rhs, .. } => vec![&**lhs, &**rhs],
+        E::Assign { place, value } | E::CompoundAssign { place, value, .. } => {
+            vec![&**place, &**value]
+        }
+        E::Index { base, index, .. } => vec![&**base, &**index],
+        E::Call { callee, args } => {
+            let mut out: Vec<&hir::Expr> = vec![];
+            if let Callee::Indirect(c) = callee {
+                out.push(c);
+            }
+            out.extend(args.iter());
+            out
+        }
+        E::If { cond, then, els } => vec![&**cond, &**then, &**els],
+        E::AdtLit { fields: xs, .. }
+        | E::Variant { args: xs, .. }
+        | E::ArrayLit(xs)
+        | E::Tuple(xs)
+        | E::New { args: xs, .. } => xs.iter().collect(),
+        E::Block(_) | E::Match { .. } => vec![],
     }
 }
