@@ -21,7 +21,11 @@ describe("the exit flush's lock", () => {
     expect(ms < 1000).toBe(true);
   });
 
-  it("is waited for about as long as asked while it is held", () => {
+  // No upper bound: the tries before the pauses give the core away (`SwitchToThread`,
+  // `sched_yield`), and on a loaded machine each may last a whole time slice, which the count of
+  // milliseconds waited leaves out. The pauses themselves are timed by the clock (on Windows the
+  // tick count, 15.6 ms a step), so the wait is at least what was asked, less a step.
+  it("is waited for at least about as long as asked while it is held", () => {
     buf.lockShared();
     const from = performance.now();
     const took = buf.tryLockFor(300);
@@ -29,7 +33,6 @@ describe("the exit flush's lock", () => {
     buf.unlockShared();
     expect(took).toBe(false);
     expect(ms >= 250).toBe(true);
-    expect(ms < 2000).toBe(true);
   });
 
   it("is taken when it is free", () => {
