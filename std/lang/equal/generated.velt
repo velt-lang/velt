@@ -22,11 +22,13 @@ import {
 import { recordEntriesOf } from "velt/lang/hooks/record";
 
 /**
- * Deep equality as `deepEqual` and `assertEq` compare: arrays, tuples, structs and object values
- * by content, `Map` and `Record` by their entries in any order, class instances, interface and
- * function values by identity, numbers with SameValueZero (`NaN` equals itself, `0` equals
- * `-0`). Values that hold themselves stop at a cycle, as in Node (one function per type,
- * generated).
+ * Deep equality as `deepEqual` and `assertEq` compare (Node's `util.isDeepStrictEqual`): arrays,
+ * tuples, structs and object values by content, `Map`, `Set` and `Record` by their entries in any
+ * order, class instances by the fields of their own class (objects of two classes differ), a
+ * `Date` by its time, a typed array by its elements, a bigint by its value, an `any` or interface
+ * value by what its dynamic type lists, function values by identity, numbers with `Object.is`
+ * (`NaN` equals itself, `0` doesn't equal `-0`). Values that hold themselves stop at a cycle, as
+ * in Node (one function per type, generated).
  */
 export declare generated("velt/lang/equal/generate") function equalByContent<T>(a: T, b: T): bool;
 
@@ -104,10 +106,10 @@ function typeFields(info: string): string {
 }
 
 /**
- * Two values whose structure only their dynamic type shows (an interface value in `toEqual`, a
- * std type keeping its state private): equal when they are the same value, else when they are of
- * one runtime type and their entries are equal (`deep`: compared as `toEqual` does). Class
- * instances in `deepEqual` compare by identity.
+ * Two values whose structure only their dynamic type shows (an `any`, an interface value, a std
+ * type keeping its state private): equal when they are the same value, else when they are of one
+ * runtime type and their entries are equal (`deep`: compared as `toEqual` does; else as
+ * `deepEqual`, Node's `util.isDeepStrictEqual`). Numbers compare with `Object.is`.
  */
 function equalDynamic(a: any, b: any, deep: bool): bool {
   // `kind|repr|name|hooks` (velt/reflect `typeOf`), then `|own` for some classes: one runtime
@@ -119,13 +121,10 @@ function equalDynamic(a: any, b: any, deep: bool): bool {
   }
   const kind = ta.slice(0, ta.indexOf("|"));
   if (kind == "number" && (ta.startsWith("number|f64|") || ta.startsWith("number|f32|"))) {
-    return floatEqual(a as f64, b as f64, deep);
+    return floatEqual(a as f64, b as f64, true);
   }
   if (a === b) {
     return true;
-  }
-  if (kind == "class" && !deep) {
-    return false;
   }
   const listed =
     kind == "class" ||
@@ -140,6 +139,13 @@ function equalDynamic(a: any, b: any, deep: bool): bool {
     return deep ? false : sameValueZeroAny(a, b);
   }
   const n = anyReflectCount(a);
+  if (n < 0 && a instanceof Date && b instanceof Date) {
+    // A `Date` lists no entries: its time (`deepEqual`, as Node: with `===`, so an invalid
+    // `Date` equals none; `toEqual`, as Vitest: with `Object.is`).
+    const x = a.getTime();
+    const y = b.getTime();
+    return deep ? Object.is(x, y) : x === y;
+  }
   if (n < 0 || n != anyReflectCount(b)) {
     return false;
   }
