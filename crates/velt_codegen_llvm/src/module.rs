@@ -37,10 +37,11 @@ const READONLY_ATTRS: &str = "#4";
 /// Attribute group of runtime functions whose call marks the way it is on as rare.
 const COLD_ATTRS: &str = "#9";
 /// Attribute groups of the allocator functions (`runtime::Allocator`).
-const ALLOCATOR_ATTRS: [(Allocator, &str); 8] = [
+const ALLOCATOR_ATTRS: [(Allocator, &str); 9] = [
     (Allocator::Alloc, "#5"),
     (Allocator::Realloc, "#6"),
     (Allocator::Free, "#7"),
+    (Allocator::AllocWrapper, "#16"),
     (Allocator::MiMalloc, "#11"),
     (Allocator::MiMallocAligned, "#12"),
     (Allocator::MiRealloc, "#13"),
