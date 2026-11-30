@@ -1,0 +1,36 @@
+// check: no leaks
+// A setter of the source's class written through a view (`x as Record<string, any>` of an `any`
+// holding a class instance): Node calls it, and so does the view, the object's own or an
+// inherited one, by a write, `Object.assign` or through a parameter, as without the view.
+class B {
+  _v = 0;
+  set w(x: number) {
+    this._v = x * 10;
+  }
+  get w(): number {
+    return this._v;
+  }
+}
+class Q extends B {
+  n = 1;
+  set v(x: number) {
+    this._v = x;
+  }
+  get v(): number {
+    return this._v;
+  }
+}
+
+const q: any = new Q();
+const r = q as Record<string, any>;
+r.v = 5;
+console.log(q._v, q.v);
+r.w = 6;
+console.log(q._v, q.w);
+Object.assign(r, { v: 7 });
+console.log(q._v);
+function put(rec: Record<string, unknown>, k: string, x: number): void {
+  rec[k] = x;
+}
+put(q as Record<string, unknown>, "v", 8);
+console.log(q._v, r.v);

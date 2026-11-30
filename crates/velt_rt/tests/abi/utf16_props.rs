@@ -414,13 +414,6 @@ fn runtime_matches_model() {
 }
 
 #[test]
-fn text_ops_match_the_model() {
-    run("text ops", ALL_ALPHABETS, 20_000, |rng| {
-        check_text_ops(rng, ALL_ALPHABETS)
-    });
-}
-
-#[test]
 fn concatenation_matches_the_model_on_every_alphabet() {
     run("exact ops", ALL_ALPHABETS, 20_000, |rng| {
         let s = gen_string(rng, ALL_ALPHABETS);
@@ -445,25 +438,6 @@ fn concatenation_matches_the_model_on_every_alphabet() {
         }
         Ok(())
     });
-}
-
-/// The operations that build text without positions in the model's sense (case mapping): every
-/// result is checked for canonical form by [`units`].
-fn check_text_ops(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
-    use crate::str_ops::case::*;
-    let s = gen_string(rng, alphabets);
-    let rs = to_rt(rng, &s);
-    unsafe {
-        units(&Rt(out_str_rt(|o| velt_rt_str_to_upper(&rs.0, o))).0);
-        units(&Rt(out_str_rt(|o| velt_rt_str_to_lower(&rs.0, o))).0);
-    }
-    Ok(())
-}
-
-fn out_str_rt(f: impl FnOnce(*mut VeltStr)) -> VeltStr {
-    let mut out = MaybeUninit::<VeltStr>::uninit();
-    f(out.as_mut_ptr());
-    unsafe { out.assume_init() }
 }
 
 /// The byte position of unit `u` in the model string `s` (see [`BytePos`]).

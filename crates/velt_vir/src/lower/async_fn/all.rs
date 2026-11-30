@@ -30,8 +30,22 @@ use super::AsyncInfo;
 use crate::lower::cleanup::Awaited;
 use crate::lower::operand::proj;
 use crate::lower::rt::Rt;
+use crate::lower::sequence::Later;
 use crate::lower::{cint, unit, FnLower, Work};
 use crate::vir::{self, BinOp, Const, Local, Operand, Place, Proj, Rvalue, Ty};
+
+/// An element of an inline `Promise.all` evaluated, before its child is made.
+enum Staged {
+    /// A compiled async call's arguments, for its embedded state.
+    State {
+        def: DefId,
+        targs: Vec<TyId>,
+        info: AsyncInfo,
+        vals: Vec<Option<Operand>>,
+    },
+    /// Owned heap future (`VeltFut*`).
+    Heap(Local),
+}
 
 /// One child of an inline `Promise.all`.
 #[derive(Clone)]
@@ -59,7 +73,18 @@ impl FnLower<'_, '_> {
             None => elem,
         };
         let embed = err.is_none();
-        let children: Vec<Child> = elems.iter().map(|e| self.all_child(e, embed)).collect();
+        // Every element first, in order, then the children's states: until all are evaluated,
+        // what each made is the scope's, so a later element that throws drops it (an argument,
+        // or a heap future) instead of leaving a child state that nothing polls or drops.
+        let later = self.later_each(elems);
+        let mut pending = vec![];
+        let staged: Vec<Staged> = (elems.iter().zip(later))
+            .map(|(e, l)| self.all_child(e, embed, l, &mut pending))
+            .collect();
+        let children: Vec<Child> = staged.into_iter().map(|s| self.all_state(s)).collect();
+        for p in pending {
+            self.take_temp(&p);
+        }
         if self.dead() {
             return unit();
         }
@@ -206,8 +231,16 @@ impl FnLower<'_, '_> {
         Operand::Const(Const::Bool(b), Ty::Bool)
     }
 
-    /// Evaluate one element into a child (embedded state, if `embed` allows it, or heap future).
-    fn all_child(&mut self, e: &hir::Expr, embed: bool) -> Child {
+    /// Evaluate one element (an embedded state's arguments, if `embed` allows one, or a heap
+    /// future). What it owns stays the scope's, in `pending`, while `after` (the later elements)
+    /// may run code.
+    fn all_child(
+        &mut self,
+        e: &hir::Expr,
+        embed: bool,
+        after: Later,
+        pending: &mut Vec<Place>,
+    ) -> Staged {
         if let hir::ExprKind::Call {
             callee: hir::Callee::Def(d, targs),
             args,
@@ -218,16 +251,12 @@ impl FnLower<'_, '_> {
             if let Some(info) = embeddable.then(|| self.cx.async_info(*d, &targs)).flatten() {
                 let modes: Vec<PassMode> =
                     self.cx.fn_def(*d).params.iter().map(|p| p.mode).collect();
-                let vals = self.async_args(args, &modes);
-                let local = self.temp(Ty::Agg(info.state));
-                if !self.dead() {
-                    self.init_state(&info, &Place::local(local), vals);
-                }
-                return Child::State {
+                let vals = self.async_args_held(args, &modes, after, pending);
+                return Staged::State {
                     def: *d,
                     targs,
                     info,
-                    local,
+                    vals,
                 };
             }
         }
@@ -235,8 +264,33 @@ impl FnLower<'_, '_> {
         let l = self.temp(Ty::Ptr);
         if !self.dead() {
             self.assign(Place::local(l), Rvalue::Use(fut));
+            self.pending_owned(Place::local(l), e.ty, after, pending);
         }
-        Child::Heap(l)
+        Staged::Heap(l)
+    }
+
+    /// The child of an evaluated element: an embedded state is made from its arguments.
+    fn all_state(&mut self, s: Staged) -> Child {
+        match s {
+            Staged::State {
+                def,
+                targs,
+                info,
+                vals,
+            } => {
+                let local = self.temp(Ty::Agg(info.state));
+                if !self.dead() {
+                    self.init_state(&info, &Place::local(local), vals);
+                }
+                Child::State {
+                    def,
+                    targs,
+                    info,
+                    local,
+                }
+            }
+            Staged::Heap(l) => Child::Heap(l),
+        }
     }
 
     /// `if (!done) { done = poll(child) != 0 }`.
