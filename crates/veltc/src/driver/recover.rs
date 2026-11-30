@@ -86,6 +86,7 @@ fn check_recovering_once(
         std_key: None,
         native_executor: super::native_executor(opts),
         wasm32: super::wasm32(opts),
+        js_host: super::js_host(opts),
         jit: scope.jit,
     };
     // The std modules the check demands are served as for a program that loaded cleanly
