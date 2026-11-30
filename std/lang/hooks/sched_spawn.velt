@@ -100,15 +100,16 @@ function spawnOn(
 /**
  * `spawn(p)` of heap future `f` (a stored promise, a join handle, a leaf): a task polling it,
  * scheduled now; its join handle, whose slot gets `rsize` bytes (dropped with `rdrop` when
- * nobody claims them). The task's state is `f` and `rsize`, then the root's result.
+ * nobody claims them). The task's state is `f` and `rsize`, then the root's result. `rejects`:
+ * the result is a `Result` (sched_task.velt `J_REJECTS`).
  */
-export function schedSpawnFut(f: usize, rsize: u64, rdrop: usize): usize {
+export function schedSpawnFut(f: usize, rsize: u64, rdrop: usize, rejects: bool): usize {
   // This thread's worker block (0 off the workers), read once (`exec`, and the queueing).
   let w = t.here();
   let e = w;
   if (w === 0) {
     if (!pt.isProgramThread()) {
-      return fg.spawnFut(f, rsize, rdrop);
+      return fg.spawnFut(f, rsize, rdrop, rejects);
     }
     e = exec();
     w = t.here();
@@ -118,7 +119,7 @@ export function schedSpawnFut(f: usize, rsize: u64, rdrop: usize): usize {
   m.st(at, f);
   m.st(at + 8, rsize as usize);
   m.st(k + t.T_ROOT, at + 16);
-  m.st(k + t.T_JOIN_STATE, t.J_HANDLE as usize);
+  m.st(k + t.T_JOIN_STATE, (rejects ? t.J_HANDLE | t.J_REJECTS : t.J_HANDLE) as usize);
   m.st(k + t.T_TRANSFER, 0);
   nc.spawned(e, k);
   mk.home(e, k);

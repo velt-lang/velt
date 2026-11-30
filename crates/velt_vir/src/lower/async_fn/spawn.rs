@@ -146,7 +146,9 @@ impl FnLower<'_, '_> {
             // The executor in Velt: a task polling the heap future on this worker, or on the
             // worker it is pinned to.
             self.pin(worker);
-            return self.sched_spawn_fut(fut, rsize, result_drop, ty);
+            // A result that can be an error keeps where it was thrown for the join (#4128).
+            let rejects = !detached && self.cx.promise_error(pty).is_some();
+            return self.sched_spawn_fut(fut, rsize, result_drop, rejects, ty);
         }
         self.pin(worker);
         self.rt_value(Rt::SpawnFut, vec![fut, rsize, result_drop], ty)

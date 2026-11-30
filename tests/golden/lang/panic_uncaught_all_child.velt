@@ -1,3 +1,4 @@
+// check: also with VELT_THREADS=4
 // An error a `Promise.all` child threw, rejecting the joined promise and escaping `main`, reports
 // where the child threw it, as an awaited promise's does, not the `await` of `Promise.all`
 // (#4150): a spawned task's on another worker, and a promise's on this one.

@@ -1,3 +1,4 @@
+// check: also with VELT_THREADS=4
 // A spawned task's error that nobody awaits, reported when its handle is dropped on another
 // worker than the one the task threw it on, names where the task threw it (#4128): `main` keeps
 // its worker busy until the task is done, then drops the handle.

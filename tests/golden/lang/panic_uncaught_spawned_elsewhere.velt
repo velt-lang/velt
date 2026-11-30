@@ -1,3 +1,4 @@
+// check: also with VELT_THREADS=4
 // An error a spawned task threw on another worker than its joiner's, rethrown by `await` and
 // escaping `main`, reports where the task threw it, not the `await` (#4128): `main` keeps its
 // worker busy until the task is done, so the task runs on another one when there is one.

@@ -205,12 +205,14 @@ impl FnLower<'_, '_> {
     }
 
     /// `spawn(p)` of a heap future `fut` (`velt_rt_spawn_fut`'s arguments): a task on this
-    /// thread polling it; its join handle, of promise type `ty`.
+    /// thread polling it; its join handle, of promise type `ty`. `rejects`: as
+    /// [`FnLower::sched_spawn`]'s.
     pub(super) fn sched_spawn_fut(
         &mut self,
         fut: Operand,
         rsize: Operand,
         rdrop: Operand,
+        rejects: bool,
         ty: velt_sema::hir::TyId,
     ) -> Operand {
         self.cx.sched_tasks = true;
@@ -220,6 +222,7 @@ impl FnLower<'_, '_> {
             ty::USize::arg(fut),
             ty::U64::arg(rsize),
             ty::USize::arg(rdrop),
+            ty::Bool::arg(Operand::Const(Const::Bool(rejects), Ty::Bool)),
         )
         .emit(self)
         .op();
