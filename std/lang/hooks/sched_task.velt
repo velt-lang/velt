@@ -332,7 +332,12 @@ export const E_HR_SEEN: usize = 1032;
 export const E_HR_HEAD: usize = 1040;
 export const E_HR_LOCK: usize = 1048;
 export const E_HR_SEQ: usize = 1056;
-export const E_SIZE: usize = 1064;
+/**
+ * The number the worker's last boundary counts for (sched_node_handed.velt): `E_HR_SEEN` at a park,
+ * its boundary before at an I/O tick, as tasks woken by a finish may still be queued behind.
+ */
+export const E_HR_PREV: usize = 1064;
+export const E_SIZE: usize = 1072;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */

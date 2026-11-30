@@ -68,6 +68,22 @@ export function mayDrop(n: usize): bool {
   return (m.or32(n + nd.N_FLAGS, HR_TOKEN) & HR_TOKEN) === 0;
 }
 
+/**
+ * The owner drops handed-over node `n`'s unclaimed result (sched_node_report.velt `dropResult`):
+ * true when it is on the list, which the decision then drops or reports. `DETACHED` goes up before
+ * the list's flag is read, and `decide` clears the flag before it reads `DETACHED`: so either the
+ * decision sees the drop and drops the result quietly, or the owner sees the flag gone and takes
+ * the result through the token (`mayDrop`).
+ */
+@inline("always")
+export function leftListed(n: usize): bool {
+  if ((m.load32(n + nd.N_FLAGS) & (tr.HANDED_OVER | HR_LISTED)) === 0) {
+    return false;
+  }
+  m.or32(n + nd.N_FLAGS, nd.DETACHED);
+  return (m.load32(n + nd.N_FLAGS) & HR_LISTED) !== 0;
+}
+
 /** Marks the program as one that hands promises over (sched_node_transfer.velt `transfer`). */
 @inline("always")
 export function used(): void {
@@ -113,6 +129,8 @@ export function boundary(e: usize, parked: bool): void {
 @noInline
 function boundarySlow(e: usize, g: usize, parked: bool): void {
   const own = parked ? m.load(g + t.E_HR_SEQ) : m.load(e + t.E_HR_SEEN);
+  // What this boundary counts for, which the other workers read (`seenByAll`).
+  m.storeRelease(e + t.E_HR_PREV, own);
   m.storeRelease(e + t.E_HR_SEEN, m.load(g + t.E_HR_SEQ));
   // Up to what this worker and every other one have seen: a worker still in its turn (a long
   // poll, a thread not scheduled) holds the decision back, as its tasks may still claim in it.
@@ -141,18 +159,19 @@ function atExitSlow(): void {
 }
 
 /**
- * The lowest number every other worker than `e` has seen at a boundary. A worker parked with nothing in its inbox runs nothing until a wake that comes after the listing,
- * so it counts as having seen them all.
+ * The lowest number every worker but `e` counts for at its last boundary (`E_HR_PREV`). A worker
+ * parked with nothing to run (`idle`) runs nothing until a wake that comes after the listing, so
+ * it counts as having seen them all.
  */
 function seenByAll(g: usize, e: usize): usize {
   let low = m.load(g + t.E_HR_SEQ);
   const n = m.ld(g + t.E_COUNT);
   for (let i: usize = 0; i < n; i++) {
     const w = t.worker(i);
-    if (w === e || (m.load32(w + t.E_PARK) !== 0 && m.load(w + t.E_INBOX) === 0)) {
+    if (w === e || (m.load32(w + t.E_PARK) !== 0 && idle(w))) {
       continue;
     }
-    const s = m.load(w + t.E_HR_SEEN);
+    const s = m.load(w + t.E_HR_PREV);
     if (s < low) {
       low = s;
     }
@@ -219,6 +238,13 @@ function claimed(n: usize): bool {
     return true;
   }
   return al.handledElsewhere(n);
+}
+
+/** Has parked worker `w` nothing to run: nothing in its inbox, its two queues or its next slot? */
+@inline("always")
+function idle(w: usize): bool {
+  const q = m.load(w + t.E_INBOX) | m.load(w + t.E_HEAD) | m.load(w + t.E_IHEAD);
+  return (q | m.load(w + t.E_NEXT)) === 0;
 }
 
 @inline("always")

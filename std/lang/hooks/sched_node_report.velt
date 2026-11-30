@@ -46,9 +46,8 @@ export function dropResult(n: usize): void {
     dropNow(n, thrown);
     return;
   }
-  if ((m.load32(n + nd.N_FLAGS) & hr.HR_LISTED) !== 0) {
+  if (hr.leftListed(n)) {
     // Decided at the turn's end (sched_node_handed.velt), which drops or reports it.
-    m.or32(n + nd.N_FLAGS, nd.DETACHED);
     return;
   }
   if (
@@ -85,9 +84,8 @@ export function dropResult(n: usize): void {
 /** `dropResult` off the workers: a watched node is left to its task's list, as on a worker. */
 @noInline
 function offWorker(n: usize): void {
-  if ((m.load32(n + nd.N_FLAGS) & hr.HR_LISTED) !== 0) {
+  if (hr.leftListed(n)) {
     // Decided at the turn's end (sched_node_handed.velt), which drops or reports it.
-    m.or32(n + nd.N_FLAGS, nd.DETACHED);
     return;
   }
   if ((m.load32(n + nd.N_FLAGS) & (WATCHED | tr.HANDED_OVER)) === WATCHED) {
