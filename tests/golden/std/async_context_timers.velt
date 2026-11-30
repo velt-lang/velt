@@ -1,0 +1,53 @@
+// check: no leaks
+// timing: the callbacks of timers are what this checks (their context); each is due at once, and
+// the test waits for it through a resolver, never past a time
+// velt/async_context: a timer or microtask callback runs in the context of the call that
+// scheduled it (#386): `setTimeout`, `setInterval` and `queueMicrotask` inside a `run` see that
+// `run`'s value, and those outside any `run` see none, as in Node. Node prints the same (this
+// file with `main()` called and the import from node:async_hooks, under
+// `node --experimental-strip-types`).
+import { AsyncLocalStorage } from "velt/async_context";
+
+const id = new AsyncLocalStorage<string>();
+
+function log(msg: string) {
+  console.log(`[${id.getStore() ?? "-"}] ${msg}`);
+}
+
+async function main() {
+  const done = Promise.withResolvers<void>();
+  id.run("timer", () => {
+    setTimeout(() => {
+      log("timeout");
+      done.resolve();
+    }, 0);
+  });
+  await done.promise;
+  const micro = Promise.withResolvers<void>();
+  id.run("micro", () => {
+    queueMicrotask(() => {
+      log("microtask");
+      micro.resolve();
+    });
+  });
+  await micro.promise;
+  const ticks = Promise.withResolvers<void>();
+  id.run("interval", () => {
+    let n = 0;
+    const t = setInterval(() => {
+      n++;
+      log(`tick ${n}`);
+      if (n == 2) {
+        clearInterval(t);
+        ticks.resolve();
+      }
+    }, 0);
+  });
+  await ticks.promise;
+  const plain = Promise.withResolvers<void>();
+  setTimeout(() => {
+    log("outside");
+    plain.resolve();
+  }, 0);
+  await plain.promise;
+}

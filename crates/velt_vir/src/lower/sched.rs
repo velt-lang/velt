@@ -165,8 +165,15 @@ impl FnLower<'_, '_> {
     /// finish on another worker than its joiner's, with promises it started still using the
     /// result's objects there); its join handle, of promise type `ty`, owned by this expression
     /// like the runtime's (`rt_value`): a use moves it and an unused one is dropped, where a
-    /// plain temporary would be shared at its use and never dropped itself.
-    pub(super) fn sched_spawn(&mut self, args: Vec<Operand>, ty: velt_sema::hir::TyId) -> Operand {
+    /// plain temporary would be shared at its use and never dropped itself. `rejects`: the
+    /// task's result is a `Result`, whose error keeps where it was thrown for the join, as a
+    /// started promise's (`_start_rejecting`).
+    pub(super) fn sched_spawn(
+        &mut self,
+        args: Vec<Operand>,
+        rejects: bool,
+        ty: velt_sema::hir::TyId,
+    ) -> Operand {
         self.cx.sched_tasks = true;
         let mut args = args;
         if args.len() == 7 {
@@ -187,6 +194,7 @@ impl FnLower<'_, '_> {
             ty::U64::arg(rsize),
             ty::USize::arg(rdrop),
             ty::USize::arg(transfer),
+            ty::Bool::arg(Operand::Const(Const::Bool(rejects), Ty::Bool)),
         )
         .emit(self)
         .op();
@@ -197,12 +205,14 @@ impl FnLower<'_, '_> {
     }
 
     /// `spawn(p)` of a heap future `fut` (`velt_rt_spawn_fut`'s arguments): a task on this
-    /// thread polling it; its join handle, of promise type `ty`.
+    /// thread polling it; its join handle, of promise type `ty`. `rejects`: as
+    /// [`FnLower::sched_spawn`]'s.
     pub(super) fn sched_spawn_fut(
         &mut self,
         fut: Operand,
         rsize: Operand,
         rdrop: Operand,
+        rejects: bool,
         ty: velt_sema::hir::TyId,
     ) -> Operand {
         self.cx.sched_tasks = true;
@@ -212,6 +222,7 @@ impl FnLower<'_, '_> {
             ty::USize::arg(fut),
             ty::U64::arg(rsize),
             ty::USize::arg(rdrop),
+            ty::Bool::arg(Operand::Const(Const::Bool(rejects), Ty::Bool)),
         )
         .emit(self)
         .op();
