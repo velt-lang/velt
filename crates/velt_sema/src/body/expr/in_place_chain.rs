@@ -5,6 +5,7 @@
 //! return `this`, so a call hands back its receiver (`crate::hand_back`) and a chain borrows it
 //! again.
 
+use velt_common::Span;
 use velt_syntax::ast;
 
 use crate::body::FnCx;
