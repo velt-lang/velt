@@ -1,0 +1,21 @@
+// check: no leaks
+// Follow-ups of #3987 that tsc accepts (#3992): an async function returning `Promise<T>` of a
+// type parameter, used as a `() => Promise<Shape>`, and `===` of a union cast of a field with
+// the field itself.
+interface Shape {
+  kind: string;
+}
+function make<T>(v: T): () => Promise<T> {
+  return async (): Promise<T> => v;
+}
+const mk: () => Promise<Shape> = make<Shape>({ kind: "sq" });
+mk().then((s) => console.log(s.kind));
+
+interface Named {
+  name: string;
+}
+interface Sided {
+  sides: number;
+}
+const nested: { s: Named | Sided } = { s: { name: "n" } };
+console.log((nested.s as Named | Sided) === nested.s);
