@@ -312,7 +312,7 @@ export function release(n: usize): void {
   }
   const kid = ranKid(n);
   const task = m.ld(n + nd.N_TASK);
-  if ((m.load32(n + nd.N_FLAGS) & tr.HANDED_OVER) !== 0) {
+  if (kid === AWAY) {
     // Held open in tests (sched_wake_pause.velt `VELT_SCHED_RELEASE_PAUSE`).
     wp.beforeRelease(n + aw.N_AWAITER);
   }
@@ -381,6 +381,12 @@ export function waited(n: usize): void {
 @noInline
 function after(n: usize): void {
   const fl = m.load32(n + nd.N_FLAGS);
+  if ((fl & (tr.HANDED_OVER | sh.HUB_HERE | nd.DETACHED)) === tr.HANDED_OVER) {
+    // Handed over, and a promise below gave its waker back (`chained`, its count down first as
+    // `release`'s): its word is only swapped, as at the end of a run of its own (#4108).
+    lost.awayIdle(m.ld(n + nd.N_TASK), n);
+    return;
+  }
   if ((fl & sh.HUB_HERE) !== 0) {
     // sched_share_listed.velt `relist`, written out: a join's look may come back here.
     if ((fl & lt.LISTED) === 0 && m.load(n + nd.N_REFS) === 2) {
