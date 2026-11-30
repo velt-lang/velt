@@ -46,6 +46,7 @@ mod assigned_fields;
 mod ast_walk;
 mod atomic_copies;
 mod augment_scope;
+pub mod back_links;
 mod body;
 mod brands;
 mod c_memory;

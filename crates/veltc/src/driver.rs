@@ -150,9 +150,6 @@ impl BuildOptions {
 /// What [`check_with`] checks besides [`BuildOptions::input`].
 #[derive(Clone, Debug, Default)]
 pub struct CheckScope {
-    /// Sources read instead of the files at these paths (velt_loader `LoadOptions::overlay`):
-    /// `velt check --perf` checks a program with a fix applied without writing it.
-    pub overlay: Option<std::collections::HashMap<PathBuf, String>>,
     /// The root must define `main` (a package's entry); without it the root may be a library
     /// module (a `main` that is there is validated either way).
     pub require_main: bool,
@@ -456,7 +453,6 @@ fn compile_to_vir_linking(
     dest: VirFor,
 ) -> Result<vir::Program, BuildError> {
     let mut scope = CheckScope {
-        overlay: None,
         preload: vec![],
         require_main: true,
         extra_roots: vec![],

@@ -187,11 +187,13 @@ fn cycle_records(sess: &Session) -> Vec<CycleCapable> {
                         class_span,
                         field,
                         weak_fix,
+                        no_fix,
                     } => real(class_span).then(|| Edge::Field {
                         class: at(*class_span),
                         name: class.clone(),
                         field: field.clone(),
                         weak_fix: *weak_fix,
+                        no_fix: no_fix.as_ref().map(|n| no_weak(sess, class, field, n)),
                     }),
                     velt_vir::CycleEdge::Capture { closure_span, var } => {
                         real(closure_span).then(|| Edge::Capture {
@@ -205,51 +207,29 @@ fn cycle_records(sess: &Session) -> Vec<CycleCapable> {
         .collect()
 }
 
-/// `diags` with the fixes of `perf/cycle-capable` kept only where the program, with that fix
-/// alone applied (read from memory, nothing written), checks with no more errors than without
-/// it. A test of a `weak` field narrows nothing, so `if (this.parent !== null)
-/// this.parent.path()` stops checking once `parent` is weak (design/cycles.md "The lint").
-pub(super) fn keep_checking_fixes(
-    sess: &Session,
-    opts: &BuildOptions,
-    scope: &driver::CheckScope,
-    mut diags: Vec<Diagnostic>,
-) -> Vec<Diagnostic> {
-    let errors = |s: &Session| s.diagnostics.iter().filter(|d| d.is_error()).count();
-    let before = errors(sess);
-    let code = Some(velt_lint::cycle_capable::CYCLE_CAPABLE);
-    for d in diags.iter_mut() {
-        if d.code.as_deref() != code || d.fixes.is_empty() {
-            continue;
-        }
-        let (edits, _) =
-            velt_lint::fix::pick(std::slice::from_ref(d), velt_lint::fix::Which::Review);
-        let overlay: std::collections::HashMap<PathBuf, String> = (edits.iter())
-            .map(|(file, list)| {
-                let f = sess.sm.get(*file);
-                (f.path.clone(), velt_lint::fix::apply(&f.src, list))
-            })
-            .collect();
-        let scope = driver::CheckScope {
-            overlay: Some(overlay),
-            ..scope.clone()
-        };
-        let mut s = Session::new();
-        let checked = driver::check_with(&mut s, opts, &scope);
-        let fails = matches!(checked, Err(BuildError::Failed(_) | BuildError::Ice(_)));
-        if fails || errors(&s) > before {
-            d.fixes.clear();
-            d.notes.retain(|n| !n.starts_with("fix: "));
-            let at = d.notes.len().saturating_sub(1);
-            d.notes.insert(
-                at,
-                "no fix: with the field `weak` the program would not check (a test of a `weak` \
-                 field narrows nothing: read it into a `const` first)"
-                    .into(),
-            );
-        }
+/// Why the back link `field` of `class` cannot be `weak` as the program stands, for its finding.
+fn no_weak(sess: &Session, class: &str, field: &str, why: &velt_vir::NoWeak) -> String {
+    let at = |s: &velt_common::Span| {
+        let (line, col) = sess.sm.line_col(s.file, s.lo);
+        format!("{}:{line}:{col}", sess.sm.get(s.file).path.display())
+    };
+    let class = class.rsplit("::").next().unwrap_or(class);
+    match why {
+        velt_vir::NoWeak::Narrowed(s) => format!(
+            "a test narrows the read of `{field}` at {}, which it does not for a `weak` field: \
+             read the field into a `const` and test that",
+            at(s)
+        ),
+        velt_vir::NoWeak::Destructured(s) => format!(
+            "`{field}` is destructured at {}, which a `weak` field does not support yet \
+             (#3119): read it as `o.{field}`",
+            at(s)
+        ),
+        velt_vir::NoWeak::Crossed => format!(
+            "a value of `{class}` goes to another task, into a lock or into a copy, which one \
+             with a `weak` field cannot (#3119)"
+        ),
     }
-    diags
 }
 
 /// What `--fix` did.
@@ -397,6 +377,42 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "before");
         // `a` has its text now: nothing to write, nothing reported.
         assert!(restore_all(&[(a, "before")]).is_empty());
+    }
+
+    /// `--fix` never leaves a `weak` fix after which the program does not check: one the check
+    /// after it fails is undone, and named.
+    #[test]
+    fn a_weak_fix_the_program_does_not_check_with_is_undone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("main.velt");
+        let src = "class T {\n  parent: T | null = null;\n  kids: T[] = [];\n}\n";
+        std::fs::write(&path, src).unwrap();
+        let mut sess = Session::new();
+        let file = sess.sm.add(path.clone(), src);
+        let at = src.find("T | null").unwrap() as u32;
+        let span = velt_common::Span::new(file, at, at);
+        let fix = velt_common::Fix::replace(
+            "make the field `weak`",
+            span,
+            "weak ",
+            velt_common::Applicability::Review,
+        );
+        let d = Diagnostic::warning("`T` can be part of a reference cycle", span)
+            .with_code(velt_lint::cycle_capable::CYCLE_CAPABLE)
+            .with_fix(fix);
+        let seen = std::cell::RefCell::new(vec![]);
+        let recheck = || {
+            seen.borrow_mut()
+                .push(std::fs::read_to_string(&path).unwrap());
+            false
+        };
+        let fixed = apply(&sess, &[d], FixMode::Review, &recheck).unwrap();
+        assert_eq!(fixed.fixes, 0);
+        assert_eq!(fixed.undone.len(), 1, "{:?}", fixed.undone);
+        assert!(fixed.undone[0].starts_with("make the field `weak`"));
+        // It was checked with the fix, and the file has its text again.
+        assert!(seen.borrow()[0].contains("parent: weak T | null"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), src);
     }
 
     /// A write that fails after another succeeded puts the first file back.

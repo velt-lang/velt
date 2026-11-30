@@ -18,7 +18,7 @@ pub(super) fn load_options<'a>(
             .map(|g| g as &dyn loader::PackageResolver),
         root_source: opts.root_source.clone(),
         test_harness: opts.test_harness,
-        overlay: scope.overlay.as_ref(),
+        overlay: None,
         // A source generator host for std's generators sits in the std root and imports their
         // internal files: it is std code (docs/internals/design/source-generators.md "Running
         // generators").

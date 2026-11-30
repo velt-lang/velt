@@ -5,18 +5,23 @@
 
 use std::collections::HashSet;
 
-use velt_sema::hir::{self, TyId, TyKind};
+use rustc_hash::FxHashMap;
+
+use velt_sema::back_links::{FieldKey, FieldUse};
+use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::cycles::Node;
 use super::cycles_scc::cycle_through;
 use crate::lower::Cx;
-use crate::{CycleEdge, CycleSite};
+use crate::{CycleEdge, CycleSite, NoWeak};
 
 impl Cx<'_> {
     /// Every cycle-capable entry of the program with a shortest cycle through it, as the counted
     /// types and this pass's facts stand (call it once they have settled), sorted by entry.
     pub(in crate::lower) fn cycle_sites(&mut self) -> Vec<CycleSite> {
         let (g, comps, edges) = self.cycle_graph();
+        // What the program does with the fields `weak` may go on: read when one may.
+        let mut uses: Option<FxHashMap<FieldKey, FieldUse>> = None;
         let mut out = vec![];
         for (c, comp) in comps.iter().enumerate() {
             let members: HashSet<usize> = comp.iter().copied().collect();
@@ -40,11 +45,32 @@ impl Cx<'_> {
                     if !members.contains(&to) {
                         continue;
                     }
-                    if let Some(mut e) = self.cycle_edge(&g.nodes[i], &g.nodes[to]) {
-                        if let (CycleEdge::Field { weak_fix, .. }, Node::Ty(a), Node::Ty(t)) =
-                            (&mut e, &g.nodes[i], &g.nodes[to])
+                    if let Some((mut e, key)) = self.cycle_edge(&g.nodes[i], &g.nodes[to]) {
+                        if let (
+                            CycleEdge::Field {
+                                weak_fix, no_fix, ..
+                            },
+                            Node::Ty(a),
+                            Node::Ty(t),
+                            Some(key),
+                        ) = (&mut e, &g.nodes[i], &g.nodes[to], key)
                         {
-                            *weak_fix = *weak_fix && self.held_back(&g, &members, &edges, *a, *t);
+                            if *weak_fix && self.held_back(&g, &members, &edges, *a, *t) {
+                                let hir = self.hir;
+                                let uses = uses
+                                    .get_or_insert_with(|| velt_sema::back_links::field_uses(hir));
+                                let u = uses.get(&key).cloned().unwrap_or_default();
+                                *no_fix = match (u.narrowed, u.destructured) {
+                                    _ if !u.back_link() => None,
+                                    (Some(s), _) => Some(NoWeak::Narrowed(s)),
+                                    (_, Some(s)) => Some(NoWeak::Destructured(s)),
+                                    _ if self.crossed(key.0) => Some(NoWeak::Crossed),
+                                    _ => None,
+                                };
+                                *weak_fix = u.back_link() && no_fix.is_none();
+                            } else {
+                                *weak_fix = false;
+                            }
                         }
                         if !written.contains(&e) {
                             written.push(e);
@@ -66,6 +92,28 @@ impl Cx<'_> {
         out.sort_by(|a, b| a.entry.cmp(&b.entry));
         out.dedup_by(|a, b| a.entry == b.entry);
         out
+    }
+
+    /// Does a value of class `d`, or of a subclass, cross to another task, a lock or a copy
+    /// (`hir::Program::weak_crossed`)?
+    fn crossed(&self, d: DefId) -> bool {
+        self.hir.weak_crossed.iter().any(|&c| {
+            let mut cur = c;
+            for _ in 0..64 {
+                if cur == d {
+                    return true;
+                }
+                let base = match self.hir.def(cur) {
+                    hir::Def::Adt(a) => a.base,
+                    _ => None,
+                };
+                match base.map(|b| self.kind(b)) {
+                    Some(TyKind::Adt(b, _)) => cur = b,
+                    _ => return false,
+                }
+            }
+            false
+        })
     }
 
     /// Is a field of class `a` of type `target` (`B | null`) a back reference: does `B` hold `a`
@@ -110,7 +158,7 @@ impl Cx<'_> {
     /// if it is one: a class's own field of `to`'s type (reported at the class that declares
     /// it), or a closure's capture of `to`'s type. Other edges (an array's elements, a subclass,
     /// an interface value's implementations) are not written as such.
-    fn cycle_edge(&mut self, from: &Node, to: &Node) -> Option<CycleEdge> {
+    fn cycle_edge(&mut self, from: &Node, to: &Node) -> Option<(CycleEdge, Option<FieldKey>)> {
         let &Node::Ty(target) = to else {
             return None;
         };
@@ -141,12 +189,14 @@ impl Cx<'_> {
                     && !optional
                     && !cell
                     && matches!(self.kind(target), TyKind::Option(e, _) if self.is_class(e));
-                Some(CycleEdge::Field {
+                let edge = CycleEdge::Field {
                     class: self.adt_def(owner).name.to_string(),
                     class_span: self.adt_def(owner).span,
                     field: name,
                     weak_fix,
-                })
+                    no_fix: None,
+                };
+                Some((edge, Some((owner, i as u32))))
             }
             Node::Closures(k) => {
                 let mut envs: Vec<_> = (self.facts.closure_envs.iter())
@@ -163,10 +213,11 @@ impl Cx<'_> {
                         .collect();
                     for (name, ty) in caps {
                         if self.subst(ty, &targs) == target {
-                            return Some(CycleEdge::Capture {
+                            let edge = CycleEdge::Capture {
                                 closure_span: f.span,
                                 var: name,
-                            });
+                            };
+                            return Some((edge, None));
                         }
                     }
                 }

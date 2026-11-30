@@ -32,8 +32,10 @@ pub enum Edge {
         class: At,
         name: String,
         field: String,
-        /// `weak` before the field's type compiles (a class field of type `C | null`).
+        /// The field is a back link, and `weak` before its type checks (`velt_vir::CycleEdge`).
         weak_fix: bool,
+        /// A back link that cannot be `weak` as the program stands: why (`no fix: …`).
+        no_fix: Option<String>,
     },
     /// The closure at `closure` captures `var`.
     Capture { closure: At, var: String },
@@ -60,6 +62,8 @@ struct Place {
     span: Span,
     /// The span of the field's type, for the fix.
     fix_ty: Option<Span>,
+    /// Why a back link placed here gets no fix.
+    no_fix: Option<String>,
     what: String,
     /// The entry whose cycle passes here.
     item: usize,
@@ -158,6 +162,7 @@ fn place(
                     name,
                     field,
                     weak_fix,
+                    no_fix,
                 } => {
                     let Some((file, at)) = resolve(class, sm) else {
                         continue;
@@ -172,13 +177,19 @@ fn place(
                         continue;
                     }
                     let fix_ty = ty.filter(|_| *weak_fix);
-                    let rank = if fix_ty.is_some() { 0 } else { 2 };
+                    // A back link, with or without its fix, is where the cycle is closed.
+                    let rank = if fix_ty.is_some() || no_fix.is_some() {
+                        0
+                    } else {
+                        2
+                    };
                     let what = format!("its field `{field}`");
                     offer(
                         rank,
                         Place {
                             span,
                             fix_ty,
+                            no_fix: no_fix.clone(),
                             what,
                             item: i,
                         },
@@ -201,6 +212,7 @@ fn place(
                         Place {
                             span,
                             fix_ty: None,
+                            no_fix: None,
                             what,
                             item: i,
                         },
@@ -222,6 +234,7 @@ fn place(
                 Place {
                     span,
                     fix_ty: None,
+                    no_fix: None,
                     what,
                     item: i,
                 },
@@ -294,13 +307,16 @@ fn finding(
                 portable: false,
             });
         }
-        None => notes.push(
+        None => notes.extend(place.no_fix.as_ref().map(|why| format!("no fix: {why}"))),
+    }
+    if place.fix_ty.is_none() {
+        notes.push(
             "a back reference that should not keep its target alive can be a `weak T | null` \
              field, or a closure can capture a `weak` local (`const self: weak C | null = this`, \
              read as `const t = self; if (t !== null) …`); \
              `// velt-allow(perf/cycle-capable): why` acknowledges an intended cycle"
                 .into(),
-        ),
+        );
     }
     Finding {
         code: CYCLE_CAPABLE,
@@ -442,6 +458,7 @@ mod tests {
                 name: "Btn".into(),
                 field: "onClick".into(),
                 weak_fix: false,
+                no_fix: None,
             },
         ];
         let kept: Vec<&Edge> = written(&edges).collect();
