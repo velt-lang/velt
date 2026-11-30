@@ -39,6 +39,8 @@ pub(crate) enum Target {
     Method(DefId),
     /// A virtual call of the receiver class's slot.
     Slot(u32),
+    /// Constructor `def` itself (no call): the closures it creates (`guard_closures`).
+    Ctor(DefId),
 }
 
 /// A call on `this` in the constructor of `class`, with the own fields (their indexes) not
@@ -83,6 +85,10 @@ pub(crate) fn check(cx: &mut Ctx) {
     // The reads to test, by method: the span of each `this.f` and the field's index.
     let mut guards: FxHashMap<DefId, Vec<(Span, u32)>> = FxHashMap::default();
     for call in calls {
+        if let Target::Ctor(def) = call.target {
+            guard_closures(cx, call.class, def);
+            continue;
+        }
         let methods = methods_of(cx, call.class, call.target);
         for r in reads.of(cx, &methods) {
             let (owner, f) = r.field;
@@ -105,6 +111,71 @@ pub(crate) fn check(cx: &mut Ctx) {
     }
 }
 
+/// The closures constructor `def` of `class` creates, nested ones too: each read of a field of
+/// a `class` value there (through `this` or any other reference to it) that holds no value
+/// before it is assigned (an own field without a default; `holds_no_value`) is tested, as a
+/// method's is, since such a closure may run before the field is assigned. Assignments to the
+/// field are not reads.
+fn guard_closures(cx: &mut Ctx, class: DefId, def: DefId) {
+    let Some(a) = cx.adt(class) else {
+        return;
+    };
+    let own: Vec<u32> = (a.own_fields_start..a.fields.len())
+        .filter(|&i| !a.fields[i].has_default)
+        .map(|i| i as u32)
+        .collect();
+    let fields: Vec<u32> = own
+        .into_iter()
+        .filter(|&i| holds_no_value(cx, class, i))
+        .collect();
+    if fields.is_empty() {
+        return;
+    }
+    let mut todo = closures_in(cx, def);
+    let mut seen = FxHashSet::default();
+    while let Some(c) = todo.pop() {
+        if !seen.insert(c) {
+            continue;
+        }
+        todo.extend(closures_in(cx, c));
+        let Some(Some(Def::Fn(f))) = cx.defs.get(c.0 as usize) else {
+            continue;
+        };
+        let mut targets = vec![];
+        crate::visit_ref::exprs(&f.body.block, &mut |x| {
+            if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &x.kind {
+                targets.push(place.span);
+            }
+        });
+        let mut sites = vec![];
+        crate::visit_ref::exprs(&f.body.block, &mut |x| {
+            if let E::Field { base, index, .. } = &x.kind {
+                let ours = cx.class_of(base.ty).is_some_and(|(d, _)| d == class);
+                if ours && fields.contains(index) && !targets.contains(&x.span) {
+                    sites.push((x.span, *index));
+                }
+            }
+        });
+        if !sites.is_empty() {
+            guard_reads(cx, c, &sites);
+        }
+    }
+}
+
+/// The closures function `d`'s body creates.
+fn closures_in(cx: &Ctx, d: DefId) -> Vec<DefId> {
+    let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
+        return vec![];
+    };
+    let mut out = vec![];
+    crate::visit_ref::exprs(&f.body.block, &mut |x| {
+        if let E::Closure(c) = &x.kind {
+            out.push(*c);
+        }
+    });
+    out
+}
+
 /// Each read of `sites` (a `this.f` by span and field index) in method `m`'s body, tested
 /// first: a field that holds no value yet stops the program with JavaScript's `TypeError` for
 /// how the read is used (module docs). Nothing else changes.
@@ -118,7 +189,6 @@ fn guard_reads(cx: &mut Ctx, m: DefId, sites: &[(Span, u32)]) {
         return;
     };
     let mut g = Guard {
-        this: LocalId(0),
         left: sites.to_vec(),
         messages,
         types: (bool_, never, str_),
@@ -130,13 +200,8 @@ fn guard_reads(cx: &mut Ctx, m: DefId, sites: &[(Span, u32)]) {
 /// `undefined` (`Cannot read properties of undefined (reading 'v')`, `this.f is not a
 /// function`), else one saying the field is read before the constructor assigns it.
 fn read_messages(cx: &Ctx, b: &hir::Block, sites: &[(Span, u32)]) -> FxHashMap<Span, String> {
-    let this = LocalId(0);
     let site = |e: &Expr| match &e.kind {
-        E::Field { base, index, .. }
-            if is_this(base, this) && sites.contains(&(e.span, *index)) =>
-        {
-            Some(*index)
-        }
+        E::Field { index, .. } if sites.contains(&(e.span, *index)) => Some(*index),
         _ => None,
     };
     let field_of = |e: &Expr, j: u32| {
@@ -235,7 +300,7 @@ fn field_by_index(cx: &Ctx, b: &hir::Block, idx: u32) -> String {
     let mut name = String::new();
     crate::visit_ref::exprs(b, &mut |x| {
         if let E::Field { base, index, .. } = &x.kind {
-            if *index == idx && is_this(base, LocalId(0)) && name.is_empty() {
+            if *index == idx && name.is_empty() {
                 name = cx
                     .class_of(base.ty)
                     .map(|(d, _)| field_name(cx, d, idx))
@@ -264,7 +329,6 @@ fn this_field_name(cx: &Ctx, call: &Expr, idx: u32) -> String {
 
 /// Wraps each read of `left` as `{ if (FieldUnset(this.f)) panic(message); this.f }`, once.
 struct Guard {
-    this: LocalId,
     left: Vec<(Span, u32)>,
     messages: FxHashMap<Span, String>,
     types: (crate::hir::TyId, crate::hir::TyId, crate::hir::TyId),
@@ -272,12 +336,9 @@ struct Guard {
 
 impl crate::visit::VisitMut for Guard {
     fn expr(&mut self, e: &mut Expr) {
-        let E::Field { base, index, .. } = &e.kind else {
+        let E::Field { index, .. } = &e.kind else {
             return;
         };
-        if !is_this(base, self.this) {
-            return;
-        }
         let Some(at) = self
             .left
             .iter()
@@ -342,6 +403,7 @@ impl crate::visit::VisitMut for Guard {
 fn methods_of(cx: &Ctx, class: DefId, target: Target) -> Vec<DefId> {
     match target {
         Target::Method(m) => vec![m],
+        Target::Ctor(_) => vec![],
         Target::Slot(slot) => {
             let mut out = vec![];
             for d in (0..cx.info.len() as u32).map(DefId) {

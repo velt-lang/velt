@@ -78,8 +78,19 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// `Intrinsic::FieldUnset` of field place `f`: its slot's first word is 0 (the field holds
     /// no value yet). The place is formed, never read as a value: an unset class pointer must
-    /// not be counted.
+    /// not be counted. Only a class instance, `Map` or function value never has 0 there once
+    /// set; a field of any other type here (a type parameter's other instances) is never
+    /// unset: it reads its zero (sema `ctor_logical`).
     pub(super) fn field_unset(&mut self, f: &hir::Expr) -> Operand {
+        let t = self.sub(f.ty);
+        let slot = self.cx.is_class(t)
+            || matches!(
+                self.cx.kind(t),
+                TyKind::Map(..) | TyKind::FnPtr { .. } | TyKind::Closure(_)
+            );
+        if !slot {
+            return Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+        }
         let p = self.place_expr(f);
         let at = self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(p));
         let Operand::Copy(at) = at else {

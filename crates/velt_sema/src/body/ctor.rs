@@ -104,7 +104,7 @@ impl FnCx<'_, '_> {
     /// Constructor rules once the body is checked: `super(...)` called in a derived class,
     /// every own field without a default assigned on every path. Records what the field
     /// initializers the constructor runs itself may throw.
-    pub(super) fn check_ctor(&mut self, f: &FnInfo, block: &hir::Block) {
+    pub(super) fn check_ctor(&mut self, def: DefId, f: &FnInfo, block: &hir::Block) {
         let Some(owner) = f.owner else { return };
         let base_ctor = self.base_ctor(f);
         let a = self.cx.adt(owner).expect("ICE: ctor owner");
@@ -131,6 +131,14 @@ impl FnCx<'_, '_> {
             self.missing_super(f, &class, base);
         }
         let assigned = self.reads_before_assignment(owner, block, &needed);
+        // The closures it creates may read a field before it is assigned (`ctor_reads`).
+        if !self.cx.scopes[self.module].is_std {
+            self.cx.ctor_this_calls.push(crate::ctor_reads::ThisCall {
+                class: owner,
+                target: crate::ctor_reads::Target::Ctor(def),
+                unassigned: vec![],
+            });
+        }
         for (idx, name) in needed {
             if !assigned.contains(&idx) {
                 self.cx.error(
@@ -228,31 +236,28 @@ impl FnCx<'_, '_> {
         if self.f.first_writes.contains(&target.span) {
             return Some(self.assign_as(None, target, value, as_value, span));
         }
-        let name = self
-            .f
-            .logical_targets
-            .iter()
-            .find(|(s, _)| *s == target.span)?
-            .1
-            .clone();
-        let this = self.this_ty();
-        let (class, _) = self.cx.class_of(this)?;
-        let fty = self
-            .cx
-            .adt(class)?
-            .fields
-            .iter()
-            .find(|f| f.name == name)?
-            .ty;
-        let slot = match self.cx.ty.kind(fty) {
-            T::Adt(..) => self.cx.class_of(fty).is_some(),
-            T::Map(..) | T::FnPtr { .. } | T::Closure(_) => true,
-            _ => false,
-        };
-        if !slot || as_value {
+        // Also one in a closure the constructor creates (its frame is an outer one there).
+        let ours = std::iter::once(&self.f)
+            .chain(self.outer.iter())
+            .flat_map(|f| f.logical_targets.iter())
+            .any(|(s, _)| *s == target.span);
+        if !ours {
             return None;
         }
+        // The field's type as the target reads here (also in a closure, through its `this`).
         let mut place = self.expr(target, None, crate::body::Want::Borrow);
+        let fty = place.ty;
+        let slot = match self.cx.ty.kind(fty) {
+            T::Adt(..) => self.cx.class_of(fty).is_some(),
+            // A type parameter: tested where it is one of those (velt_vir `field_unset`).
+            T::Map(..) | T::FnPtr { .. } | T::Closure(_) | T::Param(_) => true,
+            _ => false,
+        };
+        // As a value, the assignment's reader reads the field after it (`assign_as`).
+        let _ = as_value;
+        if !slot {
+            return None;
+        }
         if let E::Field { mode, .. } = &mut place.kind {
             *mode = hir::UseMode::Borrow;
         }
