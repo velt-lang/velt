@@ -113,7 +113,7 @@ function open(h: usize): bool {
  * The entries of hub `h`, whose node is listed on task `task`: its task's own wakers give back
  * their references, its waiting promises and joins are looked at.
  */
-function sweep(task: usize, h: usize): void {
+export function sweep(task: usize, h: usize): void {
   const len = m.ld(h + sh.H_WLEN);
   for (let i: usize = 0; i < len; i++) {
     const at = wt.entry(h, i);

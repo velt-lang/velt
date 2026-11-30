@@ -36,6 +36,8 @@ import * as aw from "./sched_node_await";
 import * as lost from "./sched_node_lost";
 import * as sh from "./sched_share";
 import * as ls from "./sched_share_listed";
+import * as wt from "./sched_share_wait";
+import * as dr from "./sched_share_drive";
 import * as t from "./sched_task";
 import * as lt from "./sched_task_lost";
 
@@ -58,7 +60,8 @@ const NONE_DEAD: usize = 0;
  */
 @inline("always")
 export function quiet(j: usize): void {
-  if (m.ld(j + all.J_MAYBE) !== NONE_DEAD && liveClones(j) <= m.ld(j + all.J_LEFT)) {
+  // Two clones a child at most: its own, and its entry in a lazy promise's hub it drives (`drives`).
+  if (m.ld(j + all.J_MAYBE) !== NONE_DEAD && liveClones(j) <= 2 * m.ld(j + all.J_LEFT)) {
     check(j);
   }
 }
@@ -102,6 +105,28 @@ function holderOf(c: usize, f: usize): usize {
   }
   const h = m.ld(c + C_HOLD);
   return h !== 0 && m.load(h + aw.N_AWAITER) === c ? h : 0;
+}
+
+/**
+ * Is child `c`'s promise `f` a holder of a lazy shared promise (sched_share.velt: a copy of an
+ * array of them, as `Promise.allSettled` makes, of widened ones), the first waiting there, so
+ * that its poll drives that promise with `c`'s waker, and its entry in the hub holds a clone of
+ * it as well? That clone is woken only when the promise settles, which only that poll can bring
+ * about: it is dead with the child (1), when the child's other clone is (`kidState`).
+ */
+function drives(c: usize, f: usize): usize {
+  if (m.ld(f) !== fnAddress(sh.holderPoll)) {
+    return 0;
+  }
+  const h = m.ld(f - 8);
+  if (h === 0 || m.ld(h + sh.H_WLEN) === 0) {
+    return 0;
+  }
+  if ((m.load32(m.ld(h + sh.H_NODE) + nd.N_FLAGS) & nd.STARTED) !== 0) {
+    return 0;
+  }
+  const at = wt.entry(h, 0);
+  return m.ld(at) === f && m.ld(at + 8) === c ? 1 : 0;
 }
 
 /** Child `c` (record) of a join, its promise `f`: is it dead (module docs)? */
@@ -203,7 +228,7 @@ export function check(j: usize): void {
       return;
     }
     if (k === DEAD) {
-      dying += 1;
+      dying += 1 + drives(c, m.ld(c + all.C_FUT));
     }
   }
   if (dying === 0) {
@@ -252,11 +277,13 @@ export function spawned(k: usize): bool {
 
 /**
  * Has started node `n`, whose run its caller holds a reference for, its owner's, its task's and
- * that reference only (no waker of it is left)? Then `release` gives that reference back.
+ * that reference only (no waker of it is left), or one more that may be its entry in a lazy
+ * promise's hub it drives (sched_share_drive.velt)? Then `release` gives that reference back.
  */
 @inline("always")
 export function lone(n: usize): bool {
-  return m.load(n + nd.N_REFS) === 3;
+  const refs = m.load(n + nd.N_REFS);
+  return refs === 3 || (refs === 4 && (m.load32(n + nd.N_FLAGS) & dr.DRIVES) !== 0);
 }
 
 /**
@@ -265,6 +292,11 @@ export function lone(n: usize): bool {
  */
 @noInline
 export function release(n: usize): void {
+  if (
+    m.load(n + nd.N_REFS) === 4 && (m.load32(n + nd.N_FLAGS) & (nd.STARTED | BUSY)) === nd.STARTED
+  ) {
+    dr.idle(n);
+  }
   const kid = ranKid(n);
   nd.release(n);
   if (kid) {
