@@ -82,7 +82,8 @@ export const J_KIDS: usize = 168;
 /**
  * A child's record (its waker): the table, the join, the child's future (0 once it finished or was
  * given up), the ready stack's link, whether it is on that stack, whether its result is in its
- * slot (not handed to the awaiter yet).
+ * slot (not handed to the awaiter yet), and the started promise it holds (sched_join_dead.velt
+ * `C_HOLD`).
  */
 export const C_VT: usize = 0;
 export const C_JOIN: usize = 8;
@@ -90,7 +91,7 @@ export const C_FUT: usize = 16;
 export const C_NEXT: usize = 24;
 export const C_QUEUED: usize = 32;
 export const C_DONE: usize = 40;
-export const C_SIZE: usize = 48;
+export const C_SIZE: usize = 56;
 
 /**
  * The join's states: running; complete (every result is the awaiter's, or the rejection in slot
@@ -177,6 +178,7 @@ export function core(futs: usize, n: usize, bytes: usize, e: usize): usize {
     m.st(c + C_NEXT, 0);
     m.st(c + C_QUEUED, 0);
     m.st(c + C_DONE, 0);
+    m.st(c + jd.C_HOLD, 0);
   }
   return j;
 }
@@ -314,7 +316,7 @@ function giveUpAll(j: usize): void {
     const c = kid(j, k);
     const f = m.ld(c + C_FUT);
     if (f !== 0) {
-      m.st(c + C_FUT, 0);
+      jd.leave(c);
       // SAFETY: the join owns `f`; a started promise runs on without its handle.
       unsafe {
         futDrop(f);
