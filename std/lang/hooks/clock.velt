@@ -6,21 +6,19 @@
 // module is imported here.
 
 import { monotonicNs, realtimeNs } from "#clock";
-
-/** `performance.now()`'s origin on the monotonic clock, in nanoseconds; 0 until stamped. */
-const ORIGIN = new Atomic<u64>(0);
+import { CLOCK_ORIGIN } from "./process_statics";
 
 /** Stamps the time origin, once: `velt_main`'s first step in a program that reads a clock. */
 export function clockStart(): void {
-  ORIGIN.compareExchange(0, monotonicNs(), "relaxed", "relaxed");
+  CLOCK_ORIGIN.compareExchange(0, monotonicNs(), "relaxed", "relaxed");
 }
 
 /** `performance.now()`: milliseconds since the time origin, with their fraction. */
 export function perfNow(): f64 {
-  let origin = ORIGIN.load("relaxed");
+  let origin = CLOCK_ORIGIN.load("relaxed");
   if (origin === 0) {
     clockStart();
-    origin = ORIGIN.load("relaxed");
+    origin = CLOCK_ORIGIN.load("relaxed");
   }
   // A clock that couldn't be read (0) reads as the origin, never as a wrapped difference.
   const now = monotonicNs();

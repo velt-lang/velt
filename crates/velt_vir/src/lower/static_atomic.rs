@@ -105,6 +105,17 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// only a static atomic the code uses needs it, whatever else std defines.
     pub(super) fn register_statics(&mut self) {
         const SIZE: u64 = 24;
+        // The process statics the runtime's table doesn't name: each word the program has (its
+        // global checked) is defined and exported, for a prebuilt object that imports it (velt_common
+        // `std_hooks/prebuilt.rs`, "State"), whether or not the program's own code reads it.
+        for h in velt_common::std_hooks::HOOKS.iter() {
+            if matches!(h.sig, velt_common::hook_sig::Sig::ProcessStatic) && h.name != "str_epoch" {
+                let qualified = h.qualified();
+                if let Some(d) = self.cx.global_def(&qualified) {
+                    self.static_atomic_data(d);
+                }
+            }
+        }
         let drop = !self.cx.reference_statics().is_empty();
         let epoch = self
             .cx
