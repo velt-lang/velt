@@ -76,6 +76,10 @@ pub(super) enum DropEntry {
         next: Local,
         elem: TyId,
     },
+    /// Code that releases what only its lowering knows how to: an inline `Promise.all`'s child
+    /// started before the later elements are evaluated (async_fn/all.rs). The local names the
+    /// entry, for its removal and for sharing pads.
+    Run(vir::Local, super::cleanup::Awaited),
 }
 
 pub(super) enum ScopeKind {

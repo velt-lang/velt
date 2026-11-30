@@ -1,10 +1,18 @@
 //! `await Promise.all([a, b, …])` of an array literal, compiled inline in the poll function
 //! (rt_abi_async.md §1): no `velt_rt_all`, and no boxing of direct calls.
 //!
-//! - The elements are evaluated first, in order. When the promises cannot reject, a direct call
-//!   of a compiled async function becomes a child state embedded in this state; any other
-//!   promise is taken as a heap future. When they can reject, every child is a heap future:
-//!   on an early rejection the others must keep running (JS), which an embedded state can't.
+//! - The elements are evaluated in order, and each child runs its first poll right after its
+//!   own element, before the next element is evaluated: Node runs an async call's synchronous
+//!   part at the call (#4135). When the promises cannot reject and no later element can throw,
+//!   a direct call of a compiled async function becomes a child state embedded in this state;
+//!   any other promise is taken as a heap future. When they can reject, or a later element can
+//!   throw, every child is a heap future: on an early rejection or a throw the others must keep
+//!   running (JS), which an embedded state can't. Until the last element is evaluated, the
+//!   scope owns the children started so far.
+//! - A child's first run is a synchronous run under way, as a started promise's first run is:
+//!   the task's await word is raised around it (rt_abi_async.md "Awaiting"), so the child's
+//!   `await` of a settled value takes its step and the later elements run before it goes on
+//!   (#4159, #3689). A pad of that poll lowers the word again before the unwind goes on.
 //! - One suspension: its resume block polls every child whose `done` flag is still clear (a
 //!   child is never polled after READY) and suspends while any is pending. The children are
 //!   polled with a copy of the poll's `cx` (the same two words at another address), so a child's
@@ -30,22 +38,8 @@ use super::AsyncInfo;
 use crate::lower::cleanup::Awaited;
 use crate::lower::operand::proj;
 use crate::lower::rt::Rt;
-use crate::lower::sequence::Later;
 use crate::lower::{cint, unit, FnLower, Work};
 use crate::vir::{self, BinOp, Const, Local, Operand, Place, Proj, Rvalue, Ty};
-
-/// An element of an inline `Promise.all` evaluated, before its child is made.
-enum Staged {
-    /// A compiled async call's arguments, for its embedded state.
-    State {
-        def: DefId,
-        targs: Vec<TyId>,
-        info: AsyncInfo,
-        vals: Vec<Option<Operand>>,
-    },
-    /// Owned heap future (`VeltFut*`).
-    Heap(Local),
-}
 
 /// One child of an inline `Promise.all`.
 #[derive(Clone)]
@@ -72,30 +66,52 @@ impl FnLower<'_, '_> {
             Some(e) => self.cx.intern(velt_sema::hir::TyKind::Result(elem, e)),
             None => elem,
         };
-        let embed = err.is_none();
-        // Every element first, in order, then the children's states: until all are evaluated,
-        // what each made is the scope's, so a later element that throws drops it (an argument,
-        // or a heap future) instead of leaving a child state that nothing polls or drops.
-        let later = self.later_each(elems);
-        let mut pending = vec![];
-        let staged: Vec<Staged> = (elems.iter().zip(later))
-            .map(|(e, l)| self.all_child(e, embed, l, &mut pending))
-            .collect();
-        let children: Vec<Child> = staged.into_iter().map(|s| self.all_state(s)).collect();
-        for p in pending {
-            self.take_temp(&p);
+        // Each child starts as soon as its element is evaluated, before the next one: Node runs
+        // an async call's synchronous part at the call (#4135). Until every element is
+        // evaluated, the scope owns the children started so far: a later element that throws
+        // leaves them running, handled, as Node does, which an embedded state cannot (it lives
+        // in this frame). So a call is embedded only when no later element can throw.
+        let throws_after = self.throws_after(elems);
+        let mut children: Vec<Child> = vec![];
+        let mut done: Vec<Local> = vec![];
+        for (e, later_throws) in elems.iter().zip(throws_after) {
+            let embed = err.is_none() && !later_throws;
+            let c = self.all_child(e, embed);
+            if self.dead() {
+                break;
+            }
+            let d = self.temp(Ty::Bool);
+            self.assign(Place::local(d), Rvalue::Use(Self::cbool(false)));
+            let cx = self.child_cx();
+            // A synchronous run under way, as a started promise's first run is: the child's
+            // `await` of a settled value yields, so the later elements run before it goes on,
+            // as in Node (rt_abi_async.md "Awaiting").
+            let raised = self.raise_await_word(true);
+            // Its first poll; a pad of it lowers the word again (a panic caught later in this
+            // task must not leave it raised: std's `firstRun` catches inside), then drops this
+            // child alone, those before are the scope's.
+            let (one, od) = (c.clone(), d);
+            let own: Awaited = Rc::new(move |lw| {
+                if raised {
+                    lw.raise_await_word(false);
+                }
+                lw.cancel_children(std::slice::from_ref(&one), &[od], elem, slot)
+            });
+            self.poll_unless_done(&c, d, &cx, &own);
+            if raised {
+                self.raise_await_word(false);
+            }
+            let (one, od) = (c.clone(), d);
+            self.own_run(d, Rc::new(move |lw| lw.abandon_child(&one, od, elem, slot)));
+            children.push(c);
+            done.push(d);
+        }
+        for &d in &done {
+            self.take_run(d);
         }
         if self.dead() {
             return unit();
         }
-        let done: Vec<Local> = children
-            .iter()
-            .map(|_| {
-                let d = self.temp(Ty::Bool);
-                self.assign(Place::local(d), Rvalue::Use(Self::cbool(false)));
-                d
-            })
-            .collect();
         // Set during the first pass, which runs every child up to its first suspension (the
         // calls of the array literal, in JS) before a rejection is taken.
         let first = err.map(|_| {
@@ -231,16 +247,39 @@ impl FnLower<'_, '_> {
         Operand::Const(Const::Bool(b), Ty::Bool)
     }
 
-    /// Evaluate one element (an embedded state's arguments, if `embed` allows one, or a heap
-    /// future). What it owns stays the scope's, in `pending`, while `after` (the later elements)
-    /// may run code.
-    fn all_child(
-        &mut self,
-        e: &hir::Expr,
-        embed: bool,
-        after: Later,
-        pending: &mut Vec<Place>,
-    ) -> Staged {
+    /// Raise (`up`) or lower the task's await word (`*(*cx)`, rt_abi_async.md "Awaiting") around
+    /// a child's first run at its element: the run is synchronous, as a started promise's first
+    /// run is (std/lang/hooks/sched_node.velt `firstRun`), so an `await` in it takes its step.
+    /// Not in std code, which takes no steps. Returns whether code was emitted; raising also
+    /// keeps the program's step code (await_order.rs `OBSERVERS`).
+    fn raise_await_word(&mut self, up: bool) -> bool {
+        if self.dead() || self.in_std() {
+            return false;
+        }
+        self.cx
+            .sched_observers
+            .insert(super::await_order::INLINE_ALL);
+        if self.cx.no_await_steps {
+            return false;
+        }
+        let cx = self.poll_cx();
+        let cxp = self.operand_place(cx, Ty::Ptr);
+        let wp = self.copy_to_temp(Operand::Copy(proj(&cxp, Proj::Deref(Ty::Ptr))), Ty::Ptr);
+        let wpp = self.operand_place(Operand::Copy(Place::local(wp)), Ty::Ptr);
+        let w = proj(&wpp, Proj::Deref(Ty::U32));
+        let op = if up { BinOp::Add } else { BinOp::Sub };
+        let n = self.rvalue_temp(
+            Ty::U32,
+            Rvalue::Binary(op, Operand::Copy(w.clone()), cint(1, Ty::U32)),
+        );
+        self.assign(w, Rvalue::Use(n));
+        true
+    }
+
+    /// Evaluate one element into its child: a direct call of a compiled async function becomes
+    /// a state embedded in this one, made from its arguments, if `embed` allows one; anything
+    /// else a heap future.
+    fn all_child(&mut self, e: &hir::Expr, embed: bool) -> Child {
         if let hir::ExprKind::Call {
             callee: hir::Callee::Def(d, targs),
             args,
@@ -251,12 +290,16 @@ impl FnLower<'_, '_> {
             if let Some(info) = embeddable.then(|| self.cx.async_info(*d, &targs)).flatten() {
                 let modes: Vec<PassMode> =
                     self.cx.fn_def(*d).params.iter().map(|p| p.mode).collect();
-                let vals = self.async_args_held(args, &modes, after, pending);
-                return Staged::State {
+                let vals = self.async_args(args, &modes);
+                let local = self.temp(Ty::Agg(info.state));
+                if !self.dead() {
+                    self.init_state(&info, &Place::local(local), vals);
+                }
+                return Child::State {
                     def: *d,
                     targs,
                     info,
-                    vals,
+                    local,
                 };
             }
         }
@@ -264,32 +307,78 @@ impl FnLower<'_, '_> {
         let l = self.temp(Ty::Ptr);
         if !self.dead() {
             self.assign(Place::local(l), Rvalue::Use(fut));
-            self.pending_owned(Place::local(l), e.ty, after, pending);
         }
-        Staged::Heap(l)
+        Child::Heap(l)
     }
 
-    /// The child of an evaluated element: an embedded state is made from its arguments.
-    fn all_state(&mut self, s: Staged) -> Child {
-        match s {
-            Staged::State {
-                def,
-                targs,
-                info,
-                vals,
-            } => {
-                let local = self.temp(Ty::Agg(info.state));
-                if !self.dead() {
-                    self.init_state(&info, &Place::local(local), vals);
-                }
-                Child::State {
-                    def,
-                    targs,
-                    info,
-                    local,
-                }
+    /// What leaving the scope before every element is evaluated (a later element throws, or
+    /// unwinds) does with child `c`, started already: an embedded state is cancelled, or its
+    /// result dropped; a heap child's result is dropped, or, pending, it keeps running on the
+    /// task, handled, as Node leaves a started call running (embedded only when no later
+    /// element can throw: `throws_after`).
+    fn abandon_child(&mut self, c: &Child, done: Local, elem: TyId, slot: TyId) {
+        match c {
+            Child::State { .. } => {
+                self.cancel_children(std::slice::from_ref(c), &[done], elem, slot);
             }
-            Staged::Heap(l) => Child::Heap(l),
+            Child::Heap(_) => self.release_sibling(c, done, elem, slot),
+        }
+    }
+
+    /// For each element, whether one after it may throw while it is evaluated.
+    fn throws_after(&mut self, elems: &[hir::Expr]) -> Vec<bool> {
+        let mut out = vec![false; elems.len()];
+        let mut acc = false;
+        for (i, e) in elems.iter().enumerate().rev() {
+            out[i] = acc;
+            acc = acc || self.may_throw(e);
+        }
+        out
+    }
+
+    /// May evaluating `e` throw (not panic)? Conservative: `false` only for literals, locals,
+    /// reads, operators, literals of aggregates, closures, and calls of functions that throw
+    /// nothing (checked: a function without `throws` cannot throw) or of async functions, whose
+    /// throws reject their promise, with arguments that may not throw either.
+    fn may_throw(&mut self, e: &hir::Expr) -> bool {
+        use hir::ExprKind as K;
+        match &e.kind {
+            K::Lit(_) | K::Local(..) | K::Global(_) | K::FnRef(..) | K::Closure(_) => false,
+            K::Unary { expr, .. }
+            | K::Cast(expr)
+            | K::Upcast(expr)
+            | K::Downcast(expr)
+            | K::WrapSome(expr)
+            | K::UnwrapSome(expr, _)
+            | K::UnwrapVariant { expr, .. }
+            | K::Field { base: expr, .. } => self.may_throw(expr),
+            K::Index { base, index, .. } => self.may_throw(base) || self.may_throw(index),
+            K::Binary { lhs, rhs, .. } | K::Logical { lhs, rhs, .. } => {
+                self.may_throw(lhs) || self.may_throw(rhs)
+            }
+            K::AdtLit { fields: args, .. }
+            | K::Variant { args, .. }
+            | K::Tuple(args)
+            | K::ArrayLit(args) => args.iter().any(|a| self.may_throw(a)),
+            K::Call {
+                callee: hir::Callee::Def(d, targs),
+                args,
+            } => {
+                let quiet = match self.cx.hir.def(*d) {
+                    hir::Def::Fn(f) if f.is_async => true,
+                    hir::Def::Fn(f) => match f.throws {
+                        None => true,
+                        Some(t) => {
+                            let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
+                            let t = self.cx.subst(t, &targs);
+                            matches!(self.cx.kind(t), hir::TyKind::Never)
+                        }
+                    },
+                    _ => false,
+                };
+                !quiet || args.iter().any(|a| self.may_throw(a))
+            }
+            _ => true,
         }
     }
 

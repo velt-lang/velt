@@ -112,9 +112,12 @@ typedef struct VeltCx {                              // what `cx` points to (2 p
   future before it was freed) and is dropped by the cancel path of that suspension. The word is
   0 while no other job of the task could run first (its microtask queue is empty and no
   synchronous run is under way: a started promise's first run, a promise run from inside another
-  poll), so `await`-only code pays one load and branch. A program that calls none of
+  poll, an inline `Promise.all` child's first run at its element, which raises the word itself and
+  lowers it after the poll and in its cleanup pad: velt_vir async_fn/all.rs), so `await`-only code
+  pays one load and branch. A program that calls none of
   `velt_rt_fut_start`, `velt_rt_microtask`, `velt_rt_latch_open`, `velt_rt_fut_detach`,
-  `velt_rt_race`, `velt_rt_race_ok`, `velt_rt_all_or_reject` can never make the word non-0;
+  `velt_rt_race`, `velt_rt_race_ok`, `velt_rt_all_or_reject` and has no inline `Promise.all` in
+  its own (not std's) code can never make the word non-0;
   lowering drops its checks (velt_vir `async_fn/await_order.rs`).
 - Every runtime function returning `VeltFut*` allocates exactly that object and does no work until
   the first poll, except that a timer's deadline is fixed at creation (like Rust's `sleep`).

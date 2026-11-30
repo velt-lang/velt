@@ -18,7 +18,12 @@ pub(crate) const OBSERVERS: &[&str] = &[
     "velt_rt_race",
     "velt_rt_race_ok",
     "velt_rt_all_or_reject",
+    INLINE_ALL,
 ];
+
+/// No runtime function: an inline `await Promise.all([…])` (all.rs) raises the word itself around
+/// each child's first run, which lowering notes under this name (`Cx::sched_observers`).
+pub(crate) const INLINE_ALL: &str = "inline Promise.all";
 
 /// Does `p` take `await` steps that nothing in it can observe? A runtime function is declared
 /// only once something calls it or takes its address. Under the executor in Velt the step and the

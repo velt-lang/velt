@@ -215,6 +215,7 @@ impl FnLower<'_, '_> {
             DropEntry::ConsumedArray { arr, next, elem } => {
                 format!("C{arr}:{}:{}", next.0, elem.0)
             }
+            DropEntry::Run(key, run) => format!("X{}:{:p}", key.0, std::rc::Rc::as_ptr(run)),
         }
     }
 }
