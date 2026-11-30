@@ -29,6 +29,7 @@ mod hook_demand;
 mod hybrid;
 mod interp;
 mod is_unique;
+mod keeps_walk;
 mod keys;
 mod live_superset;
 mod m2_arrays;
