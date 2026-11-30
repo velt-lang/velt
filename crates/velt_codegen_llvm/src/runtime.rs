@@ -225,12 +225,16 @@ pub(crate) use velt_vir::math::{effects, Effects};
 /// grows an array sees the same call as with the runtime's functions.
 ///
 /// mimalloc's own functions, which a release build's generated code calls through std's hooks
-/// (std/lang/hooks/heap.velt, #2196), get the same attributes, `allockind` and the family
-/// included, so an object whose block never escapes is not allocated at all (#4104), as with the
-/// runtime's functions. LLVM then deletes the hook's null check with the call it removes, which
-/// is right: a block nothing uses can't run out of memory. A block that is used keeps its call
-/// and its check, so a request larger than memory still stops the program
-/// (tests/golden/lang/array_from_past_memory.velt).
+/// (std/lang/hooks/heap.velt, #2196), get the same attributes, `allockind` included, so an
+/// object whose block never escapes is not allocated at all (#4104), as with the runtime's
+/// functions. LLVM then deletes the hook's null check with the call it removes. That is only
+/// right for a request that can't fail: one larger than memory must stop the program whether or
+/// not its block is used (tests/golden/lang/array_alloc_past_memory.velt). So a size that can
+/// fail goes through a call LLVM can't delete:
+/// - A run-time size goes through the wrapper, and mimalloc's functions are of another family
+///   (`"mimalloc"`): the wrapper's block, freed by `mi_free`, is not a pair to delete, as before
+///   mimalloc's functions were allocators.
+/// - `heapAlloc` sends a constant size above its bound to a function of its own, out of line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Allocator {
     /// `velt_rt_alloc(size: u64, align: u64) -> ptr`
@@ -251,8 +255,14 @@ pub(crate) enum Allocator {
     MiFree,
 }
 
-/// `"alloc-family"` shared by the three functions (a block is freed by the same family).
+/// `"alloc-family"` of the runtime's three functions and velt_opt's wrappers (a block is freed
+/// by the same family).
 const ALLOC_FAMILY: &str = "\"alloc-family\"=\"velt_rt_alloc\"";
+
+/// `"alloc-family"` of mimalloc's functions: another family than the wrappers', so that a block
+/// of a run-time size, which the wrapper allocates and `mi_free` frees, is never a pair LLVM can
+/// delete (the type's docs).
+const MI_FAMILY: &str = "\"alloc-family\"=\"mimalloc\"";
 
 impl Allocator {
     /// The allocator role of `symbol`, if the extern has the expected signature.
@@ -341,7 +351,11 @@ impl Allocator {
                 "memory(argmem: readwrite, inaccessiblemem: readwrite)",
             ),
         };
-        format!("nounwind allockind(\"{kind}\") {rest} {ALLOC_FAMILY}")
+        let family = match self {
+            Allocator::Alloc | Allocator::Realloc | Allocator::Free => ALLOC_FAMILY,
+            _ => MI_FAMILY,
+        };
+        format!("nounwind allockind(\"{kind}\") {rest} {family}")
     }
 }
 
@@ -388,7 +402,9 @@ mod tests {
             "{attrs}"
         );
         assert!(attrs.contains("allocsize(0)"), "{attrs}");
-        assert!(attrs.contains(ALLOC_FAMILY), "{attrs}");
+        assert!(attrs.contains(MI_FAMILY), "{attrs}");
+        // Not the wrappers' family: a wrapper's block freed by `mi_free` is not a pair.
+        assert!(!attrs.contains(ALLOC_FAMILY), "{attrs}");
         let free = Allocator::MiFree.function_attrs();
         assert!(free.contains("allockind(\"free\")"), "{free}");
         assert_eq!(
