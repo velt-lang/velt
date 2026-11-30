@@ -22,6 +22,7 @@ import * as nw from "./sched_node_wake";
 import * as sp from "./sched_spread";
 import * as t from "./sched_task";
 import * as tb from "./sched_io_table";
+import * as tw from "./sched_turn_work";
 import * as wk from "./sched_wake";
 
 declare c("c") function velt_rt_latch_new$rt(): u64;
@@ -131,6 +132,8 @@ function startOn(e: usize): void {
   end.open(e);
   if (processEnv("VELT_RC_STATS") === "1") {
     wk.countWakes();
+    // A run that finds a task in transit is an ICE (sched_turn_transit.velt).
+    tw.checksOn();
     // The test pause of a join handle's drop (sched_debug.velt `HANDLE_PAUSE`, #3438).
     dbg.handlePauseSetup();
   }

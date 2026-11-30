@@ -26,6 +26,7 @@ import * as gb from "./sched_gather";
 import * as m from "./sched_mem";
 import * as t from "./sched_task";
 import * as ta from "./sched_turn_ack";
+import * as tt from "./sched_turn_transit";
 import * as tw from "./sched_turn_work";
 import * as wk from "./sched_wake";
 
@@ -391,11 +392,13 @@ function gather(e: usize, g: usize, k: usize): void {
   // The turn's work (sched_turn_ack.velt): its own inbox, so its acknowledgement can't change.
   const moving = ta.leaving(e);
   let gave = false;
+  k = tt.away(k);
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
     if (gb.give(e, g, k, moving)) {
       gave = true;
     } else {
+      tt.kept(k);
       pushIo(e, k);
     }
     k = next;

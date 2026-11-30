@@ -7,6 +7,7 @@ import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as q from "./sched_queue";
 import * as t from "./sched_task";
+import * as tt from "./sched_turn_transit";
 import * as tw from "./sched_turn_work";
 import * as wk from "./sched_wake";
 
@@ -63,7 +64,8 @@ export function leaving(src: usize): usize {
 /** Task `k`, taken after `leaving` gave `token`, is to be queued on worker `dst`. */
 @inline("always")
 export function carried(token: usize, k: usize, dst: usize): void {
-  if (stdUsed("handedRejections") && (token & 1) !== 0) {
+  // A decision waits, or the checks are on (sched_turn_transit.velt).
+  if (stdUsed("handedRejections") && (token & (tw.CHECKS | 1)) !== 0) {
     carriedSlow(token, k, dst);
   }
 }
@@ -73,8 +75,11 @@ function carriedSlow(token: usize, k: usize, dst: usize): void {
   if ((token & CARRY) !== 0) {
     tw.mark(t.here(), k);
   }
-  if (wk.counting()) {
-    stamp(k, token & ~CARRY, dst);
+  if ((token & tw.CHECKS) !== 0) {
+    tt.landedHere(k);
+    if ((token & 1) !== 0) {
+      stamp(k, token & ~CARRY, dst);
+    }
   }
 }
 

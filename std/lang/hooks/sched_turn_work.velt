@@ -29,9 +29,11 @@
 // - Work that leaves a worker's queues for another's (an offer taken, input borrowed, the
 //   monitor's rescue, a retired spare's hand-on, a gather) goes through `leaving`, `carried` and
 //   `landed` (sched_turn_ack.velt): a task taken from a worker that had not acknowledged is
-//   marked, as its ack would have marked it. With debug counters on, each acknowledged task carries
-//   the worker that holds it (`HOLDER`), and a run of it on another worker that `carried` did not
-//   stamp is an ICE (`checkStamp`).
+//   marked, as its ack would have marked it. With debug counters on, the primitives that take
+//   tasks for another worker leave each in transit until `carried` queues it, and a run of a task
+//   in transit is an ICE (sched_turn_transit.velt), whether or not a decision waits; and each
+//   acknowledged task carries the worker that holds it (`HOLDER`), and a run of it on another
+//   worker that `carried` did not stamp is an ICE (`checkStamp`).
 // - A push to another worker's inbox (a spawn, a wake), and a wake of a task running or queued
 //   already, load the gate again after the push or the state's change, as the moves do
 //   (`landed`): a flip between the first look and the push may have found the target
@@ -48,6 +50,7 @@ import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as t from "./sched_task";
 import * as ta from "./sched_turn_ack";
+import * as tt from "./sched_turn_transit";
 import * as wk from "./sched_wake";
 
 /** `T_SKIPPED`'s bit: the task is the work of a turn begun before the flip (`TURN`). */
@@ -87,6 +90,18 @@ export const LOOKING: usize = 6;
  */
 const GATE = new Atomic<u64>(0);
 export const GATE_STEP: usize = 256;
+/**
+ * The gate's bit, set for the whole run with debug counters on (`checksOn`): every run start
+ * takes the slow path, which checks that no task runs in transit (sched_turn_transit.velt).
+ */
+export const CHECKS: usize = 128;
+
+/** The executor starts with debug counters on (sched_workers.velt), before any worker exists. */
+export function checksOn(): void {
+  if (stdUsed("handedRejections")) {
+    GATE.store(GATE.load() | (CHECKS as u64));
+  }
+}
 
 /** Under the list's lock (sched_turn_ack.velt `flip`, `drained`): the gate becomes `g`. */
 export function setGate(g: usize): void {
@@ -344,8 +359,9 @@ export function mark(w: usize, k: usize): void {
  */
 @inline("always")
 export function running(w: usize, k: usize, was: u32, mode: u32): bool {
-  if (waiting()) {
-    return runningSlow(w, k, was);
+  // One load: a decision waits, or debug counters are on (`CHECKS`).
+  if ((GATE.load("relaxed") & ((CHECKS as u64) | 1)) !== 0) {
+    return runningSlow(w, k, was, mode);
   }
   if (mode !== 0) {
     // A run begun with no decision waiting is old for a flip during it, unless a yield queued its
@@ -357,8 +373,18 @@ export function running(w: usize, k: usize, was: u32, mode: u32): bool {
 }
 
 @noInline
-function runningSlow(w: usize, k: usize, was: u32): bool {
+function runningSlow(w: usize, k: usize, was: u32, mode: u32): bool {
   const g = gate();
+  if ((g & CHECKS) !== 0) {
+    tt.arrived(k);
+    if ((g & 1) === 0) {
+      // No decision waits: as the fast path.
+      if (mode !== 0) {
+        m.st(w + t.E_TURN, was as usize);
+      }
+      return false;
+    }
+  }
   let decide = flushOld(w);
   if (m.ld(w + t.E_TURN_ACK) !== g) {
     // The first run since the flip: what this worker holds is old work, this task too (taken from

@@ -1,0 +1,66 @@
+// velt/lang/hooks (internal): the check, with debug counters on, that every move of tasks between
+// workers goes through sched_turn_ack.velt `carried` (#4147), which marks a task taken from a
+// worker that had not acknowledged a flip (sched_turn_work.velt). The primitives that take tasks
+// out of a worker's queues, inbox or offer for another worker (sched_take.velt, `takeAway`) set
+// `IN_TRANSIT` on each; `carried` clears it; a run that finds it set is an ICE (`arrived`). A new
+// move site that skips `carried` fails at the first run of a task it moved, whether or not a
+// decision waits then, so every program run with the counters checks every move it makes.
+// Without the counters, nothing here runs: the primitives load the gate once.
+
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as t from "./sched_task";
+import * as tw from "./sched_turn_work";
+
+/** `T_SKIPPED`'s bit, with debug counters on: taken for another worker, not queued yet. */
+export const IN_TRANSIT: u32 = 4;
+
+/** Are the checks on (debug counters, in a program that hands promises over)? */
+@inline("always")
+export function checks(): bool {
+  return stdUsed("handedRejections") && (tw.gate() & tw.CHECKS) !== 0;
+}
+
+/** The chain from `k` (through `T_NEXT`) is taken for another worker: each task in transit. */
+@inline("always")
+export function away(k: usize): usize {
+  if (checks()) {
+    setAll(k);
+  }
+  return k;
+}
+
+/** Takes the stack at `head` (another worker's inbox or offer) for another worker (`away`). */
+@inline("always")
+export function takeAway(head: usize): usize {
+  return away(m.takeStack(head));
+}
+
+@noInline
+function setAll(k: usize): void {
+  let at = k;
+  while (at !== 0) {
+    m.or32(at + t.T_SKIPPED, IN_TRANSIT);
+    at = m.ld(at + t.T_NEXT);
+  }
+}
+
+/** Task `k`, taken with `away`, is queued where it was taken from after all: no longer in transit. */
+@inline("always")
+export function kept(k: usize): void {
+  if (checks()) {
+    landedHere(k);
+  }
+}
+
+/** Task `k` reaches a queue (sched_turn_ack.velt `carried`, `kept`). */
+export function landedHere(k: usize): void {
+  m.and32(k + t.T_SKIPPED, ~IN_TRANSIT);
+}
+
+/** With the checks on: task `k` starts a run (sched_turn_work.velt `running`). */
+export function arrived(k: usize): void {
+  if ((m.load32(k + t.T_SKIPPED) & IN_TRANSIT) !== 0) {
+    panic("ICE: a task moved between workers without sched_turn_ack.velt `carried`");
+  }
+}

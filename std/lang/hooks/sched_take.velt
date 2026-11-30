@@ -8,6 +8,7 @@
 import * as m from "./sched_mem";
 import * as q from "./sched_queue";
 import * as t from "./sched_task";
+import * as tt from "./sched_turn_transit";
 
 /**
  * Takes up to `n` tasks from the front of a queue (`head` the offset of its head: input or
@@ -68,7 +69,7 @@ function take(e: usize, head: usize, n: usize, into: usize, carry: bool): usize 
  * a chain newest first; pinned and anchored tasks stay.
  */
 export function takeHalfInput(e: usize): usize {
-  return take(e, t.E_IHEAD, m.ld(e + t.E_ILEN) / 2, 0, false);
+  return tt.away(take(e, t.E_IHEAD, m.ld(e + t.E_ILEN) / 2, 0, false));
 }
 
 /**
@@ -97,7 +98,7 @@ export function takeHalf(e: usize, up: bool, carry: bool): usize {
   const left = m.ld(e + t.E_FAIR_LEFT);
   m.st(e + t.E_FAIR_LEFT, left > rest ? left - rest : 0);
   const chain = take(e, t.E_IHEAD, up ? (ni + 1) / 2 : ni / 2, 0, carry);
-  return take(e, t.E_HEAD, rest, chain, carry);
+  return tt.away(take(e, t.E_HEAD, rest, chain, carry));
 }
 
 /**
@@ -148,7 +149,7 @@ export function takeFresh(e: usize, within: usize, max: usize): usize {
   }
   const left = m.ld(e + t.E_FAIR_LEFT);
   m.st(e + t.E_FAIR_LEFT, left > taken ? left - taken : 0);
-  return chain;
+  return tt.away(chain);
 }
 
 /**
@@ -198,7 +199,7 @@ export function takeLazy(e: usize, head: usize, tail: usize, chain: usize): usiz
       m.st(e + tail, 0);
     }
   }
-  return chain;
+  return tt.away(chain);
 }
 
 /**
@@ -230,5 +231,5 @@ export function takeAll(e: usize): usize {
   }
   m.st(e + t.E_RLEN, 0);
   m.st(e + t.E_FAIR_LEFT, 0);
-  return chain;
+  return tt.away(chain);
 }

@@ -412,8 +412,9 @@ export const T_JOIN_STATE: usize = 160;
  * word after the join slot's (zeroed with it at the spawn), changed only by atomic operations,
  * and only in programs with Node timers (sched_order_pass.velt `busy`, sched_run.velt `run`) or
  * that hand promises over. There, its bit 16 is the task's mark as a turn's work, bit 32 a wake
- * while its root was yielded, and bits 8 up, with debug counters on, the worker that holds it
- * (sched_turn_work.velt `TURN`, `WOKE`; sched_turn_ack.velt `HOLDER`, `EPOCH`).
+ * while its root was yielded, and, with debug counters on, bit 4 a move between workers under
+ * way and bits 8 up the worker that holds it (sched_turn_work.velt `TURN`, `WOKE`;
+ * sched_turn_transit.velt `IN_TRANSIT`; sched_turn_ack.velt `HOLDER`, `EPOCH`).
  */
 export const T_SKIPPED: usize = 164;
 export const SK_SKIPPED: u32 = 1;

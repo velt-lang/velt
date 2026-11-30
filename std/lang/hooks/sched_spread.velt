@@ -28,6 +28,7 @@ import * as tq from "./sched_take";
 import * as t from "./sched_task";
 import * as wk from "./sched_wake";
 import * as ta from "./sched_turn_ack";
+import * as tt from "./sched_turn_transit";
 
 /** How long each measurement runs (nanoseconds). */
 export const WINDOW: usize = 10000000;
@@ -224,29 +225,34 @@ export function steal(e: usize): bool {
     if (j !== 0 && w === e) {
       continue;
     }
-    if (m.load(w + t.E_OFFER) === 0) {
-      continue;
+    if (m.load(w + t.E_OFFER) !== 0 && stealFrom(e, w)) {
+      return true;
     }
-    // The turn's work (sched_turn_ack.velt).
-    const moving = ta.leaving(w);
-    let k = q.reverse(m.takeStack(w + t.E_OFFER));
-    if (k === 0) {
-      continue;
-    }
-    const mode = m.ld32(e + t.E_MODE);
-    q.lock(e, mode);
-    while (k !== 0) {
-      const next = m.ld(k + t.T_NEXT);
-      m.st(k + t.T_HOME, e);
-      ta.carried(moving, k, e);
-      q.pushRest(e, k, mode);
-      k = next;
-    }
-    q.unlock(e, mode);
-    ta.landed(moving);
-    return true;
   }
   return false;
+}
+
+/** Worker `e` takes over worker `w`'s offer (`steal`): whether there was anything. */
+@inline("always")
+export function stealFrom(e: usize, w: usize): bool {
+  // The turn's work (sched_turn_ack.velt).
+  const moving = ta.leaving(w);
+  let k = q.reverse(tt.takeAway(w + t.E_OFFER));
+  if (k === 0) {
+    return false;
+  }
+  const mode = m.ld32(e + t.E_MODE);
+  q.lock(e, mode);
+  while (k !== 0) {
+    const next = m.ld(k + t.T_NEXT);
+    m.st(k + t.T_HOME, e);
+    ta.carried(moving, k, e);
+    q.pushRest(e, k, mode);
+    k = next;
+  }
+  q.unlock(e, mode);
+  ta.landed(moving);
+  return true;
 }
 
 /**
@@ -285,27 +291,38 @@ export function borrow(e: usize): bool {
     if (m.ld(w + t.E_POLLS) < m.ld(w + t.E_NOBORROW) || !q.tryLock(w)) {
       continue;
     }
-    // The turn's work (sched_turn_ack.velt).
-    const moving = ta.leaving(w);
-    let k = lend(w);
-    m.store32(w + t.E_QLOCK, 0);
-    if (k === 0) {
-      continue;
+    if (borrowFrom(e, w)) {
+      return true;
     }
-    k = q.reverse(k);
-    const mode = m.ld32(e + t.E_MODE);
-    q.lock(e, mode);
-    while (k !== 0) {
-      const next = m.ld(k + t.T_NEXT);
-      ta.carried(moving, k, e);
-      q.pushIo(e, k);
-      k = next;
-    }
-    q.unlock(e, mode);
-    ta.landed(moving);
-    return true;
   }
   return false;
+}
+
+/**
+ * Worker `e` runs half of the input of worker `w`, whose queue it locked (`borrow`), and unlocks
+ * it: whether it borrowed anything.
+ */
+@inline("always")
+export function borrowFrom(e: usize, w: usize): bool {
+  // The turn's work (sched_turn_ack.velt).
+  const moving = ta.leaving(w);
+  let k = lend(w);
+  m.store32(w + t.E_QLOCK, 0);
+  if (k === 0) {
+    return false;
+  }
+  k = q.reverse(k);
+  const mode = m.ld32(e + t.E_MODE);
+  q.lock(e, mode);
+  while (k !== 0) {
+    const next = m.ld(k + t.T_NEXT);
+    ta.carried(moving, k, e);
+    q.pushIo(e, k);
+    k = next;
+  }
+  q.unlock(e, mode);
+  ta.landed(moving);
+  return true;
 }
 
 /**

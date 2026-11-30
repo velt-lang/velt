@@ -12,6 +12,7 @@ use no_window::command;
 
 mod no_window;
 mod runtime_support;
+mod std_unix;
 mod test_dir;
 
 fn manifest() -> &'static Path {
@@ -21,6 +22,23 @@ fn manifest() -> &'static Path {
 /// Workers only start where `#sched-thread` has threads (macOS, Linux and Windows).
 fn has_threads() -> bool {
     cfg!(any(target_os = "macos", target_os = "linux", windows))
+}
+
+/// The turn's work of handed-over rejections, white-box
+/// (std_unix/lang/hooks/sched_turn_moves.test.velt, #4147): on worker blocks and tasks built by
+/// hand, every move of tasks between workers (borrow, steal, the monitor's hand-over, a retired
+/// spare's hand-on, a gather) leaves no task in transit and marks what it took from a worker that
+/// had not acknowledged the flip; a run begun as a new turn at an earlier flip is old; a push
+/// after a missed flip flips again; a wake of a task running, queued or yielded marks it. It
+/// imports the scheduler's modules, which only link on macOS and Linux.
+#[cfg(unix)]
+#[test]
+fn the_turns_work_white_box_tests_pass() {
+    runtime_support::build_native_runtime(manifest());
+    std_unix::velt_test_in_std_copy(
+        "lang/hooks/sched_turn_moves.test.velt",
+        include_str!("std_unix/lang/hooks/sched_turn_moves.test.velt"),
+    );
 }
 
 /// `src` built with `VELT_SCHEDULER=std` in `dir`: the executable.

@@ -1,0 +1,306 @@
+// velt/lang/hooks (tests): the turn's work of handed-over rejections (sched_turn_work.velt,
+// sched_turn_ack.velt, #4147) on worker blocks and tasks built by hand, so that each part a race
+// needs is reached in the order that race takes, every time:
+// - every move of tasks between workers (a borrow, a steal of an offer, the monitor's hand-over, a
+//   retired spare's hand-on, a gather) leaves no task in transit (sched_turn_transit.velt), and
+//   marks what it took from a worker that had not acknowledged the flip (`carried`), not what it
+//   took from one that had;
+// - a run begun as a new turn at an earlier flip is old for this one (the epoch tag, `runOld`);
+// - a push to another worker's inbox after a flip the pusher's look missed flips again
+//   (`pushedAway`), and a wake of a task running or queued marks it (`wokeOn`), one of a yielded
+//   root's too (`WOKE`).
+// The tests open the gate (a decision waits) for their own calls only, and put back this worker's
+// own counts after. Run from a copy of std by crates/veltc/tests/std_scheduler_handed_promises.rs
+// (macOS and Linux: the scheduler's modules don't link on Windows).
+import { describe, expect, it } from "velt/test";
+import * as m from "./sched_mem";
+import * as mon from "./sched_monitor";
+import * as q from "./sched_queue";
+import * as sr from "./sched_relax";
+import * as sp from "./sched_spread";
+import * as tq from "./sched_take";
+import * as t from "./sched_task";
+import * as ta from "./sched_turn_ack";
+import * as tt from "./sched_turn_transit";
+import * as tw from "./sched_turn_work";
+import * as wk from "./sched_wake";
+
+/** The bytes of a hand-built task: past its last field these read (`T_SKIPPED`). */
+const TASK: usize = 256;
+
+/** This worker's own fields the tests change, put back after (`restore`). */
+const OWN: usize[] = [t.E_TURN, t.E_TURN_M, t.E_TURN_E, t.E_TURN_SEEN, t.E_TURN_ACK];
+
+/** A promise handed to another task: the program carries the turn's work. */
+async function holdOne(p: Promise<number>): Promise<number> {
+  return await p;
+}
+
+async function oneValue(): Promise<number> {
+  return 1;
+}
+
+/** The saved state: this worker's fields (`OWN`, then `E_DISPATCH`) and the gate. */
+function save(): usize[] {
+  const w = t.here();
+  const s: usize[] = [];
+  for (const at of OWN) {
+    s.push(m.ld(w + at));
+  }
+  s.push(m.ld32(w + t.E_DISPATCH) as usize);
+  return s;
+}
+
+/** A decision waits from now on (a flip): the gate it waits at. */
+function openGate(): usize {
+  // The checks on in a release run too (debug counters set them on in a debug one).
+  tw.checksOn();
+  const g = (tw.gate() & ~1) + tw.GATE_STEP + 1;
+  tw.setGate(g);
+  return g;
+}
+
+/** No decision waits; this worker's fields as `save` found them. */
+function restore(s: usize[]): void {
+  tw.setGate(tw.gate() & ~1);
+  const w = t.here();
+  for (let i: usize = 0; i < OWN.length; i++) {
+    m.st(w + OWN[i], s[i]);
+  }
+  m.st32(w + t.E_DISPATCH, s[OWN.length] as u32);
+}
+
+function task(): usize {
+  return m.zeroed(TASK);
+}
+
+function worker(): usize {
+  return m.zeroed(t.E_SIZE);
+}
+
+/** Whether task `k` is in transit, and marked as the old turns' work. */
+function transit(k: usize): bool {
+  return (m.load32(k + t.T_SKIPPED) & tt.IN_TRANSIT) !== 0;
+}
+
+function marked(k: usize): bool {
+  return (m.load32(k + t.T_SKIPPED) & tw.TURN) !== 0;
+}
+
+/** For each task of `all`: in transit / marked, as letters (`t`, `m`, `-`). */
+function bits(all: usize[]): string {
+  let out = "";
+  for (const k of all) {
+    out += `${transit(k) ? "t" : "-"}${marked(k) ? "m" : "-"} `;
+  }
+  return out;
+}
+
+function free(blocks: usize[], tasks: usize[]): void {
+  for (const k of tasks) {
+    m.release(k, TASK);
+  }
+  for (const w of blocks) {
+    m.release(w, t.E_SIZE);
+  }
+}
+
+describe("velt/lang/hooks moves between workers", () => {
+  it("hands promises over (the program carries the turn's work)", async () => {
+    expect(await spawn(holdOne(oneValue()))).toBe(1);
+  });
+
+  it("puts what a take primitive takes in transit", () => {
+    const s = save();
+    openGate();
+    const w = worker();
+    m.st(w + t.E_POLLS, 100);
+    const all = [task(), task(), task(), task()];
+    for (const k of all) {
+      q.pushIo(w, k);
+    }
+    // The older half, as a borrower takes it: in transit until `carried` queues it.
+    tq.takeHalfInput(w);
+    expect(bits(all)).toBe("t- t- -- -- ");
+    restore(s);
+    free([w], all);
+  });
+
+  for (const acked of [false, true]) {
+    const which =
+      acked ? "from a worker that acknowledged" : "from a worker that had not acknowledged";
+    const want = acked ? "-- -- " : "-m -m ";
+
+    it(`borrows ${which}: out of transit${acked ? ", unmarked" : ", marked"}`, () => {
+      const s = save();
+      const g = openGate();
+      const src = worker();
+      const dst = worker();
+      m.st(src + t.E_POLLS, 100);
+      if (acked) {
+        m.st(src + t.E_TURN_ACK, g);
+      }
+      const all = [task(), task(), task(), task()];
+      for (const k of all) {
+        q.pushIo(src, k);
+      }
+      expect(sp.borrowFrom(dst, src)).toBe(true);
+      expect(bits([all[0], all[1]])).toBe(want);
+      expect(m.ld(dst + t.E_ILEN)).toBe(2);
+      restore(s);
+      free([src, dst], all);
+    });
+
+    it(`steals an offer ${which}: out of transit${acked ? ", unmarked" : ", marked"}`, () => {
+      const s = save();
+      const g = openGate();
+      const src = worker();
+      const dst = worker();
+      if (acked) {
+        m.st(src + t.E_TURN_ACK, g);
+      }
+      const all = [task(), task()];
+      for (const k of all) {
+        m.pushStack(src + t.E_OFFER, tt.away(k), t.T_NEXT);
+      }
+      expect(sp.stealFrom(dst, src)).toBe(true);
+      expect(bits(all)).toBe(want);
+      expect(m.ld(dst + t.E_HEAD)).not.toBe(0);
+      restore(s);
+      free([src, dst], all);
+    });
+
+    it(
+      `hands on a retired spare's tasks ${which}: out of transit${acked ? ", unmarked" : ", marked"}`,
+      () => {
+        const s = save();
+        const g = openGate();
+        const e = worker();
+        const home = worker();
+        if (acked) {
+          m.st(e + t.E_TURN_ACK, g);
+        }
+        const all = [task(), task(), task()];
+        q.pushIo(e, all[0]);
+        m.pushStack(e + t.E_OFFER, tt.away(all[1]), t.T_NEXT);
+        m.pushStack(e + t.E_INBOX, all[2], t.T_NEXT);
+        sr.handOn(e, home);
+        expect(bits(all)).toBe(acked ? "-- -- -- " : "-m -m -m ");
+        expect(m.ld(home + t.E_INBOX)).not.toBe(0);
+        restore(s);
+        free([e, home], all);
+      },
+    );
+
+    it(
+      `gathers an idle worker's inbox to worker 0 ${which}: out of transit${acked ? ", unmarked" : ", marked"}`,
+      () => {
+        const s = save();
+        const g = openGate();
+        const e = worker();
+        const home = worker();
+        m.st32(e + t.E_MODE, t.M_SHARED | t.M_SPREAD);
+        m.st(e + t.E_IDLE_RUN, 100);
+        m.st(e + t.E_MAIN, home);
+        if (acked) {
+          m.st(e + t.E_TURN_ACK, g);
+        }
+        const all = [task(), task()];
+        for (const k of all) {
+          m.pushStack(e + t.E_INBOX, k, t.T_NEXT);
+        }
+        q.takeInbox(e);
+        expect(bits(all)).toBe(want);
+        expect(m.ld(home + t.E_INBOX)).not.toBe(0);
+        restore(s);
+        free([e, home], all);
+      },
+    );
+  }
+
+  it("hands a stalled worker's tasks over from the monitor: out of transit, marked", () => {
+    const s = save();
+    openGate();
+    const h = worker();
+    const all = [task(), task()];
+    // The monitor's moves are marked whatever the source (`leaving(0)`).
+    const moving = ta.leaving(0);
+    mon.handOver(h, tt.away(all[0]), moving);
+    mon.sendBack(h, tt.away(all[1]), moving);
+    ta.landed(moving);
+    expect(bits(all)).toBe("-m -m ");
+    restore(s);
+    free([h], all);
+  });
+});
+
+describe("velt/lang/hooks the turn's work", () => {
+  it("counts a run begun as a new turn at an earlier flip as old (the epoch tag)", () => {
+    const s = save();
+    // Two flips: a run's gate is one a decision waited at, above every other `E_TURN` value.
+    openGate();
+    const g = openGate();
+    const w = worker();
+    m.st(w + t.E_TURN_ACK, g);
+    // Begun at the flip before: what it spawns is the old turns' work.
+    m.st(w + t.E_TURN, g - tw.GATE_STEP);
+    const old = task();
+    tw.spawned(w, old);
+    // Begun at this flip: a new turn's, so what it spawns is not.
+    m.st(w + t.E_TURN, g);
+    const fresh = task();
+    tw.spawned(w, fresh);
+    expect(bits([old, fresh])).toBe("-m -- ");
+    expect(m.ld(w + t.E_TURN_M)).toBe(1);
+    restore(s);
+    free([w], [old, fresh]);
+  });
+
+  it("flips again after a push to another worker's inbox that a flip came before", () => {
+    const s = save();
+    const g = openGate();
+    const w = t.here();
+    const h = worker();
+    const k = task();
+    // An old run, whose spawn's look came before the flip.
+    m.st(w + t.E_TURN, tw.OLD);
+    m.st(w + t.E_TURN_SEEN, 0);
+    const raced = m.load(t.main() + t.E_TURN_RACED);
+    wk.toInbox(h, k);
+    expect(m.load(t.main() + t.E_TURN_RACED)).toBe(raced + 1);
+    // Its look saw this flip: nothing more.
+    m.st(w + t.E_TURN_SEEN, g);
+    m.st(h + t.E_INBOX, 0);
+    wk.toInbox(h, k);
+    expect(m.load(t.main() + t.E_TURN_RACED)).toBe(raced + 1);
+    restore(s);
+    free([h], [k]);
+  });
+
+  it("marks a task an old run wakes while it runs, is queued, or its root yielded", () => {
+    const s = save();
+    openGate();
+    const w = t.here();
+    m.st(w + t.E_TURN, tw.OLD);
+    m.st32(w + t.E_DISPATCH, 0);
+    const running = task();
+    m.store32(running + t.T_STATE, t.RUNNING);
+    const queued = task();
+    m.store32(queued + t.T_STATE, t.SCHEDULED);
+    const yielded = task();
+    m.store32(yielded + t.T_STATE, t.YIELDED);
+    const yieldQueued = task();
+    m.store32(yieldQueued + t.T_STATE, t.SCHEDULED | tw.S_YIELD);
+    for (const k of [running, queued, yielded, yieldQueued]) {
+      wk.wake(k);
+    }
+    expect(bits([running, queued, yielded, yieldQueued])).toBe("-m -m -m -m ");
+    expect(m.load32(running + t.T_STATE)).toBe(t.NOTIFIED);
+    // A yielded root's next run brings this wake's work: not a yield's run only.
+    expect((m.load32(yielded + t.T_SKIPPED) & tw.WOKE) !== 0).toBe(true);
+    // A yield's queued state: its run brings this wake's work too.
+    expect(m.load32(yieldQueued + t.T_STATE)).toBe(t.SCHEDULED);
+    restore(s);
+    free([], [running, queued, yielded, yieldQueued]);
+  });
+});
