@@ -46,6 +46,11 @@ pub(super) fn counted(aggs: &[AggLayout], func: &Function, usage: &Usage, lp: &L
                 // constant or of a comparison made there.
                 let (mut cond, mut upto) = (cond, block.stmts.len());
                 let mut block = block;
+                // Each step goes up its block, or to a kept `bool`'s statement: a walk that
+                // reaches more of those than there are has gone round a cycle (`g = !g` with
+                // `g` assigned nowhere else, which only VIR reading `g` before assigning it
+                // has), and finds no counter.
+                let mut jumps = 0;
                 loop {
                     let c = match cond {
                         Operand::Const(..) => break true,
@@ -58,6 +63,10 @@ pub(super) fn counted(aggs: &[AggLayout], func: &Function, usage: &Usage, lp: &L
                     let k = match (here, kept.get(&c.local.0)) {
                         (Some(k), _) => k,
                         (None, Some(&(b, k))) => {
+                            jumps += 1;
+                            if jumps > kept.len() {
+                                break false;
+                            }
                             block = &func.blocks[b];
                             k
                         }

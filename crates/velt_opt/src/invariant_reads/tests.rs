@@ -47,6 +47,9 @@ enum Extra {
     /// `KeptCounter`, with the `bool`'s address taken in front of the loops (nothing writes
     /// through it: a write would make the loop not quiet).
     KeptAddressed,
+    /// The kept `bool` is `g = !g`, read before it is assigned (invalid VIR: the walk back
+    /// from the branch goes round the statement).
+    KeptSelf,
     /// `*(ptradd (*bytes).data, 0) = i`: a store of a scalar element, as `xs[0] = i`.
     ElementStore,
     /// `*(ptradd bytes, 8) = i`: a store through a pointer computed from the header itself,
@@ -229,6 +232,7 @@ fn program(extra: Extra) -> (Program, Aggs) {
             | Extra::KeptTwice
             | Extra::KeptTypeTest
             | Extra::KeptAddressed
+            | Extra::KeptSelf
     );
     if guard {
         let (test, skip) = (fb.block(), fb.block());
@@ -243,6 +247,7 @@ fn program(extra: Extra) -> (Program, Aggs) {
                 fb.assign(test, g, bin(BinOp::Eq, copy_place(word), int(1, Ty::U64)));
             }
             Extra::Flag => fb.assign(test, g, Rvalue::Unary(UnOp::Not, copy_local(null_bytes))),
+            Extra::KeptSelf => fb.assign(test, g, Rvalue::Unary(UnOp::Not, copy_local(g))),
             _ => {
                 let m = fb.local(Ty::U64);
                 fb.assign(test, m, bin(BinOp::Rem, copy_local(i), int(2, Ty::U64)));
@@ -256,7 +261,11 @@ fn program(extra: Extra) -> (Program, Aggs) {
         };
         let kept = matches!(
             extra,
-            Extra::KeptCounter | Extra::KeptTwice | Extra::KeptTypeTest | Extra::KeptAddressed
+            Extra::KeptCounter
+                | Extra::KeptTwice
+                | Extra::KeptTypeTest
+                | Extra::KeptAddressed
+                | Extra::KeptSelf
         );
         let branch = if kept { fb.block() } else { test };
         if kept {
@@ -355,7 +364,8 @@ fn program(extra: Extra) -> (Program, Aggs) {
         | Extra::KeptCounter
         | Extra::KeptTwice
         | Extra::KeptTypeTest
-        | Extra::KeptAddressed => {}
+        | Extra::KeptAddressed
+        | Extra::KeptSelf => {}
     }
     fb.assign(tail, i, bin(BinOp::Add, copy_local(i), int(1, Ty::U64)));
     fb.goto(tail, inner);
@@ -630,6 +640,25 @@ fn a_kept_bool_that_may_be_another_test_keeps_the_reads() {
         assert_eq!(reads_in_loops(&after.funcs[1]), reads);
         same_behaviour(&before, &after);
     }
+}
+
+#[test]
+fn a_kept_bool_that_reads_itself_ends_the_walk() {
+    // `g = !g` with `g` assigned nowhere else: the walk back from the branch comes to the
+    // same statement again. Only VIR reading `g` before assigning it has that (`assert_valid`
+    // refuses it, so the pass runs on its own here, on a thread a cycle can't hold up).
+    let (mut p, _) = program(Extra::KeptSelf);
+    let (aggs, externs) = (p.aggs.clone(), p.externs.clone());
+    let mut main = p.funcs.pop().expect("main");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let changed = run(&aggs, &Kinds::of(&aggs, &externs), &mut main);
+        let _ = tx.send(changed);
+    });
+    let changed = rx
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("the walk back from the branch ends");
+    assert!(!changed);
 }
 
 #[test]
