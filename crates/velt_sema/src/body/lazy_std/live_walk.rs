@@ -227,8 +227,8 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             ..
         } => w.constructs |= Construct::Mutex.bit() | transfer_bit(*i),
         // An `RwLock` made, or read: std's reads, writes and read mode (velt_vir
-        // `async_fn/sync.rs`, `rc.rs`). Every `RwLock` a program reads or writes was made by
-        // live code.
+        // `async_fn/sync.rs`, `rc.rs`). An `RwLock` written that live code never made (a field
+        // that stays null) is marked by its type (live.rs `live_types_of`).
         E::Call {
             callee: Callee::Intrinsic(I::RwLockNew),
             ..
