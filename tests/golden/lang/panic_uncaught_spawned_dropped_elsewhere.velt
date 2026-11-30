@@ -1,0 +1,27 @@
+// check: also with VELT_THREADS=4
+// A spawned task's error that nobody awaits, reported when its handle is dropped on another
+// worker than the one the task threw it on, names where the task threw it (#4128): `main` keeps
+// its worker busy until the task is done, then drops the handle.
+class Overheated extends Error {}
+
+async function measure(limit: i64): Promise<i64> {
+  await yieldNow();
+  if (limit > 100) {
+    throw new Overheated(`over ${limit}`);
+  }
+  return limit;
+}
+
+function wait(ms: number): void {
+  const start = performance.now();
+  while (performance.now() - start < ms) {}
+}
+
+async function main() {
+  {
+    const hot = spawn(measure(150));
+    wait(200);
+    console.log("dropping");
+  }
+  await yieldNow();
+}

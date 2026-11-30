@@ -392,10 +392,11 @@ pub fn ok_src_prebuilt(src: &str) -> hir::Program {
     let mut l = load_src(src);
     // Their modules are not loaded: the build links the objects instead (std's float printing,
     // and `console.log`'s line breaking with its private state).
-    const OBJECTS: [&str; 3] = [
+    const OBJECTS: [&str; 4] = [
         "std/lang/hooks/number_shortest",
         "std/lang/hooks/inspect_layout_text",
         "std/lang/hooks/inspect_layout_atoms",
+        "std/lang/hooks/inspect_layout_cache",
     ];
     l.modules.retain(|m| !OBJECTS.contains(&m.path.as_str()));
     let none = |_: &[String]| None;

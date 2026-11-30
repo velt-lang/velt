@@ -95,7 +95,7 @@ const DEF_SETS: [&str; 4] = [
 const UNSEEDED_SETS: [&str; 2] = ["weak-capable", "a possible proxy"];
 
 /// How many [`CountedSeed::flags`] there are: [`FLAGS`] names each, and `with_seed` sets each.
-const FLAG_COUNT: usize = 17;
+const FLAG_COUNT: usize = 18;
 
 /// What each of [`CountedSeed::flags`] decides, program-wide, about live values or the tables
 /// they point at.
@@ -117,6 +117,7 @@ const FLAGS: [&str; FLAG_COUNT] = [
     "whether a function's apply slot calls one that returns a promise",
     "how `any` values compare promises of two types",
     "the `any` tables' try-write slot",
+    "whether an array's drop tests for an owner of its buffer",
 ];
 
 impl CountedSeed {
@@ -229,9 +230,13 @@ impl Cx<'_> {
             any_has,
             shared_fns,
             any_delete,
+            array_owners,
             any_keys,
             any_reflect,
             any_number,
+            // Not seeded: found again by each lowering (it enters a context in `run`), so a program
+            // that uses contexts costs a reload one more pass.
+            contexts: _,
             any_applies,
             any_promise_types,
             any_call_keys,
@@ -288,6 +293,7 @@ impl Cx<'_> {
             *any_applies,
             *any_promise_types,
             *any_try_writes,
+            *array_owners,
         ];
         CountedSeed {
             types: vec![
@@ -383,6 +389,7 @@ impl Cx<'_> {
             &mut b.any_applies,
             &mut b.any_promise_types,
             &mut b.any_try_writes,
+            &mut b.array_owners,
         ];
         for (flag, &seeded) in flags.into_iter().zip(&seed.flags) {
             *flag |= seeded;
