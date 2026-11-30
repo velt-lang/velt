@@ -555,7 +555,8 @@ pub(super) fn demanded_for(present: ConstructSet) -> ConstructSet {
         | Construct::ErrorMessage.bit()
         | Construct::CharCode.bit()
         | Construct::DynamicNumber.bit()
-        | Construct::DeepEq.bit();
+        | Construct::DeepEq.bit()
+        | Construct::RwLock.bit();
     let (text, write) = (Construct::TextFloat.bit(), Construct::WriteFloat.bit());
     let own = alone | text | write;
     let integer = match present & !own {

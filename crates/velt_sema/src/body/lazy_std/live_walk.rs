@@ -226,6 +226,17 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             callee: Callee::Intrinsic(i @ I::MutexWith),
             ..
         } => w.constructs |= Construct::Mutex.bit() | transfer_bit(*i),
+        // An `RwLock` made, or read: std's reads, writes and read mode (velt_vir
+        // `async_fn/sync.rs`, `rc.rs`). Every `RwLock` a program reads or writes was made by
+        // live code.
+        E::Call {
+            callee: Callee::Intrinsic(I::RwLockNew),
+            ..
+        } => w.constructs |= Construct::RwLock.bit(),
+        E::Call {
+            callee: Callee::Intrinsic(i @ I::LockRead),
+            ..
+        } => w.constructs |= Construct::RwLock.bit() | transfer_bit(*i),
         // What can start a transfer of a value to another thread: std's transfer map
         // (`crate::transfer_starts`; velt_vir's `transfer_sites` test lists where lowering starts
         // one, with the intrinsic that covers it).
