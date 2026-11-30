@@ -292,6 +292,25 @@ impl<'c, 'h> FnLower<'c, 'h> {
             .map(|&(field, _, ty)| (field, ty, callers.contains(&field)))
             .collect();
         if !uncounted.is_empty() {
+            // When every one is the caller's and a test of its value finds it the caller's own
+            // (callers_own.rs `callers_value_own`), the env goes on as it is, as on the code outside
+            // the reads, without the record below.
+            let decided =
+                (uncounted.iter()).all(|&(_, ty, callers)| callers && lw.decided_inside(ty));
+            let after = lw.new_block();
+            if decided {
+                for &(field, ty, _) in &uncounted {
+                    let slot = proj(&base, Proj::Field(field));
+                    let own = lw.callers_value_own(&slot, ty);
+                    let next = lw.new_block();
+                    lw.branch(own, next, after);
+                    lw.switch_to(next);
+                }
+                lw.terminate(Terminator::Return(Operand::Copy(Place::local(env))));
+            } else {
+                lw.goto(after);
+            }
+            lw.switch_to(after);
             // Once per env in these reads: a second closure kept with it (`fs.push(() => take())`
             // twice) finds the caller's objects counted already (velt_rt `velt_rt_lk_kept_again`).
             let again = lw.temp(Ty::U8);

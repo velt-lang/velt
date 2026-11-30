@@ -18,12 +18,14 @@ use velt_sema::hir::{self, Callee, DefId, Expr, ExprKind as E, Intrinsic, LocalI
 /// `scalar`: whether a value of a type is a known scalar (a number, a boolean or a string); a
 /// kept closure whose every capture is one (or a closure the body made and never assigns
 /// again, followed into its own captures) hands over nothing uncounted, and the `Checked` code
-/// runs it right. Any other capture (an object, an interface value, a type parameter's) routes
-/// the closure, without asking what it may reach.
+/// runs it right. So does one of the caller's variables whose value can't be a lock-set object
+/// itself (`scalar` is given the variable of the function making `def` that the capture comes
+/// from, when it is one `def` captured). Any other capture (an object, an interface value, a
+/// type parameter's) routes the closure, without asking what it may reach.
 pub(super) fn runs_own(
     hir: &hir::Program,
     def: DefId,
-    mut scalar: impl FnMut(velt_sema::hir::TyId) -> bool,
+    mut scalar: impl FnMut(Option<LocalId>, velt_sema::hir::TyId) -> bool,
 ) -> bool {
     scan(hir, def).is_some_and(|s| {
         let mut seen = FxHashSet::default();
@@ -35,12 +37,36 @@ impl super::FnLower<'_, '_> {
     /// [`runs_own`] of closure `def`.
     pub(super) fn runs_own(&mut self, def: DefId) -> bool {
         let hir = self.cx.hir;
-        runs_own(hir, def, |t| {
-            matches!(
+        runs_own(hir, def, |from, t| {
+            let plain = matches!(
                 self.cx.kind(t),
                 hir::TyKind::Int(_) | hir::TyKind::Float(_) | hir::TyKind::Bool | hir::TyKind::Str
-            )
+            );
+            plain || from.is_some_and(|l| self.caller_capture(l)) && self.never_lock_set(t)
         })
+    }
+
+    /// Can a value of `ty` not be a lock-set object itself: an object of a counted class
+    /// outside the lock set, or an interface value only classes outside it implement (none of
+    /// them generic), or an option of one? (What such an object holds is the caller's, counted.)
+    fn never_lock_set(&mut self, ty: velt_sema::hir::TyId) -> bool {
+        match self.cx.kind(ty) {
+            hir::TyKind::Option(e, _) => self.never_lock_set(e),
+            hir::TyKind::Adt(..) if self.cx.is_class(ty) => {
+                self.cx.counted(ty) && !self.cx.lock_counted(ty)
+            }
+            hir::TyKind::Dyn(iface, _) => {
+                let impls: Vec<(u32, velt_sema::hir::TyId)> = (self.cx.hir.impls.iter())
+                    .filter(|i| i.iface == iface)
+                    .map(|i| (i.generics, i.ty))
+                    .collect();
+                !impls.is_empty()
+                    && impls
+                        .into_iter()
+                        .all(|(g, t)| g == 0 && self.cx.is_class(t) && !self.cx.lock_counted(t))
+            }
+            _ => false,
+        }
     }
 }
 
@@ -49,9 +75,11 @@ fn scan(hir: &hir::Program, def: DefId) -> Option<Scan<'_>> {
         return None;
     };
     let captured: FxHashSet<LocalId> = f.captures.iter().map(|c| c.inner).collect();
+    let outer_of = f.captures.iter().map(|c| (c.inner, c.outer)).collect();
     let mut s = Scan {
         hir,
         captured,
+        outer_of,
         taken: vec![],
         lets: vec![],
         back: FxHashSet::default(),
@@ -67,6 +95,8 @@ fn scan(hir: &hir::Program, def: DefId) -> Option<Scan<'_>> {
 struct Scan<'h> {
     hir: &'h hir::Program,
     captured: FxHashSet<LocalId>,
+    /// The body's captures: its variable → the one of the function making it.
+    outer_of: FxHashMap<LocalId, LocalId>,
     /// Where an element is taken out of a captured container (the call's span).
     taken: Vec<velt_common::Span>,
     /// Variables bound to what such a call took (variable, the call's span).
@@ -89,7 +119,7 @@ impl Scan<'_> {
     fn env_reaches(
         &self,
         k: DefId,
-        scalar: &mut impl FnMut(velt_sema::hir::TyId) -> bool,
+        scalar: &mut impl FnMut(Option<LocalId>, velt_sema::hir::TyId) -> bool,
         seen: &mut FxHashSet<DefId>,
     ) -> bool {
         if !seen.insert(k) {
@@ -110,7 +140,7 @@ impl Scan<'_> {
                 continue;
             }
             match f.params.get(i) {
-                Some(p) if scalar(p.ty) => {}
+                Some(p) if scalar(self.outer_of.get(&c.outer).copied(), p.ty) => {}
                 _ => return true,
             }
         }
