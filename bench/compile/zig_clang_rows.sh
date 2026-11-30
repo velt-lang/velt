@@ -7,8 +7,10 @@
 #
 #   bench/compile/zig_clang_rows.sh VELT SYSTEM_CLANG WORK
 #
-# MODE=cg (Linux, the default): instructions under cachegrind, the `velt` process and every
-#   process it starts (clang, zig, the linker), summed.
+# MODE=cg (Linux, the default): instructions under cachegrind, the `velt` process and every clang
+#   or zig it starts, summed (the linker, the same for both, is not counted). cachegrind doesn't
+#   follow what velt starts, so clang and zig are replaced by bench/compile/cg_wrap.c, which runs
+#   the real one under cachegrind: zig in WORK/home is renamed `zig.real` behind it.
 # MODE=time (macOS, Windows): wall seconds, best of RUNS (default 5), the two clangs interleaved.
 #
 # zig comes from WORK/home (`$VELT_HOME`), downloaded by a first build, as a user's would be:
@@ -68,17 +70,36 @@ build zig hello "$WORK/cache-warmup" "$WORK/warmup.log"
 "$VELT" doctor 2>/dev/null | grep -i "clang" >&2 || true
 VELT_CLANG=$SYS "$VELT" doctor 2>/dev/null | grep -i "clang" >&2 || true
 
-# count CLANG PROGRAM CACHE_DIR TAG: instructions of one build, every process.
+# The stand-ins that count clang and zig (MODE=cg).
+if [ "$MODE" = cg ]; then
+  mkdir -p "$WORK/wrap" "$WORK/logs"
+  wrap() { cc -O2 -DREAL="\"$1\"" -DLOGDIR="\"$WORK/logs\"" "$ROOT/bench/compile/cg_wrap.c" -o "$2"; }
+  wrap "$SYS" "$WORK/wrap/clang"
+  SYS=$WORK/wrap/clang
+  zig=$(echo "$WORK"/home/cache/zig/*/zig-*/zig)
+  [ -f "$zig.real" ] || mv "$zig" "$zig.real"
+  wrap "$zig.real" "$zig"
+fi
+
+# count CLANG PROGRAM CACHE_DIR TAG: instructions of one build, velt and its clang or zig.
 count() {
   local log="$WORK/cg-$4.txt"
   local dir entry
   read -r dir entry <<< "$(where "$2")"
   local env=(env "VELT_BUILD_CACHE=$3")
   [ "$1" = zig ] || env+=("VELT_CLANG=$1")
-  (cd "$dir" && "${env[@]}" valgrind --tool=cachegrind --cache-sim=no --trace-children=yes \
+  find "$WORK/logs" -name 'cg.*' -delete
+  (cd "$dir" && "${env[@]}" valgrind --tool=cachegrind --cache-sim=no \
     --cachegrind-out-file=/dev/null "$VELT" build "$entry" --release -o "$WORK/out/$2") \
     > "$log" 2>&1 || { tail -20 "$log" >&2; exit 1; }
-  grep -E "I +refs" "$log" | awk '{gsub(",","",$NF); s+=$NF} END {print s}'
+  if grep -q "debug build of the runtime\|can't be used" "$log"; then
+    cat "$log" >&2
+    exit 1
+  fi
+  mkdir -p "$WORK/logs-$4"
+  find "$WORK/logs" -name 'cg.*' -exec cp {} "$WORK/logs-$4/" \;
+  find "$WORK/logs" -name 'cg.*' -exec cat {} + | cat "$log" - | grep -E "I +refs" |
+    awk '{gsub(",","",$NF); s+=$NF} END {print s}'
 }
 
 # seconds CLANG PROGRAM CACHE_DIR: wall seconds of one build.
