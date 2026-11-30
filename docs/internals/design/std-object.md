@@ -227,8 +227,12 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   some 24,000 lines of std out of every async program's check and compile (#3905: async wasm
   builds take about what they took with the runtime's executor). Its private modules are imported
   by some std modules outside them (`AbortSignal`'s, the sockets'): a program that loads one loads
-  the executor too and calls none of the object, also when that module loaded after the hooks
-  were declared (sema checks again without it, `hook_stubs::late_conflicts`).
+  the executor too and calls none of the object (such a module loads before any hook is declared;
+  one loaded after would be an ICE, `hook_stubs::late_conflicts`). The object is compiled as a
+  release build, also for debug programs: their executor runs without the checks a debug build
+  of std has (its debug cell checks are lowered in the program and still run, through the
+  object's hooks). `performance.now()`'s origin is a process static there only
+  (`prebuilt::shares_static`): natively it stays the program's internal static.
 - **Carried by the toolchain.** A cached object's key names the machine (the compiler
   executable's size and time, the absolute std root, each file's size and time), so it cannot be
   handed to another one, and a build before the warm-up, without clang, in CI or with the cache

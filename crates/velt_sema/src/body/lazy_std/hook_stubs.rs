@@ -35,7 +35,7 @@
 //! among them) calls none: the object keeps their state, which would then be in two copies. One
 //! object may serve several modules (`prebuilt::object_of`: the executor's on WebAssembly, whose
 //! private modules other std modules import); a program that loads one of its private modules
-//! only after its hooks were declared is checked again without the object ([`late_conflicts`]).
+//! after its hooks were declared would be an ICE ([`late_conflicts`]): its importers load first.
 
 use rustc_hash::FxHashMap;
 use velt_common::hook_sig::{FnSig, Mode, Sig, T};
@@ -68,17 +68,9 @@ pub(crate) struct Stubs {
     /// Lowered prebuilt hooks declared for their constructs ([`declared_lowered`]) whose module
     /// was not loaded then: checked once it is ([`check_loaded_declared`]).
     lowered_declared: Vec<usize>,
-    /// Objects a round before declared hooks of and then loaded a private module of: this round
-    /// declares none of their hooks ([`late_conflicts`], `Assumed::objects_off`).
-    objects_off: Vec<String>,
 }
 
 impl Stubs {
-    /// Declare no hook of the objects `off` (a round before found a conflict, [`late_conflicts`]).
-    pub(super) fn refuse_objects(&mut self, off: &[String]) {
-        self.objects_off = off.to_vec();
-    }
-
     /// Demand the modules of `hooks` when a call of one is checked: a round before reached it
     /// only after the passes.
     pub(super) fn demand_at_check(&mut self, hooks: &[usize]) {
@@ -186,9 +178,7 @@ pub(crate) fn declared(cx: &mut Ctx, index: usize, module: usize) -> Option<DefI
         return d;
     }
     let object = prebuilt::object_of(HOOKS[index].module_entry, cx.wasm32);
-    let off = cx.lazy.stubs.objects_off.iter().any(|o| o == object);
-    let linked = !off
-        && !own_loaded(cx, object)
+    let linked = !own_loaded(cx, object)
         && (cx.loads.and_then(|l| l.prebuilt)).is_some_and(|linked| linked(index));
     let d = match (linked, &HOOKS[index].sig) {
         (true, Sig::Fn(sig)) => stub_info(cx, index, sig, module).map(|mut f| {
@@ -207,11 +197,10 @@ fn own_loaded(cx: &Ctx, object: &str) -> bool {
     (prebuilt::private(object).iter()).any(|m| crate::collect::exports::std_module(cx, m).is_some())
 }
 
-/// The objects whose hooks this round declared ([`declared`]) though the program has loaded one
-/// of their private modules since: a std module outside the object that imports its internals
-/// (the executor's: abort signals, the sockets) loaded later than the hooks were declared. Their
-/// state would be in two copies, so the next round declares none of their hooks
-/// (`Stubs::refuse_objects`) and the program loads the modules instead (`too_late`).
+/// The objects whose hooks this check declared ([`declared`]) though the program has loaded one
+/// of their private modules since: their state would be in two copies. The modules that import
+/// the executor's internals (abort signals, the sockets) load before any hook is declared, so
+/// none is ever found (an ICE in `too_late`).
 pub(super) fn late_conflicts(cx: &Ctx) -> Vec<&'static str> {
     let mut out: Vec<&'static str> = vec![];
     for (&index, d) in &cx.lazy.stubs.declared {
@@ -537,6 +526,6 @@ fn rebind(cx: &mut Ctx, caller: DefId) {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Stubs {
-        by_hook, hooks, first_call, at_check, declared, hook_calls, lowered_declared, objects_off,
+        by_hook, hooks, first_call, at_check, declared, hook_calls, lowered_declared,
     }
 }
