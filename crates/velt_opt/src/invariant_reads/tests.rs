@@ -6,7 +6,7 @@ use super::*;
 use crate::interp::{Interp, RecordingHost, Trap};
 use crate::testkit::builder::*;
 use crate::testkit::validate::assert_valid;
-use velt_vir::vir::{AggId, Callee, Program, UnOp};
+use velt_vir::vir::{AggId, BinOp, Callee, Const, Program, UnOp};
 
 /// What the inner loop's body does besides reading the view.
 #[derive(Clone, Copy, PartialEq)]
@@ -590,4 +590,112 @@ fn a_store_through_a_pointer_into_the_header_is_a_write() {
     assert!(!optimize(&mut after));
     assert_eq!(reads_in_loops(&after.funcs[1]), 2);
     same_behaviour(&before, &after);
+}
+
+/// `main(n, m)`: a local array header `h` (`p = &h`), and a loop `for i < n { s += (*p).len; if
+/// i % m == 0 { append(p) } }`, where the append adds one to the length (#4110). Returns the
+/// program.
+fn appending_loop() -> Program {
+    let mut pb = ProgramBuilder::new();
+    let u = Ty::U64;
+    let hdr = pb.agg(
+        velt_vir::ARRAY_AGG_NAME,
+        24,
+        8,
+        &[(Ty::Ptr, 0), (u, 8), (u, 16)],
+    );
+    let len = |l: Local| Place {
+        local: l,
+        proj: vec![Proj::Deref(Ty::Agg(hdr)), Proj::Field(1)],
+    };
+    let sym = format!("{}t", velt_vir::ARRAY_APPEND_PREFIX);
+    let mut fb = FuncBuilder::internal(&sym, &[Ty::Ptr], Ty::Unit);
+    let a = fb.param(0);
+    let b = fb.block();
+    let bump = bin(BinOp::Add, copy_place(len(a)), int(1, u));
+    fb.push(b, Stmt::Assign(len(a), bump));
+    fb.ret(b, Operand::Const(Const::Unit, Ty::Unit));
+    let append = pb.add(fb.finish());
+    let mut fb = FuncBuilder::export("main", &[u, u], u);
+    let (n, m) = (fb.param(0), fb.param(1));
+    let h = fb.local(Ty::Agg(hdr));
+    let p = fb.local(Ty::Ptr);
+    let [i, s, l, r] = [(); 4].map(|_| fb.local(u));
+    let c = fb.local(Ty::Bool);
+    let [b0, head, body, app, latch, exit] = [(); 6].map(|_| fb.block());
+    let zero = |t| Operand::Const(Const::Int(0), t);
+    let three = Operand::Const(Const::Int(3), u);
+    fb.assign(
+        b0,
+        h,
+        Rvalue::Aggregate(hdr, vec![zero(Ty::Ptr), three, zero(u)]),
+    );
+    fb.assign(b0, p, Rvalue::AddrOf(Place::local(h)));
+    fb.assign(b0, i, Rvalue::Use(zero(u)));
+    fb.assign(b0, s, Rvalue::Use(zero(u)));
+    fb.goto(b0, head);
+    fb.assign(head, c, bin(BinOp::Lt, copy_local(i), copy_local(n)));
+    fb.branch(head, c, body, exit);
+    fb.assign(body, l, Rvalue::Use(copy_place(len(p))));
+    fb.assign(body, s, bin(BinOp::Add, copy_local(s), copy_local(l)));
+    fb.assign(body, r, bin(BinOp::Rem, copy_local(i), copy_local(m)));
+    fb.assign(body, c, bin(BinOp::Eq, copy_local(r), zero(u)));
+    fb.branch(body, c, app, latch);
+    let after = fb.call(app, Callee::Func(append), vec![copy_local(p)], None);
+    fb.goto(after, latch);
+    fb.assign(latch, i, bin(BinOp::Add, copy_local(i), int(1, u)));
+    fb.goto(latch, head);
+    fb.ret(exit, copy_local(s));
+    pb.add(fb.finish());
+    pb.finish()
+}
+
+#[test]
+fn an_append_lets_the_reads_out_and_they_are_made_again_after_it() {
+    let before = appending_loop();
+    let appends: Vec<bool> = before.funcs.iter().map(crate::inline::is_append).collect();
+    let run_it = |p: &Program, n: u64, m: u64| {
+        Interp::new(p, RecordingHost::default()).call_symbol("main", &[n, m])
+    };
+    // Without the appends known, the call keeps the read in the loop.
+    let mut plain = before.clone();
+    let (aggs, externs) = (plain.aggs.clone(), plain.externs.clone());
+    assert!(!run(
+        &aggs,
+        &Kinds::of(&aggs, &externs),
+        &mut plain.funcs[1]
+    ));
+    let mut after = before.clone();
+    let kinds = Kinds::of(&aggs, &externs).with_appends(appends);
+    assert!(run(&aggs, &kinds, &mut after.funcs[1]));
+    assert_valid(&after);
+    let f = &after.funcs[1];
+    let preds = predecessors(f);
+    let doms = Dominators::new(f, &preds);
+    let loops = natural_loops(f, &preds, &doms).expect("reducible");
+    // The read in the loop is now only the one made again after the call.
+    let in_loop = |b: usize| loops.iter().any(|lp| lp.body[b]);
+    let reads = (f.blocks.iter().enumerate())
+        .filter(|(b, block)| in_loop(*b) && block.stmts.iter().any(derefs_in))
+        .count();
+    assert_eq!(reads, 1, "{f:?}");
+    // 3 + 4 + 4 + 5 + 5 + ... : every read sees the appends before it.
+    assert_eq!(run_it(&before, 6, 2), Ok(3 + 4 + 4 + 5 + 5 + 6));
+    for (n, m) in [(0, 1), (1, 1), (6, 2), (9, 1), (10, 3), (5, 100)] {
+        assert_eq!(
+            run_it(&after, n, m),
+            run_it(&before, n, m),
+            "n = {n}, m = {m}"
+        );
+    }
+}
+
+/// Whether statement `s` reads through a pointer.
+fn derefs_in(s: &Stmt) -> bool {
+    let mut found = false;
+    stmt_operands(s, &mut |op| {
+        found |=
+            matches!(op, Operand::Copy(p) if p.proj.iter().any(|x| matches!(x, Proj::Deref(_))));
+    });
+    found
 }

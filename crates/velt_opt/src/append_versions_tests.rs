@@ -91,7 +91,10 @@ fn run_main(p: &Program, args: [u64; 3]) -> (u64, Vec<u64>) {
 fn optimize(p: &mut Program) -> bool {
     let appends = appends(&p.funcs);
     let main = p.funcs.len() - 1;
-    let changed = run(&appends, &mut p.funcs[main]);
+    // `invariant_reads` not told of the appends: no loop is a detour, so these test the copies.
+    let (aggs, externs) = (p.aggs.clone(), p.externs.clone());
+    let kinds = crate::invariant_reads::Kinds::of(&aggs, &externs);
+    let changed = run(&appends, (&aggs, &kinds), &mut p.funcs[main]);
     assert_valid(p);
     changed
 }
@@ -171,7 +174,12 @@ fn a_function_without_appends_in_loops_is_left_alone() {
     let (mut p, _) = program(false);
     let none = vec![false; p.funcs.len()];
     let main = p.funcs.len() - 1;
-    assert!(!run(&none, &mut p.funcs[main]), "no function is an append");
+    let (aggs, externs) = (p.aggs.clone(), p.externs.clone());
+    let kinds = crate::invariant_reads::Kinds::of(&aggs, &externs);
+    assert!(
+        !run(&none, (&aggs, &kinds), &mut p.funcs[main]),
+        "no function is an append"
+    );
 }
 
 /// `main(n)`: `xs` a local array; `a = &xs` in block `at` (0: the entry, where copy propagation
@@ -228,4 +236,75 @@ fn an_append_to_a_local_array_is_found_where_its_address_was_moved() {
     };
     args[0] = copy_local(Local(0));
     assert!(!of_local(main, call));
+}
+
+#[test]
+fn a_loop_the_reads_leave_with_its_appends_is_kept_as_a_detour() {
+    // The loop writes no memory and tests only counters: `invariant_reads` takes its reads out
+    // with the appends in, so it is not copied (and it is larger than `MAX_COPY_LOOP`).
+    for outer in [false, true] {
+        let (mut p, head) = program(outer);
+        let appends = appends(&p.funcs);
+        let (aggs, externs) = (p.aggs.clone(), p.externs.clone());
+        let kinds =
+            crate::invariant_reads::Kinds::of(&aggs, &externs).with_appends(appends.clone());
+        let main = p.funcs.len() - 1;
+        assert!(
+            !run(&appends, (&aggs, &kinds), &mut p.funcs[main]),
+            "outer: {outer}"
+        );
+        assert_eq!(calls_in_loop(&p, head), 2);
+    }
+}
+
+/// `main(n, m, _)`: `for i < n { if i % m == 0 { append(i) } s = s * 3 + i }`: up to the append,
+/// the iteration computes only locals it sets first, so it can start over.
+fn restartable() -> (Program, usize, usize) {
+    let mut pb = ProgramBuilder::new();
+    let append = append_fn(&mut pb);
+    let u = Ty::U64;
+    let mut fb = FuncBuilder::export("main", &[u, u, u], u);
+    let (n, m) = (fb.param(0), fb.param(1));
+    let [i, s, r] = [(); 3].map(|_| fb.local(u));
+    let c = fb.local(Ty::Bool);
+    let [b0, head, body, app, join, exit] = [(); 6].map(|_| fb.block());
+    fb.assign(b0, i, Rvalue::Use(int(0, u)));
+    fb.assign(b0, s, Rvalue::Use(int(0, u)));
+    fb.goto(b0, head);
+    fb.assign(head, c, bin(BinOp::Lt, copy_local(i), copy_local(n)));
+    fb.branch(head, c, body, exit);
+    fb.assign(body, r, bin(BinOp::Rem, copy_local(i), copy_local(m)));
+    fb.assign(body, c, bin(BinOp::Eq, copy_local(r), int(0, u)));
+    fb.branch(body, c, app, join);
+    let after = fb.call(app, Callee::Func(append), vec![copy_local(i)], None);
+    fb.goto(after, join);
+    fb.assign(join, s, bin(BinOp::Mul, copy_local(s), int(3, u)));
+    fb.assign(join, s, bin(BinOp::Add, copy_local(s), copy_local(i)));
+    fb.assign(join, i, bin(BinOp::Add, copy_local(i), int(1, u)));
+    fb.goto(join, head);
+    fb.ret(exit, copy_local(s));
+    pb.add(fb.finish());
+    (pb.finish(), head.0 as usize, app.0 as usize)
+}
+
+#[test]
+fn an_append_after_a_pure_prefix_starts_its_iteration_over_in_the_copy() {
+    let (mut p, head, app) = restartable();
+    let before: Vec<_> = RUNS.iter().map(|&a| run_main(&p, a)).collect();
+    assert!(optimize(&mut p));
+    assert_eq!(calls_in_loop(&p, head), 0);
+    let f = p.funcs.last().expect("main");
+    let Terminator::Goto(twin) = f.blocks[app].term else {
+        panic!("the append jumps to the copy");
+    };
+    // The twin is the copy's head: the head's statements and a branch on the same test.
+    let twin = &f.blocks[twin.0 as usize];
+    assert_eq!(
+        format!("{:?}", twin.stmts),
+        format!("{:?}", f.blocks[head].stmts)
+    );
+    assert!(matches!(twin.term, Terminator::Branch { .. }));
+    for (args, before) in RUNS.iter().zip(before) {
+        assert_eq!(run_main(&p, *args), before, "{args:?}");
+    }
 }
