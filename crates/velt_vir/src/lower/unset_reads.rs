@@ -169,6 +169,56 @@ impl FnLower<'_, '_> {
         self.note_unset_use(recv, UnsetUse::Member(name));
     }
 
+    /// Whether field `index` of a `ty` value is one whose slot may hold nothing
+    /// (`unset_tested`), for the generated code that walks or copies fields.
+    pub(super) fn unset_slot(&mut self, ty: TyId, index: u32) -> bool {
+        self.unset_tested(ty, index)
+    }
+
+    /// For generated code that walks or copies fields (glue: `any` reads, printing,
+    /// reflection, cloning, comparing): where field `index` of a `ty` value, at `fp`, may hold
+    /// nothing and its slot holds nothing, runs `unset` instead of what follows: it reads the
+    /// field as JavaScript's `undefined` (boxes it, prints it, skips it), and either ends its
+    /// block or falls through to where the code after the field goes on. Returns that block
+    /// (the caller jumps to it when the field is done) when the field is tested, else `None`
+    /// and nothing is emitted.
+    pub(super) fn when_unset(
+        &mut self,
+        fp: &Place,
+        ty: TyId,
+        index: u32,
+        unset: impl FnOnce(&mut Self),
+    ) -> Option<crate::vir::BlockId> {
+        if !self.unset_slot(ty, index) {
+            return None;
+        }
+        let at = self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(fp.clone()));
+        let Operand::Copy(at) = at else {
+            super::ice("a temporary is a copy")
+        };
+        let word = Operand::Copy(crate::lower::operand::proj(&at, Proj::Deref(Ty::U64)));
+        let empty = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, word, cint(0, Ty::U64)));
+        let (none, set, after) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(empty, none, set);
+        self.switch_to(none);
+        unset(self);
+        if !self.dead() {
+            self.goto(after);
+        }
+        self.switch_to(set);
+        Some(after)
+    }
+
+    /// Ends the field's set path at `after` (from `when_unset`) and goes on there.
+    pub(super) fn unset_join(&mut self, after: Option<crate::vir::BlockId>) {
+        if let Some(b) = after {
+            if !self.dead() {
+                self.goto(b);
+            }
+            self.switch_to(b);
+        }
+    }
+
     /// Stops with `msg` when the slot at `p` holds nothing (its first word is zero).
     pub(super) fn test_unset(&mut self, p: Place, msg: &str) {
         let at = self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(p));
