@@ -791,6 +791,8 @@ impl Cx<'_> {
 mod front;
 use front::{read_in_front, reread_after};
 
+#[cfg(test)]
+mod append_tests;
 mod counters;
 #[cfg(test)]
 mod tests;
