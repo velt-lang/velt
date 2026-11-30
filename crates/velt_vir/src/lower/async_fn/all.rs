@@ -9,10 +9,16 @@
 //!   throw, every child is a heap future: on an early rejection or a throw the others must keep
 //!   running (JS), which an embedded state can't. Until the last element is evaluated, the
 //!   scope owns the children started so far.
-//! - A child's first run is a synchronous run under way, as a started promise's first run is:
-//!   the task's await word is raised around it (rt_abi_async.md "Awaiting"), so the child's
-//!   `await` of a settled value takes its step and the later elements run before it goes on
-//!   (#4159, #3689). A pad of that poll lowers the word again before the unwind goes on.
+//! - The elements' evaluation, the children's first runs among it, is a synchronous run under
+//!   way, as a started promise's first run is: when a child is a call of the program's async
+//!   function, the task's await word is raised once around it (rt_abi_async.md "Awaiting"), so
+//!   a child's `await` of a settled value takes its step and the later elements run before it
+//!   goes on (#4159, #3689). The scope lowers it again on every way out (a later element's
+//!   throw, an unwind). Leaves (`sleep(0)`), promises made before and std's async functions run
+//!   no `await` of the program's in their first polls: no raise for them.
+//! - The join decides right after the elements, from the children's done flags: a child woken
+//!   by a later element has woken the task, which polls it at the resume, so none is polled
+//!   twice in a row.
 //! - One suspension: its resume block polls every child whose `done` flag is still clear (a
 //!   child is never polled after READY) and suspends while any is pending. The children are
 //!   polled with a copy of the poll's `cx` (the same two words at another address), so a child's
@@ -74,6 +80,24 @@ impl FnLower<'_, '_> {
         let throws_after = self.throws_after(elems);
         let mut children: Vec<Child> = vec![];
         let mut done: Vec<Local> = vec![];
+        // The elements' evaluation is a synchronous run under way, as a started promise's first
+        // run is: a child's `await` of a settled value yields, so the later elements run before
+        // it goes on, as in Node (rt_abi_async.md "Awaiting"). Raised once for them all, and
+        // lowered on every way out of it (a later element's throw, a panic the task catches),
+        // as std's `firstRun` catches inside. Only a call the child runs from its start has
+        // such an `await`: a leaf (`sleep(0)`) or a promise made before has run what it runs at
+        // its making, and std code takes no steps.
+        let word = self.temp(Ty::Bool);
+        let raised =
+            elems.iter().any(|e| self.first_run_is_a_call(e)) && self.raise_await_word(true);
+        if raised {
+            self.own_run(
+                word,
+                Rc::new(|lw| {
+                    lw.raise_await_word(false);
+                }),
+            );
+        }
         for (e, later_throws) in elems.iter().zip(throws_after) {
             let embed = err.is_none() && !later_throws;
             let c = self.all_child(e, embed);
@@ -83,26 +107,13 @@ impl FnLower<'_, '_> {
             let d = self.temp(Ty::Bool);
             self.assign(Place::local(d), Rvalue::Use(Self::cbool(false)));
             let cx = self.child_cx();
-            // A synchronous run under way, as a started promise's first run is: the child's
-            // `await` of a settled value yields, so the later elements run before it goes on,
-            // as in Node (rt_abi_async.md "Awaiting"). Only a call the child runs from its
-            // start has one: a leaf (`sleep(0)`) or a promise made before has run what it runs
-            // at its making, and its poll has no `await` of the program's to step.
-            let raised = self.first_run_is_a_call(e) && self.raise_await_word(true);
-            // Its first poll; a pad of it lowers the word again (a panic caught later in this
-            // task must not leave it raised: std's `firstRun` catches inside), then drops this
-            // child alone, those before are the scope's.
+            // Its first poll; a pad of it drops this child alone, those before (and the word's
+            // raise) are the scope's.
             let (one, od) = (c.clone(), d);
             let own: Awaited = Rc::new(move |lw| {
-                if raised {
-                    lw.raise_await_word(false);
-                }
                 lw.cancel_children(std::slice::from_ref(&one), &[od], elem, slot)
             });
             self.poll_unless_done(&c, d, &cx, &own);
-            if raised {
-                self.raise_await_word(false);
-            }
             let (one, od) = (c.clone(), d);
             self.own_run(d, Rc::new(move |lw| lw.abandon_child(&one, od, elem, slot)));
             children.push(c);
@@ -110,6 +121,10 @@ impl FnLower<'_, '_> {
         }
         for &d in &done {
             self.take_run(d);
+        }
+        if raised {
+            self.take_run(word);
+            self.raise_await_word(false);
         }
         if self.dead() {
             return unit();
@@ -266,18 +281,19 @@ impl FnLower<'_, '_> {
         Operand::Const(Const::Bool(b), Ty::Bool)
     }
 
-    /// Does the first poll of element `e`'s child run code of an async function from its start:
-    /// a call of a compiled async function, or of a function value (an async closure's call is
-    /// not started either: `take_promise`)? A call of a function that is not async returns a
-    /// promise it made (a leaf, or one started there), as does every other expression.
+    /// Does the first poll of element `e`'s child run the program's code of an async function
+    /// from its start: a call of a compiled async function not std's, or of a function value or
+    /// a method (an async closure's call is not started either: `take_promise`)? A call of a
+    /// function that is not async or of a builtin (`sleep`) returns a promise it made (a leaf,
+    /// or one started there), as does every other expression.
     fn first_run_is_a_call(&self, e: &hir::Expr) -> bool {
-        match &e.kind {
-            hir::ExprKind::Call {
-                callee: hir::Callee::Def(d, _),
-                ..
-            } => self.cx.is_async_fn(*d),
-            hir::ExprKind::Call { .. } => true,
-            _ => false,
+        let hir::ExprKind::Call { callee, .. } = &e.kind else {
+            return false;
+        };
+        match callee {
+            hir::Callee::Def(d, _) => self.cx.is_async_fn(*d) && !self.std_fn(*d),
+            hir::Callee::Intrinsic(_) => false,
+            _ => true,
         }
     }
 

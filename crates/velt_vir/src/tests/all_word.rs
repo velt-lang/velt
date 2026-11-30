@@ -90,3 +90,51 @@ fn a_join_childs_first_run_lowers_the_word_when_it_unwinds() {
         "the pad of `first`'s first run lowers the word:\n{v}"
     );
 }
+
+/// The functions of `v` whose symbol contains `name` and that call the `await` step's tick
+/// (`schedAwaitTick`, or the runtime's `velt_rt_await_tick`).
+fn ticks_in(v: &vir::Program, name: &str) -> usize {
+    let tick = |c: &vir::Callee| match c {
+        vir::Callee::Func(id) => v.funcs[id.0 as usize].symbol.contains("schedAwaitTick"),
+        vir::Callee::Extern(id) => v.externs[id.0 as usize].symbol == "velt_rt_await_tick",
+        _ => false,
+    };
+    (v.funcs.iter())
+        .filter(|f| f.symbol.contains(name))
+        .flat_map(|f| &f.blocks)
+        .filter(|b| matches!(&b.term, vir::Terminator::Call { callee, .. } if tick(callee)))
+        .count()
+}
+
+/// An inline join of async calls is the program's only way to raise the await word: the
+/// children keep their steps, and the entry, only ever its task's root, takes none
+/// (await_order.rs `entry_takes_no_steps`). A child that calls `main` makes the entry's poll
+/// run inside another poll: then it keeps them.
+#[test]
+fn the_entry_root_takes_no_steps_beside_an_inline_join() {
+    let child =
+        "async function step(n: number): Promise<number> {\n  await null;\n  return n;\n}\n";
+    let root = format!(
+        "{child}async function main() {{\n  const r = await Promise.all([step(1), step(2)]);\n  \
+         for (let i = 0; i < 3; i++) {{\n    await null;\n  }}\n  console.log(r[0] + r[1]);\n}}\n"
+    );
+    let v = super::lower_src(&root);
+    assert!(
+        ticks_in(&v, "4step$poll") > 0,
+        "the child keeps its steps:\n{v}"
+    );
+    assert_eq!(
+        ticks_in(&v, "_V4main$poll"),
+        0,
+        "the entry takes none:\n{v}"
+    );
+    let again = "async function step(n: number): Promise<number> {\n  await null;\n  \
+         if (n < 0) await main();\n  return n;\n}\nasync function main() {\n  \
+         const r = await Promise.all([step(1), step(-1)]);\n  await null;\n  \
+         console.log(r[0] + r[1]);\n}\n";
+    let v = super::lower_src(again);
+    assert!(
+        ticks_in(&v, "_V4main$poll") > 0,
+        "a polled-again entry keeps them:\n{v}"
+    );
+}

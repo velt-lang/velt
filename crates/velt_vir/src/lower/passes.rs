@@ -61,6 +61,7 @@ pub(super) fn lower_program_kept<'h>(
     let mut types = hir.types.clone();
     let mut counted = boxing::Boxing::initial(hir);
     let mut no_await_steps = false;
+    let mut entry_no_steps = false;
     let mut value_params = None;
     // `VELT_LOWER_WHOLE`: every pass whole, as before facts-only passes (tests compare both).
     let facts_only = std::env::var_os("VELT_LOWER_WHOLE").is_none();
@@ -86,6 +87,7 @@ pub(super) fn lower_program_kept<'h>(
         cx.cpu_checks.no_extensions = opts.no_cpu_extensions;
         cx.jit = opts.jit;
         cx.no_await_steps = no_await_steps;
+        cx.entry_no_steps = entry_no_steps;
         cx.facts_only = facts_only;
         cx.cycle_facts = std::env::var_os("VELT_DEBUG_COUNTED").is_some();
         cx.glue_slots.keep_all = want_seed || glue::demand_off();
@@ -170,6 +172,11 @@ pub(super) fn lower_program_kept<'h>(
             let seed = want_seed.then(|| cx.seed(&next));
             let types_now = cx.types.clone();
             let sched = (cx.sched_steps, !cx.sched_observers.is_empty());
+            let only_inline_all = (cx.sched_observers.iter())
+                .all(|s| *s == async_fn::await_order::INLINE_ALL)
+                && !cx.sched_observers.is_empty();
+            let entry_poll =
+                (cx.hir.entry).and_then(|d| cx.asyncs.get(&(d, vec![])).map(|i| i.poll));
             let (program, cx) = match keep {
                 true => (cx.finish_copy(), Some(cx)),
                 false => (cx.finish(), None),
@@ -177,6 +184,18 @@ pub(super) fn lower_program_kept<'h>(
             if !no_await_steps && async_fn::await_order::unobservable(&program, sched) {
                 // Lower again without the steps: the program then has no step code at all.
                 no_await_steps = true;
+                types = types_now;
+                counted_passes += 1;
+                continue;
+            }
+            if !keep
+                && !no_await_steps
+                && !entry_no_steps
+                && only_inline_all
+                && async_fn::await_order::entry_takes_no_steps(&program, sched.0, entry_poll)
+            {
+                // Lower again without the entry's steps.
+                entry_no_steps = true;
                 types = types_now;
                 counted_passes += 1;
                 continue;

@@ -213,6 +213,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         self.ret_ty = Some(self.sub(result));
         self.throws = self.cx.fn_throws(f, &targs);
+        self.entry_no_steps = self.cx.entry_no_steps && self.cx.hir.entry == Some(def);
         self.out_ptr = Some(state);
         let start = self.new_block();
         self.live[start.0 as usize] = true;
