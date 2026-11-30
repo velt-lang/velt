@@ -261,7 +261,8 @@ function blockingMain(arg: Ptr<u8> | null): Ptr<u8> | null {
     unlock(p);
     if (n === 0) {
       // The thread ends: if a job read an `RwLock`, its reader record goes and its block of
-      // reader slots goes back.
+      // reader slots goes back, here too for when the C library could make no call at its end
+      // (rw_reader.velt `threadEnd`, which then finds nothing left).
       releaseThread();
       return null;
     }
