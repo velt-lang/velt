@@ -189,7 +189,7 @@ fn wasi_shard(shard: usize) {
         return;
     }
     let root = root();
-    executor_object::ready(&root);
+    executor_object::ready(&root, "wasm32-wasip1");
     let mut files = programs(&root, WASI_DIRS, UNSUPPORTED, None);
     let host_skip: &[&str] = if cfg!(windows) {
         WASI_STD_NOT_ON_WINDOWS_HOSTS
@@ -269,7 +269,7 @@ fn goldens_in_the_browser_glue() {
         return;
     }
     let root = root();
-    build_runtime(&root, "wasm32-unknown-unknown");
+    executor_object::ready(&root, "wasm32-unknown-unknown");
     let skip: Vec<&str> = (UNSUPPORTED.iter().chain(NEEDS_FS)).copied().collect();
     let mut files = programs(&root, &["m1", "m2", "m3"], &skip, None);
     files.extend(programs(&root, &["lang"], &skip, Some(BROWSER_LANG)));
