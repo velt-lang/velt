@@ -1,0 +1,71 @@
+// check: no leaks
+// A `forEach` callback in a `read` keeps wrappers of closures it made, which reach the caller's
+// array: through a capture of a type parameter's value (`T = number[]`), through a closure
+// variable assigned again (`take = () => v[0] + …`), and through a chain of closures two and three
+// deep (`b` calls `a`, which captures `v`), also with the wrapper capturing `v` itself. Each kept
+// closure runs as the callback's own code, and its env, and the envs of the closures it holds,
+// are kept once (velt_vir takes_out.rs `runs_own`, glue/transfer_env.rs, #3126).
+function generic<T>(v: T, out: T[][]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  const gs: (() => T[])[] = [];
+  let n = 0;
+  lock.read((x) => {
+    [1, 2].forEach((k) => {
+      const take = () => [v];
+      gs.push(() => take());
+      gs.push(() => take());
+      n += take().length;
+    });
+    n += x.items.length;
+  });
+  for (const g of gs) {
+    out.push(g());
+  }
+  return n + out.length;
+}
+
+function reassigned(v: number[], fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    [1, 2].forEach((k) => {
+      let take = () => k;
+      take = () => v[0] + v.length + k;
+      fs.push(() => take());
+      fs.push(() => take() * 2);
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function chain(v: number[], fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    [1, 2].forEach((k) => {
+      const a = () => v[0] + k;
+      const b = () => a() + 1;
+      const c = () => b() + 2;
+      fs.push(() => b());
+      fs.push(() => c() + v.length);
+      n += c();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function main() {
+  for (let i = 0; i < 2; i++) {
+    const fs: (() => number)[] = [];
+    const out: number[][][] = [];
+    let n = generic<number[]>([1, 2], out) + reassigned([3, 4], fs) + chain([5, 6], fs);
+    for (const f of fs) {
+      n += f();
+    }
+    console.log(n, fs.length, out.length);
+  }
+}
+main();

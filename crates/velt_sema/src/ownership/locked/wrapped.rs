@@ -70,7 +70,7 @@ pub(super) fn wrapped_changers(cx: &mut Ctx, k: &Kept, reported: &mut FxHashSet<
                         format!("this gives the caller's containers a closure that calls `{name}`, which the `read` callback made and still calls afterwards, and `{name}` changes `{changed}`"),
                         at,
                     )
-                    .with_note(format!("what the callback's later calls of `{name}` put into `{changed}` could be the caller's or the lock's objects, which the stored closure would then hold without counting them; store the closure as the last use of `{name}` in the callback, or declare `{changed}` outside the `read`")),
+                    .with_note(format!("what the callback's later calls of `{name}` put into `{changed}` could be the caller's or the lock's objects, which the stored closure would then hold without counting them; store the closure as the last use of `{name}` in the callback")),
                 );
                 work.clear();
                 break;

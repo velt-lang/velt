@@ -15,28 +15,32 @@ use velt_sema::hir::{self, Callee, DefId, Expr, ExprKind as E, Intrinsic, LocalI
 /// container it captured and drops it, or it keeps a closure in one (`fs.push(() => take())`,
 /// `o.f = take`), whose env read mode hands over once however many closures share it
 /// (glue/transfer_env.rs), where the `Checked` code would hand the caller's objects uncounted.
-/// `reaches`: whether a value of a type may reach the lock set; a kept closure whose captures
-/// (and those of the closures it captures that the body made) reach none hands over nothing
-/// uncounted, and the `Checked` code runs it right.
+/// `scalar`: whether a value of a type is a known scalar (a number, a boolean or a string); a
+/// kept closure whose every capture is one (or a closure the body made and never assigns
+/// again, followed into its own captures) hands over nothing uncounted, and the `Checked` code
+/// runs it right. Any other capture (an object, an interface value, a type parameter's) routes
+/// the closure, without asking what it may reach.
 pub(super) fn runs_own(
     hir: &hir::Program,
     def: DefId,
-    mut reaches: impl FnMut(velt_sema::hir::TyId) -> bool,
+    mut scalar: impl FnMut(velt_sema::hir::TyId) -> bool,
 ) -> bool {
     scan(hir, def).is_some_and(|s| {
         let mut seen = FxHashSet::default();
-        s.drops()
-            || s.kept
-                .iter()
-                .any(|&k| s.env_reaches(k, &mut reaches, &mut seen))
+        s.drops() || (s.kept.iter()).any(|&k| s.env_reaches(k, &mut scalar, &mut seen))
     })
 }
 
 impl super::FnLower<'_, '_> {
-    /// [`runs_own`] of closure `def`, with this program's lock set.
+    /// [`runs_own`] of closure `def`.
     pub(super) fn runs_own(&mut self, def: DefId) -> bool {
         let hir = self.cx.hir;
-        runs_own(hir, def, |t| self.cx.reaches_lock_set(t))
+        runs_own(hir, def, |t| {
+            matches!(
+                self.cx.kind(t),
+                hir::TyKind::Int(_) | hir::TyKind::Float(_) | hir::TyKind::Bool | hir::TyKind::Str
+            )
+        })
     }
 }
 
@@ -53,6 +57,7 @@ fn scan(hir: &hir::Program, def: DefId) -> Option<Scan<'_>> {
         back: FxHashSet::default(),
         back_locals: FxHashSet::default(),
         fns: FxHashMap::default(),
+        assigned: FxHashSet::default(),
         kept: vec![],
     };
     s.block(&f.body.block);
@@ -71,17 +76,20 @@ struct Scan<'h> {
     back_locals: FxHashSet<LocalId>,
     /// Variables bound to a closure the body made.
     fns: FxHashMap<LocalId, Vec<DefId>>,
+    /// Variables the body assigns after their `let` (`take = …`).
+    assigned: FxHashSet<LocalId>,
     /// The closures the body keeps in a captured container.
     kept: Vec<DefId>,
 }
 
 impl Scan<'_> {
-    /// Does kept closure `k`'s env reach the lock set: a capture of a closure the body made
-    /// (`fns`), followed into its own captures, or of a type that may (`reaches`)?
+    /// Does kept closure `k`'s env hold more than known scalars: a capture of a closure the body
+    /// made and never assigns again (`fns`), followed into its own captures, or of any type but
+    /// a scalar's (`scalar`)?
     fn env_reaches(
         &self,
         k: DefId,
-        reaches: &mut impl FnMut(velt_sema::hir::TyId) -> bool,
+        scalar: &mut impl FnMut(velt_sema::hir::TyId) -> bool,
         seen: &mut FxHashSet<DefId>,
     ) -> bool {
         if !seen.insert(k) {
@@ -91,14 +99,18 @@ impl Scan<'_> {
             return true;
         };
         for (i, c) in f.captures.iter().enumerate() {
-            if let Some(ds) = self.fns.get(&c.outer) {
-                if ds.iter().any(|&d| self.env_reaches(d, reaches, seen)) {
+            let made = self
+                .fns
+                .get(&c.outer)
+                .filter(|_| !self.assigned.contains(&c.outer));
+            if let Some(ds) = made {
+                if ds.iter().any(|&d| self.env_reaches(d, scalar, seen)) {
                     return true;
                 }
                 continue;
             }
             match f.params.get(i) {
-                Some(p) if !reaches(p.ty) => {}
+                Some(p) if scalar(p.ty) => {}
                 _ => return true,
             }
         }
@@ -201,6 +213,9 @@ impl Scan<'_> {
             }
         }
         if let E::Assign { place, value } = &e.kind {
+            if let E::Local(l, _) = place.kind {
+                self.assigned.insert(l);
+            }
             if self.captured_root(place) {
                 let mut fs = vec![];
                 self.fns_of(value, &mut fs);

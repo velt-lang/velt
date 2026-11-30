@@ -1,0 +1,58 @@
+// check: no leaks
+// A closure a `read` callback's code makes over the caller's interface value (`s: Src`, which only
+// a class outside the lock set implements) and keeps in the caller's containers, made in a
+// `forEach` callback or in the `read` callback itself, called again there or not: the stored
+// closure shares the caller's object, which the keep counts once, as any of the caller's objects
+// (velt_vir callers_own.rs `callers_own_type`, #3126).
+interface Src {
+  get(): number[];
+}
+class Arr implements Src {
+  a: number[];
+  constructor(a: number[]) {
+    this.a = a;
+  }
+  get(): number[] {
+    return this.a;
+  }
+}
+
+function inForEach(s: Src, fs: (() => number)[], again: boolean): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const take = () => s.get()[0] + k;
+      fs.push(() => take());
+      if (again) {
+        n += take();
+      }
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function inRead(s: Src, fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    const take = () => s.get()[1] + 1;
+    fs.push(() => take() * 2);
+    n += take() + x.items.length;
+  });
+  return n;
+}
+
+function main() {
+  for (let i = 0; i < 2; i++) {
+    const fs: (() => number)[] = [];
+    const s = new Arr([4, 5]);
+    let n = inForEach(s, fs, true) + inForEach(s, fs, false) + inRead(s, fs);
+    for (const f of fs) {
+      n += f();
+    }
+    console.log(n, fs.length);
+  }
+}
+main();
