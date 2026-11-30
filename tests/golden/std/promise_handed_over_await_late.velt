@@ -1,5 +1,5 @@
 // check: no leaks
-// check: also with VELT_SCHED_AWAIT_PAUSE=2000
+// check: also with VELT_SCHED_AWAIT_PAUSE=2000 VELT_THREADS=8
 // The other order of `promise_handed_over_await_race` (#4108, #4148 review): the await reads the
 // count while a waker of the promise is still out, and the promise's task gives its reference
 // back and swaps the word, finding nothing, before the await stores its waker. Then only the
