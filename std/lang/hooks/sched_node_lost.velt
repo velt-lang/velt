@@ -41,9 +41,10 @@ export function dropPending(n: usize): void {
   if (w !== 0) {
     m.wakerDrop(w);
   }
-  if (isProxy(n) && !polledHere(n)) {
-    // With one thread at the executor, a proxy its handed holder dropped in that task's poll:
-    // given to its own task, as off its thread (`droppedAway`), whose poll gives it up.
+  if ((isProxy(n) || (m.load32(n + nd.N_FLAGS) & tr.HANDED_OVER) !== 0) && !polledHere(n)) {
+    // With one thread at the executor, a proxy its handed holder dropped in that task's poll, or
+    // a promise handed to another task that dropped it there (#4108): given to its own task, as
+    // off its thread (`droppedAway`), whose poll gives it up.
     handBack(m.ld(n + nd.N_TASK), n);
     return;
   }
@@ -456,4 +457,36 @@ export function leaveOnHandOver(n: usize, fl: u32): void {
   }
   m.and32(n + nd.N_FLAGS, ~(lt.LISTED | lt.NLINKED));
   lt.unlist(task, n, fl);
+}
+
+/**
+ * Started node `n` of task `task`, handed to another task whose root awaits it (#4108), was left
+ * by a run with its owner's and its task's references only: no waker of it exists, so it never
+ * settles, and the waker of the other task in its awaiter word never wakes it. That word is taken
+ * with a swap (the owner, on its own thread, may swap it too, as it drops the promise: one of the
+ * two gets the waker, and only that one gives it back) and the waker's reference goes back to its
+ * task with a wake (sched_task_lost.velt `releaseAway`). With nothing else to wake it, that task
+ * is found parked for ever, and its root's drop drops `n` on its thread, which hands the node back
+ * to this task to give up (`droppedAway`).
+ */
+@noInline
+export function awayIdle(task: usize, n: usize): void {
+  const busy =
+    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nd.CATCHES | nd.PANICKED | nd.DETACHED;
+  const fl = m.load32(n + nd.N_FLAGS);
+  if (
+    (fl & (nd.STARTED | busy | lt.LISTED | tr.HANDED_OVER)) !== (nd.STARTED | tr.HANDED_OVER) ||
+    m.load(n + nd.N_REFS) !== 2
+  ) {
+    return;
+  }
+  const w = m.swap(n + aw.N_AWAITER, 0);
+  if (w === 0) {
+    return;
+  }
+  if (m.ld(w) === t.main() + t.E_VT && w !== task) {
+    lt.releaseAway(w);
+  } else {
+    m.wakerDrop(w);
+  }
 }
