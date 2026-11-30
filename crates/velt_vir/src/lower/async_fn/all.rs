@@ -85,8 +85,10 @@ impl FnLower<'_, '_> {
             let cx = self.child_cx();
             // A synchronous run under way, as a started promise's first run is: the child's
             // `await` of a settled value yields, so the later elements run before it goes on,
-            // as in Node (rt_abi_async.md "Awaiting").
-            let raised = self.raise_await_word(true);
+            // as in Node (rt_abi_async.md "Awaiting"). Only a call the child runs from its
+            // start has one: a leaf (`sleep(0)`) or a promise made before has run what it runs
+            // at its making, and its poll has no `await` of the program's to step.
+            let raised = self.first_run_is_a_call(e) && self.raise_await_word(true);
             // Its first poll; a pad of it lowers the word again (a panic caught later in this
             // task must not leave it raised: std's `firstRun` catches inside), then drops this
             // child alone, those before are the scope's.
@@ -245,6 +247,21 @@ impl FnLower<'_, '_> {
 
     fn cbool(b: bool) -> Operand {
         Operand::Const(Const::Bool(b), Ty::Bool)
+    }
+
+    /// Does the first poll of element `e`'s child run code of an async function from its start:
+    /// a call of a compiled async function, or of a function value (an async closure's call is
+    /// not started either: `take_promise`)? A call of a function that is not async returns a
+    /// promise it made (a leaf, or one started there), as does every other expression.
+    fn first_run_is_a_call(&self, e: &hir::Expr) -> bool {
+        match &e.kind {
+            hir::ExprKind::Call {
+                callee: hir::Callee::Def(d, _),
+                ..
+            } => self.cx.is_async_fn(*d),
+            hir::ExprKind::Call { .. } => true,
+            _ => false,
+        }
     }
 
     /// Raise (`up`) or lower the task's await word (`*(*cx)`, rt_abi_async.md "Awaiting") around
