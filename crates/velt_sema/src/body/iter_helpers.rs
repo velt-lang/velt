@@ -21,13 +21,13 @@ use crate::ctx::Item;
 use crate::hir::{self, TyId, TyKind};
 
 /// The helpers for a source that throws nothing.
-const MODULE: &str = "std/lang/map/iterator_helpers";
+pub(crate) const MODULE: &str = "std/lang/map/iterator_helpers";
 /// The helpers for a helper that throws (the `E` forms).
-const THROWING: &str = "std/lang/map/iterator_helpers_throwing";
+pub(crate) const THROWING: &str = "std/lang/map/iterator_helpers_throwing";
 /// `take`, `drop` and the arms of a join.
-const SLICES: &str = "std/lang/map/iterator_slices";
+pub(crate) const SLICES: &str = "std/lang/map/iterator_slices";
 /// `IteratorHelper`'s module (not in the prelude: the helpers' modules import it).
-const CLASS_MODULE: &str = "std/lang/map/iterator_helper";
+pub(crate) const CLASS_MODULE: &str = "std/lang/map/iterator_helper";
 /// `IteratorHelper`, qualified.
 const CLASS: &str = "std/lang/map/iterator_helper::IteratorHelper";
 
@@ -70,8 +70,9 @@ impl FnCx<'_, '_> {
             return Ok(self.error_expr(span));
         }
         if self.cx.loads.is_none() && self.cx.std_def(&format!("{MODULE}::iterMap")).is_none() {
-            // A check that cannot load the helpers (the editor's): the callbacks are checked
-            // with the parameter types the helper gives them.
+            // A check that cannot load the helpers (`check_for_ide` without a load callback, as
+            // `velt check --perf` runs it): the callbacks are checked with the parameter types
+            // the helper gives them.
             self.unloaded_helper_args(&f, recv.ty, args);
             return Ok(self.error_expr(span));
         }
@@ -120,7 +121,7 @@ impl FnCx<'_, '_> {
             l.kept.refuse_served(CLASS_MODULE);
         }
         let Some(Item::Def(d)) = self.cx.std_def(&format!("{module}::{f}")) else {
-            // A check that cannot load (the editor's without a load callback): the callbacks were
+            // A check that cannot load (`check_for_ide` without a load callback): the callbacks were
             // checked by `unloaded_helper_args`; a join's arm is left unchecked, as an unloaded
             // hook's call is (`hook_call.rs`).
             if self.cx.loads.is_some() {

@@ -414,7 +414,9 @@ ES2025's iterator helpers on them (`map`, `filter`, `flatMap`, `take`, `drop`, `
 `every`, `find`, `forEach`; `toArray` is a method) are functions of
 std/lang/map/iterator_helpers.velt, which no program loads up front: the classes declare no such
 methods, and sema makes `it.map(f)` a call of `iterMap(it, f)` there, demanding the module
-(`body/iter_helpers.rs`), so a program that calls none pays nothing for them. The lazy ones
+(`body/iter_helpers.rs`), so a program that calls none pays nothing for them; with std up front
+(`VELT_EAGER_STD`) the driver still serves these modules, and those of loops and spreads through
+`any`, on demand (`velt_sema::iteration_module`). The lazy ones
 return an `IteratorHelper<T, E>` (a prelude class holding a step closure) whose `next()` throws
 what the callbacks throw (`E`) and whose `return()` closes what it reads, as Node's does. A join
 of such an iterator with an array or another kind of iterator (`b ? m.keys() : []`, `m?.values()

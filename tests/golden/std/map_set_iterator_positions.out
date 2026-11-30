@@ -20,3 +20,14 @@ typed filter a,c
 typed fused 0
 typed fused 2
 typed fused 6
+E map 1,2.5,4
+E filter 1,3
+E reduce 1.5
+E reduce first 5
+E find 3
+E some true
+E every false
+E flatMap 0,0.5,1
+E forEach 0
+E forEach 0.5
+E forEach 1

@@ -66,6 +66,23 @@ pub(crate) struct Batch {
     calls_throw: bool,
 }
 
+/// Is `path` (a canonical std module path) a module of the iterator helpers or of loops and
+/// spreads through `any` (docs/internals/design/iteration.md), which a check demands as a program
+/// needs it, and which a caller with std up front (`VELT_EAGER_STD`) still serves on demand, as
+/// without it?
+pub fn iteration_module(path: &str) -> bool {
+    use crate::body::{for_any, iter_helpers};
+    [
+        iter_helpers::CLASS_MODULE,
+        iter_helpers::MODULE,
+        iter_helpers::THROWING,
+        iter_helpers::SLICES,
+        for_any::MODULE,
+        for_any::VALUES,
+    ]
+    .contains(&path)
+}
+
 /// The batches served for a program, in order: they outlive every check of it. A driver that
 /// checks once may make one per check.
 pub struct StdLoads {

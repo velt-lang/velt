@@ -7,16 +7,17 @@
 //! ```text
 //! { const <f1> = f; const <p2> = p; let <i1> = 0; let <i2> = 0;
 //!   label: for (const <x> of m.values()) {
-//!     const <v1> = <f1>(<x>, <i1>++);           // map
-//!     if (!<p2>(<v1>, <i2>++)) continue;         // filter
+//!     const <v1> = <f1>(<x>, <i1>++ as number); // map
+//!     if (!<p2>(<v1>, <i2>++ as number)) continue; // filter
 //!     kind pattern = <v1>; body } }
 //! ```
 //!
 //! Only where nothing the program wrote can run between the callbacks' and the iterator's
 //! evaluation, which the loop takes in the other order: the callbacks are function or arrow
 //! literals or names, and the iterator is a variable or a `keys()`, `values()` or `entries()` call
-//! without arguments on a variable or `this`. A callback gets its position only when it takes one. Leaving the loop
-//! early, or a callback throwing, closes the iterator as the helper's `return()` would (a map's
+//! without arguments on a variable or `this`. A callback gets its position only when it takes one
+//! (a literal naming it, or a name whose function declares it), counted as an integer and passed
+//! `as number`; one with a rest parameter is left to the helper. Leaving the loop early, or a callback throwing, closes the iterator as the helper's `return()` would (a map's
 //! iterator has nothing to close, a helper's loop closes it).
 
 use velt_common::Span;
@@ -72,13 +73,19 @@ impl FnCx<'_, '_> {
             let mut args = vec![syn.name(&value)];
             if takes {
                 let i = format!("<i{k}@{}>", span.lo);
-                // A `number`, as JavaScript gives the position (and `Array`'s callbacks get it).
-                let zero = self.mk(H::Lit(hir::Lit::Float(0.0)), self.cx.ty.f64, span);
+                // Counted as an integer and passed as a `number`, as JavaScript gives the
+                // position (and `Array`'s callbacks get it): a double counter is a local the
+                // program never wrote that `velt check --perf` would report.
+                let zero = self.mk(H::Lit(hir::Lit::Int(0)), self.cx.ty.i64, span);
                 self.hidden_local(syn.ident(&i), zero, true, &mut stmts);
-                args.push(syn.expr(E::Update {
+                let next = syn.expr(E::Update {
                     op: ast::UpdateOp::Inc,
                     prefix: false,
                     target: Box::new(syn.name(&i)),
+                });
+                args.push(syn.expr(E::Cast {
+                    expr: Box::new(next),
+                    ty: syn.named_type("number"),
                 }));
             }
             let call = syn.call(syn.name(&cb), args);
@@ -152,8 +159,19 @@ impl FnCx<'_, '_> {
             true => self.cx.ty.bool_,
             false => error,
         };
+        // A literal that doesn't name the position is checked without it (and called without
+        // it); a name, with it, and called with it when its function declares it.
+        let named = match &step.callback.kind {
+            E::Arrow { params, .. } => params.len(),
+            E::Function(f) => f.sig.params.len(),
+            _ => 2,
+        };
+        let params = match named {
+            0 | 1 => vec![t],
+            _ => vec![t, f64_],
+        };
         let expected = self.cx.ty.intern(TyKind::FnPtr {
-            params: vec![t, f64_],
+            params,
             ret,
             throws: error,
             rest: false,
@@ -215,10 +233,15 @@ fn helper_chain(e: &ast::Expr) -> Option<(&ast::Expr, Vec<Step<'_>>)> {
         let [callback] = args.as_slice() else {
             break;
         };
-        if !matches!(
-            callback.kind,
-            E::Arrow { .. } | E::Function { .. } | E::Ident(_)
-        ) {
+        // A rest parameter takes the position too, as an array: such a callback is left to
+        // the helper.
+        let fusable = match &callback.kind {
+            E::Arrow { params, .. } => !params.iter().any(|p| p.rest),
+            E::Function(f) => !f.sig.params.iter().any(|p| p.rest),
+            E::Ident(_) => true,
+            _ => false,
+        };
+        if !fusable {
             return None;
         }
         steps.push(Step { filter, callback });

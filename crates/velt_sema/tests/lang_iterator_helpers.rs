@@ -1,7 +1,7 @@
 //! ES2025's iterator helpers on a `Map`'s or a `Set`'s iterator (`body/iter_helpers.rs`) in a
-//! check that cannot load their module (this loader has no load callback, as the editor's check
-//! has none): the callbacks are checked with the parameters the helper gives them, so an arrow
-//! needs no annotations and an error in its body is reported.
+//! check that cannot load their module (this loader has no load callback, as the check of
+//! `velt check --perf` has none): the callbacks are checked with the parameters the helper gives
+//! them, so an arrow needs no annotations and an error in its body is reported.
 
 mod common;
 

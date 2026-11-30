@@ -34,6 +34,30 @@ function main() {
   for (const v of m.values().map((x, i) => x * i)) {
     console.log("typed fused", v);
   }
+  // The forms for a source whose callbacks may throw (the module's `E` forms).
+  const big = (x) => {
+    if (x > 9) {
+      throw new Error("big");
+    }
+    return x;
+  };
+  try {
+    console.log("E map", [...m.values().map(big).map((x, i) => x + i / 2)].join(","));
+    console.log("E filter", [...m.values().map(big).filter((x, i) => i / 2 != 0.5)].join(","));
+    console.log("E reduce", m.values().map(big).reduce((acc, x, i) => acc + i / 2, 0));
+    console.log("E reduce first", m.values().map(big).reduce((acc, x, i) => acc + x * i / 2));
+    console.log("E find", m.values().map(big).find((x, i) => i * 0.5 == 1));
+    console.log("E some", m.values().map(big).some((x, i) => i / 2 == 0.5));
+    console.log("E every", m.values().map(big).every((x, i) => i / 2 < 1));
+    console.log("E flatMap", [...m.values().map(big).flatMap((x, i) => [i / 2])].join(","));
+    m.values()
+      .map(big)
+      .forEach((x, i) => {
+        console.log("E forEach", i / 2);
+      });
+  } catch (e) {
+    console.log("caught", e.message);
+  }
 }
 
 main();

@@ -28,9 +28,9 @@ use crate::ctx::Item;
 use crate::hir::{self, ExprKind as H, StmtKind as S, UseMode};
 
 /// The loops' module.
-const MODULE: &str = "std/lang/hooks/any_walk";
+pub(crate) const MODULE: &str = "std/lang/hooks/any_walk";
 /// The spreads' module.
-const VALUES: &str = "std/lang/hooks/any_values";
+pub(crate) const VALUES: &str = "std/lang/hooks/any_values";
 
 impl FnCx<'_, '_> {
     /// `for (kind pattern of it) body` where `it` is an `any`.

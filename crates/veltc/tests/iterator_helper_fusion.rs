@@ -49,3 +49,34 @@ for (const v of h) {
     );
     assert!(v.contains("iterMap"), "no `iterMap` for a stored helper");
 }
+
+/// The fused loop's own locals (the callbacks, the position counters) are no variables of the
+/// program: `velt check --perf` names none of them, with or without a position.
+#[test]
+fn a_fused_loop_has_no_perf_note_about_its_own_locals() {
+    let dir = test_dir::TestDir::new();
+    std::fs::write(
+        dir.path().join("main.velt"),
+        "function main() {
+  const m = new Map<string, number>([[\"a\", 1], [\"b\", 2]]);
+  for (const v of m.values().map((x) => x * 2)) {
+    console.log(v);
+  }
+  for (const v of m.values().filter((x, i) => i > 0)) {
+    console.log(v);
+  }
+}
+
+main();
+",
+    )
+    .unwrap();
+    let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["check", "main.velt", "--perf"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    assert!(!err.contains("`<"), "a note names a hidden local:\n{err}");
+}
