@@ -5,7 +5,7 @@
 // iterator loads it (`velt_sema` `iter_helpers.rs`).
 
 import { INSPECT, MAP_ADVANCE, MAP_CURSOR, MAP_KEY_AT, MAP_STEP } from "velt/lang/hooks/keys";
-import { CursorIter, MapCursor } from "velt/lang/map/cursor";
+import { MapCursor } from "velt/lang/map/cursor";
 
 /**
  * An iterator a helper makes: each step reads its source as far as the helper needs, so values
@@ -14,7 +14,7 @@ import { CursorIter, MapCursor } from "velt/lang/map/cursor";
  * gives it, once per value: a helper reading another steps it the same way, with no
  * `IteratorResult` per value. Once it reported `done` it stays done.
  */
-export class IteratorHelper<T, E = never> implements IterableIterator<T, E>, IteratorObject<T, E>, CursorIter<T, E> {
+export class IteratorHelper<T, E = never> implements IterableIterator<T, E>, IteratorObject<T, E> {
   private pull: () => bool throws E;
   private read: () => T;
   // Closes what it reads (its source's `return()`), as `return()` does; `null` for a join's arm

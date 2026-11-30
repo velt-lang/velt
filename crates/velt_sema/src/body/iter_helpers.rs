@@ -59,9 +59,9 @@ impl FnCx<'_, '_> {
             _ => return Err(recv),
         };
         // A helper that throws reads through the `E` form, whose callback throws what it does
-        // (or nothing): `E | F` of two parameters does not reduce to `E` when `F` is `never`.
-        let callback = !matches!(f, "iterTake" | "iterDrop");
-        let f = match callback && !self.throws_nothing(recv.ty) {
+        // (or nothing): `E | F` of two parameters does not reduce to `E` when `F` is `never`,
+        // and `E` is not inferred from a helper's `never`.
+        let f = match !self.throws_nothing(recv.ty) {
             true => format!("{f}E"),
             false => f.to_string(),
         };
@@ -69,7 +69,22 @@ impl FnCx<'_, '_> {
             // Reported; the callback is not checked again (without its parameters' types).
             return Ok(self.error_expr(span));
         }
+        // The helpers read a helper: a map's or a set's iterator is wrapped first.
+        let recv = self.open_helper(recv);
         Ok(self.std_helper_call(&f, recv, args, span))
+    }
+
+    /// The std iterator `h` as a helper: a map's or a set's iterator wrapped (`joinOpen`,
+    /// `joinOpenSet`: open, as it has no `return()`), a helper as it is.
+    fn open_helper(&mut self, h: hir::Expr) -> hir::Expr {
+        let span = h.span;
+        let set = matches!(self.cx.ty.kind(h.ty), TyKind::Adt(d, _)
+            if Some(*d) == self.cx.prelude_adt("SetIterator"));
+        match (self.is_std_iterator(h.ty), set) {
+            (false, _) => h,
+            (true, false) => self.std_helper_call("joinOpen", h, &[], span),
+            (true, true) => self.std_helper_call("joinOpenSet", h, &[], span),
+        }
     }
 
     /// The call `f(recv, rest…)` of the helpers' module's function `f`, the module demanded;
@@ -82,7 +97,8 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         let module = match f {
-            "iterTake" | "iterDrop" | "joinOpen" | "joinIter" | "joinArray" => SLICES,
+            "iterTake" | "iterDrop" | "iterTakeE" | "iterDropE" | "joinOpen" | "joinOpenSet"
+            | "joinIter" | "joinArray" => SLICES,
             _ if f.ends_with('E') => THROWING,
             _ => MODULE,
         };
@@ -198,7 +214,7 @@ impl FnCx<'_, '_> {
         }
         if self.is_std_iterator(h.ty) {
             // Open: a map's iterator has no `return()`, so a loop left early leaves it.
-            return self.std_helper_call("joinOpen", h, &[], span);
+            return self.open_helper(h);
         }
         let arr = self.cx.ty.array(elem);
         let h = self.coerce(h, arr);

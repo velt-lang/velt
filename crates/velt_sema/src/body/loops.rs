@@ -147,6 +147,12 @@ impl FnCx<'_, '_> {
                 body,
                 is_await,
             } => {
+                // `for (const v of m.values().map(f))`: fused into a loop over the iterator.
+                if !*is_await
+                    && self.fused_helper_loop(*kind, pattern, iter, body, label, span, out)
+                {
+                    return;
+                }
                 if !*is_await
                     && (self.for_in_nullable(*kind, pattern, iter, body, label, span, out)
                         || self.for_in_proxy(*kind, pattern, iter, body, label, span, out))

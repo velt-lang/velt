@@ -477,11 +477,6 @@ impl Synth {
         }
     }
 
-    /// The hidden name of an index.
-    pub(super) fn index_name(&self) -> String {
-        self.index.clone()
-    }
-
     pub(super) fn expr(&self, kind: E) -> Expr {
         Expr {
             id: ast::NodeId(u32::MAX),

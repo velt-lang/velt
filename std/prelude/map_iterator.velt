@@ -1,7 +1,7 @@
 // Prelude: `MapIterator<T>`, what a `Map`'s `keys()`, `values()` and `entries()` return.
 
 import { INSPECT, MAP_ADVANCE, MAP_CURSOR, MAP_KEY_AT, MAP_STEP } from "velt/lang/hooks/keys";
-import { CursorIter, cursorCopy, MapCursor } from "velt/lang/map/cursor";
+import { cursorCopy, MapCursor } from "velt/lang/map/cursor";
 import { IteratorShown, MapWalk } from "velt/lang/map/walk";
 
 /**
@@ -12,7 +12,7 @@ import { IteratorShown, MapWalk } from "velt/lang/map/walk";
  * reference, not a copy); once it reported `done` it stays done. Like JS's, it has no
  * `return()`: a loop left early leaves it where it was. Only a map makes one.
  */
-export class MapIterator<T> implements IterableIterator<T>, IteratorObject<T>, CursorIter<T> {
+export class MapIterator<T> implements IterableIterator<T>, IteratorObject<T> {
   private walk: MapWalk<T>;
   private at: MapCursor;
   private finished: bool = false;

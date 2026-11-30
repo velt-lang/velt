@@ -5,7 +5,6 @@
 
 import { IteratorHelper } from "velt/lang/map/iterator_helper";
 import { MAP_ADVANCE, MAP_CURSOR, MAP_KEY_AT } from "velt/lang/hooks/keys";
-import { CursorIter } from "velt/lang/map/cursor";
 
 /**
  * A count of `take` or `drop` as JavaScript reads it (ToIntegerOrInfinity): truncated toward
@@ -24,7 +23,52 @@ function helperCount(n: number): number {
 }
 
 /** `src.take(n)`: the first `n` values; the source is closed once the limit is reached. */
-export function iterTake<T, E>(src: CursorIter<T, E>, n: number): IteratorHelper<T, E> {
+export function iterTake<T>(src: IteratorHelper<T>, n: number): IteratorHelper<T> {
+  const c = src[MAP_CURSOR]();
+  let left = helperCount(n);
+  return new IteratorHelper<T>(
+    () => {
+      if (left <= 0) {
+        src.return();
+        return false;
+      }
+      if (left != Infinity) {
+        left--;
+      }
+      return src[MAP_ADVANCE](c);
+    },
+    () => src[MAP_KEY_AT](c),
+    () => {
+      src.return();
+    },
+  );
+}
+
+/** `src.drop(n)`: the values after the first `n`. */
+export function iterDrop<T>(src: IteratorHelper<T>, n: number): IteratorHelper<T> {
+  const c = src[MAP_CURSOR]();
+  let skip = helperCount(n);
+  return new IteratorHelper<T>(
+    () => {
+      while (skip > 0) {
+        if (skip != Infinity) {
+          skip--;
+        }
+        if (!src[MAP_ADVANCE](c)) {
+          return false;
+        }
+      }
+      return src[MAP_ADVANCE](c);
+    },
+    () => src[MAP_KEY_AT](c),
+    () => {
+      src.return();
+    },
+  );
+}
+
+/** `src.take(n)` of a helper that throws `E`. */
+export function iterTakeE<T, E>(src: IteratorHelper<T, E>, n: number): IteratorHelper<T, E> {
   const c = src[MAP_CURSOR]();
   let left = helperCount(n);
   return new IteratorHelper<T, E>(
@@ -45,8 +89,8 @@ export function iterTake<T, E>(src: CursorIter<T, E>, n: number): IteratorHelper
   );
 }
 
-/** `src.drop(n)`: the values after the first `n`. */
-export function iterDrop<T, E>(src: CursorIter<T, E>, n: number): IteratorHelper<T, E> {
+/** `src.drop(n)` of a helper that throws `E`. */
+export function iterDropE<T, E>(src: IteratorHelper<T, E>, n: number): IteratorHelper<T, E> {
   const c = src[MAP_CURSOR]();
   let skip = helperCount(n);
   return new IteratorHelper<T, E>(
@@ -69,16 +113,22 @@ export function iterDrop<T, E>(src: CursorIter<T, E>, n: number): IteratorHelper
 }
 
 /**
- * A map's or a set's iterator `src` as a helper: a join's arm that reads it live and, as it has
- * no `return()`, stays open when a loop over it is left early.
+ * A map's iterator `src` as a helper (what the helpers read, and a join's arm) that reads it live
+ * and, as it has no `return()`, stays open when a loop over it is left early.
  */
-export function joinOpen<T>(src: CursorIter<T>): IteratorHelper<T> {
+export function joinOpen<T>(src: MapIterator<T>): IteratorHelper<T> {
+  const c = src[MAP_CURSOR]();
+  return new IteratorHelper<T>(() => src[MAP_ADVANCE](c), () => src[MAP_KEY_AT](c), null);
+}
+
+/** A set's iterator `src` as a helper, as `joinOpen` makes a map's. */
+export function joinOpenSet<T>(src: SetIterator<T>): IteratorHelper<T> {
   const c = src[MAP_CURSOR]();
   return new IteratorHelper<T>(() => src[MAP_ADVANCE](c), () => src[MAP_KEY_AT](c), null);
 }
 
 /** The helper `src` (one that throws) as a join's arm: closing it closes `src`. */
-export function joinIter<T, E>(src: CursorIter<T, E>): IteratorHelper<T, E> {
+export function joinIter<T, E>(src: IteratorHelper<T, E>): IteratorHelper<T, E> {
   const c = src[MAP_CURSOR]();
   return new IteratorHelper<T, E>(
     () => src[MAP_ADVANCE](c),

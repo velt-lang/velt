@@ -52,6 +52,7 @@ pub(crate) mod expr;
 mod field_narrow;
 mod for_any;
 mod for_await;
+mod for_helpers;
 mod for_in_nullable;
 pub(crate) mod for_in_proxy;
 mod for_iter;
