@@ -1,0 +1,292 @@
+//! Lane slots on hand-built VIR in the shape velt_opt leaves struct math in: which runs become
+//! vector operations, and which must stay lane by lane.
+
+use crate::tests::builder::*;
+use velt_vir::math::MathOp;
+use velt_vir::vir::Ty::*;
+use velt_vir::vir::*;
+
+use crate::emit_ir_lanes;
+
+const TRIPLE: &str = "aarch64-unknown-linux-gnu";
+
+/// A program with a `Vec3` (three `f64`), a four-`f64` struct and an eight-`f64` struct, the
+/// function `f` that `body` builds (params `ptr, ptr, ptr, f64`), and `velt_main`.
+fn program(body: impl FnOnce(&mut FuncBuilder, BlockId, Aggs)) -> Program {
+    let mut pb = ProgramBuilder::new();
+    pb.ext("velt_rt_math_sqrt", &[F64], F64, false);
+    let aggs = Aggs {
+        vec3: pb.agg("Vec3", 24, 8, &[(F64, 0), (F64, 8), (F64, 16)]),
+        quad: pb.agg("Quad", 32, 8, &[(F64, 0), (F64, 8), (F64, 16), (F64, 24)]),
+        lanes8: pb.agg(
+            "F64x8",
+            64,
+            8,
+            &(0..8).map(|i| (F64, i * 8)).collect::<Vec<_>>(),
+        ),
+        ptr_box: pb.agg("PtrBox", 24, 8, &[(Ptr, 0), (F64, 8), (F64, 16)]),
+    };
+    let mut fb = FuncBuilder::internal("f", &[Ptr, Ptr, Ptr, F64], Unit);
+    let b = fb.block();
+    body(&mut fb, b, aggs);
+    fb.ret(b, Operand::Const(Const::Unit, Unit));
+    pb.add(fb.finish());
+    let mut fb = FuncBuilder::export("velt_main", &[], I32);
+    let b = fb.block();
+    fb.ret(b, int(0, I32));
+    pb.add(fb.finish());
+    pb.finish()
+}
+
+#[derive(Clone, Copy)]
+struct Aggs {
+    vec3: AggId,
+    quad: AggId,
+    lanes8: AggId,
+    ptr_box: AggId,
+}
+
+/// Field `k` of the `agg` that param `p` points at.
+fn at(p: u32, agg: AggId, k: u32) -> Place {
+    Place {
+        local: Local(p),
+        proj: vec![Proj::Deref(Agg(agg)), Proj::Field(k)],
+    }
+}
+
+/// The whole `agg` param `p` points at.
+fn whole(p: u32, agg: AggId) -> Place {
+    Place {
+        local: Local(p),
+        proj: vec![Proj::Deref(Agg(agg))],
+    }
+}
+
+/// `f`'s IR with the lanes on and off.
+fn ir(p: &Program) -> (String, String) {
+    let f = |lanes| {
+        let all = emit_ir_lanes(p, TRIPLE, lanes).expect("emit_ir");
+        let start = all.find("@\"f\"(").expect("f");
+        let end = start + all[start..].find("\n}\n").expect("end of f");
+        all[start..end].to_string()
+    };
+    (f(true), f(false))
+}
+
+/// `out = a.op(b)` field by field, as an inlined `Vec3` method: `n` temporaries, then a struct
+/// literal stored through `out`.
+fn lanewise(fb: &mut FuncBuilder, b: BlockId, agg: AggId, n: u32, op: BinOp) {
+    let ts: Vec<Local> = (0..n).map(|_| fb.local(F64)).collect();
+    for (k, &t) in ts.iter().enumerate() {
+        let k = k as u32;
+        fb.assign(
+            b,
+            t,
+            bin(op, copy_place(at(0, agg, k)), copy_place(at(1, agg, k))),
+        );
+    }
+    let ops = ts.iter().map(|&t| copy_local(t)).collect();
+    fb.push(b, Stmt::Assign(whole(2, agg), Rvalue::Aggregate(agg, ops)));
+}
+
+#[test]
+fn vec3_add_is_one_vector_add() {
+    let p = program(|fb, b, a| lanewise(fb, b, a.vec3, 3, BinOp::Add));
+    let (on, off) = ir(&p);
+    // A `Vec3` is a `<2 x double>` and a `double`, in registers and in memory.
+    for needle in [
+        "fadd <2 x double>",
+        "load <2 x double>",
+        "store <2 x double>",
+        "%s0 = alloca [3 x double]",
+    ] {
+        assert!(on.contains(needle), "missing `{needle}` in\n{on}");
+    }
+    assert_eq!(on.matches("fadd double").count(), 1, "{on}");
+    assert!(
+        !on.contains("<3 x double>") && !on.contains("<4 x double>"),
+        "{on}"
+    );
+    assert!(!off.contains(" x double>"), "{off}");
+    assert_eq!(off.matches("fadd double").count(), 3, "{off}");
+}
+
+#[test]
+fn eight_lanes_are_one_vector_mul() {
+    let p = program(|fb, b, a| lanewise(fb, b, a.lanes8, 8, BinOp::Mul));
+    let (on, off) = ir(&p);
+    assert!(on.contains("fmul <8 x double>"), "{on}");
+    assert!(on.contains("load <8 x double>"), "{on}");
+    assert!(on.contains("store <8 x double>"), "{on}");
+    assert_eq!(off.matches("fmul double").count(), 8, "{off}");
+}
+
+/// `p.k + 1 = p.k * 2` for k = 0, 1, 2, the reads a whole `Vec3` at `p` and the writes the
+/// same memory as a four-field struct: each lane reads what the one before wrote (an
+/// `a[i] = a[i - 1]` shift), so done at once it would read the old values.
+#[test]
+fn a_lane_reading_what_another_wrote_stays_scalar() {
+    let p = program(|fb, b, a| {
+        for k in 0..3 {
+            let src = copy_place(at(0, a.vec3, k));
+            let rv = bin(BinOp::Mul, src, float(2.0, F64));
+            fb.push(b, Stmt::Assign(at(0, a.quad, k + 1), rv));
+        }
+    });
+    let (on, _) = ir(&p);
+    assert!(!on.contains(" x double>"), "{on}");
+}
+
+/// `p.k = q.k + 1` through two pointers, which may point at one struct: not vectorized, even
+/// though each lane only reads its own field.
+#[test]
+fn two_pointers_that_may_alias_stay_scalar() {
+    let p = program(|fb, b, a| {
+        for k in 0..3 {
+            let rv = bin(BinOp::Add, copy_place(at(1, a.vec3, k)), float(1.0, F64));
+            fb.push(b, Stmt::Assign(at(0, a.vec3, k), rv));
+        }
+    });
+    let (on, _) = ir(&p);
+    assert!(!on.contains(" x double>"), "{on}");
+}
+
+/// `p.k = p.k + 1` through one pointer: each lane reads only the field it writes, so all
+/// lanes at once is the same.
+#[test]
+fn a_lane_updating_its_own_field_is_vectorized() {
+    let p = program(|fb, b, a| {
+        for k in 0..3 {
+            let rv = bin(BinOp::Add, copy_place(at(0, a.vec3, k)), float(1.0, F64));
+            fb.push(b, Stmt::Assign(at(0, a.vec3, k), rv));
+        }
+    });
+    let (on, _) = ir(&p);
+    assert!(on.contains("fadd <2 x double>"), "{on}");
+    assert_eq!(on.matches("fadd double").count(), 1, "{on}");
+}
+
+/// `t1 = t0 + …` inside one run: lane 1 reads lane 0's result.
+#[test]
+fn a_lane_reading_another_lanes_local_stays_scalar() {
+    let p = program(|fb, b, a| {
+        let ts: Vec<Local> = (0..3).map(|_| fb.local(F64)).collect();
+        fb.assign(
+            b,
+            ts[0],
+            bin(BinOp::Add, copy_place(at(0, a.vec3, 0)), float(1.0, F64)),
+        );
+        fb.assign(
+            b,
+            ts[1],
+            bin(BinOp::Add, copy_local(ts[0]), float(1.0, F64)),
+        );
+        fb.assign(
+            b,
+            ts[2],
+            bin(BinOp::Add, copy_place(at(0, a.vec3, 2)), float(1.0, F64)),
+        );
+        let ops = ts.iter().map(|&t| copy_local(t)).collect();
+        fb.push(
+            b,
+            Stmt::Assign(whole(2, a.vec3), Rvalue::Aggregate(a.vec3, ops)),
+        );
+    });
+    let (on, _) = ir(&p);
+    assert!(!on.contains("fadd <"), "{on}");
+}
+
+/// A splat (`v.scale(k)`), `Math.sqrt` per lane and a negation, and a slot as a param.
+#[test]
+fn splats_square_roots_and_negations() {
+    let p = program(|fb, b, a| {
+        let s: Vec<Local> = (0..3).map(|_| fb.local(F64)).collect();
+        let r: Vec<Local> = (0..3).map(|_| fb.local(F64)).collect();
+        let n: Vec<Local> = (0..3).map(|_| fb.local(F64)).collect();
+        for (k, &sk) in s.iter().enumerate() {
+            let field = copy_place(at(0, a.vec3, k as u32));
+            fb.assign(b, sk, bin(BinOp::Mul, field, copy_local(Local(3))));
+        }
+        for (&rk, &sk) in r.iter().zip(&s) {
+            let rv = Rvalue::Intrinsic(Intrinsic::Math(MathOp::Sqrt), vec![copy_local(sk)]);
+            fb.assign(b, rk, rv);
+        }
+        for (&nk, &rk) in n.iter().zip(&r) {
+            fb.assign(b, nk, Rvalue::Unary(UnOp::Neg, copy_local(rk)));
+        }
+        let ops = n.iter().map(|&t| copy_local(t)).collect();
+        fb.push(
+            b,
+            Stmt::Assign(whole(2, a.vec3), Rvalue::Aggregate(a.vec3, ops)),
+        );
+    });
+    let (on, _) = ir(&p);
+    for needle in [
+        "shufflevector <2 x double> %t",
+        "zeroinitializer",
+        "call <2 x double> @llvm.sqrt.v2f64(<2 x double>",
+        "call double @llvm.sqrt.f64(double",
+        "fneg <2 x double>",
+    ] {
+        assert!(on.contains(needle), "missing `{needle}` in\n{on}");
+    }
+}
+
+/// A local whose address is taken stays in its own alloca, and so does the run it is in.
+#[test]
+fn locals_whose_address_is_taken_stay_scalar() {
+    let p = program(|fb, b, a| {
+        let ts: Vec<Local> = (0..3).map(|_| fb.local(F64)).collect();
+        for (k, &t) in ts.iter().enumerate() {
+            let k = k as u32;
+            let rv = bin(
+                BinOp::Add,
+                copy_place(at(0, a.vec3, k)),
+                copy_place(at(1, a.vec3, k)),
+            );
+            fb.assign(b, t, rv);
+        }
+        let ptr = fb.local(Ptr);
+        fb.assign(b, ptr, Rvalue::AddrOf(Place::local(ts[1])));
+    });
+    let (on, _) = ir(&p);
+    assert!(!on.contains("%s0 = alloca"), "{on}");
+}
+
+/// WebAssembly functions have no vector instructions unless the program uses SIMD: no slots.
+#[test]
+fn webassembly_has_no_lanes() {
+    let p = program(|fb, b, a| lanewise(fb, b, a.vec3, 3, BinOp::Add));
+    let ir = crate::emit_ir(&p, "wasm32-wasip1").expect("emit_ir");
+    assert!(!ir.contains("x double>"), "{ir}");
+}
+
+/// Lane `k` writes field `k` of a local viewed as a `Vec3`, and reads field `k` of the `Vec3`
+/// that the pointer in the local's first eight bytes points at. Lane 0 overwrites that pointer
+/// before lanes 1 and 2 read through it: done at once, they would read through the old one.
+#[test]
+fn a_lane_writing_a_pointer_other_lanes_read_through_stays_scalar() {
+    let p = program(|fb, b, a| {
+        let boxed = fb.local(Agg(a.ptr_box));
+        let fields = vec![copy_local(Local(1)), float(0.0, F64), float(0.0, F64)];
+        fb.assign(b, boxed, Rvalue::Aggregate(a.ptr_box, fields));
+        for k in 0..3 {
+            let through = Place {
+                local: boxed,
+                proj: vec![Proj::Field(0), Proj::Deref(Agg(a.vec3)), Proj::Field(k)],
+            };
+            let rv = bin(
+                BinOp::Add,
+                copy_place(at(0, a.vec3, k)),
+                copy_place(through),
+            );
+            let dest = Place {
+                local: boxed,
+                proj: vec![Proj::Cast(a.vec3), Proj::Field(k)],
+            };
+            fb.push(b, Stmt::Assign(dest, rv));
+        }
+    });
+    let (on, _) = ir(&p);
+    assert!(!on.contains("fadd <"), "{on}");
+}
