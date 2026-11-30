@@ -332,9 +332,7 @@ export const E_HR_SEEN: usize = 1032;
 export const E_HR_HEAD: usize = 1040;
 export const E_HR_LOCK: usize = 1048;
 export const E_HR_SEQ: usize = 1056;
-/** This worker's boundaries since its own entries waited for another worker (`E_HR_SEEN`). */
-export const E_HR_WAITS: usize = 1064;
-export const E_SIZE: usize = 1072;
+export const E_SIZE: usize = 1064;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */

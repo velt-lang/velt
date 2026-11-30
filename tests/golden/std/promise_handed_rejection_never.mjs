@@ -11,5 +11,5 @@ async function claimer(q) { await Promise.resolve(0); try { await q; } catch (e)
 async function hops(q) { for (let i = 0; i < 4; i++) { await Promise.resolve(0); } try { await q; } catch (e) { console.log("hops caught"); } }
 async function late(q) { await sleep(5); try { await q; } catch (e) { console.log("late caught"); } }
 async function spin() { for (let i = 0; i < 2000; i++) { await yieldNow(); } console.log("spin done"); }
-async function main() { const p = rejectsSoon(); const j = (dropper(p)); await j; await sleep(20); console.log("after"); }
+async function main() { const p = rejectsSoon(); const j = (dropper(p)); await j; await sleep(200); console.log("after"); }
 await main();

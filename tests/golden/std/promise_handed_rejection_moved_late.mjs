@@ -9,7 +9,7 @@ async function quickDropper(q) { console.log("dropper ends"); }
 async function holder(q) { return await never(); }
 async function claimer(q) { await Promise.resolve(0); try { await q; } catch (e) { console.log("claimer caught"); } }
 async function hops(q) { for (let i = 0; i < 4; i++) { await Promise.resolve(0); } try { await q; } catch (e) { console.log("hops caught"); } }
-async function late(q) { await sleep(5); try { await q; } catch (e) { console.log("late caught"); } }
+async function late(q) { await sleep(100); try { await q; } catch (e) { console.log("late caught"); } }
 async function spin() { for (let i = 0; i < 2000; i++) { await yieldNow(); } console.log("spin done"); }
-async function main() { const a = (late(rejectsSoon())); await a; await sleep(20); console.log("after"); }
+async function main() { const a = (late(rejectsSoon())); await a; await sleep(200); console.log("after"); }
 await main();

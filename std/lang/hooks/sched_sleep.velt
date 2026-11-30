@@ -27,7 +27,6 @@
 // A pending sleep keeps the process alive (sched_end.velt `busy`).
 
 import { fnAddress, inline, noInline } from "velt/lang/intrinsics";
-import * as hr from "./sched_node_handed";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
 import * as mv from "./sched_sleep_move";
@@ -439,9 +438,6 @@ export function expire(b: usize, now: u64): u64 {
     rl.checkExpiring(b, now);
   }
   let f = m.ld(b + TM_FIRST);
-  if (f !== 0 && (m.ld(f + S_DEADLINE) as u64) <= now) {
-    hr.timersDue();
-  }
   while (f !== 0 && (m.ld(f + S_DEADLINE) as u64) <= now) {
     unlinkPending(b, f);
     const w = m.ld(f + S_WAKER);

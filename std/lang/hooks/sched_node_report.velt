@@ -76,6 +76,9 @@ export function dropResult(n: usize): void {
     m.st(task + t.T_UNHANDLED, n);
     return;
   }
+  if (!hr.mayDrop(n)) {
+    return;
+  }
   dropNow(n, 0);
 }
 
@@ -89,6 +92,9 @@ function offWorker(n: usize): void {
   }
   if ((m.load32(n + nd.N_FLAGS) & (WATCHED | tr.HANDED_OVER)) === WATCHED) {
     m.or32(n + nd.N_FLAGS, nd.DETACHED);
+    return;
+  }
+  if (!hr.mayDrop(n)) {
     return;
   }
   dropNow(n, 0);

@@ -11,6 +11,11 @@ async function claimer(q) { await Promise.resolve(0); try { await q; } catch (e)
 async function hops(q) { for (let i = 0; i < 4; i++) { await Promise.resolve(0); } try { await q; } catch (e) { console.log("hops caught"); } }
 async function late(q) { await sleep(5); try { await q; } catch (e) { console.log("late caught"); } }
 async function spin() { for (let i = 0; i < 2000; i++) { await yieldNow(); } console.log("spin done"); }
+async function settledLater(q) {
+  for (let i = 0; i < 4; i++) { await Promise.resolve(0); }
+  const s = await Promise.allSettled([q]);
+  console.log("settled", s.length);
+}
 async function main() {
   {
     const p = rejectsSoon();
@@ -44,7 +49,11 @@ async function main() {
       await a;
     }
   }
-  await sleep(20);
+  {
+    const a = settledLater(rejectsSoon());
+    await a;
+  }
+  await sleep(200);
   console.log("after");
 }
 await main();

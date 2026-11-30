@@ -54,6 +54,20 @@ export function deliver(n: usize, fl: u32): bool {
   return true;
 }
 
+/**
+ * The owner of handed-over node `n` drops its unclaimed result (sched_node_report.velt
+ * `dropResult`): false when the decision here took the result first (`HR_TOKEN`), which drops
+ * or reports it. Its `HR_LISTED` may have been cleared by that decision just before the owner's
+ * test of it, so the token, not the flag, says whose the result is.
+ */
+@inline("always")
+export function mayDrop(n: usize): bool {
+  if ((m.load32(n + nd.N_FLAGS) & tr.HANDED_OVER) === 0 || !stdUsed("handedRejections")) {
+    return true;
+  }
+  return (m.or32(n + nd.N_FLAGS, HR_TOKEN) & HR_TOKEN) === 0;
+}
+
 /** Marks the program as one that hands promises over (sched_node_transfer.velt `transfer`). */
 @inline("always")
 export function used(): void {
@@ -100,43 +114,16 @@ export function boundary(e: usize, parked: bool): void {
 function boundarySlow(e: usize, g: usize, parked: bool): void {
   const own = parked ? m.load(g + t.E_HR_SEQ) : m.load(e + t.E_HR_SEEN);
   m.storeRelease(e + t.E_HR_SEEN, m.load(g + t.E_HR_SEQ));
-  let upTo = seenByAll(g, e);
-  if (upTo >= own) {
-    upTo = own;
-    m.st(e + t.E_HR_WAITS, 0);
-  } else {
-    // Another worker has not passed a boundary since: in a long poll, or not scheduled. After
-    // `WAITS` of this worker's boundaries, that is past a round of the workers: decided anyway.
-    const w = m.ld(e + t.E_HR_WAITS) + 1;
-    if (w >= WAITS) {
-      upTo = own;
-      m.st(e + t.E_HR_WAITS, 0);
-    } else {
-      m.st(e + t.E_HR_WAITS, w);
-    }
-  }
-  decide(g, upTo);
+  // Up to what this worker and every other one have seen: a worker still in its turn (a long
+  // poll, a thread not scheduled) holds the decision back, as its tasks may still claim in it.
+  const others = seenByAll(g, e);
+  decide(g, others < own ? others : own);
 }
-
-/** A worker's boundaries an entry it has seen waits for the others at most (`boundarySlow`). */
-const WAITS: usize = 8;
 
 /**
- * Sleeps are due (sched_sleep.velt `expire`): the turn the rejections were listed in is over for
- * every task, whatever another worker still runs (a long poll, a thread not scheduled), so they
- * are decided before the sleeps fire.
+ * The program ends (sched.velt `schedFinish`, or sched_end.velt `unfinished` while `main` waits for
+ * good): what no worker's boundary decided is decided now.
  */
-@inline("always")
-export function timersDue(): void {
-  if (stdUsed("handedRejections")) {
-    const g = t.main();
-    if (g !== 0 && m.load(g + t.E_HR_HEAD) !== 0) {
-      decide(g, m.load(g + t.E_HR_SEQ));
-    }
-  }
-}
-
-/** The program ends (sched.velt `schedFinish`): what no worker's boundary decided is decided now. */
 @inline("always")
 export function atExit(): void {
   if (stdUsed("handedRejections")) {
@@ -206,7 +193,10 @@ function decide(g: usize, upTo: usize): void {
       // process.
       m.or32(n + nd.N_FLAGS, nd.DELIVERED);
       rp.reportHanded(n);
-    } else if ((m.load32(n + nd.N_FLAGS) & (nd.DETACHED | nd.DELIVERED)) === nd.DETACHED) {
+    } else if (
+      (m.load32(n + nd.N_FLAGS) & (nd.DETACHED | nd.DELIVERED)) === nd.DETACHED &&
+      (m.or32(n + nd.N_FLAGS, HR_TOKEN) & HR_TOKEN) === 0
+    ) {
       // Its owner dropped it while it waited here (sched_node_report.velt `dropResult`), and a
       // copy of the promise was claimed: its result is dropped quietly (`resultDrop`).
       m.or32(n + nd.N_FLAGS, nd.DELIVERED);
