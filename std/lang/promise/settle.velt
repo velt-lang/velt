@@ -28,7 +28,7 @@ export type Settlement<T, E> =
 
 /**
  * The state `resolve`, `reject` and the waiting promise share: the outcome (at most one element:
- * an array, so the promise can move it out with `pop()`), and the runtime latch that wakes the
+ * an array, so the promise can move it out with `pop()`), and the latch that wakes the
  * promise once it is settled.
  */
 export class PromiseSlot<T, E> {
