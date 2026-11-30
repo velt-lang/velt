@@ -1,8 +1,12 @@
-// velt/lang/hooks (internal): no thread sleeps on a word where a program has one thread
-// (`#word-wait` on WebAssembly, whose runtime keeps its own `Mutex` lock).
+// velt/lang/hooks (internal): a thread's sleep on a word where a program has one thread
+// (`#word-wait` on WebAssembly). Nothing else can change the word, so a wait would never end: the
+// lock it waits for (a `Mutex`'s, through park_table.velt) is this thread's own, taken again while
+// its callback runs.
 
-/** Nothing sleeps here. */
-export function wordWait(word: usize, expected: u32): void {}
+/** A wait that would never end: a deadlock. */
+export function wordWait(word: usize, expected: u32): void {
+  panic("deadlock: a `Mutex` locked again while its `with` callback runs, on the one thread");
+}
 
 /** Nothing sleeps here. */
 export function wordWake(word: usize): void {}
