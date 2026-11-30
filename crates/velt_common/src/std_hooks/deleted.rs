@@ -203,4 +203,8 @@ pub const DELETED: &[&str] = &[
     // `main`'s `argv`.
     "velt_rt_process_args",
     "velt_rt_process_node_argv",
+    // #2196: `toUpperCase` and `toLowerCase` of text that is not ASCII
+    // (std/lang/string/case_wide.velt over generated tables).
+    "velt_rt_str_to_upper",
+    "velt_rt_str_to_lower",
 ];
