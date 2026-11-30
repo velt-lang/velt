@@ -63,7 +63,7 @@ impl Cx<'_> {
         }
         // Defined but unchecked: loaded with its module for something else (module state's
         // blocks, #3261), not run.
-        (self.std_hook_live(velt_common::std_hook!(sched_start))).is_some()
+        self.std_hook_callable(velt_common::std_hook!(sched_start))
     }
 
     /// `Promise<unknown, unknown>`, what a promise held as `any` is awaited as.
