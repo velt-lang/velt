@@ -10,7 +10,6 @@ use velt_sema::hir::{self, DefId, FloatTy, TyId, TyKind};
 
 use super::any_member::ST_OK;
 use super::glue::Glue;
-use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::kinds::ThunkKind;
 use super::operand::proj;
 use super::rt::Rt;
@@ -212,8 +211,9 @@ impl FnLower<'_, '_> {
     }
 
     /// `name` of the class object in `data` (of type `ty`, tag `tag`: `class_object_tag`), as
-    /// Node gives it: `Number` for the `Number` kind's; otherwise from the text the hook
-    /// `classObject` (or `classObjectStatics`) keeps, its closure's first capture (`format.rs`).
+    /// Node gives it: `Number` for the `Number` kind's; otherwise the capture `name` of the
+    /// closure the hook `classObject` (or `classObjectStatics`) made (std/lang/hooks/
+    /// class_object.velt), which velt_sema gives each class's name.
     fn class_object_name(
         &mut self,
         data: vir::Local,
@@ -227,32 +227,38 @@ impl FnLower<'_, '_> {
             TyKind::Bool => Some(velt_common::std_hook!(class_object_statics)),
             _ => Some(velt_common::std_hook!(class_object)),
         };
-        let def = match maker {
+        let field = match maker {
             Some(m) => match self.prelude_closure(m) {
-                Some(d) => Some(d),
+                Some(d) => match self.capture_field(d, "name") {
+                    Some(k) => Some((d, k)),
+                    None => return,
+                },
                 None => return,
             },
             None => None,
         };
         let next = self.on_key(key, "name");
         let st = self.cx.str_ty();
-        let name = match def {
+        let name = match field {
             None => self.str_lit("Number"),
-            Some(def) => {
+            Some((def, k)) => {
                 let vp = self.any_value_place(data, ty);
                 let ea = self.cx.env_agg(def, &[]);
                 let env = proj(&vp, Proj::Field(1));
-                let first = self.cx.env_header(def);
-                let printed = proj(&proj(&env, Proj::Deref(Ty::Agg(ea))), Proj::Field(first));
-                let printed = ty::Str::arg(self.addr(printed));
-                hooks::class_object_name(self, Construct::Dynamic, printed)
-                    .emit(self)
-                    .op()
+                let name = proj(&proj(&env, Proj::Deref(Ty::Agg(ea))), Proj::Field(k));
+                Operand::Copy(name)
             }
         };
         self.any_box_into(name, st, out);
         self.ret_status(ST_OK);
         self.switch_to(next);
+    }
+
+    /// The field of closure `def`'s environment that holds its capture `name`.
+    fn capture_field(&self, def: DefId, name: &str) -> Option<u32> {
+        let f = self.cx.fn_def(def);
+        let k = (f.captures.iter()).position(|c| f.body.locals[c.inner.0 as usize].name == name)?;
+        Some(self.cx.env_header(def) + k as u32)
     }
 
     /// The block for code `code` equal to `f`'s (the current block when it is), the other

@@ -35,27 +35,19 @@ export function classCallError(msg: any): void {
 }
 
 /**
- * The object of a class (or a kind of values) that prints as `printed`, stopping with `msg`
- * when called. One closure for every class, so one type and one descriptor: velt_vir's
- * `format.rs` reads `printed`, its first capture.
+ * The object of a class (or a kind of values) that prints as `printed`, whose `name` is `name`
+ * (Node's: `B`, `Map`, `""` for an anonymous class), stopping with `msg` when called. One closure
+ * for every class, so one type and one descriptor: velt_vir reads its captures, in this order,
+ * `printed` (`format.rs`), `msg` and `name` (`fn_shapes.rs`).
  */
-export function classObject(printed: string, msg: string): (...m: ClassMarker<string>[]) => any {
-  return (...m: ClassMarker<string>[]): any => classCall(printed.length < 0 ? printed : msg);
-}
-
-/**
- * The `name` of the class object that prints as `printed` (`[class B]`, `[class B extends A]`,
- * `[Function: Map]`), as Node gives it: `B`, `Map`, `""` for an anonymous class (velt_vir
- * `fn_shapes.rs`).
- */
-export function classObjectName(printed: string): string {
-  const body =
-    printed.startsWith("[class ")
-      ? printed.slice(7, -1)
-      : printed.slice((printed.indexOf(": ") + 2) as i64, -1);
-  const ext = body.indexOf(" extends ");
-  const name = ext < 0 ? body : body.slice(0, ext as i64);
-  return name === "(anonymous)" ? "" : name;
+export function classObject(
+  printed: string,
+  msg: string,
+  name: string,
+): (...m: ClassMarker<string>[]) => any {
+  return (...m: ClassMarker<string>[]): any => classCall(
+    printed.length < 0 ? printed : msg.length < 0 || name.length < 0 ? name : msg,
+  );
 }
 
 /**
@@ -65,8 +57,11 @@ export function classObjectName(printed: string): string {
 export function classObjectStatics(
   printed: string,
   msg: string,
+  name: string,
 ): (...m: ClassMarker<boolean>[]) => any {
-  return (...m: ClassMarker<boolean>[]): any => classCall(printed.length < 0 ? printed : msg);
+  return (...m: ClassMarker<boolean>[]): any => classCall(
+    printed.length < 0 ? printed : msg.length < 0 || name.length < 0 ? name : msg,
+  );
 }
 
 /**
