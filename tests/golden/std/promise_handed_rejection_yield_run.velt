@@ -1,0 +1,51 @@
+// check: no leaks
+// check: also with VELT_THREADS=4 VELT_SCHED_HANDLE_PAUSE=listing
+// after_yield's shape, with the listing held 50 ms on a test's knob (#4147 review): the task woken
+// in the rejection's turn yields and begins its next turn on another worker before the rejection
+// is listed. That worker can't acknowledge the flip until its 300 ms poll ends, but a run of a
+// task a yield queued is a later turn and it holds nothing queued, so it counts at once
+// (sched_turn_work.velt `inLaterTurn`), and the report comes before that poll ends, as in Node.
+class Boom extends Error {}
+
+function never(): Promise<number> {
+  return new Promise<number>((_res) => {});
+}
+
+async function rejectsSoon(open: () => void): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  console.log("throwing");
+  open();
+  throw new Boom("soon");
+}
+
+async function holder(q: Promise<number>): Promise<number> {
+  return await never();
+}
+
+function busy(ms: number): void {
+  const until = performance.now() + ms;
+  while (performance.now() < until) {}
+}
+
+async function nextTurn(gate: Promise<void>): Promise<void> {
+  await gate;
+  await yieldNow();
+  // timing: a long poll of the next turn, which the report must not wait for.
+  busy(300);
+  console.log("next turn");
+}
+
+async function main(): Promise<void> {
+  let open: () => void = () => {};
+  const gate = new Promise<void>((res) => {
+    open = res;
+  });
+  const c = spawn(nextTurn(gate));
+  void spawn(holder(rejectsSoon(open)));
+  // timing: the report comes long before this.
+  await sleep(1000);
+  console.log("after");
+  await c;
+}
+
+await main();

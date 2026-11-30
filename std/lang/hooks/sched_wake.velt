@@ -141,15 +141,17 @@ export function wake(t: usize): void {
         return;
       }
       s = was;
-    } else if (stdUsed("handedRejections") && s === (tk.SCHEDULED | tw.S_YIELD)) {
-      // Queued by a yield, a later turn: this wake's run may be the turn's (sched_turn_work.velt).
-      const was = m.cas32(t + tk.T_STATE, s, tk.SCHEDULED);
-      if (was === s) {
-        tw.wokeOn(t);
-        return;
-      }
-      s = was;
     } else {
+      // A yield's queued state or a yielded root (sched_turn_work.velt `merged`; `IDLE`,
+      // `SCHEDULED`, `RUNNING`, `NOTIFIED` and `DONE` are below `YIELDED`): this wake's run may be
+      // the turn's. The state, again, when it changed meanwhile.
+      if (stdUsed("handedRejections") && s >= tk.YIELDED) {
+        const now = tw.merged(t, s);
+        if (now !== s) {
+          s = now;
+          continue;
+        }
+      }
       // Queued, due to run again or done already: as above.
       tw.wokeOn(t);
       return;

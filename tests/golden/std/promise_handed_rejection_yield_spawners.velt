@@ -1,7 +1,7 @@
 // A moved promise that rejects and is never claimed, while four tasks keep spawning small tasks and
 // yielding (#4147 review): each yield ends a turn, so the turns that follow never hold the
 // rejection's decision, and it is reported as Node reports it, before `main` wakes. With the
-// decision waiting for both buckets, it would come only at the end (sched_turn_work.velt).
+// decision waiting for those turns too, it would come only at the end (sched_turn_work.velt).
 class Boom extends Error {}
 
 async function rejectsSoon(): Promise<number> throws Boom {

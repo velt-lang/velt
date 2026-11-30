@@ -126,9 +126,13 @@ function ended(e: usize, k: usize, mode: u32, yields: bool): void {
     requeue(e, k, mode);
   } else if ((end & (t.LOCALS | t.ROOT_DONE | t.HOLDS | t.TOUCHED)) !== 0) {
     runEnd(e, k, mode);
-  } else if (m.cas32(k + t.T_STATE, t.RUNNING, t.IDLE) !== t.RUNNING) {
-    // Woken during its poll.
-    m.store32(k + t.T_STATE, t.SCHEDULED);
+  } else {
+    const was = m.cas32(k + t.T_STATE, t.RUNNING, t.IDLE);
+    if (was === t.RUNNING) {
+      return;
+    }
+    // Woken during its poll, or its root yielded (a later turn, sched_turn_work.velt).
+    m.store32(k + t.T_STATE, tw.queuedAgain(was));
     if (again(e, mode)) {
       m.st(e + t.E_AGAIN, k);
     } else {
@@ -340,10 +344,13 @@ function runEnd(e: usize, k: usize, mode: u32): void {
     // Parked for ever: one more poll, which drops its root (sched_task_lost.velt `cancel`).
     m.store32(k + t.T_STATE, t.SCHEDULED);
     requeue(e, k, mode);
-  } else if (m.cas32(k + t.T_STATE, t.RUNNING, t.IDLE) !== t.RUNNING) {
-    // Woken during its poll.
-    m.store32(k + t.T_STATE, t.SCHEDULED);
-    requeue(e, k, mode);
+  } else {
+    const was = m.cas32(k + t.T_STATE, t.RUNNING, t.IDLE);
+    if (was !== t.RUNNING) {
+      // Woken during its poll, or its root yielded (a later turn, sched_turn_work.velt).
+      m.store32(k + t.T_STATE, tw.queuedAgain(was));
+      requeue(e, k, mode);
+    }
   }
 }
 

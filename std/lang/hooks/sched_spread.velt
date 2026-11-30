@@ -27,7 +27,7 @@ import * as sc from "./sched_sleep_carry";
 import * as tq from "./sched_take";
 import * as t from "./sched_task";
 import * as wk from "./sched_wake";
-import * as tw from "./sched_turn_work";
+import * as ta from "./sched_turn_ack";
 
 /** How long each measurement runs (nanoseconds). */
 export const WINDOW: usize = 10000000;
@@ -227,8 +227,8 @@ export function steal(e: usize): bool {
     if (m.load(w + t.E_OFFER) === 0) {
       continue;
     }
-    // The turn's work (sched_turn_work.velt).
-    const moving = tw.leaving(w);
+    // The turn's work (sched_turn_ack.velt).
+    const moving = ta.leaving(w);
     let k = q.reverse(m.takeStack(w + t.E_OFFER));
     if (k === 0) {
       continue;
@@ -238,12 +238,12 @@ export function steal(e: usize): bool {
     while (k !== 0) {
       const next = m.ld(k + t.T_NEXT);
       m.st(k + t.T_HOME, e);
-      tw.carried(moving, k, e);
+      ta.carried(moving, k, e);
       q.pushRest(e, k, mode);
       k = next;
     }
     q.unlock(e, mode);
-    tw.landed(moving);
+    ta.landed(moving);
     return true;
   }
   return false;
@@ -285,8 +285,8 @@ export function borrow(e: usize): bool {
     if (m.ld(w + t.E_POLLS) < m.ld(w + t.E_NOBORROW) || !q.tryLock(w)) {
       continue;
     }
-    // The turn's work (sched_turn_work.velt).
-    const moving = tw.leaving(w);
+    // The turn's work (sched_turn_ack.velt).
+    const moving = ta.leaving(w);
     let k = lend(w);
     m.store32(w + t.E_QLOCK, 0);
     if (k === 0) {
@@ -297,12 +297,12 @@ export function borrow(e: usize): bool {
     q.lock(e, mode);
     while (k !== 0) {
       const next = m.ld(k + t.T_NEXT);
-      tw.carried(moving, k, e);
+      ta.carried(moving, k, e);
       q.pushIo(e, k);
       k = next;
     }
     q.unlock(e, mode);
-    tw.landed(moving);
+    ta.landed(moving);
     return true;
   }
   return false;
