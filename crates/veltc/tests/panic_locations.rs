@@ -55,6 +55,16 @@ const CASES: &[(&str, i32, &str)] = &[
         "Uncaught Overheated [Error]: over 150 at tests/golden/lang/panic_uncaught_spawned.velt:8:5",
     ),
     (
+        "panic_uncaught_spawned_elsewhere",
+        1,
+        "Uncaught Overheated [Error]: over 150 at tests/golden/lang/panic_uncaught_spawned_elsewhere.velt:9:5",
+    ),
+    (
+        "panic_uncaught_spawned_dropped_elsewhere",
+        1,
+        "Uncaught Overheated [Error]: over 150 at tests/golden/lang/panic_uncaught_spawned_dropped_elsewhere.velt:9:5",
+    ),
+    (
         "panic_uncaught_finally_await",
         1,
         "Uncaught A [Error]: thrown before the await at tests/golden/lang/panic_uncaught_finally_await.velt:14:5",
