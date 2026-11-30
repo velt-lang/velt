@@ -1,7 +1,9 @@
 // velt/lang/hooks (internal): how a thread waits for a `Mutex` another one holds (#2196), and how
 // an unlock wakes one that waits: the slow paths of mutex.velt's lock, which calls them by role.
 // Prebuilt (velt_common `std_hooks/prebuilt.rs`): `velt cache warm` compiles this module once into
-// an object of the build cache.
+// an object of the build cache. The object is also an `RwLock`'s (#2196 C3): its reads, writes
+// and read mode (rw_read.velt, rw_write.velt, read_mode.velt), whose hooks are at the end of
+// this file, share the parked threads' table and each thread's record (rw_reader.velt) with it.
 //
 // The lock word is 64 bits: bit 0, `LOCKED`: held; bit 1, `PARKED`: threads may be parked on it
 // (park_table.velt, in a queue by the word's address), so its unlock comes here.
@@ -26,6 +28,9 @@ import {
 } from "velt/lang/intrinsics";
 import { mutexLock } from "./mutex";
 import { fairDue, finishUnpark, hasMore, park, takeFirst } from "./park_table";
+import * as rm from "./read_mode";
+import * as rr from "./rw_read";
+import * as rw from "./rw_write";
 
 const LOCKED: u64 = 1;
 const PARKED: u64 = 2;
@@ -39,9 +44,6 @@ const SPINS: u32 = 10;
 declare function velt_rt_flush(): void;
 declare function velt_rt_write_str(stream: u32, s: string): void;
 declare function velt_rt_exit(code: i32): never;
-
-/** 1 when this thread is inside a `read` callback (velt_rt read_mode.rs). */
-declare c("c") function velt_rt_lk_mode(): u8;
 
 /** Locks the `Mutex` whose lock word is at `p`, which `mutexLock` found taken or parked on. */
 @noInline
@@ -102,8 +104,7 @@ export function mutexUnlockSlow(p: usize): void {
  * names no location. The unlock is `mutexUnlock`, as any lock's.
  */
 export function mutexLockChecked(p: usize): void {
-  // SAFETY: reads this thread's read-callback depth; no arguments.
-  if (unsafe { velt_rt_lk_mode() } !== 0) {
+  if (rm.lkMode() !== 0) {
     refuse();
   }
   mutexLock(p);
@@ -129,4 +130,68 @@ function load(p: usize): u64 {
 function cas(p: usize, from: u64, to: u64): u64 {
   // SAFETY: as `load`.
   return unsafe { addressAtomicCas<u64>(p, from, to, "acqrel", "relaxed") };
+}
+
+// An `RwLock`'s hooks (velt_common `std_hooks/module_hooks.rs`), lowered on a native target: the
+// entry points of this object into rw_read.velt, rw_write.velt and read_mode.velt.
+
+/** `rw.read(f)`'s lock of the `RwLock` at `p`, with this thread's record (or 0). */
+export function rwRead(p: usize, reader: usize): usize {
+  return rr.rwRead(p, reader);
+}
+
+/** The end of the read of the `RwLock` at `p` that returned `how`. */
+export function rwReadUnlock(p: usize, how: usize): void {
+  rr.rwReadUnlock(p, how);
+}
+
+/** `rw.write(f)`'s lock of the `RwLock` at `p`. */
+export function rwWrite(p: usize, reader: usize): usize {
+  return rw.rwWrite(p, reader);
+}
+
+/** The end of the write of the `RwLock` at `p`. */
+export function rwWriteUnlock(p: usize, reader: usize): void {
+  rw.rwWriteUnlock(p, reader);
+}
+
+/** 1 when this thread runs a `read` callback (std's executor asks too, by role). */
+export function lkMode(): u8 {
+  return rm.lkMode();
+}
+
+export function lkWrite(p: usize): void {
+  rm.lkWrite(p);
+}
+
+export function lkLeave(p: usize, obj: usize, drop: usize, keeps: u8): void {
+  rm.lkLeave(p, obj, drop, keeps);
+}
+
+export function lkLeaveTo(levels: u64): u64 {
+  return rm.lkLeaveTo(levels);
+}
+
+export function lkKeepMade(p: usize): void {
+  rm.lkKeepMade(p);
+}
+
+export function lkShareMade(p: usize, obj: usize, drop: usize): void {
+  rm.lkShareMade(p, obj, drop);
+}
+
+export function lkKeptAgain(obj: usize): u8 {
+  return rm.lkKeptAgain(obj);
+}
+
+export function lkKeptBefore(obj: usize): u8 {
+  return rm.lkKeptBefore(obj);
+}
+
+export function freeAfterReads(p: usize, drop: usize): void {
+  rm.freeAfterReads(p, drop);
+}
+
+export function xferKeepShared(enter: u8): void {
+  rm.xferKeepShared(enter);
 }
