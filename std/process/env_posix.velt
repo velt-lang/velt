@@ -17,7 +17,7 @@
 import { hookCall, ptrFromAddress } from "velt/lang/intrinsics";
 import { ARGS_HOLD, ARGS_PIN, ARGS_RELEASE, ARGV_VAR, SCRIPT_VAR, passedName } from "./env_hidden";
 import { Ptr } from "velt/ffi/ptr";
-import { readCString, readUtf8 } from "velt/ffi/read";
+import { readCString } from "velt/ffi/read";
 import { strBytesOf } from "velt/ffi/str_bytes";
 import {
   addressLoad,
@@ -211,6 +211,16 @@ unsafe function equalsAt(at: usize): usize {
   }
 }
 
+/** Whether the first `n` bytes of `s` are ASCII. */
+function asciiBefore(s: string, n: usize): bool {
+  for (let i: usize = 0; i < n; i++) {
+    if (strByteAt(s, i as u64) >= 128) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Every variable as `[name, value, name, value, …]`, in the order of the table at `table` (the
  * address of `environ`'s first entry, read under the lock by `environ`), entries without "=" or
@@ -232,10 +242,13 @@ export function envPairs(environ: () => usize, width: usize): string[] {
       // `entry`, which is not 0.
       const eq = unsafe { equalsAt(entry) };
       if (eq > 0) {
-        // SAFETY: as above; the name is the `eq` bytes before the "=".
-        out.push(unsafe { readUtf8(ptrFromAddress<u8>(entry), eq) });
-        // SAFETY: as above; the value is the NUL-terminated rest after the "=".
-        out.push(unsafe { readCString(ptrFromAddress<u8>(entry + eq + 1)) });
+        // SAFETY: as above.
+        const text = unsafe { readCString(ptrFromAddress<u8>(entry)) };
+        // The name is ASCII before the "=" (`equalsAt`'s answer is then its index in the text
+        // too), as nearly every name is: both parts are slices of the one string.
+        const at: i64 = asciiBefore(text, eq) ? (eq as i64) : text.indexOf("=");
+        out.push(text.slice(0, at));
+        out.push(text.slice(at + 1));
       }
       i++;
     }
