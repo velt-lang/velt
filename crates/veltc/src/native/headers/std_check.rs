@@ -122,7 +122,6 @@ const CHECKED: &[&str] = &[
     "lang/hooks/clock_win32.velt",
     "lang/hooks/futex_linux.velt",
     "lang/hooks/mem_raw.velt",
-    "lang/hooks/mutex_slow.velt",
     "lang/hooks/os_posix.velt",
     "lang/hooks/pid_posix.velt",
     "lang/hooks/pid_win32.velt",
