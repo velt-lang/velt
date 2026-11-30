@@ -296,11 +296,7 @@ impl FnCx<'_, '_> {
             span,
         };
         let e = self.declare_local(&name, caught, LocalKind::Const);
-        let reason = super::setters::synth(ast::ExprKind::Ident(name), span);
-        let what = "Promise.reject";
-        let rejected =
-            self.prelude_call("promiseReject", what, &[value], &[reason], Some(pty), span);
-        let rejected = self.coerce(rejected, pty);
+        let rejected = self.rejection(name, caught, pty, span);
         let handler = vec![self.assign_to(res, pty, rejected, span)];
         self.pop_scope();
         let kind = S::Try {
@@ -347,11 +343,8 @@ impl FnCx<'_, '_> {
             span,
         };
         let e = self.declare_local(&name, caught, LocalKind::Const);
-        let reason = super::setters::synth(ast::ExprKind::Ident(name), span);
         let pty = self.cx.ty.promise_rejecting(value, caught);
-        let what = "Promise.reject";
-        let rejected =
-            self.prelude_call("promiseReject", what, &[value], &[reason], Some(pty), span);
+        let rejected = self.rejection(name.clone(), caught, pty, span);
         let awaited = self.await_checked(rejected, span);
         // The `await` throws: the `throw` after it (never reached) says so to the checks of
         // what is initialized after the `try`.
@@ -369,6 +362,48 @@ impl FnCx<'_, '_> {
         pre.push(stmt(kind, span));
         self.split_await = Some(span);
         self.with_pre(pre, call)
+    }
+
+    /// A promise of type `pty` rejected with the caught error `name` (the local [`CAUGHT`], of
+    /// type `caught`): `(async (<default error>) => { throw <default error> })(<default error>)`.
+    /// The error is passed, not captured, so the arrow holds no local of the body that makes it
+    /// (a default placed in its callers: `adopt_detached`). Its `throw` keeps the location the
+    /// default's own throw recorded, which lowering doesn't overwrite for this name (velt_vir
+    /// `errors.rs`), so an uncaught report names the default's throw site, as for a body's.
+    fn rejection(&mut self, name: ast::Ident, caught: TyId, pty: TyId, span: Span) -> hir::Expr {
+        let synth = super::setters::synth;
+        let thrown = ast::Stmt {
+            kind: ast::StmtKind::Throw(synth(ast::ExprKind::Ident(name.clone()), span)),
+            span,
+        };
+        let param = ast::ArrowParam {
+            name: name.clone(),
+            pattern: None,
+            ty: None,
+            default: None,
+            optional: false,
+            rest: false,
+        };
+        let arrow = synth(
+            ast::ExprKind::Arrow {
+                type_params: vec![],
+                params: vec![param],
+                ret: None,
+                throws: None,
+                body: ast::ArrowBody::Block(ast::Block {
+                    stmts: vec![thrown],
+                    span,
+                }),
+                is_async: true,
+            },
+            span,
+        );
+        // Typed `(e: E) => Promise<R, E>`, as its body (a `throw`) says nothing of `R`.
+        let fty = self.cx.ty.fn_ptr(vec![caught], pty);
+        let f = self.expr(&arrow, Some(fty), crate::body::Want::Move);
+        let arg = synth(ast::ExprKind::Ident(name), span);
+        let h = self.call_value(f, std::slice::from_ref(&arg), span);
+        self.coerce(h, pty)
     }
 
     /// `pre`, then `value`.
