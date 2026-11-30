@@ -8,14 +8,30 @@
 //!
 //! With `LowerOptions::cell_checks` (debug builds by a debug compiler) every cell's creation,
 //! count change, hand-over to another task and free, and every call of a closure assigning a
-//! captured cell, is also reported to the debug runtime (`velt_rt_cell_*`), which aborts when
-//! two tasks use one cell (#916). Without it the generated code is unchanged.
+//! captured cell, is also reported to the executor in Velt's check (std/lang/hooks/
+//! sched_cells.velt), which stops the program when two tasks use one cell (#916). A program that
+//! runs nothing on the executor has no task to tell apart and reports nothing (`std_cells`,
+//! sched.rs), nor does a WebAssembly one (one thread). Without `cell_checks` the generated code
+//! is unchanged.
 
 use velt_sema::hir::{self, FnDef, PassMode};
 
-use super::rt::Rt;
+use super::hook_calls::{self as hooks, ty, HookTy};
 use super::FnLower;
 use crate::vir::{Operand, Place, Ty};
+
+/// What a cell check reports of a cell ([`FnLower::cell_check`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CellCheck {
+    /// The program uses the cell (changes its count, or calls a closure assigning it).
+    Use,
+    /// The only reference to the cell moves to another task (transfer glue).
+    Give,
+    /// The cell (first argument) is a fresh copy of the second, made for another task.
+    Copy,
+    /// The cell is about to be freed.
+    Free,
+}
 
 impl FnLower<'_, '_> {
     /// A new cell for the (declared, not yet initialized) cell local `id`, holding the
@@ -61,7 +77,7 @@ impl FnLower<'_, '_> {
     fn release_cell_as(&mut self, ptr: Operand, ty: hir::TyId, weak_var: bool) {
         let vt = self.cx.ty(ty);
         let q = ptr.clone();
-        self.cell_check(Rt::CellUse, vec![ptr.clone()]);
+        self.cell_check(CellCheck::Use, vec![ptr.clone()]);
         let weak = self.cx.boxing.weak_envs;
         self.release_as(ptr.clone(), weak, |lw| {
             let p = lw.operand_place(q.clone(), Ty::Ptr);
@@ -70,35 +86,54 @@ impl FnLower<'_, '_> {
                 true => lw.weak_field_drop(value, ty),
                 false => lw.drop_glue(value, ty),
             }
-            lw.cell_check(Rt::CellFree, vec![q.clone()]);
+            lw.cell_check(CellCheck::Free, vec![q.clone()]);
             lw.counted_free(q, vt);
         });
     }
 
     /// One more reference to the cell `ptr`.
     pub(super) fn retain_cell(&mut self, ptr: Operand) {
-        self.cell_check(Rt::CellUse, vec![ptr.clone()]);
+        self.cell_check(CellCheck::Use, vec![ptr.clone()]);
         self.retain(ptr);
     }
 
-    /// Report `r` on a cell to the debug runtime (module docs); nothing without `cell_checks`.
-    pub(super) fn cell_check(&mut self, r: Rt, args: Vec<Operand>) {
-        if self.cx.cell_checks && !self.dead() {
-            self.call_rt(r, args, None);
+    /// Do cell checks report anything here (module docs)?
+    fn cells_checked(&self) -> bool {
+        self.cx.cell_checks && !self.dead() && self.std_cells()
+    }
+
+    /// Report `c` on the cell `args[0]` (for [`CellCheck::Copy`], the copy and its source) to the
+    /// executor in Velt's check (module docs); nothing when [`Self::cells_checked`] is false.
+    pub(super) fn cell_check(&mut self, c: CellCheck, args: Vec<Operand>) {
+        if !self.cells_checked() {
+            return;
+        }
+        match (c, args.as_slice()) {
+            (CellCheck::Copy, [cell, from]) => {
+                let (cell, from) = (self.as_usize(cell.clone()), self.as_usize(from.clone()));
+                hooks::sched_cell_copy(self, ty::USize::arg(cell), ty::USize::arg(from)).emit(self);
+            }
+            (CellCheck::Use | CellCheck::Give | CellCheck::Free, [cell]) => {
+                let cell = ty::USize::arg(self.as_usize(cell.clone()));
+                match c {
+                    CellCheck::Use => hooks::sched_cell_use(self, cell).emit(self),
+                    CellCheck::Give => hooks::sched_cell_give(self, cell).emit(self),
+                    _ => hooks::sched_cell_free(self, cell).emit(self),
+                };
+            }
+            _ => super::ice("a cell check with other arguments"),
         }
     }
 
-    /// Report the new cell `ptr` of variable `name` to the debug runtime.
+    /// Report the new cell `ptr` of variable `name` to the executor in Velt's check.
     fn cell_check_new(&mut self, ptr: Operand, name: Option<&str>) {
-        if !self.cx.cell_checks || self.dead() {
+        if !self.cells_checked() {
             return;
         }
         let name = self.str_lit(name.unwrap_or("?"));
         let at = self.operand_addr(name, Ty::Agg(crate::vir::STR_AGG));
-        if self.sched_cell_new(ptr.clone(), at.clone()) {
-            return;
-        }
-        self.call_rt(Rt::CellNew, vec![ptr, at], None);
+        let ptr = self.as_usize(ptr);
+        hooks::sched_cell_new(self, ty::USize::arg(ptr), ty::Str::arg(at)).emit(self);
     }
 
     /// A param that is a cell: its incoming value moves (or, when borrowed, is shared) into a
