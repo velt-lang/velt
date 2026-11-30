@@ -1,6 +1,6 @@
-//! Debug programs built by a debug compiler report captured variables' cells to the debug
-//! runtime, which aborts when two tasks use one (#916; velt_rt `cell_owner.rs`). Release builds
-//! emit none of it.
+//! Debug programs built by a debug compiler report captured variables' cells to the executor in
+//! Velt's check, which aborts when two tasks use one (#916; std/lang/hooks/sched_cells.velt).
+//! Release builds emit none of it, nor does a program that runs nothing on the executor.
 
 mod no_window;
 mod test_dir;
@@ -51,23 +51,20 @@ fn velt_src(
     out
 }
 
+/// A program that runs nothing on the executor has no task to tell apart: neither its debug nor
+/// its release build reports a cell (the runtime has no cell entries).
 #[test]
-fn debug_builds_report_cells_and_release_builds_do_not() {
+fn a_program_without_the_executor_reports_no_cell() {
     let dir = test_dir::TestDir::new();
-    let debug = velt(&dir, &["build", "main.velt", "--emit", "vir"]);
-    let debug = String::from_utf8_lossy(&debug.stdout);
-    // The checks follow the compiler's own build: a debug `velt` links the debug runtime.
-    let checked = cfg!(debug_assertions);
-    for call in [
-        "velt_rt_cell_new(",
-        "velt_rt_cell_use(",
-        "velt_rt_cell_free(",
+    for args in [
+        &["build", "main.velt", "--emit", "vir"][..],
+        &["build", "--release", "main.velt", "--emit", "vir"],
     ] {
-        assert_eq!(debug.contains(call), checked, "{call}:\n{debug}");
+        let vir = velt(&dir, args);
+        let vir = String::from_utf8_lossy(&vir.stdout);
+        assert!(!vir.contains("velt_rt_cell_"), "{args:?}:\n{vir}");
+        assert!(!vir.contains("schedCell"), "{args:?}:\n{vir}");
     }
-    let release = velt(&dir, &["build", "--release", "main.velt", "--emit", "vir"]);
-    let release = String::from_utf8_lossy(&release.stdout);
-    assert!(!release.contains("velt_rt_cell_"), "{release}");
 }
 
 /// [`CELL`] in a program that runs on the executor (it awaits).
@@ -81,21 +78,13 @@ const CELL_ASYNC: &str = "async function main() {
 }
 ";
 
-/// #2832: under the executor in Velt the check is std's (std/lang/hooks/sched_cells.velt), keyed
-/// by its task ids: debug builds of a program that runs on it call its hooks instead of the
-/// runtime's, release builds neither. A program that runs nothing on it doesn't load the executor
-/// (#2649 P3(a)) and keeps the runtime's check.
+/// #2832: the check is the executor in Velt's (std/lang/hooks/sched_cells.velt), keyed by its
+/// task ids: debug builds of a program that runs on it call its hooks, release builds don't. A
+/// program that runs nothing on it doesn't load the executor (#2649 P3(a)) and reports nothing
+/// ([`a_program_without_the_executor_reports_no_cell`]).
 #[test]
 fn debug_builds_under_std_report_cells_to_std() {
     let dir = test_dir::TestDir::new();
-    let plain = velt_on(&dir, &["build", "main.velt", "--emit", "vir"], Some("std"));
-    let plain = String::from_utf8_lossy(&plain.stdout);
-    assert!(!plain.contains("schedCell"), "{plain}");
-    assert_eq!(
-        plain.contains("velt_rt_cell_new("),
-        cfg!(debug_assertions),
-        "{plain}"
-    );
     let debug = velt_src(
         &dir,
         &["build", "main.velt", "--emit", "vir"],
