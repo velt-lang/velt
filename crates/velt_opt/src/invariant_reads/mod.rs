@@ -291,8 +291,8 @@ pub(crate) fn keeps_appends(
 }
 
 /// `facts` with every loop made not quiet that calls an append whose header's length is not
-/// a read taken out (`Cx::append_header_kept`), or that is not the innermost loop around one
-/// of its appends, until none is left to change.
+/// a read taken out, or that is no larger than a copy loop (`Cx::append_kept`), until none is
+/// left to change.
 fn without_kept_reads(
     aggs: &[AggLayout],
     kinds: &Kinds,
@@ -330,10 +330,10 @@ fn without_kept_reads(
 
 impl Cx<'_> {
     /// For block `b` of loop `li`: unless it calls an append, true; otherwise whether the
-    /// append is one `append_versions` keeps as a detour: `li` is the innermost loop around it
-    /// and larger than `append_versions::MAX_COPY_LOOP`, and the header's length is a read
-    /// taken out (`append_header_kept`). A copy's loop, or an outer loop, keeps plain reads in
-    /// front of its nest, made once, rather than values merged over the appends' paths.
+    /// append is one `append_versions` keeps as a detour: `li` is larger than
+    /// `append_versions::MAX_COPY_LOOP`, and the header's length is a read taken out
+    /// (`append_header_kept`). A copy's loop keeps plain reads in front of its nest, made once,
+    /// rather than values merged over the appends' paths.
     fn append_kept(&self, li: usize, b: usize) -> bool {
         let Terminator::Call { callee, .. } = &self.func.blocks[b].term else {
             return true;
@@ -341,9 +341,7 @@ impl Cx<'_> {
         if !self.kinds.appends(callee) {
             return true;
         }
-        self.loops_around(b).first() == Some(&li)
-            && self.loops[li].size > crate::append_versions::MAX_COPY_LOOP
-            && self.append_header_kept(b)
+        self.loops[li].size > crate::append_versions::MAX_COPY_LOOP && self.append_header_kept(b)
     }
 
     /// For block `b`: unless it calls an append, true; otherwise whether the length of the

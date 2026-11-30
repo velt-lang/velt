@@ -712,3 +712,97 @@ fn derefs_in(s: &Stmt) -> bool {
     });
     found
 }
+
+/// `main(n, m)`: an object `o` (`Holder object { n, xs: T[] }`, `po = &o`) and a loop of more
+/// than `append_versions::MAX_COPY_LOOP` blocks `for i < n { s += o.xs.length; if i % m == 0 {
+/// append(&o.xs) } }`, the address of the field made in the loop (`q = &(*po).1`).
+fn field_appending_loop() -> Program {
+    let mut pb = ProgramBuilder::new();
+    let u = Ty::U64;
+    let hdr = pb.agg(
+        velt_vir::ARRAY_AGG_NAME,
+        24,
+        8,
+        &[(Ty::Ptr, 0), (u, 8), (u, 16)],
+    );
+    let obj = pb.agg("Holder object", 32, 8, &[(u, 0), (Ty::Agg(hdr), 8)]);
+    let sym = format!("{}t", velt_vir::ARRAY_APPEND_PREFIX);
+    let mut fb = FuncBuilder::internal(&sym, &[Ty::Ptr], Ty::Unit);
+    let a = fb.param(0);
+    let b = fb.block();
+    let alen = Place {
+        local: a,
+        proj: vec![Proj::Deref(Ty::Agg(hdr)), Proj::Field(1)],
+    };
+    let bump = bin(BinOp::Add, copy_place(alen.clone()), int(1, u));
+    fb.push(b, Stmt::Assign(alen, bump));
+    fb.ret(b, Operand::Const(Const::Unit, Ty::Unit));
+    let append = pb.add(fb.finish());
+    let mut fb = FuncBuilder::export("main", &[u, u], u);
+    let (n, m) = (fb.param(0), fb.param(1));
+    let o = fb.local(Ty::Agg(obj));
+    let po = fb.local(Ty::Ptr);
+    let q = fb.local(Ty::Ptr);
+    let [i, s, l, r] = [(); 4].map(|_| fb.local(u));
+    let c = fb.local(Ty::Bool);
+    let [b0, head, body, app, latch, exit] = [(); 6].map(|_| fb.block());
+    let zero = |t| Operand::Const(Const::Int(0), t);
+    let three = Operand::Const(Const::Int(3), u);
+    let xs = Rvalue::Aggregate(hdr, vec![zero(Ty::Ptr), three, zero(u)]);
+    let h = fb.local(Ty::Agg(hdr));
+    fb.assign(b0, h, xs);
+    fb.assign(b0, o, Rvalue::Aggregate(obj, vec![zero(u), copy_local(h)]));
+    fb.assign(b0, po, Rvalue::AddrOf(Place::local(o)));
+    fb.assign(b0, i, Rvalue::Use(zero(u)));
+    fb.assign(b0, s, Rvalue::Use(zero(u)));
+    fb.goto(b0, head);
+    fb.assign(head, c, bin(BinOp::Lt, copy_local(i), copy_local(n)));
+    fb.branch(head, c, body, exit);
+    let mut at = body;
+    for _ in 0..crate::append_versions::MAX_COPY_LOOP {
+        let next = fb.block();
+        fb.goto(at, next);
+        at = next;
+    }
+    let field = |f: u32| Place {
+        local: po,
+        proj: vec![Proj::Deref(Ty::Agg(obj)), Proj::Field(1), Proj::Field(f)],
+    };
+    fb.assign(at, l, Rvalue::Use(copy_place(field(1))));
+    fb.assign(at, s, bin(BinOp::Add, copy_local(s), copy_local(l)));
+    fb.assign(at, r, bin(BinOp::Rem, copy_local(i), copy_local(m)));
+    fb.assign(at, c, bin(BinOp::Eq, copy_local(r), zero(u)));
+    fb.branch(at, c, app, latch);
+    let xs_place = Place {
+        local: po,
+        proj: vec![Proj::Deref(Ty::Agg(obj)), Proj::Field(1)],
+    };
+    fb.assign(app, q, Rvalue::AddrOf(xs_place));
+    let after = fb.call(app, Callee::Func(append), vec![copy_local(q)], None);
+    fb.goto(after, latch);
+    fb.assign(latch, i, bin(BinOp::Add, copy_local(i), int(1, u)));
+    fb.goto(latch, head);
+    fb.ret(exit, copy_local(s));
+    pb.add(fb.finish());
+    pb.finish()
+}
+
+#[test]
+fn an_append_given_an_address_the_loop_makes_takes_nothing_out() {
+    // `&o.xs` made in the loop: the length the loop reads is `o.xs.length` through the object,
+    // not through the append's argument, so the loop is no detour (`append_versions` copies
+    // it) and its reads stay, as they would after any call (#4122, `matmul_index`'s `c.data`).
+    let mut p = field_appending_loop();
+    let appends: Vec<bool> = p.funcs.iter().map(crate::inline::is_append).collect();
+    let (aggs, externs) = (p.aggs.clone(), p.externs.clone());
+    let kinds = Kinds::of(&aggs, &externs).with_appends(appends);
+    let f = &p.funcs[1];
+    let preds = predecessors(f);
+    let doms = Dominators::new(f, &preds);
+    let loops = natural_loops(f, &preds, &doms).expect("reducible");
+    assert_eq!(
+        keeps_appends(&aggs, &kinds, f, (&loops, &doms)),
+        vec![false]
+    );
+    assert!(!run(&aggs, &kinds, &mut p.funcs[1]));
+}
