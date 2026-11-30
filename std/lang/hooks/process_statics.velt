@@ -1,4 +1,5 @@
-// velt/lang/hooks (internal): the process-wide statics the runtime reads and writes (#2779), each
+// velt/lang/hooks (internal): the process-wide statics the runtime reads and writes (#2779), and
+// those a prebuilt object shares with the program (velt_common `std_hooks/prebuilt.rs`), each
 // named by velt_common's `std_hooks.rs` (a `process_static` entry). Each is a static atomic: one
 // word of the program's data, no module state. `velt_main` hands the runtime their addresses
 // first thing (`velt_rt_statics`, rt_abi.md "Process statics"), so the word is Velt's and the
@@ -18,3 +19,11 @@ export const STR_EPOCH = new Atomic<u64>(0);
  * `RwLock` waits read the clock, and the program keep one word (`velt_common` `std_hooks.rs`).
  */
 export const CLOCK_FREQUENCY = new Atomic<u64>(0);
+
+/**
+ * `performance.now()`'s origin on the monotonic clock, in nanoseconds; 0 until stamped
+ * (std/lang/hooks/clock.velt). A process static so that the executor's object, whose timers count
+ * by `performance.now()`, and the program read one origin (velt_common `std_hooks/prebuilt.rs`,
+ * "State").
+ */
+export const CLOCK_ORIGIN = new Atomic<u64>(0);

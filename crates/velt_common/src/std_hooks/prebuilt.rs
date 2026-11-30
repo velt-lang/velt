@@ -21,7 +21,7 @@
 //!   the call: the callee neither keeps nor releases it;
 //! - a `string` result: through a trailing out-pointer to 24 bytes the caller provides, which
 //!   the callee fills with a string the caller then owns (and releases);
-//! - a `void` result: none.
+//! - a `void` or `never` result: none (a `never` entry point does not return).
 //!
 //! Anything else (a string by value or moved, arrays, classes, type parameters, `async`,
 //! `throws`) is refused when the table is compiled: [`scalar`].
@@ -39,6 +39,14 @@
 //! per thread, as without the object, compiled from the same files (the object's key names their
 //! hashes). Only thread-local values: their static atomics would be copies, and stay refused.
 //!
+//! **One object, several modules.** Modules whose hooks share state are served by one object,
+//! named by its first module ([`object_of`]): on WebAssembly the executor in Velt's modules and
+//! module_blocks.velt ([`EXECUTOR`]), the only object WebAssembly builds link ([`for_target`]).
+//! Its private modules are imported by std modules outside them too (`AbortSignal`'s, the
+//! sockets', child processes'): a program that loads one loads the executor with it, and calls
+//! none of the object, also when the module loaded only after the hooks were declared (sema then
+//! checks again without the object: `velt_sema` `lazy_std/hook_stubs.rs` `late_conflicts`).
+//!
 //! Std's process statics (a `process_static` entry, #2779) are the exception to the first rule:
 //! the program defines their words, and hands the runtime the address of the one it reads
 //! (`velt_vir` `static_atomic.rs`), so the program's word is the one the runtime bumps. An object
@@ -46,7 +54,7 @@
 //! manifest lists each (`static` lines), which a program linking it defines where its own code
 //! reaches none (veltc `std_cache/prebuilt.rs`).
 
-use super::{Hook, HOOKS};
+use super::{Hook, BLOCKS_MODULE_ENTRY, HOOKS};
 use crate::hook_sig::{Mode, Sig, T};
 
 /// What every prebuilt hook's symbol starts with.
@@ -141,6 +149,108 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/thread_end_win32",
         ],
     ),
+    // The executor in Velt on WebAssembly (#3905, [`GROUPS`]): its tasks, timers, wakers and
+    // lock, which programs reach through its hooks alone. A std module outside the list that
+    // imports one of them (abort signals, the sockets, child processes) is loaded only with the
+    // executor itself: a program that loads one calls no entry point of the object
+    // (`velt_sema` `lazy_std/hook_stubs.rs`, also when the module loads after the stubs).
+    (
+        "lang_hooks_sched",
+        &[
+            "std/lang/hooks/module_blocks",
+            "std/lang/hooks/mutex_held",
+            "std/lang/hooks/program_thread",
+            "std/lang/hooks/sched",
+            "std/lang/hooks/sched_all",
+            "std/lang/hooks/sched_all_step",
+            "std/lang/hooks/sched_blocking",
+            "std/lang/hooks/sched_budget",
+            "std/lang/hooks/sched_cells",
+            "std/lang/hooks/sched_debug",
+            "std/lang/hooks/sched_end",
+            "std/lang/hooks/sched_exit",
+            "std/lang/hooks/sched_fire",
+            "std/lang/hooks/sched_foreign",
+            "std/lang/hooks/sched_foreign_timer",
+            "std/lang/hooks/sched_fut_root",
+            "std/lang/hooks/sched_gather",
+            "std/lang/hooks/sched_id",
+            "std/lang/hooks/sched_io",
+            "std/lang/hooks/sched_io_table",
+            "std/lang/hooks/sched_io_wait",
+            "std/lang/hooks/sched_io_write",
+            "std/lang/hooks/sched_join",
+            "std/lang/hooks/sched_latch",
+            "std/lang/hooks/sched_lock",
+            "std/lang/hooks/sched_loop",
+            "std/lang/hooks/sched_main_end",
+            "std/lang/hooks/sched_make",
+            "std/lang/hooks/sched_mem",
+            "std/lang/hooks/sched_micro",
+            "std/lang/hooks/sched_module",
+            "std/lang/hooks/sched_monitor",
+            "std/lang/hooks/sched_monitor_lazy",
+            "std/lang/hooks/sched_node",
+            "std/lang/hooks/sched_node_await",
+            "std/lang/hooks/sched_node_catch",
+            "std/lang/hooks/sched_node_done",
+            "std/lang/hooks/sched_node_drop",
+            "std/lang/hooks/sched_node_ext",
+            "std/lang/hooks/sched_node_loc",
+            "std/lang/hooks/sched_node_lost",
+            "std/lang/hooks/sched_node_report",
+            "std/lang/hooks/sched_node_transfer",
+            "std/lang/hooks/sched_node_wake",
+            "std/lang/hooks/sched_node_woken",
+            "std/lang/hooks/sched_order",
+            "std/lang/hooks/sched_order_alive",
+            "std/lang/hooks/sched_order_give",
+            "std/lang/hooks/sched_order_list",
+            "std/lang/hooks/sched_order_move",
+            "std/lang/hooks/sched_order_pass",
+            "std/lang/hooks/sched_order_wait",
+            "std/lang/hooks/sched_park",
+            "std/lang/hooks/sched_peek",
+            "std/lang/hooks/sched_queue",
+            "std/lang/hooks/sched_race",
+            "std/lang/hooks/sched_read",
+            "std/lang/hooks/sched_relax",
+            "std/lang/hooks/sched_run",
+            "std/lang/hooks/sched_run_done",
+            "std/lang/hooks/sched_share",
+            "std/lang/hooks/sched_share_alias",
+            "std/lang/hooks/sched_share_away",
+            "std/lang/hooks/sched_share_drop",
+            "std/lang/hooks/sched_share_hand",
+            "std/lang/hooks/sched_share_leaf",
+            "std/lang/hooks/sched_share_listed",
+            "std/lang/hooks/sched_share_settle",
+            "std/lang/hooks/sched_share_wait",
+            "std/lang/hooks/sched_signal",
+            "std/lang/hooks/sched_signal_none",
+            "std/lang/hooks/sched_sleep",
+            "std/lang/hooks/sched_sleep_carry",
+            "std/lang/hooks/sched_sleep_forget",
+            "std/lang/hooks/sched_sleep_move",
+            "std/lang/hooks/sched_sleep_rule",
+            "std/lang/hooks/sched_spawn",
+            "std/lang/hooks/sched_spin",
+            "std/lang/hooks/sched_spread",
+            "std/lang/hooks/sched_stats",
+            "std/lang/hooks/sched_take",
+            "std/lang/hooks/sched_task",
+            "std/lang/hooks/sched_task_lost",
+            "std/lang/hooks/sched_tick",
+            "std/lang/hooks/sched_timers",
+            "std/lang/hooks/sched_wake",
+            "std/lang/hooks/sched_wake_away",
+            "std/lang/hooks/sched_wake_pause",
+            "std/lang/hooks/sched_workers",
+            "std/lang/hooks/sched_yield",
+            "std/lang/hooks/sched_yield_list",
+            "std/lang/hooks/sched_yield_turn",
+        ],
+    ),
 ];
 
 /// Per prebuilt module (its table entry): the std modules whose thread-local values its object
@@ -161,7 +271,35 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
             "std/lang/hooks/rw_self",
         ],
     ),
+    // The executor on WebAssembly prints, translates string positions and reads the clock as the
+    // program does: the console's per-thread marks, the translation cache, WASI's clock buffer.
+    (
+        EXECUTOR,
+        &[
+            "std/lang/hooks/clock_wasi",
+            "std/lang/hooks/process",
+            "std/lang/string/positions",
+        ],
+    ),
 ];
+
+/// Per object: the facts of a program its code reads (`stdUsed(name)`, which lowering answers
+/// from the `noteStdUse(name)` the program reaches) that code outside its modules notes. The
+/// object is compiled once for every program, so its world notes them all: a guard turned on
+/// takes the general path, right for any program (the executor's Node timer order, empty in a
+/// program without Node timers). A fact its own modules note needs no entry: the object reaches
+/// them.
+const FACTS_ON: &[(&str, &[&str])] = &[
+    // std/prelude/timers.velt and std/task/signal_timeout.velt note it.
+    (EXECUTOR, &["nodeTimers"]),
+];
+
+/// The facts object `object` is compiled with on ([`FACTS_ON`]): none for most.
+pub fn facts_on(object: &str) -> &'static [&'static str] {
+    (FACTS_ON.iter())
+        .find(|(m, _)| *m == object)
+        .map_or(&[], |(_, list)| list)
+}
 
 /// The modules whose thread-local values the object of prebuilt module `module_entry` uses as the
 /// program's (module docs, "State"): none for most.
@@ -184,9 +322,60 @@ pub fn of_module(module_entry: &str) -> impl Iterator<Item = (usize, &'static Ho
     (HOOKS.iter().enumerate()).filter(move |(_, h)| h.prebuilt && h.module_entry == module_entry)
 }
 
+/// The modules of the executor in Velt, whose hooks one object serves on WebAssembly
+/// ([`EXECUTOR`]): they share its state.
+const EXECUTOR_MODULES: &[&str] = &[
+    "lang_hooks_sched",
+    "lang_hooks_program_thread",
+    "lang_hooks_sched_all",
+    "lang_hooks_sched_cells",
+    "lang_hooks_sched_node_report",
+    "lang_hooks_sched_node_transfer",
+    "lang_hooks_sched_race",
+    "lang_hooks_sched_share",
+    "lang_hooks_sched_share_alias",
+    "lang_hooks_sched_spawn",
+    "lang_hooks_sched_yield",
+];
+
+/// The object of the executor in Velt, named by its first module: on WebAssembly it serves the
+/// hooks of [`EXECUTOR_MODULES`] and of module_blocks.velt ([`BLOCKS_MODULE_ENTRY`]), whose
+/// blocks the executor reaches through its hooks and `velt_main` drops at its end, so that a
+/// program has one copy of both. Native builds link no object of it ([`for_target`]): a program
+/// compiles the executor, and links module_blocks.velt's object of its own.
+pub const EXECUTOR: &str = "lang_hooks_sched";
+
+/// The object that serves the prebuilt hooks of module `module_entry` in a build for
+/// WebAssembly (`wasm`) or not: the executor's for its modules on WebAssembly ([`EXECUTOR`]),
+/// else the module's own.
+pub fn object_of(module_entry: &'static str, wasm: bool) -> &'static str {
+    let executor = EXECUTOR_MODULES.contains(&module_entry) || module_entry == BLOCKS_MODULE_ENTRY;
+    match wasm && executor {
+        true => EXECUTOR,
+        false => module_entry,
+    }
+}
+
+/// The prebuilt hooks object `object` serves in a build for WebAssembly (`wasm`) or not
+/// ([`object_of`]), with their indices.
+pub fn of_object(object: &str, wasm: bool) -> impl Iterator<Item = (usize, &'static Hook)> + '_ {
+    (HOOKS.iter().enumerate())
+        .filter(move |(_, h)| h.prebuilt && object_of(h.module_entry, wasm) == object)
+}
+
+/// Whether builds for WebAssembly (`wasm`) or not link object `object`: on WebAssembly the
+/// executor's only, whose programs load every other module's code as before; natively every
+/// object but those of the executor's modules, whose state a program shares with its own code.
+pub fn for_target(object: &str, wasm: bool) -> bool {
+    match wasm {
+        true => object == EXECUTOR,
+        false => !EXECUTOR_MODULES.contains(&object),
+    }
+}
+
 /// Can a hook of signature `sig` be prebuilt: a function, neither generic, `async` nor
 /// throwing, whose parameters are numbers and `bool`s (by value) and `&string`s, and whose
-/// result is a number, a `bool`, a `string` or `void` (module docs)?
+/// result is a number, a `bool`, a `string`, `void` or `never` (module docs)?
 pub const fn scalar(sig: &Sig) -> bool {
     let Sig::Fn(f) = sig else {
         return false;
@@ -207,7 +396,7 @@ pub const fn scalar(sig: &Sig) -> bool {
         }
         i += 1;
     }
-    number(&f.ret) || matches!(f.ret, T::Str | T::Void)
+    number(&f.ret) || matches!(f.ret, T::Str | T::Void | T::Never)
 }
 
 /// Is `t` a number type or `bool`, which cross by value?
@@ -270,6 +459,8 @@ mod tests {
         assert!(scalar(&sig(&[], T::Void)));
         assert!(scalar(&sig(&[value(T::U8)], T::I32)));
         assert!(scalar(&sig(&[value(T::Bool), value(T::U32)], T::Bool)));
+        // An entry point that doesn't return (the executor's exit).
+        assert!(scalar(&sig(&[value(T::I32)], T::Never)));
     }
 
     /// Anything a program's facts could change the layout or ownership of is refused: the
@@ -296,7 +487,6 @@ mod tests {
             sig(&[borrow(BYTES)], T::Str),
             sig(&[value(T::F64)], BYTES),
             sig(&[value(T::Param(0))], T::Str),
-            sig(&[value(T::F64)], T::Never),
             sig(&[value(T::F64)], T::OrNull(&T::Str)),
             Sig::Class,
             Sig::Decorator,
@@ -333,20 +523,83 @@ mod tests {
     }
 
     /// Every prebuilt entry passes, its symbol finds it again, and its module is one that
-    /// programs load only on demand (a module the prelude loads has nothing to save).
+    /// programs load only on demand (a module the prelude loads has nothing to save; the
+    /// executor's are the loader's executor modules, `velt_loader` `more.rs`).
     #[test]
     fn the_table_s_prebuilt_entries() {
         for (i, h) in HOOKS.iter().enumerate().filter(|(_, h)| h.prebuilt) {
             assert!(scalar(&h.sig), "{}", h.name);
             assert_eq!(of_symbol(&symbol(h)), Some(i));
             assert!(
-                super::super::ON_DEMAND_MODULES.contains(&h.module().as_str()),
+                super::super::ON_DEMAND_MODULES.contains(&h.module().as_str())
+                    || object_of(h.module_entry, true) == EXECUTOR,
                 "{}: {} is not loaded on demand",
                 h.name,
                 h.module()
             );
         }
         assert_eq!(of_symbol("velt_hook_f64_to_string"), None);
+    }
+
+    /// On WebAssembly one object serves the executor's modules and module_blocks.velt; natively
+    /// module_blocks.velt has its own and the executor's modules have none. Every hook of the
+    /// executor's modules is in the object.
+    #[test]
+    fn the_executor_is_one_object_on_webassembly_only() {
+        let spawn = "lang_hooks_sched_spawn";
+        assert_eq!(object_of(spawn, true), EXECUTOR);
+        assert_eq!(object_of(BLOCKS_MODULE_ENTRY, true), EXECUTOR);
+        assert_eq!(object_of(BLOCKS_MODULE_ENTRY, false), BLOCKS_MODULE_ENTRY);
+        assert_eq!(object_of(spawn, false), spawn);
+        assert!(for_target(EXECUTOR, true) && !for_target(EXECUTOR, false));
+        assert!(!for_target(spawn, false) && !for_target(spawn, true));
+        assert!(for_target(BLOCKS_MODULE_ENTRY, false) && !for_target(BLOCKS_MODULE_ENTRY, true));
+        assert!(of_object(EXECUTOR, true).any(|(_, h)| h.module_entry == BLOCKS_MODULE_ENTRY));
+        assert!(of_object(EXECUTOR, true).any(|(_, h)| h.module_entry == spawn));
+        assert!(of_object(EXECUTOR, false).all(|(_, h)| h.module_entry == EXECUTOR));
+        for h in HOOKS
+            .iter()
+            .filter(|h| EXECUTOR_MODULES.contains(&h.module_entry))
+        {
+            assert!(h.prebuilt, "{}", h.name);
+        }
+    }
+
+    /// Every fact an object's code reads (`stdUsed("name")` in its private modules) is noted
+    /// there too (`noteStdUse("name")`) or on in its world ([`facts_on`]): an object compiled
+    /// with a fact off would leave out the path of the programs that note it (a Node timer never
+    /// firing in the executor's object).
+    #[test]
+    fn an_object_is_compiled_with_every_fact_it_reads() {
+        let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+        // The names of `call("name")` in code (not in comments, which name them too).
+        let names = |src: &str, call: &str| -> Vec<String> {
+            let open = format!("{call}(\"");
+            let code = (src.lines()).filter(|l| {
+                let l = l.trim_start();
+                !(l.starts_with("//") || l.starts_with('*') || l.starts_with("/*"))
+            });
+            code.flat_map(|l| l.split(open.as_str()).skip(1))
+                .filter_map(|rest| rest.split('"').next().map(str::to_string))
+                .collect()
+        };
+        for (object, modules) in PRIVATE {
+            let (mut read, mut noted) = (vec![], vec![]);
+            for m in *modules {
+                let path = std.join(format!("{}.velt", m.trim_start_matches("std/")));
+                let src = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{m}: {e}"));
+                read.extend(names(&src, "stdUsed"));
+                noted.extend(names(&src, "noteStdUse"));
+            }
+            for fact in read {
+                let on = noted.contains(&fact) || facts_on(object).contains(&fact.as_str());
+                assert!(
+                    on,
+                    "{object} reads `stdUsed(\"{fact}\")`, on in no world of it"
+                );
+            }
+        }
+        assert!(facts_on(EXECUTOR).contains(&"nodeTimers"));
     }
 
     /// A module's private list names the module itself, and only modules of prebuilt hooks.
