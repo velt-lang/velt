@@ -464,8 +464,13 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             t.time("dead_funcs", || dead_funcs::run(program));
             // The loops around appends, once inlining has put them there, copied (module doc).
             let appends = append_versions::appends(&program.funcs);
+            let kinds = invariant_reads::Kinds::of(&program.aggs, &program.externs)
+                .with_appends(appends.clone());
+            let aggs = &program.aggs;
             each_function(served.bodies(&mut program.funcs), t, |t, func| {
-                if t.time("append_versions", || append_versions::run(&appends, func)) {
+                if t.time("append_versions", || {
+                    append_versions::run(&appends, (aggs, &kinds), func)
+                }) {
                     t.time("simplify_cfg", || simplify_cfg::run(func));
                 }
                 false
@@ -557,7 +562,8 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 false
             });
             promote_memory(program, served, t);
-            let kinds = invariant_reads::Kinds::of(&program.aggs, &program.externs);
+            let kinds = invariant_reads::Kinds::of(&program.aggs, &program.externs)
+                .with_appends(append_versions::appends(&program.funcs));
             let keeps = frozen_tests::mark_keeping(program);
             let aggs = &program.aggs;
             each_function(served.bodies(&mut program.funcs), t, |t, func| {
