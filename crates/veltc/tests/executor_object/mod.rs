@@ -1,9 +1,10 @@
 //! The executor's prebuilt object on wasm32-wasip1 (velt_common `std_hooks/prebuilt.rs`
 //! `EXECUTOR`) for the WebAssembly goldens: an async program links it once the build cache or the
 //! toolchain holds it, as a user's does after `velt cache warm` or with an installed toolchain,
-//! so the goldens fill it first and run that way. Without it they would only ever check the
-//! executor compiled into each program (a cold cache, as on CI), and a program the object runs
-//! wrong (#3920: an object compiled without Node's timer order never fired a timer) would pass.
+//! so the goldens fill it first, and half the wasm32-wasip1 shards link it ([`env`]); the other
+//! half compile the executor into each program, as a build does before the cache holds the
+//! object. With a cold cache only (as on CI) a program the object runs wrong would pass (an
+//! object compiled without Node's timer order never fired a timer).
 //! tests/prebuilt_executor_wasm.rs checks both ways.
 
 use std::path::Path;
@@ -47,4 +48,14 @@ pub fn ready(root: &Path) {
         String::from_utf8_lossy(&o.stderr)
     );
     *filled = true;
+}
+
+/// The variables of shard `shard` of the wasm32-wasip1 goldens: every other one compiles the
+/// executor into each program (`VELT_PREBUILT_HOOKS=0`), as a build does before the cache holds
+/// the object, so both ways run every CI build.
+pub fn env(shard: usize) -> &'static [(&'static str, &'static str)] {
+    match shard % 2 {
+        0 => &[],
+        _ => &[("VELT_PREBUILT_HOOKS", "0")],
+    }
 }

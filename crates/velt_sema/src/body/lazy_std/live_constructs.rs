@@ -125,9 +125,6 @@ pub(crate) struct Assumed {
     /// Hooks (`HOOKS` indexes) that a `hookCall` reached by those passes calls: their modules are
     /// demanded when the call is checked ([`super::hook_stubs`]).
     pub(in super::super) hooks: Vec<usize>,
-    /// Objects of prebuilt hooks a round declared hooks of and then loaded a private module of
-    /// (`hook_stubs::late_conflicts`): the rounds after declare none of their hooks.
-    pub(in super::super) objects_off: Vec<String>,
 }
 
 /// What lowering reports with the inferred `throws` of a live function, when thrown and not caught
@@ -165,11 +162,10 @@ pub(crate) fn too_late(cx: &mut Ctx, assumed: &mut Assumed) -> bool {
             added = true;
         }
     }
-    for object in super::super::hook_stubs::late_conflicts(cx) {
-        if !assumed.objects_off.iter().any(|o| o == object) {
-            assumed.objects_off.push(object.to_string());
-            added = true;
-        }
+    // A private module of an object whose hooks were declared, loaded after them: the object's
+    // state would be in two copies. No program reaches it (its importers load up front).
+    if let Some(object) = super::super::hook_stubs::late_conflicts(cx).first() {
+        panic!("ICE: a private module of the prebuilt object `{object}` loaded after its hooks");
     }
     let live: Vec<_> = cx.lazy.live.live.iter().copied().collect();
     let mut thrown: Vec<TyId> = (live.iter())
@@ -719,6 +715,6 @@ pub(super) fn note_program_code(
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Assumed {
-        frozen, constructs, defs, record_conversion, tasks, hooks, module_state, objects_off,
+        frozen, constructs, defs, record_conversion, tasks, hooks, module_state,
     }
 }

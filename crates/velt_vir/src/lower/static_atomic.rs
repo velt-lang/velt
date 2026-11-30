@@ -71,8 +71,12 @@ impl FnLower<'_, '_> {
             let w = literal_word(&init, vt, half, bits);
             let bytes = w.to_le_bytes()[..(bits / 8) as usize].to_vec();
             // A process static's word is the program's under its symbol, which the objects of
-            // prebuilt hook modules import (velt_common `std_hooks/prebuilt.rs`, "State").
-            let symbol = prebuilt::process_static(&name).map(prebuilt::static_symbol);
+            // prebuilt hook modules import (velt_common `std_hooks/prebuilt.rs`, "State"); natively
+            // not the ones only the executor's object on WebAssembly reads (`shares_static`).
+            let wasm = super::c_call::wasm32(&self.cx.target);
+            let symbol = (prebuilt::process_static(&name))
+                .filter(|h| prebuilt::shares_static(h, wasm))
+                .map(prebuilt::static_symbol);
             let linkage = match symbol {
                 Some(_) => Linkage::Export,
                 None => Linkage::Internal,
@@ -106,12 +110,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn register_statics(&mut self) {
         const SIZE: u64 = 24;
         // The process statics the runtime's table doesn't name: each word the program has (its
-        // global checked) is defined and exported, for a prebuilt object that imports it (velt_common
-        // `std_hooks/prebuilt.rs`, "State"), whether or not the program's own code reads it.
+        // global checked) that a prebuilt object shares (`shares_static`: natively none of the
+        // executor's) is defined and exported, whether or not the program's own code reads it.
+        let wasm = super::c_call::wasm32(&self.cx.target);
         for h in velt_common::std_hooks::HOOKS.iter() {
-            if matches!(h.sig, velt_common::hook_sig::Sig::ProcessStatic) && h.name != "str_epoch" {
-                let qualified = h.qualified();
-                if let Some(d) = self.cx.global_def(&qualified) {
+            let process = matches!(h.sig, velt_common::hook_sig::Sig::ProcessStatic);
+            if process && h.name != "str_epoch" && prebuilt::shares_static(h, wasm) {
+                if let Some(d) = self.cx.global_def(&h.qualified()) {
                     self.static_atomic_data(d);
                 }
             }
