@@ -258,6 +258,16 @@ impl Cx<'_> {
         );
         found.map(|i| DefId(i as u32))
     }
+
+    /// Can lowering call hook `name` (`std_hook!`): sema checked its function, or declared it as
+    /// its prebuilt object's entry point ([`Cx::hook_declared`]: the executor on WebAssembly,
+    /// whose modules are then not loaded)? A choice between a hook and the runtime's own entry
+    /// asks this, never only whether the function was checked: a program linking the object would
+    /// call the runtime's.
+    pub(super) fn std_hook_callable(&self, name: &str) -> bool {
+        self.std_hook_live(name).is_some()
+            || prebuilt_named(name).is_some_and(|h| self.hook_declared(h).is_some())
+    }
 }
 
 /// The function a hook call goes to: one instance per shape with its dictionary when the hook is
@@ -308,7 +318,8 @@ impl Target {
 
 impl<R> Call<R> {
     /// The call of hook `name` (a fallback hook): `None` when the program doesn't load its module
-    /// or sema left it unchecked; its module loaded without it is an ICE (std_defs.rs).
+    /// or sema left it unchecked, unless sema declared it as its prebuilt object's entry point;
+    /// its module loaded without it is an ICE (std_defs.rs).
     #[inline]
     fn find<const N: usize>(
         lw: &mut FnLower<'_, '_>,
@@ -316,8 +327,11 @@ impl<R> Call<R> {
         targs: Vec<TyId>,
         args: [Passed; N],
     ) -> Option<Self> {
-        let def = lw.cx.std_hook_live(name)?;
-        Some(Self::with(lw, def, targs, args))
+        if let Some(def) = lw.cx.std_hook_live(name) {
+            return Some(Self::with(lw, def, targs, args));
+        }
+        let hook = prebuilt_named(name).filter(|h| lw.cx.hook_declared(h).is_some())?;
+        Some(Self::declared(lw, hook, args))
     }
 
     /// The call of hook `name`, which std must define.
