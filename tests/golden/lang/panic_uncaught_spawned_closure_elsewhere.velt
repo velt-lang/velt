@@ -1,0 +1,21 @@
+// check: also with VELT_THREADS=4
+// An error an async closure's promise threw, spawned as a task on another worker than its
+// joiner's, rethrown by `await` and escaping `main`, reports where the closure threw it, not the
+// `await` (#4128): a spawned promise that isn't an async function's call goes through another
+// spawn than `spawn(f(...))`. `main` keeps its worker busy until the task is done.
+class Overheated extends Error {}
+
+async function main() {
+  const measure = async (limit: i64): Promise<i64> => {
+    await yieldNow();
+    if (limit > 100) {
+      throw new Overheated(`over ${limit}`);
+    }
+    return limit;
+  };
+  const hot = spawn(measure(150));
+  const start = performance.now();
+  while (performance.now() - start < 200) {}
+  console.log("awaiting");
+  console.log(await hot);
+}
