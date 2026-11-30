@@ -36,6 +36,16 @@ impl FnTypeSeeds {
             ..Default::default()
         }
     }
+
+    /// The seeds of a check that starts over finding the flag of calls through `any` after
+    /// inference only (`any_calls::note`): what the checks so far found may rest on the types
+    /// committed with it while bodies were checked.
+    pub(in crate::throws) fn without_early() -> Self {
+        FnTypeSeeds {
+            no_early: true,
+            ..Default::default()
+        }
+    }
 }
 
 impl FnSites {

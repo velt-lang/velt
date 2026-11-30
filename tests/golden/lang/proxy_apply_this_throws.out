@@ -1,0 +1,12 @@
+nullable record boom r
+no call
+plain boom u
+index boom o
+elem boom undefined
+caught boom o
+paren boom o
+member boom o
+optional boom o
+typed elem boom undefined
+record boom rec
+end

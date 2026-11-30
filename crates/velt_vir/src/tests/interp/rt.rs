@@ -267,15 +267,6 @@ impl Interp<'_> {
                 );
                 self.heap_free(a[0]);
             }
-            "velt_rt_rc_inc" => {
-                let n = self.read_u64(a[0]) + 1;
-                self.write_bytes(a[0], &n.to_le_bytes());
-            }
-            "velt_rt_rc_dec" => {
-                let n = self.read_u64(a[0]) - 1;
-                self.write_bytes(a[0], &n.to_le_bytes());
-                return Ok((n == 0) as u64);
-            }
             m if m.starts_with("velt_atomic_") => return Ok(self.atomic(m, a)),
             m if m.starts_with("velt_tls_") => {
                 let call = crate::tls::TlsCall::of_symbol(m)

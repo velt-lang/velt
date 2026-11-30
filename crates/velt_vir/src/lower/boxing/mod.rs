@@ -66,6 +66,9 @@ pub(super) struct Boxing {
     /// The program writes a member through `any` (`AnySet` / `AnySetIndex`): the `any` tables
     /// have the write slots (any_set.rs).
     pub(super) any_writes: bool,
+    /// A write through a record view tries its source's own write first (`AnyTrySet`,
+    /// record_view.rs): the `any` tables have the try-write slot (any_set.rs).
+    pub(super) any_try_writes: bool,
     /// Code built in a program sema gave no member slots (`hir::Program::dyn_members`) reads or
     /// calls a member through `any`: a std hook a generic body reaches at a dynamic type
     /// argument (`a == b` with `T = unknown`, #2578). The `any` tables have the member slots,
@@ -96,6 +99,10 @@ pub(super) struct Boxing {
     /// `any`): every `any` table has the `ToNumber` slot, not only those of primitives
     /// (any_number.rs).
     pub(super) any_number: bool,
+    /// The program enters an async context (`Intrinsic::ContextEnter`, velt/async_context):
+    /// every async function's state captures the current frame and polls in it
+    /// (async_context.rs). The type of a frame word (`Frame | null`).
+    pub(super) contexts: Option<TyId>,
     /// The program calls a value held as `any` (`SLOT_APPLY`, any_member.rs `any_slot`): only then
     /// does a function's apply slot call one that returns a promise, whose table, glue and
     /// executor a program that never calls it would carry for nothing (any_glue.rs).
@@ -322,6 +329,8 @@ pub(super) struct Facts {
     pub(super) generic_any: bool,
     /// A member is written through `any`.
     any_set: bool,
+    /// A record view's source is written through its try-write slot (`Boxing::any_try_writes`).
+    any_try_set: bool,
     /// A member slot is called in a program without them (`Boxing::any_members`).
     any_member_call: bool,
     /// `key in x` is tested on an `any`.
@@ -338,6 +347,8 @@ pub(super) struct Facts {
     any_reflect: bool,
     /// An `any` is converted to a number.
     any_number: bool,
+    /// An async context is entered.
+    contexts: Option<TyId>,
     /// A value held as `any` is called.
     any_applies: bool,
     /// Method names called through `any`.
@@ -412,6 +423,7 @@ impl Cx<'_> {
         next.generic_any |= self.facts.generic_any;
         next.any_identity |= self.facts.any_identity;
         next.any_writes |= self.facts.any_set;
+        next.any_try_writes |= self.facts.any_try_set;
         next.any_members |= self.facts.any_member_call;
         next.any_has |= self.facts.any_has;
         next.shared_fns |= self.facts.shared_fns;
@@ -419,6 +431,7 @@ impl Cx<'_> {
         next.any_keys |= self.facts.any_keys;
         next.any_reflect |= self.facts.any_reflect;
         next.any_number |= self.facts.any_number;
+        next.contexts = next.contexts.or(self.facts.contexts);
         next.any_applies |= self.facts.any_applies;
         next.any_promise_types |= (self.facts.dyn_types.iter())
             .filter(|t| matches!(self.kind(**t), TyKind::Promise(..)))
@@ -590,6 +603,7 @@ impl Boxing {
             fn_wrappers,
             generic_any,
             any_writes,
+            any_try_writes,
             any_members,
             fn_props,
             any_has,
@@ -597,6 +611,7 @@ impl Boxing {
             any_keys,
             any_reflect,
             any_number,
+            contexts,
             any_applies,
             any_promise_types,
             any_call_keys,

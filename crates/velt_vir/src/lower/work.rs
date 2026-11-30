@@ -62,6 +62,8 @@ pub(super) enum Work {
     /// `()`: the panic of an array that would grow past `MAX_ARRAY_LEN` (never returns, so its
     /// calls stay cold and small).
     ArrayTooLong,
+    /// `()`: the panic of a `Shared<T>` reference count past `isize::MAX` (glue/rc.rs).
+    RcOverflow,
     /// `(block: ptr)`: the call of the function in the first word of `block`, the owner of an
     /// array's buffer (`addressArrayOwned`, lower/array), never inlined: the array drops that
     /// call it don't call through a pointer themselves (a release build's std cache keeps such

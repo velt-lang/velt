@@ -31,6 +31,10 @@ use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
+/// An `AnyCall` slot's status when its member is a proxy whose `apply` trap may throw: left
+/// uncalled in `*out`, the arguments still the caller's, which calls it (`proxy_trap_member`).
+const ST_PROXY_TRAP: i128 = 5;
+
 /// The `this` of a call of a proxy.
 pub(super) enum ProxyThis {
     /// A plain call: `undefined`.
@@ -80,6 +84,20 @@ impl FnLower<'_, '_> {
         self.branch(trapped, yes, no);
         // An `apply` trap on the chain: `[PROXY_APPLY](thisArg, args)`.
         self.switch_to(yes);
+        // The member of an `AnyCall` slot (`o.p(args)`, its object owned as `this`) whose trap
+        // may throw: given back uncalled, so the caller calls it where the error can be caught
+        // (`ST_PROXY_TRAP`, `proxy_trap_member`); the arguments stay the caller's.
+        if let (ProxyThis::Owned(t), Some((f, fty))) = (&this, drop) {
+            if fty == any && self.proxy_apply_throws() {
+                let outp = self.any_out(out);
+                self.assign(outp, Rvalue::Use(Operand::Copy(f.clone())));
+                self.drop_glue(t.clone(), any);
+                self.drop_glue(c.clone(), any);
+                self.ret_status(ST_PROXY_TRAP);
+                self.switch_to(no);
+                return self.proxy_callee_call((cd, cdesc, c), this, (argv, argc, out), drop);
+            }
+        }
         let tv = match &this {
             ProxyThis::Owned(t) => t.clone(),
             ProxyThis::Borrowed(a) => {
@@ -101,8 +119,22 @@ impl FnLower<'_, '_> {
         after.extend(drop.map(|(p, t)| (p.clone(), t)));
         let st = self.slot_invoke(key, (data, ty), args, &outp, after);
         self.ret_status(st);
-        // A function (or `undefined`): its own call, with the same `this`.
         self.switch_to(no);
+        self.proxy_callee_call((cd, cdesc, c), this, (argv, argc, out), drop)
+    }
+
+    /// The rest of [`proxy_apply_call`](Self::proxy_apply_call) when no proxy on the chain has
+    /// an `apply` trap: the function at its end (`cd`, `cdesc`, the `any` `c` it was read into)
+    /// called with the same `this`. Ends the block, returning the call's status.
+    fn proxy_callee_call(
+        &mut self,
+        (cd, cdesc, c): (Operand, Operand, Place),
+        this: ProxyThis,
+        (argv, argc, out): (vir::Local, vir::Local, vir::Local),
+        drop: Option<(&Place, TyId)>,
+    ) {
+        let any = self.cx.any_ty();
+        // A function (or `undefined`): its own call, with the same `this`.
         let [a0, a1, a2] = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
         let this_addr = match &this {
             ProxyThis::Owned(t) => Some(self.addr(t.clone())),
@@ -290,12 +322,14 @@ impl FnLower<'_, '_> {
     /// Before the slot call of `f(args)` on the `any` (`data`, `desc`) with the owned arguments
     /// at `argv` and the result at the address `out`: when this body routes the `apply` trap's
     /// errors (`[PROXY_APPLY]` throws), a branch for a proxy whose call runs a trap
-    /// (`[PROXY_CALLEE]` is `null`) that calls `[PROXY_APPLY](undefined, args)` directly, as a
-    /// call of a throwing function. The slot call follows in the other branch; pass its status
-    /// to [`proxy_apply_join`](Self::proxy_apply_join). `None`: no branch.
+    /// (`[PROXY_CALLEE]` is `null`) that calls `[PROXY_APPLY](thisArg, args)` directly, as a
+    /// call of a throwing function: `thisArg` a share of the `any` at the address `this` (an
+    /// `AnyApplyThis` call, `o[k](x)`), else `undefined`. The slot call follows in the other
+    /// branch; pass its status to [`proxy_apply_join`](Self::proxy_apply_join). `None`: no
+    /// branch.
     pub(super) fn proxy_apply_route(
         &mut self,
-        (data, desc): (&Operand, &Operand),
+        (data, desc, this): (&Operand, &Operand, Option<&Operand>),
         (argv, argc, out): (&Operand, &Operand, &Operand),
     ) -> Option<(vir::BlockId, vir::Local)> {
         if self.dead() {
@@ -327,9 +361,17 @@ impl FnLower<'_, '_> {
         self.goto(slot);
         self.switch_to(direct);
         self.drop_glue(c, any);
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
-        let u = self.dynamic_undefined_moved(imp, any);
-        let this = Place::local(self.copy_to_temp(u, avt));
+        let this_arg = match this {
+            Some(t) => {
+                let tp = self.operand_place(t.clone(), Ty::Ptr);
+                self.share_value(Operand::Copy(proj(&tp, Proj::Deref(avt))), any)
+            }
+            None => {
+                let imp = self.cx.hir.any_impl.unwrap_or(0);
+                self.dynamic_undefined_moved(imp, any)
+            }
+        };
+        let this = Place::local(self.copy_to_temp(this_arg, avt));
         let av = self.copy_to_temp(argv.clone(), Ty::Ptr);
         let ac = self.copy_to_temp(argc.clone(), Ty::U64);
         let (arr, arr_ty) = self.argv_array(av, ac);
@@ -359,6 +401,98 @@ impl FnLower<'_, '_> {
         }
         self.switch_to(done);
         Operand::Copy(Place::local(l))
+    }
+
+    /// Does the program's `[PROXY_APPLY]` throw (an `apply` trap that may throw)? Then an
+    /// `AnyCall` slot gives a member that is a proxy with a trap back to its caller
+    /// (`ST_PROXY_TRAP`, [`proxy_trap_member`](Self::proxy_trap_member)) rather than call it
+    /// from glue, where nothing catches its error.
+    pub(super) fn proxy_apply_throws(&mut self) -> bool {
+        let Some(pty) = self.cx.prelude_proxy_ty() else {
+            return false;
+        };
+        let Some((d, _)) = self.plain_adt(pty) else {
+            return false;
+        };
+        let name = velt_common::std_key!(proxy_apply);
+        let m = (self.dyn_members_of(d).into_iter())
+            .find(|m| m.name == name && m.kind == velt_sema::hir::DynMemberKind::Method);
+        m.is_some_and(|m| self.ready(pty, &m).is_some_and(|r| r.throws.is_some()))
+    }
+
+    /// The slot call of `o.k(args)` (an `AnyCall` of the `any` `data`, `desc`, with the key
+    /// string at the address `key`; the owned arguments at `argv`; the result in the local
+    /// `out`), and its status.
+    pub(super) fn member_call_slot(
+        &mut self,
+        (data, desc, key): (&Operand, &Operand, &Operand),
+        (argv, argc, out): (&Operand, &Operand, vir::Local),
+    ) -> Operand {
+        let oa = self.addr(Place::local(out));
+        let a = [data, key, argv, argc, &oa].map(|x| x.clone()).to_vec();
+        let p = vec![Ty::Ptr, Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
+        let st = self.any_slot(desc.clone(), SLOT_CALL, a, p);
+        self.proxy_trap_member((data, desc), st, (argv, argc, out))
+    }
+
+    /// After the slot call of `o.k(args)` ([`member_call_slot`](Self::member_call_slot)) gave
+    /// the status `st`: a member that is a proxy whose `apply` trap may throw comes back
+    /// uncalled (`ST_PROXY_TRAP`: the proxy in `out`, the arguments still the call's;
+    /// `proxy_apply_call`). It is called here with `o` as its `thisArg`: directly in a body that
+    /// routes the trap's errors, so they reach its `catch`
+    /// ([`proxy_apply_route`](Self::proxy_apply_route)), else through `AnyApplyThis`. The
+    /// status of the call.
+    fn proxy_trap_member(
+        &mut self,
+        (data, desc): (&Operand, &Operand),
+        st: Operand,
+        (argv, argc, out): (&Operand, &Operand, vir::Local),
+    ) -> Operand {
+        if self.dead() || !self.proxy_apply_throws() {
+            return st;
+        }
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let stl = self.temp(Ty::U8);
+        self.assign(Place::local(stl), Rvalue::Use(st.clone()));
+        // The proxy, owned once taken from `out`: dropped at the end of the scope, or when the
+        // trap's error leaves it.
+        let p = Place::local(self.temp(avt));
+        let taken = self.temp(Ty::Bool);
+        let no = Operand::Const(vir::Const::Bool(false), Ty::Bool);
+        self.assign(Place::local(taken), Rvalue::Use(no));
+        self.own_flagged(p.clone(), any, taken);
+        let trap_st = cint(ST_PROXY_TRAP, Ty::U8);
+        let is_trap = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, st, trap_st));
+        let (trap, done) = (self.new_block(), self.new_block());
+        self.branch(is_trap, trap, done);
+        self.switch_to(trap);
+        self.assign(p.clone(), Rvalue::Use(Operand::Copy(Place::local(out))));
+        let yes = Operand::Const(vir::Const::Bool(true), Ty::Bool);
+        self.assign(Place::local(taken), Rvalue::Use(yes));
+        // `this`: the receiver's parts as a borrowed `any` (not dropped here).
+        let recv = Place::local(self.temp(avt));
+        self.assign(proj(&recv, Proj::Field(0)), Rvalue::Use(data.clone()));
+        self.assign(proj(&recv, Proj::Field(1)), Rvalue::Use(desc.clone()));
+        let this = self.addr(recv);
+        let (pd, pdesc) = self.any_parts(Operand::Copy(p), any);
+        let oa = self.addr(Place::local(out));
+        let routed = self.proxy_apply_route((&pd, &pdesc, Some(&this)), (argv, argc, &oa));
+        let parts = (pd.clone(), pdesc.clone(), this);
+        let call = (argv.clone(), argc.clone(), oa.clone());
+        let cst = match self.any_apply_this_call(parts, call) {
+            Some(s) => s,
+            None => {
+                let a = vec![pd, argv.clone(), argc.clone(), oa];
+                let types = vec![Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
+                self.any_slot(pdesc, SLOT_APPLY, a, types)
+            }
+        };
+        let cst = self.proxy_apply_join(routed, cst);
+        self.assign(Place::local(stl), Rvalue::Use(cst));
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(Place::local(stl))
     }
 
     /// In `Reflect.get` (std/lang/proxy/reflect.velt), after the read of the member at the
