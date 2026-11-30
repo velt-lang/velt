@@ -4,14 +4,24 @@
 //! `Work::Checked` code a closure otherwise gets leaves counted in read mode (#3126). One that
 //! puts what it took back (`const e = out.pop()!; out.unshift(e)`), or takes nothing out, keeps
 //! the `Checked` code, which runs it right (and without read mode's deferred frees each read).
+//! One that keeps a closure in a container it captured (`fs.push(() => take())`) runs as the
+//! callback's own code too: read mode hands that closure's env, and the caller's objects in it,
+//! over once, however many closures share it.
 
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, Callee, DefId, Expr, ExprKind as E, Intrinsic, LocalId, StmtKind as S};
 
-/// Does closure `def`'s body take an element out of a container it captured and drop it?
-pub(super) fn drops_taken(hir: &hir::Program, def: DefId) -> bool {
+/// Does closure `def` run as the `read` callback's own code: it takes an element out of a
+/// container it captured and drops it, or it keeps a closure in one (`fs.push(() => take())`,
+/// `o.f = take`), whose env read mode hands over once however many closures share it
+/// (glue/transfer_env.rs), where the `Checked` code would hand the caller's objects uncounted.
+pub(super) fn runs_own(hir: &hir::Program, def: DefId) -> bool {
+    scan(hir, def).is_some_and(|s| s.keeps || s.drops())
+}
+
+fn scan(hir: &hir::Program, def: DefId) -> Option<Scan<'_>> {
     let hir::Def::Fn(f) = hir.def(def) else {
-        return false;
+        return None;
     };
     let captured: FxHashSet<LocalId> = f.captures.iter().map(|c| c.inner).collect();
     let mut s = Scan {
@@ -21,11 +31,11 @@ pub(super) fn drops_taken(hir: &hir::Program, def: DefId) -> bool {
         lets: vec![],
         back: FxHashSet::default(),
         back_locals: FxHashSet::default(),
+        fns: FxHashSet::default(),
+        keeps: false,
     };
     s.block(&f.body.block);
-    s.taken.iter().any(|t| {
-        !s.back.contains(t) && !(s.lets.iter()).any(|(l, at)| at == t && s.back_locals.contains(l))
-    })
+    Some(s)
 }
 
 struct Scan<'h> {
@@ -38,9 +48,30 @@ struct Scan<'h> {
     /// Takes given straight back to a captured container, and variables given to one.
     back: FxHashSet<velt_common::Span>,
     back_locals: FxHashSet<LocalId>,
+    /// Variables bound to a closure the body made.
+    fns: FxHashSet<LocalId>,
+    /// Whether the body keeps a closure in a captured container.
+    keeps: bool,
 }
 
 impl Scan<'_> {
+    fn drops(&self) -> bool {
+        self.taken.iter().any(|t| {
+            !self.back.contains(t)
+                && !(self.lets.iter()).any(|(l, at)| at == t && self.back_locals.contains(l))
+        })
+    }
+
+    /// Is `e` a closure, a variable bound to one this body made, or an array literal of one?
+    fn is_fn(&self, e: &Expr) -> bool {
+        match &strip(e).kind {
+            E::Closure(_) => true,
+            E::Local(l, _) => self.fns.contains(l),
+            E::ArrayLit(xs) => xs.iter().any(|x| self.is_fn(x)),
+            _ => false,
+        }
+    }
+
     fn block(&mut self, b: &hir::Block) {
         for st in &b.stmts {
             match &st.kind {
@@ -48,6 +79,9 @@ impl Scan<'_> {
                     if let Some(init) = init {
                         if let Some(at) = self.take_of(init) {
                             self.lets.push((*local, at));
+                        }
+                        if self.is_fn(init) {
+                            self.fns.insert(*local);
                         }
                         self.expr(init);
                     }
@@ -107,8 +141,12 @@ impl Scan<'_> {
             if args.first().is_some_and(|a| self.captured_root(a)) {
                 for a in &args[1..] {
                     self.given_back(a);
+                    self.keeps |= self.is_fn(a);
                 }
             }
+        }
+        if let E::Assign { place, value } = &e.kind {
+            self.keeps |= self.captured_root(place) && self.is_fn(value);
         }
         super::frame_envs::children(e, &mut |x| self.expr(x));
     }
