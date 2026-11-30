@@ -18,11 +18,14 @@ pub(super) fn check_for(src: &str, target: &str) -> (hir::Program, SourceMap) {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut sm = SourceMap::new();
     let mut diags = vec![];
-    // The executor in Velt, which a WASI program runs too (#3905): loaded up front, as sema's
-    // demands load it in a build (this check serves none).
+    // The executor in Velt, which a WebAssembly program runs too (#3905), with a JS host's turns:
+    // loaded up front, as sema's demands load them in a build (this check serves none).
     let mut preload = vec![];
-    if target == "wasm32-wasip1" {
+    if target.starts_with("wasm") {
         preload.push(velt_common::std_module!(lang_hooks_sched).to_string());
+    }
+    if target == "wasm32-unknown-unknown" {
+        preload.push(velt_common::std_module!(lang_hooks_sched_host).to_string());
     }
     let opts = velt_loader::LoadOptions {
         std_root: Some(std_root()),
