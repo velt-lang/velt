@@ -21,11 +21,12 @@
 //!   bench/permutations.velt 3.8% on arm64 (nothing on x86-64).
 //!
 //! A program without the hooks (WebAssembly, a release build that links a debug runtime) keeps
-//! the runtime's functions, which carry `allockind` too. An optimized one still sends an array
-//! buffer of a run-time length through [`ALLOC_WRAPPER`], here a wrapper that calls
-//! `velt_rt_alloc` itself: LLVM deletes an `allockind` call whose block nothing frees (the program
-//! exits first) with the out-of-memory stop it would make, and the wrapper is no allocator to it
-//! (tests/golden/lang/array_alloc_runtime_exit_past_memory.velt).
+//! the runtime's functions, which carry `allockind` too. An optimized one still sends every
+//! allocation that can fail through [`ALLOC_WRAPPER`], here a wrapper that calls `velt_rt_alloc`
+//! itself: a size known only at run time, and a constant one above [`LARGE`] (what `heapAlloc`
+//! sends out of line with the hooks). LLVM deletes an `allockind` call whose block nothing uses or
+//! frees with the out-of-memory stop it would make, and the wrapper is no allocator to it
+//! (tests/golden/lang/array_alloc_unused_past_memory.velt, array_alloc_runtime_exit_past_memory.velt).
 //!
 //! It runs last, once no pass reads the allocator calls any more (`heap_sroa`, `dead_fills`,
 //! `vtable_loads`, … find them by the runtime's symbols), and until then [`dead_funcs`]
@@ -35,8 +36,8 @@
 //! call and the result back to `ptr` in a block of its own after it.
 
 use velt_vir::vir::{
-    BasicBlock, BlockId, Callee, ExternFn, ExternId, FuncId, Function, Inline, Linkage, LocalDecl,
-    Operand, Place, Program, Rvalue, Stmt, Terminator, Ty,
+    BasicBlock, BlockId, Callee, Const, ExternFn, ExternId, FuncId, Function, Inline, Linkage,
+    LocalDecl, Operand, Place, Program, Rvalue, Stmt, Terminator, Ty,
 };
 
 /// The runtime allocator's externs and std's hook for each.
@@ -132,8 +133,22 @@ pub(crate) fn run(program: &mut Program, speed: bool) -> bool {
     changed
 }
 
-/// Without the hooks: every `velt_rt_alloc` of a run-time size calls [`ALLOC_WRAPPER`], whose body
-/// calls the extern; whether there was one.
+/// The bytes above which an allocation of a constant size can fail: std's heap hook sends it out
+/// of line (std/lang/hooks/heap.velt `REMOVABLE_BYTES`), and without the hooks it takes the
+/// wrapper ([`runtime_wrapper`]).
+const LARGE: i128 = 1 << 20;
+
+/// Whether the allocation ending a block asks for a constant size above [`LARGE`].
+fn large_constant(term: &Terminator) -> bool {
+    matches!(
+        term,
+        Terminator::Call { args, .. }
+            if matches!(args.first(), Some(Operand::Const(Const::Int(n), _)) if *n > LARGE)
+    )
+}
+
+/// Without the hooks: every `velt_rt_alloc` that can fail (a run-time size, or a constant one
+/// above [`LARGE`]) calls [`ALLOC_WRAPPER`], whose body calls the extern; whether there was one.
 fn runtime_wrapper(program: &mut Program) -> bool {
     let Some(e) = program
         .externs
@@ -154,7 +169,9 @@ fn runtime_wrapper(program: &mut Program) -> bool {
                     &block.term,
                     Terminator::Call { callee: Callee::Extern(x), .. } if *x == e
                 );
-                (calls && wrapped(ext, &block.term) == Some(ALLOC_WRAPPER)).then_some((f, b))
+                let fails =
+                    wrapped(ext, &block.term) == Some(ALLOC_WRAPPER) || large_constant(&block.term);
+                (calls && fails).then_some((f, b))
             })
         })
         .collect();
@@ -481,6 +498,31 @@ mod tests {
         );
         assert!(!run(&mut p, true), "nothing left to do");
         assert_eq!(p.funcs.len(), 2);
+    }
+
+    /// Without the hooks, a constant size above 1 MiB can fail too: it takes the wrapper, and a
+    /// constant of 1 MiB stays the runtime's.
+    #[test]
+    fn without_the_hooks_a_large_constant_size_goes_through_the_wrapper() {
+        let mut pb = ProgramBuilder::new();
+        let alloc = pb.ext("velt_rt_alloc", &[Ty::U64, Ty::U64], Ty::Ptr, false);
+        let mut fb = FuncBuilder::export("main", &[], Ty::Unit);
+        let p = fb.local(Ty::Ptr);
+        let b = fb.block();
+        let at = |n: i128| vec![int(n, Ty::U64), int(8, Ty::U64)];
+        let b = fb.call(b, Callee::Extern(alloc), at(1 << 20), Some(p));
+        let b = fb.call(b, Callee::Extern(alloc), at((1 << 20) + 8), Some(p));
+        fb.ret(b, Operand::Const(velt_vir::vir::Const::Unit, Ty::Unit));
+        pb.add(fb.finish());
+        let mut p = pb.finish();
+        assert!(run(&mut p, true));
+        assert_valid(&p);
+        let (wrapper, _) = func(&p, ALLOC_WRAPPER);
+        let (_, main) = func(&p, "main");
+        assert_eq!(
+            callees(main),
+            [Callee::Extern(alloc), Callee::Func(wrapper)]
+        );
     }
 
     #[test]
