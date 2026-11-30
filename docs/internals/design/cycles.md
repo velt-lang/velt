@@ -442,9 +442,15 @@ it is a leak, since counting alone frees no cycle. It is a lint rather than a se
   component (a tree's `parent` beside `children`). Elsewhere the field may be the only strong
   reference to its target (a list's `next`, an owner's `pet`, either field of a doubly linked
   list, whose types are the same), and making it weak would free what the program still reads.
-  It is also offered only where `weak` compiles as written: the written type is `C | null`, not
-  an alias, `null | C` or `C | undefined`, and the field is neither optional nor out of line. The
-  `review` fix inserts `weak ` before the type. Once a tree's `parent` is `weak`, `children` still
+  std's `Map` and `Set` are classes of the graph: their value and member arguments count. Nor is
+  it offered when the class has another strong field of the same type (a sibling `next` beside
+  `parent`): which one is the back reference, the types do not tell. It is offered only where
+  `weak` compiles as written: the written type is `C | null`, not an alias, `(C | null)`, `null |
+  C` or `C | undefined`, and the field is neither optional nor out of line. And only where the
+  program checks with it: `velt check --perf` checks the program once more with each such fix
+  applied in memory (a loader overlay, nothing written), and drops a fix that adds errors (a test
+  of a `weak` field narrows nothing, so `if (this.parent !== null) this.parent.path()` stops
+  checking), saying so in a note. The `review` fix inserts `weak ` before the type. Once a tree's `parent` is `weak`, `children` still
   closes a cycle (a node may be among its own children) and is reported without a fix.
 - Only counted types are cycle-capable: objects that are never shared form no cycle, and the rule
   says nothing about them. Nor does it report a cycle through dynamic values only

@@ -151,7 +151,7 @@ fn place(
     };
     for &i in group {
         let item = &items[i];
-        for e in &item.edges {
+        for e in written(&item.edges) {
             match e {
                 Edge::Field {
                     class,
@@ -280,7 +280,8 @@ fn finding(
     match place.fix_ty {
         Some(ty) => {
             notes.push(
-                "a `weak` field does not keep its target alive, and reads `null` once it is gone"
+                "a `weak` field does not keep its target alive, and reads `null` once it is gone: \
+                 an object reached only through it (a node kept only by a child's `parent`) is freed"
                     .into(),
             );
             fixes.push(ProfiledFix {
@@ -377,6 +378,14 @@ fn find_field(
     Some((f.name.span, written_weakable(&f.ty).then_some(f.ty.span)))
 }
 
+/// The edges the source writes: not a capture of a compiler-made local (`#adapted0`, the
+/// variable of an adapter closure the compiler wraps a function value in).
+fn written(edges: &[Edge]) -> impl Iterator<Item = &Edge> {
+    edges
+        .iter()
+        .filter(|e| !matches!(e, Edge::Capture { var, .. } if var.starts_with('#')))
+}
+
 /// A name as its declaration writes it: the analysis qualifies those of other modules
 /// (`a::Node`, `std/prelude/map::Map`).
 fn short(name: &str) -> &str {
@@ -397,8 +406,81 @@ fn written_weakable(ty: &ast::TypeExpr) -> bool {
     }
     match &parts[..] {
         [c, n] => {
-            matches!(n.kind, ast::TypeExprKind::Null) && name(c).is_some_and(|c| c != "undefined")
+            // Written as is: `(C | null)` parses as the union, and `weak (C | null)` does not check.
+            c.span.lo == ty.span.lo
+                && matches!(n.kind, ast::TypeExprKind::Null)
+                && name(c).is_some_and(|c| c != "undefined")
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(offset: u32) -> At {
+        At {
+            file: PathBuf::from("main.velt"),
+            offset,
+        }
+    }
+
+    #[test]
+    fn compiler_made_captures_are_no_written_edges() {
+        let edges = vec![
+            Edge::Capture {
+                closure: at(1),
+                var: "#adapted0".into(),
+            },
+            Edge::Capture {
+                closure: at(2),
+                var: "b".into(),
+            },
+            Edge::Field {
+                class: at(3),
+                name: "Btn".into(),
+                field: "onClick".into(),
+                weak_fix: false,
+            },
+        ];
+        let kept: Vec<&Edge> = written(&edges).collect();
+        assert_eq!(kept, vec![&edges[1], &edges[2]]);
+    }
+
+    /// The type of field `p` of class `A` in `src`.
+    fn field_ty(src: &str) -> ast::TypeExpr {
+        let (m, _) = velt_syntax::parse_file(FileId(0), src);
+        let t = (m.items.iter())
+            .find_map(|i| match &i.kind {
+                ast::ItemKind::Class(t) => Some(t),
+                _ => None,
+            })
+            .unwrap();
+        t.fields
+            .iter()
+            .find(|f| f.name.name == "p")
+            .unwrap()
+            .ty
+            .clone()
+    }
+
+    #[test]
+    fn weak_goes_only_before_c_or_null_as_written() {
+        let ok = |ty: &str| written_weakable(&field_ty(&format!("class A {{ p: {ty} = null; }}")));
+        assert!(ok("A | null"));
+        assert!(!ok("(A | null)"));
+        assert!(!ok("null | A"));
+        assert!(!ok("A | undefined"));
+        assert!(!ok("A | B | null"));
+        assert!(!ok("Up"));
+    }
+
+    #[test]
+    fn names_as_declared() {
+        assert_eq!(short("a::Node"), "Node");
+        assert_eq!(short("std/prelude/map::Map"), "Map");
+        assert_eq!(short("Node"), "Node");
+        assert_eq!(display("class std/prelude/map::Map"), "`Map`");
     }
 }

@@ -95,7 +95,10 @@ impl Cx<'_> {
                     TyKind::Array(x) | TyKind::Map(_, x) => x == a,
                     TyKind::Adt(d, args) => {
                         let name = &self.adt_def(d).name;
-                        (name == "Set" || name.ends_with("::Set")) && args.first() == Some(&a)
+                        let is = |n: &str| name == n || name.ends_with(&format!("::{n}"));
+                        // std's `Map<K, V>` and `Set<T>` are classes: their values, by argument.
+                        (is("Set") && args.first() == Some(&a))
+                            || (is("Map") && args.get(1) == Some(&a))
                     }
                     _ => false,
                 },
@@ -119,6 +122,10 @@ impl Cx<'_> {
                 let tys = self.adt_field_tys(t);
                 let fields = &self.adt_def(d).fields;
                 let i = (tys.iter().zip(fields)).position(|(&ty, f)| ty == target && !f.weak)?;
+                // Another strong field of the same type (a sibling `next` beside `parent`) may be
+                // the owning one: which is the back reference, the types do not tell.
+                let alike = (tys.iter().zip(fields)).filter(|(&ty, f)| ty == target && !f.weak);
+                let unique = alike.count() == 1;
                 let field: &hir::FieldDef = &self.adt_def(d).fields[i];
                 let (name, optional, cell) = (field.name.clone(), field.optional, field.cell);
                 // Inherited fields are a prefix: the field belongs to the most basic class that
@@ -130,7 +137,8 @@ impl Cx<'_> {
                         _ => break,
                     }
                 }
-                let weak_fix = !optional
+                let weak_fix = unique
+                    && !optional
                     && !cell
                     && matches!(self.kind(target), TyKind::Option(e, _) if self.is_class(e));
                 Some(CycleEdge::Field {
@@ -150,8 +158,7 @@ impl Cx<'_> {
                     let f = self.fn_def(def);
                     let caps: Vec<(String, TyId)> = (f.captures.iter())
                         .map(|c| &f.body.locals[c.inner.0 as usize])
-                        // A compiler-made local (`#adapted0`) is no capture the source writes.
-                        .filter(|l| !l.weak && !l.name.starts_with('#'))
+                        .filter(|l| !l.weak)
                         .map(|l| (l.name.clone(), l.ty))
                         .collect();
                     for (name, ty) in caps {

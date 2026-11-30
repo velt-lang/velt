@@ -260,6 +260,7 @@ fn no_fix_where_weak_does_not_compile_or_frees_what_is_read() {
         tree("parent: Up = null;", "type Up = Tree | null;\n\n"),
         tree("parent: null | Tree = null;", ""),
         tree("parent: Tree | undefined = undefined;", ""),
+        tree("parent: (Tree | null) = null;", ""),
         "class Owner {\n  name: string = \"ann\";\n  pet: Pet | null = null;\n}\n\nclass Pet {\n  name: string = \"rex\";\n  owner: Owner | null = null;\n}\n\nfunction adopt(): Owner {\n  const o = new Owner();\n  const p = new Pet();\n  p.owner = o;\n  o.pet = p;\n  return o;\n}\n\nfunction main() {\n  const o = adopt();\n  console.log(o.name, o.pet?.name ?? \"no pet\");\n}\n".to_string(),
         "class Cell {\n  value: number;\n  next: Cell | null = null;\n  constructor(value: number) {\n    this.value = value;\n  }\n}\n\nfunction main() {\n  let head: Cell | null = null;\n  for (let i = 1; i <= 5; i++) {\n    const c = new Cell(i);\n    c.next = head;\n    head = c;\n  }\n  const first = head;\n  if (first !== null) {\n    first.next = first;\n  }\n  console.log(first?.value ?? 0);\n}\n".to_string(),
     ];
@@ -351,4 +352,84 @@ fn a_cycle_of_std_types_is_not_the_programs() {
     );
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(!String::from_utf8_lossy(&o.stdout).contains(CODE));
+}
+
+/// A tree class with another field of the parent's type (a sibling chain, `next`): which of the
+/// two is the back reference the types do not tell, so neither gets the fix, in either order.
+#[test]
+fn no_fix_beside_another_field_of_the_same_type() {
+    let dir = test_dir::TestDir::new();
+    for fields in [
+        "  next: Node | null = null;\n  parent: Node | null = null;\n",
+        "  parent: Node | null = null;\n  next: Node | null = null;\n",
+    ] {
+        let src = format!(
+            "class Node {{\n  name: string;\n{fields}  children: Node[] = [];\n  constructor(name: string) {{\n    this.name = name;\n  }}\n}}\n\nfunction main() {{\n  const root = new Node(\"r\");\n  const a = new Node(\"a\");\n  const b = new Node(\"b\");\n  a.parent = root;\n  b.parent = root;\n  root.children = [a];\n  a.next = b;\n  let s = \"\";\n  let n: Node | null = a;\n  while (n !== null) {{\n    s += n.name;\n    n = n.next;\n  }}\n  console.log(s);\n}}\n"
+        );
+        let found = findings(dir.path(), &src);
+        assert!(!found.is_empty(), "{src}");
+        for d in &found {
+            assert!(no_fix(d), "{src}\n{d}");
+        }
+    }
+}
+
+/// A fix after which the program does not check (a test of a `weak` field narrows nothing) is
+/// not offered: the note says why.
+#[test]
+fn no_fix_where_the_program_would_not_check_with_it() {
+    let dir = test_dir::TestDir::new();
+    let src = TREE.replace(
+        "  constructor(name: string) {",
+        "  path(): string {\n    if (this.parent !== null) return this.parent.path() + \"/\" + this.name;\n    return this.name;\n  }\n  constructor(name: string) {",
+    );
+    let found = findings(dir.path(), &src);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let d = &found[0];
+    assert!(at(&src, d).starts_with("parent:"), "{d}");
+    assert!(no_fix(d), "{d}");
+    let notes = d["notes"].to_string();
+    assert!(
+        notes.contains("no fix: with the field `weak` the program would not check"),
+        "{d}"
+    );
+    assert!(!notes.contains("fix: make the field"), "{d}");
+}
+
+/// A `Map`'s values and a `Set`'s members hold their class back as an array does: the fix goes
+/// on the back reference, and the fixed program prints what Node prints.
+#[test]
+fn map_and_set_holders_get_the_fix() {
+    let dir = test_dir::TestDir::new();
+    let map = "class Registry {\n  items: Map<string, Entry> = new Map();\n}\n\nclass Entry {\n  name: string;\n  owner: Registry | null = null;\n  constructor(name: string) {\n    this.name = name;\n  }\n}\n\nfunction main() {\n  const r = new Registry();\n  const e = new Entry(\"e\");\n  e.owner = r;\n  r.items.set(\"e\", e);\n  console.log(r.items.size, e.owner !== null);\n}\n";
+    let set = "class Room {\n  members: Set<Member> = new Set();\n}\n\nclass Member {\n  room: Room | null = null;\n}\n\nfunction main() {\n  const r = new Room();\n  const m = new Member();\n  m.room = r;\n  r.members.add(m);\n  console.log(r.members.size, m.room !== null);\n}\n";
+    for (src, field) in [(map, "owner:"), (set, "room:")] {
+        let found = findings(dir.path(), src);
+        let d = (found.iter())
+            .find(|d| at(src, d).starts_with(field))
+            .unwrap_or_else(|| panic!("nothing at `{field}`: {found:#?}"));
+        assert_eq!(d["fix"]["replacement"], "weak ", "{d}");
+        let o = velt(
+            dir.path(),
+            &["check", "--perf", "--fix=review", "main.velt"],
+        );
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let o = velt(dir.path(), &["run", "main.velt"]);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        assert_eq!(String::from_utf8_lossy(&o.stdout), "1 true\n", "{src}");
+    }
+}
+
+/// An async local passed as a `() => void` callback is wrapped in an adapter closure the
+/// compiler makes (its capture `#adapted…`): the finding names the source's capture.
+#[test]
+fn an_adapter_closure_is_not_named() {
+    let dir = test_dir::TestDir::new();
+    let src = "class Btn {\n  count: number = 0;\n  onClick: () => void = () => {};\n  on(f: () => void): void {\n    this.onClick = f;\n  }\n}\n\nfunction wire(b: Btn): void {\n  const go = async () => {\n    b.count++;\n  };\n  b.on(go);\n}\n\nfunction main() {\n  const b = new Btn();\n  wire(b);\n  b.onClick();\n  console.log(b.count);\n}\n";
+    let found = findings(dir.path(), src);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(
+        message(&found[0]),
+        "`Btn` can be part of a reference cycle through this closure's capture of `b`"
+    );
 }

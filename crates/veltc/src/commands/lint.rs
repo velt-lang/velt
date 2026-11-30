@@ -205,6 +205,53 @@ fn cycle_records(sess: &Session) -> Vec<CycleCapable> {
         .collect()
 }
 
+/// `diags` with the fixes of `perf/cycle-capable` kept only where the program, with that fix
+/// alone applied (read from memory, nothing written), checks with no more errors than without
+/// it. A test of a `weak` field narrows nothing, so `if (this.parent !== null)
+/// this.parent.path()` stops checking once `parent` is weak (design/cycles.md "The lint").
+pub(super) fn keep_checking_fixes(
+    sess: &Session,
+    opts: &BuildOptions,
+    scope: &driver::CheckScope,
+    mut diags: Vec<Diagnostic>,
+) -> Vec<Diagnostic> {
+    let errors = |s: &Session| s.diagnostics.iter().filter(|d| d.is_error()).count();
+    let before = errors(sess);
+    let code = Some(velt_lint::cycle_capable::CYCLE_CAPABLE);
+    for d in diags.iter_mut() {
+        if d.code.as_deref() != code || d.fixes.is_empty() {
+            continue;
+        }
+        let (edits, _) =
+            velt_lint::fix::pick(std::slice::from_ref(d), velt_lint::fix::Which::Review);
+        let overlay: std::collections::HashMap<PathBuf, String> = (edits.iter())
+            .map(|(file, list)| {
+                let f = sess.sm.get(*file);
+                (f.path.clone(), velt_lint::fix::apply(&f.src, list))
+            })
+            .collect();
+        let scope = driver::CheckScope {
+            overlay: Some(overlay),
+            ..scope.clone()
+        };
+        let mut s = Session::new();
+        let checked = driver::check_with(&mut s, opts, &scope);
+        let fails = matches!(checked, Err(BuildError::Failed(_) | BuildError::Ice(_)));
+        if fails || errors(&s) > before {
+            d.fixes.clear();
+            d.notes.retain(|n| !n.starts_with("fix: "));
+            let at = d.notes.len().saturating_sub(1);
+            d.notes.insert(
+                at,
+                "no fix: with the field `weak` the program would not check (a test of a `weak` \
+                 field narrows nothing: read it into a `const` first)"
+                    .into(),
+            );
+        }
+    }
+    diags
+}
+
 /// What `--fix` did.
 pub(super) struct Fixed {
     /// Problems fixed, and in how many files.

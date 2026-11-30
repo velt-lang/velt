@@ -69,6 +69,7 @@ fn check_and_lint(
             report_same_path(sess, &same_path, &opts.input);
             let checked = with_same_path(checked, &same_path);
             let findings = lint::findings(sess, args, &opts, &loaded, checked.is_ok(), &package);
+            let findings = lint::keep_checking_fixes(sess, &opts, &scope, findings);
             (checked, findings)
         }
         Err(e) => (Err(e), vec![]),
@@ -288,6 +289,7 @@ fn std_scope(
         extra_roots.retain(|f| !unused.contains(&file_key(f)));
     }
     let scope = CheckScope {
+        overlay: None,
         preload: vec![],
         require_main: false,
         extra_roots,
@@ -370,6 +372,7 @@ fn package_scope() -> Result<(PathBuf, CheckScope, Vec<Vec<PathBuf>>), String> {
     let same_path = same_path_groups(&extra_roots);
     extra_roots.retain(|f| *f != input);
     let scope = CheckScope {
+        overlay: None,
         preload: vec![],
         require_main,
         extra_roots,
