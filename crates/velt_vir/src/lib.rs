@@ -215,6 +215,7 @@ pub mod simd;
 pub mod start_up;
 pub mod tls;
 mod verify;
+pub mod wasm;
 
 #[cfg(test)]
 mod tests;

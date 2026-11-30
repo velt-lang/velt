@@ -716,15 +716,17 @@ per process, on first use, and kept in a block of the C library's (std/process/a
 a prebuilt hook module loaded on demand (std/lang/hooks/process_argv.velt: `process_arg_count`,
 `process_arg_at`), which programs reach by role, one argument at a time (std/lang/hooks/
 process.velt `argList`). That first read takes velt's two variables without the environment's
-lock; std's `setEnv` and `removeEnv` finish it first (`process_args_ready`), so no change of the
-environment overlaps it.
+lock; std's `setEnv` and `removeEnv` keep it out while they change the environment, and keep
+velt's two variables as they were for it (`process_args_change`), so no change of the environment
+overlaps it.
 
 `process.memoryUsage()` is std code on native targets (`#memory-sys`: std/process/
 memory_linux.velt reads `/proc/self/statm`, its resident pages and, for `heapUsed`, those no file
 backs; memory_darwin.velt `task_info(TASK_VM_INFO)`'s `resident_size` and `phys_footprint`;
 memory_win32.velt kernel32's `K32GetProcessMemoryInfo`, `WorkingSetSize` and `PagefileUsage`).
-`velt_rt_memory_rss() -> i64` and `velt_rt_memory_heap() -> i64` are the WebAssembly runtime's
-only: both the linear memory's size (std/process/memory_wasm.velt).
+On WebAssembly both figures are the linear memory's size (std/process/memory_wasm.velt), which
+std reads with WebAssembly's `memory.size` instruction (rt_abi.md "WebAssembly's instructions");
+the WebAssembly runtime has no memory externs.
 
 Whether a file descriptor is a terminal (Node's `tty.isatty`) is std code on native targets
 (`#tty`: std/process/tty_posix.velt over `isatty`, tty_win32.velt over `GetConsoleMode`, each
@@ -734,12 +736,12 @@ cached for 0, 1 and 2); `velt_rt_isatty(i32 fd) -> u8` is the WebAssembly runtim
 The environment and the working directory are std code on native targets: `#env-sys`
 (std/process/env_posix.velt over `getenv`/`setenv`/`unsetenv` and `environ`, under one std lock;
 env_win32.velt over Win32's wide functions) and `#cwd-sys` (cwd_posix.velt over
-`getcwd`/`chdir`, cwd_win32.velt). The WebAssembly runtime keeps its own (std/process/env_wasm.velt
-and cwd_wasm.velt; WASI's environment, empty in the browser): `velt_rt_env_get(const VeltStr*
-name, VeltStr* out) -> u8` (0 = unset), `velt_rt_env_set(const VeltStr* name, const VeltStr*
-value)`, `velt_rt_env_remove(const VeltStr* name)`, `velt_rt_env_all(VeltStrArray* out)`
-(`[name0, value0, …]`), `velt_rt_process_cwd(IoResult<VeltStr>* out)` and
-`velt_rt_process_chdir(const VeltStr* path, VeltErr* out)`.
+`getcwd`/`chdir`, cwd_win32.velt). Under WASI they are the same std code over wasi-libc
+(env_wasi.velt: env_posix.velt with 4-byte table entries; cwd_wasi.velt: cwd_posix.velt with the
+path made absolute and normalized first); under a JS host the variables are the glue's `velt:env`
+table (velt_web.mjs `envHost`), which starts empty (env_js.velt), and the working directory fails
+with `ENOTSUP` (cwd_js.velt). The WebAssembly runtime has no environment or working-directory
+externs.
 
 `Date.now()` and `performance.now()` are std hooks (`dateNow`, `perfNow`,
 std/lang/hooks/clock.velt over `#clock`: `clock_gettime`, the performance counter and
