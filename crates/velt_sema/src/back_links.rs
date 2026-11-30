@@ -3,18 +3,23 @@
 //! each write is a back link's, and the uses a `weak` field does not support. Read from the
 //! checked program, only when the lint asks (velt_vir `CycleEdge::Field`).
 //!
-//! A write `x.f = y` is a back link's when the same function also puts `x` into a field of `y`
-//! (`y.children.push(x)`, `y.items.set(k, x)`, `y.members.add(x)`, `y.kids[i] = x`): then `y` holds
-//! `x`, and `x.f` only points back at its holder. A write of `null` needs nothing. Any other
-//! write (of a value that is not a variable, through `??=`, in another function than the one
-//! that adds `x`) makes the field no back link.
+//! A write `x.f = y` is a back link's when the statement right before or after it, in the same
+//! block, puts `x` into another field of `y` with std's own add (`y.children.push(x)`,
+//! `y.items.set(k, x)` of a `Map`, `y.members.add(x)` of a `Set`, `y.kids[i] = x`): then `y`
+//! holds `x` whenever `x.f` points at `y` (nothing runs between the two, so neither variable is
+//! assigned in between). A write of `null` needs nothing. Any other write (of a value that is not
+//! a variable, through `??=`, apart from the add, under a condition the add is not under, with a
+//! reassignment of either variable between, beside a user method named `push`) makes the field no
+//! back link. Whether `y`
+//! outlives `x` is not known here, nor anywhere in the compiler: the lint's `weak` edit is
+//! applied only by hand.
 
 use rustc_hash::FxHashMap;
 
 use velt_common::Span;
 
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, Lit, LocalId, Pat, PatKind};
-use crate::hir::{Program, TyId, TyKind};
+use crate::hir::{Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, Lit, LocalId, Pat};
+use crate::hir::{PatKind, Program, StmtKind as S, TyId, TyKind};
 use crate::visit_ref::{self, Visit};
 
 /// A field, by the class that declares it (the most basic one that has it) and its index.
@@ -61,6 +66,14 @@ pub fn field_uses(p: &Program) -> FxHashMap<FieldKey, FieldUse> {
             others,
             ..
         } = w;
+        let mut at = FxHashMap::default();
+        statements(&f.body.block, &mut 0, &mut at);
+        // Two statement expressions next to each other in one block: nothing runs between them,
+        // so neither variable is assigned in between.
+        let beside = |a: Span, b: Span| match (at.get(&a), at.get(&b)) {
+            (Some(&(ba, ia)), Some(&(bb, ib))) => ba == bb && ia.abs_diff(ib) == 1,
+            _ => false,
+        };
         // A read the walk saw wrapped as another type at the field's own span: narrowed.
         for (span, ty) in others {
             if let Some(&(key, fty)) = fields.get(&span) {
@@ -70,7 +83,8 @@ pub fn field_uses(p: &Program) -> FxHashMap<FieldKey, FieldUse> {
             }
         }
         for (key, x, y, span) in writes {
-            let held = owns.iter().any(|&(c, k, o)| c == y && k == x && o != key);
+            let held =
+                (owns.iter()).any(|&(c, k, o, s)| c == y && k == x && o != key && beside(span, s));
             let u = out.entry(key).or_default();
             match held {
                 true => u.back_writes += 1,
@@ -88,12 +102,48 @@ struct Walk<'a> {
     uses: &'a mut FxHashMap<FieldKey, FieldUse>,
     /// Writes `x.f = y` of two variables: field, `x`, `y`, where.
     writes: Vec<(FieldKey, LocalId, LocalId, Span)>,
-    /// `y` puts `x` into its field: `y`, `x`, that field.
-    owns: Vec<(LocalId, LocalId, FieldKey)>,
+    /// `y` puts `x` into its field: `y`, `x`, that field, the expression that does it.
+    owns: Vec<(LocalId, LocalId, FieldKey, Span)>,
     /// The field reads, by span.
     fields: FxHashMap<Span, (FieldKey, TyId)>,
     /// Other expressions that may be a field read narrowed: span, type.
     others: Vec<(Span, TyId)>,
+}
+
+/// The expression statements of `b` and the blocks of its statements, by span: (block, index).
+/// Blocks inside expressions are left out (nothing there pairs).
+fn statements(b: &Block, n: &mut usize, out: &mut FxHashMap<Span, (usize, usize)>) {
+    let id = *n;
+    *n += 1;
+    for (i, s) in b.stmts.iter().enumerate() {
+        match &s.kind {
+            S::Expr(e) => {
+                out.insert(e.span, (id, i));
+            }
+            S::If { then, els, .. } => {
+                statements(then, n, out);
+                if let Some(b) = els {
+                    statements(b, n, out);
+                }
+            }
+            S::While { body, .. } | S::ForOf { body, .. } => statements(body, n, out),
+            S::Try {
+                body,
+                catch,
+                finally,
+            } => {
+                statements(body, n, out);
+                if let Some((_, b)) = catch {
+                    statements(b, n, out);
+                }
+                if let Some(b) = finally {
+                    statements(b, n, out);
+                }
+            }
+            S::Block(b) => statements(b, n, out),
+            _ => {}
+        }
+    }
 }
 
 impl Walk<'_> {
@@ -156,15 +206,16 @@ fn local(e: &Expr) -> Option<LocalId> {
     }
 }
 
-/// Does the call of `callee` add its arguments to its receiver: an array's `push`, `unshift` or
-/// `splice`, a map's `set`, a set's `add`?
+/// Is the call of `callee` std's own add of its arguments to its receiver: an array's `push`,
+/// a `Map`'s `set`, a `Set`'s `add` (by definition, not by name: a method of the program's own
+/// named `push` adds nothing anyone knows of)?
 fn adds(p: &Program, callee: &Callee) -> bool {
     match callee {
         Callee::Intrinsic(Intrinsic::ArrayPush) => true,
         Callee::Def(d, _) => match &p.defs[d.0 as usize] {
             Def::Fn(f) => {
-                let name = f.name.rsplit(['.', ':']).next().unwrap_or(&f.name);
-                matches!(name, "push" | "unshift" | "splice" | "set" | "add")
+                f.name.starts_with("std/")
+                    && (f.name.ends_with("::Map.set") || f.name.ends_with("::Set.add"))
             }
             _ => false,
         },
@@ -206,7 +257,7 @@ impl Visit for Walk<'_> {
                     _ => self.field_of_local(place),
                 };
                 if let (Some((key, y)), Some(x)) = (holder, local(value)) {
-                    self.owns.push((y, x, key));
+                    self.owns.push((y, x, key, e.span));
                 }
             }
             E::CompoundAssign { place, .. } => {
@@ -220,7 +271,7 @@ impl Visit for Walk<'_> {
             E::Call { callee, args } if adds(self.p, callee) => {
                 if let Some((key, y)) = args.first().and_then(|r| self.field_of_local(r)) {
                     for x in args[1..].iter().filter_map(local) {
-                        self.owns.push((y, x, key));
+                        self.owns.push((y, x, key, e.span));
                     }
                 }
             }

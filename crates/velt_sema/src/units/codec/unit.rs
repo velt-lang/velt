@@ -506,6 +506,7 @@ super::enums! {
     Applicability {
         0 => Safe,
         1 => Review,
+        2 => Manual,
     }
 }
 

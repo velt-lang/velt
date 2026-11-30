@@ -94,26 +94,11 @@ impl Cx<'_> {
         out
     }
 
-    /// Does a value of class `d`, or of a subclass, cross to another task, a lock or a copy
-    /// (`hir::Program::weak_crossed`)?
+    /// Does a value of class `d` cross to another task, a lock or a copy
+    /// (`hir::Program::weak_crossed`)? A subclass's value that crosses records the class that
+    /// declares the field too: the crossing check reaches it through the cycle's own fields.
     fn crossed(&self, d: DefId) -> bool {
-        self.hir.weak_crossed.iter().any(|&c| {
-            let mut cur = c;
-            for _ in 0..64 {
-                if cur == d {
-                    return true;
-                }
-                let base = match self.hir.def(cur) {
-                    hir::Def::Adt(a) => a.base,
-                    _ => None,
-                };
-                match base.map(|b| self.kind(b)) {
-                    Some(TyKind::Adt(b, _)) => cur = b,
-                    _ => return false,
-                }
-            }
-            false
-        })
+        self.hir.weak_crossed.contains(&d)
     }
 
     /// Is a field of class `a` of type `target` (`B | null`) a back reference: does `B` hold `a`

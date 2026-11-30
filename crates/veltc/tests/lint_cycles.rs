@@ -1,6 +1,7 @@
 //! `perf/cycle-capable` (docs/internals/design/cycles.md "The lint"): `velt check --perf`
 //! reports each cyclic component of the ownership graph once, at the field or capture of the
-//! package that closes it, with a fix-it to `weak` on a nullable class field.
+//! package that closes it, with an edit to `weak` on a nullable class field that only a person
+//! applies: whether the holder outlives its children is not known to the compiler.
 
 use std::path::Path;
 use std::process::Output;
@@ -49,6 +50,54 @@ fn no_fix(d: &Value) -> bool {
     d["fixes"].as_array().is_none_or(|f| f.is_empty())
 }
 
+/// The finding's `weak` edit: offered as one to apply by hand, never by `--fix`.
+fn weak_edit(d: &Value) -> &Value {
+    assert_eq!(d["fixes"][0]["title"], "make the field `weak`", "{d}");
+    assert_eq!(d["fixes"][0]["applicability"], "manual", "{d}");
+    assert!(d["fix"].is_null(), "no `--fix` mode picks it: {d}");
+    let notes = d["notes"].to_string();
+    assert!(notes.contains("by hand: make the field `weak`"), "{d}");
+    assert!(notes.contains("which the compiler cannot prove"), "{d}");
+    &d["fixes"][0]["edits"][0]
+}
+
+/// `src` with edit `e` (a replacement at a line and column) applied.
+fn by_hand(src: &str, e: &Value) -> String {
+    let loc = &e["location"];
+    let (line, col) = (
+        loc["line"].as_u64().unwrap(),
+        loc["column"].as_u64().unwrap(),
+    );
+    let (end_line, end_col) = (
+        loc["endLine"].as_u64().unwrap(),
+        loc["endColumn"].as_u64().unwrap(),
+    );
+    let offset = |l: u64, c: u64| {
+        let start: usize = src
+            .split_inclusive('\n')
+            .take(l as usize - 1)
+            .map(str::len)
+            .sum();
+        start + c as usize - 1
+    };
+    let (lo, hi) = (offset(line, col), offset(end_line, end_col));
+    format!(
+        "{}{}{}",
+        &src[..lo],
+        e["replacement"].as_str().unwrap(),
+        &src[hi..]
+    )
+}
+
+/// `velt check --perf --fix=review` of `main.velt` (`src`) succeeds and leaves no `weak` written.
+fn not_written_by_fix(dir: &Path, src: &str) {
+    write(dir, "main.velt", src);
+    let o = velt(dir, &["check", "--perf", "--fix=review", "main.velt"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let after = std::fs::read_to_string(dir.join("main.velt")).unwrap();
+    assert!(!after.contains("weak "), "{after}");
+}
+
 fn write(dir: &Path, rel: &str, text: &str) {
     let path = dir.join(rel);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -92,7 +141,7 @@ function main() {
 ";
 
 #[test]
-fn a_back_reference_gets_the_weak_fix_and_the_rest_of_the_cycle_stays() {
+fn a_back_reference_gets_the_weak_edit_and_the_rest_of_the_cycle_stays() {
     let dir = test_dir::TestDir::new();
     let found = findings(dir.path(), TREE);
     assert_eq!(found.len(), 1, "{found:#?}");
@@ -103,9 +152,7 @@ fn a_back_reference_gets_the_weak_fix_and_the_rest_of_the_cycle_stays() {
         message(d),
         "`TreeNode` can be part of a reference cycle through its field `parent`"
     );
-    assert_eq!(d["fixes"][0]["title"], "make the field `weak`");
-    assert_eq!(d["fixes"][0]["applicability"], "review");
-    assert_eq!(d["fix"]["replacement"], "weak ");
+    assert_eq!(weak_edit(d)["replacement"], "weak ");
     // With `parent` weak, `children` still closes a cycle (a node may be among its own
     // children): reported there, with no fix.
     let weak = TREE.replace("parent: TreeNode | null", "parent: weak TreeNode | null");
@@ -224,22 +271,25 @@ fn an_allow_comment_acknowledges_a_cycle_and_plain_check_says_nothing() {
     assert!(!String::from_utf8_lossy(&o.stdout).contains(CODE));
 }
 
-/// The fix, applied by `--fix=review`, gives a program that prints what Node prints (`1`) and
-/// puts `weak` before the type.
+/// No `--fix` mode writes the `weak` edit; applied by hand it puts `weak` before the type, and the
+/// program prints what Node prints (`1`).
 #[test]
-fn the_applied_fix_runs_as_node_does() {
+fn the_weak_edit_is_applied_only_by_hand() {
     let dir = test_dir::TestDir::new();
-    write(dir.path(), "main.velt", TREE);
-    let o = velt(
-        dir.path(),
-        &["check", "--perf", "--fix=review", "main.velt"],
-    );
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    let fixed = std::fs::read_to_string(dir.path().join("main.velt")).unwrap();
+    let found = findings(dir.path(), TREE);
+    let fixed = by_hand(TREE, weak_edit(&found[0]));
+    for mode in ["--fix", "--fix=review"] {
+        write(dir.path(), "main.velt", TREE);
+        let o = velt(dir.path(), &["check", "--perf", mode, "main.velt"]);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let after = std::fs::read_to_string(dir.path().join("main.velt")).unwrap();
+        assert_eq!(after, TREE, "{mode}");
+    }
     assert!(
         fixed.contains("\n  parent: weak TreeNode | null = null;\n"),
         "{fixed}"
     );
+    write(dir.path(), "main.velt", &fixed);
     let o = velt(dir.path(), &["run", "main.velt"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(String::from_utf8_lossy(&o.stdout), "1\n");
@@ -312,7 +362,7 @@ fn classes_of_other_files_and_of_dependencies() {
         message(d),
         "`TreeNode` can be part of a reference cycle through its field `parent`"
     );
-    assert_eq!(d["fix"]["replacement"], "weak ");
+    assert_eq!(weak_edit(d)["replacement"], "weak ");
 
     let pkg = |name: &str, deps: &str| {
         format!(
@@ -497,23 +547,22 @@ fn an_owning_link_gets_no_fix() {
 }
 
 /// The constructor and a method of the class each pair the write of `parent` with the holding,
-/// the parent's `push` of `this` under a test of it: the fix, and the fixed program prints what
-/// Node prints.
+/// the parent's `push` of `this` (or of the new child) as the next statement: the edit, and the
+/// program with it prints what Node prints.
 #[test]
-fn writes_paired_with_the_holding_in_a_constructor_and_a_method_get_the_fix() {
+fn writes_paired_with_the_holding_in_a_constructor_and_a_method_get_the_edit() {
     let dir = test_dir::TestDir::new();
-    let src = "class Tree {\n  name: string;\n  parent: Tree | null;\n  children: Tree[] = [];\n  constructor(name: string, parent: Tree | null) {\n    this.name = name;\n    this.parent = parent;\n    if (parent !== null) parent.children.push(this);\n  }\n  add(name: string): Tree {\n    const k = new Tree(name, null);\n    k.parent = this;\n    this.children.push(k);\n    return k;\n  }\n}\n\nfunction main() {\n  const root = new Tree(\"root\", null);\n  const a = new Tree(\"a\", root);\n  const b = root.add(\"b\");\n  console.log(root.children.length, a.parent?.name ?? \"-\", b.parent?.name ?? \"-\");\n}\n";
+    let src = "class Tree {\n  name: string;\n  parent: Tree | null = null;\n  children: Tree[] = [];\n  constructor(name: string) {\n    this.name = name;\n  }\n  attach(p: Tree): void {\n    this.parent = p;\n    p.children.push(this);\n  }\n  add(name: string): Tree {\n    const k = new Tree(name);\n    k.parent = this;\n    this.children.push(k);\n    return k;\n  }\n}\n\nfunction main() {\n  const root = new Tree(\"root\");\n  const a = new Tree(\"a\");\n  a.attach(root);\n  const b = root.add(\"b\");\n  console.log(root.children.length, a.parent?.name ?? \"-\", b.parent?.name ?? \"-\");\n}\n";
     let found = findings(dir.path(), src);
     assert_eq!(found.len(), 1, "{found:#?}");
     assert!(at(src, &found[0]).starts_with("parent:"), "{:#?}", found[0]);
-    assert_eq!(found[0]["fix"]["replacement"], "weak ", "{:#?}", found[0]);
-    let o = velt(
-        dir.path(),
-        &["check", "--perf", "--fix=review", "main.velt"],
+    let fixed = by_hand(src, weak_edit(&found[0]));
+    not_written_by_fix(dir.path(), src);
+    assert!(
+        fixed.contains("  parent: weak Tree | null = null;\n"),
+        "{fixed}"
     );
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    let fixed = std::fs::read_to_string(dir.path().join("main.velt")).unwrap();
-    assert!(fixed.contains("  parent: weak Tree | null;\n"), "{fixed}");
+    write(dir.path(), "main.velt", &fixed);
     let o = velt(dir.path(), &["run", "main.velt"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(String::from_utf8_lossy(&o.stdout), "2 root root\n");
@@ -522,7 +571,7 @@ fn writes_paired_with_the_holding_in_a_constructor_and_a_method_get_the_fix() {
 /// A `Map`'s values and a `Set`'s members hold their class back as an array does: the fix goes
 /// on the back reference, and the fixed program prints what Node prints.
 #[test]
-fn map_and_set_holders_get_the_fix() {
+fn map_and_set_holders_get_the_edit() {
     let dir = test_dir::TestDir::new();
     let map = "class Registry {\n  items: Map<string, Entry> = new Map();\n}\n\nclass Entry {\n  name: string;\n  owner: Registry | null = null;\n  constructor(name: string) {\n    this.name = name;\n  }\n}\n\nfunction main() {\n  const r = new Registry();\n  const e = new Entry(\"e\");\n  e.owner = r;\n  r.items.set(\"e\", e);\n  console.log(r.items.size, e.owner !== null);\n}\n";
     let set = "class Room {\n  members: Set<Member> = new Set();\n}\n\nclass Member {\n  room: Room | null = null;\n}\n\nfunction main() {\n  const r = new Room();\n  const m = new Member();\n  m.room = r;\n  r.members.add(m);\n  console.log(r.members.size, m.room !== null);\n}\n";
@@ -531,12 +580,9 @@ fn map_and_set_holders_get_the_fix() {
         let d = (found.iter())
             .find(|d| at(src, d).starts_with(field))
             .unwrap_or_else(|| panic!("nothing at `{field}`: {found:#?}"));
-        assert_eq!(d["fix"]["replacement"], "weak ", "{d}");
-        let o = velt(
-            dir.path(),
-            &["check", "--perf", "--fix=review", "main.velt"],
-        );
-        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let fixed = by_hand(src, weak_edit(d));
+        not_written_by_fix(dir.path(), src);
+        write(dir.path(), "main.velt", &fixed);
         let o = velt(dir.path(), &["run", "main.velt"]);
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         assert_eq!(String::from_utf8_lossy(&o.stdout), "1 true\n", "{src}");
@@ -603,4 +649,323 @@ fn a_weak_field_is_not_where_the_cycle_is_placed() {
     let found = findings(dir.path(), src);
     assert_eq!(found.len(), 1, "{found:#?}");
     assert!(at(src, &found[0]).starts_with("next:"), "{:#?}", found[0]);
+}
+
+/// A tree class whose `parent` the cases below write.
+const NODE: &str = "class Node {
+  name: string;
+  parent: Node | null = null;
+  children: Node[] = [];
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+";
+
+/// A write the holding may not follow is no back link's, so no edit and no note about one: the
+/// holder reassigned between the write and the `push`, a `push` under a condition, a method of
+/// the program's own named `push` on another field, a field written both ways, a field only
+/// ever written `null`. Made weak, the first three print `none` where Node prints `a`.
+#[test]
+fn a_write_the_holding_may_not_follow_gets_no_edit() {
+    let dir = test_dir::TestDir::new();
+    let reassigned = "function main() {
+  let p = new Node(\"a\");
+  const kid = new Node(\"kid\");
+  kid.parent = p;
+  p = new Node(\"b\");
+  p.children.push(kid);
+  console.log(kid.parent?.name ?? \"none\", p.children.length);
+}
+";
+    let conditional = "function attach(kid: Node, p: Node, keep: boolean): void {
+  kid.parent = p;
+  if (keep) p.children.push(kid);
+}
+
+function main() {
+  const kid = new Node(\"kid\");
+  attach(kid, new Node(\"a\"), false);
+  console.log(kid.parent?.name ?? \"none\");
+}
+";
+    let user_push = "class Log {
+  count = 0;
+  push(n: Node): void {
+    this.count++;
+  }
+}
+
+class Node {
+  name: string;
+  parent: Node | null = null;
+  children: Node[] = [];
+  log: Log = new Log();
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+function main() {
+  const kid = new Node(\"kid\");
+  const p = new Node(\"a\");
+  kid.parent = p;
+  p.log.push(kid);
+  console.log(kid.parent?.name ?? \"none\", p.log.count);
+}
+";
+    let both_ways = "function main() {
+  const a = new Node(\"a\");
+  const b = new Node(\"b\");
+  a.parent = b;
+  b.parent = a;
+  console.log(a.parent?.name ?? \"none\", b.children.length);
+}
+";
+    let only_null = "function main() {
+  const p = new Node(\"a\");
+  const kid = new Node(\"kid\");
+  p.children.push(kid);
+  kid.parent = null;
+  console.log(p.children.length);
+}
+";
+    for body in [reassigned, conditional, both_ways, only_null] {
+        let src = format!("{NODE}\n{body}");
+        no_edit_at_parent(dir.path(), &src);
+    }
+    no_edit_at_parent(dir.path(), user_push);
+}
+
+/// The finding at `parent:` in `src` has no edit and no note about one.
+fn no_edit_at_parent(dir: &Path, src: &str) {
+    let found = findings(dir, src);
+    let d = (found.iter())
+        .find(|d| at(src, d).starts_with("parent:"))
+        .unwrap_or_else(|| panic!("nothing at `parent`: {src}\n{found:#?}"));
+    assert!(no_fix(d), "{src}\n{d}");
+    assert!(!d["notes"].to_string().contains("no fix:"), "{src}\n{d}");
+}
+
+/// An index write into the holding (`p.children[0] = kid`) holds as a `push` does.
+#[test]
+fn an_index_write_into_the_holding_pairs() {
+    let dir = test_dir::TestDir::new();
+    let src = format!(
+        "{NODE}
+function main() {{
+  const p = new Node(\"p\");
+  p.children.push(new Node(\"x\"));
+  const kid = new Node(\"kid\");
+  kid.parent = p;
+  p.children[0] = kid;
+  console.log(p.children[0].parent?.name ?? \"none\");
+}}
+"
+    );
+    let found = findings(dir.path(), &src);
+    let d = (found.iter())
+        .find(|d| at(&src, d).starts_with("parent:"))
+        .unwrap_or_else(|| panic!("nothing at `parent`: {found:#?}"));
+    assert_eq!(weak_edit(d)["replacement"], "weak ");
+}
+
+/// A holder only its children keep, which a `weak` back link frees: a child returned (of a plain,
+/// a generic and a subclass tree), captured by a returned closure, passed to an async function
+/// awaited later, children of loop-local parents, a `Map` entry returned. Each gets the edit
+/// only as one to apply by hand: no `--fix` mode writes it, and the program prints Node's output.
+#[test]
+fn a_holder_only_its_children_keep_is_never_made_weak_by_fix() {
+    let dir = test_dir::TestDir::new();
+    let leaf = format!(
+        "{NODE}
+function leaf(): Node {{
+  const root = new Node(\"root\");
+  const kid = new Node(\"kid\");
+  kid.parent = root;
+  root.children.push(kid);
+  return kid;
+}}
+
+function main() {{
+  console.log(leaf().parent?.name ?? \"none\");
+}}
+"
+    );
+    let generic = "class TNode<T> {
+  value: T;
+  parent: TNode<T> | null = null;
+  children: TNode<T>[] = [];
+  constructor(value: T) {
+    this.value = value;
+  }
+}
+
+function leaf(): TNode<string> {
+  const root = new TNode(\"root\");
+  const kid = new TNode(\"kid\");
+  kid.parent = root;
+  root.children.push(kid);
+  return kid;
+}
+
+function main() {
+  console.log(leaf().parent?.value ?? \"none\");
+}
+"
+    .to_string();
+    let subclass = "class Item {
+  name: string;
+  parent: Folder | null = null;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+class Folder extends Item {
+  children: Item[] = [];
+}
+
+function leaf(): Item {
+  const root = new Folder(\"root\");
+  const kid = new Item(\"kid\");
+  kid.parent = root;
+  root.children.push(kid);
+  return kid;
+}
+
+function main() {
+  console.log(leaf().parent?.name ?? \"none\");
+}
+"
+    .to_string();
+    let closure = format!(
+        "{NODE}
+function make(): () => string {{
+  const root = new Node(\"root\");
+  const kid = new Node(\"kid\");
+  kid.parent = root;
+  root.children.push(kid);
+  return () => kid.parent?.name ?? \"none\";
+}}
+
+function main() {{
+  console.log(make()());
+}}
+"
+    );
+    let later = format!(
+        "{NODE}
+async function show(k: Node): Promise<void> {{
+  await null;
+  console.log(k.parent?.name ?? \"none\");
+}}
+
+function start(): Promise<void> {{
+  const root = new Node(\"root\");
+  const kid = new Node(\"kid\");
+  kid.parent = root;
+  root.children.push(kid);
+  return show(kid);
+}}
+
+async function main() {{
+  await start();
+}}
+"
+    );
+    let loop_locals = format!(
+        "{NODE}
+function build(): Node[] {{
+  const kids: Node[] = [];
+  for (let i = 0; i < 3; i++) {{
+    const p = new Node(\"p\" + i);
+    const kid = new Node(\"k\");
+    kid.parent = p;
+    p.children.push(kid);
+    kids.push(kid);
+  }}
+  return kids;
+}}
+
+function main() {{
+  console.log(build().map((k) => k.parent?.name ?? \"none\").join(\",\"));
+}}
+"
+    );
+    let map = "class Registry {
+  name: string = \"reg\";
+  items: Map<string, Entry> = new Map();
+}
+
+class Entry {
+  owner: Registry | null = null;
+}
+
+function make(): Entry {
+  const r = new Registry();
+  const e = new Entry();
+  e.owner = r;
+  r.items.set(\"e\", e);
+  return e;
+}
+
+function main() {
+  console.log(make().owner?.name ?? \"none\");
+}
+"
+    .to_string();
+    for (src, field, out) in [
+        (leaf, "parent:", "root"),
+        (generic, "parent:", "root"),
+        (subclass, "parent:", "root"),
+        (closure, "parent:", "root"),
+        (later, "parent:", "root"),
+        (loop_locals, "parent:", "p0,p1,p2"),
+        (map, "owner:", "reg"),
+    ] {
+        let found = findings(dir.path(), &src);
+        let d = (found.iter())
+            .find(|d| at(&src, d).starts_with(field))
+            .unwrap_or_else(|| panic!("nothing at `{field}`: {src}\n{found:#?}"));
+        weak_edit(d);
+        not_written_by_fix(dir.path(), &src);
+        write(dir.path(), "main.velt", &src);
+        let o = velt(dir.path(), &["run", "main.velt"]);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        assert_eq!(
+            String::from_utf8_lossy(&o.stdout),
+            format!("{out}\n"),
+            "{src}"
+        );
+    }
+}
+
+/// An optional field written `parent?: Node | null` gets no edit: `weak` goes on a field that is
+/// always there.
+#[test]
+fn an_optional_back_link_gets_no_edit() {
+    let dir = test_dir::TestDir::new();
+    let src = "class Node {
+  name: string;
+  parent?: Node | null;
+  children: Node[] = [];
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+function main() {
+  const p = new Node(\"p\");
+  const kid = new Node(\"kid\");
+  kid.parent = p;
+  p.children.push(kid);
+  console.log(kid.parent?.name ?? \"none\");
+}
+";
+    let found = findings(dir.path(), src);
+    let d = (found.iter())
+        .find(|d| at(src, d).starts_with("parent?:"))
+        .unwrap_or_else(|| panic!("nothing at `parent?`: {found:#?}"));
+    assert!(no_fix(d), "{d}");
 }

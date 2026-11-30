@@ -413,7 +413,8 @@ button.onClick(() => self?.refresh());
 
 A `velt_lint` rule, `perf/cycle-capable`, at the `hint` level (implemented), reports each cyclic
 component of the ownership graph once, naming the program's classes in it (never std's), at the
-field or capture of the package that closes a cycle, with a fix-it to `weak` on a back reference.
+field or capture of the package that closes a cycle, with an edit to `weak` on a back reference
+that a person applies (no `--fix` mode does).
 A finding marks a type the collector will trace at its collections; until the collector is built
 it is a leak, since counting alone frees no cycle. It is a lint rather than a sema warning so that
 `// velt-allow(perf/cycle-capable): reason` acknowledges an intended cycle.
@@ -438,19 +439,28 @@ it is a leak, since counting alone frees no cycle. It is a lint rather than a se
   without its fix), else the first capture, else the first other field, else the declaration of a
   class in the component; for the package's own component, a place in the package before one in
   a dependency, with `--deps` too.
-- **The fix.** `weak` goes on a field `D.f` only when it is a *back link*, shown by the program
+- **The edit.** `weak` is offered on a field `D.f` only when it is a *back link*, shown by the program
   (`velt_sema::back_links`, read only when the lint asks):
   - its type is `C | null` for a class `C` that holds `D` through another field of the same
     component (an array, a map's values or a set of `D`; std's `Map` and `Set` are classes of
     the graph, by their value and member arguments), and `D` has no other strong field of that
     type (a sibling `next` beside `parent`: which one points back, the types do not tell);
-  - every write `x.f = y` of a value other than `null` is paired, in the same function, with `y`
-    putting `x` into its holding field (`y.children.push(x)`, `y.items.set(k, x)`,
-    `y.members.add(x)`, `y.kids[i] = x`), and there is such a write. A write of anything else (`n.f
-    = n.f ?? new D()`, `p.sub = new D()`, `x.f ??= y`), or one in another function than the
-    holding, makes the field no back link: it may be the only strong reference to its target (a
-    trie's `param`, a nested document, a list's `next`, an owner's `pet`), and a `weak` one would
-    free what the program still reads. Such a field gets no fix and no note about one.
+  - every write `x.f = y` of a value other than `null` is paired with `y` putting `x` into
+    another field of its, its holding, with std's own add, as the statement right before or after
+    it in the same block (`y.children.push(x)`, `y.items.set(k, x)` of a `Map`, `y.members.add(x)`
+    of a `Set`, `y.kids[i] = x`; nothing runs between the two, so neither variable is assigned
+    in between); and there is such a write. A write of anything else (`n.f = n.f ?? new D()`,
+    `p.sub = new D()`, `x.f ??= y`), one apart from the add (in another function, under a
+    condition the add is not under, with a reassignment of either variable between), or one
+    beside a method of the program's own named `push`, makes the field no back link: it may be the only strong reference to its target (a trie's
+    `param`, a nested document, a list's `next`, an owner's `pet`), and a `weak` one would free
+    what the program still reads. Such a field gets no edit and no note about one.
+  - Even a back link's target may be kept by nothing but its children's links: a function that
+    builds a tree and returns a leaf, a closure or an async call that keeps a child, children of
+    loop-local parents. Made `weak`, the link reads `null` there where Node reads the parent.
+    Whether the holder outlives every child is a fact of the whole program that the compiler
+    does not know, so the edit is `Manual` (velt_common `Applicability`): shown with a note
+    saying so, and applied by no `velt check --fix` mode.
 
   A back link still gets no fix, and a note saying why, where `weak` would not check as the
   program stands: a test narrows a read of it (`if (this.parent !== null) this.parent.path()`: a
@@ -458,13 +468,12 @@ it is a leak, since counting alone frees no cycle. It is a lint rather than a se
   yet), or a value of its class (or of a subclass, also behind an interface or base-class value)
   goes to another task, into a lock or into a copy (`hir::Program::weak_crossed`, which the
   thread and copy checks fill as they check those crossings). These are facts of the checked
-  program: no second check runs. `--fix` checks the program again after applying fixes, as for
-  every lint, and undoes one after which it does not check.
+  program: no second check runs.
 
   The fix is offered only where `weak` goes before the type as written: `C | null` with `C` the
   class's name or an alias of it, not an alias of the union (`type Link = C | null`), `(C |
   null)`, `null | C` or `C | undefined`; and the field is neither optional nor out of line. The
-  `review` fix inserts `weak ` before the type. Once a tree's `parent` is `weak`, `children` still
+  edit inserts `weak ` before the type. Once a tree's `parent` is `weak`, `children` still
   closes a cycle (a node may be among its own children) and is reported without a fix.
 - Only counted types are cycle-capable: objects that are never shared form no cycle, and the rule
   says nothing about them. Nor does it report a cycle through dynamic values only

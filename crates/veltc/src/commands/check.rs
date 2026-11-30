@@ -507,11 +507,14 @@ fn diagnostic_json(d: &Diagnostic, sm: &SourceMap) -> Value {
             let applicability = match f.applicability {
                 velt_common::Applicability::Safe => "safe",
                 velt_common::Applicability::Review => "review",
+                velt_common::Applicability::Manual => "manual",
             };
             json!({"title": f.title, "applicability": applicability, "edits": edits})
         })
         .collect();
-    let fix = match d.fixes.first() {
+    // The first fix a `--fix` mode may apply: a manual one is never applied.
+    let fix = match (d.fixes.iter()).find(|f| f.applicability != velt_common::Applicability::Manual)
+    {
         Some(f) if f.edits.len() == 1 => json!({
             "location": location(sm, f.edits[0].0),
             "replacement": f.edits[0].1,

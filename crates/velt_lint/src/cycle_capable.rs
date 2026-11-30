@@ -302,15 +302,20 @@ fn finding(
         Some(ty) => {
             notes.push(
                 "a `weak` field does not keep its target alive, and reads `null` once it is gone: \
-                 an object reached only through it (a node kept only by a child's `parent`) is freed"
+                 an object reached only through it (a node kept only by a child's `parent`) is freed, \
+                 so it is right only while something else keeps the holder for as long as each of \
+                 its children is used (a child returned or kept after its holder is dropped reads \
+                 `null`), which the compiler cannot prove"
                     .into(),
             );
+            // Whether the holder outlives its children is a fact of the whole program: the
+            // edit is only ever applied by hand.
             fixes.push(ProfiledFix {
                 fix: Fix::replace(
                     "make the field `weak`".to_string(),
                     Span::new(ty.file, ty.lo, ty.lo),
                     "weak ",
-                    Applicability::Review,
+                    Applicability::Manual,
                 ),
                 portable: false,
             });
