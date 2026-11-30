@@ -1,6 +1,6 @@
-// 50,000 `await Promise.all([…])` of an array literal whose middle element awaits (#4135): such a
-// literal takes the runtime's join, its calls started promises, so the call started before the
-// `await` runs on while the function waits there, as in Node.
+// 50,000 `await Promise.all([…])` of an array literal whose middle element awaits (#4135, #4224):
+// such a literal makes its children at their elements and polls them at the join's resume, with
+// no raise of the await word.
 async function f(n: number): Promise<number> {
   await Promise.resolve(0);
   return n;

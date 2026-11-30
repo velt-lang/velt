@@ -28,7 +28,6 @@ use std::rc::Rc;
 
 use super::AsyncInfo;
 use crate::lower::cleanup::Awaited;
-use crate::lower::flags::FlagScan;
 use crate::lower::operand::proj;
 use crate::lower::rt::Rt;
 use crate::lower::sequence::Later;
@@ -66,16 +65,7 @@ impl FnLower<'_, '_> {
                         _ => None,
                     };
                     if let Some(hir::ExprKind::ArrayLit(es)) = arg.as_ref().map(|a| &a.kind) {
-                        // Not when an element can suspend the function (an `await` in it): a
-                        // child started at an element before it would wait for the join's
-                        // resume while the function awaits there, where Node runs it on. The
-                        // runtime's join takes such a literal, whose calls are started promises.
-                        // So an inline join's raise of the await word never outlives its poll
-                        // (all.rs, await_order.rs `entry_takes_no_steps`).
-                        let locals = self.info.len();
-                        let hir = self.cx.hir;
-                        let suspends = (es.iter()).any(|e| FlagScan::suspends(hir, e, locals));
-                        if !es.is_empty() && !suspends {
+                        if !es.is_empty() {
                             let pty = self.sub(inner.ty);
                             return self.await_all_inline(es, pty);
                         }

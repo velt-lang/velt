@@ -1,12 +1,13 @@
 //! `await Promise.all([a, b, …])` of an array literal, compiled inline in the poll function
-//! (rt_abi_async.md §1): no `velt_rt_all`, and no boxing of direct calls. Not a literal with an
-//! element that can suspend the function (an `await` in it, suspend.rs): a child started at an
-//! element before it would wait for this join's resume while the function awaits there, where
-//! Node runs it on; the runtime's join takes it, its calls started promises.
+//! (rt_abi_async.md §1): no `velt_rt_all`, and no boxing of direct calls.
 //!
 //! - The elements are evaluated in order, and each child runs its first poll right after its
 //!   own element, before the next element is evaluated: Node runs an async call's synchronous
-//!   part at the call (#4135). When the promises cannot reject and no later element can throw,
+//!   part at the call (#4135). Not in a literal with an element after the first that can
+//!   suspend the function (an `await` in it): a child started before would wait for this join's
+//!   resume while the function awaits there. There the children are made at their elements and have their first
+//!   polls at the resume, as before #4135, which starts a call before the `await` later than
+//!   Node does (#4224). When the promises cannot reject and no later element can throw,
 //!   a direct call of a compiled async function becomes a child state embedded in this state;
 //!   any other promise is taken as a heap future. When they can reject, or a later element can
 //!   throw, every child is a heap future: on an early rejection or a throw the others must keep
@@ -18,8 +19,9 @@
 //!   a child's `await` of a settled value takes its step and the later elements run before it
 //!   goes on (#4159, #3689). The scope lowers it again on every way out (a later element's
 //!   throw, an unwind). Leaves (`sleep(0)`), promises made before and std's async functions run
-//!   no `await` of the program's in their first polls: no raise for them. As no element can
-//!   suspend, the raise ends inside the poll that made it. On Windows x64 calls get no cleanup
+//!   no `await` of the program's in their first polls: no raise for them. It is raised right
+//!   before the first child's first poll, after the first element's own `await` if any, and no
+//!   later element can suspend: the raise ends inside the poll that made it. On Windows x64 calls get no cleanup
 //!   pads: a panic in a child's first run that a `catchPanic` further up the task catches
 //!   leaves the word raised on that task, which costs steps but keeps Node's order.
 //! - The join decides right after the elements, from the children's done flags: a child woken
@@ -48,6 +50,7 @@ use std::rc::Rc;
 
 use super::AsyncInfo;
 use crate::lower::cleanup::Awaited;
+use crate::lower::flags::FlagScan;
 use crate::lower::operand::proj;
 use crate::lower::rt::Rt;
 use crate::lower::{cint, unit, FnLower, Work};
@@ -84,42 +87,56 @@ impl FnLower<'_, '_> {
         // leaves them running, handled, as Node does, which an embedded state cannot (it lives
         // in this frame). So a call is embedded only when no later element can throw.
         let throws_after = self.throws_after(elems);
+        // Not when an element after the first can suspend the function (an `await` in it): a
+        // child started before would wait for the join's resume while the function awaits
+        // there, where Node runs it on (#4224). Such a literal makes its children at their
+        // elements and gives them their first polls at the resume, as before #4135, embedded
+        // whenever the join cannot reject, and raises no word. The first element's own `await`
+        // comes before any child is made.
+        let locals = self.info.len();
+        let hir = self.cx.hir;
+        let start = !(elems.iter().skip(1)).any(|e| FlagScan::suspends(hir, e, locals));
         let mut children: Vec<Child> = vec![];
         let mut done: Vec<Local> = vec![];
-        // The elements' evaluation is a synchronous run under way, as a started promise's first
-        // run is: a child's `await` of a settled value yields, so the later elements run before
-        // it goes on, as in Node (rt_abi_async.md "Awaiting"). Raised once for them all, and
-        // lowered on every way out of it (a later element's throw, a panic the task catches),
-        // as std's `firstRun` catches inside. Only a call the child runs from its start has
-        // such an `await`: a leaf (`sleep(0)`) or a promise made before has run what it runs at
-        // its making, and std code takes no steps.
+        // The elements' evaluation from the first child's first poll on is a synchronous run
+        // under way, as a started promise's first run is: a child's `await` of a settled value
+        // yields, so the later elements run before it goes on, as in Node (rt_abi_async.md
+        // "Awaiting"). Raised once, right before that poll (after the first element's own
+        // `await`, if any: nothing suspends from there to the last element, so the raise ends
+        // inside the poll that made it), and lowered on every way out (a later element's throw,
+        // a panic the task catches), as std's `firstRun` catches inside. Only a call the child
+        // runs from its start has such an `await`: a leaf (`sleep(0)`) or a promise made before
+        // has run what it runs at its making, and std code takes no steps.
         let word = self.temp(Ty::Bool);
-        let raised =
-            elems.iter().any(|e| self.first_run_is_a_call(e)) && self.raise_await_word(true);
-        if raised {
-            self.own_run(
-                word,
-                Rc::new(|lw| {
-                    lw.raise_await_word(false);
-                }),
-            );
-        }
+        let raise = start && elems.iter().any(|e| self.first_run_is_a_call(e));
+        let mut raised = false;
         for (e, later_throws) in elems.iter().zip(throws_after) {
-            let embed = err.is_none() && !later_throws;
+            let embed = err.is_none() && (!start || !later_throws);
             let c = self.all_child(e, embed);
             if self.dead() {
                 break;
             }
             let d = self.temp(Ty::Bool);
             self.assign(Place::local(d), Rvalue::Use(Self::cbool(false)));
-            let cx = self.child_cx();
-            // Its first poll; a pad of it drops this child alone, those before (and the word's
-            // raise) are the scope's.
-            let (one, od) = (c.clone(), d);
-            let own: Awaited = Rc::new(move |lw| {
-                lw.cancel_children(std::slice::from_ref(&one), &[od], elem, slot)
-            });
-            self.poll_unless_done(&c, d, &cx, &own);
+            if raise && children.is_empty() && self.raise_await_word(true) {
+                raised = true;
+                self.own_run(
+                    word,
+                    Rc::new(|lw| {
+                        lw.raise_await_word(false);
+                    }),
+                );
+            }
+            if start {
+                let cx = self.child_cx();
+                // Its first poll; a pad of it drops this child alone, those before (and the
+                // word's raise) are the scope's.
+                let (one, od) = (c.clone(), d);
+                let own: Awaited = Rc::new(move |lw| {
+                    lw.cancel_children(std::slice::from_ref(&one), &[od], elem, slot)
+                });
+                self.poll_unless_done(&c, d, &cx, &own);
+            }
             let (one, od) = (c.clone(), d);
             self.own_run(d, Rc::new(move |lw| lw.abandon_child(&one, od, elem, slot)));
             children.push(c);
@@ -149,15 +166,21 @@ impl FnLower<'_, '_> {
         // Every child had its first poll at its element: whether all are done is in their
         // flags, and one woken since (by a later element) has woken the task, which polls it at
         // the resume. So no pass now: it would poll each pending child twice in a row.
+        // Unstarted children (`start` off) have their first polls there.
         let all = self.temp(Ty::Bool);
         let decide = self.new_block();
-        let mut entry_done = Self::cbool(true);
-        for &d in &done {
-            let both = Rvalue::Binary(BinOp::BitAnd, entry_done, Operand::Copy(Place::local(d)));
-            entry_done = self.rvalue_temp(Ty::Bool, both);
+        if start {
+            let mut entry_done = Self::cbool(true);
+            for &d in &done {
+                let both =
+                    Rvalue::Binary(BinOp::BitAnd, entry_done, Operand::Copy(Place::local(d)));
+                entry_done = self.rvalue_temp(Ty::Bool, both);
+            }
+            self.assign(Place::local(all), Rvalue::Use(entry_done));
+            self.goto(decide);
+        } else {
+            self.goto(resume);
         }
-        self.assign(Place::local(all), Rvalue::Use(entry_done));
-        self.goto(decide);
         self.switch_to(resume);
         let child_cx = self.child_cx();
         let mut all_done = Self::cbool(true);
