@@ -86,3 +86,21 @@ switch (none?.constructor.name) {
     default:
         console.log("none");
 }
+// An optional call and an optional index in the chain.
+class OA {
+    a = 1;
+}
+class OB extends OA {
+}
+const fa = Math.random() < 2 ? () => new OB() : undefined;
+const fn = Math.random() > 2 ? () => new OB() : undefined;
+console.log(fa?.().constructor.name === "OB", fn?.().constructor.name === "OB");
+switch (fa?.().constructor.name) {
+    case "OB":
+        console.log("ob");
+        break;
+    default:
+        console.log("d");
+}
+const oxs = [new OA(), null];
+console.log(oxs?.[0]?.constructor.name === "OA", oxs?.[1]?.constructor.name === "OA");
