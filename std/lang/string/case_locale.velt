@@ -40,7 +40,7 @@ import {
 import { lowerOut, upperOut } from "velt/lang/string/case";
 import { greekUpper } from "velt/lang/string/case_greek";
 import { decode, pushChar as pushCharInline, width } from "velt/lang/string/case_wide";
-import { CASE_DEFAULT, CASE_EL, CASE_TR, caseLanguage } from "velt/lang/string/locale_tag";
+import { CASE_DEFAULT, CASE_EL, CASE_TR, tagLanguage } from "velt/lang/string/locale_tag";
 
 declare function velt_rt_strbuf_new(cap: u64, out: string);
 declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
@@ -406,19 +406,36 @@ export function lowerIn(s: string, lang: u32): string {
 }
 
 /**
- * `s.toLocaleUpperCase(locales)` with `locales` given, out of line: the method inlined where it is
- * called is then a test and a call. Its mappings call `toUpperCase`'s own copy (case.velt
- * `upperOut`), so a program's `toUpperCase()` calls stay as fast as without it.
+ * `s.toLocaleUpperCase(tag)`, out of line: the method inlined where it is called is then tests and
+ * a call. Nothing here shares a value: passed on as a union, the argument would be, and so would
+ * `s` before an argument that is a call (the language is computed first). One share of a `string`
+ * or `string[]` anywhere makes a program's loops over string arrays copy their elements.
  */
 @noInline
-export function localeUpper(s: string, locales: string | string[] | undefined): string {
-  return upperIn(s, caseLanguage(locales));
+export function upperTag(s: string, tag: string): string {
+  const lang = tagLanguage(tag);
+  return upperIn(s, lang);
 }
 
-/** `s.toLocaleLowerCase(locales)`, out of line as `localeUpper`. */
+/** `s.toLocaleUpperCase(list)`: its first tag's, as [`upperTag`]. */
 @noInline
-export function localeLower(s: string, locales: string | string[] | undefined): string {
-  return lowerIn(s, caseLanguage(locales));
+export function upperList(s: string, list: string[]): string {
+  const lang = list.length == 0 ? CASE_DEFAULT : tagLanguage(list[0]);
+  return upperIn(s, lang);
+}
+
+/** `s.toLocaleLowerCase(tag)`, as [`upperTag`]. */
+@noInline
+export function lowerTag(s: string, tag: string): string {
+  const lang = tagLanguage(tag);
+  return lowerIn(s, lang);
+}
+
+/** `s.toLocaleLowerCase(list)`, as [`upperList`]. */
+@noInline
+export function lowerList(s: string, list: string[]): string {
+  const lang = list.length == 0 ? CASE_DEFAULT : tagLanguage(list[0]);
+  return lowerIn(s, lang);
 }
 
 extend string {
@@ -432,7 +449,7 @@ extend string {
     if (locales === undefined) {
       return this.toUpperCase();
     }
-    return localeUpper(this, locales);
+    return typeof locales === "string" ? upperTag(this, locales) : upperList(this, locales);
   }
 
   /**
@@ -445,6 +462,6 @@ extend string {
     if (locales === undefined) {
       return this.toLowerCase();
     }
-    return localeLower(this, locales);
+    return typeof locales === "string" ? lowerTag(this, locales) : lowerList(this, locales);
   }
 }

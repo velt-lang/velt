@@ -53,17 +53,6 @@ export function tagError(code: u32, tag: string): string {
     : `Invalid language tag: ${lowerOut(tag)}`;
 }
 
-/** The case language of `locales` (left out: the default), or a RangeError as Node's. */
-export function caseLanguage(locales: string | string[] | undefined): u32 {
-  if (locales === undefined) {
-    return CASE_DEFAULT;
-  }
-  if (typeof locales === "string") {
-    return tagLanguage(locales);
-  }
-  return locales.length == 0 ? CASE_DEFAULT : tagLanguage(locales[0]);
-}
-
 /** The letter `c` (a code unit) in lower case, or 0 when it is no ASCII letter. */
 function letter(c: u32): u32 {
   const l = c | 0x20;
@@ -82,10 +71,11 @@ function twoLetters(a: u32, b: u32): u32 {
 }
 
 /**
- * The case language of the tag `tag`: a language of two letters, alone or with a region of two
- * (`tr`, `tr-TR`), read as it is (no alias has two letters); every other tag parsed in full.
+ * The case language of the tag `tag`, or a RangeError as Node's: a language of two letters, alone
+ * or with a region of two (`tr`, `tr-TR`), read as it is (no alias has two letters); every other
+ * tag parsed in full.
  */
-function tagLanguage(tag: string): u32 {
+export function tagLanguage(tag: string): u32 {
   const code = tagCode(tag);
   if (code >= TAG_INCORRECT) {
     throw new RangeError(tagError(code, tag));
@@ -129,7 +119,8 @@ function parsedLanguage(tag: string, n: usize): u32 {
   if (!wellFormed(tag, n)) {
     return TAG_INVALID;
   }
-  return languageCase(tag, 0, subEnd(tag, 0, n));
+  const end = subEnd(tag, 0, n);
+  return languageCase(tag, 0, end);
 }
 
 /** V8's structure check of the subtags of `t` up to byte `n`. */

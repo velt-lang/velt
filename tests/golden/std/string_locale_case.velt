@@ -38,6 +38,7 @@ function turkish(): void {
       "DİYARBAKIR",
     "a{b[c",
     "A[B{C",
+    "ĨÌ",
     ]) {
       both(lang, s);
     }
@@ -122,6 +123,7 @@ function greek(): void {
 function others(): void {
   for (const lang of ["en", "de", "und", "trtrtr"]) {
     both(lang, "İstanbul ΣΑΣ ßtraße");
+    both(lang, "a{b[c A[B{C");
   }
   console.log("i".toLocaleUpperCase(), "I".toLocaleLowerCase(), "i".toLocaleUpperCase(undefined));
   console.log(
@@ -163,6 +165,7 @@ function others(): void {
     "tr-u-ca-ca-12-ab-abc",
     "tr-u-co-co-t-en",
     "tr-t-h0-abc-h0-def",
+    "tr-x-a-x-b",
   ]) {
     console.log(
       tag,
@@ -222,6 +225,11 @@ function errors(): void {
     "el-T-de-1abc-1abc",
     "tr-t-ca-en-1902-1902-1902",
     "tr-u-co-t-co-polyton-polyton",
+    "abcdefgh-t-ca-ab-az-gregory",
+    "tr-t-en-en-en-Latn",
+    "qaa-9_a",
+    "tr-9ab",
+    "tr-12a",
   ]) {
     try {
       console.log("no error", "i".toLocaleUpperCase(tag));

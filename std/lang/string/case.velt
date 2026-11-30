@@ -13,7 +13,6 @@
 
 import {
   arraySetLen,
-  inline,
   arrayWithCapacity,
   noInline,
   strAsciiWords,
@@ -22,7 +21,7 @@ import {
   strLoadPartialU8x16,
   strLoadU8x16,
 } from "velt/lang/intrinsics";
-import { lowerWide, lowerWideCopy, upperWide, upperWideCopy } from "velt/lang/string/case_wide";
+import { lowerWide, upperWide } from "velt/lang/string/case_wide";
 
 /** `s` itself, or its copy when it borrows its bytes (a key that points into text being parsed). */
 declare function velt_rt_str_own(s: string): string;
@@ -77,15 +76,6 @@ function hasLetter(s: string, n: usize, first: u8): bool {
 
 /** The ASCII `s` with its letters from `first` on in the other case. */
 function withCase(s: string, first: u8): string {
-  return caseAscii(s, first);
-}
-
-/**
- * [`withCase`]'s body, inlined where it is called: in `withCase`, and in the copies the
- * language-sensitive mappings call ([`upperOut`]), which so add no caller to `withCase`.
- */
-@inline("always")
-function caseAscii(s: string, first: u8): string {
   const n = strByteLen(s);
   if (!hasLetter(s, n, first)) {
     return velt_rt_str_own(s);
@@ -128,17 +118,16 @@ export function toLowerCase(s: string): string {
 
 /**
  * `s.toUpperCase()` out of line, for the language-sensitive mappings
- * (std/lang/string/case_locale.velt): a copy of its own, so a program that also calls them maps
- * with `toUpperCase` as one that doesn't (LLVM inlines a function called from one place, and
- * these calls would be a second).
+ * (std/lang/string/case_locale.velt): a call, so that what they take of the optimizer's room for
+ * inlining stays small and a program's own `toUpperCase()` loops keep theirs.
  */
 @noInline
 export function upperOut(s: string): string {
-  return strLen(s) == strByteLen(s) ? caseAscii(s, 0x61) : upperWideCopy(s);
+  return strLen(s) == strByteLen(s) ? withCase(s, 0x61) : upperWide(s);
 }
 
 /** `s.toLowerCase()` out of line, as [`upperOut`]. */
 @noInline
 export function lowerOut(s: string): string {
-  return strLen(s) == strByteLen(s) ? caseAscii(s, 0x41) : lowerWideCopy(s);
+  return strLen(s) == strByteLen(s) ? withCase(s, 0x41) : lowerWide(s);
 }

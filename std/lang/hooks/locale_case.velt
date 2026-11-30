@@ -44,9 +44,13 @@ function languageOf(tag: string | undefined): u32 {
 }
 
 export function anyStr_toLocaleUpperCase(s: string, args: any[]): any {
-  return upperIn(s, languageOf(tagOf(anyArg(args, 0))));
+  // The language first: a call after `s` in the arguments would share `s`.
+  const lang = languageOf(tagOf(anyArg(args, 0)));
+  return upperIn(s, lang);
 }
 
 export function anyStr_toLocaleLowerCase(s: string, args: any[]): any {
-  return lowerIn(s, languageOf(tagOf(anyArg(args, 0))));
+  // The language first: a call after `s` in the arguments would share `s`.
+  const lang = languageOf(tagOf(anyArg(args, 0)));
+  return lowerIn(s, lang);
 }

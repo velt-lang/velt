@@ -193,6 +193,12 @@ function main(): void {
     "tr-t-ca-en-1902-1902-1902",
     "tr-u-co-t-co-polyton-polyton",
     "tr-t-h0-abc-h0-def",
+    "tr-x-a-x-b",
+    "abcdefgh-t-ca-ab-az-gregory",
+    "tr-t-en-en-en-Latn",
+    "qaa-9_a",
+    "tr-9ab",
+    "tr-12a",
   ]) {
     tags.push(t);
   }
