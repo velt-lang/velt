@@ -595,11 +595,11 @@ fn executor_declared(cx: &mut Ctx) -> bool {
     let hooks: Vec<_> = (of_object(EXECUTOR, true, true).map(|(_, h)| h))
         .filter(|h| h.lowered)
         .collect();
-    // A JS host's turns (`HOST_MODULES`): declared where the build links them, needed nowhere
-    // else (lowering calls them only for a JS host).
+    // A JS host's turns (`HOST_MODULES`), lowered on a JS host alone, are excused elsewhere.
     let mut all = true;
     for h in hooks {
-        all &= hook_stubs::declared_lowered(cx, h) || HOST_MODULES.contains(&h.module_entry);
+        let excused = !cx.js_host && HOST_MODULES.contains(&h.module_entry);
+        all &= hook_stubs::declared_lowered(cx, h) || excused;
     }
     all
 }
