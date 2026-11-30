@@ -464,9 +464,10 @@ fn an_owning_link_gets_no_fix() {
     let dir = test_dir::TestDir::new();
     let trie = "class Node {\n  literals: Map<string, Node> = new Map();\n  param: Node | null = null;\n  route: number = -1;\n}\n\nfunction add(root: Node, segs: string[], id: number): void {\n  let n = root;\n  for (const s of segs) {\n    if (s.startsWith(\":\")) {\n      n.param = n.param ?? new Node();\n      n = n.param!;\n    } else {\n      let next = n.literals.get(s);\n      if (next === undefined) {\n        next = new Node();\n        n.literals.set(s, next);\n      }\n      n = next;\n    }\n  }\n  n.route = id;\n}\n\nfunction main() {\n  const root = new Node();\n  add(root, [\"users\", \":id\"], 1);\n  add(root, [\"users\", \":id\", \"posts\"], 2);\n  console.log(root.literals.size);\n}\n";
     let doc = "class Doc {\n  parts: Part[] = [];\n}\n\nclass Part {\n  text: string = \"\";\n  sub: Doc | null = null;\n}\n\nfunction main() {\n  const d = new Doc();\n  const p = new Part();\n  p.sub = new Doc();\n  d.parts.push(p);\n  const s = p.sub;\n  if (s !== null) s.parts.push(new Part());\n  const t = d.parts[0].sub;\n  console.log(t === null ? -1 : t.parts.length, d === d);\n}\n";
+    // Beside a write paired with the holding: one unpaired write is enough.
     let coalesce = TREE.replace(
-        "  kid.parent = root;\n",
-        "  kid.parent = kid.parent ?? root;\n",
+        "  root.children.push(kid);\n",
+        "  root.children.push(kid);\n  kid.parent = kid.parent ?? root;\n",
     );
     let elsewhere = TREE
         .replace("  kid.parent = root;\n", "  kid.adopt(root);\n")
