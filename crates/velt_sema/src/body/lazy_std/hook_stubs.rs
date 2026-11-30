@@ -32,7 +32,10 @@
 //! A lowered prebuilt hook its constructs demand is declared the same way ([`declared_lowered`]),
 //! and lowering's builder calls the declared function (`velt_vir` `hook_calls.rs`). A program
 //! that loads any of the module's private modules (`prebuilt::private`, the module itself
-//! among them) calls none: the object keeps their state, which would then be in two copies.
+//! among them) calls none: the object keeps their state, which would then be in two copies. One
+//! object may serve several modules (`prebuilt::object_of`: the executor's on WebAssembly, whose
+//! private modules other std modules import); a program that loads one of its private modules
+//! only after its hooks were declared is checked again without the object ([`late_conflicts`]).
 
 use rustc_hash::FxHashMap;
 use velt_common::hook_sig::{FnSig, Mode, Sig, T};
@@ -62,9 +65,17 @@ pub(crate) struct Stubs {
     /// loaded when it was checked without being live (the editor's analysis, or a check without
     /// a load callback): demanded once it is live ([`demand_hook_calls`]).
     pub(super) hook_calls: FxHashMap<DefId, Vec<usize>>,
+    /// Objects a round before declared hooks of and then loaded a private module of: this round
+    /// declares none of their hooks ([`late_conflicts`], `Assumed::objects_off`).
+    objects_off: Vec<String>,
 }
 
 impl Stubs {
+    /// Declare no hook of the objects `off` (a round before found a conflict, [`late_conflicts`]).
+    pub(super) fn refuse_objects(&mut self, off: &[String]) {
+        self.objects_off = off.to_vec();
+    }
+
     /// Demand the modules of `hooks` when a call of one is checked: a round before reached it
     /// only after the passes.
     pub(super) fn demand_at_check(&mut self, hooks: &[usize]) {
@@ -171,10 +182,11 @@ pub(crate) fn declared(cx: &mut Ctx, index: usize, module: usize) -> Option<DefI
     if let Some(&d) = cx.lazy.stubs.declared.get(&index) {
         return d;
     }
-    let private = prebuilt::private(HOOKS[index].module_entry);
-    let own_loaded = (private.iter()).any(|m| crate::collect::exports::std_module(cx, m).is_some());
-    let linked =
-        !own_loaded && (cx.loads.and_then(|l| l.prebuilt)).is_some_and(|linked| linked(index));
+    let object = prebuilt::object_of(HOOKS[index].module_entry, cx.wasm32);
+    let off = cx.lazy.stubs.objects_off.iter().any(|o| o == object);
+    let linked = !off
+        && !own_loaded(cx, object)
+        && (cx.loads.and_then(|l| l.prebuilt)).is_some_and(|linked| linked(index));
     let d = match (linked, &HOOKS[index].sig) {
         (true, Sig::Fn(sig)) => stub_info(cx, index, sig, module).map(|mut f| {
             f.name = prebuilt::symbol(&HOOKS[index]);
@@ -185,6 +197,28 @@ pub(crate) fn declared(cx: &mut Ctx, index: usize, module: usize) -> Option<DefI
     };
     cx.lazy.stubs.declared.insert(index, d);
     d
+}
+
+/// Has the program loaded a private module of object `object` (`prebuilt::private`)?
+fn own_loaded(cx: &Ctx, object: &str) -> bool {
+    (prebuilt::private(object).iter()).any(|m| crate::collect::exports::std_module(cx, m).is_some())
+}
+
+/// The objects whose hooks this round declared ([`declared`]) though the program has loaded one
+/// of their private modules since: a std module outside the object that imports its internals
+/// (the executor's: abort signals, the sockets) loaded later than the hooks were declared. Their
+/// state would be in two copies, so the next round declares none of their hooks
+/// (`Stubs::refuse_objects`) and the program loads the modules instead (`too_late`).
+pub(super) fn late_conflicts(cx: &Ctx) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = vec![];
+    for (&index, d) in &cx.lazy.stubs.declared {
+        let object = prebuilt::object_of(HOOKS[index].module_entry, cx.wasm32);
+        if d.is_some() && !out.contains(&object) && own_loaded(cx, object) {
+            out.push(object);
+        }
+    }
+    out.sort_unstable();
+    out
 }
 
 /// For lowered hook `h` its constructs demand: whether it is a prebuilt hook whose module is not
@@ -478,6 +512,6 @@ fn rebind(cx: &mut Ctx, caller: DefId) {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Stubs {
-        by_hook, hooks, first_call, at_check, declared, hook_calls,
+        by_hook, hooks, first_call, at_check, declared, hook_calls, objects_off,
     }
 }
