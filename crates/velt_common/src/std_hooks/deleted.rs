@@ -24,6 +24,10 @@ pub const DELETED: &[&str] = &[
     // #2196: a byte range as a string (the `bytes_range_text` hook, std/lang/bytes/range_text.velt).
     "velt_rt_bytes_range_to_str",
     "velt_rt_bytes_range_to_str_lossy",
+    // #2196: a string's UTF-8 bytes (std/lang/bytes/encodings.velt) and bytes as a string, strictly
+    // (std/lang/bytes/utf8_text.velt), which only std called.
+    "velt_rt_bytes_from_str",
+    "velt_rt_bytes_to_str",
     // #2196: a string's well-formedness (std/lang/string/well_formed.velt), which only std called.
     "velt_rt_str_is_well_formed",
     // #2196: a string's `==` and its hash as a key (the `str_equals` and `str_hash` hooks,
@@ -203,4 +207,8 @@ pub const DELETED: &[&str] = &[
     // `main`'s `argv`.
     "velt_rt_process_args",
     "velt_rt_process_node_argv",
+    // #2196: `toUpperCase` and `toLowerCase` of text that is not ASCII
+    // (std/lang/string/case_wide.velt over generated tables).
+    "velt_rt_str_to_upper",
+    "velt_rt_str_to_lower",
 ];

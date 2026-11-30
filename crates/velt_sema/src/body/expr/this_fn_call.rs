@@ -1,5 +1,6 @@
 //! Method calls that pass their object as `this` to a function expression with a `this: any`
-//! parameter (`this_fn_expr.rs`), in a program that has one (it loads std/lang/this_fn/index.velt). A call
+//! parameter (`this_fn_expr.rs`), in a program that has one (it loads std/lang/this_fn/index.velt),
+//! or to a proxy's apply as its `thisArg`, in a program that has `Proxy` (#3999). A call
 //! `o.m(x)` on an `any` is a slot call that does so already (velt_vir this_fn.rs); the other
 //! member calls whose function is a dynamic value read here are one call of the member read,
 //! `AnyApplyThis(<o.m>, o, "<text>", x)` (velt_vir this_fn.rs, one glue function per program):
@@ -28,19 +29,22 @@ use crate::hir;
 
 impl FnCx<'_, '_> {
     /// Does the call `callee(..)` go through `callOn` (module docs)? Only in a user module of
-    /// a program with function expressions taking `this`.
+    /// a program with function expressions taking `this`, or with `Proxy`, whose apply gets
+    /// the object as its `thisArg` (`o[k](x)`, #3999).
     pub(super) fn this_fn_call_site(
         &mut self,
         callee: &ast::Expr,
         type_args: &[ast::TypeExpr],
         optional: bool,
     ) -> bool {
+        // `(o["t"])(x)`: parentheses keep the reference, as in JavaScript.
+        let callee = super::object_builtins::strip_parens(callee);
+        let this_fns = (self.cx)
+            .prelude_adt(velt_common::std_hook!(this_fn))
+            .is_some();
         if !type_args.is_empty()
             || self.cx.scopes[self.module].is_std
-            || self
-                .cx
-                .prelude_adt(velt_common::std_hook!(this_fn))
-                .is_none()
+            || !(this_fns || self.uses_proxy())
             || self.object_assign_callee(callee)
         {
             return false;
@@ -56,6 +60,7 @@ impl FnCx<'_, '_> {
         optional: bool,
         span: Span,
     ) -> hir::Expr {
+        let callee = super::object_builtins::strip_parens(callee);
         let (object, object_optional) = match &callee.kind {
             ast::ExprKind::Index {
                 object,
@@ -69,6 +74,12 @@ impl FnCx<'_, '_> {
             } => (object, *o),
             _ => unreachable!("ICE: a this-function call of another callee"),
         };
+        // `arr?.[0]?.(x)` on a typed object that can't be `null` / `undefined`: the object is read
+        // as it is, with nothing to short-circuit (an `any`, or a typed `T | undefined`, can).
+        let object_optional = object_optional
+            && self.trial_type(object).is_some_and(|t| {
+                self.cx.dynamic(t).is_some() || self.cx.ty.nothing_of(t).is_some()
+            });
         self.call_on(callee, object, args, (object_optional, optional), span)
     }
 
@@ -97,9 +108,12 @@ impl FnCx<'_, '_> {
         }
         let ot = self.trial_type(object)?;
         let dynamic_object = self.cx.dynamic(ot).is_some();
-        if object_optional && !dynamic_object {
-            return None;
-        }
+        // `r?.t?.(x)` on a typed `T | undefined`: the member of `T` (`call_on` reads it as
+        // `r!.t` once `r` is not `null` / `undefined`).
+        let ot = match object_optional && !dynamic_object {
+            true => self.cx.ty.core(ot).unwrap_or(ot),
+            false => ot,
+        };
         let ct = match (&callee.kind, dynamic_object) {
             // `o.m?.(x)` on an `any`: its member is an `any`; `o.m(x)` is the slot call.
             (ast::ExprKind::Member { .. }, true) => return optional.then_some(&**object),
@@ -202,7 +216,14 @@ impl FnCx<'_, '_> {
             let Some(any) = lw.any_ty() else {
                 return lw.error_expr(span);
             };
-            lw.undefined_if_nullish(o, any, span, |lw| build(lw, o))
+            // A typed `T | undefined` is read as the `T` it holds once it is not `null` /
+            // `undefined` (`r?.t?.(x)`: `r!.t`, with `r!` as `this`).
+            let typed = lw.trial_type(o).is_some_and(|t| lw.cx.dynamic(t).is_none());
+            let held = match typed {
+                true => synth(ast::ExprKind::NonNull(Box::new(o.clone())), o.span),
+                false => o.clone(),
+            };
+            lw.undefined_if_nullish(o, any, span, |lw| build(lw, &held))
         })
     }
 

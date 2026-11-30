@@ -124,6 +124,23 @@ pub(crate) fn value_entry(cx: &mut Ctx, def: DefId) -> DefId {
     entry
 }
 
+/// [`value_entry`] for a table made after the errors are inferred (`throws::infer`): the methods
+/// `any` calls by name (`any::dyn_members`). The entry made now gets what its call throws, with
+/// the inferred errors (#4113): its body is checked no more, so it would otherwise throw nothing
+/// to lowering, and the error of a method that hands back its receiver would have no way out.
+pub(crate) fn late_value_entry(cx: &mut Ctx, def: DefId) -> DefId {
+    let entry = value_entry(cx, def);
+    if entry != def {
+        let srcs = cx.fn_info(entry).throw_srcs.clone();
+        let t = crate::throws::srcs_final(cx, &srcs);
+        cx.fn_info_mut(entry).throws = t;
+        if let Some(Def::Fn(f)) = cx.defs[entry.0 as usize].as_mut() {
+            f.throws = t;
+        }
+    }
+    entry
+}
+
 /// Makes synthesized method `entry`, whose body is `return callee(this, p1, …);` with a callee
 /// that hands back its receiver, `callee(this, p1, …); return this;`: the call returns nothing
 /// and the entry returns `this` (as the declared result's class). Each argument is passed as the callee

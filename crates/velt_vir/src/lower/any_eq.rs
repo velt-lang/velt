@@ -158,6 +158,8 @@ impl FnLower<'_, '_> {
                 let p = self.deref_param(data, ty);
                 self.hash_value(&p, ty)
             }
+            // A bigint: its value, agreeing with `AnySame` (any.rs, bigint_eq.rs).
+            _ if self.is_bigint(ty) => self.bigint_hash(&Place::local(data), ty),
             // An object: its pointer (a class object, a counted box, or the `any`'s own box).
             _ if self.cx.is_class(ty) || self.cx.boxed(ty) || self.cx.is_object(ty) => {
                 let x = self.cast_to(Operand::Copy(Place::local(data)), Ty::Ptr, Ty::U64);
@@ -303,6 +305,20 @@ impl FnLower<'_, '_> {
         let (objs_bb, not_objs_bb) = (self.new_block(), self.new_block());
         self.branch(objs, objs_bb, not_objs_bb);
         self.switch_to(objs_bb);
+        // A bigint (an object here) `==` an object: the object's `ToPrimitive`, compared with
+        // the bigint by value (`2n == [2]`, `anyLooseEq`).
+        if let Some(big) = (loose && objects)
+            .then(|| self.either_bigint(&xa, &xb))
+            .flatten()
+        {
+            let (big_bb, plain_bb) = (self.new_block(), self.new_block());
+            self.branch(big, big_bb, plain_bb);
+            self.switch_to(big_bb);
+            let (pa, pb) = (self.any_from_parts(&da, &xa), self.any_from_parts(&db, &xb));
+            let r = self.any_loose_object(&pa, &pb);
+            set(self, r);
+            self.switch_to(plain_bb);
+        }
         if self.cx.boxing.any_promise_types {
             // Two promise types (a cast's and the promise it converts, any_promise_cast.rs):
             // the promises each holder stands for (`velt_rt_fut_id`).

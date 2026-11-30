@@ -77,6 +77,14 @@ impl FnLower<'_, '_> {
             Ty::Unit => Place::local(self.temp(Ty::U8)),
             _ => Place::local(self.copy_to_temp(err, vt)),
         };
+        // A frozen write's error: the report is out of line (frozen_mark.rs `frozen_fault`).
+        if self.uncaught_glue {
+            let at = self.addr(p);
+            let f = self
+                .cx
+                .func(super::Work::Glue(super::glue::Glue::Uncaught, from));
+            return self.call(vir::Callee::Func(f), vec![at], None, true);
+        }
         self.report_uncaught(&p, from);
         if vt != Ty::Unit {
             self.drop_glue(p, from);

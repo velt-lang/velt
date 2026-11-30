@@ -34,6 +34,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 self.store(proj(dst, Proj::Field(*field)), v);
             }
         }
+        // The async context's frame (context.rs): the current one, or the empty context for a
+        // task that may run on another thread (a spawn transfers its arguments), where the
+        // frame's plain count could not go.
+        if let (Some(field), Some(ty)) = (info.ctx, self.cx.context_frame_ty()) {
+            let v = self.context_capture(ty, self.transfer_args);
+            self.store(proj(dst, Proj::Field(field)), v);
+        }
     }
 
     /// The boxed constructor of async function `def<targs>` (see module docs).

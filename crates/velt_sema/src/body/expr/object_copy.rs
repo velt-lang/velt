@@ -399,6 +399,9 @@ fn boxes_shared(cx: &mut crate::ctx::Ctx, t: TyId, depth: u32) -> bool {
     match cx.ty.kind(t) {
         TyKind::Tuple(_) => false,
         TyKind::Adt(d, _) => match cx.adt(*d) {
+            // An object literal type is held by reference as a class instance is (`const u:
+            // unknown = o.inner` sees a later `o.inner.deep = …`, #3992).
+            Some(a) if a.kind == crate::hir::AdtKind::Anon => true,
             Some(a) => a.kind == crate::hir::AdtKind::Class,
             // A union (an enum of members): each member.
             None => match cx.union_members(t) {
