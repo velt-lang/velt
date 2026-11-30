@@ -161,6 +161,10 @@ pub(crate) enum Glue {
     /// `(desc)`, never returning: the `TypeError` of a value that is not a number, for
     /// `AnyNumericOrError` (any_number.rs).
     AnyNumberError,
+    /// `(err: ptr)`, never returning: Node's uncaught report of the owned error of type `ty` at
+    /// `err`, then the process's end with 1: one copy per error type for the frozen writes
+    /// outside a `catch` that takes their error (frozen_mark.rs `frozen_fault`).
+    Uncaught,
     /// `(data, desc, out)`: as `AnyNumericOrError`, for a write through `any`: a number the
     /// integer type can't hold stops too (any_number.rs).
     AnyNumericExact,
@@ -251,6 +255,7 @@ impl Glue {
             Glue::AnyNumeric => "anynumeric",
             Glue::AnyNumericOrError => "anynumericorerror",
             Glue::AnyNumberError => "anynumbererror",
+            Glue::Uncaught => "uncaught",
             Glue::AnyNumericExact => "anynumericexact",
             Glue::AnyUnbox => "anyunbox",
             Glue::JsText => "jstext",
@@ -314,7 +319,7 @@ impl Glue {
             Glue::AnyNumericOrError | Glue::AnyNumericExact | Glue::AnyUnbox => {
                 (vec![Ptr, Ptr, Ptr], Unit)
             }
-            Glue::AnyNumberError => (vec![Ptr], Unit),
+            Glue::AnyNumberError | Glue::Uncaught => (vec![Ptr], Unit),
             Glue::JsText => (vec![Ptr, Ptr], Unit),
         }
     }
@@ -396,6 +401,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::Exact)
             }
             Glue::AnyNumberError => lw.any_type_error(a(0), ty),
+            Glue::Uncaught => lw.uncaught_body(args[0], ty),
             Glue::AnyUnbox => lw.any_unbox_body(args[0], args[1], args[2], ty),
             Glue::JsText => lw.js_text_body(args[0], a(1), ty),
             Glue::ViewDrop => lw.view_drop_body(args[0], ty),

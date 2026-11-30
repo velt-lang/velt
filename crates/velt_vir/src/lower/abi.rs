@@ -100,6 +100,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             finally_left: vec![],
             held_targets: vec![],
             user_body: false,
+            uncaught_glue: false,
             record_fill: 0,
             pads: Default::default(),
         };

@@ -704,6 +704,8 @@ struct FnLower<'c, 'h> {
     held_targets: Vec<(usize, Operand)>,
     /// The body of a function of a user module (not the standard library's).
     user_body: bool,
+    /// An uncaught error is reported by a call of `Glue::Uncaught` (frozen_mark.rs).
+    uncaught_glue: bool,
     /// How many objects are being built from a record's or object's members around this
     /// conversion (`any_record_fill`, `any_object_fill`): a member is filled the same way up to
     /// `any_record::FILL_DEPTH` deep, so a type that contains itself ends.
