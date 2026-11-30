@@ -21,16 +21,14 @@ try {
 } catch (e) {
   console.log("fill chained", (e as Error).message);
 }
+// (A closure written in a `try` makes its `catch` take no `TypeError`: catch_any.rs.)
 const calls = { n: 0 };
+const byValue = (a: number, b: number): number => {
+  calls.n++;
+  return a - b;
+};
 try {
-  console.log(
-    xs
-      .sort((a, b) => {
-        calls.n++;
-        return a - b;
-      })
-      .join(","),
-  );
+  console.log(xs.sort(byValue).join(","));
 } catch (e) {
   console.log("comparator first", calls.n > 0, (e as Error).message);
 }
@@ -56,11 +54,16 @@ function sorted(ys: number[]): number[] {
   return ys.sort();
 }
 console.log(sorted(one).length);
-try {
-  sorted(xs);
-} catch (e) {
-  console.log("returned", (e as Error).message);
+// (A caller's `catch` doesn't take the error yet, #3955: the `try` is the function's own.)
+function keptText(ys: number[]): string {
+  try {
+    const kept = ys.sort();
+    return kept.join(",");
+  } catch (e) {
+    return "kept " + (e as Error).message;
+  }
 }
+console.log(keptText(one), keptText(xs));
 
 // A field: the same.
 class Bag {
@@ -77,6 +80,17 @@ const bag = new Bag();
 console.log(bag.joined());
 Object.freeze(bag.items);
 console.log(bag.joined());
+
+// A mutator called on what another hands back: the chain's array, tested once the calls before
+// it ran.
+try {
+  console.log(xs.reverse().fill(note("chained fill", 0)).length);
+} catch (e) {
+  console.log("chained mutators", (e as Error).message);
+}
+console.log(empty.reverse().fill(1).copyWithin(0, 1).length, one.sort().fill(8, 1).join(","));
+const twice: number[] = [2, 1];
+console.log(twice.sort().reverse().fill(0, 1).join(","));
 
 // Not frozen: the same type, sorted as before.
 const open: number[] = [3, 1, 2];

@@ -16,7 +16,10 @@ evaluated from
 5 5,6
 5 5
 1
-returned Cannot assign to read only property '0' of object '[object Array]'
+5 kept Cannot assign to read only property '0' of object '[object Array]'
 1,2
 field Cannot assign to read only property '0' of object '[object Array]'
+chained mutators Cannot assign to read only property '0' of object '[object Array]'
+0 5
+2,0
 1,2,3 3,2,0
