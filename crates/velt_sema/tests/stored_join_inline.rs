@@ -29,6 +29,13 @@ async function f(x: i64): Promise<i64> throws Failed {
   await Promise.resolve(0);
   return x;
 }
+class Conn {
+  async [Symbol.asyncDispose](): Promise<void> {}
+}
+async function u(x: i64): Promise<i64> {
+  await using c = new Conn();
+  return x;
+}
 ";
 
 #[test]
@@ -44,9 +51,11 @@ async function main() {{
     const ts = [g(i), g(i)];
     await Promise.all(ts);
   }}
+  const neg = [g(-1), g(2)];
+  await Promise.all(neg);
 }}"
     );
-    assert_eq!(literal_joins(&src, "main"), vec![true, true]);
+    assert_eq!(literal_joins(&src, "main"), vec![true, true, true]);
 }
 
 #[test]
@@ -64,11 +73,13 @@ async function main() {{
   const d = [g(1), g(2)];
   console.log(\"between\");
   await Promise.all(d);
+  const e = [u(1), u(2)];
+  await Promise.all(e);
 }}"
     );
     assert_eq!(
         literal_joins(&src, "main"),
-        vec![false, false, false, false]
+        vec![false, false, false, false, false]
     );
 }
 

@@ -71,6 +71,20 @@ impl FnLower<'_, '_> {
                 d
             })
             .collect();
+        // Where each heap child that can reject threw, saved right after the poll that ended it:
+        // a rejection reports its own throw, not the `await` (Node's stack points there), even
+        // when a later child threw meanwhile.
+        let locs: Vec<Option<Local>> = children
+            .iter()
+            .map(|c| match (c, err, self.cx.locs.is_some()) {
+                (Child::Heap(_), Some(_), true) => {
+                    let l = self.temp(Ty::Ptr);
+                    self.assign(Place::local(l), Rvalue::Use(cint(0, Ty::Ptr)));
+                    Some(l)
+                }
+                _ => None,
+            })
+            .collect();
         // Set during the first pass, which runs every child up to its first suspension (the
         // calls of the array literal, in JS) before a rejection is taken.
         let first = err.map(|_| {
@@ -87,12 +101,13 @@ impl FnLower<'_, '_> {
         let child_cx = self.child_cx();
         let mut all_done = Self::cbool(true);
         for (i, (c, &d)) in children.iter().zip(&done).enumerate() {
-            self.poll_unless_done(c, d, &child_cx, &drop_children);
+            let save = locs[i].zip(err).map(|(l, e)| (l, self.result_of(elem, e)));
+            self.poll_unless_done(c, d, &child_cx, &drop_children, save);
             if let (Some(e), Some(f)) = (err, first) {
                 let (check, next) = (self.new_block(), self.new_block());
                 self.branch(Operand::Copy(Place::local(f)), next, check);
                 self.switch_to(check);
-                self.reject_if_err(i, &children, &done, elem, e);
+                self.reject_if_err(i, &children, &done, elem, e, locs[i]);
                 self.goto(next);
                 self.switch_to(next);
             }
@@ -104,8 +119,8 @@ impl FnLower<'_, '_> {
             self.branch(Operand::Copy(Place::local(f)), check, next);
             self.switch_to(check);
             self.assign(Place::local(f), Rvalue::Use(Self::cbool(false)));
-            for i in 0..children.len() {
-                self.reject_if_err(i, &children, &done, elem, e);
+            for (i, &loc) in locs.iter().enumerate() {
+                self.reject_if_err(i, &children, &done, elem, e, loc);
             }
             self.goto(next);
             self.switch_to(next);
@@ -132,6 +147,7 @@ impl FnLower<'_, '_> {
         done: &[Local],
         elem: TyId,
         err: TyId,
+        loc: Option<Local>,
     ) {
         let c = &children[i];
         let Child::Heap(f) = c else { return };
@@ -162,7 +178,14 @@ impl FnLower<'_, '_> {
             &proj(&Place::local(own), Proj::Cast(ev)),
             Proj::Field(1),
         ));
-        self.record_throw_loc();
+        match loc {
+            // The child's own throw; the `await` when it recorded none (the standard library's).
+            Some(l) => {
+                self.call_rt(Rt::SetThrowLoc, vec![Operand::Copy(Place::local(l))], None);
+                self.fill_throw_loc();
+            }
+            None => self.record_throw_loc(),
+        }
         self.route_error(e, err);
         self.switch_to(next);
     }
@@ -251,7 +274,16 @@ impl FnLower<'_, '_> {
         self.addr(Place::local(copy))
     }
 
-    fn poll_unless_done(&mut self, c: &Child, done: Local, cx: &Operand, drop_children: &Awaited) {
+    /// `save`: where to keep the location of the child's throw when this poll ends it with an
+    /// `Err` (its result type).
+    fn poll_unless_done(
+        &mut self,
+        c: &Child,
+        done: Local,
+        cx: &Operand,
+        drop_children: &Awaited,
+        save: Option<(Local, Ty)>,
+    ) {
         let (poll_bb, next) = (self.new_block(), self.new_block());
         self.branch(Operand::Copy(Place::local(done)), next, poll_bb);
         self.switch_to(poll_bb);
@@ -270,8 +302,26 @@ impl FnLower<'_, '_> {
         });
         let ready = Rvalue::Binary(BinOp::Ne, Operand::Copy(Place::local(r)), cint(0, Ty::U32));
         self.assign(Place::local(done), ready);
+        if let Some((loc, rv)) = save {
+            let (check, save_bb) = (self.new_block(), self.new_block());
+            self.branch(Operand::Copy(Place::local(done)), check, next);
+            self.switch_to(check);
+            let res = self.child_result(c, rv);
+            let tag = Operand::Copy(proj(&res, Proj::Field(0)));
+            let is_err =
+                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, tag, cint(0, Ty::U8)));
+            self.branch(is_err, save_bb, next);
+            self.switch_to(save_bb);
+            self.call_rt(Rt::ThrowLoc, vec![], Some(Place::local(loc)));
+        }
         self.goto(next);
         self.switch_to(next);
+    }
+
+    /// The VIR type of a child's `Result<elem, err>` slot.
+    fn result_of(&mut self, elem: TyId, err: TyId) -> Ty {
+        let rty = self.cx.intern(velt_sema::hir::TyKind::Result(elem, err));
+        self.cx.ty(rty)
     }
 
     /// Where child `c`'s result lives once it is done (state offset 0, or heap future `+16`).

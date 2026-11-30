@@ -9,9 +9,10 @@
 //! `await` of a settled promise doesn't suspend it there, where Node runs the next call first).
 //! The two agree when each child runs to its end in one go and evaluating an element can't
 //! observe or change what an earlier child did, and can't throw:
-//! - every element is a direct call of an async function with no `await` in its body (it runs to
-//!   its end when called), whose arguments are literals and locals (no call, member read or
-//!   arithmetic, which could read what a child wrote or throw);
+//! - every element is a direct call of an async function with no `await` in its body (nor
+//!   `for await` or `await using`: it runs to its end when called), whose arguments are literals
+//!   (also negative numbers) and locals (no call, member read or arithmetic, which could read
+//!   what a child wrote or throw);
 //! - the function has no closure, which could see the locals change or let a child reach them;
 //! - the array is used once, by the `await Promise.all(ps)` that starts the next statement
 //!   (`const rs = await …`, `await …;`, `return await …`), so its identity never shows and
@@ -112,9 +113,7 @@ impl Pass<'_, '_> {
         info.is_async
             && !info.is_async_gen
             && matches!(info.source, Some(FnSource::Decl(f)) if !awaits(&f.body))
-            && args
-                .iter()
-                .all(|a| matches!(a.kind, E::Lit(_) | E::Local(..)))
+            && args.iter().all(plain_arg)
     }
 }
 
@@ -152,12 +151,29 @@ impl VisitMut for Pass<'_, '_> {
     }
 }
 
-/// Does body `b` have an `await` (also `for await`, and one in a function it holds)?
+/// A literal (also a negative number), or a local: an argument whose evaluation can't throw or
+/// read what a child wrote.
+fn plain_arg(a: &Expr) -> bool {
+    match &a.kind {
+        E::Lit(_) | E::Local(..) => true,
+        E::Unary {
+            op: hir::UnOp::Neg,
+            expr,
+        } => matches!(expr.kind, E::Lit(_)),
+        _ => false,
+    }
+}
+
+/// Does body `b` have an `await` (also `for await`, `await using`, whose disposal is awaited at
+/// the end of its block, and one in a function it holds)?
 fn awaits(b: &ast::Block) -> bool {
     struct Awaits(bool);
     impl<'a> Visit<'a> for Awaits {
         fn stmt(&mut self, s: &'a ast::Stmt) {
             self.0 |= matches!(s.kind, ast::StmtKind::ForOf { is_await: true, .. });
+        }
+        fn var_decl(&mut self, v: &'a ast::VarDecl) {
+            self.0 |= v.kind == ast::VarKind::AwaitUsing;
         }
         fn expr(&mut self, e: &'a ast::Expr) {
             self.0 |= matches!(e.kind, ast::ExprKind::Await(_));
