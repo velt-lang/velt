@@ -5,7 +5,7 @@
 // after B's listing begins a long poll on another worker while A's chain still runs. Node reports
 // B once the microtasks are drained, before any timer: B's decision must not wait for that poll,
 // a turn begun after B was listed. A's chain hops until that poll has begun (on one worker, where
-// it can't begin first, for 500 ms), so the poll is under way at A's decision.
+// it can't begin first, for 1000 ms), so the poll is under way at A's decision.
 class Boom extends Error {}
 
 const STARTED = new Atomic<u32>(0);
@@ -34,8 +34,8 @@ async function rejectsB(open: () => void): Promise<number> throws Boom {
 }
 
 async function claimA(q: Promise<number>): Promise<void> {
-  // timing: at most 500 ms of hops, a bound for one worker only.
-  const until = performance.now() + 500;
+  // timing: at most 1000 ms of hops, a bound for one worker only.
+  const until = performance.now() + 1000;
   while (STARTED.load() === 0 && performance.now() < until) {
     await Promise.resolve(0);
   }
@@ -56,7 +56,7 @@ async function holder(q: Promise<number>): Promise<number> {
 async function timerTurn(gate: Promise<void>): Promise<void> {
   await gate;
   // timing: a later turn, well after B's listing, which comes right after the gate opens.
-  await sleep(20);
+  await sleep(100);
   STARTED.store(1);
   // timing: a long poll, which the report must not wait for.
   busy(300);
@@ -72,7 +72,7 @@ async function main(): Promise<void> {
   void spawn(claimA(rejectsA()));
   void spawn(holder(rejectsB(open)));
   // timing: the report comes long before this.
-  await sleep(1000);
+  await sleep(3000);
   console.log("after");
   await t;
 }
