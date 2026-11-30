@@ -554,5 +554,4 @@ mod tests {
         let c = unsafe { Box::from_raw(c as *mut Cell) };
         assert_eq!(c.value, [2000, 2000]);
     }
-
 }
