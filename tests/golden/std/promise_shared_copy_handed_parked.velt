@@ -1,0 +1,140 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// A shared promise of a task that waits for good, with copies of it handed to other tasks whose
+// roots await them for good, while the task keeps the original (#4153, part 1): each copy's proxy,
+// a promise of the task waiting in the hub, gives the other task's waker back once the hub's node
+// is listed as one nothing but its holders can reach (sched_share_listed.velt `handedWaiting`), so
+// every task is found parked for ever and freed. Copies that are claimed, only held, or handed
+// before the first sleep behave as before.
+// timing: the sleeps order each promise's first suspension, the hand-overs and the awaits,
+// which is what is tested.
+function never(): Promise<number> {
+  return new Promise<number>((_res) => {});
+}
+
+async function one(p: Promise<number>): Promise<number> {
+  return await p;
+}
+
+async function two(q: Promise<number>): Promise<number> {
+  return await one(q);
+}
+
+async function lateOne(q: Promise<number>): Promise<number> {
+  // timing: the copy is awaited after its proxy waits in the hub, which is what is tested.
+  await sleep(3);
+  return await q;
+}
+
+async function hold(q: Promise<number>): Promise<number> {
+  // timing: the copy is held for a while, then dropped unawaited.
+  await sleep(2);
+  return 0;
+}
+
+async function later(): Promise<number> {
+  // timing: the promise settles after the copy was handed over.
+  await sleep(5);
+  return 7;
+}
+
+let got = 0;
+
+async function take(q: Promise<number>): Promise<number> {
+  const v = await q;
+  got += v;
+  return 0;
+}
+
+async function awaits(): Promise<number> {
+  const p = one(never());
+  await sleep(1);
+  const q = p;
+  void spawn(one(q));
+  return await p;
+}
+
+async function twoKept(): Promise<number> {
+  const p = one(never());
+  await sleep(1);
+  const q = p;
+  const r = p;
+  void spawn(one(q));
+  void spawn(one(r));
+  return await p;
+}
+
+async function nested(): Promise<number> {
+  const p = one(never());
+  await sleep(1);
+  const q = p;
+  void spawn(two(q));
+  return await p;
+}
+
+async function lateWait(): Promise<number> {
+  const p = one(never());
+  await sleep(1);
+  const q = p;
+  void spawn(lateOne(q));
+  return await p;
+}
+
+async function holds(): Promise<number> {
+  const p = one(never());
+  await sleep(1);
+  const q = p;
+  void spawn(hold(q));
+  return await p;
+}
+
+async function claimed(): Promise<number> {
+  const p = one(later());
+  await sleep(1);
+  const q = p;
+  void spawn(take(q));
+  return await p;
+}
+
+async function giver(q: Promise<number>): Promise<number> {
+  // timing: a promise of the task hands the copy over after the task's root awaits the promise.
+  await sleep(2);
+  void spawn(one(q));
+  return 0;
+}
+
+async function viaGiver(): Promise<number> {
+  const p = one(never());
+  await sleep(1);
+  const q = p;
+  void giver(q);
+  return await p;
+}
+
+async function listLate(): Promise<number> {
+  const p = one(never());
+  await sleep(1);
+  const q = p;
+  void spawn(one(q));
+  // timing: the task's root awaits the promise only after the copy's task awaits it.
+  await sleep(2);
+  return await p;
+}
+
+async function main(): Promise<void> {
+  for (let i = 0; i < 5; i++) {
+    void spawn(awaits());
+    void spawn(twoKept());
+    void spawn(nested());
+    void spawn(lateWait());
+    void spawn(holds());
+    void spawn(claimed());
+    void spawn(viaGiver());
+    void spawn(listLate());
+  }
+  // timing: main waits until every task got as far as it can.
+  await sleep(200);
+  console.log("got", got);
+}
+
+await main();
