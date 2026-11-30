@@ -39,6 +39,28 @@ export function keep(flags: usize, slot: usize, at: usize): void {
   m.or32(flags, LOC);
 }
 
+/**
+ * A spawned task that can reject finished on this thread with the result at `slot`: when it is
+ * an error, the word at `at` keeps this thread's location (0: none), which nothing else reads
+ * then (sched_task.velt `T_TRANSFER`, #4128).
+ */
+export function keepTask(slot: usize, at: usize): void {
+  if ((m.ld32(slot) & 0xff) !== 0) {
+    m.st(at, current());
+  }
+}
+
+/**
+ * The result at `slot` of a task `keepTask` saw end is claimed or reported on this thread: an
+ * error's location, kept at `at`, becomes this thread's, none included, so no location of an
+ * earlier throw on this thread stands in for it.
+ */
+export function claimTask(slot: usize, at: usize): void {
+  if ((m.ld32(slot) & 0xff) !== 0) {
+    restore(m.ld(at));
+  }
+}
+
 /** The location the node with flags `fl` keeps at `at` becomes this thread's (if it has one). */
 @inline("always")
 export function claim(fl: u32, at: usize): void {
