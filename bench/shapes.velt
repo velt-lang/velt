@@ -39,8 +39,7 @@ function main() {
     shapes.push(make(i));
   }
   let total = 0.0;
-  // An integer count, as the Rust program's `i64` (a `number` would be a float add per shape).
-  let empties: i64 = 0;
+  let empties = 0;
   for (let pass = 0; pass < 40; pass++) {
     for (const s of shapes) {
       total += area(s);
