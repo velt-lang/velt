@@ -118,9 +118,9 @@ macro_rules! with_any_hooks {
             class_object => lang_hooks_class_object, "classObject", sig((&string, &string) -> FnRest(([ClassMarker(string)]) -> any)), lowered;
             /// `class_object` of a class with static fields or accessors.
             class_object_statics => lang_hooks_class_object, "classObjectStatics", sig((&string, &string) -> FnRest(([ClassMarker(bool)]) -> any)), lowered;
-            /// A call of a class object through `any`: Node's `TypeError` (`velt_vir` `any_not_fn.rs`).
             /// `name` of a class object (`k.name` with `k = x.constructor`): Node's, from the text it prints.
             class_object_name => lang_hooks_class_object, "classObjectName", sig((&string) -> string), lowered, constructs(Dynamic);
+            /// A call of a class object through `any`: Node's `TypeError` (`velt_vir` `any_not_fn.rs`).
             class_call_error => lang_hooks_class_object, "classCallError", sig((&any) -> void throws TypeError), lowered;
             /// `v.constructor` of an `any` holding no class instance (`velt_sema` `ctor_objects.rs`).
             any_ctor => lang_hooks_class_object, "anyCtor", sig((&any, move any, move any, move any, move any, move any, move any) -> any);

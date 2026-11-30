@@ -1,0 +1,22 @@
+// `x.constructor` read as a value where x may hold an instance of a class declared in a
+// function (its own class, or a subclass of its type): JavaScript makes another class each time
+// the declaration runs, which one value can't stand for, so it is an error (#926), not a stop at
+// run time. `x.constructor.name` works (class_ctor_name).
+class A {
+  a = 1;
+}
+function local5(): string {
+  class Loc5 {
+    z = 1;
+  }
+  const x = new Loc5();
+  return typeof x.constructor;
+}
+function local2(): string {
+  class Loc2 extends A {}
+  const x: A = new Loc2();
+  const k = x.constructor;
+  return k.name;
+}
+console.log(local5());
+console.log(local2());

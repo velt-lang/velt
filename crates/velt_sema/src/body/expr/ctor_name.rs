@@ -10,7 +10,7 @@
 //! name as a constant, as an array gives `"Array"`. `x.constructor` of these is the class's
 //! object (`ctor_objects.rs`), as `(x as object).constructor`.
 
-use velt_common::Span;
+use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::setters::synth;
@@ -205,6 +205,23 @@ impl FnCx<'_, '_> {
         if matches!(self.typed_receiver(object), Receiver::Other) {
             return None;
         }
+        // The object of a class declared in a function: JavaScript makes another class each
+        // time its declaration runs, which no one value stands for (as `ctor_objects.rs`).
+        if let Some(c) = self
+            .peek_ty(strip(object))
+            .and_then(|t| self.local_class_held(t, 0))
+        {
+            let name = self.cx.adt(c).map_or(String::new(), |a| a.name.clone());
+            self.cx.error(
+                Diagnostic::error(
+                    format!("`constructor` of a value that may hold an instance of class `{name}`, declared in a function or a block, can't be read as a value yet"),
+                    span,
+                )
+                .with_note("JavaScript makes another class each time its declaration runs, which one value can't stand for (#926)")
+                .with_note("declare the class at the top level of the module, or read `constructor.name`"),
+            );
+            return Some(self.error_expr(span));
+        }
         let s = self.expr(&as_object_expr(object), None, Want::Borrow);
         if self.cx.ty.is_bottom(s.ty) {
             return Some(self.error_expr(span));
@@ -286,6 +303,53 @@ impl FnCx<'_, '_> {
     }
 
     /// Does a class extend class `c`?
+    /// A class declared in a function (`declared_in_fn`) of which a value of type `t` may hold
+    /// an instance: its class or one below it, a union member's, an interface's implementation's.
+    fn local_class_held(&mut self, t: TyId, depth: u32) -> Option<DefId> {
+        if depth > 8 {
+            return None;
+        }
+        if let Some(u) = self.union_bound(t) {
+            return self.local_class_held(u, depth + 1);
+        }
+        let t = self.class_bound(t).unwrap_or(t);
+        let classes: Vec<DefId> = match (self.cx.class_of(t), self.cx.ty.kind(t).clone()) {
+            (Some((c, _)), _) => vec![c],
+            (None, hir::TyKind::Dyn(i, _)) => (self.cx.impls.iter())
+                .filter(|m| m.iface == i)
+                .filter_map(|m| self.cx.class_of(m.ty).map(|(c, _)| c))
+                .collect(),
+            _ => {
+                let members = self.cx.union_members(t).unwrap_or_default();
+                return members
+                    .into_iter()
+                    .find_map(|m| self.local_class_held(m, depth + 1));
+            }
+        };
+        let n = self.cx.info.len() as u32;
+        (0..n).map(DefId).find(|&d| {
+            self.declared_in_fn(d) && classes.iter().any(|&c| self.class_at_or_below(d, c))
+        })
+    }
+
+    /// Is class `d` class `c` or a class below it?
+    fn class_at_or_below(&self, d: DefId, c: DefId) -> bool {
+        let mut at = Some(d);
+        for _ in 0..64 {
+            let Some(x) = at else {
+                return false;
+            };
+            if x == c {
+                return true;
+            }
+            at = (self.cx.adt(x))
+                .and_then(|a| a.base)
+                .and_then(|b| self.cx.class_of(b))
+                .map(|(b, _)| b);
+        }
+        false
+    }
+
     fn extended(&self, c: DefId) -> bool {
         (0..self.cx.info.len() as u32).map(DefId).any(|d| {
             self.cx

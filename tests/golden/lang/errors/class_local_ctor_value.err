@@ -1,0 +1,2 @@
+class_local_ctor_value.velt:13:17: error: `constructor` of a value that may hold an instance of class `Loc5`, declared in a function or a block, can't be read as a value yet
+class_local_ctor_value.velt:18:13: error: `constructor` of a value that may hold an instance of class `Loc2`, declared in a function or a block, can't be read as a value yet

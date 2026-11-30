@@ -6,4 +6,5 @@ class K {
 }
 const ak: any = K as any;
 console.log("before");
-console.log(ak.name, ak.length);
+console.log(ak.name);
+console.log(ak.length);
