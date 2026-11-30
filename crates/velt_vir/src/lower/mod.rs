@@ -181,6 +181,7 @@ mod replaceable;
 mod rest_tuple_params;
 mod ret_abi;
 mod rt;
+mod rw_calls;
 mod same;
 mod sequence;
 mod shape;

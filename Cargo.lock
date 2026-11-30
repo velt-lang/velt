@@ -1575,7 +1575,6 @@ dependencies = [
  "cc",
  "libc",
  "libmimalloc-sys",
- "lock_api",
  "mimalloc",
  "parking_lot",
  "velt_text",

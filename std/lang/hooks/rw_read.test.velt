@@ -172,6 +172,16 @@ async function reader(p: usize, rounds: i64, pauses: i64): Promise<i64> {
   return torn;
 }
 
+/** Holds a read of `p` (`held` 1 once it does) until `done` is 1 (or 15 s). */
+async function holder(p: usize, held: usize, done: usize): Promise<i64> {
+  const how = rwRead(p, 0);
+  st(held, 1);
+  const start = performance.now();
+  while (ld(done) === 0 && performance.now() - start < 15000) {}
+  rwReadUnlock(p, how);
+  return 0;
+}
+
 /** 2 writers and 6 readers: the torn pairs they saw, the writes made, the lock word left. */
 async function contend(rounds: i64, pauses: i64): Promise<string> {
   const p = lock();
@@ -196,19 +206,24 @@ describe("threads that contend", () => {
   });
 
   it("let a writer revoke the bias once a biased reader is done", async () => {
-    if (workerCount() < 2) {
+    // A task of its own holds the read (no task starts inside a `read`), the writer another.
+    if (workerCount() < 3) {
       return;
     }
     const p = lock();
-    const how = rwRead(p, 0);
-    const w = spawn(writer(p, 1, 0));
-    // Until the writer revokes (or 5 s): it then waits for this thread's slot.
+    const held = word(0);
+    const done = word(0);
+    const r = spawn(holder(p, held, done));
     const start = performance.now();
-    while (ld(p + W_STATE) === 0 && performance.now() - start < 5000) {}
+    while (ld(held) === 0 && performance.now() - start < 5000) {}
+    const w = spawn(writer(p, 1, 0));
+    // Until the writer revokes (or 5 s): it then waits for the holder's slot.
+    while (ld(p + W_STATE) === 0 && performance.now() - start < 10000) {}
     const until = performance.now();
     while (performance.now() - until < 20) {}
     expect(ld(p + WORDS * 8)).toBe(0);
-    rwReadUnlock(p, how);
+    st(done, 1);
+    expect(await r).toBe(0);
     expect(await w).toBe(0);
     expect(ld(p + WORDS * 8)).toBe(1);
   });
