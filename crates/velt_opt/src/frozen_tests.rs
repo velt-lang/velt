@@ -154,24 +154,31 @@ pub(crate) fn term_keeps(keeps: &[bool], t: &Terminator) -> bool {
 pub(crate) fn find_tests(func: &Function) -> Vec<Test> {
     let n = func.locals.len();
     let mut offset_of: Vec<Option<Local>> = vec![None; n];
+    // Per local: its assignments other than `q = ptradd p, -8` of the one `p` (a block that
+    // `append_versions` copied assigns it again, the same way), plus one for the first of those.
     let mut count = vec![0u32; n];
     for block in &func.blocks {
         for stmt in &block.stmts {
             if let Stmt::Assign(place, rv) = stmt {
                 let d = place.local.0 as usize;
-                count[d] += 1;
-                if let (
-                    true,
-                    Rvalue::Binary(
-                        BinOp::PtrAdd,
-                        Operand::Copy(base),
-                        Operand::Const(Const::Int(-8), _),
-                    ),
-                ) = (place.proj.is_empty(), rv)
-                {
-                    if base.proj.is_empty() {
-                        offset_of[d] = Some(base.local);
+                let offset = match (place.proj.is_empty(), rv) {
+                    (
+                        true,
+                        Rvalue::Binary(
+                            BinOp::PtrAdd,
+                            Operand::Copy(base),
+                            Operand::Const(Const::Int(-8), _),
+                        ),
+                    ) if base.proj.is_empty() => Some(base.local),
+                    _ => None,
+                };
+                match (offset, offset_of[d]) {
+                    (Some(b), Some(seen)) if b == seen => {}
+                    (Some(b), None) if count[d] == 0 => {
+                        offset_of[d] = Some(b);
+                        count[d] = 1;
                     }
+                    _ => count[d] += 2,
                 }
             }
         }
@@ -488,6 +495,29 @@ mod tests {
         let mut f = looped(Some(call), false);
         assert!(run(&keeps, &mut f));
         assert!(!reads_in_loop(&f));
+    }
+
+    #[test]
+    fn an_address_assigned_again_the_same_way_still_lets_the_test_out() {
+        // A block `append_versions` copied assigns the test's address again: `q = ptradd p, -8`
+        // twice is still one address of `p`'s count word; another assignment of `q` is not.
+        let (q, p) = (
+            Place::local(Local(3)),
+            Operand::Copy(Place::local(Local(0))),
+        );
+        let offset = |base: Operand| {
+            let minus8 = Operand::Const(Const::Int(-8), Ty::I64);
+            Stmt::Assign(q.clone(), Rvalue::Binary(BinOp::PtrAdd, base, minus8))
+        };
+        let mut f = looped(None, false);
+        f.blocks[0].stmts.push(offset(p.clone()));
+        assert!(run(&[], &mut f));
+        assert!(!reads_in_loop(&f));
+        let mut f = looped(None, false);
+        f.blocks[0]
+            .stmts
+            .push(offset(Operand::Const(Const::Int(64), Ty::Ptr)));
+        assert!(!run(&[], &mut f));
     }
 
     #[test]
