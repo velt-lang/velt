@@ -190,12 +190,38 @@ unsafe function entryAt(at: usize, width: usize): usize {
 }
 
 /**
+ * The bytes before the NUL of the C string at `at`, and the offset of its first "=" (0 when it
+ * has none: an entry whose name would be empty is left out either way), in one pass. Bytes, not
+ * the decoded text: "=" is one byte in UTF-8, and no other character's bytes contain it.
+ *
+ * Unsafe: `at` must point at a NUL-terminated string, kept in place by the lock.
+ */
+unsafe function measure(at: usize): [usize, usize] {
+  let k: usize = 0;
+  let eq: usize = 0;
+  while (true) {
+    // SAFETY: the caller's; `k` stays at or before the NUL.
+    const b = unsafe { addressLoad<u8>(at + k) };
+    if (b === 0) {
+      return [k, eq];
+    }
+    if (b === 61 && eq === 0) {
+      eq = k;
+    }
+    k++;
+  }
+}
+
+/**
  * Every variable as `[name, value, name, value, …]`, in the order of the table at `table` (the
  * address of `environ`'s first entry, read under the lock by `environ`), entries without "=" or
  * with an empty name left out. `width`: the bytes of a pointer (8, or 4 on wasm32).
  */
 export function envPairs(environ: () => usize, width: usize): string[] {
   const out: string[] = [];
+  /** One copy of each entry in turn, reused: an entry costs its two strings only. */
+  let room: usize = 256;
+  let buf = arrayWithCapacity<u8>(room);
   lock();
   const table = environ();
   if (table !== 0) {
@@ -208,11 +234,22 @@ export function envPairs(environ: () => usize, width: usize): string[] {
       }
       // SAFETY: each entry is a NUL-terminated "name=value", in place while the lock is held, at
       // `entry`, which is not 0.
-      const text = unsafe { readCString(ptrFromAddress<u8>(entry)) };
-      const eq = text.indexOf("=");
+      const [n, eq] = unsafe { measure(entry) };
+      if (room < n) {
+        room = 2 * n;
+        buf = arrayWithCapacity<u8>(room);
+      }
+      arraySetLen(buf, n);
+      if (n > 0) {
+        // SAFETY: `buf` holds `n` bytes, the entry's, which stay in place while the lock is held.
+        unsafe {
+          memcpy$env(buf, Ptr.orNull<u8>(entry), n);
+        }
+      }
       if (eq > 0) {
-        out.push(text.slice(0, eq));
-        out.push(text.slice(eq + 1));
+        // Two strings decoded from the one copy: no search of the text, no positions.
+        out.push(buf.utf8Slice(0, eq as i64));
+        out.push(buf.utf8Slice((eq + 1) as i64, n as i64));
       }
       i++;
     }
