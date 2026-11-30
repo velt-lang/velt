@@ -156,22 +156,6 @@ fn short_and_static_strings_are_scanned() {
 }
 
 #[test]
-fn utf16_order_examples() {
-    use std::cmp::Ordering::*;
-    let c = |a: &[u8], b: &[u8]| cmp_utf16(a, b);
-    // U+E000..U+FFFF sort after supplementary characters by code units (node: "～" < "😀" is
-    // false), and a lone low surrogate after a supplementary character ("\uDC00" > "\u{10000}").
-    assert_eq!(c("～".as_bytes(), "😀".as_bytes()), Greater);
-    assert_eq!(c(&enc3(0xDC00), "\u{10000}".as_bytes()), Greater);
-    // A lone high surrogate against a pair starting with it: the shorter is less.
-    assert_eq!(c(&enc3(HI), "😀".as_bytes()), Less);
-    assert_eq!(c(&[&enc3(HI)[..], b"a"].concat(), "😀".as_bytes()), Less);
-    assert_eq!(c(b"abc", b"abd"), Less);
-    assert_eq!(c(b"ab", b"ab"), Equal);
-    assert_eq!(c("é".as_bytes(), b"e"), Greater);
-}
-
-#[test]
 fn remembered_positions_never_outlive_their_buffer() {
     // A string freed and a new one of the same length and unit count, likely at the same
     // address: the position remembered for the first must not be used for the second (#377

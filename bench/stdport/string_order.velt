@@ -1,0 +1,68 @@
+// The order of strings (`<`, `compareTo`), whose Rust the runtime had: 6M comparisons of short
+// ASCII words, long ASCII paths with a common start, Latin and other text that is not ASCII, and
+// emoji against characters at U+E000 and above (where code-unit order is not byte order), then
+// `sort()` of 100,000 strings. The Rust port is the runtime's code as it was.
+const SHORT = [
+  "apple",
+  "apply",
+  "ape",
+  "",
+  "banana",
+  "band",
+  "ban",
+  "cherry",
+  "chess",
+  "date",
+  "z",
+  "Zed",
+];
+const LONG = [
+  "src/components/layout/header/navigation.tsx",
+  "src/components/layout/header/navigator.tsx",
+  "src/components/layout/header/logo.tsx",
+  "src/components/layout/footer/index.tsx",
+  "src/components/layout/footer/index.ts",
+  "src/components/list/virtual/window.tsx",
+  "docs/internals/contracts/async.md",
+  "docs/internals/contracts/strings.md",
+];
+const WIDE = ["résumé", "resume", "москва", "мост", "中文字", "中国", "łódź", "あい"];
+const HIGH = ["😀a", "～", "😀", "a😀", "a～", "\uE000x", "𝒳", "ｚ"];
+
+function next(seed: u64[], n: u64): u64 {
+  seed[0] = seed[0].wrappingMul(6364136223846793005).wrappingAdd(1442695040888963407);
+  return (seed[0] >> 33) % n;
+}
+
+function rounds(words: string[], count: i64): i64 {
+  const seed: u64[] = [2196];
+  const list: string[] = [];
+  for (let k = 0; k < 1024; k++) {
+    list.push(words[next(seed, words.length as u64) as usize]);
+  }
+  let sum: i64 = 0;
+  for (let round: usize = 0; round < (count as usize); round++) {
+    for (let i: usize = 0; i < 1024; i++) {
+      const j = (i * 7 + round) % 1024;
+      sum += list[i].compareTo(list[j]) * 3 + (list[i] < list[j] ? 1 : 0);
+    }
+  }
+  return sum;
+}
+
+function main() {
+  console.log(rounds(SHORT, 732), rounds(LONG, 732), rounds(WIDE, 732), rounds(HIGH, 732));
+  const seed: u64[] = [4711];
+  const list: string[] = [];
+  for (let k = 0; k < 100000; k++) {
+    const part = next(seed, 3);
+    const w = part == 0 ? SHORT : part == 1 ? LONG : WIDE;
+    list.push(w[next(seed, w.length as u64) as usize] + `${next(seed, 5000)}`);
+  }
+  list.sort();
+  let sum: i64 = 0;
+  for (let i: usize = 0; i < list.length; i++) {
+    sum = (sum * 31 + (list[i].length as i64)) % 1000003;
+  }
+  console.log(sum);
+}

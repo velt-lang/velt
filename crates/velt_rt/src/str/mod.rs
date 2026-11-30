@@ -30,7 +30,6 @@ mod heap;
 pub(crate) const MAX_CAPACITY: usize = heap::MAX_CAP;
 mod invariants;
 mod join;
-mod order;
 mod push;
 mod recent;
 pub(crate) use recent::use_epoch;
@@ -45,7 +44,6 @@ pub use abi::*;
 pub use crumbs::BytePos;
 #[cfg(test)]
 pub(crate) use crumbs::STRIDE;
-pub use order::cmp_utf16;
 pub use wtf8::{Summary, Wtf8};
 
 #[cfg(not(target_endian = "little"))]

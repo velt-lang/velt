@@ -428,11 +428,11 @@ pub const STR_EQUALS: &str = velt_common::std_hook!(str_equals);
 /// std's hash of a string key (the same file, the `str_hash` hook), as [`STR_EQUALS`].
 pub const STR_HASH: &str = velt_common::std_hook!(str_hash);
 
+/// std's order of strings (the same file, the `str_compare` hook), as [`STR_EQUALS`].
+pub const STR_COMPARE: &str = velt_common::std_hook!(str_compare);
+
 /// The runtime functions besides the [`MathOp`]s whose effects are not [`Effects::Any`].
-const EFFECTS: [(&str, Effects); 2] = [
-    ("velt_rt_str_cmp", Effects::ReadOnly),
-    ("velt_rt_array_view_cold", Effects::Cold),
-];
+const EFFECTS: [(&str, Effects); 1] = [("velt_rt_array_view_cold", Effects::Cold)];
 
 /// What the runtime function `symbol` may do to memory.
 pub fn effects(symbol: &str) -> Effects {
@@ -563,7 +563,6 @@ mod tests {
         for op in MathOp::ALL {
             assert_eq!(effects(op.symbol()), Effects::None, "{op:?}");
         }
-        assert_eq!(effects("velt_rt_str_cmp"), Effects::ReadOnly);
         assert_eq!(effects("velt_rt_array_view_cold"), Effects::Cold);
         assert_eq!(effects("velt_simd_u8x16_eq"), Effects::ReadOnly);
         assert_eq!(effects("velt_simd_u8x16_load"), Effects::ReadOnly);

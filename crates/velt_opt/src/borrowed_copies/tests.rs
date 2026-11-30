@@ -4,6 +4,7 @@
 use super::*;
 use crate::testkit::builder::*;
 use crate::testkit::validate::assert_valid;
+use velt_vir::math::CHAR_CODE_AT_ENTRY;
 use velt_vir::vir::{AggId, BlockId, Const, FuncId};
 
 /// What runs between the copy and the read of its text (or, for `AfterRead`, between the read
@@ -21,7 +22,8 @@ enum Between {
     UnknownExtern,
     /// A call of a Velt function.
     VeltCall,
-    /// A call of a runtime function that only reads (`velt_rt_str_cmp` of the copy and the source).
+    /// A call of a function that only reads (the entry of `charCodeAt`'s object, handed the
+    /// copy and the source).
     ReadOnlyExtern,
     /// The copy's address stored into the object.
     AddressEscapes,
@@ -79,7 +81,7 @@ fn kit() -> Kit {
     );
     let clone = pb.ext(STR_CLONE, &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     let drop = pb.ext(STR_DROP, &[Ty::Ptr], Ty::Unit, false);
-    let eq = pb.ext("velt_rt_str_cmp", &[Ty::Ptr, Ty::Ptr], Ty::I32, false);
+    let eq = pb.ext(CHAR_CODE_AT_ENTRY, &[Ty::Ptr, Ty::Ptr], Ty::I32, false);
     let other = pb.ext("velt_rt_str_append", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     let mut fb = FuncBuilder::internal("g", &[Ty::Ptr], Ty::Unit);
     let b = fb.block();
@@ -663,15 +665,14 @@ fn text_read_through_the_text_aggregate_is_a_byte_not_a_pointer() {
 }
 
 /// Every runtime function `velt_vir::math` says writes nothing is one a borrow survives: the
-/// math operations (bit casts included), `umulh` and the read-only string functions, not the
-/// others.
+/// math operations (bit casts included), `umulh` and the SIMD reads, not the others.
 #[test]
 fn read_only_runtime_functions_come_from_the_effects_table() {
     let mut pb = ProgramBuilder::new();
     let bits = pb.ext("velt_rt_math_f64_bits", &[Ty::F64], Ty::U64, false);
     let from_bits = pb.ext("velt_rt_math_bits_f64", &[Ty::U64], Ty::F64, false);
     let umulh = pb.ext("velt_rt_math_umulh", &[Ty::U64, Ty::U64], Ty::U64, false);
-    let eq = pb.ext("velt_rt_str_cmp", &[Ty::Ptr, Ty::Ptr], Ty::I32, false);
+    let eq = pb.ext("velt_simd_u8x16_load", &[Ty::Ptr], Ty::I32, false);
     let append = pb.ext("velt_rt_str_append", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     let rt = Runtime::find(&pb.finish());
     for id in [bits, from_bits, umulh, eq] {
