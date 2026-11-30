@@ -225,5 +225,17 @@ tr-1994-1994a İ ı İ̇ Ά
 "tr-9ab" in a list RangeError: Incorrect locale information provided
 "tr-12a" RangeError: Incorrect locale information provided
 "tr-12a" in a list RangeError: Incorrect locale information provided
+"tr-x-ı" RangeError: Invalid language tag: tr-x-Ä±
+"tr-x-ı" in a list RangeError: Invalid language tag: tr-x-Ä±
+"tr-u-co-ı" RangeError: Invalid language tag: tr-u-co-Ä±
+"tr-u-co-ı" in a list RangeError: Invalid language tag: tr-u-co-Ä±
+"en-x-é" RangeError: Invalid language tag: en-x-Ã©
+"en-x-é" in a list RangeError: Invalid language tag: en-x-Ã©
+"TR-X-é" RangeError: Invalid language tag: TR-X-Ã©
+"TR-X-é" in a list RangeError: Invalid language tag: TR-X-Ã©
+"tr-x-\u0000b" RangeError: Invalid language tag: tr-x- b
+"tr-x-\u0000b" in a list RangeError: Invalid language tag: tr-x- b
+"tr-ı" RangeError: Incorrect locale information provided
+"tr-ı" in a list RangeError: Incorrect locale information provided
 TİTLE İ title i TITLE İ
 TITLE İ title i̇ TİTLE İ

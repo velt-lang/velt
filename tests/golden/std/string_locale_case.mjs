@@ -87,7 +87,7 @@ function errors() {
     // The grammar of the `u` and `t` extensions.
     "tr-u-a1", "lt-U-a1-phonebk", "tr-U-12-1234-12", "az-U-419-12", "tr-U-AZ-12-co-aa", "lt-1234-U-m0",
     "az-el-U-tur-a1", "tr-t-12", "tr-t-d0", "az-t-true-1901", "az-t-polyton-k0", "el-1994-t-1a",
-    "el-t-latn-u-TR", "el-true-t-en-s0-tr", "en-t-h0-el-ca", "tr-u-co-co-a", "tr-u-abc-abc-z9", "tr-u-co-co-t-12", "tr-u-ca-ca-12-ab-12", "tr-t-en-1901-1901", "el-T-de-1abc-1abc", "tr-t-ca-en-1902-1902-1902", "tr-u-co-t-co-polyton-polyton", "abcdefgh-t-ca-ab-az-gregory", "tr-t-en-en-en-Latn", "qaa-9_a", "tr-9ab", "tr-12a",
+    "el-t-latn-u-TR", "el-true-t-en-s0-tr", "en-t-h0-el-ca", "tr-u-co-co-a", "tr-u-abc-abc-z9", "tr-u-co-co-t-12", "tr-u-ca-ca-12-ab-12", "tr-t-en-1901-1901", "el-T-de-1abc-1abc", "tr-t-ca-en-1902-1902-1902", "tr-u-co-t-co-polyton-polyton", "abcdefgh-t-ca-ab-az-gregory", "tr-t-en-en-en-Latn", "qaa-9_a", "tr-9ab", "tr-12a", "tr-x-ı", "tr-u-co-ı", "en-x-é", "TR-X-é", "tr-x-\u0000b", "tr-ı",
   ]) {
     try {
       console.log("no error", "i".toLocaleUpperCase(tag));

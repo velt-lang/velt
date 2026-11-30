@@ -239,6 +239,13 @@ function errors(): void {
     "qaa-9_a",
     "tr-9ab",
     "tr-12a",
+    // Text outside ASCII after the first singleton: ICU names the tag by its UTF-8 bytes.
+    "tr-x-ı",
+    "tr-u-co-ı",
+    "en-x-é",
+    "TR-X-é",
+    "tr-x-\u0000b",
+    "tr-ı",
   ]) {
     try {
       console.log("no error", "i".toLocaleUpperCase(tag));

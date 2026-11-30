@@ -14,7 +14,6 @@
 // extensions' grammar: std/lang/string/locale_extension.velt.
 
 import { strByteAt, strByteLen } from "velt/lang/intrinsics";
-import { lowerOut } from "velt/lang/string/case";
 import { LANG_ALIASES } from "velt/lang/string/case_locale_table";
 import { transformed, unicodeExtension } from "velt/lang/string/locale_extension";
 import {
@@ -50,7 +49,29 @@ const DASH: u32 = 0x2d;
 export function tagError(code: u32, tag: string): string {
   return code == TAG_INCORRECT
     ? "Incorrect locale information provided"
-    : `Invalid language tag: ${lowerOut(tag)}`;
+    : `Invalid language tag: ${icuTagText(tag)}`;
+}
+
+/**
+ * The tag as the error names it: in lower case when it is all ASCII; otherwise its UTF-8 bytes as
+ * they are, each as the character of that number (as Latin-1 reads them: `ı` is `Ä±`). A NUL is
+ * a space either way.
+ */
+function icuTagText(tag: string): string {
+  const n = strByteLen(tag) as u64;
+  let ascii = true;
+  for (let i: u64 = 0; i < n; i++) {
+    if (strByteAt(tag, i) >= 0x80) {
+      ascii = false;
+    }
+  }
+  let out = "";
+  for (let i: u64 = 0; i < n; i++) {
+    const b = strByteAt(tag, i) as u32;
+    const c = b == 0 ? 0x20 : ascii && b >= 0x41 && b <= 0x5a ? b | 0x20 : b;
+    out += String.fromCharCode(c as f64);
+  }
+  return out;
 }
 
 /** The letter `c` (a code unit) in lower case, or 0 when it is no ASCII letter. */
@@ -106,11 +127,8 @@ function parsedLanguage(tag: string, n: usize): u32 {
   if (n == 0) {
     return TAG_INCORRECT;
   }
-  for (let i: usize = 0; i < n; i++) {
-    if (strByteAt(tag, i as u64) >= 0x80) {
-      return TAG_INCORRECT;
-    }
-  }
+  // A byte outside ASCII is no letter or digit: before the first singleton the structure check
+  // refuses it ("Incorrect locale information"), after it ICU's parse ("Invalid language tag").
   // V8 reads the subtags as C++'s `getline` does: a `-` at the end ends the last one.
   const m = (strByteAt(tag, (n - 1) as u64) as u32) == DASH ? n - 1 : n;
   if (!structural(tag, m)) {
