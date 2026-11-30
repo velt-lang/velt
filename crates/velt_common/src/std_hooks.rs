@@ -244,6 +244,9 @@ with_stdout_hooks! {
     /// `performance.now()`'s time origin (clock.velt), which the executor's object on
     /// WebAssembly reads with the program (`prebuilt::EXECUTOR`): not in the runtime's table.
     clock_origin => lang_hooks_process_statics, "CLOCK_ORIGIN", process_static, lowered;
+    /// Which of velt's environment variables the program changed itself (env_hidden.velt), which
+    /// the executor's object on WebAssembly reads with the program: not in the runtime's table.
+    env_own => lang_hooks_process_statics, "ENV_OWN", process_static, lowered;
 
     // inspect_cycles.velt: `<ref *1>` and `[Circular *1]`, checked only where a live type can hold
     // itself (velt_sema `live_constructs.rs`); lowering tracks no cycle where they are unchecked.
