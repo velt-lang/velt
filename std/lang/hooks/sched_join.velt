@@ -66,7 +66,7 @@ function dropWith(k: usize, rdrop: usize): void {
   }
   if ((m.load32(k + t.T_JOIN_STATE) & t.J_REJECTS) !== 0) {
     // The glue reports an error nobody claimed, maybe on another thread than the root's end.
-    loc.claimTask(k + t.T_TRANSFER);
+    loc.claimTask(k + t.T_SLOT, k + t.T_TRANSFER);
   }
   // SAFETY: the slot holds the result, which `rdrop` is the drop glue of.
   unsafe {
@@ -209,7 +209,7 @@ function joinPollAs(f: usize, cx: usize, kind: u32): u32 {
     mk.unlockJoin(k, s | t.J_CLAIMED, kind);
     if ((s & t.J_REJECTS) !== 0) {
       // An error is reported, or caught, on this thread: where the task's root threw it (#4128).
-      loc.claimTask(k + t.T_TRANSFER);
+      loc.claimTask(k + t.T_SLOT, k + t.T_TRANSFER);
     }
     return 1;
   }
