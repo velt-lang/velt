@@ -104,7 +104,7 @@ for row in bench/ops/matmul_index.velt bench/ops/dot_number.velt bench/typical/s
   for mode in release debug; do
     flag=""
     [ "$mode" = release ] && flag="--release"
-    "$velt" build $flag "$path" -o "$work/row" >/dev/null 2>&1
+    VELT_BUILD_CACHE=off "$velt" build $flag "$path" -o "$work/row" >/dev/null 2>&1
     echo "$label $name $mode instr=$(instr "$work/row")" | tee -a "$out"
   done
 done

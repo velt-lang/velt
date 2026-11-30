@@ -280,7 +280,7 @@ pub(crate) fn run(
             *locs = vec![at];
         }
     }
-    true
+    !plans.is_empty()
 }
 
 /// Whether the iteration of `lp` up to the append in block `site` can run again from the head:

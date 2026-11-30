@@ -114,6 +114,11 @@ pub(crate) fn run(aggs: &[AggLayout], kinds: &Kinds, func: &mut Function) -> boo
             }
         })
         .collect();
+    // A loop whose appends write a header whose own reads stay in it takes nothing out: its
+    // reads would be values merged over the appends' paths, which LLVM can't version or
+    // vectorize the loop on (`matmul_index`'s `c.data`), where the copy `append_versions`
+    // made keeps them plain reads in front of the loop nest.
+    let facts = without_kept_reads(aggs, kinds, func, (&loops, &doms), facts);
     let cx = Cx {
         aggs,
         kinds,
@@ -281,27 +286,66 @@ pub(crate) fn keeps_appends(
     let facts: Vec<LoopFacts> = (loops.iter())
         .map(|lp| LoopFacts::of(aggs, kinds, func, &usage, &elem, lp))
         .collect();
-    let cx = Cx {
-        aggs,
-        kinds,
-        func,
-        doms,
-        loops,
-        facts: &facts,
-    };
-    (0..loops.len())
-        .map(|li| {
-            let (lp, f) = (&loops[li], &facts[li]);
-            f.quiet
-                && f.counted
-                && (0..lp.body.len())
+    let facts = without_kept_reads(aggs, kinds, func, (loops, doms), facts);
+    facts.iter().map(|f| f.quiet && f.counted).collect()
+}
+
+/// `facts` with every loop made not quiet that calls an append whose header's length is not
+/// a read taken out (`Cx::append_header_kept`), or that is not the innermost loop around one
+/// of its appends, until none is left to change.
+fn without_kept_reads(
+    aggs: &[AggLayout],
+    kinds: &Kinds,
+    func: &Function,
+    (loops, doms): (&[Loop], &Dominators),
+    mut facts: Vec<LoopFacts>,
+) -> Vec<LoopFacts> {
+    loop {
+        let cx = Cx {
+            aggs,
+            kinds,
+            func,
+            doms,
+            loops,
+            facts: &facts,
+        };
+        let drop: Vec<usize> = (0..loops.len())
+            .filter(|&li| facts[li].quiet)
+            .filter(|&li| {
+                let lp = &loops[li];
+                !(0..lp.body.len())
                     .filter(|&b| lp.body[b])
-                    .all(|b| cx.append_header_kept(b))
-        })
-        .collect()
+                    .all(|b| cx.append_kept(li, b))
+            })
+            .collect();
+        if drop.is_empty() {
+            return facts;
+        }
+        for li in drop {
+            facts[li].quiet = false;
+            facts[li].counted = false;
+        }
+    }
 }
 
 impl Cx<'_> {
+    /// For block `b` of loop `li`: unless it calls an append, true; otherwise whether the
+    /// append is one `append_versions` keeps as a detour: `li` is the innermost loop around it
+    /// and larger than `append_versions::MAX_COPY_LOOP`, and the header's length is a read
+    /// taken out (`append_header_kept`). A copy's loop, or an outer loop, keeps plain reads in
+    /// front of its nest, made once, rather than values merged over the appends' paths.
+    fn append_kept(&self, li: usize, b: usize) -> bool {
+        let Terminator::Call { callee, .. } = &self.func.blocks[b].term else {
+            return true;
+        };
+        if !self.kinds.appends(callee) {
+            return true;
+        }
+        self.loops_around(b).first() == Some(&li)
+            && self.loops[li].size > crate::append_versions::MAX_COPY_LOOP
+            && self.append_header_kept(b)
+    }
+
     /// For block `b`: unless it calls an append, true; otherwise whether the length of the
     /// header the append is given is a read this pass takes out of the loops around `b`.
     fn append_header_kept(&self, b: usize) -> bool {
@@ -318,8 +362,9 @@ impl Cx<'_> {
         if !a.proj.is_empty() {
             return false;
         }
-        // The length read through `a` itself (`a` a header pointer the loop doesn't assign), or
-        // through what `a` is the address of (`a = &H`, its one assignment).
+        // The length read through `a` itself: `a` a header pointer the loop doesn't assign. An
+        // address the loop makes of an object's field (`&(*c).data`) is not one: those reads,
+        // taken out and made again, become values later reads of the object are merged with.
         let Some(array) = self.kinds.array else {
             return false;
         };
@@ -330,21 +375,7 @@ impl Cx<'_> {
             local: a.local,
             proj: vec![Proj::Deref(Ty::Agg(array)), Proj::Field(1)],
         };
-        if kept(through) {
-            return true;
-        }
-        let mut made = (self.func.blocks.iter().flat_map(|b| &b.stmts)).filter_map(|s| match s {
-            Stmt::Assign(d, rv) if d.local == a.local => Some(rv),
-            _ => None,
-        });
-        match (made.next(), made.next()) {
-            (Some(Rvalue::AddrOf(h)), None) => {
-                let mut len = h.clone();
-                len.proj.push(Proj::Field(1));
-                kept(len)
-            }
-            _ => false,
-        }
+        kept(through)
     }
 }
 
