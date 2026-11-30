@@ -99,6 +99,7 @@ impl<'m> Ctx<'m> {
             canon_errors: FxHashMap::default(),
             counted_objects: Vec::new(),
             assigned_objects: FxHashSet::default(),
+            unset_fields: FxHashSet::default(),
             ctor_this_calls: Vec::new(),
             changes_held: FxHashSet::default(),
             glue_bodies: FxHashSet::default(),

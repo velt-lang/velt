@@ -130,7 +130,7 @@ unit_fields! {
         // State within one pass or one body's check, empty when a unit is finished.
         bad_key_sites, closure_constraints, adapter_uses, in_blanket, impl_scope,
         narrowed_fields, query_locals, checking_unused_aliases, shaping,
-        assigned_objects, ctor_this_calls, replaced_unions, module_slots, global_cycles,
+        assigned_objects, unset_fields, ctor_this_calls, replaced_unions, module_slots, global_cycles,
         fn_value_depth,
         typing_globals, display_params, dropped_closures, frozen_elems,
         literal_hosts, literal_display,

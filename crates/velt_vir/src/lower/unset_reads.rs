@@ -1,0 +1,187 @@
+//! Reads of a class field that may hold nothing (`hir::Program::unset_fields`, #4082): a
+//! constructor let `this` escape before assigning it, so code may read it while its slot is
+//! still empty, where JavaScript reads `undefined`. Every value read of such a field (`field_expr`),
+//! each one a place is formed through (`a.box.v`, `place.rs` `place_expr_with`) and each
+//! destructuring of it (`pattern.rs`) tests the slot (its first word is zero, as
+//! `Intrinsic::FieldUnset` tests it) and stops with the `TypeError` Node throws there, named as
+//! written: `Cannot read properties of undefined (reading 'v')` where a member of it is read or a
+//! method of it called, `a.f is not a function` where it is called, else `a.f is read before the
+//! constructor assigns it`. A store to the field (`unset_exempt`) isn't a read. A field of a type
+//! parameter is tested only where it is instantiated with a class, a `Map` or a function.
+
+use velt_sema::hir::{self, TyId, TyKind, UseMode};
+
+use super::rt::Rt;
+use super::{cint, FnLower};
+use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
+
+/// How the value of a tested read is used, as its parent's lowering records it for the read
+/// lowered next (`FnLower::unset_use`).
+#[derive(Clone, Debug)]
+pub(super) enum UnsetUse {
+    /// A member of it is read, or a method of it called: the member's name.
+    Member(String),
+    /// It is called.
+    Call,
+}
+
+impl FnLower<'_, '_> {
+    /// `base.index` as a value, with its slot tested when the field may hold nothing (module
+    /// docs).
+    pub(super) fn field_expr(&mut self, base: &hir::Expr, index: u32, mode: UseMode) -> Operand {
+        let bty = self.sub(base.ty);
+        let tested = self.unset_tested(bty, index);
+        // A member of a tested field read through this one (`a.box.v`).
+        if self.unset_tested_base(base) {
+            let member = self.unset_field_name(bty, index);
+            self.note_unset_use(base, UnsetUse::Member(member));
+        }
+        let v = self.field_expr_untested(base, index, mode);
+        if tested {
+            if let Operand::Copy(p) = &v {
+                let msg = self.unset_message(base, bty, index);
+                self.test_unset(p.clone(), &msg);
+            }
+        }
+        v
+    }
+
+    /// Whether field `index` of a `bty` value is one whose reads are tested here.
+    pub(super) fn unset_tested(&mut self, bty: TyId, index: u32) -> bool {
+        if self.cx.hir.unset_fields.is_empty() {
+            return false;
+        }
+        let TyKind::Adt(d, _) = self.cx.kind(bty) else {
+            return false;
+        };
+        if !self.cx.hir.unset_fields.contains(&(d, index)) {
+            return false;
+        }
+        let fty = self.cx.member_ty(bty, index);
+        self.cx.is_class(fty)
+            || matches!(
+                self.cx.kind(fty),
+                TyKind::Map(..) | TyKind::FnPtr { .. } | TyKind::Closure(_)
+            )
+    }
+
+    /// The `TypeError` of a read of `base.index` that found the slot empty, by the use its
+    /// parent recorded for it (`note_unset_use`).
+    pub(super) fn unset_message(&mut self, base: &hir::Expr, bty: TyId, index: u32) -> String {
+        let field = self.unset_field_name(bty, index);
+        let used = match self.unset_use.take() {
+            Some((s, i, u)) if s == base.span && i == index => Some(u),
+            other => {
+                self.unset_use = other;
+                None
+            }
+        };
+        if let Some(UnsetUse::Member(m)) = &used {
+            return format!("TypeError: Cannot read properties of undefined (reading '{m}')");
+        }
+        let path = match self.narrowed_path_name(base) {
+            Some(root) => format!("{root}.{field}"),
+            None => format!("(intermediate value).{field}"),
+        };
+        match used {
+            Some(UnsetUse::Call) => format!("TypeError: {path} is not a function"),
+            _ => format!("TypeError: {path} is read before the constructor assigns it"),
+        }
+    }
+
+    /// The message of a destructuring of field `index` of a `ty` value that found it empty.
+    pub(super) fn unset_bound_message(&mut self, ty: TyId, index: u32) -> String {
+        let field = self.unset_field_name(ty, index);
+        let class = match self.cx.kind(ty) {
+            TyKind::Adt(d, _) => match self.cx.hir.def(d) {
+                hir::Def::Adt(a) => a.name.rsplit("::").next().unwrap_or("").to_string(),
+                _ => String::new(),
+            },
+            _ => String::new(),
+        };
+        format!("TypeError: {class}.{field} is read before the constructor assigns it")
+    }
+
+    /// Whether `x` is a field read whose use is worth recording (any program with tested
+    /// fields).
+    pub(super) fn unset_tested_base(&self, x: &hir::Expr) -> bool {
+        matches!(x.kind, hir::ExprKind::Field { .. }) && !self.cx.hir.unset_fields.is_empty()
+    }
+
+    pub(super) fn unset_field_name(&mut self, ty: TyId, index: u32) -> String {
+        match self.cx.kind(ty) {
+            TyKind::Adt(d, _) => match self.cx.hir.def(d) {
+                hir::Def::Adt(a) => {
+                    (a.fields.get(index as usize)).map_or(String::new(), |f| f.name.clone())
+                }
+                _ => String::new(),
+            },
+            _ => String::new(),
+        }
+    }
+
+    /// Records that the read `x` lowered next is used as `u` (for its message), when it is a
+    /// field read.
+    pub(super) fn note_unset_use(&mut self, x: &hir::Expr, u: UnsetUse) {
+        if self.cx.hir.unset_fields.is_empty() {
+            return;
+        }
+        if let hir::ExprKind::Field { base, index, .. } = &x.kind {
+            self.unset_use = Some((base.span, *index, u));
+        }
+    }
+
+    /// Records how a call uses a field read as its callee (`a.f()`) or its receiver
+    /// (`a.box.m()`), for its message.
+    pub(super) fn note_call_use(&mut self, callee: &hir::Callee, args: &[hir::Expr]) {
+        if self.cx.hir.unset_fields.is_empty() {
+            return;
+        }
+        let method = match callee {
+            hir::Callee::Indirect(f) => return self.note_unset_use(f, UnsetUse::Call),
+            hir::Callee::Def(d, _) => match self.cx.hir.def(*d) {
+                hir::Def::Fn(f) if f.self_ty.is_some() => Some(*d),
+                _ => None,
+            },
+            hir::Callee::Virtual { slot } => args.first().and_then(|a| {
+                let t = self.sub(a.ty);
+                match self.cx.kind(t) {
+                    TyKind::Adt(c, _) => match self.cx.hir.def(c) {
+                        hir::Def::Adt(ad) => ad.vtable.get(*slot as usize).copied(),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            }),
+            _ => None,
+        };
+        let (Some(m), Some(mut recv)) = (method, args.first()) else {
+            return;
+        };
+        // An inherited method's receiver is the field read, upcast to the method's class.
+        while let hir::ExprKind::Upcast(x) = &recv.kind {
+            recv = x;
+        }
+        let hir::Def::Fn(f) = self.cx.hir.def(m) else {
+            return;
+        };
+        let name = f.name.rsplit(['.', ':']).next().unwrap_or("").to_string();
+        self.note_unset_use(recv, UnsetUse::Member(name));
+    }
+
+    /// Stops with `msg` when the slot at `p` holds nothing (its first word is zero).
+    pub(super) fn test_unset(&mut self, p: Place, msg: &str) {
+        let at = self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(p));
+        let Operand::Copy(at) = at else {
+            super::ice("a temporary is a copy")
+        };
+        let word = Operand::Copy(crate::lower::operand::proj(&at, Proj::Deref(Ty::U64)));
+        let unset = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, word, cint(0, Ty::U64)));
+        let (stop, go) = (self.new_block(), self.new_block());
+        self.branch(unset, stop, go);
+        self.switch_to(stop);
+        let a = self.panic_text(msg);
+        self.call_rt(Rt::Panic, vec![a], None);
+        self.switch_to(go);
+    }
+}

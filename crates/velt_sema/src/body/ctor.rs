@@ -165,8 +165,8 @@ impl FnCx<'_, '_> {
         flow.logical = self.logical_reads();
         flow.super_ctor = base_ctor;
         let end = flow.block(block, Some(vec![]));
-        // `this` escaped before these fields were assigned: their reads elsewhere are tested,
-        // and so are the reads in the closures the constructor creates (`ctor_reads`).
+        // `this` escaped before these fields were assigned: every read of them is tested
+        // (`ctor_reads`, `hir::Program::unset_fields`).
         if !self.cx.scopes[self.module].is_std {
             self.cx.ctor_this_calls.push(crate::ctor_reads::ThisCall {
                 class,
@@ -176,21 +176,6 @@ impl FnCx<'_, '_> {
             });
         }
         let exits = flow.exits.take();
-        // The standard library's constructors are not checked (its unit ends before the check
-        // runs, ctor_reads.rs).
-        let calls = std::mem::take(&mut flow.calls);
-        let calls = match self.cx.scopes[self.module].is_std {
-            true => vec![],
-            false => calls,
-        };
-        for (target, _, unassigned) in calls {
-            self.cx.ctor_this_calls.push(crate::ctor_reads::ThisCall {
-                class,
-                target,
-                unassigned,
-                escapes: false,
-            });
-        }
         for (idx, span) in flow.reported {
             let name = needed
                 .iter()

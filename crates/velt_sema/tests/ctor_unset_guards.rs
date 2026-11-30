@@ -1,36 +1,25 @@
-//! The test a constructor-called method makes before reading a field the constructor has not
-//! assigned yet (`Intrinsic::FieldUnset`, ctor_reads.rs): only those reads, and every read of a
-//! field `this` escaped before, get it, and only for fields whose slot holds no value before (a
-//! class instance, a `Map`, a function, or a type parameter that lowering decides on).
+//! The fields whose reads lowering tests (`hir::Program::unset_fields`, ctor_reads): a
+//! constructor lets `this` escape (a method called on it) before assigning them, and only fields
+//! whose slot holds no value before (a class instance, a `Map`, a function, or a type parameter
+//! that lowering decides on).
 
 mod common;
 
-use common::hir_walk::calls;
 use common::programs::ok_src;
-use velt_sema::hir::{Callee, Def, ExprKind, Intrinsic, Lit, Program};
+use velt_sema::hir::{Def, Program};
 
-/// The number of `FieldUnset` tests in the method `class.method`.
-fn guards(p: &Program, class: &str, method: &str) -> usize {
-    let names: Vec<&str> = p
-        .defs
-        .iter()
-        .filter_map(|d| match d {
-            Def::Fn(f) => Some(f.name.as_str()),
+/// Whether field `field` of class `class` is in `Program::unset_fields`.
+fn marked(p: &Program, class: &str, field: &str) -> bool {
+    let (d, a) = (p.defs.iter().enumerate())
+        .find_map(|(i, d)| match d {
+            Def::Adt(a) if a.name.rsplit("::").next() == Some(class) => Some((i, a)),
             _ => None,
         })
-        .collect();
-    let f = p
-        .defs
-        .iter()
-        .find_map(|d| match d {
-            Def::Fn(f) if f.name.ends_with(&format!("{class}.{method}")) => Some(f),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("no method {class}.{method} in {names:?}"));
-    calls(f)
-        .into_iter()
-        .filter(|(c, _)| matches!(c, Callee::Intrinsic(Intrinsic::FieldUnset)))
-        .count()
+        .unwrap_or_else(|| panic!("no class {class}"));
+    let f = (a.fields.iter().position(|f| f.name == field))
+        .unwrap_or_else(|| panic!("no field {class}.{field}"));
+    p.unset_fields
+        .contains(&(velt_sema::hir::DefId(d as u32), f as u32))
 }
 
 const SRC: &str = "
@@ -76,82 +65,25 @@ function main() {
 ";
 
 #[test]
-fn only_reads_before_the_assignment_of_a_field_without_a_value_are_tested() {
+fn only_fields_this_escaped_before_without_a_value_are_marked() {
     let p = ok_src(SRC);
-    assert_eq!(
-        guards(&p, "C", "direct"),
-        1,
-        "direct reads `box` before it is set"
+    assert!(
+        marked(&p, "C", "box"),
+        "`direct` is called before `box` is set"
     );
-    assert_eq!(
-        guards(&p, "C", "zeros"),
-        0,
-        "a number, enum or tuple reads its zero"
-    );
-    // `this` escapes before `box` and `m` are assigned (the call of `direct`): every read of
-    // them outside the constructor's straight-line code is tested.
-    assert_eq!(
-        guards(&p, "C", "okAfter"),
-        2,
-        "`this` escaped before `box` and `m` were assigned"
-    );
-    assert_eq!(
-        guards(&p, "C", "okLaterCall"),
-        1,
-        "`this` escaped before `box` was assigned"
-    );
-    assert_eq!(
-        guards(&p, "D", "okAfter"),
-        0,
+    assert!(marked(&p, "C", "m"), "and before `m`");
+    for f in ["n", "c", "t"] {
+        assert!(
+            !marked(&p, "C", f),
+            "a number, enum or tuple reads its zero: {f}"
+        );
+    }
+    assert!(
+        !marked(&p, "D", "box"),
         "`this` escapes after every assignment"
     );
-    assert_eq!(
-        guards(&p, "G", "show"),
-        1,
-        "a type parameter is tested, and lowering keeps the test only for a class, Map or function"
-    );
-}
-
-/// The stop messages in the method `class.method`.
-fn messages(p: &Program, class: &str, method: &str) -> Vec<String> {
-    let f = p
-        .defs
-        .iter()
-        .find_map(|d| match d {
-            Def::Fn(f) if f.name.ends_with(&format!("{class}.{method}")) => Some(f),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("no method {class}.{method}"));
-    calls(f)
-        .into_iter()
-        .filter(|(c, _)| matches!(c, Callee::Intrinsic(Intrinsic::Panic)))
-        .filter_map(|(_, args)| match args.first().map(|a| &a.kind) {
-            Some(ExprKind::Lit(Lit::Str(s))) => Some(s.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-#[test]
-fn a_field_passed_to_a_function_is_not_named_as_its_member() {
-    let p = ok_src(
-        "
-class Box { v: string; constructor(v: string) { this.v = v; } }
-function take(b: Box): number { return b.v.length; }
-class U {
-  box: Box;
-  m: Map<string, number>;
-  constructor() { this.go(); this.box = new Box(\"x\"); this.m = new Map(); }
-  go(): void { console.log(take(this.box), this.m.size); }
-}
-function main() { new U(); }
-",
-    );
-    assert_eq!(
-        messages(&p, "U", "go"),
-        vec![
-            "TypeError: this.box is read before the constructor assigns it".to_string(),
-            "TypeError: Cannot read properties of undefined (reading 'size')".to_string(),
-        ]
+    assert!(
+        marked(&p, "G", "v"),
+        "a type parameter, decided per instantiation"
     );
 }

@@ -1,0 +1,24 @@
+// The Node twin of tests/golden/lang/ctor_unset_destructure_param.velt; its .out is what Node 22 prints.
+"use strict";
+// A destructured parameter (`({ box }: A)`) reads a field before the constructor assigns it
+// (#4082): it stops with a TypeError, as Node throws one at `box.v`. Node's output: the
+// TypeScript twin is ctor_unset_destructure_param.mjs.
+class Box {
+    v;
+    constructor(v) {
+        this.v = v;
+    }
+}
+function peek({ box }) {
+    return box.v;
+}
+class A {
+    box;
+    constructor() {
+        console.log("before");
+        console.log(peek(this));
+        this.box = new Box(1);
+    }
+}
+new A();
+console.log("not reached");

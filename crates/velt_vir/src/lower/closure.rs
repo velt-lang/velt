@@ -91,6 +91,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if !slot {
             return Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
         }
+        // The test itself isn't a read the slot test guards (unset_reads.rs).
+        self.unset_exempt = Some(f.span);
         let p = self.place_expr(f);
         let at = self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(p));
         let Operand::Copy(at) = at else {
