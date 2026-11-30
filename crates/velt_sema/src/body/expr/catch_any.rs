@@ -59,6 +59,8 @@ pub(crate) enum AnyTry {
 
 /// What a trial check of a `catch` body found ([`FnCx::handler_trial`]).
 struct Trial {
+    /// No diagnostic.
+    clean: bool,
     /// No diagnostic, and [`fits_handler`].
     fits: bool,
     /// What the body throws.
@@ -105,7 +107,7 @@ impl FnCx<'_, '_> {
     pub(crate) fn not_fn_catch_type(
         &mut self,
         ety: TyId,
-        (calls_any, body_diverges): (AnyTry, bool),
+        (calls_any, body_diverges, faults_only): (AnyTry, bool, bool),
         pat: Option<&ast::Pattern>,
         blk: &ast::Block,
         srcs: &[ThrowSrc],
@@ -124,6 +126,13 @@ impl FnCx<'_, '_> {
         };
         let te = self.cx.ty.intern(crate::hir::TyKind::Adt(d, vec![]));
         if name.is_none_or(|n| !used(blk, n)) {
+            return te;
+        }
+        // A `try` whose only `TypeError` is a frozen write's: a body that doesn't check with the
+        // `TypeError` is an error the user sees, as for a typed `catch`, not a `never` variable
+        // whose `catch` the error then skips (#4120). Frozen writes are new to such programs
+        // (#2623's typed catch reported it too), so no program that compiled changes.
+        if faults_only && !self.handler_trial(srcs, pat, blk, te, span).clean {
             return te;
         }
         let key = (blk.span, self.named_local_types(&wrap(blk)));
@@ -183,8 +192,10 @@ impl FnCx<'_, '_> {
         let thrown = self.thrown().len();
         let (_, body) = self.handler(srcs.to_vec(), pat, blk, ety, span);
         let inferred = self.f.ret.is_none();
+        let clean = self.cx.diags.len() == diags;
         let t = Trial {
-            fits: self.cx.diags.len() == diags
+            clean,
+            fits: clean
                 && fits_handler(&body, first, &self.f.kinds, inferred, |t| {
                     self.cx.holds_promise(t)
                 }),

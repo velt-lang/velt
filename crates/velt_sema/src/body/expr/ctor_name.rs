@@ -3,7 +3,8 @@
 //! A class instance gives its class's name (a subclass's when it was converted through its
 //! base); an object literal or a record `"Object"`, an array `"Array"`, a primitive its
 //! wrapper's name (`"Number"`); the hook `anyCtorName` answers what is not a class
-//! instance. `x.constructor` as a value (a class object) is not supported yet.
+//! instance. A class instance reads it the same way, as `(x as object).constructor.name`
+//! (#4120). `x.constructor` as a value (a class object) is not supported yet.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -51,8 +52,8 @@ const STD_CTORS: &[&str] = &[
 ];
 
 impl FnCx<'_, '_> {
-    /// `X.constructor.name` / `X.constructor?.name` where `X` is an `any`, `object` or
-    /// `Function` (`None`: another member read, checked as usual).
+    /// `X.constructor.name` / `X.constructor?.name` where `X` is an `any`, `object`,
+    /// `Function` or class instance (`None`: another member read, checked as usual).
     pub(crate) fn ctor_name_read(
         &mut self,
         object: &ast::Expr,
@@ -70,9 +71,20 @@ impl FnCx<'_, '_> {
         else {
             return None;
         };
-        if ctor.name != "constructor" || !self.ctor_receiver(inner) {
+        if ctor.name != "constructor" {
             return None;
         }
+        // A class instance reads its constructor's name as an `object` does (`x as object`):
+        // its class's, a subclass's when it holds one.
+        let as_object;
+        let inner = match self.ctor_receiver(inner) {
+            true => inner,
+            false if self.class_instance(inner) => {
+                as_object = as_object_expr(inner);
+                &as_object
+            }
+            false => return None,
+        };
         let s = self.expr(inner, None, Want::Borrow);
         if self.cx.ty.is_bottom(s.ty) {
             return Some(self.error_expr(span));
@@ -100,6 +112,24 @@ impl FnCx<'_, '_> {
                 Some(Dynamic::Any | Dynamic::Object | Dynamic::Function)
             )
         })
+    }
+
+    /// Is `e` (checked an extra time when it is a path) an instance of a class?
+    fn class_instance(&mut self, e: &ast::Expr) -> bool {
+        let e = strip(e);
+        if matches!(e.kind, ast::ExprKind::Cast { .. }) {
+            return false;
+        }
+        let Some(t) = self.peek_ty(e) else {
+            return false;
+        };
+        match self.cx.ty.kind(t) {
+            hir::TyKind::Adt(d, _) => {
+                let d = *d;
+                self.cx.adt(d).is_some_and(|a| a.kind == AdtKind::Class)
+            }
+            _ => false,
+        }
     }
 
     /// The constructor's name of the value of the dynamic `s`, by its class.
@@ -142,6 +172,25 @@ impl FnCx<'_, '_> {
     fn record_def(&self, c: DefId) -> bool {
         self.cx.prelude_adt("Record") == Some(c)
     }
+}
+
+/// `(e as object)`.
+fn as_object_expr(e: &ast::Expr) -> ast::Expr {
+    let ty = ast::TypeExpr {
+        kind: ast::TypeExprKind::Named {
+            path: vec![ast::Ident {
+                name: "object".into(),
+                span: e.span,
+            }],
+            args: vec![],
+        },
+        span: e.span,
+    };
+    let kind = ast::ExprKind::Cast {
+        expr: Box::new(e.clone()),
+        ty,
+    };
+    synth(kind, e.span)
 }
 
 /// `e` without parentheses.
