@@ -176,12 +176,12 @@ extend BigInt {
   }
 
   /** `this <<= n`, in place. */
-  [Symbol.shlAssign](n: i64): void {
-    this.shlAssign(n);
+  [Symbol.shlAssign](n: BigInt | i64): void {
+    this.shlAssign(count(n));
   }
 
   /** `this >>= n`, in place. */
-  [Symbol.shrAssign](n: i64): void {
-    this.shrAssign(n);
+  [Symbol.shrAssign](n: BigInt | i64): void {
+    this.shrAssign(count(n));
   }
 }
