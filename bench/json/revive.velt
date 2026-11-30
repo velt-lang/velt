@@ -1,0 +1,13 @@
+// The reviver's walk (`JsonValue.revive`), for instruction counts (bench/json/stack_ab.sh).
+function main() {
+  const rows: string[] = [];
+  for (let i = 0; i < 300; i++) {
+    rows.push(`{"id":${i},"name":"row ${i}","tags":["a","b"],"at":{"x":${i},"y":{"z":[1,2,[3]]}}}`);
+  }
+  const doc = JSON.parseValue(`[${rows.join(",")}]`);
+  let n = 0;
+  for (let k = 0; k < 20; k++) {
+    n += doc.revive((key: string, v: JsonValue) => v).stringify().length;
+  }
+  console.log(n);
+}

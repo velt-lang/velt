@@ -20,11 +20,8 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return;
         }
-        let handler = self
-            .scopes
-            .iter()
-            .enumerate()
-            .rev()
+        let handler = (self.scopes.iter().enumerate().rev())
+            .filter(|(i, _)| !self.left_by_edge(*i))
             .find_map(|(i, s)| match s.kind {
                 ScopeKind::Try { handler, slot, ty } => Some(Some((i, handler, slot, ty))),
                 ScopeKind::Uncaught => Some(None),
@@ -38,6 +35,23 @@ impl FnLower<'_, '_> {
             self.store(Place::local(slot), err);
             self.emit_drops_from(depth + 1);
             self.goto(handler);
+            return;
+        }
+        // An `any` a call through `any` threw, leaving a function whose error type does not hold
+        // it (a method glue calls, which cannot throw: velt_sema `Ctx::kept_errors`; a clause
+        // that leaves it out: `any_call_report`): an error of a class the type holds goes on
+        // as one (the callee's own `throw`, in a union with the `any`), any other is reported
+        // as uncaught, as in a program whose calls through `any` throw nothing.
+        let leaves_any = self.cx.hir.any_calls_throw && from == self.cx.any_ty();
+        let (err, from) = match leaves_any {
+            true => match self.throws.map(|t| (t, self.takes_error(t, from))) {
+                Some((_, true)) => (err, from),
+                Some((t, false)) => (self.any_error_into(err, t), t),
+                None => return self.uncaught_error(err, from),
+            },
+            false => (err, from),
+        };
+        if self.dead() {
             return;
         }
         let Some(to) = self.throws else {
@@ -57,12 +71,20 @@ impl FnLower<'_, '_> {
 
     /// An error that leaves a module state initializer (`ScopeKind::Uncaught`): print
     /// `Uncaught …` and end the process with 1.
-    fn uncaught_error(&mut self, err: Operand, from: TyId) {
+    pub(super) fn uncaught_error(&mut self, err: Operand, from: TyId) {
         let vt = self.cx.ty(from);
         let p = match vt {
             Ty::Unit => Place::local(self.temp(Ty::U8)),
             _ => Place::local(self.copy_to_temp(err, vt)),
         };
+        // A frozen write's error: the report is out of line (frozen_mark.rs `frozen_fault`).
+        if self.uncaught_glue {
+            let at = self.addr(p);
+            let f = self
+                .cx
+                .func(super::Work::Glue(super::glue::Glue::Uncaught, from));
+            return self.call(vir::Callee::Func(f), vec![at], None, true);
+        }
         self.report_uncaught(&p, from);
         if vt != Ty::Unit {
             self.drop_glue(p, from);

@@ -251,14 +251,6 @@ pub fn op_error(e: io::Error, syscall: &str) -> io::Error {
     io::Error::new(e.kind(), msg)
 }
 
-/// Error for a byte buffer that is not valid UTF-8 where a string was requested.
-pub fn invalid_utf8(what: &str) -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidData,
-        format!("{what} is not valid UTF-8"),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

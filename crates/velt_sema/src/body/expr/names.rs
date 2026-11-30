@@ -672,10 +672,12 @@ impl FnCx<'_, '_> {
             (self.async_call_ret(d, ret), never)
         } else if self.is_generator_fn(d) {
             // Calling a generator only creates it: its errors are the result's `E`.
-            let e = crate::throws::throws_now(self.cx, d, &[]).unwrap_or(never);
+            let at = self.cx.fn_info(d).name_span;
+            let e = crate::body::returns::throws_now(self.cx, d, &[], at).unwrap_or(never);
             (self.cx.with_generator_error(ret, e), never)
         } else {
-            let throws = crate::throws::throws_now(self.cx, d, &[]).unwrap_or(never);
+            let at = self.cx.fn_info(d).name_span;
+            let throws = crate::body::returns::throws_now(self.cx, d, &[], at).unwrap_or(never);
             (ret, throws)
         };
         self.cx.ty.intern(TyKind::FnPtr {

@@ -36,32 +36,38 @@ fn other_code_does_not_take_a_hot_loops_share_of_the_budget() {
     }
 }
 
-/// Nothing is set aside for a call of a callee past `SHARE_COST` (`Map.set`'s grow path in a hot
-/// loop): it competes first come, first served, so a library function visited first, wanting more
-/// than is left, takes the budget and both calls stay calls. A callee up to `SHARE_COST` keeps
-/// its share (`other_code_does_not_take_a_hot_loops_share_of_the_budget`).
+/// Nothing is set aside for a call of a library callee past `SHARE_COST` (`Map.set`'s grow path
+/// in a hot loop): it competes first come, first served, so a library function visited first,
+/// wanting more than is left, takes the budget and both calls stay calls. A library callee up to
+/// `SHARE_COST` keeps its share (`other_code_does_not_take_a_hot_loops_share_of_the_budget`), and
+/// so does a program's own callee of any size its loop calls (unionfind's `union`).
 #[test]
-fn nothing_is_set_aside_for_a_callee_past_the_share_limit() {
-    let mut pb = ProgramBuilder::new();
-    let small = pb.add(adder("small", 35, Linkage::Internal));
-    let slow = pb.add(adder("slow", SHARE_COST as usize + 50, Linkage::Internal));
-    let hog = pb.add(caller_named(
-        "_V3stdP3libN3hog",
-        &[small],
-        200,
-        Linkage::Export,
-    ));
-    let main = pb.add(looping_caller(&[slow]));
-    let mut p = pb.finish();
-    let mut budget = Budget::for_program(&p);
-    budget.remaining = 2 * cost(&p.funcs[slow.0 as usize]) + 10;
-    run(&mut p, &mut budget, crate::Served::default());
-    assert_valid(&p);
-    assert!(
-        calls_to(&p.funcs[hog.0 as usize], small) < 200,
-        "the hog spent"
-    );
-    assert_eq!(calls_to(&p.funcs[main.0 as usize], slow), 2);
+fn nothing_is_set_aside_for_a_library_callee_past_the_share_limit() {
+    // Per callee: whether the hog spends (what is left is set aside for the program's own), and
+    // the calls `main` keeps.
+    for (name, spent, kept) in [("_V3stdP3mapN4slow", true, 2), ("slow", false, 0)] {
+        let mut pb = ProgramBuilder::new();
+        let small = pb.add(adder("small", 35, Linkage::Internal));
+        let slow = pb.add(adder(name, SHARE_COST as usize + 50, Linkage::Internal));
+        let hog = pb.add(caller_named(
+            "_V3stdP3libN3hog",
+            &[small],
+            200,
+            Linkage::Export,
+        ));
+        let main = pb.add(looping_caller(&[slow]));
+        let mut p = pb.finish();
+        let mut budget = Budget::for_program(&p);
+        budget.remaining = 2 * cost(&p.funcs[slow.0 as usize]) + 10;
+        run(&mut p, &mut budget, crate::Served::default());
+        assert_valid(&p);
+        assert_eq!(
+            calls_to(&p.funcs[hog.0 as usize], small) < 200,
+            spent,
+            "{name}: the hog spent"
+        );
+        assert_eq!(calls_to(&p.funcs[main.0 as usize], slow), kept, "{name}");
+    }
 }
 
 /// The standard library's functions get nothing set aside: among themselves they spend first
@@ -173,4 +179,103 @@ fn a_share_too_small_for_a_call_goes_to_the_next_caller() {
     let left =
         calls_to(&p.funcs[first.0 as usize], hot) + calls_to(&p.funcs[second.0 as usize], hot);
     assert_eq!(left, 1, "one of the two calls inlined");
+}
+
+/// What a round of [`run`] sets aside for each function when the budget is short (`wants` with
+/// nothing left).
+fn wants_of(p: &Program) -> Vec<u64> {
+    let (mut state, sccs) = round(p);
+    let budget = Budget {
+        remaining: 0,
+        set_aside: vec![],
+        set_aside_total: 0,
+        cycles: FxHashMap::default(),
+    };
+    wants(p, &mut state, &budget, &sccs)
+}
+
+/// `step` (named `name`) calls the small `helper` `times` times, `main` calls `step` twice in a
+/// loop, and `other` calls it too (so it is not called once): `(program, main, step)`.
+fn stepping(name: &str, times: usize) -> (Program, FuncId, FuncId) {
+    let mut pb = ProgramBuilder::new();
+    let helper = pb.add(adder("helper", 30, Linkage::Internal));
+    let step = pb.add(caller_named(name, &[helper], times, Linkage::Internal));
+    pb.add(caller_named("other", &[step], 1, Linkage::Export));
+    let main = pb.add(looping_caller(&[step]));
+    (pb.finish(), main, step)
+}
+
+#[test]
+fn a_share_is_what_the_visit_charges() {
+    // `step` grows by its helpers and by what splicing them adds (an argument and a return
+    // each), past `SHARE_COST`: the program's own step, so `main`'s share is its two copies at
+    // the size `step` has once visited.
+    let (p, main, step) = stepping("step", 11);
+    let wants = wants_of(&p);
+    let mut q = p.clone();
+    inline(&mut q);
+    let visited = cost(&q.funcs[step.0 as usize]);
+    assert!(visited > SHARE_COST, "{visited}");
+    assert_eq!(calls_to(&q.funcs[main.0 as usize], step), 0);
+    assert_eq!(wants[main.0 as usize], 2 * visited);
+}
+
+#[test]
+fn a_share_counts_what_free_callees_add() {
+    // `step` grows by callees inlined without a charge, a trivial one called several times and a
+    // bigger one called only here: each adds its body and what splicing it adds (an argument and
+    // a return), and `main`'s share is its two copies at the size `step` has once visited.
+    for (adds, times) in [(TRIVIAL_COST as usize - 2, 5), (100, 1)] {
+        let mut pb = ProgramBuilder::new();
+        let helper = pb.add(adder("helper", adds, Linkage::Internal));
+        let step = pb.add(caller_named("step", &[helper], times, Linkage::Internal));
+        pb.add(caller_named("other", &[step], 1, Linkage::Export));
+        let main = pb.add(looping_caller(&[step]));
+        let p = pb.finish();
+        let free = cost(&p.funcs[helper.0 as usize]);
+        assert!((free <= TRIVIAL_COST) == (times > 1), "{free}");
+        let wants = wants_of(&p);
+        assert_eq!(
+            wants[step.0 as usize], 0,
+            "{adds}: inlined without a charge"
+        );
+        let mut q = p.clone();
+        inline(&mut q);
+        assert_eq!(calls_to(&q.funcs[step.0 as usize], helper), 0);
+        assert_eq!(calls_to(&q.funcs[main.0 as usize], step), 0);
+        let visited = cost(&q.funcs[step.0 as usize]);
+        assert!(visited > SMALL_COST, "{visited}");
+        assert_eq!(wants[main.0 as usize], 2 * visited, "{adds}");
+    }
+}
+
+#[test]
+fn a_share_is_not_set_aside_for_a_large_library_callee() {
+    // The same step in std: a library callee past `SHARE_COST` gets nothing set aside.
+    let (p, main, step) = stepping("_V3stdP4stepN4step", 11);
+    let wants = wants_of(&p);
+    let mut q = p.clone();
+    inline(&mut q);
+    assert!(cost(&q.funcs[step.0 as usize]) > SHARE_COST);
+    assert_eq!(wants[main.0 as usize], 0);
+}
+
+#[test]
+fn a_share_counts_a_callee_that_its_visit_makes_a_leaf() {
+    // `reader` calls `get` (a leaf, inlined as one), so once visited it is a leaf too, past
+    // `SMALL_COST`: `main` calls it twice outside a loop, inlined at the leaf limit, and its share
+    // is the two copies.
+    let mut pb = ProgramBuilder::new();
+    let get = pb.add(adder("get", 80, Linkage::Internal));
+    let reader = pb.add(caller_named("reader", &[get], 1, Linkage::Internal));
+    pb.add(caller_named("other", &[get, reader], 1, Linkage::Export));
+    let main = pb.add(caller(&[reader], 2));
+    let p = pb.finish();
+    let wants = wants_of(&p);
+    let mut q = p.clone();
+    inline(&mut q);
+    let visited = cost(&q.funcs[reader.0 as usize]);
+    assert!(visited > SMALL_COST && visited <= LEAF_COST, "{visited}");
+    assert_eq!(calls_to(&q.funcs[main.0 as usize], reader), 0);
+    assert_eq!(wants[main.0 as usize], 2 * visited);
 }

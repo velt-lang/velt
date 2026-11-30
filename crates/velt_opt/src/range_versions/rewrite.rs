@@ -14,22 +14,32 @@ use crate::visit::successors_mut;
 pub(super) fn apply(func: &mut Function, plan: &Plan) {
     // Blocks a copy or check of an earlier loop added are past `plan.body`, outside this loop.
     let n = func.blocks.len();
-    let inside = |b: usize| plan.body.get(b) == Some(&true);
-    let mut map: Vec<Option<u32>> = vec![None; n];
-    let mut next = n as u32;
-    for (b, m) in map.iter_mut().enumerate() {
-        if inside(b) {
-            *m = Some(next);
-            next += 1;
-        }
-    }
-    for b in (0..n).filter(|&b| inside(b)) {
+    let map = copied_body(&plan.body, n);
+    for b in (0..n).filter(|&b| map[b].is_some()) {
         copy_block(func, plan, &map, b);
     }
     let fast = BlockId(map[plan.head].expect("ICE: loop head is in its body"));
     let entry = check(func, plan, fast);
-    let head = BlockId(plan.head as u32);
-    for b in (0..n).filter(|&b| !inside(b)) {
+    enter(func, &plan.body, n, plan.head, entry);
+}
+
+/// Per block of a function of `n` blocks, the number its copy gets when the blocks of `body` are
+/// copied to the end in order.
+pub(super) fn copied_body(body: &[bool], n: usize) -> Vec<Option<u32>> {
+    let mut next = n as u32;
+    let number = |b: usize| {
+        let inside = body.get(b) == Some(&true);
+        next += u32::from(inside);
+        inside.then(|| next - 1)
+    };
+    (0..n).map(number).collect()
+}
+
+/// Send every edge into loop head `head` from outside the loop `body`, among the first `n`
+/// blocks, to `entry`.
+pub(super) fn enter(func: &mut Function, body: &[bool], n: usize, head: usize, entry: BlockId) {
+    let head = BlockId(head as u32);
+    for b in (0..n).filter(|&b| body.get(b) != Some(&true)) {
         successors_mut(&mut func.blocks[b].term, &mut |t| {
             if *t == head {
                 *t = entry;
@@ -90,12 +100,7 @@ fn check(func: &mut Function, plan: &Plan, fast: BlockId) -> BlockId {
     let slow = BlockId(plan.head as u32);
     let u64c = |v: u64| Operand::Const(Const::Int(v.into()), Ty::U64);
     let copy = |l: Local| Operand::Copy(Place::local(l));
-    // Each test: the statements computing it, and the bool that must hold.
-    let mut tests: Vec<(Vec<Stmt>, Local)> = vec![];
-    let mut cx = Chain {
-        func,
-        tests: &mut tests,
-    };
+    let mut cx = Chain::new(func);
     let gap = u64c(plan.gap);
     let ok = cx.local(Ty::Bool);
     cx.test(
@@ -165,38 +170,52 @@ fn check(func: &mut Function, plan: &Plan, fast: BlockId) -> BlockId {
             }
         }
     }
-    let mut next = fast;
-    for (stmts, ok) in tests.into_iter().rev() {
-        next = add_block(
-            func,
-            stmts,
-            Terminator::Branch {
-                cond: copy(ok),
-                then: next,
-                els: slow,
-            },
-        );
-    }
-    next
+    cx.finish(slow, vec![], fast)
 }
 
-/// The tests of a check being built, with the locals they need.
-struct Chain<'a> {
+/// The tests of a check being built, each the statements computing it and the bool that must
+/// hold, with the locals they need.
+pub(super) struct Chain<'a> {
     func: &'a mut Function,
-    tests: &'a mut Vec<(Vec<Stmt>, Local)>,
+    tests: Vec<(Vec<Stmt>, Local)>,
 }
 
 impl Chain<'_> {
-    fn local(&mut self, ty: Ty) -> Local {
+    pub(super) fn new(func: &mut Function) -> Chain<'_> {
+        Chain {
+            func,
+            tests: vec![],
+        }
+    }
+
+    /// Add the tests' blocks, each going on to the next where it holds and to `slow` where it
+    /// does not, and after the last `stmts`, on the way to `fast`; returns the first block.
+    pub(super) fn finish(self, slow: BlockId, stmts: Vec<Stmt>, fast: BlockId) -> BlockId {
+        let mut next = fast;
+        if !stmts.is_empty() {
+            next = add_block(self.func, stmts, Terminator::Goto(fast));
+        }
+        for (stmts, ok) in self.tests.into_iter().rev() {
+            let branch = Terminator::Branch {
+                cond: Operand::Copy(Place::local(ok)),
+                then: next,
+                els: slow,
+            };
+            next = add_block(self.func, stmts, branch);
+        }
+        next
+    }
+
+    pub(super) fn local(&mut self, ty: Ty) -> Local {
         self.func.locals.push(LocalDecl::new(ty, None));
         Local(self.func.locals.len() as u32 - 1)
     }
 
-    fn test(&mut self, stmts: Vec<Stmt>, ok: Local) {
+    pub(super) fn test(&mut self, stmts: Vec<Stmt>, ok: Local) {
         self.tests.push((stmts, ok));
     }
 }
 
-fn bin(dest: Local, op: BinOp, a: Operand, b: Operand) -> Stmt {
+pub(super) fn bin(dest: Local, op: BinOp, a: Operand, b: Operand) -> Stmt {
     Stmt::Assign(Place::local(dest), Rvalue::Binary(op, a, b))
 }

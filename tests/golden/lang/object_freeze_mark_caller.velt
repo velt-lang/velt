@@ -1,0 +1,26 @@
+// A frozen object's write raises Node's `TypeError` to a `try` of its own function only (#2623,
+// owner decision q105, as for a call through `any`: lang/any_not_fn_catch): a `try` around a
+// call that writes, here a closure's, doesn't catch it, and the program ends with Node's
+// uncaught `TypeError` and exit code 1. (Node catches it in the caller; the gap is #3955's.)
+interface Config {
+  port: number;
+}
+
+function attempt(write: () => void): void {
+  try {
+    write();
+    console.log("written");
+  } catch (e) {
+    console.log("caught in the caller", (e as Error).message);
+  }
+}
+
+const config: Config = { port: 80 };
+attempt(() => {
+  config.port = 81;
+});
+Object.freeze(config);
+attempt(() => {
+  config.port = 82;
+});
+console.log("not reached");

@@ -1,0 +1,122 @@
+// `new` of an `any` (#3975): spread arguments are the constructor's arguments in order, one
+// per parameter (what the array is short of are arguments not given: defaults apply) and the
+// rest for a rest parameter;
+// `new x.constructor(...)` constructs the class `x` holds, the clone pattern included, also when
+// nothing else names the class and when `x` is a script's top-level constant read in a function; a variable hiding a class by its name (`f(Date: any)`)
+// constructs the class it holds, std's `Date`, `Error` and a generic `Map` or `Set` too, with
+// the arguments as written (a `Map`'s entries). The Node twin
+// is new_any_spread_ctor.mjs.
+class P {
+  constructor(public x: number) {}
+  next(): any {
+    const me: any = this;
+    return new me.constructor(this.x + 1);
+  }
+}
+class Q extends P {}
+class R {
+  xs: any[];
+  constructor(...xs: any[]) {
+    this.xs = xs;
+  }
+}
+class A1 {
+  constructor(public a: any) {}
+}
+class S {
+  constructor(
+    public a: number,
+    public b: number,
+    public c?: number,
+  ) {}
+}
+class Mix {
+  rest: any[];
+  constructor(
+    public first: any,
+    ...rest: any[]
+  ) {
+    this.rest = rest;
+  }
+}
+class D {
+  constructor(
+    public a: number = 10,
+    public b: string = "d",
+  ) {}
+}
+class O {
+  constructor(
+    public a: number,
+    public b?: string,
+  ) {}
+}
+function shadowMap(Map: any): string {
+  return String(new Map([["a", 1]]).size);
+}
+function shadowSet(Set: any): number {
+  return new Set([1, 2, 2]).size;
+}
+class Sq {
+  constructor(public s: number = 2) {}
+}
+const modAny: any = new Sq(5);
+function fromModule(): string {
+  return String(new modAny.constructor(6).s) + String(new modAny.constructor(...[7]).s);
+}
+function f(Date: any): number {
+  return new Date(5).getTime();
+}
+function mk(Error: any): string {
+  return new Error("boom").message;
+}
+class Box<T> {
+  constructor(public v: T) {}
+  clone(): any {
+    const me: any = this;
+    return new me.constructor(this.v);
+  }
+}
+function g(Map: any): string {
+  try {
+    return String(new Map().size);
+  } catch (e) {
+    return String(e);
+  }
+}
+function main() {
+  const a: any = new Q(1);
+  const b = new a.constructor(5);
+  console.log(b.x, b instanceof Q, (a as P).next().x, (a as P).next() instanceof Q);
+  const r: any = R;
+  const ak: any = A1;
+  const s: any = S;
+  const mx: any = Mix;
+  const xs = [1, 2];
+  console.log(new r(0, ...xs).xs.length, new r(...xs).xs.join(","), new ak(...xs).a);
+  const sv = new s(...xs);
+  console.log(sv.a + sv.b, sv.c === undefined, new s(...[7, 8, 9]).c);
+  const m = new mx(...[1, 2, 3]);
+  console.log(m.first, m.rest.join("|"), new mx(...[]).rest.length);
+  console.log(f(Date), mk(Error));
+  const n: any = 3;
+  try {
+    new n(...xs);
+  } catch (e) {
+    console.log(String(e));
+  }
+  try {
+    new a.nope();
+  } catch (e) {
+    console.log(String(e));
+  }
+  const dk: any = D;
+  const ok: any = O;
+  console.log(new dk(...[3]).a, new dk(...[3]).b, new dk(...[]).a, new dk(...[4, "x"]).b);
+  console.log(new ok(...[1]).b, new ok(...[1, "x"]).b);
+  console.log("map", shadowMap(Map), shadowSet(Set));
+  console.log("module", fromModule());
+  const bx = new Box<string>("s").clone();
+  console.log(bx.v, bx instanceof Box, g(Map));
+}
+main();

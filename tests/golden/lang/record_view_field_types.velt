@@ -1,0 +1,40 @@
+// check: no leaks
+// Writes through a view of a subclass instance to fields of many types (velt_vir
+// lower/any_try_set.rs, the source's own write first): a number, a string, an instance, a union
+// taking a value of either member, an optional and a nullable field, a boolean, the subclass's
+// own field; all reach the object, as in Node.
+class Pt {
+  x = 0;
+  constructor(x: number) {
+    this.x = x;
+  }
+}
+class Base {
+  n = 1;
+  s = "a";
+  p: Pt = new Pt(1);
+  u: number | string = 1;
+  o?: number;
+  m: number | null = null;
+  b = true;
+}
+class Sub extends Base {
+  extra = 5;
+}
+const x: any = new Sub();
+const r = x as Record<string, any>;
+r.n = 2;
+r["s"] = "b";
+r.p = new Pt(7);
+r.u = "now";
+r.o = 4;
+r.m = 9;
+r.b = false;
+r.extra = 6;
+console.log(x.n, x.s, x.p.x, x.u, x.o, x.m, x.b, x.extra);
+console.log(r.n, r.s, (r.p as Pt).x, r.u, r.o, r.m, r.b, r.extra);
+for (let i = 0; i < 3; i++) {
+  r.n = i;
+  r.u = i % 2 == 0 ? "e" : i;
+}
+console.log(x.n, x.u, Object.keys(r).join(","));

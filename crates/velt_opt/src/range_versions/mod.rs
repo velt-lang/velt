@@ -49,11 +49,12 @@
 //! the copy would only add the check in front, every time the loop is entered.
 //!
 //! The check reads each length as `fits` does, the second word of the header, through
-//! `ptradd P, 8`. Only innermost loops of at most [`MAX_BLOCKS`] blocks and [`MAX_STMTS`]
+//! `ptradd P, 8`. Loops counted by an `i32` have their own analysis ([`signed`]). Only innermost loops of at most [`MAX_BLOCKS`] blocks and [`MAX_STMTS`]
 //! statements are copied.
 
 mod rewrite;
 mod same;
+mod signed;
 #[cfg(test)]
 mod tests;
 
@@ -129,6 +130,12 @@ pub(super) struct Plan {
     decided: Vec<Decided>,
 }
 
+/// A loop to copy, by the type of its counter.
+enum AnyPlan {
+    Unsigned(Plan),
+    Signed(signed::Plan),
+}
+
 /// A test the copy decides.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Decided {
@@ -191,7 +198,7 @@ pub(crate) fn run(aggs: &[AggLayout], externs: &Externs, func: &mut Function) ->
                 .push((b, block.stmts.len()));
         }
     }
-    let plans: Vec<Plan> = (loops.iter())
+    let plans: Vec<AnyPlan> = (loops.iter())
         .filter(|lp| loops.iter().all(|o| o.head == lp.head || !lp.body[o.head]))
         .filter_map(|lp| {
             let cx = Cx {
@@ -205,10 +212,15 @@ pub(crate) fn run(aggs: &[AggLayout], externs: &Externs, func: &mut Function) ->
                 all: &all,
             };
             analyse(&cx)
+                .map(AnyPlan::Unsigned)
+                .or_else(|| signed::analyse(&cx).map(AnyPlan::Signed))
         })
         .collect();
     for plan in &plans {
-        rewrite::apply(func, plan);
+        match plan {
+            AnyPlan::Unsigned(p) => rewrite::apply(func, p),
+            AnyPlan::Signed(p) => signed::apply(func, p),
+        }
     }
     !plans.is_empty()
 }
@@ -258,34 +270,40 @@ struct Counter {
     after: Vec<bool>,
 }
 
-fn analyse(cx: &Cx) -> Option<Plan> {
-    let (func, lp) = (cx.func, cx.lp);
-    let head = lp.head;
-    if head == 0 || lp.size > MAX_BLOCKS {
-        return None;
+/// The branch of the loop's head: the local it tests, and the block its true edge goes to, which
+/// stays in the loop and is reached by it only. The false edge leaves the loop.
+struct Branching {
+    cond: Local,
+    then: usize,
+}
+
+impl Branching {
+    fn of(cx: &Cx) -> Option<Branching> {
+        let (lp, head) = (cx.lp, cx.lp.head);
+        let Terminator::Branch {
+            cond: Operand::Copy(c),
+            then,
+            els,
+        } = &cx.func.blocks[head].term
+        else {
+            return None;
+        };
+        let (then, els) = (then.0 as usize, els.0 as usize);
+        let ok = c.proj.is_empty() && then != head && lp.body[then] && !lp.body[els];
+        (ok && cx.preds[then] == [head]).then_some(Branching {
+            cond: c.local,
+            then,
+        })
     }
-    let body = || (0..func.blocks.len()).filter(|&b| lp.body[b]);
-    if body().map(|b| func.blocks[b].stmts.len()).sum::<usize>() > MAX_STMTS || !quiet(cx) {
-        return None;
-    }
-    let Terminator::Branch {
-        cond: Operand::Copy(c),
-        then,
-        els,
-    } = &func.blocks[head].term
-    else {
-        return None;
-    };
-    let (then, els) = (then.0 as usize, els.0 as usize);
-    if !c.proj.is_empty() || then == head || !lp.body[then] || lp.body[els] {
-        return None;
-    }
-    if cx.preds[then] != [head] {
-        return None;
-    }
+}
+
+/// Where the loop assigns each local.
+fn defs_in(cx: &Cx) -> Defs {
     let mut defs = Defs::default();
-    for b in body() {
-        let block = &func.blocks[b];
+    for (b, block) in cx.func.blocks.iter().enumerate() {
+        if !cx.lp.body[b] {
+            continue;
+        }
         for (s, st) in block.stmts.iter().enumerate() {
             if let Stmt::Assign(p, _) = st {
                 defs.entry(p.local.0).or_default().push((b, s));
@@ -297,7 +315,22 @@ fn analyse(cx: &Cx) -> Option<Plan> {
                 .push((b, block.stmts.len()));
         }
     }
-    let (local, gap, bound) = counter_test(cx, &defs, head, c.local)?;
+    defs
+}
+
+fn analyse(cx: &Cx) -> Option<Plan> {
+    let (func, lp) = (cx.func, cx.lp);
+    let head = lp.head;
+    if head == 0 || lp.size > MAX_BLOCKS {
+        return None;
+    }
+    let body = || (0..func.blocks.len()).filter(|&b| lp.body[b]);
+    if body().map(|b| func.blocks[b].stmts.len()).sum::<usize>() > MAX_STMTS || !quiet(cx) {
+        return None;
+    }
+    let Branching { cond, then } = Branching::of(cx)?;
+    let defs = defs_in(cx);
+    let (local, gap, bound) = counter_test(cx, &defs, head, cond)?;
     if !invariant(cx, &defs, &bound) {
         return None;
     }

@@ -1,0 +1,10 @@
+put 120
+put caught true literal too big 120
+put caught true too big 120
+generic caught literal too big 20
+ok 2
+read caught negative -5
+3
+level caught level read 2
+level write caught level -1
+end 0 g

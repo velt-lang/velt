@@ -1,0 +1,24 @@
+// A literal's setter that throws through an interface write outside any `try` (#4024 review):
+// the program ends with the uncaught error after what it printed before, as on Node. It used to
+// crash before anything was printed.
+interface Cell {
+  v?: number;
+  read(): number;
+}
+
+function main() {
+  let seen = 0;
+  const strict: Cell = {
+    set v(n: number | undefined) {
+      if ((n ?? 0) > 9) throw new RangeError("too big " + n);
+      seen = n ?? 0;
+    },
+    read() {
+      return seen;
+    },
+  };
+  strict.v = 4;
+  console.log("before", strict.read());
+  strict.v = 50;
+  console.log("not reached");
+}

@@ -1,0 +1,25 @@
+bigint 10 bigint 12345678901234567890 bigint 1 bigint 0 bigint 10
+10n 12345678901234567890n [ 10n, 12345678901234567890n ] { a: 10n, list: [ -1n ] }
+10 12345678901234567890 10x a 11111111
+12345678901234567900n 123456789012345678900n 1234567890123456789n 0n -10n -12345678901234567880n -11n
+1000n 40n 5n 2n 15n 5n
+-2n -3n -4n
+true true true false false
+true true false true
+true true true false true false false false true true
+num 1 big 42 str s string bigint
+31n -12n 7n 0n 0n 5n 15n
+1152921504606846976n 0n 1000000000000000000000n 9007199254740991n
+RangeError: The number 1.5 cannot be converted to a BigInt because it is not an integer
+RangeError: The number NaN cannot be converted to a BigInt because it is not an integer
+RangeError: The number Infinity cannot be converted to a BigInt because it is not an integer
+SyntaxError: Cannot convert 12x to a BigInt
+SyntaxError: Cannot convert 1.5 to a BigInt
+SyntaxError: Cannot convert -0x10 to a BigInt
+SyntaxError: Cannot convert 0x to a BigInt
+SyntaxError: Cannot convert 0x-10 to a BigInt
+SyntaxError: Cannot convert 0x 1 to a BigInt
+SyntaxError: Cannot convert 1e3 to a BigInt
+[ 1n, 2n, 3n ] [ 1n, 4n, 9n ] 4 function
+1n -1n
+1922052927013775n

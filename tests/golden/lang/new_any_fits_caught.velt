@@ -1,0 +1,69 @@
+// check: no leaks
+// `new` of an `any` holding a class, given an argument that doesn't fit its parameter (#4071):
+// a string for a `number`, a number for a `string`, another literal, a `number[]` with a string
+// in it, a number for a class, the nothing a type doesn't allow (`null` for an optional, `undefined`
+// for `T | null`), and the same through a spread and a rest parameter. Each throws
+// the catchable `TypeError` of a class that can't be constructed with those arguments, where
+// the conversion used to stop the program. Node constructs them with the values as given; Velt
+// doesn't yet (#4041), so this golden has no Node twin. The program goes on after each.
+class N {
+  constructor(public x: number) {}
+}
+class S {
+  constructor(
+    public s: string,
+    public b?: boolean,
+  ) {}
+}
+class L {
+  constructor(public k: "a") {}
+}
+class Arr {
+  constructor(public xs: number[]) {}
+}
+class Pt {
+  constructor(public x: number) {}
+}
+class O {
+  constructor(public p: Pt) {}
+}
+class Named {
+  constructor(public p?: Pt) {}
+}
+class OrDate {
+  constructor(public d: Date | null) {}
+}
+class Maybe {
+  constructor(public v: number | null) {}
+}
+class R {
+  xs: string[];
+  constructor(
+    public a: number,
+    ...xs: string[]
+  ) {
+    this.xs = xs;
+  }
+}
+function make(C: any, label: string, f: (C: any) => string): void {
+  try {
+    console.log(label, f(C));
+  } catch (e) {
+    console.log(label, e instanceof TypeError, (e as Error).message);
+  }
+}
+make(N, "number", (C) => String(new C("z").x));
+make(S, "string", (C) => new C(5).s);
+make(S, "boolean", (C) => String(new C("s", "yes").b));
+make(L, "literal", (C) => new C("q").k);
+make(Arr, "element", (C) => String(new C([1, "two"]).xs.length));
+make(Arr, "not an array", (C) => String(new C(3).xs));
+make(O, "class", (C) => String(new C(5).p));
+make(N, "spread", (C) => String(new C(...["z"]).x));
+make(R, "rest", (C) => String(new C(1, "a", 2).xs.length));
+make(R, "spread rest", (C) => String(new C(...[1, "a", 2]).xs.length));
+make(Named, "null for an optional", (C) => String(new C(null).p));
+make(OrDate, "undefined for a null", (C) => String(new C(undefined).d));
+make(Maybe, "undefined for a number or null", (C) => String(new C(undefined).v));
+make(N, "fits", (C) => String(new C(1).x + new C(...[2]).x));
+console.log("end");

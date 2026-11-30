@@ -10,11 +10,28 @@ use crate::ctx::Ctx;
 use crate::hir::DefId;
 
 /// Why a function may reach module state: the `let` or kept `const` it uses, or that it calls a
-/// function value whose body is not known; with the calls that lead there.
+/// function value whose body is not known; with the next of the calls that lead there (`None`:
+/// its own use), whose own `Reach` goes on from there ([`via`]). One step per function, not the
+/// whole path, so a chain of N functions keeps N steps, not N² (#4046).
 #[derive(Clone)]
 pub(super) struct Reach {
     pub what: String,
-    pub via: Vec<DefId>,
+    pub next: Option<DefId>,
+}
+
+/// The calls that lead from `d`, which `reach` holds, to the use of module state, in order:
+/// the functions and initializers a diagnostic names (the node standing for any generator body,
+/// `super::ANY_GENERATOR`, is not one).
+pub(super) fn via(reach: &FxHashMap<DefId, Reach>, d: DefId) -> Vec<DefId> {
+    let mut out = vec![];
+    let mut at = reach.get(&d).and_then(|r| r.next);
+    while let Some(n) = at {
+        if n != super::ANY_GENERATOR {
+            out.push(n);
+        }
+        at = reach.get(&n).and_then(|r| r.next);
+    }
+    out
 }
 
 /// Which functions may reach module state: those that use it, and those that may run one of
@@ -33,22 +50,27 @@ pub(super) fn propagate(facts: &FxHashMap<DefId, Facts>) -> FxHashMap<DefId, Rea
         if let Some(what) = &f.direct {
             let r = Reach {
                 what: what.clone(),
-                via: vec![],
+                next: None,
             };
             reach.insert(d, r);
             todo.push(d);
         }
     }
     while let Some(d) = todo.pop() {
-        let r = reach[&d].clone();
+        let what = reach[&d].what.clone();
         for &c in callers.get(&d).map(Vec::as_slice).unwrap_or(&[]) {
+            super::count_work(1);
             if reach.contains_key(&c) {
                 continue;
             }
-            let mut via = vec![d];
-            via.extend(r.via.iter().copied());
-            let what = r.what.clone();
-            reach.insert(c, Reach { what, via });
+            let what = what.clone();
+            reach.insert(
+                c,
+                Reach {
+                    what,
+                    next: Some(d),
+                },
+            );
             todo.push(c);
         }
     }
@@ -111,14 +133,22 @@ pub(super) fn vars_reached(facts: &FxHashMap<DefId, Facts>, mut todo: Vec<DefId>
 /// callback.
 pub(super) fn refuse_in_exports(cx: &mut Ctx, reach: &FxHashMap<DefId, Reach>) {
     let found: Vec<_> = (cx.c_exports.iter())
-        .filter_map(|e| Some((e.span, e.name.clone(), reach.get(&e.def)?.clone())))
+        .filter_map(|e| {
+            Some((
+                e.span,
+                e.name.clone(),
+                reach.get(&e.def)?.what.clone(),
+                e.def,
+            ))
+        })
         .collect();
-    for (span, name, r) in found {
-        let what = match r.via.is_empty() {
-            true => r.what,
+    for (span, name, what, d) in found {
+        let path = via(reach, d);
+        let what = match path.is_empty() {
+            true => what,
             false => {
-                let chain: Vec<String> = r.via.iter().map(|&f| super::node_name(cx, f)).collect();
-                format!("{} (through {})", r.what, chain.join(" -> "))
+                let chain: Vec<String> = path.iter().map(|&f| super::node_name(cx, f)).collect();
+                format!("{} (through {})", what, chain.join(" -> "))
             }
         };
         cx.error(

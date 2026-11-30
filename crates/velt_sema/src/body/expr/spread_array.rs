@@ -409,6 +409,9 @@ impl FnCx<'_, '_> {
             || self.converts_to(et, elem)
             || self.widens(et, elem)
             || self.widens_at_run_time(et, elem)
+            // A value of a type parameter bounded by the element type's primitive, converted
+            // as one (`Math.max(...xs)` with `xs: T[]`, `T extends number`; #4025).
+            || self.primitive_bound(et) == Some(elem)
     }
 
     /// Promises and generators spread into an array of a wider error type convert one by one

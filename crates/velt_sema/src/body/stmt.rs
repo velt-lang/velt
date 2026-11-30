@@ -370,6 +370,7 @@ impl FnCx<'_, '_> {
         // `const { a } = K!`: a part of a module constant evaluated at each use, taken over.
         let root = self.per_use_init_root(e);
         self.pattern_decl(v, e, ann, span, out);
+        self.note_this_array_pattern(v);
         self.per_use_destructured(root, &v.pattern);
     }
 
@@ -549,8 +550,7 @@ impl FnCx<'_, '_> {
                 self.cx.ty.error
             }
         };
-        // `let f = () => {}`: assigning `f` a closure that throws makes it throw
-        // (`throws::fn_types`).
+        // `let f = () => {}`: assigning a throwing closure makes `f` throw (`throws::fn_types`).
         let (ty, init) = match init {
             Some(h) if ann.is_none() && v.kind == ast::VarKind::Let => {
                 let site = self.cx.untyped_let_site(ty, name.span, self.module);
@@ -622,7 +622,7 @@ impl FnCx<'_, '_> {
         }
         // A closure, or a method value (`const f = o.greet`, a block ending in its closure).
         if let (LocalKind::Const, Some(d)) = (kind, init.as_ref().and_then(closure_def)) {
-            self.f.closure_consts.insert(local, d);
+            self.note_closure_const(local, d, v.init.as_ref());
         }
         let root = v.init.as_ref().and_then(super::expr::read_root);
         if let (LocalKind::Const, Some(o)) = (kind, root.filter(|o| o.name != name.name)) {
@@ -725,7 +725,7 @@ impl FnCx<'_, '_> {
                 Self::push(out, S::Return(Some(h)), span);
             }
             Some(e) => {
-                let h = self.returned(e, ret);
+                let h = self.returned_checked(e, ret);
                 if std::mem::take(&mut self.f.adopt_stmt) {
                     // A promise to adopt: stored, then the scopes are left (`async_returned`).
                     Self::push(out, S::Expr(h), span);

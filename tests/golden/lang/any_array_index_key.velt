@@ -1,0 +1,36 @@
+// An element of an array held as `any`, read with a string key (Part of #924): a canonical
+// array index ("0", "12") reads the element, as in JavaScript; past the end, and for another
+// key of digits ("01", "00", "1.0", "1e0", 2^32 - 1 and more), it is `undefined`. Keys held as
+// `any`, nested arrays, an array of class instances and an empty array; a tuple too.
+class Pt {
+  x: number;
+  constructor(x: number) {
+    this.x = x;
+  }
+}
+
+const xs: any = [10, "two", { k: 3 }, [4], null];
+const keys = ["0", "1", "2", "3", "4", "5", "01", "00", "1.0", "-0", "+1", " 1", "1 ", "1e0"];
+for (const key of keys.concat([
+  "4294967294",
+  "4294967295",
+  "99999999999",
+  "18446744073709551616",
+  "18446744073709551617",
+  "length",
+])) {
+  const v = xs[key];
+  console.log(JSON.stringify(key), typeof v, v === undefined ? "undefined" : JSON.stringify(v));
+}
+const ys: any = [1.5, 2.5];
+const k = "1";
+const ak: any = "0";
+console.log(ys[k] + 1, ys[ak] * 2, ys["2"]);
+const nested: any = { a: [[1, 2], [3]] };
+console.log(nested.a["1"]["0"], nested["a"]["0"].length);
+const pts: any = [new Pt(1), new Pt(2)];
+console.log(pts["1"].x, pts["1"] instanceof Pt, pts["2"]);
+const empty: any = [];
+console.log(empty["0"]);
+const t: any = ["x", 2];
+console.log(t["0"], t["1"], t["2"]);

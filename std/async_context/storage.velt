@@ -1,0 +1,59 @@
+// velt/async_context (internal): `AsyncLocalStorage<T>`, Node's class of `node:async_hooks` (run,
+// getStore, exit). The current frame is a word of the thread that generated code sets around
+// each poll of a promise to the frame it captured where it was made (velt/lang/intrinsics
+// `contextEnter`).
+
+import { contextEnter, contextFrame, contextLeave } from "velt/lang/intrinsics";
+import { Frame, frameWith } from "./frame";
+
+/** The id of the next storage made. */
+const NEXT_ID = new Atomic<u64>(1);
+
+/**
+ * A value that follows a piece of work through its synchronous code and the promises it makes:
+ * `run(store, fn)` gives it to `fn`, `getStore()` reads it.
+ */
+export class AsyncLocalStorage<T> {
+  #id: u64;
+
+  constructor() {
+    this.#id = NEXT_ID.add(1, "relaxed");
+  }
+
+  /**
+   * Calls `fn` with `store` as this storage's value, for `fn`'s synchronous run and every promise
+   * made in it, and returns what `fn` returns. The previous value is current again afterwards,
+   * also when `fn` throws.
+   */
+  run<R, E>(store: T, fn: () => R throws E): R throws E {
+    return inFrame(frameWith(contextFrame<Frame>(), this.#id, store, true), fn);
+  }
+
+  /** Calls `fn` with this storage unset (`getStore()` is `null` in it), as `run` does. */
+  exit<R, E>(fn: () => R throws E): R throws E {
+    return inFrame(frameWith(contextFrame<Frame>(), this.#id, null, false), fn);
+  }
+
+  /** This storage's value in the current context, or `null` outside any `run` of it. */
+  getStore(): T | null {
+    const f = contextFrame<Frame>();
+    if (f == null) {
+      return null;
+    }
+    const i = f.find(this.#id);
+    if (i < 0) {
+      return null;
+    }
+    return f.values[i as usize] as T;
+  }
+}
+
+/** `fn` called with `frame` current. */
+function inFrame<R, E>(frame: Frame | null, fn: () => R throws E): R throws E {
+  const prev = contextEnter<Frame>(frame);
+  try {
+    return fn();
+  } finally {
+    contextLeave(prev);
+  }
+}

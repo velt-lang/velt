@@ -1,0 +1,30 @@
+// A Promise executor that reaches a call through `any`, in a program that converts a throwing
+// function to `any`: it compiles (#3916), and its `any` error is never a compile error. The
+// promise resolves with what the executor passes.
+// The caught call at the end tells a program whose calls through `any` throw from one checked
+// again without them.
+// Node twin: any_call_executor.mjs.
+function check(x: number): number {
+  if (x < 0) {
+    throw new RangeError("neg " + x);
+  }
+  return x;
+}
+
+const table: any = { check, show: (): string => "shown" };
+
+function helper(x: number): number {
+  return table.check(x) as number;
+}
+
+async function main(): Promise<void> {
+  const v = await new Promise<number>((res) => res(helper(4)));
+  console.log(v);
+  try {
+    table.check(-1);
+  } catch (e) {
+    console.log("caught", `${e}`);
+  }
+}
+
+main();

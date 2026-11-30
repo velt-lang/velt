@@ -1,0 +1,32 @@
+// As any_call_clause_values.velt, with two instances of a generic class, whose objects don't hold
+// their type argument.
+// Node twin: any_call_clause_generic.mjs.
+function check(x: number): number {
+  if (x < 0) throw new RangeError("neg " + x);
+  return x;
+}
+const table: any = { check, show: (): string => "shown" };
+function helper(x: number): number {
+  return table.check(x) as number;
+}
+class MyErr<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+}
+function both(x: number): number {
+  if (x > 20) throw new MyErr<string>("s");
+  if (x > 10) throw new MyErr<number>(x);
+  return helper(x);
+}
+function via(x: number): number throws MyErr<number> | MyErr<string> {
+  return both(x);
+}
+for (const x of [1, 11, 21]) {
+  try {
+    console.log(via(x));
+  } catch (e) {
+    if (e instanceof MyErr) console.log("caught", e.v);
+  }
+}

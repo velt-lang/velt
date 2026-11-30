@@ -1,0 +1,25 @@
+// `x as C` of an interface value holding another class that implements the interface: a
+// `TypeError`, where Node would go on with the wrong object (the assertion is checked, as a base
+// class's downcast is; #4015).
+interface Fluent {
+  step(n: number): Fluent;
+}
+class Counter implements Fluent {
+  n = 0;
+  step(n: number): Fluent {
+    this.n += n;
+    return this;
+  }
+}
+class Other implements Fluent {
+  step(n: number): Fluent {
+    return this;
+  }
+}
+
+function count(f: Fluent): number {
+  return (f.step(1) as Counter).n;
+}
+
+console.log(count(new Counter()));
+console.log(count(new Other()));

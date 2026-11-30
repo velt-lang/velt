@@ -1,0 +1,24 @@
+// A `catch` in a Promise executor that rejects with the error of a call through `any`, in a program
+// that converts a throwing function to `any`: it compiles as before the call could throw, and the
+// error ends the program as uncaught, as before (#3916). Node rejects the promise (#4047).
+function check(x: number): number {
+  if (x < 0) throw new RangeError("neg " + x);
+  return x;
+}
+const table: any = { check, show: (): string => "shown" };
+function helper(x: number): number {
+  return table.check(x) as number;
+}
+async function main(): Promise<void> {
+  const v = await new Promise<number>((res, rej) => {
+    const f = (x: number): number => helper(x) + 1;
+    try {
+      res(f(-1));
+    } catch (e) {
+      rej(e);
+    }
+  });
+  console.log(v);
+}
+console.log("before");
+main();

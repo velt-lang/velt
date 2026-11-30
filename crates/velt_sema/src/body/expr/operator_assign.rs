@@ -48,6 +48,29 @@ fn name_ref(name: &str, span: Span) -> ast::Expr {
     )
 }
 
+/// `new BigInt(1)`, by the class's qualified name (no source can write it; `Ctx::std_def`): what
+/// `b++` adds to a bigint.
+fn bigint_one(span: Span) -> ast::Expr {
+    let name = ast::Ident {
+        name: velt_common::std_item!(math_bigint, "BigInt").to_string(),
+        span,
+    };
+    let class = ast::TypeExpr {
+        kind: ast::TypeExprKind::Named {
+            path: vec![name],
+            args: vec![],
+        },
+        span,
+    };
+    synth(
+        ast::ExprKind::New {
+            class,
+            args: vec![one(span)],
+        },
+        span,
+    )
+}
+
 /// `1`, what `++` adds.
 fn one(span: Span) -> ast::Expr {
     synth(
@@ -163,17 +186,23 @@ impl FnCx<'_, '_> {
             ast::UpdateOp::Dec => ast::BinaryOp::Sub,
         };
         let lty = place.ty;
+        // `b++` on a bigint adds `1n`, as JavaScript does.
+        let wide = self.cx.widened(lty);
+        let unit = match self.is_bigint(wide) {
+            true => bigint_one(span),
+            false => one(span),
+        };
         let mut stmts = vec![];
         self.hoist_indices(&mut place, &mut stmts);
         if !as_value {
-            let e = self.place_compound(place, bop, &one(span), true, span);
+            let e = self.place_compound(place, bop, &unit, true, span);
             return Ok(self.with_temps(stmts, e));
         }
         if prefix {
             // `{ place += 1; place }`: the value read after the update (a new object when the
             // type has no `[Symbol.addAssign]`).
             let after = place.clone();
-            let e = self.place_compound(place, bop, &one(span), true, span);
+            let e = self.place_compound(place, bop, &unit, true, span);
             stmts.push(stmt(hir::StmtKind::Expr(e), span));
             let read = self.place_read(&after, Want::Borrow);
             let read = self.share_if_place(read);
@@ -191,7 +220,7 @@ impl FnCx<'_, '_> {
             },
             span,
         ));
-        let e = self.place_compound(place, bop, &one(span), false, span);
+        let e = self.place_compound(place, bop, &unit, false, span);
         stmts.push(stmt(hir::StmtKind::Expr(e), span));
         let value = self.read_temp(old, lty, span);
         let b = block(stmts, Some(value), span);

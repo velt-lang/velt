@@ -83,6 +83,9 @@
 //!   nothing and tests only counters (no type test) is made once in front of the outermost such
 //!   loop, each pointer tested for null first, so LLVM sees the bound of an inner loop's check
 //!   defined outside every loop.
+//! - `frozen_tests`: then, the test of a frozen mark (#3513, velt_vir `frozen_mark.rs`) inside a
+//!   loop that calls no function of the program and sets no mark is made once in front of the
+//!   loop, so a loop of element stores of a type the program freezes still vectorizes.
 //! - `check_spans`: then, a chain of range checks of one array at constant offsets from one
 //!   index (a node's words, `nd[cur]`, `nd[cur + 1]`, `nd[cur + 2]`) is tested once for its
 //!   whole span, and a copy of the code between the checks runs without them where it fits.
@@ -123,6 +126,8 @@ mod fits_pair;
 mod frame_slots;
 mod fresh;
 mod frozen;
+mod frozen_reuse;
+mod frozen_tests;
 mod gated_clones;
 mod heap_calls;
 mod heap_sroa;
@@ -510,11 +515,15 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             });
             promote_memory(program, served, t);
             let kinds = invariant_reads::Kinds::of(&program.aggs, &program.externs);
+            let keeps = frozen_tests::mark_keeping(program);
             let aggs = &program.aggs;
             each_function(served.bodies(&mut program.funcs), t, |t, func| {
                 if t.time("invariant_reads", || {
                     invariant_reads::run(aggs, &kinds, func)
                 }) {
+                    t.time("simplify_cfg", || simplify_cfg::run(func));
+                }
+                if t.time("frozen_tests", || frozen_tests::run(&keeps, func)) {
                     t.time("simplify_cfg", || simplify_cfg::run(func));
                 }
                 false

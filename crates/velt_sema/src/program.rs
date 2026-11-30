@@ -112,6 +112,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         any_call_names,
         generator_throw,
         nothing_slots,
+        any_calls_throw,
         upcasts,
         upcast_impls,
         cpu_targets,
@@ -156,6 +157,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("array_methods_open", one(array_methods_open)),
         ("any_call_names", one(any_call_names)),
         ("generator_throw", one((generator_throw, nothing_slots))),
+        ("any_calls_throw", one(any_calls_throw)),
         ("upcasts", set(upcasts)),
         ("upcast_impls", set(upcast_impls)),
         ("cpu_targets", set(cpu_targets)),
@@ -198,6 +200,7 @@ fn build(
     let extension_impls = collect::ext_impls::hir_bounds(&cx);
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
     let live = body::lazy_std::live_defs(&mut cx, &unchecked);
+    let any_calls_throw = cx.any_calls_flagged();
     let ctx::Ctx {
         ty,
         defs,
@@ -249,6 +252,7 @@ fn build(
         any_call_names,
         generator_throw: gen_throw,
         nothing_slots: cx.nothing_slots,
+        any_calls_throw,
         super_calls: super_calls.into_iter().collect(),
         upcasts,
         upcast_impls,

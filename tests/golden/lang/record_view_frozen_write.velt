@@ -1,0 +1,8 @@
+// A write through a view (`x as Record<string, unknown>` of an `any`) reaches the object the
+// `any` holds, as a write through the `any` does: freezing that object is refused as it is for
+// a write through `any` (Node throws a `TypeError` on the write; Velt can't tell at run time that
+// an object reached through `any` is frozen), never a frozen object changed.
+const fz: any = Object.freeze({ f: 1 });
+const rf = fz as Record<string, unknown>;
+rf.f = 2;
+console.log(fz.f, rf.f);
