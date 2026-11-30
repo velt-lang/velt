@@ -29,7 +29,9 @@
 //! link into a program (vir.rs invariant 5), so the manifest lists their externs (`tls` lines) and
 //! a build that links the object adds them to its program ([`link`]), whose unit defining
 //! `velt_main` defines their storage. Where a debug build's backend has no thread-local storage
-//! an object shares (`velt_codegen_cl::has_thread_local_data`), an object with any is a miss.
+//! an object shares ([`shares_thread_locals`]: Cranelift's natively; WebAssembly's are the
+//! program's globals, which an object shares), an object with any is a miss, in the cache or
+//! a toolchain's.
 //!
 //! **Process statics.** The object imports the words of std's process statics it uses from the
 //! program (`prebuilt.rs` "State"), which defines and registers every one: the manifest lists
@@ -229,7 +231,7 @@ impl Finder {
         let dir = self.shipped.as_ref()?;
         let compiler = crate::commands::version::version_line();
         let s = super::shipped::find(dir, module_entry, &self.std_root, &compiler, &self.target)?;
-        if !s.tls.is_empty() && !velt_codegen_cl::has_thread_local_data(&self.target) {
+        if !s.tls.is_empty() && !shares_thread_locals(&self.target) {
             return None;
         }
         if self.adopt(module_entry, &s).is_some() {
@@ -293,9 +295,7 @@ impl Finder {
         if object_key.hex() != manifest.object {
             return None;
         }
-        // WebAssembly's thread-local values are the program's globals, which an object shares.
-        let tls = velt_codegen_cl::has_thread_local_data(&self.target)
-            || velt_codegen_llvm::is_wasm(&self.target);
+        let tls = shares_thread_locals(&self.target);
         if !manifest.tls.is_empty() && !tls {
             return None;
         }
@@ -737,3 +737,11 @@ pub(crate) fn warm(opts: &BuildOptions) -> Vec<(String, Result<bool, String>)> {
 #[cfg(test)]
 #[path = "prebuilt_tests.rs"]
 mod tests;
+
+/// Can a build for `target` link an object with thread-local values (`tls` manifest lines), the
+/// program defining their storage: where its debug backend has thread-local data
+/// (`velt_codegen_cl::has_thread_local_data`), and on WebAssembly, whose thread-local values are
+/// the program's globals. The cache's and a toolchain's objects answer alike.
+pub(super) fn shares_thread_locals(target: &str) -> bool {
+    velt_codegen_cl::has_thread_local_data(target) || velt_codegen_llvm::is_wasm(target)
+}
