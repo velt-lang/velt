@@ -1,0 +1,15 @@
+// Calling a symbol-keyed field that holds no function through `any` stops with Node's
+// TypeError, which names the key as `Symbol(desc)` (#2196): the message is the compiler's, known
+// when compiling, and shows no U+FFFF.
+const S = Symbol("tag");
+
+class C {
+  [S]: number = 1;
+  name: string = "c";
+}
+
+function main() {
+  const o: any = new C();
+  console.log("before");
+  o[S]();
+}

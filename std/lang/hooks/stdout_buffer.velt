@@ -420,6 +420,14 @@ export function flushForExit(): void {
 }
 
 /**
+ * `flushForExit` for a program that goes on: a caught panic's report, which must not wait forever
+ * for a thread blocked in a write (into a pipe nobody reads) while it holds the shared lock.
+ */
+export function flushBounded(): void {
+  writeLast(LOCAL.get() as usize);
+}
+
+/**
  * Writes the shared buffer, then the thread buffer at `b` (none when 0), with no endless wait for
  * the shared lock.
  */

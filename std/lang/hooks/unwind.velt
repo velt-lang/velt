@@ -10,7 +10,7 @@
 
 import { abortProcess, raise } from "#unwind-raise";
 import { panicExit, panicLine } from "./panic";
-import { flushForExit, flushOutput, writeStrCold } from "./stdout";
+import { flushBounded, flushForExit, STDERR_NOW, writeStrCold } from "./stdout";
 
 export { freePanic, livePanics, panicText, takePanic, unwoundFramesDrop } from "#unwind-raise";
 
@@ -41,10 +41,11 @@ const UNWINDING = new ThreadLocal<bool>(false);
  */
 export function panicRaise(msg: string): never {
   if (CATCHING.get() != 0) {
-    flushOutput();
-    writeStrCold(2, panicLine(msg));
+    // Never a wait without end for a thread blocked in a write: the program goes on.
+    flushBounded();
+    writeStrCold(STDERR_NOW, panicLine(msg));
     if (UNWINDING.get()) {
-      writeStrCold(2, "panic while unwinding: aborting\n");
+      writeStrCold(STDERR_NOW, "panic while unwinding: aborting\n");
       abortProcess();
     }
     UNWINDING.set(true);

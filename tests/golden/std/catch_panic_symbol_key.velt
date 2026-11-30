@@ -3,9 +3,15 @@
 import { catchPanic, PanicError } from "velt/task";
 
 const VNODE: unique symbol = Symbol("sigx:vnode");
+// The uncaught panic names another key: each expected line is checked on its own.
+const ELM: unique symbol = Symbol("sigx:elm");
 
 function brand(x: unknown): unknown {
   return (x as any)[VNODE];
+}
+
+function elm(x: unknown): unknown {
+  return (x as any)[ELM];
 }
 
 async function reads(): Promise<string> {
@@ -20,5 +26,5 @@ async function main() {
     console.log("PanicError:", e instanceof PanicError);
   }
   console.log("uncaught next");
-  console.log(brand(null));
+  console.log(elm(null));
 }
