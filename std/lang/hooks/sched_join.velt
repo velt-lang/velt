@@ -133,7 +133,11 @@ export function joinDropForeign(f: usize): void {
 
 /** Is `f` a spawned task's join handle (its header a task's `T_JOIN`)? */
 export function isJoin(f: usize): bool {
-  const poll = m.ld(f);
+  return isJoinPoll(m.ld(f));
+}
+
+/** Is `poll` a join handle's poll (`isJoin`)? */
+export function isJoinPoll(poll: usize): bool {
   // SAFETY: an `@export`ed function (only its address is read).
   const polls = unsafe { exportedAddress(joinPoll) };
   // SAFETY: as above.
