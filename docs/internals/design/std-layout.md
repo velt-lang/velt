@@ -94,6 +94,7 @@ namespace; submodules exist only for large or optional parts with their own docu
 
 | Module | Contents |
 |---|---|
+| `velt/async_context` | `AsyncLocalStorage`: values that follow a piece of work through its promises |
 | `velt/cli` | command-line argument parsing |
 | `velt/collections` | `Deque`, `PriorityQueue`, `SortedMap`, `BTreeMap`, `ConcurrentMap`, `Set`, … |
 | `velt/compress` | gzip, zlib, DEFLATE, Brotli |

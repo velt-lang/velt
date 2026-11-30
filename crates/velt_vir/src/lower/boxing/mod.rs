@@ -96,6 +96,10 @@ pub(super) struct Boxing {
     /// `any`): every `any` table has the `ToNumber` slot, not only those of primitives
     /// (any_number.rs).
     pub(super) any_number: bool,
+    /// The program enters an async context (`Intrinsic::ContextEnter`, velt/async_context):
+    /// every async function's state captures the current frame and polls in it
+    /// (async_context.rs). The type of a frame word (`Frame | null`).
+    pub(super) contexts: Option<TyId>,
     /// The program calls a value held as `any` (`SLOT_APPLY`, any_member.rs `any_slot`): only then
     /// does a function's apply slot call one that returns a promise, whose table, glue and
     /// executor a program that never calls it would carry for nothing (any_glue.rs).
@@ -338,6 +342,8 @@ pub(super) struct Facts {
     any_reflect: bool,
     /// An `any` is converted to a number.
     any_number: bool,
+    /// An async context is entered.
+    contexts: Option<TyId>,
     /// A value held as `any` is called.
     any_applies: bool,
     /// Method names called through `any`.
@@ -419,6 +425,7 @@ impl Cx<'_> {
         next.any_keys |= self.facts.any_keys;
         next.any_reflect |= self.facts.any_reflect;
         next.any_number |= self.facts.any_number;
+        next.contexts = next.contexts.or(self.facts.contexts);
         next.any_applies |= self.facts.any_applies;
         next.any_promise_types |= (self.facts.dyn_types.iter())
             .filter(|t| matches!(self.kind(**t), TyKind::Promise(..)))
@@ -597,6 +604,7 @@ impl Boxing {
             any_keys,
             any_reflect,
             any_number,
+            contexts,
             any_applies,
             any_promise_types,
             any_call_keys,
