@@ -54,6 +54,7 @@ export function awaitNode(n: usize, cx: usize): u32 {
   if ((m.load32(n + nd.N_FLAGS) & tr.HANDED_OVER) !== 0) {
     // Handed over: its task's last run may give its reference back after the count above was
     // read (sched_join_dead.velt `release`), so the count is read again after the store.
+    wp.beforeAwait(n + nd.N_REFS);
     const r = awaitWith(n, cw);
     awaitedIdle(n, cw);
     return r;
@@ -76,10 +77,13 @@ function awaitedIdle(n: usize, cw: usize): void {
   if (m.ld(cw) !== t.main() + t.E_VT || cw === m.ld(n + nd.N_TASK)) {
     return;
   }
-  // Read after the store, which is what decides: its task's last run gives the run's reference
-  // back and then swaps the word (sched_join_dead.velt `release`, sched_node_lost.velt
-  // `awayIdle`), this thread stores and then reads the count, so either that swap finds the
-  // waker or this read finds 2 references.
+  // Read after the store, which is what decides: its task gives a reference back (a run's end,
+  // sched_join_dead.velt `release`, or a waker given back up a chain, `after`) and then swaps the
+  // word (sched_node_lost.velt `awayIdle`), this thread stores and then reads the count, so either
+  // that swap finds the waker or this read finds 2 references. The decrement is acquire-release,
+  // not sequentially consistent, but both sides reach the word with a swap: when that swap comes
+  // first in the word's order, the store reads from it, and the decrement before it happens
+  // before this read.
   const busy = nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nd.CATCHES | nd.PANICKED;
   if (
     (m.load32(n + nd.N_FLAGS) & (nd.STARTED | busy)) !== nd.STARTED || m.load(n + nd.N_REFS) !== 2
