@@ -18,16 +18,14 @@ import * as wk from "./sched_wake";
 const HOLDER: u32 = 0xff00;
 const EPOCH: u32 = 0xffff0000;
 
-/** `leaving`'s token: the tasks taken are marked. */
-const CARRY: usize = 0x8000000000000000;
-
 /**
  * Has worker `w`, which has not acknowledged the flip, no old work: nothing queued, and in a run
  * of a task a yield queued (a later turn), or out of work and looking? Its queues first, then
  * `E_CURRENT`, then `E_TURN`, against its runs' starts: a run stores `E_TURN`, then `E_CURRENT` (a
  * release); a run's end clears `E_CURRENT` and passes a sequentially consistent operation before
- * the next pop (sched_run.velt `ended`). A worker that looks may hold tasks it took from another
- * worker, which `carried` marked when that one had not acknowledged.
+ * the next pop (sched_run.velt `ended`). A worker that takes tasks for another is no longer
+ * looking (sched_turn_transit.velt `taking`), and what it took from one that had not acknowledged
+ * is marked.
  */
 export function inLaterTurn(w: usize): bool {
   if (!idle(w) || m.load(w + t.E_AGAIN) !== 0) {
@@ -42,44 +40,35 @@ export function inLaterTurn(w: usize): bool {
 }
 
 /**
- * Tasks are about to be taken from worker `src`'s queues, inbox or offer, to be queued on another
- * worker or on `src`'s inbox again (`src` 0: the monitor's moves, marked whatever the source).
- * The token goes to `carried` for each task and to `landed` once they are queued. Every move of
- * tasks between workers goes through these three; with debug counters on, a run that finds a
- * task moved without them is an ICE (`checkStamp`).
+ * Tasks are about to be taken from a worker's queues, inbox or offer, to be queued on another
+ * worker or where they were again: the token for `carried` and `landed`, the gate before the take.
+ * The take primitives mark what they take as a decision needs (sched_turn_transit.velt `taking`);
+ * these three check the move under the debug counters (`carried`) and flip again after a flip
+ * during it (`landed`). A site that skips them delays a decision at worst
+ * (sched_turn_transit.velt).
  */
 @inline("always")
-export function leaving(src: usize): usize {
+export function leaving(): usize {
   if (!stdUsed("handedRejections")) {
     return 0;
   }
-  const g = tw.gate();
-  // Read before the take: once `src` acknowledged this flip, what it holds is marked or new.
-  if ((g & 1) !== 0 && (src === 0 || m.load(src + t.E_TURN_ACK) !== g)) {
-    return g | CARRY;
-  }
-  return g;
+  return tw.gate();
 }
 
 /** Task `k`, taken after `leaving` gave `token`, is to be queued on worker `dst`. */
 @inline("always")
 export function carried(token: usize, k: usize, dst: usize): void {
-  // A decision waits, or the checks are on (sched_turn_transit.velt).
-  if (stdUsed("handedRejections") && (token & (tw.CHECKS | 1)) !== 0) {
+  // The checks are on (sched_turn_transit.velt).
+  if (stdUsed("handedRejections") && (token & tw.CHECKS) !== 0) {
     carriedSlow(token, k, dst);
   }
 }
 
 @noInline
 function carriedSlow(token: usize, k: usize, dst: usize): void {
-  if ((token & CARRY) !== 0) {
-    tw.mark(t.here(), k);
-  }
-  if ((token & tw.CHECKS) !== 0) {
-    tt.landedHere(k);
-    if ((token & 1) !== 0) {
-      stamp(k, token & ~CARRY, dst);
-    }
+  tt.landedHere(k);
+  if ((token & 1) !== 0) {
+    stamp(k, token, dst);
   }
 }
 
@@ -89,7 +78,7 @@ function carriedSlow(token: usize, k: usize, dst: usize): void {
  */
 export function rescueStarts(g: usize): usize {
   m.inc(g + t.E_MOVING);
-  return leaving(0);
+  return leaving();
 }
 
 /** The monitor's tasks `rescueStarts` gave `token` for are queued again. */
@@ -104,11 +93,17 @@ export function handTo(h: usize, k: usize, token: usize): void {
   m.pushStack(h + t.E_INBOX, k, t.T_NEXT);
 }
 
-/** The tasks `leaving` gave `token` for are queued: a flip meanwhile flips again. */
+/**
+ * The tasks `leaving` gave `token` for are queued: a flip meanwhile flips again. The move is over
+ * (sched_turn_transit.velt `taking`).
+ */
 @inline("always")
 export function landed(token: usize): void {
-  if (stdUsed("handedRejections") && tw.gate() !== (token & ~CARRY)) {
-    landedLate();
+  if (stdUsed("handedRejections")) {
+    stayed();
+    if (tw.gate() !== token) {
+      landedLate();
+    }
   }
 }
 
@@ -116,6 +111,20 @@ export function landed(token: usize): void {
 function landedLate(): void {
   if (tw.waiting()) {
     m.inc(t.main() + t.E_TURN_RACED);
+  }
+}
+
+/**
+ * The tasks this thread took went back where they came from, or to its own offer, where its
+ * acknowledgement marks them: the move is over, and no flip during it matters.
+ */
+@inline("always")
+export function stayed(): void {
+  if (stdUsed("handedRejections")) {
+    const w = t.here();
+    if (w !== 0) {
+      m.st(w + t.E_TURN_TOOK, 0);
+    }
   }
 }
 
@@ -138,6 +147,16 @@ export function boundary(w: usize): void {
  */
 @noInline
 export function ack(w: usize, g: usize): void {
+  const took = m.ld(w + t.E_TURN_TOOK);
+  if (took !== 0) {
+    // A move of this thread's that no `landed` ended: begun before this flip, it may have queued
+    // old work on a worker that acknowledged the flip already, so the decision flips again
+    // (before this acknowledgement's store, which the decision reads first).
+    m.st(w + t.E_TURN_TOOK, 0);
+    if ((took & ~2) !== g) {
+      m.inc(t.main() + t.E_TURN_RACED);
+    }
+  }
   const mode = m.ld32(w + t.E_MODE);
   const debug = wk.counting();
   q.lock(w, mode);
@@ -250,13 +269,10 @@ export function drained(g: usize, pending: bool): usize {
     }
     flip(g);
   }
-  if (m.load(g + t.E_MOVING) !== 0) {
-    return 0;
-  }
   const now = tw.gate();
   const all = m.load(g + t.E_STARTED);
   for (let i: usize = 0; i < all; i++) {
-    const w = t.worker(i);
+    const w = workerOf(g, i);
     if (
       m.load(w + t.E_TURN_ACK) !== now &&
       !(m.load32(w + t.E_PARK) !== 0 && idle(w)) &&
@@ -265,6 +281,11 @@ export function drained(g: usize, pending: bool): usize {
       return 0;
     }
   }
+  // After the acknowledgements: a worker that acknowledged after the monitor took its tasks
+  // (sched_turn_transit.velt `takingOff`) is seen with the monitor's count of the move.
+  if (m.load(g + t.E_MOVING) !== 0) {
+    return 0;
+  }
   if (m.load(g + t.E_TURN_RACED) !== m.ld(g + t.E_TURN_FLIP_RACED)) {
     flip(g);
     return 0;
@@ -272,11 +293,11 @@ export function drained(g: usize, pending: bool): usize {
   // The ends first, then the marks.
   let ends = m.load(g + t.E_TURN_X);
   for (let i: usize = 0; i < all; i++) {
-    ends += m.load(t.worker(i) + t.E_TURN_E);
+    ends += m.load(workerOf(g, i) + t.E_TURN_E);
   }
   let marks = m.load(g + t.E_TURN_XM);
   for (let i: usize = 0; i < all; i++) {
-    marks += m.load(t.worker(i) + t.E_TURN_M);
+    marks += m.load(workerOf(g, i) + t.E_TURN_M);
   }
   if (ends !== marks) {
     return 0;
@@ -285,6 +306,11 @@ export function drained(g: usize, pending: bool): usize {
   m.st(g + t.E_TURN_FLIP, 0);
   tw.setGate(now - 1);
   return upTo;
+}
+
+/** Worker `i` of the executor whose block is `g` (sched_task.velt `worker`). */
+function workerOf(g: usize, i: usize): usize {
+  return m.ld(m.ld(g + t.E_WORKERS) + 8 * i);
 }
 
 /** Has parked worker `w` nothing to run or offer? */

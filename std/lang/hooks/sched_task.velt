@@ -355,7 +355,12 @@ export const E_TURN_X: usize = 1104;
 export const E_TURN_XM: usize = 1128;
 export const E_TURN_RACED: usize = 1112;
 export const E_TURN_FLIP_RACED: usize = 1120;
-export const E_SIZE: usize = 1136;
+/**
+ * The gate when this worker's thread first took tasks for another worker since the move's end
+ * (`landed`) or its last acknowledgement, plus 2 (0: none): sched_turn_transit.velt `taking`.
+ */
+export const E_TURN_TOOK: usize = 1136;
+export const E_SIZE: usize = 1144;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */

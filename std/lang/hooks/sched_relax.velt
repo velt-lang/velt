@@ -303,14 +303,14 @@ function keeps(e: usize): bool {
  */
 export function handOn(e: usize, g: usize): void {
   // The turn's work (sched_turn_ack.velt).
-  const moving = ta.leaving(e);
+  const moving = ta.leaving();
   const mode = m.ld32(e + t.E_MODE);
   q.lock(e, mode);
   let k = tq.takeAll(e);
   q.unlock(e, mode);
   k = q.reverse(k);
-  k = chain(q.reverse(tt.takeAway(e + t.E_OFFER)), k);
-  k = chain(q.reverse(tt.takeAway(e + t.E_INBOX)), k);
+  k = chain(q.reverse(tt.takeAway(e, t.E_OFFER)), k);
+  k = chain(q.reverse(tt.takeAway(e, t.E_INBOX)), k);
   if (k === 0) {
     return;
   }

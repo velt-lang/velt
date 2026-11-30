@@ -115,11 +115,12 @@ export function list(n: usize): void {
   m.st(b + x.X_HR_SEQ, seq);
   m.storeRelease(g + t.E_HR_HEAD, n);
   tw.listed();
-  if (m.ld(g + t.E_TURN_FLIP) === 0) {
-    // The turns under way are the old ones from now on: a turn that comes after this listing (a
-    // yield's, say) is a new one and does not hold the decision (#4147 review).
-    ta.flip(g);
-  }
+  // The turns under way are the old ones from now on: a turn that comes after this listing (a
+  // yield's, a timer's) is a new one and does not hold the decision (#4147 review). A flip that
+  // waits already moves forward: this entry is decided with the earlier ones, at the end of the
+  // turns under way now, and not after the turns begun between the two listings. The earlier
+  // entries wait for those turns too: late at worst.
+  ta.flip(g);
   unlock(g, k);
 }
 

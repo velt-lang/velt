@@ -27,11 +27,13 @@
 //   comes after its mark, so the sums were equal at a point between the two reads, with nothing
 //   marked left (SRCU's argument).
 // - Work that leaves a worker's queues for another's (an offer taken, input borrowed, the
-//   monitor's rescue, a retired spare's hand-on, a gather) goes through `leaving`, `carried` and
-//   `landed` (sched_turn_ack.velt): a task taken from a worker that had not acknowledged is
-//   marked, as its ack would have marked it. With debug counters on, the primitives that take
-//   tasks for another worker leave each in transit until `carried` queues it, and a run of a task
-//   in transit is an ICE (sched_turn_transit.velt), whether or not a decision waits; and each
+//   monitor's rescue, a retired spare's hand-on, a gather) is taken by primitives that mark it as
+//   the acknowledgement would have, when taken from a worker that had not acknowledged, and hold
+//   the decision from before the take until the mark (sched_turn_transit.velt `taking`); a flip
+//   during a move flips again at its end (sched_turn_ack.velt `landed`), or, when a site skips
+//   that, at its thread's next acknowledgement. A site that skips a part delays a decision, never
+//   makes one early. With debug counters on, a task taken stays in transit until `carried` queues
+//   it, and a run of a task in transit is an ICE, whether or not a decision waits; and each
 //   acknowledged task carries the worker that holds it (`HOLDER`), and a run of it on another
 //   worker that `carried` did not stamp is an ICE (`checkStamp`).
 // - A push to another worker's inbox (a spawn, a wake), and a wake of a task running or queued

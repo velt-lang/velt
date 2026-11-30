@@ -390,9 +390,9 @@ export function takeInbox(e: usize): void {
 @noInline
 function gather(e: usize, g: usize, k: usize): void {
   // The turn's work (sched_turn_ack.velt): its own inbox, so its acknowledgement can't change.
-  const moving = ta.leaving(e);
+  const moving = ta.leaving();
   let gave = false;
-  k = tt.away(k);
+  k = tt.away(tt.taking(e), k);
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
     if (gb.give(e, g, k, moving)) {

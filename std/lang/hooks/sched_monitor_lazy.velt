@@ -171,20 +171,20 @@ function lazyRescue(g: usize, now: usize): void {
   // In no queue until they reach one again: counted, so the end of the program waits for them.
   m.inc(g + t.E_MOVING);
   // The turn's work (sched_turn_ack.velt).
-  const moving = ta.leaving(0);
+  const moving = ta.leaving();
   let k = tq.takeLazy(g, t.E_IHEAD, t.E_ITAIL, 0);
   k = tq.takeLazy(g, t.E_HEAD, t.E_TAIL, k);
   m.store32(g + t.E_QLOCK, 0);
   // Oldest first: what woke from other threads, what the poll woke, the queues, what it spawned.
   k = q.reverse(k);
-  k = before(q.reverse(tt.takeAway(g + t.E_PIO)), k);
-  k = before(q.reverse(tt.takeAway(g + t.E_INBOX)), k);
-  k = before(k, tt.away(halfOfStack(g + t.E_PREST)));
+  k = before(q.reverse(tt.takeAway(g, t.E_PIO)), k);
+  k = before(q.reverse(tt.takeAway(g, t.E_INBOX)), k);
+  k = before(k, tt.away(tt.taking(g), halfOfStack(g + t.E_PREST)));
   if (m.load(g + t.E_LAZY) === 0) {
     // The worker took the shared mode on meanwhile (`adopt`) and may have joined its stack before
     // the newer half went back on it: those go to its inbox, which it reads in any mode. (It
     // clears `E_LAZY` before it takes the stack, both ordered with the push back above.)
-    let late = q.reverse(tt.takeAway(g + t.E_PREST));
+    let late = q.reverse(tt.takeAway(g, t.E_PREST));
     while (late !== 0) {
       const next = m.ld(late + t.T_NEXT);
       mon.sendBack(g, late, moving);

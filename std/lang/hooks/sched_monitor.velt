@@ -367,7 +367,7 @@ function rescueOf(g: usize, w: usize, now: usize): void {
   // In no queue until they reach one again: counted, so the end of the program waits for them.
   dbg.RESCUES.add(1, "relaxed");
   const moving = ta.rescueStarts(g);
-  let k = q.reverse(tt.takeAway(w + t.E_INBOX));
+  let k = q.reverse(tt.takeAway(w, t.E_INBOX));
   if (q.tryLock(w)) {
     let half = q.reverse(tq.takeHalf(w, true, false));
     m.store32(w + t.E_QLOCK, 0);
