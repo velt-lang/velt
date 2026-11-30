@@ -1,0 +1,316 @@
+//! Defaults that may throw, of an async function's parameters (#4084). JavaScript evaluates
+//! them in the function, after its arguments and before its body, so an error rejects the
+//! promise the call returns. Velt places a default at the call site (`defaults.rs`), so a call
+//! of an async function that places one that may throw catches it there:
+//!
+//! ```text
+//! { const <arg> = a; …                        // the arguments that run code, in order
+//!   let <call>: Promise<R, E | D>;
+//!   try { <call> = f(<arg>, …, d) }           // the defaults, left to right, then the call
+//!   catch (<default error>) { <call> = Promise.reject(<default error>) }
+//!   <call> }
+//! ```
+//!
+//! The call of an async function throws nothing itself, so the `catch` takes only what the
+//! defaults throw (`D`, the defaults' throw sources, gathered while they are placed:
+//! [`FnCx::default_guard`]). A default that can't throw (a literal, a name, `[]`, `x + 1`) is
+//! placed as before, and a call that places none is unchanged. A generator's defaults run at
+//! the call in JavaScript too, so generators are left out.
+
+use velt_common::{Diagnostic, Span};
+use velt_syntax::ast;
+
+use super::args::Callable;
+use crate::body::{FnCx, LocalKind, Want};
+use crate::defs::{ParamSig, ThrowSrc};
+use crate::hir::{self, ExprKind as H, PassMode, StmtKind as S, TyId, TyKind, UseMode};
+
+/// The hidden names of a guarded call's temporaries (no source name can be these).
+const ARG: &str = "<async call arg>";
+const CALL: &str = "<async call>";
+const CAUGHT: &str = "<default error>";
+
+/// A call's arguments that run code, held in order before the call (`pre`), and what the
+/// defaults placed for it may throw (`srcs`).
+pub(crate) struct Guard {
+    pre: Vec<hir::Stmt>,
+    srcs: Vec<ThrowSrc>,
+}
+
+impl FnCx<'_, '_> {
+    /// `await p`: only in async bodies; `p: Promise<T>` is consumed, the value is `T`.
+    pub(crate) fn await_expr(
+        &mut self,
+        inner: &ast::Expr,
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
+        if !self.f.is_async && self.f.yield_ty.is_some() {
+            self.cx.error(
+                Diagnostic::error("`await` is not allowed in a generator", span)
+                    .with_note("a generator (`function*`) runs synchronously, one `next()` at a time: await the promise before calling the generator, or yield the promise for the caller to await"),
+            );
+        } else if !self.f.is_async {
+            self.cx.error(
+                Diagnostic::error("`await` is only allowed inside async functions", span)
+                    .with_note("mark the enclosing function or arrow `async`"),
+            );
+        }
+        // `await null`: the value as the result expects it (`await_value.rs`).
+        let hint = match super::await_value::nothing_lit(inner) {
+            true => exp,
+            false => self.hint(exp).map(|t| self.cx.ty.promise(t)),
+        };
+        // A guarded call awaited where it is made is awaited directly, as lowering embeds a
+        // direct call's state: its defaults' errors are thrown at the `await`, as the rejection
+        // would be (`guarded_call`), and its held arguments come first.
+        let at = strip(inner).span;
+        let outer = self.awaited_call.replace(at);
+        let h = self.top_level_operand(span, |fx| fx.expr(inner, hint, Want::Move));
+        self.awaited_call = outer;
+        let (pre, h) = match h.kind {
+            H::Block(b) if self.split_await == Some(at) && b.value.is_some() => {
+                self.split_await = None;
+                let value = b.value.expect("ICE: checked");
+                (b.stmts, *value)
+            }
+            kind => (vec![], hir::Expr { kind, ..h }),
+        };
+        let v = self.await_checked(h, span);
+        self.with_pre(pre, v)
+    }
+
+    /// Is `d` an async function (not a generator), whose defaults that may throw are guarded?
+    pub(super) fn async_fn(&self, d: hir::DefId) -> bool {
+        let f = self.cx.fn_info(d);
+        f.is_async && !f.is_generator && !f.is_async_gen
+    }
+
+    /// Does `c` have a parameter whose default may throw?
+    pub(super) fn throwing_default(&self, c: &Callable) -> bool {
+        c.params.iter().any(|p| self.default_may_throw(p))
+    }
+
+    fn default_may_throw(&self, p: &ParamSig) -> bool {
+        p.default
+            .as_ref()
+            .and_then(|d| self.cx.default_throws.get(&d.span))
+            .is_some_and(|t| !t.is_empty())
+    }
+
+    /// Is `h`, the argument for parameter `p`, one whose default may throw and may run: `h`
+    /// may be `undefined`?
+    pub(super) fn defaulted_arg(&self, h: &hir::Expr, p: &ParamSig) -> bool {
+        let may_undefined = self.cx.dynamic(h.ty).is_some()
+            || (self.cx.ty.nothing_of(h.ty)).is_some_and(|n| n.has_undefined());
+        may_undefined && self.default_may_throw(p)
+    }
+
+    /// Argument `h` for parameter `p` of a guarded call (`pre` is `Some`), held in a temporary
+    /// first when it runs code. One whose default may run (`defaulted`: [`Self::defaulted_arg`])
+    /// is held as checked (`first`), before the default is put in for `undefined`, so the
+    /// default reads the temporary; any other is held converted (`!first`).
+    pub(super) fn hoist_arg(
+        &mut self,
+        h: hir::Expr,
+        p: &ParamSig,
+        (first, defaulted): (bool, bool),
+        pre: &mut Option<Vec<hir::Stmt>>,
+    ) -> hir::Expr {
+        let Some(pre) = pre else {
+            return h;
+        };
+        if first != defaulted || p.mode == PassMode::BorrowMut || pure(&h) {
+            return h;
+        }
+        let (ty, span) = (h.ty, h.span);
+        let l = self.bind_temp(ARG, h, pre);
+        match p.mode {
+            PassMode::Owned => self.read_temp(l, ty, span),
+            _ => self.mk(H::Local(l, UseMode::Borrow), ty, span),
+        }
+    }
+
+    /// The guard of a call whose defaults were placed (`hoist_arg`'s temporaries in `pre`):
+    /// what they throw, gathered in the frame `check_call` pushed for them.
+    pub(super) fn default_guard(&mut self, pre: Vec<hir::Stmt>) -> Guard {
+        let srcs = self.f.tries.pop().expect("ICE: async default frame");
+        Guard { pre, srcs }
+    }
+
+    /// The type `fty` of `f.bind(…)`'s forwarder, which calls the async function `f` names
+    /// with its defaults: its promise also rejects with what they throw.
+    pub(super) fn bound_async_type(&mut self, f: &ast::Expr, fty: hir::TyId) -> hir::TyId {
+        let ast::ExprKind::Ident(id) = &f.kind else {
+            return fty;
+        };
+        let Some(crate::ctx::Item::Def(d)) = self.lookup_item(&id.name, id.span) else {
+            return fty;
+        };
+        if !self.async_fn(d) {
+            return fty;
+        }
+        let srcs: Vec<ThrowSrc> = (self.cx.fn_info(d).params.iter())
+            .filter_map(|p| p.default.as_ref())
+            .filter_map(|d| self.cx.default_throws.get(&d.span))
+            .flatten()
+            .cloned()
+            .collect();
+        let TyKind::FnPtr {
+            params,
+            ret,
+            throws,
+            rest,
+        } = self.cx.ty.kind(fty).clone()
+        else {
+            return fty;
+        };
+        let TyKind::Promise(value, err) = *self.cx.ty.kind(ret) else {
+            return fty;
+        };
+        let Some(d) = crate::body::returns::srcs_now(self.cx, &srcs) else {
+            return fty;
+        };
+        let err = match err == self.cx.ty.never {
+            true => d,
+            false => self.cx.union_of(&[err, d], false, id.span),
+        };
+        let ret = self.cx.ty.promise_rejecting(value, err);
+        self.cx.ty.intern(TyKind::FnPtr {
+            params,
+            ret,
+            throws,
+            rest,
+        })
+    }
+
+    /// The receiver `recv` of a guarded method call, which runs before the arguments: held
+    /// first when it runs code.
+    pub(super) fn hoist_receiver(
+        &mut self,
+        recv: hir::Expr,
+        guard: &mut Option<Guard>,
+    ) -> hir::Expr {
+        let Some(g) = guard else {
+            return recv;
+        };
+        if pure(&recv) {
+            return recv;
+        }
+        let (ty, span) = (recv.ty, recv.span);
+        let mut front = vec![];
+        let l = self.bind_temp(ARG, recv, &mut front);
+        front.append(&mut g.pre);
+        g.pre = front;
+        self.read_temp(l, ty, span)
+    }
+
+    /// The call `call` of an async function with its guard: the defaults' errors reject the
+    /// promise it returns (see the module's documentation).
+    pub(super) fn guarded_call(&mut self, call: hir::Expr, guard: Option<Guard>) -> hir::Expr {
+        let Some(Guard { mut pre, srcs }) = guard else {
+            return call;
+        };
+        let span = call.span;
+        let TyKind::Promise(value, err) = *self.cx.ty.kind(call.ty) else {
+            // Not a promise (an error placeholder): the defaults throw where the call is.
+            srcs.into_iter().for_each(|s| self.throw_src(s));
+            return self.with_pre(pre, call);
+        };
+        if srcs.is_empty() || self.awaited_call == Some(span) {
+            // Awaited where it is made: the defaults throw at the `await` (`await_expr`).
+            srcs.into_iter().for_each(|s| self.throw_src(s));
+            if !pre.is_empty() {
+                self.split_await = Some(span);
+            }
+            return self.with_pre(pre, call);
+        }
+        let caught = self.catch_type(srcs.clone(), span);
+        let never = self.cx.ty.never;
+        let err = match (err == never, caught == never) {
+            (_, true) => err,
+            (true, false) => caught,
+            (false, false) => self.cx.union_of(&[err, caught], false, span),
+        };
+        let pty = self.cx.ty.promise_rejecting(value, err);
+        let res = self.new_local(CALL, pty, true, span, LocalKind::Temp);
+        pre.push(stmt(
+            S::Let {
+                local: res,
+                init: None,
+            },
+            span,
+        ));
+        let call = self.coerce(call, pty);
+        let body = vec![self.assign_to(res, pty, call, span)];
+        self.push_scope();
+        let name = ast::Ident {
+            name: CAUGHT.into(),
+            span,
+        };
+        let e = self.declare_local(&name, caught, LocalKind::Const);
+        let reason = super::setters::synth(ast::ExprKind::Ident(name), span);
+        let what = "Promise.reject";
+        let rejected =
+            self.prelude_call("promiseReject", what, &[value], &[reason], Some(pty), span);
+        let rejected = self.coerce(rejected, pty);
+        let handler = vec![self.assign_to(res, pty, rejected, span)];
+        self.pop_scope();
+        let kind = S::Try {
+            body: super::accessor_rmw::block(body, None, span),
+            catch: Some((Some(e), super::accessor_rmw::block(handler, None, span))),
+            finally: None,
+        };
+        pre.push(stmt(kind, span));
+        let value = self.read_temp(res, pty, span);
+        self.with_pre(pre, value)
+    }
+
+    /// `pre`, then `value`.
+    fn with_pre(&mut self, pre: Vec<hir::Stmt>, value: hir::Expr) -> hir::Expr {
+        if pre.is_empty() {
+            return value;
+        }
+        let (ty, span) = (value.ty, value.span);
+        let b = super::accessor_rmw::block(pre, Some(value), span);
+        self.mk(H::Block(b), ty, span)
+    }
+
+    /// `l = value;`.
+    fn assign_to(
+        &mut self,
+        l: hir::LocalId,
+        ty: hir::TyId,
+        value: hir::Expr,
+        span: Span,
+    ) -> hir::Stmt {
+        let place = self.mk(H::Local(l, UseMode::BorrowMut), ty, span);
+        let assign = H::Assign {
+            place: Box::new(place),
+            value: Box::new(value),
+        };
+        let unit = self.cx.ty.unit;
+        stmt(S::Expr(self.mk(assign, unit, span)), span)
+    }
+}
+
+/// Does `h` read a value without running code (a literal, a variable, a field of one)?
+fn pure(h: &hir::Expr) -> bool {
+    match &h.kind {
+        H::Lit(_) | H::Local(..) | H::Global(_) => true,
+        H::Field { base, .. } => pure(base),
+        _ => false,
+    }
+}
+
+fn stmt(kind: hir::StmtKind, span: Span) -> hir::Stmt {
+    super::accessor_rmw::stmt(kind, span)
+}
+
+/// `e` without parentheses.
+fn strip(e: &ast::Expr) -> &ast::Expr {
+    match &e.kind {
+        ast::ExprKind::Paren(inner) => strip(inner),
+        _ => e,
+    }
+}

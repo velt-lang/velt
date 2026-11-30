@@ -1,8 +1,5 @@
-// A default of an async function or method that throws rejects the promise the call returns,
-// as in Node, instead of throwing at the call (#4084): the function applies such a default
-// itself. Left out and passed as `undefined`; a plain function, a method, an override called
-// through its base, an async arrow and a call through `any`; with `.then(_, onRejected)`, and
-// with `await` in a `try`. A default that can't throw, and a passed argument, are as before.
+// A default of an async function that throws rejects the promise the call returns, as in
+// Node (#4084); the arguments run first, then the defaults, left to right, then the body.
 function boom(): number {
   throw new Error("boom");
 }
@@ -11,42 +8,131 @@ function next(): number {
   n++;
   return n;
 }
+function arg(s: string): number {
+  console.log("arg", s);
+  return 1;
+}
+function report(what: string, p: Promise<number>): Promise<void> {
+  return p.then(
+    (v) => console.log(what, "ok", v),
+    (e) => console.log(what, "rejected", (e as Error).message),
+  );
+}
 async function f(x: number = boom()): Promise<number> {
   return x;
 }
 async function g(a: number, b: number = a + next()): Promise<number> {
   return a + b;
 }
-class B {
-  async m(x: number = next()): Promise<number> {
+async function order(a: number | undefined, b: number = arg("default")): Promise<number> {
+  console.log("body");
+  return (a ?? 0) + b;
+}
+async function k(a: number, b: number = boom()): Promise<number> {
+  return a + b;
+}
+function bad(): number {
+  throw new Error("bad argument");
+}
+async function nl(x: number | null = boom()): Promise<string> {
+  return `${x}`;
+}
+class A {
+  async m(x: number = 1): Promise<number> {
+    return x;
+  }
+  async q(x: number = next()): Promise<number> {
+    return x;
+  }
+  static async s(x: number = boom()): Promise<number> {
     return x;
   }
 }
-class D extends B {
-  override async m(x: number = boom()): Promise<number> {
+class B extends A {
+  override async m(x: number = next() + 100): Promise<number> {
+    return x * 10;
+  }
+  override async q(x: number = 2): Promise<number> {
     return x * 10;
   }
 }
+interface I {
+  m(x: number): Promise<number>;
+}
+class C implements I {
+  async m(x: number = boom()): Promise<number> {
+    return x;
+  }
+}
+abstract class Ab {
+  abstract r(x: number): Promise<number>;
+}
+class Co extends Ab {
+  async r(x: number = boom()): Promise<number> {
+    return x;
+  }
+}
+async function* gen(x: number = boom()): AsyncGenerator<number> {
+  yield x;
+}
+const fe = async function (x: number = boom()): Promise<number> {
+  return x;
+};
 const arrow = async (x: number = boom()): Promise<number> => x;
-const report = (what: string) => (e: Error) => console.log(what, "rejected", e.message);
-
-f().then((v: number) => console.log("f", v), report("f()"));
-f(undefined).then((v: number) => console.log("f", v), report("f(undefined)"));
-f(4).then((v: number) => console.log("f(4)", v), report("f(4)"));
-new D().m().then((v: number) => console.log("m", v), report("D.m()"));
-const b: B = new D();
-b.m().then((v: number) => console.log("m", v), report("base m()"));
-arrow().then((v: number) => console.log("arrow", v), report("arrow()"));
-const t: any = new D();
-t.m().then((v: number) => console.log("any m", v), report("any m()"));
-console.log("after calls", n);
-
-async function main2(): Promise<void> {
+const fv: (x?: number) => Promise<number> = f;
+const bound = f.bind(null);
+async function main(): Promise<void> {
+  await report("f()", f());
+  await report("f(undefined)", f(undefined));
+  await report("f(4)", f(4));
+  await report("g(1)", g(1));
+  await report("g(1, 2)", g(1, 2));
+  await report("order", order(undefined, undefined));
+  await report("order(arg)", order(arg("first")));
+  try {
+    await report("k(bad())", k(bad()));
+  } catch (e) {
+    console.log("k(bad()) threw", (e as Error).message);
+  }
+  console.log("nl", await nl(null), await nl(3));
+  try {
+    await nl();
+  } catch (e) {
+    console.log("nl() rejected", (e as Error).message);
+  }
+  const a: A = new B();
+  await report("a.m()", a.m());
+  await report("a.q()", a.q());
+  await report("new A().q()", new A().q());
+  await report("A.s()", A.s());
+  const i: I = new C();
+  await report("C.m()", new C().m());
+  await report("i.m(5)", i.m(5));
+  const ab: Ab = new Co();
+  await report("Co.r()", new Co().r());
+  await report("ab.r(6)", ab.r(6));
+  await report("fe()", fe());
+  await report("arrow()", arrow());
+  await report("fv()", fv());
+  await report("bound()", bound());
+  await report("call", f.call(null));
+  await report("apply", f.apply(null, []));
+  try {
+    gen();
+    console.log("gen created");
+  } catch (e) {
+    console.log("gen threw", (e as Error).message);
+  }
   try {
     await f();
   } catch (e) {
-    console.log("await caught", (e as Error).message);
+    console.log("await in try", (e as Error).message);
   }
-  console.log(await g(1), await g(1, 2), await b.m(3), await new B().m(), n);
+  console.log("awaited order", await order(arg("awaited")));
+  try {
+    await k(arg("k"));
+  } catch (e) {
+    console.log("await k rejected", (e as Error).message);
+  }
 }
-main2();
+main();

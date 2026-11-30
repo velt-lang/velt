@@ -158,40 +158,6 @@ fn params(cx: &mut Ctx, ps: &[ast::Param], env: &TyEnv) -> Vec<ParamSig> {
     out
 }
 
-/// An async function applies a parameter's default itself when evaluating it may throw (a
-/// call, a `new`, a member read: anything but a literal or a name), as JavaScript does: the
-/// error then rejects the promise the call returns instead of throwing at the call (#4084). Its
-/// parameter takes `T | undefined`, as one written so: callers pass `undefined` for it, and the
-/// body applies the default first (`defaults::in_callee`, `default_prologue`), where it is a `T`
-/// again. A type that already holds `null` or `undefined`, or a dynamic one, keeps its own rule.
-fn async_defaults_in_callee(cx: &mut Ctx, written: &[ast::Param], ps: &mut [ParamSig]) {
-    for (p, sig) in written.iter().zip(ps.iter_mut()) {
-        let Some(d) = &p.default else {
-            continue;
-        };
-        if p.optional || p.rest {
-            continue;
-        }
-        if let Some(t) = async_default_type(cx, d, sig.ty) {
-            sig.ty = t;
-            sig.mode = declared_mode(cx, t);
-        }
-    }
-}
-
-/// The type of an async function's parameter of type `t` with default `d` when the function
-/// applies the default itself (`async_defaults_in_callee`): `t | undefined`; `None` to keep `t`.
-pub(crate) fn async_default_type(cx: &mut Ctx, d: &ast::Expr, t: TyId) -> Option<TyId> {
-    let simple = matches!(
-        d.kind,
-        ast::ExprKind::Lit(_) | ast::ExprKind::Ident(_) | ast::ExprKind::NumArray(_)
-    );
-    if simple || t == cx.ty.error || cx.ty.nothing_of(t).is_some() || cx.dynamic(t).is_some() {
-        return None;
-    }
-    Some(cx.ty.option_of(t, crate::hir::Nothing::Undefined))
-}
-
 /// A rest parameter's type must be an array type: `T[]`, `readonly T[]` or an alias of one
 /// (TypeScript's TS2370 otherwise). One typed by a type parameter (`...args: A` with
 /// `A extends unknown[]`) is not supported yet. False after reporting an error at `at` (the
@@ -245,9 +211,6 @@ pub(super) fn fill_sig(cx: &mut Ctx, d: DefId, sig: &ast::FnSig, owner: &Generic
         cx.fn_info_mut(d).this = Some(method_this(ty, false, resumable));
     }
     let mut ps = params(cx, &sig.params, &env);
-    if sig.is_async {
-        async_defaults_in_callee(cx, &sig.params, &mut ps);
-    }
     let intrinsic = cx.fn_info(d).intrinsic.is_some();
     if intrinsic {
         crate::intrinsic_decls::param_modes(cx, module, sig, &mut ps);

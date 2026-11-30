@@ -20,6 +20,7 @@ mod assign_checks;
 mod assign_local;
 pub(crate) mod assign_paths;
 mod assign_pattern;
+mod async_defaults;
 mod atomic;
 mod bigint_call;
 mod bound_values;
