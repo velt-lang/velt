@@ -39,6 +39,23 @@ export function keep(flags: usize, slot: usize, at: usize): void {
   m.or32(flags, LOC);
 }
 
+/**
+ * A spawned task that can reject finished on this thread with the result at `slot`: the word at
+ * `at` keeps this thread's location when the result is an error, else 0 (sched_task.velt
+ * `T_TRANSFER`, #4128).
+ */
+export function keepTask(slot: usize, at: usize): void {
+  m.st(at, (m.ld32(slot) & 0xff) === 0 ? 0 : current());
+}
+
+/** The location a task keeps at `at` (`keepTask`) becomes this thread's, if it keeps one. */
+export function claimTask(at: usize): void {
+  const loc = m.ld(at);
+  if (loc !== 0) {
+    restore(loc);
+  }
+}
+
 /** The location the node with flags `fl` keeps at `at` becomes this thread's (if it has one). */
 @inline("always")
 export function claim(fl: u32, at: usize): void {

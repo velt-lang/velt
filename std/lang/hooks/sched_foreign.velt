@@ -352,12 +352,13 @@ export function spawn(
   rsize: u64,
   rdrop: usize,
   transfer: usize,
+  rejects: bool,
 ): usize {
   const g = workers.pending();
   const k = mk.task(g, poll, drop, rsize, rdrop, size, 2, align);
   m.st(k + t.T_TRANSFER, transfer);
   m.copy(m.ld(k + t.T_ROOT), state, size as usize);
-  return handOver(g, k);
+  return handOver(g, k, rejects ? t.J_REJECTS : 0);
 }
 
 /** `schedSpawnFut` on a thread that isn't a worker: the handle (as `schedSpawnFut`'s). */
@@ -369,17 +370,20 @@ export function spawnFut(f: usize, rsize: u64, rdrop: usize): usize {
   m.st(at + 8, rsize as usize);
   m.st(k + t.T_ROOT, at + 16);
   m.st(k + t.T_TRANSFER, 0);
-  return handOver(g, k);
+  return handOver(g, k, 0);
 }
 
-/** Task `k` of worker 0 (`g`): its handle's table and slot, counted, pushed on `g`'s inbox. */
-function handOver(g: usize, k: usize): usize {
+/**
+ * Task `k` of worker 0 (`g`): its handle's table and slot (`flags` added to its word), counted,
+ * pushed on `g`'s inbox.
+ */
+function handOver(g: usize, k: usize, flags: u32): usize {
   // SAFETY: `@export`ed functions of a heap future's poll and drop signatures.
   unsafe {
     m.st(k + t.T_JOIN, exportedAddress(jn.joinPollForeign));
     m.st(k + t.T_JOIN + 8, exportedAddress(jn.joinDropForeign));
   }
-  m.st(k + t.T_JOIN_STATE, (t.J_HANDLE | t.J_FOREIGN) as usize);
+  m.st(k + t.T_JOIN_STATE, (t.J_HANDLE | t.J_FOREIGN | flags) as usize);
   pushNow(g, k);
   return k + t.T_JOIN;
 }

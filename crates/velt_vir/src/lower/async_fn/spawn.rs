@@ -103,7 +103,9 @@ impl FnLower<'_, '_> {
                 // joiner's (pinned, or moved by the placement policy), so its result is
                 // transferred as it finishes, as the runtime's.
                 self.pin(worker);
-                return self.sched_spawn(args, ty);
+                // A result that can be an error keeps where it was thrown for the join (#4128).
+                let rejects = !detached && self.cx.promise_error(pty).is_some();
+                return self.sched_spawn(args, rejects, ty);
             }
             if args.len() == 8 {
                 self.pin(worker);

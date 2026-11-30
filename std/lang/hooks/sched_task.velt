@@ -382,7 +382,12 @@ export const T_JOIN_STATE: usize = 160;
 export const T_SKIPPED: usize = 164;
 export const SK_SKIPPED: u32 = 1;
 export const SK_ENDING: u32 = 2;
-/** The result's transfer glue (0: none), run as the root finishes (sched_run.velt `rootDone`). */
+/**
+ * The result's transfer glue (0: none), run as the root finishes (sched_run_done.velt
+ * `rootDone`), which nothing reads after that: a task that can reject (`J_REJECTS`) then keeps
+ * there where its error was thrown on the thread it finished on (0: none, or no error), which
+ * its join makes the joiner's thread's (sched_join.velt `joinPollAs`, #4128).
+ */
 export const T_TRANSFER: usize = 168;
 /** The task's id for `velt_rt_task_id` (0 until first asked for; sched_id.velt). */
 export const T_ID: usize = 176;
@@ -523,6 +528,11 @@ export const J_FOREIGN: u32 = 64;
  * `parks`): the handle's drop wakes it, so its next park finds it can never be woken again.
  */
 export const J_PARKED: u32 = 128;
+/**
+ * The task's result is a `Result` (its root can reject): set by its spawn, never changed. Its
+ * root's end keeps where an error was thrown (`T_TRANSFER`).
+ */
+export const J_REJECTS: u32 = 256;
 
 /**
  * This thread's worker block; off the workers (a thread of the runtime's, a C library's),
