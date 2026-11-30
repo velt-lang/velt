@@ -231,6 +231,17 @@ pub fn emit_ir(program: &vir::Program, target: &str) -> Result<String, String> {
     checked_ir(program, &triple, false)
 }
 
+/// [`emit_ir`] with the lane slots (`function::lanes`) on or off, to compare.
+#[cfg(test)]
+pub(crate) fn emit_ir_lanes(
+    program: &vir::Program,
+    target: &str,
+    lanes: bool,
+) -> CodegenResult<String> {
+    let triple = target::normalize(target)?;
+    checked_ir(program, &target::Target { lanes, ..triple }, false)
+}
+
 /// The program as textual LLVM IR for `opts.target` and `opts.cpu`, as clang compiles it for an
 /// object (unoptimized): what `velt build --emit llvm` prints.
 pub fn emit_ir_for(program: &vir::Program, opts: &CodegenOptions) -> Result<String, String> {

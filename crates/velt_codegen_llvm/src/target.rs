@@ -39,6 +39,10 @@ pub(crate) struct Target {
     /// check knows nothing of them, so a program built for them stops with an illegal
     /// instruction on a CPU without them.
     pub half_ops: crate::clang::HalfOps,
+    /// Float locals that the same operation is done on lane by lane share a vector slot
+    /// (`function::lanes`). Off on WebAssembly, whose functions have no vector instructions
+    /// unless the program uses `velt/simd`; tests turn it off to compare.
+    pub lanes: bool,
 }
 
 /// Validate `target` (empty / `native` / `host` = the host triple).
@@ -56,6 +60,7 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
             cpu: None,
             cpu_features: 0,
             half_ops: crate::clang::HalfOps::default(),
+            lanes: false,
         });
     }
     let mut parts = triple.split('-');
@@ -79,6 +84,7 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
         Some(os) if arch_ok && msvc_ok && !rest.is_empty() => Ok(Target {
             cpu_features: velt_codegen_cl::required_features(&triple, None)?,
             half_ops: default_half_ops(os, arch),
+            lanes: true,
             triple,
             os,
             cpu: None,

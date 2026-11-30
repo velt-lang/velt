@@ -10,6 +10,7 @@ mod atomic;
 mod tls;
 pub(crate) use tls::tls_globals;
 mod cast;
+mod lanes;
 mod ops;
 mod place;
 mod stmt;
@@ -133,6 +134,8 @@ struct Emitter<'a> {
     unwinds: bool,
     /// The pad blocks invoked so far (each gets a landing block `%lpN`), ascending.
     pads: std::collections::BTreeSet<u32>,
+    /// The float locals that live in a lane of a vector slot (`lanes`).
+    slots: lanes::Slots,
 }
 
 /// Translate `function` into a complete `define ... { ... }` text.
@@ -204,16 +207,34 @@ pub(crate) fn emit_function(
             == velt_vir::eh::Catching::Itanium
             && !function.stops_unwind,
         pads: Default::default(),
+        slots: Default::default(),
     };
+    let lanes = match target.lanes {
+        true => lanes::analyze(program, function),
+        false => lanes::none(function),
+    };
+    emitter.slots = lanes.slots;
     emitter.set_location(function.first_loc());
     emitter.entry_block()?;
     for (bi, block) in function.blocks.iter().enumerate() {
         emitter.label(&format!("bb{bi}"));
-        for (si, s) in block.stmts.iter().enumerate() {
+        let mut runs = lanes.runs[bi].iter().peekable();
+        let mut si = 0;
+        while si < block.stmts.len() {
+            if let Some(run) = runs.next_if(|r| r.start == si) {
+                emitter.set_location(function.loc(bi, si + run.len - 1));
+                emitter
+                    .lane_run(run)
+                    .map_err(|e| format!("bb{bi} stmts {si}..{} ({run:?}): {e}", si + run.len))?;
+                si += run.len;
+                continue;
+            }
+            let s = &block.stmts[si];
             emitter.set_location(function.loc(bi, si));
             emitter
                 .stmt(s)
                 .map_err(|e| format!("bb{bi} stmt {si} ({s:?}): {e}"))?;
+            si += 1;
         }
         emitter.set_location(function.term_loc(bi));
         emitter.block = bi;
@@ -314,9 +335,11 @@ impl Emitter<'_> {
     fn entry_block(&mut self) -> CodegenResult<()> {
         self.label("entry");
         let function = self.function;
+        self.slot_allocas();
         for (i, local) in function.locals.iter().enumerate() {
             match local.ty {
                 Ty::Unit => {}
+                _ if self.slots.of.get(i).copied().flatten().is_some() => {}
                 Ty::Agg(_) => {
                     let (size, align) = size_align(self.program, local.ty)?;
                     self.line(format!(
@@ -332,6 +355,11 @@ impl Emitter<'_> {
             }
         }
         for (i, &ty) in function.params.iter().enumerate() {
+            if self.slots.of.get(i).copied().flatten().is_some() {
+                let lane = self.place(&vir::Place::local(vir::Local(i as u32)))?;
+                self.write(lane, Val::Scalar(format!("%p{i}")))?;
+                continue;
+            }
             let (_, align) = size_align(self.program, ty)?;
             let v = self.widen_for_store(&format!("%p{i}"), ty);
             let t = self.memory_type(ty);
