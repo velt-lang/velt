@@ -1,0 +1,21 @@
+// check: no leaks
+// velt/async_context: a spawned task starts from the empty context (#386, step 1 of the design
+// on the issue), since it may run on another thread; the task that spawned it keeps its value.
+// Node has no `spawn`.
+import { AsyncLocalStorage } from "velt/async_context";
+
+const id = new AsyncLocalStorage<string>();
+
+async function read(): Promise<string> {
+  return id.getStore() ?? "(empty)";
+}
+
+async function main() {
+  await id.run("parent", async () => {
+    const direct = spawn(read());
+    const closure = spawn(async () => id.getStore() ?? "(empty)");
+    console.log(`spawned: ${await direct} ${await closure}`);
+    console.log(`parent: ${id.getStore() ?? "(empty)"}`);
+    console.log(`awaited in place: ${await read()}`);
+  });
+}

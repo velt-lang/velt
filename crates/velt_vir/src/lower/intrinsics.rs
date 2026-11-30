@@ -83,6 +83,9 @@ impl FnLower<'_, '_> {
             (I::RawAlloc, [n]) => self.raw_alloc(n, ty),
             (I::RawFree, [p, n]) => self.raw_free(p, n),
             (I::ThreadLocalGet | I::ThreadLocalSet, _) => self.thread_local_intrinsic(i, args),
+            (I::ContextFrame | I::ContextEnter | I::ContextLeave, _) => {
+                self.context_intrinsic(i, args, ty)
+            }
             (I::GeneratorResumeWith, [g, v]) => self.gen_resume_with(g, v),
             (I::GeneratorThrow, [g, e]) => self.gen_throw(g, e),
             (I::YieldDelegate, [g]) => self.yield_delegate(g),
