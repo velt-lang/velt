@@ -27,3 +27,11 @@ export const CLOCK_FREQUENCY = new Atomic<u64>(0);
  * "State").
  */
 export const CLOCK_ORIGIN = new Atomic<u64>(0);
+
+/**
+ * Which of velt's two environment variables the program has set or removed itself
+ * (std/process/env_hidden.velt `ownVar`): bit 1 `VELT_SCRIPT`, 2 `VELT_ARGV`. A process static so
+ * that the executor's object on WebAssembly, which reads the environment (`process.exit`'s
+ * `VELT_RC_STATS`), and the program read one word.
+ */
+export const ENV_OWN = new Atomic<u64>(0);
