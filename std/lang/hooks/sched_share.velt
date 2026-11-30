@@ -51,6 +51,7 @@ import * as sd from "./sched_share_drop";
 import * as ss from "./sched_share_settle";
 import * as wt from "./sched_share_wait";
 import * as dr from "./sched_share_drive";
+import * as dn from "./sched_node_done";
 import * as al from "./sched_share_alias";
 import * as ls from "./sched_share_listed";
 import * as lf from "./sched_share_leaf";
@@ -438,6 +439,7 @@ function pollHolder(h: usize, f: usize, cx: usize): u32 {
   }
   if (isOrig(h, f) || m.ld(f - FRONT) === 0) {
     m.or32(h + H_FLAGS, CLAIMED);
+    dn.claimed(n);
   }
   const fl = m.load32(n + nd.N_FLAGS);
   if ((fl & nd.PANICKED) !== 0) {
