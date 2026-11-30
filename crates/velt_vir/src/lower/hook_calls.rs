@@ -343,6 +343,8 @@ impl<R> Call<R> {
         args: [Passed; N],
     ) -> Self {
         let task = super::module_state::executor_task_hook(name);
+        // A task or timer hook, called from its module or from the executor's object alike.
+        lw.cx.sched_used |= task.is_some();
         let Some(def) = lw.cx.std_hook_if_loaded(name) else {
             // A prebuilt hook whose module the program doesn't load: sema declared it.
             if let Some(hook) = prebuilt_named(name) {
@@ -357,7 +359,6 @@ impl<R> Call<R> {
                 None => ice(format_args!("std hook `{name}` missing")),
             }
         };
-        lw.cx.sched_used |= task.is_some();
         Self::with(lw, def, targs, args)
     }
 

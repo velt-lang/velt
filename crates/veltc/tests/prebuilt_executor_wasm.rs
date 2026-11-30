@@ -69,6 +69,20 @@ async function main() {
 
 const SIGNAL_OUT: &str = "false\ntrue\n";
 
+/// A captured variable written from a function value, then a timer: a debug build checks the
+/// cell's owner in the executor's table (sched_cells.velt).
+const CELLS: &str = r#"async function main() {
+  let last = "";
+  const f = (v: string) => {
+    last = v;
+  };
+  const fs = [f];
+  fs[0]("a");
+  await new Promise<void>((r) => setTimeout(() => r(), 0));
+  console.log(last);
+}
+"#;
+
 const TARGET: &str = "wasm32-wasip1";
 
 /// Skipped (with a note) without wasm32-wasip1's tools; the runtime built for it otherwise.
@@ -198,4 +212,101 @@ fn a_program_with_executor_internals_links_no_executor_object() {
     let signal = velt(dir, "s.velt", SIGNAL, &[], &[]);
     assert_eq!(text(&signal.stdout), SIGNAL_OUT);
     assert!(!linked(&signal), "{}", text(&signal.stderr));
+}
+
+/// A debug build that links the object checks cells in the executor's table, as one that
+/// compiles the executor does: through the object's hooks, never the runtime's `velt_rt_cell_*`,
+/// which key a cell's owner by the runtime's task (0 for every task of this executor).
+#[test]
+fn a_debug_build_with_the_object_checks_cells_in_the_executor_s_table() {
+    if !ready() {
+        return;
+    }
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    velt(dir, "c.velt", CELLS, &[], &[FILL]);
+    let served = velt(dir, "c.velt", CELLS, &[], &[]);
+    assert_eq!(text(&served.stdout), "a\n");
+    assert!(linked(&served), "{}", text(&served.stderr));
+    let wasm = std::fs::read(dir.join("target/velt/c.wasm")).unwrap();
+    let names = |what: &[u8]| wasm.windows(what.len()).any(|w| w == what);
+    assert!(
+        !names(b"velt_rt_cell_"),
+        "the runtime's cell check is linked"
+    );
+    assert!(
+        names(b"velt_hook_sched_cell_"),
+        "no cell hook of the executor's object"
+    );
+}
+
+/// `from`'s files below `to`.
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            copy_tree(&path, &to.join(entry.file_name()));
+        } else {
+            std::fs::copy(&path, to.join(entry.file_name())).unwrap();
+        }
+    }
+}
+
+/// A toolchain that ships the executor's object for wasm32-wasip1 (`velt cache hooks --target
+/// wasm32-wasip1` into `lib/hooks/wasm32-wasip1`): an async program links it with the build
+/// cache off, though its manifest lists thread-local values (WebAssembly's are the program's
+/// globals, which the object shares).
+#[test]
+fn a_toolchain_s_executor_object_is_linked() {
+    if !ready() {
+        return;
+    }
+    let tmp = test_dir::TestDir::new();
+    let prefix = tmp.path().join("prefix");
+    let exe = PathBuf::from(env!("CARGO_BIN_EXE_velt"));
+    std::fs::create_dir_all(prefix.join("bin")).unwrap();
+    std::fs::copy(&exe, prefix.join("bin").join(exe.file_name().unwrap())).unwrap();
+    copy_tree(&repo().join("std"), &prefix.join("std"));
+    let runtime =
+        (exe.parent().unwrap().parent().unwrap()).join(format!("{TARGET}/debug/libvelt_rt_wasm.a"));
+    let lib = prefix.join("lib").join(TARGET);
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::copy(&runtime, lib.join("libvelt_rt_wasm.a")).unwrap();
+    let velt = |args: &[&str]| {
+        let o = no_window::command(prefix.join("bin").join(exe.file_name().unwrap()))
+            .args(args)
+            .current_dir(tmp.path())
+            .env_remove("VELT_STD")
+            .env("VELT_BUILD_CACHE", "off")
+            .env("VELT_STD_OBJECT_STATS", "1")
+            .env("VELT_BUILD_STAMP", "off")
+            .env_remove("VELT_STD_OBJECT_FILL")
+            .env_remove("VELT_PREBUILT_HOOKS")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", text(&o.stderr));
+        o
+    };
+    let hooks = prefix.join("lib").join("hooks");
+    velt(&[
+        "cache",
+        "hooks",
+        "--out",
+        hooks.to_str().unwrap(),
+        "--target",
+        TARGET,
+    ]);
+    let manifest = std::fs::read_to_string(hooks.join(TARGET).join("lang_hooks_sched.manifest"));
+    assert!(manifest.unwrap().lines().any(|l| l.starts_with("tls ")));
+    std::fs::write(tmp.path().join("a.velt"), TASKS).unwrap();
+    let built = velt(&["build", "--target", TARGET, "-v", "a.velt"]);
+    let err = text(&built.stderr);
+    assert!(err.contains(": object found (shipped)"), "{err}");
+    let ran = no_window::command("wasmtime")
+        .args(["run", "-W", "timeout=120s", "--dir=.", "target/velt/a.wasm"])
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
+    assert_eq!(text(&ran.stdout), TASKS_OUT, "{}", text(&ran.stderr));
 }

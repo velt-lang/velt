@@ -44,8 +44,8 @@
 //! module_blocks.velt ([`EXECUTOR`]), the only object WebAssembly builds link ([`for_target`]).
 //! Its private modules are imported by std modules outside them too (`AbortSignal`'s, the
 //! sockets', child processes'): a program that loads one loads the executor with it, and calls
-//! none of the object, also when the module loaded only after the hooks were declared (sema then
-//! checks again without the object: `velt_sema` `lazy_std/hook_stubs.rs` `late_conflicts`).
+//! none of the object (`velt_sema` `lazy_std/hook_stubs.rs`: such a module loads before any hook
+//! is declared).
 //!
 //! Std's process statics (a `process_static` entry, #2779) are the exception to the first rule:
 //! the program defines their words, and hands the runtime the address of the one it reads
@@ -89,6 +89,18 @@ pub fn of_static_symbol(symbol: &str) -> Option<usize> {
 /// The process static whose qualified name is `qualified` (a module constant), if it is one.
 pub fn process_static(qualified: &str) -> Option<&'static Hook> {
     (HOOKS.iter()).find(|h| matches!(h.sig, Sig::ProcessStatic) && h.qualified() == qualified)
+}
+
+/// The process statics only the executor's object shares with the program, on WebAssembly
+/// ([`EXECUTOR`]): `performance.now()`'s origin, which its timers count from. Natively each is an
+/// ordinary static atomic of the program's, under no symbol.
+const WASM_STATICS: &[&str] = &["clock_origin"];
+
+/// Is process static `h` the program's word under its symbol ([`static_symbol`]) in a build for
+/// WebAssembly (`wasm`) or not: every one on WebAssembly, natively those the runtime or a native
+/// object reads ([`WASM_STATICS`] aren't).
+pub fn shares_static(h: &Hook, wasm: bool) -> bool {
+    wasm || !WASM_STATICS.contains(&h.name)
 }
 
 /// The index in [`HOOKS`] of the prebuilt hook whose entry point is `symbol`.
@@ -176,7 +188,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
     // lock, which programs reach through its hooks alone. A std module outside the list that
     // imports one of them (abort signals, the sockets, child processes) is loaded only with the
     // executor itself: a program that loads one calls no entry point of the object
-    // (`velt_sema` `lazy_std/hook_stubs.rs`, also when the module loads after the stubs).
+    // (`velt_sema` `lazy_std/hook_stubs.rs`).
     (
         "lang_hooks_sched",
         &[
