@@ -63,6 +63,18 @@ function names(n) {
   return out.join(" ") + " " + out.length;
 }
 
+// A value the loop carries, set before the write that may append: the iteration that appends
+// sets it once (an append must not start its iteration over after `k = k + 1`).
+function carry(a, n) {
+  let k = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i * 3;
+    k = k + 1;
+    a[i] = t + k;
+  }
+  return k + a.length + a[n - 1];
+}
+
 function main() {
   const h = new Holder();
   console.log(h.grow(40), h.xs.length, h.xs[39], h.xs[17]);
@@ -72,6 +84,8 @@ function main() {
   console.log(zip(a, b, 50), a.length, a.join(","));
   console.log(fillTo([9], 12));
   console.log(names(30));
+  const c = [9, 9, 9];
+  console.log(carry(c, 2000), c[0], c[1999]);
 }
 
 main();
