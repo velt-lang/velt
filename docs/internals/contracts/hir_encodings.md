@@ -1049,8 +1049,9 @@ immutable std `Frame` object, behind three std-only intrinsics:
 
 The current frame is one word of thread-local storage (`velt_tls_*`, named as a
 `ThreadLocal<u64>` constant `velt/async_context::frame` would be). In a program that lowers a
-`ContextFrame`, every async function's state (not a generator's) holds another reference to the
-frame current where the state is made, the empty context for a spawned call, whose task may run on
+`ContextFrame`, every async function's state (not a generator's, nor one whose body has no `await`:
+it never suspends, so its one poll runs where it is made) holds another reference to the frame
+current where the state is made, the empty context for a spawned call, whose task may run on
 another thread. Its poll makes that frame current at the start of each dispatch case and gives the
 replaced word back before each return and at the end of an unwind, and the machine releases the
 frame where it ends (done, threw, cancelled, unwound). The word therefore never crosses threads.
