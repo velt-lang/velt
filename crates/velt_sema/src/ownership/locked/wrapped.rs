@@ -100,9 +100,15 @@ fn resolve(k: &Kept, mut key: Key) -> Key {
     key
 }
 
-/// The name of a variable of the bodies' own that closure `t` captures and puts a value into
-/// that read mode holds uncounted (`wrapped_changers`), if any.
+/// The name of a variable of the bodies' own that closure `t` captures and stores into a value
+/// read mode may hold uncounted (`wrapped_changers`), if any. The rule keys on where the store
+/// goes, not on how it is spelled: any call given that variable or a part of it (`mine.push(…)`,
+/// `mine.a.unshift(…)`, `add(mine, …)`), or an assignment to a place in it (`mine[i] = …`,
+/// `mine.a = …`), directly or through a `let` of a part of it, with another value, or a part of
+/// one (an array or object literal's items), of a type some lock's value can hold, of a type
+/// parameter or an interface type (whose value may be one).
 fn changes_uncounted(cx: &mut Ctx, k: &Kept, t: DefId) -> Option<String> {
+    use crate::ownership::local_closures::walk;
     let callback_caps: FxHashSet<LocalId> = match &cx.defs[k.callback.0 as usize] {
         Some(Def::Fn(f)) => f.captures.iter().map(|c| c.inner).collect(),
         _ => return None,
@@ -110,38 +116,154 @@ fn changes_uncounted(cx: &mut Ctx, k: &Kept, t: DefId) -> Option<String> {
     let Some(Def::Fn(tf)) = &cx.defs[t.0 as usize] else {
         return None;
     };
-    let caps: FxHashSet<LocalId> = tf.captures.iter().map(|c| c.inner).collect();
-    // A capture of the caller's: through the closures around `t`, one the callback captured.
-    let callers = |l: LocalId| {
-        let (d, v) = resolve(k, (t, l));
-        d == k.callback && callback_caps.contains(&v)
-    };
-    let mut found: Option<String> = None;
-    crate::visit::exprs(&tf.body.block, &mut |e| {
-        let E::Call { args, .. } = &e.kind else {
-            return;
-        };
-        let Some(E::Local(m, _)) = args.first().map(|a| &a.kind) else {
-            return;
-        };
-        if !caps.contains(m) || callers(*m) || found.is_some() {
-            return;
-        }
-        let gives = args[1..].iter().any(|a| {
-            let mut x = a;
-            while let E::Call { callee: crate::hir::Callee::Intrinsic(crate::hir::Intrinsic::Share), args } = &x.kind {
-                match args.as_slice() {
-                    [y] => x = y,
-                    _ => break,
+    // The bodies' own variables `t` captures: not the caller's (one the callback captured).
+    let own: FxHashSet<LocalId> = (tf.captures.iter())
+        .map(|c| c.inner)
+        .filter(|&l| {
+            let (d, v) = resolve(k, (t, l));
+            !(d == k.callback && callback_caps.contains(&v))
+        })
+        .collect();
+    // A `let` of a part of one, as the variable it is a part of.
+    struct Lets<'a> {
+        roots: FxHashMap<LocalId, LocalId>,
+        own: &'a FxHashSet<LocalId>,
+    }
+    impl walk::Visit for Lets<'_> {
+        fn stmt(&mut self, st: &crate::hir::Stmt) {
+            if let crate::hir::StmtKind::Let {
+                local,
+                init: Some(init),
+            } = &st.kind
+            {
+                if let Some(r) = root(init, self.own, &self.roots) {
+                    self.roots.insert(*local, r);
                 }
             }
-            matches!(x.kind, E::Local(v, _) if caps.contains(&v) && callers(v) && k.lock_tys.contains(&x.ty))
-        });
-        if gives {
-            found = Some(tf.body.locals[m.0 as usize].name.clone());
         }
+    }
+    let mut lets = Lets {
+        roots: FxHashMap::default(),
+        own: &own,
+    };
+    walk::block(&tf.body.block, &mut lets);
+    let roots = lets.roots;
+    // The types of the body's expressions a store of which could put in a lock's object.
+    let mut tys = FxHashSet::default();
+    crate::visit::exprs(&tf.body.block, &mut |e| {
+        tys.insert(e.ty);
     });
-    found
+    let opaque = k.lock_tys.iter().any(|&l| opaque_ty(cx, l));
+    let lockable: FxHashSet<TyId> = (tys.into_iter())
+        .filter(|&t| {
+            k.lock_tys.contains(&t)
+                || opaque_ty(cx, t)
+                || opaque && !cx.is_copy(t) && !cx.is_string_value(t)
+        })
+        .collect();
+    let Some(Def::Fn(tf)) = &cx.defs[t.0 as usize] else {
+        return None;
+    };
+    let mut changed: Option<LocalId> = None;
+    struct Stores<'a> {
+        lockable: &'a FxHashSet<TyId>,
+        own: &'a FxHashSet<LocalId>,
+        roots: &'a FxHashMap<LocalId, LocalId>,
+        changed: &'a mut Option<LocalId>,
+    }
+    impl Stores<'_> {
+        /// Does storing `e` store a value of a lockable type: `e`, or what an array, object,
+        /// tuple or `new` literal of it holds (through shares, upcasts and `Some`)?
+        fn lockable(&self, e: &crate::hir::Expr) -> bool {
+            use crate::hir::{Callee, Intrinsic};
+            if self.lockable.contains(&e.ty) {
+                return true;
+            }
+            match &e.kind {
+                E::ArrayLit(xs) | E::Tuple(xs) => xs.iter().any(|x| self.lockable(x)),
+                E::AdtLit { fields: xs, .. }
+                | E::New { args: xs, .. }
+                | E::Variant { args: xs, .. } => xs.iter().any(|x| self.lockable(x)),
+                E::WrapSome(x) | E::Upcast(x) => self.lockable(x),
+                E::Call {
+                    callee: Callee::Intrinsic(Intrinsic::Share),
+                    args,
+                } => args.iter().any(|x| self.lockable(x)),
+                _ => false,
+            }
+        }
+    }
+    impl walk::Visit for Stores<'_> {
+        fn expr(&mut self, e: &crate::hir::Expr) {
+            if self.changed.is_some() {
+                return;
+            }
+            let (dest, values): (Option<LocalId>, Vec<&crate::hir::Expr>) = match &e.kind {
+                E::Call { args, .. } => {
+                    let at = args
+                        .iter()
+                        .position(|a| root(a, self.own, self.roots).is_some());
+                    match at {
+                        Some(i) => (
+                            root(&args[i], self.own, self.roots),
+                            args.iter()
+                                .enumerate()
+                                .filter(|(j, _)| *j != i)
+                                .map(|(_, a)| a)
+                                .collect(),
+                        ),
+                        None => (None, vec![]),
+                    }
+                }
+                E::Assign { place, value } => (root(place, self.own, self.roots), vec![&**value]),
+                _ => (None, vec![]),
+            };
+            if let Some(m) = dest {
+                if values.iter().any(|v| self.lockable(v)) {
+                    *self.changed = Some(m);
+                }
+            }
+        }
+    }
+    let mut stores = Stores {
+        lockable: &lockable,
+        own: &own,
+        roots: &roots,
+        changed: &mut changed,
+    };
+    walk::block(&tf.body.block, &mut stores);
+    changed.map(|m| tf.body.locals[m.0 as usize].name.clone())
+}
+
+/// The variable of `own` (or a `let` of a part of one, `roots`) `e` is, or is a part of.
+fn root(
+    e: &crate::hir::Expr,
+    own: &FxHashSet<LocalId>,
+    roots: &FxHashMap<LocalId, LocalId>,
+) -> Option<LocalId> {
+    use crate::hir::{Callee, Intrinsic};
+    let mut x = e;
+    loop {
+        match &x.kind {
+            E::Local(l, _) if own.contains(l) => return Some(*l),
+            E::Local(l, _) => return roots.get(l).copied(),
+            E::Field { base, .. } | E::Index { base, .. } | E::UnwrapSome(base, _) => x = base,
+            E::Upcast(y) => x = y,
+            E::Call {
+                callee: Callee::Intrinsic(Intrinsic::Share),
+                args,
+            } if args.len() == 1 => x = &args[0],
+            _ => return None,
+        }
+    }
+}
+
+/// May a value of `t` be of any type (a type parameter, an interface or `any`)?
+fn opaque_ty(cx: &Ctx, t: TyId) -> bool {
+    matches!(
+        cx.ty.kind(t),
+        crate::hir::TyKind::Param(_) | crate::hir::TyKind::Dyn(..)
+    )
 }
 
 /// Report a closure a `read` callback made that it gives the caller's containers while still

@@ -156,7 +156,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let frame_own = in_frame && !borrowed && !self.own_nested();
         let reached = self.called_here.contains(&def) || borrowed;
         let inner = !read_callback
-            && (frame_own || reached && super::takes_out::runs_own(self.cx.hir, def))
+            && (frame_own || reached && self.runs_own(def))
             && self.mode == LkMode::Read
             && self.own_captures
             && !self.own_deep;

@@ -8,15 +8,36 @@
 //! callback's own code too: read mode hands that closure's env, and the caller's objects in it,
 //! over once, however many closures share it.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, Callee, DefId, Expr, ExprKind as E, Intrinsic, LocalId, StmtKind as S};
 
 /// Does closure `def` run as the `read` callback's own code: it takes an element out of a
 /// container it captured and drops it, or it keeps a closure in one (`fs.push(() => take())`,
 /// `o.f = take`), whose env read mode hands over once however many closures share it
 /// (glue/transfer_env.rs), where the `Checked` code would hand the caller's objects uncounted.
-pub(super) fn runs_own(hir: &hir::Program, def: DefId) -> bool {
-    scan(hir, def).is_some_and(|s| s.keeps || s.drops())
+/// `reaches`: whether a value of a type may reach the lock set; a kept closure whose captures
+/// (and those of the closures it captures that the body made) reach none hands over nothing
+/// uncounted, and the `Checked` code runs it right.
+pub(super) fn runs_own(
+    hir: &hir::Program,
+    def: DefId,
+    mut reaches: impl FnMut(velt_sema::hir::TyId) -> bool,
+) -> bool {
+    scan(hir, def).is_some_and(|s| {
+        let mut seen = FxHashSet::default();
+        s.drops()
+            || s.kept
+                .iter()
+                .any(|&k| s.env_reaches(k, &mut reaches, &mut seen))
+    })
+}
+
+impl super::FnLower<'_, '_> {
+    /// [`runs_own`] of closure `def`, with this program's lock set.
+    pub(super) fn runs_own(&mut self, def: DefId) -> bool {
+        let hir = self.cx.hir;
+        runs_own(hir, def, |t| self.cx.reaches_lock_set(t))
+    }
 }
 
 fn scan(hir: &hir::Program, def: DefId) -> Option<Scan<'_>> {
@@ -31,8 +52,8 @@ fn scan(hir: &hir::Program, def: DefId) -> Option<Scan<'_>> {
         lets: vec![],
         back: FxHashSet::default(),
         back_locals: FxHashSet::default(),
-        fns: FxHashSet::default(),
-        keeps: false,
+        fns: FxHashMap::default(),
+        kept: vec![],
     };
     s.block(&f.body.block);
     Some(s)
@@ -49,12 +70,41 @@ struct Scan<'h> {
     back: FxHashSet<velt_common::Span>,
     back_locals: FxHashSet<LocalId>,
     /// Variables bound to a closure the body made.
-    fns: FxHashSet<LocalId>,
-    /// Whether the body keeps a closure in a captured container.
-    keeps: bool,
+    fns: FxHashMap<LocalId, Vec<DefId>>,
+    /// The closures the body keeps in a captured container.
+    kept: Vec<DefId>,
 }
 
 impl Scan<'_> {
+    /// Does kept closure `k`'s env reach the lock set: a capture of a closure the body made
+    /// (`fns`), followed into its own captures, or of a type that may (`reaches`)?
+    fn env_reaches(
+        &self,
+        k: DefId,
+        reaches: &mut impl FnMut(velt_sema::hir::TyId) -> bool,
+        seen: &mut FxHashSet<DefId>,
+    ) -> bool {
+        if !seen.insert(k) {
+            return false;
+        }
+        let hir::Def::Fn(f) = self.hir.def(k) else {
+            return true;
+        };
+        for (i, c) in f.captures.iter().enumerate() {
+            if let Some(ds) = self.fns.get(&c.outer) {
+                if ds.iter().any(|&d| self.env_reaches(d, reaches, seen)) {
+                    return true;
+                }
+                continue;
+            }
+            match f.params.get(i) {
+                Some(p) if !reaches(p.ty) => {}
+                _ => return true,
+            }
+        }
+        false
+    }
+
     fn drops(&self) -> bool {
         self.taken.iter().any(|t| {
             !self.back.contains(t)
@@ -62,13 +112,14 @@ impl Scan<'_> {
         })
     }
 
-    /// Is `e` a closure, a variable bound to one this body made, or an array literal of one?
-    fn is_fn(&self, e: &Expr) -> bool {
+    /// The closures `e` is: a closure, a variable bound to one this body made, or an array
+    /// literal of them.
+    fn fns_of(&self, e: &Expr, out: &mut Vec<DefId>) {
         match &strip(e).kind {
-            E::Closure(_) => true,
-            E::Local(l, _) => self.fns.contains(l),
-            E::ArrayLit(xs) => xs.iter().any(|x| self.is_fn(x)),
-            _ => false,
+            E::Closure(d) => out.push(*d),
+            E::Local(l, _) => out.extend(self.fns.get(l).into_iter().flatten()),
+            E::ArrayLit(xs) => xs.iter().for_each(|x| self.fns_of(x, out)),
+            _ => {}
         }
     }
 
@@ -80,8 +131,10 @@ impl Scan<'_> {
                         if let Some(at) = self.take_of(init) {
                             self.lets.push((*local, at));
                         }
-                        if self.is_fn(init) {
-                            self.fns.insert(*local);
+                        let mut fs = vec![];
+                        self.fns_of(init, &mut fs);
+                        if !fs.is_empty() {
+                            self.fns.insert(*local, fs);
                         }
                         self.expr(init);
                     }
@@ -141,12 +194,18 @@ impl Scan<'_> {
             if args.first().is_some_and(|a| self.captured_root(a)) {
                 for a in &args[1..] {
                     self.given_back(a);
-                    self.keeps |= self.is_fn(a);
+                    let mut fs = vec![];
+                    self.fns_of(a, &mut fs);
+                    self.kept.extend(fs);
                 }
             }
         }
         if let E::Assign { place, value } = &e.kind {
-            self.keeps |= self.captured_root(place) && self.is_fn(value);
+            if self.captured_root(place) {
+                let mut fs = vec![];
+                self.fns_of(value, &mut fs);
+                self.kept.extend(fs);
+            }
         }
         super::frame_envs::children(e, &mut |x| self.expr(x));
     }
