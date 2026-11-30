@@ -152,6 +152,28 @@ export const imports: Imports = {
     default: "./lang/hooks/thread_none.velt",
   },
   /**
+   * A C function called when a thread ends (std/lang/hooks/rw_end.velt: a thread's `RwLock`
+   * record goes back): a `pthread_key_create` key's destructor on macOS and Linux, an `FlsAlloc`
+   * callback on Windows; elsewhere none.
+   */
+  "#thread-end": {
+    darwin: "./lang/hooks/thread_end_darwin.velt",
+    linux: "./lang/hooks/thread_end_linux.velt",
+    win32: "./lang/hooks/thread_end_win32.velt",
+    default: "./lang/hooks/thread_end_none.velt",
+  },
+  /**
+   * The C function a thread's end calls to give its `RwLock` record back (rw_end.velt, an
+   * `@export`), on the targets with `#thread-end`'s call; elsewhere, WebAssembly included, no
+   * call and no export (rw_end_none.velt).
+   */
+  "#rw-end": {
+    darwin: "./lang/hooks/rw_end.velt",
+    linux: "./lang/hooks/rw_end.velt",
+    win32: "./lang/hooks/rw_end.velt",
+    default: "./lang/hooks/rw_end_none.velt",
+  },
+  /**
    * What starting a child differs in between macOS and Linux (std/process/child/spawn_posix.velt,
    * which only those load): `posix_spawn_file_actions_addopen`'s `mode_t`, `poll`'s `nfds_t`,
    * `errno` and the pipes' calls, `PATH_MAX`, the default `PATH`, and Node's lookup rules.
