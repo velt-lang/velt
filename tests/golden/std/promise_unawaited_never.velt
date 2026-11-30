@@ -6,7 +6,8 @@
 // (`direct`, `viaOne`), or of a later one, after a sleep (`viaLater`, `slept`), also through a
 // chain of promises each awaiting the next, whose leaf keeps the waker of the adopted one above it
 // as its awaiter (`deep`, `deepMicro`, `deeper`), and such chains dropped while their leaf still
-// waits (`voidDeep`, `droppedDeep`). Also promises listed that way and then awaited, shared,
+// waits (`voidDeep`, `droppedDeep`), or handed to another task that drops it, which takes it off
+// its task's list first (`handedOver`). Also promises listed that way and then awaited, shared,
 // joined or raced by their owner, dropped, held under a catch, or settled after all.
 class Boom extends Error {}
 
@@ -96,6 +97,21 @@ async function droppedDeep(i: number): Promise<number> {
   return await never();
 }
 
+let gone = 0;
+
+async function dropsIt(p: Promise<number>): Promise<void> {
+  const q = p;
+  await sleep(1);
+  gone += 1;
+}
+
+async function handedOver(i: number): Promise<number> {
+  const p = one(never());
+  await sleep(1);
+  void spawn(dropsIt(p));
+  return await never();
+}
+
 async function settles(i: number): Promise<number> {
   const p = soon();
   const a = await never();
@@ -167,6 +183,7 @@ async function main(): Promise<void> {
     void spawn(deeper(i));
     void spawn(voidDeep(i));
     void spawn(droppedDeep(i));
+    void spawn(handedOver(i));
     void spawn(awaitedLater(i));
     void spawn(shared(i));
     void spawn(joined(i));
@@ -175,7 +192,7 @@ async function main(): Promise<void> {
     void spawn(caught(i));
     void spawn(held(i));
   }
-  for (let k = 0; k < 200 && (reached < 250 || settled < 250); k++) {
+  for (let k = 0; k < 200 && (reached < 250 || settled < 250 || gone < 50); k++) {
     await sleep(1);
   }
   console.log("reached", reached, "settled", settled);

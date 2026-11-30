@@ -431,3 +431,21 @@ export function chained(task: usize, n: usize): usize {
   m.wakerDrop(w);
   return w;
 }
+
+/**
+ * Listed node `n` (flags `fl`, listed by `lone` or `chained`, never handed over before) is handed
+ * to another task by its owner, on its task's thread (sched_node_transfer.velt `transfer`): it
+ * leaves its task's list, as the other task may drop it on its own thread, where the list is not
+ * its to touch (`droppedAway`). Its task's poll gives it up from there, as for any promise whose
+ * owner is on another task.
+ */
+@noInline
+export function leaveOnHandOver(n: usize, fl: u32): void {
+  const task = m.ld(n + nd.N_TASK);
+  const e = t.here();
+  if (e === 0 || m.ld(e + t.E_CURRENT) !== task) {
+    return;
+  }
+  m.and32(n + nd.N_FLAGS, ~(lt.LISTED | lt.NLINKED));
+  lt.unlist(task, n, fl);
+}
