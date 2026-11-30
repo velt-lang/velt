@@ -1,0 +1,10 @@
+after calls 0
+f() rejected boom
+f(undefined) rejected boom
+f(4) 4
+D.m() rejected boom
+base m() rejected boom
+arrow() rejected boom
+any m() rejected boom
+await caught boom
+3 3 30 2 2

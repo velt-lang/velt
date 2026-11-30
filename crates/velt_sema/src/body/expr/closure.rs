@@ -207,6 +207,19 @@ impl FnCx<'_, '_> {
             .then(|| self.any_ty())
             .flatten();
         let mut ptys = self.closure_param_types(params, exp_params.as_deref(), untyped);
+        if is_async {
+            // A default that may throw rejects the promise (`collect::sigs::async_default_type`,
+            // #4084); a parameter typed by the expected function type keeps it.
+            for (k, p) in params.iter().enumerate() {
+                let (Some(d), Some(_), false, false) = (&p.default, &p.ty, p.optional, p.rest)
+                else {
+                    continue;
+                };
+                if let Some(t) = crate::collect::sigs::async_default_type(self.cx, d, ptys[k]) {
+                    ptys[k] = t;
+                }
+            }
+        }
         // Like TS, an arrow may take fewer parameters than the function type it is passed as
         // (`xs.map((x) => …)` where `map` passes `(x, i)`): the rest are unnamed and unused.
         let extra: Vec<TyId> = exp_params
