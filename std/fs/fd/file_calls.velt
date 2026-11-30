@@ -1,19 +1,87 @@
 // velt/fs (internal): the default variant of `#fs-file-calls` (std/imports.velt): the C library's
 // file and directory calls whole files and directories make (std/fs/whole/posix.velt,
 // posix_calls.velt, std/fs/tree/posix.velt), which are `#fd-system`'s on macOS and Linux. WASI
-// has its own (std/fs/fd/wasi.velt).
+// has its own (std/fs/fd/wasi.velt). Each is `#fd-system`'s function, inlined into its caller; it
+// is written out here, not re-exported, so that the variant check compares the two variants'
+// signatures.
 
-export {
-  closeFd,
-  fstatFd,
-  lastError,
-  listDir,
-  makeDir,
-  openPath,
-  readInto,
-  removeDir,
-  removeTree,
-  statPath,
-  unlinkPath,
-  writeFrom,
-} from "#fd-system";
+import { Stat } from "velt/fs/fd/system";
+import { inline } from "velt/lang/intrinsics";
+import * as s from "#fd-system";
+
+/** The `errno` of the last failed call of these functions on this thread. */
+@inline("always")
+export function lastError(): i32 {
+  return s.lastError();
+}
+
+/** `open(path, oflag, mode)`: a descriptor, or -1. */
+@inline("always")
+export function openPath(path: readonly u8[], oflag: i32, mode: u32): i32 {
+  return s.openPath(path, oflag, mode);
+}
+
+/** `close(fd)`: 0, or -1. */
+@inline("always")
+export function closeFd(fd: i32): i32 {
+  return s.closeFd(fd);
+}
+
+/** `unlink(path)`: 0, or -1. */
+@inline("always")
+export function unlinkPath(path: readonly u8[]): i32 {
+  return s.unlinkPath(path);
+}
+
+/** `read` (`at < 0`) or `pread` at `at` into the bytes `start..end` of `bytes`, or -1. */
+@inline("always")
+export function readInto(fd: i32, bytes: u8[], start: usize, end: usize, at: i64): isize {
+  return s.readInto(fd, bytes, start, end, at);
+}
+
+/** `write` (`at < 0`) or `pwrite` at `at` of the bytes `start..end` of `bytes`, or -1. */
+@inline("always")
+export function writeFrom(fd: i32, bytes: readonly u8[], start: usize, end: usize, at: i64): isize {
+  return s.writeFrom(fd, bytes, start, end, at);
+}
+
+/** `fstat(fd)`'s fields, or `null` (the error for `lastError()`). */
+@inline("always")
+export function fstatFd(fd: i32): Stat | null {
+  return s.fstatFd(fd);
+}
+
+/** `stat(path)` (`follow`) or `lstat(path)`'s fields, or `null`. */
+@inline("always")
+export function statPath(path: readonly u8[], follow: bool): Stat | null {
+  return s.statPath(path, follow);
+}
+
+/** `mkdir(path, mode)`: 0, or -1. */
+@inline("always")
+export function makeDir(path: readonly u8[], mode: u32): i32 {
+  return s.makeDir(path, mode);
+}
+
+/** `rmdir(path)`: 0, or -1. */
+@inline("always")
+export function removeDir(path: readonly u8[]): i32 {
+  return s.removeDir(path);
+}
+
+/** The entries of the directory at `path` into `names` and `types`: 0, or the errno. */
+@inline("always")
+export function listDir(
+  path: readonly u8[],
+  names: string[],
+  types: u8[],
+  unknown: ((child: readonly u8[]) => u8) | null,
+): i32 {
+  return s.listDir(path, names, types, unknown);
+}
+
+/** Removes the directory at `path` and everything in it, following no link: 0, or the errno. */
+@inline("always")
+export function removeTree(path: readonly u8[]): i32 {
+  return s.removeTree(path);
+}
