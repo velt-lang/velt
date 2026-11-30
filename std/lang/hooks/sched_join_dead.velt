@@ -287,6 +287,17 @@ export function lone(n: usize): bool {
 }
 
 /**
+ * The first run of started node `n` (flag `DRIVES`) left it with its owner's, its task's and one
+ * more reference (sched_node_lost.velt `started`): as `release` looks at the end of a later run.
+ */
+@noInline
+export function startedDriving(n: usize): void {
+  if ((m.load32(n + nd.N_FLAGS) & (nd.STARTED | BUSY)) === nd.STARTED && dr.idle(n)) {
+    after(n);
+  }
+}
+
+/**
  * Gives back the reference to started node `n` (`lone`) of a task `spawned` that its caller held
  * for a run of it, then looks at what the run may have left nothing to wake (`ranKid`, `after`).
  */
