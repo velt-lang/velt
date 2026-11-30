@@ -10,21 +10,25 @@
 //!
 //! Left alone, each lane is its own `alloca double` and LLVM's SLP vectorizer has to find the
 //! vector again, which on LLVM 23 it often doesn't. This analysis finds such runs: N
-//! consecutive statements (N the lane count of an all-float struct of the program) applying
-//! one operation to N lanes. A run's locals share one `alloca` slot, each local one lane, and
-//! the run becomes one vector instruction. Every other access to such a local stays a scalar
-//! load or store of its lane, which LLVM's scalar replacement turns into lane extracts and
-//! inserts, so grouping only decides speed, never results.
+//! statements (N the lane count of an all-float struct of the program) applying one operation
+//! to N lanes, consecutive or, when each field is a longer expression, one per group of the
+//! statements of a field (`strided`). A run's locals share one `alloca` slot, each local one
+//! lane, and the run becomes one vector instruction. Every other access to such a local stays
+//! a scalar load or store of its lane, which LLVM's scalar replacement turns into lane
+//! extracts and inserts, so grouping only decides speed, never results.
 //!
 //! A run's operands at one position are, lane by lane: the lanes of one slot in order,
 //! consecutive fields of one place (one vector load), one operand in every lane (a splat), or
 //! constants. A run of two or three lanes is only taken when one position is anchored in a
 //! struct: a whole all-float aggregate in memory, or a slot ([`UNANCHORED`]). Struct literals
-//! of an all-float aggregate (`p = Vec3 { _5, _6, _7 }`) become one vector store.
+//! of an all-float aggregate (`p = Vec3 { _5, _6, _7 }`) become one vector store, and dot
+//! products one vector multiply (`dot`).
 
+mod dot;
 mod emit;
 mod first;
 mod places;
+mod strided;
 #[cfg(test)]
 mod tests;
 
@@ -80,13 +84,16 @@ pub(super) enum LaneOp {
     Bin(BinOp),
     Neg,
     Math(MathOp),
+    /// A dot product: the lane products, then their sum in order (`Run::scalars`).
+    Dot,
 }
 
 /// Statements of a block done as one vector operation, at statement `start`.
 #[derive(Clone, Debug)]
 pub(super) struct Run {
     pub start: usize,
-    /// The statements it stands for from `start` on.
+    /// The statements it stands for from `start` on (0 for the second and later runs of a
+    /// strided group, which the first one's count covers).
     pub len: usize,
     /// The lane count.
     pub width: usize,
@@ -95,6 +102,8 @@ pub(super) struct Run {
     pub args: Vec<Vector>,
     /// A slot or memory lanes.
     pub dest: Vector,
+    /// For [`LaneOp::Dot`]: the locals of the products, then those of the partial sums.
+    pub scalars: Vec<Place>,
 }
 
 /// The analysis' result for one function: the slots, and the runs of each block by start.
@@ -173,6 +182,7 @@ pub(super) fn analyze(program: &Program, func: &Function) -> Lanes {
     let Analysis { covered, taken, .. } = a;
     lanes.poison = first::stores(func, &lanes, &covered, &taken);
     for runs in &mut lanes.runs {
+        // Stable: the runs of a strided group keep their order.
         runs.sort_by_key(|r| r.start);
     }
     lanes
@@ -333,6 +343,16 @@ impl Analysis<'_> {
                     }
                 }
             }
+            if first.0 == LaneOp::Bin(BinOp::Mul) && self.free(b, i, 2 * w - 1) {
+                if let Some(found) = self.try_dot(b, i, w) {
+                    return Some(self.commit(b, found));
+                }
+            }
+        }
+        for &w in widths {
+            if let Some(found) = self.try_strided(b, i, w) {
+                return Some(self.commit(b, found));
+            }
         }
         None
     }
@@ -390,6 +410,7 @@ impl Analysis<'_> {
             op: LaneOp::Copy,
             args: vec![arg],
             dest: Vector::Mem(dest),
+            scalars: Vec::new(),
         };
         Some((vec![run], Vec::new()))
     }
@@ -445,6 +466,7 @@ impl Analysis<'_> {
             op,
             args,
             dest,
+            scalars: Vec::new(),
         };
         Some((run, anchored))
     }

@@ -1,0 +1,99 @@
+//! Strided runs: struct literals whose fields are longer expressions. velt_opt leaves
+//! `{ r: a.r + (b.r - a.r) * t, g: … }` field by field, the statements of one field together:
+//!
+//! ```text
+//! t0 = sub b.r, a.r;  t1 = mul t0, t;  t2 = add a.r, t1;    (field r)
+//! t3 = sub b.g, a.g;  t4 = mul t3, t;  t5 = add a.g, t4;    (field g)  …
+//! ```
+//!
+//! `w` groups of `k` statements, where statement `j` of every group does the same thing: `k`
+//! runs of `w` lanes, done one after another in place of the groups.
+
+use std::collections::HashMap;
+
+use velt_vir::vir::{Local, Operand, Rvalue, Stmt};
+
+use super::{Analysis, Found};
+
+/// The most statements per field a strided run spans.
+const MAX_STRIDE: usize = 6;
+
+/// The locals `s` reads.
+fn reads(s: &Stmt) -> Vec<Local> {
+    let Stmt::Assign(_, rv) = s else {
+        return Vec::new();
+    };
+    let ops: Vec<&Operand> = match rv {
+        Rvalue::Use(a) | Rvalue::Unary(_, a) | Rvalue::Cast(a, _) => vec![a],
+        Rvalue::Binary(_, a, b) => vec![a, b],
+        Rvalue::Intrinsic(_, a) | Rvalue::Aggregate(_, a) => a.iter().collect(),
+        Rvalue::AddrOf(p) => return vec![p.local],
+    };
+    (ops.into_iter())
+        .filter_map(|o| match o {
+            Operand::Copy(p) => Some(p.local),
+            Operand::Const(..) => None,
+        })
+        .collect()
+}
+
+impl Analysis<'_> {
+    /// `w` groups of `k` statements from statement `i` of block `b`, for the first `k` that
+    /// forms runs (`k` ≥ 2; one statement per field is a plain run).
+    pub(super) fn try_strided(&self, b: usize, i: usize, w: usize) -> Option<Found> {
+        (2..=MAX_STRIDE).find_map(|k| self.strided(b, i, w, k))
+    }
+
+    fn strided(&self, b: usize, i: usize, w: usize, k: usize) -> Option<Found> {
+        if !self.free(b, i, w * k) {
+            return None;
+        }
+        // Statement j of every group has the shape statement j of the first one has.
+        let shaped = (0..k).all(|j| match self.shapes[b][i + j] {
+            Some(s) => self.same_shape(b, (0..w).map(|g| i + g * k + j), s),
+            None => false,
+        });
+        if !shaped {
+            return None;
+        }
+        let stmts = &self.func.blocks[b].stmts[i..i + w * k];
+        if !self.reorderable(stmts, k) {
+            return None;
+        }
+        let mut fresh = Vec::new();
+        let mut runs = Vec::with_capacity(k);
+        let mut anchored = false;
+        for j in 0..k {
+            let idx: Vec<usize> = (0..w).map(|g| i + g * k + j).collect();
+            let (mut run, anchor) = self.try_run(b, &idx, &mut fresh)?;
+            anchored |= anchor;
+            (run.start, run.len) = (i, if j == 0 { w * k } else { 0 });
+            runs.push(run);
+        }
+        let ops_ok = runs.iter().any(|r| self.loose_ok(w, r.op));
+        (anchored || ops_ok).then_some((runs, fresh))
+    }
+
+    /// Whether `stmts`, groups of `k`, may run statement `j` of every group before statement
+    /// `j + 1` of any: every statement writes a local of its own (no memory, so reads of memory
+    /// see what they saw before), and a statement reads another's local only when that one is
+    /// earlier in its own group.
+    fn reorderable(&self, stmts: &[Stmt], k: usize) -> bool {
+        let mut writer: HashMap<Local, usize> = HashMap::new();
+        for (s, stmt) in stmts.iter().enumerate() {
+            let Stmt::Assign(d, _) = stmt else {
+                return false;
+            };
+            let own = d.proj.is_empty() && self.taken.get(d.local.0 as usize) == Some(&false);
+            if !own || writer.insert(d.local, s).is_some() {
+                return false;
+            }
+        }
+        stmts.iter().enumerate().all(|(s, stmt)| {
+            reads(stmt).iter().all(|l| match writer.get(l) {
+                None => true,
+                Some(&w) => w / k == s / k && w < s,
+            })
+        })
+    }
+}
