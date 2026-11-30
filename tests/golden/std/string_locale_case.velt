@@ -132,6 +132,14 @@ function others(): void {
     "i".toLocaleUpperCase(["tr", "!!"]),
     "i".toLocaleUpperCase([]),
   );
+  // A list's first tag picks the language, typed (not through `any`), both ways.
+  console.log(
+    "lists",
+    hex("I\u00cc".toLocaleLowerCase(["tr"])),
+    hex("I\u00cc".toLocaleLowerCase(["lt"])),
+    hex("\u03ac\u0301\u03b9".toLocaleUpperCase(["el"])),
+    hex("i\u0307".toLocaleUpperCase(["lt"])),
+  );
   for (const tag of [
     "TR",
     "tr-TR",
@@ -166,6 +174,7 @@ function others(): void {
     "tr-u-co-co-t-en",
     "tr-t-h0-abc-h0-def",
     "tr-x-a-x-b",
+    "tr-1994-1994a",
   ]) {
     console.log(
       tag,

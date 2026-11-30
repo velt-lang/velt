@@ -199,6 +199,7 @@ function main(): void {
     "qaa-9_a",
     "tr-9ab",
     "tr-12a",
+    "tr-1994-1994a",
   ]) {
     tags.push(t);
   }

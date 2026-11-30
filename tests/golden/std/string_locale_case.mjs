@@ -66,10 +66,12 @@ function others() {
   console.log("i".toLocaleUpperCase(), "I".toLocaleLowerCase(), "i".toLocaleUpperCase(undefined));
   console.log("first", "i".toLocaleUpperCase(["en", "tr"]), "i".toLocaleUpperCase(["tr", "!!"]),
     "i".toLocaleUpperCase([]));
+  console.log("lists", hex("I\u00cc".toLocaleLowerCase(["tr"])), hex("I\u00cc".toLocaleLowerCase(["lt"])),
+    hex("\u03ac\u0301\u03b9".toLocaleUpperCase(["el"])), hex("i\u0307".toLocaleUpperCase(["lt"])));
   for (const tag of [
     "TR", "tr-TR", "tur", "aze", "azj", "AZ-Latn-AZ", "az-Cyrl", "lit", "LT-lt", "gre", "ell",
     "tr-u-co-trad", "tr-x-private", "tr-1901", "tr-t-en", "en-t-tr", "tr-Latn-TR-u-nu-latn",
-    "tr-u-co", "tr-u-attr-co-trad", "tr-u-1ab", "tr-t-en-latn-us-h0-hybrid", "tr-t-es-419", "tr-t-h0-abc-def", "tr-u-co-co-12", "tr-u-co-trad-co-z9", "tr-u-0a-0a-Latn-s0", "lit-u-co-co-s0", "en-co-u-co-az-az-z9", "tr-u-ca-ca-12-ab-abc", "tr-u-co-co-t-en", "tr-t-h0-abc-h0-def", "tr-x-a-x-b",
+    "tr-u-co", "tr-u-attr-co-trad", "tr-u-1ab", "tr-t-en-latn-us-h0-hybrid", "tr-t-es-419", "tr-t-h0-abc-def", "tr-u-co-co-12", "tr-u-co-trad-co-z9", "tr-u-0a-0a-Latn-s0", "lit-u-co-co-s0", "en-co-u-co-az-az-z9", "tr-u-ca-ca-12-ab-abc", "tr-u-co-co-t-en", "tr-t-h0-abc-h0-def", "tr-x-a-x-b", "tr-1994-1994a",
   ]) {
     console.log(tag, "i".toLocaleUpperCase(tag), "I".toLocaleLowerCase(tag),
       "i\u0307".toLocaleUpperCase(tag), "ά".toLocaleUpperCase(tag));

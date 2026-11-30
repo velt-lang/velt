@@ -123,11 +123,11 @@ export function toLowerCase(s: string): string {
  */
 @noInline
 export function upperOut(s: string): string {
-  return strLen(s) == strByteLen(s) ? withCase(s, 0x61) : upperWide(s);
+  return toUpperCase(s);
 }
 
 /** `s.toLowerCase()` out of line, as [`upperOut`]. */
 @noInline
 export function lowerOut(s: string): string {
-  return strLen(s) == strByteLen(s) ? withCase(s, 0x41) : lowerWide(s);
+  return toLowerCase(s);
 }

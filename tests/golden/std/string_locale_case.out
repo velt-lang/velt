@@ -93,6 +93,7 @@ trtrtr 130.73.74.61.6e.62.75.6c.20.3a3.391.3a3.20.df.74.72.61.df.65 upper 130.53
 trtrtr 61.7b.62.5b.63.20.41.5b.42.7b.43 upper 41.7b.42.5b.43.20.41.5b.42.7b.43 lower 61.7b.62.5b.63.20.61.5b.62.7b.63
 I i I
 first I İ I
+lists 131.ec 69.69.307.300 391.3aa 49
 TR İ ı İ̇ Ά
 tr-TR İ ı İ̇ Ά
 tur İ ı İ̇ Ά
@@ -125,6 +126,7 @@ tr-u-ca-ca-12-ab-abc İ ı İ̇ Ά
 tr-u-co-co-t-en İ ı İ̇ Ά
 tr-t-h0-abc-h0-def İ ı İ̇ Ά
 tr-x-a-x-b İ ı İ̇ Ά
+tr-1994-1994a İ ı İ̇ Ά
 "" RangeError: Incorrect locale information provided
 "" in a list RangeError: Incorrect locale information provided
 "tr_TR" RangeError: Incorrect locale information provided
