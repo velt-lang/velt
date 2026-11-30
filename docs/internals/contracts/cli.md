@@ -124,14 +124,17 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   cwd outside one), never overwriting, and takes no other option.
 - Backends: debug builds use `cranelift`; `--release` uses `llvm` when clang is found, else
   `cranelift` (with a one-line stderr note saying why). `--emit llvm` prints LLVM IR (no clang
-  needed). The clang that compiles native IR is the pinned zig's (`zig clang`, the same flags as a
-  system clang; zig 0.17.1 bundles clang and LLVM 22.1.8), downloaded on first use as for C
-  headers (`$VELT_ZIG` names one), so every OS optimizes with one LLVM
-  (`velt_codegen_llvm::clang_zig`). `$VELT_CLANG` is first and final: zig isn't tried. When zig
-  can't be had (offline on the first build, a failed download, a `$VELT_ZIG` of another version)
-  or its clang doesn't answer, the system search below is used, with a one-line stderr warning
-  naming why and the clang it chose. The object keys and `velt doctor` name the clang used (for
-  zig's, zig's version and its clang's). A zig bump is an LLVM upgrade. The search
+  needed). The clang that compiles native IR is of one LLVM version on every OS, the pinned zig's
+  (zig 0.17.1: clang and LLVM 22.1.8, `velt_toolchain::zig::LLVM_VERSION`;
+  `velt_codegen_llvm::clang_zig`): a system clang that reports exactly that version (LLVM's, not
+  Apple's, not a snapshot; among the search's candidates below, absolute `PATH` entries only, in
+  its order, and compiling for the host), else the pinned zig's clang (`zig clang`, the same flags
+  as a system clang), downloaded on first use as for C headers (`$VELT_ZIG` names one).
+  `$VELT_CLANG` is first and final: neither is tried. When zig can't be had (offline on the first
+  build, a failed download, a `$VELT_ZIG` of another version) or its clang doesn't answer, the
+  system search below is used, with a one-line stderr warning naming why and the clang it chose.
+  The object keys and `velt doctor` name the clang used and its version (for zig's, zig's version
+  with it). A zig bump is an LLVM upgrade. The search
   (`velt_codegen_llvm::clang_search`; `velt doctor` says which clang and why): `$VELT_CLANG`
   first and final. On macOS, every `clang` and `clang-NN` in an absolute PATH entry
   (an empty or relative one means the current directory, whose files this search must not run),

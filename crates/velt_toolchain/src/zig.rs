@@ -17,6 +17,11 @@ use sha2::{Digest, Sha256};
 /// [`ARCHIVES`] too.
 pub const VERSION: &str = "0.17.1";
 
+/// The LLVM version [`VERSION`]'s clang reports (`zig clang --version`). Release builds compile
+/// with a system clang that reports exactly this version, else with zig's clang
+/// (`velt_codegen_llvm::clang_zig`), so a zig bump changes this too.
+pub const LLVM_VERSION: &str = "22.1.8";
+
 /// zig's archive per host (`<arch>-<os>`, as zig names them), and its SHA-256
 /// (https://ziglang.org/download/index.json).
 const ARCHIVES: &[(&str, &str)] = &[

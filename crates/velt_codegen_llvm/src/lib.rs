@@ -69,6 +69,7 @@ pub use clang_probe::{ask_every_clang, set_probe_memo};
 pub use clang_search::{
     available, clang_version, describe_clang, find_clang, no_clang_compiles, rejected_clang,
 };
+pub use clang_zig::set_pinned_llvm;
 pub use llc::{find_wasm_tools, set_zig, LlvmTools, ZigSource};
 pub use target::{calls_outline_atomics, is_wasm};
 /// Options for [`emit_object`]: the same struct as the Cranelift backend's, so the driver can

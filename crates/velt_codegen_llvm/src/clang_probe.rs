@@ -261,7 +261,7 @@ fn waits() -> Waits<'static> {
 }
 
 /// Whether a clang candidate can compile the backend's IR, by what it says it is.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Probe {
     Usable {
         /// The first line of its `--version`.
@@ -676,7 +676,7 @@ pub(crate) fn judge(text: &str) -> Probe {
 }
 
 /// A clang version as printed by `clang --version`.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ClangVersion {
     pub(crate) apple: bool,
     pub(crate) major: u32,
@@ -692,6 +692,13 @@ impl ClangVersion {
         } else {
             MIN_LLVM_MAJOR
         }
+    }
+
+    /// Whether this is LLVM's clang of exactly version `pin` (`22.1.8`): not Apple's, whose
+    /// numbers are its own, and not a snapshot (`22.1.8git`). A distribution's build of that
+    /// release counts (`Ubuntu clang version 22.1.8 (++2026…)`).
+    pub(crate) fn is_release(&self, pin: &str) -> bool {
+        !self.apple && self.full == pin
     }
 
     pub(crate) fn describe(&self) -> String {

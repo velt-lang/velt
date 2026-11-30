@@ -1,12 +1,14 @@
-//! The clang that compiles native IR: the pinned zig's by default, so every machine optimizes a
-//! program with one LLVM (#4195).
+//! The clang that compiles native IR: one LLVM version on every machine (#4195), the version the
+//! pinned zig's clang is (`velt_toolchain::zig::LLVM_VERSION`). A system clang that reports exactly
+//! that version is used (the same optimizer, and LLVM's own builds compile faster than zig's on
+//! macOS and Windows); else zig's clang.
 //!
 //! zig ships its clang inside the `zig` executable: `zig clang <clang's arguments>` is that clang
 //! with nothing of zig's in between (unlike `zig cc`), so it takes the same flags, stdin and stdout
 //! as a system clang. The command registers how to get zig ([`crate::set_zig`]); this crate
 //! downloads nothing.
 //!
-//! `$VELT_CLANG` is final: zig isn't tried. When zig can't be had (offline on the first build, a
+//! `$VELT_CLANG` is final: neither is tried. When zig can't be had (offline on the first build, a
 //! failed download, a `$VELT_ZIG` that isn't the pinned zig) or its clang doesn't answer, the
 //! system clang search (`clang_search`) is used, with a one-line warning naming the clang it
 //! chose. Without a registered zig (the crate used as a library, its unit tests) the search is
@@ -65,9 +67,32 @@ impl ZigClang {
     }
 }
 
+/// A system clang of exactly the pinned LLVM version.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PinnedClang {
+    pub(crate) path: PathBuf,
+    /// The first line of its `--version`.
+    pub(crate) banner: String,
+    pub(crate) version: Option<ClangVersion>,
+}
+
+impl PinnedClang {
+    /// What `velt doctor` says of it.
+    pub(crate) fn describe(&self) -> String {
+        let llvm = (self.version.as_ref()).map_or("version unknown".into(), |v| v.describe());
+        format!(
+            "{} ({llvm}): the pinned LLVM version, as the pinned zig's clang; $VELT_CLANG names \
+             another",
+            self.path.display()
+        )
+    }
+}
+
 /// Which clang compiles native IR.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Pick {
+    /// A system clang of the pinned version.
+    Pinned(PinnedClang),
     Zig(ZigClang),
     /// The system clang search's: `$VELT_CLANG`, no zig registered, or `why` zig's can't be used.
     Search {
@@ -82,13 +107,25 @@ pub(crate) enum ZigAnswer {
     Failed(String),
 }
 
+/// The LLVM version of the pinned zig's clang, registered by the command ([`set_pinned_llvm`]).
+static PINNED_LLVM: OnceLock<&'static str> = OnceLock::new();
+
+/// Registers the LLVM version the pinned zig's clang reports (`22.1.8`): a system clang of that
+/// version compiles in its place. Called once by the command, with [`crate::set_zig`].
+pub fn set_pinned_llvm(version: &'static str) {
+    let _ = PINNED_LLVM.set(version);
+}
+
 /// The pick of this process, made once. A fallback is said once, on stderr, here.
 pub(crate) fn pick() -> &'static Pick {
     static PICK: OnceLock<Pick> = OnceLock::new();
     PICK.get_or_init(|| {
         let explicit = std::env::var_os("VELT_CLANG").is_some_and(|p| !p.is_empty());
         let source = crate::llc::zig_source();
-        let pick = pick_with(explicit, source, &|zig| ask_zig(zig, memo(), probe_limit()));
+        let pin = PINNED_LLVM.get().copied();
+        let pinned = |pin: &str| crate::clang_search::clang_of_version(pin);
+        let ask = |zig: &Path| ask_zig(zig, memo(), probe_limit());
+        let pick = pick_with(explicit, source, pin, &pinned, &ask);
         if let Pick::Search { why: Some(why) } = &pick {
             let using = crate::clang_search::describe_search_choice()
                 .unwrap_or_else(|| "no system clang either".into());
@@ -98,17 +135,23 @@ pub(crate) fn pick() -> &'static Pick {
     })
 }
 
-/// [`pick`], with `explicit` saying `$VELT_CLANG` is set, `source` the registered zig, and `ask`
-/// asking a zig what it is.
+/// [`pick`], with `explicit` saying `$VELT_CLANG` is set, `source` the registered zig, `pin` the
+/// registered LLVM version, `pinned` finding a system clang of a version, and `ask` asking a zig
+/// what it is.
 pub(crate) fn pick_with(
     explicit: bool,
     source: Option<ZigSource>,
+    pin: Option<&str>,
+    pinned: &dyn Fn(&str) -> Option<PinnedClang>,
     ask: &dyn Fn(&Path) -> ZigAnswer,
 ) -> Pick {
     let source = match source {
         Some(source) if !explicit => source,
         _ => return Pick::Search { why: None },
     };
+    if let Some(found) = pin.and_then(pinned) {
+        return Pick::Pinned(found);
+    }
     let cannot = |e: &str| Pick::Search {
         why: Some(format!(
             "the pinned zig's clang can't be used ({})",

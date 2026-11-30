@@ -42,10 +42,134 @@ fn not_asked(_: &Path) -> ZigAnswer {
     panic!("zig's clang was asked")
 }
 
+const PIN: Option<&str> = Some("22.1.8");
+
+fn none_pinned(_: &str) -> Option<PinnedClang> {
+    None
+}
+
+/// A system clang of the version asked for.
+fn pinned_here(pin: &str) -> Option<PinnedClang> {
+    let banner = format!("clang version {pin}");
+    Some(PinnedClang {
+        path: PathBuf::from("/usr/lib/llvm-22/bin/clang"),
+        version: crate::clang_probe::parse_version(&banner),
+        banner,
+    })
+}
+
+/// A system clang of exactly the pinned version compiles: zig is neither had nor asked.
+#[test]
+fn a_system_clang_of_the_pinned_version_is_used() {
+    let pick = pick_with(false, Some(never_asked), PIN, &pinned_here, &not_asked);
+    let Pick::Pinned(found) = pick else {
+        panic!("{pick:?}")
+    };
+    assert_eq!(found.path, Path::new("/usr/lib/llvm-22/bin/clang"));
+    let said = found.describe();
+    assert!(
+        said.contains("clang 22.1.8") && said.contains("pinned LLVM"),
+        "{said}"
+    );
+    // None of that version: zig's clang.
+    let pick = pick_with(
+        false,
+        Some(zig_here),
+        PIN,
+        &none_pinned,
+        &answers("clang version 22.1.8"),
+    );
+    assert!(matches!(pick, Pick::Zig(_)), "{pick:?}");
+}
+
+/// Only LLVM's clang of exactly that version counts.
+#[test]
+fn the_pinned_version_is_matched_exactly() {
+    let is = |banner: &str| {
+        crate::clang_probe::parse_version(banner).is_some_and(|v| v.is_release("22.1.8"))
+    };
+    assert!(is(
+        "clang version 22.1.8 (https://github.com/llvm/llvm-project 3b5b5c1e)"
+    ));
+    assert!(is(
+        "Ubuntu clang version 22.1.8 (++20260115083010+3b5b5c1ec4a3-1~exp1~20260115083126.10)"
+    ));
+    assert!(is("Homebrew clang version 22.1.8"));
+    assert!(!is("clang version 22.1.7"));
+    assert!(!is("clang version 22.1.80"));
+    assert!(!is("clang version 23.1.8"));
+    assert!(!is("clang version 22.1.8git"));
+    assert!(!is("Apple clang version 22.1.8 (clang-2200.0.1.1)"));
+}
+
+/// The search's candidates are asked in order, each file once; the first of the version that
+/// compiles here is the one.
+#[cfg(unix)]
+#[test]
+fn the_first_clang_of_the_version_that_compiles_is_found() {
+    use crate::clang_search::of_version;
+    let dir = std::env::temp_dir().join(format!("velt-pinned-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let names = [
+        "clang",
+        "clang-old",
+        "clang-apple",
+        "clang-broken",
+        "clang-22",
+        "clang-22b",
+    ];
+    for n in names {
+        let f = dir.join(n);
+        std::fs::write(&f, "#!/bin/sh\n").unwrap();
+        let mut perms = std::fs::metadata(&f).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+        std::fs::set_permissions(&f, perms).unwrap();
+    }
+    let asked = std::sync::Mutex::new(vec![]);
+    let version = |p: &Path| {
+        let name = p.file_name().unwrap().to_string_lossy().into_owned();
+        asked.lock().unwrap().push(name.clone());
+        let banner = match name.as_str() {
+            "clang" | "clang-old" => "clang version 18.1.3",
+            "clang-apple" => "Apple clang version 22.1.8",
+            _ => "clang version 22.1.8",
+        };
+        crate::clang_probe::judge(banner)
+    };
+    let compiles = |p: &Path, _: &str| match p.ends_with("clang-broken") {
+        true => Err("no target".to_string()),
+        false => Ok(()),
+    };
+    let mut list: Vec<PathBuf> = names.iter().map(|n| dir.join(n)).collect();
+    list.insert(1, dir.join("clang")); // The same file twice is asked once.
+    list.push(dir.join("missing"));
+    let found = of_version(list.clone(), "22.1.8", None, &version, &compiles).unwrap();
+    assert_eq!(found.path, dir.join("clang-22"));
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [
+            "clang",
+            "clang-old",
+            "clang-apple",
+            "clang-broken",
+            "clang-22"
+        ]
+    );
+    assert!(of_version(list, "22.1.9", None, &version, &compiles).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// zig's clang compiles by default, keyed by zig's version and its clang's.
 #[test]
 fn zig_clang_is_the_default() {
-    let pick = pick_with(false, Some(zig_here), &answers("clang version 22.1.8\n"));
+    let pick = pick_with(
+        false,
+        Some(zig_here),
+        PIN,
+        &none_pinned,
+        &answers("clang version 22.1.8\n"),
+    );
     let Pick::Zig(zig) = pick else {
         panic!("{pick:?}")
     };
@@ -60,7 +184,7 @@ fn zig_clang_is_the_default() {
 /// `$VELT_CLANG` is final: zig is neither had nor asked, and nothing is said.
 #[test]
 fn velt_clang_overrides_zig() {
-    let pick = pick_with(true, Some(never_asked), &not_asked);
+    let pick = pick_with(true, Some(never_asked), PIN, &pinned_here, &not_asked);
     assert_eq!(pick, Pick::Search { why: None });
 }
 
@@ -68,7 +192,7 @@ fn velt_clang_overrides_zig() {
 #[test]
 fn no_registered_zig_is_the_search() {
     assert_eq!(
-        pick_with(false, None, &not_asked),
+        pick_with(false, None, PIN, &pinned_here, &not_asked),
         Pick::Search { why: None }
     );
 }
@@ -77,17 +201,27 @@ fn no_registered_zig_is_the_search() {
 /// why in one line.
 #[test]
 fn zig_failing_falls_back_to_the_search() {
-    let Pick::Search { why: Some(why) } = pick_with(false, Some(offline), &not_asked) else {
+    let Pick::Search { why: Some(why) } =
+        pick_with(false, Some(offline), PIN, &none_pinned, &not_asked)
+    else {
         panic!("not a fallback")
     };
     assert!(why.contains("no network"), "{why}");
     assert!(!why.contains('\n') && !why.contains("second line"), "{why}");
     let failed = |_: &Path| ZigAnswer::Failed("`zig clang --version` took too long".into());
-    let Pick::Search { why: Some(why) } = pick_with(false, Some(zig_here), &failed) else {
+    let Pick::Search { why: Some(why) } =
+        pick_with(false, Some(zig_here), PIN, &none_pinned, &failed)
+    else {
         panic!("not a fallback")
     };
     assert!(why.contains("took too long"), "{why}");
-    let old = pick_with(false, Some(zig_here), &answers("clang version 14.0.6"));
+    let old = pick_with(
+        false,
+        Some(zig_here),
+        PIN,
+        &none_pinned,
+        &answers("clang version 14.0.6"),
+    );
     assert!(
         matches!(&old, Pick::Search { why: Some(w) } if w.contains("clang 14.0.6")),
         "{old:?}"

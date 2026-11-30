@@ -1,6 +1,7 @@
-//! The pinned zig's clang compiles release builds' IR (#4195), end to end: `$VELT_CLANG` overrides
-//! it, a zig that can't be had falls back to the system clang search with one warning, and objects
-//! are keyed by the clang that compiled them. Scripts stand in for zig and clang, logging each start
+//! One LLVM version compiles release builds' IR (#4195), end to end: a system clang of exactly the
+//! pinned zig's LLVM version, else the pinned zig's clang. `$VELT_CLANG` overrides both, a zig that
+//! can't be had falls back to the system clang search with one warning, and objects are keyed by
+//! the clang that compiled them. Scripts stand in for zig and clang, logging each start
 //! and handing it to the real one.
 //!
 //! The tests that need a real zig run where `$VELT_ZIG` names the pinned one (CI's jobs, through
@@ -96,6 +97,130 @@ fn real_zig() -> Option<PathBuf> {
     zig.map(PathBuf::from)
 }
 
+/// Whether this machine has a system clang of the pinned LLVM version, which is then used instead
+/// of zig's: the tests of zig's clang and of the fallback don't apply.
+fn pinned_clang_here(dir: &Path) -> bool {
+    let o = velt(dir, &["doctor"], &[("VELT_ZIG", &dir.join("no-zig"))]);
+    let pinned = text(&o.stdout).contains("the pinned LLVM version");
+    if pinned {
+        eprintln!("note: a system clang of the pinned LLVM version is installed; skipping");
+    }
+    pinned
+}
+
+/// `dir/bin` before this machine's `PATH`.
+fn path_with_bin(dir: &Path) -> (PathBuf, PathBuf) {
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path =
+        std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&path)));
+    (bin, PathBuf::from(path.unwrap()))
+}
+
+/// The script `path`, a clang that says it is `banner`, logs its compiles to `log` and hands them to
+/// `real`.
+fn clang_of(path: &Path, banner: &str, log: &Path, real: &Path) {
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo \"{banner}\"; exit 0; fi\n\
+         echo \"$*\" >> \"{}\"\nexec \"{}\" \"$@\"\n",
+        log.display(),
+        real.display()
+    );
+    write_program(path, &script);
+}
+
+/// A system clang of exactly the pinned LLVM version compiles: zig isn't started, nothing is said.
+/// One of another version (`22.1.7`) doesn't: zig is tried (here it can't be had, so the build
+/// says so and falls back to the search).
+#[test]
+fn a_system_clang_of_the_pinned_llvm_version_is_used() {
+    let Some(real) = system_clang() else { return };
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    hello(dir);
+    let (bin, path) = path_with_bin(dir);
+    let (clang_log, zig_log) = (dir.join("clang.log"), dir.join("zig.log"));
+    let zig = dir.join("zig");
+    write_program(
+        &zig,
+        &format!(
+            "#!/bin/sh\necho \"$*\" >> \"{}\"\nexit 1\n",
+            zig_log.display()
+        ),
+    );
+    let pin = velt_toolchain::zig::LLVM_VERSION;
+    clang_of(
+        &bin.join("clang"),
+        &format!("clang version {pin}"),
+        &clang_log,
+        &real,
+    );
+    let env = [("VELT_ZIG", zig.as_path()), ("PATH", path.as_path())];
+    let o = velt(dir, &RELEASE_BUILD, &env);
+    let err = text(&o.stderr);
+    assert!(o.status.success(), "{err}");
+    assert!(!err.contains(FALLBACK), "{err}");
+    assert_eq!(starts(&zig_log), 0, "zig was started");
+    assert!(
+        compiles(&clang_log) > 0,
+        "the clang of the pinned version compiled: {err}"
+    );
+    runs_hello(dir);
+    let o = velt(dir, &["doctor"], &env);
+    let out = text(&o.stdout);
+    let want = format!(
+        "{} (clang {pin}): the pinned LLVM version",
+        bin.join("clang").display()
+    );
+    assert!(out.contains(&want), "{out}");
+
+    // Another version: zig is tried.
+    if pinned_clang_here(dir) {
+        return;
+    }
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    hello(dir);
+    let (bin, path) = path_with_bin(dir);
+    let zig_log = dir.join("zig.log");
+    let zig = dir.join("zig");
+    write_program(
+        &zig,
+        &format!(
+            "#!/bin/sh\necho \"$*\" >> \"{}\"\nexit 1\n",
+            zig_log.display()
+        ),
+    );
+    clang_of(
+        &bin.join("clang"),
+        "clang version 22.1.7",
+        &dir.join("clang.log"),
+        &real,
+    );
+    let env = [("VELT_ZIG", zig.as_path()), ("PATH", path.as_path())];
+    let o = velt(dir, &RELEASE_BUILD, &env);
+    let err = text(&o.stderr);
+    assert!(o.status.success(), "{err}");
+    assert!(err.contains(FALLBACK), "zig was tried: {err}");
+}
+
+/// The pinned zig's clang is the LLVM version `velt_toolchain::zig::LLVM_VERSION` says.
+#[test]
+fn the_pinned_llvm_version_is_the_pinned_zigs() {
+    let Some(zig) = real_zig() else { return };
+    let o = Command::new(&zig)
+        .args(["clang", "--version"])
+        .output()
+        .unwrap();
+    let banner = text(&o.stdout);
+    let first = banner.lines().next().unwrap_or("");
+    let version = first
+        .strip_prefix("clang version ")
+        .and_then(|v| v.split(' ').next());
+    assert_eq!(version, Some(velt_toolchain::zig::LLVM_VERSION), "{banner}");
+}
+
 fn hello(dir: &Path) {
     std::fs::write(dir.join("a.velt"), HELLO).unwrap();
 }
@@ -112,6 +237,9 @@ fn without_zig_a_release_build_uses_the_system_clang_and_says_so() {
     let Some(real) = system_clang() else { return };
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
+    if pinned_clang_here(dir) {
+        return;
+    }
     hello(dir);
     // The search outside macOS takes `clang` on `PATH` first; on macOS the newest, which a script
     // standing in for the real one can't claim to be without changing what is tested.
@@ -175,6 +303,9 @@ fn zig_clang_is_the_default_and_keys_its_objects() {
     let Some(real) = real_zig() else { return };
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
+    if pinned_clang_here(dir) {
+        return;
+    }
     hello(dir);
     let (zig_log, clang_log) = (dir.join("zig.log"), dir.join("clang.log"));
     let zig = dir.join("zig");
