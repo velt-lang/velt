@@ -4,7 +4,7 @@
 //! the lock set for an object the reader made, whose parts the reader held uncounted, and count
 //! those parts once more. So the store of such an object as a whole takes only its reference,
 //! and one inside a value the reader makes (`{ o: out }`) is recorded as kept as itself first
-//! (`velt_rt_lk_kept_again`), which keeps the transfer out of its parts.
+//! (`lkKeptAgain`), which keeps the transfer out of its parts.
 
 use velt_sema::hir::{self, ExprKind as K, Intrinsic, LocalId, StmtKind as S, TyId, TyKind};
 
@@ -99,7 +99,7 @@ impl FnLower<'_, '_> {
 
     /// Before the store of `e` (`held_by_caller`), a value the reader makes holding the caller's
     /// own objects (`callers_object`) outside the lock set (`{ o: out }`, `[[7]], out`): each is
-    /// recorded as kept as itself in these reads (`velt_rt_lk_kept_again`), so the
+    /// recorded as kept as itself in these reads (`lkKeptAgain`), so the
     /// transfer leaves its parts alone. Each branch of a condition is recorded, the one not
     /// taken too: the record only keeps its parts from being counted again, which the caller
     /// holds counted, and it stays alive until the reads end (`callers_object`), as the record

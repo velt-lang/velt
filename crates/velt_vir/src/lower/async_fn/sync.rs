@@ -505,7 +505,7 @@ impl FnLower<'_, '_> {
         };
     }
 
-    /// This thread's `RwLock` reader state for `velt_rt_rwlock_read` (0: it looks it up), kept
+    /// This thread's `RwLock` reader state for `rwRead` (0: it looks it up), kept
     /// from the last read's result. Reset on every entry, a poll's too: a task may continue on
     /// another thread after an `await`.
     fn rw_reader(&mut self) -> crate::vir::Local {

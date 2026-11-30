@@ -21,7 +21,7 @@ macro_rules! with_transfer_hooks {
             xfer_share_begin => lang_hooks_transfer, "xferShareBegin", sig(() -> void), lowered, constructs(Transfer),
                 replaces("velt_rt_xfer_share_begin");
             /// 1 in a transfer `xfer_keep_begin` started, 2 in one `xfer_share_begin` started,
-            /// else 0; generated code passes it to read mode's `velt_rt_lk_leave`.
+            /// else 0; generated code passes it to read mode's `lkLeave`.
             xfer_keeps => lang_hooks_transfer, "xferKeeps", sig(() -> u8), lowered, constructs(Transfer),
                 replaces("velt_rt_xfer_keeps");
             /// The end of a transfer: the outermost forgets the copies and releases what it

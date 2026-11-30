@@ -1,6 +1,6 @@
 //! Where a value a `read` callback stores goes, for what it made (rt_abi_async.md §9.1). The
 //! transfer glue moves an object the reader made out of the callback and clears its `LOCAL`
-//! bit unless the frame it goes to still runs in read mode (`velt_rt_lk_leave`). A
+//! bit unless the frame it goes to still runs in read mode (`lkLeave`). A
 //! callback's result goes to the code that called `read`, one callback out: by default the bit
 //! stays when the thread is still in read mode after this callback (a nested `read`'s result,
 //! the outer reader's own). A value sema transferred into a container (`Intrinsic::Transfer`)
@@ -20,7 +20,7 @@ use super::rw_calls::Lock;
 use super::{cfunc, cint, FnLower, LkMode, Work};
 use crate::vir::{BinOp, Operand, Place, Rvalue, Ty};
 
-/// A frame outside every read (`velt_rt_lk_leave_to`).
+/// A frame outside every read (`lkLeaveTo`).
 const OUTSIDE: u64 = u64::MAX;
 
 impl FnLower<'_, '_> {
@@ -164,7 +164,7 @@ impl FnLower<'_, '_> {
 
     /// `f`, a transfer moving what this callback made into one of the caller's containers
     /// (caller_stores.rs): in a nested `read` callback (`own_nested`) that frame is outside
-    /// every read, not the callback around this one (`velt_rt_lk_leave_to`).
+    /// every read, not the callback around this one (`lkLeaveTo`).
     pub(super) fn in_caller_frame(&mut self, f: impl FnOnce(&mut Self)) {
         if !self.own_nested() && !self.own_deep {
             return f(self);
@@ -195,7 +195,7 @@ impl FnLower<'_, '_> {
     }
 
     /// `f`, transfers moving what a `read` callback made into code outside every read (velt_rt
-    /// `velt_rt_lk_leave_to(u64::MAX)`): in a nested callback (`in_caller_frame`), or the result
+    /// `lkLeaveTo(u64::MAX)`): in a nested callback (`in_caller_frame`), or the result
     /// of a `read` that a `Work::Deferred` instance calls (async_fn/sync.rs).
     pub(super) fn leave_to_outside(&mut self, f: impl FnOnce(&mut Self)) {
         if self.dead() {

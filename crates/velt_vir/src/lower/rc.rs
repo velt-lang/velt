@@ -4,7 +4,7 @@
 //! count is plain (non-atomic): counted objects never cross threads (semantics.md "Threads").
 //! Inline code only — no runtime calls on the hot paths — except for the lock set
 //! (boxing/locks.rs), whose objects readers of an `RwLock` share: their count operations go
-//! through `velt_rt_lk_*`, which leave the shared ones alone in a `read` callback (the `_of`
+//! through read_mode.velt's `lk*` hooks, which leave the shared ones alone in a `read` callback (the `_of`
 //! variants, given the object's type).
 
 use super::boxing::ShareKind;
@@ -110,7 +110,7 @@ impl FnLower<'_, '_> {
         )
     }
 
-    /// This function's read mode: `velt_rt_lk_mode()`, asked the first time a lock-set object is
+    /// This function's read mode: `lkMode()`, asked the first time a lock-set object is
     /// counted or written, then kept in a local (2 until asked). A thread enters or leaves read
     /// mode only around a `read` callback, which is a function of its own.
     pub(super) fn lk_mode(&mut self) -> Operand {
@@ -355,7 +355,7 @@ impl FnLower<'_, '_> {
 
     /// The object of type `ty` at `p` leaves a `read` callback (transferred out of it): no longer
     /// the reader's own, unless the thread stays in read mode (the result of a `read` nested in
-    /// another, which the outer reader made: `velt_rt_lk_leave`, which is told the kind of
+    /// another, which the outer reader made: `lkLeave`, which is told the kind of
     /// transfer under way, std's `xferKeeps`).
     pub(super) fn leave_read(&mut self, p: Operand, ty: TyId) {
         if !self.cx.lock_counted(ty) {

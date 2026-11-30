@@ -31,11 +31,11 @@ pub(crate) enum LkMode {
     Plain,
     /// Always (code only a `read` callback calls directly): read mode's inline rules.
     Read,
-    /// Either: asks the thread once (`velt_rt_lk_mode`).
+    /// Either: asks the thread once (`lkMode`).
     Checked,
     /// Plain's counts, in code that changes the caller's containers inside a `read` callback
     /// (`Work::Deferred`): an object of the lock set whose last reference goes is freed once the
-    /// thread's reads end (`velt_rt_free_after_reads`), since a reader may still point
+    /// thread's reads end (`freeAfterReads`), since a reader may still point
     /// at it without counting it (read mode cannot tell it from the store's).
     Deferred,
 }
