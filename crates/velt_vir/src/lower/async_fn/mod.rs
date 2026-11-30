@@ -24,8 +24,8 @@
 
 mod all;
 mod all_settle;
-mod context;
 pub(crate) mod await_order;
+mod context;
 mod ctor;
 mod foreign_promise;
 mod gen_object;

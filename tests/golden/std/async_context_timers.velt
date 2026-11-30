@@ -1,4 +1,6 @@
 // check: no leaks
+// timing: the callbacks of timers are what this checks (their context); each is due at once, and
+// the test waits for it through a resolver, never past a time
 // velt/async_context: a timer or microtask callback runs in the context of the call that
 // scheduled it (#386): `setTimeout`, `setInterval` and `queueMicrotask` inside a `run` see that
 // `run`'s value, and those outside any `run` see none, as in Node. Node prints the same (this

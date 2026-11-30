@@ -1,6 +1,7 @@
-// velt/async_context: `AsyncLocalStorage<T>`, Node's class of `node:async_hooks` (run, getStore,
-// exit). The current frame is a word of the thread that generated code sets around each poll of a
-// promise to the frame it captured where it was made (velt/lang/intrinsics `contextEnter`).
+// velt/async_context (internal): `AsyncLocalStorage<T>`, Node's class of `node:async_hooks` (run,
+// getStore, exit). The current frame is a word of the thread that generated code sets around
+// each poll of a promise to the frame it captured where it was made (velt/lang/intrinsics
+// `contextEnter`).
 
 import { contextEnter, contextFrame, contextLeave } from "velt/lang/intrinsics";
 import { Frame, frameWith } from "./frame";

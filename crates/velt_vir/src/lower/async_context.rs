@@ -14,7 +14,11 @@ use crate::vir::{Operand, Place, Rvalue, Ty};
 
 /// The word's storage, named as a `ThreadLocal<u64>` constant of that name would be.
 fn word() -> (u64, u32, u64) {
-    (crate::tls::stable_id("velt/async_context::frame:U64"), 64, 0)
+    (
+        crate::tls::stable_id("velt/async_context::frame:U64"),
+        64,
+        0,
+    )
 }
 
 impl FnLower<'_, '_> {
