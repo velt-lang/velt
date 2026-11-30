@@ -267,6 +267,7 @@ pub(crate) fn assume(cx: &mut Ctx, assumed: &Assumed) {
     cx.lazy.live.module_state = assumed.module_state;
     cx.lazy.live.promises = assumed.promises;
     cx.lazy.stubs.demand_at_check(&assumed.hooks);
+    cx.lazy.stubs.refuse_objects(&assumed.objects_off);
 }
 
 /// The live definitions for lowering to check against (`hir::Program::live`), when it does, with

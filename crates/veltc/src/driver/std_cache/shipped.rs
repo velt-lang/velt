@@ -32,7 +32,7 @@
 
 use std::path::{Path, PathBuf};
 
-use velt_common::std_hooks::HOOKS;
+use velt_common::std_hooks::{prebuilt, HOOKS};
 
 use super::prebuilt_object::Built;
 
@@ -250,7 +250,8 @@ fn relative(entry: &str, std_root: &Path) -> Result<(String, String), String> {
     Ok((hash.to_string(), parts.join("/")))
 }
 
-/// `velt cache hooks --out <hooks>`: compile the object of every module with a `prebuilt` hook,
+/// `velt cache hooks --out <hooks>`: compile every object of `prebuilt` hooks that builds for
+/// `target` link (`prebuilt::for_target`),
 /// from the std this `velt` finds, for `target`'s default CPU, and write each with its manifest
 /// into `<hooks>/<target>`, as a toolchain carries them in `lib/hooks`. Per module: its name, and
 /// why it failed if it did. The build cache is neither read nor written.
@@ -258,9 +259,11 @@ pub(crate) fn ship(hooks: &Path, target: &str) -> Vec<(String, Result<(), String
     let dir = &hooks.join(target);
     // Not the test module of prebuilt hooks (std/lang/hooks/prebuilt_probe.velt: no std code
     // calls it, so no program would link its object).
+    let wasm = velt_codegen_llvm::is_wasm(target);
     let mut modules: Vec<&'static str> = (HOOKS.iter())
         .filter(|h| h.prebuilt && h.module_entry != "lang_hooks_prebuilt_probe")
-        .map(|h| h.module_entry)
+        .map(|h| prebuilt::object_of(h.module_entry, wasm))
+        .filter(|&object| prebuilt::for_target(object, wasm))
         .collect();
     modules.sort_unstable();
     modules.dedup();
