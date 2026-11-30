@@ -190,18 +190,34 @@ export function freed(b: usize): void {
 
 /**
  * `velt_rt_futs_handled` from the wrapper of a converted promise (velt_vir `async_fn/widen.rs`),
- * on the `n` promises at `futs` it wraps: their rejections are dropped with `rdrop` (the wrapper
- * takes them, quietly, or gives them back unpolled, reported), as a combinator's inputs are
- * (sched.velt `schedHandled`), but a shared promise is not claimed: the wrapper holds a holder of
- * its own, and the promise stays its other holders' to handle or report.
+ * on the promise `f` it wraps: its rejection is dropped with `qdrop`, quietly, as a combinator's
+ * input's is (sched.velt `schedHandled`), but a shared promise is not claimed, nor the one a
+ * converted `f` stands for: the wrapper holds a holder of its own, and the promise stays its other
+ * holders' to handle or report.
  */
-export function schedWrapped(futs: usize, n: u64, rdrop: usize): void {
-  const poll = fnAddress(nd.nodePoll);
-  for (let i: usize = 0; i < (n as usize); i++) {
-    const f = m.ld(futs + 8 * i);
-    if (!jn.joinHandled(f, rdrop)) {
-      nd.handled(f, rdrop, poll);
-    }
+export function schedWrapped(f: usize, qdrop: usize): void {
+  if (f === 0 || jn.joinHandled(f, qdrop) || m.ld(f) !== fnAddress(nd.nodePoll)) {
+    return;
+  }
+  const n = nd.nodeOf(f);
+  if ((m.load32(n + nd.N_FLAGS) & nd.PANICKED) === 0) {
+    m.st(n + nd.N_RESULT_DROP, qdrop);
+    nd.setFlags(n, rp.HANDLED);
+  }
+}
+
+/**
+ * The wrapper of a converted promise, dropped unpolled, gives back the promise `f` it wraps (it
+ * drops it next): a rejection nobody else handles is reported, by `rdrop`.
+ */
+export function schedGivenBack(f: usize, rdrop: usize): void {
+  if (f === 0 || jn.joinHandled(f, rdrop) || m.ld(f) !== fnAddress(nd.nodePoll)) {
+    return;
+  }
+  const n = nd.nodeOf(f);
+  if ((m.load32(n + nd.N_FLAGS) & nd.PANICKED) === 0) {
+    m.st(n + nd.N_RESULT_DROP, rdrop);
+    m.and32(n + nd.N_FLAGS, ~rp.HANDLED);
   }
 }
 

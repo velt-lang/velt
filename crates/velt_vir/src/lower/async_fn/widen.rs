@@ -61,29 +61,37 @@ impl<'c, 'h> FnLower<'c, 'h> {
     ) -> Operand {
         let inner = self.temp(Ty::Ptr);
         self.assign(Place::local(inner), Rvalue::Use(fut));
+        let held = Operand::Copy(Place::local(inner));
+        let from_slot = self.cx.promise_slot(from);
+        let quiet = self
+            .result_drop_fn(from_slot)
+            .unwrap_or_else(|| cint(0, Ty::Ptr));
+        // Taken before it starts, on the executor in Velt: it is never watched for a rejection.
+        let first = self.std_sched();
+        if first {
+            self.wrapped_handled(held.clone(), quiet.clone(), false);
+        }
         if start {
-            let report = self.unclaimed_drop_fn(from);
-            let f = Operand::Copy(Place::local(inner));
+            let drop = match first {
+                true => quiet.clone(),
+                false => self.unclaimed_drop_fn(from),
+            };
             // One that can reject is reported, once given back, at the microtask checkpoint, as
             // Node reports a rejection nobody handled (`_start_rejecting`), not as it settles.
             let start = match self.cx.promise_error(from) {
                 Some(_) => Rt::FutStartRejecting,
                 None => Rt::FutStart,
             };
-            self.call_rt(start, vec![f, report], None);
+            self.call_rt(start, vec![held.clone(), drop], None);
         }
-        let from_slot = self.cx.promise_slot(from);
-        let quiet = self
-            .result_drop_fn(from_slot)
-            .unwrap_or_else(|| cint(0, Ty::Ptr));
-        let at = self.addr(Place::local(inner));
-        self.wrapped_handled(at, quiet);
+        if !first {
+            self.wrapped_handled(held.clone(), quiet, false);
+        }
         let wa = self.cx.widen_agg(to);
         let w = self.temp(Ty::Agg(wa));
-        let inner = Operand::Copy(Place::local(inner));
         self.assign(
             proj(&Place::local(w), Proj::Field(1)),
-            Rvalue::Use(inner.clone()),
+            Rvalue::Use(held.clone()),
         );
         let unpolled = Rvalue::Use(cint(0, Ty::U8));
         self.assign(proj(&Place::local(w), Proj::Field(2)), unpolled);
@@ -105,28 +113,30 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let quiet = self
             .result_drop_fn(to_slot)
             .unwrap_or_else(|| cint(0, Ty::Ptr));
-        let alias = vec![Operand::Copy(Place::local(d)), inner, quiet];
+        let alias = vec![Operand::Copy(Place::local(d)), held, quiet];
         self.call_rt(Rt::FutAlias, alias, None);
         self.owned_result(Some(d), to)
     }
 
-    /// The wrapper takes the promise whose address is at `at`, its rejection dropped with `drop`
-    /// (quietly while wrapped, reported once given back unpolled). On the executor in Velt,
-    /// std's `schedWrapped`, which claims no shared promise (a combinator's
-    /// `velt_rt_futs_handled` does); elsewhere the runtime's `futs_handled`.
-    fn wrapped_handled(&mut self, at: Operand, drop: Operand) {
+    /// The wrapper takes the promise `fut`, its rejection dropped with `drop`,
+    /// quietly, or gives it back unpolled (`back`; `drop` reports). On the executor in Velt, std's
+    /// `schedWrapped`, which claims no shared promise (a combinator's `velt_rt_futs_handled`
+    /// does), and `schedGivenBack`; elsewhere the runtime's `futs_handled`.
+    fn wrapped_handled(&mut self, fut: Operand, drop: Operand, back: bool) {
         if !self.std_sched() {
+            let f = self.temp(Ty::Ptr);
+            self.assign(Place::local(f), Rvalue::Use(fut));
+            let at = self.addr(Place::local(f));
             self.call_rt(Rt::FutsHandled, vec![at, cint(1, Ty::U64), drop], None);
             return;
         }
-        let (at, drop) = (self.as_usize(at), self.as_usize(drop));
-        hooks::sched_wrapped(
-            self,
-            ty::USize::arg(at),
-            ty::U64::arg(cint(1, Ty::U64)),
-            ty::USize::arg(drop),
-        )
-        .emit(self);
+        let (fut, drop) = (self.as_usize(fut), self.as_usize(drop));
+        let (fut, drop) = (ty::USize::arg(fut), ty::USize::arg(drop));
+        if back {
+            hooks::sched_given_back(self, fut, drop).emit(self);
+        } else {
+            hooks::sched_wrapped(self, fut, drop).emit(self);
+        }
     }
 
     /// The promise `e` as an owned holder for a wrapper that converts it (`PromiseWiden`) or
@@ -327,8 +337,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         lw.switch_to(restore);
         let report = lw.unclaimed_drop_fn(from);
-        let inner_at = lw.addr(proj(&base, Proj::Field(1)));
-        lw.wrapped_handled(inner_at, report);
+        let inner = Operand::Copy(proj(&base, Proj::Field(1)));
+        lw.wrapped_handled(inner, report, true);
         lw.goto(done);
         lw.switch_to(done);
         let inner = Operand::Copy(proj(&base, Proj::Field(1)));
