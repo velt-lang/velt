@@ -12,6 +12,7 @@ import * as aw from "./sched_node_await";
 import * as loc from "./sched_node_loc";
 import * as t from "./sched_task";
 import * as al from "./sched_share_alias";
+import * as sw from "./sched_share_watch";
 import * as tr from "./sched_node_transfer";
 
 /**
@@ -168,6 +169,9 @@ export function report(task: usize): void {
       m.st(at, 0);
       if ((rev & jn.KEPT) !== 0) {
         jn.dropKept(rev & ~jn.KEPT);
+      } else if ((m.load32(rev + nd.N_FLAGS) & sw.HUB_WATCHED) !== 0) {
+        sw.checked(rev);
+        nd.release(rev);
       } else {
         const watched = (m.and32(rev + nd.N_FLAGS, ~WATCHED) & WATCHED) !== 0;
         if (!watched || unclaimed(rev)) {
@@ -180,6 +184,14 @@ export function report(task: usize): void {
       rev = next;
     }
   }
+}
+
+/**
+ * Reports watched shared node `n`'s rejection, which no holder claimed by its task's checkpoint
+ * (sched_share_watch.velt `checked`).
+ */
+export function reportShared(n: usize): void {
+  dropNow(n, 0);
 }
 
 /** Where entry `n` of a task's list of rejections (`report`) links to the next. */
