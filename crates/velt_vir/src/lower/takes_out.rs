@@ -52,6 +52,11 @@ impl super::FnLower<'_, '_> {
     fn never_lock_set(&mut self, ty: velt_sema::hir::TyId) -> bool {
         match self.cx.kind(ty) {
             hir::TyKind::Option(e, _) => self.never_lock_set(e),
+            // A record or a tuple of such values, or of values that reach no lock-set object.
+            hir::TyKind::Adt(..) | hir::TyKind::Tuple(_) if self.inline_parts(ty) => {
+                let tys = self.cx.part_types(ty);
+                (tys.into_iter()).all(|t| !self.cx.reaches_lock_set(t) || self.never_lock_set(t))
+            }
             hir::TyKind::Adt(..) if self.cx.is_class(ty) => {
                 self.cx.counted(ty) && !self.cx.lock_counted(ty)
             }

@@ -39,6 +39,17 @@ impl FnLower<'_, '_> {
     /// The owned value of `value`, about to be stored into one of the caller's containers in a
     /// `read` callback (module docs).
     pub(super) fn keep_for_caller(&mut self, value: &hir::Expr) -> Operand {
+        self.keep_for_caller_as(value, false)
+    }
+
+    /// `keep_for_caller` of a value stored into the caller's container (`out.push(v)`,
+    /// `out[i] = v`), not handed to a call that gives it back: a closure whose captures a test
+    /// finds the caller's own needs no transfer (keep_pretest.rs).
+    pub(super) fn keep_stored(&mut self, value: &hir::Expr) -> Operand {
+        self.keep_for_caller_as(value, true)
+    }
+
+    fn keep_for_caller_as(&mut self, value: &hir::Expr, store: bool) -> Operand {
         if self.mode == LkMode::Plain {
             return self.consume(value);
         }
@@ -65,6 +76,15 @@ impl FnLower<'_, '_> {
                 return self.consume(value);
             }
             self.note_callers_own(value);
+            // A closure the reader makes whose captures a test finds the caller's own: the
+            // transfer would give it back as it is (keep_pretest.rs).
+            if store && self.cx.reaches_lock_set(ty) && self.lock_ref(ty).is_none() {
+                if let Some(v) =
+                    self.keep_unless_own(value, ty, |lw, v| lw.keep_value(v, Held::Caller, ty))
+                {
+                    return v;
+                }
+            }
         }
         let v = self.consume(value);
         self.keep_value(v, held, ty)
@@ -640,7 +660,7 @@ impl FnLower<'_, '_> {
     /// Is a `ty` an object type's or a tuple's value held inline, every field in it (not a
     /// class's object, an enum, or one with a field held out of line)? Its fields are handed
     /// to the reader one by one (`hand_place`).
-    fn inline_parts(&mut self, ty: TyId) -> bool {
+    pub(super) fn inline_parts(&mut self, ty: TyId) -> bool {
         if !matches!(self.cx.kind(ty), TyKind::Adt(..) | TyKind::Tuple(_))
             || !self.inline(ty)
             || self.cx.is_class(ty)

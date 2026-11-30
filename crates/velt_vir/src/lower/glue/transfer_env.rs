@@ -526,7 +526,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
 /// read: `def` is written in a `read` callback that captured the variable, through each `read`
 /// callback around it, from code outside them (`Cx::closure_parents`). Only such a closure can
 /// be stored into that code's containers by a transfer that keeps what it holds.
-fn callers_captures(cx: &Cx<'_>, def: DefId) -> Vec<u32> {
+pub(in crate::lower) fn callers_captures(cx: &Cx<'_>, def: DefId) -> Vec<u32> {
     let f = cx.fn_def(def);
     let header = cx.env_header(def);
     let mut out = vec![];
