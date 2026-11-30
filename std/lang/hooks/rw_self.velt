@@ -2,7 +2,7 @@
 // its thread-local alone: what std code outside the locks' prebuilt object (mutex_slow.velt)
 // asks of it without loading the object. The executor asks whether its thread runs a `read`
 // callback (sched_read.velt). A thread that ends gives its record and its block of reader slots
-// back through the call at its end (rw_reader.velt `threadEnd`), its end cell telling that call
+// back through the call at its end (rw_end.velt `threadEnd`), its end cell telling that call
 // the record; a thread that never read has no record. The object uses these thread-locals as
 // the program's (velt_common `std_hooks/prebuilt.rs` `THREAD_SHARED`).
 
@@ -50,7 +50,7 @@ const KEPT: usize = 8;
 
 /**
  * This thread's cell (C-library memory) that holds its record for the call at its end
- * (rw_reader.velt `threadEnd`), or 0 when none was asked for. The call frees the cell.
+ * (rw_end.velt `threadEnd`), or 0 when none was asked for. The call frees the cell.
  */
 const END_CELL = new ThreadLocal<u64>(0);
 

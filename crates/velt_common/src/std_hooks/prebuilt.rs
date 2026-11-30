@@ -132,6 +132,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/rw_read",
             "std/lang/hooks/rw_write",
             "std/lang/hooks/rw_reader",
+            "std/lang/hooks/rw_end",
             "std/lang/hooks/read_mode",
             "std/lang/hooks/thread_end_darwin",
             "std/lang/hooks/thread_end_linux",

@@ -15,15 +15,13 @@
 // record (`release`) for the next thread to claim, which zeroes the record. Blocks come from
 // the C library and are never freed, as writers scan them.
 
-import { Ptr, export as cExport } from "velt/ffi";
 import {
   addressAtomicCas,
   addressAtomicLoad,
   addressAtomicStore,
-  exportedAddress,
   noInline,
 } from "velt/lang/intrinsics";
-import * as te from "#thread-end";
+import * as re from "#rw-end";
 import * as m from "./mem_raw";
 import {
   FREES_WAIT,
@@ -31,7 +29,6 @@ import {
   R_BLOCK,
   R_DEPTH,
   endCell,
-  releaseRecord,
   selfRecord,
   setEndCell,
   setSelfRecord,
@@ -91,9 +88,9 @@ function made(): usize {
 }
 
 /**
- * When this thread ends, its record `r` goes back (`threadEnd`), for a thread a C library
- * started as for std's: the thread's end cell holds the record, made at its first record and
- * set anew when a thread that released one reads again.
+ * When this thread ends, its record `r` goes back (rw_end.velt `threadEnd`), for a thread a C
+ * library started as for std's: the thread's end cell holds the record, made at its first record
+ * and set anew when a thread that released one reads again.
  */
 function watchEnd(r: usize): void {
   const c = endCell();
@@ -103,34 +100,12 @@ function watchEnd(r: usize): void {
   }
   const n = m.lastingZeroed(8);
   m.st(n, r);
-  // SAFETY: an `@export`ed `void f(void*)`, what the C library calls at the thread's end.
-  const end = unsafe { exportedAddress(threadEnd) };
-  if (te.watch(n, end)) {
+  if (re.watch(n)) {
     setEndCell(n);
   } else {
     // No call at the end: the block stays the thread's (a pool thread's end still gives it back).
     m.lastingRelease(n);
   }
-}
-
-/**
- * A thread ends with end cell `cell` (`watchEnd`): its record, if it has one still, goes back,
- * and the cell is freed. The C library (or Windows) calls it, with no module state reached.
- * Code can still run on the thread after it (another key's destructor, a C library's cleanup
- * calling an exported function), so the thread is left with no record and no cell: a read
- * there makes a record of its own and asks for the call again, instead of using the block
- * given back, which another thread may claim meanwhile.
- */
-@cExport("std_rw_thread_end")
-export function threadEnd(cell: Ptr<u8> | null): void {
-  const c = m.addr(cell);
-  const r = m.ld(c);
-  setSelfRecord(0);
-  setEndCell(0);
-  if (r !== 0) {
-    releaseRecord(r);
-  }
-  m.lastingRelease(c);
 }
 
 /** The read callbacks the thread of record `r` is in. */

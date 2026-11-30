@@ -7,6 +7,7 @@ import { addressAtomicLoad, addressAtomicStore, exportedAddress } from "velt/lan
 import * as th from "#sched-thread";
 import { rwRead, rwReadUnlock, WORDS } from "velt/lang/hooks/rw_read";
 import * as h from "velt/lang/hooks/rw_reader";
+import { threadEnd } from "velt/lang/hooks/rw_end";
 import * as rs from "velt/lang/hooks/rw_self";
 import * as rm from "velt/lang/hooks/read_mode";
 import * as mr from "velt/lang/hooks/mem_raw";
@@ -176,7 +177,7 @@ describe("a thread that ends", () => {
     expect(cell === 0).toBe(false);
     // The end call, then more code on the thread (a later key's destructor, a C library's
     // cleanup): it reads with a block it owns, not the one the call gave back.
-    h.threadEnd(mr.ptrTo<u8>(cell));
+    threadEnd(mr.ptrTo<u8>(cell));
     expect(h.current()).toBe(0);
     expect(rs.endCell()).toBe(0);
     const how = rwRead(p, 0);
