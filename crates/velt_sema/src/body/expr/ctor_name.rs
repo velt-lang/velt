@@ -7,8 +7,8 @@
 //! (#4120): a value of a class type, a cast to one or a type parameter bounded by one, as a path
 //! or any other expression (`new C()`, a call, an element: checked once into a hidden local); a
 //! union of classes and an interface's value by the class held. A class no class extends gives its
-//! name as a constant, as an array gives `"Array"`. `x.constructor` as a value (a class
-//! object) is not supported yet.
+//! name as a constant, as an array gives `"Array"`. `x.constructor` of these is the class's
+//! object (`ctor_objects.rs`), as `(x as object).constructor`.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -83,7 +83,7 @@ impl FnCx<'_, '_> {
         if !super::method_value::is_path(inner)
             && !matches!(strip(inner).kind, ast::ExprKind::Cast { .. })
         {
-            return Some(self.ctor_name_of_held(inner, ctor, prop, span));
+            return Some(self.ctor_read_of_held(inner, ctor, Some(prop), span));
         }
         // A class instance reads its constructor's name as an `object` does (`x as object`):
         // its class's, a subclass's when it holds one (a type parameter's by its class bound);
@@ -140,13 +140,14 @@ impl FnCx<'_, '_> {
         })
     }
 
-    /// `inner.constructor.name` (`ctor`, `prop` its names) for an `inner` that is no path:
-    /// `inner` checked once into a hidden local, then the read of that local's.
-    fn ctor_name_of_held(
+    /// `inner.constructor` (`ctor` its name), or `inner.constructor.name` with `prop`, for an
+    /// `inner` that is no path: `inner` checked once into a hidden local, then the read of that
+    /// local's.
+    fn ctor_read_of_held(
         &mut self,
         inner: &ast::Expr,
         ctor: &ast::Ident,
-        prop: &ast::Ident,
+        prop: Option<&ast::Ident>,
         span: Span,
     ) -> hir::Expr {
         self.push_scope_until(span.hi);
@@ -172,10 +173,45 @@ impl FnCx<'_, '_> {
             synth(kind, span)
         };
         let path = synth(ast::ExprKind::Ident(name), inner.span);
-        let read = member(member(path, ctor), prop);
+        let read = match prop {
+            Some(prop) => member(member(path, ctor), prop),
+            None => member(path, ctor),
+        };
         let value = self.expr(&read, None, Want::Borrow);
         self.pop_scope();
         self.with_lets(vec![init], value)
+    }
+
+    /// `X.constructor` as a value where `X` is a class instance, a union of classes, an
+    /// interface's value or an array (`None`: another member read, checked as usual): the
+    /// object of the class it holds, as `(X as object).constructor` (`ctor_objects.rs`), typed
+    /// `any`. `x.constructor === C`, `typeof` and `.name` then read it as in Node.
+    pub(crate) fn ctor_value_read(
+        &mut self,
+        object: &ast::Expr,
+        prop: &ast::Ident,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        if prop.name != "constructor" || self.ctor_receiver(object) {
+            return None;
+        }
+        if !super::method_value::is_path(object)
+            && !matches!(strip(object).kind, ast::ExprKind::Cast { .. })
+        {
+            // Held once, if its type turns out to be none of these: a member read of the hidden
+            // local then reports what it reports for the expression.
+            return Some(self.ctor_read_of_held(object, prop, None, span));
+        }
+        if matches!(self.typed_receiver(object), Receiver::Other) {
+            return None;
+        }
+        let s = self.expr(&as_object_expr(object), None, Want::Borrow);
+        if self.cx.ty.is_bottom(s.ty) {
+            return Some(self.error_expr(span));
+        }
+        Some(match self.dynamic_constructor(s, span) {
+            Ok(h) | Err(h) => h,
+        })
     }
 
     /// How `e` (a path or a cast) reads its constructor's name: a class's instance (of a class

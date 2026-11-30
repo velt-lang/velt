@@ -474,7 +474,10 @@ impl FnCx<'_, '_> {
                 optional,
             } => match self.prototype_read(object, prop, *optional, span) {
                 Some(h) => h,
-                None => match self.ctor_name_read(object, prop, span) {
+                None => match self
+                    .ctor_name_read(object, prop, span)
+                    .or_else(|| self.ctor_value_read(object, prop, span))
+                {
                     Some(h) => h,
                     None if prop.name.starts_with("[Symbol.") => {
                         match self.symbol_record_member(object, prop, span) {
