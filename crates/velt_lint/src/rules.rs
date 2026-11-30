@@ -55,7 +55,7 @@ pub const PERF_RULES: &[Rule] = &[
         code: "perf/cycle-capable",
         kind: Kind::Evidence,
         summary: "a type whose objects can form a reference cycle, at the field or capture that \
-                  closes it, which counting never frees",
+                  closes it, which counting alone cannot free (until the cycle collector)",
     },
     Rule {
         code: "perf/number-double",

@@ -128,8 +128,21 @@ fn place(
     deps: bool,
 ) -> Option<Place> {
     let module_of = |file: FileId| modules.iter().find(|m| m.file == file);
-    let reported =
-        |m: &SourceModule, s: Span| !m.is_std && (deps || of_span(s) != Profile::Dependency);
+    // A component with no class of the package (a dependency's signals and their reactions, a
+    // std server and the closure that closes it) is not the package's to fix, even where one of
+    // its closures captures a value of it: with `deps` it goes to the dependency, else nowhere.
+    let own = group.iter().any(|&i| {
+        let decl = items[i].decl.as_ref().and_then(|d| resolve(d, sm));
+        items[i].entry.starts_with("class ")
+            && decl.is_some_and(|(f, at)| {
+                module_of(f).is_some_and(|m| !m.is_std)
+                    && of_span(Span::new(f, at, at)) != Profile::Dependency
+            })
+    });
+    let reported = |m: &SourceModule, s: Span| {
+        let dep = of_span(s) == Profile::Dependency;
+        !m.is_std && if own { deps || !dep } else { deps && dep }
+    };
     let mut best: Option<(u8, Place)> = None;
     let mut offer = |rank: u8, p: Place| {
         if best.as_ref().is_none_or(|(r, _)| rank < *r) {
@@ -222,7 +235,7 @@ fn place(
 fn display(node: &str) -> String {
     let node = node.replace(" throws never", "");
     match node.strip_prefix("class ") {
-        Some(c) => format!("`{c}`"),
+        Some(c) => format!("`{}`", short(c)),
         None if node.starts_with("closure environments of ") => "a closure".into(),
         None => format!("`{}`", node.strip_prefix("fn").unwrap_or(&node)),
     }
@@ -257,8 +270,10 @@ fn finding(
     }
     let mut notes = vec![
         format!("the cycle: {}", cycle.join(" -> ")),
-        "counting frees an object at its last reference, so the objects of a cycle the program \
-         lets go of are never freed (Node's collector would free them)"
+        "counting alone cannot free a cycle: until the cycle collector (#3119) lands, the \
+         objects of a cycle the program lets go of stay allocated (Node frees them); with it, \
+         every object of these types is traced at its collections, which a `weak` back \
+         reference avoids"
             .to_string(),
     ];
     let mut fixes = vec![];
@@ -280,7 +295,8 @@ fn finding(
         }
         None => notes.push(
             "a back reference that should not keep its target alive can be a `weak T | null` \
-             field, or a closure can capture a `weak` local (`const self: weak C | null = this`); \
+             field, or a closure can capture a `weak` local (`const self: weak C | null = this`, \
+             read as `const t = self; if (t !== null) …`); \
              `// velt-allow(perf/cycle-capable): why` acknowledges an intended cycle"
                 .into(),
         ),
@@ -353,10 +369,36 @@ fn find_field(
     name: &str,
     field: &str,
 ) -> Option<(Span, Option<Span>)> {
-    let t = class_at(module, at, Some(name))?;
+    let t = class_at(module, at, Some(short(name)))?;
     let f = t
         .fields
         .iter()
         .find(|f| f.name.name == field && !f.is_static)?;
-    Some((f.name.span, Some(f.ty.span)))
+    Some((f.name.span, written_weakable(&f.ty).then_some(f.ty.span)))
+}
+
+/// A name as its declaration writes it: the analysis qualifies those of other modules
+/// (`a::Node`, `std/prelude/map::Map`).
+fn short(name: &str) -> &str {
+    name.rsplit("::").next().unwrap_or(name)
+}
+
+/// Is the written type `C | null`, `C` a type name, where `weak C | null` parses and checks? Not
+/// an alias (`type Link = C | null`), `null | C`, nor `C | undefined`.
+fn written_weakable(ty: &ast::TypeExpr) -> bool {
+    let ast::TypeExprKind::Union(parts) = &ty.kind else {
+        return false;
+    };
+    fn name(t: &ast::TypeExpr) -> Option<&str> {
+        match &t.kind {
+            ast::TypeExprKind::Named { path, .. } if path.len() == 1 => Some(path[0].name.as_str()),
+            _ => None,
+        }
+    }
+    match &parts[..] {
+        [c, n] => {
+            matches!(n.kind, ast::TypeExprKind::Null) && name(c).is_some_and(|c| c != "undefined")
+        }
+        _ => false,
+    }
 }

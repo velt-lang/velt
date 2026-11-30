@@ -76,7 +76,7 @@ pub(in crate::lower) struct CycleCapable {
 #[derive(Default)]
 pub(super) struct Graph {
     pub(super) nodes: Vec<Node>,
-    index: FxHashMap<Node, usize>,
+    pub(super) index: FxHashMap<Node, usize>,
     /// The ephemeron edges of the program's weak maps, `K -> V`, from every type a key may be.
     ephemerons: FxHashMap<TyId, Vec<TyId>>,
     /// What the generator objects of each generator class type hold: their functions' states.

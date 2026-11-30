@@ -40,7 +40,12 @@ impl Cx<'_> {
                     if !members.contains(&to) {
                         continue;
                     }
-                    if let Some(e) = self.cycle_edge(&g.nodes[i], &g.nodes[to]) {
+                    if let Some(mut e) = self.cycle_edge(&g.nodes[i], &g.nodes[to]) {
+                        if let (CycleEdge::Field { weak_fix, .. }, Node::Ty(a), Node::Ty(t)) =
+                            (&mut e, &g.nodes[i], &g.nodes[to])
+                        {
+                            *weak_fix = *weak_fix && self.held_back(&g, &members, &edges, *a, *t);
+                        }
                         if !written.contains(&e) {
                             written.push(e);
                         }
@@ -61,6 +66,41 @@ impl Cx<'_> {
         out.sort_by(|a, b| a.entry.cmp(&b.entry));
         out.dedup_by(|a, b| a.entry == b.entry);
         out
+    }
+
+    /// Is a field of class `a` of type `target` (`B | null`) a back reference: does `B` hold `a`
+    /// through an array, a map's values or a set in the same component (a tree's `children`
+    /// beside its `parent`)? Only then may `weak` go on it: elsewhere the field may be the only
+    /// strong reference to its target (a list's `next`, an owner's `pet`), and making it weak
+    /// would free what the program still reads.
+    fn held_back(
+        &mut self,
+        g: &super::cycles::Graph,
+        members: &HashSet<usize>,
+        edges: &[Vec<usize>],
+        a: TyId,
+        target: TyId,
+    ) -> bool {
+        let TyKind::Option(b, _) = self.kind(target) else {
+            return false;
+        };
+        let Some(&bi) = g.index.get(&Node::Ty(b)) else {
+            return false;
+        };
+        let outs: Vec<usize> = edges.get(bi).map_or(vec![], |e| e.clone());
+        outs.into_iter()
+            .filter(|w| members.contains(w))
+            .any(|w| match g.nodes[w] {
+                Node::Ty(t) => match self.kind(t) {
+                    TyKind::Array(x) | TyKind::Map(_, x) => x == a,
+                    TyKind::Adt(d, args) => {
+                        let name = &self.adt_def(d).name;
+                        (name == "Set" || name.ends_with("::Set")) && args.first() == Some(&a)
+                    }
+                    _ => false,
+                },
+                _ => false,
+            })
     }
 
     /// The field or capture the source writes for the edge `from -> to` of the ownership graph,
@@ -110,7 +150,8 @@ impl Cx<'_> {
                     let f = self.fn_def(def);
                     let caps: Vec<(String, TyId)> = (f.captures.iter())
                         .map(|c| &f.body.locals[c.inner.0 as usize])
-                        .filter(|l| !l.weak)
+                        // A compiler-made local (`#adapted0`) is no capture the source writes.
+                        .filter(|l| !l.weak && !l.name.starts_with('#'))
                         .map(|l| (l.name.clone(), l.ty))
                         .collect();
                     for (name, ty) in caps {

@@ -16,6 +16,7 @@ fn velt(cwd: &Path, args: &[&str]) -> Output {
     crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(args)
         .current_dir(cwd)
+        .env("VELT_HOME", cwd.join(".velt-home"))
         .output()
         .unwrap()
 }
@@ -42,6 +43,34 @@ fn at(src: &str, d: &Value) -> String {
 
 fn message(d: &Value) -> &str {
     d["message"].as_str().unwrap()
+}
+
+fn no_fix(d: &Value) -> bool {
+    d["fixes"].as_array().is_none_or(|f| f.is_empty())
+}
+
+fn write(dir: &Path, rel: &str, text: &str) {
+    let path = dir.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// The `perf/cycle-capable` diagnostics of `velt check --perf --json` with `extra` arguments in
+/// the package at `dir`.
+fn package_findings(dir: &Path, extra: &[&str]) -> Vec<Value> {
+    let mut args = vec!["check", "--perf", "--json"];
+    args.extend(extra);
+    let o = velt(dir, &args);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let report: Value = serde_json::from_slice(&o.stdout).unwrap();
+    (report["diagnostics"].as_array().unwrap().iter())
+        .filter(|d| d["code"] == CODE)
+        .cloned()
+        .collect()
+}
+
+fn file_of(d: &Value) -> String {
+    d["location"]["file"].as_str().unwrap().replace('\\', "/")
 }
 
 const TREE: &str = "class TreeNode {
@@ -157,13 +186,15 @@ function main() {
         message(observer),
         "`Subject` can be part of a reference cycle through this closure's capture of `s`"
     );
-    // A doubly linked list: one finding, at the first back reference, with the fix.
+    // A doubly linked list: one finding, at its first field. No fix: `prev` and `next` have the
+    // same type, and `next` may be the only reference to the rest of the list.
     let list = find("prev:");
-    assert_eq!(list["fix"]["replacement"], "weak ");
-    // Through a subclass: a `Shape` may be a `Group`, which holds a `Shape`.
+    assert!(no_fix(list), "{list}");
+    // Through a subclass: a `Shape` may be a `Group`, which holds a `Shape`. `owner` may be what
+    // keeps its target alive: no fix.
     let group = find("owner:");
     assert!(message(group).contains("`Group`"), "{group}");
-    assert_eq!(group["fix"]["replacement"], "weak ");
+    assert!(no_fix(group), "{group}");
     // Through a std type: at the program's field, never inside std.
     let registry = find("byName:");
     assert!(message(registry).contains("`Registry`"), "{registry}");
@@ -190,5 +221,134 @@ fn an_allow_comment_acknowledges_a_cycle_and_plain_check_says_nothing() {
     std::fs::write(dir.path().join("main.velt"), TREE).unwrap();
     let o = velt(dir.path(), &["check", "--json", "main.velt"]);
     assert!(o.status.success());
+    assert!(!String::from_utf8_lossy(&o.stdout).contains(CODE));
+}
+
+/// The fix, applied by `--fix=review`, gives a program that prints what Node prints (`1`) and
+/// puts `weak` before the type.
+#[test]
+fn the_applied_fix_runs_as_node_does() {
+    let dir = test_dir::TestDir::new();
+    write(dir.path(), "main.velt", TREE);
+    let o = velt(
+        dir.path(),
+        &["check", "--perf", "--fix=review", "main.velt"],
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let fixed = std::fs::read_to_string(dir.path().join("main.velt")).unwrap();
+    assert!(
+        fixed.contains("\n  parent: weak TreeNode | null = null;\n"),
+        "{fixed}"
+    );
+    let o = velt(dir.path(), &["run", "main.velt"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "1\n");
+}
+
+/// No fix where `weak` would not compile as written (an alias, `null | C`, `C | undefined`), nor
+/// where the field may be the only reference to its target (an owner's `pet`, a list's `next`):
+/// made weak, those print other values than Node.
+#[test]
+fn no_fix_where_weak_does_not_compile_or_frees_what_is_read() {
+    let dir = test_dir::TestDir::new();
+    let tree = |parent: &str, pre: &str| {
+        format!(
+            "{pre}class Tree {{\n  {parent}\n  children: Tree[] = [];\n}}\n\nfunction main() {{\n  const root = new Tree();\n  const kid = new Tree();\n  kid.parent = root;\n  root.children.push(kid);\n  console.log(root.children.length);\n}}\n"
+        )
+    };
+    let cases = [
+        tree("parent: Up = null;", "type Up = Tree | null;\n\n"),
+        tree("parent: null | Tree = null;", ""),
+        tree("parent: Tree | undefined = undefined;", ""),
+        "class Owner {\n  name: string = \"ann\";\n  pet: Pet | null = null;\n}\n\nclass Pet {\n  name: string = \"rex\";\n  owner: Owner | null = null;\n}\n\nfunction adopt(): Owner {\n  const o = new Owner();\n  const p = new Pet();\n  p.owner = o;\n  o.pet = p;\n  return o;\n}\n\nfunction main() {\n  const o = adopt();\n  console.log(o.name, o.pet?.name ?? \"no pet\");\n}\n".to_string(),
+        "class Cell {\n  value: number;\n  next: Cell | null = null;\n  constructor(value: number) {\n    this.value = value;\n  }\n}\n\nfunction main() {\n  let head: Cell | null = null;\n  for (let i = 1; i <= 5; i++) {\n    const c = new Cell(i);\n    c.next = head;\n    head = c;\n  }\n  const first = head;\n  if (first !== null) {\n    first.next = first;\n  }\n  console.log(first?.value ?? 0);\n}\n".to_string(),
+    ];
+    for src in &cases {
+        let found = findings(dir.path(), src);
+        assert!(!found.is_empty(), "{src}");
+        for d in &found {
+            assert!(no_fix(d), "{src}\n{d}");
+        }
+    }
+    // A strong field beside a `weak` one of the same type: the weak one is no edge.
+    let src = "class Node {\n  prev: weak Node | null = null;\n  next: Node | null = null;\n}\n\nfunction main() {\n  const a = new Node();\n  const b = new Node();\n  a.next = b;\n  b.prev = a;\n  b.next = a;\n  console.log(a.next !== null);\n}\n";
+    let found = findings(dir.path(), src);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(at(src, &found[0]).starts_with("next:"), "{:#?}", found[0]);
+    assert!(no_fix(&found[0]), "{:#?}", found[0]);
+}
+
+const LIB_TREE: &str = "export class TreeNode {
+  parent: TreeNode | null = null;
+  children: TreeNode[] = [];
+}
+
+export function grow(): number {
+  const root = new TreeNode();
+  const kid = new TreeNode();
+  kid.parent = root;
+  root.children.push(kid);
+  return root.children.length;
+}
+";
+
+/// A class of another file of the program is placed at its field, with the fix, and named as
+/// declared; one of a dependency only with `--deps`, as a note there, without a fix.
+#[test]
+fn classes_of_other_files_and_of_dependencies() {
+    let dir = test_dir::TestDir::new();
+    write(dir.path(), "tree.velt", LIB_TREE);
+    let main = "import { grow } from \"./tree\";\n\nfunction main() {\n  console.log(grow());\n}\n";
+    let found = findings(dir.path(), main);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let d = &found[0];
+    assert!(file_of(d).ends_with("tree.velt"), "{d}");
+    assert_eq!(d["location"]["line"], 2, "{d}");
+    assert_eq!(
+        message(d),
+        "`TreeNode` can be part of a reference cycle through its field `parent`"
+    );
+    assert_eq!(d["fix"]["replacement"], "weak ");
+
+    let pkg = |name: &str, deps: &str| {
+        format!(
+            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{ name: \"{name}\", version: \"0.1.0\"{deps} }};\n"
+        )
+    };
+    write(dir.path(), "plain/package.velt", &pkg("plain", ""));
+    write(dir.path(), "plain/src/lib.velt", LIB_TREE);
+    let app = dir.path().join("app");
+    write(
+        &app,
+        "package.velt",
+        &pkg("app", ", dependencies: { plain: { path: \"../plain\" } }"),
+    );
+    write(
+        &app,
+        "src/main.velt",
+        "import { grow } from \"plain\";\n\nfunction main() {\n  console.log(grow());\n}\n",
+    );
+    assert!(package_findings(&app, &[]).is_empty());
+    let found = package_findings(&app, &["--deps"]);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let d = &found[0];
+    assert!(file_of(d).ends_with("plain/src/lib.velt"), "{d}");
+    assert_eq!(d["location"]["line"], 2, "{d}");
+    assert_eq!(d["severity"], "note");
+    assert!(no_fix(d), "{d}");
+}
+
+/// A cycle of std's types that a closure of the program closes (a map holding a closure that
+/// reads the map) is no type of the program's: nothing, also with `--deps`, never a place in std.
+#[test]
+fn a_cycle_of_std_types_is_not_the_programs() {
+    let dir = test_dir::TestDir::new();
+    let src = "function main() {\n  const m = new Map<string, () => number>();\n  const size = () => m.size;\n  m.set(\"size\", size);\n  console.log(size());\n}\n";
+    assert!(findings(dir.path(), src).is_empty());
+    let o = velt(
+        dir.path(),
+        &["check", "--perf", "--deps", "--json", "main.velt"],
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(!String::from_utf8_lossy(&o.stdout).contains(CODE));
 }

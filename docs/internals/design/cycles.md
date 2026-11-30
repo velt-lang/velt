@@ -413,9 +413,10 @@ button.onClick(() => self?.refresh());
 
 A `velt_lint` rule, `perf/cycle-capable`, at the `hint` level (implemented), reports each cyclic
 component of the ownership graph once, naming the program's classes in it (never std's), at the
-field or capture of the package that closes a cycle, with a fix-it to `weak` where that compiles.
-It is a lint rather than a sema warning so that `// velt-allow(perf/cycle-capable): reason`
-acknowledges an intended cycle.
+field or capture of the package that closes a cycle, with a fix-it to `weak` on a back reference.
+A finding marks a type the collector will trace at its collections; until the collector is built
+it is a leak, since counting alone frees no cycle. It is a lint rather than a sema warning so that
+`// velt-allow(perf/cycle-capable): reason` acknowledges an intended cycle.
 
 - **Evidence.** It needs the lowered program (the counted types, the closures built at each
   function type, the implementation tables), so it is an evidence rule, run by `velt check
@@ -423,18 +424,32 @@ acknowledges an intended cycle.
   `velt_vir::lower_with_cycle_sites`, which keeps the final pass's context and reads, for each
   cycle-capable entry (`boxing/cycles_lint.rs`), its component, a shortest cycle through it, and
   every edge out of it that stays in the component as the source writes it: a class's strong field
-  (at the class that declares it) or a closure's strong capture. Other edges (array elements, a
-  subclass, an interface value's implementations) are not written as such. veltc turns them into
-  `velt_lint::cycle_capable` records by path and byte offset.
-- **Placement.** Of the edges of a component in a reported file (not std's; a dependency's with
-  `--deps`, as a note), the first field that `weak` can be put on, else the first capture, else
-  the first other field, else the declaration of a class in the component. A field can be made
-  `weak` when its type is `C | null` for a class `C` and it is neither optional nor out of line:
-  the `review` fix inserts `weak ` before its type. A tree's `parent` gets the fix; once it is
-  `weak`, `children` still closes a cycle (a node may be among its own children) and is
-  reported without one.
+  (at the class that declares it) or a closure's strong capture of a variable the source writes
+  (not a compiler-made `#…` local). Other edges (array elements, a subclass, an interface value's
+  implementations) are not written as such. veltc turns them into `velt_lint::cycle_capable`
+  records by path and byte offset; a class is found by its declaration's place, and named as
+  declared (the analysis qualifies the names of other modules' classes).
+- **Whose it is.** A component with a class declared in the package is reported in the package
+  (and in its dependencies with `--deps`). One without (a dependency's signals and their
+  reactions, a std server and the closure that closes it, a std map holding a closure that reads
+  it) is not the package's to fix, even where a closure of the package captures one of its
+  values: only with `--deps`, in the dependency, as a note; never in std.
+- **Placement.** Of the reported edges of a component, the first field that `weak` can be put on,
+  else the first capture, else the first other field, else the declaration of a class in the
+  component.
+- **The fix.** `weak` goes on a field `A.f` only when it is a back reference: its type is `B |
+  null` for a class `B` that holds `A` through an array, a map's values or a set in the same
+  component (a tree's `parent` beside `children`). Elsewhere the field may be the only strong
+  reference to its target (a list's `next`, an owner's `pet`, either field of a doubly linked
+  list, whose types are the same), and making it weak would free what the program still reads.
+  It is also offered only where `weak` compiles as written: the written type is `C | null`, not
+  an alias, `null | C` or `C | undefined`, and the field is neither optional nor out of line. The
+  `review` fix inserts `weak ` before the type. Once a tree's `parent` is `weak`, `children` still
+  closes a cycle (a node may be among its own children) and is reported without a fix.
 - Only counted types are cycle-capable: objects that are never shared form no cycle, and the rule
-  says nothing about them.
+  says nothing about them. Nor does it report a cycle through dynamic values only
+  (`m.set("self", m)` on a `Map<string, any>`, `arr.push(arr)` on an `any[]`): there is no class
+  to place it at.
 
 ### `clone()` of cyclic graphs
 
