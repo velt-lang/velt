@@ -18,15 +18,12 @@ try {
   console.log("fill chained", e.message);
 }
 const calls = { n: 0 };
+const byValue = (a, b) => {
+  calls.n++;
+  return a - b;
+};
 try {
-  console.log(
-    xs
-      .sort((a, b) => {
-        calls.n++;
-        return a - b;
-      })
-      .join(","),
-  );
+  console.log(xs.sort(byValue).join(","));
 } catch (e) {
   console.log("comparator first", calls.n > 0, e.message);
 }
@@ -50,11 +47,15 @@ function sorted(ys) {
   return ys.sort();
 }
 console.log(sorted(one).length);
-try {
-  sorted(xs);
-} catch (e) {
-  console.log("returned", e.message);
+function keptText(ys) {
+  try {
+    const kept = ys.sort();
+    return kept.join(",");
+  } catch (e) {
+    return "kept " + e.message;
+  }
 }
+console.log(keptText(one), keptText(xs));
 
 class Bag {
   items = [2, 1];
@@ -70,6 +71,15 @@ const bag = new Bag();
 console.log(bag.joined());
 Object.freeze(bag.items);
 console.log(bag.joined());
+
+try {
+  console.log(xs.reverse().fill(note("chained fill", 0)).length);
+} catch (e) {
+  console.log("chained mutators", e.message);
+}
+console.log(empty.reverse().fill(1).copyWithin(0, 1).length, one.sort().fill(8, 1).join(","));
+const twice = [2, 1];
+console.log(twice.sort().reverse().fill(0, 1).join(","));
 
 const open = [3, 1, 2];
 console.log(open.sort().join(","), open.reverse().fill(0, 2).join(","));
