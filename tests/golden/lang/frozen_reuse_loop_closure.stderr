@@ -1,0 +1,2 @@
+Uncaught TypeError: Cannot add property 3, object is not extensible at
+frozen_reuse_loop_closure.velt:8:5

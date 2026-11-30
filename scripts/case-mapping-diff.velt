@@ -1,0 +1,52 @@
+// Every code point's case mapping and its part in the final sigma, for scripts/case-mapping-diff.sh,
+// which runs this in Velt and in Node and compares: a line per code point that changes, and one
+// where what a `Σ` beside it becomes changes.
+
+function hex(s: string): string {
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    out += " " + s.charCodeAt(i).toString(16);
+  }
+  return out;
+}
+
+/** Which of four `Σ`s with `s` beside them are final. */
+function sigmas(s: string): string {
+  return [
+    ("A" + s + "Σ").toLowerCase().endsWith("ς"),
+    ("AΣ" + s).toLowerCase().includes("ς"),
+    ("AΣ" + s + "A").toLowerCase().includes("ς"),
+    (s + "Σ").toLowerCase().endsWith("ς"),
+  ].join(",");
+}
+
+function main(): void {
+  let last = "";
+  let lines = 0;
+  for (let c = 0; c <= 0x10ffff; c++) {
+    const s = String.fromCodePoint(c);
+    const u = s.toUpperCase();
+    const l = s.toLowerCase();
+    if (u !== s || l !== s) {
+      console.log(c.toString(16), "upper" + hex(u), "lower" + hex(l));
+      lines++;
+      // The same in text: after and before ASCII and characters of every width.
+      const t = "aé" + s + "日\u{1f600}" + s + "Z";
+      if (t.toUpperCase() !== "AÉ" + u + "日\u{1f600}" + u + "Z") {
+        console.log(c.toString(16), "differs in text" + hex(t.toUpperCase()));
+      }
+      if (c !== 0x3a3 && t.toLowerCase() !== "aé" + l + "日\u{1f600}" + l + "z") {
+        console.log(c.toString(16), "differs in text" + hex(t.toLowerCase()));
+      }
+    }
+    const now = sigmas(s);
+    if (now !== last) {
+      console.log(c.toString(16), "sigma", now);
+      last = now;
+      lines++;
+    }
+  }
+  console.log(lines, "lines");
+}
+
+main();

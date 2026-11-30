@@ -55,12 +55,12 @@ macro_rules! with_string_hooks {
             string_replace_all => lang_string_replace, "replaceAll",
                 sig((&string, &string, &string) -> string),
                 replaces("velt_rt_str_replace_all"), bench("string_methods"), prebuilt;
-            /// `s.toUpperCase()`: ASCII text in Velt, other text through the runtime's Unicode mapping.
+            /// `s.toUpperCase()`: full Unicode default case mapping.
             string_to_upper => lang_string_case, "toUpperCase", sig((&string) -> string),
-                bench("string_methods"), prebuilt;
+                replaces("velt_rt_str_to_upper"), bench("string_methods"), prebuilt;
             /// `s.toLowerCase()`, as `string_to_upper`.
             string_to_lower => lang_string_case, "toLowerCase", sig((&string) -> string),
-                bench("string_methods"), prebuilt;
+                replaces("velt_rt_str_to_lower"), bench("string_methods"), prebuilt;
 
             // velt/lang/string/positions: a code unit of a string that is not ASCII, which lowering
             // calls past `strCharCodeAt`'s inline ASCII read (#2816). Prebuilt: the translation's

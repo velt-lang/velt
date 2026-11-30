@@ -1,0 +1,31 @@
+// A throw from the apply trap of a proxy member reached through glue that forwards the call:
+// a proxy object's `get` trap, a class instance's field, a nested object. The error reaches the
+// caller's `catch`, and a proxy without an `apply` trap calls its target (#3999).
+const thrower: any = new Proxy((x: number) => x, {
+  apply(t: any, th: any, args: any[]): any {
+    throw new Error(`boom ${th === undefined ? "u" : typeof th}`);
+  },
+});
+
+class Holder {
+  t: any = thrower;
+  name = "h";
+}
+
+function main(): void {
+  const r: any = { name: "r" };
+  const viaGet: any = new Proxy(r, {
+    get(t: any, k: string | symbol, recv: any): any {
+      return k === "run" ? thrower : Reflect.get(t, k, recv);
+    },
+  });
+  try { viaGet.run(1); } catch (e) { console.log("get", (e as Error).message); }
+  const h: any = new Holder();
+  try { h.t(1); } catch (e) { console.log("class", (e as Error).message); }
+  const nested: any = { inner: { t: thrower } };
+  try { nested.inner.t(1); } catch (e) { console.log("nested", (e as Error).message); }
+  const plain: any = new Proxy((x: number) => x + 1, {});
+  const o: any = { p: plain };
+  console.log("no trap", o.p(1));
+  console.log("end");
+}

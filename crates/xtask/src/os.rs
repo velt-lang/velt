@@ -243,7 +243,8 @@ pub const QUEUE_OSES: &[&str] = &["ubuntu-latest", "windows-latest", "macos-late
 /// (.github/workflows/queue-goldens.yml), after one job built them. Windows, whose goldens take
 /// longest, gets the most. macOS gets two: in one job its goldens grew to the job's 30-minute
 /// limit (2026-10). With 5 macOS runners for everything, more shards would let queue entries
-/// starve each other. Linux gets three: with two, a shard's goldens (about 38 minutes) and its
+/// starve each other: when its two shards reached 63 minutes (2026-11-30), their time limit went
+/// up instead (queue-goldens.yml), as the train's `check` jobs end later anyway. Linux gets three: with two, a shard's goldens (about 38 minutes) and its
 /// half of the VIR identity (about 18) outgrew the job's limit on a ten-PR train (2026-11-20).
 /// Windows gets four: with three, a shard's goldens reached 31 to 33 minutes and, with the whole
 /// VIR identity's share, the job's 55-minute limit (2026-11-23); Windows runners are not the scarce
@@ -261,11 +262,12 @@ pub const GOLDEN_SHARDS: &[(&str, usize)] = &[
 /// the build of the goldens' job (.github/workflows/queue-goldens.yml). They take about as long
 /// as all the other tests together: on a 4-vCPU Windows runner about 45 minutes in one job. The
 /// test splits them into 8 functions of about 330 s there, which the shards share (two each on
-/// Windows and macOS). macOS had two shards until their test runs reached 25 minutes and the
-/// slower job its 40-minute limit (2026-11-22). Every runner in [`QUEUE_OSES`] needs an entry, as
-/// for [`GOLDEN_SHARDS`].
+/// every OS). macOS had two shards until their test runs reached 25 minutes and the slower job its
+/// 40-minute limit (2026-11-22); so had Linux, until its slower job took 37 of the 40 minutes on
+/// main and a change that made each golden's build about 5% slower went over (2026-11-29). Every
+/// runner in [`QUEUE_OSES`] needs an entry, as for [`GOLDEN_SHARDS`].
 pub const WASM_SHARDS: &[(&str, usize)] = &[
-    ("ubuntu-latest", 2),
+    ("ubuntu-latest", 4),
     ("windows-latest", 4),
     ("macos-latest", 4),
 ];
@@ -395,7 +397,7 @@ mod tests {
         );
         assert_eq!(
             wasm_shards_json(&["ubuntu-latest"]),
-            r#"{"ubuntu-latest":["1/2","2/2"]}"#
+            r#"{"ubuntu-latest":["1/4","2/4","3/4","4/4"]}"#
         );
         assert_eq!(wasm_shards_json(&["other"]), "{}");
     }

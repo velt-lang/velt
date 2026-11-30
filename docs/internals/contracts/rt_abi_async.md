@@ -595,10 +595,8 @@ Heap buffers come from the rt allocator (`velt_rt_alloc(cap, 1)` / `(cap*24, 8)`
 code may adopt them as `u8[]` / `string[]` storage. `VeltBytes` is not a `VeltStr` (strings have
 their own forms); functions taking one never accept the other.
 
-| Symbol | Signature |
-|---|---|
-| `velt_rt_bytes_from_str` | `(const VeltStr* s, VeltBytes* out)` — copy |
-| `velt_rt_bytes_to_str` | `(const VeltBytes* b, IoResult<VeltStr>* out)` — copy, `EILSEQ` if invalid |
+A string's UTF-8 bytes (`std/lang/bytes/encodings.velt`) and bytes as a string, strictly
+(`std/lang/bytes/utf8_text.velt`, `EILSEQ` if invalid), are Velt code.
 
 ## 5. std/fs
 
@@ -752,12 +750,15 @@ Neither runtime has clock functions.
 ## 9. Shared state and helpers (sync)
 
 `shared<i64>`'s `add`, `get` and `set` have no runtime functions: lowering emits them inline as
-`velt_atomic_*` externs (rt_abi.md "Atomics").
+`velt_atomic_*` externs (rt_abi.md "Atomics"). Neither have a `shared<T>`'s reference count
+(its box's first word, a `u64`) or its changes (#2196): a new reference is an atomic add of 1,
+Relaxed (like `Arc`), and a count that was past `isize::MAX` stops the program (`panic: reference
+count overflow`, exit 101); a dropped reference is an atomic subtract of 1, Release, and the
+owner that takes it to 0 runs an Acquire fence, then drops the value and frees the box (velt_vir
+`glue/rc.rs`). velt_rt's `velt_rt_rc_inc` / `velt_rt_rc_dec` are gone.
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| `velt_rt_rc_inc` | `(u64* rc)` | `shared.clone()`; Relaxed (like `Arc`); past `MAX_REFCOUNT` it stops the program (`panic: reference count overflow`, exit 101) |
-| `velt_rt_rc_dec` | `(u64* rc) -> u8` | Release; returns 1 (after an Acquire fence) when it reached zero: caller drops + frees |
 | `velt_rt_thread_yield` | `()` | `velt/sync`'s `Backoff.snooze` once spinning stops: let another thread run (`sched_yield`); nothing on wasm |
 | `velt_rt_mutex_init` | `(u64* lock)` | the `Mutex<T>` lock word: 8 bytes, align 8, inside the shared object; no destroy needed |
 | `velt_rt_mutex_lock` / `velt_rt_mutex_unlock` | `(u64* lock)` | WebAssembly only (velt_rt_wasm): `m.with(f)` = lock; call f; unlock. On a native target the lock and unlock are std's (std/lang/hooks/mutex.velt): a compare-and-swap of the word's first 32 bits (bit 0 held, bit 1 threads parked), and the two slow paths below. Blocks the thread; bodies must not await. |
@@ -1000,19 +1001,18 @@ needle that starts with a lone low surrogate or ends with a lone high one also m
 pair (`"😀".indexOf("\uDE00")` is 1), searched in code units. `split("")` and
 `replaceAll("", x)` work per code unit, splitting pairs. A string may hold lone surrogates
 (rt_abi.md "Strings"): the pieces of a built result join a high surrogate meeting a low one into
-the pair; case mapping keeps lone surrogates; number parsing and `localeCompare` read each as
-U+FFFD. "Omitted" JS arguments are passed as the value given in Notes.
+the pair; number parsing and `localeCompare` read each as U+FFFD. "Omitted" JS arguments are
+passed as the value given in Notes.
 
 The searches, `split`, `trim` / `trimStart` / `trimEnd`, `replace` / `replaceAll`, `repeat`,
-`padStart` / `padEnd`, the code points of `for (const c of s)` and the case mapping of ASCII text
-are Velt code (std/lang/string/, std/lang/hooks/string.velt; #2198), with these rules; the
-runtime keeps the functions below.
+`padStart` / `padEnd`, the code points of `for (const c of s)` and the case mapping (which keeps
+lone surrogates, #2196) are Velt code (std/lang/string/, std/lang/hooks/string.velt; #2198), with
+these rules; the runtime keeps the functions below.
 
 | Symbol | Signature | Notes |
 |---|---|---|
 | `velt_rt_str_byte_slice` | `(const VeltStr* s, u64 start, u64 end, u64 units, VeltStr* out)` | **[non-additive, #2816]** bytes `start..end` of the WTF-8 (velt/encoding `utf8Substring`, `trim`, `split`, and `slice` / `substring` / `charAt` / `at`, whose positions std translates); `units` is the piece's UTF-16 length, or `u64::MAX` when the caller doesn't know it (the runtime counts); the caller checks `start <= end <= len` and code point boundaries (`slice` itself is std's, the runtime's JS slice is gone) |
 | `velt_rt_str_join` | `(const VeltStrArray* parts, const VeltStr* sep, VeltStr* out)` | `parts.join(sep)`: sums the pieces' lengths and unit counts, then writes the result once (inline, or a heap buffer of exactly its size) |
-| `velt_rt_str_to_upper` / `_to_lower` | `(const VeltStr* s, VeltStr* out)` | full Unicode default case mapping (`ß` → `SS`, final sigma), like JS, for text that is not ASCII; ASCII text is mapped in std (std/lang/string/case.velt), which calls these for the rest |
 | `velt_rt_str_from_char_code` | `(i64 code, VeltStr* out)` | JS `ToUint16(code)`; a surrogate gives a lone surrogate, as JS. std makes the string of an ASCII unit itself (inline, no call) and calls this for the others |
 
 ### 12.3 JSON pull reader (`JSON.parse<T>`)

@@ -126,6 +126,7 @@ mod fits_pair;
 mod frame_slots;
 mod fresh;
 mod frozen;
+mod frozen_reuse;
 mod frozen_tests;
 mod gated_clones;
 mod heap_calls;
