@@ -376,6 +376,7 @@ export function relax(g: usize): bool {
   pr.setLazyWorker(g + t.E_PANY);
   q.unlock(g, mode);
   m.and32(g + t.E_RELAX, ex.EXIT_DUE);
+  st.relaxed();
   return true;
 }
 
