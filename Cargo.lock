@@ -1578,7 +1578,6 @@ dependencies = [
  "lock_api",
  "mimalloc",
  "parking_lot",
- "parking_lot_core",
  "velt_text",
  "windows-sys 0.61.2",
 ]
@@ -1592,7 +1591,6 @@ dependencies = [
  "lock_api",
  "mimalloc",
  "parking_lot",
- "parking_lot_core",
  "velt_text",
  "windows-sys 0.61.2",
 ]
@@ -1606,7 +1604,6 @@ dependencies = [
  "lock_api",
  "mimalloc",
  "parking_lot",
- "parking_lot_core",
  "velt_text",
  "windows-sys 0.61.2",
 ]
