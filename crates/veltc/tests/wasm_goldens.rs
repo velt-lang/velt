@@ -274,7 +274,23 @@ fn goldens_in_the_browser_glue() {
     let mut files = programs(&root, &["m1", "m2", "m3"], &skip, None);
     files.extend(programs(&root, &["lang"], &skip, Some(BROWSER_LANG)));
     let work = work_dir::work_dir(&root, "golden-work-web");
-    let failures = run_all(&files, "wasm32-unknown-unknown", &[None], &work, 4, &[]);
+    // Half the files link the executor's object and half compile the executor in, as a build does
+    // before the cache holds the object (`executor_object::env`, as the WASI shards alternate).
+    let (with, without): (Vec<_>, Vec<_>) =
+        (files.iter().cloned().enumerate()).partition(|(i, _)| i % 2 == 0);
+    let mut failures = vec![];
+    for (half, shard) in [(with, 0), (without, 1)] {
+        let half: Vec<PathBuf> = half.into_iter().map(|(_, f)| f).collect();
+        let env = executor_object::env(shard);
+        failures.extend(run_all(
+            &half,
+            "wasm32-unknown-unknown",
+            &[None],
+            &work,
+            4,
+            env,
+        ));
+    }
     let _ = std::fs::remove_dir_all(&work);
     println!(
         "browser goldens: {} files, {} failures",
