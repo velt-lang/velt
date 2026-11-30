@@ -42,6 +42,7 @@ import * as st from "./sched_stats";
 import * as tq from "./sched_take";
 import * as t from "./sched_task";
 import * as wk from "./sched_wake";
+import * as ta from "./sched_turn_ack";
 
 /**
  * Ticks the spares stay idle, worker 0 not stalled in a poll, before the monitor takes the rescue
@@ -300,6 +301,8 @@ function keeps(e: usize): bool {
  * from now on, in the order they came.
  */
 function handOn(e: usize, g: usize): void {
+  // The turn's work (sched_turn_ack.velt).
+  const moving = ta.leaving(e);
   const mode = m.ld32(e + t.E_MODE);
   q.lock(e, mode);
   let k = tq.takeAll(e);
@@ -313,9 +316,11 @@ function handOn(e: usize, g: usize): void {
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
     m.st(k + t.T_HOME, g);
+    ta.carried(moving, k, g);
     m.pushStack(g + t.E_INBOX, k, t.T_NEXT);
     k = next;
   }
+  ta.landed(moving);
   wk.unpark(g);
 }
 

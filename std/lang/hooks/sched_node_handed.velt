@@ -20,6 +20,7 @@
 // with no awaiter takes the lock.
 
 import { inline, noInline, noteStdUse, stdUsed } from "velt/lang/intrinsics";
+import * as dbg from "./sched_debug";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
@@ -29,6 +30,7 @@ import * as rp from "./sched_node_report";
 import * as al from "./sched_share_alias";
 import * as t from "./sched_task";
 import * as tr from "./sched_node_transfer";
+import * as ta from "./sched_turn_ack";
 import * as tw from "./sched_turn_work";
 
 /** A node's flag: on the executor's list of handed-over rejections (`list`). */
@@ -103,6 +105,8 @@ export function list(n: usize): void {
   const b = x.make(n);
   m.inc(n + nd.N_REFS);
   m.or32(n + nd.N_FLAGS, HR_LISTED);
+  // A test's window (sched_debug.velt `listing`): what the turn woke runs on meanwhile.
+  dbg.handlePause(6);
   const k = lock(g);
   const seq = m.ld(g + t.E_HR_SEQ) + 1;
   m.st(g + t.E_HR_SEQ, seq);
@@ -110,10 +114,11 @@ export function list(n: usize): void {
   m.st(n + nd.N_UNHANDLED_NEXT, m.ld(g + t.E_HR_HEAD));
   m.st(b + x.X_HR_SEQ, seq);
   m.storeRelease(g + t.E_HR_HEAD, n);
+  tw.listed();
   if (m.ld(g + t.E_TURN_FLIP) === 0) {
-    // The turn under way is the old bucket's from now on: a turn that comes after this listing (a
-    // yield's, say) runs in the new one and does not hold the decision (#4147 review).
-    tw.flip(g);
+    // The turns under way are the old ones from now on: a turn that comes after this listing (a
+    // yield's, say) is a new one and does not hold the decision (#4147 review).
+    ta.flip(g);
   }
   unlock(g, k);
 }
@@ -127,7 +132,8 @@ export function list(n: usize): void {
 @inline("always")
 export function boundary(): void {
   const g = t.main();
-  if (g === 0 || m.load(g + t.E_HR_HEAD) === 0) {
+  // A flip whose entries were all claimed waits until a boundary decides it too.
+  if (g === 0 || (m.load(g + t.E_HR_HEAD) === 0 && !tw.waits())) {
     return;
   }
   boundarySlow(g);
@@ -135,8 +141,27 @@ export function boundary(): void {
 
 @noInline
 function boundarySlow(g: usize): void {
+  const w = t.here();
+  if (w !== 0) {
+    // What this worker holds is old work, if a flip came since its last run or boundary.
+    ta.boundary(w);
+  }
+  tryDecide(g);
+}
+
+/**
+ * A run starts on this worker after it acknowledged a flip, or after a marked run's end counted
+ * (sched_run.velt `run`, sched_turn_work.velt `running`): a decision may come before it.
+ */
+@noInline
+export function beforeRun(): void {
+  tryDecide(t.main());
+}
+
+/** Tries the decision (`drained`) under the list's lock. */
+function tryDecide(g: usize): void {
   const k = lock(g);
-  const upTo = tw.drained(g, m.ld(g + t.E_HR_HEAD) !== 0);
+  const upTo = ta.drained(g, m.ld(g + t.E_HR_HEAD) !== 0);
   unlock(g, k);
   decide(g, upTo);
 }

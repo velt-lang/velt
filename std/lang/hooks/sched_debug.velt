@@ -70,7 +70,7 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
 
 /**
  * Windows of a race held open for tests: with the block counters on (`VELT_RC_STATS=1`) and
- * `VELT_SCHED_HANDLE_PAUSE` set to `drop`, `count`, `wake`, `spare` or `moving`,
+ * `VELT_SCHED_HANDLE_PAUSE` set to `drop`, `count`, `wake`, `spare`, `moving` or `listing`,
  * `handlePause(window)` holds the calling thread for 50 ms there:
  * - `drop` (1): sched_join.velt `dropRunning`, after the slot's unlock (a join handle's drop
  *   races its task's last park, #3438);
@@ -80,7 +80,9 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  * - `spare` (4): sched_workers.velt `workerMain`, a spare's thread before its first turn (the
  *   tasks rescued to it wait meanwhile, #4147);
  * - `moving` (5): sched_monitor_lazy.velt `lazyRescue`, the tasks taken from worker 0 and in no
- *   queue yet (#4147).
+ *   queue yet (#4147);
+ * - `listing` (6): sched_node_handed.velt `list`, a handed-over rejection not listed yet (what its
+ *   turn woke runs on other workers meanwhile, #4147).
  *
  * Without the counters it is never on; each window then costs one relaxed load.
  * crates/veltc/tests/std_scheduler_handle_drop.rs and std_scheduler_rescue.rs run the programs
@@ -101,6 +103,8 @@ export function handlePauseSetup(): void {
     HANDLE_PAUSE.store(4, "relaxed");
   } else if (v === "moving") {
     HANDLE_PAUSE.store(5, "relaxed");
+  } else if (v === "listing") {
+    HANDLE_PAUSE.store(6, "relaxed");
   }
 }
 

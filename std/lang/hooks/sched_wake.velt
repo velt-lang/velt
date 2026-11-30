@@ -4,7 +4,7 @@
 // layouts are sched_task.velt's.
 
 import { export as cExport } from "velt/ffi";
-import { inline, noInline } from "velt/lang/intrinsics";
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import { clearStdoutWritten, stdoutWrittenSince } from "./process";
 import * as io from "./sched_io";
 import * as lk from "./sched_lock";
@@ -119,12 +119,12 @@ export function settleWakes(): void {
 
 /** Wakes task `t`: queued once if idle, polled again if running. */
 export function wake(t: usize): void {
-  // Marked as the waking run's turn's work before the state changes, so the poll this wake brings
-  // about (or the one queued already) takes the mark (sched_turn_work.velt).
-  tw.woken(t, tk.here());
   let s = m.load32(t + tk.T_STATE);
   while (true) {
     if (s === tk.IDLE) {
+      // Marked as the waking run's turn's work before the state changes, so the poll this wake
+      // brings about takes the mark (sched_turn_work.velt); the other cases look after.
+      tw.woken(t);
       const was = m.cas32(t + tk.T_STATE, tk.IDLE, tk.SCHEDULED);
       if (was === tk.IDLE) {
         schedule(t);
@@ -135,11 +135,25 @@ export function wake(t: usize): void {
     } else if (s === tk.RUNNING) {
       const was = m.cas32(t + tk.T_STATE, tk.RUNNING, tk.NOTIFIED);
       if (was === tk.RUNNING) {
+        // After the change (sched_turn_work.velt).
+        tw.wokeOn(t);
         wp.afterWake();
         return;
       }
       s = was;
     } else {
+      // A yield's queued state or a yielded root (sched_turn_work.velt `merged`; `IDLE`,
+      // `SCHEDULED`, `RUNNING`, `NOTIFIED` and `DONE` are below `YIELDED`): this wake's run may be
+      // the turn's. The state, again, when it changed meanwhile.
+      if (stdUsed("handedRejections") && s >= tk.YIELDED) {
+        const now = tw.merged(t, s);
+        if (now !== s) {
+          s = now;
+          continue;
+        }
+      }
+      // Queued, due to run again or done already: as above.
+      tw.wokeOn(t);
       return;
     }
   }
@@ -182,7 +196,6 @@ export function freed(t: usize): void {
   if (yl.hasBlock(t)) {
     yl.freeBlock(t);
   }
-  tw.freed(t);
   m.release(t, m.ld(t + tk.T_BYTES));
 }
 
@@ -376,6 +389,8 @@ export function toInbox(h: usize, t: usize): void {
     publishPrinted(w);
   }
   m.pushStack(h + tk.E_INBOX, t, tk.T_NEXT);
+  // After the push: a flip since the spawn's or wake's look (sched_turn_work.velt).
+  tw.pushedAway(w);
   unpark(h);
 }
 

@@ -18,6 +18,7 @@ import * as sp from "./sched_spread";
 import * as tq from "./sched_take";
 import * as t from "./sched_task";
 import * as tick from "./sched_tick";
+import * as tw from "./sched_turn_work";
 import * as wk from "./sched_wake";
 
 /**
@@ -385,6 +386,8 @@ function counted(e: usize, mode: u32): void {
  */
 @noInline
 function idle(e: usize, mode: u32): void {
+  // Holds nothing now (sched_turn_work.velt).
+  tw.looking(e);
   if ((mode & t.M_SPREAD) !== 0) {
     if (sp.steal(e) || sp.borrow(e)) {
       pk.tookWork(e);

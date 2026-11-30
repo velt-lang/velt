@@ -1,9 +1,9 @@
 // A moved promise that rejects and is never claimed, beside a task that is woken in the rejection's
 // turn and then yields, its next turn computing for 300 ms (#4147 review): Node reports the
 // rejection when its turn ends, before that next turn runs, and Velt reports it before that turn's
-// poll ends, on any worker. The listing flips the bucket new turns start in, so the yield's turn is
-// a later one (sched_turn_work.velt), and the decision comes at the end of the run that drains the
-// old one.
+// poll ends, on any worker. A yield's turn is a later one, even when it began before the listing
+// on another worker (sched_turn_work.velt), and the decision comes once the run woken in the
+// rejection's turn has ended.
 class Boom extends Error {}
 
 function never(): Promise<number> {
