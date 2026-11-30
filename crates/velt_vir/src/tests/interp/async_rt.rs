@@ -159,31 +159,9 @@ impl Interp<'_> {
             "velt_rt_spawn_fut" => self.spawn_task(a[0], a[1]),
             _ => {
                 return self
-                    .rt_sync_shared(sym, a)
-                    .or_else(|| self.rt_net(sym, a))
+                    .rt_net(sym, a)
                     .or_else(|| self.rt_strbuf(sym, a).map(Ok))
             }
-        }))
-    }
-
-    /// Mutexes (single-threaded: a second lock is a deadlock bug).
-    fn rt_sync_shared(&mut self, sym: &str, a: &[u64]) -> Option<Result<u64, i32>> {
-        Some(Ok(match sym {
-            "velt_rt_mutex_lock" | "velt_rt_mutex_lock_checked" => {
-                assert_eq!(self.read_u64(a[0]), 0, "interp: mutex already locked");
-                self.write_bytes(a[0], &1u64.to_le_bytes());
-                0
-            }
-            "velt_rt_mutex_unlock" => {
-                assert_eq!(
-                    self.read_u64(a[0]),
-                    1,
-                    "interp: unlock of an unlocked mutex"
-                );
-                self.write_bytes(a[0], &0u64.to_le_bytes());
-                0
-            }
-            _ => return None,
         }))
     }
 

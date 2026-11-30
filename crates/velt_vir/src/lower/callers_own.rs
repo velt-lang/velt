@@ -8,7 +8,7 @@
 
 use velt_sema::hir::{self, ExprKind as K, Intrinsic, LocalId, StmtKind as S, TyId, TyKind};
 
-use super::rt::Rt;
+use super::rw_calls::Lock;
 use super::FnLower;
 use crate::vir::{Operand, Place, Rvalue, Ty};
 
@@ -134,7 +134,7 @@ impl FnLower<'_, '_> {
                 };
                 let o = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(p)));
                 let seen = self.temp(Ty::U8);
-                self.rw_call(Rt::LkKeptAgain, vec![o], Some(Place::local(seen)));
+                self.rw_call(Lock::LkKeptAgain, vec![o], Some(Place::local(seen)));
             }
             _ => {}
         }
