@@ -1,10 +1,11 @@
 // check: no leaks
 // A closure a `read` callback's code keeps in the caller's containers, over an element of the
-// caller's array a `forEach` or `map` callback takes (an object of a counted class outside the
-// lock set, an interface value holding one or a lock-set object, a record holding one), and over
-// the caller's nested records and tuples: what is outside the lock set is shared as any object,
-// what the lock set holds gets the caller's reference (velt_vir glue/transfer_env.rs,
-// callers_own.rs, keep_pretest.rs, takes_out.rs `never_lock_set`, #3126).
+// caller's array a `forEach` or `map` callback or a `for…of` loop takes, or `ss[0]` (an object of
+// a counted class outside the lock set, also nullable, an interface value holding one or a
+// lock-set object, a record holding one), and over the caller's nested records and tuples: what
+// is outside the lock set is shared as any object, what the lock set holds gets the caller's
+// reference (velt_vir glue/transfer_env.rs, callers_own.rs, keep_pretest.rs, takes_out.rs
+// `never_lock_set`, #3126).
 interface Src {
   get(): number[];
 }
@@ -38,7 +39,57 @@ class Gen<T> {
   }
 }
 
+class ArrSub extends Arr {
+  constructor(a: number[]) {
+    super(a);
+  }
+}
+
 type L = RwLock<{ items: number[]; held: Held }>;
+
+function eachOptional(lock: L, ss: (Arr | null)[], fs: (() => number)[]): number {
+  let n = 0;
+  lock.read((x) => {
+    ss.forEach((s) => {
+      fs.push(() => (s !== null ? s.get()[0] : 0) + 5);
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function eachUndefined(lock: L, ss: (Arr | undefined)[], fs: (() => number)[]): number {
+  let n = 0;
+  lock.read((x) => {
+    ss.forEach((s) => {
+      const take = () => (s !== undefined ? s.get()[0] : 0);
+      fs.push(() => take() + 6);
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function forOf(lock: L, ss: Src[], fs: (() => number)[]): number {
+  let n = 0;
+  lock.read((x) => {
+    for (const s of ss) {
+      fs.push(() => s.get()[0] + 2);
+    }
+    n += x.items.length;
+  });
+  return n;
+}
+
+function first(lock: L, ss: Src[], fs: (() => number)[]): number {
+  let n = 0;
+  lock.read((x) => {
+    const s = ss[0];
+    fs.push(() => s.get()[0] + 1);
+    n += x.items.length;
+  });
+  return n;
+}
 
 function eachArr(lock: L, ss: Arr[], fs: (() => number)[]): number {
   let n = 0;
@@ -221,6 +272,10 @@ function main() {
     n += eachRecord(lock, [{ s: new Arr([5]) }, { s: held }, { s: new Held() }], fs);
     n += eachGen(lock, [new Gen<number>([6], 1)], fs);
     n += mapSrc(lock, [new Arr([7]), held], fs);
+    n += eachOptional(lock, [new Arr([2]), null, new ArrSub([3])], fs);
+    n += eachUndefined(lock, [new Arr([4]), undefined, new ArrSub([5])], fs);
+    n += forOf(lock, [new Arr([6]), held, new Held()], fs);
+    n += first(lock, [new Arr([7])], fs) + first(lock, [held], fs) + first(lock, [new Held()], fs);
   }
   console.log(`elements ${n} ${fs.length} ${sum(fs)}`);
   fs.length = 0;
