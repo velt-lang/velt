@@ -32,6 +32,10 @@ export function flushOutput(): void {
   hookCall("out_flush");
 }
 
+export function flushBounded(): void {
+  hookCall("out_flush_bounded");
+}
+
 @inline("always")
 export function publishOutput(): void {
   hookCall("out_publish");

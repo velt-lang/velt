@@ -1,0 +1,16 @@
+// `Object.assign` that copies `undefined` into a symbol-keyed field that can't hold it stops,
+// naming the key as `Symbol(desc)` (#2196): a `panic(...)` message known when compiling, which
+// shows no U+FFFF.
+const S = Symbol("count");
+
+interface T {
+  [S]: number;
+  name: string;
+}
+
+function main() {
+  const t: T = { [S]: 1, name: "a" };
+  const src: Partial<T> = { [S]: undefined };
+  console.log("before");
+  Object.assign(t, src);
+}

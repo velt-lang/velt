@@ -128,8 +128,8 @@ impl Interp<'_> {
                 self.out(args[0].s(), v);
             }
             "writeByte" => self.out(args[0].s(), &((args[1].s() as u8) as char).to_string()),
-            "flushOutput" | "publishOutput" | "flushIdle" | "initOutput" | "registerExitFlush"
-            | "flushForExit" => {}
+            "flushOutput" | "flushBounded" | "publishOutput" | "flushIdle" | "initOutput"
+            | "registerExitFlush" | "flushForExit" => {}
             _ => return None,
         }
         Some(super::V::S(0))
@@ -138,7 +138,8 @@ impl Interp<'_> {
     fn out(&mut self, stream: u64, s: &str) {
         match stream {
             1 => self.stdout.push_str(s),
-            2 => self.stderr.push_str(s),
+            // 3: `STDERR_NOW`, stderr past the writer.
+            2 | 3 => self.stderr.push_str(s),
             _ => panic!("interp: bad stream {stream}"),
         }
     }

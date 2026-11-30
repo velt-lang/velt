@@ -1254,13 +1254,19 @@ message). Allocation sites are not recorded. The first violation prints `velt de
 
 A panic (`panic(msg)`, and every check lowering emits: an index out of range, a division by zero,
 a failed cast) calls std's `panicExit(msg, flush)` (std/lang/hooks/panic.velt): it flushes stdout
-(`flush` is false only in the writer's own code), writes `panic: <msg>
-` to stderr (a symbol
-key's U+FFFF left out, as Node shows `Symbol(desc)`), and ends the process with `velt_rt_exit(101)`;
-a panic while that runs on the same thread exits with 101 at once.
+(`flush` is false only in the writer's own code; the flush waits about two seconds at most for a
+thread that holds the writer's lock), writes `panic: <msg>\n` to stderr straight to the OS, past
+the writer's lock and buffers (stream 3, `STDERR_NOW`, std/lang/hooks/stdout.velt: another thread
+blocked in a stdout write may hold the lock), and ends the process with `velt_rt_exit(101)`; a
+panic while that runs on the same thread exits with 101 at once. A member key naming a symbol
+shows as `Symbol(desc)`, as Node's messages do, without its U+FFFF: lowering leaves it out of a
+message known when compiling (`panic_lit`), std's `panicKeyText` out of a key known at run time.
+Since the end is `velt_rt_exit`'s, a panic ends as any exit does: with `VELT_RC_STATS=1` the
+debug runtime prints its `rc stats:` line, and its quarantine check runs.
 In a program that calls `catchUnwind` the panic
 calls `panicRaise` (docs/internals/design/unwinding.md) first, which calls `panicExit` where no
-catch is running. The runtimes have no panic entry; their own failures (a Rust panic inside them,
+catch is running; with a catch running it writes the line the same way, after a flush that waits
+for another thread's write about two seconds at most (`flushBounded`). The runtimes have no panic entry; their own failures (a Rust panic inside them,
 an allocation they cannot make) print the same way and exit 101 from Rust.
 
 Division by zero: lowering emits a check that panics with message `division by zero`.
