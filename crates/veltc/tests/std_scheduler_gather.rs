@@ -207,7 +207,8 @@ fn actors_a_burst_spread_come_back_to_worker_0() {
 /// A fan-out (spectral-norm's main_mt shape, #4090): every round spawns blocks of work that may
 /// move, from worker 0, and joins them. Each block reaches an idle worker's inbox alone, so after
 /// 16 such takes (a few rounds) the worker counts as idle; gather-back must leave such tasks where
-/// they are (only anchored ones go back), or worker 0 runs most later rounds' blocks itself.
+/// they are (only anchored ones go back), or worker 0 runs most later rounds' blocks itself. The
+/// decision itself is tested in std/lang/hooks/sched_gather.test.velt.
 const FAN_OUT: &str = r#"import { currentWorker } from "velt/task";
 
 async function block(round: i64, i: i64): Promise<i64> {
@@ -243,7 +244,7 @@ async function main() {
 "#;
 
 #[test]
-fn a_fan_out_s_blocks_stay_spread_over_the_workers() {
+fn a_fan_out_runs_and_reports_its_spread() {
     if !has_threads() {
         return;
     }
@@ -264,11 +265,11 @@ fn a_fan_out_s_blocks_stay_spread_over_the_workers() {
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    // 160 blocks in the last 20 rounds, 3 of 4 workers away from worker 0. Measured on a quiet
-    // machine and at load 25, debug build: 86-101 run away with gather-back leaving them, 26-74
-    // when it hands them back (more under load: busy takes end idle runs). Most runs, not all,
-    // must show the spread.
-    let mut spread = 0;
+    // 160 blocks in the last 20 rounds, 3 of 4 workers away from worker 0. How many run away
+    // depends on how the OS runs the worker threads: on a quiet 4-core machine 82-140 whether or
+    // not gather-back may hand them back, and on a loaded CI runner as few as 2 (the blocks
+    // spawned on worker 0 run there when the other workers don't get the CPU). So the count is
+    // printed, not checked; std/lang/hooks/sched_gather.test.velt checks gather-back's decision.
     let mut seen = Vec::new();
     for _ in 0..6 {
         let (code, out) = run(&exe, &[("VELT_THREADS", "4")]);
@@ -280,12 +281,6 @@ fn a_fan_out_s_blocks_stay_spread_over_the_workers() {
             .and_then(|n| n.trim().parse().ok())
             .unwrap_or_else(|| panic!("no away line: {out}"));
         seen.push(away);
-        if away >= 80 {
-            spread += 1;
-        }
     }
-    assert!(
-        spread >= 4,
-        "the blocks went back to worker 0: away {seen:?} of 160"
-    );
+    eprintln!("fan-out blocks away from worker 0: {seen:?} of 160");
 }
