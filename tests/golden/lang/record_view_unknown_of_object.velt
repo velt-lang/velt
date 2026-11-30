@@ -1,0 +1,18 @@
+// check: no leaks
+// `x as Record<string, unknown>` of an `unknown` and of an `object` holding an object, with no
+// conversion of an `any` in the program: a view of that object (#4003), as in Node.
+class Product {
+  name = "pen";
+  n = 1;
+}
+
+const u: unknown = new Product();
+const fromUnknown = u as Record<string, unknown>;
+fromUnknown.name = "from unknown";
+console.log((u as Product).name, fromUnknown === u);
+
+const ob: object = new Product();
+const fromObject = ob as Record<string, unknown>;
+fromObject.name = "from object";
+(ob as Product).n = 2;
+console.log((ob as Product).name, fromObject.n);

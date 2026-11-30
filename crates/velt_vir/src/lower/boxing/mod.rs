@@ -66,6 +66,9 @@ pub(super) struct Boxing {
     /// The program writes a member through `any` (`AnySet` / `AnySetIndex`): the `any` tables
     /// have the write slots (any_set.rs).
     pub(super) any_writes: bool,
+    /// A write through a record view tries its source's own write first (`AnyTrySet`,
+    /// record_view.rs): the `any` tables have the try-write slot (any_set.rs).
+    pub(super) any_try_writes: bool,
     /// Code built in a program sema gave no member slots (`hir::Program::dyn_members`) reads or
     /// calls a member through `any`: a std hook a generic body reaches at a dynamic type
     /// argument (`a == b` with `T = unknown`, #2578). The `any` tables have the member slots,
@@ -322,6 +325,8 @@ pub(super) struct Facts {
     pub(super) generic_any: bool,
     /// A member is written through `any`.
     any_set: bool,
+    /// A record view's source is written through its try-write slot (`Boxing::any_try_writes`).
+    any_try_set: bool,
     /// A member slot is called in a program without them (`Boxing::any_members`).
     any_member_call: bool,
     /// `key in x` is tested on an `any`.
@@ -412,6 +417,7 @@ impl Cx<'_> {
         next.generic_any |= self.facts.generic_any;
         next.any_identity |= self.facts.any_identity;
         next.any_writes |= self.facts.any_set;
+        next.any_try_writes |= self.facts.any_try_set;
         next.any_members |= self.facts.any_member_call;
         next.any_has |= self.facts.any_has;
         next.shared_fns |= self.facts.shared_fns;
@@ -590,6 +596,7 @@ impl Boxing {
             fn_wrappers,
             generic_any,
             any_writes,
+            any_try_writes,
             any_members,
             fn_props,
             any_has,
