@@ -39,11 +39,17 @@ async function main() {
   console.log(last, byName.get("b"), byName.get("c"), byName.get("a"), byName.get("d"));
   queueMicrotask(() => console.log("microtask"));
   await Promise.resolve();
+  const p = work("e", 3);
+  p.then((v) => console.log("then", v));
+  console.log("await", await p);
+  const s = await Promise.allSettled([Promise.resolve(1), Promise.reject(new Error("x"))]);
+  console.log(s.map((r) => r.status).join(","));
   console.log("end");
 }
 "#;
 
-const TASKS_OUT: &str = "[ 40, 10, 20 ] 3\n2 1 2 3 4\nmicrotask\nend\n";
+const TASKS_OUT: &str =
+    "[ 40, 10, 20 ] 3\n2 1 2 3 4\nmicrotask\nthen 6\nawait 6\nfulfilled,rejected\nend\n";
 
 /// The same with an `AbortSignal`, whose module imports the executor's internals.
 const SIGNAL: &str = r#"function sleep(ms: number): Promise<void> {
