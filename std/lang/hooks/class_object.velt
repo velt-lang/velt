@@ -44,6 +44,21 @@ export function classObject(printed: string, msg: string): (...m: ClassMarker<st
 }
 
 /**
+ * The `name` of the class object that prints as `printed` (`[class B]`, `[class B extends A]`,
+ * `[Function: Map]`), as Node gives it: `B`, `Map`, `""` for an anonymous class (velt_vir
+ * `fn_shapes.rs`).
+ */
+export function classObjectName(printed: string): string {
+  const body =
+    printed.startsWith("[class ")
+      ? printed.slice(7, -1)
+      : printed.slice((printed.indexOf(": ") + 2) as i64, -1);
+  const ext = body.indexOf(" extends ");
+  const name = ext < 0 ? body : body.slice(0, ext as i64);
+  return name === "(anonymous)" ? "" : name;
+}
+
+/**
  * `classObject` for a class with static fields or accessors, which Node prints after its name:
  * printing it stops with a `TypeError` saying it is not supported yet (`format.rs`).
  */
