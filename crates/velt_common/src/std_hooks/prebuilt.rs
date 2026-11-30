@@ -276,13 +276,16 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
         "lang_hooks_mutex_slow",
         &["std/lang/hooks/clock_linux", "std/lang/hooks/rw_self"],
     ),
-    // The executor on WebAssembly prints, translates string positions and reads the clock as the
-    // program does: the console's per-thread marks, the translation cache, WASI's clock buffer.
+    // The executor on WebAssembly prints, translates string positions, reads the clock and takes
+    // its `Mutex` as the program does: the console's per-thread marks, the translation cache,
+    // WASI's clock buffer, and the thread's record of `RwLock` readers (read mode, which the
+    // Mutex hooks bring in).
     (
         EXECUTOR,
         &[
             "std/lang/hooks/clock_wasi",
             "std/lang/hooks/process",
+            "std/lang/hooks/rw_self",
             "std/lang/string/positions",
         ],
     ),
