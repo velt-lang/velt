@@ -237,12 +237,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.epoch_exempt = f.name.starts_with(super::epoch_sections::EPOCH_MODULE);
         let inputs = self.declare_async_locals(def, f);
         self.actx().inputs = inputs.iter().flatten().copied().collect();
-        self.declare_context();
+        self.declare_context(scan.awaits);
         if let Some(c) = self.actx().ctx {
             self.actx().inputs.push(c.frame);
         }
         self.declare_drop_flags(f, &scan);
         self.lower_body(f);
+        self.context_check_suspends(scan.awaits);
         self.emit_dispatch();
         self.context_restores();
         inputs
