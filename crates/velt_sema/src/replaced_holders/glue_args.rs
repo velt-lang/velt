@@ -124,6 +124,9 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::AtomicSpinHint
         | I::ThreadLocalGet
         | I::ThreadLocalSet
+        | I::ContextFrame
+        | I::ContextEnter
+        | I::ContextLeave
         | I::ArrayRotateRight
         | I::ArrayRotateLeft
         | I::ArraySwapNested

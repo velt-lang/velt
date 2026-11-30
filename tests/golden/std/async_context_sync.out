@@ -1,0 +1,13 @@
+outside: a=- b=-1
+in a: a=x b=-1
+in a, b: a=x b=7
+a again: a=y b=7
+back: a=x b=7
+exit a: a=- b=7
+after exit: a=x b=7
+after b: a=x b=-1
+outside again: a=- b=-1
+z!
+before throw: a=t b=-1
+caught boom: a=- b=-1
+shared pushed

@@ -45,6 +45,7 @@ mod any_member;
 mod any_not_fn;
 mod any_number;
 mod any_object_fill;
+mod any_own;
 mod any_promise_cast;
 mod any_proxy;
 mod any_ready;
@@ -55,6 +56,7 @@ mod any_set;
 mod any_set_site;
 mod any_threw;
 mod any_to_record;
+mod any_try_set;
 mod any_tuple;
 mod any_unbox_slow;
 mod any_view;
@@ -64,6 +66,7 @@ mod array_view;
 mod array_view_index;
 mod array_view_ops;
 mod assign_target;
+mod async_context;
 mod async_fn;
 mod atomic;
 mod atomic_ref;
@@ -704,6 +707,8 @@ struct FnLower<'c, 'h> {
     held_targets: Vec<(usize, Operand)>,
     /// The body of a function of a user module (not the standard library's).
     user_body: bool,
+    /// An uncaught error is reported by a call of `Glue::Uncaught` (frozen_mark.rs).
+    uncaught_glue: bool,
     /// How many objects are being built from a record's or object's members around this
     /// conversion (`any_record_fill`, `any_object_fill`): a member is filled the same way up to
     /// `any_record::FILL_DEPTH` deep, so a type that contains itself ends.
