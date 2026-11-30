@@ -10,8 +10,46 @@ use crate::body::FnCx;
 use crate::hir::{TyId, TyKind};
 
 impl FnCx<'_, '_> {
-    /// The indexes of `args` in the order they are checked.
-    pub(super) fn arg_order(&mut self, c: &Callable, args: &[ast::Expr]) -> Vec<usize> {
+    /// The integer literals of `args` from 0 to 127 (no suffix) for a parameter naming a type
+    /// parameter still open in `slots` that a function argument without parameters names too
+    /// (`() => x * 2`): a literal is typed by the context (`0` is an `i64` where an `i64` is
+    /// expected), so it is checked after that function, and one returning another number type
+    /// (`computed(() => x * 2, 0)` with `x: i64`) fixes the type parameter for it. With a
+    /// `number` there it gives `number`, as before (#4096). Any other argument (a callback with
+    /// parameters, a class, another literal) is checked after the literal, as before.
+    /// Such a literal fits every number type, so this order never refuses what the other one
+    /// accepted; a larger, negative or fractional one (`300` for a `u8`) fixes the type
+    /// parameter first, as before.
+    fn late_literals(&self, c: &Callable, args: &[ast::Expr], slots: &[Option<TyId>]) -> Vec<bool> {
+        let names = |s: &Self, i: usize| {
+            let mut out = vec![];
+            if let Some(p) = c.params.get(i) {
+                crate::types::collect_params(&s.cx.ty, p.ty, &mut out);
+            }
+            out
+        };
+        (0..args.len())
+            .map(|i| {
+                small_int_literal(&args[i])
+                    && names(self, i).iter().any(|&k| {
+                        slots.get(k as usize) == Some(&None)
+                            && (0..args.len()).any(|j| {
+                                j != i && no_param_arrow(&args[j]) && names(self, j).contains(&k)
+                            })
+                    })
+            })
+            .collect()
+    }
+
+    /// The indexes of `args` in the order they are checked, with `slots` the type arguments
+    /// fixed so far.
+    pub(super) fn arg_order(
+        &mut self,
+        c: &Callable,
+        args: &[ast::Expr],
+        slots: &[Option<TyId>],
+    ) -> Vec<usize> {
+        let literal = self.late_literals(c, args, slots);
         // A parameter of a deferred type (`t: IsString<T>`) is known only once the other
         // arguments have fixed its type parameters: its argument goes with the second round.
         // A deferred intersection (`s: Signal<T>`) is a pattern instead: its argument fixes `T`
@@ -60,8 +98,9 @@ impl FnCx<'_, '_> {
             .collect();
         let round = |i: usize| match (deferred(&args[i]) || late[i], as_arrow(&args[i]).is_some()) {
             _ if class[i] => 2,
-            _ if context_sensitive(&args[i]) => 5,
-            _ if nothing[i] => 4,
+            _ if context_sensitive(&args[i]) => 6,
+            _ if nothing[i] => 5,
+            _ if literal.get(i) == Some(&true) => 4,
             (false, _) => 0,
             (true, false) => 1,
             (true, true) => 3,
@@ -190,4 +229,25 @@ fn nothing_lit(e: &ast::Expr) -> Option<&ast::Lit> {
         ast::ExprKind::Lit(l @ (ast::Lit::Undefined | ast::Lit::Null)) => Some(l),
         _ => None,
     }
+}
+
+/// An arrow function without parameters (`() => x * 2`), whose result is only known by
+/// checking its body.
+fn no_param_arrow(e: &ast::Expr) -> bool {
+    matches!(
+        as_arrow(e).map(|a| &a.kind),
+        Some(ast::ExprKind::Arrow { params, .. }) if params.is_empty()
+    )
+}
+
+/// An integer literal from 0 to 127 without a type suffix, whose type the context gives and
+/// which every number type holds (`i8` to `f64`).
+fn small_int_literal(e: &ast::Expr) -> bool {
+    matches!(
+        &strip_parens(e).kind,
+        ast::ExprKind::Lit(ast::Lit::Int {
+            value: 0..=127,
+            suffix: None
+        })
+    )
 }
