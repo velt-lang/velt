@@ -1,4 +1,4 @@
-// perf/cycle-capable, the Velt form its fix writes: the parent reference is `weak`, so a tree
+// perf/cycle-capable, the Velt form with the parent reference `weak`, so a tree
 // the loop lets go of is freed at its last reference.
 class TreeNode {
   name: string;

@@ -139,7 +139,15 @@ fn place(
         !m.is_std && if own { deps || !dep } else { deps && dep }
     };
     let mut best: Option<(u8, Place)> = None;
+    // The package's own component goes to a place of the package before one of a dependency,
+    // with `--deps` too: the dependency's is only a fallback.
     let mut offer = |rank: u8, p: Place| {
+        let rank = rank
+            + if own && of_span(p.span) == Profile::Dependency {
+                10
+            } else {
+                0
+            };
         if best.as_ref().is_none_or(|(r, _)| rank < *r) {
             best = Some((rank, p));
         }

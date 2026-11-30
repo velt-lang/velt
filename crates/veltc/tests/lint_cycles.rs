@@ -310,3 +310,51 @@ fn an_adapter_closure_is_not_named() {
         "`Btn` can be part of a reference cycle through this closure's capture of `b`"
     );
 }
+
+/// A component of the package's own class with a dependency's generic class: reported at the
+/// package's field that closes it, with `--deps` too, never moved into the dependency.
+#[test]
+fn a_cycle_of_the_package_through_a_dependency_class_stays_in_the_package() {
+    let dir = test_dir::TestDir::new();
+    let pkg = |name: &str, deps: &str| {
+        format!(
+            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{ name: \"{name}\", version: \"0.1.0\"{deps} }};\n"
+        )
+    };
+    write(dir.path(), "plain/package.velt", &pkg("plain", ""));
+    write(
+        dir.path(),
+        "plain/src/lib.velt",
+        "export class Cell<T> {\n  v: T | null = null;\n}\n",
+    );
+    let app = dir.path().join("app");
+    write(
+        &app,
+        "package.velt",
+        &pkg("app", ", dependencies: { plain: { path: \"../plain\" } }"),
+    );
+    write(
+        &app,
+        "src/main.velt",
+        "import { Cell } from \"plain\";\n\nclass zed {\n  c: Cell<zed> = new Cell<zed>();\n}\n\nfunction main() {\n  const shared = new Cell<zed>();\n  const a = new zed();\n  const b = new zed();\n  a.c = shared;\n  b.c = shared;\n  shared.v = a;\n  console.log(shared.v !== null);\n}\n",
+    );
+    for extra in [&[][..], &["--deps"][..]] {
+        let found = package_findings(&app, extra);
+        assert_eq!(found.len(), 1, "{extra:?}: {found:#?}");
+        let d = &found[0];
+        assert!(file_of(d).ends_with("src/main.velt"), "{extra:?}: {d}");
+        assert_eq!(d["location"]["line"], 4, "{extra:?}: {d}");
+        assert!(message(d).ends_with("through its field `c`"), "{d}");
+    }
+}
+
+/// A `weak` field is no edge of the ownership graph: the cycle is placed at the strong one, even
+/// where the weak one comes first.
+#[test]
+fn a_weak_field_is_not_where_the_cycle_is_placed() {
+    let dir = test_dir::TestDir::new();
+    let src = "class N {\n  parent: weak N | null = null;\n  next: N | null = null;\n}\n\nfunction main() {\n  const a = new N();\n  const b = new N();\n  a.next = b;\n  b.parent = a;\n  b.next = a;\n  console.log(a.next !== null);\n}\n";
+    let found = findings(dir.path(), src);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(at(src, &found[0]).starts_with("next:"), "{:#?}", found[0]);
+}

@@ -435,7 +435,8 @@ it is a leak, since counting alone frees no cycle. It is a lint rather than a se
   it) is not the package's to fix, even where a closure of the package captures one of its
   values: only with `--deps`, in the dependency, as a note; never in std.
 - **Placement.** Of the reported edges of a component, the first capture, else the first field,
-  else the declaration of a class in the component.
+  else the declaration of a class in the component; for the package's own component, a place in
+  the package before one in a dependency, with `--deps` too.
 - **No fix-it yet.** The finding's note says how a back reference breaks the cycle (a `weak T |
   null` field, a closure's `weak` local). Which field is a back reference the types alone do not
   tell (a trie's `param` and a tree's `parent` have the same shape), so `weak` is not offered
