@@ -1,9 +1,11 @@
 // check: no leaks
-// A closure a `read` callback's code makes over the caller's interface value (`s: Src`, which only
-// a class outside the lock set implements) and keeps in the caller's containers, made in a
-// `forEach` callback or in the `read` callback itself, called again there or not: the stored
-// closure shares the caller's object, which the keep counts once, as any of the caller's objects
-// (velt_vir callers_own.rs `callers_own_type`, #3126).
+// A closure a `read` callback's code makes over the caller's interface value and keeps in the
+// caller's containers, made in a `forEach` callback or in the `read` callback itself, called
+// again there or not, also through a record or a sub-interface: the keep decides by the value's
+// class at run time. A counted class outside the lock set is the caller's own, counted once,
+// though a lock-set class (`Held`) and an object literal implement the interface too; a lock-set
+// object held through it gets the caller's reference (velt_vir callers_own.rs
+// `keep_callers_capture`, #3126).
 interface Src {
   get(): number[];
 }
@@ -15,6 +17,31 @@ class Arr implements Src {
   get(): number[] {
     return this.a;
   }
+}
+
+class Held implements Src {
+  h: number[] = [7];
+  get(): number[] {
+    return this.h;
+  }
+}
+
+interface Named extends Src {
+  name(): string;
+}
+class Both implements Named {
+  b: number[] = [8, 9];
+  get(): number[] {
+    return this.b;
+  }
+  name(): string {
+    return "both";
+  }
+}
+
+function literal(arr: number[]): Src {
+  const lit: Src = { get: () => arr };
+  return lit;
 }
 
 function inForEach(s: Src, fs: (() => number)[], again: boolean): number {
@@ -44,11 +71,31 @@ function inRead(s: Src, fs: (() => number)[]): number {
   return n;
 }
 
+function inRecord(s: Src, fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[]; held: Held; both: Both }>({
+    items: [1],
+    held: new Held(),
+    both: new Both(),
+  });
+  const r = { s: s };
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const take = () => r.s.get()[1] + k;
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.held.get()[0] + x.both.name().length;
+  });
+  return n;
+}
+
 function main() {
   for (let i = 0; i < 2; i++) {
     const fs: (() => number)[] = [];
     const s = new Arr([4, 5]);
-    let n = inForEach(s, fs, true) + inForEach(s, fs, false) + inRead(s, fs);
+    let n = inForEach(s, fs, true) + inForEach(s, fs, false) + inRead(s, fs) + inRecord(s, fs);
+    n += inForEach(new Held(), fs, true) + inForEach(literal([3]), fs, true);
     for (const f of fs) {
       n += f();
     }

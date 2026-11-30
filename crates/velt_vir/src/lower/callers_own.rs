@@ -8,9 +8,10 @@
 
 use velt_sema::hir::{self, ExprKind as K, Intrinsic, LocalId, StmtKind as S, TyId, TyKind};
 
+use super::operand::proj;
 use super::rt::Rt;
 use super::FnLower;
-use crate::vir::{Operand, Place, Rvalue, Ty};
+use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 /// How deep `callers_object` follows conditions and a callback's variables.
 const DEPTH: u32 = 8;
@@ -26,8 +27,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Does the caller count a value of type `ty` as any object, its parts counted by it: a
-    /// counted object outside the lock set (also through an interface no lock-set class
-    /// implements), or a function value, that reaches the lock set? (A
+    /// counted object outside the lock set, or a function value, that reaches the lock set? (A
     /// lock-set object of the caller's the reader holds uncounted: its store counts it.)
     pub(super) fn callers_own_type(&mut self, ty: TyId) -> bool {
         if !self.cx.reaches_lock_set(ty) {
@@ -40,25 +40,7 @@ impl FnLower<'_, '_> {
             TyKind::Option(e, _) => e,
             _ => ty,
         };
-        // An interface value of the caller's holds a counted object of a class that implements
-        // it: the caller's own when none of them is in the lock set.
-        if let TyKind::Dyn(iface, _) = self.cx.kind(t) {
-            return self.no_lock_set_impl(iface);
-        }
         self.cx.ty(ty) == Ty::Ptr && self.cx.counted(t) && !self.cx.lock_counted(t)
-    }
-
-    /// Is interface `iface` implemented only by counted classes outside the lock set (and by
-    /// something at all: `any`'s values may be anything)?
-    fn no_lock_set_impl(&mut self, iface: velt_sema::hir::DefId) -> bool {
-        let tys: Vec<TyId> = (self.cx.hir.impls.iter())
-            .filter(|i| i.iface == iface)
-            .map(|i| i.ty)
-            .collect();
-        !tys.is_empty()
-            && tys
-                .into_iter()
-                .all(|t| self.cx.is_class(t) && self.cx.counted(t) && !self.cx.lock_counted(t))
     }
 
     /// Is `e`, in a `read` callback that code outside read mode calls, one of that code's own
@@ -180,4 +162,64 @@ fn let_init(b: &hir::Block, l: LocalId) -> Option<hir::Expr> {
             .or_else(|| finally.as_ref().and_then(|f| let_init(f, l))),
         _ => None,
     })
+}
+
+impl FnLower<'_, '_> {
+    /// In a keep (glue/transfer_env.rs), the caller's capture at `slot` of type `ty`, which
+    /// read mode may hold uncounted: transferred as any value, except what the caller counts
+    /// as its own, decided by what the value is at run time: an interface value whose table is
+    /// that of a counted class outside the lock set (the transfer would keep its parts once
+    /// more: the caller's own, counted already), and such values in a record's or a tuple's
+    /// fields, each decided the same way.
+    pub(super) fn keep_callers_capture(&mut self, slot: Place, ty: TyId) {
+        match self.cx.kind(ty) {
+            TyKind::Dyn(iface, _) => {
+                let own = self.own_class_tables(iface);
+                if own.is_empty() {
+                    return self.transfer_in_place(slot, ty);
+                }
+                let vt = Operand::Copy(proj(&slot, Proj::Field(1)));
+                let (done, other) = (self.new_block(), self.new_block());
+                for t in own {
+                    let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, vt.clone(), t));
+                    let next = self.new_block();
+                    self.branch(same, done, next);
+                    self.switch_to(next);
+                }
+                self.goto(other);
+                self.switch_to(other);
+                self.transfer_in_place(slot, ty);
+                self.goto(done);
+                self.switch_to(done);
+            }
+            TyKind::Adt(..) | TyKind::Tuple(_)
+                if !self.cx.is_class(ty) && !self.cx.boxed(ty) && !self.is_enum(ty) =>
+            {
+                let tys = self.cx.part_types(ty);
+                for (i, t) in tys.into_iter().enumerate() {
+                    if !self.cx.is_unit(t) && self.cx.reaches_lock_set(t) {
+                        let fp = self.field_place(&slot, ty, i as u32);
+                        self.keep_callers_capture(fp, t);
+                    }
+                }
+            }
+            _ => self.transfer_in_place(slot, ty),
+        }
+    }
+
+    /// The interface tables of `iface` for the counted classes outside the lock set that
+    /// implement it (no generic implementation).
+    fn own_class_tables(&mut self, iface: velt_sema::hir::DefId) -> Vec<Operand> {
+        let impls: Vec<(u32, TyId)> = (self.cx.hir.impls.iter().enumerate())
+            .filter(|(_, i)| i.iface == iface && i.generics == 0)
+            .map(|(n, i)| (n as u32, i.ty))
+            .collect();
+        let mut out = vec![];
+        for (n, t) in impls {
+            if self.cx.is_class(t) && self.cx.counted(t) && !self.cx.lock_counted(t) {
+                out.push(self.vtable_addr(super::glue::vtable::VtableKey::Impl(n, t)));
+            }
+        }
+        out
+    }
 }
