@@ -37,7 +37,7 @@ import {
   TR_UPPER,
   TR_UPPERS,
 } from "velt/lang/string/case_locale_table";
-import { lowerOut, upperOut } from "velt/lang/string/case";
+import { lowerOut, upperOut } from "velt/lang/string/case_out";
 import { greekUpper } from "velt/lang/string/case_greek";
 import { decode, pushChar as pushCharInline, width } from "velt/lang/string/case_wide";
 import { CASE_DEFAULT, CASE_EL, CASE_TR, tagLanguage } from "velt/lang/string/locale_tag";
