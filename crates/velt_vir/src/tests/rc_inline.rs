@@ -22,11 +22,17 @@ fn callee(p: &Program, b: &vir::BasicBlock) -> Option<String> {
     })
 }
 
-/// For every block of `p` ending in a call of `sym`: the blocks its result branches to, as
-/// `(then, else)`, through the block the call goes on to.
+/// Is `f` one of the test program's own functions or glue (not the standard library's, whose
+/// counters use the same atomic operations: `enterForeignCall` adds to one, Relaxed)?
+fn programs_own(f: &vir::Function) -> bool {
+    !f.symbol.starts_with("_V3std")
+}
+
+/// For every block of the program's own functions (`programs_own`) ending in a call of `sym`:
+/// the blocks its result branches to, as `(then, else)`, through the block the call goes on to.
 fn branches_after(p: &Program, sym: &str) -> Vec<(String, String)> {
     let mut out = vec![];
-    for f in &p.funcs {
+    for f in p.funcs.iter().filter(|f| programs_own(f)) {
         for b in &f.blocks {
             if callee(p, b).as_deref() != Some(sym) {
                 continue;
