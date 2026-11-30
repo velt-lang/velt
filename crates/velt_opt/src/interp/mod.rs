@@ -24,7 +24,7 @@ use velt_vir::vir::{ExternFn, FuncId, Program, Ty};
 pub enum Trap {
     /// Reached an `Unreachable` terminator.
     Unreachable,
-    /// A host reported that a noreturn extern (e.g. `velt_rt_panic`, `velt_rt_exit`) was called.
+    /// A host reported that a noreturn extern (e.g. `velt_rt_exit`) was called.
     NoReturn(String),
     /// Memory access outside any live allocation (or a write to a static).
     BadAddress(u64),

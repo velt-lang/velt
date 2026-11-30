@@ -194,7 +194,7 @@ impl Interp<'_> {
             }
             "velt_test_write_bool" => self.out(a[0], if a[1] & 1 == 1 { "true" } else { "false" }),
             "velt_test_write_byte" => self.out(a[0], &((a[1] as u8) as char).to_string()),
-            "velt_rt_panic" => {
+            "velt_test_panic" => {
                 let msg = self.str_text(a[0]);
                 self.stderr.push_str(&format!("panic: {msg}\n"));
                 return Err(101);

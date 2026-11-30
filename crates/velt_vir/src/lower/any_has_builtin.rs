@@ -391,7 +391,7 @@ impl FnLower<'_, '_> {
         let text = self.temp(Ty::Agg(STR_AGG));
         let tp = self.addr(Place::local(text));
         self.call_rt(Rt::StrbufFinish, vec![bp, tp.clone()], None);
-        self.call_rt(Rt::Panic, vec![tp], None);
+        self.panic_call(tp);
         self.terminate(Terminator::Unreachable);
     }
 

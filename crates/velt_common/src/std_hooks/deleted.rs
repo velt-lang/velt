@@ -203,4 +203,7 @@ pub const DELETED: &[&str] = &[
     // `main`'s `argv`.
     "velt_rt_process_args",
     "velt_rt_process_node_argv",
+    // #2196: the end of a panic (std/lang/hooks/panic.velt `panicExit`); the runtime's own
+    // failures end the same way from Rust.
+    "velt_rt_panic",
 ];

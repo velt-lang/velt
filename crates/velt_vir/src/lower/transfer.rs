@@ -28,7 +28,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
-use super::rt::Rt;
 use super::{Cx, FnLower, Glue, Work};
 use crate::vir::{self, Operand, Place, Ty};
 
@@ -437,7 +436,7 @@ impl FnLower<'_, '_> {
     pub(super) fn panic_msg(&mut self, msg: &str) {
         let msg = self.str_lit(msg);
         let at = self.operand_addr(msg, Ty::Agg(vir::STR_AGG));
-        self.call_rt(Rt::Panic, vec![at], None);
+        self.panic_call(at);
     }
 
     /// The owned value `v` of type `ty`, made safe to hand to another thread (module docs).

@@ -1,7 +1,7 @@
 // velt/lang/hooks (internal): where generated code doesn't catch Velt's exception (`#unwind-raise`
 // on WebAssembly;
 // docs/internals/design/unwinding.md). `catchUnwind` is a plain call there and `enterCatch` never
-// counts a catch, so nothing is raised: a panic takes `velt_rt_panic`. No unwinder function is
+// counts a catch, so nothing is raised: a panic takes `panicExit`. No unwinder function is
 // named, so the program links where `_Unwind_RaiseException` doesn't exist.
 
 declare function velt_rt_exit(code: i32): never;

@@ -44,7 +44,6 @@ void velt_rt_str_drop(VeltStr*);
 int32_t velt_rt_str_cmp(const VeltStr*, const VeltStr*);
 void* velt_rt_alloc(uint64_t, uint64_t);
 void velt_rt_free(void*, uint64_t, uint64_t);
-void velt_rt_panic(const VeltStr*);
 void velt_rt_exit(int32_t);
 // An ASCII literal: `w1` packs the UTF-16 length (high half) and the byte length (low half).
 #define LIT(s) { (uint8_t*)(s), ((uint64_t)(sizeof(s) - 1) << 32) | (sizeof(s) - 1), 0 }
@@ -81,15 +80,6 @@ int32_t velt_main(void) {
     VeltStr e = LIT("to stderr");
     out_str(2, &e); out_byte(2, '\n');
     return 3;
-}
-"#;
-
-const PANIC: &str = r#"
-int32_t velt_main(void) {
-    VeltStr s = LIT("before"), m = LIT("division by zero");
-    out_str(1, &s); out_byte(1, '\n');
-    velt_rt_panic(&m);
-    return 0;
 }
 "#;
 
@@ -268,12 +258,6 @@ fn staticlib_links_and_runs() {
     );
     assert_eq!(text(&out.stderr), "to stderr\n");
     assert_eq!(out.status.code(), Some(3));
-
-    let exe = build("panic", PANIC).unwrap();
-    let out = run(&exe);
-    assert_eq!(text(&out.stdout), "before\n");
-    assert_eq!(text(&out.stderr), "panic: division by zero\n");
-    assert_eq!(out.status.code(), Some(101));
 
     let exe = build("exit", EXIT).unwrap();
     let out = run(&exe);
