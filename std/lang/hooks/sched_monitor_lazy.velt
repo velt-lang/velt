@@ -4,6 +4,7 @@
 // the monitor finds one of its polls stalled; then the monitor makes its queue shared, turns the
 // locks on and moves tasks to a spare while that poll runs.
 
+import * as dbg from "./sched_debug";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
 import * as mon from "./sched_monitor";
@@ -197,6 +198,7 @@ function lazyRescue(g: usize, now: usize): void {
   if (helper !== 0) {
     st.rescued();
   }
+  dbg.handlePause(5);
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
     if (helper !== 0 && t.movable(k)) {

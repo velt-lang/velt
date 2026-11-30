@@ -132,6 +132,12 @@ function boundarySlow(e: usize, g: usize, parked: bool): void {
   // What this boundary counts for, which the other workers read (`seenByAll`).
   m.storeRelease(e + t.E_HR_PREV, own);
   m.storeRelease(e + t.E_HR_SEEN, m.load(g + t.E_HR_SEQ));
+  if (m.load(g + t.E_MOVING) !== 0) {
+    // The monitor moves tasks between workers (sched_monitor.velt `rescueOf`,
+    // sched_monitor_lazy.velt `lazyRescue`): in no queue meanwhile, so no worker's boundary
+    // counts for them.
+    return;
+  }
   // Up to what this worker and every other one have seen: a worker still in its turn (a long
   // poll, a thread not scheduled) holds the decision back, as its tasks may still claim in it.
   const others = seenByAll(g, e);
@@ -159,13 +165,14 @@ function atExitSlow(): void {
 }
 
 /**
- * The lowest number every worker but `e` counts for at its last boundary (`E_HR_PREV`). A worker
- * parked with nothing to run (`idle`) runs nothing until a wake that comes after the listing, so
- * it counts as having seen them all.
+ * The lowest number every worker but `e` counts for at its last boundary (`E_HR_PREV`), the spares
+ * the monitor started too (`E_STARTED`: a stalled worker's tasks go to one). A worker parked with
+ * nothing to run (`idle`) runs nothing until a wake that comes after the listing, so it counts as
+ * having seen them all.
  */
 function seenByAll(g: usize, e: usize): usize {
   let low = m.load(g + t.E_HR_SEQ);
-  const n = m.ld(g + t.E_COUNT);
+  const n = m.load(g + t.E_STARTED);
   for (let i: usize = 0; i < n; i++) {
     const w = t.worker(i);
     if (w === e || (m.load32(w + t.E_PARK) !== 0 && idle(w))) {
