@@ -52,9 +52,9 @@ pub fn ready(root: &Path, target: &str) {
     filled.push(target.to_string());
 }
 
-/// The variables of shard `shard` of the wasm32-wasip1 goldens: every other one compiles the
-/// executor into each program (`VELT_PREBUILT_HOOKS=0`), as a build does before the cache holds
-/// the object, so both ways run every CI build.
+/// The variables of shard `shard` of the wasm32-wasip1 goldens (and of each half of the browser
+/// glue's): every other one compiles the executor into each program (`VELT_PREBUILT_HOOKS=0`), as a
+/// build does before the cache holds the object, so both ways run every CI build.
 pub fn env(shard: usize) -> &'static [(&'static str, &'static str)] {
     match shard % 2 {
         0 => &[],
