@@ -7,3 +7,7 @@ caught literal literal 2
 caught any key boom 9
 caught in closure boom 4
 caught in closure boom 8
+caught through a proxy boom 3
+caught through a trap's Reflect.set boom 4
+caught from Reflect.set boom 5
+true 1

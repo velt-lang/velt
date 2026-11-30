@@ -81,6 +81,29 @@ function main() {
       console.log("caught in closure", e.message);
     }
   });
+  const target = new A();
+  const pa = new Proxy(target, {});
+  try {
+    pa.w = 3;
+  } catch (e) {
+    console.log("caught through a proxy", e.message);
+  }
+  const pr = new Proxy(target, {
+    set(t, k, v, r) {
+      return Reflect.set(t, k, v);
+    },
+  });
+  try {
+    pr.w = 4;
+  } catch (e) {
+    console.log("caught through a trap's Reflect.set", e.message);
+  }
+  try {
+    Reflect.set(a, "w", 5);
+  } catch (e) {
+    console.log("caught from Reflect.set", e.message);
+  }
+  console.log(Reflect.set(a, "w", 1), a.v);
   a.w = 8;
 }
 

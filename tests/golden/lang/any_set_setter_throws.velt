@@ -1,7 +1,8 @@
 // A setter that throws, reached through a write on `any` (#4127): its error goes to a `catch` of
 // the writing function, or of its caller, or stops the program as Node's uncaught error does, as
 // a method's called through `any` does. It used to be reported as uncaught from the write. Also a
-// subclass's setter, `+=`, an object literal's setter, an `any` key and a write in a closure.
+// subclass's setter, `+=`, an object literal's setter, an `any` key, a write in a closure, a
+// proxy's write without a `set` trap and `Reflect.set`.
 // The Node twin is any_set_setter_throws.mjs.
 function boom(x: number): number {
   if (x > 1) {
@@ -85,5 +86,29 @@ function main() {
       console.log("caught in closure", (e as Error).message);
     }
   });
+  // Through a proxy with no `set` trap, a trap that calls `Reflect.set`, and `Reflect.set` itself.
+  const target = new A();
+  const pa: any = new Proxy(target, {});
+  try {
+    pa.w = 3;
+  } catch (e) {
+    console.log("caught through a proxy", (e as Error).message);
+  }
+  const pr: any = new Proxy(target, {
+    set(t: any, k: string | symbol, v: any, r: any): boolean {
+      return Reflect.set(t, k, v);
+    },
+  });
+  try {
+    pr.w = 4;
+  } catch (e) {
+    console.log("caught through a trap's Reflect.set", (e as Error).message);
+  }
+  try {
+    Reflect.set(a, "w", 5);
+  } catch (e) {
+    console.log("caught from Reflect.set", (e as Error).message);
+  }
+  console.log(Reflect.set(a, "w", 1), a.v);
   a.w = 8;
 }
