@@ -30,6 +30,7 @@ pub(super) struct FlagScan<'h, 'p> {
     /// A field moved out of the local inside a conditional region.
     cond_part: Vec<bool>,
     ref_bindings: Vec<LocalId>,
+    awaits: bool,
 }
 
 /// Result of the pre-pass.
@@ -41,6 +42,9 @@ pub(super) struct Scan {
     /// statically (it has a drop flag, or a field is moved in a conditional region)? See
     /// `LInfo::zero_parts`.
     pub zero_parts: Vec<bool>,
+    /// The body has an `await` (one lowering takes): an async function without one never
+    /// suspends (async_fn/context.rs).
+    pub awaits: bool,
 }
 
 impl<'h, 'p> FlagScan<'h, 'p> {
@@ -64,6 +68,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             part_moved: vec![false; n],
             cond_part: vec![false; n],
             ref_bindings: vec![],
+            awaits: false,
         };
         s.block(&body.block);
         let flagged: Vec<bool> = (0..n)
@@ -74,6 +79,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             flagged,
             ref_bindings: s.ref_bindings,
             zero_parts,
+            awaits: s.awaits,
         }
     }
 
@@ -211,6 +217,9 @@ impl<'h, 'p> FlagScan<'h, 'p> {
     }
 
     fn expr(&mut self, e: &hir::Expr) {
+        if matches!(e.kind, K::Await(_)) {
+            self.awaits = true;
+        }
         use hir::ExprKind as K;
         match &e.kind {
             K::Local(id, UseMode::Move) => self.move_local(*id),

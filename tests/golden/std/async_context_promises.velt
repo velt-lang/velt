@@ -1,0 +1,103 @@
+// check: no leaks
+// velt/async_context: a promise keeps the context of its call at every resumption (#386). Two
+// calls made in different `run`s interleave on one task through gates resolved out of order; each
+// sees its own value after every `await`, and so does an async function it awaits. A promise made
+// in a `run` and awaited outside it keeps that `run`'s value; the caller's own value is back
+// after each `await`. #76's case: two renders interleaved on one task each `inject` what they
+// `provide`d. A rejection inside a `run` leaves the caller's value as it was. Node prints the same
+// (this file with `main()` called and the import from node:async_hooks, under
+// `node --experimental-strip-types`).
+import { AsyncLocalStorage } from "velt/async_context";
+
+const id = new AsyncLocalStorage<string>();
+
+function log(msg: string) {
+  console.log(`[${id.getStore() ?? "-"}] ${msg}`);
+}
+
+async function inner(gate: Promise<void>): Promise<string> {
+  await gate;
+  log("inner resumed");
+  return id.getStore() ?? "-";
+}
+
+async function work(first: Promise<void>, second: Promise<void>): Promise<string> {
+  log("start");
+  await first;
+  log("after first");
+  const got = await inner(second);
+  log(`inner gave ${got}`);
+  return id.getStore() ?? "-";
+}
+
+class RenderContext {
+  values: Map<string, string> = new Map();
+}
+
+const render = new AsyncLocalStorage<RenderContext>();
+
+function provide(key: string, value: string) {
+  render.getStore()?.values.set(key, value);
+}
+
+function inject(key: string): string {
+  return render.getStore()?.values.get(key) ?? "(nothing provided)";
+}
+
+async function page(theme: string, gate: Promise<void>): Promise<string> {
+  provide("theme", theme);
+  await gate;
+  return inject("theme");
+}
+
+async function fails(gate: Promise<void>): Promise<void> {
+  await gate;
+  log("about to throw");
+  throw new Error("rejected");
+}
+
+async function main() {
+  const g1 = Promise.withResolvers<void>();
+  const g2 = Promise.withResolvers<void>();
+  const g3 = Promise.withResolvers<void>();
+  const g4 = Promise.withResolvers<void>();
+  const p1 = id.run("one", () => work(g1.promise, g3.promise));
+  const p2 = id.run("two", () => work(g2.promise, g4.promise));
+  log("both started");
+  g2.resolve();
+  await null;
+  await null;
+  g1.resolve();
+  await null;
+  await null;
+  g4.resolve();
+  g3.resolve();
+  const both = await Promise.all([p1, p2]);
+  log(`results ${both.join(" ")}`);
+
+  await id.run("outer", async () => {
+    const g = Promise.withResolvers<void>();
+    const kept = id.run("kept", () => inner(g.promise));
+    log("before await");
+    g.resolve();
+    log(`kept gave ${await kept}`);
+    log("after await");
+  });
+
+  const r1 = Promise.withResolvers<void>();
+  const r2 = Promise.withResolvers<void>();
+  const dark = render.run(new RenderContext(), () => page("dark", r1.promise));
+  const light = render.run(new RenderContext(), () => page("light", r2.promise));
+  r2.resolve();
+  r1.resolve();
+  console.log(await dark, await light);
+
+  const gf = Promise.withResolvers<void>();
+  const failing = id.run("failing", () => fails(gf.promise));
+  gf.resolve();
+  try {
+    await failing;
+  } catch (e) {
+    log(`caught ${(e as Error).message}`);
+  }
+}
