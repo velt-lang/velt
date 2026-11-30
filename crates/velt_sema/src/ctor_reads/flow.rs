@@ -24,9 +24,6 @@ pub(crate) struct ReadFlow {
     /// The targets of the constructor's `??=` and `||=` on a field of `this` whose read of the
     /// field is no read before its assignment (`ctor::logical_reads`).
     pub logical: Vec<velt_common::Span>,
-    /// The target of each logical assignment of `logical` the walk is in (its span:
-    /// `a ??= b` is `a = a ?? b`, whose read of `a` is the target's own expression).
-    targets: Vec<velt_common::Span>,
 }
 
 /// A loop the walk is in: its label, and what is assigned on every `break` and `continue` of
@@ -35,6 +32,21 @@ pub struct Loop {
     label: Option<String>,
     breaks: Set,
     continues: Set,
+}
+
+/// The field of `this` that condition `c` tests for holding nothing (`FieldUnset(this.f)`).
+fn unset_field(c: &hir::Expr, this: LocalId) -> Option<u32> {
+    let E::Call {
+        callee: Callee::Intrinsic(hir::Intrinsic::FieldUnset),
+        args,
+    } = &c.kind
+    else {
+        return None;
+    };
+    match &args.first()?.kind {
+        E::Field { base, index, .. } if is_this(base, this) => Some(*index),
+        _ => None,
+    }
 }
 
 /// What `a` assigns, and then `b` (`None`: `a` reaches nowhere).
@@ -79,7 +91,6 @@ impl ReadFlow {
             calls: vec![],
             loops: vec![],
             logical: vec![],
-            targets: vec![],
         }
     }
 
@@ -203,19 +214,7 @@ impl ReadFlow {
         let this = self.this;
         match &e.kind {
             E::Assign { place, value } => {
-                let target = match &place.kind {
-                    E::Field { base, index, .. }
-                        if is_this(base, this) && self.logical.contains(&place.span) =>
-                    {
-                        Some(place.span)
-                    }
-                    _ => None,
-                };
-                self.targets.extend(target);
                 let set = self.expr(value, set);
-                if target.is_some() {
-                    self.targets.pop();
-                }
                 match &place.kind {
                     E::Field { base, index, .. } if is_this(base, this) => set.map(|mut s| {
                         if !s.contains(index) {
@@ -234,7 +233,12 @@ impl ReadFlow {
                 let set = self.expr(cond, set);
                 let t = self.expr(then, set.clone());
                 let e = self.expr(els, set);
-                meet(t, e)
+                // `this.f ??= v` on a slot that may hold nothing (`ctor_logical`): `f` holds a
+                // value after it either way.
+                match unset_field(cond, this) {
+                    Some(f) => union(meet(t, e), Some(&[f])),
+                    None => meet(t, e),
+                }
             }
             E::Logical { lhs, rhs, .. } => {
                 let set = self.expr(lhs, set);
@@ -306,7 +310,7 @@ impl ReadFlow {
 
     /// A read of field `idx` of `this` where `set` is assigned.
     fn read(&mut self, idx: u32, span: velt_common::Span, set: &[u32]) {
-        if !self.needed.contains(&idx) || set.contains(&idx) || self.targets.contains(&span) {
+        if !self.needed.contains(&idx) || set.contains(&idx) || self.logical.contains(&span) {
             return;
         }
         self.unassigned_reads.push((idx, span));

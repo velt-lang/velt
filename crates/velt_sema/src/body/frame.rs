@@ -180,9 +180,9 @@ pub(crate) struct Frame {
     /// once (`ctor::super_sites`).
     pub super_sites: Vec<Span>,
     /// A constructor's `this.f ??= v` / `||=` targets that run before anything may assign `f`,
-    /// checked as `this.f = v` (`ctor_first_write`), and all of them: target, field, `||=`.
+    /// checked as `this.f = v` (`ctor_first_write`), and all of them: target and field.
     pub first_writes: Vec<Span>,
-    pub logical_targets: Vec<(Span, String, bool)>,
+    pub logical_targets: Vec<(Span, String)>,
     /// `super(...);` statements in branches already reported as one error (`ctor`).
     pub super_silent: Vec<Span>,
     /// A derived class's constructor before its `super(...)` call: `this` and `super.x` are

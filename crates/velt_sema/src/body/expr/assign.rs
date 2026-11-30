@@ -257,7 +257,7 @@ impl FnCx<'_, '_> {
 
     /// [`Self::assign`]; with `as_value`, an accessor's read-modify-write also gives the value
     /// (returned `true`); a destructuring target is `assign_pattern`'s.
-    pub(super) fn assign_as(
+    pub(in crate::body) fn assign_as(
         &mut self,
         op: Option<ast::BinaryOp>,
         target: &ast::Expr,
@@ -265,11 +265,8 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> (hir::Expr, bool) {
-        // A constructor's first write of a field through `??=` / `||=` (`ctor_first_write`).
-        if matches!(op, Some(ast::BinaryOp::Or | ast::BinaryOp::Nullish))
-            && self.f.first_writes.contains(&target.span)
-        {
-            return self.assign_as(None, target, value, as_value, span);
+        if let Some(r) = self.ctor_logical(op, target, value, as_value, span) {
+            return r;
         }
         // The target's hidden statements (`assign_receiver`) run before the assignment.
         let rmw = !matches!(

@@ -160,7 +160,7 @@ impl FnCx<'_, '_> {
     ) -> Vec<u32> {
         let mut flow =
             crate::ctor_reads::ReadFlow::new(LocalId(0), needed.iter().map(|(i, _)| *i).collect());
-        flow.logical = self.logical_reads(class);
+        flow.logical = self.logical_reads();
         let end = flow.block(block, Some(vec![]));
         let exits = flow.exits.take();
         // The standard library's constructors are not checked (its unit ends before the check
@@ -200,28 +200,88 @@ impl FnCx<'_, '_> {
             .unwrap_or_else(|| needed.iter().map(|(i, _)| *i).collect())
     }
 
-    /// The targets of the constructor's `this.f ??= v` / `||=` whose read of `f` is no read
-    /// before its assignment, as tsc counts them: the slot holds what JavaScript's `undefined`
-    /// gives there, `null` for a field that takes it, and a falsy zero (`0`, `""`, `false`) for
-    /// `||=` (the first of them in the body is an assignment instead, `ctor_first_write`).
-    fn logical_reads(&self, class: DefId) -> Vec<velt_common::Span> {
-        use crate::hir::TyKind as T;
-        let Some(a) = self.cx.adt(class) else {
-            return vec![];
-        };
-        let ty = |name: &str| a.fields.iter().find(|f| f.name == name).map(|f| f.ty);
-        self.f
+    /// The targets of the constructor's `this.f ??= v` / `||=`: their read of `f` is no read
+    /// before its assignment, as tsc counts it (TS2565 doesn't apply). The slot holds what it
+    /// gives: a class instance, `Map` or function field is tested (`ctor_logical`), any other
+    /// reads its zero, as the classes docs describe (the first of them in the body is an
+    /// assignment instead, `ctor_first_write`).
+    fn logical_reads(&self) -> Vec<velt_common::Span> {
+        self.f.logical_targets.iter().map(|(s, _)| *s).collect()
+    }
+
+    /// A constructor's `this.f ??= v` / `this.f ||= v` (`ctor_first_write`): the first write of
+    /// `f` is `this.f = v`; on a class instance, `Map` or function field, any other one is
+    /// `if (FieldUnset(this.f)) this.f = v`, which is JavaScript's on the `undefined` such a slot
+    /// holds before it is assigned (a value of these types is never `null`, `0` or `false`).
+    pub(super) fn ctor_logical(
+        &mut self,
+        op: Option<ast::BinaryOp>,
+        target: &ast::Expr,
+        value: &ast::Expr,
+        as_value: bool,
+        span: velt_common::Span,
+    ) -> Option<(hir::Expr, bool)> {
+        use crate::hir::{ExprKind as E, TyKind as T};
+        if !matches!(op, Some(ast::BinaryOp::Or | ast::BinaryOp::Nullish)) {
+            return None;
+        }
+        if self.f.first_writes.contains(&target.span) {
+            return Some(self.assign_as(None, target, value, as_value, span));
+        }
+        let name = self
+            .f
             .logical_targets
             .iter()
-            .filter(|(_, name, or)| {
-                ty(name).is_some_and(|t| match self.cx.ty.kind(t) {
-                    T::Option(..) => true,
-                    T::Int(_) | T::Float(_) | T::Bool | T::Str => *or,
-                    _ => false,
-                })
-            })
-            .map(|(span, ..)| *span)
-            .collect()
+            .find(|(s, _)| *s == target.span)?
+            .1
+            .clone();
+        let this = self.this_ty();
+        let (class, _) = self.cx.class_of(this)?;
+        let fty = self
+            .cx
+            .adt(class)?
+            .fields
+            .iter()
+            .find(|f| f.name == name)?
+            .ty;
+        let slot = match self.cx.ty.kind(fty) {
+            T::Adt(..) => self.cx.class_of(fty).is_some(),
+            T::Map(..) | T::FnPtr { .. } | T::Closure(_) => true,
+            _ => false,
+        };
+        if !slot || as_value {
+            return None;
+        }
+        let mut place = self.expr(target, None, crate::body::Want::Borrow);
+        if let E::Field { mode, .. } = &mut place.kind {
+            *mode = hir::UseMode::Borrow;
+        }
+        let (bool_, unit) = (self.cx.ty.bool_, self.cx.ty.unit);
+        let unset = E::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::FieldUnset),
+            args: vec![place],
+        };
+        let cond = self.mk(unset, bool_, target.span);
+        let (write, _) = self.assign_as(None, target, value, false, span);
+        let then = hir::Block {
+            stmts: vec![hir::Stmt {
+                kind: hir::StmtKind::Expr(write),
+                span,
+            }],
+            value: None,
+            span,
+        };
+        let empty = hir::Block {
+            stmts: vec![],
+            value: None,
+            span,
+        };
+        let kind = E::If {
+            cond: Box::new(cond),
+            then: Box::new(self.mk(E::Block(then), unit, span)),
+            els: Box::new(self.mk(E::Block(empty), unit, span)),
+        };
+        Some((self.mk(kind, unit, span), false))
     }
 
     /// TS2377: a derived constructor without `super(...)`, also when no base class has a
