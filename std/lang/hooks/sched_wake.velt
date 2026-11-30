@@ -119,13 +119,14 @@ export function settleWakes(): void {
 
 /** Wakes task `t`: queued once if idle, polled again if running. */
 export function wake(t: usize): void {
+  // Marked as the waking run's turn's work before the state changes, so the poll this wake brings
+  // about (or the one queued already) takes the mark (sched_turn_work.velt).
+  tw.woken(t, tk.here());
   let s = m.load32(t + tk.T_STATE);
   while (true) {
     if (s === tk.IDLE) {
       const was = m.cas32(t + tk.T_STATE, tk.IDLE, tk.SCHEDULED);
       if (was === tk.IDLE) {
-        // Before the push: the poll that takes it reads the mark (sched_turn_work.velt).
-        tw.woken(t, tk.here());
         schedule(t);
         wp.afterWake();
         return;
@@ -134,8 +135,6 @@ export function wake(t: usize): void {
     } else if (s === tk.RUNNING) {
       const was = m.cas32(t + tk.T_STATE, tk.RUNNING, tk.NOTIFIED);
       if (was === tk.RUNNING) {
-        // Its next poll's mark (a mark that comes after that poll began counts for the one after).
-        tw.woken(t, tk.here());
         wp.afterWake();
         return;
       }

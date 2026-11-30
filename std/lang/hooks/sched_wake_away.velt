@@ -28,11 +28,12 @@ export const CARRY: u32 = 8;
  */
 @noInline
 export function wakeAway(k: usize): void {
+  // As `wake` marks (sched_turn_work.velt).
+  tw.woken(k, tk.here());
   let s = m.load32(k + tk.T_STATE);
   while (s === tk.IDLE) {
     const was = m.cas32(k + tk.T_STATE, tk.IDLE, tk.SCHEDULED | CARRY);
     if (was === tk.IDLE) {
-      tw.woken(k, tk.here());
       wk.schedule(k);
       wp.afterWake();
       return;

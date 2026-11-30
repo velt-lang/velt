@@ -91,7 +91,7 @@ function spawnOn(
   mk.home(e, k);
   mk.liveUp(m.ld(e + t.E_MAIN), e);
   // Work of the spawning poll's turn (sched_turn_work.velt).
-  tw.spawned(k);
+  tw.spawned(w, k);
   wk.scheduleNew(w, k);
   return k + t.T_JOIN;
 }
@@ -123,7 +123,7 @@ export function schedSpawnFut(f: usize, rsize: u64, rdrop: usize): usize {
   mk.home(e, k);
   mk.liveUp(m.ld(e + t.E_MAIN), e);
   // Work of the spawning poll's turn (sched_turn_work.velt).
-  tw.spawned(k);
+  tw.spawned(w, k);
   wk.scheduleNew(w, k);
   return k + t.T_JOIN;
 }

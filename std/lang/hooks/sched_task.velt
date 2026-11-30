@@ -335,15 +335,24 @@ export const E_HR_HEAD: usize = 1040;
 export const E_HR_LOCK: usize = 1048;
 export const E_HR_SEQ: usize = 1056;
 /**
- * On the executor's block: the turn work of the two buckets (polls running and tasks ready, of
- * turns started in each), the bucket new turns start in, and the last number listed before the
- * flip whose old bucket is draining (0: none). sched_turn_work.velt.
+ * The worker's turn work (sched_turn_work.velt), written by its own thread only and only ever
+ * growing: the marks it set in each bucket, and the marked polls it ended (and marked tasks it
+ * freed) in each.
  */
-export const E_TURN_C0: usize = 1064;
-export const E_TURN_C1: usize = 1072;
+export const E_TURN_M0: usize = 1064;
+export const E_TURN_M1: usize = 1072;
+export const E_TURN_E0: usize = 1096;
+export const E_TURN_E1: usize = 1104;
+/**
+ * On the executor's block: the bucket new turns start in, the last number listed before the flip
+ * whose old bucket is draining (0: none), and the marked tasks freed off the workers in each
+ * bucket (atomic).
+ */
 export const E_TURN_NOW: usize = 1080;
 export const E_TURN_FLIP: usize = 1088;
-export const E_SIZE: usize = 1096;
+export const E_TURN_X0: usize = 1112;
+export const E_TURN_X1: usize = 1120;
+export const E_SIZE: usize = 1128;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */
