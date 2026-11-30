@@ -1,11 +1,13 @@
 // More functions called through their values with a default left out (#4069): a defaulted
 // parameter next to one passed by borrow (an array, a generic `T`, a rest array), a value with a
 // declared function type (the same function as the plain value: `===`, a `Set`, `indexOf`), a
-// module constant holding the function (exported, and imported from another module), a static
-// method, an async function and a generic function type taking the default's argument in a rest
-// form. The Node twin is any_call_defaults_more.mjs, with the module
-// _any_call_defaults_more/lib.velt written in it.
+// module constant holding the function (exported, and imported from another module, also through
+// a namespace import and a re-export), a static method (typed too: one function), an async
+// function and a generic function type taking the default's argument in a rest form. The Node
+// twin is any_call_defaults_more.mjs, with the modules in _any_call_defaults_more/ written in it.
 import { dflt, libVal } from "./_any_call_defaults_more/lib";
+import * as Lib from "./_any_call_defaults_more/lib";
+import { reDflt } from "./_any_call_defaults_more/re";
 
 function two(s: string[], tag: string = "t"): string {
   return s.length + tag;
@@ -66,3 +68,22 @@ function dfltAt(name: string, x = 5): void {
 const dm: M = dfltAt;
 dm("a", 1);
 dm("b");
+
+type SF = (x?: number) => number;
+const sa: any = C.s;
+const sTyped: SF = C.s;
+function callSF(f: SF): number {
+  return f();
+}
+function sameS(f: SF): boolean {
+  return (f as any) === sa;
+}
+const sset = new Set<any>();
+sset.add(C.s);
+sset.add(sTyped);
+sset.add(sa);
+console.log((sTyped as any) === sa, callSF(C.s), sameS(C.s), sameS(sTyped), sset.size, [C.s].indexOf(sTyped));
+const nsAny: any = Lib.dflt;
+const nsTyped: (x?: number) => string = Lib.dflt;
+const reTyped: (x?: number) => string = reDflt;
+console.log(nsAny(), nsTyped(), reTyped(1), (nsTyped as any) === nsAny, (reTyped as any) === nsAny);

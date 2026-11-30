@@ -63,3 +63,21 @@ function dfltAt(name, x = 5) {
 const dm = dfltAt;
 dm("a", 1);
 dm("b");
+
+const sa = C.s;
+const sTyped = C.s;
+function callSF(f) {
+    return f();
+}
+function sameS(f) {
+    return f === sa;
+}
+const sset = new Set();
+sset.add(C.s);
+sset.add(sTyped);
+sset.add(sa);
+console.log(sTyped === sa, callSF(C.s), sameS(C.s), sameS(sTyped), sset.size, [C.s].indexOf(sTyped));
+const nsAny = dflt;
+const nsTyped = dflt;
+const reTyped = dflt;
+console.log(nsAny(), nsTyped(), reTyped(1), nsTyped === nsAny, reTyped === nsAny);
