@@ -15,14 +15,27 @@
 // record (`release`) for the next thread to claim, which zeroes the record. Blocks come from
 // the C library and are never freed, as writers scan them.
 
+import { Ptr, export as cExport } from "velt/ffi";
 import {
   addressAtomicCas,
   addressAtomicLoad,
   addressAtomicStore,
+  exportedAddress,
   noInline,
 } from "velt/lang/intrinsics";
+import * as te from "#thread-end";
 import * as m from "./mem_raw";
-import { FREES_WAIT, K_USED, R_BLOCK, R_DEPTH, selfRecord, setSelfRecord } from "./rw_self";
+import {
+  FREES_WAIT,
+  K_USED,
+  R_BLOCK,
+  R_DEPTH,
+  endCell,
+  releaseRecord,
+  selfRecord,
+  setEndCell,
+  setSelfRecord,
+} from "./rw_self";
 
 export { FREES_WAIT, R_DEPTH } from "./rw_self";
 
@@ -73,7 +86,45 @@ function made(): usize {
   }
   m.st(r + R_BLOCK, b);
   setSelfRecord(r);
+  watchEnd(r);
   return r;
+}
+
+/**
+ * When this thread ends, its record `r` goes back (`threadEnd`), for a thread a C library
+ * started as for std's: the thread's end cell holds the record, made at its first record and
+ * set anew when a thread that released one reads again.
+ */
+function watchEnd(r: usize): void {
+  const c = endCell();
+  if (c !== 0) {
+    m.st(c, r);
+    return;
+  }
+  const n = m.lastingZeroed(8);
+  m.st(n, r);
+  // SAFETY: an `@export`ed `void f(void*)`, what the C library calls at the thread's end.
+  const end = unsafe { exportedAddress(threadEnd) };
+  if (te.watch(n, end)) {
+    setEndCell(n);
+  } else {
+    // No call at the end: the block stays the thread's (a pool thread's end still gives it back).
+    m.lastingRelease(n);
+  }
+}
+
+/**
+ * A thread ends with end cell `cell` (`watchEnd`): its record, if it has one still, goes back,
+ * and the cell is freed. The C library (or Windows) calls it, with no module state reached.
+ */
+@cExport("std_rw_thread_end")
+function threadEnd(cell: Ptr<u8> | null): void {
+  const c = m.addr(cell);
+  const r = m.ld(c);
+  if (r !== 0) {
+    releaseRecord(r);
+  }
+  m.lastingRelease(c);
 }
 
 /** The read callbacks the thread of record `r` is in. */

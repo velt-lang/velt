@@ -1,10 +1,13 @@
 // velt/lang/hooks (tests): read mode's set of objects stores kept (read_mode.velt `lkKeptAgain`,
-// `lkKeptBefore`) and what a thread that ends gives back (`releaseThread`), run by `velt test std/`.
+// `lkKeptBefore`) and what a thread gives back when it reads no more (`releaseThread`) or ends,
+// run by `velt test std/`.
 import { describe, expect, it } from "velt/test";
 import { Ptr, export as cExport } from "velt/ffi";
-import { exportedAddress } from "velt/lang/intrinsics";
+import { addressAtomicLoad, addressAtomicStore, exportedAddress } from "velt/lang/intrinsics";
+import * as th from "#sched-thread";
 import { rwRead, rwReadUnlock, WORDS } from "velt/lang/hooks/rw_read";
 import * as h from "velt/lang/hooks/rw_reader";
+import * as rs from "velt/lang/hooks/rw_self";
 import * as rm from "velt/lang/hooks/read_mode";
 import * as mr from "velt/lang/hooks/mem_raw";
 
@@ -164,4 +167,34 @@ describe("a thread that ends", () => {
     rm.releaseThread();
     expect(h.current()).toBe(0);
   });
+
+  it("gives back the block of a thread the C library started when that thread ends", () => {
+    const out = word(0);
+    // SAFETY: an `@export`ed `void* f(void*)`, what the thread runs.
+    expect(th.startDetached(unsafe { exportedAddress(endReader) }, out)).toBe(true);
+    const start = performance.now();
+    while (load(out) === 0 && performance.now() - start < 10000) {}
+    const block = load(out);
+    expect(block === 0).toBe(false);
+    // Once the thread is gone its block is free (another thread may claim it at once after).
+    while (load(block + rs.K_USED) !== 0 && performance.now() - start < 10000) {}
+    expect(load(block + rs.K_USED)).toBe(0);
+  });
 });
+
+/** A thread the C library runs (`startDetached`): it makes its record, puts its block at `out`. */
+@cExport("std_test_read_mode_end_reader")
+function endReader(out: Ptr<u8> | null): Ptr<u8> | null {
+  const r = h.reader();
+  // SAFETY: `out` is the test's word, which it reads until this is there.
+  unsafe {
+    addressAtomicStore<usize>(mr.addr(out), mr.ld(r + rs.R_BLOCK), "release");
+  }
+  return null;
+}
+
+/** The word at `a`, as another thread wrote it. */
+function load(a: usize): usize {
+  // SAFETY: the test's word, or a block's, which are never freed.
+  return unsafe { addressAtomicLoad<usize>(a, "acquire") };
+}

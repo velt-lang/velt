@@ -1,10 +1,10 @@
 // velt/lang/hooks (internal): each thread's record of an `RwLock`'s readers (rw_reader.velt), by
 // its thread-local alone: what std code outside the locks' prebuilt object (mutex_slow.velt)
 // asks of it without loading the object. The executor asks whether its thread runs a `read`
-// callback (sched_read.velt), and a thread of the blocking pool that ends frees its record and
-// gives its block of reader slots back (sched_blocking.velt). A thread that never read has no
-// record. The object uses this thread-local as the program's (velt_common
-// `std_hooks/prebuilt.rs` `THREAD_SHARED`).
+// callback (sched_read.velt). A thread that ends gives its record and its block of reader slots
+// back through the call at its end (rw_reader.velt `threadEnd`), its end cell telling that call
+// the record; a thread that never read has no record. The object uses these thread-locals as
+// the program's (velt_common `std_hooks/prebuilt.rs` `THREAD_SHARED`).
 
 import { addressAtomicStore } from "velt/lang/intrinsics";
 import * as m from "./mem_raw";
@@ -49,18 +49,89 @@ export const M_KEPT: usize = 88;
 const KEPT: usize = 8;
 
 /**
- * This thread ends, out of every read: read mode's lists (empty now) are freed, and its block
- * goes back, with its record in it, for another thread to claim (its slots are clear; the claim
- * zeroes the record). Returns the lists' bytes freed (for tests).
+ * This thread's cell (C-library memory) that holds its record for the call at its end
+ * (rw_reader.velt `threadEnd`), or 0 when none was asked for. The call frees the cell.
+ */
+const END_CELL = new ThreadLocal<u64>(0);
+
+/** This thread's end cell, or 0. */
+export function endCell(): usize {
+  return END_CELL.get() as usize;
+}
+
+/** Makes `c` this thread's end cell. */
+export function setEndCell(c: usize): void {
+  END_CELL.set(c as u64);
+}
+
+/**
+ * This thread is done reading, out of every read (a thread that goes on may read again and claim
+ * a block anew): its record goes (`releaseRecord`), and the call at the thread's end finds
+ * nothing to give back. Returns the lists' bytes freed (for tests).
  */
 export function releaseThread(): usize {
   const r = SELF.get() as usize;
   if (r === 0) {
     return 0;
   }
+  SELF.set(0);
+  const c = END_CELL.get() as usize;
+  if (c !== 0) {
+    m.st(c, 0);
+  }
+  return releaseRecord(r);
+}
+
+/** A record's `RwLock` whose count its outermost read took (rw_reader.velt `R_HOLDS`). */
+const R_HOLDS: usize = 16;
+/** How deep read mode's drops nest (rw_reader.velt `R_DROPS`). */
+const R_DROPS: usize = 128;
+/** A block's reader slots, the last one for short uses (rw_reader.velt `SLOTS`). */
+const SLOTS: usize = 17;
+
+/**
+ * A panic on this thread was caught (sched_node_catch.velt `caughtPoll`) out of the `read`
+ * callbacks it was in, which never end: the thread's read state goes back to outside every read,
+ * so it can start tasks and lock again. As for a `Mutex` (`catchPanic`'s docs), a lock the panic
+ * left held stays held: a read that took the lock's count keeps it, while one that only named
+ * the lock in its slot (a biased read) ends with the slot. What read mode kept for the reads'
+ * end (objects to free, objects leaving, the kept set) is left as is, leaked as the panicked
+ * code's memory is. Nothing to do when the thread is in no read (the usual case).
+ */
+export function abandonReads(): void {
+  const r = SELF.get() as usize;
+  if (r === 0 || m.ld32(r + R_DEPTH) === 0) {
+    return;
+  }
+  const b = m.ld(r + R_BLOCK);
+  for (let i: usize = 0; i < SLOTS; i++) {
+    // SAFETY: this thread's own slots, which writers read: a cleared one names no lock.
+    unsafe {
+      addressAtomicStore<usize>(b + i * 8, 0, "seqcst");
+    }
+  }
+  m.st32(r + R_DEPTH, 0);
+  m.st(r + R_HOLDS, 0);
+  m.st(r + R_DROPS, 0);
+  m.st(r + M_WAITING + 8, 0);
+  m.st(r + M_LEAVING + 8, 0);
+  // The kept set is a table: emptied, its room kept.
+  const kept = m.ld(r + M_KEPT);
+  for (let i: usize = 0; i < m.ld(r + M_KEPT + 16); i++) {
+    m.st(kept + i * KEPT, 0);
+  }
+  m.st(r + M_KEPT + 8, 0);
+}
+
+/**
+ * Record `r`'s thread reads no more: read mode's lists (empty now) are freed, and its block goes
+ * back, with the record in it, for another thread to claim (its slots are clear; the claim zeroes
+ * the record). Reaches no module state, so the call at a thread's end can make it. Returns the
+ * lists' bytes freed.
+ */
+export function releaseRecord(r: usize): usize {
   const bytes =
     freeList(r, M_WAITING, WAITING) + freeList(r, M_LEAVING, LEAVING) + freeList(r, M_KEPT, KEPT);
-  SELF.set(0);
   // SAFETY: a block's word, which blocks are never freed; the thread no longer reads.
   unsafe {
     addressAtomicStore<usize>(m.ld(r + R_BLOCK) + K_USED, 0, "release");

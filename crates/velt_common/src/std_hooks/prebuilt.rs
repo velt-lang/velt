@@ -120,7 +120,8 @@ const PRIVATE: &[(&str, &[&str])] = &[
     ("lang_hooks_process_argv", &["std/lang/hooks/process_argv"]),
     // A `Mutex`'s waiting: the parked threads' table, and on Windows the constant words a sleep
     // compares with; an `RwLock`'s reads, writes and read mode, whose writers' lock parks there
-    // too, with every thread's reader slots (#2196 C3).
+    // too, with every thread's reader slots and the key or index whose call gives a thread's back
+    // when it ends (#2196 C3, #4086).
     (
         "lang_hooks_mutex_slow",
         &[
@@ -132,6 +133,9 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/rw_write",
             "std/lang/hooks/rw_reader",
             "std/lang/hooks/read_mode",
+            "std/lang/hooks/thread_end_darwin",
+            "std/lang/hooks/thread_end_linux",
+            "std/lang/hooks/thread_end_win32",
         ],
     ),
 ];
