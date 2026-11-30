@@ -1,0 +1,8 @@
+<T>/other true false
+<T>/other/deep
+<T>/other true false
+<T>/other/deep true true
+<T>/pd
+ENOENT <T>
+<T>/other
+true

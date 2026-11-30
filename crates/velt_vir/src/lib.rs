@@ -208,6 +208,26 @@ pub mod hook_args {
     pub use crate::lower::hook_calls::args::*;
     pub use crate::lower::hook_calls::{ty, HookTy};
 }
+/// Whether `symbol` names an extern the compiler gives its own meaning (SIMD, velt/arch's
+/// instructions, atomics, field arithmetic, thread-local values, the math operations,
+/// WebAssembly's instructions, the backends' unwinding functions): backends emit or define it,
+/// and the verifier checks its signature against what it means. Only std may declare one; a
+/// package's `declare c` of such a name is refused where it is declared (veltc `native`), which
+/// would otherwise reach the verifier or a backend as an internal error.
+pub fn compiler_symbol(symbol: &str) -> bool {
+    const PREFIXES: [&str; 8] = [
+        "velt_simd_",
+        "velt_arch_",
+        "velt_atomic_",
+        "velt_field_",
+        "velt_tls_",
+        "velt_math_",
+        "velt_wasm_",
+        "velt_eh_",
+    ];
+    PREFIXES.iter().any(|p| symbol.starts_with(p)) || math::MathOp::of_symbol(symbol).is_some()
+}
+
 pub mod mangle;
 pub mod math;
 pub mod parallel;
@@ -215,6 +235,7 @@ pub mod simd;
 pub mod start_up;
 pub mod tls;
 mod verify;
+pub mod wasm;
 
 #[cfg(test)]
 mod tests;
