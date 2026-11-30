@@ -16,11 +16,11 @@
 
 import { hookCall, ptrFromAddress } from "velt/lang/intrinsics";
 import { ARGS_HOLD, ARGS_PIN, ARGS_RELEASE, ARGV_VAR, SCRIPT_VAR, passedName } from "./env_hidden";
+import { tablePairs } from "./env_table";
 import { Ptr } from "velt/ffi/ptr";
 import { readCString } from "velt/ffi/read";
 import { strBytesOf } from "velt/ffi/str_bytes";
 import {
-  addressLoad,
   arraySetLen,
   arrayWithCapacity,
   strByteAt,
@@ -175,85 +175,14 @@ export function removeEnv(name: string) {
 }
 
 /**
- * The pointer at `at`, an entry of `environ`'s table, `width` bytes wide (`usize` is 8 bytes on
- * every target, so a 4-byte one is read as such).
- *
- * Unsafe: `at` must be an entry of the table, kept in place by the lock.
- */
-unsafe function entryAt(at: usize, width: usize): usize {
-  if (width === 4) {
-    // SAFETY: the caller's.
-    return unsafe { addressLoad<u32>(at) } as usize;
-  }
-  // SAFETY: the caller's.
-  return unsafe { addressLoad<usize>(at) };
-}
-
-/**
- * The bytes before the NUL of the C string at `at`, and the offset of its first "=" (0 when it
- * has none: an entry whose name would be empty is left out either way), in one pass. Bytes, not
- * the decoded text: "=" is one byte in UTF-8, and no other character's bytes contain it.
- *
- * Unsafe: `at` must point at a NUL-terminated string, kept in place by the lock.
- */
-unsafe function measure(at: usize): [usize, usize] {
-  let k: usize = 0;
-  let eq: usize = 0;
-  while (true) {
-    // SAFETY: the caller's; `k` stays at or before the NUL.
-    const b = unsafe { addressLoad<u8>(at + k) };
-    if (b === 0) {
-      return [k, eq];
-    }
-    if (b === 61 && eq === 0) {
-      eq = k;
-    }
-    k++;
-  }
-}
-
-/**
  * Every variable as `[name, value, name, value, …]`, in the order of the table at `table` (the
  * address of `environ`'s first entry, read under the lock by `environ`), entries without "=" or
  * with an empty name left out. `width`: the bytes of a pointer (8, or 4 on wasm32).
  */
 export function envPairs(environ: () => usize, width: usize): string[] {
-  const out: string[] = [];
-  /** One copy of each entry in turn, reused: an entry costs its two strings only. */
-  let room: usize = 256;
-  let buf = arrayWithCapacity<u8>(room);
   lock();
-  const table = environ();
-  if (table !== 0) {
-    let i: usize = 0;
-    while (true) {
-      // SAFETY: an entry of the NULL-terminated table, which the lock keeps in place.
-      const entry = unsafe { entryAt(table + width * i, width) };
-      if (entry === 0) {
-        break;
-      }
-      // SAFETY: each entry is a NUL-terminated "name=value", in place while the lock is held, at
-      // `entry`, which is not 0.
-      const [n, eq] = unsafe { measure(entry) };
-      if (room < n) {
-        room = 2 * n;
-        buf = arrayWithCapacity<u8>(room);
-      }
-      arraySetLen(buf, n);
-      if (n > 0) {
-        // SAFETY: `buf` holds `n` bytes, the entry's, which stay in place while the lock is held.
-        unsafe {
-          memcpy$env(buf, Ptr.orNull<u8>(entry), n);
-        }
-      }
-      if (eq > 0) {
-        // Two strings decoded from the one copy: no search of the text, no positions.
-        out.push(buf.utf8Slice(0, eq as i64));
-        out.push(buf.utf8Slice((eq + 1) as i64, n as i64));
-      }
-      i++;
-    }
-  }
+  // SAFETY: `environ`'s table, NULL-terminated, kept in place by the lock until `unlock`.
+  const out = unsafe { tablePairs(environ(), width) };
   unlock();
   return out;
 }

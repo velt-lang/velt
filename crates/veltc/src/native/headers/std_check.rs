@@ -161,6 +161,7 @@ const CHECKED: &[&str] = &[
     "process/env_darwin.velt",
     "process/env_linux.velt",
     "process/env_posix.velt",
+    "process/env_table.velt",
     "process/env_win32.velt",
     "process/full_path_win32.velt",
     "process/memory_darwin.velt",
