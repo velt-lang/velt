@@ -485,7 +485,7 @@ impl FnLower<'_, '_> {
         };
         // Into the caller's container in a `read` callback: counted as the caller counts.
         let v = match self.captured_root(place) {
-            true => self.keep_for_caller(value),
+            true => self.keep_stored(value),
             false => self.consume(value),
         };
         if self.dead() {

@@ -9,9 +9,10 @@
 use velt_sema::hir::{self, ExprKind as K, Intrinsic, LocalId, StmtKind as S, TyId, TyKind};
 
 use super::cint;
+use super::operand::proj;
 use super::rt::Rt;
 use super::FnLower;
-use crate::vir::{BinOp, Operand, Place, Rvalue, Ty};
+use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 /// How deep `callers_object` follows conditions and a callback's variables.
 const DEPTH: u32 = 8;
@@ -35,6 +36,13 @@ impl FnLower<'_, '_> {
         }
         if self.fn_value_type(ty) {
             return true;
+        }
+        // A record or a tuple held inline (`{ g: Gen<number> }`, `[Arr, number]`): when each
+        // part that reaches the lock set is such a value, as each is on its own.
+        if self.inline_parts(ty) {
+            let tys = self.cx.part_types(ty);
+            return (tys.into_iter())
+                .all(|t| !self.cx.reaches_lock_set(t) || self.callers_own_type(t));
         }
         let t = match self.cx.kind(ty) {
             TyKind::Option(e, _) => e,
@@ -143,7 +151,7 @@ impl FnLower<'_, '_> {
 }
 
 /// The value `l` is bound to by its `let` in `b`, if it has one.
-fn let_init(b: &hir::Block, l: LocalId) -> Option<hir::Expr> {
+pub(super) fn let_init(b: &hir::Block, l: LocalId) -> Option<hir::Expr> {
     b.stmts.iter().find_map(|s| match &s.kind {
         S::Let {
             local,
@@ -175,14 +183,17 @@ impl FnLower<'_, '_> {
     pub(super) fn keep_callers_capture(&mut self, slot: Place, ty: TyId) {
         match self.cx.kind(ty) {
             TyKind::Dyn(..) => {
+                let (done, other) = (self.new_block(), self.new_block());
+                self.adapter_is_own(&slot, ty, None, done);
                 let ranges = self.own_class_ranges();
                 if ranges.is_empty() {
-                    return self.transfer_in_place(slot, ty);
+                    self.transfer_in_place(slot, ty);
+                    self.goto(done);
+                    return self.switch_to(done);
                 }
                 let inner = self.through_adapters(&slot, ty);
                 let proxies = self.cx.has_proxies();
                 let id = self.dyn_class_id(&inner, proxies);
-                let (done, other) = (self.new_block(), self.new_block());
                 for (lo, hi) in ranges {
                     let ge = Rvalue::Binary(BinOp::Ge, id.clone(), cint(lo as i128, Ty::U64));
                     let ge = self.rvalue_temp(Ty::Bool, ge);
@@ -214,7 +225,11 @@ impl FnLower<'_, '_> {
             {
                 let tys = self.cx.part_types(ty);
                 for (i, t) in tys.into_iter().enumerate() {
-                    if !self.cx.is_unit(t) && self.cx.reaches_lock_set(t) {
+                    // A part that is the caller's own as a whole (`{ g: Gen<number>, s: Src }`).
+                    if !self.cx.is_unit(t)
+                        && self.cx.reaches_lock_set(t)
+                        && !self.callers_own_type(t)
+                    {
                         let fp = self.field_place(&slot, ty, i as u32);
                         self.keep_callers_capture(fp, t);
                     }
@@ -222,6 +237,27 @@ impl FnLower<'_, '_> {
             }
             _ => self.transfer_in_place(slot, ty),
         }
+    }
+
+    /// Goes to `own` (setting `out`) when the caller's interface value at `slot` (of type `ty`)
+    /// is an adapter (`G<number[]>` held as `G<unknown>`): the caller made it outside the
+    /// reads, and it counts what it wraps as any object, a lock-set one too (adapters.rs).
+    fn adapter_is_own(&mut self, slot: &Place, ty: TyId, out: Option<&Place>, own: vir::BlockId) {
+        if !self.cx.has_adapters() || self.cx.is_dynamic(ty) || self.cx.is_narrow_dynamic(ty) {
+            return;
+        }
+        let id = self.vtable_class_id(Operand::Copy(proj(slot, Proj::Field(1))));
+        let ask = cint(super::adapters::ASK_INNER as i128, Ty::U64);
+        let wraps = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, ask));
+        let (yes, next) = (self.new_block(), self.new_block());
+        self.branch(wraps, yes, next);
+        self.switch_to(yes);
+        if let Some(out) = out {
+            let t = Operand::Const(crate::vir::Const::Bool(true), Ty::Bool);
+            self.assign(out.clone(), Rvalue::Use(t));
+        }
+        self.goto(own);
+        self.switch_to(next);
     }
 
     /// Does `keep_callers_capture` decide a value of `ty` by more than its transfer: an
@@ -251,14 +287,17 @@ impl FnLower<'_, '_> {
         );
         match self.cx.kind(ty) {
             TyKind::Dyn(..) => {
+                let done = self.new_block();
+                self.adapter_is_own(slot, ty, Some(&out), done);
                 let ranges = self.own_class_ranges();
                 if ranges.is_empty() {
+                    self.goto(done);
+                    self.switch_to(done);
                     return Operand::Copy(out);
                 }
                 let inner = self.through_adapters(slot, ty);
                 let proxies = self.cx.has_proxies();
                 let id = self.dyn_class_id(&inner, proxies);
-                let done = self.new_block();
                 for (lo, hi) in ranges {
                     let ge = Rvalue::Binary(BinOp::Ge, id.clone(), cint(lo as i128, Ty::U64));
                     let ge = self.rvalue_temp(Ty::Bool, ge);
