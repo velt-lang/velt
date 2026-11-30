@@ -262,33 +262,6 @@ export function schedFutId(f: usize): u64 {
   return g as u64;
 }
 
-/**
- * `velt_rt_fut_peek` of holder `f` (what `console.log` prints): its settled result, copied into
- * its slot for the formatter to read, claiming nothing; false while pending or panicked.
- */
-export function peek(f: usize): bool {
-  const fwd = forwardOf(f);
-  if (fwd !== 0) {
-    const settled = m.ld(fwd) === fnAddress(holderPoll) ? peek(fwd) : nd.peek(fwd);
-    if (settled) {
-      m.copy(f + 16, fwd + 16, sizeOf(f));
-    }
-    return settled;
-  }
-  const h = m.ld(f - 8);
-  const n = m.ld(h + H_NODE);
-  const fl = m.load32(n + nd.N_FLAGS);
-  if ((fl & (nd.STARTED | nd.FINISHED)) === (nd.STARTED | nd.FINISHED)) {
-    // Finished with nobody waiting yet: it settles now.
-    ss.settle(h, m.ld(t.exec() + t.E_CURRENT), 0);
-  }
-  if ((m.load32(h + H_FLAGS) & DONE) === 0 || (fl & nd.PANICKED) !== 0) {
-    return false;
-  }
-  m.copy(f + 16, m.ld(h + H_RESULT), m.ld(h + H_SIZE));
-  return true;
-}
-
 /** A converted promise standing for the promise of hub `h` keeps its block (`H_WATCH`). */
 export function watch(h: usize): void {
   m.inc(h + H_WATCH);
@@ -333,7 +306,7 @@ export function forwardOf(f: usize): usize {
 }
 
 /** The size of holder `f`'s result. */
-function sizeOf(f: usize): usize {
+export function sizeOf(f: usize): usize {
   const h = m.ld(f - 8);
   return h !== 0 && isOrig(h, f) ? m.ld(h + H_SIZE) : m.ld(f - FRONT + 16);
 }
