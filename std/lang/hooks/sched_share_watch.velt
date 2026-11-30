@@ -19,20 +19,19 @@ import * as sh from "./sched_share";
 import * as sd from "./sched_share_drop";
 import * as t from "./sched_task";
 
+/**
+ * A hub's flag (`H_FLAGS`): a proxy of a holder handed to another task took a share of the result (sched_share_hand.velt
+ * `proxyPoll`): a rejection nobody here claimed is the proxies' to report (sched_node_handed.velt),
+ * not the last role's drop's.
+ */
+export const PROXIED: u32 = 64;
+
 /** A node's flag: on its task's list of rejections as a shared one (`watch`). */
 export const HUB_WATCHED: u32 = 16777216;
 
 /**
- * A hub's flag (`H_FLAGS`): a holder of it was handed to another task (sched_share_hand.velt
- * `handOver`). That task may claim the promise in the same turn, after this task's checkpoint, as
- * Node's one microtask queue lets it, so the hub is not watched: its rejection is reported at the
- * last role's drop, as before.
- */
-export const HANDED: u32 = 64;
-
-/**
  * Hub `h` of node `n` settled on task `task` with no holder waiting: a rejection in it (no panic,
- * not handled or claimed, no holder handed over) goes on the task's list, holding a reference to the node and a role of
+ * not handled or claimed, no handed holder waiting) goes on the task's list, holding a reference to the node and a role of
  * the hub.
  */
 @noInline
@@ -41,7 +40,12 @@ export function watch(h: usize, n: usize, task: usize): void {
   if ((fl & (nd.REJECTING | nd.PANICKED | rp.HANDLED | rp.WATCHED)) !== nd.REJECTING) {
     return;
   }
-  if ((m.load32(h + sh.H_FLAGS) & (sh.DONE | sh.CLAIMED | HANDED)) !== sh.DONE) {
+  if ((m.load32(h + sh.H_FLAGS) & (sh.DONE | sh.CLAIMED | PROXIED)) !== sh.DONE) {
+    return;
+  }
+  if (m.ld(h + sh.H_PROXIES) !== 0) {
+    // A holder handed to another task still waits there: its proxy's share is decided at the
+    // turn's end (sched_node_handed.velt), as that task may claim it later in the turn.
     return;
   }
   // The hub's copy of the result: the tag byte of the `Result`, 0 for a value.

@@ -1,0 +1,250 @@
+// velt/lang/hooks (internal): rejections of started promises handed to another task, decided at
+// the end of the executor's turn (#4133). A promise moved to another task (`spawn(f(p))`), or the
+// proxy of a copy handed there (sched_share_hand.velt), may finish on its own task with a
+// rejection that nobody awaits yet. Node reports such a rejection once the microtasks are
+// drained, whoever holds the promise, and a claim in that same turn handles it: here the holder
+// may be on another worker, about to claim after a few microtask hops, so neither the promise's
+// task nor the holder's can decide alone (the node does not know which task holds it).
+//
+// The node goes on one list of the executor's (`list`, under its lock, with a reference and a
+// number), and is decided once every worker has either parked or passed a turn boundary (its park,
+// an I/O tick of a busy worker) since it was listed (`E_HR_SEEN`): no task of the program can
+// claim it in that turn any more. A claim (the owner took or awaits the result, a combinator
+// handled it, a copy of the promise was claimed on its task) gives the reference back; anything
+// else is reported as an unclaimed drop is (sched_node_report.velt `dropNow`), which ends the
+// process. The program's end decides what is left (`atExit`).
+//
+// Only programs that hand promises over carry this (`stdUsed("handedRejections")`): the list's
+// head is read without the lock at each boundary, and only a finish of a handed-over rejection
+// with no awaiter takes the lock.
+
+import { inline, noInline, noteStdUse, stdUsed } from "velt/lang/intrinsics";
+import * as lk from "./sched_lock";
+import * as m from "./sched_mem";
+import * as nd from "./sched_node";
+import * as aw from "./sched_node_await";
+import * as x from "./sched_node_ext";
+import * as rp from "./sched_node_report";
+import * as al from "./sched_share_alias";
+import * as t from "./sched_task";
+import * as tr from "./sched_node_transfer";
+
+/** A node's flag: on the executor's list of handed-over rejections (`list`). */
+export const HR_LISTED: u32 = 33554432;
+
+/**
+ * A node's flag: its result is taken, by its owner's claim or by the decision here, whichever set
+ * it first (`deliver`): the other leaves the result alone.
+ */
+export const HR_TOKEN: u32 = 67108864;
+
+/**
+ * The owner of finished node `n` (flags `fl`) claims its result (sched_node.velt `pollNode`): it
+ * is delivered, and a converted one's claim is the promise's (sched_share_alias.velt). False for a
+ * handed-over node whose result the decision here took first, to report it (`HR_TOKEN`; the
+ * report ends the process, and the claim waits for good meanwhile).
+ */
+@inline("always")
+export function deliver(n: usize, fl: u32): bool {
+  if ((fl & tr.HANDED_OVER) !== 0 && (m.or32(n + nd.N_FLAGS, HR_TOKEN) & HR_TOKEN) !== 0) {
+    return false;
+  }
+  nd.setFlags(n, nd.DELIVERED);
+  al.claimed(n);
+  return true;
+}
+
+/** Marks the program as one that hands promises over (sched_node_transfer.velt `transfer`). */
+@inline("always")
+export function used(): void {
+  noteStdUse("handedRejections");
+}
+
+/**
+ * Handed-over node `n` finished with a rejection that nobody awaits (sched_node_report.velt
+ * `watch`): on the executor's list, with a reference and the next number, until it is decided.
+ */
+@noInline
+export function list(n: usize): void {
+  const g = t.main();
+  // A handed-over node has its side block from its hand-over (sched_node_transfer.velt).
+  const b = x.make(n);
+  m.inc(n + nd.N_REFS);
+  m.or32(n + nd.N_FLAGS, HR_LISTED);
+  const k = lock(g);
+  const seq = m.ld(g + t.E_HR_SEQ) + 1;
+  m.st(g + t.E_HR_SEQ, seq);
+  // Linked through the report link: it is on no task's list meanwhile.
+  m.st(n + nd.N_UNHANDLED_NEXT, m.ld(g + t.E_HR_HEAD));
+  m.st(b + x.X_HR_SEQ, seq);
+  m.storeRelease(g + t.E_HR_HEAD, n);
+  unlock(g, k);
+}
+
+/**
+ * Worker `e` is at a turn boundary: its park (`parked`: nothing is queued on it, so every task it
+ * had ready ran, their microtasks too) or an I/O tick of a busy worker (tasks woken by a finish,
+ * their owners about to claim a few microtasks later, may still be queued behind: its boundary
+ * before this one counts for it). The entries every worker has seen are decided.
+ */
+@inline("always")
+export function boundary(e: usize, parked: bool): void {
+  const g = t.main();
+  if (g === 0 || m.load(g + t.E_HR_HEAD) === 0) {
+    return;
+  }
+  boundarySlow(e, g, parked);
+}
+
+@noInline
+function boundarySlow(e: usize, g: usize, parked: bool): void {
+  const own = parked ? m.load(g + t.E_HR_SEQ) : m.load(e + t.E_HR_SEEN);
+  m.storeRelease(e + t.E_HR_SEEN, m.load(g + t.E_HR_SEQ));
+  let upTo = seenByAll(g, e);
+  if (upTo >= own) {
+    upTo = own;
+    m.st(e + t.E_HR_WAITS, 0);
+  } else {
+    // Another worker has not passed a boundary since: in a long poll, or not scheduled. After
+    // `WAITS` of this worker's boundaries, that is past a round of the workers: decided anyway.
+    const w = m.ld(e + t.E_HR_WAITS) + 1;
+    if (w >= WAITS) {
+      upTo = own;
+      m.st(e + t.E_HR_WAITS, 0);
+    } else {
+      m.st(e + t.E_HR_WAITS, w);
+    }
+  }
+  decide(g, upTo);
+}
+
+/** A worker's boundaries an entry it has seen waits for the others at most (`boundarySlow`). */
+const WAITS: usize = 8;
+
+/**
+ * Sleeps are due (sched_sleep.velt `expire`): the turn the rejections were listed in is over for
+ * every task, whatever another worker still runs (a long poll, a thread not scheduled), so they
+ * are decided before the sleeps fire.
+ */
+@inline("always")
+export function timersDue(): void {
+  if (stdUsed("handedRejections")) {
+    const g = t.main();
+    if (g !== 0 && m.load(g + t.E_HR_HEAD) !== 0) {
+      decide(g, m.load(g + t.E_HR_SEQ));
+    }
+  }
+}
+
+/** The program ends (sched.velt `schedFinish`): what no worker's boundary decided is decided now. */
+@inline("always")
+export function atExit(): void {
+  if (stdUsed("handedRejections")) {
+    atExitSlow();
+  }
+}
+
+@noInline
+function atExitSlow(): void {
+  const g = t.main();
+  if (g === 0 || m.load(g + t.E_HR_HEAD) === 0) {
+    return;
+  }
+  decide(g, m.load(g + t.E_HR_SEQ));
+}
+
+/**
+ * The lowest number every other worker than `e` has seen at a boundary. A worker parked with nothing in its inbox runs nothing until a wake that comes after the listing,
+ * so it counts as having seen them all.
+ */
+function seenByAll(g: usize, e: usize): usize {
+  let low = m.load(g + t.E_HR_SEQ);
+  const n = m.ld(g + t.E_COUNT);
+  for (let i: usize = 0; i < n; i++) {
+    const w = t.worker(i);
+    if (w === e || (m.load32(w + t.E_PARK) !== 0 && m.load(w + t.E_INBOX) === 0)) {
+      continue;
+    }
+    const s = m.load(w + t.E_HR_SEEN);
+    if (s < low) {
+      low = s;
+    }
+  }
+  return low;
+}
+
+/** Decides the listed nodes numbered up to `upTo`: claimed ones go, unclaimed ones are reported. */
+function decide(g: usize, upTo: usize): void {
+  // Taken off the list under its lock, decided after it: a drop runs the result's glue.
+  const k = lock(g);
+  let prev: usize = 0;
+  let n = m.ld(g + t.E_HR_HEAD);
+  let done: usize = 0;
+  while (n !== 0) {
+    const next = m.ld(n + nd.N_UNHANDLED_NEXT);
+    if (m.ld(x.get(n) + x.X_HR_SEQ) <= upTo) {
+      if (prev === 0) {
+        m.storeRelease(g + t.E_HR_HEAD, next);
+      } else {
+        m.st(prev + nd.N_UNHANDLED_NEXT, next);
+      }
+      m.st(n + nd.N_UNHANDLED_NEXT, done);
+      done = n;
+    } else {
+      prev = n;
+    }
+    n = next;
+  }
+  unlock(g, k);
+  while (done !== 0) {
+    const n = done;
+    done = m.ld(n + nd.N_UNHANDLED_NEXT);
+    m.st(n + nd.N_UNHANDLED_NEXT, 0);
+    m.and32(n + nd.N_FLAGS, ~HR_LISTED);
+    if (!claimed(n) && (m.or32(n + nd.N_FLAGS, HR_TOKEN) & HR_TOKEN) === 0) {
+      // Not claimed, and its owner's claim did not come first (`deliver`): reported, which ends the
+      // process.
+      m.or32(n + nd.N_FLAGS, nd.DELIVERED);
+      rp.reportHanded(n);
+    } else if ((m.load32(n + nd.N_FLAGS) & (nd.DETACHED | nd.DELIVERED)) === nd.DETACHED) {
+      // Its owner dropped it while it waited here (sched_node_report.velt `dropResult`), and a
+      // copy of the promise was claimed: its result is dropped quietly (`resultDrop`).
+      m.or32(n + nd.N_FLAGS, nd.DELIVERED);
+      rp.reportHanded(n);
+    }
+    nd.release(n);
+  }
+}
+
+/**
+ * Did someone claim listed node `n`'s rejection: its owner took the result or waits for it, a
+ * combinator handled it, or a copy of the promise it stands for was claimed on its task?
+ */
+function claimed(n: usize): bool {
+  const fl = m.load32(n + nd.N_FLAGS);
+  if ((fl & (nd.DELIVERED | rp.HANDLED)) !== 0) {
+    return true;
+  }
+  if ((fl & nd.DETACHED) === 0 && m.load(n + aw.N_AWAITER) !== 0) {
+    return true;
+  }
+  return al.handledElsewhere(n);
+}
+
+@inline("always")
+function lock(g: usize): u32 {
+  const k = lk.kind();
+  if ((k & lk.LK_ON) !== 0) {
+    lk.take(g + t.E_HR_LOCK);
+  }
+  return k;
+}
+
+@inline("always")
+function unlock(g: usize, k: u32): void {
+  if ((k & lk.LK_ON) !== 0) {
+    m.store32(g + t.E_HR_LOCK, 0);
+  } else {
+    lk.done(k);
+  }
+}
