@@ -332,6 +332,7 @@ impl FnLower<'_, '_> {
             }
             (
                 I::ArrayWithCapacity
+                | I::ArrayZeroed
                 | I::ArrayLen
                 | I::ArrayPush
                 | I::ArrayPop

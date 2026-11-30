@@ -267,6 +267,10 @@ pub(crate) enum Allocator {
     MiMalloc,
     /// `mi_malloc_aligned(size, alignment) -> ptr`
     MiMallocAligned,
+    /// `mi_zalloc(size) -> ptr`: zeroed (std's `heapAllocZeroed`, `arrayZeroed`)
+    MiZalloc,
+    /// `mi_zalloc_aligned(size, alignment) -> ptr`
+    MiZallocAligned,
     /// `mi_realloc(p, newsize) -> ptr`
     MiRealloc,
     /// `mi_realloc_aligned(p, newsize, alignment) -> ptr`
@@ -299,6 +303,8 @@ impl Allocator {
             "velt_rt_free" => (Allocator::Free, &[Ptr, U64, U64], Unit),
             "mi_malloc" => (Allocator::MiMalloc, &[U64], Ptr),
             "mi_malloc_aligned" => (Allocator::MiMallocAligned, &[U64, U64], Ptr),
+            "mi_zalloc" => (Allocator::MiZalloc, &[U64], Ptr),
+            "mi_zalloc_aligned" => (Allocator::MiZallocAligned, &[U64, U64], Ptr),
             "mi_realloc" => (Allocator::MiRealloc, &[Ptr, U64], Ptr),
             "mi_realloc_aligned" => (Allocator::MiReallocAligned, &[Ptr, U64, U64], Ptr),
             "mi_free" => (Allocator::MiFree, &[Ptr], Unit),
@@ -314,6 +320,8 @@ impl Allocator {
             // As clang declares `malloc`: null on failure, else a fresh block.
             Allocator::MiMalloc
             | Allocator::MiMallocAligned
+            | Allocator::MiZalloc
+            | Allocator::MiZallocAligned
             | Allocator::MiRealloc
             | Allocator::MiReallocAligned => "noalias ",
             Allocator::Free | Allocator::MiFree => "",
@@ -328,7 +336,8 @@ impl Allocator {
                 " allocptr"
             }
             (Allocator::Alloc, 1) | (Allocator::Realloc, 2) => " noundef allocalign",
-            (Allocator::MiMallocAligned, 1) | (Allocator::MiReallocAligned, 2) => {
+            (Allocator::MiMallocAligned | Allocator::MiZallocAligned, 1)
+            | (Allocator::MiReallocAligned, 2) => {
                 " noundef allocalign"
             }
             _ => " noundef",
@@ -362,6 +371,14 @@ impl Allocator {
             ),
             Allocator::MiMallocAligned => (
                 "alloc,uninitialized,aligned",
+                "allocsize(0) memory(inaccessiblemem: readwrite)",
+            ),
+            Allocator::MiZalloc => (
+                "alloc,zeroed",
+                "allocsize(0) memory(inaccessiblemem: readwrite)",
+            ),
+            Allocator::MiZallocAligned => (
+                "alloc,zeroed,aligned",
                 "allocsize(0) memory(inaccessiblemem: readwrite)",
             ),
             Allocator::MiRealloc => (
