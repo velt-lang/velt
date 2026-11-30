@@ -125,7 +125,18 @@ impl FnLower<'_, '_> {
         let (cs, ds) = (children.clone(), done.clone());
         let drop_children: Awaited = Rc::new(move |lw| lw.cancel_children(&cs, &ds, elem, slot));
         let (k, resume) = self.suspension();
-        self.goto(resume);
+        // Every child had its first poll at its element: whether all are done is in their
+        // flags, and one woken since (by a later element) has woken the task, which polls it at
+        // the resume. So no pass now: it would poll each pending child twice in a row.
+        let all = self.temp(Ty::Bool);
+        let decide = self.new_block();
+        let mut entry_done = Self::cbool(true);
+        for &d in &done {
+            let both = Rvalue::Binary(BinOp::BitAnd, entry_done, Operand::Copy(Place::local(d)));
+            entry_done = self.rvalue_temp(Ty::Bool, both);
+        }
+        self.assign(Place::local(all), Rvalue::Use(entry_done));
+        self.goto(decide);
         self.switch_to(resume);
         let child_cx = self.child_cx();
         let mut all_done = Self::cbool(true);
@@ -142,6 +153,9 @@ impl FnLower<'_, '_> {
             let both = Rvalue::Binary(BinOp::BitAnd, all_done, Operand::Copy(Place::local(d)));
             all_done = self.rvalue_temp(Ty::Bool, both);
         }
+        self.assign(Place::local(all), Rvalue::Use(all_done));
+        self.goto(decide);
+        self.switch_to(decide);
         if let (Some(e), Some(f)) = (err, first) {
             let (check, next) = (self.new_block(), self.new_block());
             self.branch(Operand::Copy(Place::local(f)), check, next);
@@ -153,7 +167,10 @@ impl FnLower<'_, '_> {
             self.goto(next);
             self.switch_to(next);
         }
-        let ready = self.rvalue_temp(Ty::U32, Rvalue::Cast(all_done, Ty::U32));
+        let ready = self.rvalue_temp(
+            Ty::U32,
+            Rvalue::Cast(Operand::Copy(Place::local(all)), Ty::U32),
+        );
         let (cs, ds) = (children.clone(), done.clone());
         self.after_poll(k, ready, move |lw| lw.cancel_children(&cs, &ds, elem, slot));
         // Settled: Node settles the joined promise in the reaction it queued on the deciding
