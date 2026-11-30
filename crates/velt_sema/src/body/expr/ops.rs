@@ -253,6 +253,12 @@ impl FnCx<'_, '_> {
             Ok(h) => return h,
             Err(lr) => *lr,
         };
+        // A bigint beside an `any` in arithmetic (`b - a`): a bigint, as TypeScript types it,
+        // the `any` converted to one (operator_bigint.rs).
+        let (l, r) = match self.bigint_beside_any(op, l, r) {
+            Ok(lr) => lr,
+            Err(lr) => *lr,
+        };
         // An `any` or `unknown` operand, by its checked type (a variable, a field, an element,
         // a call, a capture).
         if self.cx.maybe_dynamic(l.ty) || self.cx.maybe_dynamic(r.ty) {
