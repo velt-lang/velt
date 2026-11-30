@@ -378,6 +378,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     |lw| lw.keep_callers_capture(slot.clone(), ty),
                     |lw| lw.transfer_in_place(slot.clone(), ty),
                 ),
+                // What the reader holds of the caller's otherwise (an element of its array a
+                // `forEach` callback takes, `ss.forEach((s) => fs.push(() => s.get()))`): an
+                // object of a class outside the lock set is counted as any object, so a kept
+                // closure shares it; an interface value or a record holding one is decided as
+                // the caller's capture is (`keep_callers_capture`).
+                false if lw.outside_object(ty) => {
+                    lw.unless_kept(|lw| lw.transfer_in_place(slot, ty))
+                }
+                false if lw.decided_inside(ty) => lw.kept_or_not(
+                    |lw| lw.keep_callers_capture(slot.clone(), ty),
+                    |lw| lw.transfer_in_place(slot.clone(), ty),
+                ),
                 false => lw.transfer_in_place(slot, ty),
             }
         }
