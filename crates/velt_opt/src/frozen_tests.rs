@@ -52,8 +52,9 @@ pub(crate) struct Test {
 /// The functions a loop may call and still keep every frozen mark: the heap wrappers
 /// (`velt_vir::heap`), which an array's growth calls (they allocate and move element buffers and
 /// never touch a count word), and the errors of a write to a frozen value
-/// (std/lang/hooks/frozen.velt), which make a `TypeError` and freeze nothing, and the array
-/// glue of [`MARK_KEEPING_GLUE`].
+/// (std/lang/hooks/frozen.velt), which make a `TypeError` and freeze nothing, the array glue of
+/// [`MARK_KEEPING_GLUE`], and the appends at an array's length (`append_versions`), a store's
+/// rare path: they write the header they are given and the array's elements, never a count word.
 pub(crate) fn mark_keeping(program: &velt_vir::vir::Program) -> Vec<bool> {
     program
         .funcs
@@ -64,6 +65,7 @@ pub(crate) fn mark_keeping(program: &velt_vir::vir::Program) -> Vec<bool> {
                 || f.symbol.starts_with(FROZEN_HOOKS)
                 || MARK_KEEPING_GLUE.contains(&f.symbol.as_str())
                 || f.symbol.starts_with("_Goob")
+                || crate::inline::is_append(f)
         })
         .collect()
 }
