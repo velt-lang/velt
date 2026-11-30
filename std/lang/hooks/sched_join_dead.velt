@@ -310,11 +310,20 @@ export function release(n: usize): void {
     dr.idle(n);
   }
   const kid = ranKid(n);
+  const task = m.ld(n + nd.N_TASK);
   nd.release(n);
-  if (kid) {
+  if (kid === AWAY) {
+    // Decided while the run's reference was held (`ranKid`): `awayIdle` reads only the waker its
+    // swap made its own (#4108).
+    lost.awayIdle(task, n);
+  } else if (kid !== 0) {
     after(n);
   }
 }
+
+/** `ranKid`'s verdicts: nothing to look at, `after`'s look, or `awayIdle`'s. */
+const AFTER: u32 = 1;
+const AWAY: u32 = 2;
 
 /**
  * A run of started node `n` by its task, with the one reference its caller holds for it (module
@@ -324,20 +333,25 @@ export function release(n: usize): void {
  * Asked only in a task `spawned`: one load and compare on the way out of every such run.
  */
 @inline("always")
-function ranKid(n: usize): bool {
+function ranKid(n: usize): u32 {
   if (m.load(n + nd.N_REFS) !== 3) {
-    return false;
+    return 0;
   }
   const fl = m.load32(n + nd.N_FLAGS);
   if ((fl & (nd.STARTED | BUSY)) !== nd.STARTED) {
-    return false;
+    return 0;
   }
   const w = m.load(n + aw.N_AWAITER);
   if (w === 0 || (fl & sh.HUB_HERE) !== 0) {
-    return true;
+    return AFTER;
   }
+  // Read while the run's reference is held: the awaiter cannot give its waker back meanwhile
+  // (sched_node_await.velt `awaitedIdle` gives up at anything but 2 references).
   const vt = m.ld(w) - t.main();
-  return vt === t.E_ALL_VT || vt === t.E_NODE_VT || (vt === t.E_VT && (fl & tr.HANDED_OVER) !== 0);
+  if (vt === t.E_VT && (fl & tr.HANDED_OVER) !== 0) {
+    return AWAY;
+  }
+  return vt === t.E_ALL_VT || vt === t.E_NODE_VT ? AFTER : 0;
 }
 
 /**
@@ -378,11 +392,6 @@ function after(n: usize): void {
   if (w === 0) {
     // Nobody awaits it: only its owner's poll can run it (sched_node_lost.velt `lone`, #4068).
     lost.lone(m.ld(n + nd.N_TASK), n);
-    return;
-  }
-  if (m.ld(w) === t.main() + t.E_VT && (fl & tr.HANDED_OVER) !== 0) {
-    // Handed to another task, whose root awaits it (sched_node_lost.velt `awayIdle`, #4108).
-    lost.awayIdle(m.ld(n + nd.N_TASK), n);
     return;
   }
   if (m.ld(w) === t.main() + t.E_NODE_VT) {
