@@ -251,6 +251,7 @@ pub(crate) fn emit_unit_capped(
     for (kind, group) in ALLOCATOR_ATTRS {
         let _ = writeln!(out, "attributes {group} = {{ {} }}", kind.function_attrs());
     }
+    out.push_str(&kept_wrappers(program, unit));
     if let Some(debug) = debug {
         out.push_str(&debug.finish(target));
     }
@@ -263,6 +264,28 @@ pub(crate) fn emit_unit_capped(
 /// Whether `unit` defines the program's entry, `velt_main` (or, in a program without one, its
 /// first function): exactly one unit does, and it defines the thread-local values too
 /// (function/tls.rs), which the other units declare.
+/// `@llvm.compiler.used` of the alloc wrapper the unit defines (`Allocator::AllocWrapper`), if it
+/// defines one. The wrapper is internal, and LLVM drops the unused result of an internal function
+/// (dead-argument elimination): when nothing the caller does with the block is left (the program
+/// exits first), the wrapper would return nothing, and the allocation in it, whose result is then
+/// unused, would be deleted with its out-of-memory stop. A function listed here keeps its
+/// signature (tests/golden/lang/array_alloc_runtime_exit_past_memory.velt).
+fn kept_wrappers(program: &vir::Program, unit: &Unit) -> String {
+    let kept: Vec<String> = (unit.defines.iter())
+        .map(|&i| &program.funcs[i])
+        .filter(|f| function_allocator(f) == Some(Allocator::AllocWrapper))
+        .map(|f| format!("ptr {}", global_name(&f.symbol)))
+        .collect();
+    if kept.is_empty() {
+        return String::new();
+    }
+    format!(
+        "@llvm.compiler.used = appending global [{} x ptr] [{}], section \"llvm.metadata\"\n",
+        kept.len(),
+        kept.join(", ")
+    )
+}
+
 fn unit_defines_main(program: &vir::Program, unit: &Unit) -> bool {
     let main = program
         .funcs
