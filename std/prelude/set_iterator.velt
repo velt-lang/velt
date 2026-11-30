@@ -4,19 +4,6 @@
 import { INSPECT, MAP_ADVANCE, MAP_CURSOR, MAP_KEY_AT, MAP_STEP } from "velt/lang/hooks/keys";
 import { cursorCopy, MapCursor } from "velt/lang/map/cursor";
 import { IteratorShown, MapWalk } from "velt/lang/map/walk";
-import { share } from "velt/lang/intrinsics";
-import {
-  iterDrop,
-  iterEvery,
-  iterFilter,
-  iterFind,
-  iterFlatMap,
-  iterForEach,
-  iterMap,
-  iterReduce,
-  iterSome,
-  iterTake,
-} from "velt/lang/map/iterator_helpers";
 
 /**
  * A set's iterator (TS's `SetIterator<T>`): `values()`, `keys()` and `[Symbol.iterator]()` give
@@ -59,58 +46,6 @@ export class SetIterator<T> implements IterableIterator<T>, IteratorObject<T> {
     }
     this.finished = true;
     return this.walk.rest(this.at);
-  }
-
-  // ES2025's iterator helpers (std/lang/map/iterator_helpers.velt).
-
-  /** `f` of each value, as they are read. */
-  map<U>(f: (x: T, i: i64) => U): IteratorHelper<U> {
-    return iterMap(share(this), f);
-  }
-
-  /** The values `keep` accepts, as they are read. */
-  filter(keep: (x: T, i: i64) => bool): IteratorHelper<T> {
-    return iterFilter(share(this), keep);
-  }
-
-  /** The values of each iterable `f` gives, in turn. */
-  flatMap<U>(f: (x: T, i: i64) => Iterable<U>): IteratorHelper<U> {
-    return iterFlatMap(share(this), f);
-  }
-
-  /** The first `n` values. */
-  take(n: number): IteratorHelper<T> {
-    return iterTake(share(this), n);
-  }
-
-  /** The values after the first `n`. */
-  drop(n: number): IteratorHelper<T> {
-    return iterDrop(share(this), n);
-  }
-
-  /** `f` over the values, from `init`. */
-  reduce<A, E>(f: (acc: A, x: T, i: i64) => A throws E, init: A): A throws E {
-    return iterReduce(share(this), f, init);
-  }
-
-  /** Whether a value passes `pred`. */
-  some<E>(pred: (x: T, i: i64) => bool throws E): bool throws E {
-    return iterSome(share(this), pred);
-  }
-
-  /** Whether every value passes `pred`. */
-  every<E>(pred: (x: T, i: i64) => bool throws E): bool throws E {
-    return iterEvery(share(this), pred);
-  }
-
-  /** The first value that passes `pred`, or `undefined`. */
-  find<E>(pred: (x: T, i: i64) => bool throws E): T | undefined throws E {
-    return iterFind(share(this), pred);
-  }
-
-  /** `f` of each value. */
-  forEach<E>(f: (x: T, i: i64) => void throws E) throws E {
-    iterForEach(share(this), f);
   }
 
   /** The iterator itself. */

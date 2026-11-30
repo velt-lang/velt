@@ -410,6 +410,17 @@ write `E`. The prelude defines:
 holding a `MapWalk<T>` (std/lang/map/walk.velt) and a cursor, so they have only their own type
 argument and work through `any` too. Like JavaScript's they have no `return()`.
 
+ES2025's iterator helpers on them (`map`, `filter`, `flatMap`, `take`, `drop`, `reduce`, `some`,
+`every`, `find`, `forEach`; `toArray` is a method) are functions of
+std/lang/map/iterator_helpers.velt, which no program loads up front: the classes declare no such
+methods, and sema makes `it.map(f)` a call of `iterMap(it, f)` there, demanding the module
+(`body/iter_helpers.rs`), so a program that calls none pays nothing for them. The lazy ones
+return an `IteratorHelper<T, E>` (a prelude class holding a step closure) whose `next()` throws
+what the callbacks throw (`E`) and whose `return()` closes what it reads, as Node's does. A join
+of such an iterator with an array or another kind of iterator (`b ? m.keys() : []`, `m?.values()
+?? []`) is an `IteratorHelper` reading the arm it took live (`consume.rs` `iterator_join`); one
+over a map's iterator or an array has no `return()` to close, as they have none.
+
 So `[1, 2, 3]` converts to an `Iterable<i64>` value (the array's header is boxed unless the
 array is already counted; no element is copied), satisfies an `Iterable<T>` bound, and
 `a[Symbol.iterator]()` is an ordinary extension call. An array literal written where an

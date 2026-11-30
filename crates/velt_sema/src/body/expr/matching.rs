@@ -684,7 +684,7 @@ impl FnCx<'_, '_> {
         if let Some(ty) = joined {
             return (v, d, ty);
         }
-        let iterator = self.is_std_iterator(v.ty);
+        let iterator = self.is_iterator_value(v.ty);
         let (v, d) = self.iterator_join(v, d);
         let payload = match iterator && v.ty != payload {
             true => v.ty,

@@ -322,7 +322,7 @@ pub(crate) const TS_MEMBERS: &[(&str, &[&str])] = &[
         "IteratorHelper",
         &[
             "drop", "every", "filter", "find", "flatMap", "forEach", "map", "next", "reduce",
-            "some", "take", "toArray", "toString",
+            "return", "some", "take", "toArray", "toString",
         ],
     ),
     (

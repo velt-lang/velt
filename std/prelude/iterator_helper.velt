@@ -1,38 +1,37 @@
-// Prelude: `IteratorHelper<T>`, what the lazy iterator helpers (`map`, `filter`, `flatMap`,
-// `take`, `drop`) of a `MapIterator`, a `SetIterator` or another helper return (ES2025's
-// `%IteratorHelperPrototype%`; std/lang/map/iterator_helpers.velt).
+// Prelude: `IteratorHelper<T, E>`, what the iterator helpers (`map`, `filter`, `flatMap`, `take`,
+// `drop`) of a `MapIterator`, a `SetIterator` or another helper return, and what a join of an
+// iterator with an array is (ES2025's `%IteratorHelperPrototype%`). The helpers themselves are
+// std/lang/map/iterator_helpers.velt, which only a program that calls one loads (`velt_sema`
+// `iter_helpers.rs`).
 
-import { INSPECT } from "velt/lang/hooks/keys";
-import { share } from "velt/lang/intrinsics";
-import {
-  iterDrop,
-  iterEvery,
-  iterFilter,
-  iterFind,
-  iterFlatMap,
-  iterForEach,
-  iterMap,
-  iterReduce,
-  iterSome,
-  iterTake,
-} from "velt/lang/map/iterator_helpers";
+import { INSPECT, MAP_ADVANCE, MAP_CURSOR, MAP_KEY_AT, MAP_STEP } from "velt/lang/hooks/keys";
+import { MapCursor } from "velt/lang/map/cursor";
 
 /**
  * An iterator a helper makes: each `next()` reads its source as far as the helper needs, so
- * values are computed when they are asked for, as in JavaScript. Once it reported `done` it
- * stays done.
+ * values are computed when they are asked for, as in JavaScript, and `next()` throws what the
+ * helper's callbacks throw (`E`). Once it reported `done` it stays done.
  */
-export class IteratorHelper<T> implements IterableIterator<T>, IteratorObject<T> {
-  private step: () => IteratorResult<T>;
+export class IteratorHelper<T, E = never> implements IterableIterator<T, E>, IteratorObject<T, E> {
+  private step: () => IteratorResult<T> throws E;
+  // Closes what it reads (its source's `return()`), as `return()` does; `null` for a join's arm
+  // over a map's iterator or an array, which has no `return()`: it stays open, as they do.
+  private close: (() => void) | null;
   private finished: bool = false;
+  // The value a loop through `any` is at (`[MAP_KEY_AT]`).
+  private last: IteratorResult<T> = { done: true };
 
-  /** A helper whose values `step` gives (std only: the helpers make these). */
-  constructor(step: () => IteratorResult<T>) {
+  /**
+   * A helper whose values `step` gives, which `close` closes what it reads (std only: the helpers
+   * make these).
+   */
+  constructor(step: () => IteratorResult<T> throws E, close: (() => void) | null) {
     this.step = step;
+    this.close = close;
   }
 
   /** The next value, or a `done` result past the end. */
-  next(): IteratorResult<T> {
+  next(): IteratorResult<T> throws E {
     if (this.finished) {
       return { done: true };
     }
@@ -43,8 +42,22 @@ export class IteratorHelper<T> implements IterableIterator<T>, IteratorObject<T>
     return r;
   }
 
+  /**
+   * Closes it, as `for...of` does when it is left early and a helper reading it does once it
+   * has its answer: it is done, and what it reads is closed too (a helper; a map's iterator has
+   * nothing to close), as in Node.
+   */
+  return(): IteratorResult<T> {
+    const close = this.close;
+    if (close != null && !this.finished) {
+      this.finished = true;
+      close();
+    }
+    return { done: true };
+  }
+
   /** The iterator itself. */
-  [Symbol.iterator](): Iterator<T> {
+  [Symbol.iterator](): Iterator<T, E> {
     return this;
   }
 
@@ -59,7 +72,7 @@ export class IteratorHelper<T> implements IterableIterator<T>, IteratorObject<T>
   }
 
   /** The values it has left, as an array, leaving it done. */
-  toArray(): T[] {
+  toArray(): T[] throws E {
     const out: T[] = [];
     for (let r = this.next(); !r.done; r = this.next()) {
       out.push(r.value);
@@ -67,53 +80,34 @@ export class IteratorHelper<T> implements IterableIterator<T>, IteratorObject<T>
     return out;
   }
 
-  /** `f` of each value, as they are read. */
-  map<U>(f: (x: T, i: i64) => U): IteratorHelper<U> {
-    return iterMap(share(this), f);
+  // A `for...of` over a helper held in an `any` walks it through these, as one over a map's
+  // iterator does (`velt_sema` `for_any.rs`); the cursor is not used.
+
+  /** A cursor for the loop (unused: the helper keeps its place). */
+  [MAP_CURSOR](): MapCursor {
+    return { pos: 0, at: 0, next: 0, renumbers: 0, off: 0, segEnd: 0 };
   }
 
-  /** The values `keep` accepts, as they are read. */
-  filter(keep: (x: T, i: i64) => bool): IteratorHelper<T> {
-    return iterFilter(share(this), keep);
+  /** Reads the next value for `[MAP_KEY_AT]`; false once done. */
+  [MAP_ADVANCE](c: MapCursor): bool throws E {
+    this.last = this.next();
+    return !this.last.done;
   }
 
-  /** The values of each iterable `f` gives, in turn. */
-  flatMap<U>(f: (x: T, i: i64) => Iterable<U>): IteratorHelper<U> {
-    return iterFlatMap(share(this), f);
+  /** Closes it (`return()`) when `more` is false: the loop was left early. */
+  [MAP_STEP](more: bool): bool {
+    if (!more) {
+      this.return();
+    }
+    return more;
   }
 
-  /** The first `n` values. */
-  take(n: number): IteratorHelper<T> {
-    return iterTake(share(this), n);
-  }
-
-  /** The values after the first `n`. */
-  drop(n: number): IteratorHelper<T> {
-    return iterDrop(share(this), n);
-  }
-
-  /** `f` over the values, from `init`. */
-  reduce<A, E>(f: (acc: A, x: T, i: i64) => A throws E, init: A): A throws E {
-    return iterReduce(share(this), f, init);
-  }
-
-  /** Whether a value passes `pred`. */
-  some<E>(pred: (x: T, i: i64) => bool throws E): bool throws E {
-    return iterSome(share(this), pred);
-  }
-
-  /** Whether every value passes `pred`. */
-  every<E>(pred: (x: T, i: i64) => bool throws E): bool throws E {
-    return iterEvery(share(this), pred);
-  }
-
-  /** The first value that passes `pred`, or `undefined`. */
-  find<E>(pred: (x: T, i: i64) => bool throws E): T | undefined throws E {
-    return iterFind(share(this), pred);
-  }
-
-  /** `f` of each value. */
-  forEach<E>(f: (x: T, i: i64) => void throws E) throws E {
-    iterForEach(share(this), f);
+  /** The value the last `[MAP_ADVANCE]` read. */
+  [MAP_KEY_AT](c: MapCursor): T {
+    const r = this.last;
+    if (r.done) {
+      return panic("ICE: an iterator helper was read past its end");
+    }
+    return r.value;
   }
 }

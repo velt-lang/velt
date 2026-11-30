@@ -101,7 +101,7 @@ impl FnCx<'_, '_> {
             if self.overridden(h.ty, m) {
                 return Err(h);
             }
-        } else if !self.is_std_iterator(h.ty) {
+        } else if !self.is_iterator_value(h.ty) {
             return Err(h);
         }
         let it = match via {
@@ -120,67 +120,76 @@ impl FnCx<'_, '_> {
             .unwrap_or_else(|| self.error_expr(span)))
     }
 
-    /// Two values a conditional, `??`, `||` or `&&` may give, where one is a `Map`'s or a `Set`'s
-    /// iterator and the other an array or the other kind of iterator (`m?.keys() ?? []`,
-    /// `b ? m.keys() : s.values()`): each iterator as the array of the values it has left, which
-    /// the join then types as an array (what these methods returned before they were iterators).
-    /// Both unchanged otherwise.
+    /// Two values a conditional, `??`, `||` or `&&` may give, where one is a std iterator (a
+    /// `Map`'s or a `Set`'s, or a helper) and the other an array or another kind of iterator of the
+    /// same values (`m?.keys() ?? []`, `b ? m.keys() : s.values()`): both as `IteratorHelper`s
+    /// that read them live (`joined_helper`), so the join is one, as stored, looped or spread, as
+    /// JavaScript's union of the two is. Both unchanged otherwise.
     pub(in crate::body) fn iterator_join(
         &mut self,
         a: hir::Expr,
         b: hir::Expr,
     ) -> (hir::Expr, hir::Expr) {
-        let (ia, ib) = (self.is_std_iterator(a.ty), self.is_std_iterator(b.ty));
-        let array = |s: &Self, t: TyId| s.cx.ty.array_elem(t).is_some();
-        let mixed = ia && ib && a.ty != b.ty;
-        if !(mixed || ia && array(self, b.ty) || ib && array(self, a.ty)) {
+        let (ia, ib) = (self.is_iterator_value(a.ty), self.is_iterator_value(b.ty));
+        if !(ia || ib) || a.ty == b.ty {
             return (a, b);
         }
-        let values = |s: &mut Self, h: hir::Expr, it: bool| match it {
-            true => {
-                let span = h.span;
-                s.method_call_hir(h, "toArray", span)
-                    .unwrap_or_else(|| s.error_expr(span))
-            }
-            false => h,
+        let Some(elem) = self.joined_elem(&[a.ty, b.ty]) else {
+            return (a, b);
         };
-        let a = values(self, a, ia);
-        let b = values(self, b, ib);
+        let a = self.joined_helper(a, elem);
+        let b = self.joined_helper(b, elem);
         (a, b)
     }
 
-    /// `[m.keys(), s.values()]`: elements that are a `Map`'s and a `Set`'s iterators (or of other
-    /// values), each as the array of the values it has left (`iterator_join`), when they then
-    /// have one type. `None` (nothing changed) otherwise.
+    /// The values the iterators and arrays of `tys` give, when they give the same (an empty
+    /// array literal's `never` gives any): `None` when one is neither or they differ.
+    fn joined_elem(&self, tys: &[TyId]) -> Option<TyId> {
+        let never = self.cx.ty.never;
+        let mut elem = None;
+        for &t in tys {
+            let e = match self.is_iterator_value(t) {
+                true => self.std_iterator_elem(t),
+                false => self.cx.ty.array_elem(t)?,
+            };
+            match elem {
+                _ if e == never => {}
+                None => elem = Some(e),
+                Some(x) if x == e => {}
+                Some(_) => return None,
+            }
+        }
+        elem.or(Some(never))
+    }
+
+    /// `[m.keys(), s.values()]`: elements that are std iterators of different kinds, each as an
+    /// `IteratorHelper` reading it live (`iterator_join`), when they give the same values. `None`
+    /// (nothing changed) otherwise.
     pub(in crate::body) fn iterator_elems(
         &mut self,
         out: &mut [Option<hir::Expr>],
     ) -> Option<TyId> {
         let tys: Vec<TyId> = out.iter().flatten().map(|h| h.ty).collect();
         let first = *tys.first()?;
-        if tys.iter().all(|&t| t == first) || !tys.iter().all(|&t| self.is_std_iterator(t)) {
+        if tys.iter().all(|&t| t == first) || !tys.iter().all(|&t| self.is_iterator_value(t)) {
             return None;
         }
-        let arrays: Vec<TyId> = (tys.iter())
-            .map(|&t| self.cx.ty.array(self.std_iterator_elem(t)))
-            .collect();
-        if arrays.iter().any(|&a| a != arrays[0]) {
-            return None;
-        }
+        let elem = self.joined_elem(&tys)?;
+        let mut ty = None;
         for slot in out.iter_mut() {
             if let Some(h) = slot.take() {
-                let span = h.span;
-                let values = self.method_call_hir(h, "toArray", span);
-                *slot = Some(values.unwrap_or_else(|| self.error_expr(span)));
+                let h = self.joined_helper(h, elem);
+                ty = ty.or(Some(h.ty));
+                *slot = Some(h);
             }
         }
-        Some(arrays[0])
+        ty
     }
 
-    /// The `T` of a `MapIterator<T>` or `SetIterator<T>`.
+    /// The `T` of a `MapIterator<T>`, `SetIterator<T>` or `IteratorHelper<T, E>`.
     pub(in crate::body) fn std_iterator_elem(&self, t: TyId) -> TyId {
         match self.cx.ty.kind(t) {
-            TyKind::Adt(_, args) if args.len() == 1 => args[0],
+            TyKind::Adt(_, args) if !args.is_empty() => args[0],
             _ => self.cx.ty.error,
         }
     }

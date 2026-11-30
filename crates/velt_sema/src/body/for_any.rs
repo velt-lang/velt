@@ -7,13 +7,15 @@
 //!     kind pattern = <array>[<index>]; body } }
 //! ```
 //!
-//! A `Map`'s or a `Set`'s iterator (`MapIterator`, `SetIterator`) is walked live on its own cursor,
+//! A `Map`'s or a `Set`'s iterator (`MapIterator`, `SetIterator`), or a helper (`IteratorHelper`,
+//! which steps itself and ignores the cursor), is walked live on its own cursor,
 //! as a loop over one held in a variable is (`for_map.rs`), so a loop left early leaves the rest:
 //!
 //! ```text
-//!   if (<array> instanceof MapIterator || <array> instanceof SetIterator) {
+//!   if (<array> instanceof MapIterator || <array> instanceof SetIterator || … IteratorHelper) {
 //!     const <cursor> = <array>[MAP_CURSOR]();
 //!     while (<array>[MAP_ADVANCE](<cursor>)) { kind pattern = <array>[MAP_KEY_AT](<cursor>); body }
+//!     // and a loop left early closes a helper (`any_iterator_walk`)
 //!   } else { the loop above }
 //! ```
 //!
@@ -150,8 +152,17 @@ impl FnCx<'_, '_> {
         Self::push(out, S::Block(block), span);
     }
 
-    /// The loop over the `Map`'s or `Set`'s iterator in the `any` named `syn.array`, on its own
-    /// cursor (the module docs), labelled as the `for...of` is.
+    /// The loop over the `Map`'s or `Set`'s iterator (or the helper) in the `any` named
+    /// `syn.array`, on its own cursor (the module docs), labelled as the `for...of` is. A loop
+    /// left early closes a helper, as JavaScript's `for...of` calls its `return()` (a map's
+    /// iterator has none, so it stays where it was):
+    ///
+    /// ```text
+    /// { const <cursor> = a[MAP_CURSOR](); let <open> = true;
+    ///   try { while (true) { <open> = false; if (!a[MAP_ADVANCE](<cursor>)) break; <open> = true;
+    ///                        kind pattern = a[MAP_KEY_AT](<cursor>); body } }
+    ///   finally { if (<open> && a instanceof IteratorHelper) a[MAP_STEP](false); } }
+    /// ```
     fn any_iterator_walk(
         &mut self,
         syn: &Synth,
@@ -160,18 +171,35 @@ impl FnCx<'_, '_> {
         span: velt_common::Span,
     ) -> ast::Stmt {
         let cursor = format!("<cursor@{}>", span.lo);
+        let open = format!("<open@{}>", span.lo);
         let on = |method: &str, args: Vec<ast::Expr>| {
             syn.call(syn.member(syn.name(&syn.array), method), args)
         };
-        let start = syn.stmt(ast::StmtKind::Var(ast::VarDecl {
-            kind: ast::VarKind::Const,
-            pattern: syn.ident_pat(&cursor),
-            ty: None,
-            init: Some(on(velt_common::std_key!(map_cursor), vec![])),
-            span: syn.at,
-            c_const: false,
-            c_global: None,
-        }));
+        let local = |kind: ast::VarKind, name: &str, init: ast::Expr| {
+            syn.stmt(ast::StmtKind::Var(ast::VarDecl {
+                kind,
+                pattern: syn.ident_pat(name),
+                ty: None,
+                init: Some(init),
+                span: syn.at,
+                c_const: false,
+                c_global: None,
+            }))
+        };
+        let flag = |b: bool| syn.expr(E::Lit(ast::Lit::Bool(b)));
+        let set_open = |b: bool| {
+            syn.expr_stmt(syn.expr(E::Assign {
+                op: None,
+                target: Box::new(syn.name(&open)),
+                value: Box::new(flag(b)),
+            }))
+        };
+        let start = local(
+            ast::VarKind::Const,
+            &cursor,
+            on(velt_common::std_key!(map_cursor), vec![]),
+        );
+        let opened = local(ast::VarKind::Let, &open, flag(true));
         let decl = syn.stmt(ast::StmtKind::Var(ast::VarDecl {
             kind: p.kind,
             pattern: p.pattern.clone(),
@@ -184,9 +212,18 @@ impl FnCx<'_, '_> {
             c_const: false,
             c_global: None,
         }));
+        let advance = on(velt_common::std_key!(map_advance), vec![syn.name(&cursor)]);
+        let ended = syn.stmt(ast::StmtKind::If {
+            cond: syn.expr(E::Unary {
+                op: ast::UnaryOp::Not,
+                expr: Box::new(advance),
+            }),
+            then: syn.block(vec![syn.stmt(ast::StmtKind::Break(None))]),
+            els: None,
+        });
         let mut lp = syn.stmt(ast::StmtKind::While {
-            cond: on(velt_common::std_key!(map_advance), vec![syn.name(&cursor)]),
-            body: syn.block(vec![decl, body]),
+            cond: flag(true),
+            body: syn.block(vec![set_open(false), ended, set_open(true), decl, body]),
         });
         if let Some(l) = p.label {
             lp = syn.stmt(ast::StmtKind::Labeled {
@@ -194,12 +231,29 @@ impl FnCx<'_, '_> {
                 body: Box::new(lp),
             });
         }
-        syn.stmt(ast::StmtKind::Block(syn.block(vec![start, lp])))
+        let is_helper = syn.expr(E::InstanceOf {
+            expr: Box::new(syn.name(&syn.array)),
+            ty: syn.named_type("IteratorHelper"),
+        });
+        let close = syn.stmt(ast::StmtKind::If {
+            cond: syn.binary(ast::BinaryOp::And, syn.name(&open), is_helper),
+            then: syn.block(vec![syn.expr_stmt(on(
+                velt_common::std_key!(map_step),
+                vec![flag(false)],
+            ))]),
+            els: None,
+        });
+        let guarded = syn.stmt(ast::StmtKind::Try {
+            body: syn.block(vec![lp]),
+            catch: None,
+            finally: Some(syn.block(vec![close])),
+        });
+        syn.stmt(ast::StmtKind::Block(syn.block(vec![start, opened, guarded])))
     }
 
     /// The `any` `h`, or the values it has left as an array when it holds a `Map`'s or a `Set`'s
-    /// iterator: `{ const <any@N> = h; <any@N> instanceof MapIterator || <any@N> instanceof
-    /// SetIterator ? <any@N>.toArray() : <any@N> }`. A loop or spread through `any` takes
+    /// iterator or a helper: `{ const <any@N> = h; <any@N> instanceof MapIterator || …
+    /// IteratorHelper ? <any@N>.toArray() : <any@N> }`. A loop or spread through `any` takes
     /// arrays; the iterators these methods returned were arrays before they were iterators.
     pub(super) fn any_iterator_values(&mut self, h: hir::Expr) -> hir::Expr {
         let (ty, span) = (h.ty, h.span);
@@ -222,7 +276,8 @@ impl FnCx<'_, '_> {
     }
 }
 
-/// `<name> instanceof MapIterator || <name> instanceof SetIterator`.
+/// `<name> instanceof MapIterator || <name> instanceof SetIterator || <name> instanceof
+/// IteratorHelper`.
 fn std_iterator_test(syn: &Synth, name: &str) -> ast::Expr {
     let is = |class: &str| {
         syn.expr(E::InstanceOf {
@@ -230,5 +285,6 @@ fn std_iterator_test(syn: &Synth, name: &str) -> ast::Expr {
             ty: syn.named_type(class),
         })
     };
-    syn.binary(ast::BinaryOp::Or, is("MapIterator"), is("SetIterator"))
+    let either = syn.binary(ast::BinaryOp::Or, is("MapIterator"), is("SetIterator"));
+    syn.binary(ast::BinaryOp::Or, either, is("IteratorHelper"))
 }

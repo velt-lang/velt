@@ -1,30 +1,41 @@
 // velt/lang/map (internal): ES2025's iterator helpers of a `MapIterator`, a `SetIterator` and the
-// `IteratorHelper` they make (std/prelude/iterator_helper.velt): `map`, `filter`, `flatMap`,
-// `take` and `drop` give a lazy `IteratorHelper` that reads its source one value at a time, as
-// Node's do; `reduce`, `some`, `every`, `find` and `forEach` read the source until they have their
-// answer. A callback gets the value and its position (from 0), as in JavaScript. Unlike
-// JavaScript's, a lazy helper's callback may not throw, and `reduce` takes its first value.
+// `IteratorHelper` they make (std/prelude/iterator_helper.velt), loaded only by a program that
+// calls one: `velt_sema` (`iter_helpers.rs`) makes `it.map(f)` a call of `iterMap(it, f)` here.
+// `map`, `filter`, `flatMap`, `take` and `drop` give a lazy `IteratorHelper` that reads its source
+// one value at a time, as Node's do, and whose `next()` throws what the source and the callback
+// throw; `reduce`, `some`, `every`, `find` and `forEach` read the source until they have their
+// answer. A callback gets the value and its position (from 0), as in JavaScript. A join of an
+// iterator with an array (`b ? m.keys() : []`) is a helper too (`joinIter`, `joinArray`), so a
+// stored join stays live.
 
 /** `src.map(f)`: `f` of each value, as they are read. */
-export function iterMap<T, U>(src: Iterator<T>, f: (x: T, i: i64) => U): IteratorHelper<U> {
+export function iterMapE<T, U, E>(
+  src: Iterator<T, E>,
+  f: (x: T, i: i64) => U throws E,
+): IteratorHelper<U, E> {
   let at: i64 = 0;
-  return new IteratorHelper<U>(() => {
+  return new IteratorHelper<U, E>(() => {
     const r = src.next();
     if (r.done) {
       const end: IteratorResult<U> = { done: true };
       return end;
     }
-    const v = f(r.value, at);
+    const i = at;
     at++;
-    const out: IteratorResult<U> = { value: v, done: false };
+    const out: IteratorResult<U> = { value: f(r.value, i), done: false };
     return out;
+  }, () => {
+    src.return();
   });
 }
 
 /** `src.filter(keep)`: the values `keep` accepts, as they are read. */
-export function iterFilter<T>(src: Iterator<T>, keep: (x: T, i: i64) => bool): IteratorHelper<T> {
+export function iterFilterE<T, E>(
+  src: Iterator<T, E>,
+  keep: (x: T, i: i64) => bool throws E,
+): IteratorHelper<T, E> {
   let at: i64 = 0;
-  return new IteratorHelper<T>(() => {
+  return new IteratorHelper<T, E>(() => {
     while (true) {
       const r = src.next();
       if (r.done) {
@@ -39,17 +50,19 @@ export function iterFilter<T>(src: Iterator<T>, keep: (x: T, i: i64) => bool): I
         return out;
       }
     }
+  }, () => {
+    src.return();
   });
 }
 
 /** `src.flatMap(f)`: the values of each iterable `f` gives, in turn. */
-export function iterFlatMap<T, U>(
-  src: Iterator<T>,
-  f: (x: T, i: i64) => Iterable<U>,
-): IteratorHelper<U> {
+export function iterFlatMapE<T, U, E>(
+  src: Iterator<T, E>,
+  f: (x: T, i: i64) => Iterable<U> throws E,
+): IteratorHelper<U, E> {
   let at: i64 = 0;
   let inner: Iterator<U> | null = null;
-  return new IteratorHelper<U>(() => {
+  return new IteratorHelper<U, E>(() => {
     while (true) {
       if (inner != null) {
         const r = inner!.next();
@@ -64,43 +77,74 @@ export function iterFlatMap<T, U>(
         const end: IteratorResult<U> = { done: true };
         return end;
       }
-      inner = f(s.value, at)[Symbol.iterator]();
+      const i = at;
       at++;
+      inner = f(s.value, i)[Symbol.iterator]();
     }
+  }, () => {
+    if (inner != null) {
+      inner!.return();
+    }
+    src.return();
   });
 }
 
+/**
+ * A count of `take` or `drop` as JavaScript reads it (ToIntegerOrInfinity): truncated toward
+ * zero; NaN or below zero is Node's `RangeError`.
+ */
+function helperCount(n: number): number {
+  if (Number.isNaN(n)) {
+    return panic(`RangeError: ${n} must be positive`);
+  }
+  const t = Math.trunc(n);
+  if (t < 0) {
+    return panic(`RangeError: ${n} must be positive`);
+  }
+  return t;
+}
+
 /** `src.take(n)`: the first `n` values. */
-export function iterTake<T>(src: Iterator<T>, n: number): IteratorHelper<T> {
-  let left = n;
-  return new IteratorHelper<T>(() => {
+export function iterTake<T, E>(src: Iterator<T, E>, n: number): IteratorHelper<T, E> {
+  let left = helperCount(n);
+  return new IteratorHelper<T, E>(() => {
     if (left <= 0) {
+      // Node closes the source once the limit is reached.
+      src.return();
       const end: IteratorResult<T> = { done: true };
       return end;
     }
-    left--;
+    if (left != Infinity) {
+      left--;
+    }
     return src.next();
+  }, () => {
+    src.return();
   });
 }
 
 /** `src.drop(n)`: the values after the first `n`. */
-export function iterDrop<T>(src: Iterator<T>, n: number): IteratorHelper<T> {
-  let skip = n;
-  return new IteratorHelper<T>(() => {
+export function iterDrop<T, E>(src: Iterator<T, E>, n: number): IteratorHelper<T, E> {
+  let skip = helperCount(n);
+  return new IteratorHelper<T, E>(() => {
     while (skip > 0) {
-      skip--;
+      if (skip != Infinity) {
+        skip--;
+      }
       if (src.next().done) {
         const end: IteratorResult<T> = { done: true };
         return end;
       }
     }
     return src.next();
+  }, () => {
+    src.return();
   });
 }
 
 /** `src.reduce(f, init)`: `f` over the values, from `init`. */
-export function iterReduce<T, A, E>(
-  src: Iterator<T>,
+export function iterReduceE<T, A, E>(
+  src: Iterator<T, E>,
   f: (acc: A, x: T, i: i64) => A throws E,
   init: A,
 ): A throws E {
@@ -113,14 +157,35 @@ export function iterReduce<T, A, E>(
   return acc;
 }
 
+/**
+ * `src.reduce(f)`: `f` over the values, from the first; Node's `TypeError` when there is none.
+ */
+export function iterReduceFirstE<T, E>(
+  src: Iterator<T, E>,
+  f: (acc: T, x: T, i: i64) => T throws E,
+): T throws E {
+  const first = src.next();
+  if (first.done) {
+    return panic("TypeError: Reduce of a done iterator with no initial value");
+  }
+  let acc = first.value;
+  let at: i64 = 1;
+  for (let r = src.next(); !r.done; r = src.next()) {
+    acc = f(acc, r.value, at);
+    at++;
+  }
+  return acc;
+}
+
 /** `src.some(pred)`: whether a value passes, reading up to the first that does. */
-export function iterSome<T, E>(
-  src: Iterator<T>,
+export function iterSomeE<T, E>(
+  src: Iterator<T, E>,
   pred: (x: T, i: i64) => bool throws E,
 ): bool throws E {
   let at: i64 = 0;
   for (let r = src.next(); !r.done; r = src.next()) {
     if (pred(r.value, at)) {
+      src.return();
       return true;
     }
     at++;
@@ -129,13 +194,14 @@ export function iterSome<T, E>(
 }
 
 /** `src.every(pred)`: whether every value passes, reading up to the first that does not. */
-export function iterEvery<T, E>(
-  src: Iterator<T>,
+export function iterEveryE<T, E>(
+  src: Iterator<T, E>,
   pred: (x: T, i: i64) => bool throws E,
 ): bool throws E {
   let at: i64 = 0;
   for (let r = src.next(); !r.done; r = src.next()) {
     if (!pred(r.value, at)) {
+      src.return();
       return false;
     }
     at++;
@@ -144,14 +210,15 @@ export function iterEvery<T, E>(
 }
 
 /** `src.find(pred)`: the first value that passes, or `undefined`. */
-export function iterFind<T, E>(
-  src: Iterator<T>,
+export function iterFindE<T, E>(
+  src: Iterator<T, E>,
   pred: (x: T, i: i64) => bool throws E,
 ): T | undefined throws E {
   let at: i64 = 0;
   for (let r = src.next(); !r.done; r = src.next()) {
     const v = r.value;
     if (pred(v, at)) {
+      src.return();
       return v;
     }
     at++;
@@ -160,10 +227,105 @@ export function iterFind<T, E>(
 }
 
 /** `src.forEach(f)`: `f` of each value. */
-export function iterForEach<T, E>(src: Iterator<T>, f: (x: T, i: i64) => void throws E) throws E {
+export function iterForEachE<T, E>(
+  src: Iterator<T, E>,
+  f: (x: T, i: i64) => void throws E,
+) throws E {
   let at: i64 = 0;
   for (let r = src.next(); !r.done; r = src.next()) {
     f(r.value, at);
     at++;
   }
+}
+
+/** The helper `src` (one that throws) as a helper of a join's arm: it closes `src`. */
+export function joinIter<T, E>(src: Iterator<T, E>): IteratorHelper<T, E> {
+  return new IteratorHelper<T, E>(
+    () => src.next(),
+    () => {
+      src.return();
+    },
+  );
+}
+
+/**
+ * A map's or a set's iterator `src` as a helper: a join's arm that reads it live and, as it has
+ * no `return()`, stays open when a loop over it is left early.
+ */
+export function joinOpen<T>(src: Iterator<T>): IteratorHelper<T> {
+  return new IteratorHelper<T>(() => src.next(), null);
+}
+
+/** The array `a` as a helper, read by index as JavaScript's array iterator reads it. */
+export function joinArray<T>(a: T[]): IteratorHelper<T> {
+  let at: usize = 0;
+  return new IteratorHelper<T>(() => {
+    if (at >= a.length) {
+      const end: IteratorResult<T> = { done: true };
+      return end;
+    }
+    const v = a[at];
+    at++;
+    const out: IteratorResult<T> = { value: v, done: false };
+    return out;
+  }, null);
+}
+
+// A source that throws nothing (a map's or a set's iterator, a helper of one): what the callback
+// throws, `F`, is all the helper throws. `velt_sema` calls these for such a source, and the `E`
+// forms above for a helper that throws: there the callback throws nothing or the same.
+
+/** `src` as a source that may throw `F` (it throws nothing): what the `E` forms read. */
+function lift<T, F>(src: Iterator<T>): IteratorHelper<T, F> {
+  return new IteratorHelper<T, F>(
+    () => src.next(),
+    () => {
+      src.return();
+    },
+  );
+}
+
+/** `src.map(f)`. */
+export function iterMap<T, U, F>(src: Iterator<T>, f: (x: T, i: i64) => U throws F): IteratorHelper<U, F> {
+  return iterMapE<T, U, F>(lift<T, F>(src), f);
+}
+
+/** `src.filter(keep)`. */
+export function iterFilter<T, F>(src: Iterator<T>, keep: (x: T, i: i64) => bool throws F): IteratorHelper<T, F> {
+  return iterFilterE<T, F>(lift<T, F>(src), keep);
+}
+
+/** `src.flatMap(f)`. */
+export function iterFlatMap<T, U, F>(src: Iterator<T>, f: (x: T, i: i64) => Iterable<U> throws F): IteratorHelper<U, F> {
+  return iterFlatMapE<T, U, F>(lift<T, F>(src), f);
+}
+
+/** `src.reduce(f, init)`. */
+export function iterReduce<T, A, F>(src: Iterator<T>, f: (acc: A, x: T, i: i64) => A throws F, init: A): A throws F {
+  return iterReduceE<T, A, F>(lift<T, F>(src), f, init);
+}
+
+/** `src.reduce(f)`. */
+export function iterReduceFirst<T, F>(src: Iterator<T>, f: (acc: T, x: T, i: i64) => T throws F): T throws F {
+  return iterReduceFirstE<T, F>(lift<T, F>(src), f);
+}
+
+/** `src.some(pred)`. */
+export function iterSome<T, F>(src: Iterator<T>, pred: (x: T, i: i64) => bool throws F): bool throws F {
+  return iterSomeE<T, F>(lift<T, F>(src), pred);
+}
+
+/** `src.every(pred)`. */
+export function iterEvery<T, F>(src: Iterator<T>, pred: (x: T, i: i64) => bool throws F): bool throws F {
+  return iterEveryE<T, F>(lift<T, F>(src), pred);
+}
+
+/** `src.find(pred)`. */
+export function iterFind<T, F>(src: Iterator<T>, pred: (x: T, i: i64) => bool throws F): T | undefined throws F {
+  return iterFindE<T, F>(lift<T, F>(src), pred);
+}
+
+/** `src.forEach(f)`. */
+export function iterForEach<T, F>(src: Iterator<T>, f: (x: T, i: i64) => void throws F) throws F {
+  iterForEachE<T, F>(lift<T, F>(src), f);
 }
