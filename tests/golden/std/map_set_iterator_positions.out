@@ -1,0 +1,22 @@
+fused map 0
+fused map 0.5
+fused map 1
+fused filter 2
+fused chain 1
+fused chain 4
+stored map 0,0.5,1
+stored filter 3
+forEach 0
+forEach 0.5
+forEach 1
+some true
+every true
+find 3
+reduce 1.5
+reduce first 2.5
+flatMap a,0,b,0.5,c,1
+typed map 1,3,5
+typed filter a,c
+typed fused 0
+typed fused 2
+typed fused 6

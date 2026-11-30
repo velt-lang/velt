@@ -5,7 +5,7 @@
 //! iterator does, with no helper in between (a helper's own walk is `iter_helpers.rs`):
 //!
 //! ```text
-//! { const <f1> = f; const <p2> = p; let <i1>: i64 = 0; let <i2>: i64 = 0;
+//! { const <f1> = f; const <p2> = p; let <i1> = 0; let <i2> = 0;
 //!   label: for (const <x> of m.values()) {
 //!     const <v1> = <f1>(<x>, <i1>++);           // map
 //!     if (!<p2>(<v1>, <i2>++)) continue;         // filter
@@ -72,7 +72,8 @@ impl FnCx<'_, '_> {
             let mut args = vec![syn.name(&value)];
             if takes {
                 let i = format!("<i{k}@{}>", span.lo);
-                let zero = self.mk(H::Lit(hir::Lit::Int(0)), self.cx.ty.i64, span);
+                // A `number`, as JavaScript gives the position (and `Array`'s callbacks get it).
+                let zero = self.mk(H::Lit(hir::Lit::Float(0.0)), self.cx.ty.f64, span);
                 self.hidden_local(syn.ident(&i), zero, true, &mut stmts);
                 args.push(syn.expr(E::Update {
                     op: ast::UpdateOp::Inc,
@@ -146,13 +147,13 @@ impl FnCx<'_, '_> {
         syn: &Synth,
         stmts: &mut Vec<hir::Stmt>,
     ) -> Option<(String, bool, TyId)> {
-        let (i64_, error) = (self.cx.ty.i64, self.cx.ty.error);
+        let (f64_, error) = (self.cx.ty.f64, self.cx.ty.error);
         let ret = match step.filter {
             true => self.cx.ty.bool_,
             false => error,
         };
         let expected = self.cx.ty.intern(TyKind::FnPtr {
-            params: vec![t, i64_],
+            params: vec![t, f64_],
             ret,
             throws: error,
             rest: false,

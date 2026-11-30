@@ -116,11 +116,13 @@ impl FnCx<'_, '_> {
         let Some(Item::Def(d)) = self.cx.std_def(&format!("{module}::{f}")) else {
             // A check that cannot load (the editor's without a load callback) leaves it
             // unchecked, as an unloaded hook's call is (`hook_call.rs`).
+            // Its callbacks are not checked either: without the helper's parameter types an
+            // arrow's would be reported as needing annotations.
             if self.cx.loads.is_some() {
                 let msg = format!("ICE: the iterator helper `{f}` ({module}) is not loaded");
                 self.cx.error(Diagnostic::error(msg, span));
+                self.check_args_loose(rest);
             }
-            self.check_args_loose(rest);
             return self.error_expr(span);
         };
         let syn = Synth::new(span, self.f.locals.len());
