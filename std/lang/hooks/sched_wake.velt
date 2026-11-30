@@ -119,12 +119,12 @@ export function settleWakes(): void {
 
 /** Wakes task `t`: queued once if idle, polled again if running. */
 export function wake(t: usize): void {
-  // Marked as the waking run's turn's work before the state changes, so the poll this wake brings
-  // about (or the one queued already) takes the mark (sched_turn_work.velt).
-  tw.woken(t);
   let s = m.load32(t + tk.T_STATE);
   while (true) {
     if (s === tk.IDLE) {
+      // Marked as the waking run's turn's work before the state changes, so the poll this wake
+      // brings about takes the mark (sched_turn_work.velt); the other cases look after.
+      tw.woken(t);
       const was = m.cas32(t + tk.T_STATE, tk.IDLE, tk.SCHEDULED);
       if (was === tk.IDLE) {
         schedule(t);
@@ -135,8 +135,8 @@ export function wake(t: usize): void {
     } else if (s === tk.RUNNING) {
       const was = m.cas32(t + tk.T_STATE, tk.RUNNING, tk.NOTIFIED);
       if (was === tk.RUNNING) {
-        // After the change: a flip since the look above (sched_turn_work.velt).
-        tw.wokeOn();
+        // After the change (sched_turn_work.velt).
+        tw.wokeOn(t);
         wp.afterWake();
         return;
       }
@@ -145,13 +145,13 @@ export function wake(t: usize): void {
       // Queued by a yield, a later turn: this wake's run may be the turn's (sched_turn_work.velt).
       const was = m.cas32(t + tk.T_STATE, s, tk.SCHEDULED);
       if (was === s) {
-        tw.wokeOn();
+        tw.wokeOn(t);
         return;
       }
       s = was;
     } else {
-      // Queued or due to run again already: as above.
-      tw.wokeOn();
+      // Queued, due to run again or done already: as above.
+      tw.wokeOn(t);
       return;
     }
   }
@@ -194,7 +194,6 @@ export function freed(t: usize): void {
   if (yl.hasBlock(t)) {
     yl.freeBlock(t);
   }
-  tw.freed(t);
   m.release(t, m.ld(t + tk.T_BYTES));
 }
 

@@ -28,10 +28,10 @@ export const CARRY: u32 = 8;
  */
 @noInline
 export function wakeAway(k: usize): void {
-  // As `wake` marks (sched_turn_work.velt).
-  tw.woken(k);
   let s = m.load32(k + tk.T_STATE);
   while (s === tk.IDLE) {
+    // As `wake` marks (sched_turn_work.velt).
+    tw.woken(k);
     const was = m.cas32(k + tk.T_STATE, tk.IDLE, tk.SCHEDULED | CARRY);
     if (was === tk.IDLE) {
       wk.schedule(k);
@@ -41,7 +41,9 @@ export function wakeAway(k: usize): void {
     s = was;
   }
   if (s === tk.DONE) {
-    // It ended: no park to count the reference, and nothing to wake.
+    // It ended: no park to count the reference, and nothing to wake (a mark goes first,
+    // sched_turn_work.velt).
+    tw.wokeOn(k);
     wk.release(k);
     return;
   }

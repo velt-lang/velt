@@ -63,12 +63,13 @@ const HOLDER: u32 = 0xff00;
 const EPOCH: u32 = 0xffff0000;
 
 /**
- * `E_TURN` of a marked run, and of a run of a task a yield queued (`YRUN`: a later turn than any
- * flip it sees, unless it lists a rejection itself). A gate there is odd, and 0 is a run begun
- * before its worker acknowledged the flip (or with no decision waiting).
+ * `E_TURN` of a marked run (until its end counts, at its worker's next run or boundary), and of a
+ * run of a task a yield queued (`YRUN`: a later turn than any flip it sees, unless it lists a
+ * rejection itself). A gate there is odd, and 0 is a run begun before its worker acknowledged the
+ * flip (or with no decision waiting).
  */
 const OLD: usize = 2;
-const YRUN: usize = 4;
+const YRUN: usize = S_YIELD as usize;
 /**
  * `E_TURN` between runs of a worker out of work (`looking`, until its next run or inbox take): it
  * holds no task of its own, and what it takes from another worker went through `carried`.
@@ -185,25 +186,54 @@ function pushedLate(w: usize, g: usize): void {
 }
 
 /**
- * A wake on this thread found its task running (and made it due to run again) or queued already
- * (sched_wake.velt `wake`): after the state's change or read, as `pushedAway` after its push. The
- * task's next run is on a worker that may have acknowledged a flip that came after the wake's look.
+ * A wake on this thread changed task `k`'s state from `RUNNING` (to `NOTIFIED`) or from a yield's
+ * `SCHEDULED`, or found it queued, due to run again or done (sched_wake.velt `wake`): one look at
+ * the gate, after the change or the read. The run that brings the wake's work has not begun then,
+ * so a mark it is seen pending after is taken by that run; when the run began meanwhile, the
+ * decision flips again, as for a push that raced a flip (`pushedAway`).
  */
 @inline("always")
-export function wokeOn(): void {
-  if (stdUsed("handedRejections")) {
-    const g = gate();
-    if ((g & 1) !== 0) {
-      wokeLate(g);
-    }
+export function wokeOn(k: usize): void {
+  if (stdUsed("handedRejections") && waiting()) {
+    wokeOnSlow(k);
   }
 }
 
 @noInline
-function wokeLate(g: usize): void {
+function wokeOnSlow(k: usize): void {
   const w = t.here();
-  if (w !== 0 && m.ld(w + t.E_TURN_SEEN) !== g) {
-    pushedLate(w, g);
+  if (m.load32(k + t.T_STATE) === t.DONE) {
+    // No run comes: a mark the look before an idle task's wake left goes (`woken`).
+    unmarkDone(w, k);
+    return;
+  }
+  if (w === 0) {
+    return;
+  }
+  const g = gate();
+  if (m.ld32(w + t.E_DISPATCH) === t.D_INPUT || !runOld(w, g)) {
+    return;
+  }
+  mark(w, k);
+  const s = m.load32(k + t.T_STATE);
+  if (s === t.RUNNING || s === t.IDLE || s === t.DONE) {
+    // Its run began after the change: maybe before the mark.
+    if (s === t.DONE) {
+      unmarkDone(w, k);
+    }
+    m.inc(t.main() + t.E_TURN_RACED);
+  }
+}
+
+/** Task `k`, done, keeps no mark: one left on it ends on worker `w`'s count (0: off the workers). */
+function unmarkDone(w: usize, k: usize): void {
+  if ((m.and32(k + t.T_SKIPPED, ~TURN) & TURN) === 0) {
+    return;
+  }
+  if (w !== 0) {
+    bump(w, t.E_TURN_E);
+  } else {
+    m.inc(t.main() + t.E_TURN_X);
   }
 }
 
@@ -242,50 +272,38 @@ function mark(w: usize, k: usize): void {
 }
 
 /**
- * A run of task `k` starts on worker `w`, its state not yet `RUNNING` (sched_run.velt `run`):
- * whether a decision waits, for `running`.
+ * A run of task `k` starts on worker `w` (sched_run.velt `run`), its state changed to `RUNNING`
+ * from `was` by a swap (a wake can no longer clear `S_YIELD`): before its `E_CURRENT` (a release),
+ * which the decision reads first (`inLaterTurn`). Whether the caller tries a decision: this
+ * worker acknowledged a flip, or a marked run before ended.
  */
 @inline("always")
-export function starts(w: usize, k: usize): bool {
-  if (stdUsed("handedRejections") && waiting()) {
-    startsSlow(w, k);
-    return true;
+export function running(w: usize, k: usize, was: u32): bool {
+  if (waiting()) {
+    return runningSlow(w, k, was);
   }
+  // A run begun with no decision waiting is old for a flip during it (0), unless a yield queued
+  // its task (`YRUN` is `S_YIELD`).
+  m.st(w + t.E_TURN, (was & S_YIELD) as usize);
   return false;
 }
 
 @noInline
-function startsSlow(w: usize, k: usize): void {
+function runningSlow(w: usize, k: usize, was: u32): bool {
   const g = gate();
+  let decide = flushOld(w);
   if (m.ld(w + t.E_TURN_ACK) !== g) {
-    // The first run since the flip: what this worker holds is old work, this task too (taken
-    // from the queue just now).
+    // The first run since the flip: what this worker holds is old work, this task too (taken from
+    // its queues just now), unless a yield queued it.
     ack(w, g);
-    markQueued(w, k);
+    if ((was & S_YIELD) === 0) {
+      mark(w, k);
+    }
+    decide = true;
   }
   if (wk.counting()) {
     checkStamp(w, k, g);
   }
-}
-
-/**
- * Task `k`'s state became `RUNNING` on worker `w`, from `was` (a swap: a wake can no longer clear
- * `S_YIELD`); `waits` from `starts`. Stored before the run's `E_CURRENT` (a release), which the
- * decision reads first (`counts`).
- */
-@inline("always")
-export function running(w: usize, k: usize, was: u32, waits: bool): void {
-  if (!waits) {
-    // A run begun with no decision waiting is old for a flip during it (0), unless a yield queued
-    // its task.
-    m.st(w + t.E_TURN, (was & S_YIELD) === 0 ? 0 : YRUN);
-    return;
-  }
-  runningSlow(w, k, was);
-}
-
-@noInline
-function runningSlow(w: usize, k: usize, was: u32): void {
   if ((m.load32(k + t.T_SKIPPED) & TURN) !== 0) {
     // After the swap: a wake that marked it before its change of the state is seen. A wake may
     // mark it again meanwhile: taken with the change that clears it.
@@ -294,10 +312,25 @@ function runningSlow(w: usize, k: usize, was: u32): void {
   } else if ((was & S_YIELD) !== 0) {
     m.st(w + t.E_TURN, YRUN);
   } else {
-    // A flip since `starts`, before this worker acknowledged it: old (0).
-    const g = gate();
-    m.st(w + t.E_TURN, m.ld(w + t.E_TURN_ACK) === g ? g : 0);
+    m.st(w + t.E_TURN, g);
   }
+  return decide;
+}
+
+/** Worker `w`, between runs: the end of its last run, if marked, counts now. */
+function flushOld(w: usize): bool {
+  if (m.ld(w + t.E_TURN) !== OLD) {
+    return false;
+  }
+  bump(w, t.E_TURN_E);
+  m.st(w + t.E_TURN, 0);
+  return true;
+}
+
+/** Does a decision wait (sched_node_handed.velt `boundary`)? */
+@inline("always")
+export function waits(): bool {
+  return stdUsed("handedRejections") && waiting();
 }
 
 /**
@@ -318,6 +351,7 @@ export function listed(): void {
 @inline("always")
 export function looking(w: usize): void {
   if (stdUsed("handedRejections")) {
+    flushOld(w);
     m.st(w + t.E_TURN, LOOKING);
   }
 }
@@ -350,48 +384,6 @@ function inLaterTurn(w: usize): bool {
   return cur !== 0 ? at === YRUN : at === LOOKING;
 }
 
-/**
- * The run `starts` began on worker `w` ended: a marked one's end counts. Whether a decision waits
- * (the caller tries it: this run may have ended the last of the old work).
- */
-@inline("always")
-export function ended(w: usize): bool {
-  if (stdUsed("handedRejections") && waiting()) {
-    endedSlow(w);
-    return true;
-  }
-  // A marked run can't end with no decision waiting: its end is still to count.
-  return false;
-}
-
-@noInline
-function endedSlow(w: usize): void {
-  if (m.ld(w + t.E_TURN) === OLD) {
-    bump(w, t.E_TURN_E);
-    m.st(w + t.E_TURN, 0);
-  }
-}
-
-/**
- * Task `k` is freed (sched_wake.velt `freed`): a mark a wake left on it for a run that never
- * comes ends here.
- */
-@inline("always")
-export function freed(k: usize): void {
-  if (stdUsed("handedRejections") && (m.load32(k + t.T_SKIPPED) & TURN) !== 0) {
-    freedMarked();
-  }
-}
-
-@noInline
-function freedMarked(): void {
-  const w = t.here();
-  if (w !== 0) {
-    bump(w, t.E_TURN_E);
-  } else {
-    m.inc(t.main() + t.E_TURN_X);
-  }
-}
 
 /**
  * Tasks are about to be taken from worker `src`'s queues, inbox or offer, to be queued on another
@@ -450,6 +442,7 @@ function landedLate(): void {
 @inline("always")
 export function boundary(w: usize): void {
   if (waiting()) {
+    flushOld(w);
     const g = gate();
     if (m.ld(w + t.E_TURN_ACK) !== g) {
       ack(w, g);

@@ -40,8 +40,6 @@ import * as hr from "./sched_node_handed";
  */
 @inline("always")
 export function run(e: usize, k: usize, mode: u32): void {
-  // Its turn (sched_turn_work.velt), its mark taken before the word is cleared below.
-  const waits = tw.starts(e, k);
   if (stdUsed("nodeTimers") && mode !== 0) {
     // A new poll: no look found it busy yet (before the state's store, which publishes it).
     if (stdUsed("handedRejections")) {
@@ -54,8 +52,11 @@ export function run(e: usize, k: usize, mode: u32): void {
   // A reference a wake handed this poll goes back before any park counts (sched_wake_away.velt).
   wa.polled(k, m.ld32(k + t.T_STATE));
   if (stdUsed("handedRejections")) {
-    // The state it was queued in, taken with the change (a yield's, sched_turn_work.velt).
-    tw.running(e, k, m.swap32(k + t.T_STATE, t.RUNNING), waits);
+    // The state it was queued in, taken with the change (a yield's), and its turn
+    // (sched_turn_work.velt): a decision may come before this run.
+    if (tw.running(e, k, m.swap32(k + t.T_STATE, t.RUNNING))) {
+      hr.beforeRun();
+    }
   } else {
     m.store32(k + t.T_STATE, t.RUNNING);
   }
@@ -84,18 +85,11 @@ export function run(e: usize, k: usize, mode: u32): void {
   ) {
     // Its whole poll, out of line: no other task pays for its end (`ended`).
     turnsPoll(e, k, mode);
-    if (tw.ended(e)) {
-      // A decision waits for the old turns' work: this run may have ended the last of it.
-      hr.boundary();
-    }
     return;
   } else {
     runOther(e, k, fl);
   }
   ended(e, k, mode, false);
-  if (tw.ended(e)) {
-    hr.boundary();
-  }
 }
 
 /**

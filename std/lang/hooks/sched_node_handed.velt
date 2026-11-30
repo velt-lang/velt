@@ -128,7 +128,8 @@ export function list(n: usize): void {
 @inline("always")
 export function boundary(): void {
   const g = t.main();
-  if (g === 0 || m.load(g + t.E_HR_HEAD) === 0) {
+  // A flip whose entries were all claimed waits until a boundary decides it too.
+  if (g === 0 || (m.load(g + t.E_HR_HEAD) === 0 && !tw.waits())) {
     return;
   }
   boundarySlow(g);
@@ -141,6 +142,20 @@ function boundarySlow(g: usize): void {
     // What this worker holds is old work, if a flip came since its last run or boundary.
     tw.boundary(w);
   }
+  tryDecide(g);
+}
+
+/**
+ * A run starts on this worker after it acknowledged a flip, or after a marked run's end counted
+ * (sched_run.velt `run`, sched_turn_work.velt `running`): a decision may come before it.
+ */
+@noInline
+export function beforeRun(): void {
+  tryDecide(t.main());
+}
+
+/** Tries the decision (`drained`) under the list's lock. */
+function tryDecide(g: usize): void {
   const k = lock(g);
   const upTo = tw.drained(g, m.ld(g + t.E_HR_HEAD) !== 0);
   unlock(g, k);
