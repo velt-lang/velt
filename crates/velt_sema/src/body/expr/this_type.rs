@@ -60,13 +60,21 @@ impl FnCx<'_, '_> {
         if self.this_casts.contains(&h.span) {
             return false;
         }
+        if self.this_asserted.contains(&h.span) && self.outer.is_empty() {
+            return true;
+        }
         match &h.kind {
             H::Local(l, _) => {
                 self.outer.is_empty()
                     && (self.local_kind(*l) == LocalKind::This || self.this_aliases.contains(l))
             }
             H::Upcast(x) | H::Downcast(x) => self.is_this_value(x),
-            H::Call { .. } => self.this_calls.contains(&h.span),
+            // `c ? this : this` (#3805).
+            H::If { then, els, .. } => self.is_this_value(then) && self.is_this_value(els),
+            H::Call { callee, .. } => {
+                self.this_calls.contains(&h.span)
+                    || self.outer.is_empty() && self.is_this_closure_call(callee)
+            }
             // A call that hands back its receiver (`hand_back`), the receiver being `this`.
             H::Block(b) if self.is_hand_back(h) && self.this_calls.contains(&h.span) => {
                 b.value.as_deref().is_some_and(|v| self.is_this_value(v))
@@ -87,7 +95,27 @@ impl FnCx<'_, '_> {
         h: Option<&hir::Expr>,
     ) {
         let typed_this = ty.is_none_or(is_this_written) && !self.this_defaulted.contains(&name);
-        if kind == LocalKind::Const && typed_this && h.is_some_and(|h| self.is_this_value(h)) {
+        // A `let` TypeScript types `this` too; it stays `this` while the body assigns it
+        // nothing else (`r = this` only, #3805).
+        let fixed = match kind {
+            LocalKind::Const => true,
+            LocalKind::Let => self.f.assigned_but_this.as_ref().is_some_and(|names| {
+                !names.contains(self.f.locals[local.0 as usize].name.as_str())
+            }),
+            _ => false,
+        };
+        if let (LocalKind::Const, true, Some(H::ArrayLit(xs))) =
+            (kind, typed_this, h.map(|h| &h.kind))
+        {
+            let name = self.f.locals[local.0 as usize].name.as_str();
+            if self.f.destructured_only.contains(name) && xs.iter().all(|x| self.is_this_value(x)) {
+                self.f.this_arrays.insert(local, xs.len());
+            }
+        }
+        if kind == LocalKind::Const && h.is_some_and(|h| self.this_cast_spans.contains(&h.span)) {
+            self.this_cast_consts.insert(local);
+        }
+        if fixed && typed_this && h.is_some_and(|h| self.is_this_value(h)) {
             self.this_aliases.insert(local);
         }
     }
@@ -164,8 +192,138 @@ fn defaulted(p: &ast::Pattern, under: bool, out: &mut rustc_hash::FxHashSet<Span
     }
 }
 
+/// Is the call of `callee` with `args` `this satisfies T` (parsed as a call of the `satisfies`
+/// hook, velt_syntax `SATISFIES_FN`)?
+pub(super) fn is_this_satisfies(callee: &ast::Expr, args: &[ast::Expr]) -> bool {
+    matches!(&callee.kind, ast::ExprKind::Ident(i) if i.name == velt_common::std_hook!(satisfies))
+        && matches!(args, [a] if matches!(unparen(a).kind, ast::ExprKind::This))
+}
+
+/// `e` without the parentheses around it.
+fn unparen(e: &ast::Expr) -> &ast::Expr {
+    match &e.kind {
+        ast::ExprKind::Paren(x) => unparen(x),
+        _ => e,
+    }
+}
+
+impl FnCx<'_, '_> {
+    /// Is `expr as ty` a cast to `this` of a value other than `this` itself, in the body of a
+    /// method declared `: this` ([`Self::this_assertion`])?
+    pub(super) fn is_this_assertion(&self, expr: &ast::Expr, ty: &ast::TypeExpr) -> bool {
+        is_this_written(ty)
+            && self.outer.is_empty()
+            && !matches!(unparen(expr).kind, ast::ExprKind::This)
+            && self
+                .body_def
+                .is_some_and(|d| self.cx.fn_info(d).returns_this())
+    }
+
+    /// The value of `return e;` (the function's result type `ret`), checked to be `this` where
+    /// [`Self::asserted_return`] says so.
+    pub(crate) fn returned_checked(&mut self, e: &ast::Expr, ret: TyId) -> hir::Expr {
+        match self.asserted_return(e) {
+            Some(h) => h,
+            None => self.returned(e, ret),
+        }
+    }
+
+    /// The value of `return e;` in a method declared `: this` when `e` is `o as this` of
+    /// another value, or a `const` holding one (#3805): TypeScript does not check the cast, but
+    /// a call of such a method gives back its receiver (`crate::hand_back`), so the value the
+    /// method returns is checked to be `this` at run time, as the class downcasts are:
+    /// `o === this ? this : throw TypeError`. Elsewhere the cast is a plain one, as before.
+    /// `None` for any other `return`.
+    fn asserted_return(&mut self, e: &ast::Expr) -> Option<hir::Expr> {
+        let value = match &unparen(e).kind {
+            ast::ExprKind::Cast { expr, ty } if self.is_this_assertion(expr, ty) => &**expr,
+            ast::ExprKind::Ident(id) if self.outer.is_empty() => {
+                let l = self.declared_local(&id.name)?;
+                if !self.this_cast_consts.contains(&l) {
+                    return None;
+                }
+                e
+            }
+            _ => return None,
+        };
+        let class = self.trial_with(|lw| lw.expr(value, None, crate::body::Want::Borrow).ty);
+        class.filter(|t| self.cx.class_of(*t).is_some())?;
+        Some(self.this_assertion(value, e.span))
+    }
+
+    /// `value === this ? this : <type assertion failed>` ([`Self::asserted_return`]).
+    fn this_assertion(&mut self, expr: &ast::Expr, span: Span) -> hir::Expr {
+        let want = crate::body::Want::Move;
+        let this = made(ast::ExprKind::This, span);
+        let h = self.operand_once(expr, span, |cx, v| {
+            let same = made(
+                ast::ExprKind::Binary {
+                    op: ast::BinaryOp::StrictEq,
+                    lhs: Box::new(v.clone()),
+                    rhs: Box::new(this.clone()),
+                },
+                span,
+            );
+            let cond = cx.expr(&same, Some(cx.cx.ty.bool_), crate::body::Want::Borrow);
+            let then = cx.expr(&this, None, want);
+            let msg = "TypeError: type assertion failed: the value is not this";
+            let m = cx.str_lit(msg, span);
+            let never = cx.cx.ty.never;
+            let els = cx.intrinsic(hir::Intrinsic::Panic, vec![m], never, span);
+            let ty = then.ty;
+            let kind = H::If {
+                cond: Box::new(cond),
+                then: Box::new(then),
+                els: Box::new(els),
+            };
+            cx.mk(kind, ty, span)
+        });
+        self.this_asserted.insert(h.span);
+        h
+    }
+
+    /// `this satisfies T` (`e`, [`is_this_satisfies`]): checked against `T` as any `satisfies`
+    /// is, and then, of a class instance, `this` itself, as TypeScript types it (so a method
+    /// returning `this` may return it, #3805).
+    pub(super) fn this_satisfies(
+        &mut self,
+        e: &ast::Expr,
+        want: crate::body::Want,
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
+        let ast::ExprKind::Call {
+            callee,
+            type_args,
+            args,
+            optional,
+        } = &e.kind
+        else {
+            panic!("ICE: this_satisfies of a call");
+        };
+        let checked = self.call(callee, type_args, args, *optional, exp, span);
+        if self.cx.ty.has_error(checked.ty) {
+            return checked;
+        }
+        let this = self.expr(&args[0], None, want);
+        match self.cx.class_of(this.ty) {
+            Some(_) => this,
+            None => checked,
+        }
+    }
+}
+
 /// Is `t` the written type `this`?
 fn is_this_written(t: &ast::TypeExpr) -> bool {
     matches!(&t.kind, ast::TypeExprKind::Named { path, args }
         if path.len() == 1 && path[0].name == "this" && args.is_empty())
+}
+
+/// An expression made here (no source node of its own).
+fn made(kind: ast::ExprKind, span: Span) -> ast::Expr {
+    ast::Expr {
+        id: ast::NodeId(u32::MAX),
+        kind,
+        span,
+    }
 }

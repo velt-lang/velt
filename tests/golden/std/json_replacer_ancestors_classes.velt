@@ -1,0 +1,83 @@
+// A replacer that returns a value holding an ancestor class instance whose type can't hold
+// itself (#3943): a class of plain fields, one that holds itself only through a `Map` (written
+// `{}`), that instance in an array, and a class held by another. Node's circular-structure
+// TypeError after the same replacer calls, in the same order.
+class P {
+  name: string;
+  n: number = 1;
+  constructor(n: string) {
+    this.name = n;
+  }
+}
+
+class MapHolder {
+  name: string = "mh";
+  m: Map<string, MapHolder> = new Map();
+}
+
+class Holder {
+  label: string = "h";
+  p: P = new P("q");
+}
+
+function attempt(what: string, f: (seen: string[]) => string): void {
+  const seen: string[] = [];
+  try {
+    console.log(what, f(seen), seen.join());
+  } catch (e) {
+    console.log(what, (e as Error).name, seen.join());
+  }
+}
+
+const p = new P("p");
+attempt(
+  "plain",
+  (seen) => JSON.stringify(p, (k: string, v: any): any => {
+    seen.push(k);
+    return k === "name" ? { up: p } : v;
+  }),
+);
+const mh = new MapHolder();
+attempt(
+  "map",
+  (seen) => JSON.stringify(mh, (k: string, v: any): any => {
+    seen.push(k);
+    return k === "m" ? { up: mh } : v;
+  }),
+);
+attempt(
+  "array",
+  (seen) => JSON.stringify(mh, (k: string, v: any): any => {
+    seen.push(k);
+    return k === "name" ? [mh] : v;
+  }),
+);
+const h = new Holder();
+attempt(
+  "holder",
+  (seen) => JSON.stringify(h, (k: string, v: any): any => {
+    seen.push(k);
+    return k === "n" ? { back: h } : v;
+  }),
+);
+attempt(
+  "held",
+  (seen) => JSON.stringify(h, (k: string, v: any): any => {
+    seen.push(k);
+    return k === "n" ? { back: h.p } : v;
+  }),
+);
+attempt(
+  "other",
+  (seen) => JSON.stringify(h, (k: string, v: any): any => {
+    seen.push(k);
+    return k === "n" ? { back: p } : v;
+  }),
+);
+attempt(
+  "no cycle",
+  (seen) => JSON.stringify(h, (k: string, v: any): any => {
+    seen.push(k);
+    return k === "n" ? { copy: "p" } : v;
+  }),
+);

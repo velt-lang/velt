@@ -17,3 +17,44 @@ export function compileRegExp(pattern: string, flags: string, names: string[]): 
   }
   return assemble(pattern, flags, names);
 }
+
+/**
+ * Does a regex with the flags `flags` have the program of one with the (valid) flags `of`? When
+ * `flags` are valid and differ from `of` only in `d g y`: only `i m s u v` change a program (the
+ * parser reads them). Makes no strings: the copy `split` and `matchAll` make of a subclass's
+ * regex (#3817) asks.
+ */
+export function sharesProgram(of: string, flags: string): bool {
+  const bits = flagBits(flags);
+  return bits >= 0 && (bits & PROGRAM_FLAGS) == (flagBits(of) & PROGRAM_FLAGS);
+}
+
+/** The flags a program is compiled with (`i m s u v`, the parser's): the low bits of `flagBits`. */
+const PROGRAM_FLAGS: i64 = 31;
+
+/**
+ * A bit for each of `flags` (`i m s u v` low, `PROGRAM_FLAGS`, then `d g y`), or -1 for flags
+ * JavaScript refuses (as `compileRegExp` does: another letter, one twice, `u` with `v`), read
+ * from the code units (`sharesProgram`).
+ */
+function flagBits(flags: string): i64 {
+  let bits: i64 = 0;
+  for (let i: i64 = 0; i < (flags.length as i64); i++) {
+    const bit = flagBit(flags.charCodeAt(i));
+    if (bit == 0 || (bits & bit) != 0) {
+      return -1;
+    }
+    bits = bits | bit;
+  }
+  return (bits & 24) == 24 ? -1 : bits;
+}
+
+/** The bit of the flag with the code unit `c` in `flagBits`, 0 for none. */
+function flagBit(c: i64): i64 {
+  for (let k: i64 = 0; k < 8; k++) {
+    if ("imsuvdgy".charCodeAt(k) == c) {
+      return 1 << k;
+    }
+  }
+  return 0;
+}

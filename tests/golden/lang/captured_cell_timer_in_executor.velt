@@ -1,0 +1,35 @@
+// A `let` assigned in a timer callback inside a `Promise` executor, beside an `AbortSignal`
+// held across the `await` (#3853): the callback writes the variable's cell, which the executor
+// captured. The Node twin is captured_cell_timer_in_executor.mjs.
+
+async function waits(): Promise<string> {
+  const s = new AbortController().signal;
+  let fired = false;
+  await new Promise<void>((resolve) => {
+    setTimeout(() => {
+      fired = true;
+      resolve();
+    }, 5);
+  });
+  return `${s.aborted}/${fired}`;
+}
+
+async function counts(): Promise<string> {
+  const s = AbortSignal.timeout(1000);
+  let ticks = 0;
+  let last = "";
+  await new Promise<void>((resolve) => {
+    ticks = ticks + 1;
+    setTimeout(() => {
+      ticks = ticks + 10;
+      last = `seen ${ticks}`;
+      resolve();
+    }, 1);
+  });
+  return `${s.aborted} ${ticks} ${last}`;
+}
+
+async function main(): Promise<void> {
+  console.log(await waits());
+  console.log(await counts());
+}

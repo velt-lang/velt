@@ -45,6 +45,7 @@ mod any_member;
 mod any_not_fn;
 mod any_number;
 mod any_object_fill;
+mod any_own;
 mod any_promise_cast;
 mod any_proxy;
 mod any_ready;
@@ -53,7 +54,9 @@ mod any_reflect;
 mod any_rest;
 mod any_set;
 mod any_set_site;
+mod any_threw;
 mod any_to_record;
+mod any_try_set;
 mod any_tuple;
 mod any_unbox_slow;
 mod any_view;
@@ -68,6 +71,7 @@ mod atomic;
 mod atomic_ref;
 mod atomic_str;
 mod attempt;
+mod bigint_eq;
 mod bits;
 mod boxes;
 mod boxing;
@@ -161,6 +165,7 @@ mod param_attrs;
 mod pattern;
 mod place;
 mod program;
+mod proxy_apply;
 mod proxy_call;
 mod proxy_method;
 mod proxy_throws;
@@ -281,9 +286,6 @@ struct Cx<'h> {
     /// The classes declaring a `[Symbol.toPrimitive]` method, built on first use (`%s` of one,
     /// console_format.rs `own_to_primitive`).
     to_primitive_classes: std::cell::OnceCell<FxHashSet<DefId>>,
-    /// The program pins a task (`spawn(…, { worker })`): `velt_main` selects the per-core
-    /// scheduler. Known once every function but `velt_main` is lowered, hence built last.
-    uses_placement: bool,
     /// Report every use of a captured variable's cell to the debug runtime (cells.rs,
     /// `LowerOptions::cell_checks`).
     cell_checks: bool,
@@ -689,14 +691,23 @@ struct FnLower<'c, 'h> {
     /// The body of a function of a user module or of std/proxy: its operations on `any` throw
     /// what a proxy's trap throws, as velt_sema counts them (proxy_throws.rs).
     proxy_routes: bool,
-    /// While a `finally` block is lowered, the number of scopes outside it: a `try` among them
-    /// does not enclose its code (any_not_fn.rs).
-    finally_floor: usize,
+    /// The body of a function of a user module or of a standard library module that calls
+    /// through `any` on its caller's behalf (`ANY_CALL_MODULES`): its calls through `any` throw
+    /// what the callee throws, as velt_sema counts them (any_threw.rs).
+    any_call_routes: bool,
+    /// Lowering the call of a slot that catches the callee's error (any_threw.rs
+    /// `call_catching`): a `Proxy` method's error goes to its scope (`finish_ready_call`).
+    slot_catch: bool,
+    /// While the `finally` blocks of early-exit edges are lowered, the scopes each edge has left
+    /// (`lo..hi`, drops.rs `run_finally`): none of them encloses the block's code.
+    finally_left: Vec<(usize, usize)>,
     /// The held bases of the assignment target being formed, by the address of their HIR
     /// expression (index_order.rs `target_base`).
     held_targets: Vec<(usize, Operand)>,
     /// The body of a function of a user module (not the standard library's).
     user_body: bool,
+    /// An uncaught error is reported by a call of `Glue::Uncaught` (frozen_mark.rs).
+    uncaught_glue: bool,
     /// How many objects are being built from a record's or object's members around this
     /// conversion (`any_record_fill`, `any_object_fill`): a member is filled the same way up to
     /// `any_record::FILL_DEPTH` deep, so a type that contains itself ends.

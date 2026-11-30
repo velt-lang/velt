@@ -226,8 +226,10 @@ function body(req: InstanceRequest, out: Output, hook: bool): void {
   );
   const d = `${w.depth} + 1`;
   // A value that can contain itself is on the visit stack while its members are walked: met
-  // again in them (the replacer kept it), it is Node's circular-structure `TypeError`.
-  const recursive = isRecursive(model, t);
+  // again in them (the replacer kept it), it is Node's circular-structure `TypeError`. So is
+  // every class instance, which a replacer can return a new value holding (`{ up: root }` for a
+  // member of `root`) whatever its own type holds (#3943).
+  const recursive = isRecursive(model, t) || k == "class";
   if (recursive) {
     out.line(`jsonWalkEnter(identity(${v}));`);
   }

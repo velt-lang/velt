@@ -1,0 +1,50 @@
+// An object literal filling an optional interface field with only a setter (#4000): reading
+// the field gives `undefined`, as in JavaScript, and writing it runs the setter, also through
+// the interface passed on and in compound assignments.
+interface Sink {
+  v?: number;
+  label?: string;
+  w: number;
+  total(): number;
+}
+
+function fill(s: Sink, k: number): void {
+  s.v = k;
+  s.label = "k" + k;
+}
+
+function main() {
+  let seen = 0;
+  let names = "";
+  const s: Sink = {
+    set v(x: number | undefined) {
+      seen += x ?? 0;
+    },
+    w: 1,
+    set label(t: string | undefined) {
+      names += (t ?? "?") + ";";
+    },
+    total() {
+      return seen + this.w;
+    },
+  };
+  s.v = 5;
+  console.log(seen, s.w, s.total(), s.v, s.label === undefined);
+  fill(s, 7);
+  fill(s, 30);
+  console.log(seen, names, s.v ?? "none");
+  const t: Sink = {
+    get v() {
+      return 2;
+    },
+    set v(x: number | undefined) {
+      seen = x ?? -1;
+    },
+    w: 3,
+    total() {
+      return this.w;
+    },
+  };
+  t.v = 9;
+  console.log(seen, t.v, t.total());
+}

@@ -5,7 +5,6 @@ import { HEX_VALUES } from "velt/encoding/tables";
 import { unfilled } from "velt/encoding/base64";
 import { EncodingError } from "velt/encoding/errors";
 import {
-  velt_rt_bytes_from_str,
   velt_simd_mask8x16_all,
   velt_simd_mask8x16_or,
   velt_simd_u16x8_and,
@@ -29,7 +28,7 @@ import {
   velt_simd_u8x16_zip_high,
   velt_simd_u8x16_zip_low,
 } from "velt/encoding/rt";
-import { validToString } from "velt/encoding/utf8";
+import { asciiText, storedBytes } from "velt/lang/bytes/utf8_text";
 
 // Marks a byte that is not a digit in the decode tables.
 const INVALID: u8 = 0xff;
@@ -60,7 +59,7 @@ export function hexEncode(data: u8[]): string {
     out[i * 2 + 1] = low + (low > 9 ? 87 : 48);
     i++;
   }
-  return validToString(out);
+  return asciiText(out);
 }
 
 // The hex digits of sixteen values below 16.
@@ -75,7 +74,7 @@ export function hexDecode(s: string): u8[] {
   if (s.length == 0) {
     return [];
   }
-  const text = velt_rt_bytes_from_str(s);
+  const text = storedBytes(s);
   if (text.length % 2 != 0) {
     throw new EncodingError("Invalid hex: odd length");
   }

@@ -43,42 +43,57 @@ export function replaceJsonAny(
 }
 
 /**
- * `replaceJsonAny` of `v` (of type `known`, when not null); `reads`: what writing the view `raw`
- * is part of read (`at`: `v`'s entry), or null when `raw` was written without keeping it (then
- * `v`'s members are read again).
+ * `replaceJsonAny` of `value` (of type `type`, when not null) under `key`, `view0` its view when
+ * known; `reads0`: what writing that view is part of read (`at0`: the value's entry), or null
+ * when it was written without keeping it (then its members are read again); `hook0`: its
+ * `toJSON` is still to run.
  */
 function replaceAny(
-  v: any,
-  known: RuntimeType | null,
+  value: any,
+  type: RuntimeType | null,
   key: string,
-  raw: JsonValue | null,
+  view0: JsonValue | null,
   replacer: JsonReplacer,
   depth: i64,
-  hook: bool,
-  reads: JsonReads | null,
-  at: i64,
+  hook0: bool,
+  reads0: JsonReads | null,
+  at0: i64,
 ): JsonValue | undefined {
   jsonReplacerDepth(depth);
-  const t = known ?? typeOf(v);
-  const kind = t.kind;
-  if (kind == "shared") {
-    return replaceAny(entryValue(v, 0), null, key, raw, replacer, depth, hook, null, -1);
+  let v = value;
+  let t = type ?? typeOf(v);
+  if (t.kind == "shared") {
+    return replaceAny(entryValue(v, 0), null, key, view0, replacer, depth, hook0, null, -1);
   }
-  if (kind == "proxy") {
+  if (t.kind == "proxy") {
     // A typed proxy converts to the value it stands for: no hook of the program's.
-    return replaceAny(callToJSON(v, key), null, key, raw, replacer, depth, hook, null, -1);
+    return replaceAny(callToJSON(v, key), null, key, view0, replacer, depth, hook0, null, -1);
   }
-  const hooked = kind == "class" && t.hasHook("toJSON") && !holdsJsonValue(v);
-  if (hook && hooked) {
+  let raw = view0;
+  let reads = reads0;
+  let at = at0;
+  let hook = hook0;
+  if (hook && t.kind == "class" && t.hasHook("toJSON") && !holdsJsonValue(v)) {
     // What it returns is written as it is: its own `toJSON` isn't called (`return this` too).
+    // Walked here, not by calling this again: the walk of a replacer's results nests a frame of
+    // this per level, and the depth limit must fit the stack.
     const r = callToJSON(v, key);
-    const id = identity(v);
-    if (id != 0 && identity(r) == id) {
-      // `return this`: the view written of it, and what that read, are this value's.
-      return replaceAny(v, t, key, raw, replacer, depth, false, reads, at);
+    if (!returnsItself(v, r)) {
+      const rt = typeOf(r);
+      if (rt.kind == "shared" || rt.kind == "proxy") {
+        return replaceAny(r, rt, key, null, replacer, depth, false, null, -1);
+      }
+      v = r;
+      t = rt;
+      raw = null;
+      reads = null;
+      at = -1;
     }
-    return replaceAny(r, null, key, null, replacer, depth, false, null, -1);
+    // `return this`: the view written of it, and what that read, are this value's.
+    hook = false;
   }
+  const kind = t.kind;
+  const hooked = kind == "class" && t.hasHook("toJSON") && !holdsJsonValue(v);
   let view = JsonValue.of(null);
   // Whether the walk goes on through `v` itself (else through the view), and with what it read.
   let through = true;
@@ -116,9 +131,35 @@ function replaceAny(
   }
   if (!through) {
     // Nothing in it runs code or is cut: its members are walked as the view holds them.
-    return jsonReplacedMembers(view, replacer, depth);
+    return replacedMembersOf(v, view, replacer, depth);
   }
   return replaceKept(v, t, view, replacer, depth, walkReads, from, end);
+}
+
+/**
+ * The members of `v` walked as its `view` holds them, with `v` on the visit stack: a replacer
+ * that returns, for one of them, a value holding `v` makes a cycle (#3943). Out of line, so
+ * that `replaceAny`'s frame, which the replacer's depth limit recurses through, stays as small.
+ */
+@noInline
+function replacedMembersOf(
+  v: any,
+  view: JsonValue,
+  replacer: JsonReplacer,
+  depth: i64,
+): JsonValue | undefined {
+  const id = identity(v);
+  jsonWalkEnter(id);
+  const out = jsonReplacedMembers(view, replacer, depth);
+  jsonWalkLeave(id);
+  return out;
+}
+
+/** Is `r`, what `v`'s `toJSON` returned, `v` itself (`return this`)? Out of line (`replaceAny`). */
+@noInline
+function returnsItself(v: any, r: any): bool {
+  const id = identity(v);
+  return id != 0 && identity(r) == id;
 }
 
 // The largest integer every `f64` up to it holds exactly: 2^53.

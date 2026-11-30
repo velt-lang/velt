@@ -66,6 +66,10 @@ pub(crate) struct Frame {
     /// Nesting depth of the `try` blocks with a `catch` being checked: in a program that calls
     /// a generator's `throw()`, a `yield` in one may throw (`generators.rs`).
     pub catch_depth: u32,
+    /// Body of a closure whose function type allows no `any` error (a comparator of a typed
+    /// `sort`, a callback stored as `(x: T) => void`): a call through `any` in it throws only
+    /// to a `catch` in it (`throws::any_calls`).
+    pub any_calls_kept: bool,
     /// Body of a named generator function expression: its name (not in scope there).
     pub fn_expr_name: Option<String>,
     /// Nesting depth of the `finally` blocks being checked (`yield` is not allowed in them).
@@ -96,6 +100,9 @@ pub(crate) struct Frame {
     pub using_shares: Vec<(Span, LocalId)>,
     /// The `using` locals declared `await using`.
     pub await_using: rustc_hash::FxHashSet<LocalId>,
+    /// The span of `m as C`, a downcast of a `using` local `m` that initializes a `const`
+    /// (`stmt.rs` `using_alias`): the `const` is another name for `m`, which stays its own.
+    pub using_alias: Option<Span>,
     /// Marks of locals: [`READONLY`] for one declared with a read-only array or collection type,
     /// which the body may not write to (`readonly_arrays.rs`), [`NUMBER_RECORD`] for one declared
     /// with a number-keyed record type (`expr::number_records`).
@@ -165,6 +172,10 @@ pub(crate) struct Frame {
     /// How many calls through `any` this function's user code has made so far (a `try` whose
     /// body makes one may catch Node's `TypeError`, `expr::catch_any`).
     pub any_calls: u32,
+    /// How many writes of a frozen value's type this function's user code has made so far: each
+    /// may raise Node's `TypeError`, a runtime fault outside the typed throw sets that a `catch`
+    /// of the same function catches as it does a call through `any`'s (`expr::catch_any`).
+    pub frozen_faults: u32,
     pub uncaught: Vec<ThrowSrc>,
     /// `super(...)` is allowed here: a root-level statement of a constructor that is the call
     /// itself, before any other `super(...)` (`stmt` sets it; the call takes it).
@@ -201,6 +212,13 @@ pub(crate) struct Frame {
     /// Where this function's own code last assigns each variable (`assign_ends`): closures
     /// created before that do not see the variable's narrowing.
     pub assign_ends: FxHashMap<String, u32>,
+    /// In a method returning `this`, the names its body assigns something other than `this`
+    /// (`assigned::assigned_but_this`): a `let` of `this` not among them holds `this`.
+    pub assigned_but_this: Option<rustc_hash::FxHashSet<String>>,
+    /// There, the names it uses only as the value of array patterns (`this_patterns`), and the
+    /// `const` arrays of `this` among them, with their lengths.
+    pub destructured_only: rustc_hash::FxHashSet<String>,
+    pub this_arrays: FxHashMap<LocalId, usize>,
     /// A callback of the JS API returning a number: an integer it returns converts
     /// (`returns::returned`).
     pub int_returns_number: bool,
@@ -275,6 +293,7 @@ impl Frame {
             infer_yields: None,
             next_ty: None,
             catch_depth: 0,
+            any_calls_kept: false,
             fn_expr_name: None,
             finally_depth: 0,
             adopted: vec![],
@@ -287,6 +306,7 @@ impl Frame {
             soft_moves: vec![],
             using_shares: vec![],
             await_using: Default::default(),
+            using_alias: None,
             local_marks: Default::default(),
             assign_hint: None,
             record_reads: Default::default(),
@@ -310,6 +330,7 @@ impl Frame {
             caught: vec![],
             chain_texts: vec![],
             any_calls: 0,
+            frozen_faults: 0,
             uncaught: vec![],
             super_ok: false,
             super_called: false,
@@ -325,6 +346,9 @@ impl Frame {
             closure_assigned: FxHashMap::default(),
             checked_copies: Default::default(),
             assign_ends: FxHashMap::default(),
+            assigned_but_this: None,
+            destructured_only: Default::default(),
+            this_arrays: FxHashMap::default(),
             int_returns_number: false,
             checked_predicates: FxHashMap::default(),
             truthy_returns: false,

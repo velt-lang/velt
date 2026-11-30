@@ -1,0 +1,14 @@
+// An `ArrayBuffer` class whose constructor makes a shorter buffer than `slice` asks for
+// (#3817): Node throws `TypeError: Derived ArrayBuffer constructor created a buffer which was
+// too small`; in Velt that stops the program with the same message (`slice` declares no
+// throws), after the constructor ran.
+class Small extends ArrayBuffer {
+  constructor(n: number) {
+    console.log("Small", n);
+    super(n == 4 ? 4 : 1);
+  }
+}
+
+const s = new Small(4);
+console.log(s.slice(0, 1).byteLength);
+console.log(s.slice(0, 3).byteLength);

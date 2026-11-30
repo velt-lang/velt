@@ -128,6 +128,20 @@ impl FnLower<'_, '_> {
         i: Operand,
         ity: Ty,
     ) -> Place {
+        self.elem_place_checked_or(arr, arr_ty, i, ity, None)
+    }
+
+    /// [`Self::elem_place_checked`], where an index equal to the length goes to `at_len`
+    /// (when given) instead of panicking: tested on the out-of-bounds path only, so a store
+    /// inside the array tests nothing more (#1526's write at the length).
+    pub(super) fn elem_place_checked_or(
+        &mut self,
+        arr: &Place,
+        arr_ty: TyId,
+        i: Operand,
+        ity: Ty,
+        at_len: Option<vir::BlockId>,
+    ) -> Place {
         let elem = self.elem_ty(arr_ty);
         let iu = self.cast_to(i.clone(), ity, Ty::U64);
         let iu = self.rvalue_temp(Ty::U64, Rvalue::Use(iu));
@@ -137,6 +151,13 @@ impl FnLower<'_, '_> {
         let oob_bb = self.new_block();
         self.branch(ok, ok_bb, oob_bb);
         self.switch_to(oob_bb);
+        if let Some(at_len) = at_len {
+            let eq = Rvalue::Binary(BinOp::Eq, iu.clone(), len.clone());
+            let eq = self.rvalue_temp(Ty::Bool, eq);
+            let past = self.new_block();
+            self.branch(eq, at_len, past);
+            self.switch_to(past);
+        }
         let signed = ity.is_signed();
         let shown = if signed {
             self.cast_to(i, ity, Ty::I64)

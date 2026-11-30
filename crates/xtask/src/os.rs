@@ -261,11 +261,12 @@ pub const GOLDEN_SHARDS: &[(&str, usize)] = &[
 /// the build of the goldens' job (.github/workflows/queue-goldens.yml). They take about as long
 /// as all the other tests together: on a 4-vCPU Windows runner about 45 minutes in one job. The
 /// test splits them into 8 functions of about 330 s there, which the shards share (two each on
-/// Windows and macOS). macOS had two shards until their test runs reached 25 minutes and the
-/// slower job its 40-minute limit (2026-11-22). Every runner in [`QUEUE_OSES`] needs an entry, as
-/// for [`GOLDEN_SHARDS`].
+/// every OS). macOS had two shards until their test runs reached 25 minutes and the slower job its
+/// 40-minute limit (2026-11-22); so had Linux, until its slower job took 37 of the 40 minutes on
+/// main and a change that made each golden's build about 5% slower went over (2026-11-29). Every
+/// runner in [`QUEUE_OSES`] needs an entry, as for [`GOLDEN_SHARDS`].
 pub const WASM_SHARDS: &[(&str, usize)] = &[
-    ("ubuntu-latest", 2),
+    ("ubuntu-latest", 4),
     ("windows-latest", 4),
     ("macos-latest", 4),
 ];
@@ -395,7 +396,7 @@ mod tests {
         );
         assert_eq!(
             wasm_shards_json(&["ubuntu-latest"]),
-            r#"{"ubuntu-latest":["1/2","2/2"]}"#
+            r#"{"ubuntu-latest":["1/4","2/4","3/4","4/4"]}"#
         );
         assert_eq!(wasm_shards_json(&["other"]), "{}");
     }

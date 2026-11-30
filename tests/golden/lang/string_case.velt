@@ -1,6 +1,6 @@
 // `toUpperCase` and `toLowerCase` of ASCII text at every length around the 16-byte blocks and
 // the 23 bytes of an inline string (std/lang/string/case.velt, #2198), text that is not ASCII
-// (the runtime's Unicode mapping), and `String.fromCharCode` around 0x80.
+// (std/lang/string/case_wide.velt), and `String.fromCharCode` around 0x80.
 // The expected output is Node's (this file runs there unchanged, with `main()` called). Lone
 // surrogates come from `String.fromCharCode`.
 

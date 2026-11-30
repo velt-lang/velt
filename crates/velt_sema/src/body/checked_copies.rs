@@ -287,10 +287,12 @@ impl FnCx<'_, '_> {
     }
 
     /// `object` evaluated as the receiver of a member access or call (a value of a type
-    /// parameter bounded by a class as that class, `class_bound`).
+    /// parameter bounded by a class as that class, `class_bound`; one bounded by a primitive as
+    /// that primitive, `primitive_bound_value`).
     pub(crate) fn receiver_expr(&mut self, object: &ast::Expr) -> hir::Expr {
         let h = self.payload_expr(object, None, Want::Borrow);
-        self.as_class_bound(h)
+        let h = self.as_class_bound(h);
+        self.bound_operand(h)
     }
 
     /// The initializer `e` of an untyped `let` or `const` `name`: a narrowed module variable or

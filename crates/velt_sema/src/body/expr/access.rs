@@ -116,7 +116,7 @@ impl FnCx<'_, '_> {
         };
         let Some(a) = self.cx.adt(class) else { return };
         let visibility = a.decl.map_or_else(Default::default, |d| d.ctor_visibility);
-        if visibility == ast::CtorVisibility::Public {
+        if visibility == ast::CtorVisibility::Public || self.species_ctor {
             return;
         }
         let name = a.name.clone();

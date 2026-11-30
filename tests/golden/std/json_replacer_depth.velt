@@ -1,0 +1,36 @@
+// A replacer that recurses to the replacer's depth limit (4096 levels) through the dynamic walk
+// (`replaceAny`), built `--release` too: a class whose `toJSON` returns a new object each time,
+// given back by the replacer under one of its members, and an `any` object replaced by a deeper
+// one at each level. Node's RangeError, and the program goes on (#3943: the walk's frame stays as
+// on main, so the limit still fits the stack).
+class WJ {
+  name: string = "w";
+  kids: WJ[] = [];
+  toJSON(): any {
+    return { nm: this.name, kids: this.kids };
+  }
+}
+
+function attempt(what: string, f: () => string): void {
+  try {
+    console.log(what, f());
+  } catch (e) {
+    console.log(what, (e as Error).name);
+  }
+}
+
+const wj = new WJ();
+wj.kids.push(new WJ());
+attempt(
+  "toJSON cycle",
+  () => JSON.stringify(wj, (k: string, v: any): any => (k === "nm" ? { up: wj } : v)),
+);
+const plain: any = { name: "x" };
+attempt(
+  "any chain",
+  () => JSON.stringify(
+    plain,
+    (k: string, v: any): any => k === "name" ? { name: "y", next: { name: "z" } } : v,
+  ),
+);
+attempt("after", () => JSON.stringify({ a: 1 }));

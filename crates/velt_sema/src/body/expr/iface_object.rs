@@ -245,8 +245,9 @@ impl FnCx<'_, '_> {
                     slots[slot] = Some(Slot::Call(index));
                 }
                 (Written::Set(arrow), None, Some(fi)) => {
-                    // A setter of a field: the interface value cannot be written through
-                    // (`member.rs` `iface_field`), so it is checked and kept, never called.
+                    // A setter of a field: kept, and run by writes through the interface when
+                    // the field reads through a getter (one written, or the one an optional
+                    // field without one gets below).
                     let unit = self.cx.ty.unit;
                     let exp = self.fn_type(vec![fields[fi].1], unit, None);
                     let (h, _) = self.slot_fn(arrow, exp, (iface, n_methods + fi), dyn_ty);
@@ -347,6 +348,10 @@ impl FnCx<'_, '_> {
             }
             this_values.resize(values.len(), takes);
         }
+        // An optional field given only a setter reads as `undefined` (#4000).
+        let at = (iface, dyn_ty, n_methods);
+        self.setter_only_getters(at, (&fields, &seen), &mut slots, &mut values, span);
+        this_values.resize(values.len(), false);
         // Members left out: defaults and optional fields, else errors.
         for (slot, m) in methods.iter().enumerate() {
             if slots[slot].is_some() {
@@ -389,10 +394,7 @@ impl FnCx<'_, '_> {
                 this_values.push(false);
                 slots[n_methods + fi] = Some(Slot::Value(index));
             } else if ok {
-                self.cx.err(
-                    format!("missing field `{name}` of `{iname}` in object literal"),
-                    span,
-                );
+                super::iface_object_setters::missing_field(self.cx, (name, &iname), &seen, span);
                 ok = false;
             }
         }
@@ -700,7 +702,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `(params) => ret throws err` (`err` unknown: `error`, so a closure's comes from its body).
-    fn fn_type(&mut self, params: Vec<TyId>, ret: TyId, throws: Option<TyId>) -> TyId {
+    pub(super) fn fn_type(&mut self, params: Vec<TyId>, ret: TyId, throws: Option<TyId>) -> TyId {
         self.fn_type_rest(params, ret, throws, false)
     }
 
@@ -764,7 +766,7 @@ impl FnCx<'_, '_> {
     }
 
     /// What a function value of type `t` throws (`None` if it is no function).
-    fn fn_throws(&self, t: TyId) -> Option<TyId> {
+    pub(super) fn fn_throws(&self, t: TyId) -> Option<TyId> {
         match self.cx.ty.kind(t) {
             TyKind::FnPtr { throws, .. } => Some(*throws),
             _ => None,

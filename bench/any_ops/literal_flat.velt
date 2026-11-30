@@ -1,0 +1,25 @@
+// Flat object literals held as `any`, made, copied, kept and taken out, in a program that writes
+// to none (#4045): the cost of a literal's counted box where there is no chain to copy.
+type Point = { x: number; label: string };
+
+function make(i: number): any {
+  return { x: i, label: "p" + (i % 10) };
+}
+
+function main() {
+  let sum = 0;
+  for (let r = 0; r < 200; r++) {
+    const all: any[] = [];
+    for (let i = 0; i < 500; i++) {
+      all.push(make(i));
+    }
+    for (const v of all) {
+      const p = v as Point;
+      sum += p.x + p.label.length;
+    }
+    const copy = all.slice();
+    sum += copy.length;
+    sum += (make(r) as Point).x;
+  }
+  console.log(sum);
+}

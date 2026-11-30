@@ -129,10 +129,12 @@ export {
   recordViewFlush,
   recordViewGet,
   recordViewHas,
+  recordViewIn,
   recordViewIs,
   recordViewSet,
   recordViewSync,
 } from "velt/lang/intrinsics/record_view";
+export { frameAddress } from "velt/lang/intrinsics/stack";
 export { symbolAddress, symbolAt, symbolRegistry, symbolStatic } from "velt/lang/intrinsics/symbol";
 export { firstFulfilled, moduleStateUsed, spawnHandled } from "velt/lang/intrinsics/task";
 export { threadLocalGet, threadLocalSet } from "velt/lang/intrinsics/thread_local";
@@ -144,6 +146,7 @@ export {
   needsDrop,
   needsTransfer,
   nullAs,
+  speciesNew,
 } from "velt/lang/intrinsics/types";
 export {
   weakMapDelete,

@@ -1,0 +1,7 @@
+p,Q,r,s
+edit open p,p,f
+set frozen Cannot assign to read only property '2' of object '[object Array]'
+splice frozen Cannot assign to read only property '1' of object '[object Array]'
+fill frozen a,b,c,d
+copyWithin frozen Cannot assign to read only property '3' of object '[object Array]'
+a,b,c,d true false

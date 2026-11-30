@@ -425,7 +425,8 @@ impl FnCx<'_, '_> {
         let Some(v) = self.cx.ty.promise_payload(ret) else {
             return ret;
         };
-        match crate::throws::throws_now(self.cx, d, &[]) {
+        let at = self.cx.fn_info(d).name_span;
+        match crate::body::returns::throws_now(self.cx, d, &[], at) {
             Some(e) => self.cx.ty.promise_rejecting(v, e),
             None => ret,
         }

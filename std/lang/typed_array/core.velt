@@ -10,6 +10,8 @@
 import { INSPECT } from "velt/lang/hooks/keys";
 import { ArrayBufferView, BufferView } from "velt/lang/typed_array/buffer_view";
 import { NativeInspect } from "velt/lang/typed_array/native_inspect";
+import { setBytes } from "velt/lang/bytes/copy";
+import { isExactClass, speciesNew } from "velt/lang/intrinsics";
 
 /**
  * A fixed-length block of bytes (JS `ArrayBuffer`). Read and write it through a view:
@@ -85,7 +87,26 @@ export class ArrayBuffer {
    * end, as for an array's `slice`.
    */
   slice(begin: number = 0, end: number = Infinity): ArrayBuffer {
+    if (!isExactClass(this)) {
+      return this.speciesSlice(this.bytes.slice(toInteger(begin), toInteger(end)));
+    }
     return ArrayBuffer.adopt(this.bytes.slice(toInteger(begin), toInteger(end)));
+  }
+
+  // A subclass's `slice` makes its result with its own class, as JS does (SpeciesConstructor):
+  // `new C(n)` (`speciesNew`), at least `n` bytes long, with the bytes copied to its start. What
+  // the class's constructor throws passes to the caller.
+  private speciesSlice(bytes: u8[]): ArrayBuffer {
+    const length = bytes.length as number;
+    const made = speciesNew(this, length);
+    if (made == null) {
+      return ArrayBuffer.adopt(bytes);
+    }
+    if (made.bytes.length < bytes.length) {
+      panic("TypeError: Derived ArrayBuffer constructor created a buffer which was too small");
+    }
+    setBytes(made.bytes, bytes, 0);
+    return made;
   }
 
   /** Whether `v` is a view of a buffer: a typed array or a `DataView`. */

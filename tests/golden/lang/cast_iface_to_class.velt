@@ -1,0 +1,47 @@
+// `x as C` of an interface value, a local or any expression, to a class that implements the
+// interface (or a subclass of one), as TypeScript allows it (#4015): checked at run time as a
+// base class's downcast is. Generic interfaces and elements of an interface array too. The
+// Node twin is cast_iface_to_class.mjs.
+interface Fluent {
+  step(n: number): Fluent;
+}
+class Counter implements Fluent {
+  n = 0;
+  step(n: number): this {
+    this.n += n;
+    return this;
+  }
+}
+class Big extends Counter {
+  big = true;
+}
+interface Box<T> {
+  get(): T;
+}
+class NumBox implements Box<number> {
+  v = 7;
+  get(): number {
+    return this.v;
+  }
+}
+class GenBox<T> implements Box<T> {
+  constructor(public v: T) {}
+  get(): T {
+    return this.v;
+  }
+}
+function main() {
+  const f: Fluent = new Counter();
+  console.log((f.step(1).step(2) as Counter).n);
+  const g = f.step(1);
+  console.log((g as Counter).n);
+  const b: Fluent = new Big();
+  console.log((b as Counter).n, (b as Big).big);
+  const nb: Box<number> = new NumBox();
+  console.log((nb as NumBox).v);
+  const gb: Box<string> = new GenBox("s");
+  console.log((gb as GenBox<string>).v);
+  const items: Box<number>[] = [new NumBox()];
+  console.log((items[0] as NumBox).v + 1);
+}
+main();

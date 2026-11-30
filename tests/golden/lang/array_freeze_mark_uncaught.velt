@@ -1,0 +1,12 @@
+// A write to a frozen array outside any `try` ends the program with Node's `TypeError`,
+// uncaught (#3513).
+function record(log: string[], line: string): void {
+  log.push(line);
+}
+
+const log: string[] = [];
+record(log, "start");
+console.log(log.join(","));
+Object.freeze(log);
+record(log, "more");
+console.log("not reached");

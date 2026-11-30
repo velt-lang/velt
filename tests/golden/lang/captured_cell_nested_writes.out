@@ -1,0 +1,9 @@
+[1,2]
+replacer calls 3
+6 16
+after 16
+8 true
+inside 106
+outside 106
+log <1><2>
+end <1><2>

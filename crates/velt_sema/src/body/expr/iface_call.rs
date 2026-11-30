@@ -264,7 +264,7 @@ impl FnCx<'_, '_> {
         if let Some(w) = self.cx.ty.promise_error(ret).filter(|w| *w != never) {
             srcs.push(ThrowSrc::Direct(w, span));
         }
-        let e = crate::throws::srcs_now(self.cx, &srcs);
+        let e = crate::body::returns::srcs_now(self.cx, &srcs);
         self.cx.throw_checks.push(ThrowCheck {
             srcs,
             observed: e,

@@ -472,6 +472,7 @@ impl FnCx<'_, '_> {
                 span,
                 dynamic: true,
                 checkable: false,
+                view: false,
             });
     }
 

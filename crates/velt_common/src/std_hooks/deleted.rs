@@ -24,6 +24,22 @@ pub const DELETED: &[&str] = &[
     // #2196: a byte range as a string (the `bytes_range_text` hook, std/lang/bytes/range_text.velt).
     "velt_rt_bytes_range_to_str",
     "velt_rt_bytes_range_to_str_lossy",
+    // #2196: a string's UTF-8 bytes (std/lang/bytes/encodings.velt) and bytes as a string, strictly
+    // (std/lang/bytes/utf8_text.velt), which only std called.
+    "velt_rt_bytes_from_str",
+    "velt_rt_bytes_to_str",
+    // #2196: a string's well-formedness (std/lang/string/well_formed.velt), which only std called.
+    "velt_rt_str_is_well_formed",
+    // #2196: a string's `==` and its hash as a key (the `str_equals` and `str_hash` hooks,
+    // std/lang/hooks/str_key.velt).
+    "velt_rt_str_eq",
+    "velt_rt_str_hash",
+    // #2196: `Number(s)` of a string held as `any` (the `str_to_number` hook,
+    // std/lang/hooks/string_number.velt), and deep equality's cycle guard (the `deep_eq_enter` and
+    // `deep_eq_leave` hooks, std/lang/hooks/deep_eq.velt).
+    "velt_rt_str_to_number",
+    "velt_rt_deep_eq_enter",
+    "velt_rt_deep_eq_leave",
     // #2196: standard input (std/process/stdin_buffer.velt over `#stdin-sys`), which only std
     // called.
     "velt_rt_stdin_read_line_sync",
@@ -186,4 +202,13 @@ pub const DELETED: &[&str] = &[
     "velt_rt_strbuf_inspect_begin",
     "velt_rt_strbuf_inspect_atom",
     "velt_rt_strbuf_len",
+    // #2196: the command-line arguments and Node's `process.argv`, std's
+    // (std/process/args_read.velt, each OS's reader in `#args-sys`), with the runtime's capture of
+    // `main`'s `argv`.
+    "velt_rt_process_args",
+    "velt_rt_process_node_argv",
+    // #2196: `toUpperCase` and `toLowerCase` of text that is not ASCII
+    // (std/lang/string/case_wide.velt over generated tables).
+    "velt_rt_str_to_upper",
+    "velt_rt_str_to_lower",
 ];

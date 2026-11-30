@@ -1,0 +1,1 @@
+warning: `Gen` is generic: the copies built-in methods make of a `Gen` are `Int32Array`s

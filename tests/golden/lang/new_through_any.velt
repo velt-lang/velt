@@ -1,0 +1,34 @@
+// `new f(args)` of an `any` that holds no constructor: Node's `TypeError` (`f is not a
+// constructor`), which a `catch` takes, after `f` and the arguments are evaluated (#3975). It
+// used to be a compile error. The Node twin is new_through_any.mjs.
+const fv: any = 5;
+const o: any = { ob: 1, n: null };
+try {
+  new fv();
+} catch (e) {
+  console.log(String(e));
+}
+try {
+  new o.ob();
+} catch (e) {
+  console.log(String(e));
+}
+const log: string[] = [];
+function arg(n: number): number {
+  log.push("arg" + n);
+  return n;
+}
+function make(v: any): any {
+  return new v(arg(1), arg(2));
+}
+try {
+  make("x");
+} catch (e) {
+  console.log(e instanceof TypeError, (e as Error).message, log.join(","));
+}
+try {
+  new o.n();
+} catch (e) {
+  console.log((e as Error).message);
+}
+console.log("end");

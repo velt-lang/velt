@@ -21,6 +21,7 @@ mod assign_local;
 pub(crate) mod assign_paths;
 mod assign_pattern;
 mod atomic;
+mod bigint_call;
 mod bound_values;
 mod catch_any;
 mod lit_members;
@@ -58,6 +59,8 @@ mod console_format;
 mod constraints;
 mod construct;
 mod conversions;
+mod ctor_any;
+mod ctor_any_fits;
 pub(crate) mod ctor_locals;
 mod ctor_name;
 mod ctor_objects;
@@ -111,6 +114,7 @@ mod fn_union_call;
 mod fn_widen;
 mod frameless_fn;
 mod frozen;
+mod frozen_array;
 mod frozen_write;
 mod gen_closure;
 mod gen_value;
@@ -155,6 +159,7 @@ mod literal_iface;
 mod literal_keys;
 mod literal_this;
 mod literal_this_result;
+mod species;
 pub(crate) use literal_this::{is_arrow, stored_method_error, StoredWhy};
 mod literal_types;
 mod literal_union_cast;
@@ -248,6 +253,7 @@ mod system_args;
 pub(crate) mod tasks;
 mod ternary;
 mod thenable_test;
+mod this_closures;
 mod this_fn_call;
 mod this_fn_expr;
 mod this_param;
@@ -445,6 +451,9 @@ impl FnCx<'_, '_> {
                 Some(h) => h,
                 None => self.object_assign_call(type_args, args, want, span),
             },
+            A::Call { callee, args, .. } if this_type::is_this_satisfies(callee, args) => {
+                self.this_satisfies(e, want, exp, span)
+            }
             A::Call {
                 callee,
                 type_args,
@@ -502,6 +511,13 @@ impl FnCx<'_, '_> {
             // `xs as const`: TS narrows the type to literals and `readonly`; the value is the
             // same (`readonly_arrays::as_const`).
             A::Cast { expr, ty } if member::is_as_const(ty) => self.as_const(expr, exp, want),
+            // `o as this` in a method declared `: this`: a plain cast, noted for a `const`
+            // holding it that the method returns (`this_type::asserted_return`).
+            A::Cast { expr, ty } if self.is_this_assertion(expr, ty) => {
+                let h = self.cast(expr, ty, want, span);
+                self.this_cast_spans.insert(h.span);
+                h
+            }
             A::Cast { expr, ty } => self.cast(expr, ty, want, span),
             A::InstanceOf { expr, ty } => self.instanceof(expr, ty, span),
             A::Paren(inner) => self.expr(inner, exp, want),

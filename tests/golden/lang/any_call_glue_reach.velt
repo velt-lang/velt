@@ -1,0 +1,126 @@
+// A method glue calls (`toString`, `toJSON`, an `Error`'s `get message()`) that reaches a call
+// through `any` other than by a direct call of a function: through a closure in a `const`, an
+// interface method, an override, an arrow passed to a parameter, a closure made in the method,
+// a sort. In a program that converts a throwing function to `any` (`table.check`), the errors
+// that calls through `any` add are never a compile error (#3916): each compiles, and prints
+// what Node prints, as before.
+// The caught call at the end tells a program whose calls through `any` throw from one checked
+// again without them.
+// Node twin: any_call_glue_reach.mjs.
+function check(x: number): number {
+  if (x < 0) {
+    throw new RangeError("neg " + x);
+  }
+  return x;
+}
+
+const table: any = { check, show: (): string => "shown" };
+
+function helper(x: number): number {
+  return table.check(x) as number;
+}
+
+const f = (x: number): string => String(helper(x));
+
+class H1 {
+  n = 1;
+  toString(): string {
+    return f(this.n);
+  }
+}
+
+interface Shower {
+  show(n: number): string;
+}
+
+class Plain implements Shower {
+  show(n: number): string {
+    return "plain " + n;
+  }
+}
+
+class ViaHelper implements Shower {
+  show(n: number): string {
+    return "helper " + helper(n);
+  }
+}
+
+class H2 {
+  n = 2;
+  s: Shower;
+  constructor(s: Shower) {
+    this.s = s;
+  }
+  toString(): string {
+    return this.s.show(this.n);
+  }
+}
+
+class Base0 {
+  label(n: number): string {
+    return "base " + n;
+  }
+  toString(): string {
+    return this.label(2);
+  }
+}
+
+class Sub0 extends Base0 {
+  override label(n: number): string {
+    return "sub " + helper(n);
+  }
+}
+
+function fmt(n: number, g: (x: number) => number): string {
+  return "fmt " + g(n);
+}
+
+class H4 {
+  n = 4;
+  toString(): string {
+    return fmt(this.n, (x: number): number => helper(x));
+  }
+}
+
+const g = (x: number): number => helper(x) * 2;
+
+class H5 {
+  n = 5;
+  toJSON(): number {
+    return g(this.n);
+  }
+}
+
+class H8 extends Error {
+  get message(): string {
+    return "message " + f(3);
+  }
+}
+
+class H9 {
+  toString(): string {
+    const k = (): number => helper(2);
+    return "k" + k();
+  }
+}
+
+class G6 {
+  xs = [3, 1, 2];
+  toString(): string {
+    return this.xs.toSorted((a: number, b: number): number => helper(a) - helper(b)).join(",");
+  }
+}
+
+console.log(String(new H1()));
+console.log(`${new H2(new Plain())} ${new H2(new ViaHelper())}`);
+console.log(String(new Base0()), String(new Sub0()));
+console.log(String(new H4()));
+console.log(JSON.stringify({ h: new H5() }));
+console.log(new H8().message);
+console.log(String(new H9()));
+console.log(String(new G6()));
+try {
+  table.check(-1);
+} catch (e) {
+  console.log("caught", `${e}`);
+}

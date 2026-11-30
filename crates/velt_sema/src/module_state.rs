@@ -25,7 +25,25 @@ mod reach;
 
 use facts::Facts;
 pub(crate) use facts::StateFacts;
-use reach::{propagate, vars_reached, Reach};
+use reach::{propagate, vars_reached, via};
+
+/// The reach graph's node for any generator body (`Facts::any_generator`): no definition has
+/// this id.
+const ANY_GENERATOR: DefId = DefId(u32::MAX);
+
+/// The work `check_locked_access` has done in this process, for the tests that bound how it
+/// grows (`tests/scaling.rs`): the edges of the reach graphs it built and the steps its walks
+/// took.
+static WORK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn count_work(n: usize) {
+    WORK.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// See [`WORK`].
+pub fn locked_access_work() -> u64 {
+    WORK.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// The module-level `let`s in initialization order (empty when there are none); reports reads
 /// of a `let` before its initializer runs.
@@ -428,17 +446,26 @@ pub(crate) fn check_locked_access(cx: &mut Ctx) {
     // the generator bodies a resume may run.
     let weak = crate::replaced_holders::implicit::weak_entries(cx);
     let im = crate::replaced_holders::implicit::Implicit::new(cx, weak);
+    // A body that resumes a generator may run any generator's body: one edge to the node
+    // standing for them all, which has one to each (#4046), not one to each from every body.
+    let mut resumed = false;
     for f in facts.values_mut() {
         let mut hooks: Vec<DefId> = vec![];
         for &t in &f.tys {
             hooks.extend(im.hooks_reached(cx, t));
         }
         if f.resumes {
-            hooks.extend(im.generators.iter().copied());
+            hooks.push(ANY_GENERATOR);
+            resumed = true;
         }
         hooks.sort();
         hooks.dedup();
         f.edges.extend(hooks);
+        count_work(f.edges.len());
+    }
+    if resumed {
+        count_work(im.generators.len());
+        facts.insert(ANY_GENERATOR, Facts::any_generator(im.generators.clone()));
     }
     if props {
         let bodies = (facts.values_mut()).map(|f| (&f.tys, &mut f.props));
@@ -455,26 +482,28 @@ pub(crate) fn check_locked_access(cx: &mut Ctx) {
     reach::refuse_in_exports(cx, &reach);
     let mut refused = vec![];
     for (cb, span, method) in withs {
+        // What it reaches, and the calls that lead there.
         let found = match &cb.kind {
-            E::Closure(c) => reach.get(c).cloned(),
-            E::FnRef(c, _) => reach.get(c).cloned().map(|mut r| {
-                r.via.insert(0, *c);
-                r
+            E::Closure(c) => reach.get(c).map(|r| (r.what.clone(), via(&reach, *c))),
+            E::FnRef(c, _) => reach.get(c).map(|r| {
+                let mut path = via(&reach, *c);
+                path.insert(0, *c);
+                (r.what.clone(), path)
             }),
-            _ => Some(Reach {
-                what: "is a function value whose body is not known here".into(),
-                via: vec![],
-            }),
+            _ => Some((
+                "is a function value whose body is not known here".into(),
+                vec![],
+            )),
         };
-        let Some(r) = found else { continue };
+        let Some((what, path)) = found else { continue };
         if let E::Closure(c) | E::FnRef(c, _) = &cb.kind {
             refused.push(*c);
         }
-        let what = match r.via.is_empty() {
-            true => r.what,
+        let what = match path.is_empty() {
+            true => what,
             false => {
-                let chain: Vec<String> = r.via.iter().map(|&f| node_name(cx, f)).collect();
-                format!("{} (through {})", r.what, chain.join(" -> "))
+                let chain: Vec<String> = path.iter().map(|&f| node_name(cx, f)).collect();
+                format!("{} (through {})", what, chain.join(" -> "))
             }
         };
         cx.error(

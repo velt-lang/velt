@@ -29,6 +29,7 @@ import {
   recordViewFlush,
   recordViewGet,
   recordViewHas,
+  recordViewIn,
   recordViewIs,
   recordViewSet,
   recordViewSync,
@@ -239,9 +240,13 @@ export class Record<K, V> {
 
   /**
    * `key in r` through `any`: the entry `key`, or a member every object inherits from
-   * `Object.prototype` (none for a record made by `Object.create(null)`).
+   * `Object.prototype` (none for a record made by `Object.create(null)`); for a view, `key in`
+   * its source (a class's methods too).
    */
   [RECORD_IN_ANY](key: K): bool {
+    if (recordViewIs(this)) {
+      return recordViewIn(this, key);
+    }
     return this[RECORD_HAS](key) ||
       (!this[RECORD_IS_NULL_PROTO]() && objectPrototypeKey(String(key)));
   }
@@ -250,11 +255,14 @@ export class Record<K, V> {
   [RECORD_EXTEND](other: Record<K, V>) {
     recordViewSync(this);
     recordViewSync(other);
-    if (mapCopyFrom(this.entries, other.entries)) {
+    // Copied into the entries at once: a view's mirror, whose new keys go to its source after.
+    const copied = mapCopyFrom(this.entries, other.entries);
+    if (copied) {
       // Into a record that never held a key: the same entries in the same order, so the same
       // keys are array indices.
       this.unordered = this.unordered || other.unordered;
     } else {
+      // One by one: through a view, each to its source already (the mirror is not written).
       for (const [k, v] of other[RECORD_ENTRIES]()) {
         this[RECORD_SET](k, v);
       }
@@ -266,7 +274,9 @@ export class Record<K, V> {
         this[RECORD_PUT_SYM](s, v);
       }
     }
-    recordViewFlush(this, other);
+    if (copied) {
+      recordViewFlush(this, other);
+    }
   }
 
   /** `{ ...other }` of a record that may be `null` or `undefined`: nothing when it is. */

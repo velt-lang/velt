@@ -581,6 +581,11 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
         FnSource::Default(..) => vec![],
     };
     frame.assign_ends = super::assign_ends::assignment_ends(&body.stmts, defaults.clone());
+    if f.returns_this() {
+        let names = super::assigned::assigned_but_this(&body.stmts);
+        frame.assigned_but_this = Some(names.into_keys().map(String::from).collect());
+        frame.destructured_only = super::this_patterns::destructured_only(body);
+    }
     let assigned = super::assigned::assigned_by_closures(&body.stmts, defaults);
     frame.closure_assigned = super::closure_assigned::owned(assigned);
     let decided = cx.literal_types.get(&def).cloned().unwrap_or_default();

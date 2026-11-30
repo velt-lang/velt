@@ -1,0 +1,26 @@
+// A call through `any` whose member is no function throws Node's `TypeError` to a `catch` of the
+// same function also when a variable is passed to it, as the call's `this` (`x.call(o, 1)`) or
+// as an argument (`plain.m(o)`), and the variable is usable after it (#4021). It used to stop
+// the program. The Node twin is any_call_arg_catch.mjs.
+const o: any = { name: "o" };
+const f: any = function (this: any, x: number) {
+  return x;
+};
+const plain: any = { m: 5, call: 5 };
+try {
+  plain.m(o);
+} catch (e) {
+  console.log("arg", e instanceof TypeError, (e as Error).message);
+}
+try {
+  plain.call(o, 1);
+} catch (e) {
+  console.log("call", e instanceof TypeError, (e as Error).message);
+}
+let held: any = { k: 1 };
+try {
+  plain.m(held, o);
+} catch (e) {
+  console.log("let", (e as Error).message);
+}
+console.log(o.name, held.k, typeof f, f(2));

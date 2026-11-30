@@ -1,0 +1,4 @@
+b 2
+a caught Cannot assign to read only property '0' of object '[object Array]'
+a caught 2 Cannot add property 1, object is not extensible
+a 1

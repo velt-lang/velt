@@ -1,0 +1,51 @@
+// A replacer's `this` is the object or array that holds the member, as in Node (#3943): read
+// before the member's `toJSON` runs (a class instance is `instanceof` its class, a `Date` member
+// is still a `Date`), `this[k]` is the value at every depth (an array's element by its string
+// key too), and a write to `this` is what the walk reads for a later member. A cycle is Node's
+// TypeError. The Node twin is json_replacer_this_holder.mjs.
+class Pt {
+  x: number = 1;
+  y: number = 2;
+  d: Date = new Date(0);
+}
+
+const seen: string[] = [];
+const out = JSON.stringify(
+  { a: 1, b: 2, p: new Pt(), list: [1, { c: "x" }] },
+  function (this: any, k: string, v: any): any {
+    seen.push(`${k}:${this instanceof Pt}:${Array.isArray(this)}:${typeof this[k]}`);
+    if (k === "a") {
+      this.b = 99;
+    }
+    return v;
+  },
+);
+console.log(out);
+console.log(seen.join(" "));
+
+const same = JSON.stringify(
+  { a: { b: [1, { c: "x" }, [true]] } },
+  function (this: any, k: string, v: any): any {
+    if (typeof v !== "object") {
+      console.log(k, this[k] === v);
+    }
+    return v;
+  },
+  2,
+);
+console.log(same);
+
+function inHolder(this: any, k: string, v: any): any {
+  return k === "" ? v : k in this ? v : "missing";
+}
+console.log(JSON.stringify([1, [2, 3], { z: null }], inHolder));
+
+const cyc: any = { name: "c", self: null };
+cyc.self = cyc;
+try {
+  JSON.stringify(cyc, function (this: any, k: string, v: any): any {
+    return v;
+  });
+} catch (e) {
+  console.log((e as Error).name);
+}

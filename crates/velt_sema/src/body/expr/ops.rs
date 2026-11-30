@@ -111,13 +111,15 @@ impl FnCx<'_, '_> {
         want: Want,
     ) -> (hir::Expr, hir::Expr) {
         let storage_hint = self.storage_literal_hint();
-        let pick = |s: &Self, first: &hir::Expr| {
+        let pick = |s: &mut Self, first: &hir::Expr| {
             if s.cx.ty.is_bottom(first.ty) {
                 hint
             } else if s.cx.ty.is_storage_float(first.ty) {
                 storage_hint
             } else {
-                Some(first.ty)
+                // A literal next to a value of a type parameter bounded by a primitive is one of
+                // that primitive (`x + 1` with `T extends i64`, #4025).
+                s.primitive_bound(first.ty).or(Some(first.ty))
             }
         };
         if untyped(lhs) && !untyped(rhs) {
@@ -277,6 +279,9 @@ impl FnCx<'_, '_> {
         }
         // Branded values are operands as their primitives.
         let (l, r) = (self.unbrand(l), self.unbrand(r));
+        // So are values of a type parameter bounded by a primitive (`a + b` with `T extends
+        // number`, #4025).
+        let (l, r) = (self.bound_operand(l), self.bound_operand(r));
         // A class, struct, vector or type parameter: its operator method (`operators.rs`).
         let (l, r) = match self.may_call_operator(op, &l, &r) {
             true => match self.binary_operator(op, (lhs, rhs), l, r, exp, span) {
@@ -323,6 +328,11 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         use ast::BinaryOp as B;
+        // Two bigints are equal by value, as in JavaScript (`compareTo`, `bigint_eq`).
+        let (l, r) = match self.bigint_eq(op, l, r, span) {
+            Ok(h) => return h,
+            Err(lr) => *lr,
+        };
         // An open record's read is its `V` in arithmetic and ordering (`record_present`).
         // Text (`"k" + r[k]`) writes a missing value as `undefined`, as in Node.
         let text = op == B::Add && (l.ty == self.cx.ty.str_ || r.ty == self.cx.ty.str_);

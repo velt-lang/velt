@@ -164,11 +164,13 @@ pub enum Intrinsic {
     /// `(field: borrow T | null) -> bool`, `field` a `Field` place of a `presence` field: whether
     /// it is present (written, or given in the literal that made the object)
     FieldPresent,
-    /// `(v: T) -> T`, `T` in `Program::freezable`: `Object.freeze(v)` of a value made before, `v`
-    /// with its frozen mark set (rt_abi.md `RC_FROZEN`): its type's checked writes throw (#2623)
+    /// `(v: T) -> T`, `T` in `Program::freezable` or an array type (#3513): `Object.freeze(v)` of
+    /// a value made before, `v` with its frozen mark set (rt_abi.md `RC_FROZEN`): its type's
+    /// checked writes throw (#2623)
     Freeze,
-    /// `(v: borrow T) -> bool`: `Object.isFrozen(v)`, the mark of a freezable type's value; true
-    /// for a primitive and for a frozen literal's type (readonly fields), else false (#2623)
+    /// `(v: borrow T) -> bool`: `Object.isFrozen(v)`, the mark of a freezable type's value or of
+    /// an array (#3513); true for a primitive and for a frozen literal's type (readonly fields),
+    /// else false (#2623)
     IsFrozen,
     /// std only (std/prelude/promise.velt): `transfer<T>(value: T) -> T`, the value made safe for
     /// another task (moved where this task held the only reference, deep-copied where it is still
@@ -460,6 +462,10 @@ pub enum Intrinsic {
     /// std only: `slotSizeOfFirst() -> usize`, behind std's `slotSize<T>()`: the size of the
     /// enclosing instance's first type argument (std/lang/intrinsics/slot.velt). Additive.
     SlotSize,
+    /// std only: `frameAddress() -> usize`: an address in the calling function's own stack frame
+    /// (of a local the call takes for it), for std's checks of how much of the thread's stack is
+    /// left (std/lang/stack). Lowered to the address of a fresh local; no runtime call. Additive.
+    FrameAddress,
     /// std only: `slotPut<T>(at: usize, value: T)`: `value` moved to `*(T*)at`, transferred as a
     /// channel send's value is. Additive.
     SlotPut,
@@ -621,6 +627,9 @@ pub enum Intrinsic {
     /// std only: `recordViewHas<K, V>(r: borrow Record<K, V>, key: borrow K): bool` — whether the
     /// view `r`'s source has the own key `key`.
     RecordViewHas,
+    /// std only: `recordViewIn<K, V>(r: borrow Record<K, V>, key: borrow K): bool` — `key in` the
+    /// view `r`'s source through `any`: its own keys and what it inherits (a class's methods).
+    RecordViewIn,
     /// std only: `recordViewSet<K, V>(r: borrow Record<K, V>, key: borrow K, value: owned V)`:
     /// `value` written to the view `r`'s source through `any` (a `TypeError` if it can't hold it).
     RecordViewSet,
