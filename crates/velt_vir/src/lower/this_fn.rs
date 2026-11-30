@@ -9,7 +9,6 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
-use super::any_member::{ST_OK, ST_UNSUPPORTED};
 use super::glue::VtableKey;
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Rvalue, Ty};
@@ -64,22 +63,22 @@ impl FnLower<'_, '_> {
     }
 
     /// `[THIS_FN_APPLY](this, args)` on the `ThisFn` at `data` (of type `ty`) with the owned `this`
-    /// and the arguments at `argv`, its result into `*out`; returns the status.
+    /// and the arguments at `argv`, its result into `*out`, the owned `after` dropped after it;
+    /// returns the status.
     fn this_fn_invoke(
         &mut self,
         data: vir::Local,
         ty: TyId,
         this: Place,
         (argv, argc, out): (vir::Local, vir::Local, vir::Local),
+        after: Vec<(Place, TyId)>,
     ) -> i128 {
         let any = self.cx.any_ty();
         let (arr, arr_ty) = self.argv_array(argv, argc);
         let outp = self.any_out(out);
         let args = vec![(this, any), (arr, arr_ty)];
-        match self.proxy_invoke(velt_common::std_key!(this_fn_apply), data, ty, args, &outp) {
-            true => ST_OK,
-            false => ST_UNSUPPORTED,
-        }
+        let key = velt_common::std_key!(this_fn_apply);
+        self.slot_invoke(key, (data, ty), args, &outp, after)
     }
 
     /// In the `AnyCall` slot of a type `ty`, when it is `ThisFn` (or velt/lang/proxy's `ArrayMethod`,
@@ -129,10 +128,7 @@ impl FnLower<'_, '_> {
             let (arr, _) = self.any_rest_arg(argv, argc, 1, arr_ty);
             let outp = self.any_out(out);
             let args = vec![(this, any), (arr, arr_ty)];
-            let st = match self.proxy_invoke(method, data, ty, args, &outp) {
-                true => ST_OK,
-                false => ST_UNSUPPORTED,
-            };
+            let st = self.slot_invoke(method, (data, ty), args, &outp, vec![]);
             self.ret_status(st);
             self.switch_to(next);
         }
@@ -149,7 +145,7 @@ impl FnLower<'_, '_> {
         let imp = self.cx.hir.any_impl.unwrap_or(0);
         let u = self.dynamic_undefined_moved(imp, any);
         let this = Place::local(self.copy_to_temp(u, avt));
-        let st = self.this_fn_invoke(data, ty, this, (argv, argc, out));
+        let st = self.this_fn_invoke(data, ty, this, (argv, argc, out), vec![]);
         self.ret_status(st);
     }
 
@@ -177,8 +173,7 @@ impl FnLower<'_, '_> {
         self.switch_to(yes);
         let fl = self.copy_to_temp(fd.clone(), Ty::Ptr);
         let r = self.proxy_receiver(data, pty);
-        let st = self.this_fn_invoke(fl, t, r, (argv, argc, out));
-        self.drop_glue(f.clone(), fty);
+        let st = self.this_fn_invoke(fl, t, r, (argv, argc, out), vec![(f.clone(), fty)]);
         self.ret_status(st);
         self.switch_to(no);
     }
@@ -216,7 +211,7 @@ impl FnLower<'_, '_> {
         let held = self.deref_param(this, any);
         let v = self.share_value(Operand::Copy(held), any);
         let r = Place::local(self.copy_to_temp(v, avt));
-        let st = self.this_fn_invoke(data, ty, r, (argv, argc, out));
+        let st = self.this_fn_invoke(data, ty, r, (argv, argc, out), vec![]);
         self.ret_status(st);
         self.switch_to(no);
         self.proxy_apply_this((data, d.clone(), this), (argv, argc, out));

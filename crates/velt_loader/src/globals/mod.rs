@@ -27,6 +27,7 @@
 //! module holds module state (`sessionStorage`, `navigator`), which keeps a program's tasks and a
 //! server's connections on one worker.
 
+mod bigint_type;
 mod console_json;
 mod in_code;
 mod perf_now;
@@ -232,12 +233,14 @@ pub(super) fn names_global(
 
 /// Whether module `module` (its source's `words`) needs global `name` for code the compiler
 /// writes, whatever the module binds itself: `JSON` for a `console.log("%j", x)`, whose `%j`
-/// sema writes through std's `jsonText` ([`console_json`]).
+/// sema writes through std's `jsonText` ([`console_json`]), and `BigInt` for the type `bigint`
+/// ([`bigint_type`]).
 pub(super) fn compiler_needs_global(words: &Words, module: &ast::Module, name: &str) -> bool {
-    name == "JSON"
+    (name == "JSON"
         && words.has("console")
         && words.src.contains("%j")
-        && console_json::has_console_json(module)
+        && console_json::has_console_json(module))
+        || (name == "BigInt" && words.has("bigint") && bigint_type::names_bigint(module))
 }
 
 /// Whether `src` writes `globalThis.<name>` (a type or value that names the global past the

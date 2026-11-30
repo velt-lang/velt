@@ -74,6 +74,7 @@ impl FnLower<'_, '_> {
             }
             (I::FnAddress, [f]) => self.fn_address(f, ty),
             (I::SlotSize, []) => self.slot_size(ty),
+            (I::FrameAddress, []) => self.frame_address(ty),
             (I::SlotPut, [at, v]) => self.slot_put(at, v),
             (I::SlotTransfer, [v]) => self.slot_transfer(v),
             (I::SlotStore, [at, v]) => self.slot_store(at, v),

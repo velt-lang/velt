@@ -99,6 +99,7 @@ table! {
     lang_hooks_array_view => "lang/hooks/array_view",
     lang_hooks_async_iter => "lang/hooks/async_iter",
     lang_hooks_class_object => "lang/hooks/class_object",
+    lang_hooks_deep_eq => "lang/hooks/deep_eq",
     lang_hooks_drop_queue => "lang/hooks/drop_queue",
     lang_hooks_error => "lang/hooks/error",
     lang_hooks_fn_props => "lang/hooks/fn_props",
@@ -128,6 +129,7 @@ table! {
     lang_hooks_pow_int => "lang/hooks/pow_int",
     lang_hooks_prebuilt_probe => "lang/hooks/prebuilt_probe",
     lang_hooks_process => "lang/hooks/process",
+    lang_hooks_process_argv => "lang/hooks/process_argv",
     lang_hooks_process_statics => "lang/hooks/process_statics",
     lang_hooks_program_thread => "lang/hooks/program_thread",
     lang_hooks_cpu => "lang/hooks/cpu",
@@ -147,6 +149,7 @@ table! {
     lang_hooks_sched_yield => "lang/hooks/sched_yield",
     lang_hooks_str_key => "lang/hooks/str_key",
     lang_hooks_string => "lang/hooks/string",
+    lang_hooks_string_number => "lang/hooks/string_number",
     lang_hooks_syntax => "lang/hooks/syntax",
     lang_hooks_transfer => "lang/hooks/transfer",
     lang_hooks_tuple_elements => "lang/hooks/tuple_elements",
@@ -298,6 +301,12 @@ pub const PROXY_MODULES: [&str; 5] = [
     "std/lang/proxy/reflect",
     "std/lang/proxy/traps",
 ];
+
+/// The standard library modules that call functions through `any` on their caller's behalf
+/// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`): their calls through `any` throw as a user
+/// module's do (sema `throws/any_calls.rs`, lowering's `any_threw.rs`), so the function's error
+/// reaches the caller.
+pub const ANY_CALL_MODULES: [&str; 1] = ["std/lang/this_fn"];
 
 /// The import specifier of table entry `name`: `std_specifier!(jsx)` is `"velt/jsx"`.
 #[macro_export]

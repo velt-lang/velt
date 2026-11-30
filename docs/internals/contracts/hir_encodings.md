@@ -740,6 +740,11 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   `Intrinsic::ModuleStateUsed()` (std only, additive, #2744): a constant `bool`, whether the
   program has module state (`Program::module_state`) or writes through `any` (a function's
   properties are module state), so that its tasks may take the module lock.
+  `Intrinsic::FrameAddress()` (std only, additive, #4040): a `usize`, an address in the calling
+  function's stack frame (in its caller's when inlined). Lowering takes a fresh local, stores 0
+  in it and casts its `AddrOf` to the result, so the local lives in memory in that frame; no
+  runtime call, and VIR has no new operation. std compares it with the thread's stack bounds
+  (std/lang/hooks/stack.velt) to stop deep walks before the stack runs out.
   `Intrinsic::MayAlias(value)` (std only, value borrowed and not evaluated): a constant `bool`,
   whether a value of that type borrowed by a call can be reached through another reference while
   the call runs (lowering counts the type or borrows values of it inside counted objects, so
@@ -801,13 +806,26 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   shared. Sema tests the mark before each write of such a type's field (an assignment, compound
   or logical assignment, `++`/`--`, and the writes `Object.assign`, `Object.defineProperty` and
   destructuring make): `if (IsFrozen(o)) frozenWriteError("f")` (`frozenDefineError` for a
-  definition), std/lang/hooks/frozen.velt, an ordinary throw of Node's `TypeError`.
+  definition), std/lang/hooks/frozen.velt, Node's `TypeError`. A call of one of that file's
+  functions from a user module's body is a runtime fault (q105): sema adds it to no throws set,
+  and lowering throws its `TypeError` to the innermost `catch` of the same function that takes
+  one, and anywhere else ends the process with Node's `Uncaught TypeError: …` report, as for a
+  call through `any` that holds no function (#1422).
   `Intrinsic::Freeze(value)` (additive, units codec tag 230; `(T) -> T`, the value moved):
   `Object.freeze(value)` of a freezable type's value, the value with its mark set.
   `Intrinsic::IsFrozen(value)` (additive, tag 231; `(borrow T) -> bool`, `T` an object type):
   the mark of a freezable type's value; `false` for another object type, none of whose values
   can be frozen. Sema answers `Object.isFrozen` of other values itself (a primitive is frozen, a
   value of a frozen literal's readonly type is frozen, other values are not).
+  Arrays (#3513): `Freeze` and `IsFrozen` also take an array (`T[]`). Lowering counts an array
+  type `Freeze` is given a value of (velt_vir `Boxing::frozen_arrays`, from the next lowering
+  pass on); its box carries `RC_FROZEN` as a freezable object does, with the same release and
+  uniqueness rules, and it is never in a lock set. `IsFrozen` of another array type is `false`.
+  In the freezable round, sema tests the mark before each write of an array type the program
+  freezes (an element store, `length =`, and `push`, `pop`, `shift`, `unshift`, `splice`,
+  `fill`, `copyWithin`, `sort`, `reverse`) and calls `frozenArrayWrite` / `frozenArrayFail`
+  (std/lang/hooks/frozen.velt), which throw the `TypeError` of the first write Node's algorithm
+  makes. No `Program` field: which array types are frozen is a lowering fact.
 - `FieldDef::private` (additive): the field is declared `private` (in the type or the base class
   that declares it; interface fields never are). `console.log` / `inspect` leave out private
   fields of zero size (std's `runtime` markers); other `private` fields show, as in Node; `#x`
@@ -1579,7 +1597,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   the interface value; lowering keeps its data pointer and takes the `any` table of the concrete
   type from the interface table. Into a union or literal type, `AnyTo` is applied per member behind
   a test (`AnyTypeof` for primitives, `PatKind::InstanceOf` for classes, `AnyStrictEq` for
-  literals), with `Intrinsic::Panic` (`TypeError`) when none passes. `console.log` and the format
+  literals), with `Intrinsic::Panic` (`TypeError`) when none passes. A union of interfaces sema
+  checks as a cast (`x as J | K`, `x as J | undefined`) is one `AnyTo` of the union: lowering
+  converts to the first interface member the object implements, and panics when none fits. `console.log` and the format
   glue print the value the table formats; a string at the top level prints without quotes.
 - Member reads and calls: `x.f` / `x["f"]` / `x[k]` with a `string` or
   `any` key is `AnyGet(x, key)`, `x[i]` with a number key `AnyIndex(x, i as f64)`, `x.m(a...)`
@@ -1603,7 +1623,21 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   5 `AnyGet (data, key, out) -> u8`, 6 `AnyIndex (data, f64, out) -> u8`, 7 `AnyCall (data, key,
   argv, argc, out) -> u8`, 8 `AnyApply (data, argv, argc, out) -> u8`, returning 0 (the result
   is in `*out`), 1 (not supported yet: a `TypeError` naming #924) or 2 (not a function). Without
-  them the tables have no member slots. The `AnyCall` slot of a string, an array, a number
+  them the tables have no member slots. A function called through `any` may throw: when the
+  program converts to `any` a value holding a function, method or accessor whose error type isn't
+  empty (in the value, its fields, elements, options or results, through generic instantiations
+  too; a standard library class counts only through its type arguments, not by its own
+  methods), `Program::any_calls_throw` is set and every `AnyCall` and `AnyApply` in a user module
+  throws `any` (sema counts it as a throw source of the enclosing `try` or function), except
+  outside a `try` with a `catch` in a closure whose function type allows no `any` error and in
+  the methods glue calls (`toString`, `toJSON`, `get message()`), where it is reported as
+  uncaught as in another program. A comparator of a typed array's `sort` or `toSorted` that
+  throws `any` through what it calls sorts through `sortDynamic` / `toSortedDynamic`
+  (std/prelude/sort.velt), found by a check of the program and applied by the next one. The call
+  slots then return 4 (the function threw; `*out` holds its error boxed as an `any`), which a
+  call in a user function throws as `throw` does and any other caller reports as uncaught. In
+  another program the slots run a throwing function so that its error ends the process with
+  Node's `Uncaught …` report. The `AnyCall` slot of a string, an array, a number
   or a boolean dispatches by name to the hook `anyStr_<name>(s, args)`,
   `anyArr_<name><T>(a, args)`, `anyNum_<name>(n, args)` and `anyBool_<name>(b, args)`
   (std/lang/hooks/any_methods.velt; the arguments packed into an `any[]`, the result an `any`),

@@ -1,0 +1,18 @@
+// A class method implementing an interface method with a written `throws` clause, calling
+// through `any`: nothing converted to `any` throws (a conversion to an interface is no
+// conversion to `any`), so it compiles and runs as before (#3916).
+// Node twin: any_call_iface_bound.mjs.
+const o: any = { f: (x: number): number => x + 1 };
+
+interface Src {
+  get(): number throws RangeError;
+}
+
+class S implements Src {
+  get(): number {
+    return o.f(1);
+  }
+}
+
+const s: Src = new S();
+console.log(s.get());

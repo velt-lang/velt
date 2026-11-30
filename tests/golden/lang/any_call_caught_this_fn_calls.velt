@@ -1,0 +1,33 @@
+// check: no leaks
+// The errors of functions that read `this` (a `ThisFn`) and of proxies of functions, through each
+// call of one held as an `any`, reach the caller's `catch` (#1938): plain, member, computed member,
+// optional, element, `call`, `bind`, a trap and a trapless proxy.
+// Node twin: any_call_caught_this_fn_calls.mjs.
+function tagged(this: any, x: any): any {
+  if (x === 2) {
+    throw new RangeError("tagged " + x);
+  }
+  return x + (this == null ? 1 : 2);
+}
+const t: any = tagged;
+console.log(t(1));
+try { t(2); } catch (e) { console.log("plain", `${e}`); }
+const o: any = { m: t, 0: t };
+console.log(o.m(1));
+try { o.m(2); } catch (e) { console.log("method", `${e}`); }
+const k: any = "m";
+console.log(o[k](1));
+try { o[k](2); } catch (e) { console.log("computed", `${e}`); }
+try { o.m?.(2); } catch (e) { console.log("optional", `${e}`); }
+try { t.call(null, 2); } catch (e) { console.log("call", `${e}`); }
+try { t.bind(null)(2); } catch (e) { console.log("bind", `${e}`); }
+const arr: any[] = [t];
+try { arr[0](2); } catch (e) { console.log("element", `${e}`); }
+const tt = (x: any): any => { if (x === 2) throw new RangeError("tt"); return x; };
+const p: any = new Proxy(tt, { apply(t: any, th: any, a: any[]): any { return t(a[0]); } });
+console.log(p(1));
+try { p(2); } catch (e) { console.log("proxy", `${e}`); }
+const po: any = { p };
+try { po.p(2); } catch (e) { console.log("proxy member", `${e}`); }
+const pp: any = new Proxy(tt, {});
+try { pp(2); } catch (e) { console.log("proxy plain", `${e}`); }

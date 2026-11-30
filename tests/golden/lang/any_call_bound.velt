@@ -1,0 +1,47 @@
+// A class method implementing an interface method with a written `throws` clause, calling what
+// calls through `any`, in a program that converts a throwing function to `any`: the method's own
+// error reaches the `catch` as the bound's type (#3916). The caught call at the end tells a program
+// whose calls through `any` throw from one checked again without them.
+// Node twin: any_call_bound.mjs.
+function check(x: number): number {
+  if (x < 0) {
+    throw new RangeError("neg " + x);
+  }
+  return x;
+}
+
+const table: any = { check, show: (): string => "shown" };
+
+function helper(x: number): number {
+  return table.check(x) as number;
+}
+
+function both(x: number): number {
+  if (x > 10) {
+    throw new RangeError("big " + x);
+  }
+  return helper(x);
+}
+
+interface Src {
+  get(x: number): number throws RangeError;
+}
+
+class S implements Src {
+  get(x: number): number {
+    return both(x);
+  }
+}
+
+const s: Src = new S();
+console.log(s.get(1));
+try {
+  s.get(11);
+} catch (e) {
+  console.log("bound", `${e}`);
+}
+try {
+  table.check(-1);
+} catch (e) {
+  console.log("caught", `${e}`);
+}

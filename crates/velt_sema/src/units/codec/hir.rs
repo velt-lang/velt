@@ -600,7 +600,8 @@ enums! {
         231 => IsFrozen,
         232 => AnyApplyThis,
         233 => RecordViewIn,
-        234 => FieldUnset,
+        234 => FrameAddress,
+        235 => FieldUnset,
     }
 }
 

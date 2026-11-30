@@ -67,7 +67,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Is class `d` declared in a function (not at its module's top level)?
-    fn declared_in_fn(&self, d: DefId) -> bool {
+    pub(super) fn declared_in_fn(&self, d: DefId) -> bool {
         self.cx.nested.iter().any(|n| n.item == Item::Def(d))
     }
 
@@ -257,7 +257,7 @@ impl FnCx<'_, '_> {
     }
 
     /// A read of class `d`'s object, made on first use (module docs).
-    fn class_object(&mut self, d: DefId, want: Want, span: Span) -> Option<hir::Expr> {
+    pub(super) fn class_object(&mut self, d: DefId, want: Want, span: Span) -> Option<hir::Expr> {
         let a = self.cx.adt(d).filter(|a| a.kind == AdtKind::Class)?;
         let (module, name, base) = (a.module, a.name.clone(), a.base);
         // Node prints a class's static fields and accessors after its name, which the class

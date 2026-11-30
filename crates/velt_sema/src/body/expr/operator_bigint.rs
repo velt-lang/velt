@@ -45,17 +45,11 @@ fn quotable(e: &ast::Expr) -> bool {
 impl FnCx<'_, '_> {
     /// Is `t` `velt/math`'s `BigInt`?
     pub(super) fn is_bigint(&self, t: TyId) -> bool {
-        match self.cx.ty.kind(t) {
-            TyKind::Adt(d, _) => self
-                .cx
-                .adt(*d)
-                .is_some_and(|a| a.qual_name == velt_common::std_item!(math_bigint, "BigInt")),
-            _ => false,
-        }
+        self.cx.is_bigint_ty(t)
     }
 
     /// Is `t` a number type or a number literal type?
-    fn is_number_ty(&self, t: TyId) -> bool {
+    pub(super) fn is_number_ty(&self, t: TyId) -> bool {
         match self.cx.ty.kind(t) {
             TyKind::Int(_) | TyKind::Float(_) => true,
             TyKind::Literal(v) => matches!(v, LitValue::Int(..) | LitValue::Float(..)),

@@ -217,6 +217,12 @@ comment. velt/ffi's unsafe functions are the public surface ([c-ffi.md](c-ffi.md
   numbers and `bool`, which sema checks). `exportedAddress(f)` is the address of a function
   decorated `@export("c_name")`, for a C API that takes a function pointer (`pthread_create`'s
   start routine, a callback).
+- `frameAddress()` (std/lang/intrinsics/stack.velt) is an address in the calling function's
+  stack frame: lowering takes the address of a fresh local (`crates/velt_vir/src/lower/slot.rs`
+  `frame_address`), so neither VIR nor the backends know it. std compares it with the bounds of
+  the thread's stack, read from the OS (`#stack-bounds`), so the walks that call a program's
+  code at each level of a value (`JSON.stringify`'s replacer and `toJSON`, `JSON.parse`'s
+  reviver) throw Node's `RangeError` before the stack runs out (std/lang/hooks/stack.velt).
 
 ## Compilation
 

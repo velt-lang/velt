@@ -1,0 +1,58 @@
+// velt/lang/hooks (internal): `#stack-bounds` on Linux: the lowest address of this thread's stack,
+// from its attributes (`pthread_getattr_np`: for a thread the size it was created with). The main
+// thread's stack grows down to its `RLIMIT_STACK`: its attributes have that size in glibc, but in
+// musl the size it has grown to so far, so the limit is taken from the top of the stack here.
+
+import { Ptr } from "velt/ffi/ptr";
+import { addressLoad } from "velt/lang/intrinsics";
+import * as m from "./mem_raw";
+
+/** Room for a `pthread_attr_t` (56 or 64 bytes), then the stack's address and size, and a limit. */
+const ATTR: usize = 128;
+
+const RLIMIT_STACK: i32 = 3;
+/** The most of the main thread's stack that is used, whatever its limit (none: `RLIM_INFINITY`). */
+const MAIN_STACK: u64 = 1073741824;
+
+// `pthread_t` is an `unsigned long` in glibc; the attributes and the out values are passed as
+// pointers into one block (`Ptr`s, as in std's other declaration of `pthread_attr_destroy`,
+// thread_posix.velt: one C symbol has one signature in a program).
+declare c("c") function pthread_self(): u64;
+declare c("c") function pthread_getattr_np(thread: u64, attr: Ptr<u8> | null): i32;
+declare c("c") function pthread_attr_getstack(
+  attr: Ptr<u8> | null,
+  addr: Ptr<u8> | null,
+  size: Ptr<u8> | null,
+): i32;
+declare c("c") function pthread_attr_destroy$stack(attr: Ptr<u8> | null): i32;
+declare c("c") function getpid$stack(): i32;
+declare c("c") function gettid(): i32;
+declare c("c") function getrlimit(resource: i32, limit: Ptr<u8> | null): i32;
+
+/** Whether this platform says where a thread's stack ends. */
+export const STACK_BOUNDS: bool = true;
+
+/** The lowest address of this thread's stack; 0 when not known. */
+export function stackLowest(): usize {
+  const a = m.lastingZeroed(ATTR + 32);
+  let low: usize = 0;
+  // SAFETY: `a` is zeroed memory larger than a `pthread_attr_t`, followed by two words for
+  // `pthread_attr_getstack`'s results and two for `getrlimit`'s; the attributes are destroyed once
+  // initialized.
+  unsafe {
+    if (pthread_getattr_np(pthread_self(), m.ptr(a)) === 0) {
+      if (pthread_attr_getstack(m.ptr(a), m.ptr(a + ATTR), m.ptr(a + ATTR + 8)) === 0) {
+        low = addressLoad<usize>(a + ATTR);
+        if (gettid() === getpid$stack() && getrlimit(RLIMIT_STACK, m.ptr(a + ATTR + 16)) === 0) {
+          const top = low + addressLoad<usize>(a + ATTR + 8);
+          const limit = addressLoad<u64>(a + ATTR + 16);
+          // An endless `toJSON` ends without a limit too.
+          low = top - ((limit < MAIN_STACK ? limit : MAIN_STACK) as usize);
+        }
+      }
+      pthread_attr_destroy$stack(m.ptr(a));
+    }
+  }
+  m.lastingRelease(a);
+  return low;
+}

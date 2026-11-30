@@ -1,18 +1,14 @@
 // The forms of a write to a frozen object, each as Node runs it (#2623): the value is evaluated
 // before the write throws, a write adding an absent optional field throws "Cannot add
 // property", and `Object.defineProperty` with the value a field already has (SameValue) keeps it.
+// Each `try` is in the function of its write: a caller's `try` doesn't catch it.
 interface Opts {
   x: number;
   s?: string;
 }
 
-function attempt(what: string, write: () => void): void {
-  try {
-    write();
-    console.log(what, "ok");
-  } catch (e) {
-    console.log(what, e instanceof TypeError, (e as Error).message);
-  }
+function report(what: string, e: unknown): void {
+  console.log(what, e instanceof TypeError, (e as Error).message);
 }
 
 function rhs(n: number): number {
@@ -24,45 +20,78 @@ const a: Opts = { x: 2 };
 const open: Opts = { x: 1, s: "s" };
 open.x = 3;
 Object.freeze(a);
-attempt("assign", () => {
+try {
   a.x = rhs(5);
-});
-attempt("compound", () => {
+  console.log("assign", "ok");
+} catch (e) {
+  report("assign", e);
+}
+try {
   a.x += rhs(6);
-});
-attempt("add", () => {
+  console.log("compound", "ok");
+} catch (e) {
+  report("compound", e);
+}
+try {
   a.s = "z";
-});
-attempt("add logical", () => {
+  console.log("add", "ok");
+} catch (e) {
+  report("add", e);
+}
+try {
   a.s ??= "q";
-});
-attempt("define same", () => {
+  console.log("add logical", "ok");
+} catch (e) {
+  report("add logical", e);
+}
+try {
   Object.defineProperty(a, "x", { value: 2 });
-});
-attempt("define other", () => {
+  console.log("define same", "ok");
+} catch (e) {
+  report("define same", e);
+}
+try {
   Object.defineProperty(a, "x", { value: rhs(3) });
-});
-attempt("define add", () => {
+  console.log("define other", "ok");
+} catch (e) {
+  report("define other", e);
+}
+try {
   Object.defineProperty(a, "s", { value: "z" });
-});
+  console.log("define add", "ok");
+} catch (e) {
+  report("define add", e);
+}
 console.log(a.x, a.s, Object.isFrozen(a));
 
 const b: Opts = { x: NaN, s: "t" };
 const z: Opts = { x: 0 };
 Object.freeze(b);
 Object.freeze(z);
-attempt("define NaN", () => {
+try {
   Object.defineProperty(b, "x", { value: NaN });
-});
-attempt("define present", () => {
+  console.log("define NaN", "ok");
+} catch (e) {
+  report("define NaN", e);
+}
+try {
   Object.defineProperty(b, "s", { value: "t" });
-});
-attempt("define -0", () => {
+  console.log("define present", "ok");
+} catch (e) {
+  report("define present", e);
+}
+try {
   Object.defineProperty(z, "x", { value: -0 });
-});
-attempt("write present", () => {
+  console.log("define -0", "ok");
+} catch (e) {
+  report("define -0", e);
+}
+try {
   b.s = "u";
-});
+  console.log("write present", "ok");
+} catch (e) {
+  report("write present", e);
+}
 Object.defineProperty(open, "x", { value: 4 });
 open.s = undefined;
 console.log(open.x, open.s, b.s);
