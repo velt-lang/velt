@@ -10,6 +10,7 @@ use velt_sema::hir::{self, DefId, FloatTy, TyId, TyKind};
 
 use super::any_member::ST_OK;
 use super::glue::Glue;
+use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::kinds::ThunkKind;
 use super::operand::proj;
 use super::rt::Rt;
@@ -191,9 +192,9 @@ impl FnLower<'_, '_> {
     /// other key goes on in the current block.
     pub(super) fn fn_own_get(&mut self, data: vir::Local, key: vir::Local, out: &Place, ty: TyId) {
         // A class object: one closure type for every class, whose code says nothing of the
-        // class, so `name` and `length` stop as before (#924).
-        if self.class_object_tag(ty).is_some() {
-            return;
+        // class; its `name` is read from the text it prints, its `length` stops as before (#924).
+        if let Some(tag) = self.class_object_tag(ty) {
+            return self.class_object_name(data, key, out, ty, tag);
         }
         let vp = self.any_value_place(data, ty);
         let next = self.on_key(key, "length");
@@ -206,6 +207,50 @@ impl FnLower<'_, '_> {
         let s = self.fn_name_of(Operand::Copy(proj(&vp, Proj::Field(0))));
         let st = self.cx.str_ty();
         self.any_box_into(s, st, out);
+        self.ret_status(ST_OK);
+        self.switch_to(next);
+    }
+
+    /// `name` of the class object in `data` (of type `ty`, tag `tag`: `class_object_tag`), as
+    /// Node gives it: `Number` for the `Number` kind's; otherwise from the text the hook
+    /// `classObject` (or `classObjectStatics`) keeps, its closure's first capture (`format.rs`).
+    fn class_object_name(
+        &mut self,
+        data: vir::Local,
+        key: vir::Local,
+        out: &Place,
+        ty: TyId,
+        tag: TyId,
+    ) {
+        let maker = match self.cx.kind(tag) {
+            TyKind::Float(_) => None,
+            TyKind::Bool => Some(velt_common::std_hook!(class_object_statics)),
+            _ => Some(velt_common::std_hook!(class_object)),
+        };
+        let def = match maker {
+            Some(m) => match self.prelude_closure(m) {
+                Some(d) => Some(d),
+                None => return,
+            },
+            None => None,
+        };
+        let next = self.on_key(key, "name");
+        let st = self.cx.str_ty();
+        let name = match def {
+            None => self.str_lit("Number"),
+            Some(def) => {
+                let vp = self.any_value_place(data, ty);
+                let ea = self.cx.env_agg(def, &[]);
+                let env = proj(&vp, Proj::Field(1));
+                let first = self.cx.env_header(def);
+                let printed = proj(&proj(&env, Proj::Deref(Ty::Agg(ea))), Proj::Field(first));
+                let printed = ty::Str::arg(self.addr(printed));
+                hooks::class_object_name(self, Construct::Dynamic, printed)
+                    .emit(self)
+                    .op()
+            }
+        };
+        self.any_box_into(name, st, out);
         self.ret_status(ST_OK);
         self.switch_to(next);
     }
