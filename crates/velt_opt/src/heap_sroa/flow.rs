@@ -27,7 +27,7 @@ use crate::visit::{rvalue_operands, stmt_operands, successors, term_operands};
 const BATCH: usize = 64;
 
 /// What a statement does to one web local (by its dense index).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) enum Event {
     /// Reads the object (a field, or a pointer stored in it).
     Read(usize),
