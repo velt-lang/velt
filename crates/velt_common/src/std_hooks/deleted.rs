@@ -211,4 +211,7 @@ pub const DELETED: &[&str] = &[
     // (std/lang/string/case_wide.velt over generated tables).
     "velt_rt_str_to_upper",
     "velt_rt_str_to_lower",
+    // #2196: the end of a panic (std/lang/hooks/panic.velt `panicExit`); the runtime's own
+    // failures end the same way from Rust.
+    "velt_rt_panic",
 ];
