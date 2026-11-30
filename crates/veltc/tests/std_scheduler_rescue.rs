@@ -155,8 +155,9 @@ fn rescue_count(err: &str, name: &str) -> Option<u64> {
         .ok()
 }
 
-/// Checks run `r` of `what`: exit 0, stdout `want`, a rescue, and (with the debug runtime, which
-/// counts) every block freed but `unfreed` at most.
+/// Checks run `r` of `what`: exit 0, stdout `want`, a rescue, worker 0 never taken for stalled in
+/// no poll (`idle-stalled`), and (with the debug runtime, which counts) every block freed but
+/// `unfreed` at most.
 fn check(r: &Run, what: &str, want: &str, unfreed: u64) {
     assert_ne!(
         r.code,
@@ -177,6 +178,14 @@ fn check(r: &Run, what: &str, want: &str, unfreed: u64) {
         rescues.is_some_and(|n| n > 0),
         "{what}: no rescue ({:?}), stderr: {}",
         rescues,
+        r.err
+    );
+    // Awake in no poll, worker 0 relaxes before its next poll: the monitor never takes it for
+    // stalled then (#3134; sched_relax.velt `stuck`), however long the OS leaves its thread.
+    assert_eq!(
+        rescue_count(&r.err, "idle-stalled"),
+        Some(0),
+        "{what}: the monitor took worker 0, in no poll, for stalled; stderr: {}",
         r.err
     );
     let Some(stats) = r.err.lines().rev().find(|l| l.starts_with("rc stats:")) else {
@@ -599,9 +608,11 @@ fn worker_0s_lines_keep_their_order_while_it_turns_shared_and_lazy_again_with_sl
 /// worker 0 held for 50 ms each time it wakes from its park ([`WAKE_HOLD`]). Woken by another
 /// thread (the carry of `main`'s sleep, the spares' hand-on) or its own timer, it was taken for
 /// stalled two ticks later, though it ran no poll, and the monitor took its requests to the spares
-/// to retire and to worker 0 to relax back (sched_relax.velt `calm` and `stuck`, #3134). Every
-/// pause waits for worker 0 to relax, so a scheduler that takes those requests back from a worker
-/// 0 that only woke never ends its first pause: the run hangs.
+/// to retire and to worker 0 to relax back (sched_relax.velt `calm` and `stuck`, #3134). The
+/// monitor counts each such decision taken while worker 0 ran no poll (`idle-stalled`, which
+/// `check` asks to be 0), so the hold's wakes make one in every run that takes a woken worker 0
+/// for stalled; and every pause waits for worker 0 to relax, so one that takes the request to
+/// relax back each time never ends its first pause.
 #[test]
 fn worker_0_woken_but_not_run_yet_counts_as_calm() {
     flip_rounds(&flip_output("sleep(40)"), 5, &[WAKE_HOLD]);
