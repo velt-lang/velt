@@ -34,7 +34,6 @@ use super::boxing::Boxing;
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cint, unit, Cx, FnLower, Work};
 use crate::vir::{BinOp, BlockId, Callee, Const, Operand, Place, Proj, Rvalue, Ty};
 
