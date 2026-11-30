@@ -39,6 +39,7 @@ import * as ls from "./sched_share_listed";
 import * as wt from "./sched_share_wait";
 import * as dr from "./sched_share_drive";
 import * as t from "./sched_task";
+import * as tr from "./sched_node_transfer";
 import * as lt from "./sched_task_lost";
 
 /** The clones of join `j`'s records, which may wake it: its references but its own. */
@@ -336,7 +337,7 @@ function ranKid(n: usize): bool {
     return true;
   }
   const vt = m.ld(w) - t.main();
-  return vt === t.E_ALL_VT || vt === t.E_NODE_VT;
+  return vt === t.E_ALL_VT || vt === t.E_NODE_VT || (vt === t.E_VT && (fl & tr.HANDED_OVER) !== 0);
 }
 
 /**
@@ -377,6 +378,11 @@ function after(n: usize): void {
   if (w === 0) {
     // Nobody awaits it: only its owner's poll can run it (sched_node_lost.velt `lone`, #4068).
     lost.lone(m.ld(n + nd.N_TASK), n);
+    return;
+  }
+  if (m.ld(w) === t.main() + t.E_VT && (fl & tr.HANDED_OVER) !== 0) {
+    // Handed to another task, whose root awaits it (sched_node_lost.velt `awayIdle`, #4108).
+    lost.awayIdle(m.ld(n + nd.N_TASK), n);
     return;
   }
   if (m.ld(w) === t.main() + t.E_NODE_VT) {

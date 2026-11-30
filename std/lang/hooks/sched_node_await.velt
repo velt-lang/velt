@@ -46,8 +46,58 @@ export function awaitNode(n: usize, cx: usize): u32 {
   if (m.load(n + nd.N_REFS) === 2) {
     // No waker of it left: a join it is a child of may be one nothing can wake.
     jd.awaits(n, cw);
+    const r = awaitWith(n, cw);
+    awaitedIdle(n, cw);
+    return r;
   }
   return awaitWith(n, cw);
+}
+
+/**
+ * Started node `n`, with no waker of it left (its owner's and its task's references only), was
+ * just awaited with waker `cw` (`awaitNode`). When `cw` is the root waker of another task (the
+ * promise was handed to it, #4108), the node never settles and that waker would never wake its
+ * task, but would keep it from being found parked for ever: it is taken back with a swap (the
+ * node's own task may take it with one too; the second gets 0) and dropped. That task's park
+ * then drops the promise, and the drop hands the node back to its task to give up
+ * (sched_node_lost.velt `droppedAway`). Not a node running, woken, yielding or catching, nor one
+ * that finished meanwhile.
+ */
+@noInline
+function awaitedIdle(n: usize, cw: usize): void {
+  if (m.ld(cw) !== t.main() + t.E_VT || cw === m.ld(n + nd.N_TASK)) {
+    return;
+  }
+  const busy = nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nd.CATCHES | nd.PANICKED;
+  if (
+    (m.load32(n + nd.N_FLAGS) & (nd.STARTED | busy)) !== nd.STARTED || m.load(n + nd.N_REFS) !== 2
+  ) {
+    return;
+  }
+  const w = m.swap(n + N_AWAITER, 0);
+  if (w === 0) {
+    return;
+  }
+  m.wakerDrop(w);
+  const e = t.here();
+  if (e !== 0 && m.ld(e + t.E_CURRENT) === cw) {
+    awaitsAway(cw);
+  }
+}
+
+/**
+ * Task `k`, on its thread, gave its root's waker back in `awaitedIdle`: nothing but that promise
+ * could wake it, so its park may find it with no promise listed (sched_task.velt `AWAITS_AWAY`).
+ * Its list starts empty as a first listed promise starts it (sched_task_lost.velt `listRare`).
+ */
+@noInline
+function awaitsAway(k: usize): void {
+  if (!t.has(k, t.LOST)) {
+    m.st(k + t.T_LISTED, 0);
+    m.st(k + t.T_LOST, 0);
+    t.flags(k, wk.counting() ? t.LOST | t.LINKED : t.LOST, 0);
+  }
+  t.flags(k, t.AWAITS_AWAY | t.LOCALS, 0);
 }
 
 /**
