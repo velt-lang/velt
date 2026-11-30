@@ -249,6 +249,8 @@ pub(crate) struct Ctx<'m> {
     /// lowering counts them from its first pass (`hir::Program::counted_objects`).
     pub counted_objects: Vec<TyId>,
     pub assigned_objects: FxHashSet<DefId>, // `hir::Program::assigned_objects` (finalize.rs)
+    pub weak_crossed: FxHashSet<DefId>,     // `hir::Program::weak_crossed` (known_weak.rs)
+    pub crossing_seen: FxHashSet<TyId>,     // the types `Ctx::note_crossing` walked
     pub changes_held: FxHashSet<DefId>,     // `hir::Program::changes_held` (local_async/record.rs)
     pub glue_bodies: FxHashSet<DefId>,      // `hir::Program::glue_bodies` (body/expr/object_own.rs)
     pub replaced_unions: FxHashSet<DefId>,  // union defs readonly erasure replaced (union_layouts)
@@ -664,6 +666,8 @@ impl<'m> Ctx<'m> {
             canon_errors: FxHashMap::default(),
             counted_objects: Vec::new(),
             assigned_objects: FxHashSet::default(),
+            weak_crossed: FxHashSet::default(),
+            crossing_seen: FxHashSet::default(),
             changes_held: FxHashSet::default(),
             glue_bodies: FxHashSet::default(),
             replaced_unions: FxHashSet::default(),

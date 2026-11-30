@@ -413,7 +413,7 @@ button.onClick(() => self?.refresh());
 
 A `velt_lint` rule, `perf/cycle-capable`, at the `hint` level (implemented), reports each cyclic
 component of the ownership graph once, naming the program's classes in it (never std's), at the
-field or capture of the package that closes a cycle, with a note on breaking it with `weak`.
+field or capture of the package that closes a cycle, with a fix-it to `weak` on a back reference.
 A finding marks a type the collector will trace at its collections; until the collector is built
 it is a leak, since counting alone frees no cycle. It is a lint rather than a sema warning so that
 `// velt-allow(perf/cycle-capable): reason` acknowledges an intended cycle.
@@ -434,14 +434,38 @@ it is a leak, since counting alone frees no cycle. It is a lint rather than a se
   reactions, a std server and the closure that closes it, a std map holding a closure that reads
   it) is not the package's to fix, even where a closure of the package captures one of its
   values: only with `--deps`, in the dependency, as a note; never in std.
-- **Placement.** Of the reported edges of a component, the first capture, else the first field,
-  else the declaration of a class in the component; for the package's own component, a place in
-  the package before one in a dependency, with `--deps` too.
-- **No fix-it yet.** The finding's note says how a back reference breaks the cycle (a `weak T |
-  null` field, a closure's `weak` local). Which field is a back reference the types alone do not
-  tell (a trie's `param` and a tree's `parent` have the same shape), so `weak` is not offered
-  where it could free what the program still reads. Once a tree's `parent` is `weak`, `children`
-  still closes a cycle (a node may be among its own children) and is reported.
+- **Placement.** Of the reported edges of a component, the first back link (below, with or
+  without its fix), else the first capture, else the first other field, else the declaration of a
+  class in the component; for the package's own component, a place in the package before one in
+  a dependency, with `--deps` too.
+- **The fix.** `weak` goes on a field `D.f` only when it is a *back link*, shown by the program
+  (`velt_sema::back_links`, read only when the lint asks):
+  - its type is `C | null` for a class `C` that holds `D` through another field of the same
+    component (an array, a map's values or a set of `D`; std's `Map` and `Set` are classes of
+    the graph, by their value and member arguments), and `D` has no other strong field of that
+    type (a sibling `next` beside `parent`: which one points back, the types do not tell);
+  - every write `x.f = y` of a value other than `null` is paired, in the same function, with `y`
+    putting `x` into its holding field (`y.children.push(x)`, `y.items.set(k, x)`,
+    `y.members.add(x)`, `y.kids[i] = x`), and there is such a write. A write of anything else (`n.f
+    = n.f ?? new D()`, `p.sub = new D()`, `x.f ??= y`), or one in another function than the
+    holding, makes the field no back link: it may be the only strong reference to its target (a
+    trie's `param`, a nested document, a list's `next`, an owner's `pet`), and a `weak` one would
+    free what the program still reads. Such a field gets no fix and no note about one.
+
+  A back link still gets no fix, and a note saying why, where `weak` would not check as the
+  program stands: a test narrows a read of it (`if (this.parent !== null) this.parent.path()`: a
+  `weak` field's reads are not narrowed), it is destructured (not implemented for a `weak` field
+  yet), or a value of its class (or of a subclass, also behind an interface or base-class value)
+  goes to another task, into a lock or into a copy (`hir::Program::weak_crossed`, which the
+  thread and copy checks fill as they check those crossings). These are facts of the checked
+  program: no second check runs. `--fix` checks the program again after applying fixes, as for
+  every lint, and undoes one after which it does not check.
+
+  The fix is offered only where `weak` goes before the type as written: `C | null` with `C` the
+  class's name or an alias of it, not an alias of the union (`type Link = C | null`), `(C |
+  null)`, `null | C` or `C | undefined`; and the field is neither optional nor out of line. The
+  `review` fix inserts `weak ` before the type. Once a tree's `parent` is `weak`, `children` still
+  closes a cycle (a node may be among its own children) and is reported without a fix.
 - Only counted types are cycle-capable: objects that are never shared form no cycle, and the rule
   says nothing about them. Nor does it report a cycle through dynamic values only
   (`m.set("self", m)` on a `Map<string, any>`, `arr.push(arr)` on an `any[]`): there is no class

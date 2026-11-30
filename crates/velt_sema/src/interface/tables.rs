@@ -20,6 +20,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         assigned_objects,       // "declarations" (a flag sema infers from every body)
         freezable,              // "declarations" (with `assigned_objects`)
         changes_held: _,        // Per function (`Hashing::function`).
+        weak_crossed: _,        // The lint's, read by no lowering.
         glue_bodies: _,         // Bodies, which summaries leave to the per-function hashes.
         null_proto_records,     // "flags"
         record_fills,           // "flags"
