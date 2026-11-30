@@ -34,7 +34,21 @@ const CAUGHT: &str = "<default error>";
 /// defaults placed for it may throw (`srcs`).
 pub(crate) struct Guard {
     pre: Vec<hir::Stmt>,
+    /// Statements that place the defaults, run in the `try` before the call (a fill entry's:
+    /// `virtual_defaults.rs`).
+    inside: Vec<hir::Stmt>,
     srcs: Vec<ThrowSrc>,
+}
+
+impl Guard {
+    /// The guard of a call whose defaults `inside` places, which may throw `srcs`.
+    pub(crate) fn placing(inside: Vec<hir::Stmt>, srcs: Vec<ThrowSrc>) -> Self {
+        Guard {
+            pre: vec![],
+            inside,
+            srcs,
+        }
+    }
 }
 
 impl FnCx<'_, '_> {
@@ -135,7 +149,11 @@ impl FnCx<'_, '_> {
     /// what they throw, gathered in the frame `check_call` pushed for them.
     pub(super) fn default_guard(&mut self, pre: Vec<hir::Stmt>) -> Guard {
         let srcs = self.f.tries.pop().expect("ICE: async default frame");
-        Guard { pre, srcs }
+        Guard {
+            pre,
+            inside: vec![],
+            srcs,
+        }
     }
 
     /// The type `fty` of `f.bind(…)`'s forwarder, which calls the async function `f` names
@@ -208,11 +226,17 @@ impl FnCx<'_, '_> {
     /// The call `call` of an async function with its guard: the defaults' errors reject the
     /// promise it returns (see the module's documentation).
     pub(super) fn guarded_call(&mut self, call: hir::Expr, guard: Option<Guard>) -> hir::Expr {
-        let Some(Guard { mut pre, srcs }) = guard else {
+        let Some(Guard {
+            mut pre,
+            inside,
+            srcs,
+        }) = guard
+        else {
             return call;
         };
         let span = call.span;
         let TyKind::Promise(value, err) = *self.cx.ty.kind(call.ty) else {
+            pre.extend(inside);
             // Not a promise (an error placeholder): the defaults throw where the call is.
             srcs.into_iter().for_each(|s| self.throw_src(s));
             return self.with_pre(pre, call);
@@ -220,7 +244,8 @@ impl FnCx<'_, '_> {
         if srcs.is_empty() || self.awaited_call == Some(span) {
             // Awaited where it is made: the defaults throw at the `await` (`await_expr`).
             srcs.into_iter().for_each(|s| self.throw_src(s));
-            if !pre.is_empty() {
+            pre.extend(inside);
+            if !pre.is_empty() && self.awaited_call == Some(span) {
                 self.split_await = Some(span);
             }
             return self.with_pre(pre, call);
@@ -242,7 +267,8 @@ impl FnCx<'_, '_> {
             span,
         ));
         let call = self.coerce(call, pty);
-        let body = vec![self.assign_to(res, pty, call, span)];
+        let mut body = inside;
+        body.push(self.assign_to(res, pty, call, span));
         self.push_scope();
         let name = ast::Ident {
             name: CAUGHT.into(),
