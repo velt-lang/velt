@@ -64,8 +64,13 @@ fn whole(p: u32, agg: AggId) -> Place {
 
 /// `f`'s IR with the lanes on and off.
 fn ir(p: &Program) -> (String, String) {
+    ir_for(p, TRIPLE, None)
+}
+
+/// `f`'s IR for `triple` and `cpu` with the lanes on and off.
+fn ir_for(p: &Program, triple: &str, cpu: Option<&str>) -> (String, String) {
     let f = |lanes| {
-        let all = emit_ir_lanes(p, TRIPLE, lanes).expect("emit_ir");
+        let all = emit_ir_lanes(p, triple, cpu, lanes).expect("emit_ir");
         let start = all.find("@\"f\"(").expect("f");
         let end = start + all[start..].find("\n}\n").expect("end of f");
         all[start..end].to_string()
@@ -111,14 +116,28 @@ fn vec3_add_is_one_vector_add() {
     assert_eq!(off.matches("fadd double").count(), 3, "{off}");
 }
 
+/// Eight lanes are vector registers' worth of chunks: four `<2 x double>` on arm64 and x86-64
+/// without AVX, two `<4 x double>` with AVX, never one `<8 x double>` that LLVM would move as
+/// a group of registers.
 #[test]
-fn eight_lanes_are_one_vector_mul() {
+fn eight_lanes_are_register_wide_chunks() {
     let p = program(|fb, b, a| lanewise(fb, b, a.lanes8, 8, BinOp::Mul));
-    let (on, off) = ir(&p);
-    assert!(on.contains("fmul <8 x double>"), "{on}");
-    assert!(on.contains("load <8 x double>"), "{on}");
-    assert!(on.contains("store <8 x double>"), "{on}");
-    assert_eq!(off.matches("fmul double").count(), 8, "{off}");
+    let x86 = "x86_64-unknown-linux-gnu";
+    for (triple, cpu, k, n) in [
+        (TRIPLE, None, 2, 4),
+        (x86, Some("x86-64-v2"), 2, 4),
+        (x86, Some("x86-64-v3"), 4, 2),
+    ] {
+        let (on, off) = ir_for(&p, triple, cpu);
+        let mul = format!("fmul <{k} x double>");
+        assert_eq!(on.matches(&mul).count(), n, "{triple} {cpu:?}: {mul}\n{on}");
+        for op in ["load", "store"] {
+            let chunk = format!("{op} <{k} x double>");
+            assert!(on.contains(&chunk), "{triple} {cpu:?}: {chunk}\n{on}");
+        }
+        assert!(!on.contains("<8 x double>"), "{on}");
+        assert_eq!(off.matches("fmul double").count(), 8, "{off}");
+    }
 }
 
 /// `p.k + 1 = p.k * 2` for k = 0, 1, 2, the reads a whole `Vec3` at `p` and the writes the

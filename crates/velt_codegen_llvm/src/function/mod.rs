@@ -106,6 +106,8 @@ struct Emitter<'a> {
     half_native: crate::half::HalfNative,
     /// The CPU features the code may use without checking (`Target::cpu_features`, `--cpu`).
     cpu_features: u32,
+    /// The largest chunk of a lane slot in bytes (`Target::vector_bytes`).
+    vector_bytes: u32,
     /// The program's array header aggregate (tbaa.rs).
     array: Option<vir::AggId>,
     /// The aggregate string bytes are read through (tbaa.rs).
@@ -188,6 +190,7 @@ pub(crate) fn emit_function(
         simd_caps: target.simd_caps(),
         half_native: target.half_native(),
         cpu_features: target.cpu_features,
+        vector_bytes: target.vector_bytes(),
         array,
         text: crate::tbaa::text_agg(program),
         objects: crate::tbaa::object_aggs(program),

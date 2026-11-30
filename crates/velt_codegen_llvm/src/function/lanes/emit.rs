@@ -2,6 +2,9 @@
 //!
 //! A vector of a lane count that is not a power of two is a few power-of-two chunks, largest
 //! first, in registers as in memory ([`chunks`]): a `Vec3` is a `<2 x double>` and a `double`.
+//! No chunk is wider than a vector register (`Target::vector_bytes`): an `F64x8` is four
+//! `<2 x double>` on arm64 and x86-64 without AVX, where one `<8 x double>` made LLVM copy
+//! register groups around (x86-64's 16 xmm registers ran out).
 //! Each chunk is one whole register on arm64 and x86-64, and a lone last lane is a plain
 //! scalar, which a callee-saved register keeps across a call (only the low 64 bits of arm64's
 //! vector registers are callee-saved). As one `<3 x double>` or a padded `<4 x double>`, LLVM
@@ -18,13 +21,13 @@ use crate::tbaa::Access;
 use crate::types::scalar_type;
 use crate::CodegenResult;
 
-/// The chunks of `width` lanes: power-of-two lane counts, largest first, as (first lane,
-/// lane count).
-pub(super) fn chunks(width: usize) -> Vec<(usize, usize)> {
+/// The chunks of `width` lanes: power-of-two lane counts of at most `max` (a power of two),
+/// largest first, as (first lane, lane count).
+pub(super) fn chunks(width: usize, max: usize) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut lane = 0;
     while lane < width {
-        let k = 1 << (usize::BITS - 1 - (width - lane).leading_zeros());
+        let k = (1 << (usize::BITS - 1 - (width - lane).leading_zeros())).min(max);
         out.push((lane, k));
         lane += k;
     }
@@ -40,6 +43,12 @@ fn chunk_type(k: usize, t: &str) -> String {
 }
 
 impl Emitter<'_> {
+    /// The chunks of `run`'s lanes, each at most a vector register.
+    fn chunks(&self, run: &Run) -> Vec<(usize, usize)> {
+        let lane = run.ty.scalar_size().unwrap_or(8);
+        chunks(run.width, (self.vector_bytes / lane).max(1) as usize)
+    }
+
     /// The allocas of the slots (entry block).
     pub(in crate::function) fn slot_allocas(&mut self) {
         for (s, &(ty, n)) in self.slots.list.clone().iter().enumerate() {
@@ -52,7 +61,7 @@ impl Emitter<'_> {
     /// All lanes of `run` at once, chunk by chunk: operands, the operation, the result's store.
     pub(in crate::function) fn lane_run(&mut self, run: &Run) -> CodegenResult<()> {
         let t = scalar_type(run.ty);
-        let parts = chunks(run.width);
+        let parts = self.chunks(run);
         let mut vals = Vec::with_capacity(run.args.len());
         for a in &run.args {
             vals.push(self.vector_value(a, run)?);
@@ -96,7 +105,7 @@ impl Emitter<'_> {
     /// The chunks of an operand vector.
     fn vector_value(&mut self, v: &Vector, run: &Run) -> CodegenResult<Vec<String>> {
         let t = scalar_type(run.ty);
-        let parts = chunks(run.width);
+        let parts = self.chunks(run);
         let mut out = Vec::with_capacity(parts.len());
         match v {
             Vector::Slot(_) | Vector::Mem(_) => {
@@ -145,7 +154,7 @@ impl Emitter<'_> {
     fn store_vector(&mut self, dest: &Vector, run: &Run, vals: &[String]) -> CodegenResult<()> {
         let t = scalar_type(run.ty);
         let (ptr, align, tag) = self.vector_address(dest, run.ty)?;
-        for ((lane, k), v) in chunks(run.width).into_iter().zip(vals) {
+        for ((lane, k), v) in self.chunks(run).into_iter().zip(vals) {
             let (at, a) = self.lane_address(&ptr, align, run.ty, lane);
             let ct = chunk_type(k, t);
             self.line(format!("store {ct} {v}, ptr {at}, align {a}{tag}"));

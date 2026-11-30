@@ -1,6 +1,7 @@
 //! Math on structs of floats reaches LLVM as vector operations (#4167): the release IR of
 //! `Vec3.add` is one `fadd` of a `<2 x double>` (and one of the third lane), and of an
-//! eight-lane struct's `mul` one `fmul <8 x double>`, so the vector code no longer depends on
+//! eight-lane struct's `mul` register-wide `fmul`s of `<2 x double>` (`<4 x double>` with AVX),
+//! so the vector code no longer depends on
 //! LLVM's SLP vectorizer finding it (velt_codegen_llvm `function::lanes`).
 
 mod no_window;
@@ -96,7 +97,7 @@ fn vec3_add_is_a_vector_add() {
 fn eight_lane_mul_is_a_vector_mul() {
     let ir = release_ir(LANES8);
     assert!(
-        ir.contains("fmul <8 x double>"),
+        ir.contains("fmul <2 x double>") || ir.contains("fmul <4 x double>"),
         "no vector multiply in\n{ir}"
     );
 }
