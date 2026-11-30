@@ -8,7 +8,8 @@
 // Lowering reaches this module through hooks (velt_common `std_hooks.rs`): the custom inspect
 // pieces it reports (`inspectAtom` and the rest, kept in inspect_layout_atoms.velt) and, through
 // inspect_layout.velt, `inspectLayoutText`. Its hooks take and return only strings and numbers, so
-// it is a prebuilt module, compiled once with the layout, its state in inspect_layout_atoms.velt.
+// it is a prebuilt module, compiled once with the layout, its state in inspect_layout_atoms.velt
+// and inspect_layout_cache.velt (the layout kept between values, #3986).
 
 import {
   atomPush,
@@ -17,6 +18,7 @@ import {
   atomsSave,
   atomsTake,
 } from "velt/lang/hooks/inspect_layout_atoms";
+import { giveLayout, takeLayout } from "velt/lang/hooks/inspect_layout_cache";
 import { parseLayout } from "velt/lang/hooks/inspect_layout_parse";
 import { renderLayout } from "velt/lang/hooks/inspect_layout_render";
 import { addressLoad, strByteLen, strDataAddress } from "velt/lang/intrinsics";
@@ -132,9 +134,11 @@ function layoutLong(text: string, start: u64, atoms: u64[]): string {
   const end = strByteLen(text) as u64;
   // A `<ref *N> ` inserted after a custom inspect wrote its text moves that text: an atom past
   // the end is ignored.
-  const l = parseLayout(text, start, end, atoms.length == 0 ? atoms : keptAtoms(atoms, start, end));
+  const kept = atoms.length == 0 ? atoms : keptAtoms(atoms, start, end);
+  const l = takeLayout();
   // Nothing breaks and nothing splits: the text stays as printed.
-  if (l == null || !l.changed) {
+  if (!parseLayout(l, text, start, end, kept) || !l.changed) {
+    giveLayout(l);
     return "";
   }
   // Room for the text and its indentation, so the output rarely grows.
@@ -145,6 +149,7 @@ function layoutLong(text: string, start: u64, atoms: u64[]): string {
   const n = out.length as u64;
   let s: string = "";
   velt_rt_strbuf_push_u8s(s, out, n, l.exact ? UNITS_UNKNOWN : n);
+  giveLayout(l);
   return s;
 }
 

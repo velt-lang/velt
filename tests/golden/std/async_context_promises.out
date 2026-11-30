@@ -1,0 +1,17 @@
+[one] start
+[two] start
+[-] both started
+[two] after first
+[one] after first
+[two] inner resumed
+[one] inner resumed
+[two] inner gave two
+[one] inner gave one
+[-] results one two
+[outer] before await
+[kept] inner resumed
+[outer] kept gave kept
+[outer] after await
+dark light
+[failing] about to throw
+[-] caught rejected
