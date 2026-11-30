@@ -24,6 +24,57 @@ pub(crate) enum ArgNote {
 }
 
 impl FnCx<'_, '_> {
+    /// JavaScript applies a parameter's default to a passed `undefined` too. A function with a
+    /// body does that itself for a parameter of a dynamic type (`defaults::in_callee`); for one
+    /// that does not (an interface method's own default, a generator's), an argument that may
+    /// hold `undefined` (`h`, of type `arg_ty` before its conversion) is tested where it is
+    /// passed: `{ const <arg> = h; typeof <arg> === "undefined" ? <default> : <arg> }`. Other
+    /// parameters whose type allows `undefined` take no default but `undefined` itself
+    /// (`defaults.rs`).
+    pub(super) fn default_on_undefined(
+        &mut self,
+        h: hir::Expr,
+        arg_ty: TyId,
+        default: &hir::Expr,
+        type_args: &[TyId],
+    ) -> hir::Expr {
+        let may_be_undefined = self.cx.dynamic(arg_ty).is_some()
+            || self
+                .cx
+                .ty
+                .nothing_of(arg_ty)
+                .is_some_and(|n| n.has_undefined());
+        if self.cx.dynamic(h.ty).is_none() || !may_be_undefined || self.is_undefined_lit(default) {
+            return h;
+        }
+        let (ty, span) = (h.ty, h.span);
+        let mut stmts = vec![];
+        self.push_scope();
+        let arg = self.bind_temp(ARG, h, &mut stmts);
+        let name = |span| {
+            super::setters::synth(
+                ast::ExprKind::Ident(ast::Ident {
+                    name: ARG.into(),
+                    span,
+                }),
+                span,
+            )
+        };
+        let test = crate::body::defaults::undefined_test(name(span), span);
+        let cond = self.cond(&test);
+        let d = self.placed_default(default, type_args, span);
+        let els = self.read_temp(arg, ty, span);
+        let pick = H::If {
+            cond: Box::new(cond),
+            then: Box::new(d),
+            els: Box::new(els),
+        };
+        let pick = self.mk(pick, ty, span);
+        self.pop_scope();
+        let b = super::accessor_rmw::block(stmts, Some(pick), span);
+        self.mk(H::Block(b), ty, span)
+    }
+
     /// Default `d` (a parameter's, checked once per signature outside any body: `defaults.rs`;
     /// or a field's) placed in this body at `span`, with the type arguments of the call or
     /// literal: its own temporaries (a `Record` literal's, ...) become locals of this body
