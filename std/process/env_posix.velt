@@ -190,38 +190,6 @@ unsafe function entryAt(at: usize, width: usize): usize {
 }
 
 /**
- * The offset of the first "=" in the NUL-terminated string at `at`, or 0 when it has none (an
- * entry whose name would be empty is left out either way). Bytes, not the decoded text: "=" is
- * one byte in UTF-8, and no other character's bytes contain it.
- *
- * Unsafe: `at` must point at a NUL-terminated string, kept in place by the lock.
- */
-unsafe function equalsAt(at: usize): usize {
-  let k: usize = 0;
-  while (true) {
-    // SAFETY: the caller's; `k` stays before the NUL.
-    const b = unsafe { addressLoad<u8>(at + k) };
-    if (b === 0) {
-      return 0;
-    }
-    if (b === 61) {
-      return k;
-    }
-    k++;
-  }
-}
-
-/** Whether the first `n` bytes of `s` are ASCII. */
-function asciiBefore(s: string, n: usize): bool {
-  for (let i: usize = 0; i < n; i++) {
-    if (strByteAt(s, i as u64) >= 128) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/**
  * Every variable as `[name, value, name, value, …]`, in the order of the table at `table` (the
  * address of `environ`'s first entry, read under the lock by `environ`), entries without "=" or
  * with an empty name left out. `width`: the bytes of a pointer (8, or 4 on wasm32).
@@ -240,15 +208,11 @@ export function envPairs(environ: () => usize, width: usize): string[] {
       }
       // SAFETY: each entry is a NUL-terminated "name=value", in place while the lock is held, at
       // `entry`, which is not 0.
-      const eq = unsafe { equalsAt(entry) };
+      const text = unsafe { readCString(ptrFromAddress<u8>(entry)) };
+      const eq = text.indexOf("=");
       if (eq > 0) {
-        // SAFETY: as above.
-        const text = unsafe { readCString(ptrFromAddress<u8>(entry)) };
-        // The name is ASCII before the "=" (`equalsAt`'s answer is then its index in the text
-        // too), as nearly every name is: both parts are slices of the one string.
-        const at: i64 = asciiBefore(text, eq) ? (eq as i64) : text.indexOf("=");
-        out.push(text.slice(0, at));
-        out.push(text.slice(at + 1));
+        out.push(text.slice(0, eq));
+        out.push(text.slice(eq + 1));
       }
       i++;
     }
