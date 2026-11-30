@@ -361,10 +361,19 @@ impl Stores<'_, '_, '_, '_> {
         while let E::Upcast(inner) | E::WrapSome(inner) = &x.kind {
             x = unshared(inner);
         }
-        // A closure literal: what it reaches is checked once the bodies are back
-        // (`super::wrapped_changers`).
-        if let E::Closure(n) = x.kind {
+        // A closure, written there, in a variable or in an object made there: what it reaches
+        // is checked once the bodies are back (`super::wrapped::wrapped_changers`).
+        let mut closures = vec![];
+        stored_closures(x, &mut closures);
+        for n in closures {
             self.r.stored_literals.push((self.def, n, value.span));
+        }
+        if let E::Local(l, _) = x.kind {
+            if let Some(&n) = self.r.made_fns.get(&(self.def, l)) {
+                self.r.stored_literals.push((self.def, n, value.span));
+            }
+        }
+        if matches!(x.kind, E::Closure(_)) {
             return;
         }
         let Some(l) = place_root(x).filter(|_| is_place(x)) else {
@@ -773,4 +782,18 @@ pub(super) fn wrap(e: &mut Expr, op: Intrinsic) {
         ty,
         span,
     };
+}
+
+/// The closure literals `e` is or builds (an argument of a `new`, a field of an object literal,
+/// an element of an array or a tuple).
+fn stored_closures(e: &Expr, out: &mut Vec<DefId>) {
+    match &e.kind {
+        E::Closure(n) => out.push(*n),
+        E::New { args: xs, .. } | E::ArrayLit(xs) | E::Tuple(xs) => {
+            xs.iter().for_each(|x| stored_closures(x, out))
+        }
+        E::AdtLit { fields, .. } => fields.iter().for_each(|x| stored_closures(x, out)),
+        E::Upcast(x) | E::WrapSome(x) => stored_closures(x, out),
+        _ => {}
+    }
 }

@@ -194,6 +194,7 @@ mod strings;
 mod symbols;
 mod system_views;
 mod tables;
+mod takes_out;
 mod template;
 mod this_fn;
 mod thread_local;
