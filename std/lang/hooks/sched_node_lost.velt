@@ -18,6 +18,8 @@ import * as aw from "./sched_node_await";
 import * as lk from "./sched_lock";
 import * as nc from "./sched_node_catch";
 import * as tr from "./sched_node_transfer";
+import * as dr from "./sched_share_drive";
+import * as jd from "./sched_join_dead";
 import * as sh from "./sched_share";
 import * as nw from "./sched_node_wake";
 import * as t from "./sched_task";
@@ -384,8 +386,14 @@ export function lone(task: usize, n: usize): void {
  */
 @inline("always")
 export function started(task: usize, n: usize): void {
-  if (!t.has(task, t.ROOT) && m.load(n + nd.N_REFS) === 2) {
-    lone(task, n);
+  if (!t.has(task, t.ROOT)) {
+    const refs = m.load(n + nd.N_REFS);
+    if (refs === 2) {
+      lone(task, n);
+    } else if (refs === 3 && (m.load32(n + nd.N_FLAGS) & dr.DRIVES) !== 0) {
+      // It may drive a lazy shared promise its first run left with nothing to wake it.
+      jd.startedDriving(n);
+    }
   }
 }
 
