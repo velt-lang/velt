@@ -1,0 +1,203 @@
+// check: no leaks
+// Tasks that hold a started promise nobody awaits yet, which waits for good, while their roots
+// wait for good on something else (#4068): only its owner's poll could run such a promise again,
+// so it is listed on its task (std/lang/hooks/sched_node_lost.velt `lone`) and the task is found
+// parked for ever and freed with what it holds. The promise gets there at the end of its first run
+// (`direct`, `viaOne`), or of a later one, after a sleep (`viaLater`, `slept`), also through a
+// chain of promises each awaiting the next, whose leaf keeps the waker of the adopted one above it
+// as its awaiter (`deep`, `deepMicro`, `deeper`), and such chains dropped while their leaf still
+// waits (`voidDeep`, `droppedDeep`), or handed to another task that drops it, which takes it off
+// its task's list first (`handedOver`). Also promises listed that way and then awaited, shared,
+// joined or raced by their owner, dropped, held under a catch, or settled after all.
+class Boom extends Error {}
+
+function never(): Promise<number> {
+  return new Promise<number>((_res) => {});
+}
+
+async function later(): Promise<number> {
+  await sleep(1);
+  return await never();
+}
+
+async function laterM(): Promise<number> {
+  await Promise.resolve(0);
+  return await never();
+}
+
+async function laterY(): Promise<number> {
+  await sleep(1);
+  await yieldNow();
+  return await never();
+}
+
+async function soon(): Promise<number> {
+  await sleep(2);
+  return 5;
+}
+
+async function one(p: Promise<number>): Promise<number> {
+  return await p;
+}
+
+async function fails(): Promise<number> throws Boom {
+  await sleep(1);
+  throw new Boom("no");
+}
+
+let reached = 0;
+let settled = 0;
+
+async function direct(i: number): Promise<number> {
+  const p = one(never());
+  const a = await never();
+  return a + i + (await p);
+}
+
+async function viaLater(i: number): Promise<number> {
+  const p = one(later());
+  const a = await never();
+  return a + i + (await p);
+}
+
+async function slept(i: number): Promise<number> {
+  const p = later();
+  const a = await never();
+  return a + i + (await p);
+}
+
+async function deep(i: number): Promise<number> {
+  const p = one(one(later()));
+  const a = await never();
+  return a + i + (await p);
+}
+
+async function deepMicro(i: number): Promise<number> {
+  const p = one(one(laterM()));
+  const a = await never();
+  return a + i + (await p);
+}
+
+async function deeper(i: number): Promise<number> {
+  const p = one(one(one(laterY())));
+  const a = await never();
+  return a + i + (await p);
+}
+
+async function voidDeep(i: number): Promise<number> {
+  void one(one(later()));
+  return await never();
+}
+
+async function droppedDeep(i: number): Promise<number> {
+  {
+    const p = one(one(laterM()));
+  }
+  await sleep(2);
+  return await never();
+}
+
+let gone = 0;
+
+async function dropsIt(p: Promise<number>): Promise<void> {
+  const q = p;
+  await sleep(1);
+  gone += 1;
+}
+
+async function handedOver(i: number): Promise<number> {
+  const p = one(never());
+  await sleep(1);
+  void spawn(dropsIt(p));
+  return await never();
+}
+
+async function settles(i: number): Promise<number> {
+  const p = soon();
+  const a = await never();
+  return a + i + (await p);
+}
+
+async function awaitedLater(i: number): Promise<number> {
+  const p = one(never());
+  await sleep(2);
+  reached += 1;
+  return await p;
+}
+
+async function shared(i: number): Promise<number> {
+  const p = one(never());
+  const q = p.clone();
+  await sleep(1);
+  reached += 1;
+  return (await q) + (await p);
+}
+
+async function joined(i: number): Promise<number> {
+  const p = one(never());
+  await sleep(1);
+  reached += 1;
+  return (await Promise.all([p]))[0];
+}
+
+async function raced(i: number): Promise<number> {
+  const p = one(later());
+  await sleep(2);
+  reached += 1;
+  return await Promise.race([p, never()]);
+}
+
+async function dropped(i: number): Promise<number> {
+  {
+    const p = one(never());
+  }
+  return await never();
+}
+
+async function caught(i: number): Promise<number> {
+  const p = one(never());
+  try {
+    return await fails();
+  } catch (e) {
+    reached += 1;
+    return await p;
+  }
+}
+
+async function held(i: number): Promise<number> {
+  const p = one(soon());
+  await sleep(1);
+  const v = await p;
+  settled += v;
+  return await never();
+}
+
+async function main(): Promise<void> {
+  for (let i = 0; i < 50; i++) {
+    void spawn(direct(i));
+    void spawn(viaLater(i));
+    void spawn(slept(i));
+    void spawn(settles(i));
+    void spawn(deep(i));
+    void spawn(deepMicro(i));
+    void spawn(deeper(i));
+    void spawn(voidDeep(i));
+    void spawn(droppedDeep(i));
+    void spawn(handedOver(i));
+    void spawn(awaitedLater(i));
+    void spawn(shared(i));
+    void spawn(joined(i));
+    void spawn(raced(i));
+    void spawn(dropped(i));
+    void spawn(caught(i));
+    void spawn(held(i));
+  }
+  for (let k = 0; k < 200 && (reached < 250 || settled < 250 || gone < 50); k++) {
+    await sleep(1);
+  }
+  console.log("reached", reached, "settled", settled);
+}
+
+await main();
+// timing: the promises sleep before they wait for good, so that they are listed at the end of a
+// later run than their first, and main waits until every task got as far as it can.

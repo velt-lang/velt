@@ -750,12 +750,15 @@ Neither runtime has clock functions.
 ## 9. Shared state and helpers (sync)
 
 `shared<i64>`'s `add`, `get` and `set` have no runtime functions: lowering emits them inline as
-`velt_atomic_*` externs (rt_abi.md "Atomics").
+`velt_atomic_*` externs (rt_abi.md "Atomics"). Neither have a `shared<T>`'s reference count
+(its box's first word, a `u64`) or its changes (#2196): a new reference is an atomic add of 1,
+Relaxed (like `Arc`), and a count that was past `isize::MAX` stops the program (`panic: reference
+count overflow`, exit 101); a dropped reference is an atomic subtract of 1, Release, and the
+owner that takes it to 0 runs an Acquire fence, then drops the value and frees the box (velt_vir
+`glue/rc.rs`). velt_rt's `velt_rt_rc_inc` / `velt_rt_rc_dec` are gone.
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| `velt_rt_rc_inc` | `(u64* rc)` | `shared.clone()`; Relaxed (like `Arc`); past `MAX_REFCOUNT` it stops the program (`panic: reference count overflow`, exit 101) |
-| `velt_rt_rc_dec` | `(u64* rc) -> u8` | Release; returns 1 (after an Acquire fence) when it reached zero: caller drops + frees |
 | `velt_rt_thread_yield` | `()` | `velt/sync`'s `Backoff.snooze` once spinning stops: let another thread run (`sched_yield`); nothing on wasm |
 | `velt_rt_mutex_init` | `(u64* lock)` | the `Mutex<T>` lock word: 8 bytes, align 8, inside the shared object; no destroy needed |
 | `velt_rt_mutex_lock` / `velt_rt_mutex_unlock` | `(u64* lock)` | WebAssembly only (velt_rt_wasm): `m.with(f)` = lock; call f; unlock. On a native target the lock and unlock are std's (std/lang/hooks/mutex.velt): a compare-and-swap of the word's first 32 bits (bit 0 held, bit 1 threads parked), and the two slow paths below. Blocks the thread; bodies must not await. |
