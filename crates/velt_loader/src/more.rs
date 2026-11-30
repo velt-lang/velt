@@ -328,9 +328,11 @@ pub fn json_replace_module(path: &str) -> bool {
 }
 
 /// Is `path` (a canonical std module path) one of the executor in Velt's modules, which a caller
-/// with std up front may still serve on demand (`LoadOptions::demand_executor`)?
+/// with std up front may still serve on demand (`LoadOptions::demand_executor`)? The JS host's
+/// turns (sched_host.velt) among them: sema demands them for a JS host only, so they are never
+/// loaded up front.
 pub fn executor_module(path: &str) -> bool {
-    EXECUTOR_MODULES.contains(&path)
+    EXECUTOR_MODULES.contains(&path) || path == velt_common::std_module!(lang_hooks_sched_host)
 }
 
 /// Does std root `std` hold module `path` as a file?

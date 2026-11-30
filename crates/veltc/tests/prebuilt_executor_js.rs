@@ -155,3 +155,19 @@ fn an_async_js_host_program_links_the_executor_s_object() {
         }
     }
 }
+
+/// With std read up front (`VELT_EAGER_STD=1`), a JS host's turns (sched_host.velt), which sema
+/// demands for a JS host alone, are still served on demand, as the executor's modules are: the
+/// program compiles the executor in and runs.
+#[test]
+fn an_async_js_host_program_runs_with_std_up_front() {
+    if let Some(missing) = wasm_tools::missing_tools(TARGET, "node") {
+        eprintln!("note: {missing} not available; skipping std up front on {TARGET}");
+        return;
+    }
+    wasm_tools::build_runtime(&repo(), TARGET);
+    let tmp = test_dir::TestDir::new();
+    let eager = [("VELT_EAGER_STD", "1"), ("VELT_PREBUILT_HOOKS", "0")];
+    let o = run(tmp.path(), &[], &eager);
+    assert_eq!(text(&o.stdout), TASKS_OUT);
+}
