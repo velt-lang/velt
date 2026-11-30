@@ -37,9 +37,9 @@ import {
   TR_UPPER,
   TR_UPPERS,
 } from "velt/lang/string/case_locale_table";
-import { lowerInline, upperInline } from "velt/lang/string/case";
+import { lowerOut, upperOut } from "velt/lang/string/case";
 import { greekUpper } from "velt/lang/string/case_greek";
-import { decode, pushChar, width } from "velt/lang/string/case_wide";
+import { decode, pushChar as pushCharInline, width } from "velt/lang/string/case_wide";
 import { CASE_DEFAULT, CASE_EL, CASE_TR, caseLanguage } from "velt/lang/string/locale_tag";
 
 declare function velt_rt_strbuf_new(cap: u64, out: string);
@@ -97,7 +97,14 @@ function pushRecord(out: u8[], table: string, at: i64): void {
   }
 }
 
-/** The character of `s` at byte `i`. */
+/** Appends the bytes of character `c` to `out`, out of line (as [`precededBy`]). */
+@noInline
+function pushChar(out: u8[], c: u32): void {
+  pushCharInline(out, c);
+}
+
+/** The character of `s` at byte `i`, out of line (as [`precededBy`]). */
+@noInline
 function charAt(s: string, i: usize): u32 {
   const b = strByteAt(s, i as u64) as u32;
   return b < 0x80 ? b : decode(s, i, b);
@@ -114,8 +121,10 @@ function before(s: string, i: usize): usize {
 
 /**
  * Does a character `want` (or, for 0, one of class 230) follow byte `i` of `s` (`n` bytes),
- * with only marks of other classes between? (Before_Dot, More_Above.)
+ * with only marks of other classes between? (Before_Dot, More_Above.) Out of line, as
+ * [`precededBy`]: the rules' rare paths keep no copies of the context's code.
  */
+@noInline
 function followedBy(s: string, n: usize, i: usize, want: u32): bool {
   let k = i;
   while (k < n) {
@@ -134,8 +143,10 @@ function followedBy(s: string, n: usize, i: usize, want: u32): bool {
 
 /**
  * Is the character before byte `i` of `s`, past marks of classes other than 0 and 230, `want`
- * (or, for 0, a soft-dotted one)? (After_I, After_Soft_Dotted.)
+ * (or, for 0, a soft-dotted one)? (After_I, After_Soft_Dotted.) Out of line: copies of it in
+ * each rule's loop took the room the optimizer has for inlining from a program's own loops.
  */
+@noInline
 function precededBy(s: string, i: usize, want: u32): bool {
   let k = i;
   while (k > 0) {
@@ -354,10 +365,10 @@ function mapLocale(s: string, upper: bool, tr: bool): string {
     return asciiTr(s, upper);
   }
   if (!touched(s, rule)) {
-    return upper ? s.toUpperCase() : s.toLowerCase();
+    return upper ? upperOut(s) : lowerOut(s);
   }
   const t = tr ? preparedTr(s, upper) : prepared(s, upper, false);
-  return upper ? t.toUpperCase() : t.toLowerCase();
+  return upper ? upperOut(t) : lowerOut(t);
 }
 
 /**
@@ -378,10 +389,10 @@ function mayBeGreek(s: string): bool {
 /** `s` in upper case with the mappings of the case language `lang` (locale_tag.velt). */
 export function upperIn(s: string, lang: u32): string {
   if (lang == CASE_DEFAULT) {
-    return s.toUpperCase();
+    return upperOut(s);
   }
   if (lang == CASE_EL) {
-    return mayBeGreek(s) ? greekUpper(s) : s.toUpperCase();
+    return mayBeGreek(s) ? greekUpper(s) : upperOut(s);
   }
   return mapLocale(s, true, lang == CASE_TR);
 }
@@ -389,14 +400,15 @@ export function upperIn(s: string, lang: u32): string {
 /** `s` in lower case with the mappings of the case language `lang`. */
 export function lowerIn(s: string, lang: u32): string {
   if (lang == CASE_DEFAULT || lang == CASE_EL) {
-    return s.toLowerCase();
+    return lowerOut(s);
   }
   return mapLocale(s, false, lang == CASE_TR);
 }
 
 /**
- * `s.toLocaleUpperCase(locales)`, out of line: the method inlined where it is called is then a
- * test and `toUpperCase`'s own call, which keeps a loop calling it as small as one calling that.
+ * `s.toLocaleUpperCase(locales)` with `locales` given, out of line: the method inlined where it is
+ * called is then a test and a call. Its mappings call `toUpperCase`'s own copy (case.velt
+ * `upperOut`), so a program's `toUpperCase()` calls stay as fast as without it.
  */
 @noInline
 export function localeUpper(s: string, locales: string | string[] | undefined): string {
@@ -418,7 +430,7 @@ extend string {
    */
   toLocaleUpperCase(locales?: string | string[]): string {
     if (locales === undefined) {
-      return upperInline(this);
+      return this.toUpperCase();
     }
     return localeUpper(this, locales);
   }
@@ -431,7 +443,7 @@ extend string {
    */
   toLocaleLowerCase(locales?: string | string[]): string {
     if (locales === undefined) {
-      return lowerInline(this);
+      return this.toLowerCase();
     }
     return localeLower(this, locales);
   }

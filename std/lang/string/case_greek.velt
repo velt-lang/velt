@@ -11,9 +11,15 @@
 //
 // Every other character maps as `toUpperCase` maps it.
 
-import { strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { noInline, strByteAt, strByteLen } from "velt/lang/intrinsics";
 import { GREEK, GREEK_LETTERS } from "velt/lang/string/case_locale_table";
-import { caseKind, decode, pushChar, pushMapped, width } from "velt/lang/string/case_wide";
+import {
+  caseKind,
+  decode,
+  pushChar as pushCharInline,
+  pushMapped,
+  width,
+} from "velt/lang/string/case_wide";
 
 declare function velt_rt_strbuf_new(cap: u64, out: string);
 declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
@@ -86,7 +92,17 @@ function diacriticData(c: u32): u32 {
   return 0;
 }
 
-/** The character of `s` at byte `i`. */
+/**
+ * Appends the bytes of character `c` to `out`, out of line: copies of it at each of the loop's four
+ * calls took the room the optimizer has for inlining from a program's own loops.
+ */
+@noInline
+function pushChar(out: u8[], c: u32): void {
+  pushCharInline(out, c);
+}
+
+/** The character of `s` at byte `i`, out of line (as `pushChar`). */
+@noInline
 function charAt(s: string, i: usize): u32 {
   const b = strByteAt(s, i as u64) as u32;
   return b < 0x80 ? b : decode(s, i, b);

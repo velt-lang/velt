@@ -36,6 +36,8 @@ function turkish(): void {
       "Iİ\u0307",
       "kAIÇ",
       "DİYARBAKIR",
+    "a{b[c",
+    "A[B{C",
     ]) {
       both(lang, s);
     }
@@ -63,6 +65,8 @@ function lithuanian(): void {
     "\u012f\u0307",
     "a\u0307",
     "i\u0301\u0307",
+    "\u0128",
+    "\u0128\u0300",
   ]) {
     both("lt", s);
   }
@@ -108,6 +112,8 @@ function greek(): void {
     "α\u0301ϊ",
     "ά\u0308ι",
     "έι ήυ όι",
+    // The ohm sign is Greek too.
+    "\u2126\u0301",
   ]) {
     both("el", s);
   }
@@ -148,6 +154,15 @@ function others(): void {
     "tr-t-en-latn-us-h0-hybrid",
     "tr-t-es-419",
     "tr-t-h0-abc-def",
+    // A key given again: ICU checks no more of its types.
+    "tr-u-co-co-12",
+    "tr-u-co-trad-co-z9",
+    "tr-u-0a-0a-Latn-s0",
+    "lit-u-co-co-s0",
+    "en-co-u-co-az-az-z9",
+    "tr-u-ca-ca-12-ab-abc",
+    "tr-u-co-co-t-en",
+    "tr-t-h0-abc-h0-def",
   ]) {
     console.log(
       tag,
@@ -198,6 +213,15 @@ function errors(): void {
     "el-t-latn-u-TR",
     "el-true-t-en-s0-tr",
     "en-t-h0-el-ca",
+    "tr-u-co-co-a",
+    "tr-u-abc-abc-z9",
+    "tr-u-co-co-t-12",
+    "tr-u-ca-ca-12-ab-12",
+    // A variant given twice in the `t` extension's language.
+    "tr-t-en-1901-1901",
+    "el-T-de-1abc-1abc",
+    "tr-t-ca-en-1902-1902-1902",
+    "tr-u-co-t-co-polyton-polyton",
   ]) {
     try {
       console.log("no error", "i".toLocaleUpperCase(tag));

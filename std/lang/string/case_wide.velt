@@ -17,6 +17,7 @@ import {
   arrayDataAddress,
   arraySetLen,
   arrayWithCapacity,
+  inline,
   noInline,
   strByteAt,
   strByteLen,
@@ -213,6 +214,12 @@ function delta(k: u32, upper: bool): u32 {
  * first of the 26 ASCII letters that change.
  */
 function mapWide(s: string, upper: bool, first: u8): string {
+  return wideBody(s, upper, first);
+}
+
+/** [`mapWide`]'s body, inlined where it is called: in `mapWide` and in [`upperWideCopy`]. */
+@inline("always")
+function wideBody(s: string, upper: bool, first: u8): string {
   const n = strByteLen(s);
   let room = n + (n >> 3) + STEP * 2;
   const bytes: u8[] = arrayWithCapacity(room);
@@ -347,4 +354,19 @@ export function upperWide(s: string): string {
 /** `s.toLowerCase()` for an `s` that is not ASCII. */
 export function lowerWide(s: string): string {
   return mapWide(s, false, 0x41);
+}
+
+/**
+ * [`upperWide`]'s copy for std/lang/string/case.velt's `upperOut`, which so adds no caller to
+ * `mapWide`.
+ */
+@inline("always")
+export function upperWideCopy(s: string): string {
+  return wideBody(s, true, 0x61);
+}
+
+/** [`lowerWide`]'s copy, as [`upperWideCopy`]. */
+@inline("always")
+export function lowerWideCopy(s: string): string {
+  return wideBody(s, false, 0x41);
 }

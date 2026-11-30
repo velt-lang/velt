@@ -8,9 +8,27 @@
 // optional region and variants, up to the first extension; "Incorrect locale information
 // provided"), then ICU parses it all (an empty subtag, an extension without subtags, a subtag
 // too long, a variant or extension given twice; "Invalid language tag: <tag>").
+//
+// Its subtags are read where they are, a byte at a time (std/lang/string/locale_subtags.velt): no
+// allocation, and none of the string search code is pulled in for this rare path. The `u` and `t`
+// extensions' grammar: std/lang/string/locale_extension.velt.
 
 import { strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { lowerOut } from "velt/lang/string/case";
 import { LANG_ALIASES } from "velt/lang/string/case_locale_table";
+import { transformed, unicodeExtension } from "velt/lang/string/locale_extension";
+import {
+  allOf,
+  isLanguage,
+  isRegion,
+  isScript,
+  isSingleton,
+  isVariant,
+  low,
+  repeats,
+  same,
+  subEnd,
+} from "velt/lang/string/locale_subtags";
 
 /** No language-sensitive mappings: `toUpperCase` / `toLowerCase`. */
 export const CASE_DEFAULT: u32 = 0;
@@ -26,11 +44,13 @@ export const TAG_INCORRECT: u32 = 100;
 /** What `tagCode` gives for a tag ICU refuses ("Invalid language tag"). */
 export const TAG_INVALID: u32 = 101;
 
+const DASH: u32 = 0x2d;
+
 /** The RangeError message of `code` (`TAG_INCORRECT` or `TAG_INVALID`) for the tag `tag`. */
 export function tagError(code: u32, tag: string): string {
   return code == TAG_INCORRECT
     ? "Incorrect locale information provided"
-    : `Invalid language tag: ${tag.toLowerCase()}`;
+    : `Invalid language tag: ${lowerOut(tag)}`;
 }
 
 /** The case language of `locales` (left out: the default), or a RangeError as Node's. */
@@ -42,53 +62,6 @@ export function caseLanguage(locales: string | string[] | undefined): u32 {
     return tagLanguage(locales);
   }
   return locales.length == 0 ? CASE_DEFAULT : tagLanguage(locales[0]);
-}
-
-function isAlpha(c: u32): bool {
-  return c >= 0x61 && c <= 0x7a;
-}
-
-function isDigit(c: u32): bool {
-  return c >= 0x30 && c <= 0x39;
-}
-
-/** Is every character of `t` (lowercased) a letter, or (`alnum`) a letter or digit? */
-function allOf(t: string, alnum: bool): bool {
-  for (let i: i64 = 0; i < (t.length as i64); i++) {
-    const c = t.charCodeAt(i) as u32;
-    if (!isAlpha(c) && !(alnum && isDigit(c))) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function isLanguage(t: string): bool {
-  const n = t.length;
-  return ((n >= 2 && n <= 3) || (n >= 5 && n <= 8)) && allOf(t, false);
-}
-
-function isScript(t: string): bool {
-  return t.length == 4 && allOf(t, false);
-}
-
-function isRegion(t: string): bool {
-  return (t.length == 2 && allOf(t, false)) ||
-    (
-      t.length == 3 &&
-      isDigit(t.charCodeAt(0) as u32) &&
-      isDigit(t.charCodeAt(1) as u32) &&
-      isDigit(t.charCodeAt(2) as u32)
-    );
-}
-
-function isVariant(t: string): bool {
-  const n = t.length;
-  return ((n >= 5 && n <= 8) || (n == 4 && isDigit(t.charCodeAt(0) as u32))) && allOf(t, true);
-}
-
-function isSingleton(t: string): bool {
-  return t.length == 1 && allOf(t, true);
 }
 
 /** The letter `c` (a code unit) in lower case, or 0 when it is no ASCII letter. */
@@ -135,192 +108,163 @@ export function tagCode(tag: string): u32 {
       return twoLetters(a, b);
     }
   }
-  return parsedLanguage(tag);
+  return parsedLanguage(tag, n);
 }
 
-/** The case language of the tag `tag`, parsed, or an error's code (`tagCode`). */
-function parsedLanguage(tag: string): u32 {
-  if (tag.length == 0) {
+/** The case language of the tag `tag` (`n` bytes), parsed, or an error's code (`tagCode`). */
+function parsedLanguage(tag: string, n: usize): u32 {
+  if (n == 0) {
     return TAG_INCORRECT;
   }
-  for (let i: i64 = 0; i < (tag.length as i64); i++) {
-    if ((tag.charCodeAt(i) as u32) >= 0x80) {
+  for (let i: usize = 0; i < n; i++) {
+    if (strByteAt(tag, i as u64) >= 0x80) {
       return TAG_INCORRECT;
     }
   }
-  const lower = tag.toLowerCase();
-  const parts = lower.split("-");
   // V8 reads the subtags as C++'s `getline` does: a `-` at the end ends the last one.
-  const n = parts[parts.length - 1].length == 0 ? parts.length - 1 : parts.length;
-  if (!structural(parts, n)) {
+  const m = (strByteAt(tag, (n - 1) as u64) as u32) == DASH ? n - 1 : n;
+  if (!structural(tag, m)) {
     return TAG_INCORRECT;
   }
-  if (!wellFormed(parts)) {
+  if (!wellFormed(tag, n)) {
     return TAG_INVALID;
   }
-  return languageCase(parts[0]);
+  return languageCase(tag, 0, subEnd(tag, 0, n));
 }
 
-/** V8's structure check of the first `n` subtags of `parts`. */
-function structural(parts: string[], n: usize): bool {
-  if (n == 0 || !isLanguage(parts[0])) {
+/** V8's structure check of the subtags of `t` up to byte `n`. */
+function structural(t: string, n: usize): bool {
+  let e = subEnd(t, 0, n);
+  if (!isLanguage(t, 0, e)) {
     return false;
   }
-  if (n == 1 || isSingleton(parts[1])) {
+  if (e >= n) {
     return true;
   }
-  let i: usize = isScript(parts[1]) ? 2 : 1;
-  if (i < n && isRegion(parts[i])) {
-    i++;
+  let s = e + 1;
+  e = subEnd(t, s, n);
+  if (isSingleton(t, s, e)) {
+    return true;
   }
-  while (i < n) {
-    if (isSingleton(parts[i])) {
+  if (isScript(t, s, e)) {
+    if (e >= n) {
       return true;
     }
-    if (!isVariant(parts[i])) {
+    s = e + 1;
+    e = subEnd(t, s, n);
+  }
+  if (isRegion(t, s, e)) {
+    if (e >= n) {
+      return true;
+    }
+    s = e + 1;
+    e = subEnd(t, s, n);
+  }
+  while (true) {
+    if (isSingleton(t, s, e)) {
+      return true;
+    }
+    if (!isVariant(t, s, e)) {
       return false;
     }
-    i++;
+    if (e >= n) {
+      return true;
+    }
+    s = e + 1;
+    e = subEnd(t, s, n);
   }
   return true;
 }
 
-/** ICU's parse of the whole tag (its structure up to the extensions checked already). */
-function wellFormed(parts: string[]): bool {
-  let i: usize = 1;
-  if (i < parts.length && isScript(parts[i])) {
-    i++;
+/**
+ * ICU's parse of the whole tag `t` (`n` bytes; its structure up to the extensions checked
+ * already): no variant twice, then extensions, each a singleton given once with subtags of 2-8
+ * letters or digits (`u` and `t` with their own grammar), and a private use part (`x`) last.
+ */
+function wellFormed(t: string, n: usize): bool {
+  let e = subEnd(t, 0, n);
+  if (e >= n) {
+    return true;
   }
-  if (i < parts.length && isRegion(parts[i])) {
-    i++;
+  let s = e + 1;
+  e = subEnd(t, s, n);
+  // `has`: there is a subtag at `s`..`e`.
+  let has = true;
+  if (isScript(t, s, e)) {
+    has = e < n;
+    s = e + 1;
+    e = has ? subEnd(t, s, n) : n;
   }
-  const variants: string[] = [];
-  while (i < parts.length && isVariant(parts[i])) {
-    if (variants.includes(parts[i])) {
+  if (has && isRegion(t, s, e)) {
+    has = e < n;
+    s = e + 1;
+    e = has ? subEnd(t, s, n) : n;
+  }
+  const variants = s;
+  while (has && isVariant(t, s, e)) {
+    if (repeats(t, variants, s, e)) {
       return false;
     }
-    variants.push(parts[i]);
-    i++;
+    has = e < n;
+    s = e + 1;
+    e = has ? subEnd(t, s, n) : n;
   }
-  const singletons: string[] = [];
-  while (i < parts.length) {
-    const s = parts[i];
-    if (!isSingleton(s) || singletons.includes(s)) {
+  // A subtag of one letter or digit from here on is a singleton (an extension's are longer).
+  const singletons = s;
+  while (has) {
+    if (!isSingleton(t, s, e) || repeats(t, singletons, s, e)) {
       return false;
     }
-    i++;
-    const priv = s == "x";
-    const from = i;
-    while (i < parts.length && !(!priv && isSingleton(parts[i]))) {
-      const t = parts[i];
-      if (t.length > 8 || t.length < (priv ? 1 : 2) || !allOf(t, true)) {
+    const kind = low(t, s);
+    const priv = kind == 0x78;
+    has = e < n;
+    s = e + 1;
+    e = has ? subEnd(t, s, n) : n;
+    const from = s;
+    let count: usize = 0;
+    while (has && (priv || !isSingleton(t, s, e))) {
+      if (e - s > 8 || e - s < (priv ? 1 : 2) || !allOf(t, s, e, true)) {
         return false;
       }
-      i++;
+      count++;
+      has = e < n;
+      s = e + 1;
+      e = has ? subEnd(t, s, n) : n;
     }
-    if (i == from) {
+    if (count == 0) {
       return false;
     }
     if (priv) {
       return true;
     }
+    // The extension's subtags end before the next singleton's `-`, or at the end.
+    const to = has ? s - 1 : n;
     if (
-      (s == "u" && !unicodeExtension(parts, from, i)) || (s == "t" && !transformed(parts, from, i))
+      (kind == 0x75 && !unicodeExtension(t, from, to)) ||
+      (kind == 0x74 && !transformed(t, from, to))
     ) {
       return false;
     }
-    singletons.push(s);
-  }
-  return true;
-}
-
-/** Is `t` (lowercased) `n` to `m` letters or digits long? */
-function alnum(t: string, n: usize, m: usize): bool {
-  return t.length >= n && t.length <= m && allOf(t, true);
-}
-
-/** A `u` extension's key: a letter or digit, then a letter. */
-function isUKey(t: string): bool {
-  return t.length == 2 && allOf(t, true) && isAlpha(t.charCodeAt(1) as u32);
-}
-
-/** A `t` extension's field key: a letter, then a digit. */
-function isTKey(t: string): bool {
-  return t.length == 2 && isAlpha(t.charCodeAt(0) as u32) && isDigit(t.charCodeAt(1) as u32);
-}
-
-/**
- * The subtags `from` to `to` of a `u` extension, as ICU reads them: attributes of 3-8 letters or
- * digits, then keys (`isUKey`), each with types of 3-8.
- */
-function unicodeExtension(parts: string[], from: usize, to: usize): bool {
-  let i = from;
-  while (i < to && alnum(parts[i], 3, 8)) {
-    i++;
-  }
-  while (i < to) {
-    if (!isUKey(parts[i])) {
-      return false;
-    }
-    i++;
-    while (i < to && alnum(parts[i], 3, 8)) {
-      i++;
-    }
   }
   return true;
 }
 
 /**
- * The subtags `from` to `to` of a `t` extension, as ICU reads them: an optional language (its
- * subtag, script, region and variants), then fields: a key (`isTKey`) with values of 3-8 letters
- * or digits.
+ * The case language of the language subtag `a`..`b` of `t`, after Intl's aliases (`LANG_ALIASES`:
+ * `from-to` pairs, each `to` of two letters, between spaces), read where they are.
  */
-function transformed(parts: string[], from: usize, to: usize): bool {
-  let i = from;
-  if (isLanguage(parts[i])) {
-    i++;
-    if (i < to && isScript(parts[i])) {
-      i++;
-    }
-    if (i < to && isRegion(parts[i])) {
-      i++;
-    }
-    while (i < to && isVariant(parts[i])) {
-      i++;
-    }
+function languageCase(t: string, a: usize, b: usize): u32 {
+  if (b - a == 2) {
+    return twoLetters(low(t, a), low(t, a + 1));
   }
-  while (i < to) {
-    if (!isTKey(parts[i])) {
-      return false;
+  const m = strByteLen(LANG_ALIASES);
+  let p: usize = 0;
+  while (p < m) {
+    const q = subEnd(LANG_ALIASES, p, m);
+    if (same(t, a, b, LANG_ALIASES, p, q)) {
+      return twoLetters(low(LANG_ALIASES, q + 1), low(LANG_ALIASES, q + 2));
     }
-    i++;
-    const values = i;
-    while (i < to && alnum(parts[i], 3, 8)) {
-      i++;
-    }
-    if (i == values) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/**
- * The case language of the language subtag `lang`, after Intl's aliases (`LANG_ALIASES`, read
- * where it is: `from-to` pairs between spaces).
- */
-function languageCase(lang: string): u32 {
-  if (lang.length == 2) {
-    return twoLetters(lang.charCodeAt(0) as u32, lang.charCodeAt(1) as u32);
-  }
-  const n = lang.length;
-  let at = LANG_ALIASES.indexOf(lang + "-");
-  while (at >= 0) {
-    if (at == 0 || LANG_ALIASES.charCodeAt(at - 1) == 0x20) {
-      const to = at + (n as i64) + 1;
-      return twoLetters(LANG_ALIASES.charCodeAt(to) as u32, LANG_ALIASES.charCodeAt(to + 1) as u32);
-    }
-    at = LANG_ALIASES.indexOf(lang + "-", at + 1);
+    p = q + 4;
   }
   return CASE_DEFAULT;
 }

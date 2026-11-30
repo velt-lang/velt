@@ -25,7 +25,7 @@ function turkish() {
   for (const lang of ["tr", "az"]) {
     for (const s of [
       "title", "TITLE", "İstanbul", "ıi", "I\u0307", "I\u0316\u0307", "I\u0301\u0307",
-      "\u0307I\u0307", "Iİ\u0307", "kAIÇ", "DİYARBAKIR",
+      "\u0307I\u0307", "Iİ\u0307", "kAIÇ", "DİYARBAKIR", "a{b[c", "A[B{C",
     ]) {
       both(lang, s);
     }
@@ -40,7 +40,7 @@ function turkish() {
 function lithuanian() {
   for (const s of [
     "I\u0301", "J\u0303", "\u012e\u0300", "I\u0316\u0301", "I\u0301\u0316", "IJ", "\u00cc\u00cd\u0128",
-    "i\u0307", "i\u0307\u0301", "i\u0316\u0307", "j\u0307", "\u012f\u0307", "a\u0307", "i\u0301\u0307",
+    "i\u0307", "i\u0307\u0301", "i\u0316\u0307", "j\u0307", "\u012f\u0307", "a\u0307", "i\u0301\u0307", "\u0128", "\u0128\u0300",
   ]) {
     both("lt", s);
   }
@@ -52,7 +52,7 @@ function greek() {
     "ᾳ", "ᾼ", "ᾷ", "ᾳ\u0345", "ἀ\u0345", "ἄλφα", "ὤ", "ϊ\u0301", "α\u0308\u0301", "ευ\u0301", "Ͱ\u0301",
     "ϐ\u0301", "ϒ\u0301", "Ω\u0301", "άλφα βήτα γάμμα",
     // A diphthong broken by an accent: the dialytika added takes the accent's form.
-    "άι", "άυ", "Άϊ", "ᾶι", "α\u0301ι", "α\u0301υ", "α\u0301ϊ", "ά\u0308ι", "έι ήυ όι",
+    "άι", "άυ", "Άϊ", "ᾶι", "α\u0301ι", "α\u0301υ", "α\u0301ϊ", "ά\u0308ι", "έι ήυ όι", "\u2126\u0301",
   ]) {
     both("el", s);
   }
@@ -68,7 +68,7 @@ function others() {
   for (const tag of [
     "TR", "tr-TR", "tur", "aze", "azj", "AZ-Latn-AZ", "az-Cyrl", "lit", "LT-lt", "gre", "ell",
     "tr-u-co-trad", "tr-x-private", "tr-1901", "tr-t-en", "en-t-tr", "tr-Latn-TR-u-nu-latn",
-    "tr-u-co", "tr-u-attr-co-trad", "tr-u-1ab", "tr-t-en-latn-us-h0-hybrid", "tr-t-es-419", "tr-t-h0-abc-def",
+    "tr-u-co", "tr-u-attr-co-trad", "tr-u-1ab", "tr-t-en-latn-us-h0-hybrid", "tr-t-es-419", "tr-t-h0-abc-def", "tr-u-co-co-12", "tr-u-co-trad-co-z9", "tr-u-0a-0a-Latn-s0", "lit-u-co-co-s0", "en-co-u-co-az-az-z9", "tr-u-ca-ca-12-ab-abc", "tr-u-co-co-t-en", "tr-t-h0-abc-h0-def",
   ]) {
     console.log(tag, "i".toLocaleUpperCase(tag), "I".toLocaleLowerCase(tag),
       "i\u0307".toLocaleUpperCase(tag), "ά".toLocaleUpperCase(tag));
@@ -84,7 +84,7 @@ function errors() {
     // The grammar of the `u` and `t` extensions.
     "tr-u-a1", "lt-U-a1-phonebk", "tr-U-12-1234-12", "az-U-419-12", "tr-U-AZ-12-co-aa", "lt-1234-U-m0",
     "az-el-U-tur-a1", "tr-t-12", "tr-t-d0", "az-t-true-1901", "az-t-polyton-k0", "el-1994-t-1a",
-    "el-t-latn-u-TR", "el-true-t-en-s0-tr", "en-t-h0-el-ca",
+    "el-t-latn-u-TR", "el-true-t-en-s0-tr", "en-t-h0-el-ca", "tr-u-co-co-a", "tr-u-abc-abc-z9", "tr-u-co-co-t-12", "tr-u-ca-ca-12-ab-12", "tr-t-en-1901-1901", "el-T-de-1abc-1abc", "tr-t-ca-en-1902-1902-1902", "tr-u-co-t-co-polyton-polyton",
   ]) {
     try {
       console.log("no error", "i".toLocaleUpperCase(tag));
