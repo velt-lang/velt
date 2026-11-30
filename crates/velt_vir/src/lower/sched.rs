@@ -85,7 +85,7 @@ impl FnLower<'_, '_> {
     }
 
     fn sched_hook_live(&self, name: &str) -> bool {
-        self.cx.std_hook_live(name).is_some()
+        self.cx.std_hook_callable(name)
     }
 
     /// Does module state go to module_blocks.velt's hooks: a native program that sema found with
