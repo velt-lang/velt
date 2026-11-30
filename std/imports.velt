@@ -84,6 +84,16 @@ export const imports: Imports = {
   "#stdout-os": { win32: "./lang/hooks/out_win32.velt", default: "./lang/hooks/out_posix.velt" },
   "#out-libc": { darwin: "./lang/hooks/out_darwin.velt", linux: "./lang/hooks/out_linux.velt" },
   /**
+   * Giving the core away while an `RwLock` is contended (std/lang/hooks/rw_read.velt,
+   * rw_write.velt) with nothing of the executor's imported, unlike `#sched-os` (whose files import
+   * sched_mem.velt): `sched_yield`, on Windows `SwitchToThread`, on a JS host nothing.
+   */
+  "#yield-core": {
+    win32: "./lang/hooks/yield_win32.velt",
+    js: "./lang/hooks/yield_none.velt",
+    default: "./lang/hooks/yield_posix.velt",
+  },
+  /**
    * The memory of the symbol records made at run time: `Symbol.for`'s one at a time
    * (std/lang/symbol/registry.velt) and `Symbol()`'s in 4 KiB chunks (record.velt). The C
    * library's where there is one, the compiled code's allocator (not zeroed) in the browser.

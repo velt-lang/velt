@@ -142,6 +142,7 @@ const CHECKED: &[&str] = &[
     "lang/hooks/thread_posix.velt",
     "lang/hooks/ulock_darwin.velt",
     "lang/hooks/unwind_itanium.velt",
+    "lang/hooks/yield_posix.velt",
     "lang/random/os_darwin.velt",
     "lang/random/os_linux.velt",
     "lang/random/os_win32.velt",

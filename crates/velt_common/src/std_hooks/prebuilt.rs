@@ -177,6 +177,8 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/rw_lock",
             "std/lang/hooks/rw_read",
             "std/lang/hooks/rw_write",
+            "std/lang/hooks/yield_posix",
+            "std/lang/hooks/yield_win32",
             "std/lang/hooks/rw_reader",
             "std/lang/hooks/rw_end",
             "std/lang/hooks/read_mode",
