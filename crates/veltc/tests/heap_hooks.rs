@@ -287,6 +287,15 @@ const RUNTIME: Calls = Calls {
     wrappers: (false, false),
 };
 
+/// A release build that keeps the runtime's allocator: its functions, the run-time size through
+/// the alloc wrapper (velt_opt `heap_calls`: no allocator to LLVM, so a block nothing frees keeps
+/// its call).
+const RUNTIME_RELEASE: Calls = Calls {
+    runtime: (true, true),
+    hooks: false,
+    wrappers: (true, false),
+};
+
 /// std's hooks throughout: the constant sizes directly, the rest through the wrappers.
 const HOOKS: Calls = Calls {
     runtime: (false, false),
@@ -337,23 +346,24 @@ fn release_builds_call_the_hooks_and_debug_builds_the_runtime() {
     probe_std(&dir);
     let on = ("VELT_HEAP_HOOKS", "1");
     assert_eq!(calls(&dir, &["--release"], &[on]), HOOKS);
-    // A debug build, whose runtime counts every block (`VELT_RC_STATS`), and WebAssembly, whose
-    // runtime keeps its allocator, call the runtime's.
+    // A debug build, whose runtime counts every block (`VELT_RC_STATS`), calls the runtime's;
+    // so does WebAssembly, whose runtime keeps its allocator, the run-time size through the
+    // wrapper as every release build without the hooks.
     assert_eq!(calls(&dir, &[], &[on]), RUNTIME);
     let wasm = ["--release", "--target", "wasm32-wasip1"];
-    assert_eq!(calls(&dir, &wasm, &[on]), RUNTIME);
+    assert_eq!(calls(&dir, &wasm, &[on]), RUNTIME_RELEASE);
     // Asked to count or check blocks, a release build keeps the runtime's allocator.
     let counted = ("VELT_RC_STATS", "1");
-    assert_eq!(calls(&dir, &["--release"], &[on, counted]), RUNTIME);
+    assert_eq!(calls(&dir, &["--release"], &[on, counted]), RUNTIME_RELEASE);
     let checked = ("VELT_RT_DEBUG_ALLOC", "1");
-    assert_eq!(calls(&dir, &["--release"], &[on, checked]), RUNTIME);
+    assert_eq!(calls(&dir, &["--release"], &[on, checked]), RUNTIME_RELEASE);
     let off = ("VELT_HEAP_HOOKS", "0");
-    assert_eq!(calls(&dir, &["--release"], &[off]), RUNTIME);
+    assert_eq!(calls(&dir, &["--release"], &[off]), RUNTIME_RELEASE);
     // Without the variable, the runtime decides: a debug one (this profile's) keeps its
     // allocator, so the program may still run with its checks and counts.
     let plain = calls(&dir, &["--release"], &[]);
     if cfg!(debug_assertions) {
-        assert_eq!(plain, RUNTIME);
+        assert_eq!(plain, RUNTIME_RELEASE);
     }
 }
 
