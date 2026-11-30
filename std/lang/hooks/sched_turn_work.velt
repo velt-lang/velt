@@ -1,0 +1,188 @@
+// velt/lang/hooks (internal): the turn's work, for the rejections of promises handed to another
+// task (sched_node_handed.velt, #4147). Node reports a rejection nobody handles once the
+// microtask queue is drained: a claim made by anything the rejection's turn runs (the promise's
+// continuations, a task spawned or woken by a settlement, and so on, however long the chain)
+// handles it, and a claim from a later turn (a timer, I/O, a yield) does not.
+//
+// Here a turn is a poll that nothing of the turn before woke: a task's first poll after a timer,
+// I/O, a yield, or a wake from a thread that runs no task. Its work is that poll and every task it
+// spawns or wakes (a settlement, from inside the poll), then everything those polls spawn or wake,
+// and so on. Each poll counts in one of two buckets (`E_TURN_C0`, `E_TURN_C1` on the executor's
+// block): a new turn's in the bucket new turns start in (`E_TURN_NOW`), a task's spawned or woken
+// by a poll in that poll's bucket (the task's mark, `T_SKIPPED`'s `TURN` and `TURN_B`, counted
+// as the mark is set). A count goes down as the marked poll ends.
+//
+// A decision flips the bucket new turns start in, then waits until the old bucket's count is 0:
+// every turn begun before the flip, and all its work, has run by then, and the rejections listed
+// before the flip are decided (sched_node_handed.velt `boundary`). Turns begun after the flip do
+// not hold it, so a program that keeps a timer or I/O busy still decides; only a chain of work
+// that never ends does, as Node's microtask queue never drains then. Where the work runs does not
+// matter: a task offered to, borrowed by or rescued to another worker, or in an inbox, keeps its
+// mark and its count.
+//
+// Only programs that hand promises over carry this (`stdUsed("handedRejections")`).
+
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as t from "./sched_task";
+
+/** `T_SKIPPED`'s bits: the task is marked as work of a turn (`TURN`), of bucket 1 (`TURN_B`). */
+export const TURN: u32 = 16;
+export const TURN_B: u32 = 32;
+
+/** The count of bucket `b` (0 or 1) on the executor's block `g`. */
+@inline("always")
+function count(g: usize, b: usize): usize {
+  return g + t.E_TURN_C0 + b * 8;
+}
+
+/**
+ * Task `k` is spawned, or woken by a settlement, by the poll this thread runs (if any): marked as
+ * work of that poll's turn, counted in its bucket. A task marked already, in the bucket new turns
+ * start in, by a poll of the bucket that drains moves to that one: it is that turn's work too.
+ */
+@inline("always")
+export function spawned(k: usize): void {
+  if (stdUsed("handedRejections")) {
+    fromPoll(k);
+  }
+}
+
+/**
+ * `spawned` for a wake (sched_wake.velt `wake`) from a run: a settlement's, or a join's of its
+ * joiner (`D_OUTPUT`, sched_join.velt `joinDone`), not a reactor turn's or timers' (`D_INPUT`).
+ * Yields queue their task again without a wake (sched_run.velt `requeue`).
+ */
+@inline("always")
+export function woken(k: usize, w: usize): void {
+  if (stdUsed("handedRejections") && w !== 0 && m.ld32(w + t.E_DISPATCH) !== t.D_INPUT) {
+    fromPoll(k);
+  }
+}
+
+@noInline
+function fromPoll(k: usize): void {
+  const w = t.here();
+  if (w === 0) {
+    return;
+  }
+  // Inside a run (`starts` to `ended`): its end too, where a finish wakes the task's joiner.
+  const at = m.ld(w + t.E_TURN);
+  if (at === 0) {
+    return;
+  }
+  const b = at - 1;
+  const g = t.main();
+  const want = b === 0 ? TURN : TURN | TURN_B;
+  let s = m.load32(k + t.T_SKIPPED);
+  while (true) {
+    const mark = s & (TURN | TURN_B);
+    if (mark === want) {
+      return;
+    }
+    if (mark !== 0 && b !== (m.load(g + t.E_TURN_NOW) ^ 1)) {
+      // Marked in the other bucket, and this poll's is not the one that drains: it stays there.
+      return;
+    }
+    // Counted before the mark is seen: the poll that takes the mark gives the count back.
+    m.inc(count(g, b));
+    const was = m.cas32(k + t.T_SKIPPED, s, (s & ~(TURN | TURN_B)) | want);
+    if (was === s) {
+      if (mark !== 0) {
+        // Moved from the other bucket: its count there goes.
+        m.dec(count(g, mark === TURN ? 0 : 1));
+      }
+      return;
+    }
+    m.dec(count(g, b));
+    s = was;
+  }
+}
+
+/**
+ * A poll of task `k` starts on worker `w`, its state not yet `RUNNING` (sched_run.velt `run`): no
+ * wake can mark it meanwhile. Its turn's bucket: its mark's, taken off it, or the bucket new turns
+ * start in, counted now. The bucket of the poll this one is nested in comes back (`ended`).
+ */
+@inline("always")
+export function starts(w: usize, k: usize): usize {
+  if (!stdUsed("handedRejections")) {
+    return 0;
+  }
+  return startsSlow(w, k);
+}
+
+@noInline
+function startsSlow(w: usize, k: usize): usize {
+  const outer = m.ld(w + t.E_TURN);
+  const g = t.main();
+  const mark = m.load32(k + t.T_SKIPPED) & (TURN | TURN_B);
+  let b: usize = 0;
+  if (mark !== 0) {
+    m.and32(k + t.T_SKIPPED, ~(TURN | TURN_B));
+    b = mark === TURN ? 0 : 1;
+  } else {
+    b = m.load(g + t.E_TURN_NOW);
+    m.inc(count(g, b));
+    const now = m.load(g + t.E_TURN_NOW);
+    if (now !== b) {
+      // A flip came between the read and the count: a turn begun after it, in the new bucket.
+      m.inc(count(g, now));
+      m.dec(count(g, b));
+      b = now;
+    }
+  }
+  m.st(w + t.E_TURN, b + 1);
+  return outer;
+}
+
+/** The poll `starts` began on worker `w` ended: its bucket's count goes, `outer`'s comes back. */
+@inline("always")
+export function ended(w: usize, outer: usize): void {
+  if (stdUsed("handedRejections")) {
+    endedSlow(w, outer);
+  }
+}
+
+@noInline
+function endedSlow(w: usize, outer: usize): void {
+  m.dec(count(t.main(), m.ld(w + t.E_TURN) - 1));
+  m.st(w + t.E_TURN, outer);
+}
+
+/**
+ * Task `k` is freed (sched_wake.velt `freed`): a mark a wake left on it during its last poll, for
+ * a poll that never comes, gives its count back.
+ */
+@inline("always")
+export function freed(k: usize): void {
+  if (stdUsed("handedRejections")) {
+    const mark = m.load32(k + t.T_SKIPPED) & (TURN | TURN_B);
+    if (mark !== 0) {
+      m.dec(count(t.main(), mark === TURN ? 0 : 1));
+    }
+  }
+}
+
+/**
+ * At a boundary, under the list's lock (sched_node_handed.velt): the last number listed before a
+ * flip whose old bucket has drained (0: none yet). Flips when no flip waits and `pending` (entries
+ * are listed): new turns go to the other bucket from now on, and the entries listed so far wait
+ * for the old one to drain; at once when it already has.
+ */
+export function drained(g: usize, pending: bool): usize {
+  if (m.ld(g + t.E_TURN_FLIP) === 0) {
+    if (!pending) {
+      return 0;
+    }
+    m.st(g + t.E_TURN_FLIP, m.ld(g + t.E_HR_SEQ));
+    m.swap(g + t.E_TURN_NOW, m.load(g + t.E_TURN_NOW) ^ 1);
+  }
+  const old = m.load(g + t.E_TURN_NOW) ^ 1;
+  if (m.load(count(g, old)) !== 0) {
+    return 0;
+  }
+  const upTo = m.ld(g + t.E_TURN_FLIP);
+  m.st(g + t.E_TURN_FLIP, 0);
+  return upTo;
+}

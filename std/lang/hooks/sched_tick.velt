@@ -75,7 +75,7 @@ function looksFor(e: usize): bool {
 @noInline
 function ioTick(e: usize, b: usize): void {
   if (stdUsed("handedRejections")) {
-    hr.boundary(e, false);
+    hr.boundary();
   }
   if (m.load(e + t.E_SLEEP_ASKS) !== 0) {
     mv.serve(e);

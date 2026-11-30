@@ -12,6 +12,7 @@ import * as m from "./sched_mem";
 import * as nc from "./sched_node_catch";
 import * as q from "./sched_queue";
 import * as tk from "./sched_task";
+import * as tw from "./sched_turn_work";
 import * as wa from "./sched_wake_away";
 import * as wp from "./sched_wake_pause";
 import * as yl from "./sched_yield_list";
@@ -123,6 +124,8 @@ export function wake(t: usize): void {
     if (s === tk.IDLE) {
       const was = m.cas32(t + tk.T_STATE, tk.IDLE, tk.SCHEDULED);
       if (was === tk.IDLE) {
+        // Before the push: the poll that takes it reads the mark (sched_turn_work.velt).
+        tw.woken(t, tk.here());
         schedule(t);
         wp.afterWake();
         return;
@@ -131,6 +134,8 @@ export function wake(t: usize): void {
     } else if (s === tk.RUNNING) {
       const was = m.cas32(t + tk.T_STATE, tk.RUNNING, tk.NOTIFIED);
       if (was === tk.RUNNING) {
+        // Its next poll's mark (a mark that comes after that poll began counts for the one after).
+        tw.woken(t, tk.here());
         wp.afterWake();
         return;
       }
@@ -178,6 +183,7 @@ export function freed(t: usize): void {
   if (yl.hasBlock(t)) {
     yl.freeBlock(t);
   }
+  tw.freed(t);
   m.release(t, m.ld(t + tk.T_BYTES));
 }
 

@@ -1,9 +1,8 @@
 // check: no leaks
 // Promises moved to tasks that claim them after a few microtask hops (0 to 8), many times over,
 // while four other tasks keep yielding: each claim is in the same turn as its rejection, as in Node,
-// so nothing is reported (#4133, #4147 review). A worker's I/O tick counts, for the other workers'
-// look too, from its tick before, as a claimer woken by the finish may still be queued behind it
-// (sched_node_handed.velt `E_HR_PREV`).
+// so nothing is reported (#4133, #4147 review): each claimer is work of its rejection's turn
+// (sched_turn_work.velt).
 class Boom extends Error {}
 
 async function rejectsSoon(): Promise<number> throws Boom {

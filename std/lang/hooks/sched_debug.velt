@@ -70,8 +70,8 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
 
 /**
  * Windows of a race held open for tests: with the block counters on (`VELT_RC_STATS=1`) and
- * `VELT_SCHED_HANDLE_PAUSE` set to `drop`, `count`, `wake` or `spare`, `handlePause(window)`
- * holds the calling thread for 50 ms there:
+ * `VELT_SCHED_HANDLE_PAUSE` set to `drop`, `count`, `wake`, `spare` or `moving`,
+ * `handlePause(window)` holds the calling thread for 50 ms there:
  * - `drop` (1): sched_join.velt `dropRunning`, after the slot's unlock (a join handle's drop
  *   races its task's last park, #3438);
  * - `count` (2): sched_task_lost.velt `counts`, between its loads of the slot's word and the count;

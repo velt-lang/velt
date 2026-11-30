@@ -11,6 +11,7 @@
 import { inline, noInline } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as tk from "./sched_task";
+import * as tw from "./sched_turn_work";
 import * as wk from "./sched_wake";
 import * as wp from "./sched_wake_pause";
 
@@ -31,6 +32,7 @@ export function wakeAway(k: usize): void {
   while (s === tk.IDLE) {
     const was = m.cas32(k + tk.T_STATE, tk.IDLE, tk.SCHEDULED | CARRY);
     if (was === tk.IDLE) {
+      tw.woken(k, tk.here());
       wk.schedule(k);
       wp.afterWake();
       return;

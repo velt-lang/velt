@@ -7,9 +7,10 @@
 // task nor the holder's can decide alone (the node does not know which task holds it).
 //
 // The node goes on one list of the executor's (`list`, under its lock, with a reference and a
-// number), and is decided once every worker has either parked or passed a turn boundary (its park,
-// an I/O tick of a busy worker) since it was listed (`E_HR_SEEN`): no task of the program can
-// claim it in that turn any more. A claim (the owner took or awaits the result, a combinator
+// number), and is decided once every turn begun before it was listed has run with all its work
+// (a task spawned or woken by a settlement in a poll of the turn, and so on: sched_turn_work.velt),
+// looked at as workers pass a boundary (a park, an I/O tick): no task of the program can claim it
+// in that turn any more. A claim (the owner took or awaits the result, a combinator
 // handled it, a copy of the promise was claimed on its task) gives the reference back; anything
 // else is reported as an unclaimed drop is (sched_node_report.velt `dropNow`), which ends the
 // process. The program's end decides what is left (`atExit`).
@@ -28,6 +29,7 @@ import * as rp from "./sched_node_report";
 import * as al from "./sched_share_alias";
 import * as t from "./sched_task";
 import * as tr from "./sched_node_transfer";
+import * as tw from "./sched_turn_work";
 
 /** A node's flag: on the executor's list of handed-over rejections (`list`). */
 export const HR_LISTED: u32 = 33554432;
@@ -112,36 +114,26 @@ export function list(n: usize): void {
 }
 
 /**
- * Worker `e` is at a turn boundary: its park (`parked`: nothing is queued on it, so every task it
- * had ready ran, their microtasks too) or an I/O tick of a busy worker (tasks woken by a finish,
- * their owners about to claim a few microtasks later, may still be queued behind: its boundary
- * before this one counts for it). The entries every worker has seen are decided.
+ * A worker is at a boundary between its polls (its park, an I/O tick of a busy worker). Claimed
+ * entries leave the list. Unclaimed ones are decided once every turn begun before they were
+ * listed has run with all its work (sched_turn_work.velt `drained`): a claim can come from none of
+ * those any more, and later turns are later in Node too.
  */
 @inline("always")
-export function boundary(e: usize, parked: bool): void {
+export function boundary(): void {
   const g = t.main();
   if (g === 0 || m.load(g + t.E_HR_HEAD) === 0) {
     return;
   }
-  boundarySlow(e, g, parked);
+  boundarySlow(g);
 }
 
 @noInline
-function boundarySlow(e: usize, g: usize, parked: bool): void {
-  const own = parked ? m.load(g + t.E_HR_SEQ) : m.load(e + t.E_HR_SEEN);
-  // What this boundary counts for, which the other workers read (`seenByAll`).
-  m.storeRelease(e + t.E_HR_PREV, prevWord(own, parked));
-  m.storeRelease(e + t.E_HR_SEEN, m.load(g + t.E_HR_SEQ));
-  if (m.load(g + t.E_MOVING) !== 0) {
-    // The monitor moves tasks between workers (sched_monitor.velt `rescueOf`,
-    // sched_monitor_lazy.velt `lazyRescue`): in no queue meanwhile, so no worker's boundary
-    // counts for them.
-    return;
-  }
-  // Up to what this worker and every other one have seen: a worker still in its turn (a long
-  // poll, a thread not scheduled) holds the decision back, as its tasks may still claim in it.
-  const others = seenByAll(g, e);
-  decide(g, others < own ? others : own);
+function boundarySlow(g: usize): void {
+  const k = lock(g);
+  const upTo = tw.drained(g, m.ld(g + t.E_HR_HEAD) !== 0);
+  unlock(g, k);
+  decide(g, upTo);
 }
 
 /**
@@ -165,57 +157,10 @@ function atExitSlow(): void {
 }
 
 /**
- * The lowest number every worker but `e` counts for at its last boundary (`E_HR_PREV`), the spares
- * the monitor started too (`E_STARTED`: a stalled worker's tasks go to one). A worker parked with
- * nothing to run (`idle`) runs nothing until a wake that comes after the listing, so it counts as
- * having seen them all (`countsFor`).
+ * Decides the listed nodes: claimed ones go, at any boundary; those numbered up to `upTo` that
+ * nobody claimed are reported. A node taken off as claimed that is found unclaimed after the lock
+ * (its owner's wait ended meanwhile) goes back on the list.
  */
-function seenByAll(g: usize, e: usize): usize {
-  let low = m.load(g + t.E_HR_SEQ);
-  const n = m.load(g + t.E_STARTED);
-  for (let i: usize = 0; i < n; i++) {
-    const w = t.worker(i);
-    if (w === e) {
-      continue;
-    }
-    const parked = m.load32(w + t.E_PARK) !== 0;
-    const s = countsFor(m.load(w + t.E_HR_PREV), parked, parked && idle(w));
-    if (s < low) {
-      low = s;
-    }
-  }
-  return low;
-}
-
-/** `E_HR_PREV`'s flag: the worker's last boundary was its park (`prevWord`). */
-export const PARKED: usize = 9223372036854775808;
-
-/** `countsFor` of a worker that counts as having seen every listed entry. */
-export const ALL: usize = 18446744073709551615;
-
-/** The word a boundary stores in `E_HR_PREV`: the number it counts for (`own`), marked at a park. */
-export function prevWord(own: usize, parked: bool): usize {
-  return parked ? own | PARKED : own;
-}
-
-/**
- * What a worker counts for in another worker's look (`seenByAll`), from its `E_HR_PREV` word
- * `prev`, its park word (`parked`) and whether it has nothing to run (`idle`): `ALL` when it is
- * parked with nothing to run; nothing (0) when its last boundary was its park but it has tasks
- * again, woken or awake since, as they came after its park and may be any listed rejection's
- * claimers (it counts again from its next boundary); else the number its last boundary counts for.
- */
-export function countsFor(prev: usize, parked: bool, idle: bool): usize {
-  if (parked && idle) {
-    return ALL;
-  }
-  if ((prev & PARKED) !== 0) {
-    return 0;
-  }
-  return prev;
-}
-
-/** Decides the listed nodes numbered up to `upTo`: claimed ones go, unclaimed ones are reported. */
 function decide(g: usize, upTo: usize): void {
   // Taken off the list under its lock, decided after it: a drop runs the result's glue.
   const k = lock(g);
@@ -224,7 +169,7 @@ function decide(g: usize, upTo: usize): void {
   let done: usize = 0;
   while (n !== 0) {
     const next = m.ld(n + nd.N_UNHANDLED_NEXT);
-    if (m.ld(x.get(n) + x.X_HR_SEQ) <= upTo) {
+    if (m.ld(x.get(n) + x.X_HR_SEQ) <= upTo || claimed(n)) {
       if (prev === 0) {
         m.storeRelease(g + t.E_HR_HEAD, next);
       } else {
@@ -241,6 +186,10 @@ function decide(g: usize, upTo: usize): void {
   while (done !== 0) {
     const n = done;
     done = m.ld(n + nd.N_UNHANDLED_NEXT);
+    if (m.ld(x.get(n) + x.X_HR_SEQ) > upTo && !claimed(n)) {
+      relink(g, n);
+      continue;
+    }
     m.st(n + nd.N_UNHANDLED_NEXT, 0);
     m.and32(n + nd.N_FLAGS, ~HR_LISTED);
     if (!claimed(n) && (m.or32(n + nd.N_FLAGS, HR_TOKEN) & HR_TOKEN) === 0) {
@@ -261,6 +210,14 @@ function decide(g: usize, upTo: usize): void {
   }
 }
 
+/** Node `n`, still listed (`HR_LISTED`), goes back on the list. */
+function relink(g: usize, n: usize): void {
+  const k = lock(g);
+  m.st(n + nd.N_UNHANDLED_NEXT, m.ld(g + t.E_HR_HEAD));
+  m.storeRelease(g + t.E_HR_HEAD, n);
+  unlock(g, k);
+}
+
 /**
  * Did someone claim listed node `n`'s rejection: its owner took the result or waits for it, a
  * combinator handled it, or a copy of the promise it stands for was claimed on its task?
@@ -274,13 +231,6 @@ function claimed(n: usize): bool {
     return true;
   }
   return al.handledElsewhere(n);
-}
-
-/** Has parked worker `w` nothing to run: nothing in its inbox, its two queues or its next slot? */
-@inline("always")
-function idle(w: usize): bool {
-  const q = m.load(w + t.E_INBOX) | m.load(w + t.E_HEAD) | m.load(w + t.E_IHEAD);
-  return (q | m.load(w + t.E_NEXT)) === 0;
 }
 
 @inline("always")

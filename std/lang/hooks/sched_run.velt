@@ -28,6 +28,7 @@ import * as wa from "./sched_wake_away";
 import * as yl from "./sched_yield";
 import * as ls from "./sched_yield_list";
 import * as tn from "./sched_yield_turn";
+import * as tw from "./sched_turn_work";
 
 /**
  * Polls task `k` once: its woken started promises, its due sleeps, its root, its microtasks. A
@@ -38,6 +39,8 @@ import * as tn from "./sched_yield_turn";
  */
 @inline("always")
 export function run(e: usize, k: usize, mode: u32): void {
+  // Its turn (sched_turn_work.velt), its mark taken before the word is cleared below.
+  const outer = tw.starts(e, k);
   if (stdUsed("nodeTimers") && mode !== 0) {
     // A new poll: no look found it busy yet (before the state's store, which publishes it).
     m.store32(k + t.T_SKIPPED, 0);
@@ -70,11 +73,13 @@ export function run(e: usize, k: usize, mode: u32): void {
   ) {
     // Its whole poll, out of line: no other task pays for its end (`ended`).
     turnsPoll(e, k, mode);
+    tw.ended(e, outer);
     return;
   } else {
     runOther(e, k, fl);
   }
   ended(e, k, mode, false);
+  tw.ended(e, outer);
 }
 
 /**

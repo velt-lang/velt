@@ -323,21 +323,27 @@ export const E_SPIN: usize = 1016;
  */
 export const E_IDLE_RUN: usize = 1024;
 /**
- * The last number of a rejection handed to another task this worker saw at a park or an I/O tick
- * (sched_node_handed.velt): those listed up to it cannot be claimed in the turn they were listed
- * in by a task this worker runs.
+ * The turn of the run this worker is in (sched_turn_work.velt): its bucket plus one, the bucket
+ * its spawns and its wakes of tasks count in; 0 outside a run.
  */
-export const E_HR_SEEN: usize = 1032;
-/** On the executor's block (`main()`): the list of such rejections, its lock, its last number. */
+export const E_TURN: usize = 1032;
+/**
+ * On the executor's block (`main()`): the list of rejections handed to another task, its lock, its
+ * last number (sched_node_handed.velt).
+ */
 export const E_HR_HEAD: usize = 1040;
 export const E_HR_LOCK: usize = 1048;
 export const E_HR_SEQ: usize = 1056;
 /**
- * The number the worker's last boundary counts for (sched_node_handed.velt): `E_HR_SEEN` at a park,
- * its boundary before at an I/O tick, as tasks woken by a finish may still be queued behind.
+ * On the executor's block: the turn work of the two buckets (polls running and tasks ready, of
+ * turns started in each), the bucket new turns start in, and the last number listed before the
+ * flip whose old bucket is draining (0: none). sched_turn_work.velt.
  */
-export const E_HR_PREV: usize = 1064;
-export const E_SIZE: usize = 1072;
+export const E_TURN_C0: usize = 1064;
+export const E_TURN_C1: usize = 1072;
+export const E_TURN_NOW: usize = 1080;
+export const E_TURN_FLIP: usize = 1088;
+export const E_SIZE: usize = 1096;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */
@@ -392,7 +398,9 @@ export const T_JOIN_STATE: usize = 160;
  * A look at Node's timer order found the task busy (`SK_SKIPPED`: one of its timers was passed
  * over while it was in a poll on another worker), and its poll is ending (`SK_ENDING`): a 32-bit
  * word after the join slot's (zeroed with it at the spawn), changed only by atomic operations,
- * and only in programs with Node timers (sched_order_pass.velt `busy`, sched_run.velt `run`).
+ * and only in programs with Node timers (sched_order_pass.velt `busy`, sched_run.velt `run`). Its
+ * bits 16 and 32 are the task's mark as a turn's work, in programs that hand promises over
+ * (sched_turn_work.velt `TURN`, `TURN_B`).
  */
 export const T_SKIPPED: usize = 164;
 export const SK_SKIPPED: u32 = 1;

@@ -65,7 +65,7 @@ function parkable(e: usize): bool {
 export function park(e: usize): void {
   if (stdUsed("handedRejections")) {
     // Every task it had ready ran: the end of its turn (sched_node_handed.velt).
-    hr.boundary(e, true);
+    hr.boundary();
   }
   const b = m.ld(e + t.E_IO);
   m.st32(e + t.E_DISPATCH, t.D_INPUT);
