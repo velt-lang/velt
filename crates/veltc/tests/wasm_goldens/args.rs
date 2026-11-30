@@ -43,9 +43,10 @@ fn arguments_on_webassembly() {
 }
 
 /// A program that changes `VELT_ARGV` before it reads its arguments still reads the ones passed
-/// (std/process/env_wasm.velt `beforeChange`: the first read, which takes the variable from the
-/// environment, is done before the change): set under `velt run`, where the arguments are the
-/// host's, and removed where the host passes them in the variable.
+/// (std/process/env_posix.velt `beforeChange`, through env_wasi.velt: the change keeps the
+/// value it had for the first read, which then takes nothing from the environment): set under
+/// `velt run`, where the arguments are the host's, and removed where the host passes them in the
+/// variable.
 #[test]
 fn arguments_are_read_before_the_environment_changes_on_wasi() {
     let target = "wasm32-wasip1";

@@ -1,0 +1,62 @@
+// requires: symlinks
+// check: no leaks
+// velt/process's `chdir` through a symlink, as on an OS, also under WASI (where std changes to
+// wasi-libc's `realpath` of the path, std/process/cwd_wasi.velt): ".." after a link is the parent
+// of the link's target, whether in one path (`link/..`) or after changing into the link; a path
+// continuing from there; `cwd()` spelled as the OS's `getcwd` gives it (the link resolved, no
+// ".."), however many relative changes follow; and a path through the link that names nothing
+// fails and leaves the directory where it was. (Node: the same with `process.chdir`,
+// `process.cwd()` and node:fs.)
+import { chdir, cwd } from "velt/process";
+import { existsSync, mkdirSync, removeSync, symlinkSync, writeFileSync } from "velt/fs";
+
+let top = "";
+
+/** `cwd()` relative to the test's directory. */
+function here(): string {
+  const c = cwd();
+  return c === top ? "<T>" : c.startsWith(`${top}/`) ? `<T>/${c.slice(top.length + 1)}` : c;
+}
+
+function main() {
+  const start = cwd();
+  const root = `velt-chdir-links-${Date.now()}`;
+  mkdirSync(`${root}/other/deep`, { recursive: true });
+  writeFileSync(`${root}/other/marker_other`, "x");
+  mkdirSync(`${root}/pd`);
+  symlinkSync("other/deep", `${root}/link`);
+  chdir(root);
+  top = cwd();
+
+  chdir("link/..");
+  console.log(here(), existsSync("marker_other"), existsSync("pd"));
+  chdir(top);
+  chdir("link");
+  console.log(here());
+  chdir("..");
+  console.log(here(), existsSync("marker_other"), existsSync("pd"));
+  chdir(top);
+  chdir("link");
+  chdir("../deep");
+  console.log(here(), existsSync("../marker_other"), existsSync("../../pd"));
+  chdir("../../pd");
+  console.log(here());
+  chdir(top);
+  try {
+    chdir("link/../missing");
+    console.log("no error");
+  } catch (e) {
+    console.log((e as any).code, here());
+  }
+  // Relative changes after a link don't lengthen the directory's spelling.
+  chdir("link/..");
+  for (let i = 0; i < 600; i++) {
+    chdir("deep");
+    chdir("..");
+  }
+  console.log(here());
+
+  chdir(start);
+  removeSync(root, { recursive: true });
+  console.log(cwd() === start);
+}
