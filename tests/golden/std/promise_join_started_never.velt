@@ -1,0 +1,178 @@
+// check: no leaks
+// Tasks whose roots wait on `Promise.all`, `Promise.race` or `Promise.any` over promises that
+// were started before the call and that nobody can settle (#3126): such a join is one nothing can
+// wake (std/lang/hooks/sched_join_dead.velt), so a task waiting there is found parked for ever and
+// freed with what it holds, as one awaiting such a promise directly is. Its promises get there at
+// the join's first poll, or later, in a run of their own (`viaAllLater`); joins over such joins go
+// with them (`viaNested`), and so do joins over a shared promise, whose hub holds their records
+// (`viaShared`, `viaSharedAny`). A child may come to wait for good in a microtask's run, after a
+// yield, woken by a `resolve` from another task or by a channel closed in its task's timer turn
+// (`viaMicro`, `viaYield`, `viaResolve`, `viaClose`). Also a join over started promises that do settle, one that
+// rejects while the others still sleep, and a race whose losers run on.
+import { channel, Channel } from "velt/sync";
+
+class Closed extends Error {}
+
+function never(): Promise<number> {
+  return new Promise<number>((_res) => {});
+}
+
+async function one(p: Promise<number>): Promise<number> {
+  return await p;
+}
+
+async function viaAll(i: number): Promise<number> {
+  const each = [one(never()), one(never())];
+  await Promise.all(each);
+  return i;
+}
+
+async function later(): Promise<number> {
+  await sleep(1);
+  return await never();
+}
+
+async function viaAllLater(i: number): Promise<number> {
+  const each = [later(), later()];
+  await Promise.all(each);
+  return i;
+}
+
+async function wrap(): Promise<number> {
+  const each = [later(), later()];
+  const r = await Promise.all(each);
+  return r.length;
+}
+
+async function mid(): Promise<number> {
+  const each = [wrap(), wrap()];
+  const r = await Promise.all(each);
+  return r.length;
+}
+
+async function viaNested(i: number): Promise<number> {
+  const outer = [mid(), mid()];
+  const r = await Promise.all(outer);
+  return r.length + i;
+}
+
+async function viaShared(i: number): Promise<number> {
+  const s = later();
+  return await Promise.race([one(s), s]);
+}
+
+async function viaSharedAny(i: number): Promise<number> {
+  const s = never();
+  return await Promise.any([s, s]);
+}
+
+async function micro(): Promise<number> {
+  await Promise.resolve(0);
+  return await never();
+}
+
+async function viaMicro(i: number): Promise<number> {
+  const each = [micro()];
+  return await Promise.race(each);
+}
+
+async function yields(): Promise<number> {
+  await yieldNow();
+  return await never();
+}
+
+async function viaYield(i: number): Promise<number> {
+  const each = [yields()];
+  return await Promise.race(each);
+}
+
+let resolvers: ((v: number) => void)[] = [];
+let woke = 0;
+
+async function resolved(): Promise<number> {
+  const v = await new Promise<number>((res) => {
+    resolvers.push(res);
+  });
+  woke += 1;
+  return v + (await never());
+}
+
+async function viaResolve(i: number): Promise<number> {
+  const each = [resolved()];
+  return await Promise.race(each);
+}
+
+async function received(ch: Channel<number>): Promise<number> {
+  await ch.receive();
+  woke += 1;
+  return await never();
+}
+
+async function viaClose(i: number): Promise<number> {
+  const ch = channel<number>(1);
+  const each = [received(ch.clone())];
+  await sleep(1);
+  ch.close();
+  return await Promise.race(each);
+}
+
+async function viaRace(i: number): Promise<number> {
+  const each = [one(never())];
+  return await Promise.race(each);
+}
+
+async function viaAny(i: number): Promise<number> {
+  return await Promise.any([never(), never()]);
+}
+
+let landed = 0;
+
+async function late(n: number): Promise<number> throws Closed {
+  await sleep(1);
+  if (n < 0) {
+    throw new Closed(`no ${n}`);
+  }
+  landed += n;
+  return n;
+}
+
+async function main(): Promise<void> {
+  for (let i = 0; i < 100; i++) {
+    void spawn(viaAll(i));
+    void spawn(viaAllLater(i));
+    void spawn(viaRace(i));
+    void spawn(viaAny(i));
+    void spawn(viaNested(i));
+    void spawn(viaShared(i));
+    void spawn(viaSharedAny(i));
+    void spawn(viaMicro(i));
+    void spawn(viaYield(i));
+    void spawn(viaResolve(i));
+    void spawn(viaClose(i));
+  }
+  const ok = [late(1), late(2), late(3)];
+  console.log("all", (await Promise.all(ok)).join(","));
+  for (let i = 0; i < 200 && resolvers.length < 100; i++) {
+    await sleep(1);
+  }
+  for (const r of resolvers) {
+    r(1);
+  }
+  resolvers = [];
+  const bad = [late(10), late(-1), late(20)];
+  try {
+    await Promise.all(bad);
+  } catch (e) {
+    console.log("caught", e.message);
+  }
+  const won = await Promise.race([late(100), sleep(50).then(() => -1)]);
+  for (let i = 0; i < 200 && (landed < 136 || woke < 200); i++) {
+    await sleep(1);
+  }
+  await sleep(2);
+  console.log("race", won, "landed", landed);
+}
+
+await main();
+// timing: the promises sleep before they wait for good, so that their joins are found dead in a
+// later run, and main sleeps until every task is parked for ever (the leak check counts it).

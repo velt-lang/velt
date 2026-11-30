@@ -1,0 +1,43 @@
+// check: no leaks
+// requires: unix
+// velt/async_context: an inline `Promise.all` whose first child panics in its first poll, inside
+// a `run` (#4119). The unwind drops the second child, an embedded state that was made but never
+// polled, through its cancel-before-start path, which releases the `run`'s context it holds (the
+// leak check: one frame per round otherwise). After `catchPanic`, the caller's value is current.
+// Node has no panics.
+import { AsyncLocalStorage } from "velt/async_context";
+import { catchPanic } from "velt/task";
+
+const id = new AsyncLocalStorage<string>();
+
+function boom(): number {
+  const a: number[] = [];
+  return a[3];
+}
+
+async function first(): Promise<number> {
+  return boom();
+}
+
+async function second(n: string): Promise<number> {
+  await null;
+  return n.length;
+}
+
+async function both(i: number): Promise<number> {
+  const r = await Promise.all([first(), second(`never ${i}`)]);
+  return r[1];
+}
+
+async function main() {
+  await id.run("outer", async () => {
+    for (let i = 0; i < 3; i++) {
+      try {
+        await catchPanic(() => id.run(`r${i}`, () => both(i)));
+      } catch (e) {
+        console.log(`round ${i}: panic caught, store ${id.getStore() ?? "-"}`);
+      }
+    }
+  });
+  console.log(`outside, store ${id.getStore() ?? "-"}`);
+}
