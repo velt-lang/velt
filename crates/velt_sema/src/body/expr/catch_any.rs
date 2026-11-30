@@ -37,11 +37,7 @@
 //! anywhere else, a caller's `catch` included, and a `try` around one is typed by the rules
 //! above. For [`plain_try`], the guard of such a write leaves the facts as they were: the hook's
 //! `never` call, and the store into a field or an element after it (the variable holding the
-//! object is not assigned). Catching it in a caller, as Node does, is #3955's. One rule differs
-//! from a call through `any`'s: where frozen writes are the `try`'s only `TypeError`, a body
-//! that doesn't check with a `TypeError` variable takes it anyway and its errors are reported,
-//! as for a typed `catch` (#4120); a `never` variable would leave the error uncaught. Frozen
-//! writes are new to such programs, so this too changes no program that compiled.
+//! object is not assigned). Catching it in a caller, as Node does, is #3955's.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -63,8 +59,6 @@ pub(crate) enum AnyTry {
 
 /// What a trial check of a `catch` body found ([`FnCx::handler_trial`]).
 struct Trial {
-    /// No diagnostic.
-    clean: bool,
     /// No diagnostic, and [`fits_handler`].
     fits: bool,
     /// What the body throws.
@@ -111,7 +105,7 @@ impl FnCx<'_, '_> {
     pub(crate) fn not_fn_catch_type(
         &mut self,
         ety: TyId,
-        (calls_any, body_diverges, faults_only): (AnyTry, bool, bool),
+        (calls_any, body_diverges): (AnyTry, bool),
         pat: Option<&ast::Pattern>,
         blk: &ast::Block,
         srcs: &[ThrowSrc],
@@ -130,13 +124,6 @@ impl FnCx<'_, '_> {
         };
         let te = self.cx.ty.intern(crate::hir::TyKind::Adt(d, vec![]));
         if name.is_none_or(|n| !used(blk, n)) {
-            return te;
-        }
-        // A `try` whose only `TypeError` is a frozen write's: a body that doesn't check with the
-        // `TypeError` is an error the user sees, as for a typed `catch`, not a `never` variable
-        // whose `catch` the error then skips (#4120). Frozen writes are new to such programs
-        // (#2623's typed catch reported it too), so no program that compiled changes.
-        if faults_only && !self.handler_trial(srcs, pat, blk, te, span).clean {
             return te;
         }
         let key = (blk.span, self.named_local_types(&wrap(blk)));
@@ -196,10 +183,8 @@ impl FnCx<'_, '_> {
         let thrown = self.thrown().len();
         let (_, body) = self.handler(srcs.to_vec(), pat, blk, ety, span);
         let inferred = self.f.ret.is_none();
-        let clean = self.cx.diags.len() == diags;
         let t = Trial {
-            clean,
-            fits: clean
+            fits: self.cx.diags.len() == diags
                 && fits_handler(&body, first, &self.f.kinds, inferred, |t| {
                     self.cx.holds_promise(t)
                 }),

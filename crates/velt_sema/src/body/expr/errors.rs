@@ -65,14 +65,7 @@ impl FnCx<'_, '_> {
         };
         self.f.catch_depth -= catches;
         let srcs = self.f.tries.pop().expect("ICE: try stack");
-        // Only frozen writes raise the `TypeError` here: a `catch` body that doesn't check with
-        // it is reported, not kept `never` (`catch_any.rs`, #4120).
-        let faults_only = faulted && !called_any;
-        let calls_any = (
-            calls_any,
-            crate::flow::block_diverges(&b, &self.cx.ty),
-            faults_only,
-        );
+        let calls_any = (calls_any, crate::flow::block_diverges(&b, &self.cx.ty));
         let c = match catch {
             Some((pat, blk)) => Some(self.catch_clause(srcs, pat.as_ref(), blk, calls_any, span)),
             None => {
@@ -96,7 +89,7 @@ impl FnCx<'_, '_> {
         srcs: Vec<ThrowSrc>,
         pat: Option<&ast::Pattern>,
         blk: &ast::Block,
-        calls_any: (super::catch_any::AnyTry, bool, bool),
+        calls_any: (super::catch_any::AnyTry, bool),
         span: Span,
     ) -> (Option<LocalId>, hir::Block) {
         let ety = self.catch_type(srcs.clone(), span);
