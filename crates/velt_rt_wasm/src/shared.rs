@@ -36,12 +36,6 @@ pub unsafe extern "C" fn velt_rt_statics(t: *const crate::statics::Statics) {
     }
 }
 
-/// Initialize the 8-byte lock word at `p` (unlocked).
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_mutex_init(p: *mut u64) {
-    *p = 0;
-}
-
 /// Lock. With one thread a held lock can never be released while we wait.
 #[no_mangle]
 pub unsafe extern "C" fn velt_rt_mutex_lock(p: *mut u64) {
@@ -285,12 +279,11 @@ mod tests {
     #[test]
     fn counts_atomics_and_locks() {
         let mut rc = 1u64;
-        let mut lock = 7u64;
+        let mut lock = 0u64;
         unsafe {
             velt_rt_rc_inc(&mut rc);
             assert_eq!(velt_rt_rc_dec(&mut rc), 0);
             assert_eq!(velt_rt_rc_dec(&mut rc), 1);
-            velt_rt_mutex_init(&mut lock);
             velt_rt_mutex_lock(&mut lock);
             assert_eq!(lock, 1);
             velt_rt_mutex_unlock(&mut lock);
