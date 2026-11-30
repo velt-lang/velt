@@ -149,6 +149,20 @@ impl FnCx<'_, '_> {
     ) -> Vec<u32> {
         let mut flow =
             crate::ctor_reads::ReadFlow::new(LocalId(0), needed.iter().map(|(i, _)| *i).collect());
+        let fields = self
+            .cx
+            .adt(class)
+            .map(|a| &a.fields[..])
+            .unwrap_or_default();
+        flow.nullable = needed
+            .iter()
+            .filter(|(i, _)| {
+                fields.get(*i as usize).is_some_and(|f| {
+                    matches!(self.cx.ty.kind(f.ty), crate::hir::TyKind::Option(..))
+                })
+            })
+            .map(|(i, _)| *i)
+            .collect();
         let end = flow.block(block, Some(vec![]));
         let exits = flow.exits.take();
         // The standard library's constructors are not checked (its unit ends before the check

@@ -23,6 +23,9 @@
 //! returning it). A method that hands `this` to anything else (a function, a closure, a field)
 //! is followed no further.
 
+mod flow;
+
+pub(crate) use flow::{meet, ReadFlow};
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
@@ -89,7 +92,7 @@ pub(crate) fn check(cx: &mut Ctx) {
                 true => call.unassigned.contains(&f),
                 false => is_subclass(cx, owner, call.class),
             };
-            if unset && !zero_is_value(cx, owner, f) {
+            if unset && holds_no_value(cx, owner, f) {
                 let at = guards.entry(r.method).or_default();
                 if !at.contains(&(r.span, f)) {
                     at.push((r.span, f));
@@ -159,11 +162,15 @@ fn read_messages(cx: &Ctx, b: &hir::Block, sites: &[(Span, u32)]) -> FxHashMap<S
                 .unwrap_or_default();
             out.insert(c.span, format!("TypeError: this.{name} is not a function"));
         }
-        E::Call { callee, args } if args.first().is_some_and(|a| site(a).is_some()) => {
-            let member = match callee {
-                Callee::Def(d, _) => member_name(&cx.fn_info(*d).name),
-                _ => String::new(),
-            };
+        // A method of the field's own type, called on it (`this.m.get(k)`).
+        E::Call {
+            callee: Callee::Def(d, _),
+            args,
+        } if args
+            .first()
+            .is_some_and(|a| site(a).is_some() && receiver_of(cx, *d, a.ty)) =>
+        {
+            let member = member_name(&cx.fn_info(*d).name);
             if let Some(a) = args.first() {
                 out.entry(a.span).or_insert(format!(
                     "TypeError: Cannot read properties of undefined (reading '{member}')"
@@ -181,6 +188,20 @@ fn read_messages(cx: &Ctx, b: &hir::Block, sites: &[(Span, u32)]) -> FxHashMap<S
         });
     }
     out
+}
+
+/// Is function `d` a method of type `t` (or of a class `t` extends), so that a call of it with
+/// a `t` first is a member call on that value?
+fn receiver_of(cx: &Ctx, d: DefId, t: crate::hir::TyId) -> bool {
+    let info = cx.fn_info(d);
+    match cx.ty.kind(t) {
+        crate::hir::TyKind::Map(..) => info.name.contains("Map."),
+        _ if info.this.is_none() => false,
+        _ => match (cx.class_of(t), info.owner) {
+            (Some((c, _)), Some(o)) => cx.class_extends(c, o),
+            _ => false,
+        },
+    }
 }
 
 /// The member a method's name is (`size` of `std/prelude/map::Map.size`).
@@ -432,26 +453,21 @@ impl Reads {
     }
 }
 
-/// Is the zero a slot holds before the field is assigned a value of field `f` of `class` (a
-/// number, `false`, `""`, an empty array, `null`)? Velt reads that before a subclass's
-/// initializer runs (docs: classes). Any other type's zero is no value (a class instance, a
-/// function, a map): a read of it stops the program.
-fn zero_is_value(cx: &Ctx, class: DefId, f: u32) -> bool {
+/// Does the slot of field `f` of `class` hold no value before the field is assigned: is it a
+/// class instance, a `Map` or a function, whose set value never has 0 in its first word? Only
+/// those reads are tested. Any other type keeps the zero read (a number, `false`, `""`, an
+/// empty array, `null`, an enum's or a tuple's zero; docs: classes), also a type parameter,
+/// which may be one of those.
+fn holds_no_value(cx: &Ctx, class: DefId, f: u32) -> bool {
     let Some(fl) = cx.adt(class).and_then(|a| a.fields.get(f as usize)) else {
-        return true;
+        return false;
     };
     use crate::hir::TyKind as T;
-    matches!(
-        cx.ty.kind(fl.ty),
-        T::Int(_)
-            | T::Float(_)
-            | T::Bool
-            | T::Str
-            | T::Array(_)
-            | T::Option(..)
-            | T::Literal(_)
-            | T::Unit
-    )
+    match cx.ty.kind(fl.ty) {
+        T::Adt(..) => cx.class_of(fl.ty).is_some(),
+        T::Map(..) | T::FnPtr { .. } | T::Closure(_) => true,
+        _ => false,
+    }
 }
 
 /// The class whose method `m` is (with a `this` parameter), if it is one.
@@ -462,300 +478,4 @@ fn method_owner(cx: &Ctx, m: DefId) -> Option<DefId> {
     };
     f.this.as_ref()?;
     f.owner
-}
-
-/// The own fields a constructor (or method) has assigned at each point of its body, in the
-/// order it runs, statements and the expressions in them alike (`None`: no path reaches it),
-/// and the first read of each field in `needed` where it isn't yet (TS2565).
-pub(crate) struct ReadFlow {
-    pub this: LocalId,
-    pub needed: Vec<u32>,
-    pub reported: Vec<(u32, velt_common::Span)>,
-    /// Every read of a field of `needed` where it isn't assigned yet (`reported` has the first).
-    pub unassigned_reads: Vec<(u32, velt_common::Span)>,
-    /// The fields assigned on every `return` seen so far (`None`: none seen).
-    pub exits: Option<Vec<u32>>,
-    /// Each method call on `this`, and the fields of `needed` not assigned where it runs.
-    pub calls: Vec<(Target, velt_common::Span, Vec<u32>)>,
-    /// The loops the walk is in, innermost last: each one's label and what is assigned on
-    /// every `break` that leaves it so far.
-    pub loops: Vec<(Option<String>, Option<Vec<u32>>)>,
-}
-
-/// The fields assigned on both of two paths that meet.
-pub(crate) fn meet(a: Option<Vec<u32>>, b: Option<Vec<u32>>) -> Option<Vec<u32>> {
-    match (a, b) {
-        (None, x) | (x, None) => x,
-        (Some(a), Some(b)) => Some(a.into_iter().filter(|x| b.contains(x)).collect()),
-    }
-}
-
-type Set = Option<Vec<u32>>;
-
-impl ReadFlow {
-    pub(crate) fn new(this: LocalId, needed: Vec<u32>) -> Self {
-        ReadFlow {
-            this,
-            needed,
-            reported: vec![],
-            unassigned_reads: vec![],
-            exits: None,
-            calls: vec![],
-            loops: vec![],
-        }
-    }
-
-    pub fn block(&mut self, b: &hir::Block, mut set: Set) -> Set {
-        for st in &b.stmts {
-            set = self.stmt(st, set);
-        }
-        match &b.value {
-            Some(e) => self.expr(e, set),
-            None => set,
-        }
-    }
-
-    fn stmt(&mut self, st: &hir::Stmt, set: Set) -> Set {
-        // No path reaches it: nothing to check.
-        set.as_ref()?;
-        match &st.kind {
-            SK::Let { init, .. } => match init {
-                Some(e) => self.expr(e, set),
-                None => set,
-            },
-            SK::LetPat { init, .. } => self.expr(init, set),
-            SK::Expr(e) => self.expr(e, set),
-            SK::Return(e) => {
-                let now = match e {
-                    Some(e) => self.expr(e, set),
-                    None => set,
-                };
-                self.exits = meet(self.exits.take(), now);
-                None
-            }
-            SK::Break(label) => {
-                let at = match label {
-                    None => self.loops.len().checked_sub(1),
-                    Some(l) => self
-                        .loops
-                        .iter()
-                        .rposition(|(n, _)| n.as_deref() == Some(l)),
-                };
-                if let Some(at) = at {
-                    let prev = self.loops[at].1.take();
-                    self.loops[at].1 = meet(prev, set);
-                }
-                None
-            }
-            SK::Continue(_) => None,
-            SK::If { cond, then, els } => {
-                let set = self.expr(cond, set);
-                let t = self.block(then, set.clone());
-                let e = match els {
-                    Some(els) => self.block(els, set),
-                    None => set,
-                };
-                meet(t, e)
-            }
-            // A loop's body may run no time, unless its condition is `true` (also a `do`'s
-            // body, `while (true) { body; if (!c) break; }`): then it is left only through a
-            // `break`, with what each `break` has assigned.
-            SK::While {
-                label,
-                cond,
-                body,
-                step,
-            } => {
-                let forever = matches!(cond.kind, E::Lit(hir::Lit::Bool(true)));
-                let set = self.expr(cond, set);
-                self.loops.push((label.clone(), None));
-                let end = self.block(body, set.clone());
-                if let Some(step) = step {
-                    // A `continue` reaches the step too: what the loop entered with is safe.
-                    self.expr(step, meet(end, set.clone()));
-                }
-                let (_, breaks) = self.loops.pop().unwrap_or((None, None));
-                match forever {
-                    true => breaks,
-                    false => meet(set, breaks),
-                }
-            }
-            SK::ForOf {
-                label, iter, body, ..
-            } => {
-                let set = self.expr(iter, set);
-                self.loops.push((label.clone(), None));
-                self.block(body, set.clone());
-                let (_, breaks) = self.loops.pop().unwrap_or((None, None));
-                meet(set, breaks)
-            }
-            // A `catch` may run before any statement of the `try` did; a `finally`, before any
-            // statement of either.
-            SK::Try {
-                body,
-                catch,
-                finally,
-            } => {
-                let b = self.block(body, set.clone());
-                let after = match catch {
-                    Some((_, c)) => {
-                        let c = self.block(c, set.clone());
-                        meet(b, c)
-                    }
-                    None => b,
-                };
-                match finally {
-                    Some(f) => {
-                        let f = self.block(f, set)?;
-                        after.map(|mut a| {
-                            a.extend(f.into_iter().filter(|x| !a.contains(x)).collect::<Vec<_>>());
-                            a
-                        })
-                    }
-                    None => after,
-                }
-            }
-            SK::Block(b) => self.block(b, set),
-        }
-    }
-
-    /// `e`, in the order it runs: what is assigned after it, each read of `this.f` checked
-    /// against what is assigned where it runs, and each call on `this` recorded.
-    fn expr(&mut self, e: &hir::Expr, set: Set) -> Set {
-        set.as_ref()?;
-        let this = self.this;
-        match &e.kind {
-            E::Assign { place, value } => {
-                let set = self.expr(value, set);
-                match &place.kind {
-                    E::Field { base, index, .. } if is_this(base, this) => set.map(|mut s| {
-                        if !s.contains(index) {
-                            s.push(*index);
-                        }
-                        s
-                    }),
-                    _ => self.expr(place, set),
-                }
-            }
-            E::Field { base, index, .. } if is_this(base, this) => {
-                self.read(*index, e.span, set.as_deref().unwrap_or(&[]));
-                set
-            }
-            E::If { cond, then, els } => {
-                let set = self.expr(cond, set);
-                let t = self.expr(then, set.clone());
-                let e = self.expr(els, set);
-                meet(t, e)
-            }
-            E::Logical { lhs, rhs, .. } => {
-                let set = self.expr(lhs, set);
-                let r = self.expr(rhs, set.clone());
-                meet(set, r)
-            }
-            E::Match { scrutinee, arms } => {
-                let set = self.expr(scrutinee, set);
-                let mut out: Set = None;
-                for a in arms {
-                    let s = match &a.guard {
-                        Some(g) => self.expr(g, set.clone()),
-                        None => set.clone(),
-                    };
-                    let s = self.expr(&a.body, s);
-                    out = meet(out, s);
-                }
-                if arms.is_empty() {
-                    return set;
-                }
-                out
-            }
-            E::Block(b) => self.block(b, set),
-            E::Throw(x) => {
-                self.expr(x, set);
-                None
-            }
-            E::Call { callee, args } => {
-                let mut set = set;
-                if let Callee::Indirect(c) = callee {
-                    set = self.expr(c, set);
-                }
-                for a in args {
-                    set = self.expr(a, set);
-                }
-                if let (Some(target), Some(now)) = (this_call(e, this), &set) {
-                    let unassigned = self
-                        .needed
-                        .iter()
-                        .copied()
-                        .filter(|f| !now.contains(f))
-                        .collect();
-                    self.calls.push((target, e.span, unassigned));
-                }
-                set
-            }
-            _ => {
-                // Any other expression: its parts in order.
-                let mut set = set;
-                for x in children(e) {
-                    set = self.expr(x, set);
-                }
-                set
-            }
-        }
-    }
-
-    /// A read of field `idx` of `this` where `set` is assigned.
-    fn read(&mut self, idx: u32, span: velt_common::Span, set: &[u32]) {
-        if !self.needed.contains(&idx) || set.contains(&idx) {
-            return;
-        }
-        self.unassigned_reads.push((idx, span));
-        if !self.reported.iter().any(|(i, _)| *i == idx) {
-            self.reported.push((idx, span));
-        }
-    }
-}
-
-/// The subexpressions of `e` in the order they run (closures and literals have none).
-fn children(e: &hir::Expr) -> Vec<&hir::Expr> {
-    match &e.kind {
-        E::Lit(_)
-        | E::ConstArray(_)
-        | E::Global(_)
-        | E::FnRef(..)
-        | E::Closure(_)
-        | E::Local(..) => {
-            vec![]
-        }
-        E::Unary { expr: x, .. }
-        | E::Cast(x)
-        | E::Await(x)
-        | E::WrapSome(x)
-        | E::UnwrapSome(x, _)
-        | E::UnwrapVariant { expr: x, .. }
-        | E::Upcast(x)
-        | E::Downcast(x)
-        | E::ToDyn { expr: x, .. }
-        | E::Throw(x)
-        | E::Field { base: x, .. } => vec![&**x],
-        E::Binary { lhs, rhs, .. } | E::Logical { lhs, rhs, .. } => vec![&**lhs, &**rhs],
-        E::Assign { place, value } | E::CompoundAssign { place, value, .. } => {
-            vec![&**place, &**value]
-        }
-        E::Index { base, index, .. } => vec![&**base, &**index],
-        E::Call { callee, args } => {
-            let mut out: Vec<&hir::Expr> = vec![];
-            if let Callee::Indirect(c) = callee {
-                out.push(c);
-            }
-            out.extend(args.iter());
-            out
-        }
-        E::If { cond, then, els } => vec![&**cond, &**then, &**els],
-        E::AdtLit { fields: xs, .. }
-        | E::Variant { args: xs, .. }
-        | E::ArrayLit(xs)
-        | E::Tuple(xs)
-        | E::New { args: xs, .. } => xs.iter().collect(),
-        E::Block(_) | E::Match { .. } => vec![],
-    }
 }
