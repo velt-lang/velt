@@ -41,6 +41,17 @@ impl FnCx<'_, '_> {
         if let Some(&(_, l)) = cleanup {
             return self.using_cleanup(recv, l, span);
         }
+        if let Some(&(_, l)) = self.f.using_drops.iter().find(|(s, _)| *s == span) {
+            // After an `await using`'s `[Symbol.asyncDispose]()`: dropped without the sync hook.
+            let local = &self.f.locals[l.0 as usize];
+            let (lty, lspan) = (local.ty, local.span);
+            let whole = self.mk(H::Local(l, UseMode::Borrow), lty, lspan);
+            let drop = H::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::DropDisposed),
+                args: vec![whole],
+            };
+            return self.mk(drop, self.cx.ty.unit, span);
+        }
         if let H::Local(l, _) = recv.kind {
             if self.local_kind(l) == LocalKind::Using {
                 let name = self.f.locals[l.0 as usize].name.clone();

@@ -107,6 +107,10 @@ pub(crate) struct Frame {
     /// `x[Symbol.dispose]()` call its desugaring writes, which calls the hook as a method (its
     /// error goes to the enclosing code) and then drops `x` without it (`dispose_call.rs`).
     pub using_disposes: Vec<(Span, LocalId)>,
+    /// The span of the `x[Symbol.dispose]()` call an `await using` cleanup of a class with both
+    /// hooks writes after the async one (`using.rs` `async_then_drop`): the drop of `x` without
+    /// its sync hook, which TS does not run (`dispose_call.rs`).
+    pub using_drops: Vec<(Span, LocalId)>,
     /// The spans of the `try` statements of `using` desugarings: one whose body throws nothing
     /// gets no handler (`errors.rs` `try_stmt`).
     pub using_tries: Vec<Span>,
@@ -311,6 +315,7 @@ impl Frame {
             await_using: Default::default(),
             using_alias: None,
             using_disposes: vec![],
+            using_drops: vec![],
             using_hook: false,
             using_tries: vec![],
             local_marks: Default::default(),

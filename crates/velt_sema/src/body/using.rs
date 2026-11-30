@@ -170,6 +170,14 @@ impl FnCx<'_, '_> {
             let cleanup = || dispose_stmt(name, nullable, false, v.span);
             return self.dispose_after(rest, cleanup, span, out);
         }
+        if self.disposes_by_method(ty, false) {
+            // It has a `[Symbol.dispose]()` too, which TS doesn't run: the async method gets
+            // a share, and the object is dropped without the sync hook after it
+            // (`dispose_call.rs` `using_drops`).
+            self.f.using_drops.push((v.span, local));
+            let cleanup = || async_then_drop(name, nullable, span, v.span);
+            return self.dispose_after(rest, cleanup, span, out);
+        }
         let cleanup = || dispose_stmt(name, nullable, true, span);
         self.dispose_after(rest, cleanup, span, out);
     }
@@ -372,4 +380,51 @@ fn dispose_stmt(name: &ast::Ident, nullable: bool, is_await: bool, span: Span) -
         then: b.block(vec![stmt]),
         els: None,
     })
+}
+
+/// The cleanup of `await using` local `name` of a class with both hooks:
+/// `try { await x[Symbol.asyncDispose]() } finally { x[Symbol.dispose]() }`, the second call at
+/// `drop_span` (the declaration's), which `dispose_call.rs` takes as the drop of `x` without its
+/// sync hook (`using_drops`); inside `if (x != null)` when `x` is nullable.
+fn async_then_drop(name: &ast::Ident, nullable: bool, span: Span, drop_span: Span) -> ast::Stmt {
+    let b = Build { span };
+    let guarded = b.stmt(ast::StmtKind::Try {
+        body: b.block(vec![dispose_stmt(name, false, true, span)]),
+        catch: None,
+        finally: Some(b.block(vec![dispose_stmt(name, false, false, drop_span)])),
+    });
+    if !nullable {
+        return guarded;
+    }
+    let local = ast::Expr {
+        id: ast::NodeId(u32::MAX),
+        kind: ast::ExprKind::Ident(name.clone()),
+        span: name.span,
+    };
+    let cond = b.expr(ast::ExprKind::Binary {
+        op: ast::BinaryOp::NotEq,
+        lhs: Box::new(local),
+        rhs: Box::new(b.expr(ast::ExprKind::Lit(ast::Lit::Null))),
+    });
+    b.stmt(ast::StmtKind::If {
+        cond,
+        then: b.block(vec![guarded]),
+        els: None,
+    })
+}
+
+/// The note of a `throws` clause that doesn't allow error `m` (shown as `mn`): add it, or catch
+/// it. A `using` declaration's `SuppressedError` (std/lang/suppressed_error) can't be named in a
+/// program, so the clause names `Error`, which it is.
+pub(crate) fn clause_note(cx: &crate::ctx::Ctx, m: TyId, mn: &str) -> String {
+    let suppressed = match cx.ty.kind(m) {
+        TyKind::Adt(d, _) => cx.adt(*d).is_some_and(|a| {
+            cx.modules[a.module].path == velt_common::std_module!(lang_suppressed_error)
+        }),
+        _ => false,
+    };
+    match suppressed {
+        true => "add `Error` to the `throws` clause (the `SuppressedError` a `using` declaration's cleanup throws when its block threw too is an `Error`), or catch it".to_string(),
+        false => format!("add `{mn}` to the `throws` clause, or catch it"),
+    }
 }
