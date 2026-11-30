@@ -37,7 +37,11 @@
 //! anywhere else, a caller's `catch` included, and a `try` around one is typed by the rules
 //! above. For [`plain_try`], the guard of such a write leaves the facts as they were: the hook's
 //! `never` call, and the store into a field or an element after it (the variable holding the
-//! object is not assigned). Catching it in a caller, as Node does, is #3955's.
+//! object is not assigned). Catching it in a caller, as Node does, is #3955's. One rule differs
+//! from a call through `any`'s: where frozen writes are the `try`'s only `TypeError`, a body
+//! that doesn't check with a `TypeError` variable takes it anyway and its errors are reported,
+//! as for a typed `catch` (#4120); a `never` variable would leave the error uncaught. Frozen
+//! writes are new to such programs, so this too changes no program that compiled.
 
 use velt_common::Span;
 use velt_syntax::ast;
