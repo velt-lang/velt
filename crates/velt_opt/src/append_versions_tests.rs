@@ -238,28 +238,106 @@ fn an_append_to_a_local_array_is_found_where_its_address_was_moved() {
     assert!(!of_local(main, call));
 }
 
+/// `main(n, m)`: a local header `h` (`p = &h`) and `for i < n { s += (*p).len; if i % m == 0 {
+/// append(p) } }`, with `pad` empty blocks in the body (a loop of more than `MAX_COPY_LOOP`).
+fn header_loop(pad: usize) -> (Program, usize) {
+    let mut pb = ProgramBuilder::new();
+    let u = Ty::U64;
+    let hdr = pb.agg(
+        velt_vir::ARRAY_AGG_NAME,
+        24,
+        8,
+        &[(Ty::Ptr, 0), (u, 8), (u, 16)],
+    );
+    let len = |l: Local| Place {
+        local: l,
+        proj: vec![
+            velt_vir::vir::Proj::Deref(Ty::Agg(hdr)),
+            velt_vir::vir::Proj::Field(1),
+        ],
+    };
+    let sym = format!("{}t", velt_vir::ARRAY_APPEND_PREFIX);
+    let mut fb = FuncBuilder::internal(&sym, &[Ty::Ptr], Ty::Unit);
+    let a = fb.param(0);
+    let b = fb.block();
+    let bump = bin(BinOp::Add, copy_place(len(a)), int(1, u));
+    fb.push(b, velt_vir::vir::Stmt::Assign(len(a), bump));
+    fb.ret(b, Operand::Const(velt_vir::vir::Const::Unit, Ty::Unit));
+    let append = pb.add(fb.finish());
+    let mut fb = FuncBuilder::export("main", &[u, u, u], u);
+    let (n, m) = (fb.param(0), fb.param(1));
+    let h = fb.local(Ty::Agg(hdr));
+    let p = fb.local(Ty::Ptr);
+    let [i, s, l, r] = [(); 4].map(|_| fb.local(u));
+    let c = fb.local(Ty::Bool);
+    let [b0, head, body, app, latch, exit] = [(); 6].map(|_| fb.block());
+    let zero = |t| Operand::Const(velt_vir::vir::Const::Int(0), t);
+    let three = Operand::Const(velt_vir::vir::Const::Int(3), u);
+    fb.assign(
+        b0,
+        h,
+        Rvalue::Aggregate(hdr, vec![zero(Ty::Ptr), three, zero(u)]),
+    );
+    fb.assign(b0, p, Rvalue::AddrOf(Place::local(h)));
+    fb.assign(b0, i, Rvalue::Use(zero(u)));
+    fb.assign(b0, s, Rvalue::Use(zero(u)));
+    fb.goto(b0, head);
+    fb.assign(head, c, bin(BinOp::Lt, copy_local(i), copy_local(n)));
+    fb.branch(head, c, body, exit);
+    let mut at = body;
+    for _ in 0..pad {
+        let next = fb.block();
+        fb.goto(at, next);
+        at = next;
+    }
+    fb.assign(at, l, Rvalue::Use(copy_place(len(p))));
+    fb.assign(at, s, bin(BinOp::Add, copy_local(s), copy_local(l)));
+    fb.assign(at, r, bin(BinOp::Rem, copy_local(i), copy_local(m)));
+    fb.assign(at, c, bin(BinOp::Eq, copy_local(r), zero(u)));
+    fb.branch(at, c, app, latch);
+    let after = fb.call(app, Callee::Func(append), vec![copy_local(p)], None);
+    fb.goto(after, latch);
+    fb.assign(latch, i, bin(BinOp::Add, copy_local(i), int(1, u)));
+    fb.goto(latch, head);
+    fb.ret(exit, copy_local(s));
+    pb.add(fb.finish());
+    (pb.finish(), head.0 as usize)
+}
+
 #[test]
 fn a_loop_the_reads_leave_with_its_appends_is_kept_as_a_detour() {
-    // The loop writes no memory and tests only counters: `invariant_reads` takes its reads out
-    // with the appends in, so it is not copied (and it is larger than `MAX_COPY_LOOP`).
-    for outer in [false, true] {
-        let (mut p, head) = program(outer);
+    // The loop writes no memory, tests only counters and reads the length of the header the
+    // append is given: `invariant_reads` takes that read out and makes it again after the
+    // append, so a loop of more than `MAX_COPY_LOOP` blocks is not copied; a smaller one is.
+    for (pad, copied) in [(MAX_COPY_LOOP, false), (0, true)] {
+        let (mut p, head) = header_loop(pad);
         let appends = appends(&p.funcs);
         let (aggs, externs) = (p.aggs.clone(), p.externs.clone());
         let kinds =
             crate::invariant_reads::Kinds::of(&aggs, &externs).with_appends(appends.clone());
         let main = p.funcs.len() - 1;
-        assert!(
-            !run(&appends, (&aggs, &kinds), &mut p.funcs[main]),
-            "outer: {outer}"
+        assert_eq!(
+            run(&appends, (&aggs, &kinds), &mut p.funcs[main]),
+            copied,
+            "pad {pad}"
         );
-        assert_eq!(calls_in_loop(&p, head), 2);
+        assert_eq!(calls_in_loop(&p, head), usize::from(!copied), "pad {pad}");
     }
+    // A loop the reads leave but whose appended header is not among them (a numbered
+    // argument here, not a header the loop reads): copied.
+    let (mut p, head) = program(false);
+    let appends = appends(&p.funcs);
+    let (aggs, externs) = (p.aggs.clone(), p.externs.clone());
+    let kinds = crate::invariant_reads::Kinds::of(&aggs, &externs).with_appends(appends.clone());
+    let main = p.funcs.len() - 1;
+    assert!(run(&appends, (&aggs, &kinds), &mut p.funcs[main]));
+    assert_eq!(calls_in_loop(&p, head), 0);
 }
 
 /// `main(n, m, _)`: `for i < n { if i % m == 0 { append(i) } s = s * 3 + i }`: up to the append,
-/// the iteration computes only locals it sets first, so it can start over.
-fn restartable() -> (Program, usize, usize) {
+/// the iteration computes only locals it sets first, so it can start over. With `carried`,
+/// `s = s * 3 + i` comes first instead: `s` is a value the loop carries, so it can't.
+fn restartable_or(carried: bool) -> (Program, usize, usize) {
     let mut pb = ProgramBuilder::new();
     let append = append_fn(&mut pb);
     let u = Ty::U64;
@@ -273,13 +351,19 @@ fn restartable() -> (Program, usize, usize) {
     fb.goto(b0, head);
     fb.assign(head, c, bin(BinOp::Lt, copy_local(i), copy_local(n)));
     fb.branch(head, c, body, exit);
+    if carried {
+        fb.assign(body, s, bin(BinOp::Mul, copy_local(s), int(3, u)));
+        fb.assign(body, s, bin(BinOp::Add, copy_local(s), copy_local(i)));
+    }
     fb.assign(body, r, bin(BinOp::Rem, copy_local(i), copy_local(m)));
     fb.assign(body, c, bin(BinOp::Eq, copy_local(r), int(0, u)));
     fb.branch(body, c, app, join);
     let after = fb.call(app, Callee::Func(append), vec![copy_local(i)], None);
     fb.goto(after, join);
-    fb.assign(join, s, bin(BinOp::Mul, copy_local(s), int(3, u)));
-    fb.assign(join, s, bin(BinOp::Add, copy_local(s), copy_local(i)));
+    if !carried {
+        fb.assign(join, s, bin(BinOp::Mul, copy_local(s), int(3, u)));
+        fb.assign(join, s, bin(BinOp::Add, copy_local(s), copy_local(i)));
+    }
     fb.assign(join, i, bin(BinOp::Add, copy_local(i), int(1, u)));
     fb.goto(join, head);
     fb.ret(exit, copy_local(s));
@@ -289,7 +373,7 @@ fn restartable() -> (Program, usize, usize) {
 
 #[test]
 fn an_append_after_a_pure_prefix_starts_its_iteration_over_in_the_copy() {
-    let (mut p, head, app) = restartable();
+    let (mut p, head, app) = restartable_or(false);
     let before: Vec<_> = RUNS.iter().map(|&a| run_main(&p, a)).collect();
     assert!(optimize(&mut p));
     assert_eq!(calls_in_loop(&p, head), 0);
@@ -304,6 +388,31 @@ fn an_append_after_a_pure_prefix_starts_its_iteration_over_in_the_copy() {
         format!("{:?}", f.blocks[head].stmts)
     );
     assert!(matches!(twin.term, Terminator::Branch { .. }));
+    for (args, before) in RUNS.iter().zip(before) {
+        assert_eq!(run_main(&p, *args), before, "{args:?}");
+    }
+}
+
+#[test]
+fn an_append_after_a_carried_value_is_set_goes_on_from_the_append() {
+    // `s` is set before the append and read at the head: starting the iteration over would set
+    // it twice, so the append goes on in the rest of its iteration instead.
+    let (mut p, head, app) = restartable_or(true);
+    let before: Vec<_> = RUNS.iter().map(|&a| run_main(&p, a)).collect();
+    assert!(optimize(&mut p));
+    let f = p.funcs.last().expect("main");
+    let Terminator::Goto(twin) = f.blocks[app].term else {
+        panic!("the append jumps to the copy");
+    };
+    let twin = &f.blocks[twin.0 as usize];
+    assert!(
+        matches!(twin.term, Terminator::Call { .. }),
+        "the append's twin, not the head"
+    );
+    assert_ne!(
+        format!("{:?}", twin.stmts),
+        format!("{:?}", f.blocks[head].stmts)
+    );
     for (args, before) in RUNS.iter().zip(before) {
         assert_eq!(run_main(&p, *args), before, "{args:?}");
     }

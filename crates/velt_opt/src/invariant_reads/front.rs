@@ -40,7 +40,9 @@ pub(super) fn read_in_front(func: &mut Function, lp: &Loop, places: &[Place], lo
 /// After each append the loop `lp` calls (among the first `n` blocks, those it had before),
 /// the reads in front of it made again into the same locals, before the loop goes on: the
 /// append may have moved the array's elements (the header's data pointer) and changed its
-/// length, in whatever header it was given, which may be one of these reads.
+/// length, in whatever header it was given, which may be one of these reads. A pointer of the
+/// chain that is null skips its reads here and leaves their locals as they were: an append
+/// writes no object field, so a pointer null in front of the loop is still null.
 pub(super) fn reread_after(
     kinds: &Kinds,
     func: &mut Function,

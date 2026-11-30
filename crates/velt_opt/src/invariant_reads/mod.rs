@@ -260,26 +260,92 @@ impl Kinds {
     }
 }
 
-/// Per loop of `loops` (natural loops of `func`), whether this pass will take the reads out of
-/// it with its appends left in (writes nothing but elements, calls nothing but appends, every
-/// test a counter's): `append_versions` copies only the other loops around appends.
+/// Per loop of `loops` (natural loops of `func`, `doms` its dominators), whether this pass will
+/// take the reads out of it with its appends left in: it writes nothing but elements, calls
+/// nothing but appends and tests only counters, and the length of every header an append in
+/// it is given is a read this pass takes out (and so makes again after the append). An array
+/// whose header it can't read in front of the loop (inline in an object it reaches some other
+/// way, `&(*c).data`) would be read from memory after every call: `append_versions` copies
+/// those loops instead.
 pub(crate) fn keeps_appends(
     aggs: &[AggLayout],
     kinds: &Kinds,
     func: &Function,
-    loops: &[Loop],
+    (loops, doms): (&[Loop], &Dominators),
 ) -> Vec<bool> {
     let usage = Usage::of(func);
     let elem = match kinds.array {
         Some(array) => elements::element_pointers(aggs, func, array),
         None => vec![false; func.locals.len()],
     };
-    (loops.iter())
-        .map(|lp| {
-            let f = LoopFacts::of(aggs, kinds, func, &usage, &elem, lp);
-            f.quiet && f.counted
+    let facts: Vec<LoopFacts> = (loops.iter())
+        .map(|lp| LoopFacts::of(aggs, kinds, func, &usage, &elem, lp))
+        .collect();
+    let cx = Cx {
+        aggs,
+        kinds,
+        func,
+        doms,
+        loops,
+        facts: &facts,
+    };
+    (0..loops.len())
+        .map(|li| {
+            let (lp, f) = (&loops[li], &facts[li]);
+            f.quiet
+                && f.counted
+                && (0..lp.body.len())
+                    .filter(|&b| lp.body[b])
+                    .all(|b| cx.append_header_kept(b))
         })
         .collect()
+}
+
+impl Cx<'_> {
+    /// For block `b`: unless it calls an append, true; otherwise whether the length of the
+    /// header the append is given is a read this pass takes out of the loops around `b`.
+    fn append_header_kept(&self, b: usize) -> bool {
+        let block = &self.func.blocks[b];
+        let Terminator::Call { callee, args, .. } = &block.term else {
+            return true;
+        };
+        if !self.kinds.appends(callee) {
+            return true;
+        }
+        let Some(Operand::Copy(a)) = args.first() else {
+            return false;
+        };
+        if !a.proj.is_empty() {
+            return false;
+        }
+        // The length read through `a` itself (`a` a header pointer the loop doesn't assign), or
+        // through what `a` is the address of (`a = &H`, its one assignment).
+        let Some(array) = self.kinds.array else {
+            return false;
+        };
+        let around = self.loops_around(b);
+        let at = block.stmts.len();
+        let kept = |place: Place| self.target(&around, b, at, &Operand::Copy(place)).is_some();
+        let through = Place {
+            local: a.local,
+            proj: vec![Proj::Deref(Ty::Agg(array)), Proj::Field(1)],
+        };
+        if kept(through) {
+            return true;
+        }
+        let mut made = (self.func.blocks.iter().flat_map(|b| &b.stmts)).filter_map(|s| match s {
+            Stmt::Assign(d, rv) if d.local == a.local => Some(rv),
+            _ => None,
+        });
+        match (made.next(), made.next()) {
+            (Some(Rvalue::AddrOf(h)), None) => {
+                let mut len = h.clone();
+                len.proj.push(Proj::Field(1));
+                kept(len)
+            }
+            _ => false,
+        }
+    }
 }
 
 /// Per block, whether it reads a chain, and per local, whether it is an element pointer

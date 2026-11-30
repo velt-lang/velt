@@ -207,7 +207,7 @@ pub(crate) fn run(
     };
     // The loops that keep their appends as a detour (module doc): `invariant_reads` takes
     // their reads out with the appends in, and they are larger than a copy loop.
-    let detours = crate::invariant_reads::keeps_appends(aggs, kinds, func, &loops);
+    let detours = crate::invariant_reads::keeps_appends(aggs, kinds, func, (&loops, &doms));
     let keeps: Vec<bool> = (detours.into_iter().zip(&loops))
         .map(|(d, l)| d && l.size > MAX_COPY_LOOP)
         .collect();
