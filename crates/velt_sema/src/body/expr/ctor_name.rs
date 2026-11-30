@@ -302,7 +302,6 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// Does a class extend class `c`?
     /// A class declared in a function (`declared_in_fn`) of which a value of type `t` may hold
     /// an instance: its class or one below it, a union member's, an interface's implementation's.
     fn local_class_held(&mut self, t: TyId, depth: u32) -> Option<DefId> {
@@ -350,6 +349,7 @@ impl FnCx<'_, '_> {
         false
     }
 
+    /// Does a class extend class `c`?
     fn extended(&self, c: DefId) -> bool {
         (0..self.cx.info.len() as u32).map(DefId).any(|d| {
             self.cx
