@@ -41,14 +41,13 @@ impl Ctx<'_> {
     /// type parameter are looked into by the whole-program check of the values crossing
     /// threads (`crate::weak_threads`), which asks [`holds_weak_with`](Self::holds_weak_with).
     pub fn holds_weak(&mut self, t: TyId) -> bool {
-        // Every caller asks about a value crossing to another task, a lock or a copy.
-        self.note_crossing(t);
         self.holds_weak_in(t, None, Weak::Either, &mut rustc_hash::FxHashSet::default())
     }
 
     /// A value of type `t` crosses to another task, a lock or a copy: the classes and interfaces
-    /// it may hold by its written type go into `weak_crossed` (`hir::Program::weak_crossed`;
-    /// `crate::weak_threads` adds those behind interface and base-class values).
+    /// it may hold by its written type go into `weak_crossed` (`hir::Program::weak_crossed`):
+    /// `crate::weak_threads` calls it for every crossing it checks, and then for the types behind
+    /// interface and base-class values that cross.
     pub(crate) fn note_crossing(&mut self, t: TyId) {
         let mut todo = vec![t];
         while let Some(t) = todo.pop() {

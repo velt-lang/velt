@@ -367,7 +367,7 @@ fn no_fix_beside_another_field_of_the_same_type() {
         "  parent: Node | null = null;\n  next: Node | null = null;\n",
     ] {
         let src = format!(
-            "class Node {{\n  name: string;\n{fields}  children: Node[] = [];\n  constructor(name: string) {{\n    this.name = name;\n  }}\n}}\n\nfunction main() {{\n  const root = new Node(\"r\");\n  const a = new Node(\"a\");\n  const b = new Node(\"b\");\n  a.parent = root;\n  b.parent = root;\n  root.children = [a];\n  a.next = b;\n  let s = \"\";\n  let n: Node | null = a;\n  while (n !== null) {{\n    s += n.name;\n    n = n.next;\n  }}\n  console.log(s);\n}}\n"
+            "class Node {{\n  name: string;\n{fields}  children: Node[] = [];\n  constructor(name: string) {{\n    this.name = name;\n  }}\n}}\n\nfunction main() {{\n  const root = new Node(\"r\");\n  const a = new Node(\"a\");\n  const b = new Node(\"b\");\n  a.parent = root;\n  root.children.push(a);\n  b.parent = root;\n  root.children.push(b);\n  a.next = b;\n  let s = \"\";\n  let n: Node | null = a;\n  while (n !== null) {{\n    s += n.name;\n    n = n.next;\n  }}\n  console.log(s);\n}}\n"
         );
         let found = findings(dir.path(), &src);
         assert!(!found.is_empty(), "{src}");
@@ -426,6 +426,20 @@ fn a_back_link_the_program_keeps_from_being_weak_says_why() {
                 "",
             ),
             "no fix: a value of `TreeNode` goes to another task, into a lock".to_string(),
+        ),
+        // Shared between threads: only the check where it is written sees it.
+        (
+            tree("  const s = shared(kid);\n  console.log(s.name);\n", ""),
+            "no fix: a value of `TreeNode` goes to another task".to_string(),
+        ),
+        // A spawned task's result: only the whole-program check of crossings sees it.
+        (
+            tree(
+                "  console.log((await spawn(grow())).name);\n",
+                "\nasync function grow(): Promise<TreeNode> {\n  const r = new TreeNode(\"r\");\n  const k = new TreeNode(\"k\");\n  k.parent = r;\n  r.children.push(k);\n  return k;\n}\n",
+            )
+            .replace("function main()", "async function main()"),
+            "no fix: a value of `TreeNode` goes to another task".to_string(),
         ),
         (
             tree(
