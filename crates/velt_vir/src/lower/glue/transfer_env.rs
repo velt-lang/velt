@@ -277,12 +277,17 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.branch(kept, in_use, cloning);
         lw.switch_to(in_use);
         let base = proj(&Place::local(env), Proj::Deref(Ty::Agg(ea)));
+        // Also a function value the reader made that it captured (`b = () => a()`, with `a`
+        // capturing the caller's `v`): it goes on as itself too, and what its env holds of the
+        // caller's is counted the same way, once (#3126).
         let uncounted: Vec<(u32, TyId)> = (caps.iter())
             .filter(|&&(field, mode, ty)| {
                 mode == PassMode::Owned
-                    && callers.contains(&field)
-                    && !lw.callers_own_type(ty)
                     && lw.cx.reaches_lock_set(ty)
+                    && match callers.contains(&field) {
+                        true => !lw.callers_own_type(ty),
+                        false => lw.fn_value_type(ty),
+                    }
             })
             .map(|&(field, _, ty)| (field, ty))
             .collect();

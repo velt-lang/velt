@@ -26,7 +26,8 @@ impl FnLower<'_, '_> {
     }
 
     /// Does the caller count a value of type `ty` as any object, its parts counted by it: a
-    /// counted object outside the lock set, or a function value, that reaches the lock set? (A
+    /// counted object outside the lock set (also through an interface no lock-set class
+    /// implements), or a function value, that reaches the lock set? (A
     /// lock-set object of the caller's the reader holds uncounted: its store counts it.)
     pub(super) fn callers_own_type(&mut self, ty: TyId) -> bool {
         if !self.cx.reaches_lock_set(ty) {
@@ -39,7 +40,25 @@ impl FnLower<'_, '_> {
             TyKind::Option(e, _) => e,
             _ => ty,
         };
+        // An interface value of the caller's holds a counted object of a class that implements
+        // it: the caller's own when none of them is in the lock set.
+        if let TyKind::Dyn(iface, _) = self.cx.kind(t) {
+            return self.no_lock_set_impl(iface);
+        }
         self.cx.ty(ty) == Ty::Ptr && self.cx.counted(t) && !self.cx.lock_counted(t)
+    }
+
+    /// Is interface `iface` implemented only by counted classes outside the lock set (and by
+    /// something at all: `any`'s values may be anything)?
+    fn no_lock_set_impl(&mut self, iface: velt_sema::hir::DefId) -> bool {
+        let tys: Vec<TyId> = (self.cx.hir.impls.iter())
+            .filter(|i| i.iface == iface)
+            .map(|i| i.ty)
+            .collect();
+        !tys.is_empty()
+            && tys
+                .into_iter()
+                .all(|t| self.cx.is_class(t) && self.cx.counted(t) && !self.cx.lock_counted(t))
     }
 
     /// Is `e`, in a `read` callback that code outside read mode calls, one of that code's own
