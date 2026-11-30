@@ -204,8 +204,7 @@ function held(at: usize, w: usize): void {
 @inline("always")
 export function relist(h: usize): void {
   const n = m.ld(h + sh.H_NODE);
-  // Not one that finished, whose task may be gone from it (sched_node_done.velt `claimed`).
-  if ((m.load32(n + nd.N_FLAGS) & (sh.HUB_HERE | lt.LISTED | nd.FINISHED)) !== sh.HUB_HERE) {
+  if ((m.load32(n + nd.N_FLAGS) & (sh.HUB_HERE | lt.LISTED)) !== sh.HUB_HERE) {
     return;
   }
   if (m.load(n + nd.N_REFS) !== 2) {

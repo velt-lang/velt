@@ -62,10 +62,27 @@ export function claimed(n: usize): void {
     // On the task's own thread only.
     const e = t.here();
     if (task !== 0 && e !== 0 && m.ld(e + t.E_CURRENT) === task) {
-      m.st(n + nd.N_TASK, 0);
-      // Never the last: the executor holds the task while this thread polls it.
-      m.dec(task + t.T_REFS);
+      claimedOn(task, n);
     }
+  }
+}
+
+/**
+ * Claimed node `n` of task `task`, finished without a panic, on the task's thread (`claimed`):
+ * it lets go of the task when its count is 1, its hub's reference only (its run's went at
+ * its finish: sched_node.velt `run`). A waker of it still out, as for a timer it raced and lost,
+ * keeps the task for a wake racing the finish, as in `letGo`, whose argument for reading the count
+ * holds here too: every waker of `n` was made by a poll of it on this thread. A finished node is
+ * polled no more, so its count never reads 2 again once it let go, and the paths that read its
+ * task when the count is 2 (sched_share_listed.velt `relist`, sched_join_dead.velt `after`) never
+ * see the task 0 it stored.
+ */
+@inline("always")
+export function claimedOn(task: usize, n: usize): void {
+  if (m.load(n + nd.N_REFS) === 1) {
+    m.st(n + nd.N_TASK, 0);
+    // Never the last: the executor holds the task while this thread polls it.
+    m.dec(task + t.T_REFS);
   }
 }
 
