@@ -201,7 +201,28 @@ impl FnCx<'_, '_> {
     }
 
     /// [`Self::typed_receiver`] of type `t` (`depth`: of nested unions).
+    /// The union bounding type parameter `t` (`A | B` for `T extends A | B`) when it has no
+    /// interface bounds.
+    fn union_bound(&mut self, t: TyId) -> Option<TyId> {
+        let hir::TyKind::Param(p) = *self.cx.ty.kind(t) else {
+            return None;
+        };
+        if self.bounds.get(p as usize).is_some_and(|b| !b.is_empty()) {
+            return None;
+        }
+        let c = self.cx.constraint_of(p)?;
+        self.cx.union_members(c).is_some().then_some(c)
+    }
+
     fn receiver_of(&mut self, t: TyId, depth: u32) -> Receiver {
+        // A type parameter bounded by a union (`T extends A | B`) reads as a value of that
+        // union does: by its value's class at run time.
+        if let Some(u) = self.union_bound(t).filter(|_| depth < 8) {
+            return match self.receiver_of(u, depth + 1) {
+                Receiver::Other => Receiver::Other,
+                _ => Receiver::Dynamic,
+            };
+        }
         let t = self.class_bound(t).unwrap_or(t);
         if let Some((c, _)) = self.cx.class_of(t) {
             return match (self.extended(c), self.class_ctor_name(c)) {
