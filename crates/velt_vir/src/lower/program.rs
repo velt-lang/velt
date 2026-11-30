@@ -286,6 +286,7 @@ impl<'h> Cx<'h> {
                 | Work::CExport(_)
                 | Work::ArrayGrow
                 | Work::ArrayTooLong
+                | Work::ArrayAppend(_)
                 | Work::ArrayOwnerDrop
                 | Work::Oob(_)
         ) || !self.has_lock_set();
