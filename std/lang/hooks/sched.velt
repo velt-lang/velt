@@ -34,6 +34,7 @@ import * as latch from "./sched_latch";
 import * as loop from "./sched_loop";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
+import * as hr from "./sched_node_handed";
 import * as mod from "./sched_module";
 import * as node from "./sched_node";
 import * as al from "./sched_share_alias";
@@ -181,6 +182,7 @@ export function schedFinish(code: i32): void {
       loop.turn(e);
     }
   }
+  hr.atExit();
   wk.settleWakes();
   mv.settle(e);
   // Streams dropped unclosed stay open to the end, as the runtime's: their buffers go now.

@@ -322,7 +322,22 @@ export const E_SPIN: usize = 1016;
  * (sched_queue.velt `takeInbox`, sched_gather.velt).
  */
 export const E_IDLE_RUN: usize = 1024;
-export const E_SIZE: usize = 1032;
+/**
+ * The last number of a rejection handed to another task this worker saw at a park or an I/O tick
+ * (sched_node_handed.velt): those listed up to it cannot be claimed in the turn they were listed
+ * in by a task this worker runs.
+ */
+export const E_HR_SEEN: usize = 1032;
+/** On the executor's block (`main()`): the list of such rejections, its lock, its last number. */
+export const E_HR_HEAD: usize = 1040;
+export const E_HR_LOCK: usize = 1048;
+export const E_HR_SEQ: usize = 1056;
+/**
+ * The number the worker's last boundary counts for (sched_node_handed.velt): `E_HR_SEEN` at a park,
+ * its boundary before at an I/O tick, as tasks woken by a finish may still be queued behind.
+ */
+export const E_HR_PREV: usize = 1064;
+export const E_SIZE: usize = 1072;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */

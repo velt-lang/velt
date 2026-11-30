@@ -1,0 +1,39 @@
+// velt/lang/hooks (tests): what a worker counts for when another worker decides the handed-over
+// rejections (sched_node_handed.velt `countsFor`, `prevWord`), run by `velt test std/`. A worker
+// whose last boundary was its park counts for every entry only while it has nothing to run: woken
+// with a claimer, it counts for nothing until its next boundary, or a claim in the same turn would
+// be reported (#4147 review).
+import { describe, expect, it } from "velt/test";
+import * as hr from "velt/lang/hooks/sched_node_handed";
+
+describe("countsFor", () => {
+  it("counts a tick's number as it is", () => {
+    expect(hr.countsFor(hr.prevWord(5, false), false, false)).toBe(5);
+  });
+
+  it("counts a worker parked with nothing to run as having seen every entry", () => {
+    expect(hr.countsFor(hr.prevWord(5, true), true, true)).toBe(hr.ALL);
+    expect(hr.countsFor(hr.prevWord(5, false), true, true)).toBe(hr.ALL);
+  });
+
+  it("counts a worker woken since its park for nothing", () => {
+    // Parked after entry 5 was listed, then woken with that entry's claimer.
+    expect(hr.countsFor(hr.prevWord(5, true), false, false)).toBe(0);
+  });
+
+  it(
+    "counts a parked worker with tasks queued for nothing when its last boundary was its park",
+    () => {
+      expect(hr.countsFor(hr.prevWord(5, true), true, false)).toBe(0);
+    },
+  );
+
+  it("counts a parked worker with tasks queued for its last tick", () => {
+    expect(hr.countsFor(hr.prevWord(5, false), true, false)).toBe(5);
+  });
+
+  it("marks only a park's number", () => {
+    expect(hr.prevWord(7, false)).toBe(7);
+    expect(hr.prevWord(7, true) !== 7).toBe(true);
+  });
+});
