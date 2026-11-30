@@ -154,15 +154,15 @@ fn whole_header_copy(rhs: &str) -> bool {
 
 #[test]
 fn a_runtime_function_gets_an_array_of_a_view_type_in_place() {
-    // #1831: `u8[]` is a view type here, so its arrays are boxed. `utf8Decode` passes its
-    // bytes to the runtime's `velt_rt_bytes_to_str`, which may write an array it is given (its
-    // parameter is not `readonly`): the extern gets the box's own header, not a copy of it in a
-    // temporary (whose writes would be lost), and the view's mirror is written back after the
-    // call. (It once was a TCP stream's `readInto` and `velt_rt_tcp_try_read_into`; std reads
-    // streams without the runtime now, on every target.)
-    const EXTERN: &str = "velt_rt_bytes_to_str(";
+    // #1831: `u8[]` is a view type here, so its arrays are boxed. `Stdout.write` passes its
+    // bytes to the runtime's `velt_rt_stdout_write_bytes`, which may write an array it is given
+    // (its parameter is not `readonly`): the extern gets the box's own header, not a copy of it
+    // in a temporary (whose writes would be lost), and the view's mirror is written back after
+    // the call. (It once was a TCP stream's `readInto`, then `utf8Decode`'s bytes; std does both
+    // without the runtime now.)
+    const EXTERN: &str = "velt_rt_stdout_write_bytes(";
     let vir = vir_of(
-        "import { utf8Decode } from \"velt/encoding\";\nconst ns: any = [1];\nconst bs = ns as u8[];\nfunction main() {\n  const buf: u8[] = [104, 105];\n  console.log(bs.length, utf8Decode(buf));\n}\n",
+        "import { stdout } from \"velt/process\";\nconst ns: any = [1];\nconst bs = ns as u8[];\nfunction main() {\n  const buf: u8[] = [104, 105, 10];\n  console.log(bs.length);\n  stdout.write(buf);\n}\n",
     );
     let fns: Vec<&str> = vir
         .split("\nfn#")
@@ -181,10 +181,10 @@ fn a_runtime_function_gets_an_array_of_a_view_type_in_place() {
         .iter()
         .position(|l| l.contains("call extern#") && l.contains(EXTERN))
         .unwrap();
-    // Its first argument is the array (`(bytes, out)`).
+    // Its first argument is the array (`(bytes)`).
     let arg = exec[call]
         .split_once(EXTERN)
-        .and_then(|(_, a)| a.split(',').next())
+        .and_then(|(_, a)| a.split([',', ')']).next())
         .map(str::trim)
         .unwrap_or_else(|| panic!("cannot read the array argument of {}", exec[call]));
     let def = |local: &str| -> Vec<&str> {
