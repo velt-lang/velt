@@ -57,3 +57,32 @@ console.log(plain(new C()));
 console.log(bound(new A()), bound(new B()), bound(new C()));
 console.log(boundIs(new B()), boundIs(new C()));
 console.log(new B().constructor.name === "B", (new C()).constructor.name != "C");
+// x?.constructor.name and other optional chains compared with a literal and switched on.
+class Leaf {
+    n = 1;
+}
+class Base {
+    k = 0;
+}
+class Mid extends Base {
+}
+class Holder {
+    h = new Leaf();
+    b = new Mid();
+}
+const maybe = Math.random() < 2 ? new Leaf() : undefined;
+const none = Math.random() > 2 ? new Leaf() : undefined;
+const mh = Math.random() < 2 ? new Holder() : undefined;
+console.log(maybe?.constructor.name === "Leaf", none?.constructor.name === "Leaf");
+console.log(mh?.h.constructor.name === "Leaf", mh?.b.constructor.name !== "Base");
+console.log(mh?.b.k === 0);
+switch (maybe?.constructor.name) {
+    case "Leaf":
+        console.log("opt leaf");
+}
+switch (none?.constructor.name) {
+    case "Leaf":
+        break;
+    default:
+        console.log("none");
+}

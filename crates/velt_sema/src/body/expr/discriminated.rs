@@ -238,7 +238,8 @@ impl FnCx<'_, '_> {
         else {
             return Err(None);
         };
-        if self.not_a_value(object) {
+        // A link of an optional chain (`x?.a.kind`) is checked with its chain.
+        if self.not_a_value(object) || super::optional_chain::in_optional_chain(object) {
             return Err(None);
         }
         // `x.constructor.name == "B"`: the name read is checked as anywhere else (#4139).

@@ -6,3 +6,8 @@ plain C
 A B C
 false true
 true false
+true false
+true true
+true
+opt leaf
+none
