@@ -1,0 +1,13 @@
+// velt/lang/hooks (internal): giving the core away while an `RwLock` is contended (rw_read.velt,
+// rw_write.velt, `#yield-core`), with nothing of the executor's imported (yield_posix.velt).
+// Windows: `SwitchToThread` (the UCRT has no `sched_yield`).
+
+declare c("c") function SwitchToThread$lock(): i32;
+
+/** Gives the core to another thread that is ready to run, if any. */
+export function yieldCore(): void {
+  // SAFETY: no precondition.
+  unsafe {
+    SwitchToThread$lock();
+  }
+}

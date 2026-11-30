@@ -20,7 +20,7 @@ import {
   noInline,
 } from "velt/lang/intrinsics";
 import { monotonicNs } from "#clock";
-import { yieldCore } from "#sched-os";
+import { yieldCore } from "#yield-core";
 import * as l from "./rw_lock";
 import * as h from "./rw_reader";
 import * as m from "./mem_raw";
