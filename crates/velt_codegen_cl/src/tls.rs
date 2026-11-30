@@ -157,6 +157,8 @@ const NO_KEY: ir::TrapCode = ir::TrapCode::unwrap_user(1);
 /// The operating system's thread-key functions, imported.
 struct OsKeys {
     windows: bool,
+    /// A key is 32 bits: everywhere but macOS.
+    narrow: bool,
     create: FuncId,
     delete: FuncId,
     get: FuncId,
@@ -166,6 +168,10 @@ struct OsKeys {
 impl OsKeys {
     fn declare<M: Module>(module: &mut M, cc: CallConv, windows: bool) -> CodegenResult<OsKeys> {
         let i64_ = AbiParam::new(types::I64);
+        let narrow = !matches!(
+            module.isa().triple().operating_system,
+            OperatingSystem::Darwin(_) | OperatingSystem::MacOSX(_)
+        );
         let i32_ = AbiParam::new(types::I32);
         let mut decl = |name: &str, params: &[AbiParam], ret: &[AbiParam]| {
             let mut sig = ir::Signature::new(cc);
@@ -180,6 +186,7 @@ impl OsKeys {
             // BOOL TlsSetValue(DWORD, LPVOID).
             OsKeys {
                 windows,
+                narrow,
                 create: decl("TlsAlloc", &[], &[i32_])?,
                 delete: decl("TlsFree", &[i32_], &[i32_])?,
                 get: decl("TlsGetValue", &[i32_], &[i64_])?,
@@ -189,13 +196,16 @@ impl OsKeys {
             // int pthread_key_create(pthread_key_t *, void (*)(void *)); int
             // pthread_key_delete(pthread_key_t); void *pthread_getspecific(pthread_key_t); int
             // pthread_setspecific(pthread_key_t, const void *). A key is an `unsigned long` on
-            // macOS and an `unsigned int` elsewhere: passed in a 64-bit register either way.
+            // macOS and an `unsigned int` elsewhere: declared as the C library's, which std's own
+            // declarations of them match (std/lang/hooks/out_linux.velt, out_darwin.velt).
+            let key = if narrow { i32_ } else { i64_ };
             OsKeys {
                 windows,
+                narrow,
                 create: decl("pthread_key_create", &[i64_, i64_], &[i32_])?,
-                delete: decl("pthread_key_delete", &[i64_], &[i32_])?,
-                get: decl("pthread_getspecific", &[i64_], &[i64_])?,
-                set: decl("pthread_setspecific", &[i64_, i64_], &[i32_])?,
+                delete: decl("pthread_key_delete", &[key], &[i32_])?,
+                get: decl("pthread_getspecific", &[key], &[i64_])?,
+                set: decl("pthread_setspecific", &[key, i64_], &[i32_])?,
             }
         })
     }
@@ -211,9 +221,9 @@ impl OsKeys {
         b.inst_results(inst).first().copied()
     }
 
-    /// The key of a 64-bit `k` (a Windows index is 32 bits).
+    /// The key of a 64-bit `k`.
     fn arg(&self, b: &mut FunctionBuilder, k: ir::Value) -> ir::Value {
-        match self.windows {
+        match self.narrow {
             true => b.ins().ireduce(types::I32, k),
             false => k,
         }
@@ -247,13 +257,9 @@ impl OsKeys {
             // A nonzero result (EAGAIN: no keys left): the slot holds no key; stop rather than
             // use key 0, which belongs to someone else.
             b.ins().trapnz(failed, NO_KEY);
-            let unsigned_long = matches!(
-                module.isa().triple().operating_system,
-                OperatingSystem::Darwin(_) | OperatingSystem::MacOSX(_)
-            );
-            match unsigned_long {
-                true => b.ins().stack_load(types::I64, ss, 0),
-                false => {
+            match self.narrow {
+                false => b.ins().stack_load(types::I64, ss, 0),
+                true => {
                     let k = b.ins().stack_load(types::I32, ss, 0);
                     b.ins().uextend(types::I64, k)
                 }
