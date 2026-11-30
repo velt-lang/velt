@@ -5,6 +5,7 @@
 // task, and its join handle. The worker loop around it is sched_loop.velt.
 
 import { inline, noInline, statePoll, stdUsed } from "velt/lang/intrinsics";
+import * as jd from "./sched_join_dead";
 import * as bd from "./sched_budget";
 import * as fi from "./sched_fire";
 import * as jn from "./sched_join";
@@ -233,11 +234,18 @@ function runWoken(e: usize, k: usize, fl: u32, rootTurn: usize): void {
   sc.adoptCarried(e, k, fl);
   t.flags(k, 0, t.POLLED);
   if ((fl & t.LOCALS) !== 0) {
+    const spawned = jd.spawned(k);
     let n = wn.takeWoken(k);
     while (n !== 0) {
       const next = wn.nextWoken(n);
       node.run(k, n, true, 1);
-      node.release(n);
+      if (spawned && jd.lone(n)) {
+        // A child of a join that only the join's record may have been waiting for
+        // (sched_join_dead.velt).
+        jd.release(n);
+      } else {
+        node.release(n);
+      }
       drain(e, k);
       n = next;
     }
@@ -393,6 +401,7 @@ export function drain(e: usize, k: usize): void {
     }
     return;
   }
+  const spawned = jd.spawned(k);
   while (true) {
     const w = micro.pop(k);
     if (w === 0) {
@@ -410,7 +419,11 @@ export function drain(e: usize, k: usize): void {
       pollRootAgain(e, k);
     } else if (node.ownNode(k, w)) {
       node.run(k, w, false, 1);
-      node.release(w);
+      if (spawned && jd.lone(w)) {
+        jd.release(w);
+      } else {
+        node.release(w);
+      }
     } else {
       micro.forgetLast(k);
       m.wakeOwned(w);

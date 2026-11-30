@@ -173,6 +173,47 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// Where the error just claimed from a promise was thrown (its claim made it this thread's
+    /// location), held in a local for [`FnLower::raise_held_loc`] while the error waits to be
+    /// raised: other code may throw on this thread meanwhile, or the task go on on another one.
+    /// `None` without source locations.
+    pub(super) fn hold_throw_loc(&mut self) -> Option<vir::Local> {
+        if self.cx.locs.is_none() || self.dead() {
+            return None;
+        }
+        let p = self.temp(Ty::Ptr);
+        self.call_rt(Rt::ThrowLoc, vec![], Some(Place::local(p)));
+        Some(p)
+    }
+
+    /// Before raising the error whose location [`FnLower::hold_throw_loc`] held: that location
+    /// again, or this site's when it held none (as [`FnLower::record_throw_loc`]).
+    pub(super) fn raise_held_loc(&mut self, held: Option<vir::Local>) {
+        let Some(p) = held else {
+            return self.record_throw_loc();
+        };
+        if self.dead() {
+            return;
+        }
+        let none = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(
+                vir::BinOp::Eq,
+                Operand::Copy(Place::local(p)),
+                cint(0, Ty::Ptr),
+            ),
+        );
+        let (site, kept, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(none, site, kept);
+        self.switch_to(site);
+        self.record_throw_loc();
+        self.goto(done);
+        self.switch_to(kept);
+        self.call_rt(Rt::SetThrowLoc, vec![Operand::Copy(Place::local(p))], None);
+        self.goto(done);
+        self.switch_to(done);
+    }
+
     /// On the error path of a call in user code: if the error came out of the standard library
     /// (no location recorded), report this call site as where it was thrown.
     pub(super) fn fill_throw_loc(&mut self) {

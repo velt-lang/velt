@@ -1,0 +1,29 @@
+// A generator that delegates to another (`yield*`, the delegate held across its yields) and then
+// reads and writes `RwLock`s between yields: the reader state the generator's resume sets anew
+// had a word that the delegate's state also used, so each resume while the delegate ran
+// overwrote it, and the delegate yielded its first value for ever.
+class S {
+  n: i64 = 0;
+}
+
+function* inner(st: shared<RwLock<S>>): Generator<i64> {
+  yield st.read((s) => s.n);
+  yield 2;
+}
+
+function* outer(): Generator<i64> {
+  const other = shared(new RwLock<S>(new S()));
+  yield* inner(other);
+  const third = shared(new RwLock<S>(new S()));
+  third.write((s) => {
+    s.n = 7;
+  });
+  yield third.read((s) => s.n);
+  yield other.read((s) => s.n);
+}
+
+function main() {
+  for (const v of outer()) {
+    console.log("got", v);
+  }
+}

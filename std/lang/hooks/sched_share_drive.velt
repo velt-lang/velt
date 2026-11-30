@@ -1,0 +1,72 @@
+// velt/lang/hooks (internal): a promise that drives a lazy shared promise as its first waiter
+// (sched_share.velt `pollHolder`), and the hub entry that is then dead with it (#3126).
+//
+// A copy of an array of promises shares each, a lazy one as it is (`Promise.allSettled` copies
+// the array it is given, whose `Promise<T>`s the compiler boxes in lazy wrappers among
+// `Promise<T, E>`s): its first waiter's poll drives it with that waiter's cx, and the waiter's
+// entry in the hub holds a clone of its waker as well. When the waiter is a started promise of the
+// task, the hub is noted in its side block (`X_DRIVES`, flag `DRIVES`). The entry is woken only
+// when the lazy promise settles, which only the waiter's own poll can bring about: once a run of
+// the promise below leaves the waiter with that entry's reference and its owner's and its task's
+// only (sched_join_dead.velt `release`), nothing else can wake it, and the entry holds it without
+// a reference (`UNCOUNTED`, as a listed hub's entries do: sched_share_listed.velt), so the waiter
+// counts as one nothing can wake. Nor can anyone else drive the promise: the entries of those
+// waiting after it are taken as a listed hub's are (`sweep`).
+
+import { inline, noInline } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as nd from "./sched_node";
+import * as x from "./sched_node_ext";
+import * as sh from "./sched_share";
+import * as ls from "./sched_share_listed";
+import * as wt from "./sched_share_wait";
+
+/** A node's flag: it drives the lazy shared promise of the hub in its side block (`X_DRIVES`). */
+export const DRIVES: u32 = 8388608;
+
+/** Waker `w` of task `task` drove the lazy promise of hub `h` with its poll, which is pending. */
+@noInline
+export function drove(task: usize, h: usize, w: usize): void {
+  if (nd.ownNode(task, w) && (m.load32(w + nd.N_FLAGS) & DRIVES) === 0) {
+    m.st(x.make(w) + x.X_DRIVES, h);
+    nd.setFlags(w, DRIVES);
+  }
+}
+
+/**
+ * The lazy promise waker `w` of task `task` drove finished in its poll: no longer driven. The only
+ * way a drive ends while `w` lives (its holder keeps the hub alive while it waits there), so the
+ * hub `X_DRIVES` names is never one freed since.
+ */
+@inline("always")
+export function done(task: usize, w: usize): void {
+  if (nd.ownNode(task, w)) {
+    m.and32(w + nd.N_FLAGS, ~DRIVES);
+  }
+}
+
+/**
+ * Started node `n` (flag `DRIVES`), suspended with its owner's, its task's and one more reference
+ * (module docs): when the one more is its entry in the hub it drives, the entry holds its waker
+ * without a reference, and true.
+ */
+@noInline
+export function idle(n: usize): bool {
+  const h = m.ld(x.get(n) + x.X_DRIVES);
+  if (
+    (m.load32(m.ld(h + sh.H_NODE) + nd.N_FLAGS) & nd.STARTED) !== 0 || m.ld(h + sh.H_WLEN) === 0
+  ) {
+    return false;
+  }
+  const at = wt.entry(h, 0);
+  if (m.ld(at + 8) !== n) {
+    return false;
+  }
+  m.st(at + 8, n | ls.UNCOUNTED);
+  // Not the last: its owner's and its task's are left.
+  m.dec(n + nd.N_REFS);
+  // Nobody else drives the promise, so the entries of those waiting after it are dead with it
+  // too, as the entries of a hub listed as one nothing can wake are (sched_share_listed.velt).
+  ls.sweep(m.ld(n + nd.N_TASK), h);
+  return true;
+}

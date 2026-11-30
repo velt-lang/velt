@@ -1,6 +1,6 @@
-//! Velt runtime: process entry, allocation, strings, printing, panics, velt dev's listener
-//! handover and the leaves std's executor polls, plus the string-method and string-builder
-//! support used by generated code. Exposes a C ABI documented in docs/internals/contracts/rt_abi.md
+//! Velt runtime: process entry, allocation, strings, printing, panics, the supervisor side of
+//! velt dev's dev channel and the leaves std's executor polls, plus the string-method and
+//! string-builder support used by generated code. Exposes a C ABI documented in docs/internals/contracts/rt_abi.md
 //! (sync core) and docs/internals/contracts/rt_abi_async.md (async, std/fs, std/net, std/http, process).
 
 //!
@@ -23,7 +23,6 @@ pub mod handle;
 pub mod inspect;
 pub mod io;
 pub mod mem;
-pub mod net;
 pub mod panic;
 pub mod result;
 pub mod shared;
