@@ -329,6 +329,19 @@ with_stdout_hooks! {
     /// `(key)`: a member key known only at run time as a panic's message shows it, a symbol's
     /// without its U+FFFF (`velt_vir` `lower/any_member.rs` `panic_with_key`).
     panic_key_text => lang_hooks_panic, "panicKeyText", sig((&string) -> string), lowered;
+    // uncaught.velt: where the last error was thrown on this thread and the one report of an
+    // uncaught error (#2196); process.velt imports the module, so every program loads it.
+    /// `(loc)`: at a `throw`, its location (a static string's address, 0 for none) becomes the
+    /// thread's (`velt_vir` `lower/errors.rs`).
+    set_thrown_at => lang_hooks_uncaught, "setThrownAt", sig((usize) -> void), lowered,
+        replaces("velt_rt_set_throw_loc");
+    /// The thread's location (0: none), which an `Uncaught …` report appends.
+    thrown_at => lang_hooks_uncaught, "thrownAt", sig(() -> usize), lowered,
+        replaces("velt_rt_throw_loc");
+    /// Before an `Uncaught …` report: returns on the first thread to report, and on it again;
+    /// another thread waits there until the process ends.
+    uncaught_report => lang_hooks_uncaught, "uncaughtReport", sig(() -> void), lowered,
+        replaces("velt_rt_uncaught_report");
     // heap.velt: a release build's allocator, mimalloc through `declare c` (#2196). velt_opt's
     // last step (`heap_calls`) turns the runtime allocator calls lowering emits into these.
     /// `velt_rt_alloc`'s job: `(size, align)`, the block's address.

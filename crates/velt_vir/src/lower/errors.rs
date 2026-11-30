@@ -121,7 +121,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Remember where the error being thrown now came from, for an `Uncaught …` report
-    /// (`velt_rt_set_throw_loc`; only when lowering with source locations). A throw inside the
+    /// (std's `setThrownAt`; only when lowering with source locations). A throw inside the
     /// standard library clears the location instead: the user code that called into the
     /// standard library fills in its call site ([`FnLower::fill_throw_loc`]).
     pub(super) fn record_throw_loc(&mut self) {
@@ -134,7 +134,24 @@ impl FnLower<'_, '_> {
         } else {
             self.panic_at()
         };
-        self.call_rt(Rt::SetThrowLoc, vec![at], None);
+        self.set_thrown_at(at);
+    }
+
+    /// The thread's throw location (std/lang/hooks/uncaught.velt `thrownAt`): a `u64` local
+    /// holding a static string's address, or 0 for none.
+    pub(super) fn thrown_at(&mut self) -> vir::Local {
+        use super::hook_calls as hooks;
+        let u = self.temp(Ty::U64);
+        hooks::thrown_at(self).emit_to(self, Place::local(u));
+        u
+    }
+
+    /// Makes `at` (a pointer to a static string, or 0) the thread's throw location
+    /// (std's `setThrownAt`).
+    fn set_thrown_at(&mut self, at: Operand) {
+        use super::hook_calls::{self as hooks, ty, HookTy};
+        let u = self.cast_to(at, Ty::Ptr, Ty::U64);
+        hooks::set_thrown_at(self, ty::USize::arg(u)).emit(self);
     }
 
     /// Before the `finally` blocks of scopes `depth..` run on the way out of an error: the
@@ -151,16 +168,15 @@ impl FnLower<'_, '_> {
         if !runs_finally {
             return None;
         }
-        let p = self.temp(Ty::Ptr);
-        self.call_rt(Rt::ThrowLoc, vec![], Some(Place::local(p)));
-        Some(p)
+        Some(self.thrown_at())
     }
 
     /// After the `finally` blocks: put back the location [`FnLower::save_throw_loc`] saved.
     fn restore_throw_loc(&mut self, saved: Option<vir::Local>) {
         if let Some(p) = saved {
             if !self.dead() {
-                self.call_rt(Rt::SetThrowLoc, vec![Operand::Copy(Place::local(p))], None);
+                let at = self.cast_to(Operand::Copy(Place::local(p)), Ty::U64, Ty::Ptr);
+                self.set_thrown_at(at);
             }
         }
     }
@@ -175,21 +191,20 @@ impl FnLower<'_, '_> {
         if !tracked && self.panic_suffix().is_empty() {
             return;
         }
-        let p = self.temp(Ty::Ptr);
-        self.call_rt(Rt::ThrowLoc, vec![], Some(Place::local(p)));
+        let p = self.thrown_at();
         let unset = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(
                 vir::BinOp::Eq,
                 Operand::Copy(Place::local(p)),
-                cint(0, Ty::Ptr),
+                cint(0, Ty::U64),
             ),
         );
         let (set_bb, done) = (self.new_block(), self.new_block());
         self.branch(unset, set_bb, done);
         self.switch_to(set_bb);
         let at = self.panic_at();
-        self.call_rt(Rt::SetThrowLoc, vec![at], None);
+        self.set_thrown_at(at);
         self.goto(done);
         self.switch_to(done);
     }

@@ -293,7 +293,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn report_uncaught(&mut self, ep: &Place, err: TyId) {
         // Only the first uncaught error is reported: another thread failing at the same time
         // waits for the process to end.
-        self.call_rt(Rt::UncaughtReport, vec![], None);
+        super::hook_calls::uncaught_report(self).emit(self);
         // Built whole and written in one write, so no other thread's output lands inside it.
         let (_, buf) = self.new_strbuf(0);
         self.push_text(&buf, "Uncaught ");
@@ -481,16 +481,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if self.cx.locs.is_none() {
             return;
         }
-        let p = self.temp(Ty::Ptr);
-        self.call_rt(Rt::ThrowLoc, vec![], Some(Place::local(p)));
+        let u = self.thrown_at();
         let known = self.rvalue_temp(
             Ty::Bool,
-            Rvalue::Binary(BinOp::Ne, Operand::Copy(Place::local(p)), cint(0, Ty::Ptr)),
+            Rvalue::Binary(BinOp::Ne, Operand::Copy(Place::local(u)), cint(0, Ty::U64)),
         );
         let (write_bb, done) = (self.new_block(), self.new_block());
         self.branch(known, write_bb, done);
         self.switch_to(write_bb);
-        self.push_str(buf, Operand::Copy(Place::local(p)));
+        let p = self.cast_to(Operand::Copy(Place::local(u)), Ty::U64, Ty::Ptr);
+        self.push_str(buf, p);
         self.goto(done);
         self.switch_to(done);
     }

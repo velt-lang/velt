@@ -67,7 +67,7 @@ use crate::locals::Usage;
 /// code reads (`velt_vir::math::effects`): allocation, and the string functions, which free
 /// only string buffers (never a counted object) and run no code of the program (an error's
 /// message built for a throw: `corrupt(\`page ${n}\`)`).
-const NO_FREE: [&str; 17] = [
+const NO_FREE: [&str; 15] = [
     "velt_rt_alloc",
     "velt_rt_realloc",
     "velt_rt_str_clone",
@@ -76,8 +76,6 @@ const NO_FREE: [&str; 17] = [
     "velt_rt_str_byte_slice",
     // A lone surrogate of a slice cut inside a pair (std/lang/string/positions.velt `cutWide`).
     "velt_rt_str_from_char_code",
-    "velt_rt_set_throw_loc",
-    "velt_rt_throw_loc",
     "velt_rt_strbuf_new",
     "velt_rt_strbuf_push_str",
     "velt_rt_strbuf_push_bytes",

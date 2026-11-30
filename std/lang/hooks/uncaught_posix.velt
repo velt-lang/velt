@@ -1,0 +1,14 @@
+// velt/lang/hooks (internal): `#uncaught-wait` on macOS and Linux: a thread that comes second to
+// report an uncaught error sleeps until the first ends the process (uncaught.velt).
+
+declare c("c") function pause$uncaught(): i32;
+
+/** Sleeps until the process ends (`pause` returns only after a signal's handler ran). */
+export function waitForever(): void {
+  while (true) {
+    // SAFETY: no precondition.
+    unsafe {
+      pause$uncaught();
+    }
+  }
+}
