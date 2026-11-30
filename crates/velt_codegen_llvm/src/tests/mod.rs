@@ -16,7 +16,7 @@ use crate::emit_ir;
 /// copy and a noreturn extern call.
 fn sample() -> Program {
     let mut pb = ProgramBuilder::new();
-    let panic = pb.ext("velt_rt_panic", &[Ptr], Unit, true);
+    let panic = pb.ext("velt_test_panic", &[Ptr], Unit, true);
     let msg = pb.stat(b"boom\"\n", 1);
     let helper = {
         let mut fb = FuncBuilder::internal("helper", &[I8, U16], Bool);
@@ -82,7 +82,7 @@ fn module_structure() {
     for needle in [
         "target triple = \"x86_64-unknown-linux-gnu\"",
         boom.as_str(),
-        "declare void @\"velt_rt_panic\"(ptr) #2",
+        "declare void @\"velt_test_panic\"(ptr) #2",
         "define internal zeroext i8 @\"helper\"(i8 signext %p0, i16 zeroext %p1) #0 {",
         "define dso_local i32 @\"velt_main\"() #0 {",
         "\"probe-stack\"=\"inline-asm\"",
@@ -260,7 +260,7 @@ fn rejects_invalid_input() {
 /// memory statements on a stack buffer.
 fn vtable_sample() -> Program {
     let mut pb = ProgramBuilder::new();
-    let panic = pb.ext("velt_rt_panic", &[Ptr], Unit, true);
+    let panic = pb.ext("velt_test_panic", &[Ptr], Unit, true);
     let msg = pb.stat(b"hi", 1);
     let mut fb = FuncBuilder::internal("helper", &[], Unit);
     let b = fb.block();
@@ -304,7 +304,7 @@ fn relocated_statics_and_memory_intrinsics() {
     let ir = emit_ir(&p, "x86_64-pc-windows-msvc").unwrap();
     let vtable = format!(
         "{} = private unnamed_addr constant <{{ [8 x i8], ptr, ptr, ptr, [8 x i8] }}> \
-         <{{ [8 x i8] c\"header!!\", ptr @\"helper\", ptr @\"velt_rt_panic\", ptr {}, \
+         <{{ [8 x i8] c\"header!!\", ptr @\"helper\", ptr @\"velt_test_panic\", ptr {}, \
          [8 x i8] c\"\\00\\00\\00\\00\\00\\00\\00\\7F\" }}>, align 8",
         static_name(&p, 1),
         static_name(&p, 0)

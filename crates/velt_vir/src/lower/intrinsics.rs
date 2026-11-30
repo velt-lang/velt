@@ -1,6 +1,7 @@
 //! Compiler intrinsics (`hir::Intrinsic`) mapped to inline code, glue or `velt_rt` calls.
 
 use velt_sema::hir::{self, Intrinsic, TyId};
+use velt_sema::property_order::SYMBOL_KEY_PREFIX as SYMBOL_MARK;
 
 use super::async_fn::BoxHold;
 use super::operand::proj;
@@ -313,7 +314,15 @@ impl FnLower<'_, '_> {
                 unit()
             }
             (I::Panic, [a]) => {
-                let v = self.expr(a);
+                // A member key naming a symbol is U+FFFF and `Symbol(desc)`: a message known now
+                // shows `Symbol(desc)`, as Node's does (one known at run time: `panic_with_key`).
+                let key = format!("{SYMBOL_MARK}Symbol(");
+                let v = match &a.kind {
+                    hir::ExprKind::Lit(hir::Lit::Str(s)) if s.contains(&key) => {
+                        self.str_lit(&s.replace(&key, "Symbol("))
+                    }
+                    _ => self.expr(a),
+                };
                 let mut p = self.operand_addr(v, STR);
                 let tracked = self.panic_loc() == Some(super::srcloc::ARG_LOC);
                 if tracked || !self.panic_suffix().is_empty() {
@@ -323,7 +332,7 @@ impl FnLower<'_, '_> {
                     let msg = self.concat(p, at, str_ty);
                     p = self.operand_addr(msg, STR);
                 }
-                self.call_rt(Rt::Panic, vec![p], None);
+                self.panic_call(p);
                 unit()
             }
             (
