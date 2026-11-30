@@ -158,11 +158,10 @@ impl FnCx<'_, '_> {
             true => vec![],
             false => calls,
         };
-        for (target, span, unassigned) in calls {
+        for (target, _, unassigned) in calls {
             self.cx.ctor_this_calls.push(crate::ctor_reads::ThisCall {
                 class,
                 target,
-                span,
                 unassigned,
             });
         }

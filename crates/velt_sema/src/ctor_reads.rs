@@ -1,23 +1,30 @@
 //! A method a constructor calls on `this` that reads a field the constructor has not assigned
-//! yet (#4082). JavaScript reads `undefined` there (and a member of it throws a `TypeError`),
-//! where the field's slot holds no value: such a call is an error.
+//! yet (#4082). JavaScript reads `undefined` there, and a member of it, or a call of it, throws a
+//! `TypeError`. The program compiles, as tsc accepts it; where the field's type has no empty
+//! value (a class instance, a `Map`, a function) its slot holds nothing, so such a read stops the
+//! program with that `TypeError`'s text instead (the owner's decision). A number, string, array or
+//! nullable field reads its zero, as the classes docs describe.
 //!
 //! While checking a constructor (body/ctor.rs), each call on `this` is recorded with the own
 //! fields without a default that are not assigned on every path to it. Once every body is
-//! checked, the fields each method reads through `this` are collected, following the methods it
-//! calls on `this` in turn (a virtual call: every override of the slot in the class and its
-//! subclasses). A call is refused when what it reads holds:
+//! checked, the reads each method makes through `this` of fields it hasn't assigned itself are
+//! collected, following the methods it calls on `this` in turn (a virtual call: every override of
+//! the slot in the class and its subclasses). A read is tested when the field is:
 //!
-//! - one of those fields of the constructor's class; or
+//! - one of the constructor's class's fields not assigned at the call; or
 //! - a field a subclass declares, read by an override in that subclass (when the constructor
 //!   runs as the subclass's `super(...)`, the subclass's fields, initialized ones too, are set
 //!   only after it returns, as in JavaScript).
 //!
-//! A method that hands `this` to anything else (a function, a closure, a field) is followed no
-//! further.
+//! The test (`Intrinsic::FieldUnset`, the slot's first word is zero) is put before those reads
+//! only, in the methods that make them (`guard_reads`): no other code changes. Its message is
+//! Node's for how the read is used: `Cannot read properties of undefined (reading 'v')` for a
+//! member, `this.f is not a function` for a call, and one naming the field otherwise (a getter
+//! returning it). A method that hands `this` to anything else (a function, a closure, a field)
+//! is followed no further.
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use velt_common::{Diagnostic, Span};
+use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{self, Callee, Def, DefId, Expr, ExprKind as E, LocalId, StmtKind as SK};
@@ -37,7 +44,6 @@ pub(crate) enum Target {
 pub(crate) struct ThisCall {
     pub class: DefId,
     pub target: Target,
-    pub span: Span,
     pub unassigned: Vec<u32>,
 }
 
@@ -71,57 +77,226 @@ pub(crate) fn check(cx: &mut Ctx) {
         return;
     }
     let mut reads = Reads::default();
-    let mut reported: FxHashSet<(DefId, u32)> = FxHashSet::default();
+    // The reads to test, by method: the span of each `this.f` and the field's index.
+    let mut guards: FxHashMap<DefId, Vec<(Span, u32)>> = FxHashMap::default();
     for call in calls {
         let methods = methods_of(cx, call.class, call.target);
-        let read = reads.of(cx, &methods);
-        // The constructor's own fields, not assigned yet.
-        for &f in &call.unassigned {
-            if read.contains(&(call.class, f))
-                && !zero_is_value(cx, call.class, f)
-                && reported.insert((call.class, f))
-            {
-                let field = field_name(cx, call.class, f);
-                let class = cx.adt(call.class).map_or(String::new(), |a| a.name.clone());
-                cx.error(
-                    Diagnostic::error(
-                        format!("this call reads `this.{field}` before the constructor of `{class}` assigns it"),
-                        call.span,
-                    )
-                    .with_note(format!(
-                        "the method it calls reads `this.{field}`, which JavaScript reads as `undefined` here"
-                    ))
-                    .with_note(format!(
-                        "assign `this.{field}` before the call, or give the field a default"
-                    )),
-                );
+        for r in reads.of(cx, &methods) {
+            let (owner, f) = r.field;
+            // The constructor's own field not assigned yet, or a subclass's field read by its
+            // override while this constructor runs as its `super(...)`.
+            let unset = match owner == call.class {
+                true => call.unassigned.contains(&f),
+                false => is_subclass(cx, owner, call.class),
+            };
+            if unset && !zero_is_value(cx, owner, f) {
+                let at = guards.entry(r.method).or_default();
+                if !at.contains(&(r.span, f)) {
+                    at.push((r.span, f));
+                }
             }
         }
-        // A subclass's own fields, read by its override while this constructor runs as its
-        // `super(...)`.
-        for &(owner, f) in &read {
-            if owner != call.class
-                && is_subclass(cx, owner, call.class)
-                && !zero_is_value(cx, owner, f)
-                && reported.insert((owner, f))
-            {
-                let field = field_name(cx, owner, f);
-                let (class, sub) = (
-                    cx.adt(call.class).map_or(String::new(), |a| a.name.clone()),
-                    cx.adt(owner).map_or(String::new(), |a| a.name.clone()),
-                );
-                cx.error(
-                    Diagnostic::error(
-                        format!("this call in the constructor of `{class}` reads `this.{field}` of `{sub}` before it is set"),
-                        call.span,
-                    )
-                    .with_note(format!(
-                        "`{sub}` overrides the method and reads its own field `{field}`, which is set only after `super(...)` returns; JavaScript reads `undefined` here"
-                    ))
-                    .with_note("don't call a method a subclass overrides from a constructor, or don't read the subclass's fields in the override"),
-                );
+    }
+    for (m, sites) in guards {
+        guard_reads(cx, m, &sites);
+    }
+}
+
+/// Each read of `sites` (a `this.f` by span and field index) in method `m`'s body, tested
+/// first: a field that holds no value yet stops the program with JavaScript's `TypeError` for
+/// how the read is used (module docs). Nothing else changes.
+fn guard_reads(cx: &mut Ctx, m: DefId, sites: &[(Span, u32)]) {
+    let Some(Some(Def::Fn(f))) = cx.defs.get(m.0 as usize) else {
+        return;
+    };
+    let messages = read_messages(cx, &f.body.block, sites);
+    let (bool_, never, str_) = (cx.ty.bool_, cx.ty.never, cx.ty.str_);
+    let Some(Some(Def::Fn(f))) = cx.defs.get_mut(m.0 as usize) else {
+        return;
+    };
+    let mut g = Guard {
+        this: LocalId(0),
+        left: sites.to_vec(),
+        messages,
+        types: (bool_, never, str_),
+    };
+    crate::visit::block(&mut f.body.block, &mut g);
+}
+
+/// The message of each read in `sites`: JavaScript's `TypeError` for a member read or call of
+/// `undefined` (`Cannot read properties of undefined (reading 'v')`, `this.f is not a
+/// function`), else one saying the field is read before the constructor assigns it.
+fn read_messages(cx: &Ctx, b: &hir::Block, sites: &[(Span, u32)]) -> FxHashMap<Span, String> {
+    let this = LocalId(0);
+    let site = |e: &Expr| match &e.kind {
+        E::Field { base, index, .. }
+            if is_this(base, this) && sites.contains(&(e.span, *index)) =>
+        {
+            Some(*index)
+        }
+        _ => None,
+    };
+    let field_of = |e: &Expr, j: u32| {
+        cx.class_of(e.ty)
+            .map(|(d, _)| field_name(cx, d, j))
+            .unwrap_or_default()
+    };
+    let mut out = FxHashMap::default();
+    crate::visit_ref::exprs(b, &mut |x| match &x.kind {
+        E::Field { base, index, .. } if site(base).is_some() => {
+            let name = field_of(base, *index);
+            out.insert(
+                base.span,
+                format!("TypeError: Cannot read properties of undefined (reading '{name}')"),
+            );
+        }
+        E::Call {
+            callee: Callee::Indirect(c),
+            ..
+        } if site(c).is_some() => {
+            let name = site(c)
+                .map(|i| this_field_name(cx, x, i))
+                .unwrap_or_default();
+            out.insert(c.span, format!("TypeError: this.{name} is not a function"));
+        }
+        E::Call { callee, args } if args.first().is_some_and(|a| site(a).is_some()) => {
+            let member = match callee {
+                Callee::Def(d, _) => member_name(&cx.fn_info(*d).name),
+                _ => String::new(),
+            };
+            if let Some(a) = args.first() {
+                out.entry(a.span).or_insert(format!(
+                    "TypeError: Cannot read properties of undefined (reading '{member}')"
+                ));
             }
         }
+        _ => {}
+    });
+    for &(span, idx) in sites {
+        out.entry(span).or_insert_with(|| {
+            format!(
+                "TypeError: this.{} is read before the constructor assigns it",
+                field_by_index(cx, b, idx)
+            )
+        });
+    }
+    out
+}
+
+/// The member a method's name is (`size` of `std/prelude/map::Map.size`).
+fn member_name(qualified: &str) -> String {
+    qualified
+        .rsplit(['.', ':'])
+        .next()
+        .unwrap_or(qualified)
+        .to_string()
+}
+
+/// The name of field `idx` of `this`, read in a method whose body is `b` (`this`'s class).
+fn field_by_index(cx: &Ctx, b: &hir::Block, idx: u32) -> String {
+    let mut name = String::new();
+    crate::visit_ref::exprs(b, &mut |x| {
+        if let E::Field { base, index, .. } = &x.kind {
+            if *index == idx && is_this(base, LocalId(0)) && name.is_empty() {
+                name = cx
+                    .class_of(base.ty)
+                    .map(|(d, _)| field_name(cx, d, idx))
+                    .unwrap_or_default();
+            }
+        }
+    });
+    name
+}
+
+fn this_field_name(cx: &Ctx, call: &Expr, idx: u32) -> String {
+    let E::Call {
+        callee: Callee::Indirect(c),
+        ..
+    } = &call.kind
+    else {
+        return String::new();
+    };
+    let E::Field { base, .. } = &c.kind else {
+        return String::new();
+    };
+    cx.class_of(base.ty)
+        .map(|(d, _)| field_name(cx, d, idx))
+        .unwrap_or_default()
+}
+
+/// Wraps each read of `left` as `{ if (FieldUnset(this.f)) panic(message); this.f }`, once.
+struct Guard {
+    this: LocalId,
+    left: Vec<(Span, u32)>,
+    messages: FxHashMap<Span, String>,
+    types: (crate::hir::TyId, crate::hir::TyId, crate::hir::TyId),
+}
+
+impl crate::visit::VisitMut for Guard {
+    fn expr(&mut self, e: &mut Expr) {
+        let E::Field { base, index, .. } = &e.kind else {
+            return;
+        };
+        if !is_this(base, self.this) {
+            return;
+        }
+        let Some(at) = self
+            .left
+            .iter()
+            .position(|&(s, i)| s == e.span && i == *index)
+        else {
+            return;
+        };
+        self.left.swap_remove(at);
+        let (bool_, never, str_) = self.types;
+        let span = e.span;
+        let msg = self.messages.get(&span).cloned().unwrap_or_default();
+        let mk = |kind: E, ty| Expr { kind, ty, span };
+        let read = e.clone();
+        // The test forms the field's place only: a borrow, so an unset pointer is never
+        // counted.
+        let mut place = read.clone();
+        if let E::Field { mode, .. } = &mut place.kind {
+            *mode = hir::UseMode::Borrow;
+        }
+        let unset = mk(
+            E::Call {
+                callee: Callee::Intrinsic(hir::Intrinsic::FieldUnset),
+                args: vec![place],
+            },
+            bool_,
+        );
+        let stop = mk(
+            E::Call {
+                callee: Callee::Intrinsic(hir::Intrinsic::Panic),
+                args: vec![mk(E::Lit(hir::Lit::Str(msg)), str_)],
+            },
+            never,
+        );
+        let test = hir::Stmt {
+            kind: SK::If {
+                cond: unset,
+                then: hir::Block {
+                    stmts: vec![hir::Stmt {
+                        kind: SK::Expr(stop),
+                        span,
+                    }],
+                    value: None,
+                    span,
+                },
+                els: None,
+            },
+            span,
+        };
+        let ty = e.ty;
+        *e = mk(
+            E::Block(hir::Block {
+                stmts: vec![test],
+                value: Some(Box::new(read)),
+                span,
+            }),
+            ty,
+        );
     }
 }
 
@@ -186,17 +361,26 @@ fn field_name(cx: &Ctx, class: DefId, f: u32) -> String {
         .map_or(String::new(), |fl| fl.name.clone())
 }
 
-/// The fields (declaring class, index) each method reads through `this` before it assigns
-/// them itself, following its calls on `this` (what a callee reads counts where the caller has
-/// not assigned it before the call).
+/// A read of `this.f` that may run before `f` is assigned: the field (declaring class, index),
+/// the method that reads it and where.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Read {
+    field: (DefId, u32),
+    method: DefId,
+    span: Span,
+}
+
+/// The reads (`Read`) each method makes through `this` of fields it hasn't assigned itself,
+/// following its calls on `this` (what a callee reads counts where the caller has not assigned
+/// it before the call).
 #[derive(Default)]
 struct Reads {
-    memo: FxHashMap<DefId, Vec<(DefId, u32)>>,
+    memo: FxHashMap<DefId, Vec<Read>>,
     busy: FxHashSet<DefId>,
 }
 
 impl Reads {
-    fn of(&mut self, cx: &Ctx, methods: &[DefId]) -> FxHashSet<(DefId, u32)> {
+    fn of(&mut self, cx: &Ctx, methods: &[DefId]) -> FxHashSet<Read> {
         let mut out = FxHashSet::default();
         for &m in methods {
             out.extend(self.summary(cx, m));
@@ -204,7 +388,7 @@ impl Reads {
         out
     }
 
-    fn summary(&mut self, cx: &Ctx, m: DefId) -> Vec<(DefId, u32)> {
+    fn summary(&mut self, cx: &Ctx, m: DefId) -> Vec<Read> {
         if let Some(s) = self.memo.get(&m) {
             return s.clone();
         }
@@ -212,26 +396,31 @@ impl Reads {
         if !self.busy.insert(m) {
             return vec![];
         }
-        let mut out = vec![];
+        let mut out: Vec<Read> = vec![];
         if let (Some(owner), Some(Some(Def::Fn(f)))) =
             (method_owner(cx, m), cx.defs.get(m.0 as usize))
         {
             let n = cx.adt(owner).map_or(0, |a| a.fields.len()) as u32;
             let mut flow = ReadFlow::new(LocalId(0), (0..n).collect());
             flow.block(&f.body.block, Some(vec![]));
-            for (i, _) in std::mem::take(&mut flow.reported) {
-                let d = (declarer(cx, owner, i), i);
-                if !out.contains(&d) {
-                    out.push(d);
+            for (i, span) in std::mem::take(&mut flow.unassigned_reads) {
+                let r = Read {
+                    field: (declarer(cx, owner, i), i),
+                    method: m,
+                    span,
+                };
+                if !out.contains(&r) {
+                    out.push(r);
                 }
             }
             for (target, _, unassigned) in std::mem::take(&mut flow.calls) {
                 for callee in methods_of(cx, owner, target) {
-                    for (d, i) in self.summary(cx, callee) {
+                    for r in self.summary(cx, callee) {
                         // A field of a subclass of `owner` (past its layout) is never assigned
                         // here; one of `owner`'s counts if not assigned before the call.
-                        if (i >= n || unassigned.contains(&i)) && !out.contains(&(d, i)) {
-                            out.push((d, i));
+                        let i = r.field.1;
+                        if (i >= n || unassigned.contains(&i)) && !out.contains(&r) {
+                            out.push(r);
                         }
                     }
                 }
@@ -282,6 +471,8 @@ pub(crate) struct ReadFlow {
     pub this: LocalId,
     pub needed: Vec<u32>,
     pub reported: Vec<(u32, velt_common::Span)>,
+    /// Every read of a field of `needed` where it isn't assigned yet (`reported` has the first).
+    pub unassigned_reads: Vec<(u32, velt_common::Span)>,
     /// The fields assigned on every `return` seen so far (`None`: none seen).
     pub exits: Option<Vec<u32>>,
     /// Each method call on `this`, and the fields of `needed` not assigned where it runs.
@@ -307,6 +498,7 @@ impl ReadFlow {
             this,
             needed,
             reported: vec![],
+            unassigned_reads: vec![],
             exits: None,
             calls: vec![],
             loops: vec![],
@@ -513,10 +705,11 @@ impl ReadFlow {
 
     /// A read of field `idx` of `this` where `set` is assigned.
     fn read(&mut self, idx: u32, span: velt_common::Span, set: &[u32]) {
-        if self.needed.contains(&idx)
-            && !set.contains(&idx)
-            && !self.reported.iter().any(|(i, _)| *i == idx)
-        {
+        if !self.needed.contains(&idx) || set.contains(&idx) {
+            return;
+        }
+        self.unassigned_reads.push((idx, span));
+        if !self.reported.iter().any(|(i, _)| *i == idx) {
             self.reported.push((idx, span));
         }
     }
