@@ -2,7 +2,7 @@
 // (velt/collections; a global, as `SetIterator` is in TypeScript).
 
 import { INSPECT, MAP_ADVANCE, MAP_CURSOR, MAP_KEY_AT, MAP_STEP } from "velt/lang/hooks/keys";
-import { cursorCopy, MapCursor } from "velt/lang/map/cursor";
+import { CursorIter, cursorCopy, MapCursor } from "velt/lang/map/cursor";
 import { IteratorShown, MapWalk } from "velt/lang/map/walk";
 
 /**
@@ -13,7 +13,7 @@ import { IteratorShown, MapWalk } from "velt/lang/map/walk";
  * once it reported `done` it stays done. Like JS's, it has no `return()`: a loop left early
  * leaves it where it was. Only a set makes one.
  */
-export class SetIterator<T> implements IterableIterator<T>, IteratorObject<T> {
+export class SetIterator<T> implements IterableIterator<T>, IteratorObject<T>, CursorIter<T> {
   private walk: MapWalk<T>;
   private at: MapCursor;
   private finished: bool = false;

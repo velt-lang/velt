@@ -59,3 +59,11 @@ array arm x,y
 b,c,d
 10 none
 0 none
+map caught boom []
+some caught boom []
+every caught boom []
+find caught boom []
+forEach caught boom []
+reduce caught boom []
+filter caught boom []
+flatMap caught boom []

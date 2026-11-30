@@ -1,10 +1,16 @@
 //! ES2025's iterator helpers on a `Map`'s or a `Set`'s iterator and on the `IteratorHelper` they
 //! make (`it.map(f)`, `it.filter(f)`, `it.take(n)`, `it.reduce(f)`, …), and a join of such an
 //! iterator with an array (`b ? m.keys() : []`). The helpers are functions of
-//! std/lang/map/iterator_helpers.velt, which no program loads up front: a call of one demands the
-//! module (`Ctx::demand_std`) and is a call of its function with the receiver first
-//! (`it.map(f)` is `iterMap(it, f)`), so a program that calls none pays nothing for them. The
-//! classes declare no such methods, so the call reaches here from `no_method`.
+//! std/lang/map/iterator_helpers.velt (`iterator_helpers_throwing.velt`, `iterator_slices.velt`),
+//! which no program loads up front: a call of one demands its module (`Ctx::demand_std`) and is a
+//! call of its function with the receiver first (`it.map(f)` is `iterMap(it, f)`), so a program
+//! that calls none pays nothing for them. The classes declare no such methods, so the call reaches
+//! here from `no_method`.
+//!
+//! A loop or a spread through `any` tests for an `IteratorHelper` only where its class is loaded
+//! (`helper_test`): a program that makes none cannot hold one. One that loads the class after such
+//! a test was left out is checked again with the class up front (`StdLoads::refuse_served`), so
+//! every test sees it.
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -14,9 +20,13 @@ use super::FnCx;
 use crate::ctx::Item;
 use crate::hir::{self, TyId, TyKind};
 
-/// The helpers' module.
+/// The helpers for a source that throws nothing.
 const MODULE: &str = "std/lang/map/iterator_helpers";
-/// `IteratorHelper`'s module (not in the prelude: the helpers' module imports it).
+/// The helpers for a helper that throws (the `E` forms).
+const THROWING: &str = "std/lang/map/iterator_helpers_throwing";
+/// `take`, `drop` and the arms of a join.
+const SLICES: &str = "std/lang/map/iterator_slices";
+/// `IteratorHelper`'s module (not in the prelude: the helpers' modules import it).
 const CLASS_MODULE: &str = "std/lang/map/iterator_helper";
 /// `IteratorHelper`, qualified.
 const CLASS: &str = "std/lang/map/iterator_helper::IteratorHelper";
@@ -55,6 +65,10 @@ impl FnCx<'_, '_> {
             true => format!("{f}E"),
             false => f.to_string(),
         };
+        if f.starts_with("iterFlatMap") && self.flat_maps_strings(recv.ty, args) {
+            // Reported; the callback is not checked again (without its parameters' types).
+            return Ok(self.error_expr(span));
+        }
         Ok(self.std_helper_call(&f, recv, args, span))
     }
 
@@ -67,12 +81,27 @@ impl FnCx<'_, '_> {
         rest: &[ast::Expr],
         span: Span,
     ) -> hir::Expr {
-        self.cx.demand_std(MODULE);
-        let Some(Item::Def(d)) = self.cx.std_def(&format!("{MODULE}::{f}")) else {
+        let module = match f {
+            "iterTake" | "iterDrop" | "joinOpen" | "joinIter" | "joinArray" => SLICES,
+            _ if f.ends_with('E') => THROWING,
+            _ => MODULE,
+        };
+        let fresh = self.cx.prelude_adt(CLASS).is_none();
+        self.cx.demand_std(module);
+        if let Some(l) = self
+            .cx
+            .loads
+            .filter(|l| fresh && l.kept.had_helperless_walk())
+        {
+            // A loop or a spread through `any` was checked without testing for a helper, which
+            // the program now makes: check it again with the class up front (module docs).
+            l.kept.refuse_served(CLASS_MODULE);
+        }
+        let Some(Item::Def(d)) = self.cx.std_def(&format!("{module}::{f}")) else {
             // A check that cannot load (the editor's without a load callback) leaves it
             // unchecked, as an unloaded hook's call is (`hook_call.rs`).
             if self.cx.loads.is_some() {
-                let msg = format!("ICE: the iterator helper `{f}` ({MODULE}) is not loaded");
+                let msg = format!("ICE: the iterator helper `{f}` ({module}) is not loaded");
                 self.cx.error(Diagnostic::error(msg, span));
             }
             self.check_args_loose(rest);
@@ -102,17 +131,59 @@ impl FnCx<'_, '_> {
             if Some(*d) == self.cx.prelude_adt(CLASS))
     }
 
-    /// `v instanceof IteratorHelper` of the dynamic `v` (a loop or a spread through `any`), the
-    /// class's module demanded: `None` where it cannot be loaded (the editor's check), where no
-    /// helper can exist either.
+    /// `v instanceof IteratorHelper` of the dynamic `v` (a loop or a spread through `any`):
+    /// `None` while the class is not loaded, where no helper can exist; the check is done again
+    /// if the program loads it later (module docs).
     pub(in crate::body) fn helper_test(&mut self, v: hir::Expr, span: Span) -> Option<hir::Expr> {
-        // Without a load callback nothing is demanded (that would mark std as missed): no helper
-        // exists unless its module was loaded already.
-        if self.cx.loads.is_some() {
-            self.cx.demand_std(CLASS_MODULE);
-        }
-        let class = self.cx.prelude_adt(CLASS)?;
+        let Some(class) = self.cx.prelude_adt(CLASS) else {
+            if let Some(l) = self.cx.loads {
+                l.kept.note_helperless_walk();
+            }
+            return None;
+        };
         self.class_test(v, class, span)
+    }
+
+    /// Does `flatMap`'s callback (`args[0]`) return a string? Node's `flatMap` refuses one with a
+    /// `TypeError` (it iterates objects only), where Velt's `Iterable<U>` would take its
+    /// characters: a compile error instead, reported here.
+    fn flat_maps_strings(&mut self, recv: TyId, args: &[ast::Expr]) -> bool {
+        let Some(cb) = args.first() else {
+            return false;
+        };
+        let (elem, i64_, error) = (
+            self.std_iterator_elem(recv),
+            self.cx.ty.i64,
+            self.cx.ty.error,
+        );
+        let expected = self.cx.ty.intern(TyKind::FnPtr {
+            params: vec![elem, i64_],
+            ret: error,
+            throws: error,
+            rest: false,
+        });
+        let ret = self.trial_with(|lw| {
+            let h = lw.expr(cb, Some(expected), super::Want::Move);
+            match lw.cx.ty.kind(h.ty) {
+                TyKind::Closure(d) => lw.cx.fn_info(*d).ret,
+                TyKind::FnPtr { ret, .. } => *ret,
+                _ => lw.cx.ty.error,
+            }
+        });
+        let Some(ret) = ret else {
+            return false;
+        };
+        if self.cx.widened(ret) != self.cx.ty.str_ {
+            return false;
+        }
+        self.cx.error(
+            Diagnostic::error(
+                "`flatMap`'s callback returns a string, which JavaScript's `flatMap` refuses (`TypeError: Iterator.prototype.flatMap called on non-object`)",
+                cb.span,
+            )
+            .with_note("return an array (`[s]`, or `[...s]` for its characters)"),
+        );
+        true
     }
 
     /// `h`, a std iterator or an array of `elem`, as an `IteratorHelper<elem>` that reads it live

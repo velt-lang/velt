@@ -279,6 +279,49 @@ function firstOf(x: any): string {
   return "none";
 }
 
+function throwCloses() {
+  // A callback that throws closes the helper it reads, as Node's do.
+  const m = new Map<string, number>([
+    ["a", 1],
+    ["b", 2],
+    ["c", 3],
+  ]);
+  const shapes = ["map", "some", "every", "find", "forEach", "reduce", "filter", "flatMap"];
+  for (const shape of shapes) {
+    const src = m.values().filter((v) => v > 0);
+    try {
+      if (shape == "map") {
+        src.map((v) => boom(v)).next();
+      } else if (shape == "some") {
+        src.some((v) => boom(v) > 9);
+      } else if (shape == "every") {
+        src.every((v) => boom(v) > 0);
+      } else if (shape == "find") {
+        src.find((v) => boom(v) > 9);
+      } else if (shape == "forEach") {
+        src.forEach((v) => {
+          boom(v);
+        });
+      } else if (shape == "reduce") {
+        src.reduce((a, v) => a + boom(v), 0);
+      } else if (shape == "filter") {
+        src.filter((v) => boom(v) > 0).next();
+      } else {
+        src.flatMap((v) => [boom(v)]).next();
+      }
+    } catch (e) {
+      console.log(shape, "caught", e.message, `[${[...src].join(",")}]`);
+    }
+  }
+}
+
+function boom(v: number): number {
+  if (v == 1) {
+    throw new Error("boom");
+  }
+  return v;
+}
+
 function main() {
   order();
   stops();
@@ -289,6 +332,7 @@ function main() {
   joins(true);
   liveJoins(true);
   viaAny();
+  throwCloses();
 }
 
 main();

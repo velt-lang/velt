@@ -79,9 +79,22 @@ pub struct StdLoads {
     /// Modules the check refused after they were served (`refuse_served`): what the driver
     /// loads up front for the check again, besides the demands its loader refused.
     late: Mutex<Vec<String>>,
+    /// A loop or a spread through `any` was checked without testing for an `IteratorHelper`,
+    /// whose class was not loaded (`body/iter_helpers.rs`).
+    helperless_walks: std::sync::atomic::AtomicBool,
 }
 
 impl StdLoads {
+    /// Notes a loop or a spread through `any` checked without a test for an `IteratorHelper`.
+    pub(crate) fn note_helperless_walk(&self) {
+        (self.helperless_walks).store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Was a loop or a spread through `any` checked without a test for an `IteratorHelper`?
+    pub(crate) fn had_helperless_walk(&self) -> bool {
+        (self.helperless_walks).load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// What tells one `StdLoads` from another, also after it moves: the address of its slots.
     pub(crate) fn id(&self) -> usize {
         self.slots.as_ptr() as usize
@@ -129,6 +142,7 @@ impl Default for StdLoads {
             served: Default::default(),
             refused: Default::default(),
             late: Default::default(),
+            helperless_walks: Default::default(),
         }
     }
 }

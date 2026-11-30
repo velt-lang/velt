@@ -1,6 +1,8 @@
 // velt/lang/map (internal): a live walk's place in a prelude `Map` (std/prelude/map.velt), shared
 // by the compiler's `for...of` over a map and the iterator of a `Set` (velt/collections).
 
+import { MAP_ADVANCE, MAP_CURSOR, MAP_KEY_AT } from "velt/lang/hooks/keys";
+
 /**
  * A live `for...of` loop's place in a map (`Map.[MAP_ADVANCE]`), which `[MAP_ADVANCE]` moves in
  * place: an object type, not a `struct` (a struct value is never changed).
@@ -29,4 +31,22 @@ export function cursorCopy(c: MapCursor): MapCursor {
     off: c.off,
     segEnd: c.segEnd,
   };
+}
+
+/**
+ * An iterator a helper reads on its cursor (std/lang/map/iterator_helpers.velt): a map's or a
+ * set's iterator, or a helper. `[MAP_ADVANCE]` moves to the next value (false once done, `E`: what
+ * it throws), `[MAP_KEY_AT]` reads it: no `IteratorResult` per value.
+ */
+export interface CursorIter<T, E = never> {
+  /** Its cursor (moving it moves the iterator). */
+  [MAP_CURSOR](): MapCursor;
+  /** Moves `c` to the next value; false once done. */
+  [MAP_ADVANCE](c: MapCursor): bool throws E;
+  /** The value `c` is at. */
+  [MAP_KEY_AT](c: MapCursor): T;
+  /** Closes it (a helper; a map's iterator has nothing to close). */
+  return(): IteratorResult<T> {
+    return { done: true };
+  }
 }
