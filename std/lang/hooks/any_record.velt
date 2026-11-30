@@ -57,38 +57,36 @@ function anyEntry(o: any, k: string): any {
 export class RecordViewSource {
   target: any;
   /**
-   * The source's shape (`viewShape`), read at the first write or delete that needs it, not at
-   * the cast: a view only read never pays for it.
+   * The source's shape, `OPEN`, `FIXED` or `ARRAY` (`viewShape`), or -1 before it is read: at the
+   * first write or delete that needs it, not at the cast, so a view only read never pays for it.
+   * (Fields of the source itself, not an object of a class of their own: a std class `any` never
+   * holds would be one more class a dispatch over the program's classes lists.)
    */
-  shape: ViewShape | null = null;
+  kind: i32 = -1;
+  /** A `FIXED` source's fields, present or absent optional ones, read with `kind`. */
+  fields: string[] | null = null;
 
   constructor(target: any) {
     this.target = target;
   }
 }
 
-/** What a write through a view tests a key and value against: the shape of its source. */
-class ViewShape {
-  /** `OPEN`, `FIXED` or `ARRAY` (`shapeOf`). */
-  kind: i32;
-  /** A `FIXED` source's fields, present or absent optional ones; empty otherwise. */
-  fields: string[];
-
-  constructor(t: any) {
-    this.kind = shapeOf(t);
-    this.fields = this.kind == FIXED ? fieldsOf(t) : [];
+/** The shape of the source of `s`, read the first time it is asked for. */
+function viewShape(s: RecordViewSource): i32 {
+  if (s.kind < 0) {
+    const t = s.target;
+    const kind = shapeOf(t);
+    s.fields = kind == FIXED ? fieldsOf(t) : [];
+    s.kind = kind;
   }
+  return s.kind;
 }
 
-/** The shape of the source of `s`, read the first time it is asked for. */
-function viewShape(s: RecordViewSource): ViewShape {
-  const known = s.shape;
-  if (known != null) {
-    return known;
-  }
-  const made = new ViewShape(s.target);
-  s.shape = made;
-  return made;
+/** The fields of the source of `s` (`viewShape`). */
+function viewFields(s: RecordViewSource): string[] {
+  viewShape(s);
+  const fields = s.fields;
+  return fields == null ? [] : fields;
 }
 
 /** A source that takes any key (a record, a map). */
@@ -205,13 +203,13 @@ export function recordViewTrySetOne(
   if (status == KIND) {
     return copyWith(t, m, k, v);
   }
-  const shape = viewShape(s);
-  if (shape.kind == OPEN) {
+  const kind = viewShape(s);
+  if (kind == OPEN) {
     // A record takes any key and value, and keeps taking it.
     t[k] = v;
     return 1;
   }
-  if (shape.kind == ARRAY) {
+  if (kind == ARRAY) {
     const i = arrayIndex(k);
     if (k === "length" || (i >= 0 && i < (t.length as number) && !clash(t[i], v))) {
       if (i >= 0) {
@@ -221,7 +219,7 @@ export function recordViewTrySetOne(
       }
       return 1;
     }
-  } else if (shape.fields.includes(k)) {
+  } else if (viewFields(s).includes(k)) {
     // A field, where the source's own write wasn't tried (a generic subclass): written as
     // without a view. (No `in` here or below: a program's first `in` through `any` gives every
     // `any` table that slot.)
@@ -266,7 +264,7 @@ function clash(cur: any, v: any): bool {
 
 /** Whether a delete through the view of `s` makes it a copy first: the source's shape is fixed. */
 export function recordViewDeleteCopies(s: RecordViewSource): bool {
-  return viewShape(s).kind != OPEN;
+  return viewShape(s) != OPEN;
 }
 
 /** The key `k` deleted from the source. */
@@ -291,15 +289,15 @@ export function recordViewWriteAll(
 }
 
 /** Has the source of `s`, of a fixed shape or an array, room for the key `k`? */
-function fieldOf(s: RecordViewSource, shape: ViewShape, k: string): bool {
+function fieldOf(s: RecordViewSource, kind: i32, k: string): bool {
   const t = s.target;
-  if (shape.kind == ARRAY) {
+  if (kind == ARRAY) {
     // An element it has (one past the end would be a hole Velt's arrays have no room for).
     const i = arrayIndex(k);
     return k === "length" || (i >= 0 && i < (t.length as number));
   }
   // A field (a setter is written through by `recordViewTrySetOne`, key by key).
-  return shape.fields.includes(k);
+  return viewFields(s).includes(k);
 }
 
 /**
@@ -307,14 +305,14 @@ function fieldOf(s: RecordViewSource, shape: ViewShape, k: string): bool {
  * copy first (module docs).
  */
 export function recordViewFlushCopies(s: RecordViewSource, keys: Map<string, any>): bool {
-  const shape = viewShape(s);
-  if (shape.kind == OPEN) {
+  const kind = viewShape(s);
+  if (kind == OPEN) {
     return false;
   }
   // The spread wrote to the mirror at once only when the source had no keys, so no field holds a
   // value its kind could clash with (`recordViewTrySetOne` tests the others, one by one).
   for (const k of keys.keys()) {
-    if (!fieldOf(s, shape, k)) {
+    if (!fieldOf(s, kind, k)) {
       return true;
     }
   }
