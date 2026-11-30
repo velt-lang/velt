@@ -165,6 +165,8 @@ impl FnLower<'_, '_> {
                 let x = self.float_bits(Operand::Copy(place.clone()), vt);
                 self.fx_combine(cint(0, Ty::U64), x)
             }
+            // A bigint by its value, as `KeyEq` compares it (bigint_eq.rs).
+            _ if self.is_bigint(ty) => self.bigint_hash(place, ty),
             _ if self.cx.is_object(ty) && !self.cx.is_fn_or_dyn(ty) => {
                 self.identity_hash(place, ty)
             }
