@@ -252,6 +252,41 @@ impl PB {
         }
     }
 
+    /// Where an error was thrown and the uncaught report (velt_common `std_hooks.rs`
+    /// `set_thrown_at`, `thrown_at`, `uncaught_report`), which a hand-built program has no std
+    /// for: the slot forwards to externs the interpreter keeps it with
+    /// (`velt_test_set_thrown_at`, `velt_test_thrown_at`); the report has nothing to wait for
+    /// on one thread. Tests of the hooks themselves are goldens (lang/uncaught_*).
+    fn uncaught_hooks(&mut self) {
+        let t = self.t;
+        let extern_fn = |pb: &mut Self, symbol: &str, params: Vec<TyId>, ret: TyId| {
+            let ext = pb.declare();
+            pb.defs[ext.0 as usize] = Some(Def::ExternFn(ExternFnDef {
+                name: symbol.into(),
+                symbol: symbol.into(),
+                params,
+                ret,
+                is_async: false,
+                host: None,
+                c: None,
+                is_decorator: false,
+                span: SP,
+            }));
+            ext
+        };
+        let set = extern_fn(self, "velt_test_set_thrown_at", vec![t.usize], t.unit);
+        let mut f = FB::new(velt_common::std_hook!(set_thrown_at), t.unit);
+        let loc = f.param("loc", t.usize, PassMode::Copy);
+        let body = vec![se(call(set, vec![f.cp(loc)], t.unit))];
+        self.add_fn(f.build(body));
+        let get = extern_fn(self, "velt_test_thrown_at", vec![], t.usize);
+        let f = FB::new(velt_common::std_hook!(thrown_at), t.usize);
+        let body = vec![ret(Some(call(get, vec![], t.usize)))];
+        self.add_fn(f.build(body));
+        let f = FB::new(velt_common::std_hook!(uncaught_report), t.unit);
+        self.add_fn(f.build(vec![]));
+    }
+
     /// A string's `==` and key hash (velt_common `std_hooks.rs` `str_equals`, `str_hash`), which a
     /// hand-built program has no std for: each forwards to an extern the interpreter compares or
     /// hashes the bytes with (`velt_test_str_eq`, `velt_test_str_hash`). Tests of the hooks
@@ -347,6 +382,7 @@ impl PB {
         self.float_hooks();
         self.inspect_hooks();
         self.str_key_hooks();
+        self.uncaught_hooks();
         let unchecked = self.unchecked_fallbacks();
         // Sema demands the writers of a program that prints a number; a hand-built program says
         // so here, for the hooks it defines above.

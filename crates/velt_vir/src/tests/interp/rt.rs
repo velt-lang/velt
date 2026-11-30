@@ -207,9 +207,8 @@ impl Interp<'_> {
             "velt_simd_cpu_word_set" => {}
             // The variables the check reads (`VELT_CPU_DISABLE`, `VELT_SIMD_DISABLE`): unset.
             "getenv" => return Ok(0),
-            "velt_rt_uncaught_report" => {}
-            "velt_rt_set_throw_loc" => self.throw_loc = a[0],
-            "velt_rt_throw_loc" => return Ok(self.throw_loc),
+            "velt_test_set_thrown_at" => self.throw_loc = a[0],
+            "velt_test_thrown_at" => return Ok(self.throw_loc),
             "velt_rt_alloc" => {
                 assert!(
                     a[1].is_power_of_two() && a[1] <= 8,

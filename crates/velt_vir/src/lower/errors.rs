@@ -10,7 +10,6 @@ use std::rc::Rc;
 use velt_sema::hir::{self, LocalId, TyId, TyKind};
 
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cint, ice, unit, FnLower, ScopeKind};
 use crate::vir::{self, Operand, Place, Proj, Rvalue, Ty};
 
