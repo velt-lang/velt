@@ -50,7 +50,7 @@ pub fn set_probe_memo(memo: &'static dyn CodeCache) {
     let _ = PROBE_MEMO.set(memo);
 }
 
-fn memo() -> Option<&'static dyn CodeCache> {
+pub(crate) fn memo() -> Option<&'static dyn CodeCache> {
     PROBE_MEMO.get().copied()
 }
 
@@ -432,7 +432,15 @@ impl Failure {
 
 /// Compile the smallest IR there is with `args`, which read stdin and write stdout.
 pub(crate) fn try_compile(clang: &Path, args: &[&str], limit: Duration) -> Result<(), Failure> {
-    let mut cmd = Command::new(clang);
+    try_compile_with(Command::new(clang), args, limit)
+}
+
+/// [`try_compile`] with `cmd` starting the clang (`zig clang`).
+pub(crate) fn try_compile_with(
+    mut cmd: Command,
+    args: &[&str],
+    limit: Duration,
+) -> Result<(), Failure> {
     cmd.args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

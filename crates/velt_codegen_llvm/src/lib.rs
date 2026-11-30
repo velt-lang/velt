@@ -39,6 +39,7 @@ mod clang;
 mod clang_probe;
 mod clang_run;
 mod clang_search;
+mod clang_zig;
 mod debug;
 mod eh;
 mod field;

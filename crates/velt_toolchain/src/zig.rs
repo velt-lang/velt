@@ -1,7 +1,8 @@
 //! The pinned zig toolchain (docs/internals/design/c-ffi.md "Checking declarations against C
 //! headers", "Where libraries come from"): its clang parses C headers for every target, with
 //! zig's own libc headers, so a package author's build can check `declare c` functions against
-//! them, and `zig cc` builds a package's C `sources` for every target from one machine. It is
+//! them, and `zig cc` builds a package's C `sources` for every target from one machine. Its clang
+//! also compiles native release builds' IR (`velt_codegen_llvm::clang_zig`, #4195). It is
 //! downloaded on first use into `$VELT_HOME/cache/zig/<version>/`, verified against the checksum
 //! below, and kept; `$VELT_ZIG` names a zig of the same version to use instead (offline machines,
 //! CI). Users installing a published package never run it.
@@ -98,7 +99,9 @@ pub fn zig(home: &Path) -> Result<PathBuf, String> {
         "tar.xz"
     };
     let url = format!("https://ziglang.org/download/{VERSION}/zig-{host}-{VERSION}.{ext}");
-    eprintln!("Downloading zig {VERSION} for C headers and sources (once): {url}");
+    eprintln!(
+        "Downloading zig {VERSION} for release builds and C headers and sources (once): {url}"
+    );
     let bytes = crate::install::download(&url, MAX_ARCHIVE)?
         .ok_or_else(|| format!("{url} does not exist"))?;
     verify(&bytes, sha, &url)?;

@@ -1,4 +1,5 @@
-//! Choosing the `clang` the backend uses.
+//! Choosing a system `clang`: for `$VELT_CLANG`, and when the pinned zig's clang, which compiles
+//! native IR by default, can't be had (`clang_zig`).
 //!
 //! `$VELT_CLANG` is final: if it can't be used, no other clang is tried behind the user's back.
 //!
@@ -37,6 +38,7 @@ use crate::clang_probe::{
     compiles, named_clang, probe, probe_anyway, probe_limit, probe_unless_hung, resolve_in,
     runnable, ClangVersion, Probe, MIN_LLVM_MAJOR, SYSTEM_CLANG,
 };
+use crate::clang_zig::{pick, Clang, Pick};
 
 /// The newest `clang-NN` looked for on `PATH`.
 const NEWEST_VERSIONED_CLANG: u32 = 30;
@@ -46,20 +48,40 @@ pub fn available() -> bool {
     find_clang().is_some()
 }
 
-/// The clang executable used by the backend, if any.
+/// The file started to compile IR, if any: the pinned zig (started as `zig clang`) or a clang.
 pub fn find_clang() -> Option<PathBuf> {
-    search_result().found.as_ref().map(|f| f.path.clone())
+    clang().map(|c| c.path)
 }
 
-/// What the clang in use says it is: the first line of its `--version`. Part of the key of
-/// everything compiled with it, since a new clang can sit behind an unchanged path, size and time
-/// (Homebrew's `opt/llvm` symlink, Apple's shim).
+/// The clang that compiles IR, if any (`clang_zig`).
+pub(crate) fn clang() -> Option<Clang> {
+    match pick() {
+        Pick::Zig(z) => Some(Clang {
+            path: z.zig.clone(),
+            zig: true,
+        }),
+        Pick::Search { .. } => search_result().found.as_ref().map(|f| Clang {
+            path: f.path.clone(),
+            zig: false,
+        }),
+    }
+}
+
+/// What the clang in use says it is: the first line of its `--version`, after zig's version for
+/// zig's clang. Part of the key of everything compiled with it, since a new clang can sit behind
+/// an unchanged path, size and time (Homebrew's `opt/llvm` symlink, Apple's shim).
 pub fn clang_version() -> Option<String> {
-    search_result().found.as_ref().map(|f| f.banner.clone())
+    match pick() {
+        Pick::Zig(z) => Some(z.banner.clone()),
+        Pick::Search { .. } => search_result().found.as_ref().map(|f| f.banner.clone()),
+    }
 }
 
 /// When no usable clang was found but one was rejected, why (for diagnostics).
 pub fn rejected_clang() -> Option<String> {
+    if let Pick::Zig(_) = pick() {
+        return None;
+    }
     let search = search_result();
     if search.found.is_some() {
         return None;
@@ -70,6 +92,9 @@ pub fn rejected_clang() -> Option<String> {
 /// Take back what is known about the clang in use, because it failed a compile as small as they
 /// come: the next build asks it again.
 pub(crate) fn forget_clang() {
+    if let Pick::Zig(_) = pick() {
+        return;
+    }
     if let Some(found) = &search_result().found {
         crate::clang_probe::forget(&found.path, &found.banner);
     }
@@ -77,13 +102,25 @@ pub(crate) fn forget_clang() {
 
 /// Which clang is in use, its version and why it was chosen (`velt doctor`).
 pub fn describe_clang() -> Option<String> {
-    search_result().describe()
+    match pick() {
+        Pick::Zig(z) => Some(z.describe()),
+        Pick::Search { why: None } => search_result().describe(),
+        Pick::Search { why: Some(why) } => {
+            let search = search_result().describe();
+            Some(search.map_or_else(|| why.clone(), |s| format!("{s}; {why}")))
+        }
+    }
+}
+
+/// The system search's clang, described, for the warning when zig's can't be used.
+pub(crate) fn describe_search_choice() -> Option<String> {
+    search_result().found.as_ref().map(Found::describe)
 }
 
 /// Whether the clang kept is one no clang found compiles with here: the first of them, in case the
 /// build names a target it can do.
 pub fn no_clang_compiles() -> bool {
-    search_result().why == Why::NoneCompiles
+    matches!(pick(), Pick::Search { .. }) && search_result().why == Why::NoneCompiles
 }
 
 /// A candidate that can be used.
