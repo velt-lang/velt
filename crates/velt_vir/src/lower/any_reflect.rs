@@ -331,6 +331,16 @@ impl FnLower<'_, '_> {
             || matches!(self.cx.kind(t), TyKind::Option(e, _) if self.is_enum(e) || matches!(self.cx.kind(e), TyKind::Shared(_)))
     }
 
+    /// Is `t` (or the payload of an option of it) `never`: a member of an object converted from
+    /// `any` that holds no value (#3121), which entries leave out as printing does?
+    fn reflect_never(&self, t: TyId) -> bool {
+        let p = match self.cx.kind(t) {
+            TyKind::Option(e, _) => e,
+            _ => t,
+        };
+        self.cx.is_never(p)
+    }
+
     /// Is `t` (or the payload of an option of it) a function, which entries leave out?
     fn reflect_function(&self, t: TyId) -> bool {
         let p = match self.cx.kind(t) {
@@ -393,7 +403,7 @@ impl FnLower<'_, '_> {
                         out.push(i as u32);
                         continue;
                     }
-                    if self.reflect_function(fty) {
+                    if self.reflect_function(fty) || self.reflect_never(fty) {
                         continue;
                     }
                     if !self.reflect_boxable(fty) {
