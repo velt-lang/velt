@@ -1,5 +1,8 @@
 //! `await Promise.all([a, b, …])` of an array literal, compiled inline in the poll function
-//! (rt_abi_async.md §1): no `velt_rt_all`, and no boxing of direct calls.
+//! (rt_abi_async.md §1): no `velt_rt_all`, and no boxing of direct calls. Not a literal with an
+//! element that can suspend the function (an `await` in it, suspend.rs): a child started at an
+//! element before it would wait for this join's resume while the function awaits there, where
+//! Node runs it on; the runtime's join takes it, its calls started promises.
 //!
 //! - The elements are evaluated in order, and each child runs its first poll right after its
 //!   own element, before the next element is evaluated: Node runs an async call's synchronous
@@ -15,7 +18,10 @@
 //!   a child's `await` of a settled value takes its step and the later elements run before it
 //!   goes on (#4159, #3689). The scope lowers it again on every way out (a later element's
 //!   throw, an unwind). Leaves (`sleep(0)`), promises made before and std's async functions run
-//!   no `await` of the program's in their first polls: no raise for them.
+//!   no `await` of the program's in their first polls: no raise for them. As no element can
+//!   suspend, the raise ends inside the poll that made it. On Windows x64 calls get no cleanup
+//!   pads: a panic in a child's first run that a `catchPanic` further up the task catches
+//!   leaves the word raised on that task, which costs steps but keeps Node's order.
 //! - The join decides right after the elements, from the children's done flags: a child woken
 //!   by a later element has woken the task, which polls it at the resume, so none is polled
 //!   twice in a row.

@@ -120,7 +120,8 @@ typedef struct VeltCx {                              // what `cx` points to (2 p
   its own (not std's) code can never make the word non-0;
   lowering drops its checks (velt_vir `async_fn/await_order.rs`). One whose only way is an inline
   `Promise.all` keeps them, except in the entry's poll when only `velt_main` refers to it: a
-  join's raise ends inside the poll that made it, and the root's poll never runs inside another
+  join's raise ends inside the poll that made it (a literal whose element can suspend, an `await`
+  in it, takes the runtime's join instead), and the root's poll never runs inside another
   poll of its task.
 - Every runtime function returning `VeltFut*` allocates exactly that object and does no work until
   the first poll, except that a timer's deadline is fixed at creation (like Rust's `sleep`).

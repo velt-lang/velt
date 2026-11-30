@@ -40,8 +40,9 @@ pub(crate) fn unobservable(p: &vir::Program, sched: (bool, bool)) -> bool {
 /// checks the hooks', `sched_steps` says whether the program takes steps as the hook)? Yes when
 /// no code of `p` calls a runtime observer and `entry` is only ever its task's root: `velt_main`
 /// alone calls it or takes its address (not itself, another function or read-only data). A
-/// join raises the word only while its elements are evaluated, inside one poll of its task,
-/// and lowers it before that poll goes on; the root's poll never runs inside another poll of
+/// join raises the word only while its elements are evaluated, inside one poll of its task (a
+/// literal whose element can suspend is not compiled inline: suspend.rs), and lowers it before
+/// that poll goes on; the root's poll never runs inside another poll of
 /// its task, and other tasks have words of their own. So no `await` of the entry's ever sees
 /// the word raised by one.
 pub(crate) fn entry_takes_no_steps(

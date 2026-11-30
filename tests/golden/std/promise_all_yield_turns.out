@@ -10,3 +10,14 @@ n done
 y yield 2
 m done
 y done
+a micro 0
+b yield 0
+c micro 0
+a yield 0
+c yield 0
+b yield 1
+a done
+c micro 1
+c yield 1
+b done
+c done
