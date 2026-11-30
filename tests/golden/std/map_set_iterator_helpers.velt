@@ -32,14 +32,10 @@ function order() {
   log.push("made");
   log.push(`next ${show(h.next())}`);
   log.push(`next ${show(h.next())}`);
-  const t = m
-    .values()
-    .take(3)
-    .drop(1)
-    .map((v, i) => {
-      log.push(`late ${v}@${i}`);
-      return v;
-    });
+  const t = m.values().take(3).drop(1).map((v, i) => {
+    log.push(`late ${v}@${i}`);
+    return v;
+  });
   log.push("chained");
   log.push(`rest ${[...t].join(",")}`);
   const fm = m.keys().flatMap((k, i) => [k, `${k}${i}`]);

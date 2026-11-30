@@ -46,6 +46,16 @@ impl FnCx<'_, '_> {
         let init = self.share_if_place(it);
         let dty = init.ty;
         let array = self.hidden_local(syn.ident(&syn.array), init, false, &mut stmts);
+        // Whether it holds an `IteratorHelper` (its module demanded), in a local the AST names.
+        let helper = format!("<helper@{}>", span.lo);
+        let read = self.mk(H::Local(array, UseMode::Borrow), dty, p.iter_span);
+        let helper = match self.helper_test(read, p.iter_span) {
+            Some(test) => {
+                self.hidden_local(syn.ident(&helper), test, false, &mut stmts);
+                Some(helper)
+            }
+            None => None,
+        };
         // Not an array: a `TypeError`.
         let read = self.mk(H::Local(array, UseMode::Borrow), dty, p.iter_span);
         let is_array = self.intrinsic(Intrinsic::AnyIsArray, vec![read], bool_, p.iter_span);
@@ -120,8 +130,8 @@ impl FnCx<'_, '_> {
             span,
         };
         // An iterator walks on its cursor; anything else is checked to be an array first.
-        let walk = self.any_iterator_walk(&syn, &p, body, span);
-        let test = std_iterator_test(&syn, &syn.array);
+        let walk = self.any_iterator_walk(&syn, &p, body, helper.as_deref(), span);
+        let test = std_iterator_test(&syn, &syn.array, helper.as_deref());
         let test = self.expr(&test, Some(bool_), super::Want::Move);
         let mut then = vec![];
         self.push_scope_until(span.hi);
@@ -161,13 +171,18 @@ impl FnCx<'_, '_> {
     /// { const <cursor> = a[MAP_CURSOR](); let <open> = true;
     ///   try { while (true) { <open> = false; if (!a[MAP_ADVANCE](<cursor>)) break; <open> = true;
     ///                        kind pattern = a[MAP_KEY_AT](<cursor>); body } }
-    ///   finally { if (<open> && a instanceof IteratorHelper) a[MAP_STEP](false); } }
+    ///   finally { if (<open> && <helper>) a[MAP_STEP](false); } }
+    /// ```
+    ///
+    /// `helper` names the local holding `a instanceof IteratorHelper` (`helper_test`).
+    /// ```text
     /// ```
     fn any_iterator_walk(
         &mut self,
         syn: &Synth,
         p: &ForOfParts<'_>,
         body: ast::Stmt,
+        helper: Option<&str>,
         span: velt_common::Span,
     ) -> ast::Stmt {
         let cursor = format!("<cursor@{}>", span.lo);
@@ -231,16 +246,16 @@ impl FnCx<'_, '_> {
                 body: Box::new(lp),
             });
         }
-        let is_helper = syn.expr(E::InstanceOf {
-            expr: Box::new(syn.name(&syn.array)),
-            ty: syn.named_type("IteratorHelper"),
-        });
+        let Some(helper) = helper else {
+            // No helper can be held (its module could not be loaded): nothing to close.
+            return syn.stmt(ast::StmtKind::Block(syn.block(vec![start, opened, lp])));
+        };
+        let is_helper = syn.name(helper);
         let close = syn.stmt(ast::StmtKind::If {
             cond: syn.binary(ast::BinaryOp::And, syn.name(&open), is_helper),
-            then: syn.block(vec![syn.expr_stmt(on(
-                velt_common::std_key!(map_step),
-                vec![flag(false)],
-            ))]),
+            then: syn.block(vec![
+                syn.expr_stmt(on(velt_common::std_key!(map_step), vec![flag(false)]))
+            ]),
             els: None,
         });
         let guarded = syn.stmt(ast::StmtKind::Try {
@@ -248,7 +263,9 @@ impl FnCx<'_, '_> {
             catch: None,
             finally: Some(syn.block(vec![close])),
         });
-        syn.stmt(ast::StmtKind::Block(syn.block(vec![start, opened, guarded])))
+        syn.stmt(ast::StmtKind::Block(
+            syn.block(vec![start, opened, guarded]),
+        ))
     }
 
     /// The `any` `h`, or the values it has left as an array when it holds a `Map`'s or a `Set`'s
@@ -261,8 +278,17 @@ impl FnCx<'_, '_> {
         let name = format!("<any@{}>", self.f.locals.len());
         self.push_scope_until(span.hi);
         let mut lets = vec![];
-        self.hidden_local(syn.ident(&name), h, false, &mut lets);
-        let test = std_iterator_test(&syn, &name);
+        let local = self.hidden_local(syn.ident(&name), h, false, &mut lets);
+        let read = self.mk(H::Local(local, UseMode::Borrow), ty, span);
+        let helper = format!("<helper@{}>", self.f.locals.len());
+        let helper = match self.helper_test(read, span) {
+            Some(test) => {
+                self.hidden_local(syn.ident(&helper), test, false, &mut lets);
+                Some(helper)
+            }
+            None => None,
+        };
+        let test = std_iterator_test(&syn, &name, helper.as_deref());
         let values = syn.call(syn.member(syn.name(&name), "toArray"), vec![]);
         let pick = syn.expr(E::Cond {
             cond: Box::new(test),
@@ -276,9 +302,9 @@ impl FnCx<'_, '_> {
     }
 }
 
-/// `<name> instanceof MapIterator || <name> instanceof SetIterator || <name> instanceof
-/// IteratorHelper`.
-fn std_iterator_test(syn: &Synth, name: &str) -> ast::Expr {
+/// `<name> instanceof MapIterator || <name> instanceof SetIterator || <helper>`, `helper` the
+/// local holding whether it is an `IteratorHelper` (`helper_test`), when there is one.
+fn std_iterator_test(syn: &Synth, name: &str, helper: Option<&str>) -> ast::Expr {
     let is = |class: &str| {
         syn.expr(E::InstanceOf {
             expr: Box::new(syn.name(name)),
@@ -286,5 +312,8 @@ fn std_iterator_test(syn: &Synth, name: &str) -> ast::Expr {
         })
     };
     let either = syn.binary(ast::BinaryOp::Or, is("MapIterator"), is("SetIterator"));
-    syn.binary(ast::BinaryOp::Or, either, is("IteratorHelper"))
+    match helper {
+        Some(h) => syn.binary(ast::BinaryOp::Or, either, syn.name(h)),
+        None => either,
+    }
 }

@@ -91,10 +91,6 @@ pub(crate) const TS_GLOBALS: &[&str] = &[
 /// Velt-only globals: prelude exports and builtins.
 pub(crate) const VELT_GLOBALS: &[VeltOnly] = &[
     (
-        "IteratorHelper",
-        "type an iterator helper's result as TypeScript's `IteratorObject<T>`",
-    ),
-    (
         "Buffer",
         "pass bytes in as a `Uint8Array` or a `number[]` built outside the shared code",
     ),
@@ -318,13 +314,6 @@ pub(crate) const TS_MEMBERS: &[(&str, &[&str])] = &[
     ("ArrayIterator", &["next"]),
     ("StringIterator", &["next"]),
     // ES2025's iterator helpers (`IteratorObject<T>`); `toString` is `Object.prototype.toString`'s.
-    (
-        "IteratorHelper",
-        &[
-            "drop", "every", "filter", "find", "flatMap", "forEach", "map", "next", "reduce",
-            "return", "some", "take", "toArray", "toString",
-        ],
-    ),
     (
         "MapIterator",
         &[

@@ -1,8 +1,8 @@
-// Prelude: `IteratorHelper<T, E>`, what the iterator helpers (`map`, `filter`, `flatMap`, `take`,
-// `drop`) of a `MapIterator`, a `SetIterator` or another helper return, and what a join of an
-// iterator with an array is (ES2025's `%IteratorHelperPrototype%`). The helpers themselves are
-// std/lang/map/iterator_helpers.velt, which only a program that calls one loads (`velt_sema`
-// `iter_helpers.rs`).
+// velt/lang/map (internal): `IteratorHelper<T, E>`, what the iterator helpers (`map`, `filter`,
+// `flatMap`, `take`, `drop`) of a `MapIterator`, a `SetIterator` or another helper return, and what
+// a join of such an iterator with an array is (ES2025's `%IteratorHelperPrototype%`). Not in the
+// prelude: only a program that calls a helper (std/lang/map/iterator_helpers.velt), joins an
+// iterator or loops over or spreads an `any` loads it (`velt_sema` `iter_helpers.rs`).
 
 import { INSPECT, MAP_ADVANCE, MAP_CURSOR, MAP_KEY_AT, MAP_STEP } from "velt/lang/hooks/keys";
 import { MapCursor } from "velt/lang/map/cursor";

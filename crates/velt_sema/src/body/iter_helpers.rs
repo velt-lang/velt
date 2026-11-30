@@ -16,6 +16,10 @@ use crate::hir::{self, TyId, TyKind};
 
 /// The helpers' module.
 const MODULE: &str = "std/lang/map/iterator_helpers";
+/// `IteratorHelper`'s module (not in the prelude: the helpers' module imports it).
+const CLASS_MODULE: &str = "std/lang/map/iterator_helper";
+/// `IteratorHelper`, qualified.
+const CLASS: &str = "std/lang/map/iterator_helper::IteratorHelper";
 
 impl FnCx<'_, '_> {
     /// `recv.name(args…)` where `recv` is a std iterator and `name` one of its helpers: the call
@@ -92,10 +96,23 @@ impl FnCx<'_, '_> {
         self.is_std_iterator(t) || self.is_iterator_helper(t)
     }
 
-    /// Is `t` the prelude's `IteratorHelper<T, E>`?
+    /// Is `t` std's `IteratorHelper<T, E>` (none is, while its module is not loaded)?
     pub(in crate::body) fn is_iterator_helper(&self, t: TyId) -> bool {
         matches!(self.cx.ty.kind(t), TyKind::Adt(d, _)
-            if Some(*d) == self.cx.prelude_adt("IteratorHelper"))
+            if Some(*d) == self.cx.prelude_adt(CLASS))
+    }
+
+    /// `v instanceof IteratorHelper` of the dynamic `v` (a loop or a spread through `any`), the
+    /// class's module demanded: `None` where it cannot be loaded (the editor's check), where no
+    /// helper can exist either.
+    pub(in crate::body) fn helper_test(&mut self, v: hir::Expr, span: Span) -> Option<hir::Expr> {
+        // Without a load callback nothing is demanded (that would mark std as missed): no helper
+        // exists unless its module was loaded already.
+        if self.cx.loads.is_some() {
+            self.cx.demand_std(CLASS_MODULE);
+        }
+        let class = self.cx.prelude_adt(CLASS)?;
+        self.class_test(v, class, span)
     }
 
     /// `h`, a std iterator or an array of `elem`, as an `IteratorHelper<elem>` that reads it live
