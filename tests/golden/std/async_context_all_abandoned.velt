@@ -1,0 +1,56 @@
+// check: no leaks
+// An inline `Promise.all` whose later element throws while it is evaluated leaves nothing behind
+// (#4119): what the earlier elements made, an embedded call's arguments or a heap future, is
+// dropped with the throw, `dispose` included, before the `catch` runs. Inside a `run`, nothing
+// keeps the `run`'s context either (the leak check; it held one frame per `run` before). Velt
+// only: Node has no dispose at collection; without the `freed` lines, Node prints the same.
+import { AsyncLocalStorage } from "velt/async_context";
+
+const id = new AsyncLocalStorage<string>();
+
+class Held {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+  [Symbol.dispose]() {
+    console.log(`freed ${this.name} in ${id.getStore() ?? "-"}`);
+  }
+}
+
+async function waits(h: Held): Promise<number> {
+  await null;
+  return h.name.length;
+}
+
+async function deep(n: string, k: number): Promise<number> {
+  await null;
+  return n.length + k;
+}
+
+function boomN(): number throws Error {
+  throw new Error("boomN");
+}
+
+function boom(): Promise<number> throws Error {
+  throw new Error("boom");
+}
+
+async function main() {
+  let caught = 0;
+  for (let i = 0; i < 3; i++) {
+    await id.run(`r${i}`, async () => {
+      try {
+        await Promise.all([waits(new Held(`embedded ${i}`)), deep("y", boomN())]);
+      } catch (e) {
+        caught++;
+      }
+      try {
+        await Promise.all([waits(new Held(`heap ${i}`)), boom()]);
+      } catch (e) {
+        caught++;
+      }
+    });
+  }
+  console.log(`caught ${caught} ${id.getStore() ?? "-"}`);
+}

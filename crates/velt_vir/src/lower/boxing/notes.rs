@@ -113,6 +113,18 @@ impl Cx<'_> {
         }
     }
 
+    /// Record that the program enters an async context, whose frame words have type `frame`
+    /// (`Frame | null`).
+    pub(in crate::lower) fn note_contexts(&mut self, frame: TyId) {
+        self.facts.contexts = Some(frame);
+    }
+
+    /// The type of a frame word when the program enters an async context (see
+    /// [`Boxing::contexts`]).
+    pub(in crate::lower) fn context_frame_ty(&self) -> Option<TyId> {
+        self.boxing.contexts
+    }
+
     /// Record that an `any` is converted to a number.
     pub(in crate::lower) fn note_any_number(&mut self) {
         self.facts.any_number = true;

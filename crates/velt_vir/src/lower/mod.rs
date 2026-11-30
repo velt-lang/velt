@@ -66,6 +66,7 @@ mod array_view;
 mod array_view_index;
 mod array_view_ops;
 mod assign_target;
+mod async_context;
 mod async_fn;
 mod atomic;
 mod atomic_ref;

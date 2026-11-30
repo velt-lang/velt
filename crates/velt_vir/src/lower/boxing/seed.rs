@@ -232,6 +232,9 @@ impl Cx<'_> {
             any_keys,
             any_reflect,
             any_number,
+            // Not seeded: found again by each lowering (it enters a context in `run`), so a program
+            // that uses contexts costs a reload one more pass.
+            contexts: _,
             any_applies,
             any_promise_types,
             any_call_keys,
