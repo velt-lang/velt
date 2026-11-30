@@ -53,6 +53,7 @@ mod format_promise;
 mod generic_slots;
 mod literals;
 mod many;
+mod rc;
 mod slot_uses;
 mod thunk;
 mod trace;
@@ -141,6 +142,13 @@ pub(crate) enum Glue {
     AnyApplyThis,
     AnySet,
     AnySetIndex,
+    /// `(data, key: *string, v: *any) -> u8`: `AnySet` of a value the member takes as it is, or
+    /// a status with `*v` left to the caller (any_set.rs `any_try_set_body`).
+    AnyTrySet,
+    /// `(record, source, key: *string, v: *any, status: i32)`: the rest of a write through a
+    /// view of the record type, where the source's own write didn't take it (record_view.rs
+    /// `view_set_slow_body`), out of line so the write itself stays small.
+    ViewSetSlow,
     AnyHas,
     AnyDelete,
     /// A promise held as `any`: the promise that awaits it (any_await.rs).
@@ -161,6 +169,10 @@ pub(crate) enum Glue {
     /// `(desc)`, never returning: the `TypeError` of a value that is not a number, for
     /// `AnyNumericOrError` (any_number.rs).
     AnyNumberError,
+    /// `(err: ptr)`, never returning: Node's uncaught report of the owned error of type `ty` at
+    /// `err`, then the process's end with 1: one copy per error type for the frozen writes
+    /// outside a `catch` that takes their error (frozen_mark.rs `frozen_fault`).
+    Uncaught,
     /// `(data, desc, out)`: as `AnyNumericOrError`, for a write through `any`: a number the
     /// integer type can't hold stops too (any_number.rs).
     AnyNumericExact,
@@ -237,6 +249,8 @@ impl Glue {
             Glue::AnyApplyThis => "anyapplythis",
             Glue::AnySet => "anyset",
             Glue::AnySetIndex => "anysetindex",
+            Glue::AnyTrySet => "anytryset",
+            Glue::ViewSetSlow => "viewsetslow",
             Glue::AnyHas => "anyhas",
             Glue::AnyDelete => "anydelete",
             Glue::AnyAwait => "anyawait",
@@ -251,6 +265,7 @@ impl Glue {
             Glue::AnyNumeric => "anynumeric",
             Glue::AnyNumericOrError => "anynumericorerror",
             Glue::AnyNumberError => "anynumbererror",
+            Glue::Uncaught => "uncaught",
             Glue::AnyNumericExact => "anynumericexact",
             Glue::AnyUnbox => "anyunbox",
             Glue::JsText => "jstext",
@@ -302,7 +317,8 @@ impl Glue {
             Glue::AnyCall => (vec![Ptr, Ptr, Ptr, U64, Ptr], U8),
             Glue::AnyApply => (vec![Ptr, Ptr, U64, Ptr], U8),
             Glue::AnyApplyThis => (vec![Ptr, Ptr, Ptr, Ptr, U64, Ptr], U8),
-            Glue::AnySet => (vec![Ptr, Ptr, Ptr], U8),
+            Glue::AnySet | Glue::AnyTrySet => (vec![Ptr, Ptr, Ptr], U8),
+            Glue::ViewSetSlow => (vec![Ptr, Ptr, Ptr, Ptr, I32], Unit),
             Glue::AnySetIndex => (vec![Ptr, F64, Ptr], U8),
             Glue::AnyHas | Glue::AnyDelete | Glue::AnyKeys | Glue::AnyAwait => (vec![Ptr, Ptr], U8),
             Glue::AnyReflect => (vec![Ptr, U64, U64, Ptr, Ptr], U64),
@@ -314,7 +330,7 @@ impl Glue {
             Glue::AnyNumericOrError | Glue::AnyNumericExact | Glue::AnyUnbox => {
                 (vec![Ptr, Ptr, Ptr], Unit)
             }
-            Glue::AnyNumberError => (vec![Ptr], Unit),
+            Glue::AnyNumberError | Glue::Uncaught => (vec![Ptr], Unit),
             Glue::JsText => (vec![Ptr, Ptr], Unit),
         }
     }
@@ -376,7 +392,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.any_apply_this_body(&args, ty);
                 lw.scopes.pop();
             }
-            Glue::AnySet | Glue::AnySetIndex => lw.any_set_glue(g, &args, ty),
+            Glue::AnySet | Glue::AnySetIndex | Glue::AnyTrySet => lw.any_set_glue(g, &args, ty),
+            Glue::ViewSetSlow => lw.view_set_slow_body(&args, ty),
             Glue::AnyHas => lw.any_has_glue(args[0], args[1], ty),
             Glue::AnyDelete => lw.any_delete_glue(args[0], args[1], ty),
             Glue::AnyAwait => lw.any_await_glue(args[0], args[1], ty),
@@ -396,6 +413,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::Exact)
             }
             Glue::AnyNumberError => lw.any_type_error(a(0), ty),
+            Glue::Uncaught => lw.uncaught_body(args[0], ty),
             Glue::AnyUnbox => lw.any_unbox_body(args[0], args[1], args[2], ty),
             Glue::JsText => lw.js_text_body(args[0], a(1), ty),
             Glue::ViewDrop => lw.view_drop_body(args[0], ty),

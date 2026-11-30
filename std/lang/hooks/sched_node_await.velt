@@ -23,6 +23,7 @@
 //   read it reads FINISHED again and wakes itself.
 
 import { inline, noInline } from "velt/lang/intrinsics";
+import * as jd from "./sched_join_dead";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
@@ -41,7 +42,12 @@ export const N_AWAITER: usize = 32;
  */
 @inline("always")
 export function awaitNode(n: usize, cx: usize): u32 {
-  return awaitWith(n, m.ld(cx + 8));
+  const cw = m.ld(cx + 8);
+  if (m.load(n + nd.N_REFS) === 2) {
+    // No waker of it left: a join it is a child of may be one nothing can wake.
+    jd.awaits(n, cw);
+  }
+  return awaitWith(n, cw);
 }
 
 /**

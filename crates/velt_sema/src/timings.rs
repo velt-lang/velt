@@ -50,6 +50,16 @@ pub(crate) fn record(name: &'static str, d: Duration) {
     });
 }
 
+/// The start of the name of an event [`mark`] records.
+const MARK: &str = "mark: ";
+
+/// Record that the event `name` (starting with [`MARK`]) happened, when timing is on: the
+/// totals show how many times.
+pub(crate) fn mark(name: &'static str) {
+    debug_assert!(name.starts_with(MARK));
+    record(name, Duration::ZERO);
+}
+
 /// Print the passes timed since [`start`]: those that took at least a millisecond, in order,
 /// then the total of each pass over all rounds, slowest first.
 pub(crate) fn finish() {
@@ -73,7 +83,8 @@ pub(crate) fn finish() {
     }
     totals.sort_by_key(|t| std::cmp::Reverse(t.1));
     out.push_str("velt-sema: totals\n");
-    for (name, d, n) in totals.iter().filter(|(_, d, _)| ms(*d) >= 1.0) {
+    let shown = |name: &str, d: Duration| ms(d) >= 1.0 || name.starts_with(MARK);
+    for (name, d, n) in totals.iter().filter(|(name, d, _)| shown(name, *d)) {
         out.push_str(&format!(
             "velt-sema:   {name:<32} {:>10.1} ms  x{n}\n",
             ms(*d)

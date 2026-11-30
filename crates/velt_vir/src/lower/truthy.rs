@@ -230,6 +230,8 @@ impl FnLower<'_, '_> {
             TyKind::Literal(l) => bool_const(lit_truthy(&l)),
             TyKind::Option(e, _) => return self.option_truthy_into(out, p, t, e),
             TyKind::Adt(..) if self.cx.is_union(t) => return self.union_truthy_into(out, p, t),
+            // A bigint is falsy when it is `0n` (bigint_eq.rs).
+            TyKind::Adt(..) if self.is_bigint(t) => self.bigint_truthy(p, t),
             TyKind::Adt(d, _) if self.is_enum(t) && self.cx.is_c_like_enum(d) => {
                 return self.enum_truthy_into(out, p, d)
             }

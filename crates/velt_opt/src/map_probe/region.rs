@@ -112,6 +112,12 @@ impl Dominators {
         self.order[b]
     }
 
+    /// The immediate dominator of block `b`: itself for the entry, `None` for an unreachable
+    /// block.
+    pub fn idom(&self, b: usize) -> Option<usize> {
+        self.idom[b]
+    }
+
     /// Whether block `a` dominates block `b` (both reachable).
     pub fn dominates(&self, a: usize, mut b: usize) -> bool {
         if self.idom[a].is_none() || self.idom[b].is_none() {

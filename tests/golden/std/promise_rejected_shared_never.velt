@@ -1,0 +1,79 @@
+// check: no leaks
+// Tasks that share a promise which rejects, take the rejection through a copy, and then wait for
+// good while the original's holder is still held (#4112): the claimed rejection is never reported,
+// so the finished promise lets go of its task (std/lang/hooks/sched_node_done.velt `claimed`), and
+// the task is found parked for ever and freed. `Promise.allSettled` copies the array it is given,
+// so a rejected input next to one that waits for good is that shape too, its rejection first or
+// last, with promises of one error type or widened ones.
+class Boom extends Error {}
+
+function never(): Promise<number> {
+  return new Promise<number>((_res) => {});
+}
+
+async function later(): Promise<number> {
+  await sleep(1);
+  return await never();
+}
+
+async function rejects(): Promise<number> throws Boom {
+  await sleep(1);
+  throw new Boom("no");
+}
+
+async function quietErr(): Promise<number> throws Boom {
+  await sleep(1);
+  return await never();
+}
+
+let caught = 0;
+
+async function copy(i: number): Promise<number> {
+  const p = rejects();
+  const q = p.clone();
+  try {
+    await q;
+  } catch (e) {
+    caught += 1;
+  }
+  return await never();
+}
+
+async function settledFirst(i: number): Promise<number> {
+  const r = await Promise.allSettled([rejects(), quietErr()]);
+  return r.length + i;
+}
+
+async function settledLast(i: number): Promise<number> {
+  const r = await Promise.allSettled([quietErr(), rejects()]);
+  return r.length + i;
+}
+
+async function settledWidened(i: number): Promise<number> {
+  const r = await Promise.allSettled([later(), rejects()]);
+  return r.length + i;
+}
+
+async function settledLeaf(i: number): Promise<number> {
+  const r = await Promise.allSettled([rejects(), never()]);
+  return r.length + i;
+}
+
+async function main(): Promise<void> {
+  for (let i = 0; i < 50; i++) {
+    void spawn(copy(i));
+    void spawn(settledFirst(i));
+    void spawn(settledLast(i));
+    void spawn(settledWidened(i));
+    void spawn(settledLeaf(i));
+  }
+  for (let k = 0; k < 200 && caught < 50; k++) {
+    await sleep(1);
+  }
+  const r = await Promise.allSettled([rejects(), Promise.resolve(1)]);
+  console.log("caught", caught, "settled", r.length, r[0].status);
+}
+
+await main();
+// timing: the promises sleep before they reject or wait for good, and main waits until every
+// copy took its rejection.
