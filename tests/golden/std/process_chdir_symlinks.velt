@@ -1,0 +1,43 @@
+// requires: symlinks
+// check: no leaks
+// velt/process's `chdir` through a symlink, as on an OS, also under WASI (where wasi-libc keeps
+// the directory as a string and std spells it clean only where that names the same directory,
+// std/process/cwd_wasi.velt): ".." after a link is the parent of the link's target, whether in one
+// path (`link/..`) or after changing into the link; a path continuing from there; and a path
+// through the link that names nothing fails and leaves the directory where it was. (Node: the
+// same with `process.chdir`, `process.cwd()` and node:fs.)
+import { chdir, cwd } from "velt/process";
+import { existsSync, mkdirSync, removeSync, symlinkSync, writeFileSync } from "velt/fs";
+
+function main() {
+  const start = cwd();
+  const root = `velt-chdir-links-${Date.now()}`;
+  mkdirSync(`${root}/other/deep`, { recursive: true });
+  writeFileSync(`${root}/other/marker_other`, "x");
+  mkdirSync(`${root}/pd`);
+  symlinkSync("other/deep", `${root}/link`);
+  chdir(root);
+  const top = cwd();
+
+  chdir("link/..");
+  console.log(existsSync("marker_other"), existsSync("pd"));
+  chdir(top);
+  chdir("link");
+  chdir("..");
+  console.log(existsSync("marker_other"), existsSync("pd"));
+  chdir(top);
+  chdir("link");
+  chdir("../deep");
+  console.log(existsSync("../marker_other"), existsSync("../../pd"));
+  chdir(top);
+  try {
+    chdir("link/../missing");
+    console.log("no error");
+  } catch (e) {
+    console.log((e as any).code, cwd() === top);
+  }
+
+  chdir(start);
+  removeSync(root, { recursive: true });
+  console.log(cwd() === start);
+}

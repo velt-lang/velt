@@ -249,13 +249,13 @@ const WASI_DIRS: &[&str] = &["m1", "m2", "m3", "m4", "lang"];
 /// the std code written with them, `random` (its seed is WASI's, through wasi-libc),
 /// `crypto`, `crypto_random_int` and `uuid` (the OS's random bytes are WASI's too,
 /// std/lang/random/os_wasi.velt), `clock_reads` (the clocks are WASI's too),
-/// `process_env_cwd_portable` (the environment and working directory are wasi-libc's),
-/// `fs_mapped_file_portable`, `fs_mapped_counted_portable` and `fs_mapped_copy_targets` (a
-/// `MappedFile` is memory of its own there), `fs_rename_copy`, `fs_links_errors`, `fs_symlinks`
-/// and `fs_copy_mode` (renaming, copying with Node's modes, and links are wasi-libc's calls,
-/// std/fs/paths/wasi.velt, with Node's errors from WASI's errno numbers; the links not on
-/// Windows hosts, [`WASI_STD_NOT_ON_WINDOWS_HOSTS`]), and two ephemeron caches, whose trials call between std's weak core and the
-/// compiler's glue.
+/// `process_env_cwd_portable` and `process_chdir_symlinks` (the environment and working directory
+/// are wasi-libc's), `fs_mapped_file_portable`, `fs_mapped_counted_portable` and
+/// `fs_mapped_copy_targets` (a `MappedFile` is memory of its own there), `fs_rename_copy`,
+/// `fs_links_errors`, `fs_symlinks` and `fs_copy_mode` (renaming, copying with Node's modes, and
+/// links are wasi-libc's calls, std/fs/paths/wasi.velt, with Node's errors from WASI's errno
+/// numbers; the links not on Windows hosts, [`WASI_STD_NOT_ON_WINDOWS_HOSTS`]), and two ephemeron
+/// caches, whose trials call between std's weak core and the compiler's glue.
 const WASI_STD: &[&str] = &[
     "bytes_search",
     "clock_reads",
@@ -274,6 +274,7 @@ const WASI_STD: &[&str] = &[
     "half_dot_bf16_lengths_short",
     "half_dot_lengths",
     "half_dot_lengths_short",
+    "process_chdir_symlinks",
     "process_env_cwd_portable",
     "random",
     "simd_aes",
@@ -315,12 +316,11 @@ const WASI_STD: &[&str] = &[
 ];
 
 /// The ones of [`WASI_STD`] left out where the host is Windows: wasmtime's `path_symlink` there
-/// picks a file or a directory link by reading the target's metadata relative to the preopened
-/// directory instead of the link's directory, so a relative target next to the link
-/// (`symlink("a.txt", "dir/link")`) and a dangling one are `ENOENT`, and a target that happens
-/// to exist at the preopen's root is linked as given. std passes the target as it is; Windows'
-/// native goldens run both.
-const WASI_STD_NOT_ON_WINDOWS_HOSTS: &[&str] = &["fs_links_errors", "fs_symlinks"];
+/// picks a file or a directory link by the target's metadata relative to the preopen, not the
+/// link's directory, so a relative target next to the link (`symlink("a.txt", "dir/link")`) and a
+/// dangling one are `ENOENT`, and one existing at the preopen's root is linked as given.
+const WASI_STD_NOT_ON_WINDOWS_HOSTS: &[&str] =
+    &["fs_links_errors", "fs_symlinks", "process_chdir_symlinks"];
 
 /// The files of shard `shard`: every `SHARDS`-th one of the sorted list, so each shard gets a
 /// mix of directories and about the same number of files.

@@ -738,9 +738,10 @@ The environment and the working directory are std code on native targets: `#env-
 env_win32.velt over Win32's wide functions) and `#cwd-sys` (cwd_posix.velt, cwd_libc.velt over
 `getcwd`/`chdir`, cwd_win32.velt). Under WASI they are the same std code over wasi-libc
 (env_wasi.velt: env_posix.velt with 4-byte table entries; cwd_wasi.velt: cwd_libc.velt, the
-host resolving the path as given, then the directory spelled absolute and normalized, and ""
-refused); under a JS host the variables are the glue's `velt:env` table (velt_web.mjs `envHost`),
-which starts empty (env_js.velt), and the working directory fails with `ENOTSUP` (cwd_js.velt).
+host resolving the path as given, then the directory spelled absolute and normalized where that
+names the same directory, and "" refused); under a JS host the variables are the glue's
+`velt:env` table (velt_web.mjs `envHost`), which starts empty (env_js.velt), and the working
+directory fails with `ENOTSUP` (cwd_js.velt).
 The environment's module loads on demand (std/lang/hooks/process_env.velt, `process_env_read`).
 The WebAssembly runtime has no environment or working-directory externs.
 

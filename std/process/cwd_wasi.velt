@@ -1,16 +1,26 @@
 // velt/process (internal): the working directory under WASI (`#cwd-sys`' wasi variant,
 // std/imports.velt): std/process/cwd_libc.velt over wasi-libc's `getcwd` and `chdir`. wasi-libc
 // keeps the working directory as a string of its own: `chdir` hands the host the path joined to
-// it, which the host resolves component by component (so a missing directory or a file before a
-// ".." fails as on an OS), and on success keeps that joined string without resolving "." and ".."
-// (`chdir("..")` from "/a" reads back "/a/.."). So `changeDir` changes to the path as given, then,
-// when the result isn't already clean, to the same directory spelled absolute and normalized, as
-// `getcwd` reports it natively. wasi-libc also takes "" for the current directory, which an OS
-// refuses: refused here with the OS's error.
+// it, which the host resolves component by component, following symlinks (so a missing directory
+// or a file before a ".." fails as on an OS), and on success keeps that joined string without
+// resolving "." and ".." (`chdir("..")` from "/a" reads back "/a/.."). So `changeDir` changes to
+// the path as given, then, where the same string with "." and ".." resolved names the very
+// directory the host reached (one device and inode: no symlink before a ".." in the way), to that
+// cleaner spelling; else wasi-libc's string stays, which names the right directory. wasi-libc
+// also takes "" for the current directory, which an OS refuses: refused here with the OS's error.
 
+import { utf8Encode } from "velt/encoding/utf8";
+import { strBytesOf } from "velt/ffi/str_bytes";
 import { IoError } from "velt/io/error";
+import { arraySetLen, arrayWithCapacity } from "velt/lang/intrinsics";
 import { normalize } from "velt/path/posix";
 import { changeDirTo, cwd as libcCwd } from "./cwd_libc";
+
+/** wasi-libc's `stat`: `struct stat` starts with `st_dev` and `st_ino`, 8 bytes each. */
+declare c("c") function stat(path: readonly u8[], buf: u8[]): i32;
+
+/** Room for wasi-libc's `struct stat` (about 120 bytes on wasm32). */
+const STAT_BYTES: usize = 256;
 
 export function cwd(): string {
   return libcCwd();
@@ -27,7 +37,39 @@ export function changeDir(path: string) {
   if (clean.length > 1 && clean.endsWith("/")) {
     clean = clean.slice(0, -1);
   }
-  if (clean !== now) {
+  if (clean !== now && sameDirectory(".", clean)) {
     changeDirTo(clean, path);
   }
+}
+
+/** Whether paths `a` and `b` both exist and are one file (one device and inode). */
+function sameDirectory(a: string, b: string): bool {
+  const sa = statOf(a);
+  const sb = statOf(b);
+  if (sa.length == 0 || sb.length == 0) {
+    return false;
+  }
+  return sa[0] === sb[0] && sa[1] === sb[1];
+}
+
+/** `[st_dev, st_ino]` of `path`, or `[]` when `stat` fails. */
+function statOf(path: string): u64[] {
+  const name = utf8Encode(strBytesOf(path));
+  name.push(0);
+  const buf = arrayWithCapacity<u8>(STAT_BYTES);
+  arraySetLen(buf, STAT_BYTES);
+  // SAFETY: a NUL-terminated path and a buffer larger than `struct stat`.
+  if (unsafe { stat(name, buf) } !== 0) {
+    return [];
+  }
+  return [word(buf, 0), word(buf, 8)];
+}
+
+/** The little-endian 8-byte word at `at` of `b`. */
+function word(b: u8[], at: usize): u64 {
+  let w: u64 = 0;
+  for (let i: usize = 0; i < 8; i++) {
+    w |= (b[at + i] as u64) << ((8 * i) as u64);
+  }
+  return w;
 }
