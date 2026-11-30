@@ -416,6 +416,8 @@ impl FnCx<'_, '_> {
                 if matches!(self.cx.info[d.0 as usize], crate::defs::DefInfo::Fn(_))
                     && self.cx.fn_info(d).generics.len() == 0 =>
             {
+                // The function as a value (its defaults' entry), which `===` compares with.
+                let (d, _, _) = self.fn_value_def(d, id.span);
                 Some(hir::FnWrapped::Fn(d, vec![]))
             }
             _ => None,
