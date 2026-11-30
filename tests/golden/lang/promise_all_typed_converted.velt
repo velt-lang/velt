@@ -1,0 +1,19 @@
+// `Promise.all<T>` / `Promise.race<T>` with `T` written, of a promise that is no `Promise<T>`
+// and would be converted to one: refused (#4011). A converted promise settles a step after its
+// own, so another promise could settle or reject first where Node has this one first:
+// `Promise.race<number | string>([num(1), Promise.resolve("s")])` is `1` in Node.
+async function num(n: number): Promise<number> {
+  return n;
+}
+async function bad(m: string): Promise<number> {
+  throw new Error(m);
+}
+
+async function main(): Promise<void> {
+  const a = await Promise.race<number | string>([num(1), Promise.resolve("s")]);
+  const b = await Promise.all<number | null>([num(1), Promise.resolve(null)]);
+  const second: Promise<number | string> = Promise.reject(new Error("second"));
+  const c = await Promise.all<number | string>([bad("first"), second]);
+  console.log(a, b, c);
+}
+main();

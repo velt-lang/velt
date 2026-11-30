@@ -5,8 +5,6 @@ velt_rt velt_rt_array_view_cold
 velt_rt velt_rt_array_view_get
 velt_rt velt_rt_array_view_put
 velt_rt velt_rt_array_view_remove
-velt_rt velt_rt_bytes_from_str
-velt_rt velt_rt_bytes_to_str
 velt_rt velt_rt_bytes_zeroed
 velt_rt velt_rt_cell_copy
 velt_rt velt_rt_cell_free
@@ -30,8 +28,6 @@ velt_rt velt_rt_mutex_lock_checked
 velt_rt velt_rt_mutex_lock_slow
 velt_rt velt_rt_mutex_unlock_slow
 velt_rt velt_rt_panic
-velt_rt velt_rt_rc_dec
-velt_rt velt_rt_rc_inc
 velt_rt velt_rt_realloc
 velt_rt velt_rt_rwlock_init
 velt_rt velt_rt_rwlock_read
@@ -51,8 +47,6 @@ velt_rt velt_rt_str_from_bool
 velt_rt velt_rt_str_from_char_code
 velt_rt velt_rt_str_join
 velt_rt velt_rt_str_own
-velt_rt velt_rt_str_to_lower
-velt_rt velt_rt_str_to_upper
 velt_rt velt_rt_strbuf_adopt
 velt_rt velt_rt_strbuf_commit
 velt_rt velt_rt_strbuf_drop
@@ -171,8 +165,6 @@ velt_rt_wasm velt_rt_process_chdir
 velt_rt_wasm velt_rt_process_cwd
 velt_rt_wasm velt_rt_race
 velt_rt_wasm velt_rt_race_ok
-velt_rt_wasm velt_rt_rc_dec
-velt_rt_wasm velt_rt_rc_inc
 velt_rt_wasm velt_rt_rwlock_init
 velt_rt_wasm velt_rt_rwlock_read
 velt_rt_wasm velt_rt_rwlock_read_unlock

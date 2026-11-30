@@ -27,11 +27,7 @@ function table(name, ty, rows) {
 // #2196); indexOf, lastIndexOf, includes, startsWith and endsWith are Velt code (#2198): their cases are
 // tests/golden/lang/string_search.velt.
 // split, trim, replace, repeat and padStart / padEnd too: tests/golden/lang/
-// string_methods_node_table.velt.
-
-const cases = ["hello", "Straße", "ǅ", "ΑΣ ΟΔΟΣ", "İstanbul", "ﬁ", "ŉ", "ΐ", "Σ", "aΣ", "ÀÉÎ", "ǆ",
-  "MiXeD 123", "", "ὈΔΥΣΣΕΎΣ", "ǰ", "Ωmega", "ß"];
-table("CASE", "(&str, &str, &str)", cases.map(s => [rs(s), rs(s.toUpperCase()), rs(s.toLowerCase())]));
+// string_methods_node_table.velt. So is the case mapping (#2196): tests/golden/lang/string_case_wide.velt.
 
 table("CHAR_CODE_AT", "(&str, i64, i64)", [-1, 0, 1, 2, 3].map(k => {
   const c = "Az~".charCodeAt(k);

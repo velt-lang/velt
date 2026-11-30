@@ -1,0 +1,46 @@
+// check: no leaks
+// velt/async_context: `AsyncLocalStorage` in synchronous code (#386). `run` gives a storage its
+// value for the callback and returns what the callback returns; storages are independent; an
+// inner `run` of the same storage replaces its value for that callback only; `exit` unsets it;
+// the outer value is back after a callback that throws. Node prints the same
+// (this file with `main()` called and the import from node:async_hooks, under
+// `node --experimental-strip-types`).
+import { AsyncLocalStorage } from "velt/async_context";
+
+const a = new AsyncLocalStorage<string>();
+const b = new AsyncLocalStorage<number>();
+
+function show(where: string) {
+  console.log(`${where}: a=${a.getStore() ?? "-"} b=${b.getStore() ?? -1}`);
+}
+
+function main() {
+  show("outside");
+  a.run("x", () => {
+    show("in a");
+    b.run(7, () => {
+      show("in a, b");
+      a.run("y", () => show("a again"));
+      show("back");
+      a.exit(() => show("exit a"));
+      show("after exit");
+    });
+    show("after b");
+  });
+  show("outside again");
+  console.log(a.run("z", () => `${a.getStore()}!`));
+  try {
+    a.run("t", () => {
+      show("before throw");
+      throw new Error("boom");
+    });
+  } catch (e) {
+    show(`caught ${(e as Error).message}`);
+  }
+  const c = new AsyncLocalStorage<string[]>();
+  const list = ["shared"];
+  c.run(list, () => {
+    c.getStore()?.push("pushed");
+  });
+  console.log(list.join(" "));
+}

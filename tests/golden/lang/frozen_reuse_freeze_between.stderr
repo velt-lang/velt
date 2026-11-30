@@ -1,0 +1,2 @@
+Uncaught TypeError: Cannot assign to read only property 'b' of object '#<Object>' at
+frozen_reuse_freeze_between.velt:18:3

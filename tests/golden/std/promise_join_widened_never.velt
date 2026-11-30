@@ -1,0 +1,131 @@
+// check: no leaks
+// Joins over promises of different error types that nobody can settle, in tasks that are then
+// found parked for ever and freed (#3126). In an array of `Promise<number, Error>`s a
+// `Promise<number>` is boxed in a lazy wrapper the join polls, which awaits the started promise
+// inside it: the join's record holds a reference to that promise, so it can see it
+// (std/lang/hooks/sched_join_dead.velt `hide`). `Promise.any` with children that rejected and
+// others that wait for good (first or last, before their first await or after a sleep), a race
+// and an any over a widened promise and one that may reject, and a race over an array of the
+// wider type. Also an all over a stored array of the wider type that gives up a widened child
+// that waits for good when another rejects (`allGivesUp`), and a join over widened promises that
+// do settle.
+class Boom extends Error {}
+
+function never(): Promise<number> {
+  return new Promise<number>((_res) => {});
+}
+
+async function later(): Promise<number> {
+  await sleep(1);
+  return await never();
+}
+
+async function rejects(): Promise<number> throws Boom {
+  await sleep(1);
+  throw new Boom("no");
+}
+
+async function rejectsNow(): Promise<number> throws Boom {
+  throw new Boom("now");
+}
+
+async function quietErr(): Promise<number> throws Boom {
+  await sleep(1);
+  return await never();
+}
+
+async function soon(n: number): Promise<number> {
+  await sleep(1);
+  return n;
+}
+
+let landed = 0;
+
+async function anyFirst(i: number): Promise<number> throws AggregateError {
+  return await Promise.any([rejects(), later()]);
+}
+
+async function anyLast(i: number): Promise<number> throws AggregateError {
+  return await Promise.any([later(), rejects()]);
+}
+
+async function anyNow(i: number): Promise<number> throws AggregateError {
+  return await Promise.any([rejectsNow(), later()]);
+}
+
+async function anyLeaf(i: number): Promise<number> throws AggregateError {
+  return await Promise.any([rejects(), never()]);
+}
+
+async function anyTwo(i: number): Promise<number> throws AggregateError {
+  return await Promise.any([rejects(), rejects(), later()]);
+}
+
+async function raceMixed(i: number): Promise<number> throws Boom {
+  return await Promise.race([later(), quietErr()]);
+}
+
+async function anyMixed(i: number): Promise<number> throws AggregateError {
+  return await Promise.any([later(), quietErr()]);
+}
+
+async function raceWide(i: number): Promise<number> throws Boom {
+  const each: Promise<number, Boom>[] = [later()];
+  return await Promise.race(each);
+}
+
+async function rejectsLate(): Promise<number> throws Boom {
+  await sleep(3);
+  throw new Boom("late");
+}
+
+let caught = 0;
+
+async function allGivesUp(i: number): Promise<number> {
+  try {
+    const each: Promise<number, Boom>[] = [later(), rejectsLate()];
+    const r = await Promise.all(each);
+    return r[0];
+  } catch (e) {
+    caught += 1;
+    return 1;
+  }
+}
+
+async function settles(i: number): Promise<number> throws Boom {
+  const r = await Promise.all([soon(i), rejectsNever()]);
+  return r[0];
+}
+
+async function rejectsNever(): Promise<number> throws Boom {
+  return await soon(1);
+}
+
+async function main(): Promise<void> {
+  for (let i = 0; i < 50; i++) {
+    void spawn(anyFirst(i));
+    void spawn(anyLast(i));
+    void spawn(anyNow(i));
+    void spawn(anyLeaf(i));
+    void spawn(anyTwo(i));
+    void spawn(raceMixed(i));
+    void spawn(anyMixed(i));
+    void spawn(raceWide(i));
+    void spawn(allGivesUp(i));
+  }
+  const done: Promise<number, Boom>[] = [];
+  for (let i = 0; i < 5; i++) {
+    done.push(settles(i));
+  }
+  for (const p of done) {
+    landed += await p;
+  }
+  for (let i = 0; i < 200 && caught < 50; i++) {
+    await sleep(1);
+  }
+  console.log("landed", landed, "caught", caught);
+}
+
+await main();
+// timing: the promises sleep before they reject or wait for good, so that the joins are found
+// dead in a later run than their first.

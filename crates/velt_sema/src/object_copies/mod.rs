@@ -96,6 +96,10 @@ pub(crate) struct Write {
     /// An assignment of a field the next round can check against a frozen mark
     /// (`crate::freezable`, `FnCx::frozen_write_check`): `o.f = v` and its compound forms.
     pub checkable: bool,
+    /// A keyed write or delete through a record of `any` or `unknown` values, which may be a
+    /// view of an object an `any` holds (`dynamic` too): for the freeze checks only
+    /// (`object_views`), as the copy checks never followed writes through views.
+    pub view: bool,
 }
 
 /// How a program looks at a value (other than reading its fields).
@@ -155,6 +159,9 @@ pub(crate) struct Copies {
     /// Whether the program's own code has a `new Proxy(...)` (`FnCx::program_makes_proxies`),
     /// once asked.
     pub makes_proxies: Option<bool>,
+    /// The program's own code converts a dynamic value to a record of `any` or `unknown` values:
+    /// a record may be a view, and a write through one reaches an object (`Write::view`).
+    pub dynamic_records: bool,
     /// Frozen objects seen as a type whose fields can be written (`object_views::check_frozen`).
     pub frozen: Vec<Frozen>,
     /// Spreads in generic code as their instantiations reduce them (`Ctx::reduce_spread`): a part's
@@ -250,8 +257,17 @@ pub(crate) fn check(cx: &mut Ctx) {
         frozen,
         type_spreads,
         spread_after,
+        dynamic_records,
         ..
     } = std::mem::take(&mut cx.object_copies);
+    // Writes through record views count for the freeze checks only (`Write::view`): in the
+    // copy checks each would cost a walk of every value seen as `any`. And only where a record
+    // can be a view at all: the program converts a dynamic value to one.
+    let frozen_writes: Vec<Write> = (writes.iter())
+        .filter(|w| !w.view || dynamic_records)
+        .cloned()
+        .collect();
+    let writes: Vec<Write> = writes.into_iter().filter(|w| !w.view).collect();
     let mut seen = seen;
     seen.extend(
         (type_spreads.iter()).map(|&(part, at, into, _)| (part, at, Seen::Spread(Some(into)))),
@@ -386,8 +402,8 @@ pub(crate) fn check(cx: &mut Ctx) {
             }
         }
     }
-    crate::object_views::check_frozen_dynamic(cx, &seen, &writes);
-    crate::object_views::check_frozen(cx, &frozen, &seen, &writes);
+    crate::object_views::check_frozen_dynamic(cx, &seen, &frozen_writes);
+    crate::object_views::check_frozen(cx, &frozen, &seen, &frozen_writes);
     crate::object_views::check_record_sources(cx, &copies, &view_casts);
     crate::object_views::check_view_spreads(cx, &seen, &view_casts);
     if !strict.is_empty() {

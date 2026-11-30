@@ -1,0 +1,79 @@
+//! A program whose calls through `any` throw (`throws::any_calls`, #1938) is checked in one round
+//! when it converts the throwing function to `any` before a type counts those calls (#3980):
+//! the check finds the flag while bodies are checked, and its inference runs again with it.
+//! Where a type counted them as nothing first (a `catch` checked before the conversion), the
+//! program is checked again with the flag, as before. A program whose own code calls nothing
+//! through `any` is never flagged, even when a type counted the calls early.
+//! Each program is checked on its own, so the process-wide round counter
+//! (`velt_sema::check_rounds`) counts its rounds: this file has one test.
+
+mod common;
+
+use common::hir_walk::{calls, func};
+use common::programs::ok_src;
+use velt_sema::hir::{self, Callee};
+
+const THROWER: &str = "class Neg extends Error {}\nfunction check(x: number): number {\n  if (x < 0) {\n    throw new Neg(\"neg\");\n  }\n  return x;\n}\n";
+
+/// Checking `src` (after [`THROWER`]), which must check: how many rounds it takes, and the
+/// program.
+fn checked(src: &str) -> (usize, hir::Program) {
+    let before = velt_sema::check_rounds();
+    let p = ok_src(&format!("{THROWER}{src}"));
+    (velt_sema::check_rounds() - before, p)
+}
+
+/// How many rounds checking `src` takes, and whether its calls through `any` throw.
+fn rounds(src: &str) -> (usize, bool) {
+    let (n, p) = checked(src);
+    (n, p.any_calls_throw)
+}
+
+/// The names of the functions `main` calls directly whose names end with `Dynamic`: the sorts
+/// of comparators that may throw (`body/expr/in_place_chain.rs`).
+fn dynamic_sorts(p: &hir::Program) -> Vec<String> {
+    let names = calls(func(p, "main"))
+        .into_iter()
+        .filter_map(|(c, _)| match c {
+            Callee::Def(d, _) => match &p.defs[d.0 as usize] {
+                hir::Def::Fn(f) => Some(f.name.clone()),
+                _ => None,
+            },
+            _ => None,
+        });
+    names.filter(|n| n.ends_with("Dynamic")).collect()
+}
+
+#[test]
+fn flagged_in_one_round_when_converted_first() {
+    // No call through `any`: one round.
+    assert_eq!(rounds("console.log(check(1));\n"), (1, false));
+    // Converted, then called and caught in the same body.
+    let caught = "function main(): void {\n  const f: any = check;\n  try {\n    f(-1);\n  } catch (e) {\n    console.log(\"caught\");\n  }\n}\nmain();\n";
+    assert_eq!(rounds(caught), (1, true));
+    // Converted into a field of an object held as `any`.
+    let field = "function main(): void {\n  const o: any = { run: (x: number) => check(x) };\n  try {\n    o.run(-1);\n  } catch (e) {\n    console.log(\"caught\");\n  }\n}\nmain();\n";
+    assert_eq!(rounds(field), (1, true));
+    // Called through `any` with no `catch`: no type counts the calls while bodies are checked.
+    let uncaught = "function main(): void {\n  const f: any = check;\n  f(1);\n}\nmain();\n";
+    assert_eq!(rounds(uncaught), (1, true));
+    // The `catch` is checked before the function that converts: checked again with the flag,
+    // and that check keeps it (it is not started over without the flag).
+    let late = "function call(f: any): void {\n  try {\n    f(-1);\n  } catch (e) {\n    console.log(\"caught\");\n  }\n}\nfunction main(): void {\n  call(check);\n}\nmain();\n";
+    assert_eq!(rounds(late), (2, true));
+    // Calls through `any`, but no throwing function converted: one round, as before.
+    let plain = "function main(): void {\n  const f: any = (x: number) => x + 1;\n  try {\n    f(1);\n  } catch (e) {\n    console.log(\"caught\");\n  }\n}\nmain();\n";
+    assert_eq!(rounds(plain), (1, false));
+    // A throwing function converted, but nothing called through `any`: the sorts of an `any[]`
+    // whose comparators call something count the calls as nothing while bodies are checked, in
+    // one round, and sort as in a program without the conversion.
+    let sorts = "function id(x: number): number {\n  return x * 2;\n}\nfunction main(): void {\n  const f: any = check;\n  console.log(typeof f);\n  const arr: any[] = [3, 1, 2];\n  arr.sort((a, b) => id(a) - id(b));\n  const t = arr.toSorted((a, b) => id(b) - id(a));\n  console.log(arr.join(\",\"), t.join(\",\"));\n}\nmain();\n";
+    let (n, p) = checked(sorts);
+    assert_eq!((n, p.any_calls_throw), (1, false));
+    assert_eq!(dynamic_sorts(&p), Vec::<String>::new());
+    // The same program without the conversion: one round, the same sorts.
+    let unconverted = sorts.replace("const f: any = check;\n  console.log(typeof f);\n", "");
+    let (n, p) = checked(&unconverted);
+    assert_eq!((n, p.any_calls_throw), (1, false));
+    assert_eq!(dynamic_sorts(&p), Vec::<String>::new());
+}
