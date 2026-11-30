@@ -25,8 +25,12 @@ pub(in crate::lower) struct PollCtx {
 
 impl FnLower<'_, '_> {
     /// The frame input of the poll function being lowered, in a program that enters a context.
-    pub(super) fn declare_context(&mut self) {
-        if self.in_generator() {
+    /// A body without an `await` (`awaits`) gets none: it never suspends, so it runs whole in its
+    /// first poll, which comes where the state is made (a call starts its promise at once, an
+    /// embedded `await` polls it there, `Promise.all` polls its members in place), in the
+    /// context current there.
+    pub(super) fn declare_context(&mut self, awaits: bool) {
+        if self.in_generator() || !awaits {
             return;
         }
         let Some(ty) = self.cx.context_frame_ty() else {
@@ -36,6 +40,14 @@ impl FnLower<'_, '_> {
         let frame = self.new_local(vt, Some("context".into()));
         let prev = self.new_local(Ty::U64, Some("context_prev".into()));
         self.actx().ctx = Some(PollCtx { frame, ty, prev });
+    }
+
+    /// A body found without an `await` that suspends all the same would poll in another context.
+    pub(super) fn context_check_suspends(&mut self, awaits: bool) {
+        let suspended = self.actx().next_tag > 1;
+        if !awaits && suspended && !self.in_generator() && self.cx.context_frame_ty().is_some() {
+            crate::lower::ice("an async function without an `await` suspends");
+        }
     }
 
     fn poll_ctx(&self) -> Option<PollCtx> {
