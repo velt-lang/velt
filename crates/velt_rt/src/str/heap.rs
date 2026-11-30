@@ -94,20 +94,20 @@ pub(super) fn table_of(field: u64) -> *mut u8 {
     }
 }
 
-/// The `crumbs` field value of table `t`.
-#[inline]
+/// The `crumbs` field value of table `t` (the runtime's tests attach one as std does).
+#[cfg(test)]
 pub(super) fn field_of(t: *mut u8) -> u64 {
     t.expose_provenance() as u64
 }
 
-/// Note that a thread remembers a position in a slice of the non-ASCII buffer at `data`, so
-/// freeing it must bump the epoch (`recent.rs`): sets the `crumbs` field to [`REMEMBERED`]
-/// unless it has a table.
+/// Note that a thread remembers a position in the non-ASCII buffer at `data`, so freeing it
+/// must bump the epoch (`recent.rs`): sets the `crumbs` field to [`REMEMBERED`] unless it has a
+/// table. std does this itself (std/lang/string/positions.velt); the runtime's tests do it here.
 ///
 /// # Safety
 /// `data` must be a live buffer from [`alloc`] with a header that the caller holds a reference
 /// to.
-#[inline]
+#[cfg(test)]
 pub(super) unsafe fn mark_remembered(data: *mut u8) {
     let field = crumbs(data);
     if field.load(Ordering::Relaxed) == 0 {
