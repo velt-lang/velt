@@ -108,12 +108,14 @@ const PRIVATE: &[(&str, &[&str])] = &[
         ],
     ),
     // `console.log`'s line breaking (#3508): the custom inspect pieces of the value being printed,
-    // which lowering reports and the layout reads through the hooks alone.
+    // which lowering reports and the layout reads through the hooks alone, and the layout kept
+    // for the next value (#3986).
     (
         "lang_hooks_inspect_layout_text",
         &[
             "std/lang/hooks/inspect_layout_text",
             "std/lang/hooks/inspect_layout_atoms",
+            "std/lang/hooks/inspect_layout_cache",
         ],
     ),
     // The blocks of module state and their table (#2196 9c): the executor's module lock

@@ -595,7 +595,7 @@ macro_rules! builders {
     (@sig $f:tt $name:ident $decl:tt $targs:tt ( $($p:tt)* ) -> $r:tt
         $(($($ra:tt)*))? $(throws $($e:tt)*)?) => {
         builders!(@params $f $name [$r $(($($ra)*))?] $targs $decl [] []
-            [a0 a1 a2 a3 a4 a5 a6 a7] $($p)*);
+            [a0 a1 a2 a3 a4 a5 a6 a7 a8] $($p)*);
     };
     // The parameters, each named from the list and typed by its mode.
     (@params $f:tt $name:ident $ret:tt $targs:tt [$($decl:tt)*] [$($pass:tt)*] [$($tys:ty,)*]

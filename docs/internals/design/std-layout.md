@@ -280,6 +280,31 @@ writes such code with [source generators](source-generators.md) (`velt/generate`
 dynamic values with `velt/reflect`, the same facilities std uses where it has moved its per-type
 code to them.
 
+### 12. The string's heap layout
+
+A string has two layouts, with different owners (#2196, decision Q3):
+
+- **The 24-byte value** (`VeltStr`: the static, inline, heap and slice forms, the tag in byte 23,
+  `w1`'s unit and byte counts, the slice bits of `w2`) is a compiler contract
+  ([rt_abi.md "Strings"](../contracts/rt_abi.md), `velt_vir::vir::STR_AGG`). Lowering writes and
+  reads it inline, LLVM's five string helpers read it, `velt_opt` rewrites it (borrowed views),
+  and Cranelift's debug info and the LLDB script describe it. It changes only with the compiler.
+- **Everything behind a heap string's `w0`** is std's: the buffer's prefix (the count at -8; in
+  a non-ASCII buffer also `lone` at -16 and `crumbs` at -24), the breadcrumb table, the
+  per-thread position cache and its epoch, and the debug counters (`VELT_RC_STATS`). No compiler
+  crate reads below `w0`: generated code tests a heap string by `(int64_t)w2 > 0` and calls the
+  drop, clone and append functions for it. std defines the prefix once, in std/lang/string/, and
+  the functions that allocate, share, grow and free buffers are std's (the runtime's until the
+  string core moves, [string-core.md](string-core.md)).
+
+std's code over the prefix follows the rules the runtime follows today: the count is an atomic
+word (increment relaxed; the last release frees after an acquire load of 1, any other release
+decrements with release order and fences with acquire on reaching 0), `lone` is read and
+written relaxed and is all ones (`u64`) when unknown on every target, the breadcrumb table is
+published by compare-and-swap and freed with its buffer, and freeing or growing a buffer with
+a non-zero `crumbs` bumps the epoch first. Buffers come from std's heap hooks, so the debug
+block counts include them.
+
 ## Alternatives considered
 
 **`velt:` specifiers.** A scheme prefix marks std imports clearly, but `tsc`, editors and bundlers
