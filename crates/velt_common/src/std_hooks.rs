@@ -356,9 +356,9 @@ with_any_hooks! {
     sched_block_on => lang_hooks_sched, "schedBlockOn", sig((usize, usize, u64) -> void), lowered, prebuilt;
     /// `velt_rt_host_main`'s on a JS host (sched_host.velt): `(poll, state, size, finish, stay)`;
     /// the turns the host drives run the root.
-    sched_host_main => lang_hooks_sched_host, "schedHostMain", sig((usize, usize, u64, usize, u64) -> void), lowered;
+    sched_host_main => lang_hooks_sched_host, "schedHostMain", sig((usize, usize, u64, usize, u64) -> void), lowered, prebuilt;
     /// `velt_rt_host_promise`'s on a JS host: `(id)`, the leaf of the glue's promise `id`.
-    sched_host_promise => lang_hooks_sched_host, "schedHostPromise", sig((u32) -> usize), lowered;
+    sched_host_promise => lang_hooks_sched_host, "schedHostPromise", sig((u32) -> usize), lowered, prebuilt;
     /// `velt_rt_spawn`'s: `(poll, drop, state, size, align, result_size, result_drop, transfer)`,
     /// then whether the result is a `Result` (the root can reject); the handle.
     sched_spawn => lang_hooks_sched_spawn, "schedSpawn", sig((usize, usize, usize, u64, u64, u64, usize, usize, bool) -> usize), lowered, prebuilt;
