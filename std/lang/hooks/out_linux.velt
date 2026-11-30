@@ -4,10 +4,8 @@
 
 import { Ptr } from "velt/ffi/ptr";
 import { addressLoad } from "velt/lang/intrinsics";
+import { timespec } from "./c_timespec";
 import { HEADER, freeBlock, newBlock } from "./stdout_block";
-
-/** C's `struct timespec` (two 64-bit words), which `clock_gettime` fills. */
-declare c type timespec;
 
 // `end`: a function pointer (`Ptr<void>` until `CFunction`).
 declare c("c") function pthread_key_create$out(key: Ptr<u32> | null, end: Ptr<void> | null): i32;
