@@ -13,7 +13,8 @@
 //! hold, any_number.rs) and stores it, dropping the old value,
 //! or passes it to the member's setter; otherwise it drops it. Besides `ST_OK` and
 //! `ST_UNSUPPORTED` the status is `ST_MISSING`: the fixed shape has no such member (Node would
-//! add it). A getter without a setter stops in the slot itself with Node's `TypeError`.
+//! add it), or `ST_THREW`: in a program whose calls through `any` throw, a setter threw, and
+//! its error is boxed into `*v` (any_threw.rs), which the write site routes as a call's. A getter without a setter stops in the slot itself with Node's `TypeError`.
 //!
 //! What each concrete type takes: fields of class instances and object types (not `readonly`
 //! ones, nor optional fields that keep a present `null` apart), setters, keys of a
@@ -183,10 +184,26 @@ impl FnLower<'_, '_> {
                             self.store(slot.clone(), val);
                             let this = self.any_this(data, ty);
                             let any = self.cx.any_ty();
-                            let avt = self.cx.ty(any);
-                            let out = Place::local(self.temp(avt));
-                            self.any_invoke(&r, this, vec![(slot, pt)], &out);
-                            self.drop_glue(out, any);
+                            match self.slot_catches(r.throws) {
+                                // Its error boxed into `*v`, whose value it took, and the slot
+                                // returning `ST_THREW` (any_threw.rs; #4127).
+                                Some(e) => {
+                                    let vp = self.any_out(v);
+                                    let args = vec![(slot, pt)];
+                                    let res = self.call_catching(e, &vp, vec![], |s| {
+                                        s.invoke_ready(&r, this, args)
+                                    });
+                                    if let Operand::Copy(p) = res {
+                                        self.drop_glue(p, r.ret);
+                                    }
+                                }
+                                None => {
+                                    let avt = self.cx.ty(any);
+                                    let out = Place::local(self.temp(avt));
+                                    self.any_invoke(&r, this, vec![(slot, pt)], &out);
+                                    self.drop_glue(out, any);
+                                }
+                            }
                             self.ret_status(ST_OK);
                         }
                         _ => self.any_set_refuse(v, ST_UNSUPPORTED),
