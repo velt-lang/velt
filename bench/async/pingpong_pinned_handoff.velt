@@ -2,7 +2,8 @@
 // Promise.withResolvers, and `Map.upsert` for the count: the same algorithm as the Rust program
 // (tokio oneshot, `HashMap::entry`). 4 owner tasks each keep a Map; 64 callers make 5000
 // request/reply calls each to the owner of their key. The caller awaits `park()` and then
-// takes the value with `claim()`, which awaits inline where `wait()` starts a promise (#4196).
+// takes the value with `claim()`: awaiting `park()` runs inline, where `await wait()` boxes and
+// starts a promise (#4196).
 import { channel, Channel, HandOff } from "velt/sync";
 
 type Call = { key: string; reply: shared<HandOff<i64>> };
