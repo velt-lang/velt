@@ -604,7 +604,7 @@ enums! {
         235 => ContextFrame,
         236 => ContextEnter,
         237 => ContextLeave,
-        238 => ArrayZeroed,
+        240 => ArrayZeroed,
     }
 }
 
