@@ -50,6 +50,14 @@ impl FnLower<'_, '_> {
         let t = self.sub(x.ty);
         let kind = self.cx.share_kind(t);
         let counted = kind == ShareKind::Object && self.cx.counted(t);
+        // A class whose dispose hook may keep `this` (glue/dispose_keeps.rs): true, as only a
+        // `using` cleanup asks (sema body/expr/dispose_call.rs), whose hook then runs at the
+        // scope's end as in JavaScript, and its `dropDisposed` keeps the object another
+        // reference holds (giving it the table whose drop runs no hook) or frees it.
+        if self.disposes_kept(t) {
+            let _ = self.expr(x);
+            return Operand::Const(crate::vir::Const::Bool(true), Ty::Bool);
+        }
         if kind != ShareKind::Object || self.cx.lock_counted(t) || !counted {
             // Evaluated for its effects only.
             let _ = self.expr(x);
