@@ -1,0 +1,20 @@
+{"a":1,"b":99,"p":{"x":1,"y":2,"d":"1970-01-01T00:00:00.000Z"},"list":[1,{"c":"x"}]}
+:false:false:object a:false:false:number b:false:false:number p:false:false:object x:true:false:number y:true:false:number d:true:false:object list:false:false:object 0:false:true:number 1:false:true:object c:false:false:string
+0 true
+c true
+0 true
+{
+  "a": {
+    "b": [
+      1,
+      {
+        "c": "x"
+      },
+      [
+        true
+      ]
+    ]
+  }
+}
+[1,[2,3],{"z":null}]
+TypeError

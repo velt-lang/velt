@@ -398,6 +398,26 @@ impl crate::visit::VisitMut for FactsOf<'_, '_> {
     }
 }
 
+impl Facts {
+    /// The facts of the reach graph's one node for "a generator body" (`check_locked_access`,
+    /// #4046): a body that resumes a generator has an edge to it, and it has one to every
+    /// generator, so the graph's edges stay linear in the number of generators.
+    pub(super) fn any_generator(generators: Vec<DefId>) -> Facts {
+        Facts {
+            direct: None,
+            vars: vec![],
+            made: vec![],
+            values: false,
+            edges: generators,
+            tys: FxHashSet::default(),
+            resumes: false,
+            props: false,
+            slots: vec![],
+            written: vec![],
+        }
+    }
+}
+
 // The encoding of a finished unit (`units::codec`): every field and variant, so a new one fails
 // to build.
 crate::units::codec::structs! {

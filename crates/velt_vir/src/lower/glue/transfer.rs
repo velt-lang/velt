@@ -226,7 +226,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// `(data) -> data'` of an interface value whose implementor is `ty`: class objects and
     /// boxed values are their own data pointer; other data is a heap box only this interface
-    /// value owns (share.rs copies it), transferred in place, or a primitive's shared box
+    /// value owns (share.rs copies it), transferred in place, or a shared box
     /// (any_borrowed.rs), first copied when other references share it.
     pub(super) fn dyn_transfer_body(&mut self, data: vir::Local, ty: TyId) {
         self.check_if_tagged(data, |lw, d| {

@@ -262,6 +262,8 @@ impl FnCx<'_, '_> {
         for (i, &m) in members.iter().enumerate() {
             if i != v && (self.instance_valued(m) || self.instance_valued(target)) {
                 arms.push(self.member_as_dynamic(def, i, m, h.ty, target, consume, span));
+            } else if i != v && self.sibling_ifaces(m, target) {
+                arms.push(self.member_as_sibling(def, i, m, h.ty, target, consume, span));
             }
         }
         arms.push(hir::Arm {
@@ -313,6 +315,49 @@ impl FnCx<'_, '_> {
             }
             None => self.error_expr(span),
         };
+        let bind = hir::Pat {
+            kind: P::Binding(b, mode),
+            ty: m,
+            span,
+        };
+        hir::Arm {
+            pat: hir::Pat {
+                kind: P::Variant {
+                    def,
+                    variant: i as u32,
+                    args: vec![bind],
+                },
+                ty: u,
+                span,
+            },
+            guard: None,
+            body,
+        }
+    }
+
+    /// The arm of a [`member_assertion`](Self::member_assertion) for another member `m`
+    /// (variant `i` of union `u`), an interface the program has a type implementing along with
+    /// interface `target` ([`Self::sibling_ifaces`]): the value tested for `target` at run time
+    /// ([`Self::sibling_iface_cast`]), as Node keeps the object.
+    #[allow(clippy::too_many_arguments)]
+    fn member_as_sibling(
+        &mut self,
+        def: hir::DefId,
+        i: usize,
+        m: TyId,
+        u: TyId,
+        target: TyId,
+        consume: bool,
+        span: Span,
+    ) -> hir::Arm {
+        let mode = match consume {
+            true => UseMode::Move,
+            false => UseMode::Borrow,
+        };
+        let b = self.new_local("<member>", m, false, span, LocalKind::Bind);
+        let value = self.mk(H::Local(b, mode), m, span);
+        let value = self.share_if_place(value);
+        let body = self.sibling_iface_cast(value, target, span);
         let bind = hir::Pat {
             kind: P::Binding(b, mode),
             ty: m,

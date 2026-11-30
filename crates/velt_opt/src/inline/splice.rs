@@ -112,6 +112,27 @@ pub(super) fn inline_call(
     }
 }
 
+/// What [`inline_call`] adds to `caller`'s [`cost`](super::cost) at the call ending block
+/// `call_block` besides `callee`'s own: an assignment per argument, and one per `Return` of the
+/// callee when the call has a destination that receives a value.
+pub(super) fn added(
+    aggs: &[AggLayout],
+    caller: &Function,
+    call_block: usize,
+    callee: &Function,
+) -> u64 {
+    let Terminator::Call { args, dest, .. } = &caller.blocks[call_block].term else {
+        return 0;
+    };
+    let receives = dest
+        .as_ref()
+        .is_some_and(|d| callee.ret != Ty::Unit && place_ty(aggs, caller, d) != Some(Ty::Unit));
+    let returns = (callee.blocks.iter())
+        .filter(|b| matches!(b.term, Terminator::Return(_)))
+        .count();
+    (args.len() + if receives { returns } else { 0 }) as u64
+}
+
 /// Whether an operand list matches a parameter list in length (types are the caller's
 /// contract; arity is checked defensively since a mismatch would corrupt locals).
 pub(super) fn arity_matches(args: &[Operand], callee: &Function) -> bool {

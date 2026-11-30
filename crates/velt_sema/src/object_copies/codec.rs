@@ -6,13 +6,14 @@ use super::*;
 crate::units::codec::structs! {
     Copies {
         copies, writes, seen, in_keys, in_optional, null_literals, record_writes, view_casts,
-        view_pairs, proxies, dyn_sources, makes_proxies, frozen, spread_after, type_spreads,
+        view_pairs, proxies, dyn_sources, makes_proxies, dynamic_records, frozen, spread_after,
+        type_spreads,
     }
     Copy {
         from, to, fields, absent, span, source, fresh, in_order, generic, record,
     }
     Write {
-        ty, name, span, dynamic, checkable,
+        ty, name, span, dynamic, checkable, view,
     }
     Frozen {
         from, to, span, existing,

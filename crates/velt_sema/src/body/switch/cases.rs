@@ -89,7 +89,13 @@ impl FnCx<'_, '_> {
             }
             _ => {
                 let h = self.expr(disc, None, Want::Borrow);
-                let local = self.named_local(disc);
+                // A value of a type parameter bounded by a primitive is compared as that
+                // primitive (`case 1:` with `T extends number`, #4025), or by a union of its
+                // literals as that union, whose cases can cover it; its variable keeps its type.
+                let (h, local) = match self.primitive_bound(h.ty) {
+                    Some(_) => (self.bound_scrutinee(h), None),
+                    None => (h, self.named_local(disc)),
+                };
                 self.value_scrut(h, local, what, pre)
             }
         }

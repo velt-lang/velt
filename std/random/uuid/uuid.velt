@@ -1,9 +1,9 @@
 // velt/random/uuid (internal): making (v4, v7), parsing, formatting and validating UUIDs.
 
 import { UuidError } from "velt/random/uuid/errors";
-import { velt_rt_bytes_from_str, velt_rt_bytes_to_str } from "velt/random/uuid/rt";
 import { osRandomBytes } from "velt/lang/random/os";
 import { arrayWithCapacity } from "velt/lang/intrinsics";
+import { asciiText, storedBytes } from "velt/lang/bytes/utf8_text";
 
 /** The all-zero UUID (RFC 9562 §5.9). */
 export const NIL_UUID = "00000000-0000-0000-0000-000000000000";
@@ -43,7 +43,7 @@ export function uuidParse(s: string): u8[] {
   }
   // A non-ASCII character makes the bytes longer, but it fails as a bad digit or dash first, at
   // its own position (everything before it is ASCII, so byte and code-unit offsets agree).
-  const text = velt_rt_bytes_from_str(s);
+  const text = storedBytes(s);
   const out: u8[] = arrayWithCapacity(16);
   let i: usize = 0;
   while (i < TEXT_LEN) {
@@ -103,7 +103,7 @@ export function uuidVersion(s: string): i64 {
 
 // Right length, dashes in place, hex digits elsewhere.
 function wellFormed(s: string): bool {
-  const text = velt_rt_bytes_from_str(s);
+  const text = storedBytes(s);
   if (text.length != TEXT_LEN) {
     return false;
   }
@@ -132,7 +132,7 @@ function hexValue(c: u8): u8 {
 
 // Text form of exactly 16 bytes.
 function format(b: u8[]): string {
-  const digits = velt_rt_bytes_from_str(HEX_DIGITS);
+  const digits = storedBytes(HEX_DIGITS);
   const out: u8[] = arrayWithCapacity(TEXT_LEN);
   for (let i: usize = 0; i < 16; i++) {
     if (i == 4 || i == 6 || i == 8 || i == 10) {
@@ -141,9 +141,5 @@ function format(b: u8[]): string {
     out.push(digits[(b[i] >> 4) as usize]);
     out.push(digits[(b[i] & 15) as usize]);
   }
-  const r = velt_rt_bytes_to_str(out);
-  if (r.code != 0) {
-    panic("ICE: std/uuid produced invalid UTF-8");
-  }
-  return r.value;
+  return asciiText(out);
 }

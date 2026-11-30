@@ -1,0 +1,14 @@
+2
+plain RangeError: tagged 2
+3
+method RangeError: tagged 2
+3
+computed RangeError: tagged 2
+optional RangeError: tagged 2
+call RangeError: tagged 2
+bind RangeError: tagged 2
+element RangeError: tagged 2
+1
+proxy RangeError: tt
+proxy member RangeError: tt
+proxy plain RangeError: tt

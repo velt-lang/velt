@@ -3,4 +3,9 @@
 export { ReadableStream } from "velt/io/streams/streams";
 export { ReadableStreamDefaultController } from "velt/io/streams/controller";
 export { ReadableStreamDefaultReader } from "velt/io/streams/reader";
-export { ReadableStreamReadResult, UnderlyingSource, QueuingStrategy } from "velt/io/streams/types";
+export {
+  ReadableStreamReadResult,
+  ReadableStreamIteratorOptions,
+  UnderlyingSource,
+  QueuingStrategy,
+} from "velt/io/streams/types";

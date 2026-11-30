@@ -1,0 +1,6 @@
+any toJSON cycle RangeError
+this toJSON cycle RangeError
+this 3000 27012
+3002
+this 5000 RangeError
+after 7

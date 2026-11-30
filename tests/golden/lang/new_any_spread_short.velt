@@ -1,0 +1,54 @@
+// `new` of an `any` holding a class, with a spread shorter than the constructor's required
+// parameters (#3975): what the array is short of are arguments not given, so `new s(...[1])` of
+// a class needing two numbers throws the same catchable `TypeError` as `new s(1)`, not a panic
+// on the missing `undefined`. Node constructs both (`a` 1, `b` undefined): Velt doesn't yet
+// (#4041), so this golden has no Node twin. A required `any` parameter takes `undefined`. A
+// subclass of `Map` held by a variable hiding `Map` is not `Map`: its entries parameter takes no
+// `any`, so it throws that `TypeError` too (Node constructs it).
+class S {
+  constructor(
+    public a: number,
+    public b: number,
+  ) {}
+}
+class Mix {
+  rest: any[];
+  constructor(
+    public first: any,
+    ...rest: any[]
+  ) {
+    this.rest = rest;
+  }
+}
+class MyMap extends Map<string, number> {
+  tag = "mine";
+}
+function hiddenMapSub(Map: any): string {
+  const m = new Map([["k", 5]]);
+  return m.tag + ":" + m.get("k");
+}
+function main() {
+  const s: any = S;
+  const mx: any = Mix;
+  for (const xs of [[1], []]) {
+    try {
+      const f = new s(...xs);
+      console.log(f.a, f.b);
+    } catch (e) {
+      console.log(e instanceof TypeError, (e as Error).message);
+    }
+  }
+  try {
+    new s(1);
+  } catch (e) {
+    console.log(e instanceof TypeError);
+  }
+  try {
+    console.log(hiddenMapSub(MyMap));
+  } catch (e) {
+    console.log("sub", e instanceof TypeError);
+  }
+  const m = new mx(...[]);
+  console.log(m.first === undefined, m.rest.length, new s(...[1, 2]).b);
+}
+main();

@@ -138,6 +138,7 @@ impl FnCx<'_, '_> {
                     span: prop.span,
                     dynamic: false,
                     checkable: false,
+                    view: false,
                 });
         }
         if let Some(f) = self.iface_field_of(obj.ty, &prop.name) {

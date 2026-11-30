@@ -1,0 +1,23 @@
+// `bigint` named in a type only (#1088): a union holding it (`type Primitive = ... | bigint`)
+// in a type predicate, a narrowed value printed, a type parameter guarded by the predicate; no
+// bigint is made (std/bigint_no_throw.velt has a bigint through the guard).
+type Primitive = string | number | boolean | bigint | null | undefined;
+
+function isPrimitive(value: unknown): value is Primitive {
+  return value === null || (typeof value !== "object" && typeof value !== "function");
+}
+
+const v: unknown = 5;
+if (isPrimitive(v)) {
+  console.log("primitive", v);
+}
+console.log(isPrimitive({}), isPrimitive("s"));
+
+function kind<T>(x: T): string {
+  if (isPrimitive(x)) {
+    return `primitive ${typeof x}`;
+  }
+  return "object";
+}
+
+console.log(kind(1), kind([1]), kind({ a: 1 }));

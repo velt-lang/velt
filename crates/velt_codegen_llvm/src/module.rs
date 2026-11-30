@@ -168,6 +168,9 @@ pub(crate) fn emit_unit_capped(
     let program_features =
         crate::function::program_extension_features(program, crate::simd::Arch::of(target));
     for (i, how) in own.chain(imported) {
+        if caps.left_out == Some(i) {
+            continue;
+        }
         let func = program
             .funcs
             .get(i)

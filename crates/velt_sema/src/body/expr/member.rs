@@ -539,7 +539,9 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         let usize_ = self.cx.ty.usize;
-        let mut i = self.expr(index, Some(usize_), Want::Borrow);
+        let i = self.expr(index, Some(usize_), Want::Borrow);
+        // A value of a type parameter bounded by `number` is one (#4025).
+        let mut i = self.bound_operand(i);
         // A float index is a JS number (`xs[i]` with `i: number`), except a quotient: `xs[n / 2]`
         // is almost always a forgotten `Math.trunc`, so it stays an error below.
         if self.cx.ty.is_float(i.ty) && self.float_division_note(&i).is_none() {

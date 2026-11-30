@@ -13,11 +13,9 @@
 //! `VELT_UTF16_CASES` changes the number of operations.
 
 use super::utf16_model::{self as model, show, wtf8_decode, wtf8_encode};
-use crate::hash::velt_rt_str_hash;
 use crate::str::{
     cmp_utf16, velt_rt_str_cmp, velt_rt_str_concat, velt_rt_str_drop, wtf8, BytePos, VeltStr,
 };
-use crate::str_ops::search::*;
 use crate::str_ops::slice::*;
 use crate::strbuf::{velt_rt_strbuf_new, velt_rt_strbuf_push_str};
 use std::mem::MaybeUninit;
@@ -310,8 +308,8 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
                 )
             }
             7 => {
-                // Equal text built two ways (whole, and concatenated halves) is equal and hashes
-                // the same.
+                // Equal text built two ways (whole, and concatenated halves) has the same bytes,
+                // which std's `==` and key hash read (std/lang/hooks/str_key.velt).
                 let cut = rng.below(s.len() + 1);
                 let (a, b) = (to_rt(rng, &s[..cut]), to_rt(rng, &s[cut..]));
                 let mut joined = MaybeUninit::<VeltStr>::uninit();
@@ -319,11 +317,10 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
                 let joined = Rt(joined.assume_init());
                 let op = format!("{} split at {cut} and joined", show(&s));
                 diff(format!("{op}: text"), units(&joined.0), s.clone())?;
-                diff(format!("{op}: =="), velt_rt_str_eq(rs, &joined.0), 1)?;
                 diff(
-                    format!("{op}: hash"),
-                    velt_rt_str_hash(rs),
-                    velt_rt_str_hash(&joined.0),
+                    format!("{op}: bytes"),
+                    (*rs).as_bytes().to_vec(),
+                    joined.0.as_bytes().to_vec(),
                 )
             }
             8 => {
@@ -417,13 +414,6 @@ fn runtime_matches_model() {
 }
 
 #[test]
-fn text_ops_match_the_model() {
-    run("text ops", ALL_ALPHABETS, 20_000, |rng| {
-        check_text_ops(rng, ALL_ALPHABETS)
-    });
-}
-
-#[test]
 fn concatenation_matches_the_model_on_every_alphabet() {
     run("exact ops", ALL_ALPHABETS, 20_000, |rng| {
         let s = gen_string(rng, ALL_ALPHABETS);
@@ -448,25 +438,6 @@ fn concatenation_matches_the_model_on_every_alphabet() {
         }
         Ok(())
     });
-}
-
-/// The operations that build text without positions in the model's sense (case mapping): every
-/// result is checked for canonical form by [`units`].
-fn check_text_ops(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
-    use crate::str_ops::case::*;
-    let s = gen_string(rng, alphabets);
-    let rs = to_rt(rng, &s);
-    unsafe {
-        units(&Rt(out_str_rt(|o| velt_rt_str_to_upper(&rs.0, o))).0);
-        units(&Rt(out_str_rt(|o| velt_rt_str_to_lower(&rs.0, o))).0);
-    }
-    Ok(())
-}
-
-fn out_str_rt(f: impl FnOnce(*mut VeltStr)) -> VeltStr {
-    let mut out = MaybeUninit::<VeltStr>::uninit();
-    f(out.as_mut_ptr());
-    unsafe { out.assume_init() }
 }
 
 /// The byte position of unit `u` in the model string `s` (see [`BytePos`]).

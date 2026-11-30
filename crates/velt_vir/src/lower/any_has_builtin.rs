@@ -335,26 +335,27 @@ impl FnLower<'_, '_> {
         let (index, other) = (self.new_block(), self.new_block());
         self.branch(digit, index, other);
         self.switch_to(index);
-        let n = Place::local(self.temp(Ty::F64));
-        self.call_rt(Rt::StrToNumber, vec![k.clone()], Some(n.clone()));
+        let n = hooks::str_to_number(self, Construct::DynamicNumber, ty::Str::arg(k.clone()))
+            .emit(self)
+            .op();
         let lenf = self.rvalue_temp(Ty::F64, Rvalue::Cast(len, Ty::F64));
-        let lt = Rvalue::Binary(BinOp::Lt, Operand::Copy(n.clone()), lenf);
+        let lt = Rvalue::Binary(BinOp::Lt, n.clone(), lenf);
         let lt = self.rvalue_temp(Ty::Bool, lt);
         let (check, absent) = (self.new_block(), self.new_block());
         self.branch(lt, check, absent);
         // Below the length (a digit first, so not negative): the key must be the index's own
         // text.
         self.switch_to(check);
-        let i = self.rvalue_temp(Ty::U64, Rvalue::Cast(Operand::Copy(n), Ty::U64));
+        let i = self.rvalue_temp(Ty::U64, Rvalue::Cast(n, Ty::U64));
         let s = self.temp(Ty::Agg(STR_AGG));
         hooks::uint_text(self, Construct::Dynamic, ty::U64::arg(i)).emit_to(self, Place::local(s));
         let sp = self.addr(Place::local(s));
-        let eq = Place::local(self.temp(Ty::U8));
-        self.call_rt(Rt::StrEq, vec![k, sp.clone()], Some(eq.clone()));
+        let same = self.str_eq(k, sp.clone());
+        let eq = self.rvalue_temp(Ty::U8, Rvalue::Cast(same, Ty::U8));
         self.call_rt(Rt::StrDrop, vec![sp], None);
         let st = self.rvalue_temp(
             Ty::U8,
-            Rvalue::Binary(BinOp::Mul, Operand::Copy(eq), cint(yes - no, Ty::U8)),
+            Rvalue::Binary(BinOp::Mul, eq, cint(yes - no, Ty::U8)),
         );
         let st = self.rvalue_temp(Ty::U8, Rvalue::Binary(BinOp::Add, st, cint(no, Ty::U8)));
         self.terminate(Terminator::Return(st));

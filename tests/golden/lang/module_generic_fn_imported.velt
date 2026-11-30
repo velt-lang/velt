@@ -1,0 +1,40 @@
+// A generic module function of another module given by name where a function type is expected
+// (imported, re-exported, through a namespace): its type arguments come from that type, as for
+// one of the same module (module_generic_fn_field.velt). A module constant of another module
+// converted to `=> any` stays the same function.
+import { Ctx, fallback, label, typed } from "./_module_generic_fn_lib";
+import { reFallback, reLabel, reTyped } from "./_module_generic_fn_reexport";
+import * as m from "./_module_generic_fn_lib";
+
+type Route<V> = (c: Ctx<V>) => Promise<string>;
+
+class App<V> {
+  private imported: Route<V> = fallback;
+  private reexported: Route<V> = reFallback;
+  private viaNamespace: Route<V> = m.fallback;
+  private names: ((c: Ctx<V>) => string)[] = [label, reLabel, m.label];
+
+  async run(c: Ctx<V>): Promise<string> {
+    const parts = [await this.imported(c), await this.reexported(c), await this.viaNamespace(c)];
+    for (const f of this.names) {
+      parts.push(f(c));
+    }
+    return parts.join(" / ");
+  }
+}
+
+const imported: Route<number> = fallback;
+const reexported: Route<number> = reFallback;
+const viaNamespace: Route<number> = m.fallback;
+const anyTyped: (x: number) => any = typed;
+const anyRe: (x: number) => any = reTyped;
+const anyNs: (x: number) => any = m.typed;
+
+async function main() {
+  console.log(await new App<number>().run(new Ctx<number>(1)));
+  console.log(await new App<string>().run(new Ctx<string>("s")));
+  const c = new Ctx<number>(2);
+  console.log(await imported(c), await reexported(c), await viaNamespace(c));
+  console.log(anyTyped === typed, anyRe === typed, anyNs === typed);
+  console.log(await anyTyped(1), await anyRe(2), await anyNs(3));
+}

@@ -8,6 +8,7 @@ export { ReadableStream } from "velt/io/streams/streams";
 export {
   CancelReason,
   QueuingStrategy,
+  ReadableStreamIteratorOptions,
   ReadableStreamReadResult,
   UnderlyingSource,
 } from "velt/io/streams/types";

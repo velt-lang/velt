@@ -199,3 +199,76 @@ fn literal_method_sources(
     }
     out
 }
+
+impl crate::body::FnCx<'_, '_> {
+    /// The getters of the optional fields of `iface` (implemented as `dyn_ty`, after its
+    /// `n_methods` methods) that the literal gives only a setter (`set v(x) {…}` for `v?: T`,
+    /// `seen` holding `set v`): each reads `undefined`, as in JavaScript, and fills the field's
+    /// slot, so that writes through the interface run the setter, as with a getter (#4000).
+    pub(super) fn setter_only_getters(
+        &mut self,
+        (iface, dyn_ty, n_methods): (DefId, TyId, usize),
+        (fields, seen): (&[(String, TyId, bool)], &[String]),
+        slots: &mut [Option<Slot>],
+        values: &mut Vec<(String, hir::Expr)>,
+        span: Span,
+    ) {
+        for (fi, (name, ty, optional)) in fields.iter().enumerate() {
+            let setter = format!("set {name}");
+            if !*optional || slots[n_methods + fi].is_some() || !seen.contains(&setter) {
+                continue;
+            }
+            let at = values
+                .iter()
+                .find(|(n, _)| *n == setter)
+                .map(|(_, h)| h.span);
+            let index = values.len() as u32;
+            let read = undefined_getter(at.unwrap_or(span));
+            let exp = self.fn_type(vec![], *ty, None);
+            let (h, _) = self.slot_fn(&read, exp, (iface, n_methods + fi), dyn_ty);
+            let fty = self.fn_type(vec![], *ty, self.fn_throws(h.ty));
+            let h = self.coerce(h, fty);
+            values.push((name.clone(), h));
+            slots[n_methods + fi] = Some(Slot::Call(index));
+        }
+    }
+}
+
+/// `() => undefined`, the getter of a field given only a setter.
+fn undefined_getter(span: Span) -> velt_syntax::ast::Expr {
+    let value = velt_syntax::ast::Expr {
+        id: velt_syntax::ast::NodeId(u32::MAX),
+        kind: velt_syntax::ast::ExprKind::Lit(velt_syntax::ast::Lit::Undefined),
+        span,
+    };
+    velt_syntax::ast::Expr {
+        id: velt_syntax::ast::NodeId(u32::MAX),
+        kind: velt_syntax::ast::ExprKind::Arrow {
+            type_params: vec![],
+            params: vec![],
+            ret: None,
+            throws: None,
+            body: velt_syntax::ast::ArrowBody::Expr(Box::new(value)),
+            is_async: false,
+        },
+        span,
+    }
+}
+
+/// Reports field `name` of interface `iname` missing from an object literal (`seen`: the members
+/// it gives), with why when it gives the field only a setter (#4000).
+pub(super) fn missing_field(
+    cx: &mut crate::ctx::Ctx,
+    (name, iname): (&str, &str),
+    seen: &[String],
+    span: Span,
+) {
+    let mut d = velt_common::Diagnostic::error(
+        format!("missing field `{name}` of `{iname}` in object literal"),
+        span,
+    );
+    if seen.contains(&format!("set {name}")) {
+        d = d.with_note(format!("`{name}` has only a setter here, so reading it gives `undefined`, which the field's type does not hold: add a getter, or declare the field optional (`{name}?:`)"));
+    }
+    cx.error(d);
+}

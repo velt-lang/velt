@@ -460,6 +460,8 @@ fn decide(cx: &mut Ctx, f: DefId) -> Result<(), Impure> {
     for s in &info.throw_srcs {
         match s {
             ThrowSrc::Direct(t, span) if *t != cx.ty.never => return at("may throw", *span),
+            // A call through `any` throws `any` in a program whose calls through `any` throw.
+            ThrowSrc::AnyCall(span) if cx.any_calls_flagged() => return at("may throw", *span),
             ThrowSrc::Slot { span, .. } => return at("calls an interface method", *span),
             _ => {}
         }
