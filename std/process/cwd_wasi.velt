@@ -1,22 +1,33 @@
 // velt/process (internal): the working directory under WASI (`#cwd-sys`' wasi variant,
-// std/imports.velt): std/process/cwd_posix.velt over wasi-libc's `getcwd` and `chdir`. wasi-libc
-// keeps the working directory as a string of its own and stores what `chdir` was given, joined to
-// it, without resolving "." and ".." (`chdir("..")` from "/a" reads back "/a/.."), where an OS
-// keeps the directory itself; so `changeDir` passes the absolute path with those resolved, as
-// `getcwd` reports it natively.
+// std/imports.velt): std/process/cwd_libc.velt over wasi-libc's `getcwd` and `chdir`. wasi-libc
+// keeps the working directory as a string of its own: `chdir` hands the host the path joined to
+// it, which the host resolves component by component (so a missing directory or a file before a
+// ".." fails as on an OS), and on success keeps that joined string without resolving "." and ".."
+// (`chdir("..")` from "/a" reads back "/a/.."). So `changeDir` changes to the path as given, then,
+// when the result isn't already clean, to the same directory spelled absolute and normalized, as
+// `getcwd` reports it natively. wasi-libc also takes "" for the current directory, which an OS
+// refuses: refused here with the OS's error.
 
+import { IoError } from "velt/io/error";
 import { normalize } from "velt/path/posix";
-import { changeDirTo, cwd as posixCwd } from "./cwd_posix";
+import { changeDirTo, cwd as libcCwd } from "./cwd_libc";
 
 export function cwd(): string {
-  return posixCwd();
+  return libcCwd();
 }
 
-/** Changes the working directory to `path`, made absolute and normalized (see above). */
+/** Changes the working directory to `path` (see above). */
 export function changeDir(path: string) {
-  let target = normalize(path.startsWith("/") ? path : `${posixCwd()}/${path}`);
-  if (target.length > 1 && target.endsWith("/")) {
-    target = target.slice(0, -1);
+  if (path.length == 0) {
+    throw new IoError("ENOENT", `ENOENT: no such file or directory, chdir '${libcCwd()}' -> ''`);
   }
-  changeDirTo(target, path);
+  changeDirTo(path, path);
+  const now = libcCwd();
+  let clean = normalize(now);
+  if (clean.length > 1 && clean.endsWith("/")) {
+    clean = clean.slice(0, -1);
+  }
+  if (clean !== now) {
+    changeDirTo(clean, path);
+  }
 }

@@ -4,14 +4,28 @@
 // and `chdir`) as natively: a variable set (with "=" and a non-ASCII letter in its value), read
 // back, listed by `envAll()`, overwritten, set to "" and removed; `envAll()` as a snapshot; the
 // working directory into a new directory and back (relative paths, one with "..", "." and a
-// trailing "/", and an absolute one); and `chdir`'s error, whose message is Node's (`ENOENT: no
+// trailing "/", and an absolute one); a missing directory or a file before "..", and "", refused
+// as on an OS (ENOENT, ENOTDIR, ENOENT); and `chdir`'s error, whose message is Node's (`ENOENT: no
 // such file or directory, chdir '<from>' -> '<to>'`). (Node: the same with `process.env.NAME = value`, `delete process.env.NAME`,
 // `process.env` for `envAll()`, `process.cwd()` and `process.chdir()`.)
 import { chdir, cwd, envAll, removeEnv, setEnv } from "velt/process";
-import { mkdirSync, removeSync } from "velt/fs";
+import { mkdirSync, removeSync, writeFileSync } from "velt/fs";
 
 function ours(env: Record<string, string>): string[] {
   return Object.keys(env).filter((k: string) => k.startsWith("VELT_PORTABLE_"));
+}
+
+/** `chdir(p)` from `start`, which must fail as on an OS: the error, and the directory unchanged. */
+function refused(p: string, start: string) {
+  try {
+    chdir(p);
+    console.log("no error", cwd() === start);
+  } catch (e) {
+    const code = (e as any).code;
+    const message = (e as Error).message;
+    console.log(code, message.startsWith(`${code}: `), message.endsWith(`, chdir '${start}' -> '${p}'`));
+    console.log(cwd() === start);
+  }
 }
 
 function main() {
@@ -45,6 +59,12 @@ function main() {
   chdir(inside);
   console.log(cwd() === inside);
   chdir(start);
+  // The host resolves each component: a missing directory or a file before ".." fails, and "" is
+  // no directory.
+  writeFileSync(`${name}/file`, "x");
+  refused(`missing-${name}/../${name}`, start);
+  refused(`${name}/file/..`, start);
+  refused("", start);
   removeSync(name, { recursive: true });
   try {
     chdir(name);

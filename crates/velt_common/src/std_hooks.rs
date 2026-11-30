@@ -276,6 +276,9 @@ with_any_hooks! {
     process_write => lang_hooks_process, "processWrite", sig((u32, &string) -> bool);
     /// `process.env.NAME` / `process.env[name]`.
     process_env => lang_hooks_process, "processEnv", sig((&string) -> or_undefined(string));
+    /// The variable `name` as the OS's environment module gives it (`#env-sys`), by role from
+    /// `processEnv`, so that the module loads only where live code reads a variable.
+    process_env_read => lang_hooks_process_env, "envRead", sig((&string) -> or_undefined(string));
     /// `process.argv`.
     process_argv => lang_hooks_process, "processArgv", sig(() -> [string]);
     /// `process.pid`.

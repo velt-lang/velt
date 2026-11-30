@@ -156,7 +156,7 @@ const CHECKED: &[&str] = &[
     "process/child/spawn_win32.velt",
     "process/child/sync_io_win32.velt",
     "process/child/sync_pipe_win32.velt",
-    "process/cwd_posix.velt",
+    "process/cwd_libc.velt",
     "process/cwd_win32.velt",
     "process/env_darwin.velt",
     "process/env_linux.velt",

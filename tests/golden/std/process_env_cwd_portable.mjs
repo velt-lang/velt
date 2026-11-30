@@ -1,9 +1,19 @@
 // Node's run of process_env_cwd_portable.velt: velt/process's `setEnv` / `removeEnv` / `envAll()`
 // are `process.env.NAME = value`, `delete process.env.NAME` and a copy of `process.env`; `cwd` and
 // `chdir` are `process.cwd()` and `process.chdir()`.
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 
 const envAll = () => ({ ...process.env });
+
+function refused(p, start) {
+  try {
+    process.chdir(p);
+    console.log("no error", process.cwd() === start);
+  } catch (e) {
+    console.log(e.code, e.message.startsWith(`${e.code}: `), e.message.endsWith(`, chdir '${start}' -> '${p}'`));
+    console.log(process.cwd() === start);
+  }
+}
 const ours = (env) => Object.keys(env).filter((k) => k.startsWith("VELT_PORTABLE_"));
 
 console.log(process.env.VELT_PORTABLE_A ?? "unset");
@@ -36,6 +46,10 @@ console.log(process.cwd() === inside);
 process.chdir(inside);
 console.log(process.cwd() === inside);
 process.chdir(start);
+writeFileSync(`${name}/file`, "x");
+refused(`missing-${name}/../${name}`, start);
+refused(`${name}/file/..`, start);
+refused("", start);
 rmSync(name, { recursive: true });
 try {
   process.chdir(name);

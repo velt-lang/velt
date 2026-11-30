@@ -735,13 +735,14 @@ cached for 0, 1 and 2); `velt_rt_isatty(i32 fd) -> u8` is the WebAssembly runtim
 
 The environment and the working directory are std code on native targets: `#env-sys`
 (std/process/env_posix.velt over `getenv`/`setenv`/`unsetenv` and `environ`, under one std lock;
-env_win32.velt over Win32's wide functions) and `#cwd-sys` (cwd_posix.velt over
+env_win32.velt over Win32's wide functions) and `#cwd-sys` (cwd_posix.velt, cwd_libc.velt over
 `getcwd`/`chdir`, cwd_win32.velt). Under WASI they are the same std code over wasi-libc
-(env_wasi.velt: env_posix.velt with 4-byte table entries; cwd_wasi.velt: cwd_posix.velt with the
-path made absolute and normalized first); under a JS host the variables are the glue's `velt:env`
-table (velt_web.mjs `envHost`), which starts empty (env_js.velt), and the working directory fails
-with `ENOTSUP` (cwd_js.velt). The WebAssembly runtime has no environment or working-directory
-externs.
+(env_wasi.velt: env_posix.velt with 4-byte table entries; cwd_wasi.velt: cwd_libc.velt, the
+host resolving the path as given, then the directory spelled absolute and normalized, and ""
+refused); under a JS host the variables are the glue's `velt:env` table (velt_web.mjs `envHost`),
+which starts empty (env_js.velt), and the working directory fails with `ENOTSUP` (cwd_js.velt).
+The environment's module loads on demand (std/lang/hooks/process_env.velt, `process_env_read`).
+The WebAssembly runtime has no environment or working-directory externs.
 
 `Date.now()` and `performance.now()` are std hooks (`dateNow`, `perfNow`,
 std/lang/hooks/clock.velt over `#clock`: `clock_gettime`, the performance counter and

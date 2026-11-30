@@ -9,6 +9,12 @@ true true
 true
 true
 true
+ENOENT true true
+true
+ENOTDIR true true
+true
+ENOENT true true
+true
 ENOENT
 true
 true
