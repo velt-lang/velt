@@ -267,19 +267,21 @@ function startFresh(g: usize): usize {
       continue;
     }
     m.inc(g + t.E_MOVING);
+    const moving = tw.leaving(0);
     let k = q.reverse(tq.takeFresh(w, word & WATCHED, helpers));
     m.store32(w + t.E_QLOCK, 0);
     while (k !== 0) {
       const next = m.ld(k + t.T_NEXT);
       const h = sp.sleepingHelper(w);
       if (h !== 0) {
-        handOver(h, k);
+        handOver(h, k, moving);
       } else {
-        sendBack(w, k);
+        sendBack(w, k, moving);
       }
       moved++;
       k = next;
     }
+    tw.landed(moving);
     m.dec(g + t.E_MOVING);
   }
   return moved;
@@ -366,6 +368,7 @@ function rescueOf(g: usize, w: usize, now: usize): void {
   // In no queue until they reach one again: counted, so the end of the program waits for them.
   dbg.RESCUES.add(1, "relaxed");
   m.inc(g + t.E_MOVING);
+  const moving = tw.leaving(0);
   let k = q.reverse(m.takeStack(w + t.E_INBOX));
   if (q.tryLock(w)) {
     let half = q.reverse(tq.takeHalf(w, true, false));
@@ -384,13 +387,14 @@ function rescueOf(g: usize, w: usize, now: usize): void {
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
     if (t.movable(k)) {
-      handOver(helper, k);
+      handOver(helper, k, moving);
     } else {
       // Back through the inbox with a wake: the worker may have parked since.
-      sendBack(w, k);
+      sendBack(w, k, moving);
     }
     k = next;
   }
+  tw.landed(moving);
   m.dec(g + t.E_MOVING);
 }
 
@@ -444,17 +448,20 @@ export function startSpare(g: usize, now: usize): usize {
   return w;
 }
 
-/** Makes worker `h` the home of task `k`, queues it in its inbox and wakes it. */
-export function handOver(h: usize, k: usize): void {
-  tw.moved();
+/**
+ * Makes worker `h` the home of task `k`, queues it in its inbox and wakes it (`moving`: the token
+ * of the turn's work, sched_turn_work.velt `leaving`).
+ */
+export function handOver(h: usize, k: usize, moving: usize): void {
+  tw.carried(moving, k, h);
   m.st(k + t.T_HOME, h);
   m.pushStack(h + t.E_INBOX, k, t.T_NEXT);
   wk.unpark(h);
 }
 
-/** Returns task `k`, taken from worker `w`, to its inbox and wakes it. */
-export function sendBack(w: usize, k: usize): void {
-  tw.moved();
+/** Returns task `k`, taken from worker `w`, to its inbox and wakes it (`moving`: as `handOver`'s). */
+export function sendBack(w: usize, k: usize, moving: usize): void {
+  tw.carried(moving, k, w);
   m.pushStack(w + t.E_INBOX, k, t.T_NEXT);
   wk.unpark(w);
 }

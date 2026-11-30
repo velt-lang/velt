@@ -110,6 +110,7 @@ export function list(n: usize): void {
   m.st(n + nd.N_UNHANDLED_NEXT, m.ld(g + t.E_HR_HEAD));
   m.st(b + x.X_HR_SEQ, seq);
   m.storeRelease(g + t.E_HR_HEAD, n);
+  tw.listed();
   if (m.ld(g + t.E_TURN_FLIP) === 0) {
     // The turn under way is the old bucket's from now on: a turn that comes after this listing (a
     // yield's, say) runs in the new one and does not hold the decision (#4147 review).

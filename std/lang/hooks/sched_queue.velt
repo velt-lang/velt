@@ -25,6 +25,7 @@ import { inline, noInline } from "velt/lang/intrinsics";
 import * as gb from "./sched_gather";
 import * as m from "./sched_mem";
 import * as t from "./sched_task";
+import * as tw from "./sched_turn_work";
 import * as wk from "./sched_wake";
 
 /** How long the second queue may wait behind the first before a fair pass (nanoseconds). */
@@ -355,6 +356,8 @@ export function any(e: usize): bool {
  * input queue (the queue locked).
  */
 export function takeInbox(e: usize): void {
+  // The turn's work (sched_turn_work.velt).
+  tw.takingInbox(e);
   let k = m.takeStack(e + t.E_INBOX);
   // The stack is last in first out.
   let rev: usize = 0;
@@ -384,16 +387,19 @@ export function takeInbox(e: usize): void {
 /** `takeInbox` on idle worker `e`: the tasks of chain `k` that may go back to worker 0 (`g`) go. */
 @noInline
 function gather(e: usize, g: usize, k: usize): void {
+  // The turn's work (sched_turn_work.velt): its own inbox, so its acknowledgement can't change.
+  const moving = tw.leaving(e);
   let gave = false;
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
-    if (gb.give(e, g, k)) {
+    if (gb.give(e, g, k, moving)) {
       gave = true;
     } else {
       pushIo(e, k);
     }
     k = next;
   }
+  tw.landed(moving);
   if (gave) {
     wk.unpark(g);
   }

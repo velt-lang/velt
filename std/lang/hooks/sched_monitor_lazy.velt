@@ -14,6 +14,7 @@ import * as rx from "./sched_relax";
 import * as st from "./sched_stats";
 import * as tq from "./sched_take";
 import * as t from "./sched_task";
+import * as tw from "./sched_turn_work";
 
 /**
  * A lazy worker 0's poll that spawned more than `FAN_OUT` tasks and has nothing else waiting
@@ -168,6 +169,8 @@ function lazyRescue(g: usize, now: usize): void {
   }
   // In no queue until they reach one again: counted, so the end of the program waits for them.
   m.inc(g + t.E_MOVING);
+  // The turn's work (sched_turn_work.velt).
+  const moving = tw.leaving(0);
   let k = tq.takeLazy(g, t.E_IHEAD, t.E_ITAIL, 0);
   k = tq.takeLazy(g, t.E_HEAD, t.E_TAIL, k);
   m.store32(g + t.E_QLOCK, 0);
@@ -183,11 +186,12 @@ function lazyRescue(g: usize, now: usize): void {
     let late = q.reverse(m.takeStack(g + t.E_PREST));
     while (late !== 0) {
       const next = m.ld(late + t.T_NEXT);
-      mon.sendBack(g, late);
+      mon.sendBack(g, late, moving);
       late = next;
     }
   }
   if (k === 0) {
+    tw.landed(moving);
     m.dec(g + t.E_MOVING);
     return;
   }
@@ -202,12 +206,13 @@ function lazyRescue(g: usize, now: usize): void {
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
     if (helper !== 0 && t.movable(k)) {
-      mon.handOver(helper, k);
+      mon.handOver(helper, k, moving);
     } else {
-      mon.sendBack(g, k);
+      mon.sendBack(g, k, moving);
     }
     k = next;
   }
+  tw.landed(moving);
   m.dec(g + t.E_MOVING);
 }
 

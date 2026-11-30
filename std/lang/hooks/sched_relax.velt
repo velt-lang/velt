@@ -301,6 +301,8 @@ function keeps(e: usize): bool {
  * from now on, in the order they came.
  */
 function handOn(e: usize, g: usize): void {
+  // The turn's work (sched_turn_work.velt).
+  const moving = tw.leaving(e);
   const mode = m.ld32(e + t.E_MODE);
   q.lock(e, mode);
   let k = tq.takeAll(e);
@@ -311,13 +313,14 @@ function handOn(e: usize, g: usize): void {
   if (k === 0) {
     return;
   }
-  tw.moved();
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
     m.st(k + t.T_HOME, g);
+    tw.carried(moving, k, g);
     m.pushStack(g + t.E_INBOX, k, t.T_NEXT);
     k = next;
   }
+  tw.landed(moving);
   wk.unpark(g);
 }
 
@@ -383,7 +386,6 @@ export function relax(g: usize): bool {
 
 /** Makes worker `g` the home of the tasks of the chain from `k` (a queue of its own). */
 function homeAll(g: usize, k: usize): void {
-  tw.moved();
   while (k !== 0) {
     m.st(k + t.T_HOME, g);
     k = m.ld(k + t.T_NEXT);

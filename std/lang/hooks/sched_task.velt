@@ -323,8 +323,8 @@ export const E_SPIN: usize = 1016;
  */
 export const E_IDLE_RUN: usize = 1024;
 /**
- * The run this worker is in, as the turn's work goes (sched_turn_work.velt): 0 outside a run or in
- * one begun with no decision waiting, else a new turn's run or a marked one.
+ * The run this worker is in, as the turn's work goes (sched_turn_work.velt): 0 outside a run, or
+ * in one begun with no decision waiting; else a marked run, or the gate a new turn's run began at.
  */
 export const E_TURN: usize = 1032;
 /**
@@ -335,25 +335,26 @@ export const E_HR_HEAD: usize = 1040;
 export const E_HR_LOCK: usize = 1048;
 export const E_HR_SEQ: usize = 1056;
 /**
- * The worker's turn work (sched_turn_work.velt), written by its own thread only and only ever
- * growing: the marks it set, the marked runs it ended (and marked tasks it freed), and the last
- * flip whose queued work it marked.
+ * The worker's turn work (sched_turn_work.velt), written by its own thread only: the marks it set
+ * and the marked runs it ended (and marked tasks it freed), which only grow; the gate at its last
+ * acknowledged flip, and the gate its last spawn or wake saw while a decision waited.
  */
 export const E_TURN_M: usize = 1064;
 export const E_TURN_E: usize = 1072;
 export const E_TURN_ACK: usize = 1096;
+export const E_TURN_SEEN: usize = 1080;
 /**
- * On the executor's block: the flips made (`E_TURN_EP`), the last number listed before the flip
- * whose turn's work is draining (0: none waits), and, counted atomically, the marked tasks freed
- * off the workers, the tasks moved between workers while a decision waits, and those moved when the
- * flip was made.
+ * On the executor's block: the last number listed before the flip whose turn's work is draining
+ * (0: none waits), and, counted atomically, the marked tasks freed off the workers, the tasks
+ * marked off the workers (the monitor's moves), the pushes that raced a flip, and those counted
+ * when the flip was made.
  */
-export const E_TURN_EP: usize = 1080;
 export const E_TURN_FLIP: usize = 1088;
 export const E_TURN_X: usize = 1104;
-export const E_TURN_MOVED: usize = 1112;
-export const E_TURN_FLIP_MOVED: usize = 1120;
-export const E_SIZE: usize = 1128;
+export const E_TURN_XM: usize = 1128;
+export const E_TURN_RACED: usize = 1112;
+export const E_TURN_FLIP_RACED: usize = 1120;
+export const E_SIZE: usize = 1136;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */
@@ -410,7 +411,8 @@ export const T_JOIN_STATE: usize = 160;
  * word after the join slot's (zeroed with it at the spawn), changed only by atomic operations,
  * and only in programs with Node timers (sched_order_pass.velt `busy`, sched_run.velt `run`). Its
  * bit 16 is the task's mark as a turn's work, in programs that hand promises over
- * (sched_turn_work.velt `TURN`).
+ * (sched_turn_work.velt `TURN`), with a yield's mark and the worker that holds it, with debug
+ * counters on (sched_turn_work.velt `YIELD`, `HOLDER`, `EPOCH`).
  */
 export const T_SKIPPED: usize = 164;
 export const SK_SKIPPED: u32 = 1;

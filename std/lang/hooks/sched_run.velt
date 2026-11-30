@@ -41,7 +41,7 @@ import * as hr from "./sched_node_handed";
 @inline("always")
 export function run(e: usize, k: usize, mode: u32): void {
   // Its turn (sched_turn_work.velt), its mark taken before the word is cleared below.
-  const outer = tw.starts(e, k);
+  const waits = tw.starts(e, k);
   if (stdUsed("nodeTimers") && mode !== 0) {
     // A new poll: no look found it busy yet (before the state's store, which publishes it).
     if (stdUsed("handedRejections")) {
@@ -53,7 +53,12 @@ export function run(e: usize, k: usize, mode: u32): void {
   }
   // A reference a wake handed this poll goes back before any park counts (sched_wake_away.velt).
   wa.polled(k, m.ld32(k + t.T_STATE));
-  m.store32(k + t.T_STATE, t.RUNNING);
+  if (stdUsed("handedRejections")) {
+    // The state it was queued in, taken with the change (a yield's, sched_turn_work.velt).
+    tw.running(e, k, m.swap32(k + t.T_STATE, t.RUNNING), waits);
+  } else {
+    m.store32(k + t.T_STATE, t.RUNNING);
+  }
   // After the pop that took it (a release): the monitor reads a lazy worker 0's queue while the
   // poll runs (sched_monitor.velt `lazyDuties`). The only thread at the executor (mode 0, not
   // lazy) has no monitor: a plain store.
@@ -79,9 +84,8 @@ export function run(e: usize, k: usize, mode: u32): void {
   ) {
     // Its whole poll, out of line: no other task pays for its end (`ended`).
     turnsPoll(e, k, mode);
-    tw.ended(e, outer);
-    if (tw.waits()) {
-      // A decision waits for its bucket to drain: this run may have ended the last of its work.
+    if (tw.ended(e)) {
+      // A decision waits for the old turns' work: this run may have ended the last of it.
       hr.boundary();
     }
     return;
@@ -89,8 +93,7 @@ export function run(e: usize, k: usize, mode: u32): void {
     runOther(e, k, fl);
   }
   ended(e, k, mode, false);
-  tw.ended(e, outer);
-  if (tw.waits()) {
+  if (tw.ended(e)) {
     hr.boundary();
   }
 }
@@ -124,7 +127,8 @@ function ended(e: usize, k: usize, mode: u32, yields: bool): void {
   // not do (a store then a load may pass each other on x86-64 and arm64).
   const end = m.ld32(k + t.T_FLAGS);
   if (yields && (end & (t.YIELDS | t.HOLDS | t.TOUCHED)) === t.YIELDS) {
-    m.store32(k + t.T_STATE, t.SCHEDULED);
+    // A later turn (sched_turn_work.velt).
+    tw.yields(k);
     requeue(e, k, mode);
   } else if ((end & (t.LOCALS | t.ROOT_DONE | t.HOLDS | t.TOUCHED)) !== 0) {
     runEnd(e, k, mode);
@@ -329,8 +333,8 @@ function runEnd(e: usize, k: usize, mode: u32): void {
   }
   if (ls.waiting(k)) {
     // Yields made during this poll have their turn in its next one (sched_fire.velt); the task
-    // does not finish before.
-    m.store32(k + t.T_STATE, t.SCHEDULED);
+    // does not finish before. A later turn (sched_turn_work.velt).
+    tw.yields(k);
     requeue(e, k, mode);
   } else if (t.has(k, t.ROOT_DONE) && m.ld(k + t.T_LOCALS) === 0) {
     dn.finish(e, k);
