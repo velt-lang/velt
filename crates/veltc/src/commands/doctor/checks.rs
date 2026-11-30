@@ -22,6 +22,7 @@ pub fn environment() -> Vec<Check> {
         targets(&host),
         wasm_linker(),
         clang(),
+        zig(),
         lldb_script(),
         velt_home(),
         toolchain(),
@@ -212,6 +213,43 @@ fn wasm_linker() -> Check {
     }
 }
 
+/// The pinned zig, whose clang release builds use without a system clang of its LLVM version.
+/// Nothing is downloaded here; a failed download remembered by a build is taken back, so the next
+/// release build tries again.
+fn zig() -> Check {
+    let home = vpm::locations::velt_home();
+    let retried = home
+        .as_deref()
+        .ok()
+        .and_then(velt_toolchain::zig::retry_download);
+    let installed = home
+        .as_deref()
+        .ok()
+        .and_then(velt_toolchain::zig::installed);
+    zig_from(installed.as_deref(), retried)
+}
+
+/// [`zig`] with the zig installed, and the failed download taken back.
+fn zig_from(installed: Option<&Path>, retried: Option<String>) -> Check {
+    const LABEL: &str = "zig";
+    let version = velt_toolchain::zig::VERSION;
+    match (installed, retried) {
+        (Some(zig), _) => Check::ok(LABEL, format!("{} ({version})", zig.display())),
+        (None, None) => Check::ok(
+            LABEL,
+            format!("{version}, downloaded by the first release build (about 57 MB)"),
+        ),
+        (None, Some(why)) => Check::bad(
+            LABEL,
+            Status::Warn,
+            format!(
+                "the download of zig {version} failed ({why}); the next release build tries again"
+            ),
+            format!("check the network or proxy, or set $VELT_ZIG to a zig {version}"),
+        ),
+    }
+}
+
 fn clang() -> Check {
     clang_from(
         velt_codegen_llvm::describe_clang(),
@@ -279,6 +317,34 @@ fn probe_writable(dir: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The zig line: installed, to come with the first release build, or a failed download the
+    /// next release build tries again.
+    #[test]
+    fn zig_says_whether_a_release_build_downloads_it() {
+        let check = zig_from(Some(Path::new("/h/cache/zig/0.17.1/zig")), None);
+        assert_eq!(check.status, Status::Ok);
+        assert!(
+            check.detail.starts_with("/h/cache/zig/0.17.1/zig ("),
+            "{}",
+            check.detail
+        );
+        let check = zig_from(None, None);
+        assert_eq!(check.status, Status::Ok);
+        assert!(
+            check
+                .detail
+                .contains("downloaded by the first release build"),
+            "{}",
+            check.detail
+        );
+        let check = zig_from(None, Some("timed out 2 min ago".into()));
+        assert_eq!(check.status, Status::Warn);
+        assert!(
+            check.detail.contains("timed out 2 min ago") && check.detail.contains("tries again")
+        );
+        assert!(check.hint.unwrap().contains("$VELT_ZIG"));
+    }
 
     /// A clang kept though none compiles here isn't a pass: the release smoke test would fail.
     #[test]

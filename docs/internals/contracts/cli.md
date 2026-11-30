@@ -131,8 +131,14 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   its order, and compiling for the host), else the pinned zig's clang (`zig clang`, the same flags
   as a system clang), downloaded on first use as for C headers (`$VELT_ZIG` names one).
   `$VELT_CLANG` is first and final: neither is tried. When zig can't be had (offline on the first
-  build, a failed download, a `$VELT_ZIG` of another version) or its clang doesn't answer, the
-  system search below is used, with a one-line stderr warning naming why and the clang it chose.
+  build, a failed download, a `$VELT_ZIG` of another version) or its clang doesn't answer or
+  doesn't compile a small IR function for the host, the system search below is used, with a
+  one-line stderr warning naming why and the clang it chose. The download waits 5 s to connect and
+  10 s for silence (10 minutes in all while it arrives); a failure is kept as a stamp with its time
+  in `$VELT_HOME/cache/zig/<version>/download-failed`, and for 10 minutes the builds after it don't
+  try again. `velt doctor` downloads nothing: it names an installed zig, or says the first release
+  build downloads it, takes back a failure stamp (the next release build tries again), and doesn't
+  repeat the warning.
   The object keys and `velt doctor` name the clang used and its version (for zig's, zig's version
   with it). A zig bump is an LLVM upgrade. The search
   (`velt_codegen_llvm::clang_search`; `velt doctor` says which clang and why): `$VELT_CLANG`

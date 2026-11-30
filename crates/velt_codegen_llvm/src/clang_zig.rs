@@ -20,7 +20,8 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::clang_probe::{
-    file_key, judge, memo, probe_limit, real_file, run_limited, ClangVersion, Probe, Ran,
+    file_key, judge, memo, probe_limit, real_file, run_limited, try_compile_with, ClangVersion,
+    Probe, Ran,
 };
 use crate::llc::ZigSource;
 use velt_codegen_cl::CodeCache;
@@ -98,6 +99,9 @@ pub(crate) enum Pick {
     Search {
         why: Option<String>,
     },
+    /// `velt doctor`, which downloads nothing, with no zig installed yet: the first release build
+    /// downloads it. Meanwhile the search's clang is what can compile.
+    ZigLater,
 }
 
 /// What the zig in use answered: its version and its clang's `--version`.
@@ -116,17 +120,50 @@ pub fn set_pinned_llvm(version: &'static str) {
     let _ = PINNED_LLVM.set(version);
 }
 
-/// The pick of this process, made once. A fallback is said once, on stderr, here.
+/// Gives the pinned zig if it is installed, without downloading: see [`set_installed_zig`].
+pub type InstalledZig = fn() -> Option<PathBuf>;
+
+static INSTALLED: OnceLock<InstalledZig> = OnceLock::new();
+static INSTALLED_PATH: OnceLock<PathBuf> = OnceLock::new();
+
+/// Registers how to find the pinned zig without downloading it, for `velt doctor`
+/// ([`crate::ask_every_clang`]), which describes what a release build would use and downloads
+/// nothing. Called once by the command, with [`crate::set_zig`].
+pub fn set_installed_zig(installed: InstalledZig) {
+    let _ = INSTALLED.set(installed);
+}
+
+/// The zig [`set_installed_zig`] found, as a [`ZigSource`].
+fn installed_path() -> Result<PathBuf, String> {
+    INSTALLED_PATH
+        .get()
+        .cloned()
+        .ok_or_else(|| "ICE: no installed zig".into())
+}
+
+/// The pick of this process, made once. A fallback is said once, on stderr, here (not by `velt
+/// doctor`, whose clang line says it).
 pub(crate) fn pick() -> &'static Pick {
     static PICK: OnceLock<Pick> = OnceLock::new();
     PICK.get_or_init(|| {
         let explicit = std::env::var_os("VELT_CLANG").is_some_and(|p| !p.is_empty());
-        let source = crate::llc::zig_source();
+        let mut source = crate::llc::zig_source();
+        let diagnosing = crate::clang_probe::asks_every_clang();
+        let mut later = false;
+        if source.is_some() && diagnosing {
+            match INSTALLED.get().and_then(|installed| installed()) {
+                Some(zig) => {
+                    let _ = INSTALLED_PATH.set(zig);
+                    source = Some(installed_path);
+                }
+                None => later = true,
+            }
+        }
         let pin = PINNED_LLVM.get().copied();
         let pinned = |pin: &str| crate::clang_search::clang_of_version(pin);
         let ask = |zig: &Path| ask_zig(zig, memo(), probe_limit());
-        let pick = pick_with(explicit, source, pin, &pinned, &ask);
-        if let Pick::Search { why: Some(why) } = &pick {
+        let pick = pick_with(explicit, source, later, pin, &pinned, &ask);
+        if let (Pick::Search { why: Some(why) }, false) = (&pick, diagnosing) {
             let using = crate::clang_search::describe_search_choice()
                 .unwrap_or_else(|| "no system clang either".into());
             eprintln!("warning: {why}; compiling with {using}");
@@ -135,12 +172,13 @@ pub(crate) fn pick() -> &'static Pick {
     })
 }
 
-/// [`pick`], with `explicit` saying `$VELT_CLANG` is set, `source` the registered zig, `pin` the
-/// registered LLVM version, `pinned` finding a system clang of a version, and `ask` asking a zig
-/// what it is.
+/// [`pick`], with `explicit` saying `$VELT_CLANG` is set, `source` the registered zig, `later`
+/// that zig isn't installed and isn't to be downloaded now (`velt doctor`), `pin` the registered
+/// LLVM version, `pinned` finding a system clang of a version, and `ask` asking a zig what it is.
 pub(crate) fn pick_with(
     explicit: bool,
     source: Option<ZigSource>,
+    later: bool,
     pin: Option<&str>,
     pinned: &dyn Fn(&str) -> Option<PinnedClang>,
     ask: &dyn Fn(&Path) -> ZigAnswer,
@@ -151,6 +189,9 @@ pub(crate) fn pick_with(
     };
     if let Some(found) = pin.and_then(pinned) {
         return Pick::Pinned(found);
+    }
+    if later {
+        return Pick::ZigLater;
     }
     let cannot = |e: &str| Pick::Search {
         why: Some(format!(
@@ -189,12 +230,13 @@ pub(crate) fn zig_banner(version: &str, clang: &str) -> String {
     )
 }
 
-/// What `zig` and its clang say they are, kept in `memo` as long as the file is the same: a build
-/// would otherwise start zig twice before compiling anything.
+/// What `zig` and its clang say they are, once its clang compiled for this machine, kept in `memo`
+/// as long as the file is the same: a build would otherwise start zig three times before
+/// compiling anything.
 pub(crate) fn ask_zig(zig: &Path, memo: Option<&dyn CodeCache>, limit: Duration) -> ZigAnswer {
     let key = real_file(zig)
         .and_then(|file| file_key(&file, &[]))
-        .map(|k| [b"velt zig clang 1-".as_slice(), &k].concat());
+        .map(|k| [b"velt zig clang 2-".as_slice(), &k].concat());
     let key = key.as_ref().zip(memo);
     if let Some(kept) = key.and_then(|(k, m)| m.get(k)) {
         let kept = String::from_utf8_lossy(&kept);
@@ -225,6 +267,31 @@ pub(crate) fn ask_zig(zig: &Path, memo: Option<&dyn CodeCache>, limit: Duration)
         }
     };
     let answer = ask(&["version"]).and_then(|v| Ok((v, ask(&["clang", "--version"])?)));
+    // Compiling for this machine, as the system candidates are asked: a damaged install can
+    // answer `--version` and fail every compile, and then a system clang is better than an error.
+    let answer = answer.and_then(|answered| {
+        let mut cmd = Command::new(zig);
+        cmd.arg("clang");
+        let target = format!("--target={}", velt_codegen_cl::host_triple());
+        let args = [
+            "-c",
+            "-x",
+            "ir",
+            "-Wno-override-module",
+            &target,
+            "-",
+            "-o",
+            "-",
+        ];
+        match try_compile_with(cmd, &args, limit) {
+            Ok(()) => Ok(answered),
+            Err(f) => Err(format!(
+                "`{} clang` can't compile for this machine: {}",
+                zig.display(),
+                f.into_text()
+            )),
+        }
+    });
     match answer {
         Ok((version, clang)) => {
             let version = version.trim().to_string();

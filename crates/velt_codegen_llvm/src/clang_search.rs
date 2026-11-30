@@ -64,7 +64,7 @@ pub(crate) fn clang() -> Option<Clang> {
             path: z.zig.clone(),
             zig: true,
         }),
-        Pick::Search { .. } => search_result().found.as_ref().map(|f| Clang {
+        Pick::Search { .. } | Pick::ZigLater => search_result().found.as_ref().map(|f| Clang {
             path: f.path.clone(),
             zig: false,
         }),
@@ -78,7 +78,9 @@ pub fn clang_version() -> Option<String> {
     match pick() {
         Pick::Pinned(p) => Some(p.banner.clone()),
         Pick::Zig(z) => Some(z.banner.clone()),
-        Pick::Search { .. } => search_result().found.as_ref().map(|f| f.banner.clone()),
+        Pick::Search { .. } | Pick::ZigLater => {
+            search_result().found.as_ref().map(|f| f.banner.clone())
+        }
     }
 }
 
@@ -100,7 +102,7 @@ pub(crate) fn forget_clang() {
     match pick() {
         Pick::Zig(_) => return,
         Pick::Pinned(p) => return crate::clang_probe::forget(&p.path, &p.banner),
-        Pick::Search { .. } => {}
+        Pick::Search { .. } | Pick::ZigLater => {}
     }
     if let Some(found) = &search_result().found {
         crate::clang_probe::forget(&found.path, &found.banner);
@@ -113,6 +115,15 @@ pub fn describe_clang() -> Option<String> {
         Pick::Pinned(p) => Some(p.describe()),
         Pick::Zig(z) => Some(z.describe()),
         Pick::Search { why: None } => search_result().describe(),
+        Pick::ZigLater => {
+            let zig =
+                "release builds compile with the pinned zig's clang, downloaded by the first \
+                       release build";
+            Some(match search_result().describe() {
+                Some(search) => format!("{zig}; until then {search}"),
+                None => zig.to_string(),
+            })
+        }
         Pick::Search { why: Some(why) } => {
             let search = search_result().describe();
             Some(search.map_or_else(|| why.clone(), |s| format!("{s}; {why}")))
@@ -200,7 +211,8 @@ pub(crate) fn of_version(
 /// Whether the clang kept is one no clang found compiles with here: the first of them, in case the
 /// build names a target it can do.
 pub fn no_clang_compiles() -> bool {
-    matches!(pick(), Pick::Search { .. }) && search_result().why == Why::NoneCompiles
+    matches!(pick(), Pick::Search { .. } | Pick::ZigLater)
+        && search_result().why == Why::NoneCompiles
 }
 
 /// A candidate that can be used.

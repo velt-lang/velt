@@ -61,7 +61,14 @@ fn pinned_here(pin: &str) -> Option<PinnedClang> {
 /// A system clang of exactly the pinned version compiles: zig is neither had nor asked.
 #[test]
 fn a_system_clang_of_the_pinned_version_is_used() {
-    let pick = pick_with(false, Some(never_asked), PIN, &pinned_here, &not_asked);
+    let pick = pick_with(
+        false,
+        Some(never_asked),
+        false,
+        PIN,
+        &pinned_here,
+        &not_asked,
+    );
     let Pick::Pinned(found) = pick else {
         panic!("{pick:?}")
     };
@@ -75,6 +82,7 @@ fn a_system_clang_of_the_pinned_version_is_used() {
     let pick = pick_with(
         false,
         Some(zig_here),
+        false,
         PIN,
         &none_pinned,
         &answers("clang version 22.1.8"),
@@ -166,6 +174,7 @@ fn zig_clang_is_the_default() {
     let pick = pick_with(
         false,
         Some(zig_here),
+        false,
         PIN,
         &none_pinned,
         &answers("clang version 22.1.8\n"),
@@ -184,7 +193,14 @@ fn zig_clang_is_the_default() {
 /// `$VELT_CLANG` is final: zig is neither had nor asked, and nothing is said.
 #[test]
 fn velt_clang_overrides_zig() {
-    let pick = pick_with(true, Some(never_asked), PIN, &pinned_here, &not_asked);
+    let pick = pick_with(
+        true,
+        Some(never_asked),
+        false,
+        PIN,
+        &pinned_here,
+        &not_asked,
+    );
     assert_eq!(pick, Pick::Search { why: None });
 }
 
@@ -192,7 +208,7 @@ fn velt_clang_overrides_zig() {
 #[test]
 fn no_registered_zig_is_the_search() {
     assert_eq!(
-        pick_with(false, None, PIN, &pinned_here, &not_asked),
+        pick_with(false, None, false, PIN, &pinned_here, &not_asked),
         Pick::Search { why: None }
     );
 }
@@ -202,7 +218,7 @@ fn no_registered_zig_is_the_search() {
 #[test]
 fn zig_failing_falls_back_to_the_search() {
     let Pick::Search { why: Some(why) } =
-        pick_with(false, Some(offline), PIN, &none_pinned, &not_asked)
+        pick_with(false, Some(offline), false, PIN, &none_pinned, &not_asked)
     else {
         panic!("not a fallback")
     };
@@ -210,7 +226,7 @@ fn zig_failing_falls_back_to_the_search() {
     assert!(!why.contains('\n') && !why.contains("second line"), "{why}");
     let failed = |_: &Path| ZigAnswer::Failed("`zig clang --version` took too long".into());
     let Pick::Search { why: Some(why) } =
-        pick_with(false, Some(zig_here), PIN, &none_pinned, &failed)
+        pick_with(false, Some(zig_here), false, PIN, &none_pinned, &failed)
     else {
         panic!("not a fallback")
     };
@@ -218,6 +234,7 @@ fn zig_failing_falls_back_to_the_search() {
     let old = pick_with(
         false,
         Some(zig_here),
+        false,
         PIN,
         &none_pinned,
         &answers("clang version 14.0.6"),
@@ -254,25 +271,38 @@ fn the_object_key_names_the_clang() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// What zig answers is kept as long as the file: the next build doesn't start it.
+/// A zig script in a directory of its own (`name`) that logs each start to `log` and answers as zig
+/// 0.17.1 with clang 22.1.8; its compiles succeed if `compiles`, else fail as a damaged install's.
 #[cfg(unix)]
-#[test]
-fn zig_answers_are_kept() {
-    let dir = std::env::temp_dir().join(format!("velt-zig-ask-{}", std::process::id()));
+fn fake_zig(name: &str, compiles: bool) -> (PathBuf, PathBuf, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("velt-zig-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let zig = dir.join("zig");
-    let log = dir.join("log");
+    let (zig, log) = (dir.join("zig"), dir.join("log"));
+    let compile = if compiles {
+        "cat >/dev/null; exit 0"
+    } else {
+        "echo 'error: unable to load libLLVM' >&2; exit 1"
+    };
     let body = format!(
         "#!/bin/sh\necho \"$*\" >> '{}'\nif [ \"$1\" = version ]; then echo 0.17.1; exit 0; fi\n\
          if [ \"$1 $2\" = 'clang --version' ]; then echo 'clang version 22.1.8'; \
-         echo 'Target: x'; exit 0; fi\nexit 1\n",
+         echo 'Target: x'; exit 0; fi\nif [ \"$1 $2\" = 'clang -c' ]; then {compile}; fi\nexit 1\n",
         log.display()
     );
     std::fs::write(&zig, body).unwrap();
     let mut perms = std::fs::metadata(&zig).unwrap().permissions();
     std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
     std::fs::set_permissions(&zig, perms).unwrap();
+    (dir, zig, log)
+}
+
+/// What zig answers, once its clang compiled for this machine, is kept as long as the file: the
+/// next build doesn't start it.
+#[cfg(unix)]
+#[test]
+fn zig_answers_are_kept() {
+    let (dir, zig, log) = fake_zig("ask", true);
     let memo = Memo::default();
     let limit = Duration::from_secs(600);
     let starts = || std::fs::read_to_string(&log).map_or(0, |t| t.lines().count());
@@ -286,9 +316,60 @@ fn zig_answers_are_kept() {
             }
             ZigAnswer::Failed(e) => panic!("{e}"),
         }
-        assert_eq!(starts(), 2, "zig version, zig clang --version: once");
+        assert_eq!(
+            starts(),
+            3,
+            "zig version, zig clang --version, a test compile: once"
+        );
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A damaged zig, which answers `--version` but compiles nothing, is not zig's clang: the build
+/// falls back to the system search, and it is asked again next time (nothing kept).
+#[cfg(unix)]
+#[test]
+fn a_zig_that_compiles_nothing_falls_back() {
+    let (dir, zig, log) = fake_zig("damaged", false);
+    let memo = Memo::default();
+    let answer = ask_zig(&zig, Some(&memo), Duration::from_secs(600));
+    let ZigAnswer::Failed(why) = answer else {
+        panic!("{answer:?}")
+    };
+    assert!(
+        why.contains("can't compile for this machine") && why.contains("libLLVM"),
+        "{why}"
+    );
+    ask_zig(&zig, Some(&memo), Duration::from_secs(600));
+    let starts = std::fs::read_to_string(&log).map_or(0, |t| t.lines().count());
+    assert_eq!(starts, 6, "asked again");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `velt doctor` with no zig installed downloads nothing: zig's clang is what the first release
+/// build gets, unless a system clang of the pinned version is there.
+#[test]
+fn doctor_without_zig_downloads_nothing() {
+    let pick = pick_with(
+        false,
+        Some(never_asked),
+        true,
+        PIN,
+        &none_pinned,
+        &not_asked,
+    );
+    assert_eq!(pick, Pick::ZigLater);
+    let pick = pick_with(
+        false,
+        Some(never_asked),
+        true,
+        PIN,
+        &pinned_here,
+        &not_asked,
+    );
+    assert!(matches!(pick, Pick::Pinned(_)), "{pick:?}");
+    let pick = pick_with(true, Some(never_asked), true, PIN, &pinned_here, &not_asked);
+    assert_eq!(pick, Pick::Search { why: None });
 }
 
 /// The pinned zig's clang is LLVM 19 or newer (#4195: else the pin moves first). Runs where

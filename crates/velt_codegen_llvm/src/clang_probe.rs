@@ -67,9 +67,17 @@ pub(crate) fn probe_limit() -> Duration {
 static ASKS_EVERY_CLANG: AtomicBool = AtomicBool::new(false);
 
 /// Ask every candidate in this process's search, even one that hung lately, and take back what is
-/// known of one that answers now, for later builds too. Before the first search.
+/// known of one that answers now, for later builds too; and download nothing: the pinned zig is
+/// used if installed, else described as what the first release build downloads (`velt doctor`).
+/// Before the first search.
 pub fn ask_every_clang() {
     ASKS_EVERY_CLANG.store(true, Ordering::Relaxed);
+}
+
+/// Whether this is `velt doctor`'s process ([`ask_every_clang`]), which also downloads nothing
+/// (`clang_zig`).
+pub(crate) fn asks_every_clang() -> bool {
+    ASKS_EVERY_CLANG.load(Ordering::Relaxed)
 }
 
 /// What a build's search needs to pay for a candidate that hangs only once in a while.

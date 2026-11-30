@@ -351,3 +351,113 @@ fn zig_clang_is_the_default_and_keys_its_objects() {
     assert!(o.status.success(), "{}", text(&o.stderr));
     assert_eq!(compiles(&zig_log), 0, "zig's objects were served");
 }
+
+/// Whether `listener` has a connection waiting (taking it): connections are counted from the
+/// backlog, so nothing waits on timing.
+fn connected(listener: &std::net::TcpListener) -> bool {
+    listener.set_nonblocking(true).unwrap();
+    let got = listener.accept().is_ok();
+    listener.set_nonblocking(false).unwrap();
+    got
+}
+
+/// A proxy that accepts and never answers: the first release build gives up on the download by
+/// its limit for silence and falls back; the next one doesn't connect at all, saying so in its one
+/// warning; `velt doctor` downloads nothing, says the download failed and takes the failure back,
+/// so the build after it tries again.
+#[test]
+fn a_silent_network_costs_one_build_not_every_build() {
+    if system_clang().is_none() {
+        return;
+    }
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    if pinned_clang_here(dir) {
+        return;
+    }
+    hello(dir);
+    let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", proxy.local_addr().unwrap());
+    let home = dir.join("home");
+    let run = |args: &[&str]| {
+        runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let mut cmd: Command = no_window::command(env!("CARGO_BIN_EXE_velt"));
+        cmd.args(args)
+            .current_dir(dir)
+            .env("VELT_HOME", &home)
+            .env("VELT_BUILD_CACHE", dir.join("cache"))
+            .env("VELT_BUILD_STAMP", "off")
+            .env("HTTPS_PROXY", &url)
+            .env("https_proxy", &url)
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
+            .env_remove("VELT_ZIG")
+            .env_remove("VELT_CLANG")
+            .env_remove("VELT_RT_LINK")
+            .env_remove("VELT_STD_OBJECT");
+        cmd.output().unwrap()
+    };
+    let o = run(&RELEASE_BUILD);
+    let err = text(&o.stderr);
+    assert!(o.status.success(), "{err}");
+    assert!(
+        connected(&proxy),
+        "the first build tried the download: {err}"
+    );
+    assert_eq!(err.matches(FALLBACK).count(), 1, "{err}");
+    let o = run(&RELEASE_BUILD);
+    let err = text(&o.stderr);
+    assert!(o.status.success(), "{err}");
+    assert!(!connected(&proxy), "the second build connected: {err}");
+    assert_eq!(err.matches(FALLBACK).count(), 1, "{err}");
+    assert!(err.contains("could not be downloaded"), "{err}");
+    assert!(!err.contains("Downloading zig"), "{err}");
+    let o = run(&["doctor"]);
+    let out = text(&o.stdout);
+    assert!(!connected(&proxy), "doctor downloaded: {out}");
+    assert!(
+        !text(&o.stderr).contains(FALLBACK),
+        "doctor repeats the warning: {}",
+        text(&o.stderr)
+    );
+    assert!(out.contains("the next release build tries again"), "{out}");
+    assert!(
+        out.contains("downloaded by the first release build"),
+        "{out}"
+    );
+    run(&RELEASE_BUILD);
+    assert!(connected(&proxy), "the build after doctor tries again");
+}
+
+/// A damaged zig, which answers its version and `--version` but compiles nothing, gets the test
+/// compile the system clangs get: release builds fall back to a system clang with the warning, and
+/// `velt doctor` says why in its clang line without repeating the warning.
+#[test]
+fn a_damaged_zig_falls_back_and_doctor_says_why() {
+    if system_clang().is_none() {
+        return;
+    }
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    if pinned_clang_here(dir) {
+        return;
+    }
+    hello(dir);
+    let zig = dir.join("zig");
+    let script = "#!/bin/sh\nif [ \"$1\" = version ]; then echo 0.17.1; exit 0; fi\n\
+                  if [ \"$1 $2\" = 'clang --version' ]; then echo 'clang version 22.1.8'; exit 0; fi\n\
+                  echo 'error: unable to load libLLVM' >&2; exit 1\n";
+    write_program(&zig, script);
+    let env = [("VELT_ZIG", zig.as_path())];
+    let o = velt(dir, &RELEASE_BUILD, &env);
+    let err = text(&o.stderr);
+    assert!(o.status.success(), "{err}");
+    let warning = err.lines().find(|l| l.starts_with(FALLBACK)).unwrap_or("");
+    assert!(warning.contains("can't compile for this machine"), "{err}");
+    runs_hello(dir);
+    let o = velt(dir, &["doctor"], &env);
+    assert!(!text(&o.stderr).contains(FALLBACK), "{}", text(&o.stderr));
+    let out = text(&o.stdout);
+    let clang = out.lines().find(|l| l.contains(" clang ")).unwrap_or("");
+    assert!(clang.contains("can't compile for this machine"), "{out}");
+}
