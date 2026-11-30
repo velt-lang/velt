@@ -7,38 +7,102 @@ use super::args::{as_arrow, deferred, Callable};
 use super::arrow_defaults::context_sensitive;
 use super::method_value::strip_parens;
 use crate::body::FnCx;
-use crate::hir::{TyId, TyKind};
+use crate::hir::{IntTy, TyId, TyKind};
 
 impl FnCx<'_, '_> {
-    /// The integer literals of `args` from 0 to 127 (no suffix) for a parameter naming a type
-    /// parameter still open in `slots` that a function argument without parameters names too
-    /// (`() => x * 2`): a literal is typed by the context (`0` is an `i64` where an `i64` is
-    /// expected), so it is checked after that function, and one returning another number type
-    /// (`computed(() => x * 2, 0)` with `x: i64`) fixes the type parameter for it. With a
-    /// `number` there it gives `number`, as before (#4096). Any other argument (a callback with
-    /// parameters, a class, another literal) is checked after the literal, as before.
-    /// Such a literal fits every number type, so this order never refuses what the other one
-    /// accepted; a larger, negative or fractional one (`300` for a `u8`) fixes the type
-    /// parameter first, as before.
-    fn late_literals(&self, c: &Callable, args: &[ast::Expr], slots: &[Option<TyId>]) -> Vec<bool> {
-        let names = |s: &Self, i: usize| {
-            let mut out = vec![];
+    /// The integer literals of `args` (no suffix) checked after a function argument that gives
+    /// their type parameter an `i64` or `u64` (#4096): `computed(() => x * 2, 0)` with `x: i64`
+    /// fixes `T = i64`, and the literal is typed by it, as in `const z: i64 = 0`. Checked first,
+    /// the literal fixed `T = number`, which an `i64` doesn't convert to implicitly, so the call
+    /// was refused.
+    ///
+    /// Only where nothing else can change: the literal's parameter names a type parameter still
+    /// open in `slots`; the other argument is an arrow without parameters whose body is an
+    /// expression, for a parameter `() => T` or `() => T | null` (`T` its result, not in its
+    /// parameters or an array of it); its body is an `i64` or a `u64` (`peek_int`, read from
+    /// the types of what it names, without checking it), and the literal fits that type. Every type that converts to `number`
+    /// implicitly (`u8`, `i32`, `f32`) keeps the old order, which gives `number`.
+    fn late_literals(
+        &mut self,
+        c: &Callable,
+        args: &[ast::Expr],
+        slots: &[Option<TyId>],
+    ) -> Vec<bool> {
+        let mut out = vec![false; args.len()];
+        for i in 0..args.len() {
+            let Some(value) = int_literal(&args[i]) else {
+                continue;
+            };
+            let mut named = vec![];
             if let Some(p) = c.params.get(i) {
-                crate::types::collect_params(&s.cx.ty, p.ty, &mut out);
+                crate::types::collect_params(&self.cx.ty, p.ty, &mut named);
             }
-            out
+            for &k in named
+                .iter()
+                .filter(|&&k| slots.get(k as usize) == Some(&None))
+            {
+                for j in (0..args.len()).filter(|&j| j != i) {
+                    let Some(body) = result_arrow_body(&args[j]) else {
+                        continue;
+                    };
+                    if !c.params.get(j).is_some_and(|p| self.returns_param(p.ty, k)) {
+                        continue;
+                    }
+                    let fits = match self.peek_int(body) {
+                        Some(IntTy::I64) => value <= i64::MAX as u128,
+                        Some(IntTy::U64) => value <= u64::MAX as u128,
+                        _ => false,
+                    };
+                    if fits {
+                        out[i] = true;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The `i64` or `u64` that expression `e` is, read without checking `e` as a whole (a trial
+    /// copies the function's whole frame, so one per call grows with the function): a variable
+    /// or a path of fields (`count.value`, `peek_ty`), and `+`, `-`, `*`, `%` and unary `-` of
+    /// those and integer literals. Anything else is `None`, and the call keeps the old order.
+    fn peek_int(&mut self, e: &ast::Expr) -> Option<IntTy> {
+        use ast::{BinaryOp as B, ExprKind as X};
+        match &strip_parens(e).kind {
+            X::Binary {
+                op: B::Add | B::Sub | B::Mul | B::Rem,
+                lhs,
+                rhs,
+            } => match (self.peek_int(lhs), self.peek_int(rhs)) {
+                (Some(a), Some(b)) if a == b => Some(a),
+                (Some(a), None) if int_literal(rhs).is_some() => Some(a),
+                (None, Some(b)) if int_literal(lhs).is_some() => Some(b),
+                _ => None,
+            },
+            X::Unary {
+                op: ast::UnaryOp::Neg,
+                expr,
+            } => self.peek_int(expr),
+            _ => {
+                let t = self.peek_ty(e)?;
+                match self.cx.ty.kind(t) {
+                    TyKind::Int(t @ (IntTy::I64 | IntTy::U64)) => Some(*t),
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    /// Is `t` `() => T` or `() => T | null` for type parameter `k`?
+    fn returns_param(&self, t: TyId, k: u32) -> bool {
+        let TyKind::FnPtr { params, ret, .. } = self.cx.ty.kind(t) else {
+            return false;
         };
-        (0..args.len())
-            .map(|i| {
-                small_int_literal(&args[i])
-                    && names(self, i).iter().any(|&k| {
-                        slots.get(k as usize) == Some(&None)
-                            && (0..args.len()).any(|j| {
-                                j != i && no_param_arrow(&args[j]) && names(self, j).contains(&k)
-                            })
-                    })
-            })
-            .collect()
+        let ret = match self.cx.ty.kind(*ret) {
+            TyKind::Option(x, _) => *x,
+            _ => *ret,
+        };
+        params.is_empty() && matches!(self.cx.ty.kind(ret), TyKind::Param(p) if *p == k)
     }
 
     /// The indexes of `args` in the order they are checked, with `slots` the type arguments
@@ -231,23 +295,26 @@ fn nothing_lit(e: &ast::Expr) -> Option<&ast::Lit> {
     }
 }
 
-/// An arrow function without parameters (`() => x * 2`), whose result is only known by
-/// checking its body.
-fn no_param_arrow(e: &ast::Expr) -> bool {
-    matches!(
-        as_arrow(e).map(|a| &a.kind),
-        Some(ast::ExprKind::Arrow { params, .. }) if params.is_empty()
-    )
+/// The body of an arrow function without parameters whose body is an expression (`() => x * 2`),
+/// which gives its result.
+fn result_arrow_body(e: &ast::Expr) -> Option<&ast::Expr> {
+    match as_arrow(e).map(|a| &a.kind) {
+        Some(ast::ExprKind::Arrow {
+            params,
+            body: ast::ArrowBody::Expr(b),
+            ..
+        }) if params.is_empty() => Some(b),
+        _ => None,
+    }
 }
 
-/// An integer literal from 0 to 127 without a type suffix, whose type the context gives and
-/// which every number type holds (`i8` to `f64`).
-fn small_int_literal(e: &ast::Expr) -> bool {
-    matches!(
-        &strip_parens(e).kind,
+/// An integer literal without a type suffix: its value, which the context types.
+fn int_literal(e: &ast::Expr) -> Option<u128> {
+    match &strip_parens(e).kind {
         ast::ExprKind::Lit(ast::Lit::Int {
-            value: 0..=127,
-            suffix: None
-        })
-    )
+            value,
+            suffix: None,
+        }) => Some(*value),
+        _ => None,
+    }
 }
