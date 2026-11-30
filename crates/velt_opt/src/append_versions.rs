@@ -1,5 +1,6 @@
 //! A loop whose array writes may append runs as two copies: the original, where an append
-//! leaves for the copy, and the copy, which keeps the appends.
+//! leaves for the copy, and the copy, which keeps the appends; or, where `invariant_reads` can
+//! deal with them, it keeps its appends as a detour that returns into the loop.
 //!
 //! A write at an index of an array (`xs[i] = v`) appends where `i` is the array's length
 //! (lowering's `assign_at_length`): a call of a `_Garray_append_*` function on that rare path.
@@ -17,6 +18,20 @@
 //! The copied loop leaves through the original exits: an outer loop's next iteration runs the
 //! original inner loop again.
 //!
+//! Where all of an iteration up to the append writes no memory, calls nothing and sets no local
+//! the head needs (a value the loop carries), the append jumps to the copy's head instead
+//! ([`restarts_iteration`]): the copy runs that iteration again from its start, so the original
+//! loop's exits keep only what the head needs live (in a shift loop `a[i] = a[i - 1]`, keeping
+//! the rest of the iteration's values alive cost LLVM a worse induction variable).
+//!
+//! **A detour instead of a copy.** A loop `invariant_reads` takes its reads out of with the
+//! appends in (it writes nothing but elements, calls nothing but appends, and tests only
+//! counters: `invariant_reads::keeps_appends`) keeps its appends where they are: that pass reads
+//! the header and field values again after each append, the only thing an append changes for
+//! it, and the loop goes on in the same code. Copying it would keep the copy's values alive on
+//! every exit of the loop for nothing. Only loops of at most [`MAX_COPY_LOOP`] blocks are copied
+//! anyway, where the call and the reads after it would weigh on every iteration.
+//!
 //! An append outside every loop is left as it is: copying what it reaches would copy most of the
 //! function, for code that runs once.
 //!
@@ -28,6 +43,11 @@ use velt_vir::vir::{BlockId, Callee, Function, Local, Operand, Place, Rvalue, St
 use crate::invariant_reads::{natural_loops, Loop};
 use crate::map_probe::region::{predecessors, Dominators};
 use crate::visit::{stmt_places, successors, successors_mut, term_places};
+
+/// The largest loop (in blocks) that is copied rather than kept as a detour, where both may
+/// be: in a loop this small (a copy or shift loop, `a[i] = a[i - 1]`), the detour's call and
+/// the reads after it weigh on every iteration as LLVM compiles it.
+pub(crate) const MAX_COPY_LOOP: usize = 8;
 
 /// The most statements and terminators copied into a function smaller than this.
 pub(crate) const MAX_COPIED: usize = 2000;
@@ -168,7 +188,11 @@ fn calls_append(appends: &[bool], term: &Terminator) -> bool {
 }
 
 /// Copy the loops around the appends of `func` (module doc); whether anything changed.
-pub(crate) fn run(appends: &[bool], func: &mut Function) -> bool {
+pub(crate) fn run(
+    appends: &[bool],
+    (aggs, kinds): (&[velt_vir::vir::AggLayout], &crate::invariant_reads::Kinds),
+    func: &mut Function,
+) -> bool {
     let n = func.blocks.len();
     let sites: Vec<usize> = (0..n)
         .filter(|&b| calls_append(appends, &func.blocks[b].term))
@@ -181,6 +205,12 @@ pub(crate) fn run(appends: &[bool], func: &mut Function) -> bool {
     let Some(loops) = natural_loops(func, &preds, &doms) else {
         return false;
     };
+    // The loops that keep their appends as a detour (module doc): `invariant_reads` takes
+    // their reads out with the appends in, and they are larger than a copy loop.
+    let detours = crate::invariant_reads::keeps_appends(aggs, kinds, func, &loops);
+    let keeps: Vec<bool> = (detours.into_iter().zip(&loops))
+        .map(|(d, l)| d && l.size > MAX_COPY_LOOP)
+        .collect();
     let weight = |body: &[bool]| -> usize {
         (0..n)
             .filter(|&b| body[b])
@@ -193,7 +223,7 @@ pub(crate) fn run(appends: &[bool], func: &mut Function) -> bool {
         let inner = (loops.iter().enumerate())
             .filter(|(_, l)| l.body[s])
             .min_by_key(|(_, l)| l.size);
-        if let Some((i, _)) = inner {
+        if let Some((i, _)) = inner.filter(|(i, _)| !keeps[*i]) {
             match by_loop.iter_mut().find(|(l, _)| *l == i) {
                 Some((_, v)) => v.push(s),
                 None => by_loop.push((i, vec![s])),
@@ -203,12 +233,24 @@ pub(crate) fn run(appends: &[bool], func: &mut Function) -> bool {
     by_loop.sort_by_key(|(l, _)| loops[*l].size);
     let mut budget = MAX_COPIED.max(weight(&vec![true; n]));
     let mut plans: Vec<(&Loop, Vec<bool>, Vec<usize>)> = vec![];
+    let mut restarts: Vec<usize> = vec![];
     for (l, sites) in by_loop {
         let lp = &loops[l];
-        let after = rest(func, lp, &sites);
+        // The appends that start their iteration over in the copy; all of them or none.
+        let again: Vec<usize> = match sites.iter().all(|&s| restarts_iteration(func, lp, s)) {
+            true => sites.clone(),
+            false => vec![],
+        };
+        let on: Vec<usize> = sites
+            .iter()
+            .copied()
+            .filter(|s| !again.contains(s))
+            .collect();
+        let after = rest(func, lp, &on);
         let cost = weight(&lp.body) + weight(&after);
         if cost <= budget {
             budget -= cost;
+            restarts.extend(&again);
             plans.push((lp, after, sites));
         }
     }
@@ -222,8 +264,11 @@ pub(crate) fn run(appends: &[bool], func: &mut Function) -> bool {
         let head = BlockId(whole[lp.head].expect("ICE: a loop's head is in its copy"));
         let tail = copy_region(func, n, after, &|i| (i == lp.head).then_some(head));
         for &s in sites {
-            let twin = tail[s].expect("ICE: an append is in the rest of its iteration");
-            twins.push((s, BlockId(twin)));
+            let twin = match restarts.contains(&s) {
+                true => head,
+                false => BlockId(tail[s].expect("ICE: an append is in the rest of its iteration")),
+            };
+            twins.push((s, twin));
         }
     }
     for (s, twin) in twins {
@@ -236,6 +281,103 @@ pub(crate) fn run(appends: &[bool], func: &mut Function) -> bool {
         }
     }
     true
+}
+
+/// Whether the iteration of `lp` up to the append in block `site` can run again from the head:
+/// on every way there from the head, nothing writes memory or calls anything, and no local
+/// assigned is live at the head (a value the loop carries). The copy then starts the iteration
+/// over at its head, with only what the head needs live, instead of going on from the append.
+fn restarts_iteration(func: &Function, lp: &Loop, site: usize) -> bool {
+    let n = lp.body.len();
+    // The blocks on a way from the head to `site` that does not pass the head again.
+    let mut from = vec![false; n];
+    let mut work = vec![lp.head];
+    while let Some(b) = work.pop() {
+        if b < n && lp.body[b] && !std::mem::replace(&mut from[b], true) && b != site {
+            for t in successors(&func.blocks[b].term) {
+                if t.0 as usize != lp.head {
+                    work.push(t.0 as usize);
+                }
+            }
+        }
+    }
+    let preds = predecessors(func);
+    let mut to = vec![false; n];
+    let mut work = vec![site];
+    while let Some(b) = work.pop() {
+        if b < n && from[b] && !std::mem::replace(&mut to[b], true) && b != lp.head {
+            work.extend(preds[b].iter().copied());
+        }
+    }
+    let prefix: Vec<usize> = (0..n).filter(|&b| to[b] && b != site).collect();
+    let mut assigned: Vec<Local> = vec![];
+    for &b in &prefix {
+        let block = &func.blocks[b];
+        for st in &block.stmts {
+            match st {
+                Stmt::Assign(d, _) if d.proj.is_empty() => assigned.push(d.local),
+                Stmt::Nop => {}
+                _ => return false,
+            }
+        }
+        if !matches!(block.term, Terminator::Goto(_) | Terminator::Branch { .. }) {
+            return false;
+        }
+    }
+    let usage = crate::locals::Usage::of(func);
+    !assigned
+        .iter()
+        .any(|&l| usage.get(l).address_taken || live_at(func, lp.head, l))
+}
+
+/// Whether local `l` may be read, starting at block `head`, before it is assigned whole.
+fn live_at(func: &Function, head: usize, l: Local) -> bool {
+    let n = func.blocks.len();
+    let mut seen = vec![false; n];
+    let mut work = vec![head];
+    while let Some(b) = work.pop() {
+        if b >= n || std::mem::replace(&mut seen[b], true) {
+            continue;
+        }
+        let block = &func.blocks[b];
+        let mut killed = false;
+        for st in &block.stmts {
+            let (mut read, mut write) = (false, false);
+            stmt_places(st, &mut |p, u| {
+                if p.local == l {
+                    match u {
+                        crate::visit::PlaceUse::Write if p.proj.is_empty() => write = true,
+                        _ => read = true,
+                    }
+                }
+            });
+            if read {
+                return true;
+            }
+            if write {
+                killed = true;
+                break;
+            }
+        }
+        if killed {
+            continue;
+        }
+        let mut read = false;
+        term_places(&block.term, &mut |p, u| {
+            read |=
+                p.local == l && !matches!(u, crate::visit::PlaceUse::Write if p.proj.is_empty());
+        });
+        if read {
+            return true;
+        }
+        if let Terminator::Call { dest: Some(d), .. } = &block.term {
+            if d.local == l && d.proj.is_empty() {
+                continue;
+            }
+        }
+        work.extend(successors(&block.term).iter().map(|t| t.0 as usize));
+    }
+    false
 }
 
 /// The rest of an iteration of `lp` after its appends in the blocks `sites`: the blocks of the
