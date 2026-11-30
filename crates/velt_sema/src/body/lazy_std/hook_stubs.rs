@@ -224,6 +224,26 @@ pub(super) fn declared_lowered(cx: &mut Ctx, h: &velt_common::std_hooks::Hook) -
     declared(cx, index, 0).is_some()
 }
 
+/// On WebAssembly, where the build links the executor's prebuilt object (velt_common
+/// `std_hooks/prebuilt.rs` `EXECUTOR`): every hook lowering may call of it declared as its entry
+/// point ([`declared_lowered`]), and no executor module loaded; else false.
+pub(super) fn executor_declared(cx: &mut Ctx) -> bool {
+    if !cx.wasm32 {
+        return false;
+    }
+    use velt_common::std_hooks::prebuilt::{of_object, EXECUTOR, HOST_MODULES};
+    let hooks: Vec<_> = (of_object(EXECUTOR, true, true).map(|(_, h)| h))
+        .filter(|h| h.lowered)
+        .collect();
+    // A JS host's turns (`HOST_MODULES`), lowered on a JS host alone, are excused elsewhere.
+    let mut all = true;
+    for h in hooks {
+        let excused = !cx.js_host && HOST_MODULES.contains(&h.module_entry);
+        all &= declared_lowered(cx, h) || excused;
+    }
+    all
+}
+
 /// The stub's signature: the table's, with its passing modes fixed.
 fn stub_info<'m>(cx: &mut Ctx<'m>, index: usize, sig: &FnSig, module: usize) -> Option<FnInfo<'m>> {
     let mut params = Vec::with_capacity(sig.params.len());
