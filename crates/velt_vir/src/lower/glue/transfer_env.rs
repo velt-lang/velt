@@ -280,7 +280,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // Also a function value the reader made that it captured (`b = () => a()`, with `a`
         // capturing the caller's `v`): it goes on as itself too, and what its env holds of the
         // caller's is counted the same way, once (#3126).
-        let uncounted: Vec<(u32, TyId)> = (caps.iter())
+        let uncounted: Vec<(u32, TyId, bool)> = (caps.iter())
             .filter(|&&(field, mode, ty)| {
                 mode == PassMode::Owned
                     && lw.cx.reaches_lock_set(ty)
@@ -289,7 +289,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                         false => lw.fn_value_type(ty),
                     }
             })
-            .map(|&(field, _, ty)| (field, ty))
+            .map(|&(field, _, ty)| (field, ty, callers.contains(&field)))
             .collect();
         if !uncounted.is_empty() {
             // Once per env in these reads: a second closure kept with it (`fs.push(() => take())`
@@ -306,8 +306,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let (done, first) = (lw.new_block(), lw.new_block());
             lw.branch(seen, done, first);
             lw.switch_to(first);
-            for (field, ty) in uncounted {
-                lw.transfer_in_place(proj(&base, Proj::Field(field)), ty);
+            for (field, ty, callers) in uncounted {
+                let slot = proj(&base, Proj::Field(field));
+                match callers {
+                    true => lw.keep_callers_capture(slot, ty),
+                    false => lw.transfer_in_place(slot, ty),
+                }
             }
             lw.goto(done);
             lw.switch_to(done);
@@ -351,6 +355,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let shares = lw.callers_own_type(ty) || !lw.cx.reaches_lock_set(ty);
             match callers.contains(&field) && shares {
                 true => lw.unless_kept(|lw| lw.transfer_in_place(slot, ty)),
+                false if callers.contains(&field) => lw.kept_or_not(
+                    |lw| lw.keep_callers_capture(slot.clone(), ty),
+                    |lw| lw.transfer_in_place(slot.clone(), ty),
+                ),
                 false => lw.transfer_in_place(slot, ty),
             }
         }
@@ -440,6 +448,27 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.branch(kept, done, own);
         self.switch_to(own);
         f(self);
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// `kept` in a transfer that keeps (`xferKeeps`), else `other`.
+    fn kept_or_not(&mut self, kept: impl FnOnce(&mut Self), other: impl FnOnce(&mut Self)) {
+        let keeps = self.temp(Ty::U8);
+        self.xfer_keeps(Place::local(keeps));
+        let k = Rvalue::Binary(
+            BinOp::Ne,
+            Operand::Copy(Place::local(keeps)),
+            cint(0, Ty::U8),
+        );
+        let k = self.rvalue_temp(Ty::Bool, k);
+        let (yes, no, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(k, yes, no);
+        self.switch_to(yes);
+        kept(self);
+        self.goto(done);
+        self.switch_to(no);
+        other(self);
         self.goto(done);
         self.switch_to(done);
     }
