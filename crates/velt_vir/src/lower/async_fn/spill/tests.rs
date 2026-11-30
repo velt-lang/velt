@@ -521,3 +521,62 @@ fn the_lowest_free_offset_is_the_one_searching_again_after_each_bump_finds() {
         );
     }
 }
+
+/// A local the dispatch block assigns at every poll (a cached lookup, as sync.rs `rw_reader`'s)
+/// and that later code reads and writes again before a second suspension: on the semantic CFG it
+/// is not written yet at the first suspension, so a field of its own could share bytes with a
+/// local held there (an awaited child's state), which the dispatch block's write at the resume
+/// would overwrite. It needs no field: every poll sets it before any use.
+#[test]
+fn a_local_the_dispatch_block_sets_gets_no_field() {
+    // Locals: 0 state, 1 cx, 2 set at every poll, 3 held across the first suspension, 4 scratch.
+    let blocks = vec![
+        block(
+            vec![Stmt::Assign(local(2), Rvalue::Use(int(0, Ty::I64)))],
+            Terminator::Switch {
+                value: Operand::Copy(tag()),
+                cases: vec![(0, BlockId(1)), (1, BlockId(3)), (2, BlockId(5))],
+                default: BlockId(7),
+            },
+        ),
+        block(
+            vec![Stmt::Assign(local(3), Rvalue::Use(int(7, Ty::I64)))],
+            Terminator::Goto(BlockId(2)),
+        ),
+        block(
+            vec![Stmt::Assign(tag(), Rvalue::Use(int(1, Ty::U32)))],
+            Terminator::Return(int(0, Ty::U32)),
+        ),
+        // After the first resume: the held local is used, and the cached one read and set.
+        block(
+            vec![
+                Stmt::Assign(local(4), Rvalue::Use(copy(3))),
+                Stmt::Assign(local(2), Rvalue::Use(copy(2))),
+            ],
+            Terminator::Goto(BlockId(4)),
+        ),
+        block(
+            vec![Stmt::Assign(tag(), Rvalue::Use(int(2, Ty::U32)))],
+            Terminator::Return(int(0, Ty::U32)),
+        ),
+        block(
+            vec![],
+            Terminator::Call {
+                callee: Callee::Func(FuncId(0)),
+                args: vec![copy(2)],
+                dest: None,
+                next: BlockId(6),
+                unwind: None,
+            },
+        ),
+        block(
+            vec![Stmt::Assign(tag(), Rvalue::Use(int(DONE, Ty::U32)))],
+            Terminator::Return(int(0, Ty::U32)),
+        ),
+        block(vec![], Terminator::Unreachable),
+    ];
+    let f = func(5, blocks);
+    let (spilled, _) = super::analyse(&f, &[]);
+    assert!(spilled.get(3), "the held local is spilled");
+    assert!(!spilled.get(2), "the local set at every poll is not");
+}
