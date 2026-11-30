@@ -13,10 +13,11 @@
 //! another job's build: crates/xtask/src/golden_archive.rs) the runtime libraries are already
 //! built, and a missing tool fails the test instead of skipping it.
 //!
-//! The wasm32-wasip1 goldens are split into [`SHARDS`] test functions (every `SHARDS`-th file
-//! of the sorted list), so the test runner spreads them over its threads with everything else
-//! instead of one test running them all at the end.
+//! The wasm32-wasip1 goldens are split into [`SHARDS`] test functions (every `SHARDS`-th file of
+//! the sorted list), spread by the test runner over its threads with everything else, and link
+//! the executor's prebuilt object, which they fill first (`executor_object`).
 
+mod executor_object;
 mod no_window;
 mod wasm_tools;
 mod work_dir;
@@ -339,7 +340,7 @@ fn wasi_shard(shard: usize) {
         return;
     }
     let root = root();
-    build_runtime(&root, "wasm32-wasip1");
+    executor_object::ready(&root);
     let mut files = programs(&root, WASI_DIRS, UNSUPPORTED, None);
     let host_skip: &[&str] = if cfg!(windows) {
         WASI_STD_NOT_ON_WINDOWS_HOSTS
@@ -349,8 +350,7 @@ fn wasi_shard(shard: usize) {
     files.extend(programs(&root, &["std"], host_skip, Some(WASI_STD)));
     files.sort();
     let files = shard_of(&files, shard);
-    // A directory of this process's own: shards run at the same time, and a path that a
-    // crashed earlier run may still hold is never reused.
+    // This process's own: shards run at once, and a crashed run's path is never reused.
     let work = work_dir::work_dir(&root, "golden-work-wasi")
         .join(format!("shard{shard}-{}", std::process::id()));
     let failures = run_all(
