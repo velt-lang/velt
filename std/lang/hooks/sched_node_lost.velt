@@ -9,6 +9,7 @@
 // is given up the same way once all its promises are like that (sched_task_lost.velt).
 
 import { fnAddress, inline, noInline, stateDrop } from "velt/lang/intrinsics";
+import * as all from "./sched_all";
 import * as m from "./sched_mem";
 import * as mod from "./sched_module";
 import * as nd from "./sched_node";
@@ -217,6 +218,25 @@ export function ownerOnly(task: usize, n: usize, was: u32): u32 {
     lt.list(task, n);
   }
   return 0;
+}
+
+/**
+ * Is waker `w` a child record of a join (sched_all.velt, sched_race.velt) that task `task`
+ * awaits: its join's awaiter's waker is one of `task`'s (sched_wake.velt `taskOf`), or, before
+ * the join has an awaiter (its first pass, when it is made), `task` is the task this thread runs?
+ * A started promise of `task` the join waits on, which nothing else can wake, is then dead with
+ * the join (sched_all.velt `deadKids`).
+ */
+export function joinOf(w: usize, task: usize): bool {
+  if (m.ld(w) !== t.main() + t.E_ALL_VT) {
+    return false;
+  }
+  const a = m.load(m.ld(w + all.C_JOIN) + all.J_WAKER);
+  if (a !== 0) {
+    return wk.taskOf(a) === task;
+  }
+  const e = t.here();
+  return e !== 0 && m.ld(e + t.E_CURRENT) === task;
 }
 
 /**
