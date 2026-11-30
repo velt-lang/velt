@@ -1,0 +1,53 @@
+// Three levels of awaits, each reading or writing `RwLock`s around an `await catchPanic(...)` in
+// the middle one, run as 64 spawned tasks (#4146): the reader state each poll sets anew shared
+// bytes with `catchPanic`'s state in the middle level's, and a poll while `catchPanic` waited
+// overwrote it, which crashed the program.
+import { catchPanic } from "velt/task";
+
+class S {
+  n: i64 = 0;
+}
+
+async function leaf(st: shared<RwLock<S>>): Promise<i64> {
+  await yieldNow();
+  const v = st.read((s) => s.n);
+  await yieldNow();
+  st.write((s) => {
+    s.n = s.n + 1;
+  });
+  return v;
+}
+
+async function mid(st: shared<RwLock<S>>): Promise<i64> {
+  const loc = shared(new RwLock<S>(new S()));
+  let a: i64 = 0;
+  try {
+    a = await catchPanic(() => leaf(loc.clone()));
+  } catch (e) {
+  }
+  loc.write((s) => {
+    s.n = 10;
+  });
+  const b = await leaf(st.clone());
+  return a + b + loc.read((s) => s.n);
+}
+
+async function top(st: shared<RwLock<S>>): Promise<i64> {
+  const x = st.read((s) => s.n);
+  const y = await mid(st.clone());
+  const z = await mid(st.clone());
+  return st.read((s) => s.n) - x + y + z - y - z;
+}
+
+async function main() {
+  const st = shared(new RwLock<S>(new S()));
+  const ps: Promise<i64>[] = [];
+  for (let i = 0; i < 64; i++) {
+    ps.push(spawn(top(st.clone())));
+  }
+  let t: i64 = 0;
+  for (const p of ps) {
+    t = t + ((await p) > 0 ? 1 : 0);
+  }
+  console.log("tasks", t, "final", st.read((s) => s.n));
+}
