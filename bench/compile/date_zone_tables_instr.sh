@@ -6,11 +6,14 @@
 # programs that make a `Date` (one holding it as `any`). Build both trees' release `velt` and
 # release runtime library first (`cargo build --release -p veltc --bin velt`, `cargo build
 # --release -p velt_rt -p velt_rt_shared`). Linux only (valgrind); the linker is not counted.
+# `MODE=debug` measures `velt build` (a debug build of each program) instead.
 #
 #   bench/compile/date_zone_tables_instr.sh BASE_TREE BASE_VELT HEAD_TREE HEAD_VELT [WORK]
 set -uo pipefail
 bt=$(cd "$1" && pwd) bv=$2 ht=$(cd "$3" && pwd) hv=$4
 w=${5:-$(mktemp -d)}
+release=--release
+[ "${MODE:-release}" = debug ] && release=
 mkdir -p "$w"
 here=$(cd "$(dirname "$0")" && pwd)
 printf 'console.log("hello");\n' > "$w/hello.velt"
@@ -31,7 +34,7 @@ instr() { # <velt> <tree> <dir> <out> <args...>
   shift 4
   (cd "$d" && VELT_THREADS=1 VELT_BUILD_CACHE=off VELT_BUILD_STAMP=off VELT_STD="$t/std" \
     valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null \
-    "$v" build --release -o "$o" "$@" 2>&1 >/dev/null | sed -n 's/.*I *refs: *//p' | tr -d ,)
+    "$v" build $release -o "$o" "$@" 2>&1 >/dev/null | sed -n 's/.*I *refs: *//p' | tr -d ,)
 }
 row() { # <name> <dir> <args...>
   local n=$1 d=$2

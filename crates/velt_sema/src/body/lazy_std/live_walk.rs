@@ -56,6 +56,7 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
                 w,
                 d,
                 noted,
+                every: cx.lazy.jit,
                 skip: Default::default(),
             };
             crate::visit_ref::block(&f.body.block, &mut v);
@@ -97,6 +98,12 @@ struct Guarded<'a> {
     w: &'a mut Walk,
     d: DefId,
     noted: &'a rustc_hash::FxHashSet<String>,
+    /// A `velt dev` build (`CheckOptions::jit`) walks every such block. Its lowering is seeded
+    /// with the running version's notes (velt_vir `lower/boxing/seed.rs`), so it compiles the
+    /// blocks of names this version no longer notes, and it must: the running version's values
+    /// are kept over a swap, and a `Date` held in module state still reaches `anyPrimitive`'s
+    /// test for one after the edit removed the last `new Date`.
+    every: bool,
     skip: rustc_hash::FxHashSet<*const hir::Expr>,
 }
 
@@ -105,7 +112,7 @@ impl crate::visit_ref::Visit for Guarded<'_> {
         let hir::StmtKind::If { cond, then, .. } = &s.kind else {
             return;
         };
-        let Some(name) = std_guard(cond).filter(|n| !self.noted.contains(*n)) else {
+        let Some(name) = std_guard(cond).filter(|n| !self.every && !self.noted.contains(*n)) else {
             return;
         };
         self.w.std_guarded.push((name.to_string(), self.d));

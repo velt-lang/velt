@@ -69,7 +69,11 @@ builds is live, so it never compiles a block the walk left out; the function is 
 whole, once the name is noted. The block's expressions are left out, not the function's locals,
 so std declares none in it. `anyPrimitive`'s test for a `Date` is such a block, noted by `Date`'s
 constructor: a program that operates on objects held as `any` and makes no `Date` has neither
-`Date`'s text nor its zone names (#4204).
+`Date`'s text nor its zone names (#4204). A `velt dev` build (`CheckOptions::jit`) walks every
+such block: its lowering is seeded with the running version's notes (`velt_vir`
+`lower/boxing/seed.rs`), so a reload still compiles the block of a name the edit stopped noting,
+and must, because the running version's values are kept over a swap: a `Date` in module state
+still reaches `anyPrimitive`'s test (veltc `dev/swap/std_use_tests.rs`).
 
 A deferred function that a call names is also checked before the call is
 (`body::returns::ret_of`, which every call asks for the callee's result), so what a caller's check
