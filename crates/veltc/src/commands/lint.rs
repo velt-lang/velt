@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use velt_common::{Diagnostic, FileId};
+use velt_lint::cycle_capable::{At, CycleCapable, Edge};
 use velt_lint::{evidence, Kind, Levels, Profiles};
 
 use crate::cli::{CheckArgs, FixMode};
@@ -72,16 +73,26 @@ pub(super) fn findings(
     );
     let evidence_ran = args.perf && checked;
     if evidence_ran {
-        match number_doubles(opts) {
-            Ok(items) => diags.extend(evidence::number_double(
-                &items,
-                &loaded.modules,
-                &sess.sm,
-                &analysis,
-                &package.profiles,
-                &package.levels,
-                args.deps,
-            )),
+        match evidence_records(opts) {
+            Ok((items, cycles)) => {
+                diags.extend(evidence::number_double(
+                    &items,
+                    &loaded.modules,
+                    &sess.sm,
+                    &analysis,
+                    &package.profiles,
+                    &package.levels,
+                    args.deps,
+                ));
+                diags.extend(velt_lint::cycle_capable::cycle_capable(
+                    &cycles,
+                    &loaded.modules,
+                    &sess.sm,
+                    &package.profiles,
+                    &package.levels,
+                    args.deps,
+                ));
+            }
             Err(why) => diags.push(Diagnostic {
                 severity: velt_common::Severity::Note,
                 labels: vec![],
@@ -111,10 +122,14 @@ pub(super) fn findings(
     velt_lint::finish(diags, &sess.sm, &linted, &ran)
 }
 
-/// The optimizer's `number` variables that stay doubles, from a release build of the program
-/// up to optimized VIR (no code generation), or why there is none.
-fn number_doubles(opts: &BuildOptions) -> Result<Vec<evidence::NumberDouble>, String> {
+type Records = (Vec<evidence::NumberDouble>, Vec<CycleCapable>);
+
+/// The optimizer's `number` variables that stay doubles and the cycle analysis's cycle-capable
+/// entries, from a release build of the program up to optimized VIR (no code generation), or why
+/// there are none.
+fn evidence_records(opts: &BuildOptions) -> Result<Records, String> {
     let mut sess = Session::new();
+    sess.want_cycle_sites = true;
     let mut opts = opts.clone();
     opts.release = true;
     // Line information keeps the optimized program's source locations (`-g` changes no
@@ -128,7 +143,7 @@ fn number_doubles(opts: &BuildOptions) -> Result<Vec<evidence::NumberDouble>, St
             (None, BuildError::Failed(m) | BuildError::Ice(m)) => m,
             (None, _) => "it did not build".into(),
         };
-        format!("`--perf` could not optimize the program, so the `perf/number-double` rule did not run: {why}")
+        format!("`--perf` could not optimize the program, so the `perf/number-double` and `perf/cycle-capable` rules did not run: {why}")
     })?;
     let mut out = vec![];
     for (_, vars) in velt_opt::number_report(&program) {
@@ -147,7 +162,47 @@ fn number_doubles(opts: &BuildOptions) -> Result<Vec<evidence::NumberDouble>, St
             });
         }
     }
-    Ok(out)
+    let cycles = cycle_records(&sess);
+    Ok((out, cycles))
+}
+
+/// The lowering's cycle-capable entries, their places by path and offset (the build's session
+/// numbers its files apart from the check's).
+fn cycle_records(sess: &Session) -> Vec<CycleCapable> {
+    let at = |s: velt_common::Span| At {
+        file: PathBuf::from(&sess.sm.get(s.file).path),
+        offset: s.lo,
+    };
+    let real = |s: &velt_common::Span| *s != velt_common::Span::DUMMY;
+    (sess.cycle_sites.iter())
+        .map(|c| CycleCapable {
+            entry: c.entry.clone(),
+            decl: c.decl.filter(real).map(at),
+            component: c.component,
+            cycle: c.cycle.clone(),
+            edges: (c.edges.iter())
+                .filter_map(|e| match e {
+                    velt_vir::CycleEdge::Field {
+                        class,
+                        class_span,
+                        field,
+                        weak_fix,
+                    } => real(class_span).then(|| Edge::Field {
+                        class: at(*class_span),
+                        name: class.clone(),
+                        field: field.clone(),
+                        weak_fix: *weak_fix,
+                    }),
+                    velt_vir::CycleEdge::Capture { closure_span, var } => {
+                        real(closure_span).then(|| Edge::Capture {
+                            closure: at(*closure_span),
+                            var: var.clone(),
+                        })
+                    }
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 /// What `--fix` did.

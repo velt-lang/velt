@@ -239,10 +239,11 @@ the lowering of a class's `weak` field and of a function's `weak` variable whose
 (`velt_vir` `weak_fields`), also captured by a closure (`weak_captures`: the capture holds the slot
 with a reference of its own, and a function value that captured one stays on its task), and of a
 module's `let` (`weak_globals`: its module state slot holds the slot, used by one task at a time
-under the module lock). Other `weak` references (object type and interface members, interface,
-array and map targets, a field declared with `?`) are reported as not implemented yet,
+under the module lock), and the `perf/cycle-capable` lint below. Other `weak` references (object
+type and interface members, interface, array and map targets, a field declared with `?`) are
+reported as not implemented yet,
 and so are a transfer or a `clone()` of a value with a `weak` field and a destructuring of one.
-They, the collector, the lint and `clone()` of cyclic graphs are accepted design, described here.
+They, the collector and `clone()` of cyclic graphs are accepted design, described here.
 
 ### The collector
 
@@ -410,11 +411,30 @@ button.onClick(() => self?.refresh());
 
 ### The lint
 
-A `velt_lint` rule, `perf/cycle-capable`, at the `hint` level, reports each cycle-capable type of
-the program and its packages (never std's) once, at the field or capture that closes its cycle,
-with a fix-it to `weak` where the field is nullable and of an object type. It is a lint rather
-than a sema warning so that `// velt-allow(perf/cycle-capable): reason` acknowledges an intended
-cycle.
+A `velt_lint` rule, `perf/cycle-capable`, at the `hint` level (implemented), reports each cyclic
+component of the ownership graph once, naming the program's classes in it (never std's), at the
+field or capture of the package that closes a cycle, with a fix-it to `weak` where that compiles.
+It is a lint rather than a sema warning so that `// velt-allow(perf/cycle-capable): reason`
+acknowledges an intended cycle.
+
+- **Evidence.** It needs the lowered program (the counted types, the closures built at each
+  function type, the implementation tables), so it is an evidence rule, run by `velt check
+  --perf` in the build that `perf/number-double` makes: the driver lowers with
+  `velt_vir::lower_with_cycle_sites`, which keeps the final pass's context and reads, for each
+  cycle-capable entry (`boxing/cycles_lint.rs`), its component, a shortest cycle through it, and
+  every edge out of it that stays in the component as the source writes it: a class's strong field
+  (at the class that declares it) or a closure's strong capture. Other edges (array elements, a
+  subclass, an interface value's implementations) are not written as such. veltc turns them into
+  `velt_lint::cycle_capable` records by path and byte offset.
+- **Placement.** Of the edges of a component in a reported file (not std's; a dependency's with
+  `--deps`, as a note), the first field that `weak` can be put on, else the first capture, else
+  the first other field, else the declaration of a class in the component. A field can be made
+  `weak` when its type is `C | null` for a class `C` and it is neither optional nor out of line:
+  the `review` fix inserts `weak ` before its type. A tree's `parent` gets the fix; once it is
+  `weak`, `children` still closes a cycle (a node may be among its own children) and is
+  reported without one.
+- Only counted types are cycle-capable: objects that are never shared form no cycle, and the rule
+  says nothing about them.
 
 ### `clone()` of cyclic graphs
 
@@ -456,5 +476,4 @@ panics. `weak T` is Velt syntax; it parses in `.ts` files, and `--ts-compat` rep
   closure captures, object type and interface members, interface, array and map targets,
   destructuring, transfers and `clone()`;
 - `clone()` of cyclic graphs, which recurses until the stack overflows on a cycle
-  ([#508](https://github.com/velt-lang/velt/issues/508));
-- the `perf/cycle-capable` lint.
+  ([#508](https://github.com/velt-lang/velt/issues/508)).

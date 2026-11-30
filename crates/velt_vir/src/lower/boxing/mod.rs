@@ -10,6 +10,7 @@
 
 mod cycles;
 mod cycles_keys;
+mod cycles_lint;
 mod cycles_scc;
 mod cycles_sites;
 mod kinds;
