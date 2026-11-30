@@ -125,6 +125,73 @@ function reassigned(a, b) {
   return h;
 }
 
+/** The string reassigned by a closure the loop calls: its next reads are of the other one. */
+function viaClosure(wide, other) {
+  let s = wide;
+  let out = "";
+  const swap = () => {
+    s = other;
+  };
+  for (let k = 0; k < 12; k++) {
+    const i = 6 + (k >> 1);
+    out += cc(s, i) + ",";
+    if (k == 4) {
+      swap();
+    }
+  }
+  return out;
+}
+
+/** The string reassigned by a nested function the loop calls. */
+function viaNested(wide, other) {
+  let s = wide;
+  let out = "";
+  function swap() {
+    s = other;
+  }
+  for (let k = 0; k < 12; k++) {
+    const i = 6 + (k >> 1);
+    out += cc(s, i) + ",";
+    if (k == 4) {
+      swap();
+    }
+  }
+  return out;
+}
+
+/** The string reassigned by a `forEach` callback inside the loop. */
+function viaCallback(wide, other) {
+  let s = wide;
+  let out = "";
+  for (let k = 0; k < 12; k++) {
+    const i = 6 + (k >> 1);
+    out += cc(s, i) + ",";
+    if (k == 4) {
+      [1].forEach(() => {
+        s = other;
+      });
+    }
+  }
+  return out;
+}
+
+/** A closure that prepends to the string: the units the loop reads move. */
+function viaPrepend(wide, other) {
+  let s = wide;
+  let out = "";
+  const grow = () => {
+    s = other + s;
+  };
+  for (let k = 0; k < 12; k++) {
+    const i = 6 + (k >> 1);
+    out += cc(s, i) + ",";
+    if (k == 4) {
+      grow();
+    }
+  }
+  return out;
+}
+
 /** The string appended to in the loop, as it is read. */
 function appended(start, pieces) {
   let s = start;
@@ -225,6 +292,15 @@ function mixed(s) {
   }
   const words = ["ab", "日本語", "x", "😀😀", "é", "abc", "日日日", "z"];
   console.log(fromOne(words), ownReassigned(6), ownReassigned(9));
+  console.log(viaClosure("é".repeat(40), "日本"), viaClosure("ab😀cdé😀日本語テキスト", "😀é😀é😀é😀é😀é"));
+  const swaps = [
+    ["é".repeat(40), "日本"],
+    ["ab😀cdé😀日本語テキスト", "😀é😀é😀é😀é😀é"],
+    ["日本語".repeat(9), "é中"],
+  ];
+  for (const [a, b] of swaps) {
+    console.log(viaNested(a, b), viaCallback(a, b), viaPrepend(a, b));
+  }
   const wide = ["日本語".repeat(5), "abcdefghij".repeat(2), "😀é".repeat(6), "é".repeat(15)];
   console.log(rotating(wide), rotating([wide[1], wide[0]]), rotating([wide[2], wide[3], wide[1]]));
 }

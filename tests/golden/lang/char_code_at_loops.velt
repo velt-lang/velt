@@ -3,10 +3,11 @@
 // reads: forward, two reads a step and one ahead past the end, `continue`, `break` and an early
 // return, steps of 2 and back, jumps, the same index read on two steps, a loop that starts past
 // the start, inner loops started over by an outer one (on the same string and on the next one),
-// the string reassigned (a parameter's, the function's own) or appended to in the loop, another
-// array element each step, a field's string, and `charCodeAt` mixed with `codePointAt`, `[i]`
-// and `at`. Strings: BMP, astral, lone surrogates, short (inline), long (with breadcrumbs), a
-// literal and slices. Expected output from node 22; the twin (.mjs) maps Velt's -1 back to NaN's.
+// the string reassigned in the loop (a parameter's, the function's own, by a closure the loop
+// calls) or appended to, another array element each step, a field's string, and `charCodeAt`
+// mixed with `codePointAt`, `[i]` and `at`. Strings: BMP, astral, lone surrogates, short
+// (inline), long (with breadcrumbs), a literal and slices. Expected output from node 22; the
+// twin (.mjs) maps Velt's -1 back to NaN's.
 
 class Doc {
   text: string;
@@ -127,6 +128,73 @@ function reassigned(a: string, b: string): number {
   return h;
 }
 
+/** The string reassigned by a closure the loop calls: its next reads are of the other one. */
+function viaClosure(wide: string, other: string): string {
+  let s = wide;
+  let out = "";
+  const swap = () => {
+    s = other;
+  };
+  for (let k = 0; k < 12; k++) {
+    const i = 6 + (k >> 1);
+    out += s.charCodeAt(i) + ",";
+    if (k == 4) {
+      swap();
+    }
+  }
+  return out;
+}
+
+/** The string reassigned by a nested function the loop calls. */
+function viaNested(wide: string, other: string): string {
+  let s = wide;
+  let out = "";
+  function swap(): void {
+    s = other;
+  }
+  for (let k = 0; k < 12; k++) {
+    const i = 6 + (k >> 1);
+    out += s.charCodeAt(i) + ",";
+    if (k == 4) {
+      swap();
+    }
+  }
+  return out;
+}
+
+/** The string reassigned by a `forEach` callback inside the loop. */
+function viaCallback(wide: string, other: string): string {
+  let s = wide;
+  let out = "";
+  for (let k = 0; k < 12; k++) {
+    const i = 6 + (k >> 1);
+    out += s.charCodeAt(i) + ",";
+    if (k == 4) {
+      [1].forEach(() => {
+        s = other;
+      });
+    }
+  }
+  return out;
+}
+
+/** A closure that prepends to the string: the units the loop reads move. */
+function viaPrepend(wide: string, other: string): string {
+  let s = wide;
+  let out = "";
+  const grow = () => {
+    s = other + s;
+  };
+  for (let k = 0; k < 12; k++) {
+    const i = 6 + (k >> 1);
+    out += s.charCodeAt(i) + ",";
+    if (k == 4) {
+      grow();
+    }
+  }
+  return out;
+}
+
 /** The string appended to in the loop, as it is read. */
 function appended(start: string, pieces: string[]): number {
   let s = start;
@@ -227,6 +295,15 @@ function main() {
   }
   const words = ["ab", "日本語", "x", "😀😀", "é", "abc", "日日日", "z"];
   console.log(fromOne(words), ownReassigned(6), ownReassigned(9));
+  console.log(viaClosure("é".repeat(40), "日本"), viaClosure("ab😀cdé😀日本語テキスト", "😀é😀é😀é😀é😀é"));
+  const swaps = [
+    ["é".repeat(40), "日本"],
+    ["ab😀cdé😀日本語テキスト", "😀é😀é😀é😀é😀é"],
+    ["日本語".repeat(9), "é中"],
+  ];
+  for (const [a, b] of swaps) {
+    console.log(viaNested(a, b), viaCallback(a, b), viaPrepend(a, b));
+  }
   const wide = ["日本語".repeat(5), "abcdefghij".repeat(2), "😀é".repeat(6), "é".repeat(15)];
   console.log(rotating(wide), rotating([wide[1], wide[0]]), rotating([wide[2], wide[3], wide[1]]));
 }

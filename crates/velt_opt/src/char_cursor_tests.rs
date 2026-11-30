@@ -38,6 +38,9 @@ enum Extra {
     Nested,
     /// The string is in memory at a pointer the loop computes each step (`ptradd q, 0`).
     MovingPointer,
+    /// The local's address is stored in memory (`*pe = &l`, as a closure's environment holds
+    /// it), and the loop stores a string through the pointer it loads back (`*(*pe) = s2`).
+    Escapes,
 }
 
 /// Where the translation is: the program's Velt functions, or the object's entry points.
@@ -251,6 +254,24 @@ fn program(extra: Extra, form: Form) -> Program {
         Extra::CallFunc => {
             at = f.call(at, Callee::Func(touch), vec![], None);
         }
+        Extra::Escapes => {
+            let e = f.local(Ty::Ptr);
+            let pe = f.local(Ty::Ptr);
+            f.assign(entry, pe, Rvalue::AddrOf(Place::local(e)));
+            f.push(
+                entry,
+                Stmt::Assign(deref(pe, Ty::Ptr), Rvalue::Use(copy_local(p))),
+            );
+            let s2 = f.local(Ty::Agg(STR));
+            let zero = vec![int(0, Ty::U64), int(0, Ty::U64), int(0, Ty::U64)];
+            f.assign(entry, s2, Rvalue::Aggregate(STR, zero));
+            let back = f.local(Ty::Ptr);
+            f.assign(at, back, Rvalue::Use(copy_place(deref(pe, Ty::Ptr))));
+            f.push(
+                at,
+                Stmt::Assign(deref(back, Ty::Agg(STR)), Rvalue::Use(copy_local(s2))),
+            );
+        }
         Extra::StoreString => {
             let q = f.param(2);
             let s2 = f.local(Ty::Agg(STR));
@@ -376,6 +397,7 @@ fn a_loop_that_may_change_its_string_keeps_the_plain_call() {
             Extra::PassToExtern,
             Extra::MovingPointer,
             Extra::StoreString,
+            Extra::Escapes,
         ] {
             let (p, q, changed) = run_pass(extra, form);
             assert!(!changed, "{extra:?} {form:?}");
