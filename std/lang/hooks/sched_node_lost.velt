@@ -487,6 +487,8 @@ export function awayIdle(task: usize, n: usize): void {
   if (m.ld(w) === t.main() + t.E_VT && w !== task) {
     lt.releaseAway(w);
   } else {
-    m.wakerDrop(w);
+    // Its own task's root waker (it took the promise back: nothing could wake the promise
+    // anyway), or one that came by another way: given back as it is.
+    m.wakeOwned(w);
   }
 }

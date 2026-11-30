@@ -68,6 +68,8 @@ function awaitedIdle(n: usize, cw: usize): void {
   if (m.ld(cw) !== t.main() + t.E_VT || cw === m.ld(n + nd.N_TASK)) {
     return;
   }
+  // Read again after the store, though the count read 2 just before it and no waker of `n` can
+  // appear without a poll of it: a guard, not part of the argument (`awaitNode`).
   const busy = nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nd.CATCHES | nd.PANICKED;
   if (
     (m.load32(n + nd.N_FLAGS) & (nd.STARTED | busy)) !== nd.STARTED || m.load(n + nd.N_REFS) !== 2
