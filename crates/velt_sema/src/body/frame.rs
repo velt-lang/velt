@@ -182,7 +182,9 @@ pub(crate) struct Frame {
     /// A constructor's `this.f ??= v` / `||=` targets that run before anything may assign `f`,
     /// checked as `this.f = v` (`ctor_first_write`), and all of them: target and field.
     pub first_writes: Vec<Span>,
-    pub logical_targets: Vec<(Span, String)>,
+    pub logical_targets: Vec<(Span, String, bool)>,
+    /// The target whose logical assignment `ctor_logical` checks as written (no slot test).
+    pub logical_plain: Option<Span>,
     /// `super(...);` statements in branches already reported as one error (`ctor`).
     pub super_silent: Vec<Span>,
     /// A derived class's constructor before its `super(...)` call: `this` and `super.x` are
@@ -333,6 +335,7 @@ impl Frame {
             super_sites: vec![],
             first_writes: vec![],
             logical_targets: vec![],
+            logical_plain: None,
             super_silent: vec![],
             before_super: false,
             stmt_depth: 0,

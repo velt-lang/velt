@@ -1,6 +1,7 @@
 //! The test a constructor-called method makes before reading a field the constructor has not
-//! assigned yet (`Intrinsic::FieldUnset`, ctor_reads.rs): only those reads get it, and only for
-//! fields whose slot holds no value before (a class instance, a `Map`, a function).
+//! assigned yet (`Intrinsic::FieldUnset`, ctor_reads.rs): only those reads, and every read of a
+//! field `this` escaped before, get it, and only for fields whose slot holds no value before (a
+//! class instance, a `Map`, a function, or a type parameter that lowering decides on).
 
 mod common;
 
@@ -56,6 +57,11 @@ class C {
   okAfter(): void { console.log(this.box.v, this.m.size); }
   okLaterCall(): void { console.log(this.box.v); }
 }
+class D {
+  box: Box;
+  constructor() { this.box = new Box(1); this.okAfter(); }
+  okAfter(): void { console.log(this.box.v); }
+}
 class G<T> {
   v: T;
   constructor(x: T) { this.show(); this.v = x; }
@@ -64,6 +70,7 @@ class G<T> {
 function main() {
   const c = new C(false);
   c.okLaterCall();
+  new D();
   new G<number>(0);
 }
 ";
@@ -81,20 +88,27 @@ fn only_reads_before_the_assignment_of_a_field_without_a_value_are_tested() {
         0,
         "a number, enum or tuple reads its zero"
     );
+    // `this` escapes before `box` and `m` are assigned (the call of `direct`): every read of
+    // them outside the constructor's straight-line code is tested.
     assert_eq!(
         guards(&p, "C", "okAfter"),
-        0,
-        "called after every assignment"
+        2,
+        "`this` escaped before `box` and `m` were assigned"
     );
     assert_eq!(
         guards(&p, "C", "okLaterCall"),
+        1,
+        "`this` escaped before `box` was assigned"
+    );
+    assert_eq!(
+        guards(&p, "D", "okAfter"),
         0,
-        "not called by the constructor"
+        "`this` escapes after every assignment"
     );
     assert_eq!(
         guards(&p, "G", "show"),
-        0,
-        "a type parameter reads its zero"
+        1,
+        "a type parameter is tested, and lowering keeps the test only for a class, Map or function"
     );
 }
 

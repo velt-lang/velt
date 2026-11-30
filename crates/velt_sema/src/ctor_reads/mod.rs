@@ -50,6 +50,9 @@ pub(crate) struct ThisCall {
     pub class: DefId,
     pub target: Target,
     pub unassigned: Vec<u32>,
+    /// For [`Target::Ctor`]: `this` escapes the constructor's straight-line code somewhere,
+    /// while every subclass's own fields are unassigned (it runs as their `super(...)`).
+    pub escapes: bool,
 }
 
 /// The call `x` makes on the local `this`, if it is one.
@@ -84,9 +87,22 @@ pub(crate) fn check(cx: &mut Ctx) {
     let mut reads = Reads::default();
     // The reads to test, by method: the span of each `this.f` and the field's index.
     let mut guards: FxHashMap<DefId, Vec<(Span, u32)>> = FxHashMap::default();
+    // Fields `this` escaped before they were assigned, by class, and the constructors.
+    let mut escaped: Vec<(DefId, Vec<u32>)> = vec![];
+    let mut ctors: Vec<DefId> = vec![];
     for call in calls {
         if let Target::Ctor(def) = call.target {
-            guard_closures(cx, call.class, def);
+            guard_closures(cx, call.class, def, &mut guards);
+            ctors.push(def);
+            let fields: Vec<u32> = (call.unassigned.iter().copied())
+                .filter(|&f| holds_no_value(cx, call.class, f))
+                .collect();
+            if !fields.is_empty() {
+                escaped.push((call.class, fields));
+            }
+            if call.escapes {
+                escaped.extend(subclass_fields(cx, call.class));
+            }
             continue;
         }
         let methods = methods_of(cx, call.class, call.target);
@@ -106,9 +122,84 @@ pub(crate) fn check(cx: &mut Ctx) {
             }
         }
     }
+    if !escaped.is_empty() {
+        guard_escaped(cx, &escaped, &ctors, &mut guards);
+    }
     for (m, sites) in guards {
         guard_reads(cx, m, &sites);
     }
+}
+
+/// The reads, in every function but the constructors, of a field `this` escaped before it was
+/// assigned (`escaped`: class and fields), on a value of that class or a subclass: the code
+/// `this` reached may run any of them before the field holds a value (no call graph is
+/// followed). Assignments to the field are not reads.
+fn guard_escaped(
+    cx: &Ctx,
+    escaped: &[(DefId, Vec<u32>)],
+    ctors: &[DefId],
+    guards: &mut FxHashMap<DefId, Vec<(Span, u32)>>,
+) {
+    let mut by_class: FxHashMap<DefId, Vec<u32>> = FxHashMap::default();
+    for (class, fields) in escaped {
+        by_class.entry(*class).or_default().extend(fields);
+    }
+    let ctors: FxHashSet<DefId> = ctors.iter().copied().collect();
+    // Is field `f` of a `c` value escaped: on `c` or one of its base classes.
+    let hit = |c: DefId, f: u32| {
+        let mut cur = Some(c);
+        for _ in 0..64 {
+            let Some(k) = cur else { return false };
+            if by_class.get(&k).is_some_and(|fs| fs.contains(&f)) {
+                return true;
+            }
+            cur = (cx.adt(k).and_then(|a| a.base)).and_then(|b| cx.class_of(b).map(|(b, _)| b));
+        }
+        false
+    };
+    for (i, d) in cx.defs.iter().enumerate() {
+        let def = DefId(i as u32);
+        let Some(Def::Fn(f)) = d else { continue };
+        if ctors.contains(&def) {
+            continue;
+        }
+        let mut targets: Option<FxHashSet<Span>> = None;
+        let mut at: Vec<(Span, u32)> = vec![];
+        crate::visit_ref::exprs(&f.body.block, &mut |x| {
+            let E::Field { base, index, .. } = &x.kind else {
+                return;
+            };
+            let Some((c, _)) = cx.class_of(base.ty) else {
+                return;
+            };
+            if !hit(c, *index) {
+                return;
+            }
+            let targets = targets.get_or_insert_with(|| assign_targets(&f.body.block));
+            if !targets.contains(&x.span) {
+                at.push((x.span, *index));
+            }
+        });
+        if !at.is_empty() {
+            let into = guards.entry(def).or_default();
+            for s in at {
+                if !into.contains(&s) {
+                    into.push(s);
+                }
+            }
+        }
+    }
+}
+
+/// The spans of the places body `b` assigns (not reads of them).
+fn assign_targets(b: &hir::Block) -> FxHashSet<Span> {
+    let mut targets = FxHashSet::default();
+    crate::visit_ref::exprs(b, &mut |x| {
+        if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &x.kind {
+            targets.insert(place.span);
+        }
+    });
+    targets
 }
 
 /// The closures constructor `def` of `class` creates, nested ones too: each read of a field of
@@ -116,7 +207,12 @@ pub(crate) fn check(cx: &mut Ctx) {
 /// before it is assigned (an own field without a default; `holds_no_value`) is tested, as a
 /// method's is, since such a closure may run before the field is assigned. Assignments to the
 /// field are not reads.
-fn guard_closures(cx: &mut Ctx, class: DefId, def: DefId) {
+fn guard_closures(
+    cx: &Ctx,
+    class: DefId,
+    def: DefId,
+    guards: &mut FxHashMap<DefId, Vec<(Span, u32)>>,
+) {
     let Some(a) = cx.adt(class) else {
         return;
     };
@@ -141,12 +237,7 @@ fn guard_closures(cx: &mut Ctx, class: DefId, def: DefId) {
         let Some(Some(Def::Fn(f))) = cx.defs.get(c.0 as usize) else {
             continue;
         };
-        let mut targets = vec![];
-        crate::visit_ref::exprs(&f.body.block, &mut |x| {
-            if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &x.kind {
-                targets.push(place.span);
-            }
-        });
+        let targets = assign_targets(&f.body.block);
         let mut sites = vec![];
         crate::visit_ref::exprs(&f.body.block, &mut |x| {
             if let E::Field { base, index, .. } = &x.kind {
@@ -156,8 +247,11 @@ fn guard_closures(cx: &mut Ctx, class: DefId, def: DefId) {
                 }
             }
         });
-        if !sites.is_empty() {
-            guard_reads(cx, c, &sites);
+        let at = guards.entry(c).or_default();
+        for site in sites {
+            if !at.contains(&site) {
+                at.push(site);
+            }
         }
     }
 }
@@ -422,6 +516,26 @@ fn methods_of(cx: &Ctx, class: DefId, target: Target) -> Vec<DefId> {
 }
 
 /// Is `d` a (transitive) subclass of `of`?
+/// The own fields of each subclass of `class` that hold no value before they are assigned.
+fn subclass_fields(cx: &Ctx, class: DefId) -> Vec<(DefId, Vec<u32>)> {
+    let mut out = vec![];
+    for i in 0..cx.defs.len() {
+        let sub = DefId(i as u32);
+        let Some(a) = cx.adt(sub) else { continue };
+        if a.base.is_none() || !is_subclass(cx, sub, class) {
+            continue;
+        }
+        let fields: Vec<u32> = (a.own_fields_start..a.fields.len())
+            .map(|f| f as u32)
+            .filter(|&f| holds_no_value(cx, sub, f))
+            .collect();
+        if !fields.is_empty() {
+            out.push((sub, fields));
+        }
+    }
+    out
+}
+
 fn is_subclass(cx: &Ctx, d: DefId, of: DefId) -> bool {
     let mut cur = d;
     for _ in 0..64 {
@@ -535,8 +649,8 @@ impl Reads {
 /// Does the slot of field `f` of `class` hold no value before the field is assigned: is it a
 /// class instance, a `Map` or a function, whose set value never has 0 in its first word? Only
 /// those reads are tested. Any other type keeps the zero read (a number, `false`, `""`, an
-/// empty array, `null`, an enum's or a tuple's zero; docs: classes), also a type parameter,
-/// which may be one of those.
+/// empty array, `null`, an enum's or a tuple's zero; docs: classes). A type parameter is
+/// tested, and lowering keeps the test only where it is one of the first kind.
 fn holds_no_value(cx: &Ctx, class: DefId, f: u32) -> bool {
     let Some(fl) = cx.adt(class).and_then(|a| a.fields.get(f as usize)) else {
         return false;
@@ -544,7 +658,8 @@ fn holds_no_value(cx: &Ctx, class: DefId, f: u32) -> bool {
     use crate::hir::TyKind as T;
     match cx.ty.kind(fl.ty) {
         T::Adt(..) => cx.class_of(fl.ty).is_some(),
-        T::Map(..) | T::FnPtr { .. } | T::Closure(_) => true,
+        // A type parameter: tested where it is one of those (velt_vir `field_unset`).
+        T::Map(..) | T::FnPtr { .. } | T::Closure(_) | T::Param(_) => true,
         _ => false,
     }
 }

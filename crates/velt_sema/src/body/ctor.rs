@@ -130,15 +130,7 @@ impl FnCx<'_, '_> {
         if let Some(base) = base.filter(|_| !self.f.super_called) {
             self.missing_super(f, &class, base);
         }
-        let assigned = self.reads_before_assignment(owner, block, &needed);
-        // The closures it creates may read a field before it is assigned (`ctor_reads`).
-        if !self.cx.scopes[self.module].is_std {
-            self.cx.ctor_this_calls.push(crate::ctor_reads::ThisCall {
-                class: owner,
-                target: crate::ctor_reads::Target::Ctor(def),
-                unassigned: vec![],
-            });
-        }
+        let assigned = self.reads_before_assignment(owner, def, base_ctor, block, &needed);
         for (idx, name) in needed {
             if !assigned.contains(&idx) {
                 self.cx.error(
@@ -163,13 +155,26 @@ impl FnCx<'_, '_> {
     fn reads_before_assignment(
         &mut self,
         class: DefId,
+        def: DefId,
+        base_ctor: Option<DefId>,
         block: &hir::Block,
         needed: &[(u32, String)],
     ) -> Vec<u32> {
         let mut flow =
             crate::ctor_reads::ReadFlow::new(LocalId(0), needed.iter().map(|(i, _)| *i).collect());
         flow.logical = self.logical_reads();
+        flow.super_ctor = base_ctor;
         let end = flow.block(block, Some(vec![]));
+        // `this` escaped before these fields were assigned: their reads elsewhere are tested,
+        // and so are the reads in the closures the constructor creates (`ctor_reads`).
+        if !self.cx.scopes[self.module].is_std {
+            self.cx.ctor_this_calls.push(crate::ctor_reads::ThisCall {
+                class,
+                target: crate::ctor_reads::Target::Ctor(def),
+                unassigned: std::mem::take(&mut flow.escaped),
+                escapes: flow.escapes,
+            });
+        }
         let exits = flow.exits.take();
         // The standard library's constructors are not checked (its unit ends before the check
         // runs, ctor_reads.rs).
@@ -183,6 +188,7 @@ impl FnCx<'_, '_> {
                 class,
                 target,
                 unassigned,
+                escapes: false,
             });
         }
         for (idx, span) in flow.reported {
@@ -214,7 +220,10 @@ impl FnCx<'_, '_> {
     /// reads its zero, as the classes docs describe (the first of them in the body is an
     /// assignment instead, `ctor_first_write`).
     fn logical_reads(&self) -> Vec<velt_common::Span> {
-        self.f.logical_targets.iter().map(|(s, _)| *s).collect()
+        (self.f.logical_targets.iter())
+            .filter(|(_, _, and)| !and)
+            .map(|(s, ..)| *s)
+            .collect()
     }
 
     /// A constructor's `this.f ??= v` / `this.f ||= v` (`ctor_first_write`): the first write of
@@ -230,20 +239,23 @@ impl FnCx<'_, '_> {
         span: velt_common::Span,
     ) -> Option<(hir::Expr, bool)> {
         use crate::hir::{ExprKind as E, TyKind as T};
-        if !matches!(op, Some(ast::BinaryOp::Or | ast::BinaryOp::Nullish)) {
+        let and = match op {
+            Some(ast::BinaryOp::Or | ast::BinaryOp::Nullish) => false,
+            Some(ast::BinaryOp::And) => true,
+            _ => return None,
+        };
+        if self.f.logical_plain == Some(target.span) {
             return None;
         }
-        if self.f.first_writes.contains(&target.span) {
+        if !and && self.f.first_writes.contains(&target.span) {
             return Some(self.assign_as(None, target, value, as_value, span));
         }
         // Also one in a closure the constructor creates (its frame is an outer one there).
-        let ours = std::iter::once(&self.f)
+        let name = std::iter::once(&self.f)
             .chain(self.outer.iter())
             .flat_map(|f| f.logical_targets.iter())
-            .any(|(s, _)| *s == target.span);
-        if !ours {
-            return None;
-        }
+            .find(|(s, _, a)| *s == target.span && *a == and)
+            .map(|(_, f, _)| f.clone())?;
         // The field's type as the target reads here (also in a closure, through its `this`).
         let mut place = self.expr(target, None, crate::body::Want::Borrow);
         let fty = place.ty;
@@ -253,8 +265,6 @@ impl FnCx<'_, '_> {
             T::Map(..) | T::FnPtr { .. } | T::Closure(_) | T::Param(_) => true,
             _ => false,
         };
-        // As a value, the assignment's reader reads the field after it (`assign_as`).
-        let _ = as_value;
         if !slot {
             return None;
         }
@@ -268,23 +278,56 @@ impl FnCx<'_, '_> {
         };
         let cond = self.mk(unset, bool_, target.span);
         let (write, _) = self.assign_as(None, target, value, false, span);
-        let then = hir::Block {
-            stmts: vec![hir::Stmt {
-                kind: hir::StmtKind::Expr(write),
-                span,
-            }],
+        // A set class, `Map` or function value is truthy and not nullish: `??=` / `||=` leave
+        // it, `&&=` assigns. A type parameter may be another type (velt_vir `field_unset` is
+        // false there), so a set field takes the assignment as written (`0 ||= 5` assigns).
+        let set = if matches!(self.cx.ty.kind(fty), T::Param(_)) {
+            let diags = self.cx.diags.len();
+            self.f.logical_plain = Some(target.span);
+            let (h, _) = self.assign_as(op, target, value, false, span);
+            self.f.logical_plain = None;
+            // The value was checked once already (`write`).
+            self.cx.diags.truncate(diags);
+            Some(h)
+        } else {
+            None
+        };
+        let block = |stmts: Vec<hir::Expr>| hir::Block {
+            stmts: stmts
+                .into_iter()
+                .map(|e| hir::Stmt {
+                    kind: hir::StmtKind::Expr(e),
+                    span,
+                })
+                .collect(),
             value: None,
             span,
         };
-        let empty = hir::Block {
-            stmts: vec![],
-            value: None,
-            span,
+        // `??=` / `||=` assign an unset field. `&&=` skips it as a statement, as Node does (the
+        // field is `undefined` there); as a value it stops with the read guard's message, since
+        // the field has no `undefined` to give (the assignment's reader reads it after this).
+        let stop = if and && as_value {
+            let (never, str_) = (self.cx.ty.never, self.cx.ty.str_);
+            let msg = format!("TypeError: this.{name} is read before the constructor assigns it");
+            let msg = self.mk(E::Lit(hir::Lit::Str(msg)), str_, target.span);
+            let stop = E::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::Panic),
+                args: vec![msg],
+            };
+            vec![self.mk(stop, never, target.span)]
+        } else {
+            vec![]
         };
+        let (then, els) = match (and, set) {
+            (false, set) => (vec![write], set.into_iter().collect()),
+            (true, Some(set)) => (stop, vec![set]),
+            (true, None) => (stop, vec![write]),
+        };
+        let (then, els) = (block(then), block(els));
         let kind = E::If {
             cond: Box::new(cond),
             then: Box::new(self.mk(E::Block(then), unit, span)),
-            els: Box::new(self.mk(E::Block(empty), unit, span)),
+            els: Box::new(self.mk(E::Block(els), unit, span)),
         };
         Some((self.mk(kind, unit, span), false))
     }

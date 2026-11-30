@@ -24,6 +24,15 @@ pub(crate) struct ReadFlow {
     /// The targets of the constructor's `??=` and `||=` on a field of `this` whose read of the
     /// field is no read before its assignment (`ctor::logical_reads`).
     pub logical: Vec<velt_common::Span>,
+    /// The fields of `needed` not assigned yet where `this` escapes: a closure made, a method
+    /// called on it, `this` handed on (`ctor_reads::check` tests their reads elsewhere).
+    pub escaped: Vec<u32>,
+    /// `this` escapes anywhere (also after every field of `needed` is assigned).
+    pub escapes: bool,
+    /// The base class's constructor: `super(...)` hands it `this`, but an own field holds
+    /// nothing until it returns either way, and what its overrides read is checked on their own
+    /// (`ctor_reads::check`), so that is no escape.
+    pub super_ctor: Option<hir::DefId>,
 }
 
 /// A loop the walk is in: its label, and what is assigned on every `break` and `continue` of
@@ -91,6 +100,9 @@ impl ReadFlow {
             calls: vec![],
             loops: vec![],
             logical: vec![],
+            escaped: vec![],
+            escapes: false,
+            super_ctor: None,
         }
     }
 
@@ -225,6 +237,20 @@ impl ReadFlow {
                     _ => self.expr(place, set),
                 }
             }
+            // A test of the slot, not a read of the value (`ctor_logical`).
+            E::Call {
+                callee: Callee::Intrinsic(hir::Intrinsic::FieldUnset),
+                ..
+            } => set,
+            // `this` escapes: as a value (an argument, a method's receiver) or in a closure.
+            E::Local(l, _) if *l == this => {
+                self.escape(set.as_deref().unwrap_or(&[]));
+                set
+            }
+            E::Closure(_) => {
+                self.escape(set.as_deref().unwrap_or(&[]));
+                set
+            }
             E::Field { base, index, .. } if is_this(base, this) => {
                 self.read(*index, e.span, set.as_deref().unwrap_or(&[]));
                 set
@@ -232,13 +258,14 @@ impl ReadFlow {
             E::If { cond, then, els } => {
                 let set = self.expr(cond, set);
                 let t = self.expr(then, set.clone());
-                let e = self.expr(els, set);
-                // `this.f ??= v` on a slot that may hold nothing (`ctor_logical`): `f` holds a
-                // value after it either way.
-                match unset_field(cond, this) {
-                    Some(f) => union(meet(t, e), Some(&[f])),
-                    None => meet(t, e),
-                }
+                // A logical assignment on a slot that may hold nothing (`ctor_logical`): `f`
+                // holds a value where the test fails. `??=` / `||=` assign it where it passes;
+                // a statement `&&=` leaves it unset there.
+                let e = match unset_field(cond, this) {
+                    Some(f) => self.expr(els, union(set, Some(&[f]))),
+                    None => self.expr(els, set),
+                };
+                meet(t, e)
             }
             E::Logical { lhs, rhs, .. } => {
                 let set = self.expr(lhs, set);
@@ -266,13 +293,22 @@ impl ReadFlow {
                 self.expr(x, set);
                 None
             }
+            // The stop of a value `&&=` on an unset slot (`ctor_logical`).
+            E::Call {
+                callee: Callee::Intrinsic(hir::Intrinsic::Panic),
+                ..
+            } => None,
             E::Call { callee, args } => {
                 let mut set = set;
                 if let Callee::Indirect(c) = callee {
                     set = self.expr(c, set);
                 }
-                for a in args {
-                    set = self.expr(a, set);
+                let is_super = matches!(callee, Callee::Def(d, _) if Some(*d) == self.super_ctor);
+                for (i, a) in args.iter().enumerate() {
+                    set = match is_super && i == 0 && is_this(a, this) {
+                        true => set,
+                        false => self.expr(a, set),
+                    };
                 }
                 if let (Some(target), Some(now)) = (this_call(e, this), &set) {
                     let unassigned = self
@@ -305,6 +341,16 @@ impl ReadFlow {
                 .iter_mut()
                 .rev()
                 .find(|x| x.label.as_deref() == Some(l)),
+        }
+    }
+
+    /// `this` escapes where `set` is assigned.
+    fn escape(&mut self, set: &[u32]) {
+        self.escapes = true;
+        for &f in &self.needed {
+            if !set.contains(&f) && !self.escaped.contains(&f) {
+                self.escaped.push(f);
+            }
         }
     }
 

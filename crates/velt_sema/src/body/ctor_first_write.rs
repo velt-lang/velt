@@ -25,12 +25,13 @@ use velt_syntax::visit::{walk_block, walk_expr, Visit};
 /// docs). `own` are the class's own fields without a default, `fields` all its fields.
 ///
 /// Also returns every `this.f ??= v` / `this.f ||= v` (not `&&=`, which never assigns an
-/// unassigned field): its target and the field (`ctor::logical_reads`).
+/// unassigned field): its target and the field (`ctor::logical_reads`); and every `&&=`, marked
+/// `true`.
 pub(super) fn first_writes(
     body: &ast::Block,
     own: &[String],
     fields: &[String],
-) -> (Vec<Span>, Vec<(Span, String)>) {
+) -> (Vec<Span>, Vec<(Span, String, bool)>) {
     let mut scan = Scan {
         own,
         fields,
@@ -55,7 +56,7 @@ struct Scan<'f> {
     /// The `this` of each `this.x` seen (by span), which is no escape.
     member_this: FxHashSet<Span>,
     out: Vec<Span>,
-    logical: Vec<(Span, String)>,
+    logical: Vec<(Span, String, bool)>,
 }
 
 impl Scan<'_> {
@@ -127,10 +128,14 @@ impl<'a> Visit<'a> for Scan<'_> {
                 if let (Some(BinaryOp::Nullish | BinaryOp::Or), Some(f)) =
                     (op, self.field_of(target))
                 {
-                    self.logical.push((target.span, f.to_string()));
+                    self.logical.push((target.span, f.to_string(), false));
                     if !self.tainted && !self.set.contains(f) && self.own.iter().any(|x| x == f) {
                         self.out.push(target.span);
                     }
+                }
+                // `&&=`: tested for a slot that holds nothing (`ctor_logical`), never a first write.
+                if let (Some(BinaryOp::And), Some(f)) = (op, self.field_of(target)) {
+                    self.logical.push((target.span, f.to_string(), true));
                 }
                 // A destructuring assignment, which may hold defaults (`({ a = f() } = o)`).
                 if self.field_of(target).is_none() && !matches!(target.kind, X::Ident(_)) {
