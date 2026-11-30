@@ -215,6 +215,40 @@ fn a_lane_reading_another_lanes_local_stays_scalar() {
     assert!(!on.contains("fadd <"), "{on}");
 }
 
+/// `x * x + y * y + z * z`: one vector multiply, then the sums in the source's order.
+#[test]
+fn a_dot_product_multiplies_once() {
+    let p = program(|fb, b, a| {
+        let t: Vec<Local> = (0..5).map(|_| fb.local(F64)).collect();
+        let sq = |k| {
+            bin(
+                BinOp::Mul,
+                copy_place(at(0, a.vec3, k)),
+                copy_place(at(1, a.vec3, k)),
+            )
+        };
+        fb.assign(b, t[0], sq(0));
+        fb.assign(b, t[1], sq(1));
+        fb.assign(b, t[2], bin(BinOp::Add, copy_local(t[0]), copy_local(t[1])));
+        fb.assign(b, t[3], sq(2));
+        fb.assign(b, t[4], bin(BinOp::Add, copy_local(t[2]), copy_local(t[3])));
+        let out = Place {
+            local: Local(2),
+            proj: vec![Proj::Deref(F64)],
+        };
+        fb.push(b, Stmt::Assign(out, Rvalue::Use(copy_local(t[4]))));
+    });
+    let (on, _) = ir(&p);
+    assert!(on.contains("fmul <2 x double>"), "{on}");
+    assert_eq!(on.matches("fmul double").count(), 1, "{on}");
+    assert_eq!(on.matches("extractelement <2 x double>").count(), 2, "{on}");
+    // ((p0 + p1) + p2): the first add takes lanes 0 and 1.
+    let first = on.find("fadd double").expect("adds");
+    let e0 = on.find(", i64 0").expect("lane 0");
+    let e1 = on.find(", i64 1").expect("lane 1");
+    assert!(e0 < first && e1 < first, "{on}");
+}
+
 /// A splat (`v.scale(k)`), `Math.sqrt` per lane and a negation, and a slot as a param.
 #[test]
 fn splats_square_roots_and_negations() {
@@ -278,6 +312,65 @@ fn webassembly_has_no_lanes() {
     let p = program(|fb, b, a| lanewise(fb, b, a.vec3, 3, BinOp::Add));
     let ir = crate::emit_ir(&p, "wasm32-wasip1").expect("emit_ir");
     assert!(!ir.contains("x double>"), "{ir}");
+}
+
+/// `out = a + (b - a) * k` field by field, each field's three statements together, the way
+/// velt_opt leaves a struct literal whose fields are longer expressions. With `cross`, every
+/// field multiplies by the first field's sum instead of `k`: the first field reads it before it
+/// is written, the others after, so the multiplications can't all run before the sums.
+fn lerp(fb: &mut FuncBuilder, b: BlockId, agg: AggId, cross: bool) {
+    let fields: Vec<(Local, Local, Local)> = (0..3)
+        .map(|_| (fb.local(F64), fb.local(F64), fb.local(F64)))
+        .collect();
+    let factor = match cross {
+        true => fields[0].2,
+        false => Local(3),
+    };
+    if cross {
+        fb.assign(b, factor, Rvalue::Use(float(1.0, F64)));
+    }
+    let mut outs = Vec::new();
+    for (k, &(d, m, s)) in fields.iter().enumerate() {
+        let k = k as u32;
+        let rv = bin(
+            BinOp::Sub,
+            copy_place(at(1, agg, k)),
+            copy_place(at(0, agg, k)),
+        );
+        fb.assign(b, d, rv);
+        fb.assign(b, m, bin(BinOp::Mul, copy_local(d), copy_local(factor)));
+        fb.assign(
+            b,
+            s,
+            bin(BinOp::Add, copy_place(at(0, agg, k)), copy_local(m)),
+        );
+        outs.push(s);
+    }
+    let ops = outs.iter().map(|&t| copy_local(t)).collect();
+    fb.push(b, Stmt::Assign(whole(2, agg), Rvalue::Aggregate(agg, ops)));
+}
+
+#[test]
+fn fields_of_several_statements_are_strided_runs() {
+    let p = program(|fb, b, a| lerp(fb, b, a.vec3, false));
+    let (on, _) = ir(&p);
+    for needle in [
+        "fsub <2 x double>",
+        "fmul <2 x double>",
+        "fadd <2 x double>",
+    ] {
+        assert!(on.contains(needle), "missing `{needle}` in\n{on}");
+    }
+    // Statement j of every field, in order: the subtraction, then the product, then the sum.
+    let (sub, mul, add) = (on.find("fsub <"), on.find("fmul <"), on.find("fadd <"));
+    assert!(sub < mul && mul < add, "{on}");
+}
+
+#[test]
+fn a_field_reading_another_fields_result_is_not_strided() {
+    let p = program(|fb, b, a| lerp(fb, b, a.vec3, true));
+    let (on, _) = ir(&p);
+    assert!(!on.contains("fsub <"), "{on}");
 }
 
 /// Lane `k` writes field `k` of a local viewed as a `Vec3`, and reads field `k` of the `Vec3`
