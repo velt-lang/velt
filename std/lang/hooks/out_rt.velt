@@ -9,8 +9,9 @@ declare function velt_rt_write_byte(stream: u32, c: u8);
 declare function velt_rt_flush(): void;
 declare function velt_rt_stdout_write_bytes(bytes: u8[]);
 
+/** `stream` 3 (`STDERR_NOW`) is stderr: the runtime's writes to stderr go out at once. */
 export function writeStr(stream: u32, s: string): void {
-  velt_rt_write_str(stream, s);
+  velt_rt_write_str(stream === 3 ? 2 : stream, s);
 }
 
 export function writeBool(stream: u32, v: bool): void {
@@ -18,7 +19,7 @@ export function writeBool(stream: u32, v: bool): void {
 }
 
 export function writeByte(stream: u32, c: u8): void {
-  velt_rt_write_byte(stream, c);
+  velt_rt_write_byte(stream === 3 ? 2 : stream, c);
 }
 
 export function stdoutWriteBytes(bytes: u8[]): void {
@@ -26,6 +27,11 @@ export function stdoutWriteBytes(bytes: u8[]): void {
 }
 
 export function flushOutput(): void {
+  velt_rt_flush();
+}
+
+/** One thread: no other thread holds stdout. */
+export function flushBounded(): void {
   velt_rt_flush();
 }
 

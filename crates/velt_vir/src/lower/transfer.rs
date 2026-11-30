@@ -434,7 +434,7 @@ impl FnLower<'_, '_> {
 
     /// Stop the program with `msg` (a runtime panic).
     pub(super) fn panic_msg(&mut self, msg: &str) {
-        let msg = self.str_lit(msg);
+        let msg = self.panic_lit(msg);
         let at = self.operand_addr(msg, Ty::Agg(vir::STR_AGG));
         self.panic_call(at);
     }

@@ -1,0 +1,1 @@
+panic: TypeError: o.Symbol(tag) is not a function

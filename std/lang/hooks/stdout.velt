@@ -8,7 +8,15 @@
 import * as sys from "#stdout-sys";
 import { inline, noInline } from "velt/lang/intrinsics";
 
-/** Writes `s` to stdout (`stream` 1) or stderr (2). */
+/**
+ * The stream of a line that ends the process or reports a panic: stderr, straight to the OS, past
+ * the writer's lock and buffers. Another thread blocked in a stdout write (into a pipe nobody
+ * reads) may hold the lock, or the panic is the writer's own; the caller flushed stdout first
+ * (`flushForExit`, `flushBounded`), which never waits forever.
+ */
+export const STDERR_NOW: u32 = 3;
+
+/** Writes `s` to stdout (`stream` 1), stderr (2) or stderr at once (3, `STDERR_NOW`). */
 @inline("always")
 export function writeStr(stream: u32, s: string): void {
   sys.writeStr(stream, s);
@@ -33,6 +41,14 @@ export function stdoutWriteBytes(bytes: u8[]): void {
 /** Writes everything stdout holds to the OS. */
 export function flushOutput(): void {
   sys.flushOutput();
+}
+
+/**
+ * Writes everything stdout holds to the OS, but waits for another thread's write for about two
+ * seconds at most (a caught panic's report).
+ */
+export function flushBounded(): void {
+  sys.flushBounded();
 }
 
 /** Makes this thread's output visible to other threads (the end of a poll, a hand-off). */

@@ -13,7 +13,7 @@ import {
   strByteLen,
   strDataAddress,
 } from "velt/lang/intrinsics";
-import { flushForExit, writeStrCold } from "./stdout";
+import { flushForExit, STDERR_NOW, writeStrCold } from "./stdout";
 
 declare function velt_rt_exit(code: i32): never;
 
@@ -78,7 +78,8 @@ function bytesOf(s: string, from: u64, to: u64, units: u64): string {
 
 /**
  * Every panic that ends the process: what stdout holds goes to the OS first (unless the panic is
- * the writer's own, `flush` false), then `panic: <msg>` to stderr in one write, then the exit
+ * the writer's own, `flush` false), then `panic: <msg>` to stderr in one write straight to the OS
+ * (`STDERR_NOW`: not through the writer's lock, which a blocked thread may hold), then the exit
  * with code 101.
  */
 @noInline
@@ -90,6 +91,6 @@ export function panicExit(msg: string, flush: bool): never {
   if (flush) {
     flushForExit();
   }
-  writeStrCold(2, panicLine(msg));
+  writeStrCold(STDERR_NOW, panicLine(msg));
   velt_rt_exit(101);
 }

@@ -42,6 +42,9 @@ macro_rules! with_stdout_hooks {
                 prebuilt;
             /// `flushOutput` on a native target.
             out_flush => lang_hooks_out_native, "flushOutput", sig(() -> void), prebuilt;
+            /// `flushBounded` on a native target: a caught panic's flush, which never waits
+            /// forever for another thread's write.
+            out_flush_bounded => lang_hooks_out_native, "flushBounded", sig(() -> void), prebuilt;
             /// `publishOutput` on a native target.
             out_publish => lang_hooks_out_native, "publishOutput", sig(() -> void), prebuilt;
             /// `threadEnd` on a native target.
