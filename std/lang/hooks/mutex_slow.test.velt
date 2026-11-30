@@ -1,0 +1,147 @@
+// velt/lang/hooks (tests): a `Mutex`'s waiting (mutex_slow.velt), run by `velt test std/`: the lock
+// word an unlock with sleepers leaves, a park on a word that changed, and threads that contend
+// for a lock.
+import { describe, expect, it } from "velt/test";
+import {
+  addressAtomicLoad,
+  addressLoad,
+  addressStore,
+  rawAlloc,
+  rawFree,
+} from "velt/lang/intrinsics";
+import { mutexLock, mutexUnlock } from "velt/lang/hooks/mutex";
+import { mutexLockSlow, mutexUnlockSlow } from "velt/lang/hooks/mutex_slow";
+import { bucketOf, lock, park, unlock } from "velt/lang/hooks/park_table";
+import { workerCount } from "velt/task";
+
+const LOCKED: u64 = 1;
+const PARKED: u64 = 2;
+
+/** The word `s` after `f` ran on a lock word holding it, alone. */
+function after(s: u64, f: (p: usize) => void): u64 {
+  const p = rawAlloc(8);
+  // SAFETY: `p` holds 8 bytes, this function's until it frees them.
+  unsafe {
+    addressStore<u64>(p, s);
+  }
+  f(p);
+  // SAFETY: as above.
+  unsafe {
+    const now = addressLoad<u64>(p);
+    rawFree(p, 8);
+    return now;
+  }
+}
+
+describe("the lock word", () => {
+  it("is free after an unlock that finds nobody parked", () => {
+    expect(after(LOCKED | PARKED, (p) => mutexUnlock(p))).toBe(0);
+    expect(after(LOCKED, (p) => mutexUnlockSlow(p))).toBe(0);
+  });
+
+  it("keeps the parked bit when a thread running takes it", () => {
+    expect(after(PARKED, (p) => mutexLock(p))).toBe(LOCKED | PARKED);
+    expect(after(0, (p) => mutexLockSlow(p))).toBe(LOCKED);
+  });
+
+  it("is free after a lock and its unlock", () => {
+    const both = (p: usize) => {
+      mutexLock(p);
+      mutexUnlock(p);
+    };
+    expect(after(0, both)).toBe(0);
+  });
+
+  it("is not parked on once an unlock changed it", () => {
+    // The unlock came between the lock's look and its park: the park sees the word changed and
+    // returns at once; a park that slept would wait for a wake nobody sends.
+    let token: u32 = 9;
+    expect(
+      after(LOCKED, (p) => {
+        token = park(p, LOCKED | PARKED);
+      }),
+    ).toBe(LOCKED);
+    expect(token).toBe(0);
+  });
+});
+
+class Count {
+  n: i64 = 0;
+  last: i64 = -1;
+}
+
+/** `rounds` increments of `m`'s count, each holding it for `pauses` steps. */
+async function add(m: shared<Mutex<Count>>, rounds: i64, pauses: i64): Promise<i64> {
+  let seen: i64 = 0;
+  for (let i: i64 = 0; i < rounds; i++) {
+    seen += m.with((c) => {
+      const n = c.n;
+      let x: i64 = n;
+      for (let k: i64 = 0; k < pauses; k++) {
+        x = (x * 31 + k) & 0xffff;
+      }
+      // A second thread inside would lose an increment.
+      c.n = n + 1;
+      c.last = x;
+      return (x === -1 ? 1 : 0) as i64;
+    });
+  }
+  return seen;
+}
+
+/** Takes and releases bucket `b`'s lock, from another thread. */
+async function takeBucket(b: usize): Promise<i64> {
+  lock(b);
+  unlock(b);
+  return 1;
+}
+
+/** Bucket `b`'s lock word. */
+function bucketWord(b: usize): u32 {
+  // SAFETY: the bucket's lock word, in the table, which is never freed.
+  return unsafe { addressAtomicLoad<u32>(b, "relaxed") };
+}
+
+describe("a bucket of parked threads", () => {
+  it("wakes the thread asleep on its lock when it is unlocked", async () => {
+    if (workerCount() < 2) {
+      return;
+    }
+    const key = rawAlloc(8);
+    const b = bucketOf(key);
+    lock(b);
+    const t = spawn(takeBucket(b));
+    // Until the other thread sleeps on the lock (2: held, slept on), or 5 s.
+    const start = performance.now();
+    while (bucketWord(b) !== 2 && performance.now() - start < 5000) {}
+    unlock(b);
+    expect(await t).toBe(1);
+    // SAFETY: `key` holds 8 bytes, this test's.
+    unsafe {
+      rawFree(key, 8);
+    }
+  });
+});
+
+describe("threads that contend", () => {
+  it("take the lock one at a time", async () => {
+    const m = shared(new Mutex<Count>(new Count()));
+    const tasks: Promise<i64>[] = [];
+    for (let t: i64 = 0; t < 8; t++) {
+      tasks.push(spawn(add(m, 20000, 0)));
+    }
+    await Promise.all(tasks);
+    expect(m.with((c) => c.n)).toBe(160000);
+  });
+
+  it("all get it while others hold it for long", async () => {
+    // Holds long enough that the waiters sleep; every task ends only if none is left asleep.
+    const m = shared(new Mutex<Count>(new Count()));
+    const tasks: Promise<i64>[] = [];
+    for (let t: i64 = 0; t < 8; t++) {
+      tasks.push(spawn(add(m, 200, 20000)));
+    }
+    await Promise.all(tasks);
+    expect(m.with((c) => c.n)).toBe(1600);
+  });
+});

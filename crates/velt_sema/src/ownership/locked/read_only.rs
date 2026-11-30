@@ -7,7 +7,7 @@
 //!
 //! A `with` or `write` called in a `read` callback's body is an error too: read mode leaves the
 //! store's objects uncounted, and the nested callback could not tell them from what it changes
-//! (velt_rt stops one that a called function runs, `velt_rt_mutex_lock_checked`).
+//! (std stops one that a called function runs, `mutexLockChecked`).
 
 use velt_common::Diagnostic;
 
