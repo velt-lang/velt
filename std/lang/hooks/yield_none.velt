@@ -1,0 +1,6 @@
+// velt/lang/hooks (internal): giving the core away while an `RwLock` is contended (rw_read.velt,
+// rw_write.velt, `#yield-core`) on a JS host, whose program has one thread and no C library:
+// there is no other thread to give it to.
+
+/** Does nothing: no other thread runs. */
+export function yieldCore(): void {}
