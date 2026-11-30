@@ -275,9 +275,9 @@ export function release(n: usize): void {
 /**
  * A run of started node `n` by its task, with the one reference its caller holds for it (module
  * docs), is over: is it suspended with its owner's, its task's and that reference only, and is its
- * awaiter a join's record, or is it shared here (a holder of it may be a join's child waiting in
- * its hub)? Then it is looked at once that reference is given back (`after`). Asked only in a task
- * `spawned`: one load and compare on the way out of every such run.
+ * awaiter a join's record or none at all, or is it shared here (a holder of it may be a join's
+ * child waiting in its hub)? Then it is looked at once that reference is given back (`after`).
+ * Asked only in a task `spawned`: one load and compare on the way out of every such run.
  */
 @inline("always")
 function ranKid(n: usize): bool {
@@ -289,7 +289,11 @@ function ranKid(n: usize): bool {
     return false;
   }
   const w = m.load(n + aw.N_AWAITER);
-  return (w !== 0 && m.ld(w) === t.main() + t.E_ALL_VT) || (fl & sh.HUB_HERE) !== 0;
+  if (w === 0 || (fl & sh.HUB_HERE) !== 0) {
+    return true;
+  }
+  const vt = m.ld(w) - t.main();
+  return vt === t.E_ALL_VT || vt === t.E_NODE_VT;
 }
 
 /**
@@ -317,6 +321,27 @@ function after(n: usize): void {
     // sched_share_listed.velt `relist`, written out: a join's look may come back here.
     if ((fl & lt.LISTED) === 0 && m.load(n + nd.N_REFS) === 2) {
       ls.relistSlow(n);
+    }
+    return;
+  }
+  if ((fl & nd.DETACHED) !== 0) {
+    // Its owner dropped it, and a promise below gave its waker back (`chained`): nothing but its
+    // task's reference may be left (sched_node_lost.velt `dropped`).
+    lost.dropped(m.ld(n + nd.N_TASK), n);
+    return;
+  }
+  const w = m.load(n + aw.N_AWAITER);
+  if (w === 0) {
+    // Nobody awaits it: only its owner's poll can run it (sched_node_lost.velt `lone`, #4068).
+    lost.lone(m.ld(n + nd.N_TASK), n);
+    return;
+  }
+  if (m.ld(w) === t.main() + t.E_NODE_VT) {
+    // A promise of the task awaits it, one adoption up a chain of them (sched_node.velt
+    // `pollNode`): it gives that one's waker back, which may have been its last (#4068).
+    const o = lost.chained(m.ld(n + nd.N_TASK), n);
+    if (o !== 0) {
+      after(o);
     }
     return;
   }
