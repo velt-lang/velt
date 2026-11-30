@@ -1,6 +1,6 @@
 //! The goldens on WebAssembly: every `tests/golden/{m1,m2,m3,m4,lang}/*.velt` with a `.out`
 //! file, except the ones using sockets or threads-only features (see [`UNSUPPORTED`]) and the
-//! ones marked `// requires: unix` or `// requires: windows` ([`needs_an_os`]), built
+//! ones marked `// requires: unix` or `// requires: windows` (`golden_marks::needs_an_os`), built
 //! with `--target wasm32-wasip1` (debug and `--release`) and run under wasmtime by
 //! `velt run`, must print exactly that output and exit with its `.code` (default 0). The M1, M2
 //! and M3 (async) goldens also run as browser modules (`wasm32-unknown-unknown`) through the JS
@@ -14,10 +14,12 @@
 //! built, and a missing tool fails the test instead of skipping it.
 //!
 //! The wasm32-wasip1 goldens are split into [`SHARDS`] test functions (every `SHARDS`-th file of
-//! the sorted list), spread by the test runner over its threads with everything else, and link
-//! the executor's prebuilt object, which they fill first (`executor_object`).
+//! the sorted list), spread by the test runner over its threads with everything else; the even
+//! ones link the executor's prebuilt object, which they fill first, the odd ones compile it in
+//! (`executor_object`).
 
 mod executor_object;
+mod golden_marks;
 mod no_window;
 mod wasm_tools;
 mod work_dir;
@@ -35,6 +37,7 @@ mod wasi_std;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use golden_marks::needs_an_os;
 use wasi_std::{WASI_DIRS, WASI_STD, WASI_STD_NOT_ON_WINDOWS_HOSTS};
 use wasm_tools::{build_runtime, copy_dir, for_node, missing_tools, root};
 
@@ -137,53 +140,14 @@ fn programs(root: &Path, dirs: &[&str], skip: &[&str], only: Option<&[&str]>) ->
     files
 }
 
-/// Whether the golden's first lines say `// requires: unix` or `// requires: windows`, which
-/// tests/golden.rs skips on the other OS: WebAssembly is neither (no unwinding, so no
-/// `catchPanic`; no POSIX or Win32 functions).
-fn needs_an_os(file: &Path) -> bool {
-    let Ok(text) = std::fs::read_to_string(file) else {
-        return false;
-    };
-    text.lines()
-        .take(20)
-        .filter_map(|l| l.trim().strip_prefix("// requires:"))
-        .flat_map(str::split_whitespace)
-        .any(|w| w == "unix" || w == "windows")
-}
-
-#[test]
-fn a_golden_that_needs_an_os_is_skipped() {
-    let dir = std::env::temp_dir().join(format!("velt-wasm-requires-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let cases = [
-        ("unix.velt", "// requires: unix\nconsole.log(1);\n", true),
-        (
-            "windows.velt",
-            "// requires: windows\nconsole.log(1);\n",
-            true,
-        ),
-        (
-            "crlf.velt",
-            "// requires: unix\r\nconsole.log(1);\r\n",
-            true,
-        ),
-        (
-            "symlinks.velt",
-            "// requires: symlinks\nconsole.log(1);\n",
-            false,
-        ),
-        ("plain.velt", "console.log(1);\n", false),
-    ];
-    for (name, text, skipped) in cases {
-        let p = dir.join(name);
-        std::fs::write(&p, text).unwrap();
-        assert_eq!(needs_an_os(&p), skipped, "{name}");
-    }
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// Run one golden; `Err` describes the mismatch.
-fn check(file: &Path, target: &str, mode: Option<&str>, work: &Path) -> Result<(), String> {
+/// Run one golden, with the variables `env` set; `Err` describes the mismatch.
+fn check(
+    file: &Path,
+    target: &str,
+    mode: Option<&str>,
+    work: &Path,
+    env: &[(&str, &str)],
+) -> Result<(), String> {
     let want = std::fs::read_to_string(file.with_extension("out"))
         .expect(".out")
         .replace("\r\n", "\n");
@@ -196,6 +160,7 @@ fn check(file: &Path, target: &str, mode: Option<&str>, work: &Path) -> Result<(
         .args(mode)
         .arg(file)
         .current_dir(work)
+        .envs(env.iter().copied())
         .output()
         .expect("run velt");
     let got = String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n");
@@ -211,7 +176,7 @@ fn check(file: &Path, target: &str, mode: Option<&str>, work: &Path) -> Result<(
     ))
 }
 
-/// Run every (file, mode) pair on `threads` threads. Each pair builds in a directory of its own,
+/// Run every (file, mode) pair on `threads` threads, with the variables `env` set. Each pair builds in a directory of its own,
 /// removed afterwards: a build never overwrites a module that has just run (on Windows a file
 /// that was just in use can stay locked for a moment), whether it is the other mode of the same
 /// program or a program with the same name from another directory.
@@ -221,6 +186,7 @@ fn run_all(
     modes: &[Option<&str>],
     work: &Path,
     threads: usize,
+    env: &[(&str, &str)],
 ) -> Vec<String> {
     let jobs: Vec<(&PathBuf, Option<&str>)> = files
         .iter()
@@ -238,7 +204,7 @@ fn run_all(
                 let dir = work.join(format!("j{i}"));
                 let _ = std::fs::remove_dir_all(&dir);
                 std::fs::create_dir_all(&dir).expect("work dir");
-                let result = check(file, target, mode, &dir);
+                let result = check(file, target, mode, &dir, env);
                 let _ = std::fs::remove_dir_all(&dir);
                 if let Err(e) = result {
                     failures.lock().unwrap().push(e);
@@ -289,6 +255,7 @@ fn wasi_shard(shard: usize) {
         &[None, Some("--release")],
         &work,
         2,
+        executor_object::env(shard),
     );
     let _ = std::fs::remove_dir_all(&work);
     println!(
@@ -355,7 +322,7 @@ fn goldens_in_the_browser_glue() {
         .collect();
     let files = programs(&root, &["m1", "m2", "m3"], &skip, None);
     let work = work_dir::work_dir(&root, "golden-work-web");
-    let failures = run_all(&files, "wasm32-unknown-unknown", &[None], &work, 4);
+    let failures = run_all(&files, "wasm32-unknown-unknown", &[None], &work, 4, &[]);
     let _ = std::fs::remove_dir_all(&work);
     println!(
         "browser goldens: {} files, {} failures",
@@ -746,7 +713,7 @@ fn rows_of_a_row_source_in_a_browser_module() {
     for mode in [None, Some("--release")] {
         let _ = std::fs::remove_dir_all(&work);
         std::fs::create_dir_all(&work).expect("work dir");
-        if let Err(e) = check(&file, "wasm32-unknown-unknown", mode, &work) {
+        if let Err(e) = check(&file, "wasm32-unknown-unknown", mode, &work, &[]) {
             panic!("{e}");
         }
     }
