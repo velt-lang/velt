@@ -146,7 +146,9 @@ function equalDynamic(a: any, b: any, deep: bool): bool {
     const y = b.getTime();
     return deep ? Object.is(x, y) : x === y;
   }
-  if (n < 0 || n != anyReflectCount(b)) {
+  // By name: an object's keys and a map's in any order, as Node compares them.
+  const byName = kind == "object" || kind == "record" || kind == "map";
+  if (n < 0 || (!byName && n != anyReflectCount(b))) {
     return false;
   }
   const ia = identity(a);
@@ -159,17 +161,62 @@ function equalDynamic(a: any, b: any, deep: bool): bool {
     }
   }
   let r = true;
-  for (let i: i64 = 0; i < n; i++) {
-    const same = anyReflectName(a, i) == anyReflectName(b, i);
-    if (!same || !equalDynamic(anyReflectValue(a, i), anyReflectValue(b, i), deep)) {
-      r = false;
-      break;
+  if (byName) {
+    r = equalByName(a, b, deep);
+  } else {
+    for (let i: i64 = 0; i < n; i++) {
+      const same = anyReflectName(a, i) == anyReflectName(b, i);
+      if (!same || !equalDynamic(anyReflectValue(a, i), anyReflectValue(b, i), deep)) {
+        r = false;
+        break;
+      }
     }
   }
   if (guarded) {
     endPair(!deep);
   }
   return r;
+}
+
+/**
+ * Two object values, `Record`s or `Map`s with string keys held as `any`, by their entries' names
+ * (keys) in any order, as Node compares an object's own keys and a map's entries. A deleted entry
+ * of a `Map` or a `Record` lists as `""` holding `undefined`, and counts for nothing.
+ */
+function equalByName(a: any, b: any, deep: bool): bool {
+  const n = anyReflectCount(a);
+  const m = anyReflectCount(b);
+  if (m < 0) {
+    return false;
+  }
+  let live: i64 = 0;
+  for (let i: i64 = 0; i < n; i++) {
+    const name = anyReflectName(a, i);
+    const value = anyReflectValue(a, i);
+    if (deleted(name, value)) {
+      continue;
+    }
+    live += 1;
+    let j: i64 = 0;
+    while (j < m && anyReflectName(b, j) != name) {
+      j += 1;
+    }
+    if (j == m || !equalDynamic(value, anyReflectValue(b, j), deep)) {
+      return false;
+    }
+  }
+  let liveB: i64 = 0;
+  for (let j: i64 = 0; j < m; j++) {
+    if (!deleted(anyReflectName(b, j), anyReflectValue(b, j))) {
+      liveB += 1;
+    }
+  }
+  return live == liveB;
+}
+
+/** Is an entry listed as `name` holding `value` a deleted entry of a `Map` or a `Record`? */
+function deleted(name: string, value: any): bool {
+  return name == "" && typeof value === "undefined";
 }
 
 /**

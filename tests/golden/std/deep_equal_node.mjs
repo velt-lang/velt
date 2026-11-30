@@ -130,3 +130,24 @@ line("any", [
   deepEqual(b1, b3),
   deepEqual(d1, d2),
 ]);
+
+const k1 = { a: 1, b: { c: [1, 2], d: "x" } };
+const k2 = { b: { d: "x", c: [1, 2] }, a: 1 };
+const k3 = { b: { d: "y", c: [1, 2] }, a: 1 };
+const k4 = { a: 1 };
+const k5 = { a: 1, c: 2 };
+const sm1 = new Map([["a", 1], ["b", 2]]);
+const sm2 = new Map([["b", 2], ["a", 1]]);
+const sm3 = new Map([["b", 3], ["a", 1]]);
+const sm4 = new Map([["c", 3], ["b", 2], ["a", 1]]);
+sm4.delete("c");
+line("any keys", [
+  deepEqual(k1, k2),
+  deepEqual(k1, k3),
+  deepEqual(k4, k5),
+  deepEqual(k5, k4),
+  deepEqual(sm1, sm2),
+  deepEqual(sm1, sm3),
+  deepEqual(sm2, sm4),
+  deepEqual([k1, sm1], [k2, sm2]),
+]);

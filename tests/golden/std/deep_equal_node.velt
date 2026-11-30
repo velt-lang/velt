@@ -2,8 +2,10 @@
 // own fields (instances of two classes differ; ES private fields `#x` are not compared),
 // numbers with `Object.is`, a `Date` by its time with `===` (an invalid `Date` equals none), a
 // typed array by its elements, a bigint by its value, and a value held as `any` or as an
-// interface by what it holds: the same rules, also for a `Date`. (A typed array held as `any`
-// lists no entries, so two of them are equal only when they are one array, for now.)
+// interface by what it holds: the same rules, also for a `Date`, an object's keys and a string
+// keyed `Map`'s entries in any order. (A typed array, a `Set` and a `Map` with keys other than
+// strings, held as `any`, list no entries, so two of them are equal only when they are one, for
+// now.)
 class P {
   x: number;
   y: string;
@@ -141,4 +143,25 @@ line("any", [
   deepEqual(b1, b2),
   deepEqual(b1, b3),
   deepEqual(d1, d2),
+]);
+
+const k1: any = { a: 1, b: { c: [1, 2], d: "x" } };
+const k2: any = { b: { d: "x", c: [1, 2] }, a: 1 };
+const k3: any = { b: { d: "y", c: [1, 2] }, a: 1 };
+const k4: any = { a: 1 };
+const k5: any = { a: 1, c: 2 };
+const sm1: any = new Map([["a", 1], ["b", 2]]);
+const sm2: any = new Map([["b", 2], ["a", 1]]);
+const sm3: any = new Map([["b", 3], ["a", 1]]);
+const sm4: any = new Map([["c", 3], ["b", 2], ["a", 1]]);
+sm4.delete("c");
+line("any keys", [
+  deepEqual(k1, k2),
+  deepEqual(k1, k3),
+  deepEqual(k4, k5),
+  deepEqual(k5, k4),
+  deepEqual(sm1, sm2),
+  deepEqual(sm1, sm3),
+  deepEqual(sm2, sm4),
+  deepEqual([k1, sm1], [k2, sm2]),
 ]);
