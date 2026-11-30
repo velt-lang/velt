@@ -106,16 +106,22 @@ export function hiddenKey(f: Field): bool {
   );
 }
 
-/** Is the field left out of every object: an ES private field, a symbol key or a function? */
+/**
+ * Is the field left out of every object: an ES private field, a symbol key, a function, or a
+ * `never` member (it holds no value, so it is written as an `undefined` is: not at all, as
+ * `console.log` leaves it out; #3121)?
+ */
 export function hidden(model: Model, f: Field): bool {
   if (hiddenKey(f)) {
     return true;
   }
-  let t = model.type(f.type);
+  const t = model.type(f.type);
   if (t.kind == "option") {
-    t = model.type(t.args[0]);
+    // An option of `never` is the type `null`, and holds it. An optional `never` member
+    // (`n?: never`) is always absent, which JSON leaves out as any absent optional member.
+    return model.type(t.args[0]).kind == "function";
   }
-  return t.kind == "function";
+  return t.kind == "function" || t.kind == "never";
 }
 
 /**
