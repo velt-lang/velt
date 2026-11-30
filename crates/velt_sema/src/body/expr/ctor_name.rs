@@ -4,7 +4,9 @@
 //! base); an object literal or a record `"Object"`, an array `"Array"`, a primitive its
 //! wrapper's name (`"Number"`); the hook `anyCtorName` answers what is not a class
 //! instance. A class instance reads it the same way, as `(x as object).constructor.name`
-//! (#4120). `x.constructor` as a value (a class object) is not supported yet.
+//! (#4120): a value of a class type, a cast to one or a type parameter bounded by one, as a path
+//! or any other expression (`new C()`, a call, an element). `x.constructor` as a value (a class
+//! object) is not supported yet, nor on a union of classes or an interface's value.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -75,7 +77,7 @@ impl FnCx<'_, '_> {
             return None;
         }
         // A class instance reads its constructor's name as an `object` does (`x as object`):
-        // its class's, a subclass's when it holds one.
+        // its class's, a subclass's when it holds one (a type parameter's by its class bound).
         let as_object;
         let inner = match self.ctor_receiver(inner) {
             true => inner,
@@ -114,15 +116,28 @@ impl FnCx<'_, '_> {
         })
     }
 
-    /// Is `e` (checked an extra time when it is a path) an instance of a class?
+    /// Is `e` an instance of a class: of a class type, a cast to one, or of a type parameter
+    /// bounded by one? A path is peeked at, another expression checked once more and rolled back
+    /// (`trial_type`), a cast answered by its written type.
     fn class_instance(&mut self, e: &ast::Expr) -> bool {
         let e = strip(e);
-        if matches!(e.kind, ast::ExprKind::Cast { .. }) {
-            return false;
-        }
-        let Some(t) = self.peek_ty(e) else {
+        let t = match &e.kind {
+            ast::ExprKind::Cast { ty, .. } => {
+                // Resolved again where the cast is checked: its errors are reported there.
+                let mark = self.cx.diags.len();
+                let t = self.resolve(ty);
+                self.cx.diags.truncate(mark);
+                Some(t)
+            }
+            _ => match self.peek_ty(e) {
+                Some(t) => Some(t),
+                None => self.trial_type(e),
+            },
+        };
+        let Some(t) = t else {
             return false;
         };
+        let t = self.class_bound(t).unwrap_or(t);
         match self.cx.ty.kind(t) {
             hir::TyKind::Adt(d, _) => {
                 let d = *d;
