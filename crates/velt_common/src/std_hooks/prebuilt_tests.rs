@@ -153,9 +153,9 @@ fn the_executor_is_one_object_on_webassembly_only() {
     assert!(for_target(EXECUTOR, true) && !for_target(EXECUTOR, false));
     assert!(!for_target(spawn, false) && !for_target(spawn, true));
     assert!(for_target(BLOCKS_MODULE_ENTRY, false) && !for_target(BLOCKS_MODULE_ENTRY, true));
-    assert!(of_object(EXECUTOR, true).any(|(_, h)| h.module_entry == BLOCKS_MODULE_ENTRY));
-    assert!(of_object(EXECUTOR, true).any(|(_, h)| h.module_entry == spawn));
-    assert!(of_object(EXECUTOR, false).all(|(_, h)| h.module_entry == EXECUTOR));
+    assert!(of_object(EXECUTOR, true, false).any(|(_, h)| h.module_entry == BLOCKS_MODULE_ENTRY));
+    assert!(of_object(EXECUTOR, true, false).any(|(_, h)| h.module_entry == spawn));
+    assert!(of_object(EXECUTOR, false, false).all(|(_, h)| h.module_entry == EXECUTOR));
     for h in HOOKS
         .iter()
         .filter(|h| EXECUTOR_MODULES.contains(&h.module_entry))
@@ -255,6 +255,27 @@ fn private_modules_are_imported_from_their_list_alone() {
     }
     assert!(imports.len() > 100, "{} std imports", imports.len());
     assert!(found.is_empty(), "{found:#?}");
+}
+
+/// On a JS host the executor's object also serves the turns the host drives (sched_host.velt)
+/// and keeps the C functions the glue calls; on WASI it serves none of them; natively no
+/// object serves them.
+#[test]
+fn the_js_host_s_turns_are_in_the_executor_s_object_on_a_js_host_only() {
+    let host = HOST_MODULES[0];
+    assert_eq!(object_of(host, true), EXECUTOR);
+    assert!(!for_target(host, false) && !for_target(host, true));
+    assert!(of_object(EXECUTOR, true, true).any(|(_, h)| h.module_entry == host));
+    assert!(of_object(EXECUTOR, true, false).all(|(_, h)| h.module_entry != host));
+    assert!(of_object(host, false, false).next().is_none());
+    assert_eq!(kept_exports(EXECUTOR, true), ["velt_turn", "velt_settle"]);
+    assert!(kept_exports(EXECUTOR, false).is_empty());
+    for h in HOOKS
+        .iter()
+        .filter(|h| HOST_MODULES.contains(&h.module_entry))
+    {
+        assert!(h.prebuilt, "{}", h.name);
+    }
 }
 
 /// Every fact an object's code reads (`stdUsed("name")` in its private modules) is noted

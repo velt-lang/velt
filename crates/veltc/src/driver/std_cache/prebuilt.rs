@@ -184,7 +184,9 @@ impl Finder {
         }
         let wasm = velt_codegen_llvm::is_wasm(&self.target);
         let object = prebuilt::object_of(h.module_entry, wasm);
-        if !prebuilt::for_target(object, wasm) {
+        // A JS host's turns are in the object for a JS host only (`prebuilt::HOST_MODULES`).
+        let host_only = prebuilt::HOST_MODULES.contains(&h.module_entry);
+        if !prebuilt::for_target(object, wasm) || host_only && !js_host(&self.target) {
             return false;
         }
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
@@ -533,7 +535,8 @@ pub(crate) fn linked_objects(
     let mut linked = Linked::default();
     for (module_entry, f) in found {
         let mut called = false;
-        for (_, h) in prebuilt::of_object(module_entry, wasm) {
+        // A JS host's turns too: a program calls them only on one (`prebuilt::HOST_MODULES`).
+        for (_, h) in prebuilt::of_object(module_entry, wasm, true) {
             let symbol = prebuilt::symbol(h);
             let Some(e) = program.externs.iter().find(|e| e.symbol == symbol) else {
                 continue;
@@ -735,4 +738,10 @@ mod tests;
 /// the program's globals. The cache's and a toolchain's objects answer alike.
 pub(super) fn shares_thread_locals(target: &str) -> bool {
     velt_codegen_cl::has_thread_local_data(target) || velt_codegen_llvm::is_wasm(target)
+}
+
+/// Is `target` a JS host's (wasm32-unknown-unknown), whose executor's object also serves the
+/// turns the host drives (`prebuilt::HOST_MODULES`)?
+pub(super) fn js_host(target: &str) -> bool {
+    target.trim() == "wasm32-unknown-unknown"
 }
