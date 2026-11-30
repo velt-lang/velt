@@ -30,7 +30,7 @@ impl FnCx<'_, '_> {
     ) -> Vec<bool> {
         let mut out = vec![false; args.len()];
         for i in 0..args.len() {
-            let Some(value) = int_literal(&args[i]) else {
+            let Some((value, neg)) = int_literal(&args[i]) else {
                 continue;
             };
             let mut named = vec![];
@@ -49,8 +49,8 @@ impl FnCx<'_, '_> {
                         continue;
                     }
                     let fits = match self.peek_int(body) {
-                        Some(IntTy::I64) => value <= i64::MAX as u128,
-                        Some(IntTy::U64) => value <= u64::MAX as u128,
+                        Some(IntTy::I64) => value <= i64::MAX as u128 + neg as u128,
+                        Some(IntTy::U64) => !neg && value <= u64::MAX as u128,
                         _ => false,
                     };
                     if fits {
@@ -308,13 +308,21 @@ fn result_arrow_body(e: &ast::Expr) -> Option<&ast::Expr> {
     }
 }
 
-/// An integer literal without a type suffix: its value, which the context types.
-fn int_literal(e: &ast::Expr) -> Option<u128> {
+/// An integer literal without a type suffix, or a unary `-` of one (`-1`, `-(5)`): its
+/// magnitude and whether it is negated. The context types it.
+fn int_literal(e: &ast::Expr) -> Option<(u128, bool)> {
     match &strip_parens(e).kind {
         ast::ExprKind::Lit(ast::Lit::Int {
             value,
             suffix: None,
-        }) => Some(*value),
+        }) => Some((*value, false)),
+        ast::ExprKind::Unary {
+            op: ast::UnaryOp::Neg,
+            expr,
+        } => match int_literal(expr)? {
+            (v, false) => Some((v, true)),
+            _ => None,
+        },
         _ => None,
     }
 }
