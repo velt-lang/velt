@@ -1,0 +1,14 @@
+// velt/lang/hooks (internal): giving the core away while an `RwLock` is contended (rw_read.velt,
+// rw_write.velt, `#yield-core`), with nothing of the executor's imported: the Mutex hooks bring
+// the lock's code into every program that takes a `Mutex`, and on WebAssembly the executor is a
+// prebuilt object a program loads none of. macOS, Linux and WASI (wasi-libc): `sched_yield`.
+
+declare c("c") function sched_yield$lock(): i32;
+
+/** Gives the core to another thread that is ready to run, if any. */
+export function yieldCore(): void {
+  // SAFETY: no precondition.
+  unsafe {
+    sched_yield$lock();
+  }
+}
