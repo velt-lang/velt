@@ -248,6 +248,22 @@ impl Target {
         self.has_neon() && (apple_default || self.cpu_features & DOTPROD != 0)
     }
 
+    /// The bytes of the widest float vector register every CPU the code runs on has, the
+    /// largest chunk of a lane slot (`function::lanes`): 32 on x86-64 with AVX (`--cpu`
+    /// x86-64-v3 and later), else 16 (SSE2's xmm, arm64's NEON). A wider chunk is several
+    /// registers that LLVM moves as a whole: x86-64's 16 xmm registers ran out on an F64x8.
+    pub(crate) fn vector_bytes(&self) -> u32 {
+        let avx = velt_codegen_cl::X86_FEATURES
+            .iter()
+            .position(|(name, _)| *name == "AVX")
+            .map_or(0, |bit| 1u32 << bit);
+        if self.triple.starts_with("x86_64") && avx != 0 && self.cpu_features & avx != 0 {
+            32
+        } else {
+            16
+        }
+    }
+
     /// What the SIMD helpers may use of the CPUs code for this target runs on.
     pub(crate) fn simd_caps(&self) -> crate::simd::Caps {
         crate::simd::Caps {

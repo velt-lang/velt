@@ -233,14 +233,15 @@ pub fn emit_ir(program: &vir::Program, target: &str) -> Result<String, String> {
     checked_ir(program, &triple, false)
 }
 
-/// [`emit_ir`] with the lane slots (`function::lanes`) on or off, to compare.
+/// [`emit_ir`] for `cpu` with the lane slots (`function::lanes`) on or off, to compare.
 #[cfg(test)]
 pub(crate) fn emit_ir_lanes(
     program: &vir::Program,
     target: &str,
+    cpu: Option<&str>,
     lanes: bool,
 ) -> CodegenResult<String> {
-    let triple = target::normalize(target)?;
+    let triple = target::normalize(target)?.with_cpu(cpu)?;
     checked_ir(program, &target::Target { lanes, ..triple }, false)
 }
 
