@@ -19,6 +19,17 @@ use crate::hir::{self, DefId, LocalId, TyId};
 impl FnCx<'_, '_> {
     /// Sets up the `super(...)` rules before a constructor body is checked.
     pub(super) fn ctor_begin(&mut self, f: &FnInfo, decl: &ast::FnDecl) {
+        if let Some(a) = f.owner.and_then(|o| self.cx.adt(o)) {
+            let own: Vec<String> = a.fields[a.own_fields_start..]
+                .iter()
+                .filter(|fl| !fl.has_default)
+                .map(|fl| fl.name.clone())
+                .collect();
+            let all: Vec<String> = a.fields.iter().map(|fl| fl.name.clone()).collect();
+            let (first, logical) = super::ctor_first_write::first_writes(&decl.body, &own, &all);
+            self.f.first_writes = first;
+            self.f.logical_targets = logical;
+        }
         if f.owner.is_none() || self.this_base().is_none() {
             return;
         }
@@ -149,20 +160,7 @@ impl FnCx<'_, '_> {
     ) -> Vec<u32> {
         let mut flow =
             crate::ctor_reads::ReadFlow::new(LocalId(0), needed.iter().map(|(i, _)| *i).collect());
-        let fields = self
-            .cx
-            .adt(class)
-            .map(|a| &a.fields[..])
-            .unwrap_or_default();
-        flow.nullable = needed
-            .iter()
-            .filter(|(i, _)| {
-                fields.get(*i as usize).is_some_and(|f| {
-                    matches!(self.cx.ty.kind(f.ty), crate::hir::TyKind::Option(..))
-                })
-            })
-            .map(|(i, _)| *i)
-            .collect();
+        flow.logical = self.logical_reads(class);
         let end = flow.block(block, Some(vec![]));
         let exits = flow.exits.take();
         // The standard library's constructors are not checked (its unit ends before the check
@@ -200,6 +198,30 @@ impl FnCx<'_, '_> {
         // No path leaves the constructor normally (it always throws): every field counts.
         crate::ctor_reads::meet(end, exits)
             .unwrap_or_else(|| needed.iter().map(|(i, _)| *i).collect())
+    }
+
+    /// The targets of the constructor's `this.f ??= v` / `||=` whose read of `f` is no read
+    /// before its assignment, as tsc counts them: the slot holds what JavaScript's `undefined`
+    /// gives there, `null` for a field that takes it, and a falsy zero (`0`, `""`, `false`) for
+    /// `||=` (the first of them in the body is an assignment instead, `ctor_first_write`).
+    fn logical_reads(&self, class: DefId) -> Vec<velt_common::Span> {
+        use crate::hir::TyKind as T;
+        let Some(a) = self.cx.adt(class) else {
+            return vec![];
+        };
+        let ty = |name: &str| a.fields.iter().find(|f| f.name == name).map(|f| f.ty);
+        self.f
+            .logical_targets
+            .iter()
+            .filter(|(_, name, or)| {
+                ty(name).is_some_and(|t| match self.cx.ty.kind(t) {
+                    T::Option(..) => true,
+                    T::Int(_) | T::Float(_) | T::Bool | T::Str => *or,
+                    _ => false,
+                })
+            })
+            .map(|(span, ..)| *span)
+            .collect()
     }
 
     /// TS2377: a derived constructor without `super(...)`, also when no base class has a

@@ -44,6 +44,7 @@ pub(crate) mod closure_group;
 mod const_borrow;
 mod consume;
 mod ctor;
+mod ctor_first_write;
 pub(crate) mod defaults;
 mod discriminant_facts;
 mod driver;

@@ -265,6 +265,12 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> (hir::Expr, bool) {
+        // A constructor's first write of a field through `??=` / `||=` (`ctor_first_write`).
+        if matches!(op, Some(ast::BinaryOp::Or | ast::BinaryOp::Nullish))
+            && self.f.first_writes.contains(&target.span)
+        {
+            return self.assign_as(None, target, value, as_value, span);
+        }
         // The target's hidden statements (`assign_receiver`) run before the assignment.
         let rmw = !matches!(
             op,

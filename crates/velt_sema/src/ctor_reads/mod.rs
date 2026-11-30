@@ -162,16 +162,25 @@ fn read_messages(cx: &Ctx, b: &hir::Block, sites: &[(Span, u32)]) -> FxHashMap<S
                 .unwrap_or_default();
             out.insert(c.span, format!("TypeError: this.{name} is not a function"));
         }
-        // A method of the field's own type, called on it (`this.m.get(k)`).
-        E::Call {
-            callee: Callee::Def(d, _),
-            args,
-        } if args
-            .first()
-            .is_some_and(|a| site(a).is_some() && receiver_of(cx, *d, a.ty)) =>
-        {
-            let member = member_name(&cx.fn_info(*d).name);
-            if let Some(a) = args.first() {
+        // A method of the field's own type, called on it (`this.m.get(k)`, also one it
+        // inherits, called through its slot).
+        E::Call { callee, args } => {
+            let Some(a) = args.first().map(through_upcast) else {
+                return;
+            };
+            if site(a).is_none() {
+                return;
+            }
+            let method = match callee {
+                Callee::Def(d, _) => Some(*d),
+                Callee::Virtual { slot } => cx
+                    .class_of(a.ty)
+                    .and_then(|(c, _)| cx.adt(c))
+                    .and_then(|ad| ad.vtable.get(*slot as usize).copied()),
+                _ => None,
+            };
+            if let Some(d) = method.filter(|d| receiver_of(cx, *d, a.ty)) {
+                let member = member_name(&cx.fn_info(d).name);
                 out.entry(a.span).or_insert(format!(
                     "TypeError: Cannot read properties of undefined (reading '{member}')"
                 ));
@@ -188,6 +197,14 @@ fn read_messages(cx: &Ctx, b: &hir::Block, sites: &[(Span, u32)]) -> FxHashMap<S
         });
     }
     out
+}
+
+/// `e` without the upcasts around it (a receiver passed to a base class's method).
+fn through_upcast(e: &Expr) -> &Expr {
+    match &e.kind {
+        E::Upcast(x) => through_upcast(x),
+        _ => e,
+    }
 }
 
 /// Is function `d` a method of type `t` (or of a class `t` extends), so that a call of it with

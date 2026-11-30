@@ -21,11 +21,10 @@ pub(crate) struct ReadFlow {
     /// The loops the walk is in, innermost last: each one's label, what is assigned on every
     /// `break` that leaves it so far, and on every `continue` of it so far.
     pub loops: Vec<Loop>,
-    /// The fields of `needed` whose type takes `null` (`box: Box | null`): `this.box ??= v`
-    /// (also `||=`, `&&=`) reads `null` there, as JavaScript reads `undefined`, and tsc
-    /// accepts it.
-    pub nullable: Vec<u32>,
-    /// The target of each logical assignment to a `nullable` field the walk is in (its span:
+    /// The targets of the constructor's `??=` and `||=` on a field of `this` whose read of the
+    /// field is no read before its assignment (`ctor::logical_reads`).
+    pub logical: Vec<velt_common::Span>,
+    /// The target of each logical assignment of `logical` the walk is in (its span:
     /// `a ??= b` is `a = a ?? b`, whose read of `a` is the target's own expression).
     targets: Vec<velt_common::Span>,
 }
@@ -79,7 +78,7 @@ impl ReadFlow {
             exits: None,
             calls: vec![],
             loops: vec![],
-            nullable: vec![],
+            logical: vec![],
             targets: vec![],
         }
     }
@@ -206,7 +205,7 @@ impl ReadFlow {
             E::Assign { place, value } => {
                 let target = match &place.kind {
                     E::Field { base, index, .. }
-                        if is_this(base, this) && self.nullable.contains(index) =>
+                        if is_this(base, this) && self.logical.contains(&place.span) =>
                     {
                         Some(place.span)
                     }
