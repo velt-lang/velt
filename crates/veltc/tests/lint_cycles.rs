@@ -1,6 +1,6 @@
 //! `perf/cycle-capable` (docs/internals/design/cycles.md "The lint"): `velt check --perf`
 //! reports each cyclic component of the ownership graph once, at the field or capture of the
-//! package that closes it, with a fix-it to `weak` on a nullable class field.
+//! package that closes it, with no fix-it (a note says how a `weak` back reference breaks it).
 
 use std::path::Path;
 use std::process::Output;
@@ -92,22 +92,20 @@ function main() {
 ";
 
 #[test]
-fn a_back_reference_gets_the_weak_fix_and_the_rest_of_the_cycle_stays() {
+fn a_tree_is_reported_once_and_with_a_weak_parent_still_at_children() {
     let dir = test_dir::TestDir::new();
     let found = findings(dir.path(), TREE);
     assert_eq!(found.len(), 1, "{found:#?}");
     let d = &found[0];
     assert_eq!(d["severity"], "note");
-    assert!(at(TREE, d).starts_with("parent:"), "{d}");
+    assert!(at(TREE, d).starts_with("children:"), "{d}");
     assert_eq!(
         message(d),
-        "`TreeNode` can be part of a reference cycle through its field `parent`"
+        "`TreeNode` can be part of a reference cycle through its field `children`"
     );
-    assert_eq!(d["fixes"][0]["title"], "make the field `weak`");
-    assert_eq!(d["fixes"][0]["applicability"], "review");
-    assert_eq!(d["fix"]["replacement"], "weak ");
+    assert!(no_fix(d), "{d}");
     // With `parent` weak, `children` still closes a cycle (a node may be among its own
-    // children): reported there, with no fix.
+    // children): reported there all the same.
     let weak = TREE.replace("parent: TreeNode | null", "parent: weak TreeNode | null");
     let found = findings(dir.path(), &weak);
     assert_eq!(found.len(), 1, "{found:#?}");
@@ -214,72 +212,14 @@ function main() {
 fn an_allow_comment_acknowledges_a_cycle_and_plain_check_says_nothing() {
     let dir = test_dir::TestDir::new();
     let src = TREE.replace(
-        "  parent: TreeNode | null = null;",
-        "  // velt-allow(perf/cycle-capable): the tree lives as long as the program\n  parent: TreeNode | null = null;",
+        "  children: TreeNode[] = [];",
+        "  // velt-allow(perf/cycle-capable): the tree lives as long as the program\n  children: TreeNode[] = [];",
     );
     assert!(findings(dir.path(), &src).is_empty());
     std::fs::write(dir.path().join("main.velt"), TREE).unwrap();
     let o = velt(dir.path(), &["check", "--json", "main.velt"]);
     assert!(o.status.success());
     assert!(!String::from_utf8_lossy(&o.stdout).contains(CODE));
-}
-
-/// The fix, applied by `--fix=review`, gives a program that prints what Node prints (`1`) and
-/// puts `weak` before the type.
-#[test]
-fn the_applied_fix_runs_as_node_does() {
-    let dir = test_dir::TestDir::new();
-    write(dir.path(), "main.velt", TREE);
-    let o = velt(
-        dir.path(),
-        &["check", "--perf", "--fix=review", "main.velt"],
-    );
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    let fixed = std::fs::read_to_string(dir.path().join("main.velt")).unwrap();
-    assert!(
-        fixed.contains("\n  parent: weak TreeNode | null = null;\n"),
-        "{fixed}"
-    );
-    let o = velt(dir.path(), &["run", "main.velt"]);
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    assert_eq!(String::from_utf8_lossy(&o.stdout), "1\n");
-}
-
-/// No fix where `weak` would not compile as written (an alias, `null | C`, `C | undefined`), nor
-/// where the field may be the only reference to its target (an owner's `pet`, a list's `next`):
-/// made weak, those print other values than Node.
-#[test]
-fn no_fix_where_weak_does_not_compile_or_frees_what_is_read() {
-    let dir = test_dir::TestDir::new();
-    let tree = |parent: &str, pre: &str| {
-        format!(
-            "{pre}class Tree {{\n  {parent}\n  children: Tree[] = [];\n}}\n\nfunction main() {{\n  const root = new Tree();\n  const kid = new Tree();\n  kid.parent = root;\n  root.children.push(kid);\n  console.log(root.children.length);\n}}\n"
-        )
-    };
-    let cases = [
-        tree("parent: Up = null;", "type Up = Tree | null;\n\n"),
-        tree("parent: null | Tree = null;", ""),
-        tree("parent: Tree | undefined = undefined;", ""),
-        tree("parent: (Tree | null) = null;", ""),
-        "class Owner {\n  name: string = \"ann\";\n  pet: Pet | null = null;\n}\n\nclass Pet {\n  name: string = \"rex\";\n  owner: Owner | null = null;\n}\n\nfunction adopt(): Owner {\n  const o = new Owner();\n  const p = new Pet();\n  p.owner = o;\n  o.pet = p;\n  return o;\n}\n\nfunction main() {\n  const o = adopt();\n  console.log(o.name, o.pet?.name ?? \"no pet\");\n}\n".to_string(),
-        "class Cell {\n  value: number;\n  next: Cell | null = null;\n  constructor(value: number) {\n    this.value = value;\n  }\n}\n\nfunction main() {\n  let head: Cell | null = null;\n  for (let i = 1; i <= 5; i++) {\n    const c = new Cell(i);\n    c.next = head;\n    head = c;\n  }\n  const first = head;\n  if (first !== null) {\n    first.next = first;\n  }\n  console.log(first?.value ?? 0);\n}\n".to_string(),
-    ];
-    for src in &cases {
-        let found = findings(dir.path(), src);
-        assert!(!found.is_empty(), "{src}");
-        for d in &found {
-            assert!(no_fix(d), "{src}\n{d}");
-            // Not where the program stops it (those say so): the shapes and the owning links
-            // get no word about a fix.
-            assert!(!d["notes"].to_string().contains("no fix:"), "{src}\n{d}");
-        }
-    }
-    // A strong field beside a `weak` one of the same type: the weak one is no edge.
-    let src = "class Node {\n  prev: weak Node | null = null;\n  next: Node | null = null;\n}\n\nfunction main() {\n  const a = new Node();\n  const b = new Node();\n  a.next = b;\n  b.prev = a;\n  b.next = a;\n  console.log(a.next !== null);\n}\n";
-    let found = findings(dir.path(), src);
-    assert_eq!(found.len(), 1, "{found:#?}");
-    assert!(at(src, &found[0]).starts_with("next:"), "{:#?}", found[0]);
-    assert!(no_fix(&found[0]), "{:#?}", found[0]);
 }
 
 const LIB_TREE: &str = "export class TreeNode {
@@ -296,7 +236,7 @@ export function grow(): number {
 }
 ";
 
-/// A class of another file of the program is placed at its field, with the fix, and named as
+/// A class of another file of the program is placed at its field, without a fix, and named as
 /// declared; one of a dependency only with `--deps`, as a note there, without a fix.
 #[test]
 fn classes_of_other_files_and_of_dependencies() {
@@ -312,7 +252,7 @@ fn classes_of_other_files_and_of_dependencies() {
         message(d),
         "`TreeNode` can be part of a reference cycle through its field `parent`"
     );
-    assert_eq!(d["fix"]["replacement"], "weak ");
+    assert!(no_fix(d), "{d}");
 
     let pkg = |name: &str, deps: &str| {
         format!(
@@ -355,177 +295,6 @@ fn a_cycle_of_std_types_is_not_the_programs() {
     );
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(!String::from_utf8_lossy(&o.stdout).contains(CODE));
-}
-
-/// A tree class with another field of the parent's type (a sibling chain, `next`): which of the
-/// two is the back reference the types do not tell, so neither gets the fix, in either order.
-#[test]
-fn no_fix_beside_another_field_of_the_same_type() {
-    let dir = test_dir::TestDir::new();
-    for fields in [
-        "  next: Node | null = null;\n  parent: Node | null = null;\n",
-        "  parent: Node | null = null;\n  next: Node | null = null;\n",
-    ] {
-        let src = format!(
-            "class Node {{\n  name: string;\n{fields}  children: Node[] = [];\n  constructor(name: string) {{\n    this.name = name;\n  }}\n}}\n\nfunction main() {{\n  const root = new Node(\"r\");\n  const a = new Node(\"a\");\n  const b = new Node(\"b\");\n  a.parent = root;\n  b.parent = root;\n  root.children = [a];\n  a.next = b;\n  let s = \"\";\n  let n: Node | null = a;\n  while (n !== null) {{\n    s += n.name;\n    n = n.next;\n  }}\n  console.log(s);\n}}\n"
-        );
-        let found = findings(dir.path(), &src);
-        assert!(!found.is_empty(), "{src}");
-        for d in &found {
-            assert!(no_fix(d), "{src}\n{d}");
-        }
-    }
-}
-
-/// A back link `weak` would not check on as the program stands gets no fix, and a note saying
-/// why: a test narrows a read of it (where), it is destructured (where), or a value of its class
-/// goes to another task or into a lock, also behind an interface value.
-#[test]
-fn a_back_link_the_program_keeps_from_being_weak_says_why() {
-    let dir = test_dir::TestDir::new();
-    let narrowed = TREE.replace(
-        "  constructor(name: string) {",
-        "  path(): string {\n    if (this.parent !== null) return this.parent.path() + \"/\" + this.name;\n    return this.name;\n  }\n  constructor(name: string) {",
-    );
-    let line = 1 + narrowed
-        .lines()
-        .position(|l| l.contains("this.parent.path()"))
-        .unwrap();
-    let col = 1 + narrowed
-        .lines()
-        .nth(line - 1)
-        .unwrap()
-        .find("this.parent.path")
-        .unwrap();
-    let tree = |body: &str, after: &str| {
-        TREE.replace(
-            "  console.log(root.children.length);\n}\n",
-            &format!("{body}}}\n{after}"),
-        )
-    };
-    let cases = [
-        (
-            narrowed.clone(),
-            format!("no fix: a test narrows the read of `parent` at main.velt:{line}:{col}, which it does not for a `weak` field"),
-        ),
-        (
-            tree("  const { parent } = kid;\n  console.log(parent?.name ?? \"-\");\n", ""),
-            "no fix: `parent` is destructured at main.velt:".to_string(),
-        ),
-        (
-            tree(
-                "  console.log(await spawn(count(root)));\n",
-                "\nasync function count(n: TreeNode): Promise<number> {\n  return n.children.length;\n}\n",
-            )
-            .replace("function main()", "async function main()"),
-            "no fix: a value of `TreeNode` goes to another task".to_string(),
-        ),
-        (
-            tree(
-                "  const m = shared(new Mutex<TreeNode>(root));\n  console.log(m.with((r) => r.children.length));\n",
-                "",
-            ),
-            "no fix: a value of `TreeNode` goes to another task, into a lock".to_string(),
-        ),
-        (
-            tree(
-                "  const b = new Box(kid);\n  console.log(await spawn(show(b)));\n",
-                "\ninterface Named {\n  label(): string;\n}\n\nclass Box {\n  item: Named;\n  constructor(item: Named) {\n    this.item = item;\n  }\n}\n\nasync function show(b: Box): Promise<string> {\n  return b.item.label();\n}\n",
-            )
-            .replace("class TreeNode {", "class TreeNode implements Named {\n  label(): string {\n    return this.name;\n  }")
-            .replace("function main()", "async function main()"),
-            "no fix: a value of `TreeNode` goes to another task".to_string(),
-        ),
-    ];
-    for (src, why) in &cases {
-        let found = findings(dir.path(), src);
-        let d = (found.iter())
-            .find(|d| at(src, d).starts_with("parent:"))
-            .unwrap_or_else(|| panic!("nothing at `parent`: {src}\n{found:#?}"));
-        assert!(no_fix(d), "{src}\n{d}");
-        let notes = d["notes"].to_string();
-        assert!(notes.contains(why.as_str()), "{why}\n{src}\n{d}");
-        assert!(!notes.contains("fix: make the field"), "{d}");
-        // With `weak` written, the program does not check: the reason is real.
-        let weak = src.replace("parent: TreeNode | null", "parent: weak TreeNode | null");
-        std::fs::write(dir.path().join("main.velt"), &weak).unwrap();
-        let o = velt(dir.path(), &["check", "main.velt"]);
-        assert!(!o.status.success(), "checks with `weak`:\n{weak}");
-    }
-}
-
-/// An owning link is no back link, whatever its types say: a trie's `param`, made through
-/// `n.param ?? new Node()`, and a nested document's `sub`, written a new `Doc`, own what they
-/// point at, as do a field written through `??` and one written in another function than the
-/// holding. None gets the fix, nor a note about one; made weak, the first two print other values
-/// than Node (`-1 -1` for `1 2`, `-1` for `1`).
-#[test]
-fn an_owning_link_gets_no_fix() {
-    let dir = test_dir::TestDir::new();
-    let trie = "class Node {\n  literals: Map<string, Node> = new Map();\n  param: Node | null = null;\n  route: number = -1;\n}\n\nfunction add(root: Node, segs: string[], id: number): void {\n  let n = root;\n  for (const s of segs) {\n    if (s.startsWith(\":\")) {\n      n.param = n.param ?? new Node();\n      n = n.param!;\n    } else {\n      let next = n.literals.get(s);\n      if (next === undefined) {\n        next = new Node();\n        n.literals.set(s, next);\n      }\n      n = next;\n    }\n  }\n  n.route = id;\n}\n\nfunction main() {\n  const root = new Node();\n  add(root, [\"users\", \":id\"], 1);\n  add(root, [\"users\", \":id\", \"posts\"], 2);\n  console.log(root.literals.size);\n}\n";
-    let doc = "class Doc {\n  parts: Part[] = [];\n}\n\nclass Part {\n  text: string = \"\";\n  sub: Doc | null = null;\n}\n\nfunction main() {\n  const d = new Doc();\n  const p = new Part();\n  p.sub = new Doc();\n  d.parts.push(p);\n  const s = p.sub;\n  if (s !== null) s.parts.push(new Part());\n  const t = d.parts[0].sub;\n  console.log(t === null ? -1 : t.parts.length, d === d);\n}\n";
-    let coalesce = TREE.replace(
-        "  kid.parent = root;\n",
-        "  kid.parent = kid.parent ?? root;\n",
-    );
-    let elsewhere = TREE
-        .replace("  kid.parent = root;\n", "  kid.adopt(root);\n")
-        .replace("  constructor(name: string) {", "  adopt(p: TreeNode): void {\n    this.parent = p;\n  }\n  constructor(name: string) {");
-    for src in [trie, doc, coalesce.as_str(), elsewhere.as_str()] {
-        let found = findings(dir.path(), src);
-        assert!(!found.is_empty(), "{src}");
-        for d in &found {
-            assert!(no_fix(d), "{src}\n{d}");
-            assert!(!d["notes"].to_string().contains("no fix:"), "{src}\n{d}");
-        }
-    }
-}
-
-/// The constructor and a method of the class each pair the write of `parent` with the holding,
-/// the parent's `push` of `this` under a test of it: the fix, and the fixed program prints what
-/// Node prints.
-#[test]
-fn writes_paired_with_the_holding_in_a_constructor_and_a_method_get_the_fix() {
-    let dir = test_dir::TestDir::new();
-    let src = "class Tree {\n  name: string;\n  parent: Tree | null;\n  children: Tree[] = [];\n  constructor(name: string, parent: Tree | null) {\n    this.name = name;\n    this.parent = parent;\n    if (parent !== null) parent.children.push(this);\n  }\n  add(name: string): Tree {\n    const k = new Tree(name, null);\n    k.parent = this;\n    this.children.push(k);\n    return k;\n  }\n}\n\nfunction main() {\n  const root = new Tree(\"root\", null);\n  const a = new Tree(\"a\", root);\n  const b = root.add(\"b\");\n  console.log(root.children.length, a.parent?.name ?? \"-\", b.parent?.name ?? \"-\");\n}\n";
-    let found = findings(dir.path(), src);
-    assert_eq!(found.len(), 1, "{found:#?}");
-    assert!(at(src, &found[0]).starts_with("parent:"), "{:#?}", found[0]);
-    assert_eq!(found[0]["fix"]["replacement"], "weak ", "{:#?}", found[0]);
-    let o = velt(
-        dir.path(),
-        &["check", "--perf", "--fix=review", "main.velt"],
-    );
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    let fixed = std::fs::read_to_string(dir.path().join("main.velt")).unwrap();
-    assert!(fixed.contains("  parent: weak Tree | null;\n"), "{fixed}");
-    let o = velt(dir.path(), &["run", "main.velt"]);
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    assert_eq!(String::from_utf8_lossy(&o.stdout), "2 root root\n");
-}
-
-/// A `Map`'s values and a `Set`'s members hold their class back as an array does: the fix goes
-/// on the back reference, and the fixed program prints what Node prints.
-#[test]
-fn map_and_set_holders_get_the_fix() {
-    let dir = test_dir::TestDir::new();
-    let map = "class Registry {\n  items: Map<string, Entry> = new Map();\n}\n\nclass Entry {\n  name: string;\n  owner: Registry | null = null;\n  constructor(name: string) {\n    this.name = name;\n  }\n}\n\nfunction main() {\n  const r = new Registry();\n  const e = new Entry(\"e\");\n  e.owner = r;\n  r.items.set(\"e\", e);\n  console.log(r.items.size, e.owner !== null);\n}\n";
-    let set = "class Room {\n  members: Set<Member> = new Set();\n}\n\nclass Member {\n  room: Room | null = null;\n}\n\nfunction main() {\n  const r = new Room();\n  const m = new Member();\n  m.room = r;\n  r.members.add(m);\n  console.log(r.members.size, m.room !== null);\n}\n";
-    for (src, field) in [(map, "owner:"), (set, "room:")] {
-        let found = findings(dir.path(), src);
-        let d = (found.iter())
-            .find(|d| at(src, d).starts_with(field))
-            .unwrap_or_else(|| panic!("nothing at `{field}`: {found:#?}"));
-        assert_eq!(d["fix"]["replacement"], "weak ", "{d}");
-        let o = velt(
-            dir.path(),
-            &["check", "--perf", "--fix=review", "main.velt"],
-        );
-        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-        let o = velt(dir.path(), &["run", "main.velt"]);
-        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-        assert_eq!(String::from_utf8_lossy(&o.stdout), "1 true\n", "{src}");
-    }
 }
 
 /// An async local passed as a `() => void` callback is wrapped in an adapter closure the
