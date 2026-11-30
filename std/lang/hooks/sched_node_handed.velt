@@ -130,7 +130,7 @@ export function boundary(e: usize, parked: bool): void {
 function boundarySlow(e: usize, g: usize, parked: bool): void {
   const own = parked ? m.load(g + t.E_HR_SEQ) : m.load(e + t.E_HR_SEEN);
   // What this boundary counts for, which the other workers read (`seenByAll`).
-  m.storeRelease(e + t.E_HR_PREV, own);
+  m.storeRelease(e + t.E_HR_PREV, prevWord(own, parked));
   m.storeRelease(e + t.E_HR_SEEN, m.load(g + t.E_HR_SEQ));
   if (m.load(g + t.E_MOVING) !== 0) {
     // The monitor moves tasks between workers (sched_monitor.velt `rescueOf`,
@@ -168,22 +168,51 @@ function atExitSlow(): void {
  * The lowest number every worker but `e` counts for at its last boundary (`E_HR_PREV`), the spares
  * the monitor started too (`E_STARTED`: a stalled worker's tasks go to one). A worker parked with
  * nothing to run (`idle`) runs nothing until a wake that comes after the listing, so it counts as
- * having seen them all.
+ * having seen them all (`countsFor`).
  */
 function seenByAll(g: usize, e: usize): usize {
   let low = m.load(g + t.E_HR_SEQ);
   const n = m.load(g + t.E_STARTED);
   for (let i: usize = 0; i < n; i++) {
     const w = t.worker(i);
-    if (w === e || (m.load32(w + t.E_PARK) !== 0 && idle(w))) {
+    if (w === e) {
       continue;
     }
-    const s = m.load(w + t.E_HR_PREV);
+    const parked = m.load32(w + t.E_PARK) !== 0;
+    const s = countsFor(m.load(w + t.E_HR_PREV), parked, parked && idle(w));
     if (s < low) {
       low = s;
     }
   }
   return low;
+}
+
+/** `E_HR_PREV`'s flag: the worker's last boundary was its park (`prevWord`). */
+export const PARKED: usize = 9223372036854775808;
+
+/** `countsFor` of a worker that counts as having seen every listed entry. */
+export const ALL: usize = 18446744073709551615;
+
+/** The word a boundary stores in `E_HR_PREV`: the number it counts for (`own`), marked at a park. */
+export function prevWord(own: usize, parked: bool): usize {
+  return parked ? own | PARKED : own;
+}
+
+/**
+ * What a worker counts for in another worker's look (`seenByAll`), from its `E_HR_PREV` word
+ * `prev`, its park word (`parked`) and whether it has nothing to run (`idle`): `ALL` when it is
+ * parked with nothing to run; nothing (0) when its last boundary was its park but it has tasks
+ * again, woken or awake since, as they came after its park and may be any listed rejection's
+ * claimers (it counts again from its next boundary); else the number its last boundary counts for.
+ */
+export function countsFor(prev: usize, parked: bool, idle: bool): usize {
+  if (parked && idle) {
+    return ALL;
+  }
+  if ((prev & PARKED) !== 0) {
+    return 0;
+  }
+  return prev;
 }
 
 /** Decides the listed nodes numbered up to `upTo`: claimed ones go, unclaimed ones are reported. */
