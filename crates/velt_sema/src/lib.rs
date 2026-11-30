@@ -195,6 +195,7 @@ pub use dispatch::{instantiation_work, InstantiationWork};
 pub use generating::{check_generating, check_generating_kept, Checked};
 pub use kept::{KeptCheck, PendingKept, Refused};
 pub use kept_reload::member_name;
+pub use module_state::locked_access_work;
 pub use options::CheckOptions;
 pub use source_module::SourceModule;
 pub use std_load::{LoadFn, Loads, PrebuiltFn, StdBatch, StdLoads};

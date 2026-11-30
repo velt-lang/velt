@@ -6,9 +6,11 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use crate::any::Dynamic;
 use crate::body::switch::cases::source_text;
 use crate::body::FnCx;
-use crate::hir::{LitValue, TyId, TyKind};
+use crate::hir::{self, LitValue, TyId, TyKind};
+use crate::hook_calls::{self as hooks, ty, HookTy};
 
 /// `op`'s symbol and its method's name on `BigInt` (`addInt` is the twin taking an `i64`).
 fn arithmetic(op: ast::BinaryOp) -> Option<(&'static str, &'static str)> {
@@ -43,19 +45,59 @@ fn quotable(e: &ast::Expr) -> bool {
 }
 
 impl FnCx<'_, '_> {
+    /// `l op r` (an arithmetic operator) of a bigint and an `any`: the `any` converted to a
+    /// bigint (`anyBigOperand`, Node's TypeError for another value), so that the operator is the
+    /// bigint's, as TypeScript types it (`b - a` is a `bigint`). `Err` gives the operands back
+    /// for any other pair.
+    pub(super) fn bigint_beside_any(
+        &mut self,
+        op: ast::BinaryOp,
+        l: hir::Expr,
+        r: hir::Expr,
+    ) -> Result<(hir::Expr, hir::Expr), Box<(hir::Expr, hir::Expr)>> {
+        use ast::BinaryOp as B;
+        let arith = matches!(
+            op,
+            B::Sub
+                | B::Mul
+                | B::Div
+                | B::Rem
+                | B::Pow
+                | B::BitAnd
+                | B::BitOr
+                | B::BitXor
+                | B::Shl
+                | B::Shr
+        );
+        let any = |s: &Self, t: TyId| s.cx.dynamic(t) == Some(Dynamic::Any);
+        let big = match (self.is_bigint(l.ty), self.is_bigint(r.ty)) {
+            (true, false) if any(self, r.ty) => l.ty,
+            (false, true) if any(self, l.ty) => r.ty,
+            _ => return Err(Box::new((l, r))),
+        };
+        if !arith {
+            return Err(Box::new((l, r)));
+        }
+        let convert = |s: &mut Self, h: hir::Expr| {
+            if !any(s, h.ty) {
+                return h;
+            }
+            let (span, ty) = (h.span, h.ty);
+            let checked = hooks::any_big_operand(ty::Any::of(h)).emit(s, ty, span);
+            s.coerce(checked, big)
+        };
+        let l = convert(self, l);
+        let r = convert(self, r);
+        Ok((l, r))
+    }
+
     /// Is `t` `velt/math`'s `BigInt`?
     pub(super) fn is_bigint(&self, t: TyId) -> bool {
-        match self.cx.ty.kind(t) {
-            TyKind::Adt(d, _) => self
-                .cx
-                .adt(*d)
-                .is_some_and(|a| a.qual_name == velt_common::std_item!(math_bigint, "BigInt")),
-            _ => false,
-        }
+        self.cx.is_bigint_ty(t)
     }
 
     /// Is `t` a number type or a number literal type?
-    fn is_number_ty(&self, t: TyId) -> bool {
+    pub(super) fn is_number_ty(&self, t: TyId) -> bool {
         match self.cx.ty.kind(t) {
             TyKind::Int(_) | TyKind::Float(_) => true,
             TyKind::Literal(v) => matches!(v, LitValue::Int(..) | LitValue::Float(..)),

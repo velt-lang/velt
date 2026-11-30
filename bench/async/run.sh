@@ -58,6 +58,11 @@ mems=$times
 for src in "$HERE"/*.velt; do
   name=$(basename "$src" .velt)
   [[ -n "$ONLY" && "$name" != "$ONLY" ]] && continue
+  # Programs other harnesses measure (instruction counts, scheduler A/Bs) have no Rust and Node versions.
+  if [[ ! -f "$HERE/rust/src/bin/$name.rs" || ! -f "$HERE/node/$name.js" ]]; then
+    echo "$name: no Rust or Node version, skipped" >&2
+    continue
+  fi
   echo "$name..." >&2
   "$VELT" build --release "$src" -o "$OUT/$name"
   rust="$TARGET/release/$name"

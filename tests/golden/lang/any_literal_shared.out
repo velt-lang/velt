@@ -1,0 +1,17 @@
+1-2-3-4 1-2-3-4 1-2-3-4
+a longer label than fits inline in a string:4 a longer label than fits inline in a string:4
+4 a longer label than fits inline in a string a longer label than fits inline in a string:4 2
+{"x":4,"label":"a longer label than fits inline in a string"} [{"x":4,"label":"a longer label than fits inline in a string"},{"x":4,"label":"a longer label than fits inline in a string"}]
+only43:9
+a longer label than fits inline in a string! a longer label than fits inline in a string!:5
+{"items":["one","two"],"name":"row1"} {"items":["one","two"],"name":"row1"} [{"items":["one","two"],"name":"row1"},{"items":["one","two"],"name":"row1"}]
+2 2 2 [{"pair":[2,"p"],"name":"hp"},{"pair":[2,"p"],"name":"hp"}]
+3 3 3
+9:side3+extra 9:side3+extra 4:side2
+holds3 held
+1 level49
+6880 {"in":{"in":"core","name":"level0"},"name":"level1"}
+level49
+level49 level48
+l0:0,none,l2:2,none 4
+l2:2 l0:0

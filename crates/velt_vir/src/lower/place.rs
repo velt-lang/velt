@@ -475,7 +475,7 @@ impl FnLower<'_, '_> {
             return done;
         }
         let (mut pre, held) = (VecDeque::new(), self.held_targets.len());
-        self.place_indices(place, &mut pre);
+        self.assign_target_indices(place, value, &mut pre);
         let pin = match place.kind {
             hir::ExprKind::Local(..) => None,
             _ => {

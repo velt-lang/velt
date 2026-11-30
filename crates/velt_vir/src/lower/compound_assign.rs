@@ -87,7 +87,7 @@ impl FnLower<'_, '_> {
         ty: TyId,
     ) -> Operand {
         let (mut pre, held) = (VecDeque::new(), self.held_targets.len());
-        self.place_indices(place, &mut pre);
+        self.assign_target_indices(place, value, &mut pre);
         let later = self.later_of(value);
         let pin = self.pin_target(place, &pre, later);
         let first = self.place_expr_with(place, &mut pre.clone());

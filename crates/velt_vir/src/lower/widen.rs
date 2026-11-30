@@ -38,6 +38,11 @@ impl FnLower<'_, '_> {
         if self.cx.is_class(from) && self.cx.is_class(to) {
             return v;
         }
+        // `any` and `unknown` are one value (a function's error through `any` reaching an
+        // `unknown`, any_threw.rs).
+        if self.cx.is_dynamic(to) && self.cx.is_dynamic(from) {
+            return v;
+        }
         // Into `any` (or `unknown`): boxed through the implementation every type has, as a
         // conversion to `any` is (`throw(e: any)` of a generator, a `try` that throws an
         // `AppErr` and an `any`).
@@ -218,5 +223,57 @@ impl FnLower<'_, '_> {
         self.goto(join);
         self.switch_to(join);
         Operand::Copy(Place::local(dst))
+    }
+}
+
+impl FnLower<'_, '_> {
+    /// The `any` error `v` of calls through `any`, leaving for error type `to`, which does not
+    /// hold `any` (velt_sema `any_call_report`): an object of a class `to` holds (a callee's own
+    /// error, in a union with the `any`) as that member of `to`; any other value is reported as
+    /// uncaught here, as in a program whose calls through `any` throw nothing.
+    pub(super) fn any_error_into(&mut self, v: Operand, to: TyId) -> Operand {
+        let any = self.cx.any_ty();
+        let mut classes = vec![];
+        self.error_classes(to, &mut classes);
+        if classes.is_empty() {
+            self.uncaught_error(v, any);
+            return unit();
+        }
+        let vt = self.cx.ty(any);
+        let src = self.copy_to_temp(v, vt);
+        let dst = {
+            let dt = self.cx.ty(to);
+            self.temp(dt)
+        };
+        let join = self.new_block();
+        for c in classes {
+            let TyKind::Adt(d, _) = self.cx.kind(c) else {
+                continue;
+            };
+            let hit = self.instance_test(&Place::local(src), any, d);
+            let (yes, no) = (self.new_block(), self.new_block());
+            self.branch(hit, yes, no);
+            self.switch_to(yes);
+            let obj = self.downcast_value(Operand::Copy(Place::local(src)), (any, c), true, false);
+            let w = self.widen_error(obj, c, to);
+            self.assign(Place::local(dst), Rvalue::Use(w));
+            self.goto(join);
+            self.switch_to(no);
+        }
+        self.uncaught_error(Operand::Copy(Place::local(src)), any);
+        self.switch_to(join);
+        Operand::Copy(Place::local(dst))
+    }
+
+    /// The classes error type `t` holds: itself, or its union's members.
+    fn error_classes(&mut self, t: TyId, out: &mut Vec<TyId>) {
+        if self.cx.is_union(t) {
+            for k in 0..self.union_len(t) {
+                let m = self.cx.variant_tys(t, k)[0];
+                self.error_classes(m, out);
+            }
+        } else if self.cx.is_class(t) {
+            out.push(t);
+        }
     }
 }

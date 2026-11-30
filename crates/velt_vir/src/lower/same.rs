@@ -23,6 +23,12 @@ impl FnLower<'_, '_> {
         if self.cx.is_ph(ty) {
             return self.same_glue(a, b, ty);
         }
+        // A bigint by its value (bigint_eq.rs).
+        if self.is_bigint(ty) {
+            if let Some(v) = self.bigint_same(a, b, ty) {
+                return v;
+            }
+        }
         // `any` / `unknown` in generic code: `===` of the values they hold (any_eq.rs).
         if self.cx.is_dynamic(ty) {
             return self.any_same_places(a, b, self.any_cmp());
@@ -520,7 +526,9 @@ impl super::Cx<'_> {
             | TyKind::Tuple(_)
             | TyKind::FnPtr { .. }
             | TyKind::Closure(_) => true,
-            TyKind::Adt(d, _) => matches!(self.hir.def(*d), hir::Def::Adt(_)),
+            // Not velt/math's `BigInt`, a primitive in JavaScript (#1088).
+            TyKind::Adt(d, _) => matches!(self.hir.def(*d),
+                hir::Def::Adt(a) if a.name != velt_common::std_item!(math_bigint, "BigInt")),
             _ => false,
         }
     }

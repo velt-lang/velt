@@ -80,6 +80,13 @@ impl FnCx<'_, '_> {
         set_place_mode(&mut obj, UseMode::Borrow);
         let what = format!("`{}` read", prop.name);
         self.note_iface_array_read(f.iface, &f.args, (slot as u32, what), f.ty, span);
+        // A getter may throw (`get v() { throw … }`): the read throws what the slot does.
+        self.throw_src(crate::defs::ThrowSrc::Slot {
+            iface: f.iface,
+            slot: slot as u32,
+            args: f.args.clone(),
+            span,
+        });
         let callee = if f.on_param {
             Callee::ParamMethod {
                 iface: f.iface,

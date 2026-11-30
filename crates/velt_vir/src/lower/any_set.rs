@@ -13,7 +13,8 @@
 //! hold, any_number.rs) and stores it, dropping the old value,
 //! or passes it to the member's setter; otherwise it drops it. Besides `ST_OK` and
 //! `ST_UNSUPPORTED` the status is `ST_MISSING`: the fixed shape has no such member (Node would
-//! add it). A getter without a setter stops in the slot itself with Node's `TypeError`.
+//! add it), or `ST_THREW`: in a program whose calls through `any` throw, a setter threw, and
+//! its error is boxed into `*v` (any_threw.rs), which the write site routes as a call's. A getter without a setter stops in the slot itself with Node's `TypeError`.
 //!
 //! What each concrete type takes: fields of class instances and object types (not `readonly`
 //! ones, nor optional fields that keep a present `null` apart), setters, keys of a
@@ -43,6 +44,7 @@ impl FnLower<'_, '_> {
         match (g, args) {
             (Glue::AnySet, &[d, k, v]) => self.any_set_body(d, k, v, ty),
             (Glue::AnySetIndex, &[d, i, v]) => self.any_set_index_body(d, i, v, ty),
+            (Glue::AnyTrySet, &[d, k, v]) => self.any_try_set_body(d, k, v, ty),
             _ => super::ice("write glue with the wrong parameters"),
         }
         self.scopes.pop();
@@ -54,6 +56,14 @@ impl FnLower<'_, '_> {
         let vp = self.any_out(v);
         self.drop_glue(vp, any);
         self.ret_status(status);
+    }
+
+    /// `any_set_refuse` with `ST_UNSUPPORTED`, or (`keep`) that status with `*v` left as it is.
+    fn any_set_refuse_or_keep(&mut self, v: vir::Local, keep: bool) {
+        match keep {
+            true => self.ret_status(ST_UNSUPPORTED),
+            false => self.any_set_refuse(v, ST_UNSUPPORTED),
+        }
     }
 
     /// The value of type `t` the `any` at `*v` holds (taken from it), checked.
@@ -94,7 +104,7 @@ impl FnLower<'_, '_> {
             return self.fn_prop_set(data, key, v, ty);
         }
         if let Some((k, val)) = self.prelude_record(ty) {
-            return self.any_set_record(data, key, v, ty, (k, val));
+            return self.any_set_record(data, key, v, ty, (k, val), false);
         }
         if let TyKind::Array(elem) = self.cx.kind(ty) {
             let next = self.on_key(key, "length");
@@ -183,10 +193,26 @@ impl FnLower<'_, '_> {
                             self.store(slot.clone(), val);
                             let this = self.any_this(data, ty);
                             let any = self.cx.any_ty();
-                            let avt = self.cx.ty(any);
-                            let out = Place::local(self.temp(avt));
-                            self.any_invoke(&r, this, vec![(slot, pt)], &out);
-                            self.drop_glue(out, any);
+                            match self.slot_catches(r.throws) {
+                                // Its error boxed into `*v`, whose value it took, and the slot
+                                // returning `ST_THREW` (any_threw.rs; #4127).
+                                Some(e) => {
+                                    let vp = self.any_out(v);
+                                    let args = vec![(slot, pt)];
+                                    let res = self.call_catching(e, &vp, vec![], |s| {
+                                        s.invoke_ready(&r, this, args)
+                                    });
+                                    if let Operand::Copy(p) = res {
+                                        self.drop_glue(p, r.ret);
+                                    }
+                                }
+                                None => {
+                                    let avt = self.cx.ty(any);
+                                    let out = Place::local(self.temp(avt));
+                                    self.any_invoke(&r, this, vec![(slot, pt)], &out);
+                                    self.drop_glue(out, any);
+                                }
+                            }
                             self.ret_status(ST_OK);
                         }
                         _ => self.any_set_refuse(v, ST_UNSUPPORTED),
@@ -279,17 +305,19 @@ impl FnLower<'_, '_> {
             .collect()
     }
 
-    /// `r[key] = v` on a `Record<string, V>`: its `[RECORD_SET]`.
-    fn any_set_record(
+    /// `r[key] = v` on a `Record<string, V>`: its `[RECORD_SET]`. `keep`: a refusal leaves `*v` to
+    /// the caller (`Glue::AnyTrySet`, any_try_set.rs) instead of dropping it.
+    pub(super) fn any_set_record(
         &mut self,
         data: vir::Local,
         key: vir::Local,
         v: vir::Local,
         ty: TyId,
         (k, val): (TyId, TyId),
+        keep: bool,
     ) {
         let Some((d, _)) = self.plain_adt(ty) else {
-            return self.any_set_refuse(v, ST_UNSUPPORTED);
+            return self.any_set_refuse_or_keep(v, keep);
         };
         let set = self.dyn_members_of(d).into_iter().find(|m| {
             m.name == velt_common::std_key!(record_set) && m.kind == DynMemberKind::Method
@@ -297,7 +325,7 @@ impl FnLower<'_, '_> {
         let ready = set.and_then(|m| self.ready(ty, &m));
         let str_key = matches!(self.cx.kind(k), TyKind::Str);
         let Some(r) = ready.filter(|_| str_key && self.cx.any_unboxable(val)) else {
-            return self.any_set_refuse(v, ST_UNSUPPORTED);
+            return self.any_set_refuse_or_keep(v, keep);
         };
         let x = self.any_set_value(v, val);
         let vt = self.cx.ty(val);

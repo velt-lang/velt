@@ -334,6 +334,7 @@ fn walk_set(cx: &mut Ctx) {
             if cx.lazy.live.seeded < cx.info.len() {
                 seed(cx);
             }
+            bigint_root(cx);
             assumed_live(cx);
             open(cx);
             if cx.lazy.live.todo.is_empty() {
@@ -523,6 +524,16 @@ pub(super) fn mark(cx: &mut Ctx, d: DefId) -> bool {
     new
 }
 
+/// velt/math's `BigInt` is live once it is loaded, which a program naming the type `bigint`
+/// does (#1088): a type holding it (`type Primitive = string | bigint`) gets its drop and
+/// printing glue, which call its methods, though no live code needs to have a value of it.
+fn bigint_root(cx: &mut Ctx) {
+    let t = cx.bigint_type();
+    if cx.is_bigint_ty(t) && !cx.lazy.live.types.contains(&t) {
+        live_types(cx, vec![t]);
+    }
+}
+
 /// Record the types `todo` and their parts as live: their constructs, and the methods live with
 /// each class or struct among them ([`class_methods`]; with its base classes, subclasses and
 /// fields' types), and of the
@@ -547,7 +558,9 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
             }
             let bit = match &kind {
                 TyKind::Array(_) => Construct::IndexCheck.bit(),
-                TyKind::Dyn(..) if cx.dynamic(t).is_some() => Construct::Dynamic.bit(),
+                TyKind::Dyn(..) if cx.dynamic(t).is_some() => {
+                    Construct::Dynamic.bit() | Construct::DynamicNumber.bit()
+                }
                 // The `format` slot of its table (`velt_vir` `glue/vtable.rs`). A class's is
                 // left out of a program that formats nothing (`Cx::format_demanded`).
                 TyKind::Dyn(..) => format_bit(cx, t),

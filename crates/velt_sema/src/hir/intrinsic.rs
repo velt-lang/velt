@@ -164,11 +164,13 @@ pub enum Intrinsic {
     /// `(field: borrow T | null) -> bool`, `field` a `Field` place of a `presence` field: whether
     /// it is present (written, or given in the literal that made the object)
     FieldPresent,
-    /// `(v: T) -> T`, `T` in `Program::freezable`: `Object.freeze(v)` of a value made before, `v`
-    /// with its frozen mark set (rt_abi.md `RC_FROZEN`): its type's checked writes throw (#2623)
+    /// `(v: T) -> T`, `T` in `Program::freezable` or an array type (#3513): `Object.freeze(v)` of
+    /// a value made before, `v` with its frozen mark set (rt_abi.md `RC_FROZEN`): its type's
+    /// checked writes throw (#2623)
     Freeze,
-    /// `(v: borrow T) -> bool`: `Object.isFrozen(v)`, the mark of a freezable type's value; true
-    /// for a primitive and for a frozen literal's type (readonly fields), else false (#2623)
+    /// `(v: borrow T) -> bool`: `Object.isFrozen(v)`, the mark of a freezable type's value or of
+    /// an array (#3513); true for a primitive and for a frozen literal's type (readonly fields),
+    /// else false (#2623)
     IsFrozen,
     /// std only (std/prelude/promise.velt): `transfer<T>(value: T) -> T`, the value made safe for
     /// another task (moved where this task held the only reference, deep-copied where it is still
@@ -375,6 +377,19 @@ pub enum Intrinsic {
     /// `tl.set(v)`: `(tl: borrow ThreadLocal<T>, v: T)`, this thread's value becomes `v`; the
     /// receiver as for `ThreadLocalGet`. Additive.
     ThreadLocalSet,
+    /// std only (velt/async_context): `contextFrame<F>() -> F | null`, `F` a class: the frame of
+    /// the current async context (hir_encodings.md "Async context"), another reference to it, or
+    /// `null` for the empty context. A program that lowers one (`run` reads the frame it extends)
+    /// gives every async function's state the frame current where it is made, and polls it in that
+    /// frame (hir_encodings.md "Async context"). Additive.
+    ContextFrame,
+    /// std only: `contextEnter<F>(f: borrow F | null) -> u64`: `f` becomes the current frame (not
+    /// counted: the caller keeps it alive until the matching `ContextLeave`), and the word of the
+    /// one it replaces is returned. Additive.
+    ContextEnter,
+    /// std only: `contextLeave(prev: u64)`: the frame `prev` (`ContextEnter`'s result) is current
+    /// again. Additive.
+    ContextLeave,
 
     // M4 JSON (compile-time generated glue over the rt JSON reader)
     /// std only: `strCharCodeAt(s: borrow string, i: i64) -> i64` — the byte at `i`, or -1 when
@@ -460,6 +475,10 @@ pub enum Intrinsic {
     /// std only: `slotSizeOfFirst() -> usize`, behind std's `slotSize<T>()`: the size of the
     /// enclosing instance's first type argument (std/lang/intrinsics/slot.velt). Additive.
     SlotSize,
+    /// std only: `frameAddress() -> usize`: an address in the calling function's own stack frame
+    /// (of a local the call takes for it), for std's checks of how much of the thread's stack is
+    /// left (std/lang/stack). Lowered to the address of a fresh local; no runtime call. Additive.
+    FrameAddress,
     /// std only: `slotPut<T>(at: usize, value: T)`: `value` moved to `*(T*)at`, transferred as a
     /// channel send's value is. Additive.
     SlotPut,

@@ -1,0 +1,46 @@
+// `toUpperCase` and `toLowerCase` of text that is not ASCII (#2196): short lines of Greek (with
+// final sigmas), Cyrillic, Latin with accents, German (`ß` becomes `SS`), CJK (no case) and mixed
+// text, and the same lines repeated to about 2 KB, both directions, 200,000 rounds. The Rust port is
+// the same program on `str::to_uppercase` and `to_lowercase`, positions in UTF-16 units as JS's.
+
+const LINES = [
+  "Οδυσσέας, ΟΔΥΣΣΕΥΣ και η Πηνελόπη",
+  "Москва, САНКТ-ПЕТЕРБУРГ, Новосибирск",
+  "Ångström à la carte, NAÏVE FAÇADE",
+  "Straße, Fußball, GROẞE Maße",
+  "東京都,大阪府,京都府,北海道",
+  "Zürich → GENÈVE → Lausanne, ŁÓDŹ",
+  "ΣΊΣΥΦΟΣ' ΚΑΙ ΣΟΦΟΣ. Ὀδυσσεύς",
+  "ǅemal ǈubljana ǋ ﬁne ﬂow İstanbul",
+];
+
+function mix(sum: i64, x: i64): i64 {
+  return (sum * 31 + x) % 1000000007;
+}
+
+function main() {
+  const long: string[] = [];
+  for (const s of LINES) {
+    long.push((s + " ").repeat(40));
+  }
+  let sum: i64 = 0;
+  for (let i = 0; i < 200000; i++) {
+    const s = LINES[i % 8];
+    const u = s.toUpperCase();
+    const l = s.toLowerCase();
+    sum = mix(sum, u.length as i64);
+    sum = mix(sum, u.charCodeAt(i % 12));
+    sum = mix(sum, l.length as i64);
+    sum = mix(sum, l.charCodeAt(i % 12));
+    if (i % 16 == 0) {
+      const t = long[(i >> 4) % 8];
+      const lu = t.toUpperCase();
+      const ll = t.toLowerCase();
+      sum = mix(sum, lu.length as i64);
+      sum = mix(sum, lu.charCodeAt(i % 500));
+      sum = mix(sum, ll.length as i64);
+      sum = mix(sum, ll.charCodeAt(i % 500));
+    }
+  }
+  console.log(sum);
+}

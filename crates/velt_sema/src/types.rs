@@ -16,7 +16,8 @@ pub(crate) struct Types {
     pub u64: TyId,
     pub usize: TyId,
     pub f64: TyId,
-    /// The program names the type `bigint` (`never` until `BigInt` values exist, #1088).
+    /// The type `bigint` was named where velt/math's `BigInt` isn't loaded (std code that doesn't
+    /// import it), so it is `never` there (#1088).
     pub bigint_named: bool,
     /// The function types of sites resolved with an inferred error type, and the types made
     /// from them by substitution: shown as written, without it (`throws::fn_types`).
@@ -29,10 +30,10 @@ pub(crate) struct Types {
     pub(crate) readonly_elems: rustc_hash::FxHashMap<TyId, TyId>,
 }
 
-/// The note on an error about a `never` in a program that names `bigint`, whose `never` is
-/// likely a `bigint` (`bigint[]` is `never[]`).
+/// The note on an error about a `never` where `bigint` was named as a `never` ([`Types::bigint`]):
+/// the `never` is likely a `bigint` (`bigint[]` is `never[]`).
 pub(crate) const BIGINT_NEVER_NOTE: &str =
-    "a `bigint` is a `never` too: it has no values in Velt yet (#1088)";
+    "a `bigint` is a `never` where velt/math's `BigInt` isn't loaded (import it from `velt/math`)";
 
 impl Types {
     pub fn new() -> Self {
@@ -66,7 +67,7 @@ impl Types {
         }
     }
 
-    /// The type `bigint` names: `never`, since no value is a `bigint` yet (#1088).
+    /// The type `bigint` where velt/math's `BigInt` isn't loaded: `never` (`Ctx::bigint_type`).
     pub fn bigint(&mut self) -> TyId {
         self.bigint_named = true;
         self.never

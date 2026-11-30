@@ -1,0 +1,39 @@
+// check: no leaks
+// requires: unix
+// velt/async_context: a panic that unwinds out of a `run`, in its synchronous callback or in a
+// promise it made, leaves the context that was current before it (#386): after `catchPanic`, the
+// caller's value is current, also after its next `await`, and none outside. The frames of the
+// unwound promises are released (no leak under the debug counters; unix: the cleanup pads exist
+// where panics unwind as Itanium exceptions). Node has no panics.
+import { AsyncLocalStorage } from "velt/async_context";
+import { catchPanic } from "velt/task";
+
+const id = new AsyncLocalStorage<string>();
+
+function boom(): string {
+  const a: i64[] = [];
+  return `${a[3]}`;
+}
+
+async function deep(): Promise<string> {
+  await null;
+  return boom();
+}
+
+async function main() {
+  await id.run("outer", async () => {
+    try {
+      await catchPanic(async () => id.run("sync", () => boom()));
+    } catch (e) {
+      console.log(`sync panic caught, store ${id.getStore() ?? "-"}`);
+    }
+    try {
+      await catchPanic(() => id.run("async", () => deep()));
+    } catch (e) {
+      console.log(`async panic caught, store ${id.getStore() ?? "-"}`);
+    }
+    await null;
+    console.log(`after await, store ${id.getStore() ?? "-"}`);
+  });
+  console.log(`outside, store ${id.getStore() ?? "-"}`);
+}

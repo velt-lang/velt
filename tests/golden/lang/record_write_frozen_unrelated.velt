@@ -1,0 +1,13 @@
+// check: no leaks
+// A keyed write to a record of `unknown` or `any` values, in a program that also freezes an object
+// and converts it to `any`: no record here can be a view of an object (nothing converts a dynamic
+// value to such a record), so the write reaches no frozen object and the program compiles, as in
+// Node (record_view_frozen_write is the one where it could).
+const settings: Record<string, unknown> = {};
+settings["f"] = 1;
+const extra: Record<string, any> = { f: 0 };
+const key = "f";
+extra[key] = 2;
+delete extra.f;
+const frozen: any = Object.freeze({ f: 3 });
+console.log(settings.f, Object.keys(extra).length, frozen.f);

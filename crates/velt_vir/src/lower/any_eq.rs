@@ -17,7 +17,6 @@ use super::any::{
 };
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
 
@@ -142,12 +141,7 @@ impl FnLower<'_, '_> {
                 let x = self.key_float_bits(f, Ty::F64);
                 self.fx_combine(zero, x)
             }
-            TyKind::Str => {
-                let r = self.temp(Ty::U64);
-                let a = Operand::Copy(Place::local(data));
-                self.call_rt(Rt::StrHash, vec![a], Some(Place::local(r)));
-                Operand::Copy(Place::local(r))
-            }
+            TyKind::Str => self.str_hash(Operand::Copy(Place::local(data))),
             // A `struct` value: its content, agreeing with `AnySame` (#641). A C struct's is
             // below, by its number rules.
             _ if self.cx.value_struct(ty) && !self.cx.c_struct(ty) => {
@@ -164,6 +158,8 @@ impl FnLower<'_, '_> {
                 let p = self.deref_param(data, ty);
                 self.hash_value(&p, ty)
             }
+            // A bigint: its value, agreeing with `AnySame` (any.rs, bigint_eq.rs).
+            _ if self.is_bigint(ty) => self.bigint_hash(&Place::local(data), ty),
             // An object: its pointer (a class object, a counted box, or the `any`'s own box).
             _ if self.cx.is_class(ty) || self.cx.boxed(ty) || self.cx.is_object(ty) => {
                 let x = self.cast_to(Operand::Copy(Place::local(data)), Ty::Ptr, Ty::U64);
@@ -309,6 +305,20 @@ impl FnLower<'_, '_> {
         let (objs_bb, not_objs_bb) = (self.new_block(), self.new_block());
         self.branch(objs, objs_bb, not_objs_bb);
         self.switch_to(objs_bb);
+        // A bigint (an object here) `==` an object: the object's `ToPrimitive`, compared with
+        // the bigint by value (`2n == [2]`, `anyLooseEq`).
+        if let Some(big) = (loose && objects)
+            .then(|| self.either_bigint(&xa, &xb))
+            .flatten()
+        {
+            let (big_bb, plain_bb) = (self.new_block(), self.new_block());
+            self.branch(big, big_bb, plain_bb);
+            self.switch_to(big_bb);
+            let (pa, pb) = (self.any_from_parts(&da, &xa), self.any_from_parts(&db, &xb));
+            let r = self.any_loose_object(&pa, &pb);
+            set(self, r);
+            self.switch_to(plain_bb);
+        }
         if self.cx.boxing.any_promise_types {
             // Two promise types (a cast's and the promise it converts, any_promise_cast.rs):
             // the promises each holder stands for (`velt_rt_fut_id`).
@@ -357,6 +367,13 @@ impl FnLower<'_, '_> {
             set(self, r);
             // Booleans, numbers and strings of different types: compared as numbers.
             self.switch_to(prim_bb);
+            if !objects {
+                // `x == null`: one side is a nothing, the other isn't, so they differ. No
+                // `ToNumber` either (a string's entry is made only where one is needed).
+                set(self, Operand::Const(Const::Bool(false), Ty::Bool));
+                self.switch_to(done);
+                return Operand::Copy(out);
+            }
             let a_p = self.any_tag_primitive(&tag_a);
             let b_p = self.any_tag_primitive(&tag_b);
             let prims = self.rvalue_temp(
@@ -366,6 +383,8 @@ impl FnLower<'_, '_> {
             let (conv_bb, no_bb) = (self.new_block(), self.new_block());
             self.branch(prims, conv_bb, no_bb);
             self.switch_to(conv_bb);
+            // A string compared with a number or a boolean: its `ToNumber` entry (`any_entries`).
+            self.cx.note_any_number();
             let r = self.any_numbers_equal(&da, &xa, &db, &xb);
             set(self, r);
             // An object and a boolean, number or string: the object's `ToPrimitive` compared

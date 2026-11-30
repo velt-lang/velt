@@ -595,10 +595,8 @@ Heap buffers come from the rt allocator (`velt_rt_alloc(cap, 1)` / `(cap*24, 8)`
 code may adopt them as `u8[]` / `string[]` storage. `VeltBytes` is not a `VeltStr` (strings have
 their own forms); functions taking one never accept the other.
 
-| Symbol | Signature |
-|---|---|
-| `velt_rt_bytes_from_str` | `(const VeltStr* s, VeltBytes* out)` — copy |
-| `velt_rt_bytes_to_str` | `(const VeltBytes* b, IoResult<VeltStr>* out)` — copy, `EILSEQ` if invalid |
+A string's UTF-8 bytes (`std/lang/bytes/encodings.velt`) and bytes as a string, strictly
+(`std/lang/bytes/utf8_text.velt`, `EILSEQ` if invalid), are Velt code.
 
 ## 5. std/fs
 
@@ -704,9 +702,22 @@ joins the graceful stop through velt/dev (std/dev, §13.2), which has no runtime
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| `velt_rt_process_args` | `(VeltStrArray* out)` | UTF-8 (wide APIs on Windows), argv[0] included |
-| `velt_rt_process_node_argv` | `(VeltStrArray* out)` | Node's `process.argv`: `[current executable, script, ...args]`; the script is `$VELT_SCRIPT` (read and removed at start-up; `velt run` sets it) or the JIT host's `set_script`, else the executable. wasm: `[program, program, ...args]` (WASI: the module path; the browser passes none, so `["", ""]`) |
 | `velt_rt_exit` | see rt_abi.md | |
+
+The command-line arguments (`argv()`, `args()`, Node's `process.argv`) are std code
+(std/process/args_read.velt), which reads them from the OS (`#args-sys`: `_NSGetArgv` on macOS,
+`/proc/self/cmdline` on Linux, `GetCommandLineW` split by the C runtime's rules on Windows, WASI's
+`args_get`; none in the browser). A program velt runs in its own process (`velt dev`, the
+generator host) gets them in `VELT_ARGV` (each argument as its length in UTF-8 bytes, `:` and
+its text); `velt run`, `velt test` and `velt dev` pass Node's `process.argv[1]` in
+`VELT_SCRIPT`. std's reads of the environment leave both out until the program sets or removes
+one itself, and so do the environments of the program's child processes. The lists are read once
+per process, on first use, and kept in a block of the C library's (std/process/args_keep.velt) by
+a prebuilt hook module loaded on demand (std/lang/hooks/process_argv.velt: `process_arg_count`,
+`process_arg_at`), which programs reach by role, one argument at a time (std/lang/hooks/
+process.velt `argList`). That first read takes velt's two variables without the environment's
+lock; std's `setEnv` and `removeEnv` finish it first (`process_args_ready`), so no change of the
+environment overlaps it.
 
 `process.memoryUsage()` is std code on native targets (`#memory-sys`: std/process/
 memory_linux.velt reads `/proc/self/statm`, its resident pages and, for `heapUsed`, those no file
@@ -739,12 +750,15 @@ Neither runtime has clock functions.
 ## 9. Shared state and helpers (sync)
 
 `shared<i64>`'s `add`, `get` and `set` have no runtime functions: lowering emits them inline as
-`velt_atomic_*` externs (rt_abi.md "Atomics").
+`velt_atomic_*` externs (rt_abi.md "Atomics"). Neither have a `shared<T>`'s reference count
+(its box's first word, a `u64`) or its changes (#2196): a new reference is an atomic add of 1,
+Relaxed (like `Arc`), and a count that was past `isize::MAX` stops the program (`panic: reference
+count overflow`, exit 101); a dropped reference is an atomic subtract of 1, Release, and the
+owner that takes it to 0 runs an Acquire fence, then drops the value and frees the box (velt_vir
+`glue/rc.rs`). velt_rt's `velt_rt_rc_inc` / `velt_rt_rc_dec` are gone.
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| `velt_rt_rc_inc` | `(u64* rc)` | `shared.clone()`; Relaxed (like `Arc`); past `MAX_REFCOUNT` it stops the program (`panic: reference count overflow`, exit 101) |
-| `velt_rt_rc_dec` | `(u64* rc) -> u8` | Release; returns 1 (after an Acquire fence) when it reached zero: caller drops + frees |
 | `velt_rt_thread_yield` | `()` | `velt/sync`'s `Backoff.snooze` once spinning stops: let another thread run (`sched_yield`); nothing on wasm |
 | `velt_rt_mutex_init` | `(u64* lock)` | the `Mutex<T>` lock word: 8 bytes, align 8, inside the shared object; no destroy needed |
 | `velt_rt_mutex_lock` / `velt_rt_mutex_unlock` | `(u64* lock)` | WebAssembly only (velt_rt_wasm): `m.with(f)` = lock; call f; unlock. On a native target the lock and unlock are std's (std/lang/hooks/mutex.velt): a compare-and-swap of the word's first 32 bits (bit 0 held, bit 1 threads parked), and the two slow paths below. Blocks the thread; bodies must not await. |
@@ -763,11 +777,8 @@ Neither runtime has clock functions.
 | `velt_rt_lk_kept_before` | `(void* obj) -> u8` | 1 when a store in this thread's reads already kept the object `obj` as itself (`velt_rt_lk_kept_again`): moved on again (its count back at 1), its parts are not kept, and the caller's objects among them not counted, a second time (§9.1) |
 | `velt_rt_xfer_keep_shared` | `(u8 enter)` | such a transfer goes into (`enter` 1) or comes out of (0) the parts of an object the readers still reference, kept as itself: `velt_rt_lk_leave` keeps those parts the readers' own until the reads end, also one referenced only there, since the readers may still change them through it (§9.1) |
 | `velt_rt_lk_leave_to` | `(u64 levels) -> u64` | the transfers that follow move into a frame `levels` `read` callbacks out from the running one (`u64::MAX`: code outside every read; `0`: the running callback itself, so the object stays the reader's own and keeps `LOCAL`, for a copy lent to a method of the lock's value or of a temporary the reader made), for a store into a container a nested callback captured; returns the number it replaces, which the caller puts back after them (§9.1) |
-| `velt_rt_deep_eq_enter` | `(u64 a, u64 b) -> u8` | the cycle guard of `deepEqual` and `toEqual` (std/lang/equal's generated code) and of `==` on aggregates holding types that can hold themselves (#1881), by the objects' identities (addresses): 1 if this thread is comparing `a` with `b` already (equal), 2 if it is comparing `a` or `b` with another object (different), else 0 and the pair is being compared until `velt_rt_deep_eq_leave` |
-| `velt_rt_deep_eq_leave` | `() -> ()` | the pair `velt_rt_deep_eq_enter` last took on is compared |
 | `velt_rt_lk_write` | `(u64* count)` | a write of the lock-set object whose count word is at `count`: stops the program in read mode unless the reader made the object (§9.1) |
 | `velt_rt_free_after_reads` | `(void* obj, void (*drop)(void** slot))` | the last reference to the lock-set object `obj` (count still 1) went in code changing the caller's containers inside a read: `drop` (its drop glue) frees it now, or in read mode once this thread's outermost read ends (§9.1) |
-| `velt_rt_str_hash` | `(const VeltStr* s) -> u64` | string Map/Set keys; fixed seed (deterministic), not flood-resistant |
 
 ### 9.1 Read mode (`RwLock.read`)
 
@@ -990,23 +1001,19 @@ needle that starts with a lone low surrogate or ends with a lone high one also m
 pair (`"😀".indexOf("\uDE00")` is 1), searched in code units. `split("")` and
 `replaceAll("", x)` work per code unit, splitting pairs. A string may hold lone surrogates
 (rt_abi.md "Strings"): the pieces of a built result join a high surrogate meeting a low one into
-the pair; case mapping keeps lone surrogates; number parsing and `localeCompare` read each as
-U+FFFD. "Omitted" JS arguments are passed as the value given in Notes.
+the pair; number parsing and `localeCompare` read each as U+FFFD. "Omitted" JS arguments are
+passed as the value given in Notes.
 
 The searches, `split`, `trim` / `trimStart` / `trimEnd`, `replace` / `replaceAll`, `repeat`,
-`padStart` / `padEnd`, the code points of `for (const c of s)` and the case mapping of ASCII text
-are Velt code (std/lang/string/, std/lang/hooks/string.velt; #2198), with these rules; the
-runtime keeps the functions below.
+`padStart` / `padEnd`, the code points of `for (const c of s)` and the case mapping (which keeps
+lone surrogates, #2196) are Velt code (std/lang/string/, std/lang/hooks/string.velt; #2198), with
+these rules; the runtime keeps the functions below.
 
 | Symbol | Signature | Notes |
 |---|---|---|
 | `velt_rt_str_byte_slice` | `(const VeltStr* s, u64 start, u64 end, u64 units, VeltStr* out)` | **[non-additive, #2816]** bytes `start..end` of the WTF-8 (velt/encoding `utf8Substring`, `trim`, `split`, and `slice` / `substring` / `charAt` / `at`, whose positions std translates); `units` is the piece's UTF-16 length, or `u64::MAX` when the caller doesn't know it (the runtime counts); the caller checks `start <= end <= len` and code point boundaries (`slice` itself is std's, the runtime's JS slice is gone) |
-| `velt_rt_str_eq` | `(const VeltStr* a, const VeltStr* b) -> u8` | `==` fast path: length check + one memcmp |
 | `velt_rt_str_join` | `(const VeltStrArray* parts, const VeltStr* sep, VeltStr* out)` | `parts.join(sep)`: sums the pieces' lengths and unit counts, then writes the result once (inline, or a heap buffer of exactly its size) |
-| `velt_rt_str_is_well_formed` | `(const VeltStr* s) -> u8` | 1 when `s` has no lone surrogates (std's `encodeURIComponent`) |
-| `velt_rt_str_to_upper` / `_to_lower` | `(const VeltStr* s, VeltStr* out)` | full Unicode default case mapping (`ß` → `SS`, final sigma), like JS, for text that is not ASCII; ASCII text is mapped in std (std/lang/string/case.velt), which calls these for the rest |
 | `velt_rt_str_from_char_code` | `(i64 code, VeltStr* out)` | JS `ToUint16(code)`; a surrogate gives a lone surrogate, as JS. std makes the string of an ASCII unit itself (inline, no call) and calls this for the others |
-| `velt_rt_str_to_number` | `(const VeltStr* s) -> f64` | exact JS `Number(s)`: trimmed; `""` ⇒ 0; `0x`/`0o`/`0b` (unsigned); `±Infinity`; whole string must be a decimal literal, else NaN |
 
 ### 12.3 JSON pull reader (`JSON.parse<T>`)
 
@@ -1122,10 +1129,6 @@ It exposes:
   in the tables of rt_abi.md and this file. Other symbols (`memcpy`, `fmod`, ...) resolve from the
   process.
 - `entry::run_main(velt_main)`: what `main` does (runtime init, call, flush stdout) → exit code.
-- `process::set_args(argv)`: `argv()` / `args()` for the hosted program (`velt`'s own arguments
-  are not the program's).
-- `process::set_script(path)`: the script of Node's `process.argv[1]` for the hosted program
-  (`velt dev`); otherwise the runtime reads `$VELT_SCRIPT` once at start-up and removes it.
 
 On Windows x64 the JIT (`velt_codegen_cl::DevSession`) registers each loaded program's unwind
 info with `RtlAddFunctionTable` (code and records in one arena), so stack walks get through JIT
