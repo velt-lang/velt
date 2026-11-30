@@ -197,10 +197,12 @@ export function taskRef(task: usize): void {
 /** `taskRef` off the task's thread: with one thread at the executor, as on it. */
 @noInline
 function taskRefAway(task: usize): void {
-  if (lk.mode() !== lk.LK_ON) {
+  if (lk.mode() !== lk.LK_ON && t.here() === 0) {
+    // A thread that is no worker, with one at the executor: no poll of the task to wake.
     wk.release(task);
     return;
   }
+  // Another task's poll, maybe on this thread (one worker): the task looks again (`parks`).
   lt.releaseAway(task);
 }
 
