@@ -13,7 +13,7 @@ use crate::vir::{self, Local, Operand, Place, Rvalue, Ty};
 /// What an element's promise is.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Elem {
-    /// An async function's call's: this join's alone, lazy until it is polled.
+    /// An async function's call's, widened or not: this join's alone, lazy until it is polled.
     Fresh,
     /// Another call's, lazy until it is polled or running already, and others may hold it.
     Call,
@@ -84,6 +84,17 @@ impl FnLower<'_, '_> {
         self.switch_to(saved);
     }
 
+    /// Is `e` a call of an async function, not widened?
+    pub(super) fn is_async_call(&self, e: &hir::Expr) -> bool {
+        match &e.kind {
+            hir::ExprKind::Call {
+                callee: hir::Callee::Def(d, _),
+                ..
+            } => self.cx.is_async_fn(*d),
+            _ => false,
+        }
+    }
+
     /// What element `e`'s promise is ([`Elem`]).
     pub(super) fn elem_kind(&self, e: &hir::Expr) -> Elem {
         use hir::Intrinsic as I;
@@ -94,7 +105,7 @@ impl FnLower<'_, '_> {
                 }
                 hir::Callee::Intrinsic(I::Share | I::Spawn | I::SpawnHandled) => Elem::Held,
                 hir::Callee::Intrinsic(_) => Elem::Builtin,
-                hir::Callee::Def(d, _) if self.cx.is_async_fn(*d) => Elem::Fresh,
+                _ if self.is_async_call(e) => Elem::Fresh,
                 _ => Elem::Call,
             },
             _ => Elem::Held,

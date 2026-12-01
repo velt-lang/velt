@@ -159,9 +159,10 @@ impl FnLower<'_, '_> {
             let awaits_later = start && suspends[i + 1..].iter().any(|s| s.0);
             // Before an `await` only a call of an async function is surely a promise of this
             // join's: any other expression may be a promise others hold (a share of a variable's,
-            // what a method returns), so it is taken as a stored one, polled after the last.
+            // what a method returns), so it is taken as a stored one, polled after the last. So is
+            // a widened call, whose wrapper would take steps of its own at each poll.
             let kind = self.elem_kind(e);
-            let stored = awaits_later && kind != Elem::Fresh;
+            let stored = awaits_later && !self.is_async_call(e);
             let kind = if stored { Elem::Held } else { kind };
             let call = kind != Elem::Held;
             let c = self.all_child(e, embed, stored);
