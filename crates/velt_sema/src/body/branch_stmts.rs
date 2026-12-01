@@ -1,4 +1,4 @@
-//! Branches as statements: `if`, and a `?:`, `&&` or `||` whose value is dropped (`c && f();`),
+//! Branches as statements: `if`, and a `?:`, `&&`, `||` or `??` whose value is dropped (`c && f();`),
 //! which is an `if` whose branches are expression statements: they need no common type, and what
 //! they give (`c ? xs.push(1) : log()`) is dropped as a statement's value is.
 
@@ -32,17 +32,22 @@ impl FnCx<'_, '_> {
         self.branches(cond, Branch::Block(then), els, span, out);
     }
 
-    /// `e`, a `?:`, `&&` or `||` whose value is dropped (by `void e`: `void`).
+    /// `e`, a `?:`, `&&`, `||` or `??` whose value is dropped (by `void e`: `void`).
     pub(super) fn dropped_branches(&mut self, e: &ast::Expr, void: bool) -> hir::Expr {
+        let is_nothing;
         let (cond, then, els) = match &e.kind {
             ast::ExprKind::Cond { cond, then, els } => {
                 (cond, Branch::Expr(then, void), Branch::Expr(els, void))
             }
             ast::ExprKind::Binary { op, lhs, rhs } => match op {
                 ast::BinaryOp::And => (lhs, Branch::Expr(rhs, void), Branch::None),
+                ast::BinaryOp::Nullish => {
+                    is_nothing = Box::new(nothing_test(lhs));
+                    (&is_nothing, Branch::Expr(rhs, void), Branch::None)
+                }
                 _ => (lhs, Branch::None, Branch::Expr(rhs, void)),
             },
-            _ => unreachable!("ICE: a dropped branch is a `?:`, `&&` or `||`"),
+            _ => unreachable!("ICE: a dropped branch is a `?:`, `&&`, `||` or `??`"),
         };
         let mut stmts = vec![];
         self.branches(cond, then, els, e.span, &mut stmts);
@@ -140,4 +145,18 @@ impl FnCx<'_, '_> {
             Self::push(out, S::Expr(p), span);
         }
     }
+}
+
+/// `x == null`, the test of `x ?? …`.
+fn nothing_test(x: &ast::Expr) -> ast::Expr {
+    let expr = |kind| ast::Expr {
+        id: ast::NodeId(u32::MAX),
+        kind,
+        span: x.span,
+    };
+    expr(ast::ExprKind::Binary {
+        op: ast::BinaryOp::Eq,
+        lhs: Box::new(x.clone()),
+        rhs: Box::new(expr(ast::ExprKind::Lit(ast::Lit::Null))),
+    })
 }

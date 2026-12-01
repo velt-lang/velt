@@ -238,7 +238,7 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Paren(inner) => self.dropped(inner, void),
             ast::ExprKind::Cond { .. }
             | ast::ExprKind::Binary {
-                op: ast::BinaryOp::And | ast::BinaryOp::Or,
+                op: ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Nullish,
                 ..
             } => self.dropped_branches(e, void),
             // `await null;`: one step (`expr::await_value`).

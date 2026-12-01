@@ -275,6 +275,7 @@ mod union_view;
 mod union_write;
 mod unique_symbol_eq;
 pub(crate) mod virtual_defaults;
+mod void_join;
 mod widen_fresh;
 pub(crate) mod widening_consts;
 mod written_order;

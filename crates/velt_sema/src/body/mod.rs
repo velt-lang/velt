@@ -37,8 +37,8 @@ mod added_bodies;
 mod arrow_scans;
 mod assign_ends;
 mod assign_narrow;
-mod branch_stmts;
 pub(crate) mod assigned;
+mod branch_stmts;
 mod checked_copies;
 mod closure_assigned;
 pub(crate) mod closure_group;
@@ -489,6 +489,10 @@ pub(crate) struct FnCx<'a, 'm> {
     pub this_defaulted: rustc_hash::FxHashSet<Span>,
     /// The expression statement being checked, whose value is discarded (`expr_stmt`).
     pub discard_at: Option<Span>,
+    /// The arrow whose result is inferred whatever type is expected (`expr/void_join.rs`).
+    pub infer_result: Option<Span>,
+    /// The arrows that drop their result, joined with one that gives nothing (the same file).
+    pub dropped_results: rustc_hash::FxHashSet<Span>,
     /// The member of a recursive closure group whose arrow is about to be checked: group,
     /// member and its definition.
     pub pending_member: Option<(usize, usize, DefId)>,
@@ -594,6 +598,8 @@ impl<'a, 'm> FnCx<'a, 'm> {
             this_casts: Default::default(),
             this_defaulted: Default::default(),
             discard_at: None,
+            infer_result: None,
+            dropped_results: Default::default(),
             pending_member: None,
             adapting: false,
             rest_packs: Default::default(),

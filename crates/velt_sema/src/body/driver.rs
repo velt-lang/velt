@@ -626,6 +626,9 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
             .map(|p| (&p.name, p.pattern.as_ref(), p.optional)),
         &mut stmts,
     );
+    if fcx.f.ret.is_none() {
+        fcx.mark_void_returns(body);
+    }
     fcx.stmts_into(&body.stmts, &mut stmts);
     fcx.generated_placeholder(src, &f, &mut stmts);
     let mut block = hir::Block {

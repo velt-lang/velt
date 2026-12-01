@@ -102,6 +102,19 @@ function main()       {
   y === undefined && (y = "never");
   console.log(y.length);
 
+  // `??`.
+  const m                     = n > 100 ? "m" : undefined;
+  m ?? console.log("nullish");
+  m ?? log.push("pushed");
+  log[0] ?? console.log("never");
+  r.next?.next ?? (m ?? console.log("inner"));
+  const dyn      = null;
+  dyn ?? console.log("any");
+  let found             = r.size() > 9 ? r : null;
+  found ?? (found = new Res("c"));
+  found.close();
+  console.log(log);
+
   // Evaluated once, in order.
   const seen           = [];
   const t = (k        , v         )          => {

@@ -471,6 +471,10 @@ impl FnCx<'_, '_> {
             })
             .collect();
         self.annotations_before_literals(c, args, slots);
+        if args.len() > 1 {
+            let params: Vec<TyId> = c.params.iter().map(|p| p.ty).collect();
+            self.mark_void_args(&params, args);
+        }
         let mut out: Vec<Option<hir::Expr>> = (0..args.len()).map(|_| None).collect();
         for i in order {
             let p = &c.params[i];

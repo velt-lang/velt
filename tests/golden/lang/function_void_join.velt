@@ -1,0 +1,176 @@
+// Functions giving a value joined with ones that give nothing: `?:`, array literals, `return`s
+// (#4232). Output = Node (function_void_join.mjs).
+const lines: string[] = [];
+const numbers: number[] = [];
+
+function note(s: string): void {
+  lines.push(`note ${s}`);
+}
+
+function pick(v: boolean) {
+  if (v) {
+    return (s: string) => lines.push(s);
+  }
+  return (s: string) => {};
+}
+
+function pickVoidFirst(v: boolean) {
+  if (v) {
+    return (s: string) => {};
+  }
+  return (s: string) => lines.push(s);
+}
+
+function pickNamed(v: number) {
+  switch (v) {
+    case 0:
+      return (s: string) => lines.unshift(s);
+    case 1:
+      return note;
+    default:
+      return (s: string) => console.log("logged", s);
+  }
+}
+
+class Logger {
+  log: (s: string) => void;
+  constructor(verbose: boolean) {
+    this.log = verbose ? (s) => lines.push(s) : () => {};
+  }
+  other(verbose: boolean) {
+    return verbose ? (s: string) => this.log(s) : (s: string) => lines.push(s);
+  }
+}
+
+function choose<T>(c: boolean, a: T, b: T): T {
+  return c ? a : b;
+}
+
+function mixed(c: boolean, xs: number[]) {
+  if (c) {
+    return xs.push(1);
+  }
+  return note("mixed");
+}
+
+function falls(c: boolean, xs: number[]) {
+  if (c) {
+    return xs.push(2);
+  }
+  note("falls");
+}
+
+async function mixedTask(c: boolean, xs: number[]) {
+  if (c) {
+    return xs.push(3);
+  }
+  return note("task");
+}
+
+function pickTask(v: boolean) {
+  if (v) {
+    return async (s: string) => lines.push(s);
+  }
+  return async (s: string) => {};
+}
+
+function main(): void {
+  const verbose = lines.length == 0;
+  const log = verbose ? (s: string) => lines.push(s) : (s: string) => {};
+  log("a");
+  const quiet = verbose ? (s: string) => {} : (s: string) => lines.push(s);
+  quiet("no");
+  const front = verbose ? (s: string) => lines.unshift(s) : (s: string) => note(s);
+  front("b");
+  const nested =
+    !verbose
+      ? (s: string) => lines.push(s)
+      : lines.length > 9 ? (s: string) => note(s) : (s: string) => {};
+  nested("no");
+  const named = verbose ? (s: string) => lines.push(s) : note;
+  named("c");
+  const named2 = verbose ? note : (s: string) => lines.push(s);
+  named2("d");
+
+  const fs = [(s: string) => lines.push(s), (s: string) => {}];
+  fs[0]("e");
+  fs[1]("no");
+  const gs = [note, (s: string) => lines.push(s), (s: string) => console.log("print", s)];
+  for (const g of gs) {
+    g("f");
+  }
+  const hs = [(s: string) => lines.push(s), note];
+  hs.forEach((h) => h("g"));
+  const ts = [(n: number) => n > 1, (n: number) => {}];
+  ts[0](1);
+
+  pick(true)("h");
+  pick(false)("no");
+  pickVoidFirst(false)("i");
+  pickVoidFirst(true)("no");
+  for (let i = 0; i < 3; i++) {
+    pickNamed(i)(`j${i}`);
+  }
+  const l = new Logger(true);
+  l.log("k");
+  l.other(true)("l");
+  l.other(false)("m");
+  new Logger(false).log("no");
+
+  // One type argument, one position of tuples, one property of objects.
+  choose(true, (s: string) => lines.push(s), (s: string) => {})("n");
+  choose(false, (s: string) => lines.push(s), note)("o");
+  const m = new Map([
+    ["push", (s: string) => lines.push(s)],
+    ["skip", (s: string) => {}],
+    ["note", (s: string) => note(s)],
+  ]);
+  for (const [k, f] of m) {
+    f(k);
+  }
+  const handlers = [
+    { name: "p", run: (s: string) => lines.push(s) },
+    { name: "q", run: (s: string) => {} },
+  ];
+  for (const h of handlers) {
+    h.run(h.name);
+  }
+  const o = verbose ? { run: (s: string) => lines.push(s) } : { run: (s: string) => {} };
+  o.run("r");
+
+  // A value beside `void`.
+  const either = (n: number) => (n > 0 ? numbers.push(n) : note("neg"));
+  either(5);
+  either(-5);
+  for (const c of [true, false]) {
+    mixed(c, numbers);
+    falls(c, numbers);
+  }
+  console.log(numbers);
+  numbers.length = 0;
+
+  // Where both give a value, the value stays.
+  const value = verbose ? (n: number) => numbers.push(n) : (n: number) => numbers.length;
+  console.log(value(1), value(2) + 1);
+  const values = [(n: number) => numbers.push(n), (n: number) => n * 2];
+  console.log(values[0](3), values[1](4));
+  console.log(lines.join(","), numbers);
+}
+
+async function tasks(): Promise<void> {
+  const c = lines.length > 0;
+  const f = c ? async (s: string) => lines.push(s) : async (s: string) => {};
+  await f("async");
+  const fs = [async (s: string) => lines.push(s), async (s: string) => note(s)];
+  for (const g of fs) {
+    await g("task");
+  }
+  await pickTask(true)("picked");
+  await pickTask(false)("no");
+  await mixedTask(true, numbers);
+  await mixedTask(false, numbers);
+  console.log(lines.slice(-5).join(","), numbers);
+}
+
+main();
+await tasks();

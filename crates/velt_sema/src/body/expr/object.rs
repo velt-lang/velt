@@ -55,6 +55,7 @@ impl FnCx<'_, '_> {
         // A function type unknown only in what it throws (from a generic callee's expected
         // result) still types the parameters of an arrow element.
         let first_hint = tuple_shape.or_else(|| raw_elem.and_then(|t| self.error_types_unknown(t)));
+        self.mark_void_elems(elems, exp_elem);
         if elems
             .iter()
             .any(|e| matches!(e.kind, ast::ExprKind::Spread(_)))
@@ -77,7 +78,7 @@ impl FnCx<'_, '_> {
                 let first = first_typed_elem(elems);
                 let h = self.expr(&elems[first], first_hint, Want::Move);
                 // `[c.kind, "x"]` is a `string[]`: literal types widen for inference.
-                let t = self.cx.widened(h.ty);
+                let t = self.first_elem_ty(elems, first, h.ty);
                 out[first] = Some(h);
                 // `[1, null]` is a `(number | null)[]`.
                 self.with_literal_nothings(elems, t)
