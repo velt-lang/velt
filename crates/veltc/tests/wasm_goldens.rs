@@ -69,6 +69,10 @@ const UNSUPPORTED: &[&str] = &[
     "promise_shared_resolve_ticks",
     // wasm's race is still the runtime's (#3077).
     "promise_race_inline_children_order",
+    // Node's step after `await Promise.all(ps)` over an array the program holds (against
+    // another task's turns): wasm's executor is still the runtime's, which takes one step less
+    // there, on `main` too (#3905).
+    "await_all_frame",
     // The executor in Velt gives up a promise nobody can settle and nobody holds; wasm's is
     // still the runtime's, which keeps it parked (#3247).
     "promise_abandoned_freed",
