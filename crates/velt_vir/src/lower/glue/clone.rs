@@ -97,7 +97,7 @@ impl FnLower<'_, '_> {
                 let done = self.new_block();
                 let nn = self.non_null(ptr.clone());
                 self.when(nn, done);
-                self.call_rt(Rt::RcInc, vec![ptr], None);
+                self.rc_inc(ptr);
                 self.goto(done);
                 self.switch_to(done);
             }

@@ -54,6 +54,7 @@ mod format_promise;
 mod generic_slots;
 mod literals;
 mod many;
+mod rc;
 mod slot_uses;
 mod thunk;
 mod trace;

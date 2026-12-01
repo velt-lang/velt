@@ -8,11 +8,10 @@
 //! turns into the test of each instantiation's type. `void` values are not conditions.
 //!
 //! `&&` / `||` are logical (a `bool`) when a `bool` is expected or both sides are `bool`s.
-//! Otherwise they return an operand like JS: `a || b` is `a` when `a` is truthy, else `b`;
-//! `a && b` is `b` when `a` is truthy, else `a`. The type is TypeScript's: the left side's
-//! (without `null` for `||`) joined with the right side's, a union when they differ. On a
-//! nullable object `a || b` is `a ?? b`, and `a && b` is `b` (as `B | null`) when `a` is not
-//! null, else `null`.
+//! Otherwise they return an operand like JS: `a || b` is `a` when `a` is truthy, else `b`; `a &&
+//! b` is `b` when `a` is truthy, else `a`. The type is TypeScript's: the left side's (without
+//! `null` for `||`) joined with the right side's, a union when they differ. On a nullable object
+//! `a || b` is `a ?? b`, and `a && b` is `b` (as `B | null`) when `a` is not null, else `null`.
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -120,6 +119,8 @@ impl FnCx<'_, '_> {
         }
         let t = self.cx.brand_base(t).unwrap_or(t);
         match self.cx.ty.kind(t) {
+            // `0n` is falsy: tested by lowering (velt_vir truthy.rs), as a type parameter is.
+            TyKind::Adt(..) if self.cx.is_bigint_ty(t) => Test::Generic,
             TyKind::Int(_) => Test::Int,
             TyKind::Float(_) => Test::Float,
             TyKind::Str => Test::Str,

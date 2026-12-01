@@ -42,6 +42,42 @@ pub(crate) fn run_helpers_into(
     }
 }
 
+/// [`run_helpers_into`], only at the calls (by block) `at` accepts.
+pub(crate) fn run_helpers_where(
+    program: &mut Program,
+    fi: usize,
+    helpers: &[bool],
+    bodies: &rustc_hash::FxHashMap<usize, velt_vir::vir::Function>,
+    at: impl Fn(&Function, usize) -> bool,
+) {
+    let original_blocks = program.funcs[fi].blocks.len();
+    for bi in 0..original_blocks {
+        let Terminator::Call {
+            callee: Callee::Func(callee),
+            args,
+            ..
+        } = &program.funcs[fi].blocks[bi].term
+        else {
+            continue;
+        };
+        let ci = callee.0 as usize;
+        let Some(body) = bodies
+            .get(&ci)
+            .filter(|_| helpers.get(ci).copied().unwrap_or(false))
+        else {
+            continue;
+        };
+        if body.blocks.is_empty()
+            || !splice::arity_matches(args, body)
+            || !at(&program.funcs[fi], bi)
+        {
+            continue;
+        }
+        let resume = splice::resume_extern(&program.externs);
+        splice::inline_call(&program.aggs, &mut program.funcs[fi], bi, body, resume);
+    }
+}
+
 pub(crate) fn run_helpers(program: &mut Program, helpers: &[bool]) -> bool {
     let mut changed = false;
     for fi in 0..program.funcs.len() {
