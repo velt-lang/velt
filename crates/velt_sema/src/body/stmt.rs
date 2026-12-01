@@ -244,6 +244,7 @@ impl FnCx<'_, '_> {
                 op: ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Nullish,
                 ..
             } => self.dropped_branches(e, void),
+            ast::ExprKind::Comma(items) => self.dropped_comma(items, void, e.span),
             // `await null;`: one step (`expr::await_value`).
             ast::ExprKind::Await(inner)
                 if self.f.is_async && crate::body::expr::await_value::nothing_lit(inner) =>

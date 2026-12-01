@@ -176,8 +176,57 @@ fn return_throw_try_block_empty_items() {
     assert!(errors("function f() { try {} }")[0].contains("expected `catch` or `finally`"));
 }
 
+/// The comma operator is in an `Expression`, not where a comma separates.
+#[test]
+fn comma_operator() {
+    let m = parse_ok(
+        "function f() { a, b, c; const x = (a, b), y = 1; g((a, b), c); [(a, b), c]; `${a, b}`; if (a, b) {} return a, b; }",
+    );
+    let s = body(&m);
+    let items = |e: &Expr| match &e.kind {
+        ExprKind::Comma(items) => items.len(),
+        _ => 0,
+    };
+    let inner = |e: &Expr| match &e.kind {
+        ExprKind::Paren(x) => items(x),
+        _ => 0,
+    };
+    let StmtKind::Expr(e) = &s[0].kind else {
+        panic!()
+    };
+    assert_eq!(items(e), 3);
+    let StmtKind::Var(v) = &s[1].kind else {
+        panic!()
+    };
+    assert_eq!(v.init.as_ref().map(inner), Some(2));
+    assert!(matches!(s[2].kind, StmtKind::Var(_)));
+    let StmtKind::Expr(e) = &s[3].kind else {
+        panic!()
+    };
+    let ExprKind::Call { args, .. } = &e.kind else {
+        panic!()
+    };
+    assert_eq!((args.len(), inner(&args[0])), (2, 2));
+    let StmtKind::Return(Some(e)) = &s[s.len() - 1].kind else {
+        panic!()
+    };
+    assert_eq!(items(e), 2);
+    for bad in [
+        "(a, );",
+        ", a;",
+        "a, , b;",
+        "(a, b) = c;",
+        "for (const x of a, b) {}",
+    ] {
+        assert!(
+            !errors(&format!("function f() {{ {bad} }}")).is_empty(),
+            "{bad}"
+        );
+    }
+}
+
 /// `for` heads with comma lists are desugared (parser/for_loop.rs): declarations into a block
-/// around the loop (a label stays on the loop), updates into an immediately called arrow.
+/// around the loop (a label stays on the loop); updates are a comma operator.
 #[test]
 fn for_comma_lists() {
     let m = parse_ok(
@@ -202,11 +251,7 @@ fn for_comma_lists() {
     else {
         panic!()
     };
-    let ExprKind::Call { callee, args, .. } = &u.kind else {
-        panic!()
-    };
-    assert!(args.is_empty());
-    assert!(matches!(callee.kind, ExprKind::Paren(_)));
+    assert!(matches!(&u.kind, ExprKind::Comma(items) if items.len() == 2));
     let StmtKind::Block(b) = &s[1].kind else {
         panic!()
     };

@@ -746,8 +746,9 @@ pub enum ExprKind {
         expr: Box<Expr>,
         ty: TypeExpr,
     },
-    /// `(a, b)` is not a tuple; tuples use `[a, b]` with a tuple type context.
     Paren(Box<Expr>),
+    /// `a, b, …` (two or more): the comma operator. `(a, b)` is a `Paren` around it, not a tuple.
+    Comma(Vec<Expr>),
     /// `x!`: the value of `x`, which must not be `null` (checked: a `null` panics).
     NonNull(Box<Expr>),
     /// `unsafe { expr }` in expression position: `expr`, checked as code in an `unsafe` block

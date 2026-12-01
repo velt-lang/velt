@@ -35,8 +35,20 @@ enum BinTok {
 pub(crate) const SATISFIES_FN: &str = velt_common::std_hook!(satisfies);
 
 impl<'a> Parser<'a> {
+    /// An expression, with the comma operator (`a, b`): where the grammar has `Expression` and
+    /// not `AssignmentExpression` (an argument, an element, an initializer).
     pub(super) fn parse_expr(&mut self) -> PResult<Expr> {
-        self.parse_assign()
+        let first = self.parse_assign()?;
+        if !self.at(Tok::Comma) {
+            return Ok(first);
+        }
+        let lo = first.span.lo;
+        let mut items = vec![first];
+        while self.eat(Tok::Comma) {
+            items.push(self.parse_assign()?);
+        }
+        let span = self.span_from(lo);
+        Ok(self.mk_expr(ExprKind::Comma(items), span))
     }
 
     /// Assignment level: arrows, `a = b`, compound assignment (right associative).

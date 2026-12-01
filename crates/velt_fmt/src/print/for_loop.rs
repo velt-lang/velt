@@ -1,13 +1,12 @@
-//! `for` loops. The parser desugars comma lists in a C-style head (velt_syntax
-//! `parser/for_loop.rs`): several declarations become a block around the loop that starts at
-//! the `for` keyword, and several updates become `(() => { u1; u2; })()` with empty spans on the
-//! arrow and its parentheses. Both are printed back in the comma form the user wrote. A
+//! `for` loops. The parser desugars several declarations in a C-style head (velt_syntax
+//! `parser/for_loop.rs`) into a block around the loop that starts at the `for` keyword, printed
+//! back in the comma form the user wrote. A
 //! `for (const k in o)` is a `for...of` over `Object.keys(o)` whose callee has an empty span,
 //! printed back as `for...in`. A loop assigning to a target declared elsewhere
 //! (`for (x of xs)`) loops over a hidden `const` assigned first thing in the body, printed back
 //! as written.
 
-use velt_syntax::ast::{ArrowBody, Block, Expr, ExprKind, Pattern, Stmt, StmtKind, VarKind};
+use velt_syntax::ast::{Block, Expr, ExprKind, Pattern, Stmt, StmtKind, VarKind};
 
 use super::Printer;
 use crate::doc::{cat, group, indent, join, nil, softline, Doc};
@@ -52,7 +51,7 @@ impl<'a> Printer<'a> {
         }
         let init = self.for_init(init);
         let cond = cond.map_or_else(nil, |c| cat![" ", self.expr(c)]);
-        let update = update.map_or_else(nil, |u| cat![" ", self.for_update(u)]);
+        let update = update.map_or_else(nil, |u| cat![" ", self.expr(u)]);
         let head = cat![init, ";", cond, ";", update];
         cat![
             label,
@@ -131,43 +130,6 @@ impl<'a> Printer<'a> {
             .collect();
         join(&", ".into(), parts)
     }
-
-    fn for_update(&mut self, update: &Expr) -> Doc {
-        match update_sequence(update) {
-            Some(stmts) => {
-                let parts = stmts
-                    .iter()
-                    .map(|s| match &s.kind {
-                        StmtKind::Expr(e) => self.expr(e),
-                        _ => self.stmt(s),
-                    })
-                    .collect();
-                join(&", ".into(), parts)
-            }
-            None => self.expr(update),
-        }
-    }
-}
-
-/// The updates of a desugared `u1, u2, …` list: an argument-less call of a parenthesized
-/// block-bodied arrow, both with empty spans (a source expression's span is never empty).
-fn update_sequence(update: &Expr) -> Option<&[Stmt]> {
-    let ExprKind::Call { callee, args, .. } = &update.kind else {
-        return None;
-    };
-    let ExprKind::Paren(arrow) = &callee.kind else {
-        return None;
-    };
-    let ExprKind::Arrow {
-        body: ArrowBody::Block(b),
-        ..
-    } = &arrow.kind
-    else {
-        return None;
-    };
-    let synthesized =
-        args.is_empty() && callee.span.lo == callee.span.hi && arrow.span.lo == arrow.span.hi;
-    synthesized.then_some(b.stmts.as_slice())
 }
 
 /// The object of a desugared `for (const k in o)`: the loop's iterable is `Object.keys(o)` with
