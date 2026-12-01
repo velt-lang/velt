@@ -1,6 +1,6 @@
-// velt/lang/hooks (internal): the drop of `Promise.all`'s join (sched_all.velt): its unfinished
-// children given up, and the results it holds in the caller's buffer and hasn't handed on
-// dropped, then its reference (#4229).
+// velt/lang/hooks (internal): the drop of `Promise.all`'s join (sched_all.velt). Its unfinished
+// children are given up, the results it holds in the caller's buffer and hasn't handed on are
+// dropped, then its reference goes (#4229).
 
 import { stateDrop } from "velt/lang/intrinsics";
 import * as al from "./sched_all";

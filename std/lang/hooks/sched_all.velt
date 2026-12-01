@@ -23,7 +23,8 @@
 //   the unfinished children are given up in array order (dropped: a started promise runs on, as
 //   with the runtime's `give_up`).
 // - Dropped before it completes, the join drops its unfinished children in array order and the
-//   finished results (`rdrop`). Clones of the children's wakers keep the allocation alive: the
+//   finished results (`rdrop`); dropped after it completed but before its poll handed the results
+//   on (in Node's reaction step), the results it holds (sched_all_drop.velt). Clones of the children's wakers keep the allocation alive: the
 //   join's reference count holds one for the join and one per clone.
 // Made on a thread that isn't a worker (a C library's, calling an exported function), it is the
 // same join: only its awaiter polls it, on a worker (sched_foreign.velt).
