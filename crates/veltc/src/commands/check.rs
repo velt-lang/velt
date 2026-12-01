@@ -478,9 +478,9 @@ pub(crate) fn report_json(sess: &Session, failure: Option<&str>, lint: &[Diagnos
 
 /// One diagnostic: the first label is the primary `location`; the other labels (with their
 /// messages) follow in `labels`. `code` is the lint rule's (`null` for the compiler's own),
-/// `fixes` every fix (`{"title", "applicability": "safe"|"review", "edits": [{"location",
-/// "replacement"}]}`), and `fix` the first one when it is one edit, as `{"location",
-/// "replacement", "title"}`, else `null`.
+/// `fixes` every fix (`{"title", "applicability": "safe"|"review"|"manual", "edits":
+/// [{"location", "replacement"}]}`), and `fix` the first one not manual when it is one edit, as
+/// `{"location", "replacement", "title"}`, else `null`.
 fn diagnostic_json(d: &Diagnostic, sm: &SourceMap) -> Value {
     let severity = match d.severity {
         Severity::Error => "error",

@@ -448,11 +448,15 @@ it is a leak, since counting alone frees no cycle. It is a lint rather than a se
   - every write `x.f = y` of a value other than `null` is paired with `y` putting `x` into
     another field of its, its holding, with std's own add, as the statement right before or after
     it in the same block (`y.children.push(x)`, `y.items.set(k, x)` of a `Map`, `y.members.add(x)`
-    of a `Set`, `y.kids[i] = x`; nothing runs between the two, so neither variable is assigned
-    in between); and there is such a write. A write of anything else (`n.f = n.f ?? new D()`,
-    `p.sub = new D()`, `x.f ??= y`), one apart from the add (in another function, under a
-    condition the add is not under, with a reassignment of either variable between), or one
-    beside a method of the program's own named `push`, makes the field no back link: it may be the only strong reference to its target (a trie's
+    of a `Set`, `y.kids[i] = x`, where the index, the key and any other argument is a literal, a
+    variable or a field read of one; nothing runs between the two, so neither variable is
+    assigned in between, and the add's other operands run nothing that could assign `x` before
+    the add reads it); and there is such a write. A write of anything else
+    (`n.f = n.f ?? new D()`, `p.sub = new D()`, `x.f ??= y`), one apart from the add (in another
+    function, under a condition the add is not under, with a reassignment of either variable
+    between), one beside an add with an operand that calls something (`y.kids[swap()] = x`,
+    `y.items.set(swap(), x)`: a closure there can reassign `x`), or one beside a method of the
+    program's own named `push`, makes the field no back link: it may be the only strong reference to its target (a trie's
     `param`, a nested document, a list's `next`, an owner's `pet`), and a `weak` one would free
     what the program still reads. Such a field gets no edit and no note about one.
   - Even a back link's target may be kept by nothing but its children's links: a function that

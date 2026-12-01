@@ -9,8 +9,10 @@
 //! holds `x` whenever `x.f` points at `y` (nothing runs between the two, so neither variable is
 //! assigned in between). A write of `null` needs nothing. Any other write (of a value that is not
 //! a variable, through `??=`, apart from the add, under a condition the add is not under, with a
-//! reassignment of either variable between, beside a user method named `push`) makes the field no
-//! back link. Whether `y`
+//! reassignment of either variable between, beside a user method named `push`, beside an add
+//! whose index, key or other argument is more than a literal, a variable or a field read of one:
+//! it runs before the add reads `x`, and a closure called there could assign `x`) makes the field
+//! no back link. Whether `y`
 //! outlives `x` is not known here, nor anywhere in the compiler: the lint's `weak` edit is
 //! applied only by hand.
 
@@ -206,6 +208,17 @@ fn local(e: &Expr) -> Option<LocalId> {
     }
 }
 
+/// Does `e` run nothing that could assign a variable: a literal, a variable, or a field read of
+/// one of those (no call, getter, dynamic index, assignment or `++`)? An add's other operands run
+/// before it reads `x`: a closure called there could put another value in `x`.
+fn plain(e: &Expr) -> bool {
+    match &peel(e).kind {
+        E::Local(..) | E::Lit(_) => true,
+        E::Field { base, .. } => plain(base),
+        _ => false,
+    }
+}
+
 /// Is the call of `callee` std's own add of its arguments to its receiver: an array's `push`,
 /// a `Map`'s `set`, a `Set`'s `add` (by definition, not by name: a method of the program's own
 /// named `push` adds nothing anyone knows of)?
@@ -251,9 +264,10 @@ impl Visit for Walk<'_> {
                         }
                     }
                 }
-                // `y.first = x`, `y.kids[i] = x`.
+                // `y.first = x`, `y.kids[i] = x` (an index that runs nothing).
                 let holder = match &place.kind {
-                    E::Index { base, .. } => self.field_of_local(base),
+                    E::Index { base, index, .. } if plain(index) => self.field_of_local(base),
+                    E::Index { .. } => None,
                     _ => self.field_of_local(place),
                 };
                 if let (Some((key, y)), Some(x)) = (holder, local(value)) {
@@ -268,7 +282,8 @@ impl Visit for Walk<'_> {
                     }
                 }
             }
-            E::Call { callee, args } if adds(self.p, callee) => {
+            // Every argument runs nothing (`Map.set`'s key is one).
+            E::Call { callee, args } if adds(self.p, callee) && args.iter().skip(1).all(plain) => {
                 if let Some((key, y)) = args.first().and_then(|r| self.field_of_local(r)) {
                     for x in args[1..].iter().filter_map(local) {
                         self.owns.push((y, x, key, e.span));

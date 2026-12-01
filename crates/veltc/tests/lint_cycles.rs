@@ -11,6 +11,9 @@ use serde_json::Value;
 mod no_window;
 mod test_dir;
 
+#[path = "lint_cycles/pairing.rs"]
+mod pairing;
+
 const CODE: &str = "perf/cycle-capable";
 
 fn velt(cwd: &Path, args: &[&str]) -> Output {
@@ -661,114 +664,6 @@ const NODE: &str = "class Node {
   }
 }
 ";
-
-/// A write the holding may not follow is no back link's, so no edit and no note about one: the
-/// holder reassigned between the write and the `push`, a `push` under a condition, a method of
-/// the program's own named `push` on another field, a field written both ways, a field only
-/// ever written `null`. Made weak, the first three print `none` where Node prints `a`.
-#[test]
-fn a_write_the_holding_may_not_follow_gets_no_edit() {
-    let dir = test_dir::TestDir::new();
-    let reassigned = "function main() {
-  let p = new Node(\"a\");
-  const kid = new Node(\"kid\");
-  kid.parent = p;
-  p = new Node(\"b\");
-  p.children.push(kid);
-  console.log(kid.parent?.name ?? \"none\", p.children.length);
-}
-";
-    let conditional = "function attach(kid: Node, p: Node, keep: boolean): void {
-  kid.parent = p;
-  if (keep) p.children.push(kid);
-}
-
-function main() {
-  const kid = new Node(\"kid\");
-  attach(kid, new Node(\"a\"), false);
-  console.log(kid.parent?.name ?? \"none\");
-}
-";
-    let user_push = "class Log {
-  count = 0;
-  push(n: Node): void {
-    this.count++;
-  }
-}
-
-class Node {
-  name: string;
-  parent: Node | null = null;
-  children: Node[] = [];
-  log: Log = new Log();
-  constructor(name: string) {
-    this.name = name;
-  }
-}
-
-function main() {
-  const kid = new Node(\"kid\");
-  const p = new Node(\"a\");
-  kid.parent = p;
-  p.log.push(kid);
-  console.log(kid.parent?.name ?? \"none\", p.log.count);
-}
-";
-    let both_ways = "function main() {
-  const a = new Node(\"a\");
-  const b = new Node(\"b\");
-  a.parent = b;
-  b.parent = a;
-  console.log(a.parent?.name ?? \"none\", b.children.length);
-}
-";
-    let only_null = "function main() {
-  const p = new Node(\"a\");
-  const kid = new Node(\"kid\");
-  p.children.push(kid);
-  kid.parent = null;
-  console.log(p.children.length);
-}
-";
-    for body in [reassigned, conditional, both_ways, only_null] {
-        let src = format!("{NODE}\n{body}");
-        no_edit_at_parent(dir.path(), &src);
-    }
-    no_edit_at_parent(dir.path(), user_push);
-}
-
-/// The finding at `parent:` in `src` has no edit and no note about one.
-fn no_edit_at_parent(dir: &Path, src: &str) {
-    let found = findings(dir, src);
-    let d = (found.iter())
-        .find(|d| at(src, d).starts_with("parent:"))
-        .unwrap_or_else(|| panic!("nothing at `parent`: {src}\n{found:#?}"));
-    assert!(no_fix(d), "{src}\n{d}");
-    assert!(!d["notes"].to_string().contains("no fix:"), "{src}\n{d}");
-}
-
-/// An index write into the holding (`p.children[0] = kid`) holds as a `push` does.
-#[test]
-fn an_index_write_into_the_holding_pairs() {
-    let dir = test_dir::TestDir::new();
-    let src = format!(
-        "{NODE}
-function main() {{
-  const p = new Node(\"p\");
-  p.children.push(new Node(\"x\"));
-  const kid = new Node(\"kid\");
-  kid.parent = p;
-  p.children[0] = kid;
-  console.log(p.children[0].parent?.name ?? \"none\");
-}}
-"
-    );
-    let found = findings(dir.path(), &src);
-    let d = (found.iter())
-        .find(|d| at(&src, d).starts_with("parent:"))
-        .unwrap_or_else(|| panic!("nothing at `parent`: {found:#?}"));
-    assert_eq!(weak_edit(d)["replacement"], "weak ");
-}
 
 /// A holder only its children keep, which a `weak` back link frees: a child returned (of a plain,
 /// a generic and a subclass tree), captured by a returned closure, passed to an async function
