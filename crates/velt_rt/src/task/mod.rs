@@ -10,7 +10,7 @@
 //!   `drop_fut(f)`.
 //! * `cx` is a [`VeltCx`]: the task's await word and its waker, a pointer to a
 //!   header starting with a table of C functions (waker.rs), passed through as an opaque
-//!   pointer. Runtime leaves get a Rust `Context` for it with `waker::with_context`.
+//!   pointer. Runtime leaves get a Rust `Context` for it with [`waker::with_context`].
 
 pub mod leaf;
 pub mod waker;
