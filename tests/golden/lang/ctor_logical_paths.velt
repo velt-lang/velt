@@ -1,0 +1,251 @@
+// check: no leaks
+// A constructor's `??=` / `||=` on a field after code that may have assigned it (#4082): it reads
+// the field as it is, never a compile error (tsc accepts it). A class, `Map` or function field
+// tests its slot, so it is Node's in every shape; a number, string or boolean field reads what
+// the code before wrote, or its zero (the classes docs). Only straight-line code before it makes
+// the first one an assignment: a destructuring default, a call, `this` handed on, a getter, an
+// earlier write, a field with a default or a branch each keep the test. Node's output: the
+// TypeScript twin is ctor_logical_paths.mjs.
+class Box {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+class Defaults {
+  n: number;
+  a: number;
+  constructor(o: { a?: number }) {
+    const { a = (this.n = 3) } = o;
+    this.a = a;
+    this.n ??= 1;
+    console.log("Defaults", this.n, this.a);
+  }
+}
+
+class DefaultCall {
+  n: number;
+  a: number;
+  constructor(o: { a?: number }) {
+    const { a = this.init() } = o;
+    this.a = a;
+    this.n ??= 1;
+    console.log("DefaultCall", this.n, this.a);
+  }
+  init(): number {
+    this.n = 5;
+    return 2;
+  }
+}
+
+class DefaultBox {
+  box: Box;
+  a: Box;
+  constructor(o: { a?: Box }) {
+    const { a = (this.box = new Box(3)) } = o;
+    this.a = a;
+    this.box ??= new Box(1);
+    console.log("DefaultBox", this.box.v, this.a.v);
+  }
+}
+
+class DefaultArray {
+  n: number;
+  a: number;
+  constructor(xs: number[]) {
+    const [a = (this.n = 3)] = xs;
+    this.a = a;
+    this.n ||= 1;
+    console.log("DefaultArray", this.n, this.a);
+  }
+}
+
+class AfterInit {
+  box: Box;
+  other: Box;
+  constructor() {
+    this.init();
+    this.box ??= new Box(1);
+    this.other ||= new Box(2);
+    console.log("AfterInit", this.box.v, this.other.v);
+  }
+  init(): void {
+    this.box = new Box(5);
+  }
+}
+
+class Branch {
+  box: Box;
+  constructor(c: boolean) {
+    if (c) {
+      this.box = new Box(1);
+    }
+    this.box ??= new Box(3);
+    console.log("Branch", this.box.v);
+  }
+}
+
+class Caught {
+  box: Box;
+  constructor(t: boolean) {
+    try {
+      this.box = make(t);
+    } catch (e) {
+      console.log("caught");
+    }
+    this.box ??= new Box(1);
+    console.log("Caught", this.box.v);
+  }
+}
+
+function make(t: boolean): Box {
+  if (t) {
+    throw new Error("no");
+  }
+  return new Box(2);
+}
+
+class ViaClosure {
+  box: Box;
+  cb: () => void;
+  constructor() {
+    this.cb = () => {
+      this.box = new Box(5);
+    };
+    const f = this.cb;
+    f();
+    this.box ??= new Box(1);
+    console.log("ViaClosure", this.box.v);
+    // The closure holds `this`: drop it so the object can be freed.
+    this.cb = () => {};
+  }
+}
+
+class ViaMap {
+  m: Map<string, number>;
+  constructor(pre: boolean) {
+    if (pre) {
+      this.m = new Map([["k", 1]]);
+    }
+    this.m ??= new Map();
+    console.log("ViaMap", this.m.size);
+  }
+}
+
+class Earlier {
+  n: number;
+  constructor() {
+    this.n = 1;
+    this.n ||= 4;
+    console.log("Earlier", this.n);
+  }
+}
+
+class Aliased {
+  n: number;
+  constructor() {
+    const me = this;
+    me.n = 5;
+    this.n ||= 3;
+    console.log("Aliased", this.n);
+  }
+}
+
+class P {
+  init(): void {
+    this.hook();
+  }
+  hook(): void {}
+}
+
+class SuperCall extends P {
+  n: number;
+  constructor() {
+    super();
+    super.init();
+    this.n ||= 3;
+    console.log("SuperCall", this.n);
+  }
+  override hook(): void {
+    this.n = 5;
+  }
+}
+
+class Short {
+  n: number;
+  constructor(c: boolean) {
+    c && (this.n = 5);
+    this.n ||= 3;
+    console.log("Short", this.n);
+  }
+}
+
+class Handed {
+  n: number;
+  constructor() {
+    setHanded(this);
+    this.n ||= 3;
+    console.log("Handed", this.n);
+  }
+}
+
+function setHanded(c: Handed): void {
+  c.n = 5;
+}
+
+class Getter {
+  n: number;
+  constructor() {
+    const x = this.g;
+    this.n ||= 3;
+    console.log("Getter", x, this.n);
+  }
+  get g(): number {
+    this.n = 1;
+    return 7;
+  }
+}
+
+class Defaulted {
+  n: number = 1;
+  s: string = "a";
+  constructor() {
+    this.n ??= 4;
+    this.s ||= "z";
+    console.log("Defaulted", this.n, this.s);
+  }
+}
+
+class NullableAfterCall {
+  box: Box | null;
+  constructor() {
+    this.init();
+    this.box ??= new Box(1);
+    console.log("NullableAfterCall", this.box!.v);
+  }
+  init(): void {
+    console.log("init");
+  }
+}
+
+new Defaults({});
+new DefaultCall({});
+new DefaultBox({});
+new DefaultArray([]);
+new AfterInit();
+new Branch(true);
+new Branch(false);
+new Caught(false);
+new Caught(true);
+new ViaClosure();
+new ViaMap(true);
+new ViaMap(false);
+new Earlier();
+new Aliased();
+new SuperCall();
+new Short(true);
+new Handed();
+new Getter();
+new Defaulted();
+new NullableAfterCall();

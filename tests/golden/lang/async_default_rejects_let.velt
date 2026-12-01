@@ -1,0 +1,38 @@
+// A `let` without a type that holds a promise that can't reject takes one that can: it
+// rejects with what the promises assigned to it reject with, as a written `Promise<T>` does
+// (a call placing a throwing default, and one whose body throws; #4084).
+function boom(): number {
+  throw new Error("boom");
+}
+async function f(x: number = boom()): Promise<number> {
+  return x;
+}
+async function plain(x: number): Promise<number> {
+  return x;
+}
+async function g(x: number): Promise<number> {
+  if (x > 1) {
+    throw new Error("big");
+  }
+  return x;
+}
+async function main(): Promise<void> {
+  let p = plain(1);
+  p = f(2);
+  console.log(await p);
+  let q = plain(1);
+  q = g(2);
+  try {
+    console.log(await q);
+  } catch (e) {
+    console.log("q rejected", (e as Error).message);
+  }
+  let r = plain(3);
+  r = f();
+  try {
+    console.log(await r);
+  } catch (e) {
+    console.log("r rejected", (e as Error).message);
+  }
+}
+main();

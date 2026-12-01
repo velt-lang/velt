@@ -1,5 +1,5 @@
-//! Velt runtime: process entry, allocation, strings, panics, the supervisor side of
-//! velt dev's dev channel and the leaves std's executor polls, plus the string-method and
+//! Velt runtime: process entry, allocation, strings, panics, the leaves std's
+//! executor polls, plus the string-method and
 //! string-builder support used by generated code. Exposes a C ABI documented in docs/internals/contracts/rt_abi.md
 //! (sync core) and docs/internals/contracts/rt_abi_async.md (async, std/fs, std/net, std/http, process).
 
@@ -16,7 +16,6 @@ pub mod bytes;
 pub mod cell_owner;
 #[cfg(all(debug_assertions, not(velt_rt_host)))]
 pub mod debug_alloc;
-pub mod dev;
 pub mod entry;
 pub mod freed;
 pub mod hazard;
