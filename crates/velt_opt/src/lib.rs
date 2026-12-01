@@ -30,6 +30,9 @@
 //! - `constfold`: sparse conditional constant propagation + folding, branch folding,
 //!   devirtualization of calls through constant function pointers.
 //! - `addr_forward`: places through a pointer that always holds `&a…` name `a…` directly.
+//! - `null_stores`: the null a pointer starts with goes when no read sees it.
+//! - `null_drops`: the drop entry of an environment in the frame that is only ever null is null
+//!   where the drop loads it, so that its call goes and `sroa` can split the environment.
 //! - `heap_sroa`: heap objects that never escape the function (`new` of a small class whose
 //!   methods were inlined) live in aggregate locals instead; no allocation, no free.
 //! - `enum_sroa`: splits enum locals (a throwing callee's `Result` once inlined) used only
@@ -141,7 +144,9 @@ mod locals;
 mod map_probe;
 mod module_state;
 mod noalias;
+mod null_drops;
 mod null_exits;
+mod null_stores;
 mod numrep;
 mod parallel;
 mod range_versions;
@@ -695,6 +700,40 @@ struct Round {
     vtables: bool,
 }
 
+/// `null_drops` and what removes the calls it decides.
+fn null_drops(
+    aggs: &[vir::AggLayout],
+    fold: &constfold::Program,
+    func: &mut vir::Function,
+    t: &mut PassTimings,
+) -> bool {
+    // The environment's address in copies and fields nothing reads any more.
+    t.time("dce", || dce::run(aggs, func));
+    if t.time("addr_forward", || addr_forward::run(aggs, func)) {
+        t.time("dce", || dce::run(aggs, func));
+    }
+    let changed = t.time("null_drops", || null_drops::run(aggs, func));
+    if changed {
+        t.time("constfold", || constfold::run(fold, func));
+        t.time("simplify_cfg", || simplify_cfg::run(func));
+        t.time("dce", || dce::run(aggs, func));
+    }
+    changed
+}
+
+/// Whether `func` calls through a pointer.
+fn calls_pointer(func: &vir::Function) -> bool {
+    (func.blocks.iter()).any(|b| {
+        matches!(
+            &b.term,
+            vir::Terminator::Call {
+                callee: vir::Callee::Ptr { .. },
+                ..
+            }
+        )
+    })
+}
+
 /// One round of the `Speed` pipeline.
 fn speed_round(
     program: &mut vir::Program,
@@ -720,8 +759,15 @@ fn speed_round(
             vtable_loads::run(aggs, statics, allocator, func)
         });
         changed |= t.time("constfold", || constfold::run(&fold, func));
+        let pointer_calls = calls_pointer(func);
+        if pointer_calls {
+            changed |= t.time("null_stores", || null_stores::run(func));
+        }
         changed |= t.time("copyprop", || copyprop::run(func));
         changed |= t.time("addr_forward", || addr_forward::run(aggs, func));
+        if pointer_calls {
+            changed |= null_drops(aggs, &fold, func, t);
+        }
         let sroa = t.time("heap_sroa", || heap_sroa::run(aggs, allocator, func));
         if sroa.vtables {
             vtables.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -733,7 +779,13 @@ fn speed_round(
         }
         changed |= sroa.any();
         changed |= t.time("enum_sroa", || enum_sroa::run(aggs, func));
-        changed |= t.time("sroa", || sroa::run(aggs, func));
+        let split = t.time("sroa", || sroa::run(aggs, func));
+        changed |= split;
+        if split && pointer_calls {
+            // A function value split into locals: its calls direct in this round, for the next
+            // one to inline, and an environment's release (a null drop entry) gone.
+            t.time("constfold", || constfold::run(&fold, func));
+        }
         changed |= t.time("dce", || dce::run(aggs, func));
         changed |= t.time("thread_tags", || thread_tags::run(aggs, func));
         changed |= t.time("simplify_cfg", || simplify_cfg::run(func));
