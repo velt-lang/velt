@@ -202,7 +202,16 @@ impl FnLower<'_, '_> {
                 lw.call_glue(Glue::ObjDropDisposed, ty, vec![o]);
             }
         };
-        if self.cx.counted(ty) {
+        // The glue of a class whose hook may keep `this` sees its count (glue/dispose_keeps.rs),
+        // or this code does it in place for a class with no subclass, or whose tables link to
+        // their `Disposed` tables (`Cx::disposed_link_slot`).
+        if self.disposes_kept(ty) && !self.cx.has_subclasses(d) {
+            self.kept_or_free_exact(obj, ty);
+        } else if self.disposes_kept(ty) {
+            if !self.kept_or_free_classes(obj.clone(), ty) {
+                free(self);
+            }
+        } else if self.cx.counted(ty) {
             let weak = self.cx.weak_capable(ty);
             self.release_of(obj, ty, weak, free);
         } else {
@@ -374,6 +383,9 @@ impl FnLower<'_, '_> {
     /// The object drop of class `ty`: a loop over its self fields (drop_chain.rs) or one
     /// field after the other, each bracketed for the runtime when it can nest (drop_depth.rs).
     pub(super) fn obj_drop_body(&mut self, obj: vir::Local, ty: TyId) {
+        if self.disposes_kept(ty) {
+            return self.kept_obj_drop_body(obj, ty);
+        }
         if let Some(chain) = self.cx.drop_chain(ty) {
             self.obj_drop_chain_body(obj, ty, chain);
         } else {
@@ -404,6 +416,10 @@ impl FnLower<'_, '_> {
     /// `Glue::ObjDropDisposed`: [`Self::obj_drop_body`] without the hook, which a `using`
     /// cleanup called (`drop_disposed`): the fields one after the other, then the memory.
     pub(super) fn obj_drop_disposed_body(&mut self, obj: vir::Local, ty: TyId) {
+        // A hook that may have kept the object (glue/dispose_keeps.rs).
+        if self.disposes_kept(ty) {
+            self.kept_or_free(obj, ty);
+        }
         let p = Place::local(obj);
         let held = self.pads.popped.len();
         self.pads
