@@ -1,0 +1,37 @@
+// Two threads fail at once: the first is in the middle of its report (the error's `message` getter
+// runs there) when the other one comes to report. As in Node, one uncaught error is reported: the
+// other thread waits for the process to end, so its getter never runs. The first gives it time.
+import { workerCount } from "velt/task";
+
+class Slow extends Error {
+  #reports: Shared<Atomic<u32>>;
+
+  constructor(reports: Shared<Atomic<u32>>) {
+    super();
+    this.#reports = reports;
+  }
+
+  override get message(): string {
+    this.#reports.add(1);
+    for (let i = 0; i < 20000000 && this.#reports.load() < 2; i++) {}
+    console.log("reports:", this.#reports.load());
+    return "two threads";
+  }
+}
+
+async function fails(started: Shared<Atomic<u32>>, reports: Shared<Atomic<u32>>): Promise<void> {
+  started.add(1);
+  while (started.load() < 2) {}
+  throw new Slow(reports);
+}
+
+async function main() {
+  const started = shared(new Atomic<u32>(0));
+  const reports = shared(new Atomic<u32>(0));
+  if (workerCount() > 1) {
+    spawn(fails(started, reports), { worker: 1 });
+  } else {
+    started.store(1);
+  }
+  await fails(started, reports);
+}

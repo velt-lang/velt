@@ -4,17 +4,17 @@
 import { Ptr } from "velt/ffi/ptr";
 import { addr, ptr } from "./mem_raw";
 
-declare c("c") function velt_rt_set_throw_loc$at(loc: Ptr<u8> | null): void;
-declare c("c") function velt_rt_throw_loc$at(): Ptr<u8> | null;
+declare function velt_rt_set_throw_loc(loc: Ptr<u8> | null): void;
+declare function velt_rt_throw_loc(): Ptr<u8> | null;
 
 export function setSlot(loc: usize): void {
   // SAFETY: a static string's address, or 0, which the runtime only keeps.
   unsafe {
-    velt_rt_set_throw_loc$at(ptr(loc));
+    velt_rt_set_throw_loc(ptr(loc));
   }
 }
 
 export function slot(): usize {
   // SAFETY: no precondition.
-  return addr(unsafe { velt_rt_throw_loc$at() });
+  return addr(unsafe { velt_rt_throw_loc() });
 }
