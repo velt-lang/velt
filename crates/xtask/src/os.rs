@@ -103,6 +103,7 @@ pub(crate) const MACOS_PATHS: &[&str] = &[
     "crates/velt_sema/tests/common/process_work.rs",
     "crates/veltc/src/commands/doctor/",
     "crates/veltc/src/dev/fault_unix.rs",
+    "crates/veltc/src/dev/handover/unix.rs",
     "crates/veltc/src/dev/supervisor.rs",
     "crates/veltc/src/generate/process.rs",
     "crates/veltc/tests/debugger.rs",
@@ -148,7 +149,7 @@ const WINDOWS_PACKAGE_TESTS: &[&str] = &[
     "std/net/",
     "std/test/",
     "std/prelude/timers.velt",
-    "crates/velt_rt/src/net/",
+    "std/dev/",
     "crates/velt_rt/src/tls.rs",
     "crates/velt_rt/src/timer.rs",
     "crates/veltc/src/commands/test/",
@@ -243,7 +244,8 @@ pub const QUEUE_OSES: &[&str] = &["ubuntu-latest", "windows-latest", "macos-late
 /// (.github/workflows/queue-goldens.yml), after one job built them. Windows, whose goldens take
 /// longest, gets the most. macOS gets two: in one job its goldens grew to the job's 30-minute
 /// limit (2026-10). With 5 macOS runners for everything, more shards would let queue entries
-/// starve each other. Linux gets three: with two, a shard's goldens (about 38 minutes) and its
+/// starve each other: when its two shards reached 63 minutes (2026-11-30), their time limit went
+/// up instead (queue-goldens.yml), as the train's `check` jobs end later anyway. Linux gets three: with two, a shard's goldens (about 38 minutes) and its
 /// half of the VIR identity (about 18) outgrew the job's limit on a ten-PR train (2026-11-20).
 /// Windows gets four: with three, a shard's goldens reached 31 to 33 minutes and, with the whole
 /// VIR identity's share, the job's 55-minute limit (2026-11-23); Windows runners are not the scarce
@@ -343,7 +345,7 @@ mod tests {
         for every in [
             "std/net/tcp_stream.velt",
             "std/test/run.velt",
-            "crates/velt_rt/src/net/tcp.rs",
+            "std/dev/handover_win32.velt",
             "crates/veltc/src/commands/test/mod.rs",
         ] {
             assert_eq!(p(&["packages/sqlite/src/db.velt", every]), "all", "{every}");

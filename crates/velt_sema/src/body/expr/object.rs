@@ -185,7 +185,7 @@ impl FnCx<'_, '_> {
                 }
             }
         }
-        elem
+        self.iterator_elems(out).unwrap_or(elem)
     }
 
     /// Element type of an array literal of promises whose first element is `first`: promises

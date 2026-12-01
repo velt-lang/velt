@@ -1,0 +1,21 @@
+// A `Set`, and a `Map` with keys other than strings, held as `any`: `deepEqual` compares them by
+// identity for now, where Node's `isDeepStrictEqual` compares their members (#4202). The
+// compiler's reflection lists no entries for them, so std's `equalDynamic` can't read them. This
+// pins today's output: each `false` here is `true` in Node, so the golden has no Node twin until
+// #4202 lands. A `Map` with string keys, the last line, compares by its entries in any order, as
+// in Node.
+const s1: any = new Set([1, 2]);
+const s2: any = new Set([2, 1]);
+const m1: any = new Map([[{ k: 1 }, 1]]);
+const m2: any = new Map([[{ k: 1 }, 1]]);
+const n1: any = new Map([[1, "a"]]);
+const n2: any = new Map([[1, "a"]]);
+const o1: any = { s: new Set([1]) };
+const o2: any = { s: new Set([1]) };
+const t1: any = new Map([["a", 1], ["b", 2]]);
+const t2: any = new Map([["b", 2], ["a", 1]]);
+console.log("set", deepEqual(s1, s2), deepEqual(s1, s1));
+console.log("map with object keys", deepEqual(m1, m2));
+console.log("map with number keys", deepEqual(n1, n2));
+console.log("set in an object", deepEqual(o1, o2));
+console.log("map with string keys", deepEqual(t1, t2));

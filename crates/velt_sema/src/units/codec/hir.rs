@@ -605,6 +605,7 @@ enums! {
         236 => ContextEnter,
         237 => ContextLeave,
         238 => DropDisposed,
+        239 => FieldUnset,
     }
 }
 

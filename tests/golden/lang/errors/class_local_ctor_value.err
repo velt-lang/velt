@@ -1,0 +1,8 @@
+class_local_ctor_value.velt:16:17: error: `constructor` of a value that may hold an instance of class `Loc5`, declared in a function or a block, can't be read as a value yet
+class_local_ctor_value.velt:21:13: error: `constructor` of a value that may hold an instance of class `Loc2`, declared in a function or a block, can't be read as a value yet
+class_local_ctor_value.velt:69:10: error: `constructor` of a value that may hold an instance of class `LB`, declared in a function or a block, can't be read as a value yet
+class_local_ctor_value.velt:39:12: error: `constructor` of a value that may hold an instance of class `L`, declared in a function or a block, can't be read as a value yet
+class_local_ctor_value.velt:52:20: error: `constructor` of a value that may hold an instance of class `LJ`, declared in a function or a block, can't be read as a value yet
+class_local_ctor_value.velt:64:12: error: `constructor` of a value that may hold an instance of class `LP`, declared in a function or a block, can't be read as a value yet
+class_local_ctor_value.velt:82:22: error: `constructor` of a value that may hold an instance of class `Blk`, declared in a function or a block, can't be read as a value yet
+class_local_ctor_value.velt:92:12: error: `constructor` of a value that may hold an instance of class `LCast`, declared in a function or a block, can't be read as a value yet

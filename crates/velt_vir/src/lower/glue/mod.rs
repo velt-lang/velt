@@ -49,6 +49,7 @@ mod eq_numbers;
 mod format;
 mod format_array;
 mod format_inspect;
+mod format_iterator;
 mod format_map;
 mod format_object;
 mod format_promise;
@@ -63,6 +64,7 @@ mod trace_dyn;
 mod trace_env;
 mod transfer;
 mod transfer_env;
+pub(in crate::lower) use transfer_env::callers_captures;
 mod transfer_settle;
 pub(in crate::lower) mod vtable;
 

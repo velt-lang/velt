@@ -1,0 +1,8 @@
+_clib/src/lib.velt:3:1: error: C function `velt_wasm_memory_size` has a name the compiler reserves
+_clib/src/lib.velt:4:1: error: C function `velt_wasm_memory_grow` has a name the compiler reserves
+_clib/src/lib.velt:5:1: error: C function `velt_simd_bogus` has a name the compiler reserves
+_clib/src/lib.velt:6:1: error: C function `velt_atomic_load_64_acq` has a name the compiler reserves
+_clib/src/lib.velt:7:1: error: C function `velt_field_mul` has a name the compiler reserves
+_clib/src/lib.velt:8:1: error: C function `velt_tls_get_1_8_0` has a name the compiler reserves
+_clib/src/lib.velt:9:1: error: C function `velt_math_f32_to_f16` has a name the compiler reserves
+  = note: names starting with `velt_simd_`, `velt_arch_`, `velt_atomic_`, `velt_field_`, `velt_tls_`, `velt_math_`, `velt_wasm_` or `velt_eh_` are the compiler's own operations: give the C function another name

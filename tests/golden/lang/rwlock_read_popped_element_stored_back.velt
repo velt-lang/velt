@@ -1,0 +1,68 @@
+// check: no leaks
+// A `read` callback (or a closure it calls, or one a call borrows) takes an element out of the
+// caller's array of arrays and stores it back, or stores a new one and takes one out: the
+// element it took is handed to the reader, so storing it back counts it once (#3126).
+function back(): void {
+  const lock = new RwLock<{ items: number[] }>({ items: [1, 2, 3] });
+  const out: number[][][] = [[[1]], [[2]], [[3]], [[4]], [[5]], [[6]], [[7]], [[8]]];
+  let n = 0;
+  for (let i = 0; i < 3; i++) {
+    lock.read((x) => {
+      const q = out.pop()!;
+      out.unshift(q);
+      const take = (): number => {
+        const r = out.pop()!;
+        out.unshift(r);
+        return r.length;
+      };
+      const twice = () => take() + take();
+      n += twice() + x.items.length;
+    });
+  }
+  console.log(n, JSON.stringify(out));
+}
+
+function thrown(): void {
+  const lock = new RwLock<{ items: number[] }>({ items: [1, 2, 3] });
+  const out: number[][][] = [[[1]], [[2]], [[3]], [[4]]];
+  let n = 0;
+  for (let i = 0; i < 3; i++) {
+    lock.read((x) => {
+      const take = (): number => {
+        const q = out.pop()!;
+        out.unshift(q);
+        throw new Error("z");
+      };
+      const twice = () => take() + take();
+      try {
+        n += twice();
+      } catch (e) {
+        n += 10;
+      }
+      n += x.items.length;
+    });
+  }
+  console.log(n, JSON.stringify(out));
+}
+
+function filtered(): void {
+  const lock = new RwLock<{ items: number[] }>({ items: [1, 2, 3] });
+  const out: number[][][] = [[[1]], [[2]], [[3]], [[4]]];
+  let n = 0;
+  for (let i = 0; i < 3; i++) {
+    lock.read((x) => {
+      const f = [1, 2, 3].filter((k) => {
+        out.unshift([[k], [k]]);
+        const q = out.pop()!;
+        return q.length > 0 && k > 1;
+      });
+      n += f.length + x.items.length;
+    });
+  }
+  console.log(n, JSON.stringify(out));
+}
+
+back();
+thrown();
+filtered();
+back();

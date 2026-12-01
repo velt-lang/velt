@@ -49,19 +49,14 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, eq, nans))
     }
 
-    /// SameValue of two floats (`Object.is`): `x == y && (x != 0 || bits(x) == bits(y))`, or
-    /// both `NaN`.
+    /// SameValue of two floats (`Object.is`): `bits(x) == bits(y)` (one value; `0` and `-0`
+    /// differ), or both `NaN` (which may differ in their payload bits).
     pub(in crate::lower) fn same_value(&mut self, x: Operand, y: Operand, vt: Ty) -> Operand {
-        let eq = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, x.clone(), y.clone()));
-        let zero = Operand::Const(Const::Float(0.0), vt);
-        let nonzero = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, x.clone(), zero));
         let (bx, by) = (
             self.float_bits(x.clone(), vt),
             self.float_bits(y.clone(), vt),
         );
-        let signs = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, bx, by));
-        let not_zeros = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, nonzero, signs));
-        let equal = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, eq, not_zeros));
+        let equal = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, bx, by));
         let nx = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, x.clone(), x));
         let ny = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, y.clone(), y));
         let nans = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, nx, ny));

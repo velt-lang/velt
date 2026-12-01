@@ -18,8 +18,8 @@ pub struct Statics {
     /// The address of the function releasing the references the program's static atomics hold,
     /// or 0.
     pub drop: u64,
-    /// The address of std's `STR_EPOCH` (`str_epoch`): the epoch of the per-thread position cache
-    /// (`str/recent.rs`), or 0.
+    /// The address of std's `STR_EPOCH` (`str_epoch`): the epoch of std's per-thread position
+    /// cache, which `str/recent.rs` bumps, or 0.
     pub str_epoch: u64,
 }
 
