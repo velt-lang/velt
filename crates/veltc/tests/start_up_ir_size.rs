@@ -17,8 +17,10 @@ mod test_dir;
 /// the check that a written string has no lone surrogate (std/lang/string/well_formed, 899),
 /// stdout (771), out_posix (450: the write, and the flush of a thread std didn't start as it
 /// ends), stdout_block (240) and the flush at the end of the process (180). A hello world built
-/// with it runs fewer instructions than with the runtime's writer.
-const HELLO_BUDGET: usize = 10_800;
+/// with it runs fewer instructions than with the runtime's writer. 10,830 on Windows with the
+/// exit that closes stdout to the other threads, and with the check's `getenv` declared with
+/// pointers as std's other declarations of it (std/lang/cpu/check.velt).
+const HELLO_BUDGET: usize = 10_900;
 
 #[test]
 fn hello_world_with_the_start_up_check_stays_within_its_budget() {
