@@ -31,8 +31,8 @@
 //! an object shares (`velt_codegen_cl::has_thread_local_data`), an object with any is a miss.
 //!
 //! **Process statics.** The object imports the words of std's process statics it uses from the
-//! program (`prebuilt.rs` "State"), which defines and registers every one: the manifest lists
-//! them (`static` lines), and [`link`] finds each defined before it adds the object.
+//! program (`prebuilt.rs` "State"): the manifest lists them (`static` lines), and [`link`] defines
+//! those the program's own code doesn't reach.
 //!
 //! **Pinned.** Once sema has called the object's entry points, the build has to link it: a build
 //! that links takes the object found out of the cache's reach at once ([`pin`]: a hard link or a
@@ -605,21 +605,33 @@ pub(crate) fn linked_objects(
         if !called {
             continue;
         }
-        // Every program defines std's process statics (`velt_vir` `static_atomic.rs`).
-        let defines = |sym: &String| {
-            (program.statics.iter())
-                .any(|s| s.symbol.as_ref() == Some(sym) && s.linkage == vir::Linkage::Export)
-        };
-        if let Some(missing) = f.statics.iter().find(|s| !defines(s)) {
-            return Err(format!(
-                "ICE: the object of `{module_entry}` imports `{missing}`, which the program does \
-                 not define"
-            ));
-        }
         objects.push(f.object.clone());
         tls.extend(f.tls.iter().cloned());
     }
     Ok((objects, tls))
+}
+
+/// Define in `program` the words of the process statics the objects of `found` import, where its
+/// own code reaches none (a program with a `Mutex` that reads no clock): each an `Atomic<u64>`
+/// that starts at 0, as std declares them (std/lang/hooks/process_statics.velt).
+fn define_statics(program: &mut vir::Program, found: &[(&'static str, Found)]) {
+    for symbol in found.iter().flat_map(|(_, f)| &f.statics) {
+        if (program.statics.iter()).any(|s| s.symbol.as_ref() == Some(symbol)) {
+            continue;
+        }
+        let Some(i) = prebuilt::of_static_symbol(symbol) else {
+            continue;
+        };
+        let name = format!("{}:{:?}", HOOKS[i].qualified(), vir::Ty::U64);
+        program.statics.push(vir::StaticData {
+            bytes: vec![0; 8],
+            align: 8,
+            mutable: Some(velt_vir::tls::stable_id(&name)),
+            symbol: Some(symbol.clone()),
+            linkage: vir::Linkage::Export,
+            ..Default::default()
+        });
+    }
 }
 
 /// Add the externs `tls` (the thread-local values of the objects `program` links) to `program`
@@ -707,6 +719,7 @@ pub(in crate::driver) fn link(
             "ICE: the prebuilt objects call `{missing}`, which the program does not export"
         )));
     }
+    define_statics(program, &sess.prebuilt);
     define_tls(program, &tls);
     let place =
         OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, target).std_objects();
