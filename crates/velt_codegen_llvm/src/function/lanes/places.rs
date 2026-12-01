@@ -1,7 +1,7 @@
 //! What the lane analysis needs to know about places: their types, whether N places are N
 //! consecutive fields of one aggregate, and whether two places may share bytes.
 
-use velt_vir::vir::{AggLayout, Function, Place, Proj, Rvalue, Stmt, Ty};
+use velt_vir::vir::{AggLayout, Function, Local, Place, Proj, Rvalue, Stmt, Ty};
 
 /// The type of `p`, if its projections are well formed.
 pub(super) fn place_ty(aggs: &[AggLayout], func: &Function, p: &Place) -> Option<Ty> {
@@ -57,6 +57,23 @@ pub(super) fn span<'a>(aggs: &[AggLayout], func: &Function, p: &'a Place) -> Opt
         t => u64::from(t.scalar_size().unwrap_or(0)),
     };
     Some(Span { base, offset, size })
+}
+
+/// The local whose own memory `p` is in, and the bytes of it (offset, size); `None` for a place
+/// behind a pointer.
+pub(super) fn local_bytes(
+    aggs: &[AggLayout],
+    func: &Function,
+    p: &Place,
+) -> Option<(Local, u64, u64)> {
+    match span(aggs, func, p)? {
+        Span {
+            base: Base::Local(l),
+            offset,
+            size,
+        } => Some((Local(l), offset, size)),
+        _ => None,
+    }
 }
 
 /// Whether two places (`None`: not known) may share a byte. Two places behind different pointers

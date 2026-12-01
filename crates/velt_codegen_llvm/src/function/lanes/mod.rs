@@ -22,21 +22,26 @@
 //! constants. A run of two or three lanes is only taken when one position is anchored in a
 //! struct: a whole all-float aggregate in memory, or a slot ([`UNANCHORED`]). Struct literals
 //! of an all-float aggregate (`p = Vec3 { _5, _6, _7 }`) become one vector store, and dot
-//! products one vector multiply (`dot`).
+//! products one vector multiply (`dot`). A copy of which some lanes are never used stays scalar
+//! (`live`).
 
 mod dot;
 mod emit;
 mod first;
+mod live;
 mod places;
 mod strided;
 #[cfg(test)]
 mod tests;
+
+use std::cell::OnceCell;
 
 use velt_vir::math::MathOp;
 use velt_vir::vir::{
     AggLayout, BinOp, Function, Local, Operand, Place, Program, Proj, Rvalue, Stmt, Ty, UnOp,
 };
 
+use live::Live;
 use places::{
     address_taken, consecutive_fields, float_lanes, may_overlap, place_ty, pointer_reads, span,
     Span,
@@ -175,6 +180,7 @@ pub(super) fn analyze(program: &Program, func: &Function, dots: bool) -> Lanes {
         lanes: &mut lanes,
         loose: false,
         dots,
+        live: OnceCell::new(),
     };
     // A run can anchor one before it (a loop-carried value first written by constants): go
     // over the function again while runs are found. Anchored runs first, so that a struct's
@@ -239,6 +245,8 @@ struct Analysis<'a> {
     loose: bool,
     /// Dot products become one vector multiply.
     dots: bool,
+    /// Which bytes of the locals are in use (worked out when the first copy asks).
+    live: OnceCell<Live>,
 }
 
 /// What statement `s` does as one lane of a run, if it can be one: its operation and its
@@ -420,6 +428,14 @@ impl Analysis<'_> {
         };
         let mut dest = dest.clone();
         dest.proj.push(Proj::Field(0));
+        for k in 0..n as u32 {
+            let mut lane = dest.clone();
+            lane.proj.pop();
+            lane.proj.push(Proj::Field(k));
+            if !self.used(&lane) {
+                return None;
+            }
+        }
         let run = Run {
             start: i,
             len: 1,
@@ -467,6 +483,10 @@ impl Analysis<'_> {
             let (c, anchor) = self.classify(&column, ty)?;
             anchored |= anchor;
             classes.push(c);
+        }
+        // A copy with lanes nobody reads stays scalar, so that those are deleted (`live`).
+        if op == LaneOp::Copy && !lanes.iter().all(|l| self.used(l.0)) {
+            return None;
         }
         if !self.legal(&lanes) {
             return None;
@@ -553,6 +573,12 @@ impl Analysis<'_> {
         let (_, whole) = consecutive_fields(self.aggs, self.func, places, ty)?;
         let mem = Class::Vector(Vector::Mem(places[0].clone()));
         Some((mem, whole.is_some()))
+    }
+
+    /// Whether `p` may be read (`live`).
+    fn used(&self, p: &Place) -> bool {
+        let live = (self.live).get_or_init(|| Live::of(self.aggs, self.func, &self.taken));
+        live.used(self.aggs, self.func, p)
     }
 
     /// Whether doing the lanes at once gives what doing them one after another gives: all
