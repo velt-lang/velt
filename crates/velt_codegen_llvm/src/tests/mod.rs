@@ -322,15 +322,14 @@ fn relocated_statics_and_memory_intrinsics() {
 }
 
 /// `velt_main` using runtime functions the backend knows: math with an exact intrinsic and
-/// `Math.round` (an inline helper), as statements; a read-only string compare and the allocator.
+/// `Math.round` (an inline helper), as statements, and the allocator.
 fn runtime_sample() -> Program {
     let mut pb = ProgramBuilder::new();
     pb.ext("velt_rt_math_sqrt", &[F64], F64, false);
     pb.ext("velt_rt_math_round", &[F64], F64, false);
-    let cmp = pb.ext("velt_rt_str_cmp", &[Ptr, Ptr], I32, false);
     let alloc = pb.ext("velt_rt_alloc", &[U64, U64], Ptr, false);
     let mut fb = FuncBuilder::export("velt_main", &[], I32);
-    let (x, y, c, p) = (fb.local(F64), fb.local(F64), fb.local(I32), fb.local(Ptr));
+    let (x, y, p) = (fb.local(F64), fb.local(F64), fb.local(Ptr));
     let b = fb.block();
     let math = |op| Intrinsic::Math(op);
     let sqrt = Rvalue::Intrinsic(math(velt_vir::math::MathOp::Sqrt), vec![float(2.0, F64)]);
@@ -339,13 +338,7 @@ fn runtime_sample() -> Program {
     fb.assign(b, y, round);
     let size = vec![int(8, U64), int(8, U64)];
     let b = fb.call(b, Callee::Extern(alloc), size, Some(p));
-    let b = fb.call(
-        b,
-        Callee::Extern(cmp),
-        vec![copy_local(p), copy_local(p)],
-        Some(c),
-    );
-    fb.ret(b, copy_local(c));
+    fb.ret(b, int(0, I32));
     pb.add(fb.finish());
     pb.finish()
 }
@@ -364,7 +357,6 @@ fn runtime_functions_get_intrinsics_and_attributes() {
         "define internal double @velt.round(double %x) alwaysinline nounwind {",
         "define internal double @velt.floor(double %x) alwaysinline nounwind {",
         "declare double @\"velt_rt_math_round\"(double) #3",
-        "declare i32 @\"velt_rt_str_cmp\"(ptr, ptr) #4",
         "declare noalias noundef ptr @\"velt_rt_alloc\"(i64 noundef, i64 noundef allocalign) #5",
         "attributes #5 = { nounwind allockind(\"alloc,uninitialized,aligned\") allocsize(0) \
          memory(inaccessiblemem: readwrite) \"alloc-family\"=\"velt_rt_alloc\" }",

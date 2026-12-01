@@ -1,0 +1,97 @@
+// velt/lang/hooks (internal): the order of strings (`<`, `compareTo`, `sort()` without a
+// comparator): the `str_compare` hook, which lowering calls for a string comparison
+// (`velt_vir` `lower/ops.rs` `str_binop`) and the prelude's `compareTo` by role (`hookCall`), so
+// a program that orders no strings checks none of this. Prebuilt: a program, debug ones included,
+// links the object where the build cache or the toolchain has it.
+//
+// `strCompare` stays a call in the optimizer (`@noInline`), which knows that it reads only the
+// strings it is handed (velt_opt `map_probe`, velt_vir `math::effects`). LLVM's code
+// (velt_codegen_llvm `string_compare.rs`) writes the order against a one-byte literal inline.
+
+import { addressLoad, noInline, strByteLen, strDataAddress } from "velt/lang/intrinsics";
+import { wordAt } from "velt/lang/hooks/str_key";
+
+/**
+ * `a < b` and the other orderings of strings, `compareTo` and `sort()` without a comparator: -1,
+ * 0 or 1 in UTF-16 code-unit order, JavaScript's order of strings. Byte order of the WTF-8 is
+ * code point order, which differs from code-unit order only where the first bytes that differ are
+ * the lead byte of a supplementary character (F0..F4) against that of a character at U+E000 or
+ * above or of a surrogate (ED..EF): their code units decide (`unitOrder`). Any other first
+ * difference is decided by its bytes (a difference in a continuation byte means equal leads), and
+ * no difference by the lengths (docs/internals/design/strings.md "The ordering rule").
+ */
+@noInline
+export function strCompare(a: string, b: string): i32 {
+  const na = strByteLen(a);
+  const nb = strByteLen(b);
+  const n = na < nb ? na : nb;
+  const pa = strDataAddress(a);
+  const pb = strDataAddress(b);
+  let i: usize = 0;
+  if (n < 8) {
+    while (i < n) {
+      // SAFETY: byte `i` of both, which have at least `n` bytes.
+      if (unsafe { addressLoad<u8>(pa + i) } != unsafe { addressLoad<u8>(pb + i) }) {
+        return orderAt(pa, na, pb, nb, i);
+      }
+      i += 1;
+    }
+    return na < nb ? -1 : na > nb ? 1 : 0;
+  }
+  while (i < n) {
+    // The last word overlaps the one before.
+    const at = i + 8 <= n ? i : n - 8;
+    // SAFETY: bytes `at` to `at + 7` of both, which have at least `n` bytes.
+    const d = unsafe { wordAt(pa + at) } ^ unsafe { wordAt(pb + at) };
+    if (d != 0) {
+      return orderAt(pa, na, pb, nb, at + ((d.trailingZeros() as usize) >> 3));
+    }
+    i += 8;
+  }
+  return na < nb ? -1 : na > nb ? 1 : 0;
+}
+
+/** The order of the `na` bytes at `pa` and the `nb` at `pb`, which first differ at byte `i`. */
+function orderAt(pa: usize, na: usize, pb: usize, nb: usize, i: usize): i32 {
+  // SAFETY: `i` is below both lengths.
+  const x = unsafe { addressLoad<u8>(pa + i) };
+  // SAFETY: as above.
+  const y = unsafe { addressLoad<u8>(pb + i) };
+  if (x < 0xed || y < 0xed || (x < 0xf0) == (y < 0xf0)) {
+    return x < y ? -1 : 1;
+  }
+  return x < 0xf0 ? unitOrder(pa, na, pb, i) : -unitOrder(pb, nb, pa, i);
+}
+
+/**
+ * The order of a character whose lead byte is ED..EF, at byte `i` of the `n` bytes at `p`, and a
+ * supplementary one at byte `i` of `q` (out of line: rare): that of the first one's unit and the
+ * other's high surrogate. Where they are the same the first one is a lone high surrogate, and the
+ * unit after it decides: the end of the string and what is below U+E000 come before the other's
+ * low surrogate (in canonical WTF-8 no low surrogate follows a lone high one).
+ */
+@noInline
+function unitOrder(p: usize, n: usize, q: usize, i: usize): i32 {
+  // SAFETY: the bytes of the character at `i`, which its lead byte counts (here and below).
+  if (unsafe { addressLoad<u8>(p + i) } != 0xed) {
+    // U+E000 and above.
+    return 1;
+  }
+  // SAFETY: as above.
+  const b = unsafe { addressLoad<u8>(p + i + 1) } as u32;
+  // SAFETY: as above.
+  const unit = 0xd000 | ((b & 0x3f) << 6) | ((unsafe { addressLoad<u8>(p + i + 2) } as u32) & 0x3f);
+  // The other's lead and second byte hold its code point from bit 12 up, the third bits 6 to 11.
+  // SAFETY: as above, of the supplementary character at `q`.
+  const top = ((unsafe { addressLoad<u8>(q + i) } as u32) & 7) << 8;
+  // SAFETY: as above.
+  const mid = ((unsafe { addressLoad<u8>(q + i + 1) } as u32) & 0x3f) << 2;
+  // SAFETY: as above.
+  const high = 0xd7c0 + (top | mid | (((unsafe { addressLoad<u8>(q + i + 2) } as u32) >> 4) & 3));
+  if (unit != high) {
+    return unit < high ? -1 : 1;
+  }
+  // SAFETY: byte `i + 3`, below `n`.
+  const next = i + 3 < n ? unsafe { addressLoad<u8>(p + i + 3) } : 0;
+  return next == 0xee || next == 0xef ? 1 : -1;
+}

@@ -128,11 +128,15 @@ pub enum Construct {
     /// converts an `any` to a type that isn't a scalar or puts such a value into one
     /// (`lazy_std/live_constructs.rs` `may_view`).
     View,
+    /// `<`, `<=`, `>` or `>=` on operands that may be strings (a string, a type parameter's
+    /// value): std's order of strings (std/lang/hooks/str_order.velt), which only a program that
+    /// compares some loads. The prelude's `compareTo` reaches it by role (`hookCall`).
+    StrOrder,
 }
 
 impl Construct {
     /// Every construct, in bit order ([`ConstructSet`]).
-    pub const ALL: [Construct; 21] = [
+    pub const ALL: [Construct; 22] = [
         Construct::TextInt,
         Construct::TextUint,
         Construct::Format,
@@ -154,6 +158,7 @@ impl Construct {
         Construct::DynamicNumber,
         Construct::DeepEq,
         Construct::View,
+        Construct::StrOrder,
     ];
 
     /// The construct as the ICE names it.
@@ -182,6 +187,7 @@ impl Construct {
             Construct::DynamicNumber => "DynamicNumber (Number(s) of a string held as any)",
             Construct::DeepEq => "DeepEq (== on operands that may be aggregates)",
             Construct::View => "View (a construct that may make a view)",
+            Construct::StrOrder => "StrOrder (an ordering of operands that may be strings)",
         }
     }
 

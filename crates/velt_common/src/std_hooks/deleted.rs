@@ -35,6 +35,8 @@ pub const DELETED: &[&str] = &[
     // std/lang/hooks/str_key.velt).
     "velt_rt_str_eq",
     "velt_rt_str_hash",
+    // #2196: a string's order (the `str_compare` hook, std/lang/hooks/str_order.velt).
+    "velt_rt_str_cmp",
     // #2196: `Number(s)` of a string held as `any` (the `str_to_number` hook,
     // std/lang/hooks/string_number.velt), and deep equality's cycle guard (the `deep_eq_enter` and
     // `deep_eq_leave` hooks, std/lang/hooks/deep_eq.velt).
