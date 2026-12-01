@@ -170,14 +170,19 @@ export function anyObjectNumber(v: any, at: string): number {
  */
 export function anyNumberOf(v: any, at: string): number {
   if (stdUsed("anyBigint")) {
-    const p = anyHoldsObject(v) ? anyPrimitive(v, "number", at) : share(v);
-    if (typeof p === "bigint") {
-      const n: number = p.toNumber();
-      return n;
-    }
-    return +p;
+    return anyNumberOfBig(v, at);
   }
   return anyObjectNumber(v, at);
+}
+
+/** `anyNumberOf` in a program that can hold a bigint as `any`. */
+function anyNumberOfBig(v: any, at: string): number {
+  const p = anyHoldsObject(v) ? anyPrimitive(v, "number", at) : share(v);
+  if (typeof p === "bigint") {
+    const n: number = p.toNumber();
+    return n;
+  }
+  return +p;
 }
 
 /**

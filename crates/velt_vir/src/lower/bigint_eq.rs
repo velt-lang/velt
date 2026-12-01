@@ -5,6 +5,7 @@
 //! `"bigint"`, folded for a type parameter (param_any.rs) and asked of an `any` by its descriptor.
 
 use velt_sema::hir::{self, TyId, TyKind};
+use velt_sema::ANY_BIGINT;
 
 use super::glue::VtableKey;
 use super::{cint, ice, Cx, FnLower};
@@ -12,11 +13,6 @@ use crate::vir::{self, BinOp, Operand, Place, Rvalue, Ty};
 
 /// The qualified name of velt/math's `BigInt`.
 const BIGINT: &str = velt_common::std_item!(math_bigint, "BigInt");
-
-/// The `stdUsed` name of "the program can hold a bigint as `any`": its `any` table is built
-/// (`Cx::note_any_bigint`), which every way a bigint gets into an `any` does. Without it, the
-/// `any` operators carry nothing for bigints (std/lang/hooks/any_ops.velt, #4233).
-const ANY_BIGINT: &str = "anyBigint";
 
 impl Cx<'_> {
     /// Records, when a pass ends, that the program can hold a bigint as `any`.

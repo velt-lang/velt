@@ -215,6 +215,26 @@ fn a_reload_that_drops_the_last_proxy_sort_lowers_what_is_live() {
     );
 }
 
+/// A bigint held as `any`, then a number, and a program without the class (`anyBigint`, which
+/// lowering notes itself).
+#[test]
+fn a_reload_that_drops_the_last_bigint_lowers_what_is_live() {
+    let before = "const box: any[] = [];
+function show(): void {
+  const x: any = box[0];
+  const t: any = \"2\";
+  console.log(x < t, x == t, x + x, x - x, Number(x));
+}
+async function main(): Promise<void> {
+  if (box.length == 0) box.push(BigInt(3));
+  show();
+}
+";
+    let after = replaced(before, "BigInt(3)", "3");
+    reload_both(before, &after);
+    reload_both(&after, before);
+}
+
 /// `src` with `from` replaced, which it has.
 fn replaced(src: &str, from: &str, to: &str) -> String {
     assert!(src.contains(from), "{from}");
