@@ -12,6 +12,7 @@
 //! `velt check` prints (and `--fix` applies) and the language server sends.
 
 mod allow;
+pub mod cycle_capable;
 pub mod evidence;
 pub mod fix;
 pub mod perf;
