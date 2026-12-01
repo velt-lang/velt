@@ -1,0 +1,25 @@
+// check: no leaks
+// An executor that panics, caught: nothing of its promise stays allocated (the settlement's block
+// and latch), whether it had settled or not.
+import { catchPanic } from "velt/task";
+
+async function attempt(settles: boolean): Promise<string> {
+  const p = new Promise<string>((resolve) => {
+    if (settles) {
+      resolve("settled first");
+    }
+    panic("boom");
+  });
+  return await p;
+}
+
+async function main() {
+  for (let i = 0; i < 6; i++) {
+    const settles = i % 2 === 1;
+    try {
+      console.log(await catchPanic(async () => await attempt(settles)));
+    } catch (e) {
+      console.log(`caught ${settles}`);
+    }
+  }
+}
