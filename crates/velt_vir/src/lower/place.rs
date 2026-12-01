@@ -43,7 +43,13 @@ impl FnLower<'_, '_> {
         }
     }
 
-    pub(super) fn field_expr(&mut self, base: &hir::Expr, index: u32, mode: UseMode) -> Operand {
+    /// `base.index` as a value, its slot not tested (`unset_reads.rs` `field_expr` tests it).
+    pub(super) fn field_expr_untested(
+        &mut self,
+        base: &hir::Expr,
+        index: u32,
+        mode: UseMode,
+    ) -> Operand {
         let bty = self.sub(base.ty);
         let write = std::mem::take(&mut self.owner_write);
         if self.cx.proxiable(bty) {
@@ -406,11 +412,22 @@ impl FnLower<'_, '_> {
             K::Field { base, index, .. } => {
                 let bty = self.sub(base.ty);
                 self.cx.note_tuple_write(bty);
+                if self.unset_tested_base(base) {
+                    let member = self.unset_field_name(bty, *index);
+                    self.note_unset_use(base, super::unset_reads::UnsetUse::Member(member));
+                }
                 let bp = self.place_expr_with(base, pre);
                 if !self.captured_root(base) {
                     self.target_barrier(&bp, bty);
                 }
                 let fp = self.field_place(&bp, bty, *index);
+                // A read the place is formed through (a store's target isn't one).
+                if self.unset_exempt.take_if(|s| *s == e.span).is_none()
+                    && self.unset_tested(bty, *index)
+                {
+                    let msg = self.unset_message(base, bty, *index);
+                    self.test_unset(fp.clone(), &msg);
+                }
                 self.weak_on_the_way(fp, bty, *index)
             }
             K::Index { base, index, .. } => {
@@ -511,6 +528,7 @@ impl FnLower<'_, '_> {
                 return done;
             }
         }
+        self.unset_exempt = Some(place.span);
         let p = self.place_expr_with(place, &mut pre);
         self.held_targets.truncate(held);
         let v = match self.cx.needs_drop(ty) {
