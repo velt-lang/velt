@@ -29,6 +29,14 @@ export const REPORTING = new ThreadLocal<u64>(0);
 export const QUIET = new ThreadLocal<bool>(false);
 
 /**
+ * The lowered hook `schedQuiet`: asked by an unclaimed rejection's
+ * glue before it reports, whether to drop it quietly instead (`QUIET`).
+ */
+export function schedQuiet(): bool {
+  return QUIET.get();
+}
+
+/**
  * Drops node `n`'s result, which nobody claims. A promise that can reject is reported (by its
  * drop glue, when it holds an error) only once its task's microtasks are drained, as Node
  * reports a rejection nobody handled: until then a combinator may still take it (`handled`). One
