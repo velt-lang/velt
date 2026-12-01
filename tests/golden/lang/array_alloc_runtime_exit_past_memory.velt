@@ -1,0 +1,14 @@
+// An array buffer larger than memory (2^51 + 64 bytes) whose size is known only when the program
+// runs (`zero` comes from the clock), which the program never frees: it exits before the array is
+// dropped. The allocator's error all the same: a release build allocates it through a wrapper
+// that is no allocator to LLVM, so the call stays even with no free to pair it with
+// (velt_codegen_llvm's `Allocator`). Node stops at JS's 2^32 - 1 elements
+// (`RangeError: Invalid array length`).
+function main() {
+  console.log("before");
+  const zero = Math.min(Date.now(), 0);
+  const xs = new Array<number>(zero + 281474976710664).fill(0);
+  xs[5] = 2;
+  console.log(xs[5]);
+  process.exit(3);
+}

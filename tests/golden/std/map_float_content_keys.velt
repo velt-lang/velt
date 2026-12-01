@@ -1,6 +1,7 @@
-// Floats inside tuple keys and `deepEqual` compare by SameValueZero too (#335): the same rule as
-// a float key, with a hash that agrees. Array, object and map keys compare by identity, as in JS
-// (#1257).
+// Floats inside tuple keys compare by SameValueZero too (#335): the same rule as a float key,
+// with a hash that agrees. `deepEqual` and `assertEq` compare floats with `Object.is`, as Node's
+// `isDeepStrictEqual` (#4006): `-0` differs from `0`, `NaN` equals itself. Array, object and map
+// keys compare by identity, as in JS (#1257).
 
 interface Point {
   x: number;
@@ -36,7 +37,7 @@ function main() {
   const p: Point = { x: NaN, y: 1 };
   const q: Point = { x: NaN, y: 1 };
   console.log(deepEqual(p, q), p == q);
-  assertEq([NaN, -0], [NaN, 0]);
+  assertEq([NaN, -0], [NaN, -0]);
   console.log("assertEq ok");
 
   // `deepEqual` of maps keyed by objects pairs keys by content, as Node's `isDeepStrictEqual`.

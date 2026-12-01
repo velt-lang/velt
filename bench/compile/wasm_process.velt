@@ -1,0 +1,15 @@
+// The process program of bench/compile/wasm_process_instr.sh: the environment set, read and
+// listed, and `process.memoryUsage()` read, in a loop (#2196 F3), on every target.
+import { envAll, removeEnv, setEnv } from "velt/process";
+
+function main() {
+  let total = 0;
+  for (let i = 0; i < 2000; i++) {
+    setEnv("VELT_BENCH_VAR", `${i}`);
+    total += (process.env.VELT_BENCH_VAR ?? "").length;
+    total += Object.keys(envAll()).length > 0 ? 1 : 0;
+    total += process.memoryUsage().rss > 0 ? 1 : 0;
+  }
+  removeEnv("VELT_BENCH_VAR");
+  console.log(total > 0);
+}
