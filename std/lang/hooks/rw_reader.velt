@@ -21,8 +21,18 @@ import {
   addressAtomicStore,
   noInline,
 } from "velt/lang/intrinsics";
+import * as re from "#rw-end";
 import * as m from "./mem_raw";
-import { FREES_WAIT, K_USED, R_BLOCK, R_DEPTH, selfRecord, setSelfRecord } from "./rw_self";
+import {
+  FREES_WAIT,
+  K_USED,
+  R_BLOCK,
+  R_DEPTH,
+  endCell,
+  selfRecord,
+  setEndCell,
+  setSelfRecord,
+} from "./rw_self";
 
 export { FREES_WAIT, R_DEPTH } from "./rw_self";
 
@@ -73,7 +83,29 @@ function made(): usize {
   }
   m.st(r + R_BLOCK, b);
   setSelfRecord(r);
+  watchEnd(r);
   return r;
+}
+
+/**
+ * When this thread ends, its record `r` goes back (rw_end.velt `threadEnd`), for a thread a C
+ * library started as for std's: the thread's end cell holds the record, made at its first record
+ * and set anew when a thread that released one reads again.
+ */
+function watchEnd(r: usize): void {
+  const c = endCell();
+  if (c !== 0) {
+    m.st(c, r);
+    return;
+  }
+  const n = m.lastingZeroed(8);
+  m.st(n, r);
+  if (re.watch(n)) {
+    setEndCell(n);
+  } else {
+    // No call at the end: the block stays the thread's (a pool thread's end still gives it back).
+    m.lastingRelease(n);
+  }
 }
 
 /** The read callbacks the thread of record `r` is in. */
