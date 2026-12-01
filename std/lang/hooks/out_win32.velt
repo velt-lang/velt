@@ -85,8 +85,9 @@ const EXIT_SLOT = new Atomic<u32>(0);
  * Has the end of the process call the C function at `f`, of C type `void f(void *)`. The runtime's
  * own exits end the process with `ExitProcess`, which runs no `atexit` function, but it does run
  * the exiting thread's fiber-local callbacks: `f` is the callback of a fiber-local slot, set on
- * every thread that writes stdout (`watchThreadExit`), with that thread's buffer. It also runs
- * when such a thread ends without giving its buffer back, which then goes out.
+ * every thread that runs the program's code (`coverThreadExit`) or writes stdout
+ * (`watchThreadExit`, with that thread's buffer). It also runs when such a thread ends without
+ * giving its buffer back, which then goes out.
  * Out of line: the calls stay the writer's (veltc `outside.rs`), however its callers are inlined.
  */
 @noInline
@@ -95,7 +96,7 @@ export function registerAtExit(f: usize): void {
   const slot = unsafe { FlsAlloc$out(Ptr.orNull<void>(f)) };
   if (slot !== NO_SLOT) {
     EXIT_SLOT.store(slot + 1, "release");
-    watchThreadExit(1);
+    coverThreadExit();
   }
 }
 
@@ -112,6 +113,15 @@ export function watchThreadExit(b: usize): void {
       FlsSetValue$out(slot - 1, Ptr.orNull<u8>(b));
     }
   }
+}
+
+/**
+ * This thread runs the program's code and has no buffer yet: a runtime's exit from it (a fatal
+ * error on a worker that printed nothing) writes what the others published, as `exit` does on
+ * POSIX. `ExitProcess` runs the callbacks of the exiting thread only.
+ */
+export function coverThreadExit(): void {
+  watchThreadExit(1);
 }
 
 /**
