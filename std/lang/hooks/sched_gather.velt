@@ -28,6 +28,7 @@ import * as sc from "./sched_sleep_carry";
 import * as sp from "./sched_spread";
 import * as t from "./sched_task";
 import * as wk from "./sched_wake";
+import * as ta from "./sched_turn_ack";
 
 const MIN_TAKES: usize = 16;
 
@@ -47,8 +48,11 @@ export function gathers(e: usize, g: usize): bool {
   return m.load(g + t.E_QUEUED) < sp.BORROW_MIN;
 }
 
-/** Idle worker `e` hands task `k` (from its inbox) to worker 0 (`g`): whether it did. */
-export function give(e: usize, g: usize, k: usize): bool {
+/**
+ * Idle worker `e` hands task `k` (from its inbox) to worker 0 (`g`): whether it did (`moving`:
+ * the token of the turn's work, sched_turn_ack.velt `leaving`).
+ */
+export function give(e: usize, g: usize, k: usize, moving: usize): bool {
   // Anchored (so not a task that may move), and able to carry its sleeps.
   if (!t.has(k, t.ANCHORED) || !t.carryable(k) || !sc.canCarry(e)) {
     return false;
@@ -56,6 +60,7 @@ export function give(e: usize, g: usize, k: usize): bool {
   m.st(k + t.T_NEXT, 0);
   sc.carry(e, k);
   m.st(k + t.T_HOME, g);
+  ta.carried(moving, k, g);
   m.pushStack(g + t.E_INBOX, k, t.T_NEXT);
   return true;
 }

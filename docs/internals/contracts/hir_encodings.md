@@ -740,6 +740,13 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   `Intrinsic::ModuleStateUsed()` (std only, additive, #2744): a constant `bool`, whether the
   program has module state (`Program::module_state`) or writes through `any` (a function's
   properties are module state), so that its tasks may take the module lock.
+  `Intrinsic::ArrayZeroed(n)` (std only, additive, #2196 track K): `arrayZeroed<T>(n: usize)`,
+  `T` a number type: an owned array of `n` zero elements, length and capacity `n`, which
+  generated code grows and frees as any array. Past the length limit it stops as
+  `ArrayWithCapacity` does. In a build whose generated code allocates through std's heap hooks
+  its buffer is std's zeroed allocation (the lowered hook `heapAllocZeroed`, mimalloc's
+  `mi_zalloc`, whose fresh pages need no write); elsewhere the runtime's allocation and a
+  `MemSet`. `Buffer.alloc` and every typed array's buffer are made with it.
   `Intrinsic::FrameAddress()` (std only, additive, #4040): a `usize`, an address in the calling
   function's stack frame (in its caller's when inlined). Lowering takes a fresh local, stores 0
   in it and casts its `AddrOf` to the result, so the local lives in memory in that frame; no
@@ -894,6 +901,12 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   `Intrinsic::SameValue` (`Object.is`) by SameValue, and `Intrinsic::KeyEq`,
   `Intrinsic::IncludesEq` and `Intrinsic::Hash` by SameValueZero, also when an `any` holds it.
   It is Copy when its fields are (they always are).
+- `AdtDef::c_type` (additive): the type is declared with `declare c type` (design/c-ffi.md,
+  a type that exists only behind `Ptr<T>`). Its kind is `Class`, but it is never an object
+  with a class header: it gets no class id (`velt_vir` `class_test.rs`), no arm in a dispatch
+  over the program's classes (sema's `dynamic_class_match`) and no case in a subclass
+  dispatch, so a C binding std loads (a `timespec` in a clock module) changes no program's
+  class ids or dispatches, whether std is read up front or on demand (#4125).
 - `AdtDef::to_string`, `to_json`, `inspect` (additive): a class's `toString()`, `toJSON()` and
   `[util.inspect.custom]()` methods, own or inherited (sema's `hooks.rs`), as functions glue can
   call: instance methods with no type parameters of their own, neither async nor generators, that

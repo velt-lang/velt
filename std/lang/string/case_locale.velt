@@ -1,0 +1,467 @@
+// velt/lang/string (internal): `toLocaleUpperCase` and `toLocaleLowerCase` (#4083), as Node maps
+// (ICU), in a module of its own: a program loads it and its table only when it mentions one of
+// them (std/prelude/global/locale_case.velt, a conditional global). The first of `locales` picks
+// the mappings (std/lang/string/locale_tag.velt); a language without mappings of its own maps as
+// `toUpperCase` / `toLowerCase`.
+//
+// Turkish and Azeri: `i` becomes `İ`, and `I` becomes `ı` unless a U+0307 (dot above) follows,
+// which then goes. Lithuanian: a lowercased `I`, `J` or `Į` keeps its dot (U+0307) when more
+// accents follow, `Ì`, `Í` and `Ĩ` keep it too, and uppercasing drops a dot after a soft-dotted
+// letter (`i̇` becomes `I`). The contexts are SpecialCasing.txt's: the marks between count by
+// their combining class (case_locale_table.velt). Greek uppercasing drops accents
+// (std/lang/string/case_greek.velt).
+//
+// The characters a rule changes are changed first, in a copy of the text (only when the text holds
+// one: a quick look at its bytes), and the default mapping (std/lang/string/case_wide.velt) then
+// maps the rest at its own speed, a final sigma included.
+
+import {
+  addressStore,
+  arrayDataAddress,
+  arraySetLen,
+  arrayWithCapacity,
+  noInline,
+  strByteAt,
+  strByteLen,
+  strLen,
+} from "velt/lang/intrinsics";
+import {
+  LT_LOWER,
+  LT_LOWERS,
+  LT_UPPER,
+  LT_UPPERS,
+  MARK_RUNS,
+  MARKS,
+  TR_LOWER,
+  TR_LOWERS,
+  TR_UPPER,
+  TR_UPPERS,
+} from "velt/lang/string/case_locale_table";
+import { lowerOut, upperOut } from "velt/lang/string/case_out";
+import { greekUpper } from "velt/lang/string/case_greek";
+import { decode, pushChar as pushCharInline, width } from "velt/lang/string/case_wide";
+import { CASE_DEFAULT, CASE_EL, CASE_TR, tagLanguage } from "velt/lang/string/locale_tag";
+
+declare function velt_rt_strbuf_new(cap: u64, out: string);
+declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
+declare function velt_rt_strbuf_finish(buf: string, out: string);
+
+/** Text whose UTF-16 length the builder counts. */
+const UNCOUNTED: u64 = 0xffffffffffffffff;
+const DOT_ABOVE: u32 = 0x307;
+
+/** The 21 bits in the three bytes of `t` at `at`. */
+function bits21(t: string, at: u64): u32 {
+  return (strByteAt(t, at) as u32) |
+    ((strByteAt(t, at + 1) as u32) << 7) |
+    ((strByteAt(t, at + 2) as u32) << 14);
+}
+
+/** The kind of `c` in `MARKS`: its class (0, 1 for 230, 2 for another), plus 4 for Soft_Dotted. */
+export function markKind(c: u32): u32 {
+  const key = (c << 3) | 7;
+  let lo: u64 = 0;
+  let hi = MARK_RUNS;
+  let found: u32 = 0;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    const run = bits21(MARKS, mid * 4) | ((strByteAt(MARKS, mid * 4 + 3) as u32) << 21);
+    if (run <= key) {
+      lo = mid;
+      found = run;
+    } else {
+      hi = mid;
+    }
+  }
+  return found & 7;
+}
+
+/** Where the record of `c` is in `table` (`count` records), or -1. */
+function recordOf(c: u32, table: string, count: u64): i64 {
+  for (let i: u64 = 0; i < count; i++) {
+    if (bits21(table, i * 12) == c) {
+      return (i * 12 + 3) as i64;
+    }
+  }
+  return -1;
+}
+
+/** Appends what the record at `at` of `table` maps to. */
+function pushRecord(out: u8[], table: string, at: i64): void {
+  for (let k: u64 = 0; k < 9; k += 3) {
+    const c = bits21(table, (at as u64) + k);
+    if (c == 0) {
+      return;
+    }
+    pushChar(out, c);
+  }
+}
+
+/** Appends the bytes of character `c` to `out`, out of line (as [`precededBy`]). */
+@noInline
+function pushChar(out: u8[], c: u32): void {
+  pushCharInline(out, c);
+}
+
+/** The character of `s` at byte `i`, out of line (as [`precededBy`]). */
+@noInline
+function charAt(s: string, i: usize): u32 {
+  const b = strByteAt(s, i as u64) as u32;
+  return b < 0x80 ? b : decode(s, i, b);
+}
+
+/** Where the character of `s` before byte `i` starts. */
+function before(s: string, i: usize): usize {
+  let k = i - 1;
+  while ((strByteAt(s, k as u64) & 0xc0) == 0x80) {
+    k--;
+  }
+  return k;
+}
+
+/**
+ * Does a character `want` (or, for 0, one of class 230) follow byte `i` of `s` (`n` bytes),
+ * with only marks of other classes between? (Before_Dot, More_Above.) Out of line, as
+ * [`precededBy`]: the rules' rare paths keep no copies of the context's code.
+ */
+@noInline
+function followedBy(s: string, n: usize, i: usize, want: u32): bool {
+  let k = i;
+  while (k < n) {
+    const c = charAt(s, k);
+    const kind = markKind(c) & 3;
+    if (want != 0 ? c == want : kind == 1) {
+      return true;
+    }
+    if (kind != 2) {
+      return false;
+    }
+    k += width(c);
+  }
+  return false;
+}
+
+/**
+ * Is the character before byte `i` of `s`, past marks of classes other than 0 and 230, `want`
+ * (or, for 0, a soft-dotted one)? (After_I, After_Soft_Dotted.) Out of line: copies of it in
+ * each rule's loop took the room the optimizer has for inlining from a program's own loops.
+ */
+@noInline
+function precededBy(s: string, i: usize, want: u32): bool {
+  let k = i;
+  while (k > 0) {
+    k = before(s, k);
+    const c = charAt(s, k);
+    const kind = markKind(c);
+    if (want != 0 ? c == want : (kind & 4) != 0) {
+      return true;
+    }
+    if ((kind & 3) != 2) {
+      return false;
+    }
+  }
+  return false;
+}
+
+// What a rule looks at, by language and direction (`rule`): Turkish uppercasing `i`; Turkish
+// lowercasing `I` (and a dot above after it) and `İ`; Lithuanian uppercasing a dot above;
+// Lithuanian lowercasing `I`, `J`, `Į`, `Ì`, `Í` and `Ĩ`.
+const TR_UP: u32 = 0;
+const TR_DOWN: u32 = 1;
+const LT_UP: u32 = 2;
+const LT_DOWN: u32 = 3;
+
+/** Does a rule of `rule` look at the character `c`? */
+function looksAt(c: u32, rule: u32): bool {
+  if (rule == TR_UP) {
+    return c == 0x69;
+  }
+  if (rule == TR_DOWN) {
+    return c == 0x49 || c == 0x130;
+  }
+  if (rule == LT_UP) {
+    return c == 0x307;
+  }
+  return c == 0x49 || c == 0x4a || c == 0x12e || c == 0xcc || c == 0xcd || c == 0x128;
+}
+
+/**
+ * Does `s` hold a character a rule of `rule` looks at (all below U+0800)? A quick look at the
+ * bytes, so text no rule touches maps as `toUpperCase` / `toLowerCase` do, at their speed: an
+ * ASCII byte is compared as it is, and only a two-byte sequence is decoded.
+ */
+function touched(s: string, rule: u32): bool {
+  const n = strByteLen(s);
+  for (let i: usize = 0; i < n; i++) {
+    const b = strByteAt(s, i as u64) as u32;
+    if (b < 0x80) {
+      if (b == 0x49 || b == 0x4a || b == 0x69) {
+        if (looksAt(b, rule)) {
+          return true;
+        }
+      }
+    } else if ((b & 0xe0) == 0xc0 && i + 1 < n) {
+      const c = ((b & 0x1f) << 6) | ((strByteAt(s, (i + 1) as u64) as u32) & 0x3f);
+      if (looksAt(c, rule)) {
+        return true;
+      }
+      i++;
+    }
+  }
+  return false;
+}
+
+/** Appends the bytes `from..to` of `s`. */
+function pushBytes(out: u8[], s: string, from: usize, to: usize): void {
+  for (let k = from; k < to; k++) {
+    out.push(strByteAt(s, k as u64));
+  }
+}
+
+/**
+ * `s` with the characters the rules of Turkish (`tr`) or Lithuanian change in upper (`upper`) or
+ * lower case already changed: what is left maps as the default mapping does, which then runs on
+ * the result (the final sigma's context is the same: every character changed here stays cased).
+ */
+function prepared(s: string, upper: bool, tr: bool): string {
+  const n = strByteLen(s);
+  const out: u8[] = [];
+  const table = tr ? (upper ? TR_UPPER : TR_LOWER) : (upper ? LT_UPPER : LT_LOWER);
+  const count = tr ? (upper ? TR_UPPERS : TR_LOWERS) : (upper ? LT_UPPERS : LT_LOWERS);
+  let i: usize = 0;
+  while (i < n) {
+    const c = charAt(s, i);
+    const here = i;
+    i += width(c);
+    if (tr && !upper) {
+      if (c == DOT_ABOVE && precededBy(s, here, 0x49)) {
+        // After_I: the dot goes with the `I` that becomes `i`.
+        continue;
+      }
+      if (c == 0x49 && followedBy(s, n, i, DOT_ABOVE)) {
+        pushChar(out, 0x69);
+        continue;
+      }
+    } else if (!tr && upper) {
+      if (c == DOT_ABOVE && precededBy(s, here, 0)) {
+        // After_Soft_Dotted: the dot of `i̇` goes with the case.
+        continue;
+      }
+    } else if (!tr && (c == 0x49 || c == 0x4a || c == 0x12e) && followedBy(s, n, i, 0)) {
+      // More_Above: the lowercase letter keeps its dot under the accents.
+      pushChar(out, c);
+      pushChar(out, DOT_ABOVE);
+      continue;
+    }
+    const at = recordOf(c, table, count);
+    if (at >= 0) {
+      pushRecord(out, table, at);
+    } else {
+      pushBytes(out, s, here, i);
+    }
+  }
+  const len = out.length as u64;
+  let buf = "";
+  velt_rt_strbuf_new(len, buf);
+  velt_rt_strbuf_push_u8s(buf, out, len, UNCOUNTED);
+  let text = "";
+  velt_rt_strbuf_finish(buf, text);
+  return text;
+}
+
+/**
+ * `prepared` for Turkish, byte by byte: `i` (a byte of its own in UTF-8) becomes `İ` in upper
+ * case; in lower case `İ` becomes `i`, `I` becomes `ı` unless a dot above follows (past marks of
+ * other classes), which then goes with it, as the table and the contexts say.
+ */
+function preparedTr(s: string, upper: bool): string {
+  const n = strByteLen(s);
+  const out: u8[] = [];
+  let i: usize = 0;
+  while (i < n) {
+    const b = strByteAt(s, i as u64);
+    if (upper && b == 0x69) {
+      out.push(0xc4);
+      out.push(0xb0);
+    } else if (!upper && b == 0x49) {
+      // An ASCII byte after it is no mark: only text that isn't ASCII can hold the dot.
+      const dotted =
+        i + 1 < n && strByteAt(s, (i + 1) as u64) >= 0x80 && followedBy(s, n, i + 1, DOT_ABOVE);
+      if (dotted) {
+        out.push(0x69);
+      } else {
+        out.push(0xc4);
+        out.push(0xb1);
+      }
+    } else if (!upper && b == 0xc4 && i + 1 < n && strByteAt(s, (i + 1) as u64) == 0xb0) {
+      out.push(0x69);
+      i++;
+    } else if (
+      !upper &&
+      b == 0xcc &&
+      i + 1 < n &&
+      strByteAt(s, (i + 1) as u64) == 0x87 &&
+      precededBy(s, i, 0x49)
+    ) {
+      // After_I: the dot goes with the `I` that became `i`.
+      i++;
+    } else {
+      out.push(b);
+    }
+    i++;
+  }
+  const len = out.length as u64;
+  let buf = "";
+  velt_rt_strbuf_new(len, buf);
+  velt_rt_strbuf_push_u8s(buf, out, len, UNCOUNTED);
+  let text = "";
+  velt_rt_strbuf_finish(buf, text);
+  return text;
+}
+
+/**
+ * The ASCII `s` in upper (`upper`) or lower case in Turkish, in one pass: the other letters change
+ * by 0x20, `i` becomes `İ` and `I` becomes `ı` (no mark follows in ASCII text).
+ */
+function asciiTr(s: string, upper: bool): string {
+  const n = strByteLen(s);
+  // At most two bytes for each.
+  const out: u8[] = arrayWithCapacity(2 * n);
+  arraySetLen(out, 2 * n);
+  // SAFETY: the address of the array's elements, which nothing moves while it is written.
+  const data = unsafe { arrayDataAddress(out) };
+  const first: u8 = upper ? 0x61 : 0x41;
+  const dotted: u8 = upper ? 0x69 : 0x49;
+  const second: u8 = upper ? 0xb0 : 0xb1;
+  let at: usize = 0;
+  for (let i: usize = 0; i < n; i++) {
+    const b = strByteAt(s, i as u64);
+    // SAFETY: `at + 2 <= 2 * (i + 1) <= 2 * n`, the array's length.
+    unsafe {
+      if (b == dotted) {
+        addressStore<u8>(data + at, 0xc4);
+        addressStore<u8>(data + at + 1, second);
+        at += 2;
+      } else {
+        addressStore<u8>(data + at, b >= first && b < first + 26 ? b ^ 0x20 : b);
+        at++;
+      }
+    }
+  }
+  // Every character is one UTF-16 unit, `İ` and `ı` too.
+  const len = at as u64;
+  let buf = "";
+  velt_rt_strbuf_new(len, buf);
+  velt_rt_strbuf_push_u8s(buf, out, len, n as u64);
+  let text = "";
+  velt_rt_strbuf_finish(buf, text);
+  return text;
+}
+
+/** `s` in upper (`upper`) or lower case with the mappings of Turkish (`tr`) or Lithuanian. */
+function mapLocale(s: string, upper: bool, tr: bool): string {
+  const rule = tr ? (upper ? TR_UP : TR_DOWN) : (upper ? LT_UP : LT_DOWN);
+  if (tr && strLen(s) == strByteLen(s)) {
+    return asciiTr(s, upper);
+  }
+  if (!touched(s, rule)) {
+    return upper ? upperOut(s) : lowerOut(s);
+  }
+  const t = tr ? preparedTr(s, upper) : prepared(s, upper, false);
+  return upper ? upperOut(t) : lowerOut(t);
+}
+
+/**
+ * Might `s` hold a Greek letter (a lead byte of U+0340..U+03FF, U+1F00..U+1FFF or U+2126)? If
+ * not, Greek uppercasing is the default.
+ */
+function mayBeGreek(s: string): bool {
+  const n = strByteLen(s);
+  for (let i: usize = 0; i < n; i++) {
+    const b = strByteAt(s, i as u64);
+    if (b == 0xcd || b == 0xce || b == 0xcf || b == 0xe1 || b == 0xe2) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** `s` in upper case with the mappings of the case language `lang` (locale_tag.velt). */
+export function upperIn(s: string, lang: u32): string {
+  if (lang == CASE_DEFAULT) {
+    return upperOut(s);
+  }
+  if (lang == CASE_EL) {
+    return mayBeGreek(s) ? greekUpper(s) : upperOut(s);
+  }
+  return mapLocale(s, true, lang == CASE_TR);
+}
+
+/** `s` in lower case with the mappings of the case language `lang`. */
+export function lowerIn(s: string, lang: u32): string {
+  if (lang == CASE_DEFAULT || lang == CASE_EL) {
+    return lowerOut(s);
+  }
+  return mapLocale(s, false, lang == CASE_TR);
+}
+
+/**
+ * `s.toLocaleUpperCase(tag)`, out of line: the method inlined where it is called is then tests and
+ * a call. Nothing here shares a value: passed on as a union, the argument would be, and so would
+ * `s` before an argument that is a call (the language is computed first). One share of a `string`
+ * or `string[]` anywhere makes a program's loops over string arrays copy their elements.
+ */
+@noInline
+export function upperTag(s: string, tag: string): string {
+  const lang = tagLanguage(tag);
+  return upperIn(s, lang);
+}
+
+/** `s.toLocaleUpperCase(list)`: its first tag's, as [`upperTag`]. */
+@noInline
+export function upperList(s: string, list: string[]): string {
+  const lang = list.length == 0 ? CASE_DEFAULT : tagLanguage(list[0]);
+  return upperIn(s, lang);
+}
+
+/** `s.toLocaleLowerCase(tag)`, as [`upperTag`]. */
+@noInline
+export function lowerTag(s: string, tag: string): string {
+  const lang = tagLanguage(tag);
+  return lowerIn(s, lang);
+}
+
+/** `s.toLocaleLowerCase(list)`, as [`upperList`]. */
+@noInline
+export function lowerList(s: string, list: string[]): string {
+  const lang = list.length == 0 ? CASE_DEFAULT : tagLanguage(list[0]);
+  return lowerIn(s, lang);
+}
+
+extend string {
+  /**
+   * The string in upper case for the language of `locales` (its first tag), as Node's (ICU):
+   * Turkish and Azeri uppercase `i` to `İ`, Lithuanian drops the dot of `i̇`, Greek drops accents
+   * (`"άλφα"` is `"ΑΛΦΑ"`); any other language, or none, as `toUpperCase()`. A tag that isn't
+   * well-formed BCP 47 throws a RangeError.
+   */
+  toLocaleUpperCase(locales?: string | string[]): string {
+    if (locales === undefined) {
+      return this.toUpperCase();
+    }
+    return typeof locales === "string" ? upperTag(this, locales) : upperList(this, locales);
+  }
+
+  /**
+   * The string in lower case for the language of `locales` (its first tag), as Node's (ICU):
+   * Turkish and Azeri lowercase `I` to `ı` and `İ` to `i`, Lithuanian keeps the dot of an `i`
+   * under accents; any other language, or none, as `toLowerCase()`. A tag that isn't well-formed
+   * BCP 47 throws a RangeError.
+   */
+  toLocaleLowerCase(locales?: string | string[]): string {
+    if (locales === undefined) {
+      return this.toLowerCase();
+    }
+    return typeof locales === "string" ? lowerTag(this, locales) : lowerList(this, locales);
+  }
+}

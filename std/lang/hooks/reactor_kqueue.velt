@@ -346,45 +346,7 @@ export function prepare(fd: i32): i32 {
   return 0;
 }
 
-/** `UL_COMPARE_AND_WAIT | ULF_NO_ERRNO`: wait while the 32-bit word holds the value. */
-const COMPARE_AND_WAIT: u32 = 0x01000001;
-
-declare c("c") function __ulock_wait(
-  op: u32,
-  addr: Ptr<u8> | null,
-  value: u64,
-  timeoutUs: u32,
-): i32;
-declare c("c") function __ulock_wake(op: u32, addr: Ptr<u8> | null, wakeValue: u64): i32;
-
-/**
- * Sleeps while the `u32` at `word` is `expected` (a lock's waiters: sched_module.velt); it may
- * return early, so the caller looks again.
- */
-export function wordWait(word: usize, expected: u32): void {
-  // SAFETY: `word` is an aligned word that lives as long as the process.
-  unsafe {
-    __ulock_wait(COMPARE_AND_WAIT, m.ptr(word), expected as u64, 0);
-  }
-}
-
-/**
- * `wordWait` for at most `us` microseconds (the stall monitor's nap, cut short by a wake).
- */
-export function wordWaitFor(word: usize, expected: u32, us: u32): void {
-  // SAFETY: as `wordWait`.
-  unsafe {
-    __ulock_wait(COMPARE_AND_WAIT, m.ptr(word), expected as u64, us);
-  }
-}
-
-/** Wakes one thread sleeping on the `u32` at `word`, if any. */
-export function wordWake(word: usize): void {
-  // SAFETY: as `wordWait`.
-  unsafe {
-    __ulock_wake(COMPARE_AND_WAIT, m.ptr(word), 0);
-  }
-}
+export { wordWait, wordWaitFor, wordWake } from "./ulock_darwin";
 
 // A `pthread_t` is a pointer here (`struct _opaque_pthread_t *`); `thread_info`'s port, flavor and
 // count are `natural_t`s (unsigned), its info `integer_t`s.
