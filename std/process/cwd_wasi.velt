@@ -1,0 +1,53 @@
+// velt/process (internal): the working directory under WASI (`#cwd-sys`' wasi variant,
+// std/imports.velt): std/process/cwd_libc.velt over wasi-libc's `getcwd` and `chdir`. wasi-libc
+// keeps the working directory as a string of its own: `chdir` stores the path it was given joined
+// to it, without resolving "." and ".." or symlinks, so `cwd()` would read back "/a/.." or a
+// link's name, and a string that grows with every relative `chdir`. So `changeDir` asks
+// wasi-libc's `realpath` first, which resolves the path through the host as an OS does (symlinks
+// followed, a missing directory or a file before ".." an error), and changes to that canonical
+// path; the working directory then reads back as `getcwd` reports it natively. Where `realpath`
+// fails, `chdir` with the path as given reports the OS's error and changes nothing. wasi-libc also
+// takes "" for the current directory, which an OS refuses: refused here with the OS's error.
+
+import { utf8Encode } from "velt/encoding/utf8";
+import { Ptr } from "velt/ffi/ptr";
+import { readCString } from "velt/ffi/read";
+import { strBytesOf } from "velt/ffi/str_bytes";
+import { IoError } from "velt/io/error";
+import { changeDirTo, cwd as libcCwd } from "./cwd_libc";
+
+/** wasi-libc's `realpath`: with no buffer, a canonical path of its own from malloc, or null. */
+declare c("c") function realpath$cwd(path: readonly u8[], resolved: Ptr<u8> | null): Ptr<u8> | null;
+declare c("c") function free$cwd(p: Ptr<u8>): void;
+
+export function cwd(): string {
+  return libcCwd();
+}
+
+/** Changes the working directory to `path` (see above). */
+export function changeDir(path: string) {
+  if (path.length == 0) {
+    throw new IoError("ENOENT", `ENOENT: no such file or directory, chdir '${libcCwd()}' -> ''`);
+  }
+  if (path.includes("\0")) {
+    // The OS's error for a path with a NUL (cwd_libc.velt).
+    changeDirTo(path, path);
+    return;
+  }
+  const name = utf8Encode(strBytesOf(path));
+  name.push(0);
+  // SAFETY: a NUL-terminated path; with no buffer, `realpath` returns one of its own from malloc
+  // (or null), which is freed below.
+  const p = unsafe { realpath$cwd(name, null) };
+  if (p === null) {
+    changeDirTo(path, path);
+    return;
+  }
+  // SAFETY: `realpath` returned a NUL-terminated path, ours until it is freed.
+  const real = unsafe { readCString(p) };
+  // SAFETY: from malloc, read above and not used again.
+  unsafe {
+    free$cwd(p);
+  }
+  changeDirTo(real, path);
+}

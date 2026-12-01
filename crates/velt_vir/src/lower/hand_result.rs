@@ -32,6 +32,12 @@ impl FnLower<'_, '_> {
         if !self.needs_drop(ty) || self.hand_ok(ty) {
             return true;
         }
+        // An option of a boxed array (`out.shift()` of an `xs[][]`) is handed as its array
+        // (caller_stores.rs `hand_place`).
+        let ty = match self.cx.kind(ty) {
+            TyKind::Option(e, _) if self.cx.ty(ty) == Ty::Ptr => e,
+            _ => ty,
+        };
         let TyKind::Array(e) = self.cx.kind(ty) else {
             return false;
         };

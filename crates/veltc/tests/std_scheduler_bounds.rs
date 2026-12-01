@@ -253,6 +253,10 @@ fn wake_during_scan(broken: bool) {
     }
 }
 
+/// The scan's second look (#4237), left out of the copies that show what one part of the fix
+/// does: with it, most windows are covered twice.
+const SECOND_LOOK: &str = " || busy(e, e, false)";
+
 /// Patches the std copy at `std_dir` for a variant of
 /// [`a_wake_delivered_while_worker_0_scans_keeps_the_program_alive`]: the pauses, then the parts
 /// of the fix the variant leaves out.
@@ -291,6 +295,9 @@ fn patch_std(std_dir: &Path, variant: &str) {
     let queues = "  const n = m.load(g + t.E_STARTED);\n  for (let i: usize = 0; i < n; i++) {\n    if (workerBusy(t.worker(i), self, asking)) {\n      return true;\n    }\n  }\n";
     let pause = "  pause(300);\n";
     let in_order = format!("{waits}{queues}");
+    if variant != "fixed" {
+        patch(&mut end, SECOND_LOOK, "");
+    }
     let count_first = (
         "  pause(200);\n",
         "  for (let x = w; x !== 0; x = m.ld(x + W_NEXT)) {\n    waiting(-1);\n  }\n  pause(200);\n",
@@ -364,6 +371,7 @@ fn patch_sleep(std_dir: &Path, unguarded: bool) {
         unlinked,
         &format!("{unlinked}    pause(400);\n"),
     );
+    patch(&mut end, SECOND_LOOK, "");
     patch(
         &mut end,
         "  return waits(w);\n",
