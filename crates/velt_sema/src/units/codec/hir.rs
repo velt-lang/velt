@@ -23,8 +23,8 @@ structs! {
     CImport { library, errno, params, ret, variadic }
     HostImport { module, params, ret }
     AdtDef {
-        name, kind, generics, fields, is_copy, declared_struct, c_struct, private_fields, opaque,
-        base, inherited_inits, ctor, dispose, to_string, to_json, inspect, vtable, span,
+        name, kind, generics, fields, is_copy, declared_struct, c_struct, c_type, private_fields,
+        opaque, base, inherited_inits, ctor, dispose, to_string, to_json, inspect, vtable, span,
     }
     FieldDef { name, ty, default, optional, private, presence, hidden, cell, weak }
     FieldInit { field, depth, at, init }
@@ -605,6 +605,7 @@ enums! {
         236 => ContextEnter,
         237 => ContextLeave,
         239 => FieldUnset,
+        240 => ArrayZeroed,
     }
 }
 
