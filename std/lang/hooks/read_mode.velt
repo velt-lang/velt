@@ -22,16 +22,17 @@
 import { addressLoad, addressStore, noInline, stateDrop } from "velt/lang/intrinsics";
 import * as h from "./rw_reader";
 import * as m from "./mem_raw";
+import { LEAVING, M_KEPT, M_LEAVING, M_WAITING, WAITING } from "./rw_self";
 
 /** Set in the count word of a lock-set object made in read mode. */
 export const LOCAL: u64 = 4611686018427387904;
 /** Set, with `LOCAL`, in the count word of an object a reader made and stored outside every read. */
 export const STORED: u64 = 2305843009213693952;
 
-/** The record's lists: their addresses, lengths (entries) and capacities. */
-const M_WAITING: usize = h.R_MODE;
-const M_LEAVING: usize = h.R_MODE + 24;
-const M_KEPT: usize = h.R_MODE + 48;
+// The record's lists (`M_WAITING`, `M_LEAVING`, `M_KEPT`, with their entries' sizes) are where
+// rw_self.velt says, which frees them when the thread ends; then these.
+
+/** Transfers under way into the parts of an object the readers still reference. */
 const M_KEPT_UNDER: usize = h.R_MODE + 72;
 /** `lkLeaveTo`'s levels, with bit 0 flipped: 0 (a new record's) means 1. */
 const M_LEAVE_TO: usize = h.R_MODE + 80;
@@ -48,10 +49,6 @@ function st64(p: usize, v: u64): void {
     addressStore<u64>(p, v);
   }
 }
-
-/** Entries' sizes: (object, drop glue); (count word, object, drop glue); an address. */
-const WAITING: usize = 16;
-const LEAVING: usize = 24;
 
 /** 1 when this thread is in read mode, else 0 (`velt_rt_lk_mode`). */
 export function lkMode(): u8 {
@@ -153,31 +150,8 @@ export function freeWaiting(r: usize): void {
   m.release(e, LEAVING);
 }
 
-/**
- * This thread ends, out of every read: read mode's lists (empty now) are freed, then its record
- * and block go (rw_reader.velt `release`). Returns the lists' bytes freed (for tests).
- */
-export function releaseThread(): usize {
-  const r = h.current();
-  if (r === 0) {
-    return 0;
-  }
-  const bytes =
-    freeList(r, M_WAITING, WAITING) + freeList(r, M_LEAVING, LEAVING) + freeList(r, M_KEPT, 8);
-  h.release();
-  return bytes;
-}
-
-/** Frees the list at `r + list` of `n`-byte entries: its bytes. */
-function freeList(r: usize, list: usize, n: usize): usize {
-  const a = m.ld(r + list);
-  if (a === 0) {
-    return 0;
-  }
-  const bytes = m.ld(r + list + 16) * n;
-  m.lastingRelease(a);
-  return bytes;
-}
+/** This thread ends, out of every read (rw_self.velt `releaseThread`). */
+export { releaseThread } from "./rw_self";
 
 /** A `with` or `write` (`method`) is about to lock: in read mode it stops the program. */
 export function refuseInRead(method: string): void {
