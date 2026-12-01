@@ -168,7 +168,13 @@ function dropNow(n: usize, thrown: usize): void {
   }
 }
 
-/** `dropNow` of handled node `n`'s rejection: its glue `rdrop` asked to drop it quietly. */
+/**
+ * `dropNow` of handled node `n`'s rejection: its glue `rdrop` asked to drop it quietly. A panic
+ * in the glue (an error's `[Symbol.dispose]()`) can't leave `QUIET` set: a result is dropped
+ * outside any catching poll (a task's run, a checkpoint, a combinator's step), where a panic ends
+ * the process, and a synchronous dispose can't call `catchPanic`. A catch around result drops
+ * would have to restore it, as `drop_queue.velt` `dropRecover` restores the drop state.
+ */
 @noInline
 function dropQuiet(n: usize, rdrop: usize, own: usize, moved: bool): void {
   const was = QUIET.get();
