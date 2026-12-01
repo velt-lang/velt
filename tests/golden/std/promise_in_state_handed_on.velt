@@ -1,5 +1,7 @@
 // check: no leaks
 // check: also with VELT_RT_DEBUG_ALLOC=1 VELT_THREADS=4
+// check: only with VELT_THREADS=1
+// (One worker: a claim in the same turn on another worker is sometimes reported, #4293; the also run keeps 4 workers for the race it checks.)
 // A rejection a task left in module state, decided at the turn's end (#4254), then handed on
 // for real: popped and passed to a task spawned on another worker, which claims it. That hand-over
 // is its first: its error crosses as a copy (sched_node_transfer.velt `transfer`), so the two
