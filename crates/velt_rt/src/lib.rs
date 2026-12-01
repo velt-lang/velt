@@ -24,7 +24,6 @@ pub mod hazard;
 pub mod inspect;
 pub mod io;
 pub mod mem;
-pub mod mutex;
 pub mod panic;
 pub mod read_mode;
 pub mod result;

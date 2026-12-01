@@ -29,6 +29,16 @@ macro_rules! with_module_hooks {
             /// The blocks go (the executor's counted normal end, sched_module.velt `dropAtExit`, by
             /// role).
             module_drop => lang_hooks_module_blocks, "moduleDrop", sig(() -> void), prebuilt;
+            // mutex_slow.velt: how a thread waits for a held `Mutex` and its unlock wakes it, which
+            // mutex.velt calls by role, and the lock from code that may run in a `read` callback,
+            // which lowering calls (velt_vir `async_fn/sync.rs`).
+            /// The lock of the taken word at the address: spins, then sleeps.
+            mutex_lock_slow => lang_hooks_mutex_slow, "mutexLockSlow", sig((usize) -> void), prebuilt;
+            /// The unlock of the word at the address, with threads asleep on it.
+            mutex_unlock_slow => lang_hooks_mutex_slow, "mutexUnlockSlow", sig((usize) -> void), prebuilt;
+            /// `m.with(f)`'s lock where the code may run in a `read` callback.
+            mutex_lock_checked => lang_hooks_mutex_slow, "mutexLockChecked", sig((usize) -> void), lowered, prebuilt,
+                constructs(Mutex);
             // mutex_held.velt: under `velt dev` (velt_vir `LowerOptions::jit`) a `with` counts the
             // `Mutex` it holds, after its lock and before its unlock, for the executor's module
             // lock (sched_module.velt `take`, #3467); other builds lower and demand neither.
