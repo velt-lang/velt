@@ -42,6 +42,9 @@ pub(in crate::lower) const SLOT_DROP_DISPOSED: i128 = -7;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(in crate::lower) enum VtableKey {
     Class(TyId),
+    /// A class's table for an object whose dispose hook ran and kept it (glue/dispose_keeps.rs):
+    /// `Class`'s, its drop the one without the hook.
+    Disposed(TyId),
     Impl(u32, TyId),
     /// `Program::impls[i]` for a generic closure (its `ty` is the closure's type), with the
     /// enclosing function's type arguments as a tuple type (glue/generic_slots.rs).
@@ -94,7 +97,21 @@ impl Cx<'_> {
         let (entries, id) = match key {
             VtableKey::Class(cls) => {
                 self.note_vtable_type(cls);
+                if let Some(slot) = self.disposed_link(cls) {
+                    targets.push((slot, VtableKey::Disposed(cls)));
+                }
                 (self.class_entries(cls), self.class_id_word(cls, false))
+            }
+            VtableKey::Disposed(cls) => {
+                if let Some(slot) = self.disposed_link(cls) {
+                    targets.push((slot, VtableKey::Disposed(cls)));
+                }
+                let mut entries = self.class_entries(cls);
+                let f = self.func(Work::Glue(Glue::ObjDropDisposed, cls));
+                for e in entries.iter_mut().filter(|e| e.0 == SLOT_DROP) {
+                    e.1 = Const::Func(f);
+                }
+                (entries, self.class_id_word(cls, false))
             }
             VtableKey::Impl(index, ty) => {
                 self.note_vtable_type(ty);
@@ -205,7 +222,7 @@ impl Cx<'_> {
         let id = StaticId(self.statics.len() as u32 - 1);
         self.lay.vtables.insert(key, id);
         match key {
-            VtableKey::Class(cls) => self.note_class_table(id, cls),
+            VtableKey::Class(cls) | VtableKey::Disposed(cls) => self.note_class_table(id, cls),
             VtableKey::Impl(index, ty) => self.defer_iface_glue(id, index, ty),
             _ => {}
         }
@@ -226,6 +243,14 @@ impl Cx<'_> {
                 .push((at, Const::Static(t)));
         }
         id
+    }
+
+    /// `Cx::disposed_link_slot` of class type `cls`.
+    pub(in crate::lower) fn disposed_link(&self, cls: TyId) -> Option<i128> {
+        match self.kind(cls) {
+            TyKind::Adt(d, _) => self.disposed_link_slot(d),
+            _ => None,
+        }
     }
 
     fn class_entries(&mut self, cls: TyId) -> Vec<(i128, Const)> {
