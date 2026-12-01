@@ -14,6 +14,7 @@ Official size `25000000` (254,166,745 bytes of output); quick size `1000` = the 
 | `main_st.go` | [Go #1](https://benchmarksgame-team.pages.debian.net/benchmarksgame/program/fasta-go-1.html) | The Go Authors et al. | 1 |
 | `main.js` | [Node #5](https://benchmarksgame-team.pages.debian.net/benchmarksgame/program/fasta-node-5.html) | Roman Pletnev, Andrey Filatkin (based on Petr Prokhorenkov / Jos Hirth et al.) | 4 workers |
 | `main.velt` | idiomatic Velt: `Random`, `Repeat`, `Alphabet` classes, `u8[]` blocks written with `stdout.write` | | 1 |
+| `main_opt.velt` | Rust #3's shape on one thread: a `u32` LCG state, integer thresholds `floor(sum_f32 * IM)` searched with `>=`, one reused block copied out in 60-byte lines through a reused buffer, one `stdout.write` per block | | 1 |
 | `main_mt.velt` | `main.velt` + main draws each block's random numbers, a spawned task picks the letters; one block per core per round, `Promise.all` keeps the order | | all cores |
 
 Deviations: Rust #7 uses `spin::Mutex` and `num_cpus`, which the bench project does not depend on
@@ -34,8 +35,10 @@ Timings are in [../RESULTS.md](../RESULTS.md). `main.velt` takes about 1.2× the
 
 - **Algorithm.** `main.velt` does what JS and Go #1 do: `seed / IM` as a float and a linear
   search over `f64` cumulative probabilities. Rust #3 precomputes `floor(p * IM)` as integers and
-  compares the seed directly. With Rust #3's integer thresholds Velt is within 1.1× of it; Go #1
-  (the same float algorithm) is slower than Velt.
+  compares the seed directly. Go #1 (the same float algorithm) is slower than Velt.
+  `main_opt.velt` takes Rust #3's shape (integer thresholds, a reused block and output buffer,
+  one write per block) and uses fewer cycles than `fasta_st` on an M4 (5.08G against 5.17G at
+  N = 25,000,000), with about 20% more instructions retired (6.5G against 5.4G).
 - **The generator's state.** `Alphabet.next(rng: Random, …)` modifies `rng`; a class-typed
   parameter the function modifies is `noalias` (`crates/velt_vir/src/lower/param_attrs.rs`), so
   LLVM keeps `rng.seed` in a register for the whole block instead of storing and reloading it on

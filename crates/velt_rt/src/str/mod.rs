@@ -42,9 +42,16 @@ pub(crate) mod work;
 pub mod wtf8;
 
 pub use abi::*;
-pub use crumbs::BytePos;
+
+/// Attach an empty breadcrumb table to the non-ASCII heap string `s`, as std's first translation
+/// does; for the runtime's tests.
+///
+/// # Safety
+/// `s` must be a valid non-ASCII heap string (not a slice) without a table.
 #[cfg(test)]
-pub(crate) use crumbs::STRIDE;
+pub(crate) unsafe fn attach_crumbs_for_test(s: &VeltStr) {
+    crumbs::attach_for_test(s.ptr(), 4);
+}
 pub use order::cmp_utf16;
 pub use wtf8::{Summary, Wtf8};
 
@@ -134,9 +141,9 @@ impl VeltStr {
     ///
     /// # Safety
     /// The bytes must be canonical WTF-8 and stay valid and unchanged for as long as the string
-    /// (and its copies) live; if they are not ASCII and hold more than [`STRIDE`] UTF-16 units,
-    /// for the rest of the process (a literal): threads remember positions in such a string
-    /// (`recent.rs`).
+    /// (and its copies) live; if they are not ASCII and hold more than 64 UTF-16 units, for the
+    /// rest of the process (a literal): threads remember positions in such a string (std's
+    /// position cache, std/lang/string/positions.velt).
     pub unsafe fn borrowed(ptr: *const u8, len: usize) -> VeltStr {
         let bytes = if len == 0 {
             &[][..]
