@@ -11,7 +11,6 @@ velt_rt velt_rt_cell_free
 velt_rt velt_rt_cell_give
 velt_rt velt_rt_cell_new
 velt_rt velt_rt_cell_use
-velt_rt velt_rt_clear_throw_loc
 velt_rt velt_rt_exit
 velt_rt velt_rt_free
 velt_rt velt_rt_free_after_reads
@@ -33,7 +32,6 @@ velt_rt velt_rt_rwlock_read
 velt_rt velt_rt_rwlock_read_unlock
 velt_rt velt_rt_rwlock_write
 velt_rt velt_rt_rwlock_write_unlock
-velt_rt velt_rt_set_throw_loc
 velt_rt velt_rt_start
 velt_rt velt_rt_statics
 velt_rt velt_rt_str_append
@@ -60,9 +58,7 @@ velt_rt velt_rt_strbuf_push_str
 velt_rt velt_rt_strbuf_push_u8s
 velt_rt velt_rt_strbuf_push_words
 velt_rt velt_rt_thread_yield
-velt_rt velt_rt_throw_loc
 velt_rt velt_rt_tla_at
-velt_rt velt_rt_uncaught_report
 velt_rt velt_rt_view_get
 velt_rt velt_rt_view_put
 velt_rt velt_rt_view_remove
@@ -89,7 +85,6 @@ velt_rt_wasm velt_rt_cell_free
 velt_rt_wasm velt_rt_cell_give
 velt_rt_wasm velt_rt_cell_new
 velt_rt_wasm velt_rt_cell_use
-velt_rt_wasm velt_rt_clear_throw_loc
 velt_rt_wasm velt_rt_current_worker
 velt_rt_wasm velt_rt_exit
 velt_rt_wasm velt_rt_flush
@@ -199,7 +194,6 @@ velt_rt_wasm velt_rt_timer_new
 velt_rt_wasm velt_rt_timer_turn
 velt_rt_wasm velt_rt_timer_unref_due
 velt_rt_wasm velt_rt_uncaught_now
-velt_rt_wasm velt_rt_uncaught_report
 velt_rt_wasm velt_rt_unhandled_defer
 velt_rt_wasm velt_rt_worker_count
 velt_rt_wasm velt_rt_write_bool

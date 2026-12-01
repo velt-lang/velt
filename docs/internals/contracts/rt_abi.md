@@ -1261,9 +1261,14 @@ message). Allocation sites are not recorded. The first violation prints `velt de
 | Symbol | Signature | Notes |
 |---|---|---|
 | `velt_rt_exit` | `(int32_t code) -> noreturn` | flush stdout, exit |
-| `velt_rt_uncaught_report` | `(void)` | called before an `Uncaught …` report is written (the report then ends the process): returns on the first thread to report (and on it again); any other thread waits until the process ends, so one report is printed |
-| `velt_rt_set_throw_loc` | `(const VeltStr* loc)` | per-thread slot: where the error being thrown comes from (static ` at <path>:<line>:<col>` string, or null) |
-| `velt_rt_throw_loc` | `(void) -> const VeltStr*` | the slot's value (null if never set); appended to `Uncaught …` reports |
+
+Where the last error was thrown on a thread and the one report of an uncaught error are std's
+(std/lang/hooks/uncaught.velt): at each `throw` compiled code calls `setThrownAt(loc)` (a static
+` at <path>:<line>:<col>` string's address, or 0), an `Uncaught …` report appends `thrownAt()`
+and starts with `uncaughtReport()`, which returns on the first thread to report (and on it
+again) and makes any other thread wait until the process ends. velt_rt_wasm keeps its copies
+(`velt_rt_set_throw_loc`, `velt_rt_throw_loc`, `velt_rt_clear_throw_loc`,
+`velt_rt_uncaught_report`) for its own executor's tasks.
 
 A panic (`panic(msg)`, and every check lowering emits: an index out of range, a division by zero,
 a failed cast) calls std's `panicExit(msg, flush)` (std/lang/hooks/panic.velt): it flushes stdout

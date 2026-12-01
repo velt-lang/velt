@@ -49,17 +49,15 @@ pub fn install_hook() {
     }));
 }
 
-/// An uncaught error is about to be reported: one thread, so nothing can report at the same
-/// time (velt_rt `velt_rt_uncaught_report`).
-#[no_mangle]
-pub extern "C" fn velt_rt_uncaught_report() {}
-
 /// `process.exit(code)`: flush stdout and stop.
 #[no_mangle]
 pub extern "C" fn velt_rt_exit(code: i32) -> ! {
     io::flush_stdout();
     platform::exit(code)
 }
+
+// std's slot on WebAssembly (std/lang/hooks/thrown_at_wasm.velt) while this crate's executor reads
+// it (task/local.rs `velt_rt_uncaught_now`); it goes with that executor (#2196, #3905).
 
 thread_local! {
     /// Location suffix (` at <path>:<line>:<col>`, a static string) of the last `throw`.
@@ -70,12 +68,6 @@ thread_local! {
 #[no_mangle]
 pub extern "C" fn velt_rt_set_throw_loc(loc: *const VeltStr) {
     THROW_LOC.with(|c| c.set(loc));
-}
-
-/// Forget the throw location (`velt/test`, before each test).
-#[no_mangle]
-pub extern "C" fn velt_rt_clear_throw_loc() {
-    velt_rt_set_throw_loc(std::ptr::null());
 }
 
 /// The location recorded by the last [`velt_rt_set_throw_loc`] (null if none).

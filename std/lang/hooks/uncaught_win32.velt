@@ -1,0 +1,17 @@
+// velt/lang/hooks (internal): `#uncaught-wait` on Windows: a thread that comes second to report
+// an uncaught error sleeps until the first ends the process (uncaught.velt).
+
+declare c("c") function Sleep$uncaught(ms: u32): void;
+
+/** `INFINITE`: a sleep that never times out. */
+const INFINITE: u32 = 0xffffffff;
+
+/** Sleeps until the process ends. */
+export function waitForever(): void {
+  while (true) {
+    // SAFETY: no precondition.
+    unsafe {
+      Sleep$uncaught(INFINITE);
+    }
+  }
+}

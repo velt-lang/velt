@@ -447,7 +447,7 @@ export function flushForExit(): void {
  * for a thread blocked in a write (into a pipe nobody reads) while it holds the shared lock.
  */
 export function flushBounded(): void {
-  writeLast(LOCAL.get() as usize);
+  writeLast(LOCAL.get() as usize, false);
 }
 
 /**

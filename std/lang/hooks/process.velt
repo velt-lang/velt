@@ -18,6 +18,8 @@ import {
 import { writeStr } from "./stdout";
 // The end of a panic (`panicExit`), which every program may reach: loaded with this module.
 import "./panic";
+// Where an error was thrown and the uncaught report, which every program that throws reaches.
+import "./uncaught";
 
 /**
  * Whether this thread wrote to standard output since a hand-off last published its output

@@ -7,7 +7,7 @@ import { Body } from "velt/test/case";
 import { Suite } from "velt/test/suite";
 import { Plan, runPlan } from "velt/test/plan";
 import { files, TestFile } from "velt/test/registry";
-import { velt_rt_clear_throw_loc } from "velt/test/rt";
+import { clearThrownAt } from "velt/lang/hooks/uncaught";
 import { flushOutput } from "velt/lang/hooks/stdout";
 import { errorText, throwLoc } from "velt/lang/intrinsics";
 
@@ -137,7 +137,7 @@ async function runTests(file: TestFile, from: usize, mark: string | null): Promi
 async function attempt(bodies: Body[]): Promise<string | null> {
   for (const run of bodies) {
     // An error that is never thrown here (a rejection) has no location of its own.
-    velt_rt_clear_throw_loc();
+    clearThrownAt();
     try {
       await run();
     } catch (e) {

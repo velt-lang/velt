@@ -17,6 +17,11 @@ pub fn check_src(src: &str) -> hir::Program {
 /// [`check_src`] for the target triple `target` (`None`: this machine's), whose `#name` imports
 /// pick std's variants.
 pub fn check_src_for(src: &str, target: Option<&str>) -> hir::Program {
+    check_src_map(src, target).0
+}
+
+/// [`check_src_for`] with the sources, for lowering with locations.
+pub fn check_src_map(src: &str, target: Option<&str>) -> (hir::Program, velt_common::SourceMap) {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let std = manifest.join("../../std");
     let mut sm = velt_common::SourceMap::new();
@@ -35,7 +40,8 @@ pub fn check_src_for(src: &str, target: Option<&str>) -> hir::Program {
         "load:\n{diags:#?}\n{src}"
     );
     let (program, diags) = velt_sema::check(&loaded.modules, loaded.root);
-    program.unwrap_or_else(|| panic!("check:\n{diags:#?}\n{src}"))
+    let program = program.unwrap_or_else(|| panic!("check:\n{diags:#?}\n{src}"));
+    (program, sm)
 }
 
 /// [`check_src`] with the root loaded as a std module (`velt/lang/<name>`), which may import

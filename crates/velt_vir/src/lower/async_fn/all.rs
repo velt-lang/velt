@@ -363,7 +363,11 @@ impl FnLower<'_, '_> {
                 self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, tag, cint(0, Ty::U8)));
             self.branch(is_err, save_bb, next);
             self.switch_to(save_bb);
-            self.call_rt(Rt::ThrowLoc, vec![], Some(Place::local(loc)));
+            let at = self.thrown_at();
+            self.assign(
+                Place::local(loc),
+                Rvalue::Use(Operand::Copy(Place::local(at))),
+            );
         }
         self.goto(next);
         self.switch_to(next);

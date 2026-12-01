@@ -67,7 +67,7 @@ use crate::locals::Usage;
 /// code reads (`velt_vir::math::effects`): allocation, and the string functions, which free
 /// only string buffers (never a counted object) and run no code of the program (an error's
 /// message built for a throw: `corrupt(\`page ${n}\`)`).
-const NO_FREE: [&str; 17] = [
+const NO_FREE: [&str; 15] = [
     "velt_rt_alloc",
     "velt_rt_realloc",
     "velt_rt_str_clone",
@@ -76,8 +76,6 @@ const NO_FREE: [&str; 17] = [
     "velt_rt_str_byte_slice",
     // A lone surrogate of a slice cut inside a pair (std/lang/string/positions.velt `cutWide`).
     "velt_rt_str_from_char_code",
-    "velt_rt_set_throw_loc",
-    "velt_rt_throw_loc",
     "velt_rt_strbuf_new",
     "velt_rt_strbuf_push_str",
     "velt_rt_strbuf_push_bytes",
@@ -146,10 +144,18 @@ pub(crate) fn run(program: &mut Program) -> Vec<bool> {
                 || s == slice_entry
                 || velt_vir::math::effects(s).writes_nothing_visible()
                 || s.starts_with("velt_simd_")
-                || s.starts_with("velt_atomic_");
+                || s.starts_with("velt_atomic_")
+                // A thread-local value is a number: reading or writing one frees nothing.
+                || s.starts_with("velt_tls_");
             !safe
         })
         .collect();
+    // std's slot of where the last error was thrown: compiled into another unit, its functions
+    // have no body here.
+    let throw_slot = [
+        velt_vir::mangle::mangle(velt_common::std_hook!(set_thrown_at)),
+        velt_vir::mangle::mangle(velt_common::std_hook!(thrown_at)),
+    ];
     let n = program.funcs.len();
     // A call of a function that never returns frees nothing its caller uses after it, only
     // what it is handed (`Frees::may_free`). One imported from another unit (no body here) may
@@ -183,7 +189,9 @@ pub(crate) fn run(program: &mut Program) -> Vec<bool> {
         }
         // Least fixed point over the component: optimistic, then whatever calls a freer frees.
         for &f in &scc {
-            frees.funcs[f.0 as usize] = program.funcs[f.0 as usize].blocks.is_empty();
+            let func = &program.funcs[f.0 as usize];
+            frees.funcs[f.0 as usize] =
+                func.blocks.is_empty() && !throw_slot.contains(&func.symbol);
         }
         loop {
             let mut grew = false;

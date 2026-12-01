@@ -158,7 +158,7 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `Intrinsic::ErrorText` (`errorText(e)`, `e` borrowed, any type) is what an
   uncaught report writes for `e` between `Uncaught ` and the location; `Intrinsic::ThrowLoc`
   (`throwLoc()`) is that location, ` at <path>:<line>:<col>` of the last `throw`
-  on the thread (`velt_rt_throw_loc`), or `""` (also when lowering emits no locations);
+  on the thread (std's `thrownAt`), or `""` (also when lowering emits no locations);
   `Intrinsic::Inspect` (`inspect(x)`, borrowed) is `x` as Node's `util.inspect`
   writes it. Each yields an owned string.
 - Catching a Velt panic that unwinds (std only, unsafe; std/lang/intrinsics/unwind.velt,

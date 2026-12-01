@@ -6,7 +6,7 @@
 
 import { memoryFigures } from "#memory-sys";
 import { processEnv } from "velt/lang/hooks/process";
-import { writeStrCold } from "velt/lang/hooks/stdout";
+import { flushBounded, STDERR_NOW, writeStrCold } from "velt/lang/hooks/stdout";
 
 /**
  * What `process.memoryUsage()` returns, in bytes, with Node's field names:
@@ -56,7 +56,8 @@ const EXIT_NOTE = "rc stats: the program called process.exit: no leak verdict\n"
  */
 export function processExit(code: i32): never {
   if (processEnv("VELT_RC_STATS") === "1") {
-    writeStrCold(2, EXIT_NOTE);
+    flushBounded();
+    writeStrCold(STDERR_NOW, EXIT_NOTE);
   }
   process.exit(code);
 }

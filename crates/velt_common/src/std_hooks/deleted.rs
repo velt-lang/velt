@@ -210,6 +210,10 @@ pub const DELETED: &[&str] = &[
     // #2196: the end of a panic (std/lang/hooks/panic.velt `panicExit`); the runtime's own
     // failures end the same way from Rust.
     "velt_rt_panic",
+    // #2196: the one report of an uncaught error (std/lang/hooks/uncaught.velt `uncaughtReport`)
+    // and the location a test case starts without (`clearThrownAt`, which only std called).
+    "velt_rt_uncaught_report",
+    "velt_rt_clear_throw_loc",
     // #2196: `toUpperCase` and `toLowerCase` of text that is not ASCII
     // (std/lang/string/case_wide.velt over generated tables).
     "velt_rt_str_to_upper",
