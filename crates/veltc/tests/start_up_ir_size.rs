@@ -9,10 +9,16 @@ mod no_window;
 mod test_dir;
 
 /// Lines of release IR for hello world, per target: 2,209 to 2,457 when the budget was set (133
-/// before the start-up check); 8,409 to 9,457 with std's writer of stdout and stderr (#2196,
-/// std/lang/hooks/stdout_buffer.velt and the files behind `#stdout-sys`), which every program
-/// compiles where it linked the runtime's: Windows' the most, with its console's UTF-16 writes.
-const HELLO_BUDGET: usize = 9_600;
+/// before the start-up check, 2,267 to 2,489 on main before the writer); 9,619 to 10,668 with
+/// std's writer of stdout and stderr (#2196), which every program compiles where it linked the
+/// runtime's, Windows' the most with its console's UTF-16 writes. On x86-64 Linux (9,845) that
+/// is std/lang/hooks/stdout_buffer.velt (2,708: appending, publishing, the end of a thread's
+/// buffer and the exit's flush that waits for the lock a bounded time), out_native (1,075),
+/// the check that a written string has no lone surrogate (std/lang/string/well_formed, 899),
+/// stdout (771), out_posix (450: the write, and the flush of a thread std didn't start as it
+/// ends), stdout_block (240) and the flush at the end of the process (180). A hello world built
+/// with it runs fewer instructions than with the runtime's writer.
+const HELLO_BUDGET: usize = 10_800;
 
 #[test]
 fn hello_world_with_the_start_up_check_stays_within_its_budget() {
