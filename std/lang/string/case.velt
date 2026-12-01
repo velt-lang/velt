@@ -19,11 +19,10 @@ import {
   strLen,
   strLoadPartialU8x16,
   strLoadU8x16,
+  strWord2,
 } from "velt/lang/intrinsics";
 import { lowerWide, upperWide } from "velt/lang/string/case_wide";
 
-/** `s` itself, or its copy when it borrows its bytes (a key that points into text being parsed). */
-declare function velt_rt_str_own(s: string): string;
 declare function velt_rt_strbuf_new(cap: u64, out: string);
 declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
 declare function velt_rt_strbuf_finish(buf: string, out: string);
@@ -76,8 +75,10 @@ function hasLetter(s: string, n: usize, first: u8): bool {
 /** The ASCII `s` with its letters from `first` on in the other case. */
 function withCase(s: string, first: u8): string {
   const n = strByteLen(s);
-  if (!hasLetter(s, n, first)) {
-    return velt_rt_str_own(s);
+  // A string in the static form (its third word 0, rt_abi.md "Strings") may borrow its bytes:
+  // with no letter to change it is copied below all the same, the mapping changing nothing.
+  if (!hasLetter(s, n, first) && (strWord2(s) != 0 || n == 0)) {
+    return s;
   }
   if (n <= 23) {
     const head = velt_simd_u8x16_as_u64x2(mapped(block(s, 0, n), first));

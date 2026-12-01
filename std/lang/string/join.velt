@@ -1,0 +1,188 @@
+// velt/lang/string (internal): `Array<string>.join` (std/prelude/array_join.velt), in Velt
+// (#2196): the `string_join` hook, which the prelude's `join` calls by role with the address of
+// its array's elements and their count, so a program loads this only when live code joins
+// strings, and calls its prebuilt object where the build cache has it.
+//
+// Two passes over the pieces. The first sums their byte lengths and finds whether every piece
+// and the separator are ASCII; the second writes the result once, at its final size:
+// - ASCII text of up to 23 bytes into the three words of an inline string (no call, nothing
+//   allocated);
+// - longer ASCII text copied into a builder allocated at that size, its bytes then committed at
+//   once;
+// - other text appended piece by piece to a builder of that size, whose appends count the code
+//   units and join a high surrogate that ends one piece with a low one that starts the next into
+//   their character (velt_rt `str/push.rs`), as JavaScript's join has it.
+//
+// Every builder call passes the builder first and only locals after it: an argument that is a
+// call would make the compiler copy the builder first, and the append would go to the copy.
+
+import {
+  addressArray,
+  addressLoad,
+  arrayCopyBytes,
+  noInline,
+  strAsciiWords,
+  strBorrowedWords,
+  strByteLen,
+  strDataAddress,
+  strLen,
+  strWord0,
+} from "velt/lang/intrinsics";
+
+declare function velt_rt_strbuf_new(cap: u64, out: string);
+declare function velt_rt_strbuf_push_str(buf: string, s: string);
+declare function velt_rt_strbuf_commit(buf: string, n: u64, ascii: u8);
+declare function velt_rt_strbuf_finish(buf: string, out: string);
+
+/** The size of a string value, the stride of an array of strings (rt_abi.md "Strings"). */
+const STR_SIZE: usize = 24;
+
+/** The longest string (rt_abi.md "Strings"): a longer join is the builder's fatal error. */
+const MAX_LEN: u64 = 0x7fffffff;
+
+/**
+ * The string value at `at` (an element of the array being joined) as a static string over the
+ * same bytes: no count to take or give back. An inline value's bytes are the value's own, so
+ * the view points into the array, which outlives it; the others' are their buffer's or static
+ * text. The words are read as rt_abi.md "Strings" lays them out: an inline value has the top bit
+ * of its third word set, its byte length in the low five bits of byte 23 and, when bit 0x40 of
+ * that byte says it is not ASCII, its unit count in byte 22.
+ */
+function viewAt(at: usize): string {
+  // SAFETY: a string value is at `at` (here and below).
+  const w2 = unsafe { addressLoad<u64>(at + 16) };
+  if ((w2 >> 63) == 0) {
+    // SAFETY: as above.
+    const w0 = unsafe { addressLoad<u64>(at) };
+    // SAFETY: as above.
+    return strBorrowedWords(w0, unsafe { addressLoad<u64>(at + 8) });
+  }
+  const tag = w2 >> 56;
+  const len = tag & 0x1f;
+  const units = (tag & 0x40) != 0 ? (w2 >> 48) & 0xff : len;
+  return strBorrowedWords(at as u64, (units << 32) | len);
+}
+
+/**
+ * `parts.join(sep)` of the `count` strings at `parts` (at least two), the elements of an array
+ * of strings that the caller keeps alive and unchanged for the call.
+ */
+export function joinAt(parts: usize, count: usize, sep: string): string {
+  // Pass 1: the byte length, in 64 bits so that it cannot wrap on a 32-bit target, and whether
+  // all of it is ASCII.
+  const sepLen = strByteLen(sep);
+  let total = (sepLen as u64) * ((count - 1) as u64);
+  let ascii = strLen(sep) == sepLen;
+  let i: usize = 0;
+  while (i < count) {
+    const p = viewAt(parts + i * STR_SIZE);
+    const n = strByteLen(p);
+    total += n as u64;
+    ascii = ascii && strLen(p) == n;
+    i += 1;
+  }
+  if (!ascii || total > MAX_LEN) {
+    return pushed(parts, count, sep, total);
+  }
+  if (total <= 23) {
+    return shortAscii(parts, count, sep);
+  }
+  // Pass 2, longer ASCII text: copied into the builder's buffer.
+  let out = "";
+  velt_rt_strbuf_new(total, out);
+  const size = total as usize;
+  // SAFETY: a builder made with a capacity above 23 is a heap buffer allocated up front with
+  // nothing in it (rt_abi_async.md, `velt_rt_strbuf_new`): its data starts at word 0 (rt_abi.md
+  // "Strings") and has room for `size` bytes; the view is only written, and dropped before the
+  // builder is touched again.
+  const dst: u8[] = unsafe { addressArray<u8>(strWord0(out) as usize, size) };
+  const sepAt = strDataAddress(sep);
+  let at: usize = 0;
+  i = 0;
+  while (i < count) {
+    if (i > 0) {
+      copyTo(dst, at, sepAt, sepLen);
+      at += sepLen;
+    }
+    const p = viewAt(parts + i * STR_SIZE);
+    const n = strByteLen(p);
+    copyTo(dst, at, strDataAddress(p), n);
+    at += n;
+    i += 1;
+  }
+  velt_rt_strbuf_commit(out, total, 1);
+  // A builder above 23 bytes is the heap string itself: finishing it would only move it.
+  return out;
+}
+
+/** Copies the `n` bytes at `from` into `dst` at `at`. */
+function copyTo(dst: u8[], at: usize, from: usize, n: usize) {
+  if (n == 0) {
+    return;
+  }
+  // SAFETY: `from` is the address of `n` bytes of a string alive for the call; the view is
+  // only read.
+  const src: u8[] = unsafe { addressArray<u8>(from, n) };
+  arrayCopyBytes(dst, at, src, 0, n);
+}
+
+/**
+ * The join of ASCII pieces of at most 23 bytes in all, as an inline string: byte `k` of the text
+ * in bits `8 * (k % 8)` of word `k / 8`. No call, nothing allocated.
+ */
+function shortAscii(parts: usize, count: usize, sep: string): string {
+  let w0: u64 = 0;
+  let w1: u64 = 0;
+  let w2: u64 = 0;
+  const sepLen = strByteLen(sep);
+  const sepAt = strDataAddress(sep);
+  let at: usize = 0;
+  let i: usize = 0;
+  // Each step puts the separator's bytes (from `j == 0` on, before every piece but the first)
+  // or the piece's.
+  while (i < count) {
+    const p = viewAt(parts + i * STR_SIZE);
+    const pieceAt = strDataAddress(p);
+    const pieceLen = strByteLen(p);
+    let j: usize = i == 0 ? sepLen : 0;
+    while (j < sepLen + pieceLen) {
+      const from = j < sepLen ? sepAt + j : pieceAt + (j - sepLen);
+      // SAFETY: byte `j` of the separator, or byte `j - sepLen` of the piece.
+      const b = unsafe { addressLoad<u8>(from) } as u64;
+      const shifted = b << (((at & 7) as u64) << 3);
+      if (at < 8) {
+        w0 |= shifted;
+      } else if (at < 16) {
+        w1 |= shifted;
+      } else {
+        w2 |= shifted;
+      }
+      at += 1;
+      j += 1;
+    }
+    i += 1;
+  }
+  return strAsciiWords(w0, w1, w2, at);
+}
+
+/**
+ * The join appended piece by piece to a builder of `total` bytes (out of line: text that is not
+ * ASCII, or a join too long for a string, which the builder's append stops at).
+ */
+@noInline
+function pushed(parts: usize, count: usize, sep: string, total: u64): string {
+  let buf = "";
+  velt_rt_strbuf_new(total, buf);
+  let i: usize = 0;
+  while (i < count) {
+    if (i > 0) {
+      velt_rt_strbuf_push_str(buf, sep);
+    }
+    const p = viewAt(parts + i * STR_SIZE);
+    velt_rt_strbuf_push_str(buf, p);
+    i += 1;
+  }
+  let out = "";
+  velt_rt_strbuf_finish(buf, out);
+  return out;
+}
