@@ -133,6 +133,9 @@ impl Frees {
 
 /// Borrow the families of every function, callees first; returns which functions changed.
 pub(crate) fn run(program: &mut Program) -> Vec<bool> {
+    if std::env::var_os("SKIP_COUNTED").is_some() {
+        return vec![false; program.funcs.len()];
+    }
     // std's `slice` of non-ASCII text in its module's object (`super::slice_entry`): it cuts with
     // the functions above.
     let slice_entry = super::slice_entry();
@@ -242,6 +245,36 @@ fn borrow_all(frees: &Frees, func: &mut Function) -> bool {
     }
     if found.is_empty() {
         return false;
+    }
+    if let Ok(v) = std::env::var("ONLY_COUNTED") {
+        // "<substring>:<lo>-<hi>": borrow only families lo..hi of functions whose symbol contains it
+        let (sub, range) = v.split_once(':').unwrap();
+        let (lo, hi) = range.split_once('-').unwrap();
+        let (lo, hi): (usize, usize) = (lo.parse().unwrap(), hi.parse().unwrap());
+        if !func.symbol.contains(sub) {
+            return false;
+        }
+        let mut i = 0;
+        found.retain(|_| {
+            i += 1;
+            (lo..hi).contains(&(i - 1))
+        });
+        eprintln!("COUNTED {} {}", func.symbol, found.len());
+        for (f, _) in &found {
+            eprintln!("  family members {:?} owned {}", f.members, f.owned);
+            if std::env::var_os("DUMP").is_some() {
+                for (bi, b) in func.blocks.iter().enumerate() {
+                    eprintln!("bb{bi}:");
+                    for st in &b.stmts {
+                        eprintln!("    {st:?}");
+                    }
+                    eprintln!("    {:?}", b.term);
+                }
+            }
+        }
+        if found.is_empty() {
+            return false;
+        }
     }
     let edits: Vec<Edit> = found.iter().flat_map(|(f, _)| f.edits()).collect();
     for e in edits {
