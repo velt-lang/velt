@@ -143,6 +143,50 @@ impl FnLower<'_, '_> {
             .unwrap_or_default()
     }
 
+    /// The members of `d` a call through `any` may reach: `dyn_members_of`, or, in a program
+    /// that has no members by name (`Program::dyn_members` is `None`: only std's hook modules
+    /// use members of an `any`), std class `d`'s methods under std's own symbol keys that such a
+    /// call names (`std/lang/hooks/any_walk.velt`'s `[MAP_CURSOR]()` of a `Map`'s iterator). No
+    /// program can name those keys (std-layout.md §10b), and the methods are live with their class.
+    fn call_members_of(&mut self, d: DefId) -> Vec<DynMember> {
+        if self.cx.hir.dyn_members.is_some() {
+            return self.dyn_members_of(d);
+        }
+        let (class, generics) = {
+            let a = self.cx.adt_def(d);
+            (a.name.clone(), a.generics)
+        };
+        if !velt_common::std_modules::is_std(&class) {
+            return vec![];
+        }
+        let keys: Vec<String> = (self.cx.boxing.any_call_keys.iter())
+            .filter(|k| k.starts_with('\u{FFFF}'))
+            .cloned()
+            .collect();
+        let args: Vec<TyId> = (0..generics)
+            .map(|k| self.cx.intern(TyKind::Param(k)))
+            .collect();
+        let owner = self.cx.intern(TyKind::Adt(d, args));
+        let mut out = vec![];
+        for key in keys {
+            let full = format!("{class}.{key}");
+            let found = self.cx.hir.defs.iter().position(|f| match f {
+                hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
+                _ => false,
+            });
+            if let Some(i) = found {
+                out.push(DynMember {
+                    name: key,
+                    kind: DynMemberKind::Method,
+                    def: DefId(i as u32),
+                    owner,
+                    rest: false,
+                });
+            }
+        }
+        out
+    }
+
     /// Call the function value at `fp` (type `fty`) with the arguments; box the result into
     /// `out` and return the status. `field`: `fp` is a field, which the function may replace
     /// while it runs (`this.f = …`): it runs on a share of the value, dropped after the call.
@@ -564,7 +608,7 @@ impl FnLower<'_, '_> {
             }
             self.switch_to(next);
         }
-        for m in self.dyn_members_of(d) {
+        for m in self.call_members_of(d) {
             let field = fields.contains(&m.name) && !this_methods.contains(&m.name);
             if m.kind.is_setter() || field || !self.cx.any_called(&m.name) {
                 continue;

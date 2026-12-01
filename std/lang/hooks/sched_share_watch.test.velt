@@ -1,0 +1,36 @@
+// velt/lang/hooks (tests): the watch of a shared promise's rejection (sched_share_watch.velt), on a
+// hub, a node and a task built by hand, run by `velt test std/`.
+import { describe, expect, it } from "velt/test";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as nd from "velt/lang/hooks/sched_node";
+import * as sh from "velt/lang/hooks/sched_share";
+import * as sw from "velt/lang/hooks/sched_share_watch";
+import * as t from "velt/lang/hooks/sched_task";
+
+/** The bytes of each hand-built block: past every field the watch reads or writes. */
+const BLOCK: usize = 256;
+
+describe("velt/lang/hooks the watch of a shared rejection", () => {
+  it("links a node once until its checkpoint, however often it is watched", () => {
+    const h = m.zeroed(BLOCK);
+    const n = m.zeroed(BLOCK);
+    const task = m.zeroed(BLOCK);
+    const result = m.zeroed(16);
+    // The `Result`'s tag: an error.
+    m.st32(result, 1);
+    m.st(h + sh.H_RESULT, result);
+    m.st32(h + sh.H_FLAGS, sh.DONE);
+    m.st32(n + nd.N_FLAGS, nd.REJECTING);
+    sw.watch(h, n, task);
+    sw.watch(h, n, task);
+    expect(m.ld(task + t.T_UNHANDLED)).toBe(n);
+    expect(m.ld(n + nd.N_UNHANDLED_NEXT)).toBe(0);
+    expect(m.ld(h + sh.H_ROLES)).toBe(1);
+    expect(m.ld(n + nd.N_REFS)).toBe(1);
+    expect((m.load32(n + nd.N_FLAGS) & sw.HUB_WATCHED) !== 0).toBe(true);
+    m.release(result, 16);
+    m.release(task, BLOCK);
+    m.release(n, BLOCK);
+    m.release(h, BLOCK);
+  });
+});

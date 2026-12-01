@@ -75,10 +75,16 @@ mod promise_hooks;
 mod tls_hooks;
 #[macro_use]
 mod any_hooks;
+#[macro_use]
+mod stdout_hooks;
 pub use module_hooks::BLOCKS_MODULE_ENTRY;
 
+/// The off-task hub's module (std/lang/hooks/share_off.velt): its hooks are live only once the
+/// program holds a promise (velt_sema `lazy_std` `share_off_hooks`), wherever std is loaded.
+pub const SHARE_OFF_MODULE_ENTRY: &str = "lang_hooks_share_off";
+
 // The table: these rows, then each `*_hooks.rs` file's (the `with_*_hooks!` chain), to `hooks!`.
-with_any_hooks! {
+with_stdout_hooks! {
     // array.velt: array constructors.
     /// `new Array<T>(n).fill(v)` (`velt_sema` `array_ctor.rs`).
     array_filled => lang_hooks_array, "arrayFilled", sig(<A>(f64, &A) -> [A]);
@@ -329,6 +335,9 @@ with_any_hooks! {
     heap_realloc => lang_hooks_heap, "heapRealloc", sig((u64, u64, u64, u64) -> u64), lowered;
     /// `velt_rt_free`'s: `(p, size, align)`.
     heap_free => lang_hooks_heap, "heapFree", sig((u64, u64, u64) -> void), lowered;
+    /// The buffer of `arrayZeroed` (`Buffer.alloc`, typed arrays): `(size, align)`, the address of
+    /// `size` zero bytes from mimalloc's zeroed allocation. Lowering calls it itself.
+    heap_alloc_zeroed => lang_hooks_heap, "heapAllocZeroed", sig((u64, u64) -> u64), lowered;
     /// cpu.velt, after the statics (`entry.rs`, #3222): the CPU word, the `--cpu` check.
     cpu_start => lang_hooks_cpu, "cpuStart", sig(() -> void), lowered, replaces("velt_rt_check_cpu");
     // sched.velt: the executor in Velt (#2649), with `VELT_SCHEDULER=std` ([`std_scheduler`]).
@@ -362,6 +371,14 @@ with_any_hooks! {
     /// `velt_rt_fut_alias`'s: `(w, inner, quiet)`; `velt_rt_fut_views`' `(on)` (#2854).
     sched_fut_alias => lang_hooks_sched_share_alias, "schedFutAlias", sig((usize, usize, usize) -> void), lowered;
     sched_fut_views => lang_hooks_sched_share_alias, "schedFutViews", sig((u8) -> void), lowered;
+    /// `velt_rt_fut_share`'s in a program that runs nothing on the executor: `(f, result_size,
+    /// share_poll, result_drop)`, another holder in the off-task hub (#2196 J).
+    share_off => lang_hooks_share_off, "shareOff", sig((usize, u64, usize, usize) -> usize), lowered;
+    /// `velt_rt_fut_id`'s there: `(f)`, the promise's identity (#2196 J).
+    share_off_id => lang_hooks_share_off, "shareOffId", sig((usize) -> u64), lowered;
+    /// `velt_main`'s, in a program with a function C calls: the executor's link to the off-task
+    /// hub, for a share on a C library's own thread (#2196 J).
+    share_off_arm => lang_hooks_share_off, "shareOffArm", sig(() -> void), lowered;
     /// The wrapper of a converted promise takes the promise it wraps, `(fut, quiet_drop)`, and
     /// gives it back unpolled, `(fut, report_drop)`; whether a combinator handled the boxed promise
     /// whose state is at `(state)` (velt_vir `async_fn/widen.rs`, #4158).
