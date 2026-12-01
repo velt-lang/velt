@@ -11,7 +11,13 @@
 // completed line is written at once (line buffering, like C's stdio).
 
 import { Ptr } from "velt/ffi/ptr";
-import { osWrite, stdoutIsTerminal, unwatchThreadExit, watchThreadExit } from "#stdout-os";
+import {
+  coverThreadExit,
+  osWrite,
+  stdoutIsTerminal,
+  unwatchThreadExit,
+  watchThreadExit,
+} from "#stdout-os";
 import { closeForExit, closedHere, lockForExit, lockShared, unlockShared } from "./stdout_lock";
 import { HEADER, freeBlock, grow, lenOf, newBlock, put, setLen, sizeOf } from "./stdout_block";
 import {
@@ -77,9 +83,16 @@ function askMode(): bool {
   return tty;
 }
 
-/** Asks for the mode now (the program's start), so that no task's first write waits for it. */
+/**
+ * Asks for the mode now, so that no task's first write waits for it, and has an exit from this
+ * thread write what stdout holds although the thread printed nothing (Windows): the program's
+ * start, and the start of every thread that runs its code.
+ */
 export function initMode(): void {
   lineBuffered();
+  if (LOCAL.get() === 0) {
+    coverThreadExit();
+  }
 }
 
 /** Writes the `n` bytes at `p` to the OS's stdout, counted; not after the exit closed it here. */

@@ -146,7 +146,10 @@ export function flushIdle(): void {
   buf.flushIdle();
 }
 
-/** Asks once whether stdout is a terminal (line buffering), before any task writes. */
+/**
+ * The program's start, and the start of each of its threads: asks once whether stdout is a
+ * terminal (line buffering), before any task writes, and has an exit from this thread flush.
+ */
 export function initOutput(): void {
   buf.initMode();
 }
