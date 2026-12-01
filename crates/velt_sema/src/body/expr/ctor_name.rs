@@ -207,10 +207,7 @@ impl FnCx<'_, '_> {
         }
         // The object of a class declared in a function: JavaScript makes another class each
         // time its declaration runs, which no one value stands for (as `ctor_objects.rs`).
-        if let Some(c) = self
-            .peek_ty(strip(object))
-            .and_then(|t| self.local_class_held(t, 0))
-        {
+        if let Some(c) = (self.ctor_receiver_ty(object)).and_then(|t| self.local_class_held(t, 0)) {
             let name = self.cx.adt(c).map_or(String::new(), |a| a.name.clone());
             self.cx.error(
                 Diagnostic::error(
@@ -236,18 +233,7 @@ impl FnCx<'_, '_> {
     /// interface's value by its class, at run time; a class no class extends, or an array, by a
     /// constant. A path is peeked at, a cast answered by its written type.
     fn typed_receiver(&mut self, e: &ast::Expr) -> Receiver {
-        let e = strip(e);
-        let t = match &e.kind {
-            ast::ExprKind::Cast { ty, .. } => {
-                // Resolved again where the cast is checked: its errors are reported there.
-                let mark = self.cx.diags.len();
-                let t = self.resolve(ty);
-                self.cx.diags.truncate(mark);
-                Some(t)
-            }
-            _ => self.peek_ty(e),
-        };
-        match t {
+        match self.ctor_receiver_ty(e) {
             Some(t) => self.receiver_of(t, 0),
             None => Receiver::Other,
         }
@@ -264,6 +250,22 @@ impl FnCx<'_, '_> {
         }
         let c = self.cx.constraint_of(p)?;
         self.cx.union_members(c).is_some().then_some(c)
+    }
+
+    /// The type of receiver `e` (a path or a cast) without checking it: a path's, peeked at,
+    /// or the type a cast writes.
+    fn ctor_receiver_ty(&mut self, e: &ast::Expr) -> Option<TyId> {
+        let e = strip(e);
+        match &e.kind {
+            ast::ExprKind::Cast { ty, .. } => {
+                // Resolved again where the cast is checked: its errors are reported there.
+                let mark = self.cx.diags.len();
+                let t = self.resolve(ty);
+                self.cx.diags.truncate(mark);
+                Some(t)
+            }
+            _ => self.peek_ty(e),
+        }
     }
 
     /// [`Self::typed_receiver`] of type `t` (`depth`: of nested unions).

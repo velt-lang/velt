@@ -81,3 +81,13 @@ class Root {
   const r: Root = new Blk();
   console.log(typeof r.constructor);
 }
+class CastBase {
+  c = 1;
+}
+function mkCast(): object {
+  class LCast extends CastBase {}
+  return new LCast();
+}
+const oc: object = mkCast();
+const kc = (oc as CastBase).constructor;
+console.log(typeof kc);
