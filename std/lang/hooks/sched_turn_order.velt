@@ -7,26 +7,35 @@
 //
 // So while a decision waits:
 // - The worker's acknowledgement of the flip sends its next pops to the slow path (`deciding`),
-//   which takes the turn's work first (`oldFirst`: a task marked `TURN`, from the slot, then
-//   the input queue, then the second, each looked at up to `SCAN` tasks deep).
+//   which takes the turn's work first while an unclaimed rejection is listed (`oldFirst`: a task
+//   marked `TURN`, from the slot, then the input queue, then the second, each looked at up to
+//   `SCAN` tasks deep; deeper, it runs in its turn, and a report may be late). A rejection every
+//   holder claimed in time has nothing to order: its decision waits, but no run does.
 // - A run that is not the turn's work (a task queued by no turn, or by a later turn's run, or
 //   popped on the fast path before the worker acknowledged the flip) goes back to the front of
 //   the input queue at its start, unpolled, until the decision (`backFirst`), as Node runs a later
 //   turn's callbacks only once the turn's microtasks are drained and the rejections nobody handled
 //   reported (#4272): what such a run prints and claims comes after the report. Every way a run
-//   starts passes there (a pop, the slot, a task run again without a pop). With other threads at
-//   the executor only: the only one decides once its own old work ran.
+//   starts passes there (a pop, the slot, a task run again without a pop). The worker tries the
+//   decision itself, then pauses (`pause`: two core yields, then a wait on the gate's word for the
+//   rest of the hold, which the decision cuts short) before it looks again. With other threads at the executor only: the
+//   only one decides once its own old work ran.
+// - The guarantee is late, never early: a report never comes before a later turn's output, but it
+//   may come after it when the turn's work outlasts the hold, or sits more than `SCAN` deep behind
+//   later turns' work in a queue.
 // - A decision that reports keeps the gate saying a decision waits until the report ends the
 //   process (sched_node_handed.velt `tryDecide`, `ENDING`): what the other workers would run
 //   meanwhile does not come before the end either.
 // None of this changes anything while no decision waits, and `pop`'s fast path loads nothing more. A
-// worker holds for `HOLD_NS` at most, and the only thread at the executor never holds: a report
+// worker holds only while an unclaimed rejection is listed (a claimed one has nothing to order),
+// for `HOLD_NS` (1 ms) at most per flip, and the only thread at the executor never holds: a report
 // may come after a later turn's output then, never before.
 
 import { inline, noInline } from "velt/lang/intrinsics";
 import * as os from "#sched-os";
 import * as r from "#reactor";
 import * as m from "./sched_mem";
+import * as hr from "./sched_node_handed";
 import * as q from "./sched_queue";
 import * as t from "./sched_task";
 import * as tw from "./sched_turn_work";
@@ -36,24 +45,36 @@ import * as wa from "./sched_wake_away";
 const SCAN: usize = 64;
 
 /**
- * How long a worker holds its later turn's work for one flip at most (`backFirst`), in nanoseconds:
- * a run of the turn on another worker that computes that long, or a chain of it that never ends,
- * then lets this worker go on, and a report may come after what it runs, never before.
+ * How long a worker holds a later turn's run for one flip at most (`holds`), in nanoseconds: a run
+ * of the turn's work on another worker that computes longer, or a chain of it that never ends,
+ * then lets this worker go on, and a report may come after what it runs, never before (module
+ * docs).
  */
-const HOLD_NS: u64 = 1000000000;
+const HOLD_NS: u64 = 1000000;
 
 /** The gate this thread holds for (`holds`), and since when (the monotonic clock, ns). */
 const HOLD_GATE = new ThreadLocal<u64>(0);
 const HOLD_SINCE = new ThreadLocal<u64>(0);
 
-/** Does this worker hold its later turn's work for the waiting decision (`HOLD_NS` at most)? */
-@noInline
-function holds(): bool {
+/** This thread's pauses for the flip it holds for (`pause`); the first `SPINS` yield the core. */
+const PAUSES = new ThreadLocal<u64>(0);
+const SPINS: u64 = 2;
+
+/**
+ * Does worker `w` hold a later turn's run for the waiting decision? Only while an unclaimed
+ * rejection is listed (sched_node_handed.velt `holdFor`, which tries the decision first: the
+ * holding worker drives it too), and `HOLD_NS` at most per flip.
+ */
+function holds(w: usize): bool {
+  if (!hr.holdFor(w) || !tw.waiting()) {
+    return false;
+  }
   const g = tw.gate() as u64;
   const now = os.monotonicNs(r.MONOTONIC) as u64;
   if (HOLD_GATE.get() !== g) {
     HOLD_GATE.set(g);
     HOLD_SINCE.set(now);
+    PAUSES.set(0);
     return true;
   }
   return now - HOLD_SINCE.get() < HOLD_NS;
@@ -134,7 +155,7 @@ function takeMarked(e: usize, head: usize, tail: usize): usize {
  */
 @noInline
 export function backFirst(w: usize, k: usize, was: u32, mode: u32): bool {
-  if (!holds() || m.cas32(k + t.T_STATE, t.RUNNING, was & ~wa.CARRY) !== t.RUNNING) {
+  if (!holds(w) || m.cas32(k + t.T_STATE, t.RUNNING, was & ~wa.CARRY) !== t.RUNNING) {
     return false;
   }
   q.lock(w, mode);
@@ -147,5 +168,27 @@ export function backFirst(w: usize, k: usize, was: u32, mode: u32): bool {
   t.bump(w + t.E_ILEN, 1);
   m.st(w + t.E_QSLOW, 1);
   q.unlock(w, mode);
+  pause(w);
   return true;
+}
+
+/**
+ * Worker `w` put a later turn's run back (`backFirst`): before it looks again (its next pop takes
+ * the turn's work first, `oldFirst`, then that run again), the first `SPINS` times in a row it
+ * gives the core away, then it waits on the gate's word for 1 ms at most (sched_turn_work.velt
+ * `waitGate`), which the decision's change of the gate cuts short; work reaching its inbox waits
+ * that long at most.
+ */
+function pause(w: usize): void {
+  const n = PAUSES.get();
+  PAUSES.set(n + 1);
+  if (n < SPINS || m.load(w + t.E_INBOX) !== 0) {
+    m.yieldCore();
+    return;
+  }
+  // The rest of the hold, which a change of the gate cuts short.
+  const left = HOLD_NS - (os.monotonicNs(r.MONOTONIC) as u64 - HOLD_SINCE.get());
+  if (left < HOLD_NS) {
+    tw.waitGate(tw.gate(), (left / 1000 + 1) as u32);
+  }
 }

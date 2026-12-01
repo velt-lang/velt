@@ -23,6 +23,7 @@
 
 import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as gb from "./sched_gather";
+import * as hr from "./sched_node_handed";
 import * as m from "./sched_mem";
 import * as t from "./sched_task";
 import * as ta from "./sched_turn_ack";
@@ -241,7 +242,7 @@ function popPlain(e: usize, mode: u32): usize {
  */
 @noInline
 function popSlow(e: usize, mode: u32): usize {
-  if (stdUsed("handedRejections") && tw.waiting()) {
+  if (stdUsed("handedRejections") && tw.waiting() && hr.unclaimed()) {
     // The turn's work first while a decision waits (sched_turn_order.velt).
     const old = to.oldFirst(e, mode);
     if (old !== 0) {

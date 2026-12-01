@@ -1,5 +1,5 @@
 // check: also with VELT_THREADS=4
-// The rejection's turn spawns a task that computes for 300 ms on another worker, and lets a task
+// The rejection's turn spawns a task that computes for 5 ms on another worker, and lets a task
 // it handed the promise to read a missing file on a third; the read's result comes in long before
 // that turn's work ends (#4272: on Windows the claim's read came back first). Node runs the read's
 // callback only once the turn's microtasks are drained and the rejection reported, so nothing is
@@ -23,7 +23,7 @@ async function rejects(): Promise<number> throws Boom {
 }
 
 async function busy(): Promise<void> {
-  spin(300);
+  spin(5);
 }
 
 async function claimAfterRead(go: Promise<void>, f: string, q: Promise<number>): Promise<void> {

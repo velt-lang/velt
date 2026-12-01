@@ -50,7 +50,8 @@
 //
 // Only programs that hand promises over carry this (`stdUsed("handedRejections")`).
 
-import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import { atomicAddress, inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import * as r from "#reactor";
 import * as m from "./sched_mem";
 import * as t from "./sched_task";
 import * as ta from "./sched_turn_ack";
@@ -113,6 +114,38 @@ export function checksOn(): void {
 /** Under the list's lock (sched_turn_ack.velt `flip`, `drained`): the gate becomes `g`. */
 export function setGate(g: usize): void {
   GATE.store(g as u64);
+  if (HOLDERS.load() !== 0) {
+    wakeHolders();
+  }
+}
+
+/**
+ * Workers waiting on the gate's word for a decision (sched_turn_order.velt `pause`): a change of
+ * the gate wakes them.
+ */
+const HOLDERS = new Atomic<u64>(0);
+
+/** Wakes the workers waiting on the gate's word (a wake each; one that wakes for nothing looks again). */
+@noInline
+function wakeHolders(): void {
+  let n = HOLDERS.load();
+  const a = atomicAddress(GATE);
+  while (n > 0) {
+    r.wordWake(a);
+    n--;
+  }
+}
+
+/**
+ * This worker waits on the gate's word (sched_turn_order.velt `pause`) while it is `g` (its low 32
+ * bits: the waiting bit and the flips' low bits), `us` microseconds at most.
+ */
+export function waitGate(g: usize, us: u32): void {
+  HOLDERS.add(1);
+  if (GATE.load() as usize === g) {
+    r.wordWaitFor(atomicAddress(GATE), (g & 0xffffffff) as u32, us);
+  }
+  HOLDERS.sub(1);
 }
 
 /**
