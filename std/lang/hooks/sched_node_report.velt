@@ -215,12 +215,12 @@ export function report(task: usize): void {
         nd.release(rev);
       } else {
         const watched = (m.and32(rev + nd.N_FLAGS, ~WATCHED) & WATCHED) !== 0;
-        if (watched && stdUsed("handedRejections") && t.has(task, t.TOUCHED) && unclaimed(rev)) {
-          // Its task reached module state, where it may have left the promise for another task to
-          // claim in this turn (#4254): the turn's end decides, as for one handed over. A program
-          // whose module state can hold a promise carries `handedRejections`: what it reads from
-          // there is a holder of a shared promise, whose hand-over notes it (sched_share_hand.velt,
-          // #212). In one that doesn't, this is left out and the checkpoint reports, as before.
+        let moved = false;
+        if (stdUsed("handedRejections")) {
+          // Its own block: a program without `handedRejections` compiles as before.
+          moved = watched && toTurnEnd(task) && unclaimed(rev);
+        }
+        if (moved) {
           inState(rev);
         } else if (!watched || unclaimed(rev)) {
           // A held rejection reported now is the owner's no more: its later drop leaves it.
@@ -235,15 +235,31 @@ export function report(task: usize): void {
 }
 
 /**
- * Watched node `n`, unclaimed at its task's checkpoint, whose task reached module state: handed
- * over to whichever task takes it from there, and on the executor's list (sched_node_handed.velt
- * `list`) with its own reference. A hand-over of it after this (a spawn's argument) keeps that
- * one's glue unset, as for a node handed over twice: what module state holds crosses between the
- * tasks that use it, one at a time under the module lock (sched_module.velt), without it.
+ * Are the unclaimed rejections task `task` holds at its checkpoint decided at the executor's turn
+ * end instead (`inState`)? When the task reached module state, where it may have left the promise
+ * for another task to claim in this turn (#4254); and, so that the rejections are reported in the
+ * order they came, any task's while the executor's list holds one already (its first report ends
+ * the process). A program whose module state can hold a promise carries `handedRejections`: what
+ * it reads from there is a holder of a shared promise, whose hand-over notes it
+ * (sched_share_hand.velt, #212). In one that doesn't, the checkpoint reports, as before.
+ */
+@noInline
+function toTurnEnd(task: usize): bool {
+  return t.has(task, t.TOUCHED) || hr.pending();
+}
+
+/**
+ * Watched node `n`, unclaimed at its task's checkpoint (`toTurnEnd`): handed over to whichever
+ * task takes it from there (`HANDED_OVER`, which the claim, the drop and the decision read), and on
+ * the executor's list (sched_node_handed.velt `list`) with its own reference. `HR_STATE` says no
+ * hand-over gave it transfer glue: a real hand-over of it after this (a spawn's argument, a
+ * channel's send) is its first, which sets the glue and transfers the finished result
+ * (sched_node_transfer.velt `transfer`), so the receiver gets its own copy. What module state holds
+ * crosses between the tasks that use it one at a time, under the module lock (sched_module.velt).
  */
 @noInline
 function inState(n: usize): void {
-  m.or32(n + nd.N_FLAGS, tr.HANDED_OVER);
+  m.or32(n + nd.N_FLAGS, tr.HANDED_OVER | hr.HR_STATE);
   hr.list(n);
 }
 

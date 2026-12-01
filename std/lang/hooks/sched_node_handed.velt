@@ -54,6 +54,13 @@ const END_WAIT_MS: f64 = 5000.0;
 export const HR_TOKEN: u32 = 67108864;
 
 /**
+ * A node's flag: handed over by its task's checkpoint, not by a hand-over, so it has no transfer
+ * glue (sched_node_report.velt `inState`): its first real hand-over sets the glue
+ * (sched_node_transfer.velt `transfer`).
+ */
+export const HR_STATE: u32 = 536870912;
+
+/**
  * The owner of finished node `n` (flags `fl`) claims its result (sched_node.velt `pollNode`): it
  * is delivered, and a converted one's claim is the promise's (sched_share_alias.velt). False for a
  * handed-over node whose result the decision here took first, to report it (`HR_TOKEN`; the
@@ -97,6 +104,12 @@ export function leftListed(n: usize): bool {
   }
   m.or32(n + nd.N_FLAGS, nd.DETACHED);
   return (m.load32(n + nd.N_FLAGS) & HR_LISTED) !== 0;
+}
+
+/** Does the executor's list hold a rejection (sched_node_report.velt `toTurnEnd`)? */
+export function pending(): bool {
+  const g = t.main();
+  return g !== 0 && m.load(g + t.E_HR_HEAD) !== 0;
 }
 
 /** Marks the program as one that hands promises over (sched_node_transfer.velt `transfer`). */
