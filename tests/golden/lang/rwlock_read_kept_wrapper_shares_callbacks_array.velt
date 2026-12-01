@@ -1,0 +1,115 @@
+// check: no leaks
+// A closure that a call in a `read` callback borrows (`forEach`) makes an array, a closure
+// changing it that it calls, and a wrapper of that closure it stores: called after the read, or
+// in a later read, the wrapper changes the same array, not a copy, as in JavaScript (#3126).
+function after(): void {
+  const lock = new RwLock<{ items: number[] }>({ items: [1, 2, 3] });
+  const fs: (() => number)[] = [];
+  let n = 0;
+  lock.read((x) => {
+    [1, 2].forEach((k) => {
+      const mine: number[] = [k];
+      const take = () => {
+        mine.push(k);
+        return mine.length;
+      };
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  for (const f of fs) {
+    n += f();
+  }
+  console.log(n);
+}
+
+function later(): void {
+  const lock = new RwLock<{ items: number[] }>({ items: [1, 2, 3] });
+  const lock2 = new RwLock<{ q: number[] }>({ q: [1] });
+  const fs: (() => number)[] = [];
+  let n = 0;
+  lock.read((x) => {
+    [1, 2].forEach((k) => {
+      const mine: number[] = [k];
+      const take = () => {
+        mine.push(k);
+        return mine.length;
+      };
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  lock2.read((y) => {
+    for (const f of fs) {
+      n += f() + y.q.length;
+    }
+  });
+  for (const f of fs) {
+    n += f();
+  }
+  console.log(n);
+}
+
+// The closure also reads the caller's array, made and kept in the `read` callback itself: the
+// stored wrapper keeps that array alive after the caller let go of it (`keep_callers` in the
+// shared env).
+function keepLen(v: number[], fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    const mine: number[] = [];
+    const take = () => {
+      mine.push(v.length);
+      return mine.length + v[0];
+    };
+    fs.push(() => take());
+    n += take();
+    n += x.items.length;
+  });
+  return n;
+}
+
+function callers(): void {
+  const fs: (() => number)[] = [];
+  let n = keepLen([5, 6], fs);
+  for (const f of fs) {
+    n += f();
+  }
+  console.log(n, fs.length);
+}
+
+// Two wrappers of the same closure kept: the caller's array is counted for the env once.
+function twice(v: number[], fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    const mine: number[] = [];
+    const take = () => {
+      mine.push(v[0]);
+      return mine.length + v.length;
+    };
+    fs.push(() => take());
+    fs.push(() => take() * 2);
+    n += take();
+    n += x.items.length;
+  });
+  return n;
+}
+
+function wrappers(): void {
+  const fs: (() => number)[] = [];
+  let n = twice([3, 4], fs);
+  for (const f of fs) {
+    n += f();
+  }
+  console.log(n, fs.length);
+}
+
+for (let i = 0; i < 2; i++) {
+  after();
+  later();
+  callers();
+  wrappers();
+}

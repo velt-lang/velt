@@ -395,6 +395,20 @@ impl Ctx<'_> {
     /// initializer's type `t`: a function type is a site too (it may be assigned a closure that
     /// throws), as if written there.
     pub(crate) fn untyped_let_site(&mut self, t: TyId, span: Span, module: usize) -> TyId {
+        // A promise that can't reject: it rejects with what the promises assigned to it later
+        // reject with (`let p = plain(1); p = f(2)`), as a `Promise<T>` written there would.
+        if let TyKind::Promise(v, e) = *self.ty.kind(t) {
+            if e != self.ty.never {
+                return t;
+            }
+            return match self.site_error(span, module) {
+                Some(err) => self.ty.promise_rejecting(v, err),
+                None => {
+                    self.record_fn_site(span, module, t);
+                    t
+                }
+            };
+        }
         let TyKind::FnPtr {
             params,
             mut ret,

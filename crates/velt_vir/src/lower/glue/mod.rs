@@ -61,6 +61,7 @@ mod trace_dyn;
 mod trace_env;
 mod transfer;
 mod transfer_env;
+pub(in crate::lower) use transfer_env::callers_captures;
 mod transfer_settle;
 pub(in crate::lower) mod vtable;
 
