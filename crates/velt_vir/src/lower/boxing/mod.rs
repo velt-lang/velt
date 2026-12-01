@@ -445,6 +445,7 @@ impl Cx<'_> {
             .filter(|t| matches!(self.kind(**t), TyKind::Promise(..)))
             .nth(1)
             .is_some();
+        self.note_any_bigint();
         next.any_call_keys
             .extend(self.facts.any_call_keys.iter().cloned());
         next.dyn_to_any
