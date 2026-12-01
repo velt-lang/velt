@@ -232,6 +232,9 @@ with_any_hooks! {
     /// `str/recent.rs`): bumped by the runtime when a string buffer it may have remembered is
     /// freed or moved.
     str_epoch => lang_hooks_process_statics, "STR_EPOCH", process_static, lowered;
+    /// The performance counter's frequency on Windows (clock_win32.velt), which the Mutex hooks'
+    /// object reads with the program: not in the runtime's table.
+    clock_frequency => lang_hooks_process_statics, "CLOCK_FREQUENCY", process_static, lowered;
 
     // inspect_cycles.velt: `<ref *1>` and `[Circular *1]`, checked only where a live type can hold
     // itself (velt_sema `live_constructs.rs`); lowering tracks no cycle where they are unchecked.
