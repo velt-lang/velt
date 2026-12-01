@@ -47,10 +47,11 @@ pub(crate) fn unobservable(p: &vir::Program, sched: (bool, bool)) -> bool {
 /// no code of `p` calls a runtime observer and `entry` is only ever its task's root: `velt_main`
 /// alone calls it or takes its address (not itself, another function or read-only data). A
 /// join raises the word only while its elements are evaluated, inside one poll of its task
-/// (from its first child's first poll on; none when an element after the first can suspend:
-/// all.rs), and lowers it before that poll goes on; the root's poll never runs inside another poll of
-/// its task, and other tasks have words of their own. So no `await` of the entry's ever sees
-/// the word raised by one.
+/// (from a child's first poll on, lowered before an element that awaits: all.rs), and lowers it
+/// before that poll goes on; the root's poll never runs inside another poll of its task, and other
+/// tasks have words of their own. So no `await` of the entry's ever sees the word raised by one
+/// (a join with an `await` in an element after the first is another observer:
+/// `INLINE_ALL_AWAITS`).
 pub(crate) fn entry_takes_no_steps(
     p: &vir::Program,
     sched_steps: bool,

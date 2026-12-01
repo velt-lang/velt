@@ -13,9 +13,10 @@
 //!   running (JS), which an embedded state can't. Until the last element is evaluated, the
 //!   scope owns the children started so far.
 //!   A promise that is not a call's (read from a variable or a field) runs already: its first
-//!   poll comes after the last element, since a later element may still share it. So does a
-//!   call's that can reject when a later element awaits: it is started as a stored one, whose
-//!   rejection is reported when nothing has handled it by the next microtask checkpoint.
+//!   poll comes after the last element, since a later element may still share it. A call that
+//!   ends with an error while a later element awaits becomes a started promise that rejected
+//!   (`reject_early`): the array isn't built, so nothing handles it, and it is reported at the
+//!   next microtask checkpoint as a stored one is, as in Node.
 //! - The elements' evaluation, the children's first runs among it, is a synchronous run under
 //!   way, as a started promise's first run is: when a child is a call of the program's async
 //!   function, the task's await word is raised once around it (rt_abi_async.md "Awaiting"), so
@@ -55,8 +56,16 @@ use crate::lower::cleanup::Awaited;
 use crate::lower::flags::FlagScan;
 use crate::lower::operand::proj;
 use crate::lower::rt::Rt;
-use crate::lower::{cint, unit, FnLower, Work};
+use crate::lower::{cfunc, cint, unit, FnLower, Work};
 use crate::vir::{self, BinOp, Const, Local, Operand, Place, Proj, Rvalue, Ty};
+
+/// When a child has a poll right after the last element: a promise only read, and a call that
+/// rejected early (the flag), whose started promise has not been polled.
+enum Wait {
+    Never,
+    Always,
+    If(Local),
+}
 
 /// One child of an inline `Promise.all`.
 #[derive(Clone)]
@@ -72,10 +81,21 @@ enum Child {
     Heap(Local),
 }
 
+/// What a poll does with a child it ends with an `Err` (a `Result` slot of type `rv`).
+#[derive(Clone)]
+struct OnErr {
+    rv: Ty,
+    /// Where to keep the location of its throw.
+    loc: Option<Local>,
+    /// The array isn't built yet, so nothing handles the rejection: the promise type, and the
+    /// flag set once the child is a started promise that rejected (`reject_early`).
+    early: Option<(TyId, Local)>,
+}
+
 /// The children an inline `Promise.all` has started while its later elements, some of which
-/// await, are evaluated: each with its done flag and where its throw's location goes.
+/// await, are evaluated: each with its done flag.
 #[derive(Clone, Default)]
-pub(in crate::lower) struct Started(Vec<(Child, Local, Option<(Local, Ty)>)>);
+pub(in crate::lower) struct Started(Vec<(Child, Local, Option<OnErr>)>);
 
 impl FnLower<'_, '_> {
     /// Suspension `k`, if it is inside an element of an inline `Promise.all` (`joins`): its
@@ -98,8 +118,17 @@ impl FnLower<'_, '_> {
         self.switch_to(first);
         let outer = std::mem::replace(&mut self.cancelling, true);
         let cx = self.child_cx();
-        for (c, d, save) in started {
-            self.poll_unless_done(&c, d, &cx, &drop_child, save);
+        for (c, d, on_err) in started {
+            // One that rejected already waits for the join (or for the report).
+            let next = self.new_block();
+            if let Some((_, turned)) = on_err.as_ref().and_then(|o| o.early) {
+                let poll = self.new_block();
+                self.branch(Operand::Copy(Place::local(turned)), next, poll);
+                self.switch_to(poll);
+            }
+            self.poll_unless_done(&c, d, &cx, &drop_child, on_err);
+            self.goto(next);
+            self.switch_to(next);
         }
         self.cancelling = outer;
         let resume = std::mem::replace(&mut self.actx().cases[at].1, first);
@@ -152,7 +181,7 @@ impl FnLower<'_, '_> {
         // call's (read from a variable or a field) runs already, so it has nothing to start, and
         // a poll would adopt it (sched_node.velt `pollNode`) while a later element can still
         // share it: its holders only wait for it, so nobody would drive it any more.
-        let mut waits: Vec<bool> = vec![];
+        let mut waits: Vec<Wait> = vec![];
         // The elements' evaluation from the first child's first poll on is a synchronous run
         // under way, as a started promise's first run is: a child's `await` of a settled value
         // yields, so the later elements run before it goes on, as in Node (rt_abi_async.md
@@ -175,16 +204,12 @@ impl FnLower<'_, '_> {
                 raised = false;
             }
             let embed = err.is_none() && (!start || !later_throws);
-            // A call that can reject before the array is built (a later element awaits) is
-            // started as a stored promise is, in Node's sense: nothing handles its rejection
-            // until the join takes it, so one that comes before is reported (exit code 1).
             let call = matches!(e.kind, hir::ExprKind::Call { .. });
-            let started = start && call && err.is_some() && suspends[i + 1..].iter().any(|s| s.0);
-            let c = self.all_child(e, embed, started);
+            let before_await = start && call && suspends[i + 1..].iter().any(|s| s.0);
+            let c = self.all_child(e, embed);
             if self.dead() {
                 break;
             }
-            let call = call && !started;
             let d = self.temp(Ty::Bool);
             self.assign(Place::local(d), Rvalue::Use(Self::cbool(false)));
             let loc = match (&c, err, self.cx.locs.is_some()) {
@@ -195,6 +220,15 @@ impl FnLower<'_, '_> {
                 }
                 _ => None,
             };
+            // Before the array is built nothing handles a call's rejection: one that comes while a
+            // later element awaits is reported as a stored promise's.
+            let early = (before_await && err.is_some()).then(|| {
+                let turned = self.temp(Ty::Bool);
+                self.assign(Place::local(turned), Rvalue::Use(Self::cbool(false)));
+                let e = err.unwrap_or(elem);
+                (self.cx.intern(hir::TyKind::Promise(elem, e)), turned)
+            });
+            let on_err = self.on_err(loc, elem, err, early);
             if raise && call && !raised && self.raise_await_word(true) {
                 raised = true;
                 let lower: Awaited = Rc::new(|lw| {
@@ -210,27 +244,31 @@ impl FnLower<'_, '_> {
                 let own: Awaited = Rc::new(move |lw| {
                     lw.cancel_children(std::slice::from_ref(&one), &[od], elem, slot)
                 });
-                let save = loc.zip(err).map(|(l, e)| (l, self.result_of(elem, e)));
-                self.poll_unless_done(&c, d, &cx, &own, save);
+                self.poll_unless_done(&c, d, &cx, &own, on_err.clone());
             }
             let (one, od) = (c.clone(), d);
-            let abandon: Awaited = Rc::new(move |lw| lw.abandon_child(&one, od, elem, slot));
+            let abandon: Awaited = Rc::new(move |lw| match early {
+                Some((pty, _)) => lw.abandon_early(&one, od, pty, slot),
+                None => lw.abandon_child(&one, od, elem, slot),
+            });
             let (one, od) = (c.clone(), d);
             let cancel: Awaited = Rc::new(move |lw| {
                 lw.cancel_children(std::slice::from_ref(&one), &[od], elem, slot)
             });
-            let left = if started { cancel.clone() } else { abandon };
-            self.own_run(d, left, cancel);
-            if start && call && suspends[i + 1..].iter().any(|s| s.0) {
-                let save = loc.zip(err).map(|(l, e)| (l, self.result_of(elem, e)));
+            self.own_run(d, abandon, cancel);
+            if before_await {
                 if let Some(j) = self.joins.last_mut() {
-                    j.0.push((c.clone(), d, save));
+                    j.0.push((c.clone(), d, on_err));
                 }
             }
             children.push(c);
             done.push(d);
             locs.push(loc);
-            waits.push(start && !call);
+            waits.push(match early {
+                Some((_, turned)) => Wait::If(turned),
+                None if start && !call => Wait::Always,
+                None => Wait::Never,
+            });
         }
         self.joins.pop();
         for &d in &done {
@@ -253,10 +291,22 @@ impl FnLower<'_, '_> {
         // What a pad of a child's poll drops: what the cancel block does.
         let (cs, ds) = (children.clone(), done.clone());
         let drop_children: Awaited = Rc::new(move |lw| lw.cancel_children(&cs, &ds, elem, slot));
-        for (i, _) in waits.iter().enumerate().filter(|w| *w.1) {
+        for (i, w) in waits.iter().enumerate() {
+            let next = self.new_block();
+            match w {
+                Wait::Never => continue,
+                Wait::Always => {}
+                Wait::If(turned) => {
+                    let poll = self.new_block();
+                    self.branch(Operand::Copy(Place::local(*turned)), poll, next);
+                    self.switch_to(poll);
+                }
+            }
             let cx = self.child_cx();
-            let save = locs[i].zip(err).map(|(l, e)| (l, self.result_of(elem, e)));
-            self.poll_unless_done(&children[i], done[i], &cx, &drop_children, save);
+            let on_err = self.on_err(locs[i], elem, err, None);
+            self.poll_unless_done(&children[i], done[i], &cx, &drop_children, on_err);
+            self.goto(next);
+            self.switch_to(next);
         }
         let (k, resume) = self.suspension();
         // Every child had its first poll at its element: whether all are done is in their
@@ -281,8 +331,8 @@ impl FnLower<'_, '_> {
         let child_cx = self.child_cx();
         let mut all_done = Self::cbool(true);
         for (i, (c, &d)) in children.iter().zip(&done).enumerate() {
-            let save = locs[i].zip(err).map(|(l, e)| (l, self.result_of(elem, e)));
-            self.poll_unless_done(c, d, &child_cx, &drop_children, save);
+            let on_err = self.on_err(locs[i], elem, err, None);
+            self.poll_unless_done(c, d, &child_cx, &drop_children, on_err);
             if let (Some(e), Some(f)) = (err, first) {
                 let (check, next) = (self.new_block(), self.new_block());
                 self.branch(Operand::Copy(Place::local(f)), next, check);
@@ -459,8 +509,8 @@ impl FnLower<'_, '_> {
 
     /// Evaluate one element into its child: a direct call of a compiled async function becomes
     /// a state embedded in this one, made from its arguments, if `embed` allows one; anything
-    /// else a heap future, `started` (as a call kept as a value is) or not.
-    fn all_child(&mut self, e: &hir::Expr, embed: bool, started: bool) -> Child {
+    /// else a heap future.
+    fn all_child(&mut self, e: &hir::Expr, embed: bool) -> Child {
         if let hir::ExprKind::Call {
             callee: hir::Callee::Def(d, targs),
             args,
@@ -484,7 +534,7 @@ impl FnLower<'_, '_> {
                 };
             }
         }
-        let fut = self.take_promise_as(e, !started);
+        let fut = self.take_promise(e);
         let l = self.temp(Ty::Ptr);
         if !self.dead() {
             self.assign(Place::local(l), Rvalue::Use(fut));
@@ -504,6 +554,74 @@ impl FnLower<'_, '_> {
             }
             Child::Heap(_) => self.release_sibling(c, done, elem, slot),
         }
+    }
+
+    /// [`abandon_child`](Self::abandon_child) for a child of promise type `pty` that can reject
+    /// before the array is built: pending, it runs on as a promise nobody holds, whose rejection
+    /// is reported (a finished one fulfilled).
+    fn abandon_early(&mut self, c: &Child, done: Local, pty: TyId, slot: TyId) {
+        let Child::Heap(f) = c else {
+            crate::lower::ice("embedded child of a Promise.all that can reject")
+        };
+        let fp = Operand::Copy(Place::local(*f));
+        let (fin, pend, next) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(Operand::Copy(Place::local(done)), fin, pend);
+        self.switch_to(fin);
+        self.drop_child_result(c, slot, slot);
+        self.goto(next);
+        self.switch_to(pend);
+        let drop = self.unclaimed_drop_fn(pty);
+        self.call_rt(Rt::FutStartRejecting, vec![fp.clone(), drop], None);
+        self.goto(next);
+        self.switch_to(next);
+        self.fut_drop_call(vec![fp]);
+    }
+
+    /// Heap child `f` just ended with an `Err` (in its slot, of type `rv`) before the array is
+    /// built: it becomes a started promise of type `pty` that rejected with it, which the runtime
+    /// watches as any stored one: reported at the next microtask checkpoint unless the join has
+    /// taken it by then. `turned` says so; its `done` flag is clear again.
+    fn reject_early(&mut self, f: Local, rv: Ty, done: Local, (pty, turned): (TyId, Local)) {
+        let res = self.child_result(&Child::Heap(f), rv);
+        let own = self.copy_to_temp(Operand::Copy(res), rv);
+        self.fut_drop_call(vec![Operand::Copy(Place::local(f))]);
+        let (size, align) = self.cx.size_align(rv);
+        let poll = cfunc(self.cx.func(Work::SettledPoll));
+        let drop = self.unclaimed_drop_fn(pty);
+        let a = self.addr(Place::local(own));
+        let args = vec![
+            poll,
+            drop.clone(),
+            a,
+            cint(size as i128, Ty::U64),
+            cint(align as i128, Ty::U64),
+        ];
+        self.call_rt(Rt::FutBox, args, Some(Place::local(f)));
+        self.assign(Place::local(done), Rvalue::Use(Self::cbool(false)));
+        self.assign(Place::local(turned), Rvalue::Use(Self::cbool(true)));
+        let fp = Operand::Copy(Place::local(f));
+        self.call_rt(Rt::FutStartRejecting, vec![fp, drop], None);
+    }
+
+    /// `(state, cx) -> u32` of a boxed promise made settled: READY, the result is in place.
+    pub(in crate::lower) fn build_settled_poll(cx: &mut crate::lower::Cx<'_>) -> vir::Function {
+        let mut lw = FnLower::bare(cx, vec![]);
+        lw.new_local(Ty::Ptr, Some("state".into()));
+        lw.new_local(Ty::Ptr, Some("cx".into()));
+        lw.terminate(vir::Terminator::Return(cint(1, Ty::U32)));
+        lw.finish("_Gsettled_poll".into(), vec![Ty::Ptr, Ty::Ptr], Ty::U32)
+    }
+
+    /// What a poll does when it ends a child with an `Err`, if there is anything to do.
+    fn on_err(
+        &mut self,
+        loc: Option<Local>,
+        elem: TyId,
+        err: Option<TyId>,
+        early: Option<(TyId, Local)>,
+    ) -> Option<OnErr> {
+        let rv = self.result_of(elem, err?);
+        (loc.is_some() || early.is_some()).then_some(OnErr { rv, loc, early })
     }
 
     /// For each element, whether one after it may throw while it is evaluated.
@@ -581,15 +699,14 @@ impl FnLower<'_, '_> {
         self.addr(Place::local(copy))
     }
 
-    /// `save`: where to keep the location of the child's throw when this poll ends it with an
-    /// `Err` (its result type).
+    /// `on_err`: what to do when this poll ends the child with an `Err`.
     fn poll_unless_done(
         &mut self,
         c: &Child,
         done: Local,
         cx: &Operand,
         drop_children: &Awaited,
-        save: Option<(Local, Ty)>,
+        on_err: Option<OnErr>,
     ) {
         let (poll_bb, next) = (self.new_block(), self.new_block());
         self.branch(Operand::Copy(Place::local(done)), next, poll_bb);
@@ -609,7 +726,7 @@ impl FnLower<'_, '_> {
         });
         let ready = Rvalue::Binary(BinOp::Ne, Operand::Copy(Place::local(r)), cint(0, Ty::U32));
         self.assign(Place::local(done), ready);
-        if let Some((loc, rv)) = save {
+        if let Some(OnErr { rv, loc, early }) = on_err {
             let (check, save_bb) = (self.new_block(), self.new_block());
             self.branch(Operand::Copy(Place::local(done)), check, next);
             self.switch_to(check);
@@ -619,7 +736,12 @@ impl FnLower<'_, '_> {
                 self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, tag, cint(0, Ty::U8)));
             self.branch(is_err, save_bb, next);
             self.switch_to(save_bb);
-            self.call_rt(Rt::ThrowLoc, vec![], Some(Place::local(loc)));
+            if let Some(loc) = loc {
+                self.call_rt(Rt::ThrowLoc, vec![], Some(Place::local(loc)));
+            }
+            if let (Some(early), Child::Heap(f)) = (early, c) {
+                self.reject_early(*f, rv, done, early);
+            }
         }
         self.goto(next);
         self.switch_to(next);

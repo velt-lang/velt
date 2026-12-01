@@ -1,7 +1,7 @@
 // check: no leaks
 // An inline `Promise.all` whose first element awaits: the calls start once it has its value, in
-// order, as in Node, in the root and in another function (#4135). An `await` in a later element
-// is #4224. Node prints the same (the file with `main()` called).
+// order, as in Node, in the root and in another function (#4135). Node prints the same (the file
+// with `main()` called).
 async function f(n: number): Promise<number> {
   console.log("f start " + n);
   await Promise.resolve(0);
