@@ -308,10 +308,12 @@ impl FnCx<'_, '_> {
             .map(DefId)
             .filter(|&d| {
                 !held_by_std.contains(&d)
-                    && self
-                        .cx
-                        .adt(d)
-                        .is_some_and(|a| a.kind == AdtKind::Class && !is_internal(&a.name))
+                    && self.cx.adt(d).is_some_and(|a| {
+                        // A `declare c type` is never an object (#4125).
+                        a.kind == AdtKind::Class
+                            && !is_internal(&a.name)
+                            && !a.decl.is_some_and(|t| t.c_type)
+                    })
             })
             .collect::<Vec<_>>()
             .into_iter()
