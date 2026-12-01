@@ -10,6 +10,7 @@ import {
   anyPromise,
   anyToPrimitive,
   share,
+  stdUsed,
 } from "velt/lang/intrinsics";
 import { anyBigAdd, anyBigCompare, anyBigLooseEq, anyBigNumber, TO_NUMBER } from "./any_bigint";
 import { anyJoin, anyOwnFn, anyPrimText, anyText } from "./any_text";
@@ -82,7 +83,9 @@ function anyApplyOther(f: any, list: any): any {
  * to `anyPrimitivePlain`.
  */
 export function anyPrimitive(v: any, hint: string, at: string): any {
-  if (v instanceof Date) {
+  // Only a program that makes a `Date` (its constructor notes the use) can hold one: this block
+  // is compiled, and live, only there, so `Date`'s zone names stay out of the others (#4204).
+  if (stdUsed("Date") && v instanceof Date) {
     if (hint === "number") {
       return (v as Date).getTime();
     }

@@ -64,6 +64,11 @@ pub(super) enum Work {
     ArrayTooLong,
     /// `()`: the panic of a `Shared<T>` reference count past `isize::MAX` (glue/rc.rs).
     RcOverflow,
+    /// `(arr: ptr, v: elem)`: push `v` onto the array of type `TyId` at `arr`, the write at an
+    /// array's length (`xs[xs.length] = v`, #1526). Out of line and `rare`, so a loop that
+    /// stores elements keeps one compare and one call on the path that appends, not the push's
+    /// capacity test, growth and stores (place.rs `assign_at_length`).
+    ArrayAppend(TyId),
     /// `(block: ptr)`: the call of the function in the first word of `block`, the owner of an
     /// array's buffer (`addressArrayOwned`, lower/array), never inlined: the array drops that
     /// call it don't call through a pointer themselves (a release build's std cache keeps such

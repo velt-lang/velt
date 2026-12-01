@@ -13,8 +13,11 @@ go through [SECURITY.md](SECURITY.md), not public issues.
 ## Building
 
 You need Rust (stable) and a system linker: the Visual Studio Build Tools ("Desktop development
-with C++") on Windows, `build-essential` on Linux, the Xcode command line tools on macOS. clang
-16 or newer enables the LLVM backend and the release-mode tests. Programs built in a checkout
+with C++") on Windows, `build-essential` on Linux, the Xcode command line tools on macOS. Release
+builds compile with a clang of the pinned zig's LLVM version (22.1.8): a system one of exactly that
+version, else the pinned zig's, downloaded on first use (`$VELT_ZIG` names one); a system clang 16
+or newer is the fallback, and what the LLVM backend's in-process
+tests use, so install one too for the release-mode tests. Programs built in a checkout
 link with the system linker; to try the bundled linker released toolchains use, see
 [Linking](docs/internals/linking.md).
 

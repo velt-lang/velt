@@ -116,26 +116,27 @@ describe("unitToByte and byteToUnit", () => {
     expect(wrong).toEqual([]);
   });
 
-  it("agree with the runtime filling the same tables", () => {
+  it("agree through charCodeAt and unitToByte filling the same tables", () => {
     const s = built("é日😀a", 120);
     const units = strLen(s) as i64;
-    // The runtime's translation (charCodeAt of a non-ASCII string) and this one, interleaved.
+    // `charCodeAt` of a non-ASCII string (std's `charCodeAtWide`) and this module's translation,
+    // interleaved, each extending the table the other built.
     for (let i: i64 = 0; i < units; i += 61) {
       expect(s.charCodeAt(i) >= 0).toBe(true);
       expect(check(s, 2)).toEqual([]);
     }
   });
 
-  it("agree with the runtime filling one string's tables from other threads", async () => {
+  it("agree filling one string's tables from other threads", async () => {
     // Each round a fresh string, whose table the tasks build and extend at once: two through
-    // the runtime (`charCodeAt`), two through this module, on the workers' threads.
+    // `charCodeAt`, two through this module's translation, on the workers' threads.
     for (let round = 0; round < 12; round++) {
       const s = built("é日😀a", 400 + round);
       const codes = expectedCodes(s);
       const tasks = [
-        spawn(runtimeSide(s, 0, codes)),
+        spawn(charCodeSide(s, 0, codes)),
         spawn(veltSide(s, 2)),
-        spawn(runtimeSide(s, 5, codes)),
+        spawn(charCodeSide(s, 5, codes)),
         spawn(veltSide(s, 3)),
       ];
       for (const t of tasks) {
@@ -144,9 +145,9 @@ describe("unitToByte and byteToUnit", () => {
     }
   });
 
-  it("extend a table both sides built as the string grows (copies and chains)", () => {
-    // A string translated after each append: its table, built by one side, is extended in place
-    // or replaced by a copy chaining the old one by the other.
+  it("extend a table as the string grows (copies and chains)", () => {
+    // A string translated after each append, through `unitToByte` and `charCodeAt` in turn: its
+    // table is extended in place or replaced by a copy chaining the old one.
     let s = built("é日😀a", 20);
     for (let round: i64 = 0; round < 40; round++) {
       const last = strLen(s) - 1;
@@ -184,10 +185,11 @@ describe("unitToByte and byteToUnit", () => {
     },
   );
 
-  it("build one string's table from both sides at once, on many strings", async () => {
+  it("build one string's table from many threads at once, on many strings", async () => {
     // Each round, up to four tasks, each pinned to a worker of its own, meet at a barrier (each
     // spins until all have arrived), then translate far units of a fresh string at once, half
-    // through the runtime and half through this module: the builds race, and copies lose the swap.
+    // through `charCodeAt` and half through `unitToByte`: the builds race, and copies lose the
+    // swap.
     const racers = workerCount() < 4 ? (workerCount() as u64) : 4;
     for (let round = 0; round < 200; round++) {
       const s = built("é日😀a", 300 + round);
@@ -217,15 +219,15 @@ function expectedCodes(s: string): i64[] {
   return out;
 }
 
-/** The runtime's translation of every `step`-th unit of `s` (stepping on from `from`), against
- * `codes`: the mismatches. */
-async function runtimeSide(s: string, from: i64, codes: i64[]): Promise<string[]> {
+/** `charCodeAt` of every `step`-th unit of `s` (stepping on from `from`), against `codes`: the
+ * mismatches. */
+async function charCodeSide(s: string, from: i64, codes: i64[]): Promise<string[]> {
   const out: string[] = [];
   const units = strLen(s) as i64;
   for (let k: i64 = 0; k < units; k++) {
     const i = (from + k * 131) % units;
     if (s.charCodeAt(i) != codes[i as usize]) {
-      out.push(`runtime: unit ${i}`);
+      out.push(`charCodeAt: unit ${i}`);
     }
   }
   return out;
@@ -237,8 +239,8 @@ async function veltSide(s: string, order: i64): Promise<string[]> {
 }
 
 /** Waits at the barrier `arrived` until all `racers` are there (at most 20 ms: a worker may be
- * busy elsewhere), then translates unit `u` of `s` through the runtime (`side` 0, its
- * `charCodeAt`) or this module (1): the mismatch, or "". */
+ * busy elsewhere), then translates unit `u` of `s` through `charCodeAt` (`side` 0) or this
+ * module's `unitToByte` (1): the mismatch, or "". */
 async function racer(
   s: string,
   arrived: shared<Atomic<u64>>,
@@ -250,7 +252,7 @@ async function racer(
   const until = performance.now() + 20;
   while (arrived.load() < racers && performance.now() < until) {}
   if (side == 0) {
-    return s.charCodeAt(u as i64) >= 0 ? "" : `runtime: unit ${u}`;
+    return s.charCodeAt(u as i64) >= 0 ? "" : `charCodeAt: unit ${u}`;
   }
   return unitToByte(s, u) == plain(s, u) ? "" : `velt: unit ${u}`;
 }

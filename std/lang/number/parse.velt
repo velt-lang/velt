@@ -70,7 +70,7 @@ function decimal(s: string, start: usize, n: usize): Decimal {
       break;
     }
     any = true;
-    if (w != 0 || d != 0) {
+    if ((w | (d as u64)) != 0) {
       digits++;
       if (digits <= 19) {
         w = w * 10 + (d as u64);
@@ -88,7 +88,7 @@ function decimal(s: string, start: usize, n: usize): Decimal {
         break;
       }
       any = true;
-      if (w != 0 || d != 0) {
+      if ((w | (d as u64)) != 0) {
         digits++;
         if (digits <= 19) {
           w = w * 10 + (d as u64);

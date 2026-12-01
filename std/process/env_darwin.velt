@@ -50,5 +50,5 @@ export function removeEnv(name: string) {
 
 /** Every variable as `[name, value, …]`, in the table's order. */
 export function envPairs(): string[] {
-  return withoutHidden(posix.envPairs(table), false);
+  return withoutHidden(posix.envPairs(table, 8), false);
 }
