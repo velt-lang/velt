@@ -10,7 +10,6 @@ use crate::vir::Ty;
 pub(super) enum Rt {
     StrConcat,
     StrAppend,
-    StrFromBool,
     StrClone,
     StrDrop,
     /// `charCodeAt` on a non-ASCII string (ASCII is read inline).
@@ -132,7 +131,6 @@ impl Rt {
         match self {
             Rt::StrConcat => ("velt_rt_str_concat", vec![Ptr, Ptr, Ptr], Unit, false),
             Rt::StrAppend => ("velt_rt_str_append", vec![Ptr, Ptr], Unit, false),
-            Rt::StrFromBool => ("velt_rt_str_from_bool", vec![Bool, Ptr], Unit, false),
             Rt::StrClone => ("velt_rt_str_clone", vec![Ptr, Ptr], Unit, false),
             Rt::StrDrop => ("velt_rt_str_drop", vec![Ptr], Unit, false),
             Rt::WriteStr => ("velt_rt_write_str", vec![U32, Ptr], Unit, false),

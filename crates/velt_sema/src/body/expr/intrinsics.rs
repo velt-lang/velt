@@ -144,6 +144,8 @@ impl FnCx<'_, '_> {
     /// or 1). Anything else (a string, an object, a pointer-like type to come) is an error here,
     /// not an ICE in lowering. A type parameter of a generic std function passes: sema checks the
     /// body once, and lowering checks each instance (an element that owns something is an ICE).
+    /// `arrayReadAddress` takes an array of strings too, whose values are only read in place
+    /// (std/lang/string/join.velt).
     fn bytes_elem_check(&mut self, i: Intrinsic, t: TyId, span: Span) {
         let ty = &self.cx.ty;
         if ty.is_bottom(t)
@@ -151,6 +153,7 @@ impl FnCx<'_, '_> {
             || ty.is_numeric(t)
             || ty.is_storage_float(t)
             || matches!(ty.kind(t), TyKind::Bool)
+            || (i == Intrinsic::ArrayReadAddress && matches!(ty.kind(t), TyKind::Str))
         {
             return;
         }

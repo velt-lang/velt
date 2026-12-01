@@ -1,17 +1,25 @@
-// Prelude: `join` on arrays of strings, numbers and `bool` (array.velt has the generic one): the
-// runtime joins strings; the other element types are converted as JS converts them.
+// Prelude: `join` on arrays of strings, numbers and `bool` (array.velt has the generic one):
+// std/lang/string/join.velt joins strings; the other element types are converted as JS converts
+// them.
 
 // Doc comments adapted from TypeScript's lib.*.d.ts (Apache-2.0, © Microsoft); see NOTICE.
 
-declare function velt_rt_str_join(parts: string[], sep: string): string;
+import { arrayReadAddress, hookCall } from "velt/lang/intrinsics";
 
 extend Array<string> {
   /**
-   * Joins with `sep`: the runtime sums the lengths, then copies every piece once into a string
-   * of exactly that size.
+   * Joins with `sep`: the lengths are summed, then every piece is copied once into a string of
+   * exactly that size. No part is the empty string, one part that string.
    */
   join(sep: string = ","): string {
-    return velt_rt_str_join(this, sep);
+    const n = this.length;
+    if (n < 2) {
+      return n == 0 ? "" : this[0];
+    }
+    // The elements are read in place by their address (std/lang/string/join.velt), as long as
+    // `this` is borrowed here: an array does not cross into the hook's prebuilt object.
+    const parts = unsafe { arrayReadAddress(this) };
+    return hookCall("string_join", parts, n, sep);
   }
 }
 
