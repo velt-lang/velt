@@ -13,20 +13,23 @@
 //!   running (JS), which an embedded state can't. Until the last element is evaluated, the
 //!   scope owns the children started so far.
 //!   A promise that is not a call's (read from a variable or a field) runs already: its first
-//!   poll comes after the last element, since a later element may still share it. A call that
-//!   ends with an error while a later element awaits becomes a started promise that rejected
-//!   (`reject_early`): the array isn't built, so nothing handles it, and it is reported at the
-//!   next microtask checkpoint as a stored one is, as in Node.
+//!   poll comes after the last element, since a later element may still share it. So does, before
+//!   an element that awaits, anything but a call of an async function: a share, or what a method
+//!   returns, may be a promise others hold, so it is taken as a stored one. A call that ends with
+//!   an error while a later element awaits becomes a started promise that rejected
+//!   (all_early.rs): the array isn't built, so nothing handles it, and it is reported at the next
+//!   microtask checkpoint as a stored one is, as in Node.
 //! - The elements' evaluation, the children's first runs among it, is a synchronous run under
 //!   way, as a started promise's first run is: when a child is a call of the program's async
-//!   function, the task's await word is raised once around it (rt_abi_async.md "Awaiting"), so
+//!   function, the task's await word is raised around it (rt_abi_async.md "Awaiting"), so
 //!   a child's `await` of a settled value takes its step and the later elements run before it
 //!   goes on (#4159, #3689). The scope lowers it again on every way out (a later element's
 //!   throw, an unwind). Leaves (`sleep(0)`), promises made before and std's async functions run
 //!   no `await` of the program's in their first polls: no raise for them. It is raised right
 //!   before a child's first poll and lowered before an element that awaits and after the last:
-//!   the raise ends inside the poll that made it. On Windows x64 calls get no cleanup pads: a panic in a child's first run that a `catchPanic` further up the task catches
-//!   leaves the word raised on that task, which costs steps but keeps Node's order.
+//!   the raise ends inside the poll that made it. On Windows x64 calls get no cleanup pads: a
+//!   panic in a child's first run that a `catchPanic` further up the task catches leaves the word
+//!   raised on that task, which costs steps but keeps Node's order.
 //! - The join decides right after the elements, from the children's done flags: a child woken
 //!   by a later element has woken the task, which polls it at the resume, so none is polled
 //!   twice in a row.
