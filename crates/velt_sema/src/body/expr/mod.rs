@@ -275,6 +275,7 @@ mod union_view;
 mod union_write;
 mod unique_symbol_eq;
 pub(crate) mod virtual_defaults;
+mod void_join;
 mod widen_fresh;
 pub(crate) mod widening_consts;
 mod written_order;
@@ -336,6 +337,8 @@ impl FnCx<'_, '_> {
         let h = self.collapse_dynamic_option(h);
         // A generic union holding `null` / `undefined` through a member, in its written form.
         let h = self.flatten_hidden_nothings(h);
+        // A function joined with one that gives nothing (`void_join`).
+        let h = self.dropped_result(e, h);
         // The operand of a reflective operation sees a class instance brand's class.
         let h = match !self.instance_args.is_empty() && self.instance_args.contains(&e.id) {
             true => self.unbrand_instance(h),

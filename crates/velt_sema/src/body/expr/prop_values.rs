@@ -84,7 +84,11 @@ impl FnCx<'_, '_> {
         }
         let h = match value {
             Some(v) => self.expr(v, exp, Want::Move),
-            None => self.ident_expr(name, exp, Want::Move),
+            None => {
+                let h = self.ident_expr(name, exp, Want::Move);
+                let e = super::callback::synth(ast::ExprKind::Ident(name.clone()), name.span);
+                self.dropped_result(&e, h)
+            }
         };
         // A function not written here, stored as the property (`literal_this.rs`).
         self.stored_value(name, value, &h);

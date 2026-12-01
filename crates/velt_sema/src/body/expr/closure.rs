@@ -223,8 +223,11 @@ impl FnCx<'_, '_> {
             .map(|ps| ps.len())
             .filter(|&n| n < params.len() && params[n..].iter().all(|p| p.default.is_some()))
             .unwrap_or(params.len());
+        let infer = self.infer_result.take_if(|s| *s == e.span).is_some();
         let ret_ty = match ret {
             Some(t) => Some(self.closure_ret_annotation(t, is_async)),
+            None if infer => None,
+            None if self.dropped_results.contains(&e.span) => Some(self.cx.ty.unit),
             None => exp_ret
                 .map(|r| {
                     if is_async {
@@ -521,7 +524,7 @@ impl FnCx<'_, '_> {
             }
             ast::ArrowBody::Block(b) => {
                 let mut stmts = vec![];
-                self.stmts_into(&b.stmts, &mut stmts);
+                self.fn_body_stmts(b, &mut stmts);
                 let mut block = hir::Block {
                     stmts,
                     value: None,

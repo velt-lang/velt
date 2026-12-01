@@ -22,6 +22,9 @@ impl FnCx<'_, '_> {
         let (when_true, when_false) = self.narrowing(cond);
         let c = self.cond(cond);
         let exp = exp.or_else(|| self.nothings_conditional_ty(then, els));
+        if exp.is_none() {
+            self.mark_void_siblings(&[then, els]);
+        }
         let outer = exp;
         let branch = |s: &mut Self,
                       e: &ast::Expr,
@@ -277,7 +280,7 @@ impl FnCx<'_, '_> {
                 Some(_) => {}
             }
         }
-        Some(first.ty)
+        Some(self.sibling_hint(first.ty, second))
     }
 
     /// Common type of two branches (coercing one to the other, or both to `exp`), else their
@@ -326,9 +329,14 @@ impl FnCx<'_, '_> {
             return (t, f, e);
         }
         let unit = self.cx.ty.unit;
-        if tt == unit || ft == unit {
+        let length = |s: &Self, h: &hir::Expr| h.ty == unit || s.is_push_length(h);
+        if (tt == unit || ft == unit) && !(length(self, &t) && length(self, &f)) {
             self.report_mismatch(tt, &f);
             return (t, f, tt);
+        }
+        if tt == unit || ft == unit {
+            // `c ? xs.push(x) : log(x)`: TypeScript's `number | void`, whose value says nothing.
+            return (self.dropped_value(t), self.dropped_value(f), unit);
         }
         let span = t.span.to(f.span);
         self.union_join(t, f, span)

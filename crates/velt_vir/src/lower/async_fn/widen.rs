@@ -30,7 +30,11 @@ impl Cx<'_> {
             return a;
         }
         let slot = self.promise_slot(to);
-        let st = self.ty(slot);
+        // `void`: a field of no size can't be part of it.
+        let st = match self.ty(slot) {
+            Ty::Unit => Ty::U8,
+            t => t,
+        };
         let a = self.new_agg("promise widen".into(), &[st, Ty::Ptr, Ty::U8]);
         self.lay.widen_boxes.insert(to, a);
         a
@@ -214,6 +218,17 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let TyKind::Result(t, e2) = self.cx.kind(to_slot) else {
             // A `Promise<never>` (no value, no error) as a `Promise<U>`: nothing ever arrives,
             // so the slot (a `U`) gets a zero value (#3644).
+            let TyKind::Promise(t1, _) = self.cx.kind(from) else {
+                ice("widened value that is no promise");
+            };
+            if matches!(self.cx.kind(to_slot), TyKind::Unit) {
+                // A `Promise<T>` as a `Promise<void>`: the value is dropped.
+                let vt1 = self.cx.ty(t1);
+                if vt1 != Ty::Unit && !matches!(self.cx.kind(t1), TyKind::Never) {
+                    self.drop_glue(proj(src, Proj::Deref(vt1)), t1);
+                }
+                return;
+            }
             let never = matches!(self.cx.kind(from), TyKind::Promise(v, _) if matches!(self.cx.kind(v), TyKind::Never));
             if !never {
                 ice("widened promise without an error type");
@@ -292,6 +307,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let zero = self.zero_value(vt);
             self.assign(dst.clone(), Rvalue::Use(zero));
             return;
+        }
+        if matches!(self.cx.kind(t), TyKind::Unit) && t1 != t {
+            // A `Promise<T, E>` as a `Promise<void, E>`: the value is dropped.
+            let vt1 = self.cx.ty(t1);
+            let held = self.operand_place(v, vt1);
+            return self.drop_glue(held, t1);
         }
         if t1 == t {
             if self.cx.ty(t) != Ty::Unit {

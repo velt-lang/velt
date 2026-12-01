@@ -104,6 +104,19 @@ function main(): void {
   y === undefined && (y = "never");
   console.log(y.length);
 
+  // `??`.
+  const m: string | undefined = n > 100 ? "m" : undefined;
+  m ?? console.log("nullish");
+  m ?? log.push("pushed");
+  log[0] ?? console.log("never");
+  r.next?.next ?? (m ?? console.log("inner"));
+  const dyn: any = null;
+  dyn ?? console.log("any");
+  let found: Res | null = r.size() > 9 ? r : null;
+  found ?? (found = new Res("c"));
+  found.close();
+  console.log(log);
+
   // Evaluated once, in order.
   const seen: string[] = [];
   const t = (k: string, v: boolean): boolean => {
@@ -136,12 +149,19 @@ function main(): void {
   each((x) => {
     return x > 0 ? console.log("returned") : undefined;
   });
-  for (let i = 0; i < 3; i == 1 ? (i += 2) : i++) console.log("i", i);
+  for (let i = 0; i < 3; i == 1 ? (i += 2) : i++) {
+    console.log("i", i);
+  }
   for (let i = 0; i < 2; i++, i == 1 && console.log("update")) {}
   void (n && console.log("void"));
-  if (n) n > 1 && console.log("if");
-  else n || console.log("else");
-  for (const k of seen) k === "16" || k === "13" ? console.log("k", k) : 0;
+  if (n) {
+    n > 1 && console.log("if");
+  } else {
+    n || console.log("else");
+  }
+  for (const k of seen) {
+    k === "16" || k === "13" ? console.log("k", k) : 0;
+  }
 
   // Branches that end the function.
   console.log(pick(true));

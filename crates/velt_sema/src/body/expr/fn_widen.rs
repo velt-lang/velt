@@ -361,7 +361,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Does `arg` name a module-level value that is no function declaration (a `const`)?
-    fn names_module_constant(&mut self, arg: &ast::Expr) -> bool {
+    pub(super) fn names_module_constant(&mut self, arg: &ast::Expr) -> bool {
         let ast::ExprKind::Ident(id) = &arg.kind else {
             return false;
         };

@@ -48,7 +48,7 @@ impl FnCx<'_, '_> {
             return self.tuple_lit(elems, &ts, exp.expect("ICE: tuple"), span);
         }
         let raw_elem = exp.and_then(|t| self.literal_elem(t, elems));
-        let exp_elem = raw_elem.filter(|t| !self.cx.ty.has_error(*t));
+        let exp_elem = self.known_elem(raw_elem, elems);
         // A tuple element type that is only partly known (`[K, V][]` while inferring `K` and
         // `V`) still says the elements are tuples: the first one is checked against it.
         let tuple_shape = raw_elem.filter(|t| matches!(self.cx.ty.kind(*t), TyKind::Tuple(_)));
@@ -77,7 +77,7 @@ impl FnCx<'_, '_> {
                 let first = first_typed_elem(elems);
                 let h = self.expr(&elems[first], first_hint, Want::Move);
                 // `[c.kind, "x"]` is a `string[]`: literal types widen for inference.
-                let t = self.cx.widened(h.ty);
+                let t = self.first_elem_ty(elems, first, h.ty);
                 out[first] = Some(h);
                 // `[1, null]` is a `(number | null)[]`.
                 self.with_literal_nothings(elems, t)

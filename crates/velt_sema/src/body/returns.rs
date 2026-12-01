@@ -49,6 +49,8 @@ struct Value {
     /// Widened type of the returned value (`"a"` → `string`).
     ty: TyId,
     span: Span,
+    /// The new length of an array (`return xs.push(x)`).
+    length: bool,
 }
 
 /// Has inferring result types used up its stack budget (`Ctx::stack_budget`)? Each body checked
@@ -419,7 +421,8 @@ impl FnCx<'_, '_> {
                     .map(|v| v.ty)
                     .find(|t| *t != never)
             })
-            .flatten();
+            .flatten()
+            .map(|t| self.sibling_hint(t, e));
         let outer = std::mem::replace(&mut self.cx.rec.in_return, true);
         let h = self.expr(e, hint, Want::Move);
         self.cx.rec.in_return = outer;
@@ -443,9 +446,11 @@ impl FnCx<'_, '_> {
             true => self.coerce(h, wide),
             false => h,
         };
+        let length = self.is_push_length(&h);
         self.f.returns.values.push(Value {
             ty: wide,
             span: h.span,
+            length,
         });
         Some(h)
     }
@@ -537,6 +542,12 @@ impl FnCx<'_, '_> {
             if tys.len() == 1 && r.nulls.is_empty() {
                 return unit;
             }
+            let dropped = |v: &Value| v.length || v.ty == unit || v.ty == never;
+            if r.nulls.is_empty() && r.values.iter().all(dropped) {
+                // `return xs.push(x)` beside `return log(x)`: TypeScript's `number | void`,
+                // whose value says nothing.
+                return unit;
+            }
             tys.retain(|t| *t != unit);
             // Reported once; the result is unknown, so nothing else is reported about it.
             self.void_returns(r, &tys);
@@ -587,6 +598,10 @@ impl FnCx<'_, '_> {
             return self.converts(t, p);
         }
         if to == self.cx.ty.f64 && self.exact_in_number(t) {
+            return true;
+        }
+        // A function giving a value where one giving `void` is returned too.
+        if self.void_fn(t) == Some(to) {
             return true;
         }
         if to == self.cx.ty.str_ && self.is_string_enum(t) {
@@ -677,7 +692,10 @@ impl VisitMut for CoerceReturns<'_, '_, '_> {
         if e.ty != self.to {
             let placeholder = self.fcx.mk(H::Lit(hir::Lit::Unit), self.to, e.span);
             let h = std::mem::replace(e, placeholder);
-            *e = self.fcx.coerce(h, self.to);
+            *e = match self.to == self.fcx.cx.ty.unit {
+                true => self.fcx.dropped_value(h),
+                false => self.fcx.coerce(h, self.to),
+            };
         }
     }
 }

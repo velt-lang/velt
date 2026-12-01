@@ -19,6 +19,7 @@ function inferred(xs: string[], x: string) {
 }
 
 let made = 0;
+
 function make(): number[] {
   made++;
   return [1, 2];
@@ -57,13 +58,21 @@ function main() {
   last = a.push(5);
   last += a.push(6);
   console.log(last, `${a.push(7)}`, typeof a.push(8), -a.push(9));
-  if (a.push(10) > 9) console.log("ten", a[a.push(11) - 1]);
+  if (a.push(10) > 9) {
+    console.log("ten", a[a.push(11) - 1]);
+  }
   const pair: [number, number] = [a.push(12), a.push(13)];
   console.log(pair, { n: a.push(14) });
 
   // No item, several, spread.
   const b = ["a"];
-  console.log(b.push(), b.push("b", "c"), b.push(...b), b.push(...["x"], "y", ...[]), b.push(...b, "z"));
+  console.log(
+    b.push(),
+    b.push("b", "c"),
+    b.push(...b),
+    b.push(...["x"], "y", ...[]),
+    b.push(...b, "z"),
+  );
   console.log(b.length, b.join(""));
 
   // Elements that own something, and nested receivers.
@@ -73,7 +82,12 @@ function main() {
   console.log(keep && root.children.push({ name: "d", children: [] }));
   const grid: number[][] = [[], [1]];
   console.log(grid[1].push(2), grid.push([3]), grid[grid.push([]) - 1].push(9), grid);
-  console.log(grow([1, 2], 3), grow(["a"], "b"), grow<string | number>(["a"], 2), inferred(b, "q") + 1);
+  console.log(
+    grow([1, 2], 3),
+    grow(["a"], "b"),
+    grow<string | number>(["a"], 2),
+    inferred(b, "q") + 1,
+  );
 
   // A receiver that is a call's result, evaluated once.
   console.log(make().push(3), make().push(3, 4, 5), made);
@@ -93,7 +107,13 @@ function main() {
   // Optional chains.
   const maybe: number[] | undefined = a.length > 0 ? [1] : undefined;
   const none: number[] | undefined = a.length > 100 ? [1] : undefined;
-  console.log(maybe?.push(2), none?.push(2), maybe!.push(3), maybe?.push(4, 5) ?? -1, none?.push(...a) ?? -1);
+  console.log(
+    maybe?.push(2),
+    none?.push(2),
+    maybe!.push(3),
+    maybe?.push(4, 5) ?? -1,
+    none?.push(...a) ?? -1,
+  );
   const m = new Map<string, string[]>([["k", []]]);
   console.log(m.get("k")?.push("v"), m.get("z")?.push("v"), m);
   const o: { list?: number[] } = {};
@@ -146,7 +166,13 @@ function main() {
   console.log(nums.push(true), anys.push(null), anys.length);
 
   // `unshift`.
-  console.log(a.unshift(0) + 0.5, b.unshift("x", "y"), b.unshift(), u.unshift("z"), make().unshift(...[7, 8]) / 8);
+  console.log(
+    a.unshift(0) + 0.5,
+    b.unshift("x", "y"),
+    b.unshift(),
+    u.unshift("z"),
+    make().unshift(...[7, 8]) / 8,
+  );
   const w = a.unshift(1) > 2 && b.unshift("w");
   console.log(w);
 }
