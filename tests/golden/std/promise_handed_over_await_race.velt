@@ -1,0 +1,50 @@
+// check: no leaks
+// check: also with VELT_SCHED_RELEASE_PAUSE=20000
+// A promise handed to a task whose root awaits it for good, when that first await lands just as
+// the last run of the promise ends on its own task (#4108, #4148 review): the run's end leaves
+// the word to `awayIdle`'s swap for any handed-over promise (sched_join_dead.velt `ranKid`), and
+// the await reads the count again after it stored its waker (sched_node_await.velt
+// `awaitNode`), so one of the two takes the waker back and both tasks are freed. The second run
+// holds the run's end open until the other task's waker is in the word
+// (`VELT_SCHED_RELEASE_PAUSE`), and each receiver is busy for a different time first.
+function never(): Promise<number> {
+  return new Promise<number>((_res) => {});
+}
+
+async function later(): Promise<number> {
+  await sleep(1);
+  return await never();
+}
+
+async function one(p: Promise<number>): Promise<number> {
+  return await p;
+}
+
+let x = 0;
+
+async function busyOne(p: Promise<number>, i: number): Promise<number> {
+  let s = 0;
+  for (let j = 0; j < i * 20000; j++) {
+    s += j;
+  }
+  x += s > 0 ? 1 : 0;
+  return await p;
+}
+
+async function a(i: number): Promise<number> {
+  const p = one(later());
+  void spawn(busyOne(p, i));
+  return await never();
+}
+
+async function main(): Promise<void> {
+  for (let i = 0; i < 100; i++) {
+    void spawn(a(i));
+  }
+  await sleep(300);
+  console.log("done");
+}
+
+await main();
+// timing: the receivers' work and main's sleep spread the first awaits across the end of the
+// promises' last runs, which is what is tested; main waits until every task got as far as it can.
