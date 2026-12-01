@@ -41,7 +41,7 @@ impl Cx<'_> {
     }
 
     /// Does the program convert an interface value to another instance of its interface?
-    fn has_adapters(&mut self) -> bool {
+    pub(super) fn has_adapters(&mut self) -> bool {
         if let Some(b) = self.lay.adapters {
             return b;
         }

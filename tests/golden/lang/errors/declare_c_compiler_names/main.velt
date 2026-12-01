@@ -1,0 +1,8 @@
+// A package's `declare c` function named as one of the compiler's own operations (SIMD,
+// atomics, field arithmetic, thread-local values, the math operations, WebAssembly's
+// instructions) is refused where it is declared, never handed to the compiler as that operation.
+import { show } from "clib";
+
+function main() {
+  show();
+}

@@ -635,7 +635,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     };
     fcx.reused_assign_targets(&mut block);
     if f.kind == FnKind::Ctor {
-        fcx.check_ctor(&f, &block);
+        fcx.check_ctor(def, &f, &block);
     }
     let frame_ret = match frame_ret {
         Some(r) => r,
@@ -648,6 +648,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
         fcx.hand_back_returns(&mut block);
     }
     fcx.wrap_adopted(&mut block);
+    super::stored_all::inline_stored_joins(fcx.cx, f.is_async, &mut block);
     fcx.rec_frame_scopes();
     fcx.finish_using_shares();
     fcx.note_refused_facts(diags_before);
@@ -656,8 +657,8 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     cx.literal_found.insert(def, found);
     let info = cx.fn_info_mut(def);
     info.local_kinds = frame.kinds;
-    info.throw_srcs = frame.uncaught;
     info.soft_moves = frame.soft_moves;
+    super::expr::set_throw_srcs(cx, def, frame.uncaught);
     hir::FnDef {
         name: f.name.clone(),
         generics: f.generics.len() as u32,

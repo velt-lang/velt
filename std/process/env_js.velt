@@ -1,0 +1,76 @@
+// velt/process (internal): the environment's variables under a JS host (`#env-sys`' default
+// variant, std/imports.velt), which passes none: the glue's `velt:env` table (velt_web.mjs
+// `envHost`), empty at the start, holds what the program sets, in the order first set, as
+// `process.env` keeps it. Not a table of this module's: the executor's workers read variables,
+// and their code uses no module state. velt passes no arguments in a variable there, so velt's
+// two (env_hidden.velt) are the program's own.
+
+import { hiddenVar, ownVar, withoutHidden } from "./env_hidden";
+import { strByteAt, strByteLen } from "velt/lang/intrinsics";
+
+declare host("velt:env") function has(name: string): bool;
+declare host("velt:env") function get(name: string): string;
+declare host("velt:env") function set(name: string, value: string): void;
+declare host("velt:env") function remove(name: string): void;
+/** Takes a copy of the variables, `[name, value, …]`, for `entry`; their number of strings. */
+declare host("velt:env") function snapshot(): u32;
+/** String `i` of the last `snapshot`. */
+declare host("velt:env") function entry(i: u32): string;
+
+/** The variable `name`, or undefined when it isn't set or is one velt passes (env_hidden.velt). */
+export function getEnv(name: string): string | undefined {
+  return hiddenVar(name, false) ? undefined : getEnvRaw(name);
+}
+
+/** The variable `name` as it is, the hidden ones included. */
+export function getEnvRaw(name: string): string | undefined {
+  return has(name) ? get(name) : undefined;
+}
+
+/** `VELT_ARGV` or `VELT_SCRIPT`: never passed under a JS host. */
+export function passedVar(argv: bool): string | undefined {
+  return undefined;
+}
+
+/**
+ * Sets the variable `name`; one with "=" or a NUL in its name, or a NUL in its value, isn't, as
+ * the C library's `setenv` and Win32 refuse them.
+ */
+export function setEnv(name: string, value: string) {
+  if (strByteLen(name) == 0 || hasByte(name, 61, true) || hasByte(value, 0, false)) {
+    return;
+  }
+  set(name, value);
+  ownVar(name, false);
+}
+
+/** Removes the variable `name`. */
+export function removeEnv(name: string) {
+  remove(name);
+  ownVar(name, false);
+}
+
+/**
+ * Whether `s` has the byte `b` (an ASCII character, so one of its UTF-8 bytes only where it is
+ * that character), or a NUL when `nul`.
+ */
+function hasByte(s: string, b: u8, nul: bool): bool {
+  const n = strByteLen(s);
+  for (let i: usize = 0; i < n; i++) {
+    const c = strByteAt(s, i as u64);
+    if (c === b || (nul && c === 0)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Every variable as `[name, value, …]`, in the order they were first set. */
+export function envPairs(): string[] {
+  const n = snapshot();
+  const pairs: string[] = [];
+  for (let i: u32 = 0; i < n; i++) {
+    pairs.push(entry(i));
+  }
+  return withoutHidden(pairs, false);
+}
