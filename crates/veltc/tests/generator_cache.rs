@@ -145,6 +145,38 @@ fn a_generator_that_takes_a_lock_runs() {
     assert_eq!(run_relative(&dir, &cache), Ok("2 User\n".to_string()));
 }
 
+/// So is one that reads and writes an `RwLock`, whose waits read the clock and sleep on words
+/// through the same C functions: no input either.
+#[test]
+fn a_generator_that_takes_an_rwlock_runs() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let dir = tmp.path().join("prog");
+    let cache = tmp.path().join("cache");
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(
+        dir.join("main.velt"),
+        "declare generated(\"./gen\") function hello<T>(): string;\n\
+         class User {}\n\
+         function main() { console.log(hello<User>()); }\n",
+    )
+    .expect("main");
+    std::fs::write(
+        dir.join("gen.velt"),
+        "import { InstanceRequest, Output } from \"velt/generate\";\n\
+         class R {\n\
+         \x20 n = 1;\n\
+         }\n\
+         export function hello(req: InstanceRequest, out: Output): void {\n\
+         \x20 const rw = shared(new RwLock<R>(new R()));\n\
+         \x20 rw.write((r) => { r.n = r.n + 1; });\n\
+         \x20 const n = rw.read((r) => r.n);\n\
+         \x20 out.line(`return ${out.literal(n.toString() + \" \" + req.model.type(req.args[0]).display)};`);\n\
+         }\n",
+    )
+    .expect("gen");
+    assert_eq!(run_relative(&dir, &cache), Ok("2 User\n".to_string()));
+}
+
 /// The generator module resolves to another file (`./gen` was `gen/index.velt`; a `gen.velt` added
 /// next to it wins): the cached output and the offered code are stale.
 #[test]
