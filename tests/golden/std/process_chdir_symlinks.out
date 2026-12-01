@@ -5,4 +5,7 @@
 <T>/pd
 ENOENT <T>
 <T>/other
+ENOENT true true
+ENOTDIR true true
+ENOENT true true
 true

@@ -1,11 +1,14 @@
 // requires: symlinks
+// requires: unix
 // check: no leaks
-// velt/process's `chdir` through a symlink, as on an OS, also under WASI (where std changes to
-// wasi-libc's `realpath` of the path, std/process/cwd_wasi.velt): ".." after a link is the parent
-// of the link's target, whether in one path (`link/..`) or after changing into the link; a path
-// continuing from there; `cwd()` spelled as the OS's `getcwd` gives it (the link resolved, no
-// ".."), however many relative changes follow; and a path through the link that names nothing
-// fails and leaves the directory where it was. (Node: the same with `process.chdir`,
+// velt/process's `chdir` as a POSIX OS resolves a path, component by component, also under WASI
+// (where std changes to wasi-libc's `realpath` of the path, std/process/cwd_wasi.velt): ".." after
+// a link is the parent of the link's target, whether in one path (`link/..`) or after changing
+// into the link; a path continuing from there; `cwd()` spelled as the OS's `getcwd` gives it (the
+// link resolved, no ".."), however many relative changes follow; a path through the link that
+// names nothing fails and leaves the directory where it was; and a missing directory or a file
+// before "..", and "", are refused (ENOENT, ENOTDIR, ENOENT). Not on Windows, which resolves ".."
+// in the path's text before it looks (Node there too). (Node: the same with `process.chdir`,
 // `process.cwd()` and node:fs.)
 import { chdir, cwd } from "velt/process";
 import { existsSync, mkdirSync, removeSync, symlinkSync, writeFileSync } from "velt/fs";
@@ -16,6 +19,19 @@ let top = "";
 function here(): string {
   const c = cwd();
   return c === top ? "<T>" : c.startsWith(`${top}/`) ? `<T>/${c.slice(top.length + 1)}` : c;
+}
+
+/** `chdir(p)`, which must fail as on a POSIX OS: the error's code, and the directory unchanged. */
+function refused(p: string) {
+  const before = cwd();
+  try {
+    chdir(p);
+    console.log("no error", here());
+  } catch (e) {
+    const code = (e as any).code;
+    const message = (e as Error).message;
+    console.log(code, message.endsWith(`, chdir '${before}' -> '${p}'`), cwd() === before);
+  }
 }
 
 function main() {
@@ -55,6 +71,11 @@ function main() {
     chdir("..");
   }
   console.log(here());
+  chdir(top);
+  writeFileSync("pd/file", "x");
+  refused("missing/../pd");
+  refused("pd/file/..");
+  refused("");
 
   chdir(start);
   removeSync(root, { recursive: true });

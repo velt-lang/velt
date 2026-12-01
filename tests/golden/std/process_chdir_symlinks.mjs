@@ -7,6 +7,16 @@ const here = () => {
   return c === top ? "<T>" : c.startsWith(`${top}/`) ? `<T>/${c.slice(top.length + 1)}` : c;
 };
 
+function refused(p) {
+  const before = process.cwd();
+  try {
+    process.chdir(p);
+    console.log("no error", here());
+  } catch (e) {
+    console.log(e.code, e.message.endsWith(`, chdir '${before}' -> '${p}'`), process.cwd() === before);
+  }
+}
+
 const start = process.cwd();
 const root = `velt-chdir-links-${Date.now()}`;
 mkdirSync(`${root}/other/deep`, { recursive: true });
@@ -42,6 +52,11 @@ for (let i = 0; i < 600; i++) {
   process.chdir("..");
 }
 console.log(here());
+process.chdir(top);
+writeFileSync("pd/file", "x");
+refused("missing/../pd");
+refused("pd/file/..");
+refused("");
 
 process.chdir(start);
 rmSync(root, { recursive: true });
