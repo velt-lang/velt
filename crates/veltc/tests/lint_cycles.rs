@@ -643,6 +643,53 @@ fn a_cycle_of_the_package_through_a_dependency_class_stays_in_the_package() {
     }
 }
 
+/// A back link a base class declares, while only a subclass's value crosses to another task:
+/// the subclass holds the inherited field, so no edit, and with `weak` written the program does
+/// not check.
+#[test]
+fn an_inherited_back_link_of_a_crossing_subclass_gets_no_edit() {
+    let dir = test_dir::TestDir::new();
+    let src = "class Base {
+  parent: Holder | null = null;
+}
+
+class Item extends Base {
+  name: string;
+  constructor(name: string) {
+    super();
+    this.name = name;
+  }
+}
+
+class Holder {
+  name: string = \"h\";
+  items: Item[] = [];
+}
+
+async function show(it: Item): Promise<string> {
+  return it.name;
+}
+
+async function main() {
+  const h = new Holder();
+  const it = new Item(\"a\");
+  it.parent = h;
+  h.items.push(it);
+  console.log(await spawn(show(it)));
+}
+";
+    let found = findings(dir.path(), src);
+    let d = (found.iter())
+        .find(|d| at(src, d).starts_with("parent:"))
+        .unwrap_or_else(|| panic!("nothing at `parent`: {found:#?}"));
+    assert!(no_fix(d), "{d}");
+    assert!(d["notes"].to_string().contains("goes to another task"), "{d}");
+    let weak = src.replace("parent: Holder | null", "parent: weak Holder | null");
+    std::fs::write(dir.path().join("main.velt"), &weak).unwrap();
+    let o = velt(dir.path(), &["check", "main.velt"]);
+    assert!(!o.status.success(), "checks with `weak`:\n{weak}");
+}
+
 /// A `weak` field is no edge of the ownership graph: the cycle is placed at the strong one, even
 /// where the weak one comes first.
 #[test]

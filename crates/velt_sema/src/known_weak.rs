@@ -61,11 +61,21 @@ impl Ctx<'_> {
                     todo.extend(args);
                 }
                 // A growing type stops here, as in `holds_weak_in`.
+                // A class's base classes cross with it: a field it inherits is the base's, which
+                // the lint asks about (velt_vir `cycles_lint.rs` keys a field by the class that
+                // declares it).
                 TyKind::Adt(d, args) if self.ty.args_too_deep(&args) && self.expansive(d) => {
-                    self.weak_crossed.insert(d);
+                    let mut cur = Some(d);
+                    for _ in 0..64 {
+                        let Some(c) = cur else { break };
+                        self.weak_crossed.insert(c);
+                        let base = self.adt(c).and_then(|a| a.base);
+                        cur = base.and_then(|b| self.class_of(b)).map(|(b, _)| b);
+                    }
                 }
                 TyKind::Adt(d, args) => {
                     self.weak_crossed.insert(d);
+                    todo.extend(self.base_of(t));
                     let tys: Vec<TyId> = match &self.info[d.0 as usize] {
                         DefInfo::Adt(a) => a.fields.iter().map(|f| f.ty).collect(),
                         DefInfo::Enum(e) => (e.variants.iter())
