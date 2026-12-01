@@ -75,6 +75,24 @@ export declare function strAsciiWords(w0: u64, w1: u64, w2: u64, len: usize): st
 export declare function strBorrowedWords(ptr: u64, w1: u64): string;
 
 /**
+ * The string whose value is the three words `w0`, `w1`, `w2`, in any of its forms (rt_abi.md
+ * "Strings"), owned: a heap or slice form takes over one reference to its buffer, which dropping
+ * the string gives back. No call. Unsafe: the words must be a valid string value, and a heap
+ * form's reference must be the caller's to hand over (std's string core, #2196 track K).
+ */
+@intrinsic
+export declare unsafe function strFromWords(w0: u64, w1: u64, w2: u64): string;
+
+/**
+ * Stores the three words `w0`, `w1`, `w2` as the value of `s`, in place, without dropping what
+ * `s` held. No call. Unsafe: the words must be a valid string value, and the reference `s` held
+ * must have been given back or moved into them (std's string core: a builder's new length after
+ * text was copied in, its buffer after it grew, #2196 track K).
+ */
+@intrinsic
+export declare unsafe function strStoreWords(s: Mut<string>, w0: u64, w1: u64, w2: u64): void;
+
+/**
  * Appends the first `len` bytes (at most 24, ASCII) of the three words, byte `i` in bits
  * `8 * (i % 8)` of word `i / 8`, to the builder `buf` (a string the runtime's builder functions
  * append to): inline stores when its buffer has room, a runtime call when it must grow. `buf`
