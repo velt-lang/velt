@@ -32,12 +32,14 @@ export const HUB_WATCHED: u32 = 16777216;
 /**
  * Hub `h` of node `n` settled on task `task` with no holder waiting: a rejection in it (no panic,
  * not handled or claimed, no handed holder waiting) goes on the task's list, holding a reference to the node and a role of
- * the hub.
+ * the hub. Once only until its checkpoint (`HUB_WATCHED`, which `checked` clears): a second watch
+ * would link the node twice and take a second role.
  */
 @noInline
 export function watch(h: usize, n: usize, task: usize): void {
   const fl = m.load32(n + nd.N_FLAGS);
-  if ((fl & (nd.REJECTING | nd.PANICKED | rp.HANDLED | rp.WATCHED)) !== nd.REJECTING) {
+  const not = nd.PANICKED | rp.HANDLED | rp.WATCHED | HUB_WATCHED;
+  if ((fl & (nd.REJECTING | not)) !== nd.REJECTING) {
     return;
   }
   if ((m.load32(h + sh.H_FLAGS) & (sh.DONE | sh.CLAIMED | PROXIED)) !== sh.DONE) {
