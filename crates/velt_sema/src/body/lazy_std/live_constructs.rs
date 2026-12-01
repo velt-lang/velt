@@ -7,6 +7,10 @@ use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{self, DefId, TyId, TyKind};
 
+#[path = "live_expr_bits.rs"]
+mod expr_bits;
+pub(super) use expr_bits::{eq_bit, order_bit, pow_bit};
+
 /// The constructs of `w`'s conversions and formatted values.
 pub(super) fn evaluate(cx: &mut Ctx, w: &Walk) {
     let mut present = 0;
@@ -604,72 +608,6 @@ pub(super) fn demanded_for(present: ConstructSet) -> ConstructSet {
         _ => text | write,
     };
     integer | float | (present & alone)
-}
-
-/// [`Construct::PowFloat`] if `e` is `**` (or `**=`) on floats, [`Construct::PowInt`] if it is
-/// on integers, else nothing.
-pub(super) fn pow_bit(ty: &crate::types::Types, e: &hir::ExprKind) -> ConstructSet {
-    use hir::{BinOp::Pow, ExprKind as E};
-    let (E::Binary {
-        op: Pow, lhs: x, ..
-    }
-    | E::CompoundAssign {
-        op: Pow, place: x, ..
-    }) = e
-    else {
-        return 0;
-    };
-    match ty.kind(x.ty) {
-        TyKind::Float(_) => Construct::PowFloat.bit(),
-        _ if ty.is_int(x.ty) => Construct::PowInt.bit(),
-        _ => 0,
-    }
-}
-
-/// [`Construct::DeepEq`] if `e` is `==` or `!=` on operands that may be aggregates (anything but
-/// a number, a boolean or a string; a type parameter may be one): a `Binary` that lowering
-/// compares by content, or the `Intrinsic::Same` sema makes of `==` on other types (body/expr
-/// `ops.rs`), whose parts lowering may compare by content too, under deep equality's cycle guard
-/// where a value can hold itself (velt_vir `glue/eq_cycles.rs`). Else nothing.
-pub(super) fn eq_bit(ty: &crate::types::Types, e: &hir::ExprKind) -> ConstructSet {
-    use hir::{BinOp, ExprKind as E};
-    let operand = match e {
-        E::Binary {
-            op: BinOp::Eq | BinOp::NotEq,
-            lhs,
-            ..
-        } => lhs.ty,
-        E::Call {
-            callee: hir::Callee::Intrinsic(hir::Intrinsic::Same),
-            args,
-        } => match args.first() {
-            Some(a) => a.ty,
-            None => return 0,
-        },
-        _ => return 0,
-    };
-    match ty.kind(operand) {
-        TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str => 0,
-        _ => Construct::DeepEq.bit(),
-    }
-}
-
-/// [`Construct::StrOrder`] if `e` is `<`, `<=`, `>` or `>=` on operands that may be strings
-/// (anything but a number or a boolean; a type parameter may be one), else nothing.
-pub(super) fn order_bit(ty: &crate::types::Types, e: &hir::ExprKind) -> ConstructSet {
-    use hir::{BinOp, ExprKind as E};
-    let E::Binary {
-        op: BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq,
-        lhs,
-        ..
-    } = e
-    else {
-        return 0;
-    };
-    match ty.kind(lhs.ty) {
-        TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool => 0,
-        _ => Construct::StrOrder.bit(),
-    }
 }
 
 /// The name that finds function, class or constant `d` again next round.
