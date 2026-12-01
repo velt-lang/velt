@@ -447,7 +447,7 @@ fn new_containers_hold_parts_and_writes_through_results_are_refused() {
     // A new container or literal holds parts: its own slots may change.
     ok_src(&format!(
         "{defs} function f(st: Store): number {{ const m = new Map<string, Item>(st.m); m.set(\"z\", new Item()); m.delete(\"a\"); return m.size; }}
-         function top(m: Map<string, number>): number {{ const es = m.entries(); es.sort((a, b) => b[1] - a[1]); return es.length; }}
+         function top(m: Map<string, number>): number {{ const es = [...m.entries()]; es.sort((a, b) => b[1] - a[1]); return es.length; }}
          function main() {{ const s = shared(new Store()); console.log(f(s), top(s.nums));
            const c = {{ ...s.items[0] }}; c.v = 50;
            const x = s.items[0]; const o = {{ name: x.name, tags: x.tags, n: 0 }}; o.n = 5;
@@ -485,7 +485,8 @@ fn parts_out_of_holders_and_inline_containers_cannot_be_changed() {
         "s.items.slice()[0].v = 50;",
         "const xs = s.items; xs.slice()[0].v = 50;",
         "[s.items[0]][0].v = 50;",
-        "s.m.values()[0].v = 50;",
+        "const r = s.m.values().next(); if (!r.done) { r.value.v = 50; }",
+        "const it = s.m.values(); for (const x of it) { x.v = 50; }",
         "const a = [s.items[0]]; const q = a[0]; q.v = 50;",
         "const b = new Bx(); b.it = s.items[0]; const q = b.it; q.v = 50;",
         "const b = new H2(); b.xs = s.items; const q = b.xs; q.push(new Item());",

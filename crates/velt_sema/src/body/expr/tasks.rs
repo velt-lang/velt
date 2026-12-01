@@ -269,6 +269,7 @@ impl FnCx<'_, '_> {
         let Some(Item::Def(d)) = found.or_else(|| self.cx.std_def(name)) else {
             self.cx
                 .err(format!("`{what}` needs the prelude (std/prelude)"), span);
+            self.collect_iterable_args = false;
             self.check_args_loose(args);
             return self.error_expr(span);
         };
