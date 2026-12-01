@@ -607,6 +607,7 @@ enums! {
         238 => DropDisposed,
         239 => FieldUnset,
         240 => ArrayZeroed,
+        241 => FieldLeftUnset,
     }
 }
 

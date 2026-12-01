@@ -95,6 +95,18 @@ impl FnCx<'_, '_> {
                 self.bytes_elem_check(i, t, span);
             }
         }
+        if i == Intrinsic::FieldLeftUnset
+            && !matches!(
+                ck.args.first().map(|a| &a.kind),
+                Some(hir::ExprKind::Field { .. })
+            )
+        {
+            self.cx.error(Diagnostic::error(
+                "`fieldLeftUnset` takes a field read (`x.f`)",
+                args.first().map_or(span, |a| a.span),
+            ));
+            return self.error_expr(span);
+        }
         let Some(args) = self.raw_memory_args(i, &ck.type_args, ck.args, span) else {
             return self.error_expr(span);
         };
