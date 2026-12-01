@@ -90,6 +90,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             init_stack: vec![],
             frame_closures: FxHashSet::default(),
             direct_siblings: FxHashMap::default(),
+            called_here: FxHashSet::default(),
             self_env: None,
             in_reflect: false,
             ref_loads: false,
@@ -236,7 +237,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut pick = |c: &hir::Expr| lw.const_cond(c);
         let scan = FlagScan::run_picking(hir_prog, &f.body, Some(&mut pick));
         lw.ref_bindings = scan.ref_bindings.iter().copied().collect();
-        (lw.frame_closures, lw.direct_siblings) = super::frame_envs::scan(hir_prog, f);
+        let found = super::frame_envs::scan(hir_prog, f);
+        (lw.frame_closures, lw.direct_siblings) = (found.frame, found.siblings);
+        lw.called_here = found.called_here;
         let (params, attrs) = lw.declare_locals(def, f);
         // Lowering the body may build other functions first: their params are not these.
         let unique = std::mem::take(&mut lw.cx.declared_unique);
