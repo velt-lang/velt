@@ -1,5 +1,7 @@
-//! Which clang release builds use, end to end, with scripts standing in for clang: they answer
-//! `--version` themselves and hand everything else to the real one.
+//! Which system clang release builds use, end to end, with scripts standing in for clang: they
+//! answer `--version` themselves and hand everything else to the real one. `$VELT_ZIG` names no
+//! file, so the pinned zig's clang can't be had and the search is what runs (`zig_clang.rs` tests
+//! zig's).
 #![cfg(unix)]
 
 use std::io::Write;
@@ -85,6 +87,7 @@ fn velt_with_limit(
         .env("CLANG_LOG", log)
         .env("PATH", path)
         .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .env("VELT_ZIG", dir.join("no-zig"))
         .env_remove("VELT_CLANG")
         .env_remove("VELT_RT_LINK")
         .env_remove("VELT_STD_OBJECT")
@@ -108,6 +111,7 @@ fn velt(dir: &Path, args: &[&str], log: &Path, env: &[(&str, &Path)]) -> Output 
         .env("CLANG_LOG", log)
         .env("VELT_CLANG_PROBE_LIMIT_MS", AMPLE_MS.to_string())
         .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .env("VELT_ZIG", dir.join("no-zig"))
         .env_remove("VELT_RT_LINK")
         .env_remove("VELT_STD_OBJECT");
     for (k, v) in env {
@@ -409,6 +413,7 @@ fn a_file_that_cannot_start_does_not_hide_the_clang_behind_it() {
         .env("VELT_CLANG_PROBE_LIMIT_MS", AMPLE_MS.to_string())
         .env("VELT_CLANG", "clang")
         .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .env("VELT_ZIG", dir.join("no-zig"))
         .env_remove("VELT_RT_LINK")
         .env_remove("VELT_STD_OBJECT")
         .output()
@@ -453,6 +458,7 @@ fn doctor_with_fakes(dir: &Path, real: &Path, log: &Path) -> String {
         .env("PATH", path)
         .env("VELT_CLANG_PROBE_LIMIT_MS", AMPLE_MS.to_string())
         .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .env("VELT_ZIG", dir.join("no-zig"))
         .env_remove("VELT_CLANG")
         .env_remove("VELT_RT_LINK")
         .env_remove("VELT_STD_OBJECT")

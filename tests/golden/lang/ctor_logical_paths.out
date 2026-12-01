@@ -1,0 +1,22 @@
+Defaults 3 3
+DefaultCall 5 2
+DefaultBox 3 3
+DefaultArray 3 3
+AfterInit 5 2
+Branch 1
+Branch 3
+Caught 2
+caught
+Caught 1
+ViaClosure 5
+ViaMap 1
+ViaMap 0
+Earlier 1
+Aliased 5
+SuperCall 5
+Short 5
+Handed 5
+Getter 7 1
+Defaulted 1 a
+init
+NullableAfterCall 1
