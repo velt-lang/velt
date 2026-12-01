@@ -479,6 +479,8 @@ struct Cx<'h> {
     /// Whether the function being built is a `Work::ReadOwn`, and one in a `Work::Deferred`.
     cur_own: bool,
     cur_own_deep: bool,
+    /// For a `Work::ByMode` being built: the instance its entry calls in read mode.
+    by_mode_target: Option<FuncId>,
     /// Each closure literal's function, and whether it is a `read` callback in read mode.
     closure_parents: FxHashMap<DefId, (Option<DefId>, bool)>,
     /// Functions whose instances made an option of an option with another nothing (`T | null`
@@ -591,6 +593,12 @@ struct FnLower<'c, 'h> {
     str_datas: Vec<(LocalId, Operand, usize)>,
     /// This function's read mode, once asked (rc.rs `lk_mode`).
     lk_mode: Option<Local>,
+    /// Whether this body's own code depends on the read mode: it counts or writes a lock-set
+    /// object (rc.rs `lk_split`).
+    lk_needed: bool,
+    /// A `Work::ByMode` instance's entry test (leave_levels.rs `by_mode_entry`): the block that
+    /// asks, and the plain body's first block.
+    by_mode_branch: Option<(BlockId, BlockId)>,
     /// This thread's `RwLock` reader state, once a `read` returned it (async_fn/sync.rs).
     rw_reader: Option<Local>,
     /// Whether this function runs in read mode (`Work::Checked`, `Work::Read`).

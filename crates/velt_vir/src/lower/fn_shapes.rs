@@ -27,7 +27,11 @@ const KINDS: [&str; 4] = [
 /// The function whose value has the code of `work`, if `work` is such code.
 fn value_def(work: &Work) -> Option<(DefId, bool)> {
     match work {
-        Work::Checked(w) | Work::Read(w) | Work::ReadOwn(w) | Work::Deferred(w) => value_def(w),
+        Work::Checked(w)
+        | Work::Read(w)
+        | Work::ReadOwn(w)
+        | Work::ByMode(w)
+        | Work::Deferred(w) => value_def(w),
         Work::Thunk(ThunkKind::Env(_), d, _) => Some((*d, true)),
         Work::Fn(d, _) | Work::Frozen(d, _, _, _, _) => Some((*d, false)),
         _ => None,
