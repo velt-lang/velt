@@ -158,6 +158,11 @@ impl FnCx<'_, '_> {
             return;
         }
         let shown = self.cx.display(t);
+        let allowed = if i == Intrinsic::ArrayReadAddress {
+            "a number type, `bool` or `string`"
+        } else {
+            "a number type or `bool`"
+        };
         let what = match i {
             Intrinsic::ArrayBytesWritten => {
                 "`arrayBytesWritten` writes back the bytes of an array of numbers"
@@ -173,10 +178,10 @@ impl FnCx<'_, '_> {
             }
             _ => "`arrayCopyBytes` writes bytes into an array of numbers",
         };
-        self.cx
-            .error(Diagnostic::error(what, span).with_note(format!(
-                "its element type must be a number type or `bool`, found {shown}"
-            )));
+        self.cx.error(
+            Diagnostic::error(what, span)
+                .with_note(format!("its element type must be {allowed}, found {shown}")),
+        );
     }
 
     /// `(x: T) -> C<T>`, `x` copied: the constructor of the prelude's struct `C` holding one
