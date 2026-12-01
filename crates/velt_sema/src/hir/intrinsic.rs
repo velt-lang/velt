@@ -198,6 +198,13 @@ pub enum Intrinsic {
     MayAlias,
     /// std only: `isUnique<T>(value: borrow T) -> bool` (hir_encodings.md "Sharing").
     IsUnique,
+    /// `(x: borrow T)`, `x` a `Local` place, `T` a class with a `[Symbol.dispose]()` hook (or
+    /// `T | null` of one), only in a `using` declaration's cleanup (sema `body/using.rs`), after
+    /// it called the hook as a method: the object `x` holds dropped without its hook (its count
+    /// released; its fields dropped and its memory freed when that was the last reference), and
+    /// `x` left `null`, so its own drop at the end of its scope finds nothing (the cleanup may
+    /// be on two paths, which a move out of `x` could not be). Additive (#3902).
+    DropDisposed,
     /// Every read of a `weak` local (hir_encodings.md `LocalDef::weak`; additive, #3119).
     WeakRead,
     /// std only (std/prelude/map.velt): `holdsNull<T>(probe: borrow T) -> bool`, a constant: is
