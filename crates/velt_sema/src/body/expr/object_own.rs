@@ -485,6 +485,8 @@ fn std_string_tag(s: &FnCx<'_, '_>, d: DefId, name: &str) -> Option<&'static str
         "WeakSet" if is("WeakSet") => "WeakSet",
         "Date" if is("Date") => "Date",
         "Set" => "Set",
+        "MapIterator" if is("MapIterator") => "Map Iterator",
+        "SetIterator" if is("SetIterator") => "Set Iterator",
         "RegExp" => "RegExp",
         _ if s
             .cx
