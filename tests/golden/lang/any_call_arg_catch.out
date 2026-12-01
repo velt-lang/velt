@@ -1,0 +1,4 @@
+arg true plain.m is not a function
+call true plain.call is not a function
+let plain.m is not a function
+o 1 function 2

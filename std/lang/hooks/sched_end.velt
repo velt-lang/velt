@@ -300,13 +300,20 @@ function askAgain(e: usize): u32 {
   return asked;
 }
 
+/**
+ * The program ends, every worker idle (sched.velt `schedFinish`, `unfinished`): a handed-over
+ * rejection still listed is reported (sched_node_handed.velt), as Node reports it before it exits;
+ * then the send buffers of the streams left open go, as the runtime's did.
+ */
+export function ended(): void {
+  hr.atExit();
+  tb.releaseBuffers();
+}
+
 /** `main` can never finish: the runtime's `exit_unfinished` (module docs). */
 function unfinished(e: usize): never {
-  // A handed-over rejection still listed is reported first, as Node reports it before this
-  // warning (sched_node_handed.velt).
-  hr.atExit();
-  // Every worker is idle: the send buffers of the streams left open go, as at a normal end.
-  tb.releaseBuffers();
+  // Before Node's warning, as at a normal end.
+  ended();
   if (m.ld(e + t.E_TLA_SET) === 0) {
     process.exit(0);
   }

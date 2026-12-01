@@ -1,0 +1,42 @@
+start
+wide 3
+wide done
+wide caught v -1
+wide done
+w false w 2
+class 4
+bump true write 8
+after 4
+through 3
+through 2
+through 1
+through 0
+through false read -1
+again false read -1
+literal 4
+bump true literal write 8
+after 4
+through 3
+through 2
+through 1
+through 0
+through false literal read -1
+again false literal read -1
+gauge 2
+gauge ok
+gauge false level 3
+sensor false worn out
+sensor false worn out
+2
+members 0
+put ok
+3
+look ok
+put true set 9
+3
+look ok
+put ok
+look false four
+4
+deep true negative -2
+3

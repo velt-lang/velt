@@ -1,0 +1,29 @@
+// velt/lang/hooks (internal): `#stack-bounds` on Windows: the lowest address of this thread's
+// stack, the low end of what it reserved (`GetCurrentThreadStackLimits`: the main thread's
+// reserve is the 8 MiB the linker gives programs, a thread std started the size it was created
+// with).
+
+import { Ptr } from "velt/ffi/ptr";
+import { addressLoad } from "velt/lang/intrinsics";
+import * as m from "./mem_raw";
+
+declare c("c") function GetCurrentThreadStackLimits(
+  low: Ptr<usize> | null,
+  high: Ptr<usize> | null,
+): void;
+
+/** Whether this platform says where a thread's stack ends. */
+export const STACK_BOUNDS: bool = true;
+
+/** The lowest address of this thread's stack; 0 when not known. */
+export function stackLowest(): usize {
+  const a = m.lastingZeroed(16);
+  // SAFETY: `a` holds the two `ULONG_PTR`s the call writes.
+  unsafe {
+    GetCurrentThreadStackLimits(m.ptrTo<usize>(a), m.ptrTo<usize>(a + 8));
+  }
+  // SAFETY: written above (0 if not, from the zeroed block).
+  const low = unsafe { addressLoad<usize>(a) };
+  m.lastingRelease(a);
+  return low;
+}

@@ -24,7 +24,7 @@
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::glue::{Glue, VtableKey};
-use super::rt::Rt;
+use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::{cint, Cx, FnLower, Work};
 use crate::vir::{
     self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG,
@@ -175,10 +175,17 @@ impl Cx<'_> {
                 Const::Func(self.func(Work::Glue(Glue::AnyHash, ty))),
             ),
         ];
+        // A string's entry is std's `Number(s)` (about 9,000 lines of IR with the number
+        // parsing it reaches), so it is made, like other types' entries, only in a program that
+        // may convert a string held as `any` to a number (`Boxing::any_number`, noted by
+        // `any_to_number` and by loose `==` of primitives, any_eq.rs). The other readers of
+        // `SLOT_NUMBER` (any_exact.rs, `any_numeric_body`, `any_key_number`, `===` of two
+        // numbers) call it only on a value tagged as a number. Booleans' and numbers' entries
+        // are a few instructions.
         if self.boxing.any_number
             || matches!(
                 self.raw_kind(ty),
-                TyKind::Bool | TyKind::Int(_) | TyKind::Float(_) | TyKind::Str
+                TyKind::Bool | TyKind::Int(_) | TyKind::Float(_)
             )
         {
             e.push((
@@ -190,6 +197,10 @@ impl Cx<'_> {
         if self.boxing.any_keys {
             let f = Const::Func(self.func(Work::Glue(Glue::AnyKeys, ty)));
             e.push((super::any_keys::SLOT_KEYS, f));
+        }
+        if self.boxing.any_try_writes {
+            let f = Const::Func(self.func(Work::Glue(Glue::AnyTrySet, ty)));
+            e.push((super::any_try_set::SLOT_TRY_SET, f));
         }
         if self.boxing.any_reflect {
             let f = Const::Func(self.func(Work::Glue(Glue::AnyReflect, ty)));
@@ -234,6 +245,8 @@ impl FnLower<'_, '_> {
                 Operand::Copy(Place::local(b)),
             );
             self.call_glue(Glue::BitsEq, ty, vec![x, y])
+        } else if let Some(v) = self.any_bigint_same(a, b, ty) {
+            v
         } else if self.cx.is_class(ty) || self.cx.boxed(ty) {
             let (x, y) = (
                 Operand::Copy(Place::local(a)),
@@ -289,10 +302,10 @@ impl FnLower<'_, '_> {
         let v = Operand::Copy(p.clone());
         let r = match self.cx.kind(ty) {
             TyKind::Str => {
-                let out = Place::local(self.temp(Ty::F64));
                 let a = self.addr(p);
-                self.call_rt(Rt::StrToNumber, vec![a], Some(out.clone()));
-                Operand::Copy(out)
+                hooks::str_to_number(self, Construct::DynamicNumber, ty::Str::arg(a))
+                    .emit(self)
+                    .op()
             }
             TyKind::Bool => {
                 let n = self.rvalue_temp(Ty::U8, Rvalue::Cast(v, Ty::U8));
@@ -443,6 +456,7 @@ impl FnLower<'_, '_> {
             if k == TAG_OBJECT as usize {
                 // A proxy of a function is one (proxy_apply.rs).
                 self.proxy_typeof((data.clone(), desc.clone()), &out, done);
+                self.bigint_typeof(desc.clone(), &out, done);
             }
             let s = self.str_lit(TYPEOF[k]);
             self.assign(out.clone(), Rvalue::Use(s));
@@ -663,7 +677,6 @@ impl FnLower<'_, '_> {
             return super::unit();
         }
         let out = Place::local(self.temp(vt));
-        let data = Operand::Copy(proj(p, Proj::Field(0)));
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
         if let TyKind::Option(inner, n) = self.cx.kind(ty) {
             // `null` / `undefined` give the nothing (their box is dropped), anything else is
@@ -714,63 +727,10 @@ impl FnLower<'_, '_> {
             return Operand::Copy(out);
         }
         let (ok_bb, bad_bb, done) = (self.new_block(), self.new_block(), self.new_block());
-        match self.cx.kind(ty) {
-            TyKind::Adt(..) => {
-                self.cx.note_proxy_target(ty);
-                self.cx.note_record_view(ty);
-            }
-            TyKind::Array(_) => self.cx.note_array_view(ty),
-            _ => {}
-        }
-        // A class without type arguments: an instance of it or of a subclass. A generic class
-        // (`Box<number>`, `Map<string, string>`): the table of that very instantiation, since
-        // its class id does not say what its type arguments are.
-        let class = match self.cx.kind(ty) {
-            TyKind::Adt(d, args) if self.cx.is_class(ty) && args.is_empty() => Some(d),
-            _ => None,
-        };
-        let ok = match class {
-            Some(class) => {
-                // An instance of the class or of a subclass.
-                let is_obj = self.any_tag_of(desc.clone());
-                let obj = cint(TAG_OBJECT as i128, Ty::U64);
-                let is_obj = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, is_obj, obj));
-                let (test_bb, no_bb, join) = (self.new_block(), self.new_block(), self.new_block());
-                let r = Place::local(self.temp(Ty::Bool));
-                self.branch(is_obj, test_bb, no_bb);
-                self.switch_to(test_bb);
-                let t = self.instance_test(p, from, class);
-                self.assign(r.clone(), Rvalue::Use(t));
-                self.goto(join);
-                self.switch_to(no_bb);
-                self.assign(
-                    r.clone(),
-                    Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool)),
-                );
-                self.goto(join);
-                self.switch_to(join);
-                Operand::Copy(r)
-            }
-            // A program running no async code holds no promise, and can't build the table of
-            // one (its glue is the executor's): the `any` is no promise, the test fails.
-            None if matches!(self.cx.kind(ty), TyKind::Promise(..))
-                && !self.cx.executor_loaded() =>
-            {
-                Operand::Const(Const::Bool(false), Ty::Bool)
-            }
-            None => {
-                let imp = self.cx.hir.any_impl.unwrap_or(0);
-                let want = self.vtable_addr(VtableKey::Impl(imp, ty));
-                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want))
-            }
-        };
+        let ok = self.any_holds_own(p, from, ty);
         self.branch(ok, ok_bb, bad_bb);
         self.switch_to(ok_bb);
-        let v = if self.cx.is_class(ty) || self.cx.boxed(ty) {
-            data.clone()
-        } else {
-            self.dyn_box_take(data.clone(), ty)
-        };
+        let v = self.any_take_own(p, ty);
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(bad_bb);

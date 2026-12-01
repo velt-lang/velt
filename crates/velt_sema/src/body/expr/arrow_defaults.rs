@@ -364,7 +364,7 @@ impl FnCx<'_, '_> {
     /// What slot `k`, which no candidate reached, is: its default, its constraint (a type, or
     /// the interfaces it extends), or `unknown`. `None` when that still depends on an open slot,
     /// or when its place as an error type decides later.
-    fn nothing_inferred(
+    pub(super) fn nothing_inferred(
         &mut self,
         c: &Callable,
         k: usize,

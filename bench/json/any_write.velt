@@ -1,0 +1,25 @@
+// The dynamic writers of JSON, for instruction counts (bench/json/stack_ab.sh): `JSON.stringify` of
+// an `any` (flat records and a nested tree), and the layout with a list of keys.
+function tree(depth: number): any {
+  if (depth == 0) {
+    return { id: depth, name: "leaf", on: true };
+  }
+  return { id: depth, left: tree(depth - 1), right: tree(depth - 1) };
+}
+
+function main() {
+  const rows: any[] = [];
+  for (let i = 0; i < 200; i++) {
+    rows.push({ id: i, name: `row ${i}`, tags: ["a", "b"], at: { x: i, y: i * 2 } });
+  }
+  const flat: any = rows;
+  const deep: any = tree(8);
+  let n = 0;
+  for (let k = 0; k < 20; k++) {
+    n += JSON.stringify(flat).length;
+    n += JSON.stringify(deep).length;
+    n += JSON.stringify(deep, ["id", "left", "right"]).length;
+    n += JSON.stringify(deep, null, 1).length;
+  }
+  console.log(n);
+}

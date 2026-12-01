@@ -33,7 +33,9 @@ velt build main.velt
       ├─ velt_sema::check              whole program → hir::Program (check_with: library roots)
       ├─ velt_vir::lower_checked (+ verify)           → vir::Program (with source locations)
       │    (`velt dev`: velt_vir::lower_seeded, with LowerOptions::counted_seed: the previous
-      │     version's counted types in, the new version's out; design/dev-warm-front-end.md)
+      │     version's counted types in, the new version's out; design/dev-warm-front-end.md;
+      │     `velt check --perf`: velt_vir::lower_with_cycle_sites, the cycle-capable entries
+      │     for the `perf/cycle-capable` lint, design/cycles.md "The lint")
       ├─ velt_opt::optimize                           → vir::Program (release: all passes)
       ├─ velt_codegen_cl::emit_object                 → main.o / main.obj (debug builds)
       │  or velt_codegen_llvm::emit_objects_timed     → one object per codegen unit (release)
@@ -101,7 +103,8 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   Helpers: `Function::loc(block, stmt)`, `term_loc(block)`, `first_loc()`.
 - `velt_vir::lower_with(&hir, &LowerOptions { source_map, std_root, .. })` fills them
   (`LowerOptions` also holds `cell_checks`, `debug_info`, `target`, `shapes`,
-  `no_cpu_extensions`, `counted_seed`, `jit` and `heap_hooks`; each defaults to off; the driver
+  `no_cpu_extensions`, `counted_seed`, `jit`, `heap_hooks` and `cycle_sites` (additive); each
+  defaults to off; the driver
   calls `lower_checked`, the same with errors for what lowering cannot represent yet, see
   hir_encodings.md "Undefined"); `velt_vir::lower` keeps its signature and output (no locations).
   With a source map, compiler-emitted panics end in ` at <path>:<line>:<col>` (bounds checks,

@@ -197,6 +197,9 @@ Differences from Node:
 - Writing a cycle stops the program: an `any` value with `TypeError: Converting circular
   structure to JSON`, a typed recursive value with `JSON.stringify: converting circular structure
   to JSON (an object contains itself)`. Neither has Node's `--> starting at …` lines.
+  So does writing a value nested deeper than the thread's stack has room for, with `RangeError:
+  Maximum call stack size exceeded` (std/encoding/json/deep.velt, golden `json_write_deep`; #3339).
+  With a replacer function both are thrown, as in Node.
 - A type with no JSON form (`bigint`, functions, a std type's private state) is a compile error
   at the call, not a run-time `TypeError`.
 - `JSON.parse(text, reviver)` does not exist; `JSON.parseValue(text).revive(reviver)` does what

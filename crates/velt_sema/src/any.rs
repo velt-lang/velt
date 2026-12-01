@@ -375,7 +375,7 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
                 let called = cx.method_facts.call_names.contains(&name);
                 let rest = kind == DynMemberKind::Method && cx.fn_info(def).rest;
                 let def = match kind {
-                    DynMemberKind::Method if called => crate::hand_back::value_entry(cx, def),
+                    DynMemberKind::Method if called => crate::hand_back::late_value_entry(cx, def),
                     _ => def,
                 };
                 members.push(DynMember {

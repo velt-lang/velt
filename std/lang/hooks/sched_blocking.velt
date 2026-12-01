@@ -93,7 +93,7 @@ export async function run<T>(work: () => T): Promise<T> {
   submit(() => {
     const v = work();
     // A test's window (sched_debug.velt `give`): the result comes in 50 ms later.
-    dbg.handlePause(7);
+    dbg.handlePause(8);
     const left = h.give(v);
   });
   await parkAfterWake<T>(h);

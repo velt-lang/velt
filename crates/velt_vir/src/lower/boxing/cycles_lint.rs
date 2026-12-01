@@ -1,0 +1,127 @@
+//! Where the source closes each cycle of the ownership graph, for the `perf/cycle-capable` lint
+//! (docs/internals/design/cycles.md "The lint"): for each cycle-capable entry, a shortest cycle
+//! through it and the edges of that cycle the source writes, a class's field or a closure's
+//! capture. Computed only when asked (`LowerOptions::cycle_sites`).
+
+use std::collections::HashSet;
+
+use velt_sema::hir::{TyId, TyKind};
+
+use super::cycles::Node;
+use super::cycles_scc::cycle_through;
+use crate::lower::Cx;
+use crate::{CycleEdge, CycleSite};
+
+impl Cx<'_> {
+    /// Every cycle-capable entry of the program with a shortest cycle through it, as the counted
+    /// types and this pass's facts stand (call it once they have settled), sorted by entry.
+    pub(in crate::lower) fn cycle_sites(&mut self) -> Vec<CycleSite> {
+        let (g, comps, edges) = self.cycle_graph();
+        let mut out = vec![];
+        for (c, comp) in comps.iter().enumerate() {
+            let members: HashSet<usize> = comp.iter().copied().collect();
+            for &i in comp {
+                let decl = match g.nodes[i] {
+                    Node::Ty(t) if !self.counted(t) => continue,
+                    Node::Ty(t) => match self.kind(t) {
+                        TyKind::Adt(d, _) if self.is_class(t) => Some(self.adt_def(d).span),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let path = cycle_through(i, &members, &edges);
+                let mut cycle: Vec<String> =
+                    path.iter().map(|&n| self.node_name(&g.nodes[n])).collect();
+                // Every edge out of the entry that stays in the component closes some cycle
+                // through it, not only the shortest one's (a tree's `parent` beside its
+                // `children`): the lint picks among them.
+                let mut written = vec![];
+                for &to in edges.get(i).map_or(&[][..], |e| &e[..]) {
+                    if !members.contains(&to) {
+                        continue;
+                    }
+                    if let Some(e) = self.cycle_edge(&g.nodes[i], &g.nodes[to]) {
+                        if !written.contains(&e) {
+                            written.push(e);
+                        }
+                    }
+                }
+                if let Some(first) = cycle.first().cloned() {
+                    cycle.push(first);
+                }
+                out.push(CycleSite {
+                    entry: self.node_name(&g.nodes[i]),
+                    component: c as u32,
+                    decl,
+                    cycle,
+                    edges: written,
+                });
+            }
+        }
+        out.sort_by(|a, b| a.entry.cmp(&b.entry));
+        out.dedup_by(|a, b| a.entry == b.entry);
+        out
+    }
+
+    /// The field or capture the source writes for the edge `from -> to` of the ownership graph,
+    /// if it is one: a class's own field of `to`'s type (reported at the class that declares
+    /// it), or a closure's capture of `to`'s type. Other edges (an array's elements, a subclass,
+    /// an interface value's implementations) are not written as such.
+    fn cycle_edge(&mut self, from: &Node, to: &Node) -> Option<CycleEdge> {
+        let &Node::Ty(target) = to else {
+            return None;
+        };
+        match from {
+            &Node::Ty(t) if self.is_class(t) => {
+                let TyKind::Adt(d, _) = self.kind(t) else {
+                    return None;
+                };
+                let tys = self.adt_field_tys(t);
+                let fields = &self.adt_def(d).fields;
+                let i = (tys.iter().zip(fields)).position(|(&ty, f)| ty == target && !f.weak)?;
+                let name = self.adt_def(d).fields[i].name.clone();
+                // Inherited fields are a prefix: the field belongs to the most basic class that
+                // has it.
+                let mut owner = d;
+                while let Some(b) = self.adt_def(owner).base {
+                    match self.kind(b) {
+                        TyKind::Adt(bd, _) if self.adt_def(bd).fields.len() > i => owner = bd,
+                        _ => break,
+                    }
+                }
+                let edge = CycleEdge::Field {
+                    class: self.adt_def(owner).name.to_string(),
+                    class_span: self.adt_def(owner).span,
+                    field: name,
+                };
+                Some(edge)
+            }
+            Node::Closures(k) => {
+                let mut envs: Vec<_> = (self.facts.closure_envs.iter())
+                    .filter(|(key, ..)| key == k)
+                    .cloned()
+                    .collect();
+                envs.sort_by_key(|e| format!("{e:?}"));
+                for (_, def, targs) in envs {
+                    let f = self.fn_def(def);
+                    let caps: Vec<(String, TyId)> = (f.captures.iter())
+                        .map(|c| &f.body.locals[c.inner.0 as usize])
+                        .filter(|l| !l.weak)
+                        .map(|l| (l.name.clone(), l.ty))
+                        .collect();
+                    for (name, ty) in caps {
+                        if self.subst(ty, &targs) == target {
+                            let edge = CycleEdge::Capture {
+                                closure_span: f.span,
+                                var: name,
+                            };
+                            return Some(edge);
+                        }
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+}

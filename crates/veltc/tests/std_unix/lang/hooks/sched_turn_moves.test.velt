@@ -257,6 +257,8 @@ describe("velt/lang/hooks moves between workers", () => {
         }
         const all = [task(), task()];
         for (const k of all) {
+          // Anchored: only such a task goes to worker 0 (sched_gather.velt `give`).
+          m.st32(k + t.T_FLAGS, t.ANCHORED);
           m.pushStack(e + t.E_INBOX, k, t.T_NEXT);
         }
         q.takeInbox(e);

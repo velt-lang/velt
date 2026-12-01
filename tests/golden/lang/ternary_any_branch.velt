@@ -1,0 +1,42 @@
+// A conditional with an `any` branch is an `any`, as TypeScript types it (`string | any`),
+// whatever its context expects: the context takes it as it takes an `any` written alone. A
+// branch holding another value (`undefined`, a number where a string is expected) is not
+// converted to the other branch's type, which stopped the program. An `as` keeps its type.
+function id<T>(x: T): T {
+  return x;
+}
+
+function main(): void {
+  const a: any = [1];
+  const b = a === undefined ? "u" : a.name;
+  console.log(typeof b, b);
+  console.log(`${a === undefined ? "u" : a.name}`);
+  const n = a.length > 0 ? a[0] : 0;
+  console.log(typeof n, n + 1);
+  const o: any = { name: "o" };
+  const s = o === undefined ? "u" : o.name;
+  console.log(typeof s, s.length);
+  const m = o.missing ? 1 : o.missing;
+  console.log(m);
+  // With an expected type: `+=` on a string and a number, a type parameter, `+` with a string.
+  const c: any = { z: false, v: 2, k: false };
+  let text = "p";
+  text += c.z ? "q" : c.v;
+  console.log(text);
+  let num = 1;
+  num += c.z ? 1 : c.w;
+  console.log(num);
+  const d: any = { z: false, v: "s" };
+  const r = id(d.z ? 0 : d.v);
+  console.log(r, typeof r);
+  console.log("x" + (c.k ? c.k : 1));
+  let total = 0;
+  for (let i = 0; i < 3; i++) {
+    total += c.z ? 1 : c.v;
+  }
+  console.log(total);
+  const typed: number = c.z ? 1 : c.v;
+  console.log(typed + 1);
+  const cast = c.z ? 7 : (c.v as number);
+  console.log(cast * 2);
+}

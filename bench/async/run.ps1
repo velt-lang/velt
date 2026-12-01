@@ -86,6 +86,13 @@ $rows = @()
 foreach ($src in Get-ChildItem $PSScriptRoot -Filter *.velt | Sort-Object Name) {
     $name = $src.BaseName
     if ($Only -and $name -ne $Only) { continue }
+    # Programs other harnesses measure (instruction counts, scheduler A/Bs) have no Rust and Node versions.
+    $rustSrc = Join-Path $PSScriptRoot "rust/src/bin/$name.rs"
+    $nodeSrc = Join-Path $PSScriptRoot "node/$name.js"
+    if (-not (Test-Path $rustSrc) -or -not (Test-Path $nodeSrc)) {
+        Write-Host "${name}: no Rust or Node version, skipped"
+        continue
+    }
     Write-Host "$name..."
     $exe = Join-Path $out "$name.exe"
     & $velt build --release $src.FullName -o $exe

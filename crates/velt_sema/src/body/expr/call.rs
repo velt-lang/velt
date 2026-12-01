@@ -192,6 +192,7 @@ impl FnCx<'_, '_> {
                 DefInfo::Adt(_) if self.cx.prelude_adt("String") == Some(d) => {
                     self.string_call(args, span)
                 }
+                DefInfo::Adt(_) if self.is_bigint_class(d) => self.bigint_call(id, args, span),
                 DefInfo::Adt(_) if self.is_class_def(d) => {
                     self.cx.error(
                         Diagnostic::error(format!("`{}` is a class", id.name), id.span)
@@ -634,8 +635,11 @@ impl FnCx<'_, '_> {
         let recv = self.nullable_helper_receiver(recv, &prop.name);
         let r = self.in_place_receiver(object, recv);
         self.exempt_cast_receiver(object, &r.recv);
+        let recv_ty = r.recv.ty;
         let call = self.method_call_on(r.recv, prop, type_args, args, exp, span);
         self.clear_cast_receiver();
+        // A method writing a frozen array tests its mark first (`frozen_array.rs`).
+        let call = self.frozen_array_call(object, recv_ty, prop, args, call, span);
         self.after_receiver(r.before, call)
     }
 }

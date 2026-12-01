@@ -1,0 +1,87 @@
+// `new f(args)` of an `any` holding a class of the program constructs it, as Node does (#3975):
+// `f`, then the arguments, are evaluated, then the constructor runs with them. A subclass, a
+// class without a constructor, a generic class, a constructor that throws, and an `any` a
+// nested function declaration captures. An arrow or a method is no constructor: Node's
+// `TypeError`, which a `catch` takes. The Node twin is new_class_through_any.mjs.
+class Point {
+  constructor(
+    public x: number,
+    public label: string,
+  ) {}
+  show(): string {
+    return `${this.label}(${this.x})`;
+  }
+}
+class Point3 extends Point {
+  z = 3;
+}
+class Plain {
+  n = 9;
+}
+class Box<T> {
+  constructor(public v: T) {}
+}
+class Strict {
+  constructor(n: number) {
+    if (n < 0) {
+      throw new RangeError("negative");
+    }
+  }
+}
+const log: string[] = [];
+function arg<T>(v: T): T {
+  log.push(String(v));
+  return v;
+}
+function make(c: any, a: any, b: any): any {
+  return new c(arg(a), arg(b));
+}
+function viaNested(c: any): string {
+  function inner(): string {
+    try {
+      const v = new c(1, "nested");
+      return String(v instanceof Point);
+    } catch (e) {
+      return String(e);
+    }
+  }
+  return inner();
+}
+function main() {
+  const P: any = Point;
+  const p = new P(1, "p");
+  console.log(p.show(), p instanceof Point, p.constructor === Point);
+  const q = make(Point3, 2, "q");
+  console.log(q.show(), q.z, q instanceof Point3, q instanceof Point);
+  console.log(log.join(","));
+  const pl: any = Plain;
+  console.log(new pl().n);
+  const B: any = Box;
+  console.log(new B("boxed").v);
+  const S: any = Strict;
+  new S(1);
+  try {
+    new S(-1);
+  } catch (e) {
+    console.log(e instanceof RangeError, (e as Error).message);
+  }
+  console.log(viaNested(Point), viaNested(Plain), viaNested(7));
+  const arrow: any = (n: number): number => n;
+  try {
+    new arrow(1);
+  } catch (e) {
+    console.log(e instanceof TypeError, (e as Error).message);
+  }
+  const o: any = {
+    m(): number {
+      return 1;
+    },
+  };
+  try {
+    new o.m();
+  } catch (e) {
+    console.log(String(e));
+  }
+  console.log("end");
+}
+main();

@@ -44,6 +44,8 @@
 //!   path.
 //! - `simplify_cfg`: jump threading, unreachable-block removal, block merging, renumbering.
 //! - `dead_funcs`: drops internal functions unreachable from exported ones.
+//! - `append_versions`: once the rounds are done, a loop around a write that may append (an
+//!   `_Garray_append_*` call) is copied, and the append leaves the original for the copy.
 //! - `fits_pair`: once the rounds are done (inlining left `fits` as bare externs),
 //!   `fits(a, j) && fits(b, j)` with the same lane type and index becomes one test against the
 //!   smaller length, one exit test for a loop over two arrays.
@@ -83,6 +85,9 @@
 //!   nothing and tests only counters (no type test) is made once in front of the outermost such
 //!   loop, each pointer tested for null first, so LLVM sees the bound of an inner loop's check
 //!   defined outside every loop.
+//! - `frozen_tests`: then, the test of a frozen mark (#3513, velt_vir `frozen_mark.rs`) inside a
+//!   loop that calls no function of the program and sets no mark is made once in front of the
+//!   loop, so a loop of element stores of a type the program freezes still vectorizes.
 //! - `check_spans`: then, a chain of range checks of one array at constant offsets from one
 //!   index (a node's words, `nd[cur]`, `nd[cur + 1]`, `nd[cur + 2]`) is tested once for its
 //!   whole span, and a copy of the code between the checks runs without them where it fits.
@@ -106,6 +111,7 @@ use std::collections::HashSet;
 use velt_vir::vir;
 
 mod addr_forward;
+mod append_versions;
 mod borrowed_copies;
 mod bounds;
 mod callgraph;
@@ -123,6 +129,8 @@ mod fits_pair;
 mod frame_slots;
 mod fresh;
 mod frozen;
+mod frozen_reuse;
+mod frozen_tests;
 mod gated_clones;
 mod heap_calls;
 mod heap_sroa;
@@ -156,6 +164,10 @@ pub use timings::PassTimings;
 /// the compiler's small helpers and std's trivial functions, whose calls never reach the backend.
 pub fn debug_inlined(funcs: &[vir::Function]) -> Vec<bool> {
     let mut helpers = numrep::int32_helpers(funcs);
+    // The push at an array's length (`append_versions`): inline, as lowering once wrote it.
+    for (h, f) in helpers.iter_mut().zip(funcs) {
+        *h |= inline::is_append(f);
+    }
     inline::std_forwarders(funcs, &mut helpers);
     helpers
 }
@@ -253,12 +265,12 @@ fn debug_inlined_at(funcs: &[vir::Function], helpers: &[bool], changed: &[usize]
         .map(|i| helpers.get(i).copied().unwrap_or(false) || int32[i])
         .collect();
     for &i in changed {
-        mask[i] = int32[i];
+        mask[i] = int32[i] || inline::is_append(&funcs[i]);
     }
     let before = mask.clone();
     inline::std_forwarders(funcs, &mut mask);
     (changed.iter().copied())
-        .filter(|&i| (mask[i] && !before[i]) || int32[i])
+        .filter(|&i| (mask[i] && !before[i]) || int32[i] || inline::is_append(&funcs[i]))
         .collect()
 }
 
@@ -450,6 +462,47 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             }
             // What inlining left without callers, before the passes below go over every function.
             t.time("dead_funcs", || dead_funcs::run(program));
+            // The loops around appends, once inlining has put them there, copied (module doc).
+            let appends = append_versions::appends(&program.funcs);
+            let kinds = invariant_reads::Kinds::of(&program.aggs, &program.externs)
+                .with_appends(appends.clone());
+            let aggs = &program.aggs;
+            each_function(served.bodies(&mut program.funcs), t, |t, func| {
+                if t.time("append_versions", || {
+                    append_versions::run(&appends, (aggs, &kinds), func)
+                }) {
+                    t.time("simplify_cfg", || simplify_cfg::run(func));
+                }
+                false
+            });
+            // Then the appends to an array held in a local, now on the copies' paths only, inlined
+            // as the push they are, so that the array is split into locals again (`sroa`) for
+            // `numrep` and the rest. An array behind a pointer keeps the call.
+            let calling = append_versions::callers(&appends, &program.funcs, served);
+            if calling.contains(&true) {
+                let bodies = append_versions::bodies(&appends, &program.funcs);
+                for (fi, _) in calling.iter().enumerate().filter(|(_, c)| **c) {
+                    append_versions::fresh_addresses(&appends, &mut program.funcs[fi]);
+                    let local = append_versions::of_local;
+                    inline::run_helpers_where(program, fi, &appends, &bodies, local);
+                }
+                let aggs = &program.aggs;
+                let funcs = (program.funcs.iter_mut().zip(&calling)).filter(|(_, c)| **c);
+                each_function(funcs.map(|(f, _)| f), t, |t, func| {
+                    // As a speed round does, until the arrays' addresses are gone.
+                    for _ in 0..MAX_ROUNDS {
+                        let mut changed = t.time("copyprop", || copyprop::run(func));
+                        changed |= t.time("addr_forward", || addr_forward::run(aggs, func));
+                        changed |= t.time("sroa", || sroa::run(aggs, func));
+                        changed |= t.time("dce", || dce::run(aggs, func));
+                        changed |= t.time("simplify_cfg", || simplify_cfg::run(func));
+                        if !changed {
+                            break;
+                        }
+                    }
+                    false
+                });
+            }
             let paired = t.time("fits_pair", || fits_pair::run(program));
             for f in paired {
                 let func = &mut program.funcs[f];
@@ -509,12 +562,17 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 false
             });
             promote_memory(program, served, t);
-            let kinds = invariant_reads::Kinds::of(&program.aggs, &program.externs);
+            let kinds = invariant_reads::Kinds::of(&program.aggs, &program.externs)
+                .with_appends(append_versions::appends(&program.funcs));
+            let keeps = frozen_tests::mark_keeping(program);
             let aggs = &program.aggs;
             each_function(served.bodies(&mut program.funcs), t, |t, func| {
                 if t.time("invariant_reads", || {
                     invariant_reads::run(aggs, &kinds, func)
                 }) {
+                    t.time("simplify_cfg", || simplify_cfg::run(func));
+                }
+                if t.time("frozen_tests", || frozen_tests::run(&keeps, func)) {
                     t.time("simplify_cfg", || simplify_cfg::run(func));
                 }
                 false
