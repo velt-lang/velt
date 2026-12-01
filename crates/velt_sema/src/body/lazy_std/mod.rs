@@ -500,6 +500,7 @@ pub(crate) const SCHED_HOOKS: &[&str] = &[
     velt_common::std_hook!(sched_timer_free),
     velt_common::std_hook!(sched_uncaught_now),
     velt_common::std_hook!(sched_exit),
+    velt_common::std_hook!(sched_quiet),
     velt_common::std_hook!(sched_module_state),
     velt_common::std_hook!(sched_module_block),
     velt_common::std_hook!(sched_module_ready),
