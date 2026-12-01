@@ -360,8 +360,10 @@ fn the_bigint_side_of_the_any_operators_is_live_with_bigints_only() {
         "::anyBigNumber",
         "::anyNumberOfBig",
     ];
-    let (_, names) = checked(&format!("const o: any = {{ valueOf: () => 3 }};
-{ops}"));
+    let (_, names) = checked(&format!(
+        "const o: any = {{ valueOf: () => 3 }};
+{ops}"
+    ));
     for name in big {
         assert!(!names.iter().any(|n| n.ends_with(name)), "{name} is live");
     }
@@ -373,8 +375,10 @@ fn the_bigint_side_of_the_any_operators_is_live_with_bigints_only() {
 }
 const o: any = box(BigInt(3));",
     ] {
-        let (_, names) = checked(&format!("{o}
-{ops}"));
+        let (_, names) = checked(&format!(
+            "{o}
+{ops}"
+        ));
         for name in big {
             let live = names.iter().any(|n| n.ends_with(name));
             assert!(live, "{name} is not live: {o}");
