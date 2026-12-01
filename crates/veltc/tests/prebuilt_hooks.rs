@@ -297,6 +297,143 @@ fn an_edited_std_file_retires_the_object() {
 fn cache_warm_stores_every_prebuilt_module() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
+    warm(dir);
+    for mode in [
+        &["run"][..],
+        &["run", "--release"],
+        &["run", "--release", "--cpu", "native"],
+    ] {
+        let served = velt(dir, "a.velt", FIRST, mode, &[]);
+        assert_eq!(
+            (found(&served), text(&served.stdout).as_str()),
+            ("object", FIRST_OUT),
+            "{mode:?}"
+        );
+    }
+}
+
+/// Per native module with prebuilt hooks, a program that runs nothing on the executor, reads no
+/// clock and reaches that module's object, and what it prints. An object may need what the
+/// program's own code doesn't reach (a process static it imports).
+const ALONE: &[(&str, &str, &str)] = &[
+    (
+        "lang_hooks_inspect_layout_text",
+        "const a = [1, 2, 3, 4, 5, 6, 7, 8];\n  console.log(a.map((x) => x * 100));",
+        "[\n  100, 200, 300,\n  400, 500, 600,\n  700, 800\n]\n",
+    ),
+    (
+        "lang_hooks_module_blocks",
+        "count += 1;\n  console.log(count);",
+        "4\n",
+    ),
+    (
+        "lang_hooks_mutex_slow",
+        "const m = new Mutex<i32>(1);\n  m.with((v) => {\n    v += 1;\n  });\n  \
+         console.log(m.with((v) => v));",
+        "2\n",
+    ),
+    (
+        "lang_hooks_mutex_slow",
+        "const l = new RwLock<i32>(1);\n  l.write((v) => {\n    v += 1;\n  });\n  \
+         console.log(l.read((v) => v));",
+        "2\n",
+    ),
+    (
+        "lang_hooks_number_digits",
+        "console.log((text.length / 8).toFixed(1));",
+        "0.4\n",
+    ),
+    (
+        "lang_hooks_number_parse",
+        "console.log(Number([\"0.1234567890\", \"1234567890123\"].join(\"\")) > 0.1);",
+        "true\n",
+    ),
+    (
+        "lang_hooks_number_shortest",
+        "const xs = [0.1, 2.5];\n  console.log(xs[xs.length - 1]);",
+        "2.5\n",
+    ),
+    (
+        "lang_hooks_process_argv",
+        "console.log(args().length);",
+        "0\n",
+    ),
+    (
+        "lang_hooks_weak",
+        "const k = { a: 1 };\n  const w = new WeakMap<object, number>();\n  w.set(k, 7);\n  \
+         console.log(w.get(k));",
+        "7\n",
+    ),
+    (
+        "lang_string_case",
+        "console.log(text.toUpperCase());",
+        "ÉTÉ\n",
+    ),
+    (
+        "lang_string_fill",
+        "console.log(text.padStart(5, \"-\"));",
+        "--été\n",
+    ),
+    (
+        "lang_string_positions",
+        "console.log(text.charCodeAt(2));",
+        "233\n",
+    ),
+    (
+        "lang_string_replace",
+        "console.log(text.replaceAll(\"t\", \"-\"));",
+        "é-é\n",
+    ),
+    (
+        "lang_string_trim",
+        "console.log(` ${text} `.trim());",
+        "été\n",
+    ),
+];
+
+/// A program that reaches one module's object links it, and needs nothing else of std.
+#[test]
+fn a_program_reaching_one_module_links_its_object() {
+    use velt_common::std_hooks::HOOKS;
+    let tested = |m: &str| m == "lang_hooks_prebuilt_probe" || ALONE.iter().any(|(t, ..)| *t == m);
+    for h in HOOKS.iter().filter(|h| h.prebuilt) {
+        assert!(tested(h.module_entry), "add {} to ALONE", h.module_entry);
+    }
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    warm(dir);
+    for (n, (module, body, out)) in ALONE.iter().enumerate() {
+        let name = module.trim_start_matches("lang_hooks_");
+        let name = name.trim_start_matches("lang_string_");
+        let import = match *module {
+            "lang_hooks_process_argv" => "import { args } from \"velt/process\";\n",
+            "lang_hooks_module_blocks" => "let count = Number(\"3\");\n",
+            _ => "",
+        };
+        let src = format!(
+            "{import}function word(): string {{\n  return [\"é\", \"t\", \"é\"].join(\"\");\n}}\n\
+             function main() {{\n  const text = word();\n  {body}\n}}\n"
+        );
+        let both = *module == "lang_hooks_mutex_slow";
+        for mode in [&["run"][..], &["run", "--release"]] {
+            if mode.len() > 1 && !both {
+                continue;
+            }
+            let o = velt(dir, &format!("p{n}.velt"), &src, mode, &[]);
+            let err = text(&o.stderr);
+            let has = format!("/{name}: object found");
+            assert!(err.contains(&has), "{module} {mode:?}: {src}{err}");
+            assert!(
+                err.contains("objects linked"),
+                "{module} {mode:?}: {src}{err}"
+            );
+            assert_eq!(text(&o.stdout), *out, "{module} {mode:?}: {src}");
+        }
+    }
+}
+
+/// `velt cache warm` with the copied std and the build cache `dir/cache`.
+fn warm(dir: &Path) {
     let share = dir.join("share");
     std::fs::create_dir_all(share.join("warm")).unwrap();
     std::fs::write(
@@ -317,18 +454,6 @@ fn cache_warm_stores_every_prebuilt_module() {
         .output()
         .unwrap();
     assert!(warm.status.success(), "{}", text(&warm.stderr));
-    for mode in [
-        &["run"][..],
-        &["run", "--release"],
-        &["run", "--release", "--cpu", "native"],
-    ] {
-        let served = velt(dir, "a.velt", FIRST, mode, &[]);
-        assert_eq!(
-            (found(&served), text(&served.stdout).as_str()),
-            ("object", FIRST_OUT),
-            "{mode:?}"
-        );
-    }
 }
 
 /// An object reading a process static imports the program's word: it sees each bump, in debug and
