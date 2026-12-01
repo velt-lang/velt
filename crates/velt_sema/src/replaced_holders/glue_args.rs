@@ -168,6 +168,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::HoldsDynamic
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
+        | I::FieldUnset
         | I::FnLength
         | I::FnName
         | I::ClosureSibling(_)
