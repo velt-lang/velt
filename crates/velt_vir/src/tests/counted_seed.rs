@@ -127,18 +127,29 @@ function main() {
 }
 ";
 
+/// Does the VIR text `v` take an `RwLock` exclusively: std's write (rw_write.velt), as the
+/// module or its prebuilt entry point?
+fn writes(v: &str) -> bool {
+    v.contains("rwWrite") || v.contains("velt_hook_rw_write")
+}
+
+/// Does the VIR text `v` take an `RwLock` beside other readers (std's `rwRead`)?
+fn reads(v: &str) -> bool {
+    v.contains("rwRead") || v.contains("velt_hook_rw_read")
+}
+
 /// What decides an exclusive `read` is never seeded (lower/boxing/seed.rs): the old version's
 /// weak class must not make the edited version's reads exclusive (readers waiting for each
 /// other would deadlock where the cold build lets them both read).
 #[test]
 fn a_stale_seed_never_makes_a_read_exclusive() {
     let (v1, seed, _) = lower(WEAK_V1, None);
-    assert!(v1.contains("velt_rt_rwlock_write"), "v1 reads exclusively");
+    assert!(writes(&v1), "v1 reads exclusively");
     let (cold, _, _) = lower(WEAK_V2, None);
-    assert!(cold.contains("velt_rt_rwlock_read") && !cold.contains("velt_rt_rwlock_write"));
+    assert!(reads(&cold) && !writes(&cold));
     let (warm, _, _) = lower(WEAK_V2, Some(&seed));
     assert!(
-        warm.contains("velt_rt_rwlock_read") && !warm.contains("velt_rt_rwlock_write"),
+        reads(&warm) && !writes(&warm),
         "v2 with v1's seed reads beside others, as cold"
     );
 }
@@ -182,10 +193,10 @@ function main() {
 #[test]
 fn a_seeded_class_the_weak_walk_reaches_never_makes_a_read_exclusive() {
     let (v1, seed, _) = lower(WALK_V1, None);
-    assert!(v1.contains("velt_rt_rwlock_write"), "v1 reads exclusively");
+    assert!(writes(&v1), "v1 reads exclusively");
     assert!(seed.names("adt Config"), "v1 counts Config");
     let (cold, cold_seed, _) = lower(WALK_V2, None);
-    assert!(cold.contains("velt_rt_rwlock_read") && !cold.contains("velt_rt_rwlock_write"));
+    assert!(reads(&cold) && !writes(&cold));
     let (warm, warm_seed, _) = lower(WALK_V2, Some(&seed));
     assert!(warm == cold, "v2 with v1's seed is lowered as without it");
     assert_eq!(warm_seed, cold_seed);

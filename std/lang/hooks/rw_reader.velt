@@ -22,6 +22,9 @@ import {
   noInline,
 } from "velt/lang/intrinsics";
 import * as m from "./mem_raw";
+import { FREES_WAIT, K_USED, R_BLOCK, R_DEPTH, selfRecord, setSelfRecord } from "./rw_self";
+
+export { FREES_WAIT, R_DEPTH } from "./rw_self";
 
 /** Slots for read callbacks nested in each other, then one more. */
 export const READ_SLOTS: usize = 16;
@@ -31,15 +34,11 @@ const SLOTS: usize = 17;
  * A block: its slots, whether a thread owns it, the next in the list, then its thread's record;
  * 128-byte aligned.
  */
-const K_USED: usize = 136;
 const K_NEXT: usize = 144;
 const K_RECORD: usize = 256;
 const BLOCK: usize = 512;
 
-/** A record: its block, then read mode's and the readers'. */
-const R_BLOCK: usize = 0;
-/** The read callbacks the thread is in (`push`), with `FREES_WAIT`: in read mode when not 0. */
-export const R_DEPTH: usize = 8;
+/** A record: its block and read depth (rw_self.velt), then read mode's and the readers'. */
 /** The `RwLock` whose lock the thread's outermost read holds, or 0. */
 export const R_HOLDS: usize = 16;
 /** The `RwLock` this thread last found revoked: its outermost reads take the lock at once. */
@@ -55,18 +54,12 @@ export const R_SCRATCH: usize = 136;
 export const R_SCRATCH_WORDS: usize = 8;
 const RECORD: usize = 256;
 
-/** In `R_DEPTH`: objects wait for this thread's reads to end; its outermost unlock frees them. */
-export const FREES_WAIT: u32 = 2147483648;
-
 /** Every thread's block, a list blocks are only ever pushed onto. */
 const HEAD = new Atomic<usize>(0);
 
-/** This thread's record, once made. */
-const SELF = new ThreadLocal<u64>(0);
-
 /** This thread's record. */
 export function reader(): usize {
-  const r = SELF.get() as usize;
+  const r = selfRecord();
   return r !== 0 ? r : made();
 }
 
@@ -79,7 +72,7 @@ function made(): usize {
     m.st(r + i, 0);
   }
   m.st(r + R_BLOCK, b);
-  SELF.set(r as u64);
+  setSelfRecord(r);
   return r;
 }
 
@@ -236,20 +229,10 @@ export function stop(message: string): never {
 }
 
 /** This thread's record, or 0 before its first read or after `release`. */
-export function current(): usize {
-  return SELF.get() as usize;
-}
+export { selfRecord as current } from "./rw_self";
 
 /**
- * This thread ends, out of every read (read_mode.velt `releaseThread`, which frees read mode's
- * lists first): its block, with its record, goes back for another thread to claim (its slots
- * are clear). A read after it claims a block again.
+ * This thread ends, out of every read: read mode's lists go, and its block goes back with its
+ * record (rw_self.velt `releaseThread`).
  */
-export function release(): void {
-  const r = SELF.get() as usize;
-  if (r === 0) {
-    return;
-  }
-  SELF.set(0);
-  nameRel(m.ld(r + R_BLOCK) + K_USED, 0);
-}
+export { releaseThread as release } from "./rw_self";
