@@ -52,8 +52,9 @@ pub(crate) struct Test {
 /// The functions a loop may call and still keep every frozen mark: the heap wrappers
 /// (`velt_vir::heap`), which an array's growth calls (they allocate and move element buffers and
 /// never touch a count word), and the errors of a write to a frozen value
-/// (std/lang/hooks/frozen.velt), which make a `TypeError` and freeze nothing, and the array
-/// glue of [`MARK_KEEPING_GLUE`].
+/// (std/lang/hooks/frozen.velt), which make a `TypeError` and freeze nothing, the array glue of
+/// [`MARK_KEEPING_GLUE`], and the appends at an array's length (`append_versions`), a store's
+/// rare path: they write the header they are given and the array's elements, never a count word.
 pub(crate) fn mark_keeping(program: &velt_vir::vir::Program) -> Vec<bool> {
     program
         .funcs
@@ -64,6 +65,7 @@ pub(crate) fn mark_keeping(program: &velt_vir::vir::Program) -> Vec<bool> {
                 || f.symbol.starts_with(FROZEN_HOOKS)
                 || MARK_KEEPING_GLUE.contains(&f.symbol.as_str())
                 || f.symbol.starts_with("_Goob")
+                || crate::inline::is_append(f)
         })
         .collect()
 }
@@ -154,24 +156,31 @@ pub(crate) fn term_keeps(keeps: &[bool], t: &Terminator) -> bool {
 pub(crate) fn find_tests(func: &Function) -> Vec<Test> {
     let n = func.locals.len();
     let mut offset_of: Vec<Option<Local>> = vec![None; n];
+    // Per local: its assignments other than `q = ptradd p, -8` of the one `p` (a block that
+    // `append_versions` copied assigns it again, the same way), plus one for the first of those.
     let mut count = vec![0u32; n];
     for block in &func.blocks {
         for stmt in &block.stmts {
             if let Stmt::Assign(place, rv) = stmt {
                 let d = place.local.0 as usize;
-                count[d] += 1;
-                if let (
-                    true,
-                    Rvalue::Binary(
-                        BinOp::PtrAdd,
-                        Operand::Copy(base),
-                        Operand::Const(Const::Int(-8), _),
-                    ),
-                ) = (place.proj.is_empty(), rv)
-                {
-                    if base.proj.is_empty() {
-                        offset_of[d] = Some(base.local);
+                let offset = match (place.proj.is_empty(), rv) {
+                    (
+                        true,
+                        Rvalue::Binary(
+                            BinOp::PtrAdd,
+                            Operand::Copy(base),
+                            Operand::Const(Const::Int(-8), _),
+                        ),
+                    ) if base.proj.is_empty() => Some(base.local),
+                    _ => None,
+                };
+                match (offset, offset_of[d]) {
+                    (Some(b), Some(seen)) if b == seen => {}
+                    (Some(b), None) if count[d] == 0 => {
+                        offset_of[d] = Some(b);
+                        count[d] = 1;
                     }
+                    _ => count[d] += 2,
                 }
             }
         }
@@ -462,6 +471,55 @@ mod tests {
         let mut f = looped(Some(call), false);
         assert!(!run(&[], &mut f));
         assert!(reads_in_loop(&f));
+    }
+
+    #[test]
+    fn a_call_of_an_append_keeps_every_mark() {
+        // `xs[i] = v` at the length calls `_Garray_append_<T>` (#4037): it writes the header
+        // and the elements it is given, never a count word, so the test still leaves the loop.
+        let call = Terminator::Call {
+            callee: Callee::Func(velt_vir::vir::FuncId(0)),
+            args: vec![],
+            dest: None,
+            next: BlockId(1),
+            unwind: None,
+        };
+        let mut program = velt_vir::vir::Program::default();
+        for symbol in [
+            format!("{}t", velt_vir::ARRAY_APPEND_PREFIX),
+            "g".to_string(),
+        ] {
+            let f = Function::new(symbol, vec![], Ty::Unit, velt_vir::vir::Linkage::Internal);
+            program.funcs.push(f);
+        }
+        let keeps = mark_keeping(&program);
+        assert_eq!(keeps, [true, false]);
+        let mut f = looped(Some(call), false);
+        assert!(run(&keeps, &mut f));
+        assert!(!reads_in_loop(&f));
+    }
+
+    #[test]
+    fn an_address_assigned_again_the_same_way_still_lets_the_test_out() {
+        // A block `append_versions` copied assigns the test's address again: `q = ptradd p, -8`
+        // twice is still one address of `p`'s count word; another assignment of `q` is not.
+        let (q, p) = (
+            Place::local(Local(3)),
+            Operand::Copy(Place::local(Local(0))),
+        );
+        let offset = |base: Operand| {
+            let minus8 = Operand::Const(Const::Int(-8), Ty::I64);
+            Stmt::Assign(q.clone(), Rvalue::Binary(BinOp::PtrAdd, base, minus8))
+        };
+        let mut f = looped(None, false);
+        f.blocks[0].stmts.push(offset(p.clone()));
+        assert!(run(&[], &mut f));
+        assert!(!reads_in_loop(&f));
+        let mut f = looped(None, false);
+        f.blocks[0]
+            .stmts
+            .push(offset(Operand::Const(Const::Int(64), Ty::Ptr)));
+        assert!(!run(&[], &mut f));
     }
 
     #[test]

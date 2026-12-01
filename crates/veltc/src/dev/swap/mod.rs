@@ -329,6 +329,8 @@ fn reload_with(
 }
 
 #[cfg(test)]
+mod std_use_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod warm_harness;
