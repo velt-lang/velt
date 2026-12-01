@@ -146,9 +146,9 @@ fn stdout_and_stderr_on_one_pipe_keep_the_program_order() {
     assert!(out[18..].contains("six"), "{out:?}");
 }
 
-/// An exit the runtime takes by itself: a write to a value an `RwLock` holds, inside its `read`
-/// callback (lang/rwlock_read_write_panics.velt).
-const RUNTIME_EXIT: &str = r#"class Item {
+/// An exit std takes: a write to a value an `RwLock` holds, inside its `read` callback
+/// (lang/rwlock_read_write_panics.velt), which stops the program in std's lock.
+const LOCK_EXIT: &str = r#"class Item {
   name: string = "a";
 }
 
@@ -168,6 +168,32 @@ function main() {
 }
 "#;
 
+/// The lock's stop flushes stdout before its message, as a panic does.
+#[test]
+fn the_lock_s_exit_keeps_the_program_order() {
+    let dir = test_dir::TestDir::new();
+    let exe = build(dir.path(), "lock_exit", LOCK_EXIT);
+    let out = one_pipe(&exe);
+    assert!(
+        out.starts_with("before\npanic: cannot modify a value an `RwLock` holds"),
+        "{out:?}"
+    );
+    assert!(!out.contains("not reached"), "{out:?}");
+}
+
+/// An exit the runtime takes by itself: a `join` of more text than a string holds, of pieces that
+/// share one buffer.
+const RUNTIME_EXIT: &str = r#"function main() {
+  const piece = "ab".repeat(1 << 23);
+  const parts: string[] = [];
+  for (let i = 0; i < 130; i++) {
+    parts.push(piece);
+  }
+  console.log("before");
+  console.log(parts.join("").length);
+}
+"#;
+
 /// An exit the runtime takes by itself writes its message, and then the end of the process
 /// writes out what stdout holds (std's flush, registered at the start; the runtime calls no std
 /// code): on one pipe the message comes first. Nothing printed is lost.
@@ -176,12 +202,7 @@ fn a_runtime_exit_s_message_comes_before_the_stdout_flushed_after_it() {
     let dir = test_dir::TestDir::new();
     let exe = build(dir.path(), "runtime_exit", RUNTIME_EXIT);
     let out = one_pipe(&exe);
-    assert!(
-        out.starts_with("panic: cannot modify a value an `RwLock` holds"),
-        "{out:?}"
-    );
-    assert!(out.ends_with("\nbefore\n"), "{out:?}");
-    assert!(!out.contains("not reached"), "{out:?}");
+    assert_eq!(out, "panic: string too long\nbefore\n");
 }
 
 /// About 1.2 MB: lines, then a large byte array (written past the buffers), then two lines. That
