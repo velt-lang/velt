@@ -36,8 +36,16 @@ pub(crate) fn default_entry(cx: &mut Ctx, def: DefId, called: bool) -> DefId {
         return crate::hand_back::late_value_entry(cx, def);
     };
     let (own_generics, has_this) = (f.generics.len(), f.this.is_some());
-    let (fname, fparams, ret) = (f.name.clone(), f.params.clone(), f.ret);
+    let (fname, fparams, mut ret) = (f.name.clone(), f.params.clone(), f.ret);
+    // An async method's call gives `Promise<T, E>` with what it is inferred to reject with
+    // (`tasks::async_call_ret`); so does the entry, which returns it.
+    let is_async = f.is_async;
     let this_mode = f.this.as_ref().map(|t| t.mode);
+    if is_async {
+        if let (Some(v), Some(e)) = (cx.ty.promise_payload(ret), cx.fn_throws(def)) {
+            ret = cx.ty.promise_rejecting(v, e);
+        }
+    }
     let host = Host::adt(cx, owner);
     if own_generics != host.generics.len() || !has_this {
         return crate::hand_back::late_value_entry(cx, def);

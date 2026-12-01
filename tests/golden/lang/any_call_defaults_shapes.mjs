@@ -36,6 +36,14 @@ class A {
         return this;
     }
 }
+class T2 {
+    async a2(x = 1) {
+        if (x > 5) {
+            throw new Error("big");
+        }
+        return x + 1;
+    }
+}
 async function main() {
     const t = new T1();
     console.log(t.b(2), await t.a(3));
@@ -55,5 +63,12 @@ async function main() {
     console.log(a.set1().v, a.set1(9).v, a.set1().set1(8).v, a.named() === a);
     const at = new A();
     console.log(at.set1().v, at.set1(4).set1().v, at.named() === at);
+    const t2 = new T2();
+    console.log(await t2.a2(), await t2.a2(3));
+    try {
+        await t2.a2(9);
+    } catch (e) {
+        console.log("caught", e.message);
+    }
 }
 main();
