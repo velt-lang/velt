@@ -76,6 +76,32 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, env, cint(0, Ty::Ptr)))
     }
 
+    /// `Intrinsic::FieldUnset` of field place `f`: its slot's first word is 0 (the field holds
+    /// no value yet). The place is formed, never read as a value: an unset class pointer must
+    /// not be counted. Only a class instance, `Map` or function value never has 0 there once
+    /// set; a field of any other type here (a type parameter's other instances) is never
+    /// unset: it reads its zero (sema `ctor_logical`).
+    pub(super) fn field_unset(&mut self, f: &hir::Expr) -> Operand {
+        let t = self.sub(f.ty);
+        let slot = self.cx.is_class(t)
+            || matches!(
+                self.cx.kind(t),
+                TyKind::Map(..) | TyKind::FnPtr { .. } | TyKind::Closure(_)
+            );
+        if !slot {
+            return Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+        }
+        // The test itself isn't a read the slot test guards (unset_reads.rs).
+        self.unset_exempt = Some(f.span);
+        let p = self.place_expr(f);
+        let at = self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(p));
+        let Operand::Copy(at) = at else {
+            unreachable!("ICE: a temporary is a copy")
+        };
+        let word = Operand::Copy(proj(&at, Proj::Deref(Ty::U64)));
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, word, cint(0, Ty::U64)))
+    }
+
     /// `Intrinsic::ClosureSibling(def)` in a member of a recursive closure group: `{ code of
     /// def, this closure's env }`, a new reference to the env. The members' envs have one
     /// layout (sema captures the group's variables in one order in each), and a member's env

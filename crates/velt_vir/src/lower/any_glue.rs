@@ -318,6 +318,11 @@ impl FnLower<'_, '_> {
                     self.ret_status(ST_UNSUPPORTED);
                 } else if self.cx.any_boxable(fty) {
                     let fp = self.field_place(&vp, ty, i as u32);
+                    // A field a constructor let escape unset reads `undefined` (unset_reads.rs).
+                    self.when_unset(&fp, ty, i as u32, |lw| {
+                        lw.any_nothing_into(velt_sema::hir::Nothing::Undefined, &outp);
+                        lw.ret_status(ST_OK);
+                    });
                     let v = match self.cx.weak_field(ty, i as u32) {
                         Some(_) => self.weak_value(fp, fty), // the target (weak_fields.rs)
                         None => self.share_value(Operand::Copy(fp), fty),
@@ -525,6 +530,12 @@ impl FnLower<'_, '_> {
             let fty = self.cx.member_ty(ty, i as u32);
             if matches!(self.cx.kind(fty), TyKind::FnPtr { .. }) {
                 let fp = self.field_place(&vp, ty, i as u32);
+                // A function field a constructor let escape unset is `undefined`: not a
+                // function, as Node says (unset_reads.rs).
+                self.when_unset(&fp, ty, i as u32, |lw| {
+                    lw.any_drop_args(argv, 0, argc);
+                    lw.ret_status(ST_NOT_FN);
+                });
                 self.any_apply_value(&fp, fty, true, argv, argc, &outp);
             } else if self.cx.is_dynamic(fty) {
                 // An `any` field (`f: any`, holding a function or not): called through its own

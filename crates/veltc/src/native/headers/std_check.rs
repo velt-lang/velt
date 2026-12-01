@@ -156,11 +156,12 @@ const CHECKED: &[&str] = &[
     "process/child/spawn_win32.velt",
     "process/child/sync_io_win32.velt",
     "process/child/sync_pipe_win32.velt",
-    "process/cwd_posix.velt",
+    "process/cwd_libc.velt",
     "process/cwd_win32.velt",
     "process/env_darwin.velt",
     "process/env_linux.velt",
     "process/env_posix.velt",
+    "process/env_table.velt",
     "process/env_win32.velt",
     "process/full_path_win32.velt",
     "process/memory_darwin.velt",
@@ -292,7 +293,7 @@ mod tests {
     #[test]
     fn only_the_runtime_s_exports_are_skipped() {
         let exports = runtime_exports();
-        assert!(exports.contains("velt_rt_tcp_listen"));
+        assert!(exports.contains("velt_rt_alloc"));
         assert!(exports.contains("velt_rt_latch_new"));
         assert!(!exports.contains("velt_rt_not_exported"));
         assert!(!exports.contains("strlen"));

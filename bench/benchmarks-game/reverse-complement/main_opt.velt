@@ -1,0 +1,92 @@
+// The Computer Language Benchmarks Game: reverse-complement, optimized variant
+// https://benchmarksgame-team.pages.debian.net/benchmarksgame/description/revcomp.html
+//
+// The Rust #1 program's algorithm (Ryohei Machida, inspired by Adam Kewley's C++ #2;
+// bench/benchmarks-game/rust/src/bin/reverse-complement.rs, its scalar `reverse_chunks` as on
+// aarch64) on one thread: each sequence is reversed
+// and complemented in place, from both ends inward, line by line, so the newlines stay where
+// they are; one write of the buffer. Unlike Rust #1 it reads all of stdin at once
+// (`readAllBytesSync`) instead of one sequence at a time.
+
+import { readAllBytesSync } from "velt/process";
+import { stdout } from "velt/process";
+
+const LINE_LEN: usize = 60;
+
+function complementTable(): u8[] {
+  const from = "ACGTUMRWSYKVHDBN";
+  const to = "TGCAAKYWSRMBDHVN";
+  const table: u8[] = [];
+  for (let c = 0; c < 256; c++) {
+    table.push(c as u8);
+  }
+  for (let i: usize = 0; i < from.length; i++) {
+    const upper = from.charCodeAt(i as i64);
+    const target = to.charCodeAt(i as i64) as u8;
+    table[upper as usize] = target;
+    table[(upper + 32) as usize] = target;
+  }
+  return table;
+}
+
+// Rust's `reverse_chunks(a, b)`: a = buf[a0, a0 + k), b = buf[b0, b0 + k).
+function reverseChunks(buf: u8[], map: u8[], a0: usize, b0: usize, k: usize) {
+  let r = b0 + k;
+  for (let i = a0; i < a0 + k; i++) {
+    r--;
+    const lb = buf[i];
+    const rb = buf[r];
+    buf[r] = map[lb as usize];
+    buf[i] = map[rb as usize];
+  }
+}
+
+// Rust's `reverse_complement_left_right`: left = buf[l0, l1), right = buf[r0, r1).
+function leftRight(buf: u8[], map: u8[], l0In: usize, l1: usize, r0: usize, r1In: usize, t: usize) {
+  let l0 = l0In;
+  let r1 = r1In;
+  while (l1 - l0 >= t) {
+    reverseChunks(buf, map, l0, r1 - t, t);
+    l0 += t;
+    r1 = r1 - t - 1;
+    const n = LINE_LEN - t;
+    if (r1 - r0 <= n) {
+      break;
+    }
+    reverseChunks(buf, map, l0, r1 - n, n);
+    l0 = l0 + n + 1;
+    r1 -= n;
+  }
+  const llen = l1 - l0;
+  const rlen = r1 - r0;
+  const n = llen < rlen ? llen : rlen;
+  reverseChunks(buf, map, l0, r0 + (rlen - n), n);
+  if (llen > rlen) {
+    buf[l1 - 1] = map[buf[l1 - 1] as usize];
+  } else if (rlen > llen) {
+    buf[r0] = map[buf[r0] as usize];
+  }
+}
+
+function main() {
+  const map = complementTable();
+  const buf = readAllBytesSync();
+  const total = buf.length as usize;
+  let start: usize = 0;
+  while (start < total) {
+    const next = buf.indexOf(62, (start + 1) as i64);
+    const end = next < 0 ? total : next as usize;
+    const nl = buf.indexOf(10, start as i64) as usize;
+    // content: after the header line, without the sequence's final "\n"
+    const c0 = nl + 1;
+    const c1 = end - 1;
+    if (c1 > c0) {
+      const len = c1 - c0;
+      const trailing = len % (LINE_LEN + 1);
+      const half = len / 2;
+      leftRight(buf, map, c0, c0 + half, c0 + half, c1, trailing);
+    }
+    start = end;
+  }
+  stdout.write(buf);
+}
