@@ -85,6 +85,8 @@ const GOLDENS: &[&str] = &[
     "std/catch_panic_in_clone_cycle",
     "std/catch_panic_promises",
     "std/catch_panic_with",
+    "std/rwlock_catch_panic_read",
+    "std/rwlock_catch_panic_write",
     "std/shared_fn_panic_caught",
     "std/shared_fn_panic_caught_generator_interface",
     "std/shared_fn_panic_caught_resource_any",

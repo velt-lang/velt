@@ -30,8 +30,10 @@ async function awaited<T, E>(p: Promise<T, E>): Promise<T> throws E {
  * anyone is printed and then dropped with its panic: it doesn't end the process.
  *
  * What the panicked code was doing is abandoned, not undone: its memory is leaked (nothing it
- * held is dropped), a `Mutex` it held stays locked, and an object it was changing keeps the
- * change half made. Use it at a boundary where the work can be thrown away, such as one request
+ * held is dropped), a `Mutex` it held stays locked, as does an `RwLock` it was writing (one it
+ * was reading may stay held for reading), and an object it was changing keeps the change half
+ * made. The thread itself leaves the `read` callbacks the panic was in, so it can start tasks
+ * and lock again. Use it at a boundary where the work can be thrown away, such as one request
  * of a server (`http-server` answers 500). The body may return its promise as `Promise<any>`
  * or return a spawned task's handle; a task it spawns catches, its panic raised again where it
  * is joined. Three shapes don't catch yet (#3223): a body that panics before it makes its
