@@ -41,7 +41,8 @@ impl FnLower<'_, '_> {
         if tested {
             if let Operand::Copy(p) = &v {
                 let msg = self.unset_message(base, bty, index);
-                self.test_unset(p.clone(), &msg);
+                let fty = self.cx.member_ty(bty, index);
+                self.test_unset(p.clone(), fty, &msg);
             }
         }
         v
@@ -64,19 +65,17 @@ impl FnLower<'_, '_> {
 
     /// Is `t` a type whose set value never has 0 in its first word, so a zero there is a slot a
     /// constructor left unset: a class instance, a `Map`, a function, or an interface value
-    /// that holds an object or a box (an interface, `object`, `Function`; sema `dyn_slot`, #4273),
-    /// not `any` or `unknown`, which may hold a primitive there.
+    /// that holds an object or a box (an interface, `object`, `Function`; sema `dyn_slot`, #4273).
+    /// An `any` or `unknown` may hold a primitive there; its slot is told by its descriptor
+    /// word instead ([`Self::unset_by_descriptor`]).
     pub(super) fn unset_slot_ty(&mut self, t: TyId) -> bool {
         if self.cx.is_class(t) {
             return true;
         }
         match self.cx.kind(t) {
             TyKind::Map(..) | TyKind::FnPtr { .. } | TyKind::Closure(_) => true,
-            TyKind::Dyn(d, _) => {
-                let hir = self.cx.hir;
-                let any = hir.any_impl.map(|i| hir.impls[i as usize].iface);
-                Some(d) != any && Some(d) != hir.unknown
-            }
+            // `any` and `unknown` too, whose descriptor word is never 0 once set (#4285).
+            TyKind::Dyn(..) => true,
             _ => false,
         }
     }
@@ -221,12 +220,8 @@ impl FnLower<'_, '_> {
         if !self.unset_slot(ty, index) {
             return None;
         }
-        let at = self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(fp.clone()));
-        let Operand::Copy(at) = at else {
-            super::ice("a temporary is a copy")
-        };
-        let word = Operand::Copy(crate::lower::operand::proj(&at, Proj::Deref(Ty::U64)));
-        let empty = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, word, cint(0, Ty::U64)));
+        let fty = self.cx.member_ty(ty, index);
+        let empty = self.slot_empty(fp, fty);
         let (none, set, after) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(empty, none, set);
         self.switch_to(none);
@@ -248,19 +243,42 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Stops with `msg` when the slot at `p` holds nothing (its first word is zero).
-    pub(super) fn test_unset(&mut self, p: Place, msg: &str) {
-        let at = self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(p));
+    /// Where the slot at `p` (of type `t`) holds nothing: stops with `msg`, or for an `any` or
+    /// `unknown` (#4285) puts `undefined` in it, which is what JavaScript reads there, so the
+    /// read and every later one see a value.
+    pub(super) fn test_unset(&mut self, p: Place, t: TyId, msg: &str) {
+        let unset = self.slot_empty(&p, t);
+        let (empty, go) = (self.new_block(), self.new_block());
+        self.branch(unset, empty, go);
+        self.switch_to(empty);
+        if self.unset_by_descriptor(t) {
+            self.any_nothing_into(hir::Nothing::Undefined, &p);
+            self.goto(go);
+        } else {
+            let a = self.panic_text(msg);
+            self.call_rt(Rt::Panic, vec![a], None);
+        }
+        self.switch_to(go);
+    }
+
+    /// Is `t` `any` or `unknown`, whose unset slot is told by its descriptor word, never 0 once
+    /// set (its first word may hold a primitive, 0 too)?
+    pub(super) fn unset_by_descriptor(&self, t: TyId) -> bool {
+        self.cx.is_dynamic(t) && !self.cx.is_narrow_dynamic(t)
+    }
+
+    /// Whether the slot at `p`, of type `t`, holds nothing: its first word is 0, or for an
+    /// `any` or `unknown` its descriptor word.
+    fn slot_empty(&mut self, p: &Place, t: TyId) -> Operand {
+        if self.unset_by_descriptor(t) {
+            let desc = Operand::Copy(crate::lower::operand::proj(p, Proj::Field(1)));
+            return self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, cint(0, Ty::Ptr)));
+        }
+        let at = self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(p.clone()));
         let Operand::Copy(at) = at else {
             super::ice("a temporary is a copy")
         };
         let word = Operand::Copy(crate::lower::operand::proj(&at, Proj::Deref(Ty::U64)));
-        let unset = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, word, cint(0, Ty::U64)));
-        let (stop, go) = (self.new_block(), self.new_block());
-        self.branch(unset, stop, go);
-        self.switch_to(stop);
-        let a = self.panic_text(msg);
-        self.call_rt(Rt::Panic, vec![a], None);
-        self.switch_to(go);
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, word, cint(0, Ty::U64)))
     }
 }

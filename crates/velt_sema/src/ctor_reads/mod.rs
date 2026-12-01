@@ -161,7 +161,9 @@ fn holds_no_value(cx: &Ctx, class: DefId, f: u32) -> bool {
         T::Adt(..) => cx.class_of(fl.ty).is_some(),
         // A type parameter: tested where it is one of those (velt_vir `field_unset`).
         T::Map(..) | T::FnPtr { .. } | T::Closure(_) | T::Param(_) => true,
-        T::Dyn(..) => dyn_slot(cx, fl.ty),
+        // An `any` or `unknown` too (#4285), whose zero isn't a value (its descriptor is null):
+        // lowering tests its descriptor word and reads `undefined` there (velt_vir `test_unset`).
+        T::Dyn(..) => true,
         _ => false,
     }
 }
