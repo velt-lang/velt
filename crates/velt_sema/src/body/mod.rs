@@ -353,6 +353,13 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The call about to be checked is `new Map(...)` / `new Set(...)`: an iterable argument
     /// for its array parameter is collected into an array (`consume.rs`).
     pub collect_iterable_args: bool,
+    /// The call about to be checked is of an async function: its defaults that may throw
+    /// reject the call's promise (`expr/async_defaults.rs`).
+    pub guard_async_defaults: bool,
+    /// The span of the operand of the `await` being checked, and of a guarded call there whose
+    /// held arguments `await_expr` puts first (`expr/async_defaults.rs`).
+    pub awaited_call: Option<Span>,
+    pub split_await: Option<Span>,
     /// The call about to be checked is a weak operation of the prelude's `WeakMap`, `WeakSet`
     /// or `WeakRef`: its first argument is a weak key (`dynamic.rs` `weak_key_coerce`).
     pub weak_key_args: bool,
@@ -556,6 +563,9 @@ impl<'a, 'm> FnCx<'a, 'm> {
             detached: false,
             immediate_hint: None,
             collect_iterable_args: false,
+            guard_async_defaults: false,
+            awaited_call: None,
+            split_await: None,
             weak_key_args: false,
             species_ctor: false,
             asserted_target: false,
