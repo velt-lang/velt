@@ -6,3 +6,4 @@ get trap true false
 ownKeys trap true false
 array true false false
 nested true false
+cycle true true false

@@ -1,8 +1,9 @@
 // `deepEqual` of a proxy compares through its traps, as Node's `util.isDeepStrictEqual` does
 // (#4274): a proxy with no traps equals its target and a copy of it, a `get` trap's values and
 // an `ownKeys` trap's keys are what compares, a proxy of a proxy reaches the innermost target,
-// an array target compares as an array, and the prototype still counts (a class instance's proxy
-// differs from a plain object with the same entries).
+// an array target compares as an array, a target holding its proxy stops at the cycle, and the
+// prototype still counts (a class instance's proxy differs from a plain object with the same
+// entries).
 class Box {
   v: number;
   constructor(v: number) {
@@ -54,4 +55,12 @@ function main() {
 
   const nested: any = { inner: new Proxy({ n: 5 }, {}) };
   console.log("nested", deepEqual(nested, { inner: { n: 5 } }), deepEqual(nested, { inner: { n: 6 } }));
+
+  // A target that holds its proxy: the comparison stops at the cycle, as for other objects.
+  const c: any = { a: 1, self: null };
+  const pc: any = new Proxy(c, {});
+  c.self = pc;
+  const d: any = { a: 1, self: null };
+  d.self = d;
+  console.log("cycle", deepEqual(pc, c), deepEqual(pc, d), deepEqual(pc, { a: 1, self: { a: 2, self: null } }));
 }

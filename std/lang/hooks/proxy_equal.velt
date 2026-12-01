@@ -10,6 +10,7 @@
 // `Object.keys` lists through the `ownKeys` and `getOwnPropertyDescriptor` traps, each value read
 // through the `get` trap (an array target's keys are its indices).
 
+import { Set } from "velt/collections/set";
 import { Proxy } from "velt/lang/proxy";
 import { equalByContent, equalByFields } from "velt/lang/equal/generated";
 import { PROXY_TARGET } from "velt/lang/hooks/keys";
@@ -26,12 +27,12 @@ export function deepEqProxy(a: any, b: any, deep: bool): bool {
     return false;
   }
   const ka = Object.keys(a);
-  const kb = Object.keys(b);
-  if (ka.length != kb.length) {
+  const kb = new Set(Object.keys(b));
+  if (ka.length != kb.size) {
     return false;
   }
   for (const k of ka) {
-    if (!kb.includes(k) || !same(a[k], b[k], deep)) {
+    if (!kb.has(k) || !same(a[k], b[k], deep)) {
       return false;
     }
   }

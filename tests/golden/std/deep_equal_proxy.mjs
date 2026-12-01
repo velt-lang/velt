@@ -21,5 +21,11 @@ function main() {
   console.log("array", deepEqual(px, [1, 2, 3]), deepEqual(px, [1, 2]), deepEqual(px, { 0: 1, 1: 2, 2: 3 }));
   const nested = { inner: new Proxy({ n: 5 }, {}) };
   console.log("nested", deepEqual(nested, { inner: { n: 5 } }), deepEqual(nested, { inner: { n: 6 } }));
+  const c = { a: 1, self: null };
+  const pc = new Proxy(c, {});
+  c.self = pc;
+  const d = { a: 1, self: null };
+  d.self = d;
+  console.log("cycle", deepEqual(pc, c), deepEqual(pc, d), deepEqual(pc, { a: 1, self: { a: 2, self: null } }));
 }
 main();
