@@ -152,11 +152,9 @@ pub(crate) fn run_late(
 ) -> bool {
     let Some(a) = allocator else { return false };
     let scan = webs::scan(aggs, a, func);
-    // Without joined pointers and counted objects there are no copies to look at.
     let joined = dead_copies::any(func, &scan.blocked);
-    let counted = scan.webs.as_ref().map(|w| counted(func, w));
-    if !joined && counted.as_ref().is_none_or(|c| c.is_empty()) {
-        return counted.is_some() && run(aggs, allocator, func).replaced;
+    if !joined && scan.webs.is_none() {
+        return false;
     }
     let mut trial = func.clone();
     if joined {

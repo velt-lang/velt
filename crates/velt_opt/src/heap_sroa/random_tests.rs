@@ -542,8 +542,10 @@ fn check_random_programs(counted: bool) -> (usize, usize) {
         replaced += usize::from(run(&aggs, allocator, &mut alone.funcs[0]).replaced);
         assert_valid(&alone);
         let mut late = original.clone();
-        run_late(&aggs, allocator, &mut late.funcs[0]);
+        let changed = run_late(&aggs, allocator, &mut late.funcs[0]);
         assert_valid(&late);
+        let same = late.to_string() == original.to_string();
+        assert!(changed || same, "seed {seed}: changed\n{late}");
         let mut pipeline = original.clone();
         crate::optimize(&mut pipeline, crate::OptLevel::Speed);
         assert_valid(&pipeline);

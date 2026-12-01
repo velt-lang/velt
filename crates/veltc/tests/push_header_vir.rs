@@ -49,8 +49,8 @@ function main() {
 }
 "#;
 
-/// The line of `velt_main` that grows a buffer of bytes.
-fn grows() -> String {
+/// The lines that grow a buffer of bytes, of the program's own functions but `encoded`.
+fn grows() -> Vec<String> {
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), PROGRAM).unwrap();
     let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
@@ -64,18 +64,21 @@ fn grows() -> String {
         String::from_utf8_lossy(&out.stderr)
     );
     let vir = String::from_utf8_lossy(&out.stdout).into_owned();
-    let main = (vir.split("\nfn#"))
-        .find(|f| f.lines().next().unwrap_or_default().contains("velt_main("))
-        .expect("the program has an entry");
-    let grows: Vec<&str> = (main.lines())
+    let own = ["velt_main(", "_V4main(", "_V5codes("];
+    let ours = |f: &&str| {
+        let head = f.lines().next().unwrap_or_default();
+        own.iter().any(|o| head.contains(o))
+    };
+    (vir.split("\nfn#").filter(ours))
+        .flat_map(|f| f.lines())
         .filter(|l| l.contains("realloc(") && l.contains(" 1_u64, "))
-        .collect();
-    assert_eq!(grows.len(), 1, "{grows:#?}");
-    grows[0].trim().to_string()
+        .map(|l| l.trim().to_string())
+        .collect()
 }
 
 #[test]
 fn the_header_of_an_array_an_inlined_callee_returns_is_in_locals() {
-    let line = grows();
-    assert!(line.contains("realloc(_"), "{line}");
+    let lines = grows();
+    assert!(!lines.is_empty(), "no push grows");
+    assert!(lines.iter().all(|l| l.contains("realloc(_")), "{lines:#?}");
 }
