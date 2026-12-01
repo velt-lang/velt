@@ -468,6 +468,11 @@ impl Analysis<'_> {
     /// Places behind different pointers may be the same memory (two references to one object,
     /// `a[i]` and `a[i - 1]`), so such a run is not taken. Nor is one where a lane writes the bytes a
     /// pointer in any lane's places is read from.
+    ///
+    /// Second guards, which no program reaches alone: two destinations overlapping (a destination
+    /// column is distinct locals or distinct fields), a lane's own destination read as another
+    /// place of it (its read comes first), and, in `classify` and `try_run`, taken locals and the
+    /// operands' types.
     fn legal(&self, lanes: &[Lane]) -> bool {
         let overlap = |a: &Place, b: &Place| may_overlap(self.aggs, self.func, &self.taken, a, b);
         let places = (lanes.iter()).flat_map(|(d, _, args)| {

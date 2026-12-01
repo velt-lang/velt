@@ -13,6 +13,11 @@ const TRIPLE: &str = "aarch64-unknown-linux-gnu";
 /// A program with a `Vec3` (three `f64`), a four-`f64` struct and an eight-`f64` struct, the
 /// function `f` that `body` builds (params `ptr, ptr, ptr, f64`), and `velt_main`.
 fn program(body: impl FnOnce(&mut FuncBuilder, BlockId, Aggs)) -> Program {
+    program_of(&[Ptr, Ptr, Ptr, F64], body)
+}
+
+/// The same with the params `params`.
+fn program_of(params: &[Ty], body: impl FnOnce(&mut FuncBuilder, BlockId, Aggs)) -> Program {
     let mut pb = ProgramBuilder::new();
     pb.ext("velt_rt_math_sqrt", &[F64], F64, false);
     let aggs = Aggs {
@@ -25,8 +30,10 @@ fn program(body: impl FnOnce(&mut FuncBuilder, BlockId, Aggs)) -> Program {
             &(0..8).map(|i| (F64, i * 8)).collect::<Vec<_>>(),
         ),
         ptr_box: pb.agg("PtrBox", 24, 8, &[(Ptr, 0), (F64, 8), (F64, 16)]),
+        gaps: pb.agg("Gaps", 40, 8, &[(F64, 0), (F64, 16), (F64, 32)]),
+        pointers: pb.agg("Pointers", 24, 8, &[(Ptr, 0), (Ptr, 8), (Ptr, 16)]),
     };
-    let mut fb = FuncBuilder::internal("f", &[Ptr, Ptr, Ptr, F64], Unit);
+    let mut fb = FuncBuilder::internal("f", params, Unit);
     let b = fb.block();
     body(&mut fb, b, aggs);
     fb.ret(b, Operand::Const(Const::Unit, Unit));
@@ -44,6 +51,9 @@ struct Aggs {
     quad: AggId,
     lanes8: AggId,
     ptr_box: AggId,
+    /// Three `f64` with eight bytes between them.
+    gaps: AggId,
+    pointers: AggId,
 }
 
 /// Field `k` of the `agg` that param `p` points at.
@@ -270,6 +280,167 @@ fn locals_whose_address_is_taken_stay_scalar() {
     });
     let (on, _) = ir(&p);
     assert!(!on.contains("%s0 = alloca"), "{on}");
+}
+
+/// `t_k = (col k) * k` for three operands, with the results in a struct literal, so only `col`
+/// decides whether they are one vector multiply.
+fn three_products(fb: &mut FuncBuilder, b: BlockId, a: Aggs, col: [Place; 3]) {
+    let ts: Vec<Local> = (0..3).map(|_| fb.local(F64)).collect();
+    for (&t, p) in ts.iter().zip(col) {
+        fb.assign(b, t, bin(BinOp::Mul, copy_place(p), copy_local(Local(3))));
+    }
+    let ops = ts.iter().map(|&t| copy_local(t)).collect();
+    fb.push(
+        b,
+        Stmt::Assign(whole(2, a.vec3), Rvalue::Aggregate(a.vec3, ops)),
+    );
+}
+
+/// Fields 0, 1, 2 of one struct are a vector; with the middle one from another object, from
+/// another struct of the same object, or at the wrong distance they are not.
+#[test]
+fn fields_of_several_places_are_not_one_vector() {
+    let mul = |col: &dyn Fn(Aggs) -> [Place; 3]| {
+        let p = program(|fb, b, a| three_products(fb, b, a, col(a)));
+        ir(&p).0.contains("fmul <2 x double>")
+    };
+    assert!(mul(&|a| [0, 1, 2].map(|k| at(0, a.vec3, k))));
+    assert!(!mul(&|a| [
+        at(0, a.vec3, 0),
+        at(1, a.vec3, 1),
+        at(0, a.vec3, 2)
+    ]));
+    // Field `k` of the `Vec3` the pointer in field `box_` of `Pointers` points at.
+    let boxed = |a: Aggs, box_: u32, k: u32| Place {
+        local: Local(0),
+        proj: vec![
+            Proj::Deref(Agg(a.pointers)),
+            Proj::Field(box_),
+            Proj::Deref(Agg(a.vec3)),
+            Proj::Field(k),
+        ],
+    };
+    assert!(mul(&|a| [0, 1, 2].map(|k| boxed(a, 1, k))));
+    assert!(!mul(&|a| [boxed(a, 1, 0), boxed(a, 2, 1), boxed(a, 1, 2)]));
+    assert!(!mul(&|a| [0, 1, 2].map(|k| at(0, a.gaps, k))));
+}
+
+/// A struct literal of a vector, stored in a struct with gaps: not one store.
+#[test]
+fn a_struct_with_gaps_is_stored_field_by_field() {
+    let p = program(|fb, b, a| {
+        let ts: Vec<Local> = (0..3).map(|_| fb.local(F64)).collect();
+        for (k, &t) in ts.iter().enumerate() {
+            let field = copy_place(at(0, a.vec3, k as u32));
+            fb.assign(b, t, bin(BinOp::Add, field, copy_local(Local(3))));
+        }
+        let ops = ts.iter().map(|&t| copy_local(t)).collect();
+        fb.push(
+            b,
+            Stmt::Assign(whole(2, a.gaps), Rvalue::Aggregate(a.gaps, ops)),
+        );
+    });
+    let (on, _) = ir(&p);
+    assert!(on.contains("fadd <2 x double>"), "{on}");
+    // The slot's; not the struct's.
+    assert_eq!(on.matches("store <2 x double>").count(), 1, "{on}");
+}
+
+/// Four products of `f64` params, `t_k = p[col[k]] * p[other[k]]`.
+fn param_products(col: [u32; 4], other: [u32; 4]) -> Program {
+    program_of(&[F64, F64, F64, F64, F64, F64, F64, F64], |fb, b, _| {
+        for k in 0..4 {
+            let t = fb.local(F64);
+            let (x, y) = (copy_local(Local(col[k])), copy_local(Local(other[k])));
+            fb.assign(b, t, bin(BinOp::Mul, x, y));
+        }
+    })
+}
+
+/// Params that are the lanes of an operand are in its slot: each is stored into its lane.
+#[test]
+fn params_in_a_slot_are_stored_into_their_lanes() {
+    let (on, _) = ir(&param_products([0, 1, 2, 3], [4, 5, 6, 7]));
+    assert!(on.contains("fmul <2 x double>"), "{on}");
+    for k in 0..8 {
+        let store = format!("store double %p{k},");
+        assert!(on.contains(&store), "missing `{store}` in\n{on}");
+        assert!(!on.contains(&format!("ptr %l{k},")), "{on}");
+    }
+}
+
+/// One local in two lanes of an operand (and not in all): it has one lane of a slot only.
+#[test]
+fn a_local_in_two_lanes_is_not_a_vector() {
+    let (on, _) = ir(&param_products([0, 0, 1, 2], [4, 5, 6, 7]));
+    assert!(!on.contains("fmul <"), "{on}");
+}
+
+/// The same locals in two orders, in one operation.
+#[test]
+fn one_operation_on_the_same_locals_in_two_orders_stays_scalar() {
+    let (on, _) = ir(&param_products([0, 1, 2, 3], [1, 0, 2, 3]));
+    assert!(!on.contains("fmul <"), "{on}");
+}
+
+/// The lanes of a slot in another order than the slot's: the first operation makes the slot.
+#[test]
+fn a_slots_lanes_in_another_order_are_not_a_vector() {
+    let p = program_of(&[F64; 8], |fb, b, _| {
+        for (op, order) in [(BinOp::Mul, [0, 1, 2, 3]), (BinOp::Sub, [1, 0, 2, 3])] {
+            for (k, l) in order.into_iter().enumerate() {
+                let t = fb.local(F64);
+                let (x, y) = (copy_local(Local(l)), copy_local(Local(4 + k as u32)));
+                fb.assign(b, t, bin(op, x, y));
+            }
+        }
+    });
+    let (on, _) = ir(&p);
+    assert!(on.contains("fmul <2 x double>"), "{on}");
+    assert!(!on.contains("fsub <"), "{on}");
+}
+
+/// The lanes write fields 0 to 2 of `p` and read fields 3 to 5 through `q`, which may point into
+/// `p`'s object three fields before it (`q = p - 24`): not by their offsets alone.
+#[test]
+fn another_pointer_at_other_offsets_may_alias() {
+    let p = program(|fb, b, a| {
+        for k in 0..3 {
+            let rv = bin(
+                BinOp::Add,
+                copy_place(at(1, a.lanes8, 3 + k)),
+                float(1.0, F64),
+            );
+            fb.push(b, Stmt::Assign(at(0, a.vec3, k), rv));
+        }
+    });
+    let (on, _) = ir(&p);
+    assert!(!on.contains(" x double>"), "{on}");
+}
+
+/// The lanes write a local whose address is taken, and read the next field through its address.
+#[test]
+fn a_taken_local_read_through_its_address_may_alias() {
+    let p = program(|fb, b, a| {
+        let (v, q) = (fb.local(Agg(a.vec3)), fb.local(Ptr));
+        let zeros = (0..3).map(|_| float(0.0, F64)).collect();
+        fb.assign(b, v, Rvalue::Aggregate(a.vec3, zeros));
+        fb.assign(b, q, Rvalue::AddrOf(Place::local(v)));
+        for k in 0..3 {
+            let dest = Place {
+                local: v,
+                proj: vec![Proj::Field(k)],
+            };
+            let rv = bin(
+                BinOp::Add,
+                copy_place(at(q.0, a.quad, k + 1)),
+                float(1.0, F64),
+            );
+            fb.push(b, Stmt::Assign(dest, rv));
+        }
+    });
+    let (on, _) = ir(&p);
+    assert!(!on.contains("fadd <"), "{on}");
 }
 
 /// WebAssembly functions have no vector instructions unless the program uses SIMD: no slots.
