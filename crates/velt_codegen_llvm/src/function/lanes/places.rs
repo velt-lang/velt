@@ -26,13 +26,13 @@ enum Base<'a> {
 }
 
 /// The bytes `[offset, offset + size)` of `base` that `p` names.
-struct Span<'a> {
+pub(super) struct Span<'a> {
     base: Base<'a>,
     offset: u64,
     size: u64,
 }
 
-fn span<'a>(aggs: &[AggLayout], func: &Function, p: &'a Place) -> Option<Span<'a>> {
+pub(super) fn span<'a>(aggs: &[AggLayout], func: &Function, p: &'a Place) -> Option<Span<'a>> {
     let mut ty = func.locals.get(p.local.0 as usize)?.ty;
     let mut base = Base::Local(p.local.0);
     let mut offset = 0u64;
@@ -59,17 +59,11 @@ fn span<'a>(aggs: &[AggLayout], func: &Function, p: &'a Place) -> Option<Span<'a
     Some(Span { base, offset, size })
 }
 
-/// Whether `a` and `b` may share a byte. Two places behind different pointers may (the
-/// pointers may be equal, or point into each other's objects); a place behind a pointer and a
-/// local's own memory only when the local's address is taken (`taken`).
-pub(super) fn may_overlap(
-    aggs: &[AggLayout],
-    func: &Function,
-    taken: &[bool],
-    a: &Place,
-    b: &Place,
-) -> bool {
-    let (Some(x), Some(y)) = (span(aggs, func, a), span(aggs, func, b)) else {
+/// Whether two places (`None`: not known) may share a byte. Two places behind different pointers
+/// may (the pointers may be equal, or point into each other's objects); a place behind a pointer
+/// and a local's own memory only when the local's address is taken (`taken`).
+pub(super) fn may_overlap(taken: &[bool], a: &Option<Span>, b: &Option<Span>) -> bool {
+    let (Some(x), Some(y)) = (a, b) else {
         return true;
     };
     let ranges = x.offset < y.offset + y.size && y.offset < x.offset + x.size;

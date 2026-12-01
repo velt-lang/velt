@@ -34,7 +34,8 @@ use velt_vir::vir::{
 };
 
 use places::{
-    address_taken, consecutive_fields, float_lanes, may_overlap, place_ty, pointer_reads,
+    address_taken, consecutive_fields, float_lanes, may_overlap, place_ty, pointer_reads, span,
+    Span,
 };
 
 /// The most lanes a run has (velt_opt's `sroa` splits aggregates of at most 16 fields).
@@ -139,7 +140,7 @@ pub(super) fn analyze(program: &Program, func: &Function) -> Lanes {
         .collect();
     let alike: Vec<Vec<u32>> = shapes.iter().map(|s| alike(s, 1)).collect();
     let least = widths.last().map_or(0, |&w| w as u32 - 1);
-    let starts = (func.blocks.iter().zip(&alike))
+    let starts: Vec<Vec<usize>> = (func.blocks.iter().zip(&alike))
         .map(|(b, alike)| {
             (b.stmts.iter().zip(alike).enumerate())
                 .filter(|(_, (s, &n))| n >= least || literal(s))
@@ -152,6 +153,7 @@ pub(super) fn analyze(program: &Program, func: &Function) -> Lanes {
         func,
         shapes,
         alike,
+        tried: starts.iter().map(|s| vec![None; s.len()]).collect(),
         starts,
         taken: address_taken(func),
         covered: (func.blocks.iter())
@@ -187,7 +189,21 @@ enum Class {
 type Found = (Vec<Run>, Vec<(Vec<Local>, Ty)>);
 
 /// A statement as one lane: its destination, operation and operands.
-type Lane<'a> = (&'a Place, LaneOp, Vec<&'a Operand>);
+type Lane<'a> = (&'a Place, LaneOp, Ops<'a>);
+
+/// The one or two operands of a lane.
+#[derive(Clone, Copy)]
+struct Ops<'a>([&'a Operand; 2], usize);
+
+impl<'a> Ops<'a> {
+    fn one(a: &'a Operand) -> Ops<'a> {
+        Ops([a, a], 1)
+    }
+
+    fn get(&self) -> &[&'a Operand] {
+        &self.0[..self.1]
+    }
+}
 
 struct Analysis<'a> {
     aggs: &'a [AggLayout],
@@ -198,6 +214,9 @@ struct Analysis<'a> {
     alike: Vec<Vec<u32>>,
     /// Per block: the statements a run may start at, by the shapes after them.
     starts: Vec<Vec<usize>>,
+    /// Per start: how many slots there were and whether the sweep was loose when it last formed
+    /// no run.
+    tried: Vec<Vec<Option<(usize, bool)>>>,
     taken: Vec<bool>,
     covered: Vec<Vec<bool>>,
     lanes: &'a mut Lanes,
@@ -237,15 +256,15 @@ fn lane(s: &Stmt) -> Option<Lane<'_>> {
         return None;
     };
     Some(match rv {
-        Rvalue::Use(a) => (dest, LaneOp::Copy, vec![a]),
+        Rvalue::Use(a) => (dest, LaneOp::Copy, Ops::one(a)),
         Rvalue::Binary(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div), a, b) => {
-            (dest, LaneOp::Bin(*op), vec![a, b])
+            (dest, LaneOp::Bin(*op), Ops([a, b], 2))
         }
-        Rvalue::Unary(UnOp::Neg, a) => (dest, LaneOp::Neg, vec![a]),
+        Rvalue::Unary(UnOp::Neg, a) => (dest, LaneOp::Neg, Ops::one(a)),
         Rvalue::Intrinsic(velt_vir::vir::Intrinsic::Math(m @ (MathOp::Sqrt | MathOp::Abs)), a)
             if a.len() == 1 =>
         {
-            (dest, LaneOp::Math(*m), vec![&a[0]])
+            (dest, LaneOp::Math(*m), Ops::one(&a[0]))
         }
         _ => return None,
     })
@@ -262,9 +281,17 @@ impl Analysis<'_> {
                     if i < next {
                         continue;
                     }
-                    if let Some(len) = self.run_at(b, i, widths) {
-                        found = true;
-                        next = i + len;
+                    // Without a new slot since, the statement forms no run now either.
+                    let now = (self.lanes.slots.list.len(), self.loose);
+                    if self.tried[b][n].is_some_and(|(s, loose)| s == now.0 && loose >= now.1) {
+                        continue;
+                    }
+                    match self.run_at(b, i, widths) {
+                        Some(len) => {
+                            found = true;
+                            next = i + len;
+                        }
+                        None => self.tried[b][n] = Some(now),
                     }
                 }
             }
@@ -346,8 +373,6 @@ impl Analysis<'_> {
         if ops.len() != n || ops.iter().any(|o| self.operand_ty(o) != Some(ty)) {
             return None;
         }
-        let mut dest = dest.clone();
-        dest.proj.push(Proj::Field(0));
         // Operands are all read before the destination is written, as a vector store does. Only
         // operands that are a vector already: a literal of fields computed one by one (`{ x: i *
         // 0.5, y: … }`) stays a store per field, which leaves a loop that fills an array of such
@@ -355,6 +380,8 @@ impl Analysis<'_> {
         let Class::Vector(arg) = self.classify(&ops, ty)?.0 else {
             return None;
         };
+        let mut dest = dest.clone();
+        dest.proj.push(Proj::Field(0));
         let run = Run {
             start: i,
             len: 1,
@@ -380,31 +407,24 @@ impl Analysis<'_> {
             .iter()
             .map(|&s| lane(&stmts[s]))
             .collect::<Option<_>>()?;
-        let (_, op, first_args) = &lanes[0];
-        let ty = place_ty(self.aggs, self.func, lanes[0].0)?;
+        let (first, op, ops) = lanes[0];
+        let ty = place_ty(self.aggs, self.func, first)?;
         if !matches!(ty, Ty::F64 | Ty::F32) || (matches!(op, LaneOp::Math(_)) && ty != Ty::F64) {
             return None;
         }
         for (dest, o, args) in &lanes {
-            let same = o == op
-                && args.len() == first_args.len()
+            let same = *o == op
                 && place_ty(self.aggs, self.func, dest) == Some(ty)
-                && args.iter().all(|a| self.operand_ty(a) == Some(ty));
+                && args.get().iter().all(|a| self.operand_ty(a) == Some(ty));
             if !same {
                 return None;
             }
         }
-        let dest_ops: Vec<Operand> = lanes.iter().map(|l| Operand::Copy(l.0.clone())).collect();
-        let (dest_class, mut anchored) = self.classify(&dest_ops.iter().collect::<Vec<_>>(), ty)?;
-        if matches!(
-            dest_class,
-            Class::Vector(Vector::Splat(_) | Vector::Consts(_))
-        ) {
-            return None;
-        }
-        let mut classes = Vec::with_capacity(first_args.len());
-        for k in 0..first_args.len() {
-            let column: Vec<&Operand> = lanes.iter().map(|l| l.2[k]).collect();
+        let dests: Vec<&Place> = lanes.iter().map(|l| l.0).collect();
+        let (dest_class, mut anchored) = self.places(&dests, ty)?;
+        let mut classes = Vec::with_capacity(ops.1);
+        for k in 0..ops.1 {
+            let column: Vec<&Operand> = lanes.iter().map(|l| l.2 .0[k]).collect();
             let (c, anchor) = self.classify(&column, ty)?;
             anchored |= anchor;
             classes.push(c);
@@ -422,7 +442,7 @@ impl Analysis<'_> {
             len: idx.len(),
             width: idx.len(),
             ty,
-            op: *op,
+            op,
             args,
             dest,
         };
@@ -455,7 +475,6 @@ impl Analysis<'_> {
     /// How `ops` (lane by lane) form a vector of `ty`, and whether they anchor the run (a slot,
     /// or a whole all-float aggregate in memory); `None` when they don't form one.
     fn classify(&self, ops: &[&Operand], ty: Ty) -> Option<(Class, bool)> {
-        let w = ops.len();
         if ops.iter().all(|o| matches!(o, Operand::Const(..))) {
             let consts = ops.iter().map(|&o| o.clone()).collect();
             return Some((Class::Vector(Vector::Consts(consts)), false));
@@ -469,6 +488,12 @@ impl Analysis<'_> {
                 Operand::Const(..) => None,
             })
             .collect::<Option<_>>()?;
+        self.places(&places, ty)
+    }
+
+    /// The same for places, as a destination is (no splats).
+    fn places(&self, places: &[&Place], ty: Ty) -> Option<(Class, bool)> {
+        let w = places.len();
         if places.iter().all(|p| p.proj.is_empty()) {
             let locals: Vec<Local> = places.iter().map(|p| p.local).collect();
             let distinct = (1..w).all(|i| !locals[..i].contains(&locals[i]));
@@ -485,7 +510,7 @@ impl Analysis<'_> {
                     .all(|(k, l)| slots.of[l.0 as usize] == Some((s, k as u32)));
             return exact.then_some((Class::Vector(Vector::Slot(s)), true));
         }
-        let (_, whole) = consecutive_fields(self.aggs, self.func, &places, ty)?;
+        let (_, whole) = consecutive_fields(self.aggs, self.func, places, ty)?;
         let mem = Class::Vector(Vector::Mem(places[0].clone()));
         Some((mem, whole.is_some()))
     }
@@ -502,36 +527,42 @@ impl Analysis<'_> {
     /// place of it (its read comes first), and, in `classify` and `try_run`, taken locals and the
     /// operands' types.
     fn legal(&self, lanes: &[Lane]) -> bool {
-        let overlap = |a: &Place, b: &Place| may_overlap(self.aggs, self.func, &self.taken, a, b);
-        let places = (lanes.iter()).flat_map(|(d, _, args)| {
-            let reads = args.iter().filter_map(|a| match a {
-                Operand::Copy(p) => Some(p),
-                Operand::Const(..) => None,
-            });
-            std::iter::once(*d).chain(reads)
-        });
-        let pointers: Vec<Place> = places.flat_map(pointer_reads).collect();
-        for (d, _, _) in lanes {
-            if pointers.iter().any(|p| overlap(d, p)) {
+        let span = |p| span(self.aggs, self.func, p);
+        let overlap = |a: &Option<Span>, b: &Option<Span>| may_overlap(&self.taken, a, b);
+        let dests: Vec<Option<Span>> = lanes.iter().map(|l| span(l.0)).collect();
+        // The operands that are places, and the lane each is in.
+        let reads: Vec<(usize, &Place)> = (lanes.iter().enumerate())
+            .flat_map(|(j, l)| {
+                let args = l.2 .0.into_iter().take(l.2 .1);
+                args.filter_map(move |a| match a {
+                    Operand::Copy(p) => Some((j, p)),
+                    Operand::Const(..) => None,
+                })
+            })
+            .collect();
+        // The pointers of all lanes are mostly the same one or two.
+        let mut pointers: Vec<Place> = Vec::new();
+        let places = (lanes.iter().map(|l| l.0)).chain(reads.iter().map(|r| r.1));
+        for p in places.flat_map(pointer_reads) {
+            if !pointers.contains(&p) {
+                pointers.push(p);
+            }
+        }
+        for p in &pointers {
+            let p = span(p);
+            if dests.iter().any(|d| overlap(d, &p)) {
                 return false;
             }
         }
-        for (i, (d, _, _)) in lanes.iter().enumerate() {
-            for (e, _, _) in &lanes[i + 1..] {
-                if overlap(d, e) {
-                    return false;
-                }
-            }
-            for (j, (_, _, args)) in lanes.iter().enumerate() {
-                for a in args {
-                    if let Operand::Copy(p) = a {
-                        if overlap(d, p) && !(i == j && *d == p) {
-                            return false;
-                        }
-                    }
-                }
+        for (i, d) in dests.iter().enumerate() {
+            if dests[i + 1..].iter().any(|e| overlap(d, e)) {
+                return false;
             }
         }
-        true
+        reads.iter().all(|&(j, p)| {
+            let read = span(p);
+            (dests.iter().enumerate())
+                .all(|(i, d)| !overlap(d, &read) || (i == j && lanes[i].0 == p))
+        })
     }
 }
