@@ -32,18 +32,7 @@ fn reachable(f: &vir::Function, start: vir::BlockId) -> Vec<usize> {
             continue;
         }
         out.push(i);
-        match &f.blocks[i].term {
-            vir::Terminator::Goto(t) => work.push(t.0 as usize),
-            vir::Terminator::Branch { then, els, .. } => {
-                work.extend([then.0 as usize, els.0 as usize]);
-            }
-            vir::Terminator::Switch { cases, default, .. } => {
-                work.extend(cases.iter().map(|c| c.1 .0 as usize));
-                work.push(default.0 as usize);
-            }
-            vir::Terminator::Call { next, .. } => work.push(next.0 as usize),
-            _ => {}
-        }
+        work.extend(reachable_next(&f.blocks[i].term));
     }
     out
 }
@@ -137,4 +126,76 @@ fn the_entry_root_takes_no_steps_beside_an_inline_join() {
         ticks_in(&v, "_V4main$poll") > 0,
         "a polled-again entry keeps them:\n{v}"
     );
+}
+
+/// Does the poll function of `name` change the await word by one with `op` anywhere?
+fn poll_steps_word(v: &vir::Program, name: &str, op: BinOp) -> bool {
+    let f = (v.funcs.iter())
+        .find(|f| f.is_poll && f.symbol.contains(name))
+        .unwrap_or_else(|| panic!("no poll function of `{name}` in:\n{v}"));
+    f.blocks.iter().any(|b| steps_word(b, op))
+}
+
+/// A literal with an `await` in an element after the first keeps the lowering without the
+/// raise: a child started before that `await` would wait there for the join's resume (#4224).
+/// An `await` in the first element comes before any child, so that literal raises the word.
+#[test]
+fn an_await_in_a_later_element_raises_no_word() {
+    let src = "async function f(n: number): Promise<number> {\n  await null;\n  return n;\n}\n\
+        async function g(): Promise<number> {\n  return 5;\n}\n\
+        async function later(): Promise<number> {\n\
+        \x20 const r = await Promise.all([f(1), f(await g()), f(3)]);\n  return r[0];\n}\n\
+        async function first(): Promise<number> {\n\
+        \x20 const r = await Promise.all([f(await g()), f(2), f(3)]);\n  return r[0];\n}\n\
+        async function main() {\n  console.log((await later()) + (await first()));\n}\n";
+    let v = super::lower_src(src);
+    assert!(
+        !poll_steps_word(&v, "5later", BinOp::Add),
+        "no raise with an await in a later element:\n{v}"
+    );
+    assert!(
+        poll_steps_word(&v, "5first", BinOp::Add),
+        "a raise with an await in the first element:\n{v}"
+    );
+    // Raised after the first element's `await`, so no way from the raise returns from the poll
+    // (suspends) before the word is lowered: a raise kept across polls makes every later `await`
+    // of the task take a step (await_order.rs `entry_takes_no_steps` relies on it too).
+    let first = (v.funcs.iter())
+        .find(|f| f.is_poll && f.symbol.contains("5first"))
+        .unwrap();
+    for (i, b) in first.blocks.iter().enumerate() {
+        if !steps_word(b, BinOp::Add) {
+            continue;
+        }
+        let mut seen = vec![false; first.blocks.len()];
+        let mut work = vec![i];
+        while let Some(j) = work.pop() {
+            if std::mem::replace(&mut seen[j], true) {
+                continue;
+            }
+            let blk = &first.blocks[j];
+            if j != i && steps_word(blk, BinOp::Sub) {
+                continue;
+            }
+            assert!(
+                !matches!(blk.term, vir::Terminator::Return(_)),
+                "the poll returns from the raise in block {i} without lowering the word:\n{v}"
+            );
+            work.extend(reachable_next(&blk.term));
+        }
+    }
+}
+
+/// The blocks a terminator goes to next (not its pad).
+fn reachable_next(t: &vir::Terminator) -> Vec<usize> {
+    match t {
+        vir::Terminator::Goto(b) => vec![b.0 as usize],
+        vir::Terminator::Branch { then, els, .. } => vec![then.0 as usize, els.0 as usize],
+        vir::Terminator::Switch { cases, default, .. } => (cases.iter())
+            .map(|c| c.1 .0 as usize)
+            .chain([default.0 as usize])
+            .collect(),
+        vir::Terminator::Call { next, .. } => vec![next.0 as usize],
+        _ => vec![],
+    }
 }
