@@ -31,7 +31,8 @@ fn defines(ir: &str, names: &[&str]) -> Option<String> {
         .map(str::to_string)
 }
 
-const BIG: [&str; 5] = [
+const BIG: [&str; 6] = [
+    "anyBigNumber",
     "anyBigAdd",
     "anyBigCompare",
     "anyBigLooseEq",
@@ -51,10 +52,12 @@ fn the_operators_of_any_carry_no_bigint_code_without_one() {
     assert!(defines(&ir, &["anyRelational"]).is_some());
     assert_eq!(defines(&ir, &BIG), None);
     assert_eq!(defines(&ir, &CASE), None);
-    assert!(
-        !ir.contains("Do not know how to serialize a BigInt"),
-        "`JSON.stringify`'s stop on a bigint in a program without one"
-    );
+    for stop in [
+        "Do not know how to serialize a BigInt",
+        "Cannot convert a BigInt value to a number",
+    ] {
+        assert!(!ir.contains(stop), "{stop:?} in a program without a bigint");
+    }
 }
 
 #[test]
