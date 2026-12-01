@@ -250,15 +250,17 @@ the first check has not loaded the module yet, so the program is checked from sc
 Generator work is cached in the build cache (`crates/veltc/src/generate/cache.rs`):
 
 - **Output** (kind `generated`): what a host wrote for a round's input, keyed by the compiler's
-  identity, the host program and the input (the requests and their model). The files the host's
-  build read (the generators and what they import) are recorded as build-stamp entries, so a
-  changed generator misses the cache.
-- **Offers** (kind `generated-offer`): per program root, the generated modules its last build
-  used, each instance with a fingerprint (`Model::fingerprint`: the model reachable from its
-  type arguments, renumbered from them, without positions, and the function's signature). The
-  first check is offered them; when they cover the demand, the program is checked once and no
-  generator runs. An offered module whose instances are no longer demanded is dropped, never
-  reported.
+  identity, the std tree in use (`$VELT_STD` or the one beside the compiler, resolved), the host
+  program and the input (the requests and their model). The files the host's build read (the
+  generators and what they import) are recorded as build-stamp entries, so a changed generator
+  misses the cache. A build that switches to another std tree misses it too: the recorded files
+  are the other tree's, unchanged, so the key carries the tree (#4209).
+- **Offers** (kind `generated-offer`): per program root and std tree, the generated modules its
+  last build used, each instance with a fingerprint (`Model::fingerprint`: the model reachable
+  from its type arguments, renumbered from them, without positions, and the function's
+  signature). The first check is offered them; when they cover the demand, the program is
+  checked once and no generator runs. An offered module whose instances are no longer demanded
+  is dropped, never reported.
 - The generators' files are part of the program's build stamp.
 
 The steady state (an edit that changes no type a generator sees) costs one check and no

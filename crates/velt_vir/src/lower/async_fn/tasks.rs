@@ -33,6 +33,15 @@ impl Cx<'_> {
         a
     }
 
+    /// The wrapper state of `Promise.all` whose children leave `slot` (`all_join`).
+    /// As `build_all_poll` chooses: a `Result` slot settles the buffer.
+    pub(super) fn all_state_agg(&mut self, slot: TyId) -> AggId {
+        match self.kind(slot) {
+            TyKind::Result(..) => self.settle_agg(slot),
+            _ => self.all_agg(),
+        }
+    }
+
     /// `T` of a `Promise<T, E>` type.
     pub(in crate::lower) fn promise_result(&self, t: TyId) -> TyId {
         match self.raw_kind(t) {
@@ -99,15 +108,35 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.owned_result(Some(d), ty)
     }
 
-    /// `Promise.all(ps)` (see module docs).
+    /// `Promise.all(ps)` (see module docs): its wrapper state, boxed as a heap future.
     fn promise_all(&mut self, ps: &hir::Expr, ty: TyId) -> Operand {
-        let aty = self.sub(ps.ty);
-        let pel = self.elem_ty(aty);
-        // What each child leaves in its slot (`Result<T, E>` when it can reject).
-        let elem = self.cx.promise_slot(pel);
-        let Some(ap) = self.promise_array(ps, aty, pel) else {
+        let Some((w, slot)) = self.all_join(ps) else {
             return unit();
         };
+        let wa = self.cx.all_state_agg(slot);
+        let (size, align) = self.cx.size_align(Ty::Agg(wa));
+        let poll = cfunc(self.cx.func(Work::AllPoll(slot)));
+        let drop = cfunc(self.cx.func(Work::AllDrop(slot)));
+        let wp = self.addr(Place::local(w));
+        let args = vec![
+            poll,
+            drop,
+            wp,
+            cint(size as i128, Ty::U64),
+            cint(align as i128, Ty::U64),
+        ];
+        self.rt_value(Rt::FutBox, args, ty)
+    }
+
+    /// The join of `Promise.all(ps)` (`velt_rt_all*`) in its wrapper state, a local of the
+    /// aggregate `all_state_agg(slot)` that `Work::AllPoll(slot)` polls and `Work::AllDrop(slot)`
+    /// drops, and `slot`, what each child leaves in its slot (`Result<T, E>` when it can reject;
+    /// `None` when evaluating `ps` diverges).
+    pub(super) fn all_join(&mut self, ps: &hir::Expr) -> Option<(crate::vir::Local, TyId)> {
+        let aty = self.sub(ps.ty);
+        let pel = self.elem_ty(aty);
+        let elem = self.cx.promise_slot(pel);
+        let ap = self.promise_array(ps, aty, pel)?;
         let arr_agg = self.cx.array_agg();
         let n = self.rvalue_temp(
             Ty::U64,
@@ -139,28 +168,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.call_rt(rt, args, Some(Place::local(inner)));
         // The runtime owns the futures now; only the pointer array is ours to free.
         self.free_buffer(&ap, pel);
+        let inner = Operand::Copy(Place::local(inner));
         if can_reject {
-            let inner = Operand::Copy(Place::local(inner));
-            return self.settling_all(elem, inner, (buf, n), ty);
+            return Some((self.settling_state(elem, inner, (buf, n)), elem));
         }
         let wa = self.cx.all_agg();
         let w = self.temp(Ty::Agg(wa));
         let result = Rvalue::Aggregate(arr_agg, vec![buf, n.clone(), n]);
         self.assign(proj(&Place::local(w), Proj::Field(0)), result);
-        let inner = Operand::Copy(Place::local(inner));
         self.assign(proj(&Place::local(w), Proj::Field(1)), Rvalue::Use(inner));
-        let (size, walign) = self.cx.size_align(Ty::Agg(wa));
-        let poll = cfunc(self.cx.func(Work::AllPoll(elem)));
-        let drop = cfunc(self.cx.func(Work::AllDrop(elem)));
-        let wp = self.addr(Place::local(w));
-        let args = vec![
-            poll,
-            drop,
-            wp,
-            cint(size as i128, Ty::U64),
-            cint(walign as i128, Ty::U64),
-        ];
-        self.rt_value(Rt::FutBox, args, ty)
+        Some((w, elem))
     }
 
     /// The inline `{ data, len, cap }` header of the promise array `ps` (type `aty`, element
@@ -211,7 +228,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let args = vec![futs, n, size, drop];
             self.call_rt(Rt::RaceOk, args, Some(Place::local(d)));
         } else {
-            self.call_rt(Rt::Race, vec![futs, n, size], Some(Place::local(d)));
+            let mut args = vec![futs, n, size];
+            // The executor in Velt's race drops the winner it holds when it is dropped in its
+            // reaction step (sched_race.velt `raceDrop`, #4229); the runtime's takes no drop.
+            if self.std_sched() {
+                if let Some(drop) = self.result_drop_fn(elem) {
+                    args.push(drop);
+                }
+            }
+            self.call_rt(Rt::Race, args, Some(Place::local(d)));
         }
         self.free_buffer(&ap, pel);
         let ty = self.sub(ty);

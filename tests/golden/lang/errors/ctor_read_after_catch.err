@@ -1,0 +1,1 @@
+ctor_read_after_catch.velt:20:16: error: field `this.box` is read before the constructor assigns it

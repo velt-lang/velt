@@ -312,7 +312,7 @@ pub(super) fn would_cross(
         &mut bodies,
         resolved,
         named,
-        (&Default::default(), None),
+        (&Default::default(), None, &Default::default()),
     );
     let mut after = transfers(&mut bodies);
     for (d, f) in originals {
