@@ -6,7 +6,7 @@ use super::*;
 use crate::interp::{Interp, RecordingHost, Trap};
 use crate::testkit::builder::*;
 use crate::testkit::validate::assert_valid;
-use velt_vir::vir::{AggId, Callee, Program, UnOp};
+use velt_vir::vir::{AggId, BinOp, Callee, Const, Program, UnOp};
 
 /// What the inner loop's body does besides reading the view.
 #[derive(Clone, Copy, PartialEq)]

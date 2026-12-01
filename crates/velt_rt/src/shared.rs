@@ -1,37 +1,14 @@
-//! Primitives behind `shared<T>`: reference counts (`velt_rt_rc_*`), the thread yield of
-//! `velt/sync` and the `RwLock<T>` lock (`velt_rt_rwlock_*`); the `Mutex<T>` lock is in
-//! [`crate::mutex`]. Atomics (`Atomic<T>`, `shared<int>`'s `add`/`get`/`set`) are instructions
-//! the backends emit inline (rt_abi.md "Atomics").
+//! Primitives behind `shared<T>`: the thread yield of `velt/sync` and the `RwLock<T>` lock
+//! (`velt_rt_rwlock_*`); the `Mutex<T>` lock is in [`crate::mutex`]. Atomics (`Atomic<T>`,
+//! `shared<int>`'s `add`/`get`/`set`) and reference counts (velt_vir `glue/rc.rs`) are
+//! instructions the backends emit inline (rt_abi.md "Atomics").
 //!
-//! All operate on memory owned by generated code (a refcount word, an 8-byte lock word inside
-//! the shared object), so none of them allocates.
+//! All operate on memory owned by generated code (an 8-byte lock word inside the shared
+//! object), so none of them allocates.
 
 use lock_api::{RawRwLock as _, RawRwLockRecursive as _};
 use parking_lot::RawRwLock;
-use std::sync::atomic::{fence, AtomicU64, Ordering};
-
-/// Refcounts above this abort (a leak of `isize::MAX` clones is a bug, as in `Arc`).
-const MAX_REFCOUNT: u64 = isize::MAX as u64;
-
-/// `shared.clone()`: increment the refcount at `p` (Relaxed, like `Arc::clone`).
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_rc_inc(p: *mut u64) {
-    let old = AtomicU64::from_ptr(p).fetch_add(1, Ordering::Relaxed);
-    if old > MAX_REFCOUNT {
-        crate::panic::fatal("reference count overflow");
-    }
-}
-
-/// Drop one reference: returns 1 if it was the last one (the caller then drops the value and frees
-/// the object; an Acquire fence has made every other owner's writes visible), else 0.
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_rc_dec(p: *mut u64) -> u8 {
-    if AtomicU64::from_ptr(p).fetch_sub(1, Ordering::Release) != 1 {
-        return 0;
-    }
-    fence(Ordering::Acquire);
-    1
-}
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Let another thread run on this core (`velt/sync` `Backoff.snooze` once spinning stops
 /// paying off): `sched_yield` / `SwitchToThread`. The `Atomic<T>` operations themselves are
@@ -579,16 +556,6 @@ mod tests {
         threads.into_iter().for_each(|t| t.join().unwrap());
         let c = unsafe { Box::from_raw(c as *mut Cell) };
         assert_eq!(c.value, [2000, 2000]);
-    }
-
-    #[test]
-    fn refcounts() {
-        let mut rc = 1u64;
-        unsafe {
-            velt_rt_rc_inc(&mut rc);
-            assert_eq!(velt_rt_rc_dec(&mut rc), 0);
-            assert_eq!(velt_rt_rc_dec(&mut rc), 1);
-        }
     }
 
     #[test]

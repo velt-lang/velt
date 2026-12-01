@@ -170,6 +170,7 @@ impl FnLower<'_, '_> {
         let b = self.new_block();
         self.live[b.0 as usize] = true;
         self.switch_to(b);
+        self.context_unwound();
         self.mark_unwound();
         self.goto(resume);
         self.pads.machine_resume = Some(b);
