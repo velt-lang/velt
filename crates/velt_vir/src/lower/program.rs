@@ -612,6 +612,13 @@ impl<'h> Cx<'h> {
         id
     }
 
+    /// The immortal box of `undefined` as an `any` (an `Option<bool>` that holds nothing, two
+    /// zero bytes): `any_nothing_into` points every `undefined` at it, and the box's drop glue
+    /// frees every box but this one (`dyn_drop_body`).
+    pub(super) fn undefined_box(&mut self) -> StaticId {
+        self.static_bytes(vec![0, 0], 1)
+    }
+
     pub(super) fn static_bytes(&mut self, bytes: Vec<u8>, align: u32) -> StaticId {
         let key = (bytes, align);
         if let Some(&id) = self.static_map.get(&key) {
