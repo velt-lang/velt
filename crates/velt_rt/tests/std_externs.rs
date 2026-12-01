@@ -330,15 +330,18 @@ fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> V
 /// panics on the executor in Velt, catch_sched.velt), std/task/signal_rt.velt
 /// (`#task-signal`'s default variant: native builds keep abort signals in std),
 /// std/host/rt.velt (`#host-rt`'s default variant: a native program has no JS host,
-/// std/host/rt_native.velt), and std/task/rt.velt (the workers of `#task-workers`' and
+/// std/host/rt_native.velt), std/task/rt.velt (the workers of `#task-workers`' and
 /// `#net-tcp`'s default variants: native builds ask the executor in Velt,
-/// worker_index_sched.velt and std/net/tcp_sched.velt) (#2196).
+/// worker_index_sched.velt and std/net/tcp_sched.velt) and std/lang/hooks/out_rt.velt
+/// (`#stdout-sys`' default variant: native builds write stdout and stderr from std,
+/// out_native.velt) (#2196).
 const WASM_ONLY_BINDINGS: &[&str] = &[
     "std/fs/rt.velt",
     "std/host/rt.velt",
     "std/task/rt.velt",
     "std/task/catch_rt.velt",
     "std/task/signal_rt.velt",
+    "std/lang/hooks/out_rt.velt",
     "std/process/tty_wasm.velt",
 ];
 
@@ -359,6 +362,11 @@ const EXECUTOR_ONLY: &[&str] = &[
     "velt_rt_keep_alive_acquire",
     "velt_rt_keep_alive_release",
     "velt_rt_timer_unref_due",
+    // `new Promise`'s and the async generator queue's latches, since velt_rt's went (#2196).
+    "velt_rt_latch_new",
+    "velt_rt_latch_free",
+    "velt_rt_latch_open",
+    "velt_rt_latch_wait",
 ];
 
 /// `#net-tcp`'s default variant (std/imports.velt), which only WebAssembly builds compile: native

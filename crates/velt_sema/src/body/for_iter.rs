@@ -90,7 +90,10 @@ impl FnCx<'_, '_> {
     /// Is `t` std's `Set<T>` (velt/collections), whose `values()`, `keys()` and `entries()`
     /// loops walk it live as a map's do (for_map.rs)?
     pub(super) fn is_std_set(&self, t: TyId) -> bool {
-        matches!(self.cx.ty.kind(t), TyKind::Adt(d, _) if Some(*d) == self.cx.prelude_adt("Set"))
+        // By its module too: the global `Set` is loaded only when a module names it unimported.
+        const SET: &str = velt_common::std_item!(collections_set, "Set");
+        matches!(self.cx.ty.kind(t), TyKind::Adt(d, _)
+            if Some(*d) == self.cx.prelude_adt("Set") || Some(*d) == self.cx.prelude_adt(SET))
     }
 
     /// `for (kind pattern of src) body` over the checked iterable `src` (see the module docs).

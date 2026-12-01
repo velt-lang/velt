@@ -119,6 +119,10 @@ impl FnCx<'_, '_> {
         stmts: &mut Vec<hir::Stmt>,
     ) -> Option<Item> {
         let h = self.payload_expr(inner, None, Want::Borrow);
+        // A `Map`'s or a `Set`'s iterator (or a map or set itself): the values it has left.
+        let h = match self.drained(h) {
+            Ok(values) | Err(values) => values,
+        };
         let Some(et) = self.cx.ty.array_elem(h.ty) else {
             if !self.cx.ty.is_bottom(h.ty) {
                 let t = self.cx.display(h.ty);

@@ -25,8 +25,8 @@ function main() {
       same = false;
     }
   });
-  const ak = a.keys();
-  const bk = b.keys();
+  const ak = [...a.keys()];
+  const bk = [...b.keys()];
   for (let i: usize = 0; i < ak.length; i++) {
     if (ak[i] != bk[i]) {
       same = false;

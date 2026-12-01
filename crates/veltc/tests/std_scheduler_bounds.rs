@@ -712,7 +712,7 @@ fn copy_dir(from: &Path, to: &Path) {
 }
 
 /// The module of [`a_latch_with_many_waiters_frees_its_waker_buffer_by_size`]'s std copy: the
-/// runtime's latch entries (which only std may declare).
+/// latch functions (which only std may declare).
 const LATCH_PROBE: &str = r#"declare function velt_rt_latch_new(): u64;
 declare function velt_rt_latch_free(latch: u64);
 declare function velt_rt_latch_open(latch: u64);

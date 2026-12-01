@@ -328,7 +328,7 @@ async function main() {
 made while another is running waits for its turn, so each promise settles with its own step in
 call order, and a call whose promise is dropped still takes its turn. The queue lives in the
 prelude class: three `u64` fields after the table pointer (whether a call is running, `head`
-and `tail`), holding runtime latches (`velt_rt_latch_*`). A call that finds none running runs
+and `tail`), holding latches (`velt_rt_latch_*`: std's, std/lang/hooks/sched_latch.velt, on native targets; velt_rt_wasm's on WebAssembly). A call that finds none running runs
 at once and allocates nothing. A call that has to wait creates the latch it will open when it
 finishes, leaves it in `tail`, and waits on the latch of the call before it (the previous
 `tail`, or `head`, which it creates for a call that started alone). A finished call opens and
@@ -402,8 +402,26 @@ write `E`. The prelude defines:
 |---|---|---|
 | `T[]` | `new ArrayIterator<T>(this)` | a live view: the iterator shares the array and reads the length at each step; once done it stays done |
 | `string` | `new StringIterator(this)` | characters (code points) as strings |
-| `Map<K, V>` | `new ArrayIterator(this.entries())` | the entries as of the call |
-| `Set<T>` (`std/collections/set.velt`) | `new ArrayIterator<T>(this.values())` | the elements as of the call (`Set` declares `implements Iterable<T>`) |
+| `Map<K, V>` | a `MapIterator<[K, V]>`, as `entries()` | a live walk of the entries: added ones are visited, deleted ones are not; once done it stays done |
+| `Set<T>` (`std/collections/set.velt`) | a `SetIterator<T>`, as `values()` | a live walk of the elements, as a map's (`Set` declares `implements Iterable<T>`) |
+
+`Map`'s `keys()`, `values()` and `entries()` return `MapIterator<K>`, `MapIterator<V>` and
+`MapIterator<[K, V]>`, and `Set`'s `SetIterator<T>` (and `SetIterator<[T, T]>`): prelude classes
+holding a `MapWalk<T>` (std/lang/map/walk.velt) and a cursor, so they have only their own type
+argument and work through `any` too. Like JavaScript's they have no `return()`.
+
+ES2025's iterator helpers on them (`map`, `filter`, `flatMap`, `take`, `drop`, `reduce`, `some`,
+`every`, `find`, `forEach`; `toArray` is a method) are functions of
+std/lang/map/iterator_helpers.velt, which no program loads up front: the classes declare no such
+methods, and sema makes `it.map(f)` a call of `iterMap(it, f)` there, demanding the module
+(`body/iter_helpers.rs`), so a program that calls none pays nothing for them; with std up front
+(`VELT_EAGER_STD`) the driver still serves these modules, and those of loops and spreads through
+`any`, on demand (`velt_sema::iteration_module`). The lazy ones
+return an `IteratorHelper<T, E>` (a prelude class holding a step closure) whose `next()` throws
+what the callbacks throw (`E`) and whose `return()` closes what it reads, as Node's does. A join
+of such an iterator with an array or another kind of iterator (`b ? m.keys() : []`, `m?.values()
+?? []`) is an `IteratorHelper` reading the arm it took live (`consume.rs` `iterator_join`); one
+over a map's iterator or an array has no `return()` to close, as they have none.
 
 So `[1, 2, 3]` converts to an `Iterable<i64>` value (the array's header is boxed unless the
 array is already counted; no element is copied), satisfies an `Iterable<T>` bound, and
@@ -608,8 +626,6 @@ and what to write.
   element, so a loop over plain values does not yield to other work as JavaScript's would.
 - Leaving a loop over a std source does not close the source (Node's stream iterators destroy
   the stream).
-- `Map` and `Set` iterators from `[Symbol.iterator]()` see the entries as of the call;
-  JavaScript's are live. `Map.keys()`, `values()` and `entries()` return arrays.
 - Destructuring an iterable that has fewer values than the pattern panics like a short array
   (JavaScript binds `undefined`), unless the pattern gives defaults. With nested patterns, the
   outer pattern takes all of its values before an inner one takes its own, which only an outer
