@@ -24,6 +24,7 @@
 import { atomicSpinHint, inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as t from "./sched_task";
+import * as tf from "./sched_turn_fresh";
 import * as tw from "./sched_turn_work";
 
 /** `T_SKIPPED`'s bit, with debug counters on: taken for another worker, not queued yet. */
@@ -98,9 +99,17 @@ export function takingAt(src: usize, w: usize): usize {
     if (token !== AGAIN) {
       return token;
     }
-    // A decision is between its sums and its end (under the list's lock, a few loads long).
+    // A decision is between its sums and its end (under the list's lock, a few loads long). A
+    // decider the OS took off its core holds it longer: the core goes after 64 spins, as
+    // sched_mem.velt `spinLock` gives it.
+    let spins: u32 = 0;
     while (tw.deciding()) {
-      atomicSpinHint();
+      spins++;
+      if (spins > 64) {
+        m.yieldCore();
+      } else {
+        atomicSpinHint();
+      }
     }
   }
 }
@@ -202,7 +211,8 @@ function awaySlow(token: usize, k: usize): void {
     if ((token & tw.CHECKS) !== 0) {
       m.or32(at + t.T_SKIPPED, IN_TRANSIT);
     }
-    if ((token & MARKS) !== 0) {
+    // Queued by no turn: a later turn's, as an ack leaves it (sched_turn_work.velt `S_FRESH`).
+    if ((token & MARKS) !== 0 && !tf.freshQueued(at, m.load32(at + t.T_STATE))) {
       tw.mark(w, at);
     }
     at = m.ld(at + t.T_NEXT);

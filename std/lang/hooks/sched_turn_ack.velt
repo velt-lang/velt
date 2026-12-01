@@ -8,6 +8,7 @@ import * as m from "./sched_mem";
 import * as q from "./sched_queue";
 import * as t from "./sched_task";
 import * as tt from "./sched_turn_transit";
+import * as tf from "./sched_turn_fresh";
 import * as tw from "./sched_turn_work";
 import * as wk from "./sched_wake";
 
@@ -36,7 +37,7 @@ export function inLaterTurn(w: usize): bool {
   if (cur === 0) {
     return at === tw.LOOKING;
   }
-  return tw.yieldRun(at) && (m.load32(cur + t.T_SKIPPED) & tw.WOKE) === 0;
+  return tw.freshRun(at) && (m.load32(cur + t.T_SKIPPED) & tw.WOKE) === 0;
 }
 
 /**
@@ -206,7 +207,7 @@ function markOne(w: usize, k: usize, g: usize, debug: bool): void {
 /** Marks queued task `k` on worker `w`'s count, unless a yield queued it: a later turn. */
 function markQueued(w: usize, k: usize): void {
   // A wake since the yield clears the bit (sched_wake.velt `wake`).
-  if (!tw.yieldQueued(k, m.load32(k + t.T_STATE))) {
+  if (!tf.freshQueued(k, m.load32(k + t.T_STATE))) {
     tw.mark(w, k);
   }
 }

@@ -1,0 +1,118 @@
+// velt/lang/hooks (internal): for the turn's work of handed rejections (sched_turn_work.velt,
+// #4147), a task is classed by what queued it, not by when (sched_turn_work.velt `S_FRESH`, in its
+// state word, set by the same change of state that queues it). Node runs I/O, a timer and a
+// yield's continuation as later macrotasks whenever their event came in, so a task queued by one
+// of them is a later turn's even when it is still queued at the flip: an ack, a run's first look
+// and the take primitives leave it unmarked (`freshQueued`), and its run counts as a later turn's
+// (`FRESH_RUN`). The ways a task is queued, and their class:
+// - fresh (`S_FRESH`): a yield's requeue (`yields`, `queuedAgain`); a wake of an idle task while
+//   its thread dispatches input (a reactor turn, timers, a blocking pool's result found by a
+//   poll: sched_task.velt `wakeAsInput`) or from off the workers (a blocking pool's thread, an
+//   OS wait's, a C library's: `wokenState`); a task spawned off the workers
+//   (sched_foreign.velt, `freshTask`);
+// - old when a decision waits and the run that queues it is old, else new: a spawn
+//   (sched_turn_work.velt `spawned`), a wake by a task's run (a settlement, a join's wake of its
+//   joiner: `woken`), and a task's wake that finds the task fresh-queued or its root yielded,
+//   which takes the bit off (`merged`), as that wake's work comes with the run;
+// - old, conservatively (late at worst): a wake of a running task, which records no cause
+//   (`NOTIFIED`), whoever wakes it; a task in no queue the monitor moves (`E_MOVING`).
+// A queue path not in this list is old: a report may come late, never early.
+//
+// Only programs that hand promises over carry this (`stdUsed("handedRejections")`); the turn's
+// work is sched_turn_work.velt's.
+
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as t from "./sched_task";
+import * as tw from "./sched_turn_work";
+
+/**
+ * Task `k`'s poll ends with a yield (sched_run.velt): it is queued again as a later turn
+ * (`S_FRESH`), unless a wake made it due to run again meanwhile (`NOTIFIED`: that wake's run may
+ * be the turn's).
+ */
+@inline("always")
+export function yields(k: usize): void {
+  if (!stdUsed("handedRejections")) {
+    m.store32(k + t.T_STATE, t.SCHEDULED);
+    return;
+  }
+  let s = m.load32(k + t.T_STATE);
+  while (true) {
+    const was = m.cas32(
+      k + t.T_STATE,
+      s,
+      s === t.NOTIFIED ? t.SCHEDULED : t.SCHEDULED | tw.S_FRESH,
+    );
+    if (was === s) {
+      return;
+    }
+    s = was;
+  }
+}
+
+/**
+ * The state task `k` is queued in again after a poll that ended `was` (`NOTIFIED`: woken during it;
+ * `YIELDED`: its root yielded, a later turn, `S_FRESH`). Only the poll's thread changes either.
+ */
+@inline("always")
+export function queuedAgain(was: u32): u32 {
+  if (stdUsed("handedRejections")) {
+    // One instruction for the two cases (sched_task.velt: `NOTIFIED` 3, `YIELDED` 5).
+    return was * 8 - 23;
+  }
+  return t.SCHEDULED;
+}
+
+/**
+ * A task's wake on this thread (not a fresh one: `freshWake`) found task `k` in state `s`,
+ * `YIELDED` or above (sched_wake.velt `wake`): queued by no turn (`S_FRESH`, with or without
+ * sched_wake_away.velt's `CARRY`), whose run then also brings this wake's work, so the bit goes;
+ * or its root yielded during its poll (`YIELDED`), so its next run brings this wake's work too
+ * (`WOKE`). The state after: the wake looks again when it changed.
+ */
+@noInline
+export function merged(k: usize, s: u32): u32 {
+  if ((s & tw.S_FRESH) !== 0 && (s & 7) === t.SCHEDULED) {
+    const to = s & ~tw.S_FRESH;
+    const was = m.cas32(k + t.T_STATE, s, to);
+    return was === s ? to : was;
+  }
+  if (s === t.YIELDED) {
+    m.or32(k + t.T_SKIPPED, tw.WOKE);
+    return m.load32(k + t.T_STATE);
+  }
+  return s;
+}
+
+/** Was task `k`, in state `s` (or queued from it), queued by no turn (`S_FRESH`) only? */
+export function freshQueued(k: usize, s: u32): bool {
+  return (s & tw.S_FRESH) !== 0 && (m.load32(k + t.T_SKIPPED) & tw.WOKE) === 0;
+}
+
+/**
+ * Is a wake from this thread one no turn causes: input (`D_INPUT`: a reactor turn, timers, a
+ * blocking pool's result found by a poll), or from off the workers?
+ */
+@inline("always")
+export function freshWake(): bool {
+  const w = t.here();
+  return w === 0 || m.ld32(w + t.E_DISPATCH) === t.D_INPUT;
+}
+
+/** The state a wake from this thread queues an idle task in (module docs: `S_FRESH`). */
+@inline("always")
+export function wokenState(): u32 {
+  if (stdUsed("handedRejections") && freshWake()) {
+    return t.SCHEDULED | tw.S_FRESH;
+  }
+  return t.SCHEDULED;
+}
+
+/** Task `k`, just made off the workers (sched_foreign.velt), is queued by no turn. */
+@inline("always")
+export function freshTask(k: usize): void {
+  if (stdUsed("handedRejections")) {
+    m.st32(k + t.T_STATE, t.SCHEDULED | tw.S_FRESH);
+  }
+}

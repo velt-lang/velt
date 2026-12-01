@@ -1,7 +1,7 @@
 // A moved promise that rejects in the turn where a task woken beside it yields (#4147 review):
 // Node runs both continuations as that turn's microtasks, and the yield's next turn after the
 // report. With one worker, Velt runs the yielding task first, so its yield queues it again before
-// the rejection is listed; it is a later turn all the same (sched_turn_work.velt `S_YIELD`), and
+// the rejection is listed; it is a later turn all the same (sched_turn_work.velt `S_FRESH`), and
 // the report comes before that turn's poll ends.
 class Boom extends Error {}
 

@@ -10,8 +10,8 @@ function never(): Promise<number> {
   return new Promise<number>((_res) => {});
 }
 
-async function rejectsSoon(open: () => void): Promise<number> throws Boom {
-  await Promise.resolve(0);
+async function rejectsSoon(open: () => void, go: Promise<void>): Promise<number> throws Boom {
+  await go;
   console.log("throwing");
   open();
   throw new Boom("soon");
@@ -41,8 +41,13 @@ async function main(): Promise<void> {
   const gate = new Promise<void>((res) => {
     open = res;
   });
+  const go = Promise.withResolvers<void>();
   const c = spawn(nextTurn(gate));
-  void spawn(holder(rejectsSoon(open)));
+  void spawn(holder(rejectsSoon(open, go.promise)));
+  // The two tasks start (as Node runs them at once) before the rejection's turn, so nothing of
+  // theirs is queued behind the next turn's long poll when the rejection is listed.
+  await yieldNow();
+  go.resolve();
   // timing: the report comes long before this.
   await sleep(2000);
   console.log("after");

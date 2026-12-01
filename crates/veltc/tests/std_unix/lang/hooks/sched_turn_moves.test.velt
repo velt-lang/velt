@@ -27,6 +27,7 @@ import * as sr from "./sched_relax";
 import * as sp from "./sched_spread";
 import * as tq from "./sched_take";
 import * as t from "./sched_task";
+import * as tf from "./sched_turn_fresh";
 import * as ta from "./sched_turn_ack";
 import * as tt from "./sched_turn_transit";
 import * as tw from "./sched_turn_work";
@@ -531,18 +532,49 @@ describe("velt/lang/hooks the turn's work", () => {
     m.store32(queued + t.T_STATE, t.SCHEDULED);
     const yielded = task();
     m.store32(yielded + t.T_STATE, t.YIELDED);
-    const yieldQueued = task();
-    m.store32(yieldQueued + t.T_STATE, t.SCHEDULED | tw.S_YIELD);
-    for (const k of [running, queued, yielded, yieldQueued]) {
+    const freshQueued = task();
+    m.store32(freshQueued + t.T_STATE, t.SCHEDULED | tw.S_FRESH);
+    for (const k of [running, queued, yielded, freshQueued]) {
       wk.wake(k);
     }
-    expect(bits([running, queued, yielded, yieldQueued])).toBe("-m -m -m -m ");
+    expect(bits([running, queued, yielded, freshQueued])).toBe("-m -m -m -m ");
     expect(m.load32(running + t.T_STATE)).toBe(t.NOTIFIED);
     // A yielded root's next run brings this wake's work: not a yield's run only.
     expect((m.load32(yielded + t.T_SKIPPED) & tw.WOKE) !== 0).toBe(true);
     // A yield's queued state: its run brings this wake's work too.
-    expect(m.load32(yieldQueued + t.T_STATE)).toBe(t.SCHEDULED);
+    expect(m.load32(freshQueued + t.T_STATE)).toBe(t.SCHEDULED);
     restore(s);
-    free([], [running, queued, yielded, yieldQueued]);
+    free([], [running, queued, yielded, freshQueued]);
+  });
+
+  it("leaves a task queued by no turn unmarked at a take, and in its state at a fresh wake", () => {
+    const s = save();
+    tw.checksOn();
+    const w = t.here();
+    // A take from a worker that had not acknowledged: the task queued by input stays unmarked.
+    const src = worker();
+    const fresh = task();
+    m.store32(fresh + t.T_STATE, t.SCHEDULED | tw.S_FRESH);
+    const old = task();
+    m.store32(old + t.T_STATE, t.SCHEDULED);
+    openGate();
+    tt.away(tt.taking(src), chainOf([fresh, old]));
+    expect(bits([fresh, old])).toBe("t- tm ");
+    tt.kept(fresh);
+    tt.kept(old);
+    // An input wake (or one off the workers) queues an idle task fresh, and leaves a fresh-queued
+    // one so; a task's wake takes the bit (`merged`).
+    const k = task();
+    m.store32(k + t.T_STATE, t.SCHEDULED | tw.S_FRESH);
+    m.st32(w + t.E_DISPATCH, t.D_INPUT);
+    expect(tf.wokenState()).toBe(t.SCHEDULED | tw.S_FRESH);
+    wk.wake(k);
+    expect(m.load32(k + t.T_STATE)).toBe(t.SCHEDULED | tw.S_FRESH);
+    m.st32(w + t.E_DISPATCH, 0);
+    expect(tf.wokenState()).toBe(t.SCHEDULED);
+    wk.wake(k);
+    expect(m.load32(k + t.T_STATE)).toBe(t.SCHEDULED);
+    restore(s);
+    free([src], [fresh, old, k]);
   });
 });

@@ -16,8 +16,10 @@
 //   waking its joiner) is marked (`TURN`, in `T_SKIPPED`), and its run is old in turn. A run is
 //   old when it is marked or began before the flip: a new turn's run records the gate it began at
 //   (`E_TURN`), so it is old for the next flip. A new turn (a poll after a timer, I/O, a yield,
-//   or of a task nobody marked) marks nothing. A task a yield queued again is a later turn's
-//   too, whenever the yield came, and an ack leaves it unmarked (`S_YIELD`).
+//   or of a task nobody marked) marks nothing.
+// - A task is classed by what queued it, not by when (`S_FRESH`; its causes are listed in
+//   sched_turn_fresh.velt): an ack, a run's first look and the take primitives leave a task no turn
+//   queued unmarked, and its run counts as a later turn's (`FRESH_RUN`).
 // - A mark and the end of a marked run each add one to a count of the worker's own
 //   (`E_TURN_M`, `E_TURN_E`; off the workers, atomic counts), which only grow; a run's end counts
 //   at its worker's next run or boundary, so a run pays one look at the gate and nothing at its
@@ -52,33 +54,35 @@ import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as t from "./sched_task";
 import * as ta from "./sched_turn_ack";
+import * as tf from "./sched_turn_fresh";
 import * as tt from "./sched_turn_transit";
 import * as wk from "./sched_wake";
 
 /** `T_SKIPPED`'s bit: the task is the work of a turn begun before the flip (`TURN`). */
 export const TURN: u32 = 16;
 /**
- * `T_STATE`'s bit beside `SCHEDULED`: a yield queued the task again (`yields`). The run's store of
- * `RUNNING` clears it, and so does a wake that finds it (sched_wake.velt `wake`), whose run may be
- * the turn's.
+ * `T_STATE`'s bit beside `SCHEDULED`: no turn queued the task (module docs: a yield, input, off the
+ * workers). The run's store of `RUNNING` clears it, and so does a task's wake that finds it
+ * (sched_wake.velt `wake`, `merged`), whose run may be the turn's.
  */
-export const S_YIELD: u32 = 16;
+export const S_FRESH: u32 = 16;
 /**
- * `T_SKIPPED`'s bit: a wake came while the task's root had yielded (`YIELDED`, sched_wake.velt
- * `wake`), so the run that comes next is not only a yield's (`S_YIELD`). Read by the slow paths
- * only (`yieldQueued`); left set, it only makes a later yield's run count as old (late at worst).
+ * `T_SKIPPED`'s bit: a task's wake came while the task's root had yielded (`YIELDED`,
+ * sched_wake.velt `wake`), so the run that comes next is not only a yield's (`S_FRESH`). Read by
+ * the slow paths only (sched_turn_fresh.velt `freshQueued`); left set, it only makes a later fresh run count as old
+ * (late at worst).
  */
 export const WOKE: u32 = 32;
 
 /**
  * `E_TURN`, below `GATE_STEP`: 0, a run begun before its worker acknowledged the flip, or a task's
  * state it was queued in, stored as its run began with no decision waiting (`running`). Either is
- * old for a flip during it, unless a yield queued the task (`S_YIELD` set: `YRUN`, a later turn
+ * old for a flip during it, unless no turn queued the task (`S_FRESH` set: `FRESH_RUN`, a later turn
  * than any flip it sees, unless it lists a rejection itself). A marked run is `OLD` (until its end
  * counts, at its worker's next run or boundary); a new turn's run, the gate it began at.
  */
 export const OLD: usize = 2;
-export const YRUN: usize = S_YIELD as usize;
+export const FRESH_RUN: usize = S_FRESH as usize;
 /**
  * `E_TURN` between runs of a worker out of work (`looking`, until its next run or inbox take): it
  * holds no task of its own, and what it takes from another worker went through `carried`.
@@ -133,8 +137,8 @@ export function deciding(): bool {
 
 /** Does `E_TURN` value `at` (not `OLD`, below `GATE_STEP`) say a yield queued the run's task? */
 @inline("always")
-export function yieldRun(at: usize): bool {
-  return at < GATE_STEP && (at & YRUN) !== 0;
+export function freshRun(at: usize): bool {
+  return at < GATE_STEP && (at & FRESH_RUN) !== 0;
 }
 
 /** Does a decision wait (one load)? */
@@ -162,7 +166,7 @@ function runOld(w: usize, g: usize): bool {
     return true;
   }
   if (at < GATE_STEP) {
-    if ((at & YRUN) !== 0) {
+    if ((at & FRESH_RUN) !== 0) {
       // A yield queued its task: a later turn, unless a wake came while it was yielded.
       const k = m.ld(w + t.E_CURRENT);
       return k !== 0 && (m.load32(k + t.T_SKIPPED) & WOKE) !== 0;
@@ -297,64 +301,6 @@ function unmarkDone(w: usize, k: usize): void {
   }
 }
 
-/**
- * Task `k`'s poll ends with a yield (sched_run.velt): it is queued again as a later turn
- * (`S_YIELD`), unless a wake made it due to run again meanwhile (`NOTIFIED`: that wake's run may
- * be the turn's).
- */
-@inline("always")
-export function yields(k: usize): void {
-  if (!stdUsed("handedRejections")) {
-    m.store32(k + t.T_STATE, t.SCHEDULED);
-    return;
-  }
-  let s = m.load32(k + t.T_STATE);
-  while (true) {
-    const was = m.cas32(k + t.T_STATE, s, s === t.NOTIFIED ? t.SCHEDULED : t.SCHEDULED | S_YIELD);
-    if (was === s) {
-      return;
-    }
-    s = was;
-  }
-}
-
-/**
- * The state task `k` is queued in again after a poll that ended `was` (`NOTIFIED`: woken during it;
- * `YIELDED`: its root yielded, a later turn, `S_YIELD`). Only the poll's thread changes either.
- */
-@inline("always")
-export function queuedAgain(was: u32): u32 {
-  if (stdUsed("handedRejections")) {
-    // One instruction for the two cases (sched_task.velt: `NOTIFIED` 3, `YIELDED` 5).
-    return was * 8 - 23;
-  }
-  return t.SCHEDULED;
-}
-
-/**
- * A wake on this thread found task `k` in state `s`, `YIELDED` or above (sched_wake.velt `wake`):
- * queued by a yield (`S_YIELD`), whose run then also brings this wake's work, so the bit goes; or
- * its root yielded during its poll (`YIELDED`), so its next run brings this wake's work too
- * (`WOKE`). The state after: the wake looks again when it changed.
- */
-@noInline
-export function merged(k: usize, s: u32): u32 {
-  if (s === (t.SCHEDULED | S_YIELD)) {
-    const was = m.cas32(k + t.T_STATE, s, t.SCHEDULED);
-    return was === s ? t.SCHEDULED : was;
-  }
-  if (s === t.YIELDED) {
-    m.or32(k + t.T_SKIPPED, WOKE);
-    return m.load32(k + t.T_STATE);
-  }
-  return s;
-}
-
-/** Was task `k`, in state `s` (or queued from it), queued again by a yield only? */
-export function yieldQueued(k: usize, s: u32): bool {
-  return (s & S_YIELD) !== 0 && (m.load32(k + t.T_SKIPPED) & WOKE) === 0;
-}
-
 /** Marks task `k` as old work, on worker `w`'s count (0: off the workers), unless it is marked. */
 export function mark(w: usize, k: usize): void {
   if ((m.load32(k + t.T_SKIPPED) & TURN) !== 0) {
@@ -376,7 +322,7 @@ export function mark(w: usize, k: usize): void {
 
 /**
  * A run of task `k` starts on worker `w` (sched_run.velt `run`), its state changed to `RUNNING`
- * from `was` by a swap (a wake can no longer clear `S_YIELD`): before its `E_CURRENT` (a release),
+ * from `was` by a swap (a wake can no longer clear `S_FRESH`): before its `E_CURRENT` (a release),
  * which the decision reads first (`inLaterTurn`); `mode`: its `E_MODE`. Whether the caller tries a
  * decision: this worker acknowledged a flip, or a marked run before ended.
  */
@@ -388,7 +334,7 @@ export function running(w: usize, k: usize, was: u32, mode: u32): bool {
   }
   if (mode !== 0) {
     // A run begun with no decision waiting is old for a flip during it, unless a yield queued its
-    // task: its state, `S_YIELD` and all. (The only thread at the executor, mode 0, is in no
+    // task: its state, `S_FRESH` and all. (The only thread at the executor, mode 0, is in no
     // other worker's decision, and a flip during its run is that run's listing, `listed`.)
     m.st(w + t.E_TURN, was as usize);
   }
@@ -413,7 +359,7 @@ function runningSlow(w: usize, k: usize, was: u32, mode: u32): bool {
     // The first run since the flip: what this worker holds is old work, this task too (taken from
     // its queues just now), unless a yield queued it.
     ta.ack(w, g);
-    if (!yieldQueued(k, was)) {
+    if (!tf.freshQueued(k, was)) {
       mark(w, k);
     }
     decide = true;
@@ -426,8 +372,8 @@ function runningSlow(w: usize, k: usize, was: u32, mode: u32): bool {
     // mark it again meanwhile: taken with the change that clears it.
     m.and32(k + t.T_SKIPPED, ~TURN);
     m.st(w + t.E_TURN, OLD);
-  } else if (yieldQueued(k, was)) {
-    m.st(w + t.E_TURN, YRUN);
+  } else if (tf.freshQueued(k, was)) {
+    m.st(w + t.E_TURN, FRESH_RUN);
   } else {
     m.st(w + t.E_TURN, g);
   }
@@ -456,7 +402,7 @@ export function waits(): bool {
  */
 export function listed(): void {
   const w = t.here();
-  if (w !== 0 && yieldRun(m.ld(w + t.E_TURN))) {
+  if (w !== 0 && freshRun(m.ld(w + t.E_TURN))) {
     m.st(w + t.E_TURN, 0);
   }
 }

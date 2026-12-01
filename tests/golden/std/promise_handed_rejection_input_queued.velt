@@ -1,0 +1,55 @@
+// check: also with VELT_THREADS=1
+// A promise moved to a task that claims it after a file read, where the read's result comes in
+// while the rejection's turn still runs: the claimer is queued by input before the rejection is
+// listed. Node runs an I/O callback as a later macrotask whenever its event came in, so the
+// rejection is reported first (#4147 review, sched_turn_work.velt `S_FRESH`). Both tasks are
+// pinned to worker 0, so nothing runs beside the rejecting turn at any worker count. The read
+// fails at once (a missing file); the Node twin reads its own binary instead, which is slow
+// enough that its result comes during the 200 ms run there too.
+// timing: the 200 ms computation keeps the rejection's turn running while the read ends; the
+// order checked follows from the turns, and the 300 ms sleep only waits.
+import { readFile } from "velt/fs";
+import { tmpdir } from "velt/os";
+import { uuidv4 } from "velt/random/uuid";
+
+class Boom extends Error {}
+
+function spin(ms: number): void {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {}
+}
+
+async function rejectsAfterInput(go: Promise<void>): Promise<number> throws Boom {
+  await go;
+  // The claimer's read ends meanwhile: its result comes in while this turn runs.
+  spin(200);
+  throw new Boom("late");
+}
+
+async function claimAfterRead(f: string, q: Promise<number>): Promise<void> {
+  try {
+    await readFile(f);
+  } catch (e) {}
+  try {
+    await q;
+  } catch (e) {
+    console.log("late claim took it");
+  }
+}
+
+async function run(f: string): Promise<void> {
+  const go = Promise.withResolvers<void>();
+  const q = rejectsAfterInput(go.promise);
+  void spawn(claimAfterRead(f, q), { worker: 0 });
+  // The claimer starts its read; then the rejection's turn.
+  await yieldNow();
+  go.resolve();
+}
+
+async function main(): Promise<void> {
+  void spawn(run(`${tmpdir()}/velt-missing-${uuidv4()}`), { worker: 0 });
+  await sleep(300);
+  console.log("after");
+}
+
+await main();
