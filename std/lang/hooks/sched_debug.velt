@@ -70,17 +70,20 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
 
 /**
  * Windows of a race held open for tests: with the block counters on (`VELT_RC_STATS=1`) and
- * `VELT_SCHED_HANDLE_PAUSE` set to `drop`, `count` or `wake`, `handlePause(window)` holds the
+ * `VELT_SCHED_HANDLE_PAUSE` set to `drop`, `count`, `wake` or `end`, `handlePause(window)` holds the
  * calling thread for 50 ms there:
  * - `drop` (1): sched_join.velt `dropRunning`, after the slot's unlock (a join handle's drop
  *   races its task's last park, #3438);
  * - `count` (2): sched_task_lost.velt `counts`, between its loads of the slot's word and the count;
  * - `wake` (3): sched_park.velt `park`, a shared worker 0 just woken, before it can relax (the
- *   monitor's take-back of its request to relax, #3134).
+ *   monitor's take-back of its request to relax, #3134);
+ * - `end` (5): worker 0's look whether the program can end, between its read of the keep-alive
+ *   references and the workers (sched_end.velt `busy`), and another worker's park, its word up and
+ *   worker 0 not yet told (sched_park.velt `parkable`, #4237).
  *
  * Without the counters it is never on; each window then costs one relaxed load.
- * crates/veltc/tests/std_scheduler_handle_drop.rs and std_scheduler_rescue.rs run the programs
- * that failed through them.
+ * crates/veltc/tests/std_scheduler_handle_drop.rs, std_scheduler_rescue.rs and
+ * std_scheduler_false_end.rs run the programs that failed through them.
  */
 export const HANDLE_PAUSE = new Atomic<u64>(0);
 
@@ -93,6 +96,8 @@ export function handlePauseSetup(): void {
     HANDLE_PAUSE.store(2, "relaxed");
   } else if (v === "wake") {
     HANDLE_PAUSE.store(3, "relaxed");
+  } else if (v === "end") {
+    HANDLE_PAUSE.store(5, "relaxed");
   }
 }
 
