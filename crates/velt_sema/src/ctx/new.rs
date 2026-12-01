@@ -141,6 +141,7 @@ impl<'m> Ctx<'m> {
             dropped_closures: FxHashMap::default(),
             fn_defs: vec![],
             fn_values: vec![],
+            value_entries: FxHashMap::default(),
             frozen_elems: FxHashSet::default(),
             loop_roots: FxHashMap::default(),
             frozen_reads: false,

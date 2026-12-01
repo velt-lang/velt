@@ -1,0 +1,6 @@
+// A module of any_call_defaults_more: a function with a default, and a module constant holding
+// it as `any`.
+export function dflt(x: number = 3): string {
+  return x + "y";
+}
+export const libVal: any = dflt;
