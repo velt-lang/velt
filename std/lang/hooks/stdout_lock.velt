@@ -21,6 +21,30 @@ export function lockWordForTests(): usize {
 /** Whether this thread holds the shared buffer's lock: an exit under it must not wait for it. */
 const HOLDS_SHARED = new ThreadLocal<bool>(false);
 
+/**
+ * Set by the exit's flush once it wrote what stdout held (`closeForExit`): from then on only the
+ * exiting thread writes stdout. Another thread's write could still be under way when the process
+ * ends, and the end cuts it at a page (a torn last line); its output after the exit is dropped
+ * instead, as nothing prints after `process.exit` in Node. Changed under the lock when the flush
+ * took it, so a thread that takes the lock after the flush sees it.
+ */
+const CLOSED = new Atomic<bool>(false);
+
+/** Whether this thread closed stdout to the others: the exiting one, which goes on writing. */
+const CLOSER = new ThreadLocal<bool>(false);
+
+/** The exit's flush wrote everything: only this thread writes stdout from now on. */
+export function closeForExit(): void {
+  CLOSER.set(true);
+  CLOSED.store(true, "relaxed");
+}
+
+/** Whether the exit's flush closed stdout to this thread: what it writes is dropped. */
+@inline("always")
+export function closedHere(): bool {
+  return CLOSED.load("relaxed") && !CLOSER.get();
+}
+
 /** Takes the shared buffer's lock (exported for the tests, stdout_buffer.test.velt). */
 export function lockShared(): void {
   mutexLock(atomicAddress(LOCK));
@@ -77,7 +101,8 @@ export function tryLockFor(ms: u32): bool {
     }
     free = seen & PARKED;
     if ((seen & LOCKED) === 0) {
-      // Free, but the parked bit changed: try again at once.
+      // Free, but the parked bit changed: try again at once. Not counted toward the bound: each
+      // such round needs another thread to have changed the word in between.
       continue;
     }
     if (tries < 100) {
