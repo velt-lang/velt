@@ -1,9 +1,9 @@
 nan true true
-zero true false
+zero false false
 ints true true
 strings true true
 enum false false
-union zero true false
+union zero false false
 union one true true
 union big false false
 union kinds false false
@@ -21,17 +21,17 @@ trees true true
 maps in any order true true
 maps false false
 records true true
-sets false true
+sets true true
 other sets false false
-dates false true
+dates true true
 other dates false false
 shared false false
 same dog true true
-dogs false true
+dogs true true
 other dogs false false
-dogs as animals false true
+dogs as animals true true
 dog and cat false false
 dog and animal false false
-animals false true
+animals true true
 same function true true
 functions false false

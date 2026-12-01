@@ -39,6 +39,10 @@ pub enum Intrinsic {
     // in `velt_sema::intrinsic_decls`); some are user-visible too.
     /// `(cap: usize) -> T[]`
     ArrayWithCapacity,
+    /// std only: `arrayZeroed<T>(n: usize) -> T[]`, `T` a number type: an array of `n` zero
+    /// elements (length and capacity `n`), its buffer zeroed by the allocator where it can be
+    /// (#2196 track K). Additive.
+    ArrayZeroed,
     /// `xs.length` (user-visible) `-> usize`
     ArrayLen,
     /// `xs.push(x)` (user-visible), `x` Owned
@@ -250,6 +254,11 @@ pub enum Intrinsic {
     /// Such a function reaches no variable of its caller. Lowered to `f.env == null`, which
     /// velt_opt folds to a constant where it is known (const_fields after specialization).
     FnCapturesNothing,
+    /// Compiler-internal (#4082): `(field: place of a class's field) -> bool`, whether the field
+    /// still holds no value (the slot's first word is zero): a field of a type without an empty
+    /// value (a class instance, a `Map`, a function), read in a method a constructor calls before
+    /// it assigns the field (`ctor_reads.rs`). The field is not read.
+    FieldUnset,
     /// `f.length` of a function value: an `f64`, looked up by its code (`hir::Program::fn_shapes`,
     /// hir_encodings.md "Function values"). Additive.
     FnLength,

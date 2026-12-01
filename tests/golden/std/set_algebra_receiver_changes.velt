@@ -10,7 +10,7 @@ class H extends Set<number> {
     this.onHas(x);
     return super.has(x);
   }
-  override keys(): number[] {
+  override keys(): SetIterator<number> {
     this.onKeys();
     return super.keys();
   }

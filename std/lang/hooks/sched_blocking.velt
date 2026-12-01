@@ -44,9 +44,10 @@
 
 import { Ptr, export as cExport } from "velt/ffi";
 import { exportedAddress, inline, slotPut, slotSize, slotTake } from "velt/lang/intrinsics";
-import { HandOff, parkAfterWake } from "velt/sync/hand_off";
+import { HandOff, parkAfterWake, waiting } from "velt/sync/hand_off";
 import * as r from "#reactor";
 import * as th from "#sched-thread";
+import * as dbg from "./sched_debug";
 import * as end from "./sched_end";
 import * as m from "./sched_mem";
 import * as t from "./sched_task";
@@ -90,7 +91,17 @@ export function supported(): bool {
 export async function run<T>(work: () => T): Promise<T> {
   const h = shared(new HandOff<T>());
   submit(() => {
-    const left = h.give(work());
+    const v = work();
+    if (dbg.handleHeld(9)) {
+      // A test's window (sched_debug.velt `give`): once its waiter has parked (at most a second),
+      // the result comes in 50 ms later.
+      const until = wt.now() + 1000000000;
+      while (!waiting<T>(h) && wt.now() < until) {
+        m.yieldCore();
+      }
+      dbg.handlePause(9);
+    }
+    const left = h.give(v);
   });
   await parkAfterWake<T>(h);
   return h.claim()!;
@@ -261,6 +272,8 @@ function blockingMain(arg: Ptr<u8> | null): Ptr<u8> | null {
     if (n === 0) {
       return null;
     }
+    // A test holds the job back past worker 0's look (`VELT_SCHED_HANDLE_PAUSE=end`).
+    dbg.holdJob();
     runJob(n);
     jobDone(p);
     lock(p);

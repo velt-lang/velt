@@ -261,6 +261,16 @@ fn fill_body(cx: &mut Ctx, def: DefId, m: DefId, positions: &[usize], trailing: 
     let names = f.generics.names.clone();
     let params = f.params.clone();
     let ret = crate::body::returns::ret_of(cx, m, span);
+    let self_args: Vec<TyId> = (0..names.len() as u32).map(|i| cx.ty.param(i)).collect();
+    // An async method's promise rejects with what it throws (its body's errors, its defaults'),
+    // known only from its body: the entry's result carries them, as a call's does.
+    let ret = match (cx.fn_info(m).is_async, cx.ty.promise_payload(ret)) {
+        (true, Some(v)) => match crate::body::returns::throws_now(cx, m, &self_args, span) {
+            Some(e) => cx.ty.promise_rejecting(v, e),
+            None => ret,
+        },
+        _ => ret,
+    };
     cx.fn_info_mut(def).ret = ret;
     // The entry returns what its slot's methods return: nothing when they hand back their
     // receiver (`crate::hand_back`).
@@ -268,7 +278,6 @@ fn fill_body(cx: &mut Ctx, def: DefId, m: DefId, positions: &[usize], trailing: 
         true => cx.ty.unit,
         false => ret,
     };
-    let self_args: Vec<TyId> = (0..names.len() as u32).map(|i| cx.ty.param(i)).collect();
     let defaults: Vec<Option<hir::Expr>> = cx
         .fn_info(m)
         .params
@@ -295,7 +304,13 @@ fn fill_body(cx: &mut Ctx, def: DefId, m: DefId, positions: &[usize], trailing: 
     }];
     let mut args = vec![g.mk(H::Local(this, this_use), this_sig.ty, span)];
     // A default is computed into a local before the call, so the call's arguments are reads of
-    // locals and `this` is passed as borrowed (no reference count taken for the call).
+    // locals and `this` is passed as borrowed (no reference count taken for the call). An async
+    // method's defaults that throw reject its promise (`async_defaults.rs`): what they throw is
+    // gathered for the `catch` around them and the call.
+    let guarded = g.async_fn(m);
+    if guarded {
+        g.f.tries.push(vec![]);
+    }
     let mut stmts = vec![];
     for (k, p) in params.iter().enumerate() {
         let l = g.new_local(&p.name, p.ty, false, span, LocalKind::Param);
@@ -336,6 +351,10 @@ fn fill_body(cx: &mut Ctx, def: DefId, m: DefId, positions: &[usize], trailing: 
         };
         args.push(arg);
     }
+    let srcs = match guarded {
+        true => g.f.tries.pop().expect("ICE: fill entry frame"),
+        false => vec![],
+    };
     g.call_throws(m, &self_args, ret, span);
     let call = g.mk(
         H::Call {
@@ -345,6 +364,13 @@ fn fill_body(cx: &mut Ctx, def: DefId, m: DefId, positions: &[usize], trailing: 
         call_ret,
         span,
     );
+    let call = match guarded {
+        true => {
+            let guard = super::async_defaults::Guard::placing(std::mem::take(&mut stmts), srcs);
+            g.guarded_call(call, Some(guard))
+        }
+        false => call,
+    };
     let unit = g.cx.ty.unit;
     let kind = match call_ret == unit {
         true => hir::StmtKind::Expr(call),

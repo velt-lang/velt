@@ -94,7 +94,8 @@ impl<'a> StdLoad<'a> {
         // With std up front (`VELT_EAGER_STD`), only the executor's modules, the TLS client's
         // and server's and the one of `JSON.stringify`'s replacer function are left to demand
         // (the TLS ones are refused, so the program is checked again with them up front, as
-        // without it); anything else demanded is not served, as without a loader.
+        // without it), and the iterator helpers' and the walks through `any`'s; anything else
+        // demanded is not served, as without a loader.
         let executor_only: Vec<String>;
         let demanded = match loader::demand_std_on() {
             true => demanded,
@@ -104,6 +105,7 @@ impl<'a> StdLoad<'a> {
                         loader::executor_module(p)
                             || loader::tls_module(p)
                             || loader::json_replace_module(p)
+                            || velt_sema::iteration_module(p)
                     })
                     .cloned()
                     .collect();
