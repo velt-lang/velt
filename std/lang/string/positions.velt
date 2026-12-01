@@ -1,6 +1,6 @@
-// velt/lang/string (internal): UTF-16 positions ↔ WTF-8 byte offsets in Velt (#2198), as the
-// runtime translates them (velt_rt `str/crumbs.rs`, `str/recent.rs`), over the same breadcrumb
-// tables (crumbs.velt) and the same epoch (std's `STR_EPOCH`, velt/lang/hooks/process_statics).
+// velt/lang/string (internal): UTF-16 positions ↔ WTF-8 byte offsets (#2198, #2816), over the
+// breadcrumb tables of crumbs.velt and the epoch std's `STR_EPOCH` keeps
+// (velt/lang/hooks/process_statics), which the runtime bumps when it frees or moves a buffer.
 //
 // - ASCII (`strLen == strByteLen`): the same number.
 // - A non-ASCII string of at most `STRIDE` units, or one without breadcrumbs of its own (static,
