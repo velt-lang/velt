@@ -45,15 +45,15 @@ const B_LATCH: usize = 16;
 const B_BYTES: usize = 24;
 const B_SLOT: usize = 32;
 
-/** A pending block with two references: the settlers' and the promise's. */
-export function newBlock<T, E>(): usize {
+/** A pending block with `refs` references: 1, the settlers', or 2, the promise's too. */
+export function newBlock<T, E>(refs: u32): usize {
   const t = slotSize<T>();
   const e = slotSize<E>();
   const bytes = B_SLOT + (t > e ? t : e);
   const b = rawAlloc(bytes);
   // SAFETY: the block just made, which nothing else knows yet.
   unsafe {
-    addressStore<u32>(b + B_REFS, 2);
+    addressStore<u32>(b + B_REFS, refs);
     addressStore<u32>(b + B_STATE, PENDING);
     addressStore<u64>(b + B_LATCH, velt_rt_latch_new());
     addressStore<usize>(b + B_BYTES, bytes);
@@ -76,13 +76,16 @@ export function openLatch(latch: u64): void {
 
 /** Claims the slot of block `b` for writing: false when it is settled already. */
 function claim(b: usize): bool {
+  // Relaxed: PENDING was written before the block was shared, so it publishes nothing.
   // SAFETY: the state word of a live block (the caller holds a reference).
-  return unsafe { addressAtomicCas<u32>(b + B_STATE, PENDING, FILLING, "acquire", "relaxed") } ==
+  return unsafe { addressAtomicCas<u32>(b + B_STATE, PENDING, FILLING, "relaxed", "relaxed") } ==
     PENDING;
 }
 
 /** Block `b`, claimed, is settled as `state`: the latch to open. */
 function settle(b: usize, state: u32): u64 {
+  // Release: whoever reads this state (`stateOf`'s acquire) reads the slot written before it. The
+  // latch and the count order the promise's own reads too.
   // SAFETY: as in `claim`; the slot is written.
   unsafe {
     addressAtomicStore<u32>(b + B_STATE, state, "release");
@@ -143,9 +146,22 @@ export function taken<V>(b: usize): V {
   return unsafe { slotTake<V>(b + B_SLOT) };
 }
 
+/** Takes the promise's reference to block `b`, while the caller keeps the settlers' alive. */
+export function retain(b: usize): void {
+  // SAFETY: the count of a live block.
+  unsafe {
+    addressAtomicRmw<u32>(b + B_REFS, "add", 1, "relaxed");
+  }
+}
+
 /** Gives one reference to block `b` back: whether it was the last. */
 function last(b: usize): bool {
-  // The only reference left is this one: nothing else can take another, so no atomic change.
+  // The only reference left is this one: nothing else can take another (`retain`'s caller holds
+  // one), so no atomic change.
+  // Acquire, here and in the decrement: the last drop sees all the other side did before it gave
+  // its reference back (the decrement's release): a settlement's slot and state, or TAKEN. A
+  // weaker order could read a settled block as PENDING and lose its outcome, or drop one the
+  // promise has taken.
   // SAFETY: the count of a live block, one reference of it given back once.
   return unsafe { addressAtomicLoad<u32>(b + B_REFS, "acquire") == 1 ||
     addressAtomicRmw<u32>(b + B_REFS, "sub", 1, "acqrel") == 1 };
