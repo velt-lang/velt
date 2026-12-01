@@ -13,7 +13,6 @@
 //!   pointer. Runtime leaves get a Rust `Context` for it with [`with_context`].
 
 pub mod identity;
-pub mod latch;
 pub mod leaf;
 pub mod shared;
 pub mod waker;
