@@ -1,9 +1,9 @@
-//! The `debug-runtime` condition of std's map ([`super::conditional`]): a build that links a
+//! The `debug-runtime` condition of std's map ([`crate::conditional`]): a build that links a
 //! debug runtime selects std's variant for it.
 
-use super::conditional_tests::{std_with_imports, STD_IMPORTS};
-use super::tests::{load, messages, paths, Tree};
-use super::*;
+use super::{std_with_imports, STD_IMPORTS};
+use crate::tests::{load, messages, paths, Tree};
+use crate::*;
 
 /// A build that links a debug runtime has std's own `debug-runtime` condition: std's map selects
 /// its variant (a package's map may not name it: `vpm::imports` tests).

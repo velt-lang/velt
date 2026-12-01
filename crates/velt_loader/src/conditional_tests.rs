@@ -778,3 +778,6 @@ fn a_missing_variant_is_one_error() {
     let (_, d, _) = load(&root, check(&g));
     assert_eq!(d.len(), 1, "{:?}", messages(&d));
 }
+
+#[path = "conditional_runtime_tests.rs"]
+mod runtime;
