@@ -145,7 +145,11 @@ describe("boolText", () => {
 
 describe("case mapping of a borrowed string", () => {
   it("copies a string that borrows its bytes, with or without letters to change", () => {
-    for (const text of ["KEY_1", "A KEY LONGER THAN TWENTY-THREE BYTES", "key"]) {
+    // With no letter to change: 5 bytes, 19 (past the first 16), 36 (a buffer); then one with.
+    const texts = ["KEY_1", "KEY_PAST_SIXTEEN_1", "A KEY LONGER THAN TWENTY-THREE BYTES", "key"];
+    const uppers = ["KEY_1", "KEY_PAST_SIXTEEN_1", "A KEY LONGER THAN TWENTY-THREE BYTES", "KEY"];
+    for (let t: usize = 0; t < texts.length; t++) {
+      const text = texts[t];
       const bytes: u8[] = [];
       for (let i: i64 = 0; i < (text.length as i64); i++) {
         bytes.push(text.charCodeAt(i) as u8);
@@ -157,7 +161,8 @@ describe("case mapping of a borrowed string", () => {
       expect(strWord2(upper) != 0).toBe(true);
       // The copy owns its bytes: the memory the view borrowed changes, the copy does not.
       bytes[0] = 0x3f;
-      expect(upper).toBe(text.toUpperCase());
+      expect(upper).toBe(uppers[t]);
+      expect(upper.length).toBe(uppers[t].length);
     }
   });
 });
