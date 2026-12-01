@@ -120,6 +120,7 @@ mod for_of;
 mod for_of_shared;
 mod foreign;
 mod frame_envs;
+mod keep_pretest;
 mod lent_variant;
 mod lower_profile;
 mod moved_args;
@@ -200,6 +201,7 @@ mod strings;
 mod symbols;
 mod system_views;
 mod tables;
+mod takes_out;
 mod template;
 mod this_fn;
 mod thread_local;
@@ -210,6 +212,7 @@ mod truthy;
 mod type_kinds;
 mod type_tests;
 mod types;
+mod unset_reads;
 mod upcast;
 mod view_options;
 mod view_unswitch;
@@ -477,6 +480,8 @@ struct Cx<'h> {
     /// Whether the function being built is a `Work::ReadOwn`, and one in a `Work::Deferred`.
     cur_own: bool,
     cur_own_deep: bool,
+    /// For a `Work::ByMode` being built: the instance its entry calls in read mode.
+    by_mode_target: Option<FuncId>,
     /// Each closure literal's function, and whether it is a `read` callback in read mode.
     closure_parents: FxHashMap<DefId, (Option<DefId>, bool)>,
     /// Functions whose instances made an option of an option with another nothing (`T | null`
@@ -554,6 +559,11 @@ struct FnLower<'c, 'h> {
     /// The `BoxHold` the projection being lowered hands to the projection site lowered next
     /// (async_fn/sync.rs `projection_base`), which takes it.
     proj_hold: Option<async_fn::BoxHold>,
+    /// The use of the field read lowered next, by its span, for the message of its slot test
+    /// (unset_reads.rs).
+    unset_use: Option<(velt_common::Span, u32, unset_reads::UnsetUse)>,
+    /// The span of the store target lowered next: its slot isn't tested (unset_reads.rs).
+    unset_exempt: Option<velt_common::Span>,
     /// The locals this function's code may change (frozen.rs `changed_locals`), once asked.
     changed: Option<FxHashSet<LocalId>>,
     /// Function params of a `Work::Frozen` instance given closure literals: their code
@@ -584,6 +594,12 @@ struct FnLower<'c, 'h> {
     str_datas: Vec<(LocalId, Operand, usize)>,
     /// This function's read mode, once asked (rc.rs `lk_mode`).
     lk_mode: Option<Local>,
+    /// Whether this body's own code depends on the read mode: it counts or writes a lock-set
+    /// object (rc.rs `lk_split`).
+    lk_needed: bool,
+    /// A `Work::ByMode` instance's entry test (leave_levels.rs `by_mode_entry`): the block that
+    /// asks, and the plain body's first block.
+    by_mode_branch: Option<(BlockId, BlockId)>,
     /// This thread's `RwLock` reader state, once a `read` returned it (async_fn/sync.rs).
     rw_reader: Option<Local>,
     /// Whether this function runs in read mode (`Work::Checked`, `Work::Read`).
@@ -681,6 +697,12 @@ struct FnLower<'c, 'h> {
     /// `Intrinsic::ClosureSibling` locals only ever called: calls go straight to the member
     /// (frame_envs.rs).
     direct_siblings: FxHashMap<LocalId, DefId>,
+    /// Closures of this body only ever called while it runs, the frame ones among them
+    /// (frame_envs.rs `Found::called_here`).
+    called_here: FxHashSet<DefId>,
+    /// Variables of a `read` callback bound to what a captured variable of the caller holds and
+    /// never assigned: dropped by the counts outside read mode (stmt.rs `let_stmt`).
+    caller_bound: FxHashSet<LocalId>,
     /// The env param of the closure being lowered (`Intrinsic::ClosureSibling`).
     self_env: Option<Local>,
     /// This function loads an `Atomic` of a `shared` value, so it runs in an epoch section

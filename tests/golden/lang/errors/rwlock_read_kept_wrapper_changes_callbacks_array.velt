@@ -1,0 +1,118 @@
+// A `read` callback's code (a call it makes borrows, `forEach`, `map`) stores a closure reaching
+// a closure it made, then calls that closure again, which puts the caller's array into an array
+// of its own (`mine: number[][]`): the stored closure would hold what the later call put there
+// without counting it. An error (#3126), however the closure is stored: written there, through
+// a variable, through another closure, in an object made there, or with `mine` and `take`
+// made in the callback itself, or under a lock of another type (read mode counts what any
+// lock's value can hold). With `mine` holding only numbers, only what the callback made,
+// or a caller's array of a type no lock can hold, it is the same closure in both places, as
+// in JavaScript (rwlock_read_kept_wrapper_shares_callbacks_array,
+// rwlock_read_kept_wrapper_fills_own_array).
+class H {
+  f: () => number;
+  constructor(f: () => number) {
+    this.f = f;
+  }
+}
+
+function spelled(v: number[], fs: (() => number)[], hs: H[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const mine: number[][] = [];
+      const take = () => {
+        mine.push(v);
+        return mine.length;
+      };
+      const w = () => take();
+      fs.push(w);
+      n += take();
+    });
+    [1].forEach((k) => {
+      const mine: number[][] = [];
+      const take = () => {
+        mine.push(v);
+        return mine.length;
+      };
+      const t2 = () => take() + 1;
+      fs.push(() => t2());
+      n += take();
+    });
+    [1].forEach((k) => {
+      const mine: number[][] = [];
+      const take = () => {
+        mine.push(v);
+        return mine.length;
+      };
+      hs.push(new H(() => take()));
+      n += take();
+    });
+    const mine: number[][] = [];
+    const take = () => {
+      mine.push(v);
+      return mine.length;
+    };
+    [1].forEach((k) => {
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+function keep(v: number[], fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    [1, 2].forEach((k) => {
+      const mine: number[][] = [];
+      const take = () => {
+        mine.push(v);
+        return mine.length;
+      };
+      fs.push(() => take());
+      n += take();
+    });
+    const ms = [1].map((k) => {
+      const mine: number[][] = [[k]];
+      const take = () => {
+        mine.push(v);
+        return mine.length;
+      };
+      fs.push(() => take() + k);
+      return take();
+    });
+    n += x.items.length + ms.length;
+  });
+  return n;
+}
+
+function otherLock(v: number[], fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: string[] }>({ items: ["a"] });
+  let n = 0;
+  lock.read((x) => {
+    [1, 2].forEach((k) => {
+      const mine: number[][] = [];
+      const take = () => {
+        mine.push(v);
+        return mine.length;
+      };
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function main() {
+  const fs: (() => number)[] = [];
+  const hs: H[] = [];
+  let n = keep([1, 2], fs) + spelled([3], fs, hs) + otherLock([4], fs);
+  for (const f of fs) {
+    n += f();
+  }
+  console.log(n, fs.length);
+}
+main();
