@@ -204,6 +204,26 @@ describe("a thread that ends", () => {
   });
 });
 
+describe("whether a thread is in read mode", () => {
+  it("is no for a thread with no record, which asking leaves without one", () => {
+    rm.releaseThread();
+    expect(h.current()).toBe(0);
+    expect(rm.lkMode()).toBe(0);
+    expect(h.current()).toBe(0);
+    // A `with` or `write` checks the same way before it locks.
+    rm.refuseInRead("with");
+    expect(h.current()).toBe(0);
+  });
+
+  it("is yes inside a read and no after it", () => {
+    const p = lock();
+    const how = rwRead(p, 0);
+    expect(rm.lkMode()).toBe(1);
+    rwReadUnlock(p, how);
+    expect(rm.lkMode()).toBe(0);
+  });
+});
+
 /** A thread the C library runs (`startDetached`): it makes its record, puts its block at `out`. */
 @cExport("std_test_read_mode_end_reader")
 function endReader(out: Ptr<u8> | null): Ptr<u8> | null {
