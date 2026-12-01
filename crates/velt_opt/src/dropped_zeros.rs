@@ -19,9 +19,10 @@
 //!   of `l` assigns it on its normal edge only: its unwind pad runs without that write (vir.rs
 //!   invariant 14), so a read there is a use.
 //!
-//! One backward liveness pass decides every store of the function (bit sets of the candidate
-//! locals per block, iterated to a fixed point, [`CHUNK`] candidates at a time), so the cost is
-//! the blocks times the candidates over 64, not a walk to the function's end from every drop.
+//! One backward liveness pass decides every store of the function: bit sets of the candidate
+//! locals, [`CHUNK`] candidates at a time, only for the blocks a path from a candidate's zero
+//! stores can reach (`dropped_zeros_live.rs`). Its work follows the blocks where candidates
+//! matter, not a walk to the function's end from every drop.
 //!
 //! A local whose address may be kept somewhere the analysis does not see keeps its stores, as do
 //! parameters:
@@ -37,10 +38,11 @@ use velt_vir::vir::{Function, Local, Operand, Proj, Rvalue, Stmt, Terminator, Ty
 
 use crate::borrowed_copies::Runtime;
 use crate::locals::{place_ty, Usage};
-use crate::visit::{stmt_operands, successors, term_operands};
+use live::{Cfg, Live, Scratch, NONE};
 
-/// The candidates one liveness pass tracks: its bit sets are `CHUNK / 64` words a block.
-const CHUNK: usize = 4096;
+/// The candidates one liveness pass tracks: a set is one word, so a block's set costs as much as
+/// it would for one candidate, and a chunk's work is its own candidates' blocks.
+const CHUNK: usize = 64;
 
 /// Remove the dead zero stores of `func`'s string locals; returns whether any went.
 pub(crate) fn run(rt: &Runtime, func: &mut Function) -> bool {
@@ -54,65 +56,123 @@ pub(crate) fn run(rt: &Runtime, func: &mut Function) -> bool {
     true
 }
 
-/// The zero stores of `func` no path reads (block, statement), and how many block transfers the
-/// liveness passes evaluated (the tests bound it).
+/// The zero stores of `func` no path reads (block, statement), and the liveness's work (block
+/// visits, seeds, decisions and set words: the tests bound it).
 fn dead_stores(rt: &Runtime, func: &Function) -> (Vec<(usize, usize)>, usize) {
     // Most functions zero no string local: nothing else to do for them.
-    let mut zeroed: Vec<Local> = (func.blocks.iter().flat_map(|b| &b.stmts))
-        .filter_map(|s| zero_store(func, s))
-        .collect();
-    if zeroed.is_empty() {
+    let mut zeros: Vec<(u32, usize)> = vec![];
+    for (b, block) in func.blocks.iter().enumerate() {
+        for s in &block.stmts {
+            if let Some(l) = zero_store(func, s) {
+                zeros.push((l.0, b));
+            }
+        }
+    }
+    if zeros.is_empty() {
         return (vec![], 0);
     }
-    zeroed.sort_unstable_by_key(|l| l.0);
-    zeroed.dedup();
+    zeros.sort_unstable();
+    zeros.dedup();
     let flows = Flows::of(rt, func, &Usage::of(func));
-    let n = func.locals.len();
-    let (mut dead, mut transfers) = (vec![], 0);
-    // Per local, the last candidate whose pointers took it (`Flows::pointers`).
-    let mut stamp = vec![0u32; n];
-    let mut mark = 0u32;
-    // Per local: its index among this chunk's candidates, and the candidates it may point to.
-    let mut idx: Vec<u32> = vec![u32::MAX; n];
-    let mut ptr_to: Vec<Vec<u32>> = vec![vec![]; n];
-    let mut cands: Vec<Local> = vec![];
     let cfg = Cfg::of(func);
-    let mut pending = zeroed.into_iter();
-    loop {
-        cands.clear();
-        for l in pending.by_ref() {
-            mark += 1;
-            let Some(ptrs) = flows.pointers(l, &mut stamp, mark) else {
-                continue;
-            };
-            let c = cands.len() as u32;
-            idx[l.0 as usize] = c;
-            for q in ptrs {
-                ptr_to[q.0 as usize].push(c);
-            }
-            cands.push(l);
-            if cands.len() == CHUNK {
-                break;
-            }
+    let n = func.locals.len();
+    // The candidates: each zeroed local whose address stays where the analysis sees it, with its
+    // pointers, its zero stores' blocks and its floor (`live::Cfg::floor`).
+    let mut stamp = vec![0u32; n];
+    let mut cands: Vec<Cand> = vec![];
+    let mut at = 0;
+    while at < zeros.len() {
+        let l = zeros[at].0;
+        let end = at + zeros[at..].iter().take_while(|z| z.0 == l).count();
+        let blocks: Vec<usize> = zeros[at..end].iter().map(|z| z.1).collect();
+        at = end;
+        let mark = cands.len() as u32 + 1;
+        if let Some(ptrs) = flows.pointers(Local(l), &mut stamp, mark) {
+            let low = blocks.iter().map(|&b| cfg.rpo[b]).min().unwrap_or(0);
+            let floor = cfg.floor(low);
+            cands.push(Cand {
+                local: Local(l),
+                ptrs,
+                blocks,
+                floor,
+                named: vec![],
+            });
         }
-        if cands.is_empty() {
-            break;
+    }
+    // One walk: the blocks that name each candidate, or a pointer to one, at or above its floor.
+    let mut owner: Vec<u32> = vec![NONE; n];
+    let mut pointees: Vec<Vec<u32>> = vec![vec![]; n];
+    for (c, cand) in cands.iter().enumerate() {
+        owner[cand.local.0 as usize] = c as u32;
+        for q in &cand.ptrs {
+            pointees[q.0 as usize].push(c as u32);
         }
-        let words = cands.len().div_ceil(64);
+    }
+    for b in 0..func.blocks.len() {
+        let rpo = cfg.rpo[b];
+        live::named_locals(func, b, &mut |l| {
+            let own = Some(owner[l.0 as usize]).filter(|&c| c != NONE);
+            for c in own
+                .into_iter()
+                .chain(pointees[l.0 as usize].iter().copied())
+            {
+                let cand = &mut cands[c as usize];
+                if rpo >= cand.floor && cand.named.last() != Some(&b) {
+                    cand.named.push(b);
+                }
+            }
+        });
+    }
+    // Chunks of candidates in the order of their floors, so a chunk's blocks lie together.
+    cands.sort_by_key(|c| c.floor);
+    let (mut dead, mut work) = (vec![], 0);
+    let mut st = Scratch::new(func.blocks.len());
+    let mut idx: Vec<u32> = vec![NONE; n];
+    let mut ptr_to: Vec<Vec<u32>> = vec![vec![]; n];
+    let (mut floors, mut seeds, mut zero_blocks) = (vec![], vec![], vec![]);
+    for chunk in cands.chunks(CHUNK) {
+        floors.clear();
+        seeds.clear();
+        zero_blocks.clear();
+        for (i, cand) in chunk.iter().enumerate() {
+            idx[cand.local.0 as usize] = i as u32;
+            for q in &cand.ptrs {
+                ptr_to[q.0 as usize].push(i as u32);
+            }
+            floors.push(cand.floor);
+            seeds.extend_from_slice(&cand.named);
+            zero_blocks.extend_from_slice(&cand.blocks);
+        }
         let live = Live {
             func,
             cfg: &cfg,
             idx: &idx,
             ptr_to: &ptr_to,
-            words,
+            floors: &floors,
+            words: chunk.len().div_ceil(64),
         };
-        transfers += live.decide(&mut dead);
-        for &l in &cands {
-            idx[l.0 as usize] = u32::MAX;
+        work += live.decide(&mut st, &mut seeds, &zero_blocks, &mut dead);
+        for cand in chunk {
+            idx[cand.local.0 as usize] = NONE;
+            for q in &cand.ptrs {
+                ptr_to[q.0 as usize].clear();
+            }
         }
-        ptr_to.iter_mut().for_each(Vec::clear);
     }
-    (dead, transfers)
+    (dead, work)
+}
+
+/// A zeroed string local the liveness decides.
+struct Cand {
+    local: Local,
+    /// The locals that may point to it.
+    ptrs: Vec<Local>,
+    /// The blocks of its zero stores.
+    blocks: Vec<usize>,
+    /// The lowest block number (reverse postorder) a path from its zero stores reaches.
+    floor: u32,
+    /// The blocks at or above its floor that name it or a pointer to it.
+    named: Vec<usize>,
 }
 
 /// The string local `l` when `s` is `l.k = 0`: a word of a local that is not a parameter.
@@ -236,247 +296,8 @@ impl Flows {
     }
 }
 
-/// One chunk's liveness: candidate `idx[l]` is live at a point when a path from there uses `l`
-/// before assigning the whole of it.
-struct Live<'a> {
-    func: &'a Function,
-    cfg: &'a Cfg,
-    /// Per local: its index among the chunk's candidates, or `u32::MAX`.
-    idx: &'a [u32],
-    /// Per local: the candidates it may point to.
-    ptr_to: &'a [Vec<u32>],
-    /// The words of a set.
-    words: usize,
-}
-
-impl Live<'_> {
-    /// Iterates the blocks' live-in sets to a fixed point, then records the dead zero stores.
-    /// Returns the block transfers the iteration evaluated.
-    fn decide(&self, dead: &mut Vec<(usize, usize)>) -> usize {
-        let nb = self.func.blocks.len();
-        let w = self.words;
-        let mut live_in = vec![0u64; nb * w];
-        let mut cur = vec![0u64; w];
-        // A worklist in postorder: a block's predecessors go back on it when its set grows. It
-        // starts with the blocks that name a candidate or a pointer to one: any other block's set
-        // stays empty until a successor's grows, so a chunk costs the blocks where its
-        // candidates live, not every block.
-        let mut queued: Vec<bool> = (0..nb).map(|b| self.mentions(b)).collect();
-        let mut work: std::collections::VecDeque<usize> = (self.cfg.order.iter().copied())
-            .filter(|&b| queued[b])
-            .collect();
-        let mut transfers = 0;
-        while let Some(b) = work.pop_front() {
-            queued[b] = false;
-            transfers += 1;
-            self.transfer(b, &live_in, &mut cur, None);
-            let slot = &mut live_in[b * w..(b + 1) * w];
-            if slot != cur.as_slice() {
-                slot.copy_from_slice(&cur);
-                for &p in &self.cfg.preds[b] {
-                    if !std::mem::replace(&mut queued[p], true) {
-                        work.push_back(p);
-                    }
-                }
-            }
-        }
-        for b in (0..nb).filter(|&b| self.cfg.zeroes[b]) {
-            self.transfer(b, &live_in, &mut cur, Some(dead));
-        }
-        transfers
-    }
-
-    /// Does block `b` name one of the chunk's candidates, or a local that may point to one?
-    fn mentions(&self, b: usize) -> bool {
-        let ours =
-            |l: Local| self.idx[l.0 as usize] != u32::MAX || !self.ptr_to[l.0 as usize].is_empty();
-        let block = &self.func.blocks[b];
-        let mut read = false;
-        let mut named = false;
-        let mut op = |o: &Operand| read |= matches!(o, Operand::Copy(p) if ours(p.local));
-        for s in &block.stmts {
-            stmt_operands(s, &mut op);
-            if let Stmt::Assign(dest, rv) = s {
-                named |= ours(dest.local) || matches!(rv, Rvalue::AddrOf(p) if ours(p.local));
-            }
-        }
-        term_operands(&block.term, &mut op);
-        if let Terminator::Call { dest: Some(d), .. } = &block.term {
-            named |= ours(d.local);
-        }
-        read || named
-    }
-
-    /// `cur` = the live set at the start of block `b`, from its successors' `live_in`; with
-    /// `dead`, records the zero stores of candidates not live right after them.
-    fn transfer(
-        &self,
-        b: usize,
-        live_in: &[u64],
-        cur: &mut [u64],
-        mut dead: Option<&mut Vec<(usize, usize)>>,
-    ) {
-        let w = self.words;
-        let block = &self.func.blocks[b];
-        let succ = |n: usize| &live_in[n * w..(n + 1) * w];
-        cur.fill(0);
-        match &block.term {
-            Terminator::Call {
-                dest, next, unwind, ..
-            } => {
-                cur.copy_from_slice(succ(next.0 as usize));
-                // The whole of a candidate assigned by the call: on its normal edge only.
-                if let Some(d) = dest.as_ref().filter(|d| d.proj.is_empty()) {
-                    self.clear(cur, d.local);
-                }
-                if let Some(u) = unwind {
-                    union(cur, succ(u.0 as usize));
-                }
-                if let Some(d) = dest {
-                    // A part of a candidate written, or anything written through a pointer.
-                    if !d.proj.is_empty() {
-                        self.set(cur, d.local);
-                    }
-                    self.set_pointees(cur, d.local);
-                }
-            }
-            _ => {
-                for &n in &self.cfg.succs[b] {
-                    union(cur, succ(n));
-                }
-            }
-        }
-        term_operands(&block.term, &mut |op| self.read(cur, op));
-        for (si, s) in block.stmts.iter().enumerate().rev() {
-            if let Some(dead) = dead.as_deref_mut() {
-                if let Some(l) = zero_store(self.func, s) {
-                    let c = self.idx[l.0 as usize];
-                    if c != u32::MAX && cur[c as usize / 64] & (1 << (c % 64)) == 0 {
-                        dead.push((b, si));
-                    }
-                }
-            }
-            self.step(cur, s);
-        }
-    }
-
-    /// The live set before statement `s`, from the one after it.
-    fn step(&self, cur: &mut [u64], s: &Stmt) {
-        if let Stmt::Assign(dest, rv) = s {
-            if dest.proj.is_empty() {
-                self.clear(cur, dest.local);
-            } else {
-                // A write through a pointer to a candidate (a store of a part of the candidate
-                // itself uses nothing).
-                self.set_pointees(cur, dest.local);
-            }
-            if let Rvalue::AddrOf(p) = rv {
-                self.set(cur, p.local);
-            }
-        }
-        stmt_operands(s, &mut |op| self.read(cur, op));
-    }
-
-    fn read(&self, cur: &mut [u64], op: &Operand) {
-        if let Operand::Copy(p) = op {
-            self.set(cur, p.local);
-            self.set_pointees(cur, p.local);
-        }
-    }
-
-    fn set(&self, cur: &mut [u64], l: Local) {
-        let c = self.idx[l.0 as usize];
-        if c != u32::MAX {
-            cur[c as usize / 64] |= 1 << (c % 64);
-        }
-    }
-
-    fn set_pointees(&self, cur: &mut [u64], q: Local) {
-        for &c in &self.ptr_to[q.0 as usize] {
-            cur[c as usize / 64] |= 1 << (c % 64);
-        }
-    }
-
-    fn clear(&self, cur: &mut [u64], l: Local) {
-        let c = self.idx[l.0 as usize];
-        if c != u32::MAX {
-            cur[c as usize / 64] &= !(1 << (c % 64));
-        }
-    }
-}
-
-fn union(cur: &mut [u64], other: &[u64]) {
-    cur.iter_mut().zip(other).for_each(|(c, o)| *c |= o);
-}
-
-/// The function's blocks: their successors and predecessors, the order the liveness visits them
-/// in, and which hold a zero store.
-struct Cfg {
-    succs: Vec<Vec<usize>>,
-    preds: Vec<Vec<usize>>,
-    order: Vec<usize>,
-    zeroes: Vec<bool>,
-}
-
-impl Cfg {
-    fn of(func: &Function) -> Cfg {
-        let succs: Vec<Vec<usize>> = (func.blocks.iter())
-            .map(|b| {
-                successors(&b.term)
-                    .into_iter()
-                    .map(|n| n.0 as usize)
-                    .collect()
-            })
-            .collect();
-        let mut preds = vec![vec![]; succs.len()];
-        for (b, ns) in succs.iter().enumerate() {
-            for &n in ns {
-                preds[n].push(b);
-            }
-        }
-        let order = postorder(&succs);
-        let zeroes = (func.blocks.iter())
-            .map(|b| b.stmts.iter().any(|s| zero_store(func, s).is_some()))
-            .collect();
-        Cfg {
-            succs,
-            preds,
-            order,
-            zeroes,
-        }
-    }
-}
-
-/// Every block in postorder of a depth-first walk from the entry (then from each block it does
-/// not reach): a backward pass that visits them in this order sees most successors first.
-fn postorder(succs: &[Vec<usize>]) -> Vec<usize> {
-    let nb = succs.len();
-    let mut seen = vec![false; nb];
-    let mut order = Vec::with_capacity(nb);
-    let mut stack: Vec<(usize, usize)> = vec![];
-    for root in 0..nb {
-        if std::mem::replace(&mut seen[root], true) {
-            continue;
-        }
-        stack.push((root, 0));
-        while let Some((b, k)) = stack.last_mut() {
-            let b = *b;
-            match succs[b].get(*k) {
-                Some(&n) => {
-                    *k += 1;
-                    if !std::mem::replace(&mut seen[n], true) {
-                        stack.push((n, 0));
-                    }
-                }
-                None => {
-                    order.push(b);
-                    stack.pop();
-                }
-            }
-        }
-    }
-    order
-}
+#[path = "dropped_zeros_live.rs"]
+mod live;
 
 #[cfg(test)]
 #[path = "dropped_zeros_tests.rs"]

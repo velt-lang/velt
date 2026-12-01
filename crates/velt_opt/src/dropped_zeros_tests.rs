@@ -49,6 +49,16 @@ enum After {
     AddressAsInteger,
     /// `keep(p, &slot)` writes the address into `slot` before the drop; after it, `*slot`.
     AddressThroughOutPointer,
+    /// `e.0 = p` (a copy of `&s` stored into a field) before the drop; after it, `*e.0`.
+    PointerIntoField,
+    /// `hold(p)`, a runtime function nothing says keeps no argument, before the drop; after it,
+    /// `word()` (which could read through what `hold` kept).
+    PointerToUnknownExtern,
+    /// `a = (*fp)(p)` through a function pointer before the drop; after it, `*(a as ptr)`.
+    IndirectCall,
+    /// `q = velt_rt_str_cmp(p)`, declared here returning a pointer (a runtime function that
+    /// writes nothing, so it keeps no argument), before the drop; after it, `*q`.
+    PointerResult,
 }
 
 /// `f(n)`: `s = { 7, 8, 9 }`, then a drop of `s` (zeroing), then `after`. Returns a value read
@@ -66,6 +76,10 @@ fn build(after: After) -> Program {
     let env = pb.agg("env", 8, 8, &[(Ty::Ptr, 0)]);
     let may_throw = pb.ext("may_throw", &[], Ty::Unit, false);
     let word = pb.ext("word", &[], Ty::U64, false);
+    let hold = (after == After::PointerToUnknownExtern)
+        .then(|| pb.ext("hold", &[Ty::Ptr], Ty::Unit, false));
+    let cmp = (after == After::PointerResult)
+        .then(|| pb.ext("velt_rt_str_cmp", &[Ty::Ptr], Ty::Ptr, false));
     // `addr(p)`: `p` as an integer; `keep(p, out)`: `*out = p`.
     let addr = {
         let mut g = FuncBuilder::new("addr", &[Ty::Ptr], Ty::U64, Linkage::Internal);
@@ -134,6 +148,43 @@ fn build(after: After) -> Program {
             f.assign(entry, sp, Rvalue::AddrOf(Place::local(slot)));
             let args = vec![copy_local(p), copy_local(sp)];
             entry = f.call(entry, Callee::Func(keep), args, None);
+        }
+        After::PointerIntoField => {
+            let e = f.local(Ty::Agg(env));
+            f.assign(entry, e, Rvalue::Aggregate(env, vec![int(0, Ty::Ptr)]));
+            f.push(entry, Stmt::Assign(field(e, 0), Rvalue::Use(copy_local(p))));
+            f.assign(entry, slot, Rvalue::Use(copy_place(field(e, 0))));
+        }
+        After::PointerToUnknownExtern => {
+            let args = vec![copy_local(p)];
+            entry = f.call(entry, Callee::Extern(hold.unwrap()), args, None);
+        }
+        After::IndirectCall => {
+            let fp = f.local(Ty::Ptr);
+            f.assign(
+                entry,
+                fp,
+                Rvalue::Use(Operand::Const(Const::Func(addr), Ty::Ptr)),
+            );
+            let next = f.block();
+            let callee = Callee::Ptr {
+                target: copy_local(fp),
+                params: vec![Ty::Ptr],
+                ret: Ty::U64,
+            };
+            let call = Terminator::Call {
+                callee,
+                args: vec![copy_local(p)],
+                dest: Some(Place::local(a)),
+                next,
+                unwind: None,
+            };
+            f.term(entry, call);
+            entry = next;
+        }
+        After::PointerResult => {
+            let args = vec![copy_local(p)];
+            entry = f.call(entry, Callee::Extern(cmp.unwrap()), args, Some(q));
         }
         _ => {}
     }
@@ -254,7 +305,26 @@ fn build(after: After) -> Program {
             f.assign(tail, q, Rvalue::Cast(copy_local(a), Ty::Ptr));
             add_read(&mut f, tail, word_of(q, 1));
         }
-        After::AddressThroughOutPointer => add_read(&mut f, tail, word_of(slot, 1)),
+        After::AddressThroughOutPointer | After::PointerIntoField => {
+            add_read(&mut f, tail, word_of(slot, 1))
+        }
+        After::PointerToUnknownExtern => {
+            let next = f.block();
+            let call = Terminator::Call {
+                callee: Callee::Extern(word),
+                args: vec![],
+                dest: Some(Place::local(w)),
+                next,
+                unwind: None,
+            };
+            f.term(tail, call);
+            tail = next;
+        }
+        After::IndirectCall => {
+            f.assign(tail, q, Rvalue::Cast(copy_local(a), Ty::Ptr));
+            add_read(&mut f, tail, word_of(q, 1));
+        }
+        After::PointerResult => add_read(&mut f, tail, word_of(q, 1)),
         _ => {}
     }
     if looped {
@@ -336,6 +406,10 @@ fn zeros_a_path_reads_stay() {
         After::DerivedPointer,
         After::AddressAsInteger,
         After::AddressThroughOutPointer,
+        After::PointerIntoField,
+        After::PointerToUnknownExtern,
+        After::IndirectCall,
+        After::PointerResult,
     ] {
         let (_, q, changed) = run_pass(after);
         assert!(!changed, "{after:?}");
@@ -351,6 +425,7 @@ fn zeros_a_path_reads_stay() {
         After::DerivedPointer,
         After::AddressAsInteger,
         After::AddressThroughOutPointer,
+        After::PointerIntoField,
     ] {
         let (p, q, _) = run_pass(after);
         assert_eq!(result(&q, 3), result(&p, 3), "{after:?}");
@@ -392,31 +467,23 @@ fn a_string_reached_through_a_pointer_keeps_its_zeros() {
     assert!(!run(&no_runtime(), &mut h));
 }
 
-/// `g()`: `n` strings one after another, each made, read, dropped (zeroed) on the path that owns
-/// nothing and handed to the runtime's drop on the other, as lowering writes a block-scoped
-/// `const s = \`${v}\`` (#4235's review: a walk to the end from each drop was quadratic).
-fn many_strings(n: usize) -> Program {
+/// `g()`: `n` strings, each made, read, dropped (zeroed) on the path that owns nothing and
+/// handed to the runtime's drop on the other, as lowering writes `const s = \`${v}\``. `scoped`:
+/// each dropped before the next is made (a block-scoped string); else all made first and dropped
+/// at the end (one scope). (#4235's review: a walk to the end from each drop was quadratic, and
+/// so was a pass over every block for each chunk.)
+fn many_strings(n: usize, scoped: bool) -> Program {
     let mut pb = ProgramBuilder::new();
     let drop = pb.ext("velt_rt_str_drop", &[Ty::Ptr], Ty::Unit, false);
     let mut f = FuncBuilder::new("g", &[], Ty::U64, Linkage::Export);
     let t = f.local(Ty::U64);
     let mut b = f.block();
     f.assign(b, t, Rvalue::Use(int(0, Ty::U64)));
-    for k in 0..n {
-        let s = f.local(Ty::Agg(STR_AGG));
+    let mut made = vec![];
+    let drop_one = |f: &mut FuncBuilder, b: BlockId, s: Local| -> BlockId {
         let (p, heap) = (f.local(Ty::Ptr), f.local(Ty::Bool));
-        let w = vec![int(k as i128, Ty::U64), int(1, Ty::U64), int(0, Ty::U64)];
-        f.assign(b, s, Rvalue::Aggregate(STR_AGG, w));
-        f.assign(
-            b,
-            t,
-            bin(BinOp::Add, copy_local(t), copy_place(field(s, 1))),
-        );
-        f.assign(
-            b,
-            heap,
-            bin(BinOp::Ne, copy_place(field(s, 2)), int(0, Ty::U64)),
-        );
+        let word2 = copy_place(field(s, 2));
+        f.assign(b, heap, bin(BinOp::Ne, word2, int(0, Ty::U64)));
         let (owns, inline, join) = (f.block(), f.block(), f.block());
         f.branch(b, heap, owns, inline);
         f.assign(owns, p, Rvalue::AddrOf(Place::local(s)));
@@ -427,7 +494,22 @@ fn many_strings(n: usize) -> Program {
             f.push(inline, Stmt::Assign(field(s, k), zero));
         }
         f.goto(inline, join);
-        b = join;
+        join
+    };
+    for k in 0..n {
+        let s = f.local(Ty::Agg(STR_AGG));
+        let w = vec![int(k as i128, Ty::U64), int(1, Ty::U64), int(0, Ty::U64)];
+        f.assign(b, s, Rvalue::Aggregate(STR_AGG, w));
+        let word1 = copy_place(field(s, 1));
+        f.assign(b, t, bin(BinOp::Add, copy_local(t), word1));
+        if scoped {
+            b = drop_one(&mut f, b, s);
+        } else {
+            made.push(s);
+        }
+    }
+    for s in made {
+        b = drop_one(&mut f, b, s);
     }
     f.ret(b, copy_local(t));
     pb.add(f.finish());
@@ -435,40 +517,47 @@ fn many_strings(n: usize) -> Program {
 }
 
 #[test]
-fn many_strings_take_a_pass_per_chunk_not_a_walk_per_drop() {
-    // More candidates than one chunk holds, so two chunks run.
-    let n = CHUNK + 100;
-    let p = many_strings(n);
-    let g = &p.funcs[0];
-    let (dead, transfers) = dead_stores(&Runtime::find(&p), g);
-    assert_eq!(dead.len(), 3 * n);
-    // Acyclic, visited in postorder, and a chunk visits only the blocks where its strings live:
-    // at most each block once in all.
-    let blocks = g.blocks.len();
-    assert!(
-        transfers <= blocks,
-        "{transfers} transfers for {blocks} blocks"
-    );
+fn many_strings_cost_the_blocks_where_they_matter() {
+    // Many chunks; block-scoped and in one scope.
+    let n = 5000;
+    for scoped in [true, false] {
+        let p = many_strings(n, scoped);
+        let g = &p.funcs[0];
+        let (dead, work) = dead_stores(&Runtime::find(&p), g);
+        assert_eq!(dead.len(), 3 * n, "scoped {scoped}");
+        // Seeds, visits, decisions and set words, all chunks: a few per block, whatever the
+        // number of chunks (a pass over every block per chunk would be about 80 times the
+        // blocks).
+        let blocks = g.blocks.len();
+        assert!(
+            work <= 2 * blocks,
+            "scoped {scoped}: work {work} for {blocks} blocks"
+        );
+    }
 }
 
 #[test]
 fn a_loop_settles_in_a_few_sweeps() {
     let (p, ..) = run_pass(After::LoopReadsFirst);
     let f = p.funcs.iter().find(|f| f.symbol == "f").unwrap();
-    let (dead, transfers) = dead_stores(&Runtime::find(&p), f);
+    let (dead, work) = dead_stores(&Runtime::find(&p), f);
     assert!(dead.is_empty());
-    assert!(transfers <= 4 * f.blocks.len(), "{transfers}");
+    assert!(work <= 8 * f.blocks.len(), "{work}");
 }
 
 #[test]
-fn ids_of_blocks_are_what_postorder_returns() {
-    let p = many_strings(3);
-    let order = Cfg::of(&p.funcs[0]).order;
-    let mut sorted = order.clone();
+fn blocks_are_numbered_in_reverse_postorder() {
+    let p = many_strings(3, true);
+    let cfg = Cfg::of(&p.funcs[0]);
+    let mut sorted = cfg.rpo.clone();
     sorted.sort_unstable();
-    assert_eq!(sorted, (0..p.funcs[0].blocks.len()).collect::<Vec<_>>());
-    // The return block (the last join) comes first, the entry last.
-    assert_eq!(order.last(), Some(&0));
+    assert_eq!(
+        sorted,
+        (0..p.funcs[0].blocks.len() as u32).collect::<Vec<_>>()
+    );
+    // The entry first; no edge goes back, so every floor is its own number.
+    assert_eq!(cfg.rpo[0], 0);
+    assert_eq!(cfg.floor(5), 5);
 }
 
 #[test]
@@ -494,8 +583,8 @@ fn a_read_far_from_the_drop_settles_in_a_few_sweeps() {
     f.assign(b, w, Rvalue::Use(copy_place(field(s, 1))));
     f.ret(b, copy_local(w));
     let far = f.finish();
-    let (dead, transfers) = dead_stores(&no_runtime(), &far);
+    let (dead, work) = dead_stores(&no_runtime(), &far);
     assert!(dead.is_empty());
-    // The entry, visited once more when the read's liveness reaches it.
-    assert!(transfers <= far.blocks.len() + 1, "{transfers}");
+    // Each block visited once and given a set of one word; the seeds and the decision.
+    assert!(work <= 2 * far.blocks.len() + 4, "{work}");
 }
