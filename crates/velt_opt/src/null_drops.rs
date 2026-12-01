@@ -22,6 +22,23 @@ use crate::visit::{derefs, stmt_places, term_operands, PlaceUse};
 /// A field of an aggregate local.
 type Field = (Local, u32);
 
+/// Whether `func` may have an always-null entry once copies and the address's other uses are
+/// cleaned up: an aggregate local whose address is taken with a null assigned to a field of it.
+pub(crate) fn may_have(func: &Function) -> bool {
+    let usage = Usage::of(func);
+    let mut stmts = func.blocks.iter().flat_map(|b| &b.stmts);
+    stmts.any(|s| match s {
+        Stmt::Assign(dst, rv) => {
+            *rv == null() && field_of(dst).is_some_and(|(l, _)| usage.get(l).address_taken)
+        }
+        _ => false,
+    })
+}
+
+fn null() -> Rvalue {
+    Rvalue::Use(Operand::Const(Const::Int(0), Ty::Ptr))
+}
+
 /// Replace the loads of always-null entries of `func` by null; returns whether any was.
 pub(crate) fn run(aggs: &[AggLayout], func: &mut Function) -> bool {
     let entries = entries(aggs, func);
@@ -35,7 +52,7 @@ pub(crate) fn run(aggs: &[AggLayout], func: &mut Function) -> bool {
                 continue;
             };
             if field_of(p).is_some_and(|f| entries.contains(&f)) {
-                *rv = Rvalue::Use(Operand::Const(Const::Int(0), Ty::Ptr));
+                *rv = null();
                 changed = true;
             }
         }
@@ -54,8 +71,23 @@ fn field_of(p: &Place) -> Option<Field> {
 /// The fields that are null at every load of them (module doc).
 fn entries(aggs: &[AggLayout], func: &Function) -> FxHashSet<Field> {
     let usage = Usage::of(func);
-    // The register each callee is in, and the field it was loaded from.
-    let loads = loads(func, &usage);
+    let entries = called_entries(aggs, func, &usage);
+    if entries.is_empty() {
+        return FxHashSet::default();
+    }
+    let (pointers, refused) = uses(func, &usage, &entries);
+    let escaped: FxHashSet<Local> = (pointers.iter())
+        .filter(|(p, _)| refused.contains(p))
+        .map(|(_, l)| *l)
+        .collect();
+    (entries.into_iter())
+        .filter(|(l, _)| !refused.contains(l) && !escaped.contains(l))
+        .collect()
+}
+
+/// The locals `func` calls through one pointer field of, and that field, assigned null only.
+fn called_entries(aggs: &[AggLayout], func: &Function, usage: &Usage) -> FxHashMap<Local, u32> {
+    let loads = loads(func, usage);
     let mut entries: FxHashMap<Local, u32> = FxHashMap::default();
     for b in &func.blocks {
         if let Some((l, n)) = called(&b.term).and_then(|c| loads.get(&c)) {
@@ -72,17 +104,21 @@ fn entries(aggs: &[AggLayout], func: &Function) -> FxHashSet<Field> {
         }
     }
     entries.retain(|_, n| *n != u32::MAX);
-    if entries.is_empty() {
-        return FxHashSet::default();
+    if !entries.is_empty() {
+        for s in func.blocks.iter().flat_map(|b| &b.stmts) {
+            if let Stmt::Assign(dst, rv) = s {
+                if let Some(entry) = entries.get(&dst.local) {
+                    match dst.proj.first() {
+                        Some(Proj::Field(n)) if n != entry || *rv == null() => {}
+                        _ => {
+                            entries.remove(&dst.local);
+                        }
+                    }
+                }
+            }
+        }
     }
-    let (pointers, refused) = uses(func, &usage, &loads, &entries);
-    let escaped: FxHashSet<Local> = (pointers.iter())
-        .filter(|(p, _)| refused.contains(p))
-        .map(|(_, l)| *l)
-        .collect();
-    (entries.into_iter())
-        .filter(|(l, _)| !refused.contains(l) && !escaped.contains(l))
-        .collect()
+    entries
 }
 
 /// The registers holding an address in a candidate (of `entries`, with its entry), and the locals
@@ -90,31 +126,20 @@ fn entries(aggs: &[AggLayout], func: &Function) -> FxHashSet<Field> {
 fn uses(
     func: &Function,
     usage: &Usage,
-    loads: &FxHashMap<Local, Field>,
     entries: &FxHashMap<Local, u32>,
 ) -> (FxHashMap<Local, Local>, FxHashSet<Local>) {
     let mut pointers: FxHashMap<Local, Local> = FxHashMap::default();
     let mut refused: FxHashSet<Local> = FxHashSet::default();
-    let null = Rvalue::Use(Operand::Const(Const::Int(0), Ty::Ptr));
+    let loads = loads(func, usage);
     for s in func.blocks.iter().flat_map(|b| &b.stmts) {
-        if let Stmt::Assign(dst, rv) = s {
-            if let Some(entry) = entries.get(&dst.local) {
-                match dst.proj.first() {
-                    Some(Proj::Field(n)) if n != entry || *rv == null => {}
-                    _ => {
-                        refused.insert(dst.local);
+        if let Stmt::Assign(dst, Rvalue::AddrOf(target)) = s {
+            if !derefs(target) && entries.contains_key(&target.local) {
+                match as_register(usage, dst) {
+                    Some(p) if usage.get(p).defs == 1 => {
+                        pointers.insert(p, target.local);
                     }
-                }
-            }
-            if let Rvalue::AddrOf(target) = rv {
-                if !derefs(target) && entries.contains_key(&target.local) {
-                    match as_register(usage, dst) {
-                        Some(p) if usage.get(p).defs == 1 => {
-                            pointers.insert(p, target.local);
-                        }
-                        _ => {
-                            refused.insert(target.local);
-                        }
+                    _ => {
+                        refused.insert(target.local);
                     }
                 }
             }
