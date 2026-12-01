@@ -144,11 +144,17 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     // `charCodeAt`'s translation (#2816): the per-thread cache of the last translations, an entry
     // valid under `STR_EPOCH` alone (rt_abi.md "Breadcrumbs").
     ("lang_string_positions", &["std/lang/string/positions"]),
-    // A `Mutex`'s waiting reads the clock on Linux: the thread's buffer for it.
-    // and each thread's record of `RwLock` readers, which the executor and the blocking pool read.
+    // A `Mutex`'s waiting on Linux and an `RwLock`'s waiting writers and readers everywhere read
+    // the clock (`#clock`): the thread's buffer for it; and each thread's record of `RwLock`
+    // readers, which the executor and the blocking pool read.
     (
         "lang_hooks_mutex_slow",
-        &["std/lang/hooks/clock_linux", "std/lang/hooks/rw_self"],
+        &[
+            "std/lang/hooks/clock_darwin",
+            "std/lang/hooks/clock_linux",
+            "std/lang/hooks/clock_win32",
+            "std/lang/hooks/rw_self",
+        ],
     ),
 ];
 
