@@ -18,6 +18,7 @@ import * as sh from "./sched_share";
 import * as sd from "./sched_share_drop";
 import * as ls from "./sched_share_listed";
 import * as ss from "./sched_share_settle";
+import * as sw from "./sched_share_watch";
 import * as t from "./sched_task";
 import * as tr from "./sched_node_transfer";
 import * as x from "./sched_node_ext";
@@ -45,6 +46,8 @@ export function handOver(f: usize, glue: usize): void {
     return;
   }
   const h = m.ld(f - 8);
+  // Another task may claim it now (sched_share_watch.velt `HANDED`).
+  m.or32(h + sh.H_FLAGS, sw.HANDED);
   // A node only its holders could reach has one more now: off the list first (its task's own
   // wakers in the hub take their references back).
   ls.handedOver(h);
