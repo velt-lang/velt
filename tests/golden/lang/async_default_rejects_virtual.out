@@ -1,0 +1,12 @@
+a.m() rejected boom
+a.m(3) ok 30
+await a.m() boom
+t.m() ok 100
+t.m(200) rejected big
+new A().m() ok 1
+CJ.m() rejected boom
+j.m(4) ok 4
+await CJ.m() boom
+Co.r() rejected boom
+ab.r(6) ok 6
+await Co.r() boom

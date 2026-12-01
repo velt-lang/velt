@@ -200,10 +200,9 @@ pub enum Intrinsic {
     IsUnique,
     /// `(x: borrow T)`, `x` a `Local` place, `T` a class with a `[Symbol.dispose]()` hook (or
     /// `T | null` of one), only in a `using` declaration's cleanup (sema `body/using.rs`), after
-    /// it called the hook as a method: the object `x` holds dropped without its hook (its count
-    /// released; its fields dropped and its memory freed when that was the last reference), and
-    /// `x` left `null`, so its own drop at the end of its scope finds nothing (the cleanup may
-    /// be on two paths, which a move out of `x` could not be). Additive (#3902).
+    /// the hook ran as a method: drops the object without its hook (count released, freed when
+    /// that was the last reference) and leaves `x` `null`, so its drop at its scope's end finds
+    /// nothing (the cleanup may be on two paths: a move out of `x` could not). Additive (#3902).
     DropDisposed,
     /// Every read of a `weak` local (hir_encodings.md `LocalDef::weak`; additive, #3119).
     WeakRead,
@@ -257,6 +256,11 @@ pub enum Intrinsic {
     /// Such a function reaches no variable of its caller. Lowered to `f.env == null`, which
     /// velt_opt folds to a constant where it is known (const_fields after specialization).
     FnCapturesNothing,
+    /// Compiler-internal (#4082): `(field: place of a class's field) -> bool`, whether the field
+    /// still holds no value (the slot's first word is zero): a field of a type without an empty
+    /// value (a class instance, a `Map`, a function), read in a method a constructor calls before
+    /// it assigns the field (`ctor_reads.rs`). The field is not read.
+    FieldUnset,
     /// `f.length` of a function value: an `f64`, looked up by its code (`hir::Program::fn_shapes`,
     /// hir_encodings.md "Function values"). Additive.
     FnLength,

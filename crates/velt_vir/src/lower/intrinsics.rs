@@ -46,6 +46,7 @@ impl FnLower<'_, '_> {
             (I::AddressArrayOwned, [a, n, o]) => {
                 // `{ data: address, len, cap: owner | OWNER }`: a buffer the array does not own,
                 // whose owner's function is called when the array is dropped (lower/array).
+                self.cx.note_array_owner();
                 let addr = self.expr(a);
                 let data = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(addr, Ty::Ptr));
                 let (len, lt) = (self.expr(n), self.vty(n.ty));
@@ -425,6 +426,7 @@ impl FnLower<'_, '_> {
                 self.zero_value(vt)
             }
             (I::FnCapturesNothing, [f]) => self.fn_captures_nothing(f),
+            (I::FieldUnset, [f]) => self.field_unset(f),
             (I::FnLength, [f]) => self.fn_length(f),
             (I::FnName, [f]) => self.fn_name(f),
             (I::SimdShuffle(simd, mask), [a, b]) => self.simd_shuffle(simd, &mask, a, b),

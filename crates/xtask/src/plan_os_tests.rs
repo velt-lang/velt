@@ -323,7 +323,7 @@ fn only_webassemblys_host_side_runs_its_goldens_on_windows_and_macos() {
         // The guest: the same module everywhere, though Windows and macOS check the rest.
         ("crates/velt_codegen_llvm/src/target.rs", linux),
         ("crates/velt_rt_wasm/src/fs/paths.rs", linux),
-        ("std/process/cwd_wasm.velt", linux),
+        ("std/process/env_wasi.velt", linux),
         // No WebAssembly at all.
         (".github/workflows/ci.yml", "[]"),
         ("crates/velt_rt/src/timer.rs", "[]"),
@@ -350,4 +350,19 @@ fn the_webassembly_host_paths_exist() {
     for path in crate::os::WASM_HOST_PATHS {
         assert!(root.join(path).exists(), "no {path}");
     }
+}
+
+/// A JS host's std variant and the WASI ones without `wasm` in their name build WebAssembly
+/// too; a native file that only ends like one doesn't.
+#[test]
+fn std_files_of_js_hosts_and_wasi_are_webassembly() {
+    for path in [
+        "std/process/env_js.velt",
+        "std/fs/paths/js.velt",
+        "std/process/env_wasi.velt",
+    ] {
+        assert!(is_wasm(path), "{path}");
+    }
+    assert!(!is_wasm("std/process/env_linux.velt"));
+    assert!(!is_wasm("crates/veltc/src/json.velt"));
 }

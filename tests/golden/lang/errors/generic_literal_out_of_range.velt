@@ -1,0 +1,11 @@
+// A negative literal for a type parameter that a `u64` arrow fixes, or one below the `i64`
+// minimum for an `i64` arrow, doesn't fit: the call keeps the old order and is refused, as a
+// `const z: u64 = -1` is (#4096).
+function computed<T>(fn: () => T, initial: T): T { return initial; }
+function main(): void {
+  const x: i64 = 3;
+  const y: u64 = 7;
+  console.log(computed(() => y, -1));
+  console.log(computed(() => x, -9223372036854775809));
+}
+main();

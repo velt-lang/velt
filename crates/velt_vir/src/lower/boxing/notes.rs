@@ -91,6 +91,11 @@ impl Cx<'_> {
         self.facts.any_has = true;
     }
 
+    /// Record that an array whose buffer has an owner is made (`addressArrayOwned`).
+    pub(in crate::lower) fn note_array_owner(&mut self) {
+        self.facts.array_owners = true;
+    }
+
     /// Record that a property of an `any` is deleted.
     pub(in crate::lower) fn note_any_delete(&mut self) {
         self.facts.any_delete = true;

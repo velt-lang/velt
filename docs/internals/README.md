@@ -262,6 +262,8 @@ whether it is implemented, partly implemented, accepted or proposed.
 
 **Standard library and engines**
 
+- [The string core in std](design/string-core.md): the plan that moves velt_rt's strings
+  (buffers, builder, `u8[]` conversions) into std, S0 to S5 (#2196)
 - [Standard library layout](design/std-layout.md): `velt/<area>` imports and the rules
   `std-lint` enforces.
 - [Standard library checked and loaded on demand](design/lazy-std.md).

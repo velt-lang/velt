@@ -1,0 +1,29 @@
+// The base constructor's closure calls an override that reads a subclass field during
+// `super()` (#4082): the read stops with a TypeError, as Node throws one. Node's output: the
+// TypeScript twin is ctor_unset_read_escape_override.mjs.
+class Base {
+  cb: () => number;
+  constructor() {
+    this.cb = () => this.show();
+    console.log("before");
+    console.log(this.cb());
+    this.cb = () => 0;
+  }
+  show(): number {
+    return 0;
+  }
+}
+
+class Sub extends Base {
+  m: Map<string, number>;
+  constructor() {
+    super();
+    this.m = new Map();
+  }
+  override show(): number {
+    return this.m.size;
+  }
+}
+
+new Sub();
+console.log("not reached");
