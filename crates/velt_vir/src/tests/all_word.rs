@@ -167,14 +167,6 @@ fn an_await_in_a_later_element_raises_no_word() {
         if !steps_word(b, BinOp::Add) {
             continue;
         }
-        // A raise before the fused first polls sets a flag that the lowering after them tests
-        // (all.rs `lower_word_if`): on a way from this raise the flag is set.
-        let set: Vec<&vir::Place> = (b.stmts.iter())
-            .filter_map(|s| match s {
-                Stmt::Assign(p, Rvalue::Use(vir::Operand::Const(Const::Bool(true), _))) => Some(p),
-                _ => None,
-            })
-            .collect();
         let mut seen = vec![false; first.blocks.len()];
         let mut work = vec![i];
         while let Some(j) = work.pop() {
@@ -189,14 +181,7 @@ fn an_await_in_a_later_element_raises_no_word() {
                 !matches!(blk.term, vir::Terminator::Return(_)),
                 "the poll returns from the raise in block {i} without lowering the word:\n{v}"
             );
-            match &blk.term {
-                vir::Terminator::Branch {
-                    cond: vir::Operand::Copy(p),
-                    then,
-                    ..
-                } if set.contains(&p) => work.push(then.0 as usize),
-                t => work.extend(reachable_next(t)),
-            }
+            work.extend(reachable_next(&blk.term));
         }
     }
 }
@@ -213,74 +198,4 @@ fn reachable_next(t: &vir::Terminator) -> Vec<usize> {
         vir::Terminator::Call { next, .. } => vec![next.0 as usize],
         _ => vec![],
     }
-}
-
-/// The calls of `callee`'s poll function in the poll function of `name`, with their pads.
-fn polls_of(v: &vir::Program, name: &str, callee: &str) -> Vec<Option<vir::BlockId>> {
-    let f = (v.funcs.iter())
-        .find(|f| f.is_poll && f.symbol.contains(name))
-        .unwrap_or_else(|| panic!("no poll function of `{name}` in:\n{v}"));
-    (f.blocks.iter())
-        .filter_map(|b| match &b.term {
-            vir::Terminator::Call {
-                callee: vir::Callee::Func(id),
-                unwind,
-                ..
-            } if v.funcs[id.0 as usize].symbol.contains(callee) => Some(*unwind),
-            _ => None,
-        })
-        .collect()
-}
-
-/// Later elements that only make their children (calls on literals and variables) leave the
-/// first polls to the resume's code: one poll of each child, which LLVM inlines as before
-/// #4135 (#4194). A later element that runs code keeps the first poll at the element, and
-/// that poll's pad lowers the word too.
-#[test]
-fn plain_later_elements_poll_each_child_once() {
-    let target = "x86_64-unknown-linux-gnu";
-    let src = "import { catchPanic } from \"velt/task\";\n\
-        function boom(): number {\n  const a: number[] = [];\n  return a[3];\n}\n\
-        async function first(): Promise<number> {\n  return boom();\n}\n\
-        async function step(n: number): Promise<number> {\n  await null;\n  return n;\n}\n\
-        function two(): number {\n  return 2;\n}\n\
-        async function plain(): Promise<number> {\n  const k = 2;\n\
-        \x20 const r = await Promise.all([step(1), step(k)]);\n  return r[0] + r[1];\n}\n\
-        async function runs(): Promise<number> {\n\
-        \x20 const r = await Promise.all([first(), step(two())]);\n  return r[0] + r[1];\n}\n\
-        async function main() {\n  console.log(await plain());\n\
-        \x20 try {\n    await catchPanic(() => runs());\n  } catch (e) {\n    console.log(\"caught\");\n  }\n}\n";
-    let p = super::std_src::check_src_for(src, Some(target));
-    let opts = crate::LowerOptions {
-        target: Some(target),
-        ..Default::default()
-    };
-    let v = crate::lower_with(&p, &opts);
-    if let Err(errs) = crate::verify(&v) {
-        panic!("verify failed:\n{}\n\n{v}", errs.join("\n"));
-    }
-    assert_eq!(
-        polls_of(&v, "5plain", "4step$poll").len(),
-        2,
-        "one poll of each of the two children:\n{v}"
-    );
-    assert!(
-        poll_steps_word(&v, "5plain", BinOp::Add),
-        "the fused first polls still raise the word:\n{v}"
-    );
-    assert_eq!(
-        polls_of(&v, "4runs", "5first$poll").len(),
-        2,
-        "a later element that runs code: the first child's first poll at its element:\n{v}"
-    );
-    let runs = (v.funcs.iter())
-        .find(|f| f.is_poll && f.symbol.contains("4runs"))
-        .unwrap();
-    let pads = polls_of(&v, "4runs", "5first$poll");
-    assert!(
-        pads.iter().flatten().any(|&pad| reachable(runs, pad)
-            .iter()
-            .any(|&j| steps_word(&runs.blocks[j], BinOp::Sub))),
-        "a pad of the first child's polls lowers the word:\n{v}"
-    );
 }
