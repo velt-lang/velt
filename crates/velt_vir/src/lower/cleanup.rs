@@ -215,7 +215,8 @@ impl FnLower<'_, '_> {
             DropEntry::ConsumedArray { arr, next, elem } => {
                 format!("C{arr}:{}:{}", next.0, elem.0)
             }
-            DropEntry::Run(key, run) => format!("X{}:{:p}", key.0, std::rc::Rc::as_ptr(run)),
+            // `own_run` registers one run per key local, made once, so the local names it.
+            DropEntry::Run(key, _) => format!("X{}", key.0),
         }
     }
 }
