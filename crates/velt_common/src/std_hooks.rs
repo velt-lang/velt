@@ -232,6 +232,9 @@ with_any_hooks! {
     /// `str/recent.rs`): bumped by the runtime when a string buffer it may have remembered is
     /// freed or moved.
     str_epoch => lang_hooks_process_statics, "STR_EPOCH", process_static, lowered;
+    /// The performance counter's frequency on Windows (clock_win32.velt), which the Mutex hooks'
+    /// object reads with the program: not in the runtime's table.
+    clock_frequency => lang_hooks_process_statics, "CLOCK_FREQUENCY", process_static, lowered;
 
     // inspect_cycles.velt: `<ref *1>` and `[Circular *1]`, checked only where a live type can hold
     // itself (velt_sema `live_constructs.rs`); lowering tracks no cycle where they are unchecked.
@@ -303,8 +306,8 @@ with_any_hooks! {
     clock_start => lang_hooks_clock, "clockStart", sig(() -> void), lowered, constructs(Clock);
 
     // mutex.velt: a `Mutex`'s lock (#2196), inline on a native target: a compare-and-swap of its
-    // lock word, the runtime's parking only when the lock is taken or a thread waits. Not a
-    // `replaces`: a wasm build keeps velt_rt_wasm's `velt_rt_mutex_lock` and executor.
+    // lock word, the waiting (`mutex_lock_slow`) only when the lock is taken or a thread waits. Not
+    // a `replaces`: a wasm build keeps velt_rt_wasm's `velt_rt_mutex_lock` and executor.
     /// `m.with(f)`'s lock of the word at the address.
     mutex_lock => lang_hooks_mutex, "mutexLock", sig((usize) -> void), lowered,
         bench("mutex_with"), constructs(Mutex);

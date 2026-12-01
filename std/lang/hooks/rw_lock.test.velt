@@ -1,0 +1,210 @@
+// velt/lang/hooks (tests): the reader-writer lock under an `RwLock` (rw_lock.velt), run by
+// `velt test std/`: the word each lock and unlock leaves, a writer holding new readers back but
+// not nested ones, and threads that contend as readers and writers.
+import { describe, expect, it } from "velt/test";
+import { addressAtomicLoad, addressAtomicStore, rawAlloc, rawFree } from "velt/lang/intrinsics";
+import {
+  lockExclusive,
+  lockShared,
+  lockSharedNested,
+  ONE_READER,
+  PARK,
+  PARKED,
+  RETRY,
+  sharedStep,
+  SPINS,
+  tryLockExclusive,
+  tryLockShared,
+  tryLockSharedNested,
+  unlockExclusive,
+  unlockShared,
+  WRITER,
+} from "velt/lang/hooks/rw_lock";
+import { workerCount } from "velt/task";
+
+/** A new lock word holding `s`. */
+function word(s: u64): usize {
+  const p = rawAlloc(8);
+  st(p, s);
+  return p;
+}
+
+function ld(p: usize): u64 {
+  // SAFETY: an 8-byte word of the test's, changed only atomically.
+  return unsafe { addressAtomicLoad<u64>(p, "acquire") };
+}
+
+function st(p: usize, v: u64): void {
+  // SAFETY: as `ld`.
+  unsafe {
+    addressAtomicStore<u64>(p, v, "release");
+  }
+}
+
+function free(p: usize, n: usize): void {
+  // SAFETY: `n` bytes of the test's, no longer used.
+  unsafe {
+    rawFree(p, n);
+  }
+}
+
+describe("the lock word", () => {
+  it("counts its readers and holds one writer alone", () => {
+    const p = word(0);
+    expect(tryLockShared(p)).toBe(true);
+    expect(tryLockShared(p)).toBe(true);
+    expect(ld(p)).toBe(2 * ONE_READER);
+    expect(tryLockExclusive(p)).toBe(false);
+    unlockShared(p);
+    unlockShared(p);
+    expect(ld(p)).toBe(0);
+    expect(tryLockExclusive(p)).toBe(true);
+    expect(ld(p)).toBe(WRITER);
+    expect(tryLockShared(p)).toBe(false);
+    expect(tryLockSharedNested(p)).toBe(false);
+    unlockExclusive(p);
+    expect(ld(p)).toBe(0);
+    free(p, 8);
+  });
+
+  it("gives a writer a lock nobody holds at once, with threads marked parked on it", () => {
+    // `PARKED` alone: a parked thread's mark whose waking exclusive unlock has not come yet.
+    const p = word(PARKED);
+    expect(tryLockExclusive(p)).toBe(true);
+    expect(ld(p)).toBe(WRITER | PARKED);
+    expect(tryLockExclusive(p)).toBe(false);
+    // The unlock wakes the (here no) parked threads and clears the mark.
+    unlockExclusive(p);
+    expect(ld(p)).toBe(0);
+    st(p, PARKED | ONE_READER);
+    expect(tryLockExclusive(p)).toBe(false);
+    free(p, 8);
+  });
+
+  it("has a waiting reader take a lock readable again rather than mark it parked", () => {
+    // Readable since the try failed (what a race leaves): retry, the word unchanged.
+    const p = word(0);
+    expect(sharedStep(p, false, SPINS)).toBe(RETRY);
+    expect(ld(p)).toBe(0);
+    st(p, WRITER | ONE_READER);
+    expect(sharedStep(p, true, SPINS)).toBe(RETRY);
+    expect(ld(p)).toBe(WRITER | ONE_READER);
+    // Held by a writer, past the spins: marked parked.
+    st(p, WRITER);
+    expect(sharedStep(p, false, SPINS)).toBe(PARK);
+    expect(ld(p)).toBe(WRITER | PARKED);
+    free(p, 8);
+  });
+
+  it("keeps new readers out while a writer waits for its readers, but not nested ones", () => {
+    const p = word(WRITER | ONE_READER);
+    expect(tryLockShared(p)).toBe(false);
+    expect(tryLockSharedNested(p)).toBe(true);
+    expect(ld(p)).toBe(WRITER | (2 * ONE_READER));
+    free(p, 8);
+  });
+});
+
+/** Raw memory for the contention tests: the lock word, then two counts a writer keeps equal. */
+const LOCK: usize = 0;
+const A: usize = 8;
+const B: usize = 16;
+
+/** `rounds` writes, each holding the lock for `pauses` steps; the number that saw a torn pair. */
+async function writer(m: usize, rounds: i64, pauses: i64): Promise<i64> {
+  let torn: i64 = 0;
+  for (let i: i64 = 0; i < rounds; i++) {
+    lockExclusive(m + LOCK);
+    const a = ld(m + A);
+    if (a !== ld(m + B)) {
+      torn++;
+    }
+    st(m + A, a + 1);
+    let x: i64 = 0;
+    for (let k: i64 = 0; k < pauses; k++) {
+      x = (x * 31 + k) & 0xffff;
+    }
+    st(m + B, a + 1 + ((x === -1 ? 1 : 0) as u64));
+    unlockExclusive(m + LOCK);
+  }
+  return torn;
+}
+
+/** `rounds` reads (a nested one every `nest`th), each holding the lock for `pauses` steps. */
+async function reader(m: usize, rounds: i64, pauses: i64, nest: i64): Promise<i64> {
+  let torn: i64 = 0;
+  for (let i: i64 = 0; i < rounds; i++) {
+    lockShared(m + LOCK);
+    if (nest > 0 && i % nest === 0) {
+      lockSharedNested(m + LOCK);
+      unlockShared(m + LOCK);
+    }
+    const a = ld(m + A);
+    let x: i64 = 0;
+    for (let k: i64 = 0; k < pauses; k++) {
+      x = (x * 31 + k) & 0xffff;
+    }
+    if (a !== ld(m + B) || x === -1) {
+      torn++;
+    }
+    unlockShared(m + LOCK);
+  }
+  return torn;
+}
+
+/** 2 writers and 6 readers on one lock: the torn pairs they saw, the writes made, the word left. */
+async function contend(rounds: i64, pauses: i64): Promise<string> {
+  const m = rawAlloc(24);
+  st(m + LOCK, 0);
+  st(m + A, 0);
+  st(m + B, 0);
+  const tasks: Promise<i64>[] = [];
+  for (let t: i64 = 0; t < 8; t++) {
+    if (t < 2) {
+      tasks.push(spawn(writer(m, rounds, pauses)));
+    } else {
+      tasks.push(spawn(reader(m, rounds, pauses, 7)));
+    }
+  }
+  let torn: i64 = 0;
+  for (const n of await Promise.all(tasks)) {
+    torn += n;
+  }
+  const out = `${torn} ${ld(m + A)} ${ld(m + LOCK)}`;
+  free(m, 24);
+  return out;
+}
+
+describe("threads that contend", () => {
+  it("read whole writes and write one at a time", async () => {
+    expect(await contend(20000, 0)).toBe("0 40000 0");
+  });
+
+  it("all get the lock while others hold it for long", async () => {
+    // Long holds: readers park behind writers and writers on their readers' leaving; every task
+    // ends only if none is left parked.
+    expect(await contend(300, 20000)).toBe("0 600 0");
+  });
+
+  it("wake a writer that waits for readers holding the lock", async () => {
+    if (workerCount() < 2) {
+      return;
+    }
+    const m = rawAlloc(24);
+    st(m + LOCK, 0);
+    st(m + A, 0);
+    st(m + B, 0);
+    lockShared(m + LOCK);
+    const w = spawn(writer(m, 1, 0));
+    // Until the writer holds new readers back (or 5 s): it then parks on the readers' leaving.
+    const start = performance.now();
+    while ((ld(m + LOCK) & WRITER) === 0 && performance.now() - start < 5000) {}
+    const until = performance.now();
+    while (performance.now() - until < 20) {}
+    unlockShared(m + LOCK);
+    expect(await w).toBe(0);
+    expect(ld(m + A)).toBe(1);
+    expect(ld(m + LOCK)).toBe(0);
+    free(m, 24);
+  });
+});
