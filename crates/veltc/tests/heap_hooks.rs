@@ -30,12 +30,28 @@ export function caught(f: () => void): string | null {
   return catchVeltPanic(f);
 }
 
+/**
+ * The last block `alloc` or `realloc` made, published: the hooks' calls carry `allockind`, so
+ * LLVM deletes an allocation whose block nothing uses, out-of-memory check and all (as Rust's
+ * `__rust_alloc`); a test of that check keeps the block.
+ */
+const LAST = new Atomic<u64>(0);
+
 export function alloc(size: u64, align: u64): u64 {
-  return heapAlloc(size, align);
+  const p = heapAlloc(size, align);
+  LAST.store(p, "relaxed");
+  return p;
 }
 
 export function realloc(p: u64, old: u64, align: u64, size: u64): u64 {
-  return heapRealloc(p, old, align, size);
+  const q = heapRealloc(p, old, align, size);
+  LAST.store(q, "relaxed");
+  return q;
+}
+
+/** The last block `alloc` or `realloc` made. */
+export function last(): u64 {
+  return LAST.load("relaxed");
 }
 
 export function free(p: u64, size: u64, align: u64): void {
@@ -183,10 +199,15 @@ fn the_hooks_allocate_grow_and_free() {
 }
 
 /// `main` built for release stops with exit code 101 and `message` on stderr.
+/// `body` between two lines of output stops the program with `message`. The line after it prints
+/// the last block the probe made, so the block is used. Only a direct `heapRealloc` needs that: a
+/// `realloc` whose result nothing uses is deleted with its out-of-memory check, while an `alloc`
+/// of more than 1 MiB is out of line and stays (std/lang/hooks/heap.velt `allocLarge`). Generated
+/// code grows arrays through the realloc wrapper, which returns the block.
 fn stops(dir: &test_dir::TestDir, name: &str, body: &str, message: &str) {
     let main = format!(
-        "import {{ alloc, caught, free, realloc }} from \"velt/zz_probe\";\n\
-         function main() {{\n  console.log(\"before\");\n  {body}\n  console.log(\"after\");\n}}\n"
+        "import {{ alloc, caught, free, last, realloc }} from \"velt/zz_probe\";\n\
+         function main() {{\n  console.log(\"before\");\n  {body}\n  console.log(\"after\", last());\n}}\n"
     );
     let out = velt(dir, name, &main, &["run", "--release"]);
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -266,6 +287,15 @@ const RUNTIME: Calls = Calls {
     wrappers: (false, false),
 };
 
+/// A release build that keeps the runtime's allocator: its functions, the run-time size through
+/// the alloc wrapper (velt_opt `heap_calls`: no allocator to LLVM, so a block nothing frees keeps
+/// its call).
+const RUNTIME_RELEASE: Calls = Calls {
+    runtime: (true, true),
+    hooks: false,
+    wrappers: (true, false),
+};
+
 /// std's hooks throughout: the constant sizes directly, the rest through the wrappers.
 const HOOKS: Calls = Calls {
     runtime: (false, false),
@@ -316,29 +346,32 @@ fn release_builds_call_the_hooks_and_debug_builds_the_runtime() {
     probe_std(&dir);
     let on = ("VELT_HEAP_HOOKS", "1");
     assert_eq!(calls(&dir, &["--release"], &[on]), HOOKS);
-    // A debug build, whose runtime counts every block (`VELT_RC_STATS`), and WebAssembly, whose
-    // runtime keeps its allocator, call the runtime's.
+    // A debug build, whose runtime counts every block (`VELT_RC_STATS`), calls the runtime's;
+    // so does WebAssembly, whose runtime keeps its allocator, the run-time size through the
+    // wrapper as every release build without the hooks.
     assert_eq!(calls(&dir, &[], &[on]), RUNTIME);
     let wasm = ["--release", "--target", "wasm32-wasip1"];
-    assert_eq!(calls(&dir, &wasm, &[on]), RUNTIME);
+    assert_eq!(calls(&dir, &wasm, &[on]), RUNTIME_RELEASE);
     // Asked to count or check blocks, a release build keeps the runtime's allocator.
     let counted = ("VELT_RC_STATS", "1");
-    assert_eq!(calls(&dir, &["--release"], &[on, counted]), RUNTIME);
+    assert_eq!(calls(&dir, &["--release"], &[on, counted]), RUNTIME_RELEASE);
     let checked = ("VELT_RT_DEBUG_ALLOC", "1");
-    assert_eq!(calls(&dir, &["--release"], &[on, checked]), RUNTIME);
+    assert_eq!(calls(&dir, &["--release"], &[on, checked]), RUNTIME_RELEASE);
     let off = ("VELT_HEAP_HOOKS", "0");
-    assert_eq!(calls(&dir, &["--release"], &[off]), RUNTIME);
+    assert_eq!(calls(&dir, &["--release"], &[off]), RUNTIME_RELEASE);
     // Without the variable, the runtime decides: a debug one (this profile's) keeps its
     // allocator, so the program may still run with its checks and counts.
     let plain = calls(&dir, &["--release"], &[]);
     if cfg!(debug_assertions) {
-        assert_eq!(plain, RUNTIME);
+        assert_eq!(plain, RUNTIME_RELEASE);
     }
 }
 
-/// The wrappers are the runtime's allocator to LLVM (rt_abi.md "Memory"): their definitions
-/// carry `velt_rt_alloc`'s and `velt_rt_realloc`'s attributes, and stay out of line, so a loop
-/// that grows an array sees the same call as with the runtime's.
+/// The wrappers stay out of line and carry the runtime allocator's memory effects (rt_abi.md
+/// "Memory"), so a loop that grows an array sees the same call as with the runtime's:
+/// `velt_rt_realloc`'s attributes on the realloc wrapper; on the alloc wrapper the `noalias`
+/// result, `allocsize` and the memory effects, but no `allockind` nor family, so its call stays
+/// when nothing frees the block (velt_codegen_llvm `Allocator`).
 #[test]
 fn the_wrappers_carry_the_runtime_allocators_attributes() {
     let dir = test_dir::TestDir::new();
@@ -359,7 +392,7 @@ fn the_wrappers_carry_the_runtime_allocators_attributes() {
     };
     let alloc = define("velt.heap.alloc");
     assert!(alloc.contains(" noalias noundef ptr "), "{alloc}");
-    assert!(alloc.contains("i64 noundef allocalign"), "{alloc}");
+    assert!(!alloc.contains("allocalign"), "{alloc}");
     let realloc = define("velt.heap.realloc");
     assert!(realloc.contains(" noalias noundef ptr "), "{realloc}");
     assert!(realloc.contains("ptr noundef allocptr"), "{realloc}");
@@ -372,14 +405,61 @@ fn the_wrappers_carry_the_runtime_allocators_attributes() {
     };
     let alloc_groups = attrs(alloc);
     assert!(alloc_groups.contains("noinline"), "{alloc_groups}");
-    assert!(alloc_groups.contains("allockind(\"alloc,uninitialized,aligned\")"));
-    assert!(alloc_groups.contains("allocsize(0)"));
-    assert!(alloc_groups.contains("\"alloc-family\"=\"velt_rt_alloc\""));
+    assert!(!alloc_groups.contains("allockind"), "{alloc_groups}");
+    assert!(alloc_groups.contains("allocsize(0)"), "{alloc_groups}");
+    assert!(alloc_groups.contains("memory(inaccessiblemem: readwrite)"));
+    assert!(!alloc_groups.contains("alloc-family"), "{alloc_groups}");
     let realloc_groups = attrs(realloc);
     assert!(realloc_groups.contains("noinline"), "{realloc_groups}");
     assert!(realloc_groups.contains("allockind(\"realloc,aligned\")"));
     assert!(realloc_groups.contains("allocsize(3)"));
     assert!(realloc_groups.contains("\"alloc-family\"=\"velt_rt_alloc\""));
+}
+
+/// Objects made in a loop and called through an interface and a base class (bench/typical/
+/// dispatch.velt): once the calls are inlined, none escapes.
+const NO_ESCAPE: &str = "interface Shape {\n  area(): number;\n}\n\n\
+    class Sq implements Shape {\n  s: number;\n  constructor(s: number) {\n    this.s = s;\n  }\n  \
+    area(): number {\n    return this.s * this.s;\n  }\n}\n\n\
+    class Item {\n  weight(): number {\n    return 1;\n  }\n}\n\n\
+    class Heavy extends Item {\n  k: number;\n  constructor(k: number) {\n    super();\n    \
+    this.k = k;\n  }\n  override weight(): number {\n    return this.k * 2 + 1;\n  }\n}\n\n\
+    function run(n: number): number {\n  let t = 0.0;\n  for (let i = 0; i < n; i++) {\n    \
+    const s: Shape = new Sq(i % 100);\n    t += s.area();\n    const it: Item = new Heavy(i % 7);\n    \
+    t += it.weight();\n  }\n  return t;\n}\n\n\
+    function main() {\n  console.log(run(1000));\n}\n";
+
+/// mimalloc's functions carry the runtime's `allockind` and `alloc-family` (#4104): LLVM deletes
+/// the allocation and free of an object that doesn't escape, as it did with the runtime's
+/// functions, so the release object of [`NO_ESCAPE`] calls no allocator at all.
+#[test]
+fn an_object_that_does_not_escape_is_not_allocated() {
+    let dir = test_dir::TestDir::new();
+    probe_std(&dir);
+    std::fs::write(dir.path().join("shapes.velt"), NO_ESCAPE).unwrap();
+    let obj = dir.path().join("shapes.o");
+    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    cmd.args(["build", "--release", "--emit", "obj", "shapes.velt", "-o"])
+        .arg(&obj)
+        .env("VELT_STD", dir.path().join("std"))
+        .env("VELT_BUILD_CACHE", "off")
+        .env("VELT_HEAP_HOOKS", "1")
+        .env_remove("VELT_RC_STATS")
+        .env_remove("VELT_RT_DEBUG_ALLOC")
+        .current_dir(dir.path());
+    let out = cmd.output().unwrap();
+    assert!(out.status.success(), "{}", text("build", &out));
+    let bytes = std::fs::read(&obj).unwrap();
+    let names = |s: &[u8]| bytes.windows(s.len()).any(|w| w == s);
+    for name in [
+        &b"mi_malloc"[..],
+        b"mi_free",
+        b"velt_rt_alloc",
+        b"velt_rt_free",
+    ] {
+        let shown = String::from_utf8_lossy(name);
+        assert!(!names(name), "the object still calls {shown}");
+    }
 }
 
 const COUNTED: &str = r#"
@@ -452,4 +532,52 @@ fn a_release_build_on_a_debug_runtime_runs_with_its_checks_and_counts() {
     // At least one block per Point, closure and array made in the loop, each freed.
     assert!(allocated >= 3000, "{stderr}");
     assert_eq!(allocated, freed, "{stderr}");
+}
+
+/// `Buffer.alloc` (std's `arrayZeroed`) takes mimalloc's zeroed allocation in a build with the
+/// hooks, whose fresh pages are already zero and stay untouched until written, and the runtime's
+/// allocation and a memset in a debug build, whose allocator checks and counts the block. Either
+/// way the bytes read as 0.
+#[test]
+fn zeroed_arrays_come_from_the_zeroed_allocation_with_the_hooks() {
+    let dir = test_dir::TestDir::new();
+    probe_std(&dir);
+    let main = "function main() {\n  const n = Math.min(Date.now(), 0) + 3 * 1048576 + 5;\n  \
+                const b = Buffer.alloc(n);\n  b[7] = 1;\n  let sum = 0;\n  \
+                for (let i = 0; i < b.length; i++) {\n    sum += b[i];\n  }\n  \
+                console.log(b.length, sum);\n}\n";
+    std::fs::write(dir.path().join("zeroed.velt"), main).unwrap();
+    let vir = |args: &[&str]| {
+        let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+        cmd.args(["build", "--emit", "vir"])
+            .args(args)
+            .arg("zeroed.velt")
+            .env("VELT_STD", dir.path().join("std"))
+            .env("VELT_BUILD_CACHE", "off")
+            .env("VELT_HEAP_HOOKS", "1")
+            .env_remove("VELT_RC_STATS")
+            .env_remove("VELT_RT_DEBUG_ALLOC")
+            .current_dir(dir.path());
+        text("vir", &cmd.output().unwrap())
+    };
+    // The release VIR calls the hook, kept out of line (`@noInline` on `heapAllocZeroed`), and
+    // the hook's body calls `mi_zalloc`.
+    let zalloc = |v: &str| {
+        v.lines()
+            .any(|l| l.contains("call") && l.contains("mi_zalloc"))
+    };
+    let release = vir(&["--release"]);
+    assert!(zalloc(&release), "no zeroed allocation");
+    assert!(
+        release
+            .lines()
+            .any(|l| l.contains("= call fn#") && l.contains("heapAllocZeroed(")),
+        "the hook is not called"
+    );
+    assert!(!zalloc(&vir(&[])), "a debug build calls mimalloc");
+    for args in [&["run", "--release"][..], &["run"][..]] {
+        let out = velt(&dir, "zeroed", main, args);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(stdout, "3145733 1\n", "{args:?}: {}", text("run", &out));
+    }
 }

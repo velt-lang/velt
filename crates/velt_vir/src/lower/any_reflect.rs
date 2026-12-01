@@ -331,6 +331,17 @@ impl FnLower<'_, '_> {
             || matches!(self.cx.kind(t), TyKind::Option(e, _) if self.is_enum(e) || matches!(self.cx.kind(e), TyKind::Shared(_)))
     }
 
+    /// Is the member of type `t` (`optional`: declared `?:`) one that holds no value: a `never`
+    /// member of an object converted from `any` (#3121), or an optional one (`n?: never`), which
+    /// entries leave out as printing does? An option of `never` that isn't optional is the type
+    /// `null`, and holds it.
+    fn reflect_never(&self, t: TyId, optional: bool) -> bool {
+        match self.cx.kind(t) {
+            TyKind::Option(e, _) => optional && self.cx.is_never(e),
+            _ => self.cx.is_never(t),
+        }
+    }
+
     /// Is `t` (or the payload of an option of it) a function, which entries leave out?
     fn reflect_function(&self, t: TyId) -> bool {
         let p = match self.cx.kind(t) {
@@ -393,7 +404,8 @@ impl FnLower<'_, '_> {
                         out.push(i as u32);
                         continue;
                     }
-                    if self.reflect_function(fty) {
+                    let optional = self.cx.adt_def(d).fields[i].optional;
+                    if self.reflect_function(fty) || self.reflect_never(fty, optional) {
                         continue;
                     }
                     if !self.reflect_boxable(fty) {
@@ -649,6 +661,24 @@ impl FnLower<'_, '_> {
             .unwrap_or_else(|| super::ice("fields of a non-ADT"));
         let optional = self.cx.adt_def(d).fields[f as usize].optional;
         let fp = self.field_place(&vp, ty, f);
+        // A field a constructor let escape unset is `undefined` (unset_reads.rs).
+        let after = self.when_unset(&fp, ty, f, |lw| {
+            lw.any_nothing_into(Nothing::Undefined, out);
+        });
+        self.reflect_field_rest(&fp, ty, f, (fty, optional), out);
+        self.unset_join(after);
+    }
+
+    /// [`Self::reflect_field_value`] of field `f` at `fp`, a field that holds a value.
+    fn reflect_field_rest(
+        &mut self,
+        fp: &Place,
+        ty: TyId,
+        f: u32,
+        (fty, optional): (TyId, bool),
+        out: &Place,
+    ) {
+        let fp = fp.clone();
         // Held out of line: the cell's value while it is there, else `undefined`.
         if let Some((cell, value)) = self.cx.cell_field(ty, f) {
             let present = self.option_is_some(&fp, fty);

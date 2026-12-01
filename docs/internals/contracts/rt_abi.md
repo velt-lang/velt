@@ -205,8 +205,9 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
   Release runtimes compile the counters out; to count optimized code, link a release-built
   program against the debug runtime (`VELT_RT_LIB` naming `<target>/debug/libvelt_rt.a`, or
   `velt_rt.lib` on Windows).
-- `VELT_STDOUT_STATS=1` with a **debug** runtime prints `stdout stats: writes=<n>` to stderr at
-  exit: how many times buffered stdout was written to the OS. Tests check buffering with it
+- `VELT_STDOUT_STATS=1` prints `stdout stats: writes=<n>` to stderr at exit, in any build of a
+  native program: how many times buffered stdout was written to the OS. std's writer prints it in
+  `flushForExit` (std/lang/hooks/out_native.velt), not the runtime. Tests check buffering with it
   (piped output goes out in blocks: far fewer writes than lines) instead of timing a program.
 
 | Symbol | Signature | Notes |
@@ -828,6 +829,17 @@ symbol's meaning and VIR signature (`TlsCall`), and each backend implements them
 
 LLVM strips thread-local globals to plain ones for single-threaded WebAssembly.
 
+## WebAssembly's instructions
+
+`velt_wasm_memory_size() -> u32` is WebAssembly's `memory.size` of memory 0: the linear memory's
+size in 64 KiB pages (std/process/memory_wasm.velt, `process.memoryUsage()`). **No runtime
+defines it**: `velt_vir::wasm` gives the symbol's meaning and VIR signature (`WasmCall`), the
+verifier checks a declaration against it, and the LLVM backend emits the call as
+`llvm.wasm.memory.size.i32` when it builds for WebAssembly, and refuses it for any other target
+(std declares it only in its WebAssembly variants; Cranelift builds no WebAssembly). The size grows
+as the allocator or the host grows the memory, so passes treat the call as any other extern, not
+as arithmetic.
+
 ## Module state
 
 ```c
@@ -983,11 +995,10 @@ RangeError: Invalid array length: an array holds at most 2^52 - 1 elements, and 
 array's `len` to be at most 2^53 - 3 (all an index running to `len` inclusive needs). A typed
 array's byte length is below 2^52 for the same reason (its buffer is a `u8[]`).
 `Buffer.alloc(n)` and `allocUnsafe(n)` (std/lang/bytes/raw.velt) allocate through generated code's
-array allocation, which checks `n` against the limit too, or, for `Buffer.alloc` of 1 MiB or more,
-`velt_rt_bytes_zeroed(n)`, which does. A buffer within the limit that the target cannot allocate is
-out of memory (`velt_rt_alloc` above), never a smaller block: on wasm32 a byte size past 2^31 - 1
-stops the program there, in `velt_rt_realloc` or in `velt_rt_bytes_zeroed` (and std checks it
-before allocating, `#bytes-limit`).
+array allocation (`Buffer.alloc` through `arrayZeroed`, hir_encodings.md), which checks `n` against
+the limit too. A buffer within the limit that the target cannot allocate is out of memory
+(`velt_rt_alloc` above), never a smaller block: on wasm32 a byte size past 2^31 - 1 stops the
+program there or in `velt_rt_realloc` (and std checks it before allocating, `#bytes-limit`).
 
 `cap` read as an `i64` says whose the buffer is: positive, a capacity in elements of a buffer the
 array owns; 0, no buffer or memory the array does not own (a constant table, std's `addressArray`);
@@ -1141,15 +1152,24 @@ process, behind its own lock, which never yields the core (a source generator ma
 given back as the table empties). Its entries take `Ptr<u8>`, pointer-sized on every target.
 
 ## Output
-`stream`: 1 = stdout (buffered, flushed at exit / before any stderr write / on `velt_rt_flush`),
-2 = stderr.
+Standard output and standard error are std's (std/lang/hooks/stdout.velt, #2196): lowering calls
+its hooks `writeStr(stream, s)`, `writeBool(stream, v)` and `writeByte(stream, b)` (`stream`: 1 =
+stdout, buffered; 2 = stderr, written after what stdout holds), `initOutput()` first thing in
+`velt_main`, and `flushForExit()` before every exit Velt code reaches: each return of
+`velt_main`, `velt_rt_exit` (`process.exit`, an uncaught error's exit) and `velt_rt_panic`. On a
+native target the writer is std's own (out_native.velt) and velt_rt has no output functions; an
+exit the runtime takes by itself (a fatal runtime error) flushes through the end of the process,
+where `registerExitFlush()` (called at `velt_main`'s start, the dev JIT's too) registered std's
+flush (rt_abi_async.md §10), after the runtime's message. On WebAssembly the hooks
+call velt_rt_wasm's writer (out_rt.velt):
 
 | Symbol | Signature |
 |---|---|
-| `velt_rt_write_str` | `(uint32_t stream, const VeltStr* s)` |
-| `velt_rt_write_bool` | `(uint32_t stream, uint8_t v)` |
-| `velt_rt_write_byte` | `(uint32_t stream, uint8_t b)` — used for `' '` and `'\n'` |
-| `velt_rt_flush` | `(void)` |
+| `velt_rt_write_str` | `(uint32_t stream, const VeltStr* s)` — WebAssembly only |
+| `velt_rt_write_bool` | `(uint32_t stream, uint8_t v)` — WebAssembly only |
+| `velt_rt_write_byte` | `(uint32_t stream, uint8_t b)` — `' '` and `'\n'`; WebAssembly only |
+| `velt_rt_flush` | `(void)` — WebAssembly only |
+| `velt_rt_stdout_write_bytes` | `(const VeltBytes* b)` — `stdout.write(bytes)`; WebAssembly only |
 
 `console.log(a, b)` lowers to
 `write_<a>(1, a); write_byte(1, ' '); write_<b>(1, b); write_byte(1, '\n')`, except that a number
@@ -1174,7 +1194,7 @@ functions into a call of std's hook for it (std/lang/hooks/heap.velt: `heapAlloc
 `mi_realloc`, `mi_realloc_aligned`, `mi_free`, in the runtime's archive) with the same contract: a
 size of 0 gives `align` back and its free does nothing, an alignment of 8 or less takes the plain
 function, and growth past the array length limit or a request mimalloc refuses stops the program
-with the runtime's message and exit code (through `velt_rt_write_str` and `velt_rt_exit`, not a
+with the runtime's message and exit code (through `flushForExit`, `writeStr` and `velt_rt_exit`, not a
 panic a `catchVeltPanic` could catch or that could unwind through a `nounwind` call). Array growth
 calls `velt_rt_realloc` for an empty buffer too (an old size of 0 allocates). The runtime's Rust
 uses mimalloc too (its global allocator), so blocks move both ways.
@@ -1257,10 +1277,9 @@ mutex, hashing, the other string and byte-array functions).
 ## Byte arrays, number formatting, binary stdio
 Declared in std (Velt signatures; `u8[]`/`string` are passed as in rt_abi_async.md, handles are
 `u64`), checked against the runtime by `crates/velt_rt/tests/std_externs.rs`:
-- `u8[]`: `velt_rt_bytes_zeroed(n: u64): u8[]` (`Buffer.alloc` of 1 MiB or more: calloc, as
-  memory fresh from the system needs no memset). Smaller allocations, `allocUnsafe`, `set`,
-  `copy`, `copyWithin` and `slice` are Velt code (`std/lang/bytes/raw.velt`: the runtime's array
-  allocation and the C library's `memmove`/`memset`), and so are searching (`indexOf`,
+- `u8[]`: `Buffer.alloc`, `allocUnsafe`, `set`, `copy`, `copyWithin` and `slice` are Velt code
+  (`std/lang/bytes/raw.velt`: generated code's array allocation, zeroed by `arrayZeroed`, and the
+  C library's `memmove`), and so are searching (`indexOf`,
   `lastIndexOf`, `includes`), filling and concatenating (`std/lang/bytes/search.velt`,
   `copy.velt`) and XOR masking (`xorMask`) on SIMD vectors; UTF-8 validation (`utf8Valid`,
   `validPrefix`) is in `std/encoding/utf8.velt`.
@@ -1283,5 +1302,6 @@ Declared in std (Velt signatures; `u8[]`/`string` are passed as in rt_abi_async.
   the math operations `velt_rt_math_umulh(a: u64, b: u64): u64` (high 64 bits of the product),
   `velt_rt_math_f64_bits(x: f64): u64` and `velt_rt_math_bits_f64(b: u64): f64` (IEEE 754 bit
   casts, `x.toBits()` / `f64.fromBits(b)`; no runtime functions, "Math operations").
-- Binary stdio: `velt_rt_stdout_write_bytes(bytes: u8[])` (synchronous, ordered with
-  `console.log`). Standard input is std code (rt_abi_async.md §14.4).
+- Binary stdio: std's `stdoutWriteBytes(bytes: u8[])` (std/lang/hooks/stdout.velt; synchronous,
+  ordered with `console.log`; velt_rt_wasm's `velt_rt_stdout_write_bytes` on WebAssembly).
+  Standard input is std code (rt_abi_async.md §14.4).

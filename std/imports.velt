@@ -67,6 +67,10 @@ export const imports: Imports = {
    * `SwitchToThread` and the performance counter.
    */
   "#sched-os": { win32: "./lang/hooks/os_win32.velt", default: "./lang/hooks/os_posix.velt" },
+  /** stdout and stderr's writer; `#stdout-os`: its OS calls, `#out-libc`: per C library. */
+  "#stdout-sys": { native: "./lang/hooks/out_hooked.velt", default: "./lang/hooks/out_rt.velt" },
+  "#stdout-os": { win32: "./lang/hooks/out_win32.velt", default: "./lang/hooks/out_posix.velt" },
+  "#out-libc": { darwin: "./lang/hooks/out_darwin.velt", linux: "./lang/hooks/out_linux.velt" },
   /**
    * The memory of the symbol records made at run time: `Symbol.for`'s one at a time
    * (std/lang/symbol/registry.velt) and `Symbol()`'s in 4 KiB chunks (record.velt). The C
@@ -183,8 +187,6 @@ export const imports: Imports = {
    */
   "#sync-chan-word": { wasm: "./sync/channel_word_wasm.velt", default: "./sync/channel_word.velt" },
   /**
-   * velt/sync's hand-offs (std/sync/output.velt): what the thread printed, published through the
-   * runtime's latch; nothing to publish on WebAssembly's one thread.
    * velt/lang/bytes's raw moves and zeroing (std/lang/bytes/raw.velt): the C library's `memmove`
    * and `memset`, or a Velt loop on the JS host, which has no C library.
    */
@@ -451,14 +453,15 @@ export const imports: Imports = {
   },
   /**
    * The environment's variables: the C library's on macOS and Linux (each with its own way to
-   * `environ`), Win32's on Windows, the WebAssembly runtime's there. Nothing in them throws: the
-   * executor reads variables.
+   * `environ`), Win32's on Windows, wasi-libc's under WASI, the glue's `velt:env` table under a
+   * JS host. Nothing in them throws: the executor reads variables.
    */
   "#env-sys": {
     darwin: "./process/env_darwin.velt",
     linux: "./process/env_linux.velt",
     win32: "./process/env_win32.velt",
-    default: "./process/env_wasm.velt",
+    wasi: "./process/env_wasi.velt",
+    default: "./process/env_js.velt",
   },
   /**
    * The command-line arguments as the OS keeps them, and where std keeps them once read
@@ -478,7 +481,8 @@ export const imports: Imports = {
   "#cwd-sys": {
     win32: "./process/cwd_win32.velt",
     native: "./process/cwd_posix.velt",
-    default: "./process/cwd_wasm.velt",
+    wasi: "./process/cwd_wasi.velt",
+    default: "./process/cwd_js.velt",
   },
   /**
    * Whether `console.log`'s line breaking keeps its layout between values: not with the debug

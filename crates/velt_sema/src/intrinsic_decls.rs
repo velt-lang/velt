@@ -63,6 +63,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("arraySwapNested", Op(I::ArraySwapNested)),
     ("arrayTruncate", Op(I::ArrayTruncate)),
     ("arrayWithCapacity", Op(I::ArrayWithCapacity)),
+    ("arrayZeroed", Op(I::ArrayZeroed)),
     // atomic.velt
     ("atomicAddress", Op(I::AtomicAddress)),
     ("atomicCas", Op(I::AtomicCas)),

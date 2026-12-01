@@ -10,17 +10,13 @@
 //!   `drop_fut(f)`.
 //! * `cx` is a [`VeltCx`]: the task's await word and its waker, a pointer to a
 //!   header starting with a table of C functions (waker.rs), passed through as an opaque
-//!   pointer. Runtime leaves get a Rust `Context` for it with [`with_context`].
+//!   pointer. Runtime leaves get a Rust `Context` for it with [`waker::with_context`].
 
-pub mod identity;
-pub mod latch;
 pub mod leaf;
-pub mod shared;
 pub mod waker;
 
 use std::ffi::c_void;
 
-pub(crate) use waker::with_context;
 pub use waker::{RustCx, VeltCx, VeltWakerHeader, VeltWakerVt};
 
 /// Poll result: the future is not finished; it registered `cx`'s waker.
@@ -49,19 +45,6 @@ pub struct VeltFut {
 }
 
 const _: () = assert!(std::mem::size_of::<VeltFut>() == FUT_RESULT_OFFSET);
-
-/// The await word of every poll the runtime makes: always 0, since no task of the executor in
-/// Velt is being polled there (an `await` goes straight on).
-#[cfg(test)]
-static NO_WORD: u32 = 0;
-
-/// `cx` for handing a Rust `Context` to generated code (`.ptr()` is the opaque pointer). Only the
-/// unit tests poll generated-code futures from Rust now.
-#[cfg(test)]
-#[inline]
-pub(crate) fn raw_cx<'a>(cx: &'a mut std::task::Context<'_>) -> RustCx<'a> {
-    RustCx::new(&NO_WORD, cx)
-}
 
 /// Poll a heap future: `(f->poll)(f, cx)`. The runtime's own; compiled code calls through the
 /// header itself (rt_abi_async.md §1).
