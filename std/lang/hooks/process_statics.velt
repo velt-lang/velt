@@ -35,3 +35,10 @@ export const CLOCK_ORIGIN = new Atomic<u64>(0);
  * `VELT_RC_STATS`), and the program read one word.
  */
 export const ENV_OWN = new Atomic<u64>(0);
+
+/**
+ * The environment's lock on macOS, Linux and WASI (std/process/env_posix.velt): 0 free, 1 held. A
+ * process static for the same reason as `ENV_OWN`: `process.exit` in the executor's object reads a
+ * variable.
+ */
+export const ENV_LOCK = new Atomic<u64>(0);
