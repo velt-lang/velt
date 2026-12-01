@@ -277,14 +277,33 @@ impl FnCx<'_, '_> {
 /// The note on a property of a function value that has no callable object type.
 pub(super) const FN_PROPERTY_NOTE: &str = "a function has no properties of its own here: give it a type with a call signature and the members (`interface F { (): void; x: number }`), cast it and write them right after (`const f = (() => {}) as F; f.x = 1;`)";
 
+/// The property writes after declaration `v` (`const f = <cast>;`) that a cast of a function
+/// to a callable object type may take (module docs), or `None`.
+pub(crate) fn callable_writes(v: &ast::VarDecl, rest: &[ast::Stmt]) -> Option<PendingWrites> {
+    let ast::PatternKind::Ident(name) = &v.pattern.kind else {
+        return None;
+    };
+    let init = v.init.as_ref()?;
+    let mut e = init;
+    while let ast::ExprKind::Paren(x) = &e.kind {
+        e = x;
+    }
+    if !matches!(e.kind, ast::ExprKind::Cast { .. }) {
+        return None;
+    }
+    let writes = property_writes(&name.name, rest);
+    (!writes.is_empty()).then(|| PendingWrites {
+        cast: e.span,
+        writes,
+        used: vec![],
+    })
+}
+
 /// The property writes `name.p = v;` among `stmts` (the statements after the declaration of
 /// `name`), with their positions: up to the first statement that is neither such a write nor
 /// the declaration of a function (`const g = () => …`, which runs nothing), or a value that
 /// mentions `name` or a function declared in between.
-pub(crate) fn property_writes(
-    name: &str,
-    stmts: &[ast::Stmt],
-) -> Vec<(usize, ast::Ident, ast::Expr)> {
+fn property_writes(name: &str, stmts: &[ast::Stmt]) -> Vec<(usize, ast::Ident, ast::Expr)> {
     let mut out = vec![];
     let mut declared: Vec<&str> = vec![name];
     for (i, s) in stmts.iter().enumerate() {

@@ -127,7 +127,7 @@ jobs:
       vir_identity: ${{ inputs.vir_identity }}
       # Each shard finishes its share; one failure doesn't cancel the others or the tests.
       fail-fast: false
-      # Room for a slow runner beyond the queue's limits (55 minutes, 90 on macOS): a failure here
+      # Room for a slow runner beyond the queue's limits (80 minutes, 90 on macOS): a failure here
       # is a red main and an issue, not a dropped queue entry, and a cancelled shard checked
       # nothing it didn't finish.
       shard-timeout: 110

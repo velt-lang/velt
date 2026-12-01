@@ -16,30 +16,8 @@ use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic, LocalId, PassMod
 use crate::throws::ThrowCheck;
 
 impl FnCx<'_, '_> {
-    /// `await p`: only in async bodies; `p: Promise<T>` is consumed, the value is `T`.
-    pub(crate) fn await_expr(
-        &mut self,
-        inner: &ast::Expr,
-        exp: Option<TyId>,
-        span: Span,
-    ) -> hir::Expr {
-        if !self.f.is_async && self.f.yield_ty.is_some() {
-            self.cx.error(
-                Diagnostic::error("`await` is not allowed in a generator", span)
-                    .with_note("a generator (`function*`) runs synchronously, one `next()` at a time: await the promise before calling the generator, or yield the promise for the caller to await"),
-            );
-        } else if !self.f.is_async {
-            self.cx.error(
-                Diagnostic::error("`await` is only allowed inside async functions", span)
-                    .with_note("mark the enclosing function or arrow `async`"),
-            );
-        }
-        // `await null`: the value as the result expects it (`await_value.rs`).
-        let hint = match super::await_value::nothing_lit(inner) {
-            true => exp,
-            false => self.hint(exp).map(|t| self.cx.ty.promise(t)),
-        };
-        let h = self.top_level_operand(span, |fx| fx.expr(inner, hint, Want::Move));
+    /// `await h`, `h` the checked operand (`async_defaults.rs` `await_expr`).
+    pub(super) fn await_checked(&mut self, h: hir::Expr, span: Span) -> hir::Expr {
         self.awaited_using_shares(&h);
         let awaited = self.await_union_with(h, span, &mut |s, read, p| s.awaiting(read, p, span));
         let h = match awaited {
@@ -269,6 +247,7 @@ impl FnCx<'_, '_> {
         let Some(Item::Def(d)) = found.or_else(|| self.cx.std_def(name)) else {
             self.cx
                 .err(format!("`{what}` needs the prelude (std/prelude)"), span);
+            self.collect_iterable_args = false;
             self.check_args_loose(args);
             return self.error_expr(span);
         };
@@ -421,14 +400,7 @@ impl FnCx<'_, '_> {
     /// The result type of calling async function `d` (declared `Promise<T>`): `Promise<T, E>`
     /// with what `d` is known to throw now (in `d`'s generic context).
     pub(crate) fn async_call_ret(&mut self, d: DefId, ret: TyId) -> TyId {
-        let Some(v) = self.cx.ty.promise_payload(ret) else {
-            return ret;
-        };
-        let at = self.cx.fn_info(d).name_span;
-        match crate::body::returns::throws_now(self.cx, d, &[], at) {
-            Some(e) => self.cx.ty.promise_rejecting(v, e),
-            None => ret,
-        }
+        crate::body::returns::async_call_ret(self.cx, d, ret)
     }
 
     /// Places passed to the owned params of async function `def` (`args` in param order): see

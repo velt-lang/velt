@@ -1,0 +1,2 @@
+map_set_iterator_flatmap_string.velt:5:34: error: `flatMap`'s callback returns a string, which JavaScript's `flatMap` refuses (`TypeError: Iterator.prototype.flatMap called on non-object`)
+  = note: return an array (`[s]`, or `[...s]` for its characters)

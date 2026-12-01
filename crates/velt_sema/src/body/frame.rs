@@ -134,6 +134,12 @@ pub(crate) struct Frame {
     /// `const c = [2, "y"] as const` (literals of different types): its elements, which an
     /// array pattern taking `c` apart reads as the literal (`literal_patterns`).
     pub as_const_tuples: FxHashMap<LocalId, Vec<velt_syntax::ast::Expr>>,
+    /// `const it = m.keys()` (`values()`, `entries()`, a set's) on a map that cannot change:
+    /// what a loop over `it` walks directly (`for_map.rs`).
+    pub held_iters: FxHashMap<LocalId, super::for_map_held::HeldIter>,
+    /// The sources of loops that are the only readers of their held iterator
+    /// (`for_map_held::loop_only_source`).
+    pub loop_only_iters: rustc_hash::FxHashSet<velt_common::Span>,
     /// `const f = (…) => …`: the closure each such local holds, whose parameter defaults a
     /// call `f(…)` fills in.
     pub closure_consts: rustc_hash::FxHashMap<LocalId, DefId>,
@@ -179,6 +185,12 @@ pub(crate) struct Frame {
     /// constructor: root-level ones, and those in `if` / `else` branches that each call it
     /// once (`ctor::super_sites`).
     pub super_sites: Vec<Span>,
+    /// A constructor's `this.f ??= v` / `||=` targets that run before anything may assign `f`,
+    /// checked as `this.f = v` (`ctor_first_write`), and all of them: target and field.
+    pub first_writes: Vec<Span>,
+    pub logical_targets: Vec<(Span, String, bool)>,
+    /// The target whose logical assignment `ctor_logical` checks as written (no slot test).
+    pub logical_plain: Option<Span>,
     /// `super(...);` statements in branches already reported as one error (`ctor`).
     pub super_silent: Vec<Span>,
     /// A derived class's constructor before its `super(...)` call: `this` and `super.x` are
@@ -311,6 +323,8 @@ impl Frame {
             readonly_cast_recv: false,
             browser_locals: Default::default(),
             as_const_tuples: Default::default(),
+            held_iters: Default::default(),
+            loop_only_iters: Default::default(),
             closure_consts: Default::default(),
             named_fns: Default::default(),
             callable_writes: None,
@@ -327,6 +341,9 @@ impl Frame {
             super_ok: false,
             super_called: false,
             super_sites: vec![],
+            first_writes: vec![],
+            logical_targets: vec![],
+            logical_plain: None,
             super_silent: vec![],
             before_super: false,
             stmt_depth: 0,

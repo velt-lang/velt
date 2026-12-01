@@ -44,18 +44,21 @@ pub(crate) mod closure_group;
 mod const_borrow;
 mod consume;
 mod ctor;
+mod ctor_first_write;
 pub(crate) mod defaults;
 mod discriminant_facts;
 mod driver;
 mod eq_local_facts;
 pub(crate) mod expr;
 mod field_narrow;
-mod for_any;
+pub(crate) mod for_any;
 mod for_await;
+mod for_helpers;
 mod for_in_nullable;
 pub(crate) mod for_in_proxy;
 mod for_iter;
 mod for_map;
+mod for_map_held;
 mod forward_consts;
 mod frame;
 mod gated;
@@ -64,6 +67,7 @@ mod generators;
 mod global_narrow;
 mod index_keys;
 mod inline_markers;
+pub(crate) mod iter_helpers;
 mod key_narrow;
 mod late_consts;
 pub(crate) mod lazy_std;
@@ -353,6 +357,13 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The call about to be checked is `new Map(...)` / `new Set(...)`: an iterable argument
     /// for its array parameter is collected into an array (`consume.rs`).
     pub collect_iterable_args: bool,
+    /// The call about to be checked is of an async function: its defaults that may throw
+    /// reject the call's promise (`expr/async_defaults.rs`).
+    pub guard_async_defaults: bool,
+    /// The span of the operand of the `await` being checked, and of a guarded call there whose
+    /// held arguments `await_expr` puts first (`expr/async_defaults.rs`).
+    pub awaited_call: Option<Span>,
+    pub split_await: Option<Span>,
     /// The call about to be checked is a weak operation of the prelude's `WeakMap`, `WeakSet`
     /// or `WeakRef`: its first argument is a weak key (`dynamic.rs` `weak_key_coerce`).
     pub weak_key_args: bool,
@@ -556,6 +567,9 @@ impl<'a, 'm> FnCx<'a, 'm> {
             detached: false,
             immediate_hint: None,
             collect_iterable_args: false,
+            guard_async_defaults: false,
+            awaited_call: None,
+            split_await: None,
             weak_key_args: false,
             species_ctor: false,
             asserted_target: false,

@@ -89,7 +89,8 @@ unit_fields! {
         array_twins,
         any_unknown_views, objects, brands, brand_keys, generic_brands, unique_symbols,
         record_views, field_only, field_only_of, primitive_guards, writes_undefined,
-        nothing_slots, shaped, laid_out, counted_objects, changes_held, lock_free_callbacks,
+        nothing_slots, shaped, laid_out, counted_objects, changes_held, weak_crossed,
+        lock_free_callbacks,
         module_scripts, state_refused, lazy, unions, recursive_unions, generic_recursive,
         recursive_union_insts, alias_names, generic_overrides, getter_only_setters,
         abstract_methods, defined_setters, defaults_checked, fills, default_throws, object_impls,
@@ -124,13 +125,14 @@ unit_fields! {
         marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, canon_keys, primitive_statics, classes_below, groups,
         shared_memo, pure_fns, subclasses, native_libraries,
-        decorator_scopes, export_memo,
+        decorator_scopes, export_memo, crossing_seen,
     ],
     empty: [
         // State within one pass or one body's check, empty when a unit is finished.
         bad_key_sites, closure_constraints, adapter_uses, in_blanket, impl_scope,
         narrowed_fields, query_locals, checking_unused_aliases, shaping,
-        assigned_objects, replaced_unions, module_slots, global_cycles, fn_value_depth,
+        assigned_objects, unset_fields, ctor_this_calls, replaced_unions, module_slots, global_cycles,
+        fn_value_depth,
         typing_globals, display_params, dropped_closures, frozen_elems,
         literal_hosts, literal_display,
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
@@ -505,6 +507,7 @@ super::enums! {
     Applicability {
         0 => Safe,
         1 => Review,
+        2 => Manual,
     }
 }
 

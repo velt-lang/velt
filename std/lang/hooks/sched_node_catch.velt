@@ -36,6 +36,12 @@ export const E_CATCH_AGAIN: usize = 872;
  * `catchPanic`, holds it: std/task/catch_sched.velt `settled`).
  */
 export const N_SETTLE: usize = 88;
+/**
+ * A node's flag: it lends its words from `N_SETTLE` on (std/task/catch_sched.velt `take` sets it,
+ * and nothing clears it), so its state's drop glue is gone. sched_node_lost.velt never gives it
+ * up: that would call `settled`'s poll as the state's drop glue.
+ */
+export const LENDS: u32 = 134217728;
 
 /**
  * Task flags: spawned while a catching poll ran, its root is polled through the catch; a panic

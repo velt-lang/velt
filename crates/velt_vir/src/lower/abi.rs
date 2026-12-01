@@ -44,6 +44,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             frozen: FxHashSet::default(),
             frozen_args: false,
             proj_hold: None,
+            unset_use: None,
+            unset_exempt: None,
             changed: None,
             known_fns: FxHashMap::default(),
             frozen_binds: false,
@@ -56,6 +58,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             view_loops: Default::default(),
             str_datas: vec![],
             lk_mode: None,
+            lk_needed: false,
+            by_mode_branch: None,
             rw_reader: None,
             mode: LkMode::Plain,
             own_captures: false,
@@ -90,6 +94,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             init_stack: vec![],
             frame_closures: FxHashSet::default(),
             direct_siblings: FxHashMap::default(),
+            called_here: FxHashSet::default(),
+            caller_bound: FxHashSet::default(),
             self_env: None,
             in_reflect: false,
             ref_loads: false,
@@ -116,9 +122,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn build(cx: &'c mut Cx<'h>, work: &Work) -> Function {
         match work {
             // `Cx::build_now` builds the inner `Work` in checked mode.
-            Work::Checked(w) | Work::Read(w) | Work::ReadOwn(w) | Work::Deferred(w) => {
-                Self::build(cx, w)
-            }
+            Work::Checked(w)
+            | Work::Read(w)
+            | Work::ReadOwn(w)
+            | Work::ByMode(w)
+            | Work::Deferred(w) => Self::build(cx, w),
             Work::Fn(def, targs) => Self::lower_fn(cx, *def, targs, None, 0, &[]),
             Work::Tracked(def, targs, at) => Self::lower_fn(cx, *def, targs, Some(*at), 0, &[]),
             Work::Frozen(def, targs, mask, at, fns) => {
@@ -237,8 +245,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut pick = |c: &hir::Expr| lw.const_cond(c);
         let scan = FlagScan::run_picking(hir_prog, &f.body, Some(&mut pick));
         lw.ref_bindings = scan.ref_bindings.iter().copied().collect();
-        (lw.frame_closures, lw.direct_siblings) = super::frame_envs::scan(hir_prog, f);
+        let found = super::frame_envs::scan(hir_prog, f);
+        (lw.frame_closures, lw.direct_siblings) = (found.frame, found.siblings);
+        lw.called_here = found.called_here;
         let (params, attrs) = lw.declare_locals(def, f);
+        // A `Work::ByMode` instance: in read mode its entry runs the closure's other instance.
+        if let Some(target) = lw.cx.by_mode_target.take() {
+            let abi = lw.cx.ret_abi(ret, lw.throws);
+            lw.by_mode_entry(target, params.len(), abi.ret);
+        }
         // Lowering the body may build other functions first: their params are not these.
         let unique = std::mem::take(&mut lw.cx.declared_unique);
         // Bit `i`: `params[i]`, whose leading entries are the captures (bound to their inner
@@ -262,6 +277,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         let abi = lw.cx.ret_abi(ret, lw.throws);
         lw.lower_body(f);
+        lw.by_mode_done();
         lw.describe_locals(f, f.params.len());
         lw.describe_dict(def, f);
         let mut symbol = lw.cx.instance_symbol(&f.name, targs);
