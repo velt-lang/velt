@@ -120,6 +120,7 @@ mod for_of;
 mod for_of_shared;
 mod foreign;
 mod frame_envs;
+mod keep_pretest;
 mod lent_variant;
 mod lower_profile;
 mod moved_args;
@@ -199,6 +200,7 @@ mod strings;
 mod symbols;
 mod system_views;
 mod tables;
+mod takes_out;
 mod template;
 mod this_fn;
 mod thread_local;
@@ -686,6 +688,9 @@ struct FnLower<'c, 'h> {
     /// `Intrinsic::ClosureSibling` locals only ever called: calls go straight to the member
     /// (frame_envs.rs).
     direct_siblings: FxHashMap<LocalId, DefId>,
+    /// Closures of this body only ever called while it runs, the frame ones among them
+    /// (frame_envs.rs `Found::called_here`).
+    called_here: FxHashSet<DefId>,
     /// The env param of the closure being lowered (`Intrinsic::ClosureSibling`).
     self_env: Option<Local>,
     /// This function loads an `Atomic` of a `shared` value, so it runs in an epoch section

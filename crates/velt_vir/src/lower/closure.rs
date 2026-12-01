@@ -169,16 +169,22 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // in such a callback also those of the callbacks around it (leave_levels.rs). A
         // function instance counting by the counts outside read mode (`Work::Deferred`) is
         // such code for its callbacks too, at a depth of reads not known here (`own_deep`).
-        // A closure only ever called here, in such a callback (not one nested in another, whose
-        // captures' frames differ): it runs as part of that callback, so its code is a
+        // A closure only ever called while such a callback runs, nested in others or not: called
+        // here (frame_envs.rs `Found::called_here`: directly, or by another closure only called
+        // here), or borrowed by a call, which runs it during the call (in a `read` of its own
+        // too) and keeps none of it. It runs as part of that callback, so its code is a
         // `Work::ReadOwn` too, which knows the caller's containers among what it captured
-        // through the callback (leave_levels.rs `caller_capture`).
+        // through the callback and those around it (leave_levels.rs `caller_capture`).
+        // Beyond a frame closure of the callback itself, only one that takes an element out of
+        // a container it captured and drops it there, which the `Checked` code would leave
+        // counted, or keeps a closure in one (takes_out.rs): any other keeps that code, which
+        // runs it right without read mode's deferred frees.
+        let frame_own = in_frame && !borrowed && !self.own_nested();
+        let reached = self.called_here.contains(&def) || borrowed;
         let inner = !read_callback
-            && in_frame
-            && !borrowed
+            && (frame_own || reached && self.runs_own(def))
             && self.mode == LkMode::Read
             && self.own_captures
-            && !self.own_nested()
             && !self.own_deep;
         let deep = read_callback && self.mode == LkMode::Deferred && !self.own_captures;
         let own = read_callback && (self.mode == LkMode::Plain || self.own_captures || deep);
