@@ -293,14 +293,17 @@ function leftNested(e: usize, task: usize, n: usize, fl: u32): void {
  * clone is a reference), so nothing can wake it. A promise nobody settles ends up here
  * (std/lang/promise/settle.velt: `new Promise` whose `resolve` and `reject` were dropped,
  * waiting on a race over nothing), as the loser of a race against a timer that was cleared
- * does. Not a catching node (its drop glue's word is lent, `N_DROP`). A shared node is not
- * detached while a holder has it (sched_share_drop.velt `free` drops it as its owner would).
+ * does. A catching node too (#4239): one its owner adopted last (`ADOPTED`) waits for that
+ * owner's poll, which its leaves wake, and the owner is gone. `catchPanic`'s guarded promise,
+ * which lends its drop glue's word (`N_DROP`), is never here: its handle's reference stays until
+ * the promise finishes (std/task/panic.velt). A shared node is not detached while a holder has it
+ * (sched_share_drop.velt `free` drops it as its owner would).
  */
 @inline("always")
 function unreachable(n: usize, refs: usize): bool {
   const fl = m.load32(n + nd.N_FLAGS);
   const idle = nd.STARTED | nd.DETACHED;
-  const busy = nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.CATCHES | nd.PANICKED | nd.ADOPTED;
+  const busy = nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.PANICKED;
   return (fl & (idle | busy)) === idle && m.load(n + nd.N_REFS) === refs;
 }
 
@@ -346,8 +349,9 @@ function giveUp(task: usize, n: usize): void {
     // Finished: off its task's list of promises only their owner can run.
     lt.unlist(task, n, was);
   }
-  // SAFETY: the state's own drop glue (a non-catching node keeps it, `N_DROP`) on a state that
-  // is suspended, not being polled, and never polled again.
+  // SAFETY: the state's own drop glue (`N_DROP`: only `catchPanic`'s guarded promise lends it,
+  // and it is never given up) on a state that is suspended, not being polled, and never polled
+  // again.
   unsafe {
     stateDrop(m.ld(n + nd.N_DROP), n + nd.N_HEAD + 16);
   }
