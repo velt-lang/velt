@@ -1,0 +1,5 @@
+// `flatMap` whose callback returns a string is a compile error (#3842): Node's `flatMap` refuses a
+// string with a `TypeError` (it flattens objects only), where an `Iterable<U>` would take its
+// characters.
+const m = new Map<string, number>([["ab", 1]]);
+console.log([...m.keys().flatMap((k) => k)].join("|"));
