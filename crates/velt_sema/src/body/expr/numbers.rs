@@ -65,7 +65,10 @@ impl FnCx<'_, '_> {
         }
         match &h.kind {
             H::Call {
-                callee: hir::Callee::Intrinsic(Intrinsic::ArrayLen | Intrinsic::StrLen),
+                callee:
+                    hir::Callee::Intrinsic(
+                        Intrinsic::ArrayLen | Intrinsic::ArrayPush | Intrinsic::StrLen,
+                    ),
                 ..
             } => true,
             H::Call {

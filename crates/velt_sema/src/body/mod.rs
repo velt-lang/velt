@@ -37,6 +37,7 @@ mod added_bodies;
 mod arrow_scans;
 mod assign_ends;
 mod assign_narrow;
+mod branch_stmts;
 pub(crate) mod assigned;
 mod checked_copies;
 mod closure_assigned;

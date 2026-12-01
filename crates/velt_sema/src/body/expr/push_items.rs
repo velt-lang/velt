@@ -40,6 +40,7 @@ impl FnCx<'_, '_> {
         &mut self,
         mut recv: hir::Expr,
         args: &[ast::Expr],
+        exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
         let unit = self.cx.ty.unit;
@@ -72,12 +73,23 @@ impl FnCx<'_, '_> {
             };
             stmts.push(stmt);
         }
-        let block = hir::Block {
-            stmts,
-            value: None,
-            span,
+        let (value, ty) = match self.push_dropped(exp, span) {
+            true => (None, unit),
+            false => {
+                let usize_ = self.cx.ty.usize;
+                set_place_mode(&mut recv, UseMode::Borrow);
+                let len = self.intrinsic(Intrinsic::ArrayLen, vec![recv], usize_, span);
+                (Some(Box::new(len)), usize_)
+            }
         };
-        self.mk(H::Block(block), unit, span)
+        let block = hir::Block { stmts, value, span };
+        self.mk(H::Block(block), ty, span)
+    }
+
+    /// Is the new length the `push` call at `span` gives dropped: an expression statement, or
+    /// where `void` is expected (`exp`)?
+    pub(super) fn push_dropped(&self, exp: Option<TyId>, span: Span) -> bool {
+        self.discard_at == Some(span) || exp == Some(self.cx.ty.unit)
     }
 
     /// A plain item, converted to the element type; bound to a temporary unless it is a

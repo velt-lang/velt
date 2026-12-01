@@ -111,7 +111,7 @@ impl FnLower<'_, '_> {
 
     /// `length` of the array of the view type `t` whose box pointer `bxp` holds: a view's is
     /// the original's (`arrayViewLen`), with nothing converted.
-    fn view_len(&mut self, bxp: &Place, t: TyId) -> Operand {
+    pub(in crate::lower) fn view_len(&mut self, bxp: &Place, t: TyId) -> Operand {
         let e = self.elem_ty(t);
         let payload = self.cx.payload_ty(t);
         let base = self.retained_hop(bxp, t);

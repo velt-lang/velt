@@ -1,0 +1,11 @@
+0.5 1.5 2.5 2.5
+1.5 7 number [
+  3, 4, 3, 1,
+  2, 3, 3
+]
+TypeError: Cannot add property 1, object is not extensible [ 1 ]
+TypeError: Cannot add property 1, object is not extensible [ 1 ]
+[
+  8, 7, 3, 4, 3,
+  1, 2, 3, 3, 9
+] [ 1 ]
