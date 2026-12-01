@@ -175,8 +175,10 @@ impl FnLower<'_, '_> {
     /// `dropDisposed(x)` (hir `Intrinsic::DropDisposed`) of the class object at `place` (or
     /// `null`): dropped as `drop_expand` drops it, without the `[Symbol.dispose]()` hook a
     /// `using` cleanup called just before. Its count is released: it was the only reference,
-    /// unless the hook stored `this` somewhere; then the object lives on, and its last drop
-    /// runs the hook again.
+    /// except for a class whose hook may keep `this` (`isUnique` is true for one, rc.rs), where
+    /// the hook may have stored `this` or another reference holds the object; then it lives on
+    /// with its class's `Disposed` table, and its last drop frees it without running the hook
+    /// again (glue/dispose_keeps.rs).
     pub(in crate::lower) fn drop_disposed(&mut self, place: &Place, ty: TyId) {
         let ty = match self.cx.kind(ty) {
             TyKind::Option(e, _) if self.cx.ty(ty) == Ty::Ptr => e,
