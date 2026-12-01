@@ -561,7 +561,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 }
                 t.time("divisions", || divisions::run(func));
                 t.time("dead_fills", || dead_fills::run(aggs, allocator, func));
-                if t.time("dropped_zeros", || dropped_zeros::run(func)) {
+                if t.time("dropped_zeros", || dropped_zeros::run(&runtime, func)) {
                     t.time("simplify_cfg", || simplify_cfg::run(func));
                 }
                 false
