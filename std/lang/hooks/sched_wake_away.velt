@@ -18,8 +18,10 @@ import * as wp from "./sched_wake_pause";
 
 /**
  * A bit of a task's state word, with `SCHEDULED` only: the wake that queued it handed its
- * reference to the task's next poll (`wakeAway`). While a task is `SCHEDULED` nobody but its next
- * poll writes the state (a wake that finds it so takes `locked`), so the bit stays until then.
+ * reference to the task's next poll (`wakeAway`). While a task is `SCHEDULED` only its next poll
+ * and, in a program that hands promises over, a task's wake that takes `S_FRESH` off with a
+ * compare-and-swap that keeps this bit (sched_turn_fresh.velt `merged`) write the state (a wake
+ * that finds it so here takes `locked`), so the bit stays until that poll.
  */
 export const CARRY: u32 = 8;
 

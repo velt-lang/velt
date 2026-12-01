@@ -89,7 +89,8 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  * - `listing` (7): sched_node_handed.velt `list`, a handed-over rejection not listed yet (what its
  *   turn woke runs on other workers meanwhile, #4147);
  * - `give` (8): sched_blocking.velt `run`, a blocking pool's job done and its result not given
- *   yet (its waiter's turns run on meanwhile, #4147).
+ *   yet, from when its waiter has parked (at most a second): its waiter's turns run on meanwhile,
+ *   and the result comes in while the waiter is idle (#4147).
  *
  * Without the counters it is never on; each window then costs one relaxed load.
  * crates/veltc/tests/std_scheduler_handle_drop.rs and std_scheduler_rescue.rs run the programs
@@ -128,6 +129,12 @@ export function handlePause(which: u64): void {
   if (HANDLE_PAUSE.load("relaxed") === which) {
     handlePaused();
   }
+}
+
+/** Is the handle pause on for window `which` (a window that waits for more than time first)? */
+@inline("always")
+export function handleHeld(which: u64): bool {
+  return HANDLE_PAUSE.load("relaxed") === which;
 }
 
 /**

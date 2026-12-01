@@ -69,8 +69,8 @@ export const S_FRESH: u32 = 16;
 /**
  * `T_SKIPPED`'s bit: a task's wake came while the task's root had yielded (`YIELDED`,
  * sched_wake.velt `wake`), so the run that comes next is not only a yield's (`S_FRESH`). Read by
- * the slow paths only (sched_turn_fresh.velt `freshQueued`); left set, it only makes a later fresh run count as old
- * (late at worst).
+ * the slow paths only (sched_turn_fresh.velt `freshQueued`). Never cleared: left set, it makes the
+ * task's later fresh runs count as old too (late at worst, #4244).
  */
 export const WOKE: u32 = 32;
 

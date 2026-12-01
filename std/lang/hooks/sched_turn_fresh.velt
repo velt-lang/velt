@@ -17,6 +17,8 @@
 // - old, conservatively (late at worst): a wake of a running task, which records no cause
 //   (`NOTIFIED`), whoever wakes it; a task in no queue the monitor moves (`E_MOVING`).
 // A queue path not in this list is old: a report may come late, never early.
+// A promise that reaches another task through module state, not a spawn's argument, is not
+// handed over at all, so none of this sees it (#4254).
 //
 // Only programs that hand promises over carry this (`stdUsed("handedRejections")`); the turn's
 // work is sched_turn_work.velt's.
@@ -109,7 +111,10 @@ export function wokenState(): u32 {
   return t.SCHEDULED;
 }
 
-/** Task `k`, just made off the workers (sched_foreign.velt), is queued by no turn. */
+/**
+ * Task `k`, just made by sched_foreign.velt (a spawn off the workers, or a job posted to worker 0
+ * from any thread, outside any task's run), is queued by no turn.
+ */
 @inline("always")
 export function freshTask(k: usize): void {
   if (stdUsed("handedRejections")) {
