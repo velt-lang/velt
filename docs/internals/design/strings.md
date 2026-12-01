@@ -114,19 +114,21 @@ folding. The debug runtime recounts every produced string and checks its canonic
 (`crates/velt_rt/src/str/invariants.rs`).
 
 **Breadcrumbs.** For random access into long non-ASCII text (Swift's `String` uses the same
-technique for its UTF-16 view, `crates/velt_rt/src/str/crumbs.rs`): a table of the byte offset of
+technique for its UTF-16 view; std/lang/string/crumbs.velt builds and reads it, and the runtime
+frees it with the buffer, `crates/velt_rt/src/str/crumbs.rs`): a table of the byte offset of
 every 64th code unit, built on the first position translation in a heap string of more than 64
 units, published with a compare-and-swap because strings cross threads, and freed with the
 buffer. A lookup is one table load plus a forward scan of at most 63 units; the table costs about
 1/16 of the text's size, and only for non-ASCII strings that are indexed.
 
 **Sequential indexing.** Breadcrumbs alone would make `for (i < s.length) s.charCodeAt(i)` over
-non-ASCII text many times slower than Node. The runtime therefore remembers each thread's last
-two translations of long non-ASCII strings (`crates/velt_rt/src/str/recent.rs`), keyed by
+non-ASCII text many times slower than Node. std therefore remembers each thread's last
+two translations of long non-ASCII strings (std/lang/string/positions.velt), keyed by
 address, `w1` and form, and a translation near a remembered one steps from it; a one-unit step
 decodes one character. Keeping this with the thread rather than in the string avoids bouncing
 the count's cache line between cores reading one string. Freeing or growing a heap buffer that
-has breadcrumbs bumps a global epoch that forgets the heap entries, so a new string at the same
+has breadcrumbs bumps a global epoch (the runtime's free and move, `crates/velt_rt/src/str/
+recent.rs`, bump std's `STR_EPOCH`) that forgets the heap entries, so a new string at the same
 address is never taken for the old one. A long non-ASCII static string points at a literal, which
 is never freed, so its entries never expire, and a forward step of any length in it is taken
 unless the end is closer, so a forward loop with gaps (a regex `exec` loop) stays linear. Every
