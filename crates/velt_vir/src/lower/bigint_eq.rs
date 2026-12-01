@@ -5,13 +5,27 @@
 //! `"bigint"`, folded for a type parameter (param_any.rs) and asked of an `any` by its descriptor.
 
 use velt_sema::hir::{self, TyId, TyKind};
+use velt_sema::ANY_BIGINT;
 
 use super::glue::VtableKey;
-use super::{cint, ice, FnLower};
+use super::{cint, ice, Cx, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Rvalue, Ty};
 
 /// The qualified name of velt/math's `BigInt`.
 const BIGINT: &str = velt_common::std_item!(math_bigint, "BigInt");
+
+impl Cx<'_> {
+    /// Records, when a pass ends, that the program can hold a bigint as `any`.
+    pub(super) fn note_any_bigint(&mut self) {
+        let held = (self.facts.dyn_types.iter()).any(|t| match self.raw_kind(*t) {
+            TyKind::Adt(d, _) => matches!(self.hir.def(*d), hir::Def::Adt(a) if a.name == BIGINT),
+            _ => false,
+        });
+        if held {
+            self.note_std_use(ANY_BIGINT);
+        }
+    }
+}
 
 impl FnLower<'_, '_> {
     /// Is the concrete type `t` velt/math's `BigInt`?
@@ -22,8 +36,8 @@ impl FnLower<'_, '_> {
         matches!(self.cx.hir.def(d), hir::Def::Adt(a) if a.name == BIGINT)
     }
 
-    /// In `typeof` of an `any` whose tag is an object's (any.rs): when the program has velt/math's
-    /// `BigInt`, a branch that writes `"bigint"` to `out` and goes to `done` for a descriptor
+    /// In `typeof` of an `any` whose tag is an object's (any.rs): when the program holds bigints
+    /// as `any`, a branch that writes `"bigint"` to `out` and goes to `done` for a descriptor
     /// that is the class's (a bigint boxed from a union or through a type parameter).
     pub(super) fn bigint_typeof(&mut self, desc: Operand, out: &Place, done: vir::BlockId) {
         let Some(is_b) = self.desc_is_bigint(desc) else {
@@ -39,8 +53,11 @@ impl FnLower<'_, '_> {
     }
 
     /// Is the `any` descriptor `desc` velt/math's `BigInt`'s? (Bool operand; `None` in a program
-    /// without the class.)
+    /// that holds no bigint as `any`: asking must not build the table itself.)
     pub(super) fn desc_is_bigint(&mut self, desc: Operand) -> Option<Operand> {
+        if !self.cx.std_used(ANY_BIGINT) {
+            return None;
+        }
         let hir = self.cx.hir;
         let d =
             (hir.defs.iter()).position(|d| matches!(d, hir::Def::Adt(a) if a.name == BIGINT))?;
@@ -51,7 +68,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Is either of the `any` descriptors `a` and `b` `BigInt`'s? (Bool operand; `None` in a
-    /// program without the class.)
+    /// program that holds none, as [`Self::desc_is_bigint`].)
     pub(super) fn either_bigint(&mut self, a: &Operand, b: &Operand) -> Option<Operand> {
         let x = self.desc_is_bigint(a.clone())?;
         let y = self.desc_is_bigint(b.clone())?;
