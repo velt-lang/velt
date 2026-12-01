@@ -10,7 +10,7 @@ use velt_vir::vir::{BinOp, BlockId, Callee, Const, Linkage, Place, Program, Proj
 
 /// What follows the drop (and what comes before it, for the cases that need it).
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum After {
+pub(super) enum After {
     /// A loop: the next iteration assigns the whole of `s` before reading it.
     LoopReassigns,
     /// The function returns.
@@ -338,14 +338,14 @@ fn build(after: After) -> Program {
 }
 
 /// The zero stores left in `f`.
-fn zeros(p: &Program) -> usize {
+pub(super) fn zeros(p: &Program) -> usize {
     let f = p.funcs.iter().find(|f| f.symbol == "f").unwrap();
     (f.blocks.iter().flat_map(|b| &b.stmts))
         .filter(|s| zero_store(f, s).is_some())
         .count()
 }
 
-fn run_pass(after: After) -> (Program, Program, bool) {
+pub(super) fn run_pass(after: After) -> (Program, Program, bool) {
     // The one case VIR can't express (a call's result is never an aggregate) runs unvalidated.
     let valid = after != After::CallAssignsUnwindReads;
     let p = if valid { program(after) } else { build(after) };
@@ -360,11 +360,11 @@ fn run_pass(after: After) -> (Program, Program, bool) {
 }
 
 /// The runtime functions of a program that has none.
-fn no_runtime() -> Runtime {
+pub(super) fn no_runtime() -> Runtime {
     Runtime::find(&ProgramBuilder::new().finish())
 }
 
-fn result(p: &Program, n: u64) -> u64 {
+pub(super) fn result(p: &Program, n: u64) -> u64 {
     Interp::new(p, RecordingHost::default())
         .call_symbol("f", &[n])
         .expect("f runs")
@@ -465,126 +465,4 @@ fn a_string_reached_through_a_pointer_keeps_its_zeros() {
     f.ret(b, Operand::Const(Const::Unit, Ty::Unit));
     let mut h = f.finish();
     assert!(!run(&no_runtime(), &mut h));
-}
-
-/// `g()`: `n` strings, each made, read, dropped (zeroed) on the path that owns nothing and
-/// handed to the runtime's drop on the other, as lowering writes `const s = \`${v}\``. `scoped`:
-/// each dropped before the next is made (a block-scoped string); else all made first and dropped
-/// at the end (one scope). (#4235's review: a walk to the end from each drop was quadratic, and
-/// so was a pass over every block for each chunk.)
-fn many_strings(n: usize, scoped: bool) -> Program {
-    let mut pb = ProgramBuilder::new();
-    let drop = pb.ext("velt_rt_str_drop", &[Ty::Ptr], Ty::Unit, false);
-    let mut f = FuncBuilder::new("g", &[], Ty::U64, Linkage::Export);
-    let t = f.local(Ty::U64);
-    let mut b = f.block();
-    f.assign(b, t, Rvalue::Use(int(0, Ty::U64)));
-    let mut made = vec![];
-    let drop_one = |f: &mut FuncBuilder, b: BlockId, s: Local| -> BlockId {
-        let (p, heap) = (f.local(Ty::Ptr), f.local(Ty::Bool));
-        let word2 = copy_place(field(s, 2));
-        f.assign(b, heap, bin(BinOp::Ne, word2, int(0, Ty::U64)));
-        let (owns, inline, join) = (f.block(), f.block(), f.block());
-        f.branch(b, heap, owns, inline);
-        f.assign(owns, p, Rvalue::AddrOf(Place::local(s)));
-        let after = f.call(owns, Callee::Extern(drop), vec![copy_local(p)], None);
-        f.goto(after, join);
-        for k in 0..3 {
-            let zero = Rvalue::Use(Operand::Const(Const::Int(0), Ty::U64));
-            f.push(inline, Stmt::Assign(field(s, k), zero));
-        }
-        f.goto(inline, join);
-        join
-    };
-    for k in 0..n {
-        let s = f.local(Ty::Agg(STR_AGG));
-        let w = vec![int(k as i128, Ty::U64), int(1, Ty::U64), int(0, Ty::U64)];
-        f.assign(b, s, Rvalue::Aggregate(STR_AGG, w));
-        let word1 = copy_place(field(s, 1));
-        f.assign(b, t, bin(BinOp::Add, copy_local(t), word1));
-        if scoped {
-            b = drop_one(&mut f, b, s);
-        } else {
-            made.push(s);
-        }
-    }
-    for s in made {
-        b = drop_one(&mut f, b, s);
-    }
-    f.ret(b, copy_local(t));
-    pb.add(f.finish());
-    pb.finish()
-}
-
-#[test]
-fn many_strings_cost_the_blocks_where_they_matter() {
-    // Many chunks; block-scoped and in one scope.
-    let n = 5000;
-    for scoped in [true, false] {
-        let p = many_strings(n, scoped);
-        let g = &p.funcs[0];
-        let (dead, work) = dead_stores(&Runtime::find(&p), g);
-        assert_eq!(dead.len(), 3 * n, "scoped {scoped}");
-        // Seeds, visits, decisions and set words, all chunks: a few per block, whatever the
-        // number of chunks (a pass over every block per chunk would be about 80 times the
-        // blocks).
-        let blocks = g.blocks.len();
-        assert!(
-            work <= 2 * blocks,
-            "scoped {scoped}: work {work} for {blocks} blocks"
-        );
-    }
-}
-
-#[test]
-fn a_loop_settles_in_a_few_sweeps() {
-    let (p, ..) = run_pass(After::LoopReadsFirst);
-    let f = p.funcs.iter().find(|f| f.symbol == "f").unwrap();
-    let (dead, work) = dead_stores(&Runtime::find(&p), f);
-    assert!(dead.is_empty());
-    assert!(work <= 8 * f.blocks.len(), "{work}");
-}
-
-#[test]
-fn blocks_are_numbered_in_reverse_postorder() {
-    let p = many_strings(3, true);
-    let cfg = Cfg::of(&p.funcs[0]);
-    let mut sorted = cfg.rpo.clone();
-    sorted.sort_unstable();
-    assert_eq!(
-        sorted,
-        (0..p.funcs[0].blocks.len() as u32).collect::<Vec<_>>()
-    );
-    // The entry first; no edge goes back, so every floor is its own number.
-    assert_eq!(cfg.rpo[0], 0);
-    assert_eq!(cfg.floor(5), 5);
-}
-
-#[test]
-fn a_read_far_from_the_drop_settles_in_a_few_sweeps() {
-    // `s` zeroed in the entry and read in the last of a chain of blocks: its liveness crosses
-    // every block, which a pass in postorder carries visiting each block once.
-    let n = 2000;
-    let mut f = FuncBuilder::new("far", &[], Ty::U64, Linkage::Export);
-    let s = f.local(Ty::Agg(STR_AGG));
-    let w = f.local(Ty::U64);
-    let mut b = f.block();
-    let words = vec![int(1, Ty::U64), int(2, Ty::U64), int(3, Ty::U64)];
-    f.assign(b, s, Rvalue::Aggregate(STR_AGG, words));
-    for k in 0..3 {
-        let zero = Rvalue::Use(Operand::Const(Const::Int(0), Ty::U64));
-        f.push(b, Stmt::Assign(field(s, k), zero));
-    }
-    for _ in 0..n {
-        let next = f.block();
-        f.goto(b, next);
-        b = next;
-    }
-    f.assign(b, w, Rvalue::Use(copy_place(field(s, 1))));
-    f.ret(b, copy_local(w));
-    let far = f.finish();
-    let (dead, work) = dead_stores(&no_runtime(), &far);
-    assert!(dead.is_empty());
-    // Each block visited once and given a set of one word; the seeds and the decision.
-    assert!(work <= 2 * far.blocks.len() + 4, "{work}");
 }

@@ -44,6 +44,12 @@ use live::{Cfg, Live, Scratch, NONE};
 /// it would for one candidate, and a chunk's work is its own candidates' blocks.
 const CHUNK: usize = 64;
 
+/// The work a function's liveness may do, per block and statement: past it, the candidates left
+/// keep their zero stores (a store kept is never wrong). Far above what any shape but strings
+/// live across one long loop body needs, which would otherwise cost a pass over the body for
+/// every chunk.
+const BUDGET: usize = 4;
+
 /// Remove the dead zero stores of `func`'s string locals; returns whether any went.
 pub(crate) fn run(rt: &Runtime, func: &mut Function) -> bool {
     let dead = dead_stores(rt, func).0;
@@ -78,7 +84,9 @@ fn dead_stores(rt: &Runtime, func: &Function) -> (Vec<(usize, usize)>, usize) {
     let n = func.locals.len();
     // The candidates: each zeroed local whose address stays where the analysis sees it, with its
     // pointers, its zero stores' blocks and its floor (`live::Cfg::floor`).
+    // A walk stamps the locals it took with a mark no other walk uses.
     let mut stamp = vec![0u32; n];
+    let mut mark = 0u32;
     let mut cands: Vec<Cand> = vec![];
     let mut at = 0;
     while at < zeros.len() {
@@ -86,7 +94,7 @@ fn dead_stores(rt: &Runtime, func: &Function) -> (Vec<(usize, usize)>, usize) {
         let end = at + zeros[at..].iter().take_while(|z| z.0 == l).count();
         let blocks: Vec<usize> = zeros[at..end].iter().map(|z| z.1).collect();
         at = end;
-        let mark = cands.len() as u32 + 1;
+        mark += 1;
         if let Some(ptrs) = flows.pointers(Local(l), &mut stamp, mark) {
             let low = blocks.iter().map(|&b| cfg.rpo[b]).min().unwrap_or(0);
             let floor = cfg.floor(low);
@@ -130,6 +138,9 @@ fn dead_stores(rt: &Runtime, func: &Function) -> (Vec<(usize, usize)>, usize) {
     let mut idx: Vec<u32> = vec![NONE; n];
     let mut ptr_to: Vec<Vec<u32>> = vec![vec![]; n];
     let (mut floors, mut seeds, mut zero_blocks) = (vec![], vec![], vec![]);
+    // The work allowed: a chunk that would pass it, and every chunk after, keep their zeros.
+    let stmts: usize = func.blocks.iter().map(|b| b.stmts.len()).sum();
+    let budget = BUDGET * (func.blocks.len() + stmts);
     for chunk in cands.chunks(CHUNK) {
         floors.clear();
         seeds.clear();
@@ -151,12 +162,22 @@ fn dead_stores(rt: &Runtime, func: &Function) -> (Vec<(usize, usize)>, usize) {
             floors: &floors,
             words: chunk.len().div_ceil(64),
         };
-        work += live.decide(&mut st, &mut seeds, &zero_blocks, &mut dead);
+        let spent = live.decide(
+            &mut st,
+            &mut seeds,
+            &zero_blocks,
+            budget.saturating_sub(work),
+            &mut dead,
+        );
         for cand in chunk {
             idx[cand.local.0 as usize] = NONE;
             for q in &cand.ptrs {
                 ptr_to[q.0 as usize].clear();
             }
+        }
+        match spent {
+            Some(w) => work += w,
+            None => break,
         }
     }
     (dead, work)
@@ -299,6 +320,9 @@ impl Flows {
 #[path = "dropped_zeros_live.rs"]
 mod live;
 
+#[cfg(test)]
+#[path = "dropped_zeros_live_tests.rs"]
+mod live_tests;
 #[cfg(test)]
 #[path = "dropped_zeros_tests.rs"]
 mod tests;

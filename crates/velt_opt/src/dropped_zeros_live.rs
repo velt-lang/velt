@@ -138,15 +138,16 @@ pub(super) struct Live<'a> {
 
 impl Live<'_> {
     /// Runs the worklist from the blocks in `seeds`, then records the dead zero stores of the
-    /// blocks in `zero_blocks`. Returns the work done: block visits, seeds, decisions and set
-    /// words allocated.
+    /// blocks in `zero_blocks`. Returns the work done (seeds, the blocks and statements of each
+    /// visit and decision, set words allocated), or `None`, deciding nothing, when it would pass `budget`.
     pub(super) fn decide(
         &self,
         st: &mut Scratch,
         seeds: &mut Vec<usize>,
         zero_blocks: &[usize],
+        budget: usize,
         dead: &mut Vec<(usize, usize)>,
-    ) -> usize {
+    ) -> Option<usize> {
         let w = self.words;
         st.chunk += 1;
         st.zeros.clear();
@@ -160,7 +161,14 @@ impl Live<'_> {
         let mut done = seeds.len();
         while let Some(b) = work.pop_front() {
             st.queued[b] = false;
-            done += 1;
+            done += 1 + self.func.blocks[b].stmts.len();
+            if done + zero_blocks.len() > budget {
+                for b in work.drain(..) {
+                    st.queued[b] = false;
+                }
+                self.reset(st, cur);
+                return None;
+            }
             self.transfer(b, st, &mut cur, None);
             let s = st.slot[b];
             let same = match s {
@@ -189,17 +197,22 @@ impl Live<'_> {
         }
         for &b in zero_blocks {
             if std::mem::replace(&mut st.decided[b], st.chunk) != st.chunk {
-                done += 1;
+                done += 1 + self.func.blocks[b].stmts.len();
                 self.transfer(b, st, &mut cur, Some(dead));
             }
         }
+        self.reset(st, cur);
+        Some(done)
+    }
+
+    /// Gives back the slots this chunk used, and the buffer `cur`.
+    fn reset(&self, st: &mut Scratch, cur: Vec<u64>) {
         for &b in &st.slotted {
             st.slot[b] = NONE;
         }
         st.slotted.clear();
         st.slab.clear();
         st.cur = cur;
-        done
     }
 
     /// `cur` = the live set at the start of block `b`, from its successors' sets; with `dead`,
