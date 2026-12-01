@@ -3,10 +3,14 @@
 // A pending promise that is an element of an inline `Promise.all` and is used again by a later
 // element: a poll at its element would adopt it, and once the later use shared it nothing would
 // drive it, so the program ended with the join pending (#4194). Node prints the same (the file
-// with `main()` called, `sleep` as `setTimeout`, `yieldNow` as `setImmediate`, `spawn` as
-// the call).
+// with `main()` called, `yieldNow` as `setImmediate`, `spawn` as the call).
+async function later(n: number): Promise<number> {
+  await yieldNow();
+  return n;
+}
+
 async function slow(n: number): Promise<number> {
-  await sleep(1);
+  await spawn(later(n));
   return n;
 }
 
