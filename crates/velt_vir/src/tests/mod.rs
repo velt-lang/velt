@@ -17,6 +17,7 @@ mod const_arrays;
 mod control;
 mod counted_seed;
 mod cpu_checks;
+mod ctor_name_const;
 mod drop_chain;
 mod drop_struct_fields;
 mod drops;
