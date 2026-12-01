@@ -247,6 +247,9 @@ with_stdout_hooks! {
     /// Which of velt's environment variables the program changed itself (env_hidden.velt), which
     /// the executor's object on WebAssembly reads with the program: not in the runtime's table.
     env_own => lang_hooks_process_statics, "ENV_OWN", process_static, lowered;
+    /// The environment's lock (env_posix.velt), which that object takes on WASI: not in the
+    /// runtime's table.
+    env_lock => lang_hooks_process_statics, "ENV_LOCK", process_static, lowered;
 
     // inspect_cycles.velt: `<ref *1>` and `[Circular *1]`, checked only where a live type can hold
     // itself (velt_sema `live_constructs.rs`); lowering tracks no cycle where they are unchecked.

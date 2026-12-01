@@ -109,18 +109,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// only a static atomic the code uses needs it, whatever else std defines.
     pub(super) fn register_statics(&mut self) {
         const SIZE: u64 = 24;
-        // The process statics the runtime's table doesn't name: each word the program has (its
-        // global checked) that a prebuilt object shares (`shares_static`: natively none of the
-        // executor's) is defined and exported, whether or not the program's own code reads it.
-        let wasm = super::c_call::wasm32(&self.cx.target);
-        for h in velt_common::std_hooks::HOOKS.iter() {
-            let process = matches!(h.sig, velt_common::hook_sig::Sig::ProcessStatic);
-            if process && h.name != "str_epoch" && prebuilt::shares_static(h, wasm) {
-                if let Some(d) = self.cx.global_def(&h.qualified()) {
-                    self.static_atomic_data(d);
-                }
-            }
-        }
         let drop = !self.cx.reference_statics().is_empty();
         let epoch = self
             .cx

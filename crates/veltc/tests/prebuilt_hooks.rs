@@ -461,9 +461,10 @@ const ALONE: &[(&str, &str, &str)] = &[
 /// A program that reaches one module's object links it, and needs nothing else of std.
 #[test]
 fn a_program_reaching_one_module_links_its_object() {
-    use velt_common::std_hooks::HOOKS;
+    use velt_common::std_hooks::{prebuilt, Hook, HOOKS};
     let tested = |m: &str| m == "lang_hooks_prebuilt_probe" || ALONE.iter().any(|(t, ..)| *t == m);
-    for h in HOOKS.iter().filter(|h| h.prebuilt) {
+    let native = |h: &&Hook| h.prebuilt && prebuilt::for_target(h.module_entry, false);
+    for h in HOOKS.iter().filter(native) {
         assert!(tested(h.module_entry), "add {} to ALONE", h.module_entry);
     }
     let tmp = test_dir::TestDir::new();
