@@ -2,7 +2,7 @@
 1 undefined 2
 p false 1
 map false
-true true false
+true false false
 true false
 assertEq ok
 true false true

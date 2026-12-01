@@ -27,7 +27,8 @@ fn release_vir(golden: &str) -> String {
 
 /// The number of allocations in each function of `vir` that allocates, by function header: the
 /// program's functions, not std's (`process.argv`, which the goldens read, is std code that
-/// allocates its list).
+/// allocates its list), nor the allocator wrappers velt_opt adds (`velt.heap.alloc`,
+/// `velt.heap.realloc`: their one call is the allocation of each caller of theirs, counted there).
 fn allocations(vir: &str) -> Vec<(String, usize)> {
     let mut out: Vec<(String, usize)> = Vec::new();
     let mut current = String::new();
@@ -35,12 +36,15 @@ fn allocations(vir: &str) -> Vec<(String, usize)> {
     for line in vir.lines() {
         if line.starts_with("fn#") {
             current = line.to_string();
-            std_fn = line.contains(" _V3std");
+            std_fn = line.contains(" _V3std") || line.contains(" velt.heap.");
         } else if std_fn {
             continue;
         } else if (line.contains("= call extern#") && line.contains(" velt_rt_alloc("))
             // A release build's allocation of a known size, through std's hook (#2196).
             || (line.contains("= call fn#") && line.contains("P4heapN9heapAlloc"))
+            // One that can fail (a run-time size, or a constant above 1 MiB), through the
+            // allocator wrapper (velt_opt `heap_calls`).
+            || (line.contains("= call fn#") && line.contains(" velt.heap.alloc("))
         {
             match out.last_mut() {
                 Some((f, n)) if *f == current => *n += 1,

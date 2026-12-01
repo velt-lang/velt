@@ -1,0 +1,13 @@
+both 1
+both 2
+rethrow 3
+rethrow caught
+rethrow outside boom
+before 4
+in try 5
+finally f 6
+finally caught
+finally f 6
+early 7 8
+nested 9
+nested outside 10 9

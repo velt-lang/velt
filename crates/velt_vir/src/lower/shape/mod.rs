@@ -308,7 +308,11 @@ impl Cx<'_> {
     /// `(def, placeholders)` when `work` (in any mode) is a shared instance.
     fn shared_inst_key(&self, work: &Work) -> Option<(DefId, Vec<TyId>)> {
         let inner = match work {
-            Work::Checked(w) | Work::Read(w) | Work::ReadOwn(w) | Work::Deferred(w) => w,
+            Work::Checked(w)
+            | Work::Read(w)
+            | Work::ReadOwn(w)
+            | Work::ByMode(w)
+            | Work::Deferred(w) => w,
             w => w,
         };
         let (d, targs) = match inner {
@@ -343,7 +347,7 @@ impl Cx<'_> {
             let arg_loc =
                 |w: &Work| matches!(w, Work::Tracked(_, _, at) if *at == super::srcloc::ARG_LOC);
             let tracked = arg_loc(work)
-                || matches!(work, Work::Checked(w) | Work::Read(w) | Work::ReadOwn(w)
+                || matches!(work, Work::Checked(w) | Work::Read(w) | Work::ReadOwn(w) | Work::ByMode(w)
                     | Work::Deferred(w) if arg_loc(w));
             let f = self.fn_def(def);
             let throws = self.fn_throws(f, &targs);
