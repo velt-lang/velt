@@ -141,8 +141,14 @@ impl FnLower<'_, '_> {
     /// `strBorrowedWords(ptr, w1)`: the static (borrowed) string `{ptr, w1, 0}` (rt_abi.md
     /// "Strings"); std makes it only from a sub-range of a static string. No call.
     pub(super) fn str_borrowed_words(&mut self, ptr: Operand, w1: Operand, ty: TyId) -> Operand {
+        self.str_from_words([ptr, w1, cint(0, Ty::U64)], ty)
+    }
+
+    /// `strFromWords(w0, w1, w2)`: the owned string value made of the three words (rt_abi.md
+    /// "Strings"), in whatever form they are. No call.
+    pub(super) fn str_from_words(&mut self, words: [Operand; 3], ty: TyId) -> Operand {
         let out = self.temp(Ty::Agg(STR_AGG));
-        for (i, v) in [ptr, w1, cint(0, Ty::U64)].into_iter().enumerate() {
+        for (i, v) in words.into_iter().enumerate() {
             self.assign(
                 proj(&Place::local(out), Proj::Field(i as u32)),
                 Rvalue::Use(v),
@@ -150,6 +156,14 @@ impl FnLower<'_, '_> {
         }
         self.own_temp(out, ty);
         Operand::Copy(Place::local(out))
+    }
+
+    /// `strStoreWords(s, w0, w1, w2)`: the three words stored as the string at `p`, in place;
+    /// what it held is not dropped (the caller gave its reference back or moved it on). No call.
+    pub(super) fn str_store_words(&mut self, p: &Place, words: [Operand; 3]) {
+        for (i, v) in words.into_iter().enumerate() {
+            self.assign(proj(p, Proj::Field(i as u32)), Rvalue::Use(v));
+        }
     }
 
     /// `strbufPushAsciiWords(buf, w0, w1, w2, len)`: append the first `len` (at most 24) bytes
