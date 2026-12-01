@@ -39,12 +39,25 @@ function testWaker(): usize {
   return w;
 }
 
+/** A promise handed to another task: the program tells input apart (`handedRejections`). */
+async function holdOne(p: Promise<number>): Promise<number> {
+  return await p;
+}
+
+async function oneValue(): Promise<number> {
+  return 1;
+}
+
 /** A hand-off block's waker word and waker (the rest is not read here). */
 function block(): usize {
   return m.zeroed(64);
 }
 
 describe("velt/sync HandOff's wake for a giver", () => {
+  it("hands a promise over (the program tells input apart)", async () => {
+    expect(await spawn(holdOne(oneValue()))).toBe(1);
+  });
+
   it("wakes as input for a giver off the workers that is waking as the poll registers", () => {
     const w = testWaker();
     for (const giver of [WAKING | OFF_WORKER, WAKING]) {

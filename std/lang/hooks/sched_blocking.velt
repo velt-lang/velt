@@ -47,6 +47,7 @@ import { exportedAddress, inline, slotPut, slotSize, slotTake } from "velt/lang/
 import { HandOff, parkAfterWake } from "velt/sync/hand_off";
 import * as r from "#reactor";
 import * as th from "#sched-thread";
+import * as dbg from "./sched_debug";
 import * as end from "./sched_end";
 import * as m from "./sched_mem";
 import * as t from "./sched_task";
@@ -90,7 +91,10 @@ export function supported(): bool {
 export async function run<T>(work: () => T): Promise<T> {
   const h = shared(new HandOff<T>());
   submit(() => {
-    const left = h.give(work());
+    const v = work();
+    // A test's window (sched_debug.velt `give`): the result comes in 50 ms later.
+    dbg.handlePause(7);
+    const left = h.give(v);
   });
   await parkAfterWake<T>(h);
   return h.claim()!;

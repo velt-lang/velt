@@ -1,6 +1,7 @@
 // velt/sync (internal): the waiter's waker of a `HandOff` block (std/sync/hand_off.velt), an
 // AtomicWaker: the waker word (its bits below) and the waker a give wakes.
 
+import { stdUsed } from "velt/lang/intrinsics";
 import * as m from "velt/lang/hooks/sched_mem";
 import { here, wakeAsInput } from "velt/lang/hooks/sched_task";
 
@@ -76,7 +77,7 @@ function wakeFrom(w: usize, owned: bool, word: u32): void {
 /** Wakes the waiter of block `b`, giving its waker's count back (a registering poll does it). */
 export function wakeWaiter(b: usize): void {
   // Off the workers, said to a registering poll that does the wake (`wakeFrom`).
-  const off = here() === 0 ? OFF_WORKER : 0;
+  const off = stdUsed("handedRejections") && here() === 0 ? OFF_WORKER : 0;
   if (m.or32(b + B_WAKE, WAKING | off) === 0) {
     const k = m.swap(b + B_WAKER, 0);
     m.and32(b + B_WAKE, ~(WAKING | OFF_WORKER));
