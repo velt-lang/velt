@@ -442,10 +442,11 @@ fn many_strings_take_a_pass_per_chunk_not_a_walk_per_drop() {
     let g = &p.funcs[0];
     let (dead, transfers) = dead_stores(&Runtime::find(&p), g);
     assert_eq!(dead.len(), 3 * n);
-    // Acyclic, visited in postorder: each block once in each of the two chunks.
+    // Acyclic, visited in postorder, and a chunk visits only the blocks where its strings live:
+    // at most each block once in all.
     let blocks = g.blocks.len();
     assert!(
-        transfers <= 2 * blocks,
+        transfers <= blocks,
         "{transfers} transfers for {blocks} blocks"
     );
 }
@@ -495,5 +496,6 @@ fn a_read_far_from_the_drop_settles_in_a_few_sweeps() {
     let far = f.finish();
     let (dead, transfers) = dead_stores(&no_runtime(), &far);
     assert!(dead.is_empty());
-    assert!(transfers <= far.blocks.len(), "{transfers}");
+    // The entry, visited once more when the read's liveness reaches it.
+    assert!(transfers <= far.blocks.len() + 1, "{transfers}");
 }

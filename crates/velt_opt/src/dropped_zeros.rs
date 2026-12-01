@@ -257,9 +257,14 @@ impl Live<'_> {
         let w = self.words;
         let mut live_in = vec![0u64; nb * w];
         let mut cur = vec![0u64; w];
-        // A worklist in postorder: a block's predecessors go back on it when its set grows.
-        let mut queued = vec![true; nb];
-        let mut work: std::collections::VecDeque<usize> = self.cfg.order.iter().copied().collect();
+        // A worklist in postorder: a block's predecessors go back on it when its set grows. It
+        // starts with the blocks that name a candidate or a pointer to one: any other block's set
+        // stays empty until a successor's grows, so a chunk costs the blocks where its
+        // candidates live, not every block.
+        let mut queued: Vec<bool> = (0..nb).map(|b| self.mentions(b)).collect();
+        let mut work: std::collections::VecDeque<usize> = (self.cfg.order.iter().copied())
+            .filter(|&b| queued[b])
+            .collect();
         let mut transfers = 0;
         while let Some(b) = work.pop_front() {
             queued[b] = false;
@@ -279,6 +284,27 @@ impl Live<'_> {
             self.transfer(b, &live_in, &mut cur, Some(dead));
         }
         transfers
+    }
+
+    /// Does block `b` name one of the chunk's candidates, or a local that may point to one?
+    fn mentions(&self, b: usize) -> bool {
+        let ours =
+            |l: Local| self.idx[l.0 as usize] != u32::MAX || !self.ptr_to[l.0 as usize].is_empty();
+        let block = &self.func.blocks[b];
+        let mut read = false;
+        let mut named = false;
+        let mut op = |o: &Operand| read |= matches!(o, Operand::Copy(p) if ours(p.local));
+        for s in &block.stmts {
+            stmt_operands(s, &mut op);
+            if let Stmt::Assign(dest, rv) = s {
+                named |= ours(dest.local) || matches!(rv, Rvalue::AddrOf(p) if ours(p.local));
+            }
+        }
+        term_operands(&block.term, &mut op);
+        if let Terminator::Call { dest: Some(d), .. } = &block.term {
+            named |= ours(d.local);
+        }
+        read || named
     }
 
     /// `cur` = the live set at the start of block `b`, from its successors' `live_in`; with
