@@ -483,7 +483,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   marker (the root too when it is then empty); layout `v5/<kind>/` (keys are BLAKE3 hashes)
   with kinds `cl` (Cranelift compiled functions, Cranelift's incremental-cache key with the
   Cranelift version), `stdfn` (the std cache below: objects of single std functions, file
-  entries), `stdhook` (prebuilt hook modules, below), `llvm`
+  entries), `stdhook` (prebuilt hook modules, below), `stdhooklib` (their library for `velt
+  dev`, below), `llvm`
   (unit objects, keyed by clang's path, size, time, reported version (for zig's clang, zig's
   version with it) and arguments, whether it is zig's, the host triple and the IR),
   `std-ast` (std files' parses, `velt_syntax::encode_module`, keyed by the compiler identity,
@@ -624,6 +625,17 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   prebuilt hooks: <module>: no object` (`<module>` its specifier, `velt/lang/hooks/…`), a fill
   that failed as ``velt: prebuilt hooks: no object of `<entry>`: <why>``, and after optimization
   `velt: prebuilt hooks: <n> objects linked` when the program still calls into any.
+  `velt dev`'s JIT looks objects up as a debug build does (`std_cache/prebuilt_jit.rs`), and fills
+  none. At its check's first lookup it links the objects of every module whose manifest has no
+  `static` and no `tls` line into one shared library (velt_link `link_hook_library`: the bundled
+  lld on Linux, else the system's `cc`; `-undefined dynamic_lookup` on macOS), stored in the
+  build cache (kind `stdhooklib`) under BLAKE3 over `velt prebuilt hook library 1` and each such
+  module's table entry and object key, and opens it (`RTLD_NOW`, its symbols local); a found module
+  is one the library holds, and the program calls `velt_hook_<entry>` there. The library calls
+  the runtime inside `velt`, which exports the `velt_rt_*` symbols dynamically (veltc `build.rs`).
+  No build cache, a link that fails or a library that doesn't open: every module is a miss, and
+  `-v` prints ``velt: std's prebuilt hook modules are compiled in: <why>``. Windows links no
+  library (`velt.exe` exports nothing).
 - The launcher (crates/velt_launcher, binary `velt-launcher`, installed as
   `<root>/bin/velt[.exe]`; `<root>` is the launcher's grandparent directory, else it exits 1).
   A first argument `+<toolchain>` is removed and selects that toolchain (reason `+<toolchain>`);

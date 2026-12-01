@@ -16,6 +16,7 @@ fn finder(dir: &Path) -> Finder {
         cpu: None,
         linking: true,
         seen: Mutex::default(),
+        jit: None,
     }
 }
 
@@ -170,4 +171,51 @@ fn a_debug_build_for_arm64_linux_has_a_finder_where_x86_64_linux_has() {
     if !x86 {
         eprintln!("note: no finder for x86-64 Linux here; the comparison says little");
     }
+}
+
+/// Store a stand-in object of the module of `hook` in `finder`'s cache, its manifest listing
+/// `statics`.
+fn store_stand_in(finder: &Finder, dir: &Path, hook: usize, statics: Vec<String>) {
+    let key = finder.lookup_key(HOOKS[hook].module_entry);
+    let object_key = object_key(&key, &[]);
+    let built = dir.join("built.o");
+    std::fs::write(&built, b"object bytes").unwrap();
+    assert!(finder.cache.unwrap().put_file(KIND, &object_key, &built));
+    let manifest = Manifest {
+        object: object_key.hex(),
+        entries: vec![],
+        files: vec![],
+        tls: vec![],
+        statics,
+    };
+    write_atomically(&finder.manifest_path(&key), &manifest.render()).unwrap();
+}
+
+/// `velt dev`'s finder (`prebuilt_jit.rs`): an object whose library can't be linked (here, not an
+/// object at all) or whose module imports a process static of the program is a miss, and the
+/// module is compiled in: never an error.
+#[test]
+fn a_jit_finder_misses_what_its_library_cannot_hold() {
+    let hook = prebuilt::of_symbol("velt_hook_prebuilt_probe_text").unwrap();
+    let jit = |dir: &Path| Finder {
+        target: velt_link::host_triple(),
+        linking: false,
+        jit: Some(jit::Library::new(false)),
+        ..finder(dir)
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let unlinkable = jit(tmp.path());
+    store_stand_in(&unlinkable, tmp.path(), hook, vec![]);
+    assert!(unlinkable.cached(HOOKS[hook].module_entry).is_some());
+    let why = unlinkable.library().err().unwrap_or_default();
+    assert!(why.contains("linker"), "{why}");
+    assert!(!unlinkable.linked(hook));
+    let tmp = tempfile::tempdir().unwrap();
+    let shared = jit(tmp.path());
+    let epoch = "velt_process_str_epoch".to_string();
+    store_stand_in(&shared, tmp.path(), hook, vec![epoch]);
+    assert!(shared.cached(HOOKS[hook].module_entry).is_some());
+    let why = shared.library().err().unwrap_or_default();
+    assert!(why.contains("none of their objects"), "{why}");
+    assert!(!shared.linked(hook));
 }

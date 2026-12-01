@@ -1,0 +1,102 @@
+//! std's prebuilt hook modules under the dev JIT (veltc `std_cache/prebuilt_jit.rs`): their
+//! objects linked into a shared library, opened here, whose entry points (`velt_hook_*`) the
+//! generated code calls as it calls the runtime's functions. The library calls the runtime
+//! inside this process, which exports its symbols for it (veltc `build.rs`); a library whose
+//! runtime symbols the loader can't resolve doesn't open.
+
+use std::sync::Mutex;
+
+/// The entry points of the libraries [`load_hook_library`] opened, by symbol. The libraries stay
+/// open for the life of the host, as the code calling into them does.
+static ENTRIES: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
+
+/// Open the hook library `file` (once per host) and take the addresses of its entry points
+/// `symbols` for the code compiled after it. `Err` (and nothing taken) when it doesn't open,
+/// or lacks one of them.
+pub fn load_hook_library(file: &std::path::Path, symbols: &[String]) -> Result<(), String> {
+    let mut entries = ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
+    if symbols.iter().all(|s| entries.iter().any(|(n, _)| n == s)) {
+        return Ok(());
+    }
+    let handle = platform::open(file)?;
+    let mut found = Vec::with_capacity(symbols.len());
+    for s in symbols {
+        let address = platform::symbol(handle, s)
+            .ok_or_else(|| format!("`{}` has no `{s}`", file.display()))?;
+        found.push((s.clone(), address as usize));
+    }
+    entries.retain(|(n, _)| !symbols.contains(n));
+    entries.extend(found);
+    Ok(())
+}
+
+/// The address of hook entry point `name` in an opened hook library.
+pub(crate) fn lookup(name: &str) -> Option<*const u8> {
+    if !name.starts_with("velt_hook_") {
+        return None;
+    }
+    let entries = ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
+    (entries.iter())
+        .find(|(n, _)| n == name)
+        .map(|(_, a)| *a as *const u8)
+}
+
+#[cfg(unix)]
+mod platform {
+    use std::ffi::{c_char, c_int, c_void, CStr, CString};
+
+    extern "C" {
+        fn dlopen(file: *const c_char, mode: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        fn dlerror() -> *const c_char;
+    }
+
+    const RTLD_NOW: c_int = 2;
+
+    /// Open `file` with its symbols its own (`RTLD_LOCAL`, the default): each of them is taken
+    /// by name. `RTLD_NOW`: an undefined symbol fails here, not at a call.
+    pub(super) fn open(file: &std::path::Path) -> Result<usize, String> {
+        let name = CString::new(file.as_os_str().as_encoded_bytes())
+            .map_err(|_| format!("`{}`: a NUL in the path", file.display()))?;
+        // SAFETY: `dlopen` reads the NUL-terminated name. The library has no initializers of
+        // its own (std's objects alone, linked with no start-up files).
+        let handle = unsafe { dlopen(name.as_ptr(), RTLD_NOW) };
+        if handle.is_null() {
+            // SAFETY: `dlerror` returns the loader's message for the failed `dlopen` on this
+            // thread, NUL-terminated, or null.
+            let why = unsafe { dlerror() };
+            let why = match why.is_null() {
+                true => "the loader refused it".to_string(),
+                // SAFETY: non-null, NUL-terminated, valid until the next `dl*` call here.
+                false => unsafe { CStr::from_ptr(why) }
+                    .to_string_lossy()
+                    .into_owned(),
+            };
+            return Err(why);
+        }
+        Ok(handle as usize)
+    }
+
+    /// The address of `name` in the library `handle` opened.
+    pub(super) fn symbol(handle: usize, name: &str) -> Option<*const u8> {
+        let symbol = CString::new(name).ok()?;
+        // SAFETY: `handle` came from `dlopen` and stays open; the address is not called here.
+        let address = unsafe { dlsym(handle as *mut c_void, symbol.as_ptr()) };
+        (!address.is_null()).then_some(address as *const u8)
+    }
+}
+
+/// Windows links no hook library (velt_link `hook_library.rs`).
+#[cfg(not(unix))]
+mod platform {
+    pub(super) fn open(file: &std::path::Path) -> Result<usize, String> {
+        Err(format!(
+            "`{}`: no hook libraries on Windows",
+            file.display()
+        ))
+    }
+
+    pub(super) fn symbol(_: usize, _: &str) -> Option<*const u8> {
+        None
+    }
+}
