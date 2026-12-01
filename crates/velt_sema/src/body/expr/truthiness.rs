@@ -613,6 +613,7 @@ impl FnCx<'_, '_> {
         if let Some(ty) = joined {
             return (t, f, ty);
         }
+        let (t, f) = self.iterator_join(t, f);
         // Each conversion is tried on a copy: a failed one may give back a changed operand (a
         // literal no longer written as one), which then no longer converts to `exp` (#3370).
         let tt = t.ty;
