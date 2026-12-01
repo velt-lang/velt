@@ -20,8 +20,8 @@ const LOCK = new Atomic<u32>(0);
 const HELD: u32 = 1;
 const WAITED: u32 = 2;
 
-/** Rounds of spinning (1, 2, 4… pauses, 16 at most) before a thread sleeps. */
-const SPINS: u32 = 10;
+/** Rounds of spinning before a thread sleeps. */
+const SPINS: u32 = 100;
 
 /** The lock word's address, for the tests (stdout_buffer.test.velt). */
 export function lockWordForTests(): usize {
@@ -69,45 +69,39 @@ export function lockShared(): void {
   HOLDS_SHARED.set(true);
 }
 
-/** Takes the lock `lockShared` found held: spins a little, then sleeps until an unlock. */
+/**
+ * Takes the lock `lockShared` found held: spins a little, then sleeps until an unlock. Taken after
+ * the spin as waited for, as others may sleep still: the unlock wakes one.
+ */
 @noInline
 function lockSlow(): void {
-  let spins: u32 = 0;
-  let take = HELD;
-  while (true) {
-    const seen = LOCK.load("relaxed");
-    if (seen === 0) {
-      if (cas(0, take) === 0) {
-        return;
-      }
-      continue;
+  for (let i: u32 = 0; i < SPINS; i++) {
+    if (LOCK.load("relaxed") === 0 && cas(0, HELD) === 0) {
+      return;
     }
-    if (seen === HELD && spins < SPINS) {
-      for (let i: u32 = 0; i < (1 as u32) << (spins < 4 ? spins : 4); i++) {
-        atomicSpinHint();
-      }
-      spins++;
-      continue;
-    }
-    if (seen === WAITED || cas(HELD, WAITED) === HELD) {
-      wordWait(atomicAddress(LOCK), WAITED);
-      // Others may sleep still: taken as waited for, so that the unlock wakes one.
-      take = WAITED;
-      spins = 0;
-    }
+    atomicSpinHint();
+  }
+  while (LOCK.exchange(WAITED, "acquire") !== 0) {
+    wordWait(atomicAddress(LOCK), WAITED);
   }
 }
 
 export function unlockShared(): void {
   HOLDS_SHARED.set(false);
   if (cas(HELD, 0) !== HELD) {
-    const a = atomicAddress(LOCK);
-    // SAFETY: the lock's word, held by this thread.
-    unsafe {
-      addressAtomicStore<u32>(a, 0, "release");
-    }
-    wordWake(a);
+    unlockSlow();
   }
+}
+
+/** Gives the lock back and wakes a thread asleep at it. */
+@noInline
+function unlockSlow(): void {
+  const a = atomicAddress(LOCK);
+  // SAFETY: the lock's word, held by this thread.
+  unsafe {
+    addressAtomicStore<u32>(a, 0, "release");
+  }
+  wordWake(a);
 }
 
 /**
