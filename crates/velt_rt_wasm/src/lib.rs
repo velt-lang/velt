@@ -32,15 +32,12 @@ pub mod entry;
 #[path = "../../velt_rt/src/freed.rs"]
 pub mod freed;
 pub mod fs;
-#[path = "../../velt_rt/src/handle.rs"]
 pub mod handle;
 pub mod host;
 #[cfg(any(test, all(target_family = "wasm", target_os = "unknown")))]
 pub mod host_promise;
 #[cfg(any(test, all(target_family = "wasm", target_os = "unknown")))]
 pub mod host_turn;
-#[path = "../../velt_rt/src/inspect.rs"]
-pub mod inspect;
 pub mod io;
 #[path = "../../velt_rt/src/mem.rs"]
 pub mod mem;
@@ -63,7 +60,5 @@ pub mod strbuf;
 pub mod task;
 #[path = "../../velt_rt/src/top_level_await.rs"]
 pub mod top_level_await;
-#[path = "../../velt_rt/src/view.rs"]
-pub mod view;
 
 pub use crate::str::VeltStr;

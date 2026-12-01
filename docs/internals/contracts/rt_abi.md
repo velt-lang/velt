@@ -205,8 +205,9 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
   Release runtimes compile the counters out; to count optimized code, link a release-built
   program against the debug runtime (`VELT_RT_LIB` naming `<target>/debug/libvelt_rt.a`, or
   `velt_rt.lib` on Windows).
-- `VELT_STDOUT_STATS=1` with a **debug** runtime prints `stdout stats: writes=<n>` to stderr at
-  exit: how many times buffered stdout was written to the OS. Tests check buffering with it
+- `VELT_STDOUT_STATS=1` prints `stdout stats: writes=<n>` to stderr at exit, in any build of a
+  native program: how many times buffered stdout was written to the OS. std's writer prints it in
+  `flushForExit` (std/lang/hooks/out_native.velt), not the runtime. Tests check buffering with it
   (piped output goes out in blocks: far fewer writes than lines) instead of timing a program.
 
 | Symbol | Signature | Notes |
@@ -217,7 +218,6 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
 | `velt_rt_str_clone` | `(const VeltStr* s, VeltStr* out)` | a copy: bitwise, plus count +1 for heap strings (never a deep copy); generated code calls it for heap strings only (`(int64_t)w2 > 0`) and copies the three words of any other |
 | `velt_rt_str_own` | `(const VeltStr* s, VeltStr* out)` | like `str_clone`, but a static-form string (which may borrow memory, e.g. a JSON key pointing into the parsed text) is copied into an inline or heap string |
 | `velt_rt_str_drop` | `(VeltStr* s)` | count −1 for heap strings (frees at 0), then zeroes `*s`; generated code calls it for heap strings only and zeroes any other itself |
-| `velt_rt_str_cmp` | `(const VeltStr* a, const VeltStr* b) -> int32_t` | -1 / 0 / 1 in UTF-16 code-unit order (`<`, `sort()`): `memcmp` for two ASCII strings, else byte order corrected where it differs from code-unit order (design/strings.md "The ordering rule") |
 
 A number has no text here: an integer's is std's `intText` / `uintText` (velt/lang/hooks/number_text), a float's std's `numberText` / `floatText` over velt/lang/number/format (std/lang/hooks/number_shortest's `shortestText` where the printer isn't loaded).
 
@@ -1051,31 +1051,29 @@ in velt_web.mjs).
 
 ## Views
 
-```c
-uint8_t *velt_rt_view_get(const uint8_t *obj);
-void velt_rt_view_put(const uint8_t *obj, const uint8_t *view);
-void velt_rt_view_remove(const uint8_t *obj, const uint8_t *view);
-uint8_t *velt_rt_array_view_get(const uint8_t *arr, uint64_t ty);
-void velt_rt_array_view_put(const uint8_t *arr, uint64_t ty, const uint8_t *view);
-void velt_rt_array_view_remove(const uint8_t *arr, uint64_t ty, const uint8_t *object);
-void velt_rt_array_view_cold(void);
-```
+The live view of each object and array lives in std (std/lang/hooks/views.velt, #2196), which
+lowering calls through the hooks `viewGet`, `viewPut`, `viewRemove`, `arrayViewGet`,
+`arrayViewPut`, `arrayViewRemove` and `viewCold` (velt_common `std_hooks`, `Construct::View`:
+sema demands them where live code has the `Proxy` class, the record conversion hooks, or a
+conversion of an `any` in the program's own code; velt_vir `lower/view_table.rs`). A program that
+can make no view loads none of it; a conversion that makes one where they were not demanded is
+an internal compiler error.
 
-The live view of each object (velt_vir `lower/any_view.rs`): the `Proxy` that an `any` holding
-an object of another type becomes when it is converted to an object type, so that converting an
-object again while its view lives gives that view. `obj` is the data pointer of the `any`,
-`view` the untagged `Proxy` object. The table counts neither: the view holds the object, and the
-view's drop glue (before its fields drop) calls `velt_rt_view_remove`, so an entry lives exactly
-as long as its view and its address is not reused meanwhile.
+The object table (velt_vir `lower/any_view.rs`): the `Proxy` that an `any` holding an object of
+another type becomes when it is converted to an object type, so that converting an object again
+while its view lives gives that view. The key is the data pointer of the `any`, the value the
+untagged `Proxy` object. The table counts neither: the view holds the object, and the view's
+drop glue (before its fields drop) calls `viewRemove`, so an entry lives exactly as long as its
+view and its address is not reused meanwhile.
 
-`velt_rt_view_get(obj)` answers the view, not counted (the caller retains it), or null;
-`velt_rt_view_put(obj, view)` records a view just made, copied or transferred, unless `obj`
-has one already; `velt_rt_view_remove(obj, view)` forgets the entry if it is `view`'s. A view's
-transfer glue removes its entry before its `#target` may be replaced by a copy for another
-thread and puts it under the new `#target` afterwards; its clone glue puts the copy under the
-copied target. One table for the process, behind a lock (a task moves between
-worker threads at an `await`). Both runtimes provide them (`velt_rt/src/view.rs`, compiled into
-velt_rt_wasm too). Programs without views never call them.
+`viewGet(obj)` answers the view, not counted (the caller retains it), or 0; `viewPut(obj, view)`
+records a view just made, copied or transferred, unless `obj` has one already;
+`viewRemove(obj, view)` forgets the entry if it is `view`'s. A view's transfer glue removes its
+entry before its `#target` may be replaced by a copy for another thread and puts it under the new
+`#target` afterwards; its clone glue puts the copy under the copied target. One table for the
+process, behind a lock (a task moves between worker threads at an `await`): two address maps
+(std/lang/hooks/fn_props_map.velt) in static atomics' words, whose blocks are freed as they
+empty.
 
 Record views (velt_vir `lower/record_view.rs`) use the same object table: the live
 `Record<string, any>` view of the object an `any` held, keyed by that object's address with bit 0
@@ -1083,24 +1081,26 @@ set (`obj | 1`), which no `Proxy` entry (keyed by an object's address, always ev
 `view` is the record object, and its drop glue (`[Symbol.dispose]` time, before its fields drop)
 removes the entry before it releases the source.
 
-The `velt_rt_array_view_*` functions keep a second table the same way for array views (velt_vir
+The `arrayView*` hooks keep a second table the same way for array views (velt_vir
 `lower/array_view.rs`, hir_encodings.md "Array views"): from (`arr`, the data pointer of the
 `any` holding the original array; `ty`, a number the compiler gives the view type, unique
-within the program) to `view`, the view's box. A conversion asks it first and records the view
-it makes; the view's drop glue removes the entry, and so does a transfer that turns the view
-into a plain array in place. `velt_rt_array_view_remove` takes the view's view object (the
-`ArrayView`, untagged) and removes the entry if it is that object's view: if the entry's box
-header holds `object | 1`. So the view's own box never reaches the runtime, and the backend
-need not assume that a call may change a box of a view type.
+within the program) to `view`, the view's box: per array, a map of its views by `ty + 1`. A
+conversion asks it first and records the view it makes; the view's drop glue removes the entry,
+and so does a transfer that turns the view into a plain array in place. `arrayViewRemove` takes
+the view's view object (the `ArrayView`, untagged) and removes the entry if it is that object's
+view: if the entry's box header holds `object | 1`. So the view's own box is never an argument,
+and the backend need not assume that a call may change a box of a view type.
 
 A view's header is told apart by bit 0 of its data pointer, so an array the runtime hands to
 generated code never has an odd data pointer: an empty one has an even dangling pointer
 (`velt_rt::bytes::empty_data`, not Rust's `NonNull::dangling()`, which is 1 for bytes).
 
-`velt_rt_array_view_cold()` does nothing. The test before a loop versioned for a box
+`viewCold()` does nothing a program sees. The test before a loop versioned for a box
 (`lower/view_unswitch.rs`) calls it when the box is a view, on the way into the loop's
-original, and the LLVM backend declares it `cold` (and touching only memory compiled code
-never reads), so that it treats the loop's copy for a plain array as the one that runs.
+original. It is `@cold` and `@noInline`, so that the backend treats the loop's copy for a plain
+array as the one that runs. Its body is a compare-and-swap on a word of its own, an atomic
+read-modify-write that the optimizer keeps, so that neither the function nor its calls are
+deleted as without effects (a plain store to a word nothing reads would be).
 
 ## Function properties
 
@@ -1151,15 +1151,24 @@ process, behind its own lock, which never yields the core (a source generator ma
 given back as the table empties). Its entries take `Ptr<u8>`, pointer-sized on every target.
 
 ## Output
-`stream`: 1 = stdout (buffered, flushed at exit / before any stderr write / on `velt_rt_flush`),
-2 = stderr.
+Standard output and standard error are std's (std/lang/hooks/stdout.velt, #2196): lowering calls
+its hooks `writeStr(stream, s)`, `writeBool(stream, v)` and `writeByte(stream, b)` (`stream`: 1 =
+stdout, buffered; 2 = stderr, written after what stdout holds), `initOutput()` first thing in
+`velt_main`, and `flushForExit()` before every exit Velt code reaches: each return of
+`velt_main`, `velt_rt_exit` (`process.exit`, an uncaught error's exit) and `velt_rt_panic`. On a
+native target the writer is std's own (out_native.velt) and velt_rt has no output functions; an
+exit the runtime takes by itself (a fatal runtime error) flushes through the end of the process,
+where `registerExitFlush()` (called at `velt_main`'s start, the dev JIT's too) registered std's
+flush (rt_abi_async.md §10), after the runtime's message. On WebAssembly the hooks
+call velt_rt_wasm's writer (out_rt.velt):
 
 | Symbol | Signature |
 |---|---|
-| `velt_rt_write_str` | `(uint32_t stream, const VeltStr* s)` |
-| `velt_rt_write_bool` | `(uint32_t stream, uint8_t v)` |
-| `velt_rt_write_byte` | `(uint32_t stream, uint8_t b)` — used for `' '` and `'\n'` |
-| `velt_rt_flush` | `(void)` |
+| `velt_rt_write_str` | `(uint32_t stream, const VeltStr* s)` — WebAssembly only |
+| `velt_rt_write_bool` | `(uint32_t stream, uint8_t v)` — WebAssembly only |
+| `velt_rt_write_byte` | `(uint32_t stream, uint8_t b)` — `' '` and `'\n'`; WebAssembly only |
+| `velt_rt_flush` | `(void)` — WebAssembly only |
+| `velt_rt_stdout_write_bytes` | `(const VeltBytes* b)` — `stdout.write(bytes)`; WebAssembly only |
 
 `console.log(a, b)` lowers to
 `write_<a>(1, a); write_byte(1, ' '); write_<b>(1, b); write_byte(1, '\n')`, except that a number
@@ -1184,7 +1193,7 @@ functions into a call of std's hook for it (std/lang/hooks/heap.velt: `heapAlloc
 `mi_realloc`, `mi_realloc_aligned`, `mi_free`, in the runtime's archive) with the same contract: a
 size of 0 gives `align` back and its free does nothing, an alignment of 8 or less takes the plain
 function, and growth past the array length limit or a request mimalloc refuses stops the program
-with the runtime's message and exit code (through `velt_rt_write_str` and `velt_rt_exit`, not a
+with the runtime's message and exit code (through `flushForExit`, `writeStr` and `velt_rt_exit`, not a
 panic a `catchVeltPanic` could catch or that could unwind through a `nounwind` call). Array growth
 calls `velt_rt_realloc` for an empty buffer too (an old size of 0 allocates). The runtime's Rust
 uses mimalloc too (its global allocator), so blocks move both ways.
@@ -1292,5 +1301,6 @@ Declared in std (Velt signatures; `u8[]`/`string` are passed as in rt_abi_async.
   the math operations `velt_rt_math_umulh(a: u64, b: u64): u64` (high 64 bits of the product),
   `velt_rt_math_f64_bits(x: f64): u64` and `velt_rt_math_bits_f64(b: u64): f64` (IEEE 754 bit
   casts, `x.toBits()` / `f64.fromBits(b)`; no runtime functions, "Math operations").
-- Binary stdio: `velt_rt_stdout_write_bytes(bytes: u8[])` (synchronous, ordered with
-  `console.log`). Standard input is std code (rt_abi_async.md §14.4).
+- Binary stdio: std's `stdoutWriteBytes(bytes: u8[])` (std/lang/hooks/stdout.velt; synchronous,
+  ordered with `console.log`; velt_rt_wasm's `velt_rt_stdout_write_bytes` on WebAssembly).
+  Standard input is std code (rt_abi_async.md §14.4).

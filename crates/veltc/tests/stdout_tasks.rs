@@ -1,6 +1,7 @@
 //! Standard output of a program whose tasks run on several workers: what a task prints before
 //! the workers go idle reaches a pipe while the program still runs, and lines printed by many
-//! tasks at once arrive whole, in order per task, in large blocks.
+//! tasks at once arrive whole, in order per task, in large blocks; nothing is written after an
+//! exit's output.
 
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
@@ -174,6 +175,111 @@ fn concurrent_tasks_never_interleave_within_a_line() {
                 writes <= count / 100,
                 "stdout stress: {writes} writes for {count} lines (piped output must be block-buffered)"
             );
+        }
+    }
+}
+
+/// The runtime's own exit (an array larger than memory) on a worker that printed nothing and has
+/// been busy since before `main` printed, so it wrote nothing out by going idle; `main` published
+/// what it printed at its `yieldNow` and keeps its own worker busy.
+const FATAL_ON_A_WORKER: &str = r#"const started = new Atomic<bool>(false);
+const printed = new Atomic<bool>(false);
+
+async function fail(n: number): Promise<void> {
+  started.store(true);
+  while (!printed.load()) {}
+  const xs = new Array<number>(n).fill(0);
+  console.log(xs.length);
+}
+
+async function main() {
+  const zero = Math.min(Date.now(), 0);
+  const task = spawn(fail(zero + 2 ** 48 + 8));
+  const end = Date.now() + 20_000;
+  while (!started.load() && Date.now() < end) {}
+  console.log("before");
+  await yieldNow();
+  printed.store(true);
+  while (Date.now() < end) {}
+  await task;
+}
+"#;
+
+/// A fatal error on a worker that never wrote stdout still writes what another thread printed
+/// (on Windows `ExitProcess` runs the exit's flush only on a thread it was set up for).
+#[test]
+fn a_fatal_error_on_a_worker_that_printed_nothing_writes_the_output() {
+    let dir = test_dir::TestDir::new();
+    let exe = build(dir.path(), "stdout_fatal", FATAL_ON_A_WORKER);
+    for run in 0..10 {
+        let start = std::time::Instant::now();
+        let out = command(&exe).env("VELT_THREADS", "2").output().unwrap();
+        let took = start.elapsed();
+        assert_eq!(out.status.code(), Some(101), "run {run}: {}", out.status);
+        assert!(
+            took < Duration::from_secs(15),
+            "run {run}: `main` ran the task itself after {took:?}"
+        );
+        let text = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+        assert_eq!(text, "before\n", "run {run}");
+    }
+}
+
+/// Eight tasks print without end while `main` prints `MARK` and exits: the exit's flush writes
+/// what was published, then `MARK`, and no other thread writes after it. Before, the workers went
+/// on writing whole blocks while `exit` ran, and the end of the process cut the last of those
+/// writes at a page (a torn last line, about one exit in 25 on Linux).
+const EXIT_UNDER_LOAD: &str = r#"async function printer(id: i64): Promise<void> {
+  const pad = "x".repeat(120);
+  for (let line = 0; ; line++) {
+    const n = (id * 7 + line * 13) % 120;
+    console.log(`t=${id}`, `l=${line}`, pad.slice(0, n), n);
+    if (line % 100 == 99) {
+      await yieldNow();
+    }
+  }
+}
+
+async function main() {
+  const tasks: Promise<void>[] = [];
+  for (let i = 0; i < 8; i++) {
+    tasks.push(spawn(printer(i)));
+  }
+  await sleep(100);
+  console.log("MARK");
+  process.exit(3);
+}
+"#;
+
+/// An exit while other tasks print: `MARK` is the file's last line, whole, after whole lines in
+/// order per task, as in Node, where nothing prints after `process.exit`. Ten exits, stdout to a
+/// file, as the tear showed there.
+#[test]
+fn an_exit_while_tasks_print_is_the_last_output() {
+    let dir = test_dir::TestDir::new();
+    let exe = build(dir.path(), "stdout_exit", EXIT_UNDER_LOAD);
+    let file = dir.path().join("out.txt");
+    for run in 0..10 {
+        let out = command(&exe)
+            .env("VELT_THREADS", "8")
+            .stdout(std::fs::File::create(&file).unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(3), "run {run}: {}", out.status);
+        let text = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).replace("\r\n", "\n");
+        let (before, last) = text
+            .strip_suffix("MARK\n")
+            .map(|b| (b, "MARK"))
+            .unwrap_or_else(|| (&text, text.lines().last().unwrap_or("")));
+        assert_eq!(
+            last, "MARK",
+            "run {run}: output after the exit's MARK (or none): {last:?}"
+        );
+        let mut next = [0usize; 8];
+        for line in before.lines() {
+            let (id, no) = parse_stress_line(line);
+            assert_eq!(no, next[id], "run {run}: task {id} lines out of order");
+            next[id] += 1;
         }
     }
 }

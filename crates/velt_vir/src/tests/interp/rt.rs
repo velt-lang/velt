@@ -122,6 +122,33 @@ impl Interp<'_> {
         self.write_bytes(out + 16, &(bytes.len().max(1) as u64).to_le_bytes());
     }
 
+    /// A call of std's stdout hooks (std/lang/hooks/stdout.velt), which the interpreter does
+    /// itself instead of running std's writer (its buffers and OS calls): the writers print to
+    /// the interpreter's streams, the flushes have nothing to do. `None` for any other function.
+    pub(super) fn stdout_hook(&mut self, symbol: &str, args: &[super::V]) -> Option<super::V> {
+        let name = symbol.strip_prefix("_V3stdP4langP5hooksP6stdoutN")?;
+        let name = name.trim_start_matches(|c: char| c.is_ascii_digit());
+        match name {
+            "writeStr" => {
+                let s = self.str_text(args[1].s());
+                self.out(args[0].s(), &s);
+            }
+            "writeBool" => {
+                let v = if args[1].s() & 1 == 1 {
+                    "true"
+                } else {
+                    "false"
+                };
+                self.out(args[0].s(), v);
+            }
+            "writeByte" => self.out(args[0].s(), &((args[1].s() as u8) as char).to_string()),
+            "flushOutput" | "publishOutput" | "flushIdle" | "initOutput" | "registerExitFlush"
+            | "flushForExit" => {}
+            _ => return None,
+        }
+        Some(super::V::S(0))
+    }
+
     fn out(&mut self, stream: u64, s: &str) {
         match stream {
             1 => self.stdout.push_str(s),
@@ -161,12 +188,13 @@ impl Interp<'_> {
                 }
                 self.write_bytes(a[0], &[0; 24]);
             }
-            "velt_rt_str_cmp" => {
-                // Code-unit order, as the runtime's (#377 phase 2b).
+            "velt_test_str_cmp" => {
+                // Code-unit order, as std's `strCompare` (#377 phase 2b).
                 let (x, y) = (self.str_text(a[0]), self.str_text(a[1]));
                 return Ok(x.encode_utf16().cmp(y.encode_utf16()) as i32 as u32 as u64);
             }
-            "velt_rt_write_str" => {
+            // The writers of hand-built programs (builder.rs `stream_writers`).
+            "velt_test_write_str" => {
                 let s = self.str_text(a[1]);
                 self.out(a[0], &s);
             }
@@ -178,9 +206,8 @@ impl Interp<'_> {
                 let n = inspect_num(f64::from_bits(a[1]));
                 self.out(a[0], &format!("{n}{}", a[2] as u8 as char))
             }
-            "velt_rt_write_bool" => self.out(a[0], if a[1] & 1 == 1 { "true" } else { "false" }),
-            "velt_rt_write_byte" => self.out(a[0], &((a[1] as u8) as char).to_string()),
-            "velt_rt_flush" => {}
+            "velt_test_write_bool" => self.out(a[0], if a[1] & 1 == 1 { "true" } else { "false" }),
+            "velt_test_write_byte" => self.out(a[0], &((a[1] as u8) as char).to_string()),
             "velt_rt_panic" => {
                 let msg = self.str_text(a[0]);
                 self.stderr.push_str(&format!("panic: {msg}\n"));

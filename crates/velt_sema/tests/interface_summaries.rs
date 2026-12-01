@@ -340,9 +340,14 @@ fn calling_a_generators_throw_changes_the_flags() {
              function main() {{ f(); }}"
         )
     };
-    // Both print what they catch, so both reach the same std (`console.log`'s line breaking).
-    let before = program("try { it.next(); } catch (e) { console.log(e); }");
-    let after = program("try { it.throw(new Error(\"x\")); } catch (e) { console.log(e); }");
+    // Both print what they catch, so both reach the same std (`console.log`'s line breaking),
+    // and both put an `Error` into an `any`, which may make a view (std's table of views).
+    let before = program(
+        "const err: any = new Error(\"x\"); try { it.next(); } catch (e) { console.log(e, err); }",
+    );
+    let after = program(
+        "const err: any = new Error(\"x\"); try { it.throw(err); } catch (e) { console.log(e); }",
+    );
     assert_eq!(changes(&before, &after), vec![Change::Fact("flags")]);
 }
 

@@ -92,6 +92,14 @@ macro_rules! with_string_hooks {
             str_hash => lang_hooks_str_key, "strHash", sig((&string) -> u64), lowered,
                 replaces("velt_rt_str_hash"), bench("map_get_utf8");
 
+            // velt/lang/hooks/str_order: the order of strings (#2196), which lowering calls for a
+            // comparison (`StrOrder`) and the prelude's `compareTo` by role.
+            /// `a < b` and the other orderings of strings, `compareTo`: -1, 0 or 1 in UTF-16
+            /// code-unit order.
+            str_compare => lang_hooks_str_order, "strCompare", sig((&string, &string) -> i32),
+                lowered, constructs(StrOrder), replaces("velt_rt_str_cmp"), bench("string_order"),
+                prebuilt;
+
             // velt/lang/bytes/range_text: a byte range as a string (#2196), which the prelude's
             // `utf8Slice` calls by role, so a program loads the decoder only when live code calls it.
             /// `b.utf8Slice(start, end)` with its positions clamped (`from <= to <= b.length`).

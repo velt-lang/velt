@@ -206,8 +206,8 @@ fn a_program_with_every_construct_keeps_them_all() {
                m.set(k, 1); const t = Date.now(); const q = performance.now(); const p = 2.5 ** q; const n: i64 = 7 ** 1; \
                const u: u32 = 7; const xs = [\"a\"]; const a: any = \"s\"; \
                const mu = new Mutex<i64>(1); const g = mu.with((v) => v + 1); \
-               const c = \"é\".charCodeAt(0); const un: number | string = c > 0 ? 1 : \"a\"; const same = un == un; \
-               console.log(`n=${n}`, String(u), xs[n - 7], m.has(k), p, t, a == \"t\", g, c, same); }";
+               const c = \"é\".charCodeAt(0); const un: number | string = c > 0 ? 1 : \"a\"; const same = un == un; const ord = xs[0] < \"b\"; \
+               console.log(`n=${n}`, String(u), xs[n - 7], m.has(k), p, t, a == \"t\", g, c, same, ord); }";
     let (present, _) = live(src);
     for c in [
         TextInt,
@@ -223,6 +223,7 @@ fn a_program_with_every_construct_keeps_them_all() {
         Construct::CharCode,
         Construct::DynamicNumber,
         Construct::DeepEq,
+        Construct::StrOrder,
     ] {
         assert!(
             present & c.bit() != 0,
@@ -420,5 +421,31 @@ fn each_intrinsic_that_starts_a_transfer_demands_the_transfer_map() {
             w.constructs & Construct::Transfer.bit() != 0,
             "{i:?} starts a transfer but the walk does not mark `Construct::Transfer`"
         );
+    }
+}
+
+/// A conversion of an `any` in the program's own code, or an object put into one, may make a
+/// view: sema demands std's table of views (`Construct::View`). A program that puts only
+/// scalars into an `any` and converts it only to scalars makes none, and checks none of it.
+#[test]
+fn a_conversion_of_an_any_demands_the_table_of_views() {
+    for src in [
+        "type P = { x: number };\nfunction main() { const a: any = JSON.parse(\"{}\"); \
+         const p = a as P; console.log(p.x); }",
+        "function main() { const a: any = [\"a\"]; const xs = a as string[]; \
+         console.log(xs.length); }",
+        "class K { xs: string[] = []; }\nfunction main() { const a: any = new K(); \
+         a.xs = [\"b\"]; console.log(a.xs); }",
+    ] {
+        let (present, _) = live(src);
+        assert_ne!(present & Construct::View.bit(), 0, "{src}: {present:#b}");
+    }
+    for src in [
+        "function main() { const a: any = 1; console.log(a == 2); }",
+        "function main() { const a: any = 1; const n = a as number; const s = a as string; \
+         console.log(n, s); }",
+    ] {
+        let (present, _) = live(src);
+        assert_eq!(present & Construct::View.bit(), 0, "{src}: {present:#b}");
     }
 }

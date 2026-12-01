@@ -1,6 +1,7 @@
 // velt/lang/hooks (internal): the compiler's hooks for a string's `==` and its hash as a `Map` or
 // `Set` key (std-layout.md §10b), which lowering calls for every string comparison and key
-// (`velt_vir` `lower/ops.rs` `str_eq`, `lower/glue/eq.rs` `hash_value`).
+// (`velt_vir` `lower/ops.rs` `str_eq`, `lower/glue/eq.rs` `hash_value`). Its order is
+// str_order.velt's.
 //
 // Both stay calls in the optimizer (`@noInline`), which knows them by name: a repeated `Map` probe
 // reuses the first one's hash, and a call of either reads only the strings it is handed

@@ -46,16 +46,32 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// since a proxy of a function is callable (#3978): the proxy's apply slot, its `call` / `apply`
 /// / `bind` keys and the walk to the `apply` trap or the target (velt/lang/proxy/calls, about
 /// 3,100 lines), which a program with a proxy can reach whenever it calls a value held as `any`
-/// (the proxy's own member calls do). A real need can raise the budget; a new dependency of
-/// `Proxy` on the array algorithms or on `sort` can't get past it.
-const READ_BUDGET: usize = 60_500;
+/// (the proxy's own member calls do). 68,794 on Windows since std writes stdout and stderr
+/// (#2196): the writer moved from the runtime into the program (std/lang/hooks/out_native,
+/// stdout_buffer, stdout_block and the OS's file, out_win32 there, about 9,200 lines there and
+/// fewer elsewhere), and a number's text goes to it inlined. About 68,000 there since an `any` table's
+/// format entry is made only where something formats a dynamic value (velt_vir
+/// `glue/demand.rs`): the program formats none, so it has no format glue for what its `any`
+/// values hold. About 1,800 more since the table of live views is std's (#2196):
+/// std/lang/hooks/views' `viewPut` and `viewRemove`, which the runtime held before. A real need
+/// can raise the budget; a new dependency of `Proxy` on the array algorithms or on `sort` can't
+/// get past it, nor can the executor (about 180,000 lines), which a program that runs no task
+/// never reaches.
+const READ_BUDGET: usize = 71_488;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
-    let lines = release_ir(READ).lines().count();
+    let ir = release_ir(READ);
+    let lines = ir.lines().count();
     assert!(
         lines <= READ_BUDGET,
         "one `new Proxy` is {lines} lines of release IR, over its budget of {READ_BUDGET}"
+    );
+    // Nothing formats a dynamic value: no quoting of a string inside a container
+    // (std/lang/hooks/inspect_quote, about 2,100 lines), which only format glue reaches.
+    assert!(
+        !ir.contains("inspect__quote"),
+        "the quoting of strings in containers for a program that prints a number"
     );
 }
 
@@ -72,7 +88,11 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// ([`one_proxy_stays_within_its_budget`]). About 1,000 more since the layout is kept between
 /// values (#3986: `Layout.reuse` and `release`, inspect_layout_cache's `giveLayout` and
 /// `firstSlot`, in place of the constructor), which saves its allocations for every value printed.
-const PRINTS_ANY_BUDGET: usize = 46_000;
+/// About 7,400 more on Windows since std writes stdout and stderr (#2196): the writer, as for
+/// `READ`. There, about 52,400 lines before strings inside containers were quoted by std (#2196) and
+/// 55,000 since: the value may hold strings, and std/lang/hooks/inspect_quote (about 2,100 lines)
+/// and `inspectStr`'s plain-ASCII path inlined into the format glue are prebuilt the same way.
+const PRINTS_ANY_BUDGET: usize = 56_068;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {

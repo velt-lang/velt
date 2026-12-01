@@ -7,6 +7,8 @@
 // Comparable, and classes and structs can declare `implements Comparable<X>`. Floats order NaN
 // after every other value (and equal to itself), the total order `sort()` uses.
 
+import { hookCall } from "velt/lang/intrinsics";
+
 /**
  * A type with an order: `T extends Comparable<T>` lets generic code use `<`, `<=`, `>` and `>=`,
  * which call `compareTo`. Every number type, `string` and `bool` implement it; an `extend`
@@ -149,8 +151,9 @@ extend string {
    * (not locale-aware; see `localeCompare`).
    */
   compareTo(other: string): i64 {
-    // One comparison: the runtime's gives -1, 0 or 1 (`<` is it against 0).
-    return velt_rt_str_cmp(this, other) as i64;
+    // One comparison: std's gives -1, 0 or 1 (`<` is it against 0).
+    const order: i32 = hookCall("str_compare", this, other);
+    return order as i64;
   }
 }
 
@@ -160,6 +163,3 @@ extend bool {
     return this == other ? 0 : this ? 1 : -1;
   }
 }
-
-// The order of two strings by UTF-16 code units: -1, 0 or 1 (what `<` on strings calls).
-declare function velt_rt_str_cmp(a: string, b: string): i32;

@@ -21,9 +21,13 @@
 //! dispatch on an `I<A>` fills the tables of every `I<B>`, which is more than needed but never
 //! less (an adapter to `I<B>` has tables of its own, and its glue dispatches on the interface
 //! value it wraps). Left as they were:
-//! - `any` tables (the implementation of the `any` interface): the runtime reads their share,
-//!   transfer and drop entries (`velt_rt::fn_props`), and `any` values reach every operation
-//!   through dynamic code;
+//! - `any` tables (the implementation of the `any` interface), but for their format entry: the
+//!   runtime reads their share, transfer and drop entries (`velt_rt::fn_props`), and `any`
+//!   values reach every operation through dynamic code. Formatting one is the dispatch above on
+//!   `any`, `unknown`, `object` or `Function` (they share the tables), so a program that never
+//!   formats a dynamic value (one that only reads a proxy, say) compiles no format glue for what
+//!   an `any` holds, nor the quoting of a string in a container it reaches. A copy of an `any`
+//!   table (`VtableKey::ClosureAny`) waits for the entry with it;
 //! - drop entries, which every interface value needs;
 //! - generic closures' tables (`VtableKey::Closure`), few and small;
 //! - every table of a `velt dev` version (`GlueSlots::keep_all`): a value made by one version
@@ -68,7 +72,7 @@ impl Cx<'_> {
     pub(super) fn iface_glue_now(&self, index: u32, slot: i128) -> bool {
         let iface = self.hir.impls[index as usize].iface;
         self.glue_slots.keep_all
-            || self.is_any_impl(index)
+            || (self.is_any_impl(index) && slot != SLOT_FORMAT)
             || self.glue_slots.iface.demanded.contains(&(slot, iface))
     }
 
@@ -110,7 +114,17 @@ impl FnLower<'_, '_> {
     /// The function being built dispatches `slot` (one of [`ON_DEMAND`]) on a value of type `ty`
     /// through its table: an interface type's tables need that entry (module docs).
     pub(in crate::lower) fn note_dyn_glue(&mut self, slot: i128, ty: TyId) {
-        if let TyKind::Dyn(iface, _) = self.cx.kind(ty) {
+        if self.cx.is_dynamic(ty) {
+            // `any`, `unknown`, `object` and `Function` values hold `any` tables (module docs).
+            let any = self
+                .cx
+                .hir
+                .any_impl
+                .map(|i| self.cx.hir.impls[i as usize].iface);
+            if let Some(any) = any {
+                self.cx.demand_iface_glue(slot, any);
+            }
+        } else if let TyKind::Dyn(iface, _) = self.cx.kind(ty) {
             self.cx.demand_iface_glue(slot, iface);
         }
     }

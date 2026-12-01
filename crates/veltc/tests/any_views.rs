@@ -29,12 +29,6 @@ fn calls(vir: &str, name: &str) -> bool {
         .any(|l| !l.starts_with("fn#") && l.contains("call fn#") && l.contains(name))
 }
 
-/// Does a call in `vir` reach the runtime function `name`?
-fn calls_rt(vir: &str, name: &str) -> bool {
-    vir.lines()
-        .any(|l| l.contains("call extern#") && l.contains(name))
-}
-
 const CONVERSION: &str = "
 type Item = { name: string; price: number };
 
@@ -63,11 +57,12 @@ fn a_program_with_proxies_makes_views() {
         "no view test where a typed proxy goes into an `any`"
     );
     assert!(
-        calls_rt(&vir, "velt_rt_view_get") && calls_rt(&vir, "velt_rt_view_put"),
+        calls(&vir, velt_common::std_hook_name!(view_get))
+            && calls(&vir, velt_common::std_hook_name!(view_put)),
         "no lookup in the table of views where a view is made"
     );
     assert!(
-        calls_rt(&vir, "velt_rt_view_remove"),
+        calls(&vir, velt_common::std_hook_name!(view_remove)),
         "no removal from the table of views where a proxy is dropped"
     );
 }
@@ -84,7 +79,8 @@ fn a_program_without_proxies_has_no_views() {
         "a view test in a program without proxies"
     );
     assert!(
-        !vir.contains("velt_rt_view_"),
+        !calls(&vir, velt_common::std_hook_name!(view_get))
+            && !calls(&vir, velt_common::std_hook_name!(view_remove)),
         "the table of views in a program without proxies"
     );
 }

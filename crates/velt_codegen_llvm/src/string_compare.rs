@@ -1,7 +1,8 @@
-//! `velt_rt_str_cmp` against a one-byte string literal (`c >= "0"`, `"a" <= c`) without a call.
+//! std's `strCompare` (the order of strings) against a one-byte string literal (`c >= "0"`,
+//! `"a" <= c`) without a call.
 //!
-//! Tokenizers and parsers compare single characters with literals, and each comparison was a
-//! runtime call. When one operand of the call is, in the VIR, the address of a local built once
+//! Tokenizers and parsers compare single characters with literals, and each comparison would be
+//! a call. When one operand of the call is, in the VIR, the address of a local built once
 //! as a static one-byte ASCII literal (`{ &bytes, 1 << 32 | 1, 0 }`, rt_abi.md "Strings"), the call
 //! goes to an inline helper instead: the other string's first byte decides (a one-byte string is
 //! ASCII, so its byte is its UTF-16 code unit, and the lead byte of a longer UTF-8 sequence is
@@ -18,8 +19,19 @@ use crate::strings::view;
 /// `w1` of a static one-byte ASCII string: one code unit, one byte.
 const ONE_BYTE_ASCII_W1: i128 = (1 << 32) | 1;
 
-/// The helper to call instead of `velt_rt_str_cmp(args)` in `function`, with its definition,
-/// when one argument is a one-byte literal.
+/// The mangled symbol of std's `strCompare` (`velt_vir::math::STR_COMPARE`).
+fn compare_symbol() -> &'static str {
+    static SYMBOL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SYMBOL.get_or_init(|| velt_vir::mangle::mangle(velt_vir::math::STR_COMPARE))
+}
+
+/// Is `symbol` std's `strCompare`, or its entry point in the prebuilt object of its module?
+fn is_compare(symbol: &str) -> bool {
+    symbol == velt_vir::math::STR_COMPARE_ENTRY || symbol == compare_symbol()
+}
+
+/// The helper to call instead of std's `strCompare(args)` (the function `symbol`) in `function`,
+/// with its definition, when one argument is a one-byte literal.
 pub(crate) fn literal_compare(
     function: &Function,
     symbol: &str,
@@ -27,7 +39,7 @@ pub(crate) fn literal_compare(
     ret: Ty,
     args: &[Operand],
 ) -> Option<(&'static str, String)> {
-    if symbol != "velt_rt_str_cmp" || params != [Ty::Ptr, Ty::Ptr] || ret != Ty::I32 {
+    if !is_compare(symbol) || params != [Ty::Ptr, Ty::Ptr] || ret != Ty::I32 {
         return None;
     }
     if is_one_byte_literal(function, &args[1]) {
@@ -152,7 +164,7 @@ mod tests {
     use super::*;
     use velt_vir::vir::{BasicBlock, Linkage, LocalDecl, StaticId};
 
-    /// `f(s)`: `z = { &static, w1, w2 }; p = &z; velt_rt_str_cmp(s, p)` (or `(p, s)`).
+    /// `f(s)`: `z = { &static, w1, w2 }; p = &z; strCompare(s, p)` (or `(p, s)`).
     fn function(w1: i128, w2: i128, literal_first: bool) -> (Function, Vec<Operand>) {
         let local = |ty| LocalDecl::new(ty, None);
         let (s, z, p) = (Local(0), Local(1), Local(2));
@@ -190,10 +202,16 @@ mod tests {
         (f, args)
     }
 
+    /// The helper for a call of `strCompare`, the same for one of its entry in the object.
     fn pick(w1: i128, w2: i128, literal_first: bool) -> Option<&'static str> {
         let (f, args) = function(w1, w2, literal_first);
-        literal_compare(&f, "velt_rt_str_cmp", &[Ty::Ptr, Ty::Ptr], Ty::I32, &args)
-            .map(|(name, _)| name)
+        let of = |symbol: &str| {
+            literal_compare(&f, symbol, &[Ty::Ptr, Ty::Ptr], Ty::I32, &args).map(|(name, _)| name)
+        };
+        let entry = of(velt_vir::math::STR_COMPARE_ENTRY);
+        assert_eq!(of(compare_symbol()), entry);
+        assert_eq!(of("velt_hook_str_compar"), None);
+        entry
     }
 
     #[test]
@@ -203,7 +221,7 @@ mod tests {
             Some("@velt.str_cmp_byte")
         );
         assert_eq!(pick(ONE_BYTE_ASCII_W1, 0, true), Some("@velt.str_byte_cmp"));
-        // Two bytes, a non-ASCII byte count, a heap or inline form: the runtime.
+        // Two bytes, a non-ASCII byte count, a heap or inline form: std's function.
         assert_eq!(pick((2 << 32) | 2, 0, false), None);
         assert_eq!(pick((1 << 32) | 2, 0, false), None);
         assert_eq!(pick(ONE_BYTE_ASCII_W1, 16, false), None);
@@ -217,7 +235,7 @@ mod tests {
             Operand::Copy(Place::local(Local(0))),
         ];
         let sig = [Ty::Ptr, Ty::Ptr];
-        assert!(literal_compare(&f, "velt_rt_str_cmp", &sig, Ty::I32, &args).is_none());
+        assert!(literal_compare(&f, compare_symbol(), &sig, Ty::I32, &args).is_none());
     }
 
     #[test]
@@ -225,12 +243,12 @@ mod tests {
         let (_, args) = function(ONE_BYTE_ASCII_W1, 0, true);
         let (f, _) = function(ONE_BYTE_ASCII_W1, 0, true);
         let (_, def) =
-            literal_compare(&f, "velt_rt_str_cmp", &[Ty::Ptr, Ty::Ptr], Ty::I32, &args).unwrap();
+            literal_compare(&f, compare_symbol(), &[Ty::Ptr, Ty::Ptr], Ty::I32, &args).unwrap();
         assert!(def.contains("@velt.str_byte_cmp(ptr %l, ptr %s)"), "{def}");
         assert!(def.contains("%neg = sub i32 0, %r"), "{def}");
         let (_, def) = literal_compare(
             &function(ONE_BYTE_ASCII_W1, 0, false).0,
-            "velt_rt_str_cmp",
+            compare_symbol(),
             &[Ty::Ptr, Ty::Ptr],
             Ty::I32,
             &function(ONE_BYTE_ASCII_W1, 0, false).1,
@@ -243,6 +261,6 @@ mod tests {
             def.contains("%x.at = select i1 %empty, ptr %l.data, ptr %s.data"),
             "{def}"
         );
-        assert!(!def.contains("velt_rt_str_cmp"), "{def}");
+        assert!(!def.contains(compare_symbol()), "{def}");
     }
 }

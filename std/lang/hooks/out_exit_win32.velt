@@ -1,0 +1,20 @@
+// velt/lang/hooks (internal): whether the process is ending, for standard output's writer on
+// Windows (out_win32.velt). Apart from the writer's other C calls: no header declares ntdll's
+// `RtlDllShutdownInProgress`, and those are checked against theirs (`velt native headers --std`).
+
+import { noInline } from "velt/lang/intrinsics";
+
+declare c("c") function RtlDllShutdownInProgress$out(): u8;
+
+/**
+ * Whether the callback running now is the process's end (`ExitProcess`, which ends every other
+ * thread first, wherever it was, so a lock one held stays held), which writes the last output with
+ * a bounded wait, rather than a thread's (`ExitThread`), which publishes its buffer as on POSIX:
+ * the loader's flag, which the runtime reads for the same reason (velt_rt `debug_alloc.rs`).
+ * Out of line: the call stays the writer's (veltc `outside.rs`), however its callers are inlined.
+ */
+@noInline
+export function endIsExit(): bool {
+  // SAFETY: a plain query of the loader's state.
+  return unsafe { RtlDllShutdownInProgress$out() } !== 0;
+}

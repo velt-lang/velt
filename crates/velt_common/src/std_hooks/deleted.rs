@@ -35,6 +35,8 @@ pub const DELETED: &[&str] = &[
     // std/lang/hooks/str_key.velt).
     "velt_rt_str_eq",
     "velt_rt_str_hash",
+    // #2196: a string's order (the `str_compare` hook, std/lang/hooks/str_order.velt).
+    "velt_rt_str_cmp",
     // #2196: `Number(s)` of a string held as `any` (the `str_to_number` hook,
     // std/lang/hooks/string_number.velt), and deep equality's cycle guard (the `deep_eq_enter` and
     // `deep_eq_leave` hooks, std/lang/hooks/deep_eq.velt).
@@ -224,4 +226,16 @@ pub const DELETED: &[&str] = &[
     "velt_rt_process_chdir",
     "velt_rt_memory_rss",
     "velt_rt_memory_heap",
+    // #2196: a string and an object key quoted as Node's `util.inspect` writes them inside a
+    // container (std/lang/hooks/inspect.velt `inspectStr`, `inspectKey`).
+    "velt_rt_strbuf_push_inspect_str",
+    "velt_rt_strbuf_push_inspect_key",
+    // #2196: the table of live views of objects and arrays (std/lang/hooks/views.velt).
+    "velt_rt_view_get",
+    "velt_rt_view_put",
+    "velt_rt_view_remove",
+    "velt_rt_array_view_get",
+    "velt_rt_array_view_put",
+    "velt_rt_array_view_remove",
+    "velt_rt_array_view_cold",
 ];

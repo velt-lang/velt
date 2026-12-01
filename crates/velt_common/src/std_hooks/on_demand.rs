@@ -56,6 +56,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // `console.log`'s line breaking (#3508), where a value that isn't scalar is printed.
     "std/lang/hooks/inspect_layout",
     "std/lang/hooks/inspect_layout_text",
+    // A string quoted inside a container, by role from inspect.velt (prebuilt).
+    "std/lang/hooks/inspect_quote",
     "std/lang/hooks/pow",
     "std/lang/hooks/pow_int",
     "std/lang/hooks/prebuilt_probe",
@@ -67,11 +69,18 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // Deep equality's cycle guard (#2196): `==` on what may be an aggregate
     // (`Construct::DeepEq`), and `deepEqual` / `toEqual` through std's generated code by role.
     "std/lang/hooks/deep_eq",
+    // The order of strings (#2196): an ordering of what may be strings (`Construct::StrOrder`), and
+    // the prelude's `compareTo` by role.
+    "std/lang/hooks/str_order",
     // A `number` stored into an integer array's element (#3182), demanded where sema finds one.
     "std/lang/hooks/int_store",
     "std/lang/hooks/number_shortest",
+    // std's writer on a native target (#2196), which std/lang/hooks/out_hooked.velt calls by role.
+    "std/lang/hooks/out_native",
     // The blocks of module state (#2196 9c): a native program with module state.
     "std/lang/hooks/module_blocks",
+    // The off-task hub of shared promises (#2196 J): a native program with a promise in live code.
+    "std/lang/hooks/share_off",
     // The weak core (#3145), demanded by a weak collection's intrinsic (`Construct::Weak`).
     "std/lang/hooks/weak",
     // The table of function properties (#2196), demanded by a write through `any`
@@ -84,6 +93,9 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The transfer map (#3584), demanded by a construct that can start a transfer
     // (`Construct::Transfer`).
     "std/lang/hooks/transfer",
+    // The table of live views (#2196), demanded by a construct that may make a view
+    // (`Construct::View`).
+    "std/lang/hooks/views",
     // The count of held `Mutex`es (#3467), demanded by a `with` in a `velt dev` build
     // (`Construct::MutexHeld`); the executor's module lock imports it too.
     "std/lang/hooks/mutex_held",

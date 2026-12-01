@@ -1,0 +1,184 @@
+// velt/lang/hooks (internal): the live view of each object and array (#1485, #2196; rt_abi.md
+// "Views"; velt_vir lower/any_view.rs, record_view.rs, array_view.rs). An object has at most
+// one live view at a time, so a view's identity is its pointer: a conversion asks the table
+// first and fills it when it makes a view, and the view's drop empties its entry. The table
+// holds no reference to either: the view holds the object, so an entry lives exactly as long as
+// its view and an address is never reused while it is in the table.
+//
+// One table for the process, behind a lock: a task moves between worker threads at an `await`,
+// so a view made on one thread may be converted again, or dropped, on another. Two address maps
+// (fn_props_map.velt), each a static atomic's word: an object's view by the object's data
+// pointer (a record view's key has bit 0 set, which no typed proxy's can), and an array's views
+// by the array's data pointer, each a block holding a map of that array's views by the number
+// lowering gives the view type, plus one (keys are never 0). A map's blocks go when it empties,
+// so a program whose views are all dropped holds nothing here. The removals are calls, never
+// inlined: a view's drop glue sits in the hot code of every value that may be one (a typed
+// proxy's drop tests whether it is a view), which their code would make larger and slower.
+
+import {
+  addressAtomicCas,
+  addressAtomicLoad,
+  addressAtomicStore,
+  atomicAddress,
+  atomicSpinHint,
+  inline,
+  noInline,
+} from "velt/lang/intrinsics";
+import { cold } from "velt/lang/intrinsics/decorators";
+import { mapGet, mapRemove, mapSet } from "./fn_props_map";
+import { alloc, free } from "./fn_props_mem";
+import { ld } from "./weak_mem";
+import * as os from "#views-os";
+
+/** The table's lock: 0 free, 1 held. */
+const LOCK = new Atomic<u32>(0);
+/** The map of object views by object (0: empty). */
+const OBJECTS = new Atomic<u64>(0);
+/** The map of each array's views by array (0: empty). */
+const ARRAYS = new Atomic<u64>(0);
+/** Changed by `viewCold`'s compare-and-swap, which keeps its call: nothing else uses it. */
+const COLD = new Atomic<u32>(0);
+
+/**
+ * Takes the table's lock. It is held for a lookup or a change of one entry, so a thread that
+ * finds it held spins a while, then gives its core away until it is free (`#views-os`: the C
+ * library's `sched_yield` or `SwitchToThread`; nothing on a JS host, which has one thread and no
+ * C library, and so never finds it held).
+ */
+@inline("always")
+function lock(): void {
+  const a = atomicAddress(LOCK);
+  // SAFETY: the lock's word, changed only atomically.
+  if (unsafe { addressAtomicCas<u32>(a, 0, 1, "acquire", "relaxed") } !== 0) {
+    lockSlow(a);
+  }
+}
+
+@noInline
+function lockSlow(a: usize): void {
+  let spins: u32 = 0;
+  while (true) {
+    // SAFETY: as `lock`; a read first, so waiters don't take the line from the holder.
+    const free = unsafe { addressAtomicLoad<u32>(a, "relaxed") } === 0;
+    // SAFETY: as `lock`: taken by a compare-and-swap once it reads free.
+    if (free && unsafe { addressAtomicCas<u32>(a, 0, 1, "acquire", "relaxed") } === 0) {
+      return;
+    }
+    if (spins < 100) {
+      spins += 1;
+      atomicSpinHint();
+    } else {
+      os.yieldCore();
+    }
+  }
+}
+
+/** Gives back the table's lock. */
+@inline("always")
+function unlock(): void {
+  // SAFETY: as `lock`.
+  unsafe {
+    addressAtomicStore<u32>(atomicAddress(LOCK), 0, "release");
+  }
+}
+
+/** The live view of the object at `obj`, not counted (the caller retains it), or 0. */
+export function viewGet(obj: usize): usize {
+  lock();
+  const v = mapGet(atomicAddress(OBJECTS), obj);
+  unlock();
+  return v;
+}
+
+/**
+ * `view` (untagged: just made, or a view just copied or transferred) is the live view of the
+ * object at `obj`, unless the object has one already.
+ */
+export function viewPut(obj: usize, view: usize): void {
+  const field = atomicAddress(OBJECTS);
+  lock();
+  if (mapGet(field, obj) === 0) {
+    mapSet(field, obj, view);
+  }
+  unlock();
+}
+
+/** The drop of `view`, a view of the object at `obj`: its entry goes, if it is still the entry. */
+@noInline
+export function viewRemove(obj: usize, view: usize): void {
+  const field = atomicAddress(OBJECTS);
+  lock();
+  if (mapGet(field, obj) === view) {
+    mapRemove(field, obj);
+  }
+  unlock();
+}
+
+/** The live view of type `ty` of the array at `arr`, not counted (the caller retains it), or 0. */
+export function arrayViewGet(arr: usize, ty: u64): usize {
+  lock();
+  const views = mapGet(atomicAddress(ARRAYS), arr);
+  const v = views === 0 ? 0 : mapGet(views, (ty as usize) + 1);
+  unlock();
+  return v;
+}
+
+/**
+ * `view` (a view's box, just made) is the live view of type `ty` of the array at `arr`, unless
+ * the array has one of that type already.
+ */
+export function arrayViewPut(arr: usize, ty: u64, view: usize): void {
+  const field = atomicAddress(ARRAYS);
+  lock();
+  let views = mapGet(field, arr);
+  if (views === 0) {
+    views = alloc(8);
+    mapSet(field, arr, views);
+  }
+  if (mapGet(views, (ty as usize) + 1) === 0) {
+    mapSet(views, (ty as usize) + 1, view);
+  }
+  unlock();
+}
+
+/**
+ * The view of type `ty` of the array at `arr` whose view object (untagged) is `object` is
+ * dropped or stops being a view: its entry goes, if it is still the entry, which is when the
+ * entry's header (`{ data, len, cap }`) holds `object | 1`. Every entry is a live view's box.
+ */
+@noInline
+export function arrayViewRemove(arr: usize, ty: u64, object: usize): void {
+  const field = atomicAddress(ARRAYS);
+  lock();
+  const views = mapGet(field, arr);
+  if (views !== 0) {
+    const key = (ty as usize) + 1;
+    const bx = mapGet(views, key);
+    // An entry is the box of a live view (its drop removes it first), whose header starts with
+    // the tagged view object.
+    if (bx !== 0 && ld(bx) === (object | 1)) {
+      mapRemove(views, key);
+      if (ld(views) === 0) {
+        mapRemove(field, arr);
+        free(views);
+      }
+    }
+  }
+  unlock();
+}
+
+/**
+ * Does nothing a program sees. The test before a versioned loop (velt_vir lower/view_unswitch.rs)
+ * calls it when it finds a view, on the way into the loop's original: it is cold, so the backend
+ * treats the plain array's copy of the loop as the hot one. Its body is a compare-and-swap on a
+ * word of its own: an atomic read-modify-write, which an optimizer keeps (a plain store to a word
+ * nothing reads goes, and with it the function and every call of it).
+ */
+@cold
+@noInline
+export function viewCold(): void {
+  // SAFETY: a word of the module's own, changed only atomically.
+  unsafe {
+    addressAtomicCas<u32>(atomicAddress(COLD), 0, 1, "relaxed", "relaxed");
+  }
+}

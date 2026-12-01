@@ -1,7 +1,9 @@
 //! A C library's thread calling an exported Velt function before anything started the executor
 //! in Velt (#3085): the export's `spawn` must not make that thread worker 0. The task it spawns
-//! runs once `main`'s thread runs the executor. Needs `VELT_ZIG` as tests/c_export.rs does, and
-//! runs on Unix (Windows links a package's DLL, which can't call into the executable).
+//! runs once `main`'s thread runs the executor. A promise shared on such a thread is the off-task
+//! hub's (std/lang/hooks/share_off.velt, #3782, #2196 J): one promise for every holder, on any
+//! thread. Needs `VELT_ZIG` as tests/c_export.rs does, and runs on Unix (Windows links a package's
+//! DLL, which can't call into the executable).
 
 #![cfg(unix)]
 
@@ -94,8 +96,8 @@ async function main() {
 "#;
 
 /// A promise shared on the C library's thread (#3782): the export keeps a promise in two places.
-/// Such a share isn't handed to the executor yet, so it stops the program with a message saying
-/// so: never a crash or a hang, and never a share on whichever task worker 0 runs meanwhile.
+/// No task is that thread's, so the share is the off-task hub's, made there and then: a task
+/// awaits both holders and gets the one result, whatever task worker 0 runs meanwhile.
 const SHARE_LIB: &str = r#"import { Ptr, export as cExport } from "velt/ffi";
 
 declare c("early") function early_run(): i64;
@@ -139,19 +141,19 @@ async function main() {
   console.log("main");
   runEarly();
   await sleep(20);
-  console.log("not reached");
+  console.log("after");
 }
 "#;
 
 /// The C thread shares on its own while `main` goes on and sleeps: whether worker 0 runs a task
-/// or none at that moment, the share is refused.
+/// or none at that moment, the share is the off-task hub's.
 const SHARE_ASLEEP: &str = r#"import { startEarly } from "early";
 
 async function main() {
   console.log("main");
   startEarly();
-  await sleep(5000);
-  console.log("not reached");
+  await sleep(300);
+  console.log("after");
 }
 "#;
 
@@ -159,7 +161,179 @@ async function main() {
 const SHARE_BEFORE: &str = r#"import { runEarly } from "early";
 
 async function main() {
-  console.log(`not reached ${typeof runEarly}`);
+  console.log(`after ${typeof runEarly}`);
+}
+"#;
+
+/// Holders made on the C thread and holders made from them on tasks, awaited by two tasks at once:
+/// one promise (`===` across all of them), whose body runs once, as in Node.
+const MIXED_LIB: &str = r#"import { Ptr, export as cExport } from "velt/ffi";
+
+declare c("early") function early_run(): i64;
+
+async function later(): Promise<i64> {
+  console.log("body ran");
+  await sleep(10);
+  return 7;
+}
+
+async function other(s: Promise<i64>, p: Promise<i64>): Promise<void> {
+  console.log(`other got ${await s}`, s === p);
+}
+
+/** On a task: `q` shared again here, awaited here and by another task at once. */
+async function report(p: Promise<i64>, q: Promise<i64>): Promise<void> {
+  const r = q;
+  console.log("same", p === q, q === r);
+  const pp = p;
+  spawn(other(r, pp));
+  console.log(`spawned got ${await p} ${await q}`);
+}
+
+/** Runs on the C library's thread: `p` and `q` share one promise. */
+@cExport("early_worker")
+function worker(arg: Ptr<void> | null): Ptr<void> | null {
+  const p = later();
+  const q = p;
+  spawn(report(p, q));
+  return arg;
+}
+
+export function runEarly(): i64 {
+  // SAFETY: it starts a thread on `early_worker` and joins it.
+  return unsafe { early_run() };
+}
+"#;
+
+const MIXED_MAIN: &str = r#"import { runEarly } from "early";
+
+async function main() {
+  runEarly();
+  await sleep(50);
+  console.log("main done");
+}
+"#;
+
+/// A promise of an object shared on a C library's thread and awaited by two tasks, which may run
+/// on two workers: each must get an object of its own (the transfer glue of a holder handed to
+/// a task), as both count references to it at once.
+const OBJECT_LIB: &str = r#"import { Ptr, export as cExport } from "velt/ffi";
+
+declare c("early") function early_run(): i64;
+
+class Bag {
+  items: string[] = [String(1) + "x"];
+}
+
+const DONE = new Atomic<i64>(0);
+
+async function make(): Promise<Bag> {
+  await sleep(1);
+  return new Bag();
+}
+
+/** Awaits the shared bag and holds it in arrays many times over. */
+async function hammer(p: Promise<Bag>): Promise<void> {
+  const b = await p;
+  let held = 0;
+  for (let i = 0; i < 200; i++) {
+    const many: Bag[] = [];
+    for (let j = 0; j < 1000; j++) {
+      many.push(b);
+    }
+    held += many.length;
+  }
+  if (held === 200000 && b.items.length === 1) {
+    DONE.add(1);
+  }
+}
+
+/** Runs on the C library's thread: two holders of one promise, each handed to a task. */
+@cExport("early_worker")
+function worker(arg: Ptr<void> | null): Ptr<void> | null {
+  const p = make();
+  const q = p;
+  spawn(hammer(p));
+  spawn(hammer(q));
+  return arg;
+}
+
+export function runEarly(): i64 {
+  // SAFETY: it starts a thread on `early_worker` and joins it.
+  return unsafe { early_run() };
+}
+
+export function done(): i64 {
+  return DONE.load();
+}
+"#;
+
+const OBJECT_MAIN: &str = r#"import { done, runEarly } from "early";
+
+async function main() {
+  for (let i = 0; i < 20; i++) {
+    runEarly();
+  }
+  while (done() < 40) {
+    await sleep(5);
+  }
+  console.log("hammered", done());
+}
+"#;
+
+/// Two C threads share and drop promises at once (the off-task hub's table of originals, under
+/// its lock): every block made is freed.
+const RACE_LIB: &str = r#"import { Ptr, export as cExport } from "velt/ffi";
+
+declare c("early") function early_race(n: i64): i64;
+
+async function one(i: i64): Promise<i64> {
+  return i;
+}
+
+/** Runs on each of the C library's threads at once. */
+@cExport("early_racer")
+function racer(arg: Ptr<void> | null): Ptr<void> | null {
+  for (let i: i64 = 0; i < 300; i++) {
+    const p = one(i);
+    const q = p;
+    const held = [p, q, q];
+    if (held.length !== 3) {
+      console.log("lost");
+    }
+  }
+  return arg;
+}
+
+export function race(): i64 {
+  // SAFETY: it starts two threads on `early_racer` and joins them.
+  return unsafe { early_race(2) };
+}
+"#;
+
+const RACE_MAIN: &str = r#"import { race } from "early";
+
+async function main() {
+  console.log("raced", race());
+}
+"#;
+
+const RACE_HEADER: &str = "#include <stdint.h>\n\nint64_t early_race(int64_t n);\n";
+
+/// `early_race` starts `n` threads on the export `early_racer` and joins them.
+const RACE_SOURCE: &str = r#"#include "early.h"
+#include <pthread.h>
+
+void *early_racer(void *arg);
+
+int64_t early_race(int64_t n) {
+  pthread_t t[8];
+  if (n > 8) n = 8;
+  for (int64_t i = 0; i < n; i++) {
+    if (pthread_create(&t[i], 0, early_racer, 0) != 0) return -1;
+  }
+  for (int64_t i = 0; i < n; i++) pthread_join(t[i], 0);
+  return n;
 }
 "#;
 
@@ -170,6 +344,11 @@ fn project(dir: &Path) -> PathBuf {
 
 /// [`project`] with the library's `lib` and the app's `main`.
 fn project_with(dir: &Path, lib: &str, main: &str) -> PathBuf {
+    project_c(dir, lib, main, HEADER, SOURCE)
+}
+
+/// [`project_with`] with the C library's `header` and `source`.
+fn project_c(dir: &Path, lib: &str, main: &str, header: &str, source: &str) -> PathBuf {
     let pkg = dir.join("early");
     std::fs::create_dir_all(pkg.join("src")).unwrap();
     std::fs::create_dir_all(pkg.join("native")).unwrap();
@@ -179,8 +358,8 @@ fn project_with(dir: &Path, lib: &str, main: &str) -> PathBuf {
     )
     .unwrap();
     std::fs::write(pkg.join("src/lib.velt"), lib).unwrap();
-    std::fs::write(pkg.join("native/early.h"), HEADER).unwrap();
-    std::fs::write(pkg.join("native/early.c"), SOURCE).unwrap();
+    std::fs::write(pkg.join("native/early.h"), header).unwrap();
+    std::fs::write(pkg.join("native/early.c"), source).unwrap();
     let app = dir.join("app");
     std::fs::create_dir_all(app.join("src")).unwrap();
     std::fs::write(
@@ -282,7 +461,7 @@ fn a_spawn_on_a_c_thread_before_the_executor_started_leaves_main_on_worker_0() {
 }
 
 #[test]
-fn a_promise_shared_on_a_c_thread_stops_the_program_with_its_reason() {
+fn a_promise_shared_on_a_c_thread_is_one_promise_for_every_holder() {
     let Some(_zig) = zig_env::zig("build C sources calling exported functions") else {
         return;
     };
@@ -291,25 +470,134 @@ fn a_promise_shared_on_a_c_thread_stops_the_program_with_its_reason() {
     let home = home(dir.path());
     let in_initializer = format!("{SHARE_LIB}\nrunEarly();\n");
     let cases = [
-        ("blocked", SHARE_LIB, SHARE_BLOCKED),
-        ("asleep", SHARE_LIB, SHARE_ASLEEP),
-        ("before", in_initializer.as_str(), SHARE_BEFORE),
+        ("blocked", SHARE_LIB, SHARE_BLOCKED, "after"),
+        ("asleep", SHARE_LIB, SHARE_ASLEEP, "after"),
+        (
+            "before",
+            in_initializer.as_str(),
+            SHARE_BEFORE,
+            "after function",
+        ),
     ];
-    for (name, lib, main) in cases {
+    for (name, lib, main, last) in cases {
         let app = project_with(&dir.path().join(name), lib, main);
         let (code, out) = velt(&app, &home, &["build", "--release"], &[]);
         assert_eq!(code, Some(0), "{name}: {out}");
         for env in [&[][..], &[("VELT_THREADS", "1")][..]] {
             let (code, out) = velt(&app, &home, &["run", "--release"], env);
-            // Stopped by the panic: not killed by the time limit, not a crash. (What `main`
-            // logged before it may still be in its buffer: the panic is another thread's.)
-            assert_eq!(code, Some(101), "{name} {env:?}: {out}");
-            assert!(
-                out.contains("a promise cannot be shared on a C library's own thread yet (#3782)"),
+            assert_eq!(code, Some(0), "{name} {env:?}: {out}");
+            let lines: Vec<&str> = out.lines().collect();
+            assert_eq!(
+                lines.iter().filter(|l| **l == "got 7 7").count(),
+                1,
                 "{name} {env:?}: {out}"
             );
-            assert!(!out.contains("got 7 7"), "{name} {env:?}: {out}");
-            assert!(!out.contains("not reached"), "{name} {env:?}: {out}");
+            assert!(lines.contains(&last), "{name} {env:?}: {out}");
+            if name != "before" {
+                let at = |l: &str| lines.iter().position(|x| *x == l);
+                assert!(at("main") < at("got 7 7"), "{name} {env:?}: {out}");
+                assert!(at("got 7 7") < at(last), "{name} {env:?}: {out}");
+            }
         }
+    }
+}
+
+#[test]
+fn holders_made_on_a_c_thread_and_on_tasks_are_one_promise() {
+    let Some(_zig) = zig_env::zig("build C sources calling exported functions") else {
+        return;
+    };
+    reload_support::build_runtime();
+    let dir = test_dir::TestDir::new();
+    let home = home(dir.path());
+    let app = project_with(&dir.path().join("mixed"), MIXED_LIB, MIXED_MAIN);
+    let (code, out) = velt(&app, &home, &["build"], &[]);
+    assert_eq!(code, Some(0), "{out}");
+    for env in [&[][..], &[("VELT_THREADS", "1")][..]] {
+        let (code, out) = velt(&app, &home, &["run"], env);
+        assert_eq!(code, Some(0), "{env:?}: {out}");
+        let lines: Vec<&str> = out.lines().collect();
+        for l in [
+            "same true true",
+            "spawned got 7 7",
+            "other got 7 true",
+            "main done",
+        ] {
+            assert!(lines.contains(&l), "{l}, {env:?}: {out}");
+        }
+        let runs = lines.iter().filter(|l| **l == "body ran").count();
+        assert_eq!(runs, 1, "{env:?}: {out}");
+    }
+}
+
+#[test]
+fn a_shared_object_promise_awaited_on_two_workers_gives_each_its_own_object() {
+    let Some(_zig) = zig_env::zig("build C sources calling exported functions") else {
+        return;
+    };
+    reload_support::build_runtime();
+    let dir = test_dir::TestDir::new();
+    let home = home(dir.path());
+    let app = project_with(&dir.path().join("object"), OBJECT_LIB, OBJECT_MAIN);
+    for profile in [&["build"][..], &["build", "--release"][..]] {
+        let (code, out) = velt(&app, &home, profile, &[]);
+        assert_eq!(code, Some(0), "{profile:?}: {out}");
+        let run = if profile.len() == 1 {
+            vec!["run"]
+        } else {
+            vec!["run", "--release"]
+        };
+        let env = [("VELT_THREADS", "4"), ("VELT_RT_DEBUG_ALLOC", "1")];
+        for round in 0..5 {
+            let (code, out) = velt(&app, &home, &run, &env);
+            assert_eq!(code, Some(0), "{profile:?} run {round}: {out}");
+            assert!(
+                out.contains("hammered 40"),
+                "{profile:?} run {round}: {out}"
+            );
+            assert!(
+                !out.contains("velt debug-alloc:"),
+                "{profile:?} run {round}: {out}"
+            );
+        }
+    }
+}
+
+/// The block counters of a debug build's run (`VELT_RC_STATS=1`): made, freed.
+fn blocks(out: &str) -> (u64, u64) {
+    let at = out
+        .find("blocks=")
+        .unwrap_or_else(|| panic!("no counters: {out}"));
+    let rest = &out[at + "blocks=".len()..];
+    let end = rest
+        .find(|c: char| !c.is_ascii_digit() && c != '/')
+        .unwrap_or(rest.len());
+    let (made, freed) = rest[..end].split_once('/').unwrap();
+    (made.parse().unwrap(), freed.parse().unwrap())
+}
+
+#[test]
+fn shares_and_drops_on_two_c_threads_at_once_free_every_block() {
+    let Some(_zig) = zig_env::zig("build C sources calling exported functions") else {
+        return;
+    };
+    reload_support::build_runtime();
+    let dir = test_dir::TestDir::new();
+    let home = home(dir.path());
+    let app = project_c(
+        &dir.path().join("race"),
+        RACE_LIB,
+        RACE_MAIN,
+        RACE_HEADER,
+        RACE_SOURCE,
+    );
+    let (code, out) = velt(&app, &home, &["build"], &[]);
+    assert_eq!(code, Some(0), "{out}");
+    for _ in 0..3 {
+        let (code, out) = velt(&app, &home, &["run"], &[("VELT_RC_STATS", "1")]);
+        assert_eq!(code, Some(0), "{out}");
+        assert!(out.contains("raced 2"), "{out}");
+        let (made, freed) = blocks(&out);
+        assert_eq!(made, freed, "{out}");
     }
 }
