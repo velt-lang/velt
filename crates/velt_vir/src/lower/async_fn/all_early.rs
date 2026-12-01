@@ -1,14 +1,27 @@
 //! An inline `Promise.all` (all.rs) while a later element awaits: the children started so far run
-//! on at each resume, and one that ends with an error, or is left by a later element's throw, is a
-//! promise nothing handles yet, as in Node (#4224).
+//! on at each resume, and one that ends with an error, which a later element's throw may leave
+//! too, is a promise nothing handles yet, as in Node (#4224).
 
-use velt_sema::hir::TyId;
+use velt_sema::hir::{self, TyId};
 
 use super::all::Child;
 use crate::lower::cleanup::Awaited;
 use crate::lower::rt::Rt;
 use crate::lower::{cfunc, cint, FnLower, Work};
 use crate::vir::{self, Local, Operand, Place, Rvalue, Ty};
+
+/// What an element's promise is.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Elem {
+    /// An async function's call's: this join's alone, lazy until it is polled.
+    Fresh,
+    /// Another call's, lazy until it is polled or running already, and others may hold it.
+    Call,
+    /// One that runs already: read from a place, or a task's handle.
+    Held,
+    /// A builtin's (a combinator, `sleep`).
+    Builtin,
+}
 
 /// What a poll does with a child it ends with an `Err` (a `Result` slot of type `rv`).
 #[derive(Clone)]
@@ -71,32 +84,20 @@ impl FnLower<'_, '_> {
         self.switch_to(saved);
     }
 
-    /// [`abandon_child`](Self::abandon_child) for a child of promise type `pty` that can reject
-    /// before the array is built: pending, it runs on as a promise nobody holds, whose rejection
-    /// is reported (a finished one fulfilled).
-    pub(super) fn abandon_early(&mut self, c: &Child, done: Local, pty: TyId, slot: TyId) {
-        let Child::Heap(f) = c else {
-            crate::lower::ice("embedded child of a Promise.all that can reject")
-        };
-        let fp = Operand::Copy(Place::local(*f));
-        let (fin, pend, next) = (self.new_block(), self.new_block(), self.new_block());
-        self.branch(Operand::Copy(Place::local(done)), fin, pend);
-        self.switch_to(fin);
-        self.drop_child_result(c, slot, slot);
-        self.goto(next);
-        self.switch_to(pend);
-        let drop = self.unclaimed_drop_fn(pty);
-        self.call_rt(Rt::FutStartRejecting, vec![fp.clone(), drop], None);
-        self.goto(next);
-        self.switch_to(next);
-        self.fut_drop_call(vec![fp]);
-    }
-
-    /// [`abandon_child`](Self::abandon_child) for a child taken as a stored promise, which nothing
-    /// has polled: let go of, as a variable holding it would be.
-    pub(super) fn drop_stored(&mut self, c: &Child) {
-        if let Child::Heap(f) = c {
-            self.fut_drop_call(vec![Operand::Copy(Place::local(*f))]);
+    /// What element `e`'s promise is ([`Elem`]).
+    pub(super) fn elem_kind(&self, e: &hir::Expr) -> Elem {
+        use hir::Intrinsic as I;
+        match &e.kind {
+            hir::ExprKind::Call { callee, args } => match callee {
+                hir::Callee::Intrinsic(I::PromiseWiden) if !args.is_empty() => {
+                    self.elem_kind(&args[0])
+                }
+                hir::Callee::Intrinsic(I::Share | I::Spawn | I::SpawnHandled) => Elem::Held,
+                hir::Callee::Intrinsic(_) => Elem::Builtin,
+                hir::Callee::Def(d, _) if self.cx.is_async_fn(*d) => Elem::Fresh,
+                _ => Elem::Call,
+            },
+            _ => Elem::Held,
         }
     }
 
