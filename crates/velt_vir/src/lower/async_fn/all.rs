@@ -137,6 +137,8 @@ impl FnLower<'_, '_> {
         let word = self.temp(Ty::Bool);
         let raise = start && elems.iter().any(|e| self.first_run_is_a_call(e));
         let mut raised = false;
+        // This poll's copy of the `cx`, for the children's first polls: one for all of them.
+        let mut first_cx: Option<Operand> = None;
         for (e, later_throws) in elems.iter().zip(throws_after) {
             let embed = err.is_none() && (!start || !later_throws);
             let c = self.all_child(e, embed);
@@ -165,7 +167,10 @@ impl FnLower<'_, '_> {
                 );
             }
             if start && call {
-                let cx = self.child_cx();
+                let cx = match &first_cx {
+                    Some(cx) => cx.clone(),
+                    None => first_cx.insert(self.child_cx()).clone(),
+                };
                 // Its first poll; a pad of it drops this child alone, those before (and the
                 // word's raise) are the scope's.
                 let (one, od) = (c.clone(), d);
@@ -206,7 +211,10 @@ impl FnLower<'_, '_> {
         let (cs, ds) = (children.clone(), done.clone());
         let drop_children: Awaited = Rc::new(move |lw| lw.cancel_children(&cs, &ds, elem, slot));
         for (i, _) in waits.iter().enumerate().filter(|w| *w.1) {
-            let cx = self.child_cx();
+            let cx = match &first_cx {
+                Some(cx) => cx.clone(),
+                None => first_cx.insert(self.child_cx()).clone(),
+            };
             let save = locs[i].zip(err).map(|(l, e)| (l, self.result_of(elem, e)));
             self.poll_unless_done(&children[i], done[i], &cx, &drop_children, save);
         }
