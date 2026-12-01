@@ -420,6 +420,11 @@ const ALONE: &[(&str, &str, &str)] = &[
         "2.5\n",
     ),
     (
+        "lang_hooks_out_native",
+        "console.log(text);",
+        "été\n",
+    ),
+    (
         "lang_hooks_process_argv",
         "console.log(args().length);",
         "0\n",
