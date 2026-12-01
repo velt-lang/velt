@@ -1,0 +1,12 @@
+import { argv, removeEnv, setEnv } from "velt/process";
+
+// Changes `VELT_ARGV` before the first read of the arguments, which are still the ones passed.
+function main() {
+  if (process.env.REMOVE_FIRST === undefined) {
+    setEnv("VELT_ARGV", "5:other");
+  } else {
+    removeEnv("VELT_ARGV");
+  }
+  console.log(JSON.stringify(process.argv.slice(2)), JSON.stringify(argv().slice(1)));
+  console.log(process.env.VELT_ARGV ?? "unset");
+}

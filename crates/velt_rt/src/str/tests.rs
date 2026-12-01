@@ -371,13 +371,6 @@ fn join_lengths_past_the_limit_are_refused() {
     assert!(unsafe { VeltStr::join_sums(&parts[..2], &sep) }.is_some());
 }
 
-/// A result string of an out-pointer function.
-fn out(f: impl FnOnce(*mut VeltStr)) -> Owned {
-    let mut o = std::mem::MaybeUninit::<VeltStr>::uninit();
-    f(o.as_mut_ptr());
-    Owned(unsafe { o.assume_init() })
-}
-
 /// `text` with `\u{D83D}`-style placeholders: `H` is the lone high surrogate U+D83D, `L` the lone
 /// low U+DE00, as WTF-8.
 fn w(text: &str) -> Vec<u8> {
@@ -453,18 +446,6 @@ fn lossy_text_has_one_replacement_per_lone_surrogate() {
     ));
 }
 
-#[test]
-fn ill_formed_text_through_case_mapping() {
-    use crate::str_ops::case::*;
-    let s = |t: &str| VeltStr::from_bytes(&w(t));
-    // Case mapping keeps lone surrogates; final sigma sees one as the end of a word.
-    let r = out(|o| unsafe { velt_rt_str_to_upper(&s("aHßL"), o) });
-    assert_eq!(bytes(&r.0), w("AHSSL"));
-    // node: "ΑΣ\uD83DΣ".toLowerCase() is "ας\ud83dσ".
-    let r = out(|o| unsafe { velt_rt_str_to_lower(&s("ΑΣHΣ"), o) });
-    assert_eq!(bytes(&r.0), w("αςHσ"));
-}
-
 /// Writes `pieces` at `spare` (asking for room per piece but committing once, as a native
 /// library's `StrBuf` does), then commits them all.
 unsafe fn write_spare(s: &mut VeltStr, pieces: &[&str]) {
@@ -534,5 +515,4 @@ fn committing_nothing_changes_nothing() {
     assert_eq!((bytes(&s.0), s.0.units()), ("héllo".as_bytes(), 5));
 }
 
-mod positions;
 mod slices;

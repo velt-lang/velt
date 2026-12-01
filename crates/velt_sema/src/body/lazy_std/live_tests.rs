@@ -206,8 +206,8 @@ fn a_program_with_every_construct_keeps_them_all() {
                m.set(k, 1); const t = Date.now(); const q = performance.now(); const p = 2.5 ** q; const n: i64 = 7 ** 1; \
                const u: u32 = 7; const xs = [\"a\"]; const a: any = \"s\"; \
                const mu = new Mutex<i64>(1); const g = mu.with((v) => v + 1); \
-               const c = \"é\".charCodeAt(0); \
-               console.log(`n=${n}`, String(u), xs[n - 7], m.has(k), p, t, a == \"t\", g, c); }";
+               const c = \"é\".charCodeAt(0); const un: number | string = c > 0 ? 1 : \"a\"; const same = un == un; \
+               console.log(`n=${n}`, String(u), xs[n - 7], m.has(k), p, t, a == \"t\", g, c, same); }";
     let (present, _) = live(src);
     for c in [
         TextInt,
@@ -221,6 +221,8 @@ fn a_program_with_every_construct_keeps_them_all() {
         Construct::Weak,
         Construct::Mutex,
         Construct::CharCode,
+        Construct::DynamicNumber,
+        Construct::DeepEq,
     ] {
         assert!(
             present & c.bit() != 0,
@@ -310,6 +312,35 @@ fn printing_an_integer_holds_no_any() {
     assert!(names.iter().any(|n| n.ends_with("::pushI64")), "{names:?}");
     for name in ["anyArr_push", "anyPrimitive", "Date.parse"] {
         assert!(!names.iter().any(|n| n.ends_with(name)), "{name} is live");
+    }
+}
+
+/// `anyPrimitive` tests an `any` for a `Date` only behind `stdUsed("Date")`, which `Date`'s
+/// constructor notes (#4204): a program that operates on objects held as `any` and makes no
+/// `Date` has neither `Date`'s text nor its zone names live, and one that makes a `Date` walks the
+/// test again once the constructor is live, with what it calls.
+#[test]
+fn the_date_test_of_any_primitive_is_live_with_a_date_only() {
+    let no_date = "const o: any = { valueOf: () => 3 };\nconsole.log(o + 1, o.valueOf());\n";
+    let (_, names) = checked(no_date);
+    assert!(
+        names.iter().any(|n| n.ends_with("::anyPrimitive")),
+        "{names:?}"
+    );
+    for name in ["::timeText", "Date.toString", "::dateZoneName"] {
+        assert!(!names.iter().any(|n| n.ends_with(name)), "{name} is live");
+    }
+    assert!(
+        !names.iter().any(|n| n.starts_with("std/time/zone_name::")),
+        "{names:?}"
+    );
+    let date = "const a: any = new Date(0);\nconsole.log(a + 1);\n";
+    let (_, names) = checked(date);
+    for name in ["::anyPrimitive", "::timeText", "::dateZoneName"] {
+        assert!(
+            names.iter().any(|n| n.ends_with(name)),
+            "{name} is not live"
+        );
     }
 }
 

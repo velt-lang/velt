@@ -1,0 +1,24 @@
+// A named function that throws its own error next to a call through `any`, assigned to a function
+// type with a `throws` clause, in a program that converts a throwing function to `any`: it compiles
+// as before the call could throw (#3916).
+// Node twin: any_call_fn_type_named.mjs.
+function check(x: number): number {
+  if (x < 0) throw new RangeError("neg " + x);
+  return x;
+}
+const table: any = { check, show: (): string => "shown" };
+function helper(x: number): number {
+  return table.check(x) as number;
+}
+function both(x: number): number {
+  if (x > 10) throw new TypeError("big");
+  return helper(x);
+}
+const g: (x: number) => number throws TypeError = both;
+for (const x of [1, 11]) {
+  try {
+    console.log(g(x));
+  } catch (e) {
+    console.log("caught", `${e}`);
+  }
+}

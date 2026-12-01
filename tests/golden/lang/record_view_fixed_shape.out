@@ -1,0 +1,9 @@
+through 5 name,n,opt
+e name,n,opt,extra true {"name":"through","n":1,"opt":5,"extra":"e"}
+name,n,opt
+false n,opt
+9 9
+l 0,1,label
+assigned assigned true
+k 1
+1 2 s,t

@@ -2,7 +2,7 @@
 // `new Array(n).fill(v)` and `Array.from({ length: n }, f)` compile to (velt_sema
 // `array_ctor.rs`), and the length check they share with the prelude's `length` setter.
 
-import { arrayWithCapacity, share, trunc } from "velt/lang/intrinsics";
+import { arraySetLen, arrayWithCapacity, needsDrop, share, trunc } from "velt/lang/intrinsics";
 
 /**
  * An array length `n` as JS's `ArrayCreate` and `length` setter take it: a whole number from 0
@@ -29,6 +29,15 @@ export function arrayLength(n: number): usize {
 export function arrayFilled<T>(n: number, v: T): T[] {
   const len = arrayLength(n);
   const out: T[] = arrayWithCapacity(len);
+  if (!needsDrop(v)) {
+    // Plain elements: the length once, then stores without `push`'s capacity test, which the
+    // backend makes a `memset` or vector stores.
+    arraySetLen(out, len);
+    for (let i: usize = 0; i < len; i++) {
+      out[i] = share(v);
+    }
+    return out;
+  }
   for (let i: usize = 0; i < len; i++) {
     out.push(share(v));
   }

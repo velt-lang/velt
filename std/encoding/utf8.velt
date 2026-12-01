@@ -2,13 +2,14 @@
 // (`utf8Valid`, `validPrefix`) is in utf8_valid.velt.
 
 import { EncodingError } from "velt/encoding/errors";
-import { velt_rt_bytes_from_str, velt_rt_bytes_to_str } from "velt/encoding/rt";
 import { arrayWithCapacity } from "velt/lang/intrinsics";
 import { maximalSequence } from "velt/encoding/utf8_valid";
+import { utf8Bytes } from "velt/lang/bytes/encodings";
+import { strictText } from "velt/lang/bytes/utf8_text";
 
 /** The UTF-8 bytes of `s` (a copy). */
 export function utf8Encode(s: string): u8[] {
-  return velt_rt_bytes_from_str(s);
+  return utf8Bytes(s);
 }
 
 /**
@@ -16,11 +17,11 @@ export function utf8Encode(s: string): u8[] {
  * surrogates and code points above U+10FFFF are invalid).
  */
 export function utf8Decode(data: u8[]): string {
-  const r = velt_rt_bytes_to_str(data);
-  if (r.code != 0) {
+  const r = strictText(data);
+  if (r == null) {
     throw new EncodingError(`Invalid UTF-8 at offset ${firstInvalid(data)}`);
   }
-  return r.value;
+  return r;
 }
 
 /**
@@ -82,9 +83,9 @@ function sequenceAt(data: u8[], i: usize): i64 {
 
 /** Bytes known to be valid UTF-8 (encoder output, repaired lossy input) as a string. */
 export function validToString(bytes: u8[]): string {
-  const r = velt_rt_bytes_to_str(bytes);
-  if (r.code != 0) {
+  const r = strictText(bytes);
+  if (r == null) {
     panic("ICE: std/encoding produced invalid UTF-8");
   }
-  return r.value;
+  return r;
 }

@@ -45,12 +45,13 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
   `{ &static_bytes, units << 32 | len, 0 }` (units counted from the literal's text). Sub-ranges of
   static strings may borrow them (same lifetime). A static string may also point into a heap
   buffer that something else keeps alive for as long as the string and its copies are used: the
-  JSON reader's borrowed keys, and the views `velt_opt` gives a family of locals over a heap ASCII
-  string it proves alive and unchanged (design/strings.md "Views"). Such a string is never stored,
-  returned or passed where it could be kept, and it is ASCII unless it is a JSON key.
-- Heap buffers come from the Rust global allocator (align 8); `ptr` is the address of the first
-  byte (of the buffer's own string; a slice's `ptr` points further in, see below), and the count
-  is always the 8 bytes before the buffer's first byte:
+  views `velt_opt` gives a family of locals over a heap ASCII string it proves alive and unchanged
+  (design/strings.md "Views"). Such a string is never stored, returned or passed where it could be
+  kept, and it is ASCII.
+- Heap buffers come from the runtime's raw allocator (mem.rs `raw`: mimalloc's `mi_malloc` when
+  the runtime is built with it, else Rust's; align 8), which the debug block counts leave out;
+  `ptr` is the address of the first byte (of the buffer's own string; a slice's `ptr` points
+  further in, see below), and the count is always the 8 bytes before the buffer's first byte:
   - ASCII strings (units == len): `[count: u64 (atomic)][cap bytes]`;
   - non-ASCII strings: `[crumbs: pointer (atomic)][lone: u64][count: u64 (atomic)][cap bytes]`.
     `lone` is the number of lone surrogates in the text, or all ones when unknown (the buffer
@@ -64,9 +65,9 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
   `ptr`, and release, growth and free derive the header from the value. An inline string has
   no room for a lone count; its `0x20` bit is clear when it has none (set conservatively after
   a join, and for text from a static string, which can't tell without a scan). An ASCII buffer
-  that receives its first non-ASCII byte moves the text behind a header at that append (the
-  allocation is grown in place when the allocator can, and the text shifted),
-  even when it is unique and has room. Only runtime functions allocate, share or free buffers.
+  that receives its first non-ASCII byte moves the text behind a header at that append (into a new
+  buffer, with one copy, and the old one freed), even when it is unique and has room. Only runtime
+  functions allocate, share or free buffers.
   Counts are **atomic** (any string may cross threads: `spawn`, HTTP handlers, `shared`). The
   common case pays no atomic read-modify-write: dropping the only reference (count 1) frees
   after a plain load; an increment happens only when a string is copied while its source stays
@@ -195,8 +196,8 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
   the end is closer). Freeing or growing a buffer that has a table first bumps a global epoch, which
   forgets every remembered position in a heap string (a new string at the same address is never
   taken for the old one). Positions in static strings never expire: a static non-ASCII string of
-  more than 64 units points at a literal (the JSON reader copies such a key instead of borrowing it,
-  rt_abi_async.md §12.3), and so must any other producer of borrowed views.
+  more than 64 units points at a literal (nothing makes a static string over freeable memory since
+  the runtime's JSON reader went, #3318), and so must any other producer of borrowed views.
 - `VELT_RC_STATS=1` with a **debug** runtime prints one line to stderr at exit,
   `rc stats: retain=<n> release=<n> alloc=<n> free=<n> blocks=<allocated>/<freed>`
   (retain = increments, release = decrements of shared buffers, alloc/free = heap string
@@ -232,7 +233,8 @@ environments on the heap are counted blocks too; the drop function in their head
 reference.
 
 **Frozen mark** (#2623). Bit 60 (`RC_FROZEN`) of the count word of a counted object of a
-freezable type (hir `Program::freezable`) is set once `Object.freeze` froze it, and stays set
+freezable type (hir `Program::freezable`, or an array type the program freezes, #3513) is set
+once `Object.freeze` froze it, and stays set
 for the object's life; compiled code reads it before each write of the type's fields
 (`Object.isFrozen`, the write check). Such a type's count is bits 0..59: its release tests
 `(c & !RC_FROZEN) == 1` (and its weak-capable release, below, compares the count without the bit
@@ -928,8 +930,9 @@ the program's data. No call when every field would be NULL.
   counters of the debug runtime, `VELT_RC_STATS=1`; § Module state). The WebAssembly runtime
   ignores it.
 - `str_epoch`: std's process static `STR_EPOCH` (velt_common `std_hooks.rs` `str_epoch`, a
-  `process_static` entry; std/lang/hooks/process_statics.velt), the epoch of the per-thread
-  position cache (`velt_rt` `str/recent.rs`). The runtime raises it above every epoch it gave out
+  `process_static` entry; std/lang/hooks/process_statics.velt), the epoch of std's per-thread
+  position cache (std/lang/string/positions.velt). The runtime (`velt_rt` `str/recent.rs`) raises
+  it above every epoch it gave out
   before and uses it from then on: it bumps the word when a buffer the cache may remember is freed
   or moved. The word is Velt's, so the runtime needs no symbol of the program (the shared runtime
   of debug builds is linked before the program exists).
@@ -941,10 +944,10 @@ objects of prebuilt hook modules import it instead of keeping a copy the runtime
 
 ## Breadcrumbs
 
-The position translation of long non-ASCII heap strings (UTF-16 units ↔ WTF-8 bytes) is done by
-the runtime (`velt_rt` `str/crumbs.rs`, `str/recent.rs`) and by std (std/lang/string/
-`positions.velt`, `crumbs.velt`), which read, build and extend the same tables. Both follow this,
-byte for byte:
+The position translation of long non-ASCII heap strings (UTF-16 units ↔ WTF-8 bytes) is std's
+(std/lang/string/`positions.velt`, `crumbs.velt`), which reads, builds and extends the tables. The
+runtime frees a buffer's table with the buffer and bumps the epoch when it frees or moves one
+(`velt_rt` `str/crumbs.rs`, `str/recent.rs`). Both follow this, byte for byte:
 
 - **Header field.** A non-ASCII heap buffer is `[crumbs][lone: u64][count: u64][text]`: `crumbs`,
   an 8-byte word 24 bytes before the text on every target (wasm32 too: std's `usize` is 64-bit

@@ -96,6 +96,20 @@ impl Interp<'_> {
         String::from_utf8(self.str_bytes(a)).expect("interp: string is not UTF-8")
     }
 
+    /// The bytes of the NUL-terminated C string at `a`, without the NUL.
+    fn c_string(&mut self, a: u64) -> Vec<u8> {
+        let mut out = vec![];
+        let mut at = a;
+        loop {
+            let b = self.read_bytes(at, 1)[0];
+            if b == 0 {
+                return out;
+            }
+            out.push(b);
+            at += 1;
+        }
+    }
+
     /// Write a new heap-owned string (`cap > 0`) to `out`.
     pub(super) fn new_str(&mut self, out: u64, bytes: &[u8]) {
         let p = self.heap_alloc(bytes.len() as u64);
@@ -178,8 +192,18 @@ impl Interp<'_> {
             "velt_simd_on_x86" | "velt_simd_on_arm" | "velt_simd_cpu_word" => return Ok(0),
             "velt_simd_cpu_required" | "velt_simd_xgetbv" => return Ok(0),
             "velt_simd_cpu_word_set" => {}
-            // The variables the check reads (`VELT_CPU_DISABLE`, `VELT_SIMD_DISABLE`): unset.
-            "getenv" => return Ok(0),
+            // The variables the CPU check reads (`VELT_CPU_DISABLE`, `VELT_SIMD_DISABLE`): unset.
+            // `VELT_RC_STATS` is `1`: the interpreter counts every block a program leaves, as the
+            // debug runtime's block counters do, so std frees what it would keep for the next
+            // use (std/lang/hooks/inspect_layout_keep_native.velt).
+            "getenv" => {
+                if self.c_string(a[0]) != b"VELT_RC_STATS" {
+                    return Ok(0);
+                }
+                let at = self.raw_alloc(2);
+                self.write_bytes(at, b"1\0");
+                return Ok(at);
+            }
             "velt_rt_uncaught_report" => {}
             "velt_rt_set_throw_loc" => self.throw_loc = a[0],
             "velt_rt_throw_loc" => return Ok(self.throw_loc),
@@ -239,15 +263,6 @@ impl Interp<'_> {
                     "interp: free with wrong size"
                 );
                 self.heap_free(a[0]);
-            }
-            "velt_rt_rc_inc" => {
-                let n = self.read_u64(a[0]) + 1;
-                self.write_bytes(a[0], &n.to_le_bytes());
-            }
-            "velt_rt_rc_dec" => {
-                let n = self.read_u64(a[0]) - 1;
-                self.write_bytes(a[0], &n.to_le_bytes());
-                return Ok((n == 0) as u64);
             }
             m if m.starts_with("velt_atomic_") => return Ok(self.atomic(m, a)),
             m if m.starts_with("velt_tls_") => {

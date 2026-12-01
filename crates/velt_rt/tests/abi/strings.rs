@@ -3,8 +3,6 @@
 
 use super::js_table as js;
 use crate::str::{velt_rt_str_drop, VeltStr};
-use crate::str_ops::case::*;
-use crate::str_ops::number::*;
 use crate::str_ops::slice::*;
 use std::mem::MaybeUninit;
 
@@ -46,50 +44,6 @@ fn take(f: impl FnOnce(*mut VeltStr)) -> String {
     let text = unsafe { s.to_string_lossy() };
     unsafe { velt_rt_str_drop(&mut s) };
     text
-}
-
-/// Call `f` with both a static and a heap version of `s`; both must give the same result.
-fn both(s: &'static str, f: impl Fn(&VeltStr) -> String) -> String {
-    let a = f(&lit(s));
-    let b = f(&heap(s));
-    assert_eq!(a, b, "static vs heap input {s:?}");
-    a
-}
-
-fn same_f64(got: f64, want_bits: u64) -> bool {
-    if want_bits == js::NAN {
-        got.is_nan()
-    } else {
-        got.to_bits() == want_bits
-    }
-}
-
-#[test]
-fn number_matches_js() {
-    for &(s, want) in js::TO_NUMBER {
-        let got = unsafe { velt_rt_str_to_number(&lit(s)) };
-        assert!(
-            same_f64(got, want),
-            "Number({s:?}) = {got:e}, want {:e}",
-            f64::from_bits(want)
-        );
-    }
-}
-
-#[test]
-fn case_matches_js() {
-    for &(s, upper, lower) in js::CASE {
-        assert_eq!(
-            both(s, |v| take(|o| unsafe { velt_rt_str_to_upper(v, o) })),
-            upper,
-            "{s:?}"
-        );
-        assert_eq!(
-            both(s, |v| take(|o| unsafe { velt_rt_str_to_lower(v, o) })),
-            lower,
-            "{s:?}"
-        );
-    }
 }
 
 #[test]
@@ -172,23 +126,4 @@ fn static_inputs_give_borrowed_results() {
         assert_eq!(t.as_bytes(), b"hello");
         velt_rt_str_drop(&mut t);
     }
-}
-
-#[test]
-fn case_mapping_that_changes_nothing_shares_the_string() {
-    let h = heap("content-type");
-    let mut out = MaybeUninit::<VeltStr>::uninit();
-    unsafe { velt_rt_str_to_lower(&*h, out.as_mut_ptr()) };
-    let mut lower = unsafe { out.assume_init() };
-    let same = unsafe { lower.as_bytes().as_ptr() == h.as_bytes().as_ptr() };
-    assert!(same, "an unchanged heap string is shared, not copied");
-    unsafe { velt_rt_str_drop(&mut lower) };
-    // A borrowed one is copied (it may point into memory that is freed first).
-    let s = lit("ALREADY UPPER, LONGER THAN AN INLINE STRING");
-    let mut out = MaybeUninit::<VeltStr>::uninit();
-    unsafe { velt_rt_str_to_upper(&s, out.as_mut_ptr()) };
-    let mut upper = unsafe { out.assume_init() };
-    assert!(!upper.is_static());
-    assert_eq!(unsafe { upper.as_bytes() }, unsafe { s.as_bytes() });
-    unsafe { velt_rt_str_drop(&mut upper) };
 }

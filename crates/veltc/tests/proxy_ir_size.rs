@@ -69,8 +69,10 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// inspect_layout_pieces and inspect_layout. A real build links it prebuilt
 /// (velt/lang/hooks/inspect_layout_text), but `--emit llvm` compiles it in. A program that
 /// prints only numbers, strings and booleans has none of it
-/// ([`one_proxy_stays_within_its_budget`]).
-const PRINTS_ANY_BUDGET: usize = 45_000;
+/// ([`one_proxy_stays_within_its_budget`]). About 1,000 more since the layout is kept between
+/// values (#3986: `Layout.reuse` and `release`, inspect_layout_cache's `giveLayout` and
+/// `firstSlot`, in place of the constructor), which saves its allocations for every value printed.
+const PRINTS_ANY_BUDGET: usize = 46_000;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {
@@ -107,6 +109,43 @@ fn string_equality_is_the_backends_helper_in_release() {
         ir.contains("@velt.str_eq"),
         "`==` of two strings without the helper"
     );
+}
+
+/// A string held as `any` converts to a number with std's `Number(s)` (velt/lang/number/parse,
+/// about 9,000 lines of release IR with the parsing it reaches), through its `any` table's
+/// `ToNumber` entry. The entry is made only where a string held as `any` may be converted:
+/// `x == null` and `===` of two `any`s convert nothing (#2196).
+#[test]
+fn number_parsing_only_where_an_any_string_may_be_converted() {
+    for (what, src) in [
+        ("one `new Proxy`", READ),
+        ("printing an `any`", PRINTS_ANY),
+        (
+            "`==` with `null` and `===` of two `any`s",
+            "const a: any = \"1\";\nconst b: any = 2;\nconsole.log(a == null, a === b);\n",
+        ),
+    ] {
+        assert!(
+            !release_ir(src).contains("number__parse"),
+            "number parsing for {what}"
+        );
+    }
+    for (what, src) in [
+        ("`a * 2`", "const a: any = \"12\";\nconsole.log(a * 2);\n"),
+        (
+            "`a == 12`",
+            "const a: any = \"12\";\nconst b: any = 12;\nconsole.log(a == b);\n",
+        ),
+        (
+            "`Number(a)`",
+            "const a: any = \"12\";\nconsole.log(Number(a));\n",
+        ),
+    ] {
+        assert!(
+            release_ir(src).contains("number__parse"),
+            "no number parsing for {what}"
+        );
+    }
 }
 
 #[test]
