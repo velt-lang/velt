@@ -78,7 +78,7 @@ function lineBuffered(): bool {
 
 @noInline
 function askMode(): bool {
-  const tty = isTerminalOut();
+  const tty = stdoutIsTerminal();
   MODE.store(tty ? 2 : 1, "relaxed");
   return tty;
 }
@@ -447,7 +447,7 @@ export function flushForExit(): void {
  * for a thread blocked in a write (into a pipe nobody reads) while it holds the shared lock.
  */
 export function flushBounded(): void {
-  writeLast(LOCAL.get() as usize);
+  writeLast(LOCAL.get() as usize, false);
 }
 
 /**
@@ -477,8 +477,4 @@ export function writeLast(b: usize, last: bool): void {
 /** Whether a flush on the way out ran: the process is ending. */
 export function exiting(): bool {
   return EXITING.load("relaxed");
-}
-
-function isTerminalOut(): bool {
-  return stdoutIsTerminal();
 }
