@@ -341,7 +341,7 @@ impl FnCx<'_, '_> {
         }
     }
 
-    pub(super) fn fn_call(
+    pub(in crate::body) fn fn_call(
         &mut self,
         d: DefId,
         name: &str,
