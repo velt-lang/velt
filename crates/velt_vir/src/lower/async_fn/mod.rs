@@ -22,7 +22,7 @@
 //! parent's (no allocation); other awaits poll heap futures (suspend.rs). Task/promise
 //! intrinsics are in tasks.rs, shared-state intrinsics in sync.rs.
 
-mod all;
+pub(in crate::lower) mod all;
 mod all_settle;
 pub(crate) mod await_order;
 mod context;

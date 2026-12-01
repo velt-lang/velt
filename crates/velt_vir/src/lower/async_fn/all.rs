@@ -70,7 +70,41 @@ enum Child {
     Heap(Local),
 }
 
+/// The children an inline `Promise.all` has started while its later elements, some of which
+/// await, are evaluated: each with its done flag and where its throw's location goes.
+#[derive(Clone, Default)]
+pub(in crate::lower) struct Started(Vec<(Child, Local, Option<(Local, Ty)>)>);
+
 impl FnLower<'_, '_> {
+    /// Suspension `k`, if it is inside an element of an inline `Promise.all` (`joins`): its
+    /// resume first polls the children started so far, as Node runs them on while the function
+    /// awaits, each in its turn (a child's step waits for its own ticket). `drop_child` drops
+    /// what the suspension waits for, for the pads of these polls, which cancel the children.
+    pub(super) fn poll_started_first(&mut self, k: i128, drop_child: Awaited) {
+        let started: Vec<_> = (self.joins.iter().flat_map(|j| j.0.clone()))
+            .filter(|c| self.owes_run(c.1))
+            .collect();
+        if started.is_empty() {
+            return;
+        }
+        let Some(at) = self.actx().cases.iter().position(|c| c.0 == k) else {
+            return;
+        };
+        let saved = self.cur;
+        let first = self.new_block();
+        self.live[first.0 as usize] = true;
+        self.switch_to(first);
+        let outer = std::mem::replace(&mut self.cancelling, true);
+        let cx = self.child_cx();
+        for (c, d, save) in started {
+            self.poll_unless_done(&c, d, &cx, &drop_child, save);
+        }
+        self.cancelling = outer;
+        let resume = std::mem::replace(&mut self.actx().cases[at].1, first);
+        self.goto(resume);
+        self.switch_to(saved);
+    }
+
     /// `await Promise.all(elems)`; `pty` is the joined promise type `Promise<T[], E>`.
     pub(super) fn await_all_inline(&mut self, elems: &[hir::Expr], pty: TyId) -> Operand {
         let arr_ty = self.cx.promise_result(pty);
@@ -95,7 +129,17 @@ impl FnLower<'_, '_> {
         // comes before any child is made.
         let locals = self.info.len();
         let hir = self.cx.hir;
-        let start = !(elems.iter().skip(1)).any(|e| FlagScan::suspends(hir, e, locals));
+        let suspends: Vec<(bool, bool)> = (elems.iter())
+            .map(|e| FlagScan::suspends(hir, e, locals))
+            .collect();
+        let later_yields = suspends.iter().skip(1).any(|s| s.1);
+        let later_awaits = suspends.iter().skip(1).any(|s| s.0);
+        let start = !later_yields;
+        if start && later_awaits && !self.in_std() {
+            self.cx
+                .sched_observers
+                .insert(super::await_order::INLINE_ALL_AWAITS);
+        }
         let mut children: Vec<Child> = vec![];
         let mut done: Vec<Local> = vec![];
         // Where each heap child that can reject threw, saved right after the poll that ended it:
@@ -114,7 +158,14 @@ impl FnLower<'_, '_> {
         let word = self.temp(Ty::Bool);
         let raise = start && elems.iter().any(|e| self.first_run_is_a_call(e));
         let mut raised = false;
-        for (e, later_throws) in elems.iter().zip(throws_after) {
+        self.joins.push(Started::default());
+        for (i, (e, later_throws)) in elems.iter().zip(throws_after).enumerate() {
+            // No raise lasts over an `await`: it would outlive the poll that made it.
+            if raised && suspends[i].0 {
+                self.take_run(word);
+                self.raise_await_word(false);
+                raised = false;
+            }
             let embed = err.is_none() && (!start || !later_throws);
             let c = self.all_child(e, embed);
             if self.dead() {
@@ -130,14 +181,12 @@ impl FnLower<'_, '_> {
                 }
                 _ => None,
             };
-            if raise && children.is_empty() && self.raise_await_word(true) {
+            if raise && !raised && self.raise_await_word(true) {
                 raised = true;
-                self.own_run(
-                    word,
-                    Rc::new(|lw| {
-                        lw.raise_await_word(false);
-                    }),
-                );
+                let lower: Awaited = Rc::new(|lw| {
+                    lw.raise_await_word(false);
+                });
+                self.own_run(word, lower.clone(), lower);
             }
             if start {
                 let cx = self.child_cx();
@@ -151,11 +200,23 @@ impl FnLower<'_, '_> {
                 self.poll_unless_done(&c, d, &cx, &own, save);
             }
             let (one, od) = (c.clone(), d);
-            self.own_run(d, Rc::new(move |lw| lw.abandon_child(&one, od, elem, slot)));
+            let abandon: Awaited = Rc::new(move |lw| lw.abandon_child(&one, od, elem, slot));
+            let (one, od) = (c.clone(), d);
+            let cancel: Awaited = Rc::new(move |lw| {
+                lw.cancel_children(std::slice::from_ref(&one), &[od], elem, slot)
+            });
+            self.own_run(d, abandon, cancel);
+            if start && later_awaits {
+                let save = loc.zip(err).map(|(l, e)| (l, self.result_of(elem, e)));
+                if let Some(j) = self.joins.last_mut() {
+                    j.0.push((c.clone(), d, save));
+                }
+            }
             children.push(c);
             done.push(d);
             locs.push(loc);
         }
+        self.joins.pop();
         for &d in &done {
             self.take_run(d);
         }
@@ -277,7 +338,7 @@ impl FnLower<'_, '_> {
         // Rejected: the joined promise rejects in the reaction Node queued on the input, and
         // the handler takes its step after that one and the losers' (suspend.rs `await_step`).
         for _ in 0..2 {
-            self.await_step(|lw| lw.drop_glue(Place::local(own), rty));
+            self.await_step(move |lw| lw.drop_glue(Place::local(own), rty));
         }
         let ev = self.cx.view(rty, 1);
         let e = Operand::Copy(proj(
@@ -443,6 +504,12 @@ impl FnLower<'_, '_> {
         use hir::ExprKind as K;
         match &e.kind {
             K::Lit(_) | K::Local(..) | K::Global(_) | K::FnRef(..) | K::Closure(_) => false,
+            K::Await(p) => {
+                let pty = self.sub(p.ty);
+                let quiet = matches!(self.cx.kind(pty), hir::TyKind::Promise(..))
+                    && self.cx.promise_error(pty).is_none();
+                !quiet || self.may_throw(p)
+            }
             K::Unary { expr, .. }
             | K::Cast(expr)
             | K::Upcast(expr)

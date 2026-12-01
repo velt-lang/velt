@@ -95,6 +95,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             ref_loads: false,
             epoch_exempt: false,
             entry_no_steps: false,
+            joins: vec![],
+            cancelling: false,
             proxy_routes: false,
             any_call_routes: false,
             slot_catch: false,

@@ -19,11 +19,17 @@ pub(crate) const OBSERVERS: &[&str] = &[
     "velt_rt_race_ok",
     "velt_rt_all_or_reject",
     INLINE_ALL,
+    INLINE_ALL_AWAITS,
 ];
 
 /// No runtime function: an inline `await Promise.all([…])` (all.rs) raises the word itself around
 /// each child's first run, which lowering notes under this name (`Cx::sched_observers`).
 pub(crate) const INLINE_ALL: &str = "inline Promise.all";
+
+/// No runtime function: an inline `await Promise.all([…])` an element of which awaits after a
+/// child has started. That `await` is of the function holding the join, and it takes a step
+/// behind the child's, so the entry keeps its steps beside one (`entry_takes_no_steps`).
+pub(crate) const INLINE_ALL_AWAITS: &str = "inline Promise.all with an await";
 
 /// Does `p` take `await` steps that nothing in it can observe? A runtime function is declared
 /// only once something calls it or takes its address. Under the executor in Velt the step and the
