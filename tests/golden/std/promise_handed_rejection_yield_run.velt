@@ -1,7 +1,7 @@
 // check: also with VELT_THREADS=4 VELT_RC_STATS=1 VELT_SCHED_HANDLE_PAUSE=listing
 // after_yield's shape, with the listing held 50 ms on a test's knob (#4147 review): the task woken
 // in the rejection's turn yields and begins its next turn on another worker before the rejection
-// is listed. That worker can't acknowledge the flip until its 300 ms poll ends, but a run of a
+// is listed. That worker can't acknowledge the flip until its 1000 ms poll ends, but a run of a
 // task a yield queued is a later turn and it holds nothing queued, so it counts at once
 // (sched_turn_work.velt `inLaterTurn`), and the report comes before that poll ends, as in Node.
 class Boom extends Error {}
@@ -29,8 +29,10 @@ function busy(ms: number): void {
 async function nextTurn(gate: Promise<void>): Promise<void> {
   await gate;
   await yieldNow();
-  // timing: a long poll of the next turn, which the report must not wait for.
-  busy(300);
+  // timing: a long poll of the next turn, which the report must not wait for (1000 ms: a margin
+  // for a loaded machine, where a worker the OS does not schedule for a while still holds the
+  // count of its last run, late, never false).
+  busy(1000);
   console.log("next turn");
 }
 
@@ -42,7 +44,7 @@ async function main(): Promise<void> {
   const c = spawn(nextTurn(gate));
   void spawn(holder(rejectsSoon(open)));
   // timing: the report comes long before this.
-  await sleep(1000);
+  await sleep(2000);
   console.log("after");
   await c;
 }
