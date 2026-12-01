@@ -655,11 +655,10 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     let frame = std::mem::replace(&mut fcx.f, Frame::new(f.kind, None));
     let found = fcx.literal_take();
     cx.literal_found.insert(def, found);
-    let defaults = super::expr::async_default_srcs(cx, def); // its promise rejects with them too
     let info = cx.fn_info_mut(def);
     info.local_kinds = frame.kinds;
-    info.throw_srcs = [frame.uncaught, defaults].concat();
     info.soft_moves = frame.soft_moves;
+    super::expr::set_throw_srcs(cx, def, frame.uncaught);
     hir::FnDef {
         name: f.name.clone(),
         generics: f.generics.len() as u32,

@@ -30,10 +30,17 @@ const ARG: &str = "<async call arg>";
 const CALL: &str = "<async call>";
 const CAUGHT: &str = "<default error>";
 
+/// Records what function `d` throws: `uncaught`, its body's, and, for an async function, what
+/// its defaults throw, which its promise rejects with too.
+pub(crate) fn set_throw_srcs(cx: &mut crate::ctx::Ctx, d: hir::DefId, uncaught: Vec<ThrowSrc>) {
+    let defaults = async_default_srcs(cx, d);
+    cx.fn_info_mut(d).throw_srcs = [uncaught, defaults].concat();
+}
+
 /// What the defaults of async function `d` (not a generator) may throw: its promise rejects
 /// with it, as JavaScript evaluates them in the function, so its error type includes it (the
 /// calls catch it where they place the defaults: [`FnCx::guarded_call`]).
-pub(crate) fn async_default_srcs(cx: &mut crate::ctx::Ctx, d: hir::DefId) -> Vec<ThrowSrc> {
+fn async_default_srcs(cx: &mut crate::ctx::Ctx, d: hir::DefId) -> Vec<ThrowSrc> {
     let f = cx.fn_info(d);
     if !f.is_async || f.is_generator || f.is_async_gen {
         return vec![];
