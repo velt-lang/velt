@@ -9,6 +9,7 @@ import { fnAddress, inline, noInline, stateDrop } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
 import * as sh from "./sched_share";
+import * as sw from "./sched_share_watch";
 import * as t from "./sched_task";
 import * as away from "./sched_share_away";
 import * as lf from "./sched_share_leaf";
@@ -88,7 +89,8 @@ export function release(h: usize, f: usize): void {
     const rdrop = m.ld(h + sh.H_RDROP);
     const n = m.ld(h + sh.H_NODE);
     if (
-      (m.load32(h + sh.H_FLAGS) & sh.CLAIMED) === 0 && (m.load32(n + nd.N_FLAGS) & nd.STARTED) !== 0
+      (m.load32(h + sh.H_FLAGS) & (sh.CLAIMED | sw.PROXIED)) === 0 &&
+      (m.load32(n + nd.N_FLAGS) & nd.STARTED) !== 0
     ) {
       // Nobody took it: back into the node, whose own drop reports a rejection nobody handled.
       m.copy(n + nd.N_HEAD + 16, r, m.ld(h + sh.H_SIZE));

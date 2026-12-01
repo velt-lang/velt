@@ -87,7 +87,14 @@ export const H_TASK: usize = 96;
  * is freed (sched_share_drop.velt `free`).
  */
 export const H_LEAF: usize = 104;
-export const H_BYTES: usize = 112;
+/**
+ * Proxies of holders handed to other tasks that still wait for the promise (sched_share_hand.velt):
+ * while there are any, a rejection is theirs to decide, not the hub's watch
+ * (sched_share_watch.velt). Changed by plain stores, on the hub's task only: a proxy is bound to
+ * it, and makes, settles and gives up its role there.
+ */
+export const H_PROXIES: usize = 112;
+export const H_BYTES: usize = 120;
 
 /** It settled: its result is in `H_RESULT`, or its node panicked (no result). */
 export const DONE: u32 = 1;
