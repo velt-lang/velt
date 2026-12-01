@@ -1,0 +1,89 @@
+// More functions called through their values with a default left out (#4069): a defaulted
+// parameter next to one passed by borrow (an array, a generic `T`, a rest array), a value with a
+// declared function type (the same function as the plain value: `===`, a `Set`, `indexOf`), a
+// module constant holding the function (exported, and imported from another module, also through
+// a namespace import and a re-export), a static method (typed too: one function), an async
+// function and a generic function type taking the default's argument in a rest form. The Node
+// twin is any_call_defaults_more.mjs, with the modules in _any_call_defaults_more/ written in it.
+import { dflt, libVal } from "./_any_call_defaults_more/lib";
+import * as Lib from "./_any_call_defaults_more/lib";
+import { reDflt } from "./_any_call_defaults_more/re";
+
+function two(s: string[], tag: string = "t"): string {
+  return s.length + tag;
+}
+function id<T>(x: T, tag: string = "t"): string {
+  return `${x}${tag}`;
+}
+function restd(a: string = "A", ...more: string[]): string {
+  return a + more.join("");
+}
+const ia: any = two;
+const ib: any = id;
+const ic: any = restd;
+console.log(ia(["a"], "x"), two(["b"]), ia(["c"]), ib(1), ib(2, "u"), ic(), ic("b", "c"));
+
+function add(a: number, b: number = 1): number {
+  return a + b;
+}
+const t2: (a: number, b?: number) => number = add;
+const u2 = add;
+const a2: any = add;
+console.log(t2 === u2, (t2 as any) === a2, (u2 as any) === a2, t2(1), t2(1, 5));
+const set = new Set<any>();
+set.add(add);
+set.add(t2);
+set.add(u2);
+set.add(a2);
+const fs: any[] = [u2, t2];
+console.log(set.size, fs.indexOf(t2), fs.indexOf(a2));
+
+export const v: any = dflt;
+const a: any = dflt;
+console.log(v(), libVal(), libVal(4), a === dflt, a === libVal, libVal === dflt, v === a);
+
+class C {
+  static s(x: number = 6): number {
+    return x + 100;
+  }
+}
+const sm: any = C.s;
+const st = C.s;
+console.log(sm(), sm(1), st(), st(2), sm === st);
+
+async function af(x: number = 5): Promise<number> {
+  return x * 2;
+}
+async function main(): Promise<void> {
+  const aa: any = af;
+  const at: (x?: number) => Promise<number> = af;
+  console.log(await aa(1), await aa(), await at(), aa === at);
+}
+main();
+
+type M = <N extends "a" | "b">(n: N, ...r: N extends "a" ? [number] : []) => void;
+function dfltAt(name: string, x = 5): void {
+  console.log(name, x);
+}
+const dm: M = dfltAt;
+dm("a", 1);
+dm("b");
+
+type SF = (x?: number) => number;
+const sa: any = C.s;
+const sTyped: SF = C.s;
+function callSF(f: SF): number {
+  return f();
+}
+function sameS(f: SF): boolean {
+  return (f as any) === sa;
+}
+const sset = new Set<any>();
+sset.add(C.s);
+sset.add(sTyped);
+sset.add(sa);
+console.log((sTyped as any) === sa, callSF(C.s), sameS(C.s), sameS(sTyped), sset.size, [C.s].indexOf(sTyped));
+const nsAny: any = Lib.dflt;
+const nsTyped: (x?: number) => string = Lib.dflt;
+const reTyped: (x?: number) => string = reDflt;
+console.log(nsAny(), nsTyped(), reTyped(1), (nsTyped as any) === nsAny, (reTyped as any) === nsAny);
