@@ -97,6 +97,12 @@ struct OnErr {
 #[derive(Clone, Default)]
 pub(in crate::lower) struct Started(Vec<(Child, Local, Option<OnErr>)>);
 
+impl Started {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 impl FnLower<'_, '_> {
     /// Suspension `k`, if it is inside an element of an inline `Promise.all` (`joins`): its
     /// resume first polls the children started so far, as Node runs them on while the function
@@ -222,10 +228,9 @@ impl FnLower<'_, '_> {
             };
             // Before the array is built nothing handles a call's rejection: one that comes while a
             // later element awaits is reported as a stored promise's.
-            let early = (before_await && err.is_some()).then(|| {
+            let early = err.filter(|_| before_await).map(|e| {
                 let turned = self.temp(Ty::Bool);
                 self.assign(Place::local(turned), Rvalue::Use(Self::cbool(false)));
-                let e = err.unwrap_or(elem);
                 (self.cx.intern(hir::TyKind::Promise(elem, e)), turned)
             });
             let on_err = self.on_err(loc, elem, err, early);
@@ -493,7 +498,7 @@ impl FnLower<'_, '_> {
         if self.cx.no_await_steps {
             return false;
         }
-        let cx = self.poll_cx();
+        let cx = Operand::Copy(Place::local(self.actx().cx));
         let cxp = self.operand_place(cx, Ty::Ptr);
         let wp = self.copy_to_temp(Operand::Copy(proj(&cxp, Proj::Deref(Ty::Ptr))), Ty::Ptr);
         let wpp = self.operand_place(Operand::Copy(Place::local(wp)), Ty::Ptr);
@@ -687,10 +692,9 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// `if (!done) { done = poll(child) != 0 }`.
     /// This poll's `cx` copied (its two words, at another address) for the children: see the
     /// module docs. Copied at each poll, as each poll has its own.
-    fn child_cx(&mut self) -> Operand {
+    pub(super) fn child_cx(&mut self) -> Operand {
         let a = self.cx.cx_agg();
         let cx = self.actx().cx;
         let copy = self.temp(Ty::Agg(a));
@@ -699,7 +703,8 @@ impl FnLower<'_, '_> {
         self.addr(Place::local(copy))
     }
 
-    /// `on_err`: what to do when this poll ends the child with an `Err`.
+    /// `if (!done) { done = poll(child) != 0 }`. `on_err`: what to do when this poll ends the
+    /// child with an `Err`.
     fn poll_unless_done(
         &mut self,
         c: &Child,
