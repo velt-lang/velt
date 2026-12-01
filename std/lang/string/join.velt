@@ -52,6 +52,12 @@ const STR_SIZE: usize = 24;
 /** The longest string (rt_abi.md "Strings"): a longer join is the builder's fatal error. */
 const MAX_LEN: u64 = 0x7fffffff;
 
+/** A length past `MAX_LEN`, where the separators alone pass it. */
+const TOO_LONG: u64 = MAX_LEN + 1;
+
+/** The most bytes an ASCII inline string holds (rt_abi.md "Strings"). */
+const INLINE_MAX: u64 = 23;
+
 /** Bit 63 of a value's third word: an inline string. */
 const INLINE: u64 = 0x8000000000000000;
 
@@ -164,10 +170,16 @@ function noEdWord(w: u64): bool {
  * of strings that the caller keeps alive and unchanged for the call.
  */
 export function joinAt(parts: usize, count: usize, sep: string): string {
-  // Pass 1: the byte length, in 64 bits so that it cannot wrap on a 32-bit target, whether all
-  // of it is ASCII, and whether it holds no lone surrogate.
+  // Pass 1: the byte length, in 64 bits, whether all of it is ASCII, and whether it holds no
+  // lone surrogate. Fewer than 2^32 pieces of under 2^31 bytes each sum to below 2^63, and the
+  // separators' product is checked: no sum wraps. More pieces (an array of 96 GiB) are appended
+  // one by one, which is right for any join.
+  if (count > 0xffffffff) {
+    return pushed(parts, count, sep, TOO_LONG);
+  }
   const sepLen = strByteLen(sep);
-  let total = (sepLen as u64) * ((count - 1) as u64);
+  const gaps = (count - 1) as u64;
+  let total = sepLen == 0 || gaps <= MAX_LEN / (sepLen as u64) ? (sepLen as u64) * gaps : TOO_LONG;
   let ascii = strLen(sep) == sepLen;
   let wellFormed = ascii || strIsWellFormed(sep);
   let i: usize = 0;
@@ -180,10 +192,10 @@ export function joinAt(parts: usize, count: usize, sep: string): string {
     }
     i += 1;
   }
-  if (!wellFormed || total > MAX_LEN || (!ascii && total <= 23)) {
+  if (!wellFormed || total > MAX_LEN || (!ascii && total <= INLINE_MAX)) {
     return pushed(parts, count, sep, total);
   }
-  if (total <= 23) {
+  if (total <= INLINE_MAX) {
     return shortAscii(parts, count, sep);
   }
   // Pass 2, longer text: copied into the builder's buffer.
@@ -228,55 +240,61 @@ function copyTo(to: usize, from: usize, n: usize) {
   } else if (n >= 8) {
     // SAFETY: the first and the last 8 of the `n` bytes at `from` and of the room at `to`.
     unsafe {
-      storeBytes(to, wordAt(from), 8);
+      store8(to, wordAt(from));
+      store8(to + n - 8, wordAt(from + n - 8));
     }
-    ;
-    // SAFETY: as above.
-    unsafe {
-      storeBytes(to + n - 8, wordAt(from + n - 8), 8);
-    }
-    ;
   } else if (n >= 4) {
     // SAFETY: the first and the last 4 of the `n` bytes, as above.
     unsafe {
-      storeBytes(to, tailWord(from, 4), 4);
+      store4(to, tailWord(from, 4));
+      store4(to + n - 4, tailWord(from + n - 4, 4));
     }
-    ;
-    // SAFETY: as above.
+  } else if (n >= 2) {
+    // SAFETY: the first and the last 2 of the `n` bytes, as above.
     unsafe {
-      storeBytes(to + n - 4, tailWord(from + n - 4, 4), 4);
+      addressStore<u8>(to, addressLoad<u8>(from));
+      addressStore<u8>(to + 1, addressLoad<u8>(from + 1));
+      addressStore<u8>(to + n - 2, addressLoad<u8>(from + n - 2));
+      addressStore<u8>(to + n - 1, addressLoad<u8>(from + n - 1));
     }
-    ;
-  } else {
-    let k: usize = 0;
-    while (k < n) {
-      // SAFETY: byte `k` of the `n` at `from`, and of the room at `to`.
-      unsafe {
-        addressStore<u8>(to + k, addressLoad<u8>(from + k));
-      }
-      ;
-      k += 1;
+  } else if (n == 1) {
+    // SAFETY: the byte at `from`, and the room at `to`.
+    unsafe {
+      addressStore<u8>(to, addressLoad<u8>(from));
     }
   }
 }
 
 /**
- * Writes the low `count` bytes (4 or 8) of `w` at `to`, little-endian, a byte at a time (LLVM
- * joins the stores into one unaligned store where the target has one).
+ * Writes the 8 bytes of `w` at `to`, little-endian, a byte at a time (LLVM joins the stores into
+ * one unaligned store where the target has one).
  *
- * Unsafe: the `count` bytes at `to` must be writable, and nothing else reads them meanwhile.
+ * Unsafe: the 8 bytes at `to` must be writable, and nothing else reads them meanwhile.
  */
 @inline("always")
 // SAFETY: an unsafe function: its doc comment's `Unsafe:` paragraph says what callers guarantee.
-unsafe function storeBytes(to: usize, w: u64, count: usize) {
-  let k: usize = 0;
-  while (k < count) {
-    // SAFETY: the caller's bytes.
-    unsafe {
-      addressStore<u8>(to + k, (w >> ((k as u64) << 3)) as u8);
-    }
-    ;
-    k += 1;
+unsafe function store8(to: usize, w: u64) {
+  // SAFETY: the caller's bytes.
+  unsafe {
+    store4(to, w);
+    store4(to + 4, w >> 32);
+  }
+}
+
+/**
+ * Writes the low 4 bytes of `w` at `to`, as `store8`.
+ *
+ * Unsafe: the 4 bytes at `to` must be writable, and nothing else reads them meanwhile.
+ */
+@inline("always")
+// SAFETY: an unsafe function: its doc comment's `Unsafe:` paragraph says what callers guarantee.
+unsafe function store4(to: usize, w: u64) {
+  // SAFETY: the caller's bytes.
+  unsafe {
+    addressStore<u8>(to, w as u8);
+    addressStore<u8>(to + 1, (w >> 8) as u8);
+    addressStore<u8>(to + 2, (w >> 16) as u8);
+    addressStore<u8>(to + 3, (w >> 24) as u8);
   }
 }
 
@@ -321,13 +339,15 @@ function shortAscii(parts: usize, count: usize, sep: string): string {
 
 /**
  * The join appended piece by piece to a builder of `total` bytes (out of line: text with a lone
- * surrogate, short text that is not ASCII, or a join too long for a string, which the builder's
- * append stops at).
+ * surrogate, short text that is not ASCII, or a join too long for a string). A join past the
+ * longest string starts with no room, and the builder's append stops it at that length with the
+ * runtime's fatal error, nothing allocated up front for it.
  */
 @noInline
 function pushed(parts: usize, count: usize, sep: string, total: u64): string {
   let buf = "";
-  velt_rt_strbuf_new(total, buf);
+  const cap: u64 = total > MAX_LEN ? 0 : total;
+  velt_rt_strbuf_new(cap, buf);
   let i: usize = 0;
   while (i < count) {
     if (i > 0) {

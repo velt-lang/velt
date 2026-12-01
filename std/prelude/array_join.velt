@@ -9,7 +9,8 @@ import { arrayReadAddress, hookCall } from "velt/lang/intrinsics";
 extend Array<string> {
   /**
    * Joins with `sep`: the lengths are summed, then every piece is copied once into a string of
-   * exactly that size. No part is the empty string, one part that string.
+   * exactly that size. An empty array joins to the empty string, and one of one element to that
+   * element.
    */
   join(sep: string = ","): string {
     const n = this.length;
