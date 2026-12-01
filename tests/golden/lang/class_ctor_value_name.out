@@ -1,0 +1,14 @@
+B
+A B
+S S
+Map
+Array Array
+Number
+"Anon"
+B,S,Map
+200 4 true 94
+AVeryLongClassNameThatGoesWellPastAnyInlineStringSize_And_Then_Some_More_Characters_To_Be_Sure
+Shortie true
+[class AVeryLongClassNameThatGoesWellPastAnyInlineStringSize_And_Then_Some_More_Characters_To_Be_Sure]
+call Class constructor AVeryLongClassNameThatGoesWellPastAnyInlineStringSize_And_Then_Some_More_Characters_To_Be_Sure cannot be invoked without 'new'
+94 94
