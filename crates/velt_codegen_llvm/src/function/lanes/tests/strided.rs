@@ -167,3 +167,52 @@ fn a_field_reading_another_fields_result_is_not_strided() {
     let (on, _) = ir(&p);
     assert!(!on.contains("fsub <"), "{on}");
 }
+
+/// `t_k = p_k * k; u_k = *q + x.k` with params `p_0..p_3`, `k`, and `x`, and `q` pointing at
+/// `t_3`: every sum after the first must see the `t_3` from before the groups, so the products
+/// can't all come first.
+#[test]
+fn fields_a_pointer_reads_another_field_of_are_not_strided() {
+    for taken in [false, true] {
+        let p = program_of(&[F64, F64, F64, F64, F64, Ptr, Ptr], |fb, b, a| {
+            let ts: Vec<Local> = (0..4).map(|_| fb.local(F64)).collect();
+            let us: Vec<Local> = (0..4).map(|_| fb.local(F64)).collect();
+            let q = fb.local(Ptr);
+            fb.assign(b, ts[3], Rvalue::Use(float(1.0, F64)));
+            match taken {
+                true => fb.assign(b, q, Rvalue::AddrOf(Place::local(ts[3]))),
+                false => fb.assign(b, q, Rvalue::Use(copy_local(Local(6)))),
+            }
+            for k in 0..4 {
+                let product = bin(
+                    BinOp::Mul,
+                    copy_local(Local(k as u32)),
+                    copy_local(Local(4)),
+                );
+                fb.assign(b, ts[k], product);
+                let x = copy_place(at(5, a.quad, k as u32));
+                fb.assign(b, us[k], bin(BinOp::Add, copy_place(deref(q, F64)), x));
+            }
+        });
+        let (on, _) = ir(&p);
+        assert_eq!(on.contains("fmul <"), !taken, "{on}");
+    }
+}
+
+/// `m_k = s_k * k; s_k = m_k + x.k` of values from before: each field's own two statements keep
+/// their order, so the product reads the value from before in either.
+#[test]
+fn fields_updating_their_own_value_are_strided() {
+    let p = program_of(&[F64, F64, F64, F64, F64, Ptr], |fb, b, a| {
+        let ms: Vec<Local> = (0..4).map(|_| fb.local(F64)).collect();
+        for (k, &m) in ms.iter().enumerate() {
+            let s = Local(k as u32);
+            fb.assign(b, m, bin(BinOp::Mul, copy_local(s), copy_local(Local(4))));
+            let x = copy_place(at(5, a.quad, k as u32));
+            fb.assign(b, s, bin(BinOp::Add, copy_local(m), x));
+        }
+    });
+    let (on, _) = ir(&p);
+    let (mul, add) = (on.find("fmul <"), on.find("fadd <"));
+    assert!(mul.is_some() && mul < add, "{on}");
+}

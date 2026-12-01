@@ -54,6 +54,7 @@ fn store(dest: Vector, ty: Ty, width: usize) -> Run {
         op: LaneOp::Copy,
         args: Vec::new(),
         dest,
+        scalars: Vec::new(),
     }
 }
 

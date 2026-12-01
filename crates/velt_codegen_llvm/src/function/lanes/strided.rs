@@ -9,8 +9,6 @@
 //! `w` groups of `k` statements, where statement `j` of every group does the same thing: `k`
 //! runs of `w` lanes, done one after another in place of the groups.
 
-use std::collections::HashMap;
-
 use velt_vir::vir::{Local, Operand, Rvalue, Stmt};
 
 use super::{Analysis, Found};
@@ -45,15 +43,12 @@ impl Analysis<'_> {
     }
 
     fn strided(&self, b: usize, i: usize, w: usize, k: usize) -> Option<Found> {
-        if !self.free(b, i, w * k) {
-            return None;
-        }
         // Statement j of every group has the shape statement j of the first one has.
-        let shaped = (0..k).all(|j| match self.shapes[b][i + j] {
-            Some(s) => self.same_shape(b, (0..w).map(|g| i + g * k + j), s),
+        let shaped = (0..k).all(|j| match self.shapes[b].get(i + j).copied().flatten() {
+            Some(s) => self.same_shape(b, (1..w).map(|g| i + g * k + j), s),
             None => false,
         });
-        if !shaped {
+        if !shaped || !self.free(b, i, w * k) {
             return None;
         }
         let stmts = &self.func.blocks[b].stmts[i..i + w * k];
@@ -76,27 +71,31 @@ impl Analysis<'_> {
 
     /// Whether `stmts`, groups of `k`, may run statement `j` of every group before statement
     /// `j + 1` of any: every statement writes a local of its own (no memory, so reads of memory
-    /// see what they saw before), and a statement reads another's local only when that one is
-    /// earlier in its own group.
+    /// see what they saw before), and a statement reads another's local only when that one is in
+    /// its own group, whose statements keep their order.
     ///
-    /// Writing memory or a taken local, and a second write of a local, are each refused by
-    /// another rule too (the single writer, `classify`, `legal`), so no program needs them alone.
+    /// A local whose address is taken is memory too; `classify` refuses it as a destination.
+    /// Writes of memory and a second write of a local are refused by each other's check as well
+    /// (a column of fields is one local's, written once per group), so only both are tested.
     fn reorderable(&self, stmts: &[Stmt], k: usize) -> bool {
-        let mut writer: HashMap<Local, usize> = HashMap::new();
-        for (s, stmt) in stmts.iter().enumerate() {
+        // At most `MAX_LANES * MAX_STRIDE`, and of most candidates only a few.
+        let mut written: Vec<Local> = Vec::with_capacity(stmts.len());
+        for stmt in stmts {
             let Stmt::Assign(d, _) = stmt else {
                 return false;
             };
-            let own = d.proj.is_empty() && self.taken.get(d.local.0 as usize) == Some(&false);
-            if !own || writer.insert(d.local, s).is_some() {
+            if !d.proj.is_empty() || written.contains(&d.local) {
                 return false;
             }
+            written.push(d.local);
         }
         stmts.iter().enumerate().all(|(s, stmt)| {
-            reads(stmt).iter().all(|l| match writer.get(l) {
-                None => true,
-                Some(&w) => w / k == s / k && w < s,
-            })
+            reads(stmt)
+                .iter()
+                .all(|l| match written.iter().position(|w| w == l) {
+                    None => true,
+                    Some(w) => w / k == s / k,
+                })
         })
     }
 }
