@@ -149,6 +149,7 @@ mod null_exits;
 mod null_stores;
 mod numrep;
 mod parallel;
+mod pointer_calls;
 mod range_versions;
 mod scc;
 mod simplify_cfg;
@@ -700,73 +701,6 @@ struct Round {
     vtables: bool,
 }
 
-/// `null_drops` and what removes the calls it decides.
-fn null_drops(
-    aggs: &[vir::AggLayout],
-    fold: &constfold::Program,
-    func: &mut vir::Function,
-    t: &mut PassTimings,
-) -> bool {
-    if !null_drops::may_have(func) {
-        return false;
-    }
-    // The environment's address in copies and fields nothing reads any more.
-    t.time("dce", || dce::run(aggs, func));
-    if t.time("addr_forward", || addr_forward::run(aggs, func)) {
-        t.time("dce", || dce::run(aggs, func));
-    }
-    let changed = t.time("null_drops", || null_drops::run(aggs, func));
-    if changed {
-        t.time("constfold", || constfold::run(fold, func));
-        t.time("simplify_cfg", || simplify_cfg::run(func));
-        t.time("dce", || dce::run(aggs, func));
-    }
-    changed
-}
-
-/// Whether `func` calls through a pointer.
-fn calls_pointer(func: &vir::Function) -> bool {
-    (func.blocks.iter()).any(|b| {
-        matches!(
-            &b.term,
-            vir::Terminator::Call {
-                callee: vir::Callee::Ptr { .. },
-                ..
-            }
-        )
-    })
-}
-
-/// Whether `func` calls through a local that is assigned a function (or a copy of such a local),
-/// as after `sroa` split a function value.
-fn calls_known_function(func: &vir::Function) -> bool {
-    use vir::{Callee, Const, Operand, Rvalue, Stmt, Terminator};
-    let mut known = vec![false; func.locals.len()];
-    let stmts = || func.blocks.iter().flat_map(|b| &b.stmts);
-    for s in stmts() {
-        if let Stmt::Assign(p, Rvalue::Use(Operand::Const(Const::Func(_), _))) = s {
-            known[p.local.0 as usize] |= p.proj.is_empty();
-        }
-    }
-    for s in stmts() {
-        if let Stmt::Assign(p, Rvalue::Use(Operand::Copy(q))) = s {
-            let whole = p.proj.is_empty() && q.proj.is_empty();
-            known[p.local.0 as usize] |= whole && known[q.local.0 as usize];
-        }
-    }
-    func.blocks.iter().any(|b| match &b.term {
-        Terminator::Call {
-            callee:
-                Callee::Ptr {
-                    target: Operand::Copy(p),
-                    ..
-                },
-            ..
-        } => known[p.local.0 as usize],
-        _ => false,
-    })
-}
-
 /// One round of the `Speed` pipeline.
 fn speed_round(
     program: &mut vir::Program,
@@ -792,14 +726,14 @@ fn speed_round(
             vtable_loads::run(aggs, statics, allocator, func)
         });
         changed |= t.time("constfold", || constfold::run(&fold, func));
-        let pointer_calls = calls_pointer(func);
+        let pointer_calls = pointer_calls::any(func);
         if pointer_calls {
             changed |= t.time("null_stores", || null_stores::run(func));
         }
         changed |= t.time("copyprop", || copyprop::run(func));
         changed |= t.time("addr_forward", || addr_forward::run(aggs, func));
         if pointer_calls {
-            changed |= null_drops(aggs, &fold, func, t);
+            changed |= null_drops::run_cleaned(aggs, &fold, func, t);
         }
         let sroa = t.time("heap_sroa", || heap_sroa::run(aggs, allocator, func));
         if sroa.vtables {
@@ -814,7 +748,7 @@ fn speed_round(
         changed |= t.time("enum_sroa", || enum_sroa::run(aggs, func));
         let split = t.time("sroa", || sroa::run(aggs, func));
         changed |= split;
-        if split && pointer_calls && calls_known_function(func) {
+        if split && pointer_calls && pointer_calls::of_known_function(func) {
             // A function value split into locals: its calls direct in this round, for the next
             // one to inline.
             t.time("constfold", || constfold::run(&fold, func));

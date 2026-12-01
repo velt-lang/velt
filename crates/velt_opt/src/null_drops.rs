@@ -17,22 +17,51 @@ use velt_vir::vir::{
 };
 
 use crate::locals::{as_register, Usage};
+use crate::timings::PassTimings;
 use crate::visit::{derefs, stmt_places, term_operands, PlaceUse};
+use crate::{addr_forward, constfold, dce, simplify_cfg};
 
 /// A field of an aggregate local.
 type Field = (Local, u32);
 
+/// [`run`], the cleanup it needs and what removes the calls it decides.
+pub(crate) fn run_cleaned(
+    aggs: &[AggLayout],
+    fold: &constfold::Program,
+    func: &mut Function,
+    t: &mut PassTimings,
+) -> bool {
+    if !may_have(func) {
+        return false;
+    }
+    // The environment's address in copies and fields nothing reads any more.
+    t.time("dce", || dce::run(aggs, func));
+    if t.time("addr_forward", || addr_forward::run(aggs, func)) {
+        t.time("dce", || dce::run(aggs, func));
+    }
+    let changed = t.time("null_drops", || run(aggs, func));
+    if changed {
+        t.time("constfold", || constfold::run(fold, func));
+        t.time("simplify_cfg", || simplify_cfg::run(func));
+        t.time("dce", || dce::run(aggs, func));
+    }
+    changed
+}
+
 /// Whether `func` may have an always-null entry once copies and the address's other uses are
 /// cleaned up: an aggregate local whose address is taken with a null assigned to a field of it.
-pub(crate) fn may_have(func: &Function) -> bool {
+fn may_have(func: &Function) -> bool {
+    let stmts = func.blocks.iter().flat_map(|b| &b.stmts);
+    let nulled = stmts.filter_map(|s| match s {
+        Stmt::Assign(dst, rv) if *rv == null() => field_of(dst),
+        _ => None,
+    });
+    let mut nulled = nulled.peekable();
+    if nulled.peek().is_none() {
+        return false;
+    }
     let usage = Usage::of(func);
-    let mut stmts = func.blocks.iter().flat_map(|b| &b.stmts);
-    stmts.any(|s| match s {
-        Stmt::Assign(dst, rv) => {
-            *rv == null() && field_of(dst).is_some_and(|(l, _)| usage.get(l).address_taken)
-        }
-        _ => false,
-    })
+    nulled.any(|(l, _)| usage.get(l).address_taken)
 }
 
 fn null() -> Rvalue {
@@ -40,7 +69,7 @@ fn null() -> Rvalue {
 }
 
 /// Replace the loads of always-null entries of `func` by null; returns whether any was.
-pub(crate) fn run(aggs: &[AggLayout], func: &mut Function) -> bool {
+fn run(aggs: &[AggLayout], func: &mut Function) -> bool {
     let entries = entries(aggs, func);
     if entries.is_empty() {
         return false;
