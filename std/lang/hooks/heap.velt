@@ -41,6 +41,14 @@ const MIN_ALIGN: u64 = 8;
  */
 const MAX_ARRAY_BYTES: u64 = 4503599627370495;
 
+/**
+ * The most bytes of an allocation LLVM may delete with its null check when nothing uses the
+ * block (velt_codegen_llvm's `Allocator`): 1 MiB, which mimalloc gives unless the process is out
+ * of memory as a whole. A larger size can be refused, and the program must stop then, whether
+ * or not the block is used, so it is allocated out of line (`allocLarge`).
+ */
+const REMOVABLE_BYTES: u64 = 1048576;
+
 /** Address `a` as a C pointer argument; 0 passes `NULL`. */
 @inline("always")
 function ptr(a: u64): Ptr<u8> | null {
@@ -66,6 +74,26 @@ export function heapAlloc(size: u64, align: u64): u64 {
   if (size == 0) {
     return align;
   }
+  if (size > REMOVABLE_BYTES) {
+    return allocLarge(size, align);
+  }
+  return allocChecked(size, align);
+}
+
+/**
+ * `heapAlloc` of a size that mimalloc may refuse, out of line: generated code calls it as a
+ * function that isn't an allocator, so LLVM keeps the call and its check even when nothing uses
+ * the block (tests/golden/lang/array_alloc_past_memory.velt). A constant size folds to one of
+ * the two calls.
+ */
+@noInline
+function allocLarge(size: u64, align: u64): u64 {
+  return allocChecked(size, align);
+}
+
+/** mimalloc's block of `size` bytes (not 0) aligned to `align`; stops the program on `NULL`. */
+@inline("always")
+function allocChecked(size: u64, align: u64): u64 {
   let p: u64;
   if (align <= MIN_ALIGN) {
     // SAFETY: a plain allocation; the result is checked.

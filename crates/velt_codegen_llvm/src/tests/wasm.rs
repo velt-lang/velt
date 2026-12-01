@@ -125,3 +125,40 @@ fn host_functions_are_imports_listed_in_the_manifest() {
         .unwrap()
         .contains("custom_sections"));
 }
+
+/// `velt_main` returning `velt_wasm_memory_size()`'s pages.
+fn memory_size_program() -> Program {
+    use velt_vir::wasm::WasmCall;
+    let mut pb = ProgramBuilder::new();
+    let mut fb = FuncBuilder::export("velt_main", &[], I32);
+    let pages = fb.local(U32);
+    let call = WasmCall::MemorySize;
+    let (params, ret) = call.signature();
+    let ext = pb.ext(call.symbol(), params, ret, false);
+    let b = fb.block();
+    let b = fb.call(b, Callee::Extern(ext), vec![], Some(pages));
+    fb.ret(b, int(0, I32));
+    pb.add(fb.finish());
+    pb.finish()
+}
+
+/// `velt_wasm_memory_size` is `memory.size` of memory 0 on both WebAssembly targets, with
+/// nothing declared or called for the extern, and refused for a native target, where the
+/// instruction doesn't exist.
+#[test]
+fn memory_size_is_the_instruction_on_wasm_only() {
+    for target in ["wasm32-wasip1", "wasm32-unknown-unknown"] {
+        let ir = emit_ir(&memory_size_program(), target).unwrap();
+        assert!(
+            ir.contains("call i32 @llvm.wasm.memory.size.i32(i32 0)")
+                && ir.contains("declare i32 @llvm.wasm.memory.size.i32(i32)"),
+            "{target}:\n{ir}"
+        );
+        assert!(!ir.contains("velt_wasm_memory_size"), "{target}:\n{ir}");
+    }
+    let err = emit_ir(&memory_size_program(), "x86_64-unknown-linux-gnu").unwrap_err();
+    assert!(
+        format!("{err:#}").contains("is a WebAssembly instruction"),
+        "{err:#}"
+    );
+}

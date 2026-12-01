@@ -1,0 +1,24 @@
+held race, dropped in its step
+  freed h.b
+  freed h.a
+  caught true
+literal race, dropped in its step
+  freed l.b
+  freed l.a
+  caught true
+any, second wins, dropped in its step
+  freed y.a
+  freed y.b
+  caught true
+any, all reject, dropped in its step
+  freed z.a
+  freed z.b
+  caught true
+held race, awaited
+  freed g.b
+  freed g.a
+  result 3
+any, awaited
+  freed w.a
+  freed w.b
+  result 3

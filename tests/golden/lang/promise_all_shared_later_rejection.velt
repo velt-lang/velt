@@ -1,0 +1,65 @@
+// A combinator handles every child's rejection, the ones after the first included, when the
+// children are shared promises (#4158): an array of promises read again after its join (`ws`
+// below) shares them, so each child the combinator gets is a holder of a shared promise, not
+// the promise itself. A rejection that settles after the combinator's first, or that loses its
+// race, is quiet, as in Node, not an uncaught error at exit. Children that finish when called
+// (no `await` before their `return`) and children that suspend first; `all`, `race`, `any` and
+// `allSettled`. The Node twin is promise_all_shared_later_rejection.mjs.
+class Failed extends Error {}
+
+async function g(name: string, x: i64): Promise<i64> throws Failed {
+  console.log("run " + name);
+  if (x < 0) {
+    throw new Failed(name);
+  }
+  return x;
+}
+
+async function h(name: string, x: i64): Promise<i64> throws Failed {
+  await Promise.resolve(0);
+  console.log("ran " + name);
+  if (x < 0) {
+    throw new Failed(name);
+  }
+  return x;
+}
+
+async function main() {
+  try {
+    const qs = [g("c", -1), g("d", 3), g("e", -2)];
+    await Promise.all(qs);
+    console.log(qs.length);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  const ws = [g("l", 1), g("m", 2)];
+  const xs = await Promise.all(ws);
+  console.log(xs.length, ws.length);
+  const a = [g("a1", 1), g("a2", -1), g("a3", -2)];
+  console.log("race", await Promise.race(a));
+  console.log(a.length);
+  const b = [g("b1", -1), g("b2", 5), g("b3", -2)];
+  console.log("any", await Promise.any(b));
+  console.log(b.length);
+  const c = [g("c1", -1), g("c2", 5), g("c3", -2)];
+  const s = await Promise.allSettled(c);
+  console.log("settled", s.length, c.length);
+  try {
+    const d = [h("d1", -1), h("d2", 3), h("d3", -2)];
+    await Promise.all(d);
+    console.log(d.length);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  try {
+    const d = [h("e1", 1), h("e2", -3), h("e3", -2)];
+    console.log("race", await Promise.race(d));
+    console.log(d.length);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  await h("tail", 1);
+  console.log("end");
+}
+
+main();

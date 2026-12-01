@@ -8,9 +8,11 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::clang_probe::{
-    named_clang, probe_limit, real_file, run_limited, try_compile, Ran, MIN_LLVM_MAJOR, PROBE_LIMIT,
+    named_clang, probe_limit, real_file, run_limited, try_compile_with, Ran, MIN_LLVM_MAJOR,
+    PROBE_LIMIT,
 };
-use crate::clang_search::{clang_version, find_clang, forget_clang, rejected_clang};
+use crate::clang_search::{clang, clang_version, forget_clang, rejected_clang};
+use crate::clang_zig::Clang;
 use crate::target::Target;
 use crate::CodegenResult;
 
@@ -24,7 +26,7 @@ pub(crate) fn compile_cached(
     optimize: bool,
     cache: Option<&dyn velt_codegen_cl::CodeCache>,
 ) -> CodegenResult<(Vec<u8>, bool)> {
-    let Some(clang) = find_clang() else {
+    let Some(clang) = clang() else {
         let what = rejected_clang().unwrap_or_else(|| "the LLVM backend needs clang".into());
         bail!(
             "{what}; set $VELT_CLANG, add clang {MIN_LLVM_MAJOR}+ to PATH, or install LLVM (e.g. \
@@ -44,29 +46,13 @@ pub(crate) fn compile_cached(
         args.push("-moutline-atomics".into());
     }
     args.extend(["-", "-o", "-"].map(String::from));
-    // The key: this clang ([`clang_id`], and the version it reports: a new clang can sit behind
-    // the same file), its arguments (`-march=native` means this machine's CPU: the cache is the
-    // machine's), and the IR, hashed as it is read (a key of 32 bytes is the cache's key as it
-    // is), so the IR is not copied into it.
-    let key = cache.map(|_| {
-        let id = format!(
-            "clang {} {:?} {args:?} {}",
-            clang_id(&clang),
-            clang_version(),
-            velt_codegen_cl::host_triple()
-        );
-        let mut key = blake3::Hasher::new();
-        key.update(id.as_bytes());
-        key.update(&[0]);
-        key.update(ir.as_bytes());
-        *key.finalize().as_bytes()
-    });
+    let key = cache.map(|_| object_key(&clang, clang_version().as_deref(), &args, &ir));
     if let (Some(cache), Some(key)) = (cache, &key) {
         if let Some(obj) = cache.get(key) {
             return Ok((obj, true));
         }
     }
-    let mut cmd = Command::new(&clang);
+    let mut cmd = clang.command();
     cmd.args(&args);
     let obj = run_piped(cmd, ir.into_bytes(), "clang").map_err(|e| {
         let named = unknown_cpu(e.clone(), target.cpu.as_deref());
@@ -79,6 +65,30 @@ pub(crate) fn compile_cached(
         cache.put(key, &obj);
     }
     Ok((obj, false))
+}
+
+/// The key of the object `clang`, which says it is `version`, compiles from `ir` with `args`: this
+/// clang ([`clang_id`], and the version it reports, with zig's version for zig's clang: a new clang
+/// can sit behind the same file), its arguments (`-march=native` means this machine's CPU: the
+/// cache is the machine's), and the IR, hashed as it is read (a key of 32 bytes is the cache's key
+/// as it is), so the IR is not copied into it.
+pub(crate) fn object_key(
+    clang: &Clang,
+    version: Option<&str>,
+    args: &[String],
+    ir: &str,
+) -> [u8; 32] {
+    let id = format!(
+        "clang {} {} {version:?} {args:?} {}",
+        clang_id(&clang.path),
+        clang.zig,
+        velt_codegen_cl::host_triple()
+    );
+    let mut key = blake3::Hasher::new();
+    key.update(id.as_bytes());
+    key.update(&[0]);
+    key.update(ir.as_bytes());
+    *key.finalize().as_bytes()
 }
 
 /// What the objects `clang` compiles are keyed by, besides its version: the file it is, with links
@@ -103,7 +113,7 @@ pub(crate) fn arm_features(triple: &str, cpu: &str) -> CodegenResult<u32> {
     if let Some(mask) = features.lock().ok().and_then(|f| f.get(&key).copied()) {
         return Ok(mask);
     }
-    let Some(clang) = find_clang() else {
+    let Some(clang) = clang() else {
         return Ok(0);
     };
     let defines = cpu_macros(&clang, triple, "-mcpu", cpu, probe_limit())?;
@@ -125,7 +135,7 @@ pub(crate) fn x86_features(triple: &str, cpu: &str) -> CodegenResult<u32> {
     if let Some(mask) = features.lock().ok().and_then(|f| f.get(&key).copied()) {
         return Ok(mask);
     }
-    let Some(clang) = find_clang() else {
+    let Some(clang) = clang() else {
         return velt_codegen_cl::required_features(triple, Some(cpu));
     };
     let defines = cpu_macros(&clang, triple, "-march", cpu, probe_limit())?;
@@ -158,7 +168,7 @@ pub(crate) fn half_ops(triple: &str, cpu: &str) -> CodegenResult<HalfOps> {
     if let Some(dot) = features.lock().ok().and_then(|f| f.get(&key).copied()) {
         return Ok(dot);
     }
-    let Some(clang) = find_clang() else {
+    let Some(clang) = clang() else {
         return Ok(HalfOps::default());
     };
     let x86 = triple.starts_with("x86_64");
@@ -174,13 +184,13 @@ pub(crate) fn half_ops(triple: &str, cpu: &str) -> CodegenResult<HalfOps> {
 /// The macros `clang` defines for C on `triple` with `flag` (`-mcpu`, `-march`) set to `cpu`
 /// (`clang -dM -E`), given `limit` to answer, as the probes are.
 pub(crate) fn cpu_macros(
-    clang: &Path,
+    clang: &Clang,
     triple: &str,
     flag: &str,
     cpu: &str,
     limit: Duration,
 ) -> CodegenResult<String> {
-    let mut cmd = Command::new(clang);
+    let mut cmd = clang.command();
     cmd.args(["-dM", "-E", "-x", "c"])
         .arg(format!("--target={triple}"))
         .arg(format!("{flag}={cpu}"))
@@ -199,10 +209,13 @@ pub(crate) fn cpu_macros(
             ),
             Some(cpu),
         )),
-        Ran::NotStarted(e) => Err(format!("codegen: cannot run `{}`: {e}", clang.display())),
+        Ran::NotStarted(e) => Err(format!(
+            "codegen: cannot run `{}`: {e}",
+            clang.path.display()
+        )),
         Ran::TimedOut => Err(format!(
             "codegen: `{}` did not say what `{flag}={cpu}` has within {limit:?}",
-            clang.display(),
+            clang.path.display(),
         )),
     }
 }
@@ -236,16 +249,16 @@ fn half_ops_from_macros(defines: &str, x86: bool) -> HalfOps {
 /// known about it is taken back, since the file can be the same when what it needs has gone: the
 /// next build asks it again and can pass it over. This one has no other clang to go to, because
 /// its keys name this one.
-fn blame(err: String, clang: &Path, args: &[String], triple: &str) -> String {
+fn blame(err: String, clang: &Clang, args: &[String], triple: &str) -> String {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let Err(failure) = try_compile(clang, &args, PROBE_LIMIT) else {
+    let Err(failure) = try_compile_with(clang.command(), &args, PROBE_LIMIT) else {
         return err;
     };
     forget_clang();
     format!(
         "the clang in use, `{}` ({}), can't compile for `{triple}`, whatever the program: {}; set \
          $VELT_CLANG to a clang {MIN_LLVM_MAJOR}+ that can, or use `--backend cranelift`",
-        clang.display(),
+        clang.path.display(),
         clang_version().as_deref().unwrap_or("version unknown"),
         failure.into_text()
     )
@@ -256,8 +269,8 @@ fn blame(err: String, clang: &Path, args: &[String], triple: &str) -> String {
 fn unknown_cpu(err: String, cpu: Option<&str>) -> String {
     match cpu {
         Some(cpu) if err.contains("unknown target CPU") => {
-            let clang = find_clang()
-                .map(|c| c.display().to_string())
+            let clang = clang()
+                .map(|c| c.path.display().to_string())
                 .unwrap_or_default();
             format!(
                 "the clang in use (`{clang}`) does not know CPU `{cpu}`: use a newer clang \
@@ -381,7 +394,7 @@ mod tests {
 
     #[test]
     fn named_cpus_have_the_features_clang_gives_them() {
-        if find_clang().is_none() {
+        if clang().is_none() {
             return;
         }
         let names = |mask: u32| {

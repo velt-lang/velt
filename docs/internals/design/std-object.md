@@ -103,7 +103,8 @@ served, generic, caller-tracking and frozen instances included, except:
 - **never served**: in a release build, the functions `select::NEVER_SERVED` names. It is a
   tool for std's authors, beside `@noInline`: a `@noInline` function whose callers, inlined into
   the program, pass it constants LLVM specializes it for (`fixedText`, which `toFixed(2)` calls
-  with a constant `digits`). Each entry says why, and a test fails on a name std no longer
+  with a constant `digits`), or one the optimizer calls in the program's loops and has the
+  backend inline there (`charCodeAtFrom`, velt_opt's `char_cursor`). Each entry says why, and a test fails on a name std no longer
   defines. Constants std itself passes are better fixed in std, with an `@inline` body under
   `@noInline` entry points.
 
