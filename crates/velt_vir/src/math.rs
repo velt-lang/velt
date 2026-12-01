@@ -432,9 +432,7 @@ pub const STR_EQUALS: &str = velt_common::std_hook!(str_equals);
 pub const STR_HASH: &str = velt_common::std_hook!(str_hash);
 
 /// The runtime functions besides the [`MathOp`]s whose effects are not [`Effects::Any`].
-const EFFECTS: [(&str, Effects); 1] = [
-    ("velt_rt_str_cmp", Effects::ReadOnly),
-];
+const EFFECTS: [(&str, Effects); 1] = [("velt_rt_str_cmp", Effects::ReadOnly)];
 
 /// What the runtime function `symbol` may do to memory.
 pub fn effects(symbol: &str) -> Effects {
