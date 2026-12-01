@@ -115,6 +115,7 @@ mod append_versions;
 mod borrowed_copies;
 mod bounds;
 mod callgraph;
+mod char_cursor;
 mod check_spans;
 mod cold_calls;
 mod const_fields;
@@ -562,6 +563,16 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 false
             });
             promote_memory(program, served, t);
+            // A loop's `charCodeAt` of text that is not ASCII steps a cursor (`char_cursor`).
+            if let Some(cursor) = char_cursor::Cursor::find(program) {
+                let aggs = &program.aggs;
+                each_function(served.bodies(&mut program.funcs), t, |t, func| {
+                    if t.time("char_cursor", || char_cursor::run(aggs, &cursor, func)) {
+                        t.time("simplify_cfg", || simplify_cfg::run(func));
+                    }
+                    false
+                });
+            }
             let kinds = invariant_reads::Kinds::of(&program.aggs, &program.externs)
                 .with_appends(append_versions::appends(&program.funcs));
             let keeps = frozen_tests::mark_keeping(program);

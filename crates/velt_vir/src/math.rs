@@ -420,6 +420,11 @@ impl Effects {
 /// function's code is.
 pub const CHAR_CODE_AT_ENTRY: &str = "velt_hook_string_char_code_at";
 
+/// The entry point of `charCodeAt` stepping from a unit it read before (the
+/// `string_char_code_at_from` hook, which velt_opt's `char_cursor` calls in loops in place of
+/// [`CHAR_CODE_AT_ENTRY`]): [`Effects::ReadCaching`], as [`CHAR_CODE_AT_ENTRY`].
+pub const CHAR_CODE_AT_FROM_ENTRY: &str = "velt_hook_string_char_code_at_from";
+
 /// std's `==` on strings (std/lang/hooks/str_key.velt, the `str_equals` hook), by its qualified
 /// name ([`crate::mangle::mangle`] gives its symbol): a function that only reads, which the
 /// optimizer and the LLVM backend know by name.
@@ -439,7 +444,7 @@ pub fn effects(symbol: &str) -> Effects {
     if MathOp::of_symbol(symbol).is_some() {
         return Effects::None;
     }
-    if symbol == CHAR_CODE_AT_ENTRY {
+    if symbol == CHAR_CODE_AT_ENTRY || symbol == CHAR_CODE_AT_FROM_ENTRY {
         return Effects::ReadCaching;
     }
     // The SIMD operations (`velt_simd_*`, std/simd), which backends expand inline: lane
@@ -583,6 +588,14 @@ mod tests {
         assert_eq!(
             velt_common::std_hooks::prebuilt::symbol(hook),
             CHAR_CODE_AT_ENTRY
+        );
+        assert_eq!(effects(CHAR_CODE_AT_FROM_ENTRY), Effects::ReadCaching);
+        let hook = (velt_common::std_hooks::HOOKS.iter())
+            .find(|h| h.name == "string_char_code_at_from")
+            .expect("the hook");
+        assert_eq!(
+            velt_common::std_hooks::prebuilt::symbol(hook),
+            CHAR_CODE_AT_FROM_ENTRY
         );
     }
 }
