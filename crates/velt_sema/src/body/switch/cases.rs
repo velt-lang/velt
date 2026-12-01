@@ -64,7 +64,11 @@ impl FnCx<'_, '_> {
                 object,
                 prop,
                 optional: false,
-            } if !self.not_a_value(object) => {
+            } if !self.not_a_value(object) && !crate::body::expr::in_optional_chain(object) => {
+                // `switch (x.constructor.name)`: the name read, as anywhere else (#4139).
+                if let Some(h) = self.ctor_name_read(object, prop, disc.span) {
+                    return self.value_scrut(h, None, what, pre);
+                }
                 let obj = self.expr(object, None, Want::Borrow);
                 if let Some(values) = self.cx.discriminant_values(obj.ty, &prop.name) {
                     self.rec_discriminant(prop, obj.ty);

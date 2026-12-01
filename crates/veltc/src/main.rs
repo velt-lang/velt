@@ -9,8 +9,11 @@ fn main() -> ExitCode {
     // The launcher counts launchers running one another (#948); a toolchain ends the chain, so
     // a `velt` that a program it runs starts again counts from zero. Before any thread starts.
     std::env::remove_var("VELT_LAUNCHER_HOPS");
-    // WebAssembly compiles with the pinned zig when no `llc` and `opt` are found (#2587).
+    // Native IR compiles with a system clang of the pinned zig's LLVM version, else with that zig's
+    // clang (#4195); WebAssembly with zig's clang when no `llc` and `opt` are found (#2587).
     velt_codegen_llvm::set_zig(pinned_zig);
+    velt_codegen_llvm::set_pinned_llvm(velt_toolchain::zig::LLVM_VERSION);
+    velt_codegen_llvm::set_installed_zig(installed_zig);
     // `--workspace`, `-p` and `--affected` choose the members a command runs on (#1855).
     // The generator host the compiler starts (docs/internals/design/source-generators.md).
     let mut raw = std::env::args_os().skip(1);
@@ -32,6 +35,11 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// The pinned zig if it is installed, without downloading (`velt doctor`).
+fn installed_zig() -> Option<std::path::PathBuf> {
+    velt_toolchain::zig::installed(&vpm::locations::velt_home().ok()?)
 }
 
 /// The pinned zig, downloaded into `$VELT_HOME/cache/zig` on first use.

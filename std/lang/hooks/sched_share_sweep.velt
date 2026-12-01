@@ -1,0 +1,73 @@
+// velt/lang/hooks (internal): a promise of a task that waits in the hub of a shared promise of
+// the same task, looked at again once its run is over (sched_share_listed.velt, #3126).
+//
+// When a hub's node is listed as one nothing but its holders can reach (sched_share_listed.velt
+// `list`), a promise of the task waiting there with no other waker is listed with it (`waiting`):
+// nothing else can run it either. A promise that is running at that moment (the wait is its own,
+// in its first run say) is passed over, as it may still go on to wait somewhere else. Its run's
+// end looks again (`swept`, from sched_node.velt `run`), when it is suspended. That is how a child
+// of `Promise.allSettled`, whose inputs are shared (it copies the array it is given), counts as one
+// nothing can wake, and the join over it as one nothing can wake (sched_join_dead.velt).
+
+import { inline, noInline } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as nd from "./sched_node";
+import * as x from "./sched_node_ext";
+import * as lost from "./sched_node_lost";
+import * as sh from "./sched_share";
+import * as ls from "./sched_share_listed";
+import * as wt from "./sched_share_wait";
+import * as lt from "./sched_task_lost";
+
+/**
+ * A node's flag: it waits in the hub its side block names (`X_WAITS`), whose node was listed
+ * while this one ran (sched_share_listed.velt `waiting` passes over a running promise): its run's
+ * end looks again (`swept`).
+ */
+export const SWEEP: u32 = 2097152;
+
+/** Running node `w` waits in hub `h`, listed meanwhile: looked at again when the run ends. */
+@noInline
+export function later(w: usize, h: usize): void {
+  m.st(x.make(w) + x.X_WAITS, h);
+  nd.setFlags(w, SWEEP);
+}
+
+/**
+ * The run of node `n` of task `task` is over (its flags `now`), `n` suspended and dropped by its owner (`DETACHED`)
+ * or waiting in a hub listed while it ran (`SWEEP`): sched_node.velt `run`.
+ */
+@inline("always")
+export function ended(task: usize, n: usize, now: u32): void {
+  if ((now & SWEEP) !== 0) {
+    swept(n);
+  }
+  if ((now & nd.DETACHED) !== 0 && lost.mayPark(n)) {
+    lost.parked(task, n);
+  }
+}
+
+/**
+ * The run of node `n` (flag `SWEEP`) is over, `n` suspended: its entry in the hub it waits in
+ * is looked at as `list` would have looked at it, had it not been running (`waiting`). The hub is
+ * there: `n` waits in it (its entry goes with a wait elsewhere or its holder's drop, both in a
+ * run of `n`, which ends here first).
+ */
+@noInline
+function swept(n: usize): void {
+  m.and32(n + nd.N_FLAGS, ~SWEEP);
+  const h = m.ld(x.get(n) + x.X_WAITS);
+  const hn = m.ld(h + sh.H_NODE);
+  const both = lt.LISTED | sh.HUB_HERE;
+  if ((m.load32(hn + nd.N_FLAGS) & both) !== both) {
+    return;
+  }
+  const len = m.ld(h + sh.H_WLEN);
+  for (let i: usize = 0; i < len; i++) {
+    const at = wt.entry(h, i);
+    if (m.ld(at + 8) === n) {
+      ls.waiting(m.ld(n + nd.N_TASK), h, at, n);
+      return;
+    }
+  }
+}

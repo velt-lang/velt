@@ -577,8 +577,21 @@ impl FnLower<'_, '_> {
         self.store_assigned_absent(value, place, p, v.clone(), ty, shared, drops);
         self.goto(done);
         self.switch_to(append);
+        // The append is one call of an out-of-line, rare helper: the loops that store elements
+        // keep their size and their facts (a call that writes only that array's header).
+        let a = self.addr(hdr);
+        let f = self.cx.func(super::work::Work::ArrayAppend(bty));
+        // An aggregate element goes through a slot of this path's own (`build_array_append`).
         let elem = self.elem_ty(bty);
-        self.push_value(&hdr, elem, v);
+        let vt = self.cx.ty(elem);
+        let v = match vt {
+            Ty::Agg(_) => {
+                let slot = self.copy_to_temp(v, vt);
+                self.addr(Place::local(slot))
+            }
+            _ => v,
+        };
+        self.call(crate::vir::Callee::Func(f), vec![a, v], None, false);
         self.goto(done);
         self.switch_to(done);
         Some(unit())

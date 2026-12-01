@@ -1,0 +1,20 @@
+a - b (panic) TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
+a * 2 (panic) TypeError: Cannot mix BigInt and other types, use explicit conversions
+3 - a (panic) TypeError: Cannot mix BigInt and other types, use explicit conversions
+n % a (panic) TypeError: Cannot mix BigInt and other types, use explicit conversions
+a ** b (panic) TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
+a & b (panic) TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
+a << n (panic) TypeError: Cannot mix BigInt and other types, use explicit conversions
+-a (panic) TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
+~a (panic) TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
++a (panic) TypeError: Cannot convert a BigInt value to a number
+a + 1 (panic) TypeError: Cannot mix BigInt and other types, use explicit conversions
+n + a (panic) TypeError: Cannot mix BigInt and other types, use explicit conversions
+JSON a (panic) TypeError: Do not know how to serialize a BigInt
+JSON object (panic) TypeError: Do not know how to serialize a BigInt
+JSON array (panic) TypeError: Do not know how to serialize a BigInt
+n - 1n (panic) TypeError: Cannot mix BigInt and other types, use explicit conversions
+x *= b (panic) TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
+x++ (panic) TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
+x -= 1 (panic) TypeError: Cannot mix BigInt and other types, use explicit conversions
+numbers 2 8 0.75 -4 -4 9
