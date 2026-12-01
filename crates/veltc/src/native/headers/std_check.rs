@@ -120,7 +120,9 @@ const CHECKED: &[&str] = &[
     "lang/hooks/clock_darwin.velt",
     "lang/hooks/clock_linux.velt",
     "lang/hooks/clock_win32.velt",
+    "lang/hooks/futex_linux.velt",
     "lang/hooks/mem_raw.velt",
+    "lang/hooks/mutex_slow.velt",
     "lang/hooks/os_posix.velt",
     "lang/hooks/pid_posix.velt",
     "lang/hooks/pid_win32.velt",
@@ -133,6 +135,7 @@ const CHECKED: &[&str] = &[
     "lang/hooks/sched_wake.velt",
     "lang/hooks/sched_workers.velt",
     "lang/hooks/thread_posix.velt",
+    "lang/hooks/ulock_darwin.velt",
     "lang/hooks/unwind_itanium.velt",
     "lang/random/os_darwin.velt",
     "lang/random/os_linux.velt",
@@ -212,7 +215,7 @@ fn runtime_exports() -> &'static HashSet<&'static str> {
 /// check skips exactly these names. Keep it short: an entry is a function std needs and the
 /// platform ships, but only in a private header.
 const NO_PUBLIC_HEADER: &[(&str, &str)] = &[
-    // macOS's futex (std/lang/hooks/reactor_kqueue.velt's park and wake): in libSystem, declared
+    // macOS's futex (std/lang/hooks/ulock_darwin.velt's wait and wake): in libSystem, declared
     // only by xnu's bsd/sys/ulock.h, which the SDK doesn't ship. libc++ and Rust's std call it
     // the same way.
     (
