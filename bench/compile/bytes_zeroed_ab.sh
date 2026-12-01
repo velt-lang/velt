@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Instructions at two toolchains for `Buffer.alloc` (std/lang/bytes/raw.velt, #2196 track K S1:
-# from 1 MiB on, std's `#bytes-zeroed` in place of the runtime's `velt_rt_bytes_zeroed`): the run
+# `arrayZeroed` in place of the runtime's `velt_rt_bytes_zeroed`; above 1 MiB, std's
+# `heapAllocZeroed` in a build with the heap hooks): the run
 # of bench/stdport/bytes_alloc.velt and of its small and large sizes apart, and the build cost of
 # hello and of the 10k-line application of bench/compile/scale/app.py (`velt check`, a debug
 # `velt build`, a release `velt build`) with binary sizes. Linux, cachegrind; build rows count the

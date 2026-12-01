@@ -560,12 +560,20 @@ fn zeroed_arrays_come_from_the_zeroed_allocation_with_the_hooks() {
             .current_dir(dir.path());
         text("vir", &cmd.output().unwrap())
     };
-    // The release VIR is optimized: the hook is inlined, its `mi_zalloc` call left.
+    // The release VIR calls the hook, kept out of line (`@noInline` on `heapAllocZeroed`), and
+    // the hook's body calls `mi_zalloc`.
     let zalloc = |v: &str| {
         v.lines()
             .any(|l| l.contains("call") && l.contains("mi_zalloc"))
     };
-    assert!(zalloc(&vir(&["--release"])), "no zeroed allocation");
+    let release = vir(&["--release"]);
+    assert!(zalloc(&release), "no zeroed allocation");
+    assert!(
+        release
+            .lines()
+            .any(|l| l.contains("= call fn#") && l.contains("heapAllocZeroed(")),
+        "the hook is not called"
+    );
     assert!(!zalloc(&vir(&[])), "a debug build calls mimalloc");
     for args in [&["run", "--release"][..], &["run"][..]] {
         let out = velt(&dir, "zeroed", main, args);
