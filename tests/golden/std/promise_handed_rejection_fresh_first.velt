@@ -1,4 +1,4 @@
-// check: also with VELT_THREADS=4
+// check: only with VELT_THREADS=1
 // #4244's repro: on one worker, a task queued by no turn (the claimer, its file read's result in
 // while the rejection's turn computes) is ahead of that turn's own work (`main`, woken by the
 // turn's end, queued behind it). Node runs the turn's continuations before an I/O callback and

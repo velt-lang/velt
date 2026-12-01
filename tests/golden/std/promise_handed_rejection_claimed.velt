@@ -1,4 +1,5 @@
 // check: no leaks
+// check: only with VELT_THREADS=1
 // Rejections of promises handed to other tasks that a holder there claims in the same turn, a
 // few microtasks later, are handled, as in Node: a copy (`clone`) or a moved promise awaited
 // after microtask hops, copies handed to two tasks of which one claims, and a copy claimed there

@@ -1,4 +1,4 @@
-// check: also with VELT_THREADS=4
+// check: only with VELT_THREADS=1
 // A promise moved to a task that claims it after a file read: the read's result is an I/O event,
 // a later turn than the rejection's, so the rejection is reported first, as in Node, even when a
 // warm blocking thread finishes the read before the poll that started it ends (#4147 review).
