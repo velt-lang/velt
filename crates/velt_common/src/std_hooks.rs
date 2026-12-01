@@ -326,6 +326,9 @@ with_any_hooks! {
     heap_realloc => lang_hooks_heap, "heapRealloc", sig((u64, u64, u64, u64) -> u64), lowered;
     /// `velt_rt_free`'s: `(p, size, align)`.
     heap_free => lang_hooks_heap, "heapFree", sig((u64, u64, u64) -> void), lowered;
+    /// The buffer of `arrayZeroed` (`Buffer.alloc`, typed arrays): `(size, align)`, the address of
+    /// `size` zero bytes from mimalloc's zeroed allocation. Lowering calls it itself.
+    heap_alloc_zeroed => lang_hooks_heap, "heapAllocZeroed", sig((u64, u64) -> u64), lowered;
     /// cpu.velt, after the statics (`entry.rs`, #3222): the CPU word, the `--cpu` check.
     cpu_start => lang_hooks_cpu, "cpuStart", sig(() -> void), lowered, replaces("velt_rt_check_cpu");
     // sched.velt: the executor in Velt (#2649), with `VELT_SCHEDULER=std` ([`std_scheduler`]).
