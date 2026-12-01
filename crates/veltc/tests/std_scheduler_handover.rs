@@ -561,10 +561,10 @@ fn reports_boom(name: &str, src: &str, want: &str) {
     }
 }
 
-/// A shared promise that rejects with nobody taking its result is reported as unhandled, whether
-/// the holders are `main`'s or a callee's. The hub dropped the result quietly: exit 0, no report.
-/// It is reported at its rejection's turn, as in Node (#4126): `main`'s holders, still alive then,
-/// print nothing after it.
+/// A shared promise that rejects with nobody taking its result is reported as unhandled (exit 1),
+/// whether the holders are `main`'s or a callee's; the hub used to drop the result quietly. It is
+/// reported at its rejection's turn, as in Node (#4126), so `main`, still sleeping then, prints
+/// nothing after it.
 #[test]
 fn a_shared_promise_s_unclaimed_rejection_is_reported() {
     let fails = "async function fails(): Promise<number> {\n  await sleep(1);\n  throw new Error(\"boom\");\n}\n";
