@@ -1,13 +1,18 @@
+#[cfg(unix)]
 use std::collections::HashMap;
+#[cfg(unix)]
 use std::sync::Mutex;
 
 use super::*;
 use crate::clang::object_key;
 
-/// A memo held in memory, keeping the first value stored under a key as the build cache does.
+/// A memo held in memory, keeping the first value stored under a key as the build cache does
+/// (for the tests of zig scripts, which run on Unix).
+#[cfg(unix)]
 #[derive(Default)]
 struct Memo(Mutex<HashMap<Vec<u8>, Vec<u8>>>);
 
+#[cfg(unix)]
 impl CodeCache for Memo {
     fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
         self.0.lock().unwrap().get(key).cloned()
