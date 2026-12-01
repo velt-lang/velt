@@ -1,0 +1,27 @@
+// A constructor's `||=` / `??=` on a nullable field, a `do` loop with `continue`, and a `return`
+// in a `try` whose `finally` assigns the field: each counts as tsc counts it (#4082).
+class Box { v: number; constructor(v: number) { this.v = v; } }
+class C {
+  box: Box | null; n: number | null;
+  constructor() { this.box ||= new Box(1); this.n ??= 3; console.log(this.box.v, this.n); }
+}
+class D {
+  box: Box | null;
+  constructor() { this.box ??= new Box(1); console.log(this.box!.v); }
+}
+class W {
+  box: Box; i: number;
+  constructor(n: number) {
+    this.i = 0;
+    do { this.box = new Box(1); this.i++; if (this.i < 1) continue; } while (this.i < n);
+    console.log(this.box.v);
+  }
+}
+class F {
+  box: Box;
+  constructor(n: number) {
+    try { if (n > 0) return; } finally { this.box = new Box(7); }
+    console.log("end", this.box.v);
+  }
+}
+new C(); new D(); new W(3); console.log(new F(1).box.v); new F(0);
