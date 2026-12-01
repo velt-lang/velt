@@ -1587,7 +1587,6 @@ version = "0.6.0"
 dependencies = [
  "libc",
  "libmimalloc-sys",
- "lock_api",
  "mimalloc",
  "parking_lot",
  "velt_text",
@@ -1600,7 +1599,6 @@ version = "0.6.0"
 dependencies = [
  "libc",
  "libmimalloc-sys",
- "lock_api",
  "mimalloc",
  "parking_lot",
  "velt_text",
