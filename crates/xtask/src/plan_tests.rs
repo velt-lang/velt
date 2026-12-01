@@ -781,7 +781,7 @@ fn skipping_the_webassembly_goldens_leaves_them_out_of_the_tests_only() {
     assert!(!binaries.contains("wasm_goldens"));
     assert_ne!(p.goldens, Goldens::None);
     // A std change for WebAssembly runs every veltc test: the filterset excludes their binary.
-    let mut p = plan(&["std/process/env_wasm.velt"]);
+    let mut p = plan(&["std/process/env_wasi.velt"]);
     assert!(p.wasm_goldens());
     p.skip_wasm_goldens();
     assert!(!p.wasm_goldens());

@@ -101,10 +101,7 @@ macro_rules! with_string_hooks {
             process_arg_count => lang_hooks_process_argv, "argCount", sig((u32) -> u64), prebuilt;
             /// Argument `i` of the list `process_arg_count` counts; "" past the last.
             process_arg_at => lang_hooks_process_argv, "argAt", sig((u32, u64) -> string), prebuilt;
-            /// Before std changes one of velt's two variables on WebAssembly: the first read of the
-            /// arguments, which takes them from the environment without its lock, done.
-            process_args_ready => lang_hooks_process_argv, "argsReady", sig(() -> void), prebuilt;
-            /// Around a change of the environment by std on a native target (`step`): before a
+            /// Around a change of the environment by std (`step`; not under a JS host): before a
             /// change of any other variable no first read of the arguments runs (0) until after
             /// it (1); before a change of one of velt's two variables (4, with bit 1 for
             /// `VELT_ARGV` set, 2 for `VELT_SCRIPT`) their values, the strings, kept for the
