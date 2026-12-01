@@ -198,8 +198,10 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::StrByteAt
         | I::StrAsciiWords
         | I::StrBorrowedWords
+        | I::StrFromWords
         | I::StrbufPushAsciiWords
         | I::StrbufPushAsciiWord
+        | I::StrStoreWords
         | I::StrLoadU8x16
         | I::StrLoadPartialU8x16
         | I::ArrayDataPtr

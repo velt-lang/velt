@@ -139,8 +139,13 @@ impl Finder {
         let manifests = (crate::build_cache::root())
             .map(|root| root.join("warm").join("hooks"))
             .unwrap_or_default();
-        // The toolchain's objects are for the target's default CPU.
+        // The prebuilt objects are not the JIT's, so its runtime doesn't matter here.
+        let debug_runtime = crate::driver::debug_runtime(false);
+        // The toolchain's objects are for the target's default CPU and its release runtime: a
+        // build that links a debug runtime loads std's `debug-runtime` variants, which their
+        // manifests may not list.
         let shipped = match (&cpu, std::env::current_exe()) {
+            _ if debug_runtime => None,
             (None, Ok(exe)) => super::shipped::dir_of(&exe, &std_root, &target),
             _ => None,
         };
@@ -153,7 +158,8 @@ impl Finder {
             .part(velt_codegen_llvm::opt_flag().as_bytes())
             .part(target.as_bytes())
             .part(cpu.as_deref().unwrap_or("").as_bytes())
-            .part(std_root.as_os_str().as_encoded_bytes());
+            .part(std_root.as_os_str().as_encoded_bytes())
+            .part(&[u8::from(debug_runtime)]);
         Some(Finder {
             cache,
             manifests,

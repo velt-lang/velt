@@ -38,9 +38,8 @@ pub enum Intrinsic {
     // M2: std calls declared in std/lang/intrinsics (`velt_sema::intrinsic_decls`), some public.
     /// `(cap: usize) -> T[]`
     ArrayWithCapacity,
-    /// std only: `arrayZeroed<T>(n: usize) -> T[]`, `T` a number type: an array of `n` zero
-    /// elements (length and capacity `n`), its buffer zeroed by the allocator where it can be
-    /// (#2196 track K). Additive.
+    /// std only (#2196 track K): `arrayZeroed<T>(n: usize) -> T[]`, `T` a number type: `n` zero
+    /// elements (length and capacity `n`), zeroed by the allocator where it can be. Additive.
     ArrayZeroed,
     /// `xs.length` (user-visible) `-> usize`
     ArrayLen,
@@ -255,8 +254,7 @@ pub enum Intrinsic {
     /// value (a class instance, a `Map`, a function), read in a method a constructor calls before
     /// it assigns the field (`ctor_reads.rs`). The field is not read.
     FieldUnset,
-    /// std only (#4226): `FieldUnset` of a field in `Program::unset_fields`, else `false`.
-    FieldLeftUnset,
+    FieldLeftUnset, // std only (#4226): `FieldUnset` of a field in `Program::unset_fields`.
     /// `f.length` of a function value: an `f64`, looked up by its code (`hir::Program::fn_shapes`,
     /// hir_encodings.md "Function values"). Additive.
     FnLength,
@@ -516,6 +514,8 @@ pub enum Intrinsic {
     /// std only: `(ptr: u64, w1: u64)` → string: the static form `{ptr, w1, 0}`, made only from a
     /// sub-range of a static string (std/lang/intrinsics/string.velt says why). Additive.
     StrBorrowedWords,
+    StrFromWords, // std only, unsafe: `strFromWords`, the string of three words (hir_encodings.md).
+    StrStoreWords, // std only, unsafe: `strStoreWords`, three words stored as a string in place.
     /// std only: `(buf: Mut<string>, w0: u64, w1: u64, w2: u64, len: usize)`: appends the first
     /// `len` (at most 24) bytes of the words, ASCII, to the builder `buf` (which the call writes):
     /// stored after its text when its plain heap buffer has room for 24 more bytes, shifted in and

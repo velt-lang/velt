@@ -160,6 +160,8 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     // string.velt
     ("strAsciiWords", Op(I::StrAsciiWords)),
     ("strBorrowedWords", Op(I::StrBorrowedWords)),
+    ("strFromWords", Op(I::StrFromWords)),
+    ("strStoreWords", Op(I::StrStoreWords)),
     ("strByteAt", Op(I::StrByteAt)),
     ("strByteLen", Op(I::StrByteLen)),
     ("strCharCodeAt", Op(I::StrCharCodeAt)),

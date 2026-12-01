@@ -280,6 +280,19 @@ impl FnLower<'_, '_> {
                 let (ptr, w1) = (self.expr(ptr), self.expr(w1));
                 self.str_borrowed_words(ptr, w1, ty)
             }
+            (I::StrFromWords, [w0, w1, w2]) => {
+                let words = [self.expr(w0), self.expr(w1), self.expr(w2)];
+                self.str_from_words(words, ty)
+            }
+            (I::StrStoreWords, [s, w0, w1, w2]) => {
+                // The words first: `s`'s place is taken last, so nothing runs between taking it
+                // and the stores.
+                let words = [self.expr(w0), self.expr(w1), self.expr(w2)];
+                let v = self.projection_base(s, BoxHold::No);
+                let p = self.operand_place(v, Ty::Agg(STR_AGG));
+                self.str_store_words(&p, words);
+                unit()
+            }
             (I::StrbufPushAsciiWord, [buf, w, len]) => {
                 let w = self.expr(w);
                 let len = self.expr_as_u64(len);
