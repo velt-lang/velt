@@ -74,6 +74,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/out_native",
     // The blocks of module state (#2196 9c): a native program with module state.
     "std/lang/hooks/module_blocks",
+    // The off-task hub of shared promises (#2196 J): a native program with a promise in live code.
+    "std/lang/hooks/share_off",
     // The weak core (#3145), demanded by a weak collection's intrinsic (`Construct::Weak`).
     "std/lang/hooks/weak",
     // The table of function properties (#2196), demanded by a write through `any`
@@ -91,6 +93,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/mutex_held",
     // `process.argv` and the arguments' readers under it (#2196), demanded where it is read.
     "std/lang/hooks/process_argv",
+    // The environment's variables (`#env-sys`, #2196), demanded where `processEnv` is live.
+    "std/lang/hooks/process_env",
     // The string searches, which the prelude's methods call by role (`hookCall`, #2198).
     "std/lang/string/search",
     // The other string methods in Velt, called by role too (#2198).

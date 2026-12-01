@@ -94,6 +94,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         union_shapes,
         counted_objects,
         assigned_objects,
+        unset_fields,
         freezable,
         changes_held,
         glue_bodies,
@@ -143,6 +144,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("union_shapes", set(union_shapes)),
         ("counted_objects", one(counted_objects)),
         ("assigned_objects", set(assigned_objects)),
+        ("unset_fields", set(unset_fields)),
         ("freezable", set(freezable)),
         ("changes_held", set(changes_held)),
         ("glue_bodies", set(glue_bodies)),
@@ -200,6 +202,7 @@ fn build(
     let extension_impls = collect::ext_impls::hir_bounds(&cx);
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
     let live = body::lazy_std::live_defs(&mut cx, &unchecked);
+    let any_calls_throw = cx.any_calls_flagged();
     let ctx::Ctx {
         ty,
         defs,
@@ -207,6 +210,7 @@ fn build(
         impls,
         counted_objects,
         assigned_objects,
+        unset_fields,
         changes_held,
         glue_bodies,
         objects,
@@ -234,6 +238,7 @@ fn build(
         union_shapes: union_shapes.into_iter().collect(),
         counted_objects,
         assigned_objects: assigned_objects.into_iter().collect(),
+        unset_fields: unset_fields.into_iter().collect(),
         freezable: objects.freezable.iter().copied().collect(),
         changes_held: changes_held.into_iter().collect(),
         glue_bodies: glue_bodies.into_iter().collect(),
@@ -251,7 +256,7 @@ fn build(
         any_call_names,
         generator_throw: gen_throw,
         nothing_slots: cx.nothing_slots,
-        any_calls_throw: cx.fn_sites.seeds.any_calls_throw,
+        any_calls_throw,
         super_calls: super_calls.into_iter().collect(),
         upcasts,
         upcast_impls,

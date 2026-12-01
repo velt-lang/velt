@@ -1,0 +1,83 @@
+// An async override's default that throws, reached through the base class, rejects the promise
+// the call returns, as in Node (#4084); so does an error its body throws, and an
+// implementation's own default called directly (an interface's or abstract method's
+// callers pass every argument).
+function boom(): number {
+  throw new Error("boom");
+}
+let n = 0;
+function next(): number {
+  n++;
+  return n;
+}
+function report(what: string, p: Promise<number>): Promise<void> {
+  return p.then(
+    (v) => console.log(what, "ok", v),
+    (e) => console.log(what, "rejected", (e as Error).message),
+  );
+}
+class A {
+  async m(x: number = 1): Promise<number> {
+    return x;
+  }
+}
+class B extends A {
+  override async m(x: number = boom()): Promise<number> {
+    return x * 10;
+  }
+}
+class T extends A {
+  override async m(x: number = next()): Promise<number> {
+    if (x > 100) {
+      throw new Error("big");
+    }
+    return x * 100;
+  }
+}
+interface J {
+  m(x: number): Promise<number>;
+}
+class CJ implements J {
+  async m(x: number = boom()): Promise<number> {
+    return x;
+  }
+}
+abstract class Ab {
+  abstract r(x: number): Promise<number>;
+}
+class Co extends Ab {
+  async r(x: number = boom()): Promise<number> {
+    return x;
+  }
+}
+async function main(): Promise<void> {
+  const a: A = new B();
+  await report("a.m()", a.m());
+  await report("a.m(3)", a.m(3));
+  try {
+    console.log(await a.m());
+  } catch (e) {
+    console.log("await a.m()", (e as Error).message);
+  }
+  const t: A = new T();
+  await report("t.m()", t.m());
+  await report("t.m(200)", t.m(200));
+  await report("new A().m()", new A().m());
+  const j: J = new CJ();
+  await report("CJ.m()", new CJ().m());
+  await report("j.m(4)", j.m(4));
+  try {
+    console.log(await new CJ().m());
+  } catch (e) {
+    console.log("await CJ.m()", (e as Error).message);
+  }
+  const ab: Ab = new Co();
+  await report("Co.r()", new Co().r());
+  await report("ab.r(6)", ab.r(6));
+  try {
+    console.log(await new Co().r());
+  } catch (e) {
+    console.log("await Co.r()", (e as Error).message);
+  }
+}
+main();

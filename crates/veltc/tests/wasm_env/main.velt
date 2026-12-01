@@ -1,0 +1,41 @@
+// The environment and the working directory under a JS host (std/process/env_js.velt,
+// cwd_js.velt): no variables at the start; what the program sets is kept, in the order first set,
+// overwritten in place and removed; a name with "=" or a NUL, or a value with a NUL, is not set;
+// reading or changing the working directory throws ENOTSUP.
+import { chdir, cwd, envAll, removeEnv, setEnv } from "velt/process";
+
+function tryCwd(f: () => void): string {
+  try {
+    f();
+    return "no error";
+  } catch (e) {
+    return `${(e as any).code}: ${(e as Error).message}`;
+  }
+}
+
+function main() {
+  console.log(Object.keys(envAll()).length, process.env.HOME ?? "unset");
+  setEnv("B", "2");
+  setEnv("A", "värde=1");
+  setEnv("C", "");
+  setEnv("B", "two");
+  setEnv("X=Y", "1");
+  setEnv("N\0UL", "1");
+  setEnv("V", "a\0b");
+  console.log(JSON.stringify(envAll()), process.env.C === "", process.env.V ?? "unset");
+  const snapshot = envAll();
+  removeEnv("B");
+  removeEnv("NEVER_SET");
+  setEnv("B", "back");
+  console.log(Object.keys(snapshot), Object.keys(envAll()), process.env.B);
+  console.log(
+    tryCwd(() => {
+      cwd();
+    }),
+  );
+  console.log(
+    tryCwd(() => {
+      chdir("..");
+    }),
+  );
+}

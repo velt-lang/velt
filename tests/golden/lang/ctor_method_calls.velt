@@ -1,0 +1,44 @@
+// check: no leaks
+// A constructor calling methods on `this` (#4082) where every field they read is assigned by
+// then, or they read none: a method after the assignments, one reading only what is assigned
+// so far, and a subclass's override that reads no field of the subclass. The Node twin is
+// ctor_method_calls.mjs.
+class Box {
+  constructor(public v: number) {}
+}
+class C {
+  n: number;
+  box: Box;
+  constructor() {
+    this.n = 1;
+    this.log();
+    this.box = new Box(2);
+    this.show();
+  }
+  log(): void {
+    console.log("n", this.n);
+  }
+  show(): void {
+    console.log("box", this.box.v);
+  }
+}
+class Base {
+  constructor() {
+    this.hook();
+  }
+  hook(): void {
+    console.log("base hook");
+  }
+}
+class Sub extends Base {
+  box: Box = new Box(3);
+  constructor() {
+    super();
+    this.hook();
+  }
+  override hook(): void {
+    console.log("sub hook");
+  }
+}
+new C();
+new Sub();

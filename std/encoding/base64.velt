@@ -2,9 +2,10 @@
 
 import { STD_DIGITS, STD_VALUES, URL_DIGITS, URL_VALUES } from "velt/encoding/tables";
 import { EncodingError } from "velt/encoding/errors";
-import { velt_rt_bytes_from_str } from "velt/encoding/rt";
-import { utf8Decode, validToString } from "velt/encoding/utf8";
+import { utf8Decode } from "velt/encoding/utf8";
 import { arraySetLen, arrayWithCapacity } from "velt/lang/intrinsics";
+import { utf8Bytes } from "velt/lang/bytes/encodings";
+import { asciiText, storedBytes } from "velt/lang/bytes/utf8_text";
 
 /** `=` */
 export const PAD: u8 = 61;
@@ -34,7 +35,7 @@ export function base64UrlDecode(s: string): u8[] {
 
 /** Base64 of the UTF-8 bytes of `s`. */
 export function base64EncodeString(s: string): string {
-  return encode64(velt_rt_bytes_from_str(s), false, true);
+  return encode64(utf8Bytes(s), false, true);
 }
 
 /** Decodes Base64 to bytes and those as UTF-8. Throws `EncodingError` on bad Base64 or UTF-8. */
@@ -78,7 +79,7 @@ function encode64(data: u8[], url: bool, pad: bool): string {
       out[o + 3] = PAD;
     }
   }
-  return validToString(out);
+  return asciiText(out);
 }
 
 // Texts of at least this many digits (without their padding) are read from a copy of their
@@ -105,7 +106,7 @@ function decode64(s: string, url: bool): u8[] {
   let o: usize = 0;
   let i: i64 = 0;
   if (n >= COPY_FROM) {
-    const text = velt_rt_bytes_from_str(s);
+    const text = storedBytes(s);
     while (i + 4 <= n) {
       const at = i as usize;
       const a = value(text[at] as usize, url);

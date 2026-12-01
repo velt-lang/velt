@@ -20,6 +20,7 @@ mod assign_checks;
 mod assign_local;
 pub(crate) mod assign_paths;
 mod assign_pattern;
+mod async_defaults;
 mod atomic;
 mod bigint_call;
 mod bound_values;
@@ -60,6 +61,7 @@ mod constraints;
 mod construct;
 mod conversions;
 mod ctor_any;
+mod ctor_any_fits;
 pub(crate) mod ctor_locals;
 mod ctor_name;
 mod ctor_objects;
@@ -284,10 +286,12 @@ use velt_syntax::ast;
 use super::{FnCx, Want};
 use crate::hir::{self, TyId};
 pub(crate) use args::deferred;
+pub(crate) use async_defaults::set_throw_srcs;
 pub(crate) use atomic::static_atomic_init;
 pub(crate) use call_apply::{is_member_read, read_root};
 pub(crate) use callables::{property_writes, PendingWrites};
 pub(crate) use cast_member::{is_cast_member, CastTest};
+pub(crate) use optional_chain::in_optional_chain;
 
 impl FnCx<'_, '_> {
     /// Check `e` against `exp`, converting (`WrapSome`/`Upcast`/`ToDyn`) or reporting a mismatch.

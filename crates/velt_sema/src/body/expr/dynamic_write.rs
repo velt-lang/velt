@@ -349,7 +349,9 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let unit = self.cx.ty.unit;
         match key {
-            WriteKey::Str(k) => self.any_op(Intrinsic::AnySet, vec![obj, k, v], unit, span),
+            // A setter reached through the write may throw: counted as a call through `any`
+            // (`throws/any_calls.rs`), its error goes to a `catch` here (velt_vir any_set.rs).
+            WriteKey::Str(k) => self.any_call_op(Intrinsic::AnySet, vec![obj, k, v], unit, span),
             WriteKey::Num(k) => self.any_op(Intrinsic::AnySetIndex, vec![obj, k, v], unit, span),
             WriteKey::Sym(n, k) => {
                 let (o, n, k) = (ty::Any::of(obj), ty::Str::of(n), ty::Symbol::of(k));
@@ -472,6 +474,7 @@ impl FnCx<'_, '_> {
                 span,
                 dynamic: true,
                 checkable: false,
+                view: false,
             });
     }
 

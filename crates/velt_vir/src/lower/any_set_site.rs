@@ -128,6 +128,7 @@ impl FnLower<'_, '_> {
 
     /// The null check, the slot call and the status check of a write with key `key`.
     fn any_set_at(&mut self, data: &Operand, desc: &Operand, key: SetKey, v: Operand) {
+        let v_addr = v.clone();
         let done = self.proxy_branch(
             velt_common::std_key!(proxy_set),
             data,
@@ -154,6 +155,10 @@ impl FnLower<'_, '_> {
                 (self.any_slot(desc.clone(), SLOT_SET_INDEX, args, p), None)
             }
         };
+        // The `any` at `v`, which holds a setter's error after `ST_THREW`.
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let vp = proj(&self.operand_place(v_addr, Ty::Ptr), Proj::Deref(avt));
         let ok = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_OK, Ty::U8)),
@@ -161,6 +166,7 @@ impl FnLower<'_, '_> {
         let (good, bad) = (self.new_block(), self.new_block());
         self.branch(ok, good, bad);
         self.switch_to(bad);
+        self.any_threw_check(&st, &vp, true);
         let missing = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Eq, st, cint(ST_MISSING, Ty::U8)),

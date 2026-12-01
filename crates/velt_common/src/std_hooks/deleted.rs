@@ -24,6 +24,10 @@ pub const DELETED: &[&str] = &[
     // #2196: a byte range as a string (the `bytes_range_text` hook, std/lang/bytes/range_text.velt).
     "velt_rt_bytes_range_to_str",
     "velt_rt_bytes_range_to_str_lossy",
+    // #2196: a string's UTF-8 bytes (std/lang/bytes/encodings.velt) and bytes as a string, strictly
+    // (std/lang/bytes/utf8_text.velt), which only std called.
+    "velt_rt_bytes_from_str",
+    "velt_rt_bytes_to_str",
     // #2196: a string's well-formedness (std/lang/string/well_formed.velt), which only std called.
     "velt_rt_str_is_well_formed",
     // #2196: a string's `==` and its hash as a key (the `str_equals` and `str_hash` hooks,
@@ -206,4 +210,20 @@ pub const DELETED: &[&str] = &[
     // #2196: the end of a panic (std/lang/hooks/panic.velt `panicExit`); the runtime's own
     // failures end the same way from Rust.
     "velt_rt_panic",
+    // #2196: `toUpperCase` and `toLowerCase` of text that is not ASCII
+    // (std/lang/string/case_wide.velt over generated tables).
+    "velt_rt_str_to_upper",
+    "velt_rt_str_to_lower",
+    // #2196: a WebAssembly build's environment variables and working directory, std's
+    // (std/process/env_wasi.velt and cwd_wasi.velt over wasi-libc, env_js.velt over the JS host's
+    // `velt:env` and cwd_js.velt), and `process.memoryUsage()`'s figures, the linear memory's
+    // size through WebAssembly's `memory.size` (std/process/memory_wasm.velt, velt_vir `wasm`).
+    "velt_rt_env_get",
+    "velt_rt_env_set",
+    "velt_rt_env_remove",
+    "velt_rt_env_all",
+    "velt_rt_process_cwd",
+    "velt_rt_process_chdir",
+    "velt_rt_memory_rss",
+    "velt_rt_memory_heap",
 ];

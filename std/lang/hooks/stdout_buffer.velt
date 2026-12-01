@@ -11,8 +11,14 @@
 // completed line is written at once (line buffering, like C's stdio).
 
 import { Ptr } from "velt/ffi/ptr";
-import { osWrite, stdoutIsTerminal, unwatchThreadExit, watchThreadExit } from "#stdout-os";
-import { lockForExit, lockShared, unlockShared } from "./stdout_lock";
+import {
+  coverThreadExit,
+  osWrite,
+  stdoutIsTerminal,
+  unwatchThreadExit,
+  watchThreadExit,
+} from "#stdout-os";
+import { closeForExit, closedHere, lockForExit, lockShared, unlockShared } from "./stdout_lock";
 import { HEADER, freeBlock, grow, lenOf, newBlock, put, setLen, sizeOf } from "./stdout_block";
 import {
   addressLoad,
@@ -77,14 +83,21 @@ function askMode(): bool {
   return tty;
 }
 
-/** Asks for the mode now (the program's start), so that no task's first write waits for it. */
+/**
+ * Asks for the mode now, so that no task's first write waits for it, and has an exit from this
+ * thread write what stdout holds although the thread printed nothing (Windows): the program's
+ * start, and the start of every thread that runs its code.
+ */
 export function initMode(): void {
   lineBuffered();
+  if (LOCAL.get() === 0) {
+    coverThreadExit();
+  }
 }
 
-/** Writes the `n` bytes at `p` to the OS's stdout, counted. */
+/** Writes the `n` bytes at `p` to the OS's stdout, counted; not after the exit closed it here. */
 function osOut(p: usize, n: usize): void {
-  if (n > 0) {
+  if (n > 0 && !closedHere()) {
     WRITES.add(1, "relaxed");
     osWrite(1, p, n);
   }
@@ -99,8 +112,14 @@ export function sharedLen(): usize {
   return n;
 }
 
-/** Writes the shared buffer to the OS and empties it (the lock held). */
+/**
+ * Writes the shared buffer to the OS and empties it (the lock held); after the exit closed stdout
+ * to this thread, leaves it to the exiting one.
+ */
 function writeShared(): void {
+  if (closedHere()) {
+    return;
+  }
   const s = SHARED.load("relaxed") as usize;
   if (s !== 0) {
     osOut(s + HEADER, lenOf(s));
@@ -112,6 +131,10 @@ function writeShared(): void {
 /** Moves the `n` bytes at `p` into the shared buffer, or straight to the OS when they are many. */
 function publish(p: usize, n: usize): void {
   lockShared();
+  if (closedHere()) {
+    unlockShared();
+    return;
+  }
   let s = SHARED.load("relaxed") as usize;
   if (s === 0) {
     s = newBlock(CAP + 64);
@@ -354,7 +377,7 @@ export function releaseLocal(): void {
 export function endThread(b: usize): void {
   if (lenOf(b) > 0) {
     if (EXITING.load("relaxed")) {
-      writeLast(b);
+      writeLast(b, false);
     } else {
       publish(b + HEADER, lenOf(b));
     }
@@ -416,7 +439,7 @@ export function flushIdle(): void {
  */
 export function flushForExit(): void {
   EXITING.store(true, "relaxed");
-  writeLast(LOCAL.get() as usize);
+  writeLast(LOCAL.get() as usize, true);
 }
 
 /**
@@ -429,10 +452,11 @@ export function flushBounded(): void {
 
 /**
  * Writes the shared buffer, then the thread buffer at `b` (none when 0), with no endless wait for
- * the shared lock.
+ * the shared lock. `last`: the process's end, which closes stdout to the other threads before it
+ * lets the lock go (`closeForExit`): none starts a write the end could cut.
  */
 @noInline
-export function writeLast(b: usize): void {
+export function writeLast(b: usize, last: bool): void {
   const locked = lockForExit(2000);
   if (locked) {
     writeShared();
@@ -442,6 +466,9 @@ export function writeLast(b: usize): void {
     setLen(b, 0);
   }
   BUFFERED.set(false);
+  if (last) {
+    closeForExit();
+  }
   if (locked) {
     unlockShared();
   }

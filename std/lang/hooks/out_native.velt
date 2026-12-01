@@ -16,7 +16,7 @@
 
 import * as buf from "./stdout_buffer";
 import { export as cExport } from "velt/ffi";
-import { END_WRITES, osWrite, registerAtExit, registerThreadEnd } from "#stdout-os";
+import { endIsExit, osWrite, registerAtExit, registerThreadEnd } from "#stdout-os";
 import { envAddress } from "velt/lang/cpu/check";
 import {
   addressLoad,
@@ -165,7 +165,10 @@ export function flushIdle(): void {
   buf.flushIdle();
 }
 
-/** Asks once whether stdout is a terminal (line buffering), before any task writes. */
+/**
+ * The program's start, and the start of each of its threads: asks once whether stdout is a
+ * terminal (line buffering), before any task writes, and has an exit from this thread flush.
+ */
 export function initOutput(): void {
   buf.initMode();
 }
@@ -189,7 +192,8 @@ export function registerExitFlush(): void {
  * nothing left; it never reports `VELT_STDOUT_STATS` (`flushForExit` did). With `arg`, the end of a
  * thread that wrote stdout to the buffer there and gave it back nowhere (a C library's thread that
  * called into Velt): what it printed is published, as at `threadEnd`. On Windows the two are one
- * callback, which writes what is left (`END_WRITES`).
+ * callback: the process's end writes what is left with a bounded wait (`endIsExit`), a thread's
+ * publishes it.
  */
 @cExport("std_stdout_flush_at_exit")
 function flushAtExit(arg: usize): void {
@@ -199,8 +203,8 @@ function flushAtExit(arg: usize): void {
   }
   // 1: no buffer yet (Windows' slot on the main thread).
   const b = arg > 1 ? arg : 0;
-  if (END_WRITES) {
-    buf.writeLast(b);
+  if (endIsExit()) {
+    buf.writeLast(b, true);
   }
   if (b !== 0) {
     buf.endThread(b);
@@ -221,47 +225,30 @@ export function flushForExit(): void {
 }
 
 /**
- * `stdout stats: writes=<n>` on stderr: the count's digits and the newline in a string's inline
- * form (21 bytes at most), no string built by concatenation.
+ * `stdout stats: writes=<n>` on stderr, a byte at a time from the count's first digit: only a test
+ * asks for it, so it stays small in every program that prints (no string built by concatenation).
  */
 @noInline
 function reportStats(): void {
   const head = "stdout stats: writes=";
   osWrite(2, strDataAddress(head), strByteLen(head));
   const n = buf.WRITES.load("relaxed");
-  let digits: u64 = 1;
-  let t = n;
-  while (t >= 10) {
-    t = t / 10;
-    digits += 1;
+  let p: u64 = 1;
+  while (n / p >= 10) {
+    p = p * 10;
   }
-  // Byte `k` of the text is in word `k / 8`, at bit `(k % 8) * 8`; the newline after the digits.
-  let w0: u64 = 0;
-  let w1: u64 = 0;
-  let w2: u64 = 10 << ((digits % 8) * 8);
-  if (digits < 8) {
-    w0 = w2;
-    w2 = 0;
-  } else if (digits < 16) {
-    w1 = w2;
-    w2 = 0;
+  while (p > 0) {
+    errByte((n / p) % 10 + 48);
+    p = p / 10;
   }
-  let k = digits;
-  let rest = n;
-  while (k > 0) {
-    k -= 1;
-    const b = (rest % 10 + 48) << ((k % 8) * 8);
-    if (k < 8) {
-      w0 = w0 | b;
-    } else if (k < 16) {
-      w1 = w1 | b;
-    } else {
-      w2 = w2 | b;
-    }
-    rest = rest / 10;
-  }
-  const line = strAsciiWords(w0, w1, w2, (digits + 1) as usize);
-  osWrite(2, strDataAddress(line), strByteLen(line));
+  errByte(10);
+}
+
+/** Writes the ASCII byte `c` to stderr, straight to the OS. */
+@noInline
+function errByte(c: u64): void {
+  const one = strAsciiWords(c, 0, 0, 1);
+  osWrite(2, strDataAddress(one), 1);
 }
 
 /**

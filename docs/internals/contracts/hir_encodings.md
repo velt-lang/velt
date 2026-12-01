@@ -797,6 +797,15 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   type is shared as one counted object, others may be shared by copying their fields. A fact of
   the whole program, so it is a table of the program, not a flag on the definition: a
   definition's checked form doesn't depend on what other code does (#2943).
+- `Program::unset_fields` (additive, #4082): the class fields `(class, field index)` that may
+  hold nothing when read, because a constructor lets `this` escape its straight-line code (a
+  closure made there, a method called on it, `this` handed on) before assigning them, or is a
+  base constructor that does so while a subclass's own fields are unassigned. Only fields of a
+  class instance, `Map`, function or type parameter; each subclass's entry is listed too.
+  Lowering tests the slot (its first word is zero, as `Intrinsic::FieldUnset` does) at every
+  read of such a field, each place formed through it and each destructuring of it, but not at
+  a store to it, and stops with the `TypeError` JavaScript throws there; a type parameter's
+  field only where it is instantiated with one of those types.
 - `Program::freezable` (additive, #2623): the object types (without type parameters) whose values
   may be frozen at run time: a type `Object.freeze` is given a value of that the program writes,
   or whose values reach `Object.isFrozen`, closed over the types sharing its storage (the same
@@ -1036,6 +1045,26 @@ mode (rt_abi_async.md §9.1).
 whose receiver is always `Global(d)` of a module `const` initialized by such an `AdtLit` (sema
 `thread_locals` reports any other). Lowering never evaluates the receiver: `d` names the value
 (`velt_tls_*` externs, rt_abi.md "Thread-local values") and the literal is its starting value.
+
+## Async context (velt/async_context; additive)
+
+`AsyncLocalStorage` (std/async_context) keeps the current frame of the async context, an
+immutable std `Frame` object, behind three std-only intrinsics:
+- `Call { Intrinsic(ContextFrame), [] }` of type `F | null` (`F` the frame class): another
+  reference to the current frame, `null` for the empty context;
+- `Call { Intrinsic(ContextEnter), [f] }` of type `u64`, `f: F | null` borrowed: `f` becomes the
+  current frame, not counted (the caller keeps it alive), and the word it replaces is the result;
+- `Call { Intrinsic(ContextLeave), [prev] }`: the word `prev` is current again.
+
+The current frame is one word of thread-local storage (`velt_tls_*`, named as a
+`ThreadLocal<u64>` constant `velt/async_context::frame` would be). In a program that lowers a
+`ContextFrame`, every async function's state (not a generator's, nor one whose body has no `await`:
+it never suspends, so its one poll runs where it is made) holds another reference to the frame
+current where the state is made, the empty context for a spawned call, whose task may run on
+another thread. Its poll makes that frame current at the start of each dispatch case and gives the
+replaced word back before each return and at the end of an unwind, and the machine releases the
+frame where it ends (done, threw, cancelled, unwound). The word therefore never crosses threads.
+A program with no `ContextFrame` lowers as before.
 
 ## `Atomic<T>` (docs/internals/design/atomics.md; additive)
 

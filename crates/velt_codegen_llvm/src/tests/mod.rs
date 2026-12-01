@@ -489,6 +489,7 @@ mod static_symbols;
 mod str_hook;
 mod target_features;
 mod tbaa;
+mod to_int32;
 mod units;
 mod variadic;
 mod wasm;

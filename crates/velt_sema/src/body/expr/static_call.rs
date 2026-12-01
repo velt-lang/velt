@@ -81,6 +81,12 @@ impl FnCx<'_, '_> {
             None if id.name == "Promise" && matches!(prop.name.as_str(), "resolve" | "reject") => {
                 Some(self.promise_settled(&prop.name, type_args, args, exp, span))
             }
+            None if id.name == "Promise"
+                && matches!(prop.name.as_str(), "all" | "race")
+                && matches!(type_args.len(), 1 | 2) =>
+            {
+                Some(self.promise_combinator_typed(prop, type_args, args, exp, span))
+            }
             None => self.namespace_builtin(id, prop, args, exp, span),
         }
     }
@@ -168,6 +174,7 @@ impl FnCx<'_, '_> {
             *slot = Some(a);
         }
         self.explicit_type_args(&mut slots, own, type_args, (&c.defaults, &c.params), span);
+        self.guard_async_defaults = self.async_fn(def);
         let ck = self.check_call(&c, slots, args, exp, span);
         self.def_call(def, ck, span)
     }
@@ -188,7 +195,8 @@ impl FnCx<'_, '_> {
             callee: Callee::Def(def, ck.type_args),
             args: ck.args,
         };
-        self.mk(kind, ck.ret, span)
+        let call = self.mk(kind, ck.ret, span);
+        self.guarded_call(call, ck.guard)
     }
 
     /// `JSON.parse(text, options?)` of std's `JSON` (class `d`) with no type arguments: a call of

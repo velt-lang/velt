@@ -18,6 +18,7 @@ declare c("c") function FlsAlloc$out(callback: Ptr<void> | null): u32;
 declare c("c") function FlsSetValue$out(slot: u32, value: Ptr<u8> | null): i32;
 declare c("c") function Sleep$out(ms: u32): void;
 declare c("c") function GetTickCount64$out(): u64;
+declare c("c") function RtlDllShutdownInProgress$out(): u8;
 declare c("c") function GetConsoleMode$out(handle: Ptr<void> | null, mode: Ptr<u32> | null): i32;
 declare c("c") function WriteFile$out(
   handle: Ptr<void> | null,
@@ -84,8 +85,9 @@ const EXIT_SLOT = new Atomic<u32>(0);
  * Has the end of the process call the C function at `f`, of C type `void f(void *)`. The runtime's
  * own exits end the process with `ExitProcess`, which runs no `atexit` function, but it does run
  * the exiting thread's fiber-local callbacks: `f` is the callback of a fiber-local slot, set on
- * every thread that writes stdout (`watchThreadExit`), with that thread's buffer. It also runs
- * when such a thread ends without giving its buffer back, which then goes out.
+ * every thread that runs the program's code (`coverThreadExit`) or writes stdout
+ * (`watchThreadExit`, with that thread's buffer). It also runs when such a thread ends without
+ * giving its buffer back, which then goes out.
  * Out of line: the calls stay the writer's (veltc `outside.rs`), however its callers are inlined.
  */
 @noInline
@@ -94,7 +96,7 @@ export function registerAtExit(f: usize): void {
   const slot = unsafe { FlsAlloc$out(Ptr.orNull<void>(f)) };
   if (slot !== NO_SLOT) {
     EXIT_SLOT.store(slot + 1, "release");
-    watchThreadExit(1);
+    coverThreadExit();
   }
 }
 
@@ -113,8 +115,25 @@ export function watchThreadExit(b: usize): void {
   }
 }
 
-/** Whether a thread's end may be the process's, whose last output it writes: one callback. */
-export const END_WRITES: bool = true;
+/**
+ * This thread runs the program's code and has no buffer yet: a runtime's exit from it (a fatal
+ * error on a worker that printed nothing) writes what the others published, as `exit` does on
+ * POSIX. `ExitProcess` runs the callbacks of the exiting thread only.
+ */
+export function coverThreadExit(): void {
+  watchThreadExit(1);
+}
+
+/**
+ * Whether the callback running now is the process's end (`ExitProcess`, which ends every other
+ * thread first, wherever it was, so a lock one held stays held), which writes the last output with
+ * a bounded wait, rather than a thread's (`ExitThread`), which publishes its buffer as on POSIX:
+ * the loader's flag, which the runtime reads for the same reason (velt_rt `debug_alloc.rs`).
+ */
+export function endIsExit(): bool {
+  // SAFETY: a plain query of the loader's state.
+  return unsafe { RtlDllShutdownInProgress$out() } !== 0;
+}
 
 /** The callback's other end: `registerAtExit`'s slot covers the threads' ends too. */
 export function registerThreadEnd(f: usize): void {}

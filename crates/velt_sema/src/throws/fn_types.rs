@@ -95,6 +95,34 @@ pub(crate) struct FnTypeSeeds {
     /// The program is checked as one that converts no throwing function to `any`, whatever it
     /// converts (`Ctx::without_any_calls`).
     pub(super) any_calls_off: bool,
+    /// A check that found the flag while bodies were checked, and the program converting no
+    /// throwing function after all: this one finds it after inference only (`Ctx::any_calls_now`).
+    pub(super) no_early: bool,
+}
+
+/// Where a check stands on `FnTypeSeeds::any_calls_throw` before inference ends, when its
+/// seeds don't set it (`throws::any_calls`, `Ctx::any_calls_now`).
+#[derive(Clone, Default)]
+pub(crate) struct AnyNow {
+    /// A body converted to `any` a function known to throw while bodies were checked: the
+    /// calls through `any` throw `any` from then on.
+    pub(crate) live: bool,
+    /// A type was committed while the calls through `any` threw nothing (not `live`): a
+    /// program found to convert a throwing function is checked again with the flag.
+    pub(crate) dead: bool,
+    /// The types user code converted to `any` so far, without type parameters.
+    pub(crate) held: Vec<TyId>,
+    /// How many of `held` the last look at them saw.
+    pub(crate) tried: usize,
+    /// Inference found the flag, and this check goes on with it: the inference and checks
+    /// after it run again with the calls through `any` throwing `any`.
+    pub(crate) flagged: bool,
+    /// [`Ctx::any_calls_now`] is looking at `held`: what the functions there throw counts their
+    /// calls through `any` as nothing.
+    pub(crate) deciding: bool,
+    /// With the flag `live`, the check without it reported an `any`, or found a method glue
+    /// calls throwing one: base's own, or the types committed with it (`any_calls::note`).
+    pub(crate) unclear: bool,
 }
 
 /// The sites of one check: the sets it applies and what it found.
@@ -121,6 +149,8 @@ pub(crate) struct FnSites {
     /// check, by span, that sort as before: one found to throw `any` is added to the seeds'
     /// `any_sorts` ([`Ctx::any_sort_found`]).
     pub(crate) sort_cmps: FxHashSet<Span>,
+    /// Where this check stands on the flag before inference ends (`throws::any_calls`).
+    pub(crate) any_now: AnyNow,
     /// Structural matches of a converted value's errors (its type, the sites, the errors),
     /// added at the end of the check unless the value reached a site through its variable
     /// ([`Ctx::flush_structural`]).
@@ -365,6 +395,20 @@ impl Ctx<'_> {
     /// initializer's type `t`: a function type is a site too (it may be assigned a closure that
     /// throws), as if written there.
     pub(crate) fn untyped_let_site(&mut self, t: TyId, span: Span, module: usize) -> TyId {
+        // A promise that can't reject: it rejects with what the promises assigned to it later
+        // reject with (`let p = plain(1); p = f(2)`), as a `Promise<T>` written there would.
+        if let TyKind::Promise(v, e) = *self.ty.kind(t) {
+            if e != self.ty.never {
+                return t;
+            }
+            return match self.site_error(span, module) {
+                Some(err) => self.ty.promise_rejecting(v, err),
+                None => {
+                    self.record_fn_site(span, module, t);
+                    t
+                }
+            };
+        }
         let TyKind::FnPtr {
             params,
             mut ret,

@@ -131,6 +131,7 @@ table! {
     lang_hooks_prebuilt_probe => "lang/hooks/prebuilt_probe",
     lang_hooks_process => "lang/hooks/process",
     lang_hooks_process_argv => "lang/hooks/process_argv",
+    lang_hooks_process_env => "lang/hooks/process_env",
     lang_hooks_process_statics => "lang/hooks/process_statics",
     lang_hooks_program_thread => "lang/hooks/program_thread",
     lang_hooks_stdout => "lang/hooks/stdout",
@@ -146,6 +147,7 @@ table! {
     lang_hooks_sched_node_transfer => "lang/hooks/sched_node_transfer",
     lang_hooks_sched_race => "lang/hooks/sched_race",
     lang_hooks_sched_share => "lang/hooks/sched_share",
+    lang_hooks_share_off => "lang/hooks/share_off",
     lang_hooks_sched_share_alias => "lang/hooks/sched_share_alias",
     lang_hooks_sched_spawn => "lang/hooks/sched_spawn",
     lang_hooks_sched_yield => "lang/hooks/sched_yield",
@@ -306,10 +308,10 @@ pub const PROXY_MODULES: [&str; 5] = [
 ];
 
 /// The standard library modules that call functions through `any` on their caller's behalf
-/// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`): their calls through `any` throw as a user
-/// module's do (sema `throws/any_calls.rs`, lowering's `any_threw.rs`), so the function's error
-/// reaches the caller.
-pub const ANY_CALL_MODULES: [&str; 1] = ["std/lang/this_fn"];
+/// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, `Reflect.set`'s write, which runs a setter):
+/// their calls through `any` throw as a user module's do (sema `throws/any_calls.rs`, lowering's
+/// `any_threw.rs`), so the function's error reaches the caller.
+pub const ANY_CALL_MODULES: [&str; 2] = ["std/lang/this_fn", "std/lang/proxy/reflect"];
 
 /// The import specifier of table entry `name`: `std_specifier!(jsx)` is `"velt/jsx"`.
 #[macro_export]
