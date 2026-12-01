@@ -121,6 +121,10 @@ export function rejectWith<E>(b: usize, reason: E): u64 {
 /**
  * How block `b`, whose latch is open, settled; the outcome in the slot is the caller's to take now
  * (`taken`, once).
+ *
+ * Only one thread can be here, so no claim is needed: the promise, which holds its reference until
+ * it has taken the outcome, or whoever dropped the last reference (`last`'s acquire then sees what
+ * the promise wrote before it dropped its own).
  */
 export function takeState(b: usize): u32 {
   const s = stateOf(b);
