@@ -600,7 +600,6 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> (hir::Expr, hir::Expr, TyId) {
-        let error = self.cx.ty.error;
         if t.ty == f.ty || self.cx.ty.is_bottom(f.ty) {
             let ty = t.ty;
             return (t, f, ty);
@@ -626,7 +625,7 @@ impl FnCx<'_, '_> {
             Ok(t) => return (t, f, ft),
             Err(_) => t,
         };
-        if let Some(e) = exp.filter(|e| *e != error) {
+        if let Some(e) = exp.filter(|e| *e != self.cx.ty.error) {
             let t = self.coerce(t, e);
             let f = self.coerce(f, e);
             return (t, f, e);
