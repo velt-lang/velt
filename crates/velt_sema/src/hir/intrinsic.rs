@@ -39,9 +39,8 @@ pub enum Intrinsic {
     // in `velt_sema::intrinsic_decls`); some are user-visible too.
     /// `(cap: usize) -> T[]`
     ArrayWithCapacity,
-    /// std only: `arrayZeroed<T>(n: usize) -> T[]`, `T` a number type: an array of `n` zero
-    /// elements (length and capacity `n`), its buffer zeroed by the allocator where it can be
-    /// (#2196 track K). Additive.
+    /// std only (#2196 track K): `arrayZeroed<T>(n: usize) -> T[]`, `T` a number type: `n` zero
+    /// elements (length and capacity `n`), zeroed by the allocator where it can be. Additive.
     ArrayZeroed,
     /// `xs.length` (user-visible) `-> usize`
     ArrayLen,
@@ -259,6 +258,7 @@ pub enum Intrinsic {
     /// value (a class instance, a `Map`, a function), read in a method a constructor calls before
     /// it assigns the field (`ctor_reads.rs`). The field is not read.
     FieldUnset,
+    FieldLeftUnset, // std only (#4226): `FieldUnset` of a field in `Program::unset_fields`.
     /// `f.length` of a function value: an `f64`, looked up by its code (`hir::Program::fn_shapes`,
     /// hir_encodings.md "Function values"). Additive.
     FnLength,

@@ -757,6 +757,12 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   are evaluated first and `s`'s place taken last, as for `StrbufPushAsciiWords`; no call. std's
   string core makes and updates heap strings with these two (a builder's length after a copy,
   its buffer after growth).
+  `Intrinsic::FieldLeftUnset(f)` (std only, additive, #4226): `fieldLeftUnset(x.f)`, `f` a field
+  read (sema refuses anything else): a `bool`, whether the field is one a constructor may leave
+  unset (`Program::unset_fields`, as lowering tests its reads) and its slot holds nothing (its
+  first word is zero, as `Intrinsic::FieldUnset` tests it). The field is not read. For every other
+  field it is a constant `false` and nothing is emitted. The code velt/lang/equal generates
+  compares such fields with it, so `deepEqual` and `toEqual` read an unset field as `undefined`.
   `Intrinsic::FrameAddress()` (std only, additive, #4040): a `usize`, an address in the calling
   function's stack frame (in its caller's when inlined). Lowering takes a fresh local, stores 0
   in it and casts its `AddrOf` to the result, so the local lives in memory in that frame; no
