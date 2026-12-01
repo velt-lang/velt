@@ -9,7 +9,15 @@
 // Every builder call passes the builder first and only locals after it: an argument that is a
 // call would make the compiler copy the builder first, and the append would go to the copy.
 
-import { addressLoad, arrayReadAddress, strBorrowedWords } from "velt/lang/intrinsics";
+import {
+  addressLoad,
+  addressStore,
+  arrayReadAddress,
+  strBorrowedWords,
+  strWord0,
+  strWord1,
+  strWord2,
+} from "velt/lang/intrinsics";
 
 declare function velt_rt_str_append(buf: string, s: string);
 
@@ -43,8 +51,36 @@ export unsafe function pushAt(buf: string, at: u64, len: u64, units: u64): void 
   if (n == UNITS_UNKNOWN) {
     n = countUnits(at, len);
   }
+  // PROTOTYPE: known units mean well-formed text (no lone surrogate): keep the buffer's count.
+  const before = units != UNITS_UNKNOWN && n != len ? loneOf(buf) : UNITS_UNKNOWN;
   const view = strBorrowedWords(at, (n << 32) | len);
   velt_rt_str_append(buf, view);
+  if (before != UNITS_UNKNOWN) {
+    const w2 = strWord2(buf);
+    const w1 = strWord1(buf);
+    if (w2 != 0 && (w2 >> 62) == 0 && (w1 >> 32) != (w1 & 0xffffffff)) {
+      // SAFETY: a plain heap non-ASCII buffer the append left with one reference.
+      unsafe { addressStore<u64>((strWord0(buf) - 16) as usize, before) };
+    }
+  }
+}
+
+/** PROTOTYPE: the lone surrogates `s` is known to hold, or `UNITS_UNKNOWN`. */
+function loneOf(s: string): u64 {
+  const w1 = strWord1(s);
+  const w2 = strWord2(s);
+  const top = w2 >> 56;
+  if (top >= 0x80) {
+    return (top & 0x40) == 0 || (top & 0x20) == 0 ? 0 : UNITS_UNKNOWN;
+  }
+  if ((w1 >> 32) == (w1 & 0xffffffff)) {
+    return 0;
+  }
+  if (w2 == 0 || (w2 >> 62) != 0) {
+    return UNITS_UNKNOWN;
+  }
+  // SAFETY: the `lone` field of a plain heap non-ASCII buffer `s` holds.
+  return unsafe { addressLoad<u64>((strWord0(s) - 16) as usize) };
 }
 
 /**
