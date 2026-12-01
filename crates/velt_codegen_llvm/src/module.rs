@@ -326,7 +326,8 @@ fn with_target_features<'a>(decl: &'a str, features: Option<&str>) -> std::borro
 }
 
 /// One `declare` per distinct extern symbol not defined in this module, except the atomic
-/// operations, which are instructions (function/atomic.rs) with no function behind them.
+/// operations and WebAssembly's instructions, which are instructions (function/atomic.rs,
+/// function/wasm.rs) with no function behind them.
 fn extern_declarations(program: &vir::Program) -> CodegenResult<String> {
     let defined: FxHashSet<&str> = program.funcs.iter().map(|f| f.symbol.as_str()).collect();
     let mut declared = FxHashSet::default();
@@ -339,6 +340,7 @@ fn extern_declarations(program: &vir::Program) -> CodegenResult<String> {
             continue;
         }
         if velt_vir::tls::TlsCall::of_symbol(&e.symbol).is_some()
+            || velt_vir::wasm::WasmCall::of_symbol(&e.symbol).is_some()
             || velt_vir::eh::is_backend_defined(&e.symbol)
         {
             continue;
