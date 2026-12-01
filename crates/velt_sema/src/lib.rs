@@ -200,7 +200,7 @@ pub use kept_reload::member_name;
 pub use module_state::locked_access_work;
 pub use options::CheckOptions;
 pub use source_module::SourceModule;
-pub use std_load::{LoadFn, Loads, PrebuiltFn, StdBatch, StdLoads};
+pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, StdBatch, StdLoads};
 pub use throws::closure_site_defs;
 pub use timings::check_rounds;
 pub use visit::rebase_detached_locals;
