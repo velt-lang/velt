@@ -829,6 +829,17 @@ symbol's meaning and VIR signature (`TlsCall`), and each backend implements them
 
 LLVM strips thread-local globals to plain ones for single-threaded WebAssembly.
 
+## WebAssembly's instructions
+
+`velt_wasm_memory_size() -> u32` is WebAssembly's `memory.size` of memory 0: the linear memory's
+size in 64 KiB pages (std/process/memory_wasm.velt, `process.memoryUsage()`). **No runtime
+defines it**: `velt_vir::wasm` gives the symbol's meaning and VIR signature (`WasmCall`), the
+verifier checks a declaration against it, and the LLVM backend emits the call as
+`llvm.wasm.memory.size.i32` when it builds for WebAssembly, and refuses it for any other target
+(std declares it only in its WebAssembly variants; Cranelift builds no WebAssembly). The size grows
+as the allocator or the host grows the memory, so passes treat the call as any other extern, not
+as arithmetic.
+
 ## Module state
 
 ```c
@@ -931,8 +942,9 @@ the program's data. No call when every field would be NULL.
   counters of the debug runtime, `VELT_RC_STATS=1`; § Module state). The WebAssembly runtime
   ignores it.
 - `str_epoch`: std's process static `STR_EPOCH` (velt_common `std_hooks.rs` `str_epoch`, a
-  `process_static` entry; std/lang/hooks/process_statics.velt), the epoch of the per-thread
-  position cache (`velt_rt` `str/recent.rs`). The runtime raises it above every epoch it gave out
+  `process_static` entry; std/lang/hooks/process_statics.velt), the epoch of std's per-thread
+  position cache (std/lang/string/positions.velt). The runtime (`velt_rt` `str/recent.rs`) raises
+  it above every epoch it gave out
   before and uses it from then on: it bumps the word when a buffer the cache may remember is freed
   or moved. The word is Velt's, so the runtime needs no symbol of the program (the shared runtime
   of debug builds is linked before the program exists).
@@ -944,10 +956,10 @@ objects of prebuilt hook modules import it instead of keeping a copy the runtime
 
 ## Breadcrumbs
 
-The position translation of long non-ASCII heap strings (UTF-16 units ↔ WTF-8 bytes) is done by
-the runtime (`velt_rt` `str/crumbs.rs`, `str/recent.rs`) and by std (std/lang/string/
-`positions.velt`, `crumbs.velt`), which read, build and extend the same tables. Both follow this,
-byte for byte:
+The position translation of long non-ASCII heap strings (UTF-16 units ↔ WTF-8 bytes) is std's
+(std/lang/string/`positions.velt`, `crumbs.velt`), which reads, builds and extends the tables. The
+runtime frees a buffer's table with the buffer and bumps the epoch when it frees or moves one
+(`velt_rt` `str/crumbs.rs`, `str/recent.rs`). Both follow this, byte for byte:
 
 - **Header field.** A non-ASCII heap buffer is `[crumbs][lone: u64][count: u64][text]`: `crumbs`,
   an 8-byte word 24 bytes before the text on every target (wasm32 too: std's `usize` is 64-bit

@@ -12,8 +12,8 @@ function built(piece: string, n: i64): string {
   return s;
 }
 
-/** Reads a position in the middle of a long string that is not ASCII (so the runtime translates
- * it and remembers the string), then lets the string go. */
+/** Reads a position in the middle of a long string that is not ASCII (so std translates it and
+ * remembers the string), then lets the string go. */
 function translateAndFree(): i64 {
   const s = built("é日😀a", 100);
   return s.charCodeAt(250);
