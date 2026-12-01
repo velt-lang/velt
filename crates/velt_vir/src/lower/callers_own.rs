@@ -122,7 +122,7 @@ impl FnLower<'_, '_> {
     /// transfer leaves its parts alone. Each branch of a condition is recorded, the one not
     /// taken too: the record only keeps its parts from being counted again, which the caller
     /// holds counted, and it stays alive until the reads end (`callers_object`), as the record
-    /// requires (velt_rt `KEPT`).
+    /// requires (read_mode.velt `M_KEPT`).
     pub(super) fn note_callers_own(&mut self, e: &hir::Expr) {
         if self.dead() {
             return;

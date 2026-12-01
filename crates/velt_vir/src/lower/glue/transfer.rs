@@ -562,7 +562,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let c = self.count_place(o.clone());
         let mine = self.is_local(&c);
         self.branch(mine, made, go);
-        // Stored outside before in these reads (velt_rt `STORED`): the caller's already, its
+        // Stored outside before in these reads (read_mode.velt `STORED`): the caller's already, its
         // parts transferred then, and unchanged by the reader since.
         self.switch_to(made);
         let c = self.count_place(o.clone());
