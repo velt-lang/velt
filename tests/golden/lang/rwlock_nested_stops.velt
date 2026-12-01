@@ -1,5 +1,5 @@
 // A `with` that a `read` callback reaches through a function it calls stops the program before
-// it locks (velt_rt `velt_rt_mutex_lock_checked`): the callback shares the locked value without
+// it locks (std's `mutexLockChecked`): the callback shares the locked value without
 // counting it, which the `with` callback could not tell from what it changes. A `with` called
 // outside a `read` is not checked at all.
 class Item {

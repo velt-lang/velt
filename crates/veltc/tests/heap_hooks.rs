@@ -533,3 +533,51 @@ fn a_release_build_on_a_debug_runtime_runs_with_its_checks_and_counts() {
     assert!(allocated >= 3000, "{stderr}");
     assert_eq!(allocated, freed, "{stderr}");
 }
+
+/// `Buffer.alloc` (std's `arrayZeroed`) takes mimalloc's zeroed allocation in a build with the
+/// hooks, whose fresh pages are already zero and stay untouched until written, and the runtime's
+/// allocation and a memset in a debug build, whose allocator checks and counts the block. Either
+/// way the bytes read as 0.
+#[test]
+fn zeroed_arrays_come_from_the_zeroed_allocation_with_the_hooks() {
+    let dir = test_dir::TestDir::new();
+    probe_std(&dir);
+    let main = "function main() {\n  const n = Math.min(Date.now(), 0) + 3 * 1048576 + 5;\n  \
+                const b = Buffer.alloc(n);\n  b[7] = 1;\n  let sum = 0;\n  \
+                for (let i = 0; i < b.length; i++) {\n    sum += b[i];\n  }\n  \
+                console.log(b.length, sum);\n}\n";
+    std::fs::write(dir.path().join("zeroed.velt"), main).unwrap();
+    let vir = |args: &[&str]| {
+        let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+        cmd.args(["build", "--emit", "vir"])
+            .args(args)
+            .arg("zeroed.velt")
+            .env("VELT_STD", dir.path().join("std"))
+            .env("VELT_BUILD_CACHE", "off")
+            .env("VELT_HEAP_HOOKS", "1")
+            .env_remove("VELT_RC_STATS")
+            .env_remove("VELT_RT_DEBUG_ALLOC")
+            .current_dir(dir.path());
+        text("vir", &cmd.output().unwrap())
+    };
+    // The release VIR calls the hook, kept out of line (`@noInline` on `heapAllocZeroed`), and
+    // the hook's body calls `mi_zalloc`.
+    let zalloc = |v: &str| {
+        v.lines()
+            .any(|l| l.contains("call") && l.contains("mi_zalloc"))
+    };
+    let release = vir(&["--release"]);
+    assert!(zalloc(&release), "no zeroed allocation");
+    assert!(
+        release
+            .lines()
+            .any(|l| l.contains("= call fn#") && l.contains("heapAllocZeroed(")),
+        "the hook is not called"
+    );
+    assert!(!zalloc(&vir(&[])), "a debug build calls mimalloc");
+    for args in [&["run", "--release"][..], &["run"][..]] {
+        let out = velt(&dir, "zeroed", main, args);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(stdout, "3145733 1\n", "{args:?}: {}", text("run", &out));
+    }
+}

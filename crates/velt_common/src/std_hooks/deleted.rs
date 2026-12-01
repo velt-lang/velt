@@ -15,7 +15,8 @@ pub const DELETED: &[&str] = &[
     // (std/lang/hooks/cpu.velt, std/lang/cpu).
     "velt_rt_check_cpu",
     // #2196: byte arrays made and copied (std/lang/bytes/raw.velt), which only std called;
-    // `velt_rt_bytes_zeroed` stays for `Buffer.alloc` of 1 MiB or more.
+    // `Buffer.alloc` is the `arrayZeroed` intrinsic (track K S1).
+    "velt_rt_bytes_zeroed",
     "velt_rt_bytes_uninit",
     "velt_rt_bytes_set",
     "velt_rt_bytes_copy",
@@ -223,4 +224,9 @@ pub const DELETED: &[&str] = &[
     "velt_rt_process_chdir",
     "velt_rt_memory_rss",
     "velt_rt_memory_heap",
+    // #2196: a `Mutex`'s waiting (std/lang/hooks/mutex_slow.velt), and the lock word's
+    // initialization, which lowering does.
+    "velt_rt_mutex_init",
+    "velt_rt_mutex_lock_slow",
+    "velt_rt_mutex_unlock_slow",
 ];

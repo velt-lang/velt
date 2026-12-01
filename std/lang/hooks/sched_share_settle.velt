@@ -12,6 +12,7 @@ import * as nd from "./sched_node";
 import * as sh from "./sched_share";
 import * as al from "./sched_share_alias";
 import * as sd from "./sched_share_drop";
+import * as sw from "./sched_share_watch";
 import * as ls from "./sched_share_listed";
 import * as t from "./sched_task";
 import * as wt from "./sched_share_wait";
@@ -79,10 +80,14 @@ export function settled(n: usize, task: usize, prev: u32): bool {
     return false;
   }
   const h = m.ld(n + sh.N_HUB);
+  const idle = m.ld(h + sh.H_WLEN) === 0;
   settle(h, task, 0);
   if ((m.and32(n + nd.N_FLAGS, ~sh.HUB_HERE) & sh.HUB_HERE) === 0) {
     // The original, handed to another task, was dropped there meanwhile (`holderDrop`).
     sd.free(h);
+  } else if (idle && (prev & nd.REJECTING) !== 0) {
+    // No holder waits for it: a rejection is watched as Node watches one (sched_share_watch.velt).
+    sw.watch(h, n, task);
   }
   return true;
 }
