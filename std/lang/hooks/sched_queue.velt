@@ -247,10 +247,6 @@ function popSlow(e: usize, mode: u32): usize {
     if (old !== 0) {
       return old;
     }
-    if (mode !== 0 && to.holds()) {
-      // Only a later turn's work here: none until the decision (sched_turn_order.velt).
-      return 0;
-    }
   }
   const left = m.ld(e + t.E_FAIR_LEFT);
   if (left > 0) {

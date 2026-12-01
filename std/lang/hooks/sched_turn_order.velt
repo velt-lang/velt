@@ -9,20 +9,17 @@
 // - The worker's acknowledgement of the flip sends its next pops to the slow path (`deciding`),
 //   which takes the turn's work first (`oldFirst`: a task marked `TURN`, from the slot, then
 //   the input queue, then the second, each looked at up to `SCAN` tasks deep).
-// - With none of the turn's work left here, the worker runs nothing else until the decision
-//   (`holds`), as Node runs a later turn's callbacks only once the turn's microtasks are drained
-//   and the rejections nobody handled reported (#4272): what such a run prints and claims comes
-//   after the report. Its pop finds nothing: it passes its idle path, whose park acknowledges a
-//   new flip and tries the decision (sched_park.velt `park`, which does not sleep with tasks
-//   queued), and pops again. With other threads at the executor only: the only one decides
-//   once its own old work ran.
-//   A run that is not the turn's work (a task queued by no turn, or by a later turn's run, or
+// - A run that is not the turn's work (a task queued by no turn, or by a later turn's run, or
 //   popped on the fast path before the worker acknowledged the flip) goes back to the front of
-//   the input queue at its start, unpolled (`backFirst`).
+//   the input queue at its start, unpolled, until the decision (`backFirst`), as Node runs a later
+//   turn's callbacks only once the turn's microtasks are drained and the rejections nobody handled
+//   reported (#4272): what such a run prints and claims comes after the report. Every way a run
+//   starts passes there (a pop, the slot, a task run again without a pop). With other threads at
+//   the executor only: the only one decides once its own old work ran.
 // - A decision that reports keeps the gate saying a decision waits until the report ends the
 //   process (sched_node_handed.velt `tryDecide`, `ENDING`): what the other workers would run
 //   meanwhile does not come before the end either.
-// Neither changes anything while no decision waits, and `pop`'s fast path loads nothing more. A
+// None of this changes anything while no decision waits, and `pop`'s fast path loads nothing more. A
 // worker holds for `HOLD_NS` at most, and the only thread at the executor never holds: a report
 // may come after a later turn's output then, never before.
 
@@ -39,7 +36,7 @@ import * as wa from "./sched_wake_away";
 const SCAN: usize = 64;
 
 /**
- * How long a worker holds its later turn's work for one flip at most (`holds`), in nanoseconds:
+ * How long a worker holds its later turn's work for one flip at most (`backFirst`), in nanoseconds:
  * a run of the turn on another worker that computes that long, or a chain of it that never ends,
  * then lets this worker go on, and a report may come after what it runs, never before.
  */
@@ -51,7 +48,7 @@ const HOLD_SINCE = new ThreadLocal<u64>(0);
 
 /** Does this worker hold its later turn's work for the waiting decision (`HOLD_NS` at most)? */
 @noInline
-export function holds(): bool {
+function holds(): bool {
   const g = tw.gate() as u64;
   const now = os.monotonicNs(r.MONOTONIC) as u64;
   if (HOLD_GATE.get() !== g) {
