@@ -693,7 +693,7 @@ struct FnLower<'c, 'h> {
     /// The entry's poll function, lowered without `await` steps (`Cx::entry_no_steps`).
     entry_no_steps: bool,
     /// The inline `Promise.all`s whose elements are being evaluated, outermost first.
-    joins: Vec<async_fn::all::Started>,
+    joins: Vec<async_fn::all_early::Started>,
     /// The drops being emitted are a cancellation's (`DropEntry::Run`).
     cancelling: bool,
     /// Lowering a method of the prelude's `Reflect`, where a proxy's reads reach their target:
