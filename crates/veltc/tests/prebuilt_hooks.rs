@@ -419,6 +419,7 @@ const ALONE: &[(&str, &str, &str)] = &[
         "const xs = [0.1, 2.5];\n  console.log(xs[xs.length - 1]);",
         "2.5\n",
     ),
+    ("lang_hooks_out_native", "console.log(text);", "été\n"),
     (
         "lang_hooks_process_argv",
         "console.log(args().length);",
