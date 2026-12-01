@@ -606,8 +606,9 @@ enums! {
         237 => ContextLeave,
         239 => FieldUnset,
         240 => ArrayZeroed,
-        241 => StrFromWords,
-        242 => StrStoreWords,
+        // 241: FieldLeftUnset (#4226). 244..=255 are the tags left (a `u8`).
+        242 => StrFromWords,
+        243 => StrStoreWords,
     }
 }
 
