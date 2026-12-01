@@ -44,6 +44,7 @@ import * as tb from "./sched_io_table";
 import * as wt from "./sched_io_wait";
 import * as mk from "./sched_make";
 import * as alive from "./sched_order_alive";
+import * as hr from "./sched_node_handed";
 import * as m from "./sched_mem";
 import * as q from "./sched_queue";
 import * as sl from "./sched_sleep";
@@ -312,10 +313,20 @@ function askAgain(e: usize): u32 {
   return asked;
 }
 
+/**
+ * The program ends, every worker idle (sched.velt `schedFinish`, `unfinished`): a handed-over
+ * rejection still listed is reported (sched_node_handed.velt), as Node reports it before it exits;
+ * then the send buffers of the streams left open go, as the runtime's did.
+ */
+export function ended(): void {
+  hr.atExit();
+  tb.releaseBuffers();
+}
+
 /** `main` can never finish: the runtime's `exit_unfinished` (module docs). */
 function unfinished(e: usize): never {
-  // Every worker is idle: the send buffers of the streams left open go, as at a normal end.
-  tb.releaseBuffers();
+  // Before Node's warning, as at a normal end.
+  ended();
   if (m.ld(e + t.E_TLA_SET) === 0) {
     process.exit(0);
   }
