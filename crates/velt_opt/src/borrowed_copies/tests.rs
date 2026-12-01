@@ -4,7 +4,7 @@
 use super::*;
 use crate::testkit::builder::*;
 use crate::testkit::validate::assert_valid;
-use velt_vir::math::CHAR_CODE_AT_ENTRY;
+use velt_vir::math::STR_COMPARE_ENTRY;
 use velt_vir::vir::{AggId, BlockId, Const, FuncId};
 
 /// What runs between the copy and the read of its text (or, for `AfterRead`, between the read
@@ -22,7 +22,7 @@ enum Between {
     UnknownExtern,
     /// A call of a Velt function.
     VeltCall,
-    /// A call of a function that only reads (the entry of `charCodeAt`'s object, handed the
+    /// A call of a function that only reads (the entry of the order of strings, handed the
     /// copy and the source).
     ReadOnlyExtern,
     /// The copy's address stored into the object.
@@ -81,7 +81,7 @@ fn kit() -> Kit {
     );
     let clone = pb.ext(STR_CLONE, &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     let drop = pb.ext(STR_DROP, &[Ty::Ptr], Ty::Unit, false);
-    let eq = pb.ext(CHAR_CODE_AT_ENTRY, &[Ty::Ptr, Ty::Ptr], Ty::I32, false);
+    let eq = pb.ext(STR_COMPARE_ENTRY, &[Ty::Ptr, Ty::Ptr], Ty::I32, false);
     let other = pb.ext("velt_rt_str_append", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     let mut fb = FuncBuilder::internal("g", &[Ty::Ptr], Ty::Unit);
     let b = fb.block();
