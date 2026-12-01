@@ -34,3 +34,38 @@ const ak = an.constructor;
 console.log(JSON.stringify(ak.name));
 const ks = [a.constructor, s.constructor, mk];
 console.log(ks.map((c) => c.name).join(","));
+// A name past any inline string size, read, kept, compared and dropped many times: the
+// class object's own string stays (no leak, no double free).
+class AVeryLongClassNameThatGoesWellPastAnyInlineStringSize_And_Then_Some_More_Characters_To_Be_Sure {
+    v = 1;
+}
+class Shortie {
+    w = 2;
+}
+const la = new AVeryLongClassNameThatGoesWellPastAnyInlineStringSize_And_Then_Some_More_Characters_To_Be_Sure();
+const lk = la.constructor;
+const keptNames = [];
+let sameNames = 0;
+for (let i = 0; i < 200; i++) {
+    const n1 = lk.name;
+    const n2 = lk.name;
+    if (n1 === n2) {
+        sameNames++;
+    }
+    if (i % 50 === 0) {
+        keptNames.push(lk.name);
+    }
+}
+console.log(sameNames, keptNames.length, keptNames[0] === keptNames[3], keptNames[2].length);
+console.log(lk.name);
+const ls = new Shortie();
+const lks = ls.constructor;
+console.log(lks.name, lks.name === "Shortie");
+console.log(lk);
+try {
+    lk();
+}
+catch (e) {
+    console.log("call", e.message);
+}
+console.log(lk.name.length, String(lk.name).toUpperCase().length);
