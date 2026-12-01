@@ -166,6 +166,19 @@ fn holds_no_value(cx: &Ctx, class: DefId, f: u32) -> bool {
     }
 }
 
+/// Is `h` a field read of an interface value (`dyn_slot`), which a constructor may leave unset:
+/// a test folded from its type (`typeof`, truthiness) keeps the read, so that lowering tests it
+/// where the field is one (`Program::unset_fields`), as it does for a class field. Elsewhere the
+/// kept read emits nothing.
+pub(crate) fn kept_field_read(cx: &Ctx, h: &Expr) -> bool {
+    matches!(h.kind, E::Field { .. }) && dyn_slot(cx, h.ty)
+}
+
+/// Is `h` a place whose read a folded test may drop: not a [`kept_field_read`].
+pub(crate) fn folds_away(cx: &Ctx, h: &Expr) -> bool {
+    crate::body::places::is_place(h) && !kept_field_read(cx, h)
+}
+
 /// Is `t` an interface value whose data pointer is never 0 once set (#4273): an interface,
 /// `object` or `Function`, which hold an object or a box. Not `any` or `unknown`, which may hold
 /// a primitive in their first word.
