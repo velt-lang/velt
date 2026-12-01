@@ -182,7 +182,7 @@ function flushAtExit(arg: usize): void {
   // 1: no buffer yet (Windows' slot on the main thread).
   const b = arg > 1 ? arg : 0;
   if (endIsExit()) {
-    buf.writeLast(b);
+    buf.writeLast(b, true);
   }
   if (b !== 0) {
     buf.endThread(b);
