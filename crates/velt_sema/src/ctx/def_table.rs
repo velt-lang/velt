@@ -353,27 +353,6 @@ pub(crate) fn report() {
     }
 }
 
-impl super::Ctx<'_> {
-    /// Freeze every definition there is now: a finished unit's (`crate::units`).
-    pub(crate) fn freeze_defs(&mut self) {
-        self.defs.freeze();
-        self.info.freeze();
-        self.def_spans.freeze();
-    }
-
-    /// Is `d` a finished unit's definition (`crate::units`), which nothing writes any more?
-    pub(crate) fn is_frozen(&self, d: crate::hir::DefId) -> bool {
-        self.info.is_frozen(d.0 as usize)
-    }
-
-    /// Lift the freeze: the passes that still run over every unit at once.
-    pub(crate) fn thaw_defs(&mut self) {
-        self.defs.thaw();
-        self.info.thaw();
-        self.def_spans.thaw();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

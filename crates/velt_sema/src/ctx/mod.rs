@@ -20,17 +20,6 @@ mod slots;
 
 pub(crate) use def_table::DefTable;
 
-impl Ctx<'_> {
-    /// The checked functions of the unit being checked (from [`Ctx::unit_base`] on): what a
-    /// pass over function bodies after the bodies' check goes through.
-    pub(crate) fn unit_fns(&self) -> Vec<DefId> {
-        (self.fn_defs.iter().copied())
-            .filter(|d| d.0 >= self.unit_base)
-            .filter(|d| self.fn_info(*d).state == crate::defs::BodyState::Done)
-            .collect()
-    }
-}
-
 /// A name visible at module level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Item {
@@ -231,6 +220,8 @@ pub(crate) struct Ctx<'m> {
     /// lowering counts them from its first pass (`hir::Program::counted_objects`).
     pub counted_objects: Vec<TyId>,
     pub assigned_objects: FxHashSet<DefId>, // `hir::Program::assigned_objects` (finalize.rs)
+    pub weak_crossed: FxHashSet<DefId>,     // `hir::Program::weak_crossed` (known_weak.rs)
+    pub crossing_seen: FxHashSet<TyId>,     // the types `Ctx::note_crossing` walked
     pub unset_fields: FxHashSet<(DefId, u32)>, // `hir::Program::unset_fields` (ctor_reads)
     /// The method calls on `this` constructors make with fields not yet assigned (ctor_reads.rs).
     pub ctor_this_calls: Vec<crate::ctor_reads::ThisCall>,

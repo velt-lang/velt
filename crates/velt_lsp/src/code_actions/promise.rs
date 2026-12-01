@@ -32,6 +32,7 @@ pub fn fixes(analysis: &Analysis, lo: u32, hi: u32) -> Vec<Fix> {
                 )],
                 diagnostic: diagnostic.clone(),
                 preferred: true,
+                manual: false,
             });
         }
         // `scope.spawn(p)` already started a task: its handle is kept, not spawned again.
@@ -43,6 +44,7 @@ pub fn fixes(analysis: &Analysis, lo: u32, hi: u32) -> Vec<Fix> {
             edits: vec![(e.span, format!("spawn({code})"))],
             diagnostic,
             preferred: false,
+            manual: false,
         });
     }
     out
