@@ -1,4 +1,5 @@
 // check: only with VELT_THREADS=1
+// (One worker: with several, the read's timing under load decides the order, #4288; oldFirst has a white-box test.)
 // #4244's repro: on one worker, a task queued by no turn (the claimer, its file read's result in
 // while the rejection's turn computes) is ahead of that turn's own work (`main`, woken by the
 // turn's end, queued behind it). Node runs the turn's continuations before an I/O callback and
