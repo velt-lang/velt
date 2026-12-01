@@ -1,0 +1,67 @@
+// check: no leaks
+// A `read` callback keeps what the caller's variable holds (`const old = out`) and gives the
+// variable a new value (#3126). Another closure captures the variable too (`peek`, or the
+// overwrite is in a closure of the callback), so the arrays inside it are counted as the lock's
+// may be. The kept value is the caller's: it is released by the counts outside read mode, its
+// parts with it, as the old value of the variable is. Elements and fields of the caller's values
+// kept the same way, and one counted as the reader's, are freed too. Node, with `read(f)` as
+// `f(value)`, prints the same.
+class Box {
+  rows: number[][] = [[1], [2]];
+}
+
+function peekToo(): void {
+  const lock = new RwLock<{ items: number[] }>({ items: [1, 2, 3] });
+  let out: number[][][] = [[[1]], [[2]]];
+  let n = 0;
+  for (let i = 0; i < 4; i++) {
+    lock.read((x) => {
+      const peek = () => out.length;
+      const old = out;
+      out = [[[9], [8]]];
+      n += old.length + peek() + x.items.length;
+    });
+  }
+  console.log("peek", n, JSON.stringify(out));
+}
+
+function inClosure(): void {
+  const lock = new RwLock<{ items: number[] }>({ items: [1, 2, 3] });
+  let out: number[][][] = [[[1]], [[2]]];
+  let n = 0;
+  for (let i = 0; i < 4; i++) {
+    lock.read((x) => {
+      const swap = () => {
+        const old = out;
+        out = [[[i]]];
+        n += old.length;
+      };
+      swap();
+      n += x.items.length;
+    });
+  }
+  console.log("in a closure", n, JSON.stringify(out));
+}
+
+function parts(): void {
+  const lock = new RwLock<{ items: number[] }>({ items: [1, 2, 3] });
+  let out: number[][][] = [[[1]], [[2]]];
+  const box = new Box();
+  let n = 0;
+  for (let i = 0; i < 4; i++) {
+    lock.read((x) => {
+      const peek = () => out.length + box.rows.length;
+      const first = out[0];
+      const row = box.rows[1];
+      const rows = box.rows;
+      out = [[[9]], [[i]]];
+      box.rows = [[i], [i, i]];
+      n += first.length + row.length + rows.length + peek() + x.items.length;
+    });
+  }
+  console.log("parts", n, out.length, box.rows.length);
+}
+
+peekToo();
+inClosure();
+parts();

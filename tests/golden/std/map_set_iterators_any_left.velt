@@ -1,0 +1,62 @@
+// An iterator held in an `any` and left early keeps the rest, and a loop through `any` sees writes
+// made while it runs, as Node's does (#3842).
+function first(x: any): number {
+  for (const v of x) {
+    return v as number;
+  }
+  return -1;
+}
+
+function sumTo2(x: any): number {
+  let n = 0;
+  for (const v of x) {
+    n += v as number;
+    if (v == 2) {
+      break;
+    }
+  }
+  return n;
+}
+
+function main() {
+  const m = new Map<number, number>([
+    [1, 1],
+    [2, 2],
+    [3, 3],
+    [10, 10],
+    [20, 20],
+  ]);
+  const it: any = m.values();
+  console.log(sumTo2(it), sumTo2(it));
+  const m2 = new Map<number, number>([
+    [1, 1],
+    [2, 2],
+    [3, 3],
+  ]);
+  const it2: any = m2.values();
+  console.log(first(it2), first(it2), first(it2), first(it2));
+  const m3 = new Map<string, number>([
+    ["a", 1],
+    ["b", 2],
+    ["c", 3],
+  ]);
+  const it3: any = m3.keys();
+  const out: string[] = [];
+  for (const k of it3) {
+    out.push(`${k}`);
+    if (k == "a") {
+      m3.delete("b");
+    }
+  }
+  console.log(out.join(","));
+  const s = new Set<string>(["x", "y"]);
+  const it4: any = s.values();
+  for (const v of it4) {
+    if (v == "x") {
+      s.add("z");
+    }
+    console.log("set", v);
+  }
+}
+
+main();

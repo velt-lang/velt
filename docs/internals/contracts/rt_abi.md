@@ -828,6 +828,17 @@ symbol's meaning and VIR signature (`TlsCall`), and each backend implements them
 
 LLVM strips thread-local globals to plain ones for single-threaded WebAssembly.
 
+## WebAssembly's instructions
+
+`velt_wasm_memory_size() -> u32` is WebAssembly's `memory.size` of memory 0: the linear memory's
+size in 64 KiB pages (std/process/memory_wasm.velt, `process.memoryUsage()`). **No runtime
+defines it**: `velt_vir::wasm` gives the symbol's meaning and VIR signature (`WasmCall`), the
+verifier checks a declaration against it, and the LLVM backend emits the call as
+`llvm.wasm.memory.size.i32` when it builds for WebAssembly, and refuses it for any other target
+(std declares it only in its WebAssembly variants; Cranelift builds no WebAssembly). The size grows
+as the allocator or the host grows the memory, so passes treat the call as any other extern, not
+as arithmetic.
+
 ## Module state
 
 ```c
@@ -930,8 +941,9 @@ the program's data. No call when every field would be NULL.
   counters of the debug runtime, `VELT_RC_STATS=1`; § Module state). The WebAssembly runtime
   ignores it.
 - `str_epoch`: std's process static `STR_EPOCH` (velt_common `std_hooks.rs` `str_epoch`, a
-  `process_static` entry; std/lang/hooks/process_statics.velt), the epoch of the per-thread
-  position cache (`velt_rt` `str/recent.rs`). The runtime raises it above every epoch it gave out
+  `process_static` entry; std/lang/hooks/process_statics.velt), the epoch of std's per-thread
+  position cache (std/lang/string/positions.velt). The runtime (`velt_rt` `str/recent.rs`) raises
+  it above every epoch it gave out
   before and uses it from then on: it bumps the word when a buffer the cache may remember is freed
   or moved. The word is Velt's, so the runtime needs no symbol of the program (the shared runtime
   of debug builds is linked before the program exists).
@@ -943,10 +955,10 @@ objects of prebuilt hook modules import it instead of keeping a copy the runtime
 
 ## Breadcrumbs
 
-The position translation of long non-ASCII heap strings (UTF-16 units ↔ WTF-8 bytes) is done by
-the runtime (`velt_rt` `str/crumbs.rs`, `str/recent.rs`) and by std (std/lang/string/
-`positions.velt`, `crumbs.velt`), which read, build and extend the same tables. Both follow this,
-byte for byte:
+The position translation of long non-ASCII heap strings (UTF-16 units ↔ WTF-8 bytes) is std's
+(std/lang/string/`positions.velt`, `crumbs.velt`), which reads, builds and extends the tables. The
+runtime frees a buffer's table with the buffer and bumps the epoch when it frees or moves one
+(`velt_rt` `str/crumbs.rs`, `str/recent.rs`). Both follow this, byte for byte:
 
 - **Header field.** A non-ASCII heap buffer is `[crumbs][lone: u64][count: u64][text]`: `crumbs`,
   an 8-byte word 24 bytes before the text on every target (wasm32 too: std's `usize` is 64-bit
@@ -982,11 +994,10 @@ RangeError: Invalid array length: an array holds at most 2^52 - 1 elements, and 
 array's `len` to be at most 2^53 - 3 (all an index running to `len` inclusive needs). A typed
 array's byte length is below 2^52 for the same reason (its buffer is a `u8[]`).
 `Buffer.alloc(n)` and `allocUnsafe(n)` (std/lang/bytes/raw.velt) allocate through generated code's
-array allocation, which checks `n` against the limit too, or, for `Buffer.alloc` of 1 MiB or more,
-`velt_rt_bytes_zeroed(n)`, which does. A buffer within the limit that the target cannot allocate is
-out of memory (`velt_rt_alloc` above), never a smaller block: on wasm32 a byte size past 2^31 - 1
-stops the program there, in `velt_rt_realloc` or in `velt_rt_bytes_zeroed` (and std checks it
-before allocating, `#bytes-limit`).
+array allocation (`Buffer.alloc` through `arrayZeroed`, hir_encodings.md), which checks `n` against
+the limit too. A buffer within the limit that the target cannot allocate is out of memory
+(`velt_rt_alloc` above), never a smaller block: on wasm32 a byte size past 2^31 - 1 stops the
+program there or in `velt_rt_realloc` (and std checks it before allocating, `#bytes-limit`).
 
 `cap` read as an `i64` says whose the buffer is: positive, a capacity in elements of a buffer the
 array owns; 0, no buffer or memory the array does not own (a constant table, std's `addressArray`);
@@ -1256,10 +1267,9 @@ mutex, hashing, the other string and byte-array functions).
 ## Byte arrays, number formatting, binary stdio
 Declared in std (Velt signatures; `u8[]`/`string` are passed as in rt_abi_async.md, handles are
 `u64`), checked against the runtime by `crates/velt_rt/tests/std_externs.rs`:
-- `u8[]`: `velt_rt_bytes_zeroed(n: u64): u8[]` (`Buffer.alloc` of 1 MiB or more: calloc, as
-  memory fresh from the system needs no memset). Smaller allocations, `allocUnsafe`, `set`,
-  `copy`, `copyWithin` and `slice` are Velt code (`std/lang/bytes/raw.velt`: the runtime's array
-  allocation and the C library's `memmove`/`memset`), and so are searching (`indexOf`,
+- `u8[]`: `Buffer.alloc`, `allocUnsafe`, `set`, `copy`, `copyWithin` and `slice` are Velt code
+  (`std/lang/bytes/raw.velt`: generated code's array allocation, zeroed by `arrayZeroed`, and the
+  C library's `memmove`), and so are searching (`indexOf`,
   `lastIndexOf`, `includes`), filling and concatenating (`std/lang/bytes/search.velt`,
   `copy.velt`) and XOR masking (`xorMask`) on SIMD vectors; UTF-8 validation (`utf8Valid`,
   `validPrefix`) is in `std/encoding/utf8.velt`.

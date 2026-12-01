@@ -4,8 +4,8 @@
 //!   LLVM intrinsic are emitted as that intrinsic; `Math.round`, and on x86-64
 //!   `Math.floor`/`ceil`/`trunc`, are inline code (`rounding.rs`);
 //! - JS's ToInt32, `Math.clz32` and `Math.umulh` are emitted through small `alwaysinline`
-//!   helpers defined in the module (`inline_helper`): a guarded conversion with a bit-level cold
-//!   path, one `ctlz`, and the high half of a 128-bit multiply;
+//!   helpers defined in the module (`inline_helper`): a guarded conversion with an out-of-line
+//!   bit-level cold path, one `ctlz`, and the high half of a 128-bit multiply;
 //! - pure or read-only functions get `memory(none)` / `memory(read)`, so values stay in
 //!   registers across them and loop-invariant code moves past them;
 //! - the allocator functions carry LLVM allocator attributes (`Allocator`), like rustc's
@@ -30,11 +30,8 @@ pub(crate) fn math_intrinsic(op: MathOp) -> Option<&'static str> {
 
 /// JS ToInt32 (`velt_rt_math_to_int32`): for |x| < 2^63 one `fptosi` to `i64` and a truncation,
 /// which is exact (ToInt32 is the value modulo 2^32). NaN, ±Infinity and larger values take the
-/// cold path, which reads the low 32 bits off the double's bits: |x| ≥ 2^63 is the 53-bit
-/// mantissa shifted left by `exponent - 1075` ≥ 11, whose low 32 bits are 0 from a shift of 32
-/// on, which also covers NaN and ±Infinity (exponent 2047); negated for a negative `x`. The
-/// guard compares the double itself, so a value converted from a 32-bit integer folds to that
-/// integer.
+/// cold path ([`TO_INT32_SLOW`]). The guard compares the double itself, so a value converted from
+/// a 32-bit integer folds to that integer.
 const TO_INT32: &str = "define internal i32 @velt.to_int32(double %x) alwaysinline nounwind {
   %lo = fcmp oge double %x, 0xC3E0000000000000
   %hi = fcmp olt double %x, 0x43E0000000000000
@@ -45,6 +42,19 @@ fast:
   %r = trunc i64 %t to i32
   ret i32 %r
 slow:
+  %s = call i32 @velt.to_int32.slow(double %x)
+  ret i32 %s
+}";
+
+/// ToInt32's cold path, which reads the low 32 bits off the double's bits: |x| ≥ 2^63 is the
+/// 53-bit mantissa shifted left by `exponent - 1075` ≥ 11, whose low 32 bits are 0 from a shift of
+/// 32 on, which also covers NaN and ±Infinity (exponent 2047); negated for a negative `x`. Out of
+/// line (`cold noinline`): inline, arm64's early if-conversion turns the branch into selects
+/// whatever its weights say, and every conversion in a loop computes this path too (#4195:
+/// `bench/module_let.velt`, 21 instructions a turn instead of 12).
+const TO_INT32_SLOW: &str =
+    "define internal i32 @velt.to_int32.slow(double %x) cold noinline nounwind willreturn \
+memory(none) {
   %b = bitcast double %x to i64
   %e = lshr i64 %b, 52
   %ex = and i64 %e, 2047
@@ -187,9 +197,12 @@ alwaysinline nounwind {
 /// operation's signature (`MathOp::signature`).
 pub(crate) fn inline_helper(op: MathOp) -> Option<InlineHelper> {
     Some(match op {
-        MathOp::ToInt32 => ("@velt.to_int32", &[TO_INT32]),
+        MathOp::ToInt32 => ("@velt.to_int32", &[TO_INT32_SLOW, TO_INT32]),
         MathOp::MulInt32 => ("@velt.mul_int32", &[MUL_INT32]),
-        MathOp::AddInt32 => ("@velt.add_int32", &[FABS, ADD_INT32, TO_INT32]),
+        MathOp::AddInt32 => (
+            "@velt.add_int32",
+            &[FABS, ADD_INT32, TO_INT32_SLOW, TO_INT32],
+        ),
         MathOp::Clz32 => ("@velt.clz32", &[CLZ32]),
         MathOp::Clz64 => ("@velt.clz64", &[CLZ64_DECL, CLZ64]),
         MathOp::Ctz64 => ("@velt.ctz64", &[CTZ64_DECL, CTZ64]),
@@ -221,15 +234,24 @@ pub(crate) use velt_vir::math::{effects, Effects};
 /// call mimalloc (or the Rust global allocator) and abort on failure. So do velt_opt's wrappers
 /// of std's hooks (`velt.heap.alloc`, `velt.heap.realloc`: std/lang/hooks/heap.velt), which a
 /// release build calls in their place for an allocation of a run-time size and for growth: their
-/// definitions get the same attributes, and they stay out of line (`noinline`), so a loop that
-/// grows an array sees the same call as with the runtime's functions.
+/// definitions get the same attributes, but for the alloc wrapper's `allockind` and family (below),
+/// and they stay out of line (`noinline`), so a loop that grows an array sees the same call as with
+/// the runtime's functions.
 ///
 /// mimalloc's own functions, which a release build's generated code calls through std's hooks
-/// (std/lang/hooks/heap.velt, #2196), get the same memory effects and a `noalias` result, so
-/// loads stay in registers across a `push` as before; but no `allockind`: with it LLVM deletes
-/// an allocation whose block is never read together with the hook's null check, so a request
-/// larger than memory would no longer stop the program (tests/golden/lang/
-/// array_from_past_memory.velt), which the runtime's functions, whose check LLVM can't see, do.
+/// (std/lang/hooks/heap.velt, #2196), get the same attributes, `allockind` included, so an
+/// object whose block never escapes is not allocated at all (#4104), as with the runtime's
+/// functions. LLVM then deletes the hook's null check with the call it removes. That is only
+/// right for a request that can't fail: one larger than memory must stop the program whether or
+/// not its block is used (tests/golden/lang/array_alloc_past_memory.velt). So a size that can
+/// fail goes through a call LLVM can't delete:
+/// - A run-time size goes through the alloc wrapper, which is no allocator to LLVM: the
+///   `noalias` result, `allocsize` and the memory effects, but no `allockind` and no family, so
+///   its call stays even when nothing frees the block (the program exits first:
+///   tests/golden/lang/array_alloc_runtime_exit_past_memory.velt). mimalloc's functions are of
+///   another family (`"mimalloc"`) than the realloc wrapper's, so a block it grew, freed by
+///   `mi_free`, is not a pair to delete either.
+/// - `heapAlloc` sends a constant size above its bound to a function of its own, out of line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Allocator {
     /// `velt_rt_alloc(size: u64, align: u64) -> ptr`
@@ -238,10 +260,17 @@ pub(crate) enum Allocator {
     Realloc,
     /// `velt_rt_free(p: ptr, size: u64, align: u64)`
     Free,
+    /// velt_opt's `velt.heap.alloc(size: u64, align: u64) -> ptr`: not an allocator to LLVM
+    /// (the type's docs).
+    AllocWrapper,
     /// `mi_malloc(size) -> ptr`
     MiMalloc,
     /// `mi_malloc_aligned(size, alignment) -> ptr`
     MiMallocAligned,
+    /// `mi_zalloc(size) -> ptr`: zeroed (std's `heapAllocZeroed`, `arrayZeroed`)
+    MiZalloc,
+    /// `mi_zalloc_aligned(size, alignment) -> ptr`
+    MiZallocAligned,
     /// `mi_realloc(p, newsize) -> ptr`
     MiRealloc,
     /// `mi_realloc_aligned(p, newsize, alignment) -> ptr`
@@ -250,8 +279,14 @@ pub(crate) enum Allocator {
     MiFree,
 }
 
-/// `"alloc-family"` shared by the three functions (a block is freed by the same family).
+/// `"alloc-family"` of the runtime's three functions and velt_opt's wrappers (a block is freed
+/// by the same family).
 const ALLOC_FAMILY: &str = "\"alloc-family\"=\"velt_rt_alloc\"";
+
+/// `"alloc-family"` of mimalloc's functions: another family than the wrappers', so that a block
+/// of a run-time size, which the wrapper allocates and `mi_free` frees, is never a pair LLVM can
+/// delete (the type's docs).
+const MI_FAMILY: &str = "\"alloc-family\"=\"mimalloc\"";
 
 impl Allocator {
     /// The allocator role of `symbol`, if the extern has the expected signature.
@@ -260,13 +295,16 @@ impl Allocator {
         let (kind, want_params, want_ret): (_, &[Ty], _) = match symbol {
             // velt_opt's wrappers of std's hooks are these functions where a release build
             // allocates through mimalloc (velt_opt's heap_calls), with the same contract.
-            "velt_rt_alloc" | velt_vir::heap::ALLOC_WRAPPER => (Allocator::Alloc, &[U64, U64], Ptr),
+            "velt_rt_alloc" => (Allocator::Alloc, &[U64, U64], Ptr),
+            velt_vir::heap::ALLOC_WRAPPER => (Allocator::AllocWrapper, &[U64, U64], Ptr),
             "velt_rt_realloc" | velt_vir::heap::REALLOC_WRAPPER => {
                 (Allocator::Realloc, &[Ptr, U64, U64, U64], Ptr)
             }
             "velt_rt_free" => (Allocator::Free, &[Ptr, U64, U64], Unit),
             "mi_malloc" => (Allocator::MiMalloc, &[U64], Ptr),
             "mi_malloc_aligned" => (Allocator::MiMallocAligned, &[U64, U64], Ptr),
+            "mi_zalloc" => (Allocator::MiZalloc, &[U64], Ptr),
+            "mi_zalloc_aligned" => (Allocator::MiZallocAligned, &[U64, U64], Ptr),
             "mi_realloc" => (Allocator::MiRealloc, &[Ptr, U64], Ptr),
             "mi_realloc_aligned" => (Allocator::MiReallocAligned, &[Ptr, U64, U64], Ptr),
             "mi_free" => (Allocator::MiFree, &[Ptr], Unit),
@@ -278,10 +316,12 @@ impl Allocator {
     /// Attributes of the returned pointer (`noalias`: fresh memory, like `malloc`).
     pub(crate) fn return_attrs(self) -> &'static str {
         match self {
-            Allocator::Alloc | Allocator::Realloc => "noalias noundef ",
+            Allocator::Alloc | Allocator::Realloc | Allocator::AllocWrapper => "noalias noundef ",
             // As clang declares `malloc`: null on failure, else a fresh block.
             Allocator::MiMalloc
             | Allocator::MiMallocAligned
+            | Allocator::MiZalloc
+            | Allocator::MiZallocAligned
             | Allocator::MiRealloc
             | Allocator::MiReallocAligned => "noalias ",
             Allocator::Free | Allocator::MiFree => "",
@@ -292,7 +332,12 @@ impl Allocator {
     pub(crate) fn param_attrs(self, i: usize) -> &'static str {
         match (self, i) {
             (Allocator::Realloc | Allocator::Free, 0) => " noundef allocptr",
+            (Allocator::MiRealloc | Allocator::MiReallocAligned | Allocator::MiFree, 0) => {
+                " allocptr"
+            }
             (Allocator::Alloc, 1) | (Allocator::Realloc, 2) => " noundef allocalign",
+            (Allocator::MiMallocAligned | Allocator::MiZallocAligned, 1)
+            | (Allocator::MiReallocAligned, 2) => " noundef allocalign",
             _ => " noundef",
         }
     }
@@ -301,6 +346,11 @@ impl Allocator {
     /// ones LLVM gives libc `malloc` / `realloc` / `free`.
     pub(crate) fn function_attrs(self) -> String {
         let (kind, rest) = match self {
+            // The memory effects, without `allockind`: a call whose block nothing frees (the
+            // program exits first) must not be deleted with its out-of-memory stop.
+            Allocator::AllocWrapper => {
+                return "nounwind allocsize(0) memory(inaccessiblemem: readwrite)".to_string()
+            }
             Allocator::Alloc => (
                 "alloc,uninitialized,aligned",
                 "allocsize(0) memory(inaccessiblemem: readwrite)",
@@ -313,14 +363,40 @@ impl Allocator {
                 "free",
                 "memory(argmem: readwrite, inaccessiblemem: readwrite)",
             ),
-            Allocator::MiMalloc | Allocator::MiMallocAligned => {
-                return "nounwind memory(inaccessiblemem: readwrite)".to_string()
-            }
-            Allocator::MiRealloc | Allocator::MiReallocAligned | Allocator::MiFree => {
-                return "nounwind memory(argmem: readwrite, inaccessiblemem: readwrite)".to_string()
-            }
+            Allocator::MiMalloc => (
+                "alloc,uninitialized",
+                "allocsize(0) memory(inaccessiblemem: readwrite)",
+            ),
+            Allocator::MiMallocAligned => (
+                "alloc,uninitialized,aligned",
+                "allocsize(0) memory(inaccessiblemem: readwrite)",
+            ),
+            Allocator::MiZalloc => (
+                "alloc,zeroed",
+                "allocsize(0) memory(inaccessiblemem: readwrite)",
+            ),
+            Allocator::MiZallocAligned => (
+                "alloc,zeroed,aligned",
+                "allocsize(0) memory(inaccessiblemem: readwrite)",
+            ),
+            Allocator::MiRealloc => (
+                "realloc",
+                "allocsize(1) memory(argmem: readwrite, inaccessiblemem: readwrite)",
+            ),
+            Allocator::MiReallocAligned => (
+                "realloc,aligned",
+                "allocsize(1) memory(argmem: readwrite, inaccessiblemem: readwrite)",
+            ),
+            Allocator::MiFree => (
+                "free",
+                "memory(argmem: readwrite, inaccessiblemem: readwrite)",
+            ),
         };
-        format!("nounwind allockind(\"{kind}\") {rest} {ALLOC_FAMILY}")
+        let family = match self {
+            Allocator::Alloc | Allocator::Realloc | Allocator::Free => ALLOC_FAMILY,
+            _ => MI_FAMILY,
+        };
+        format!("nounwind allockind(\"{kind}\") {rest} {family}")
     }
 }
 
@@ -354,7 +430,7 @@ mod tests {
         );
         // A different signature is not the runtime allocator.
         assert_eq!(Allocator::of("velt_rt_alloc", &[Ty::U64], Ty::Ptr), None);
-        // mimalloc's functions keep their memory effects, without `allockind` (the type's docs).
+        // mimalloc's functions are allocators to LLVM, of the runtime's family (the type's docs).
         let mi = Allocator::of("mi_malloc", &[Ty::U64], Ty::Ptr);
         assert_eq!(mi, Some(Allocator::MiMalloc));
         let attrs = Allocator::MiMalloc.function_attrs();
@@ -362,11 +438,52 @@ mod tests {
             attrs.contains("memory(inaccessiblemem: readwrite)"),
             "{attrs}"
         );
-        assert!(!attrs.contains("allockind"), "{attrs}");
+        assert!(
+            attrs.contains("allockind(\"alloc,uninitialized\")"),
+            "{attrs}"
+        );
+        assert!(attrs.contains("allocsize(0)"), "{attrs}");
+        assert!(attrs.contains(MI_FAMILY), "{attrs}");
+        // Not the wrappers' family: a wrapper's block freed by `mi_free` is not a pair.
+        assert!(!attrs.contains(ALLOC_FAMILY), "{attrs}");
+        // The alloc wrapper keeps the memory effects, not `allockind` (the type's docs).
+        let wrapper = Allocator::of(velt_vir::heap::ALLOC_WRAPPER, &[Ty::U64, Ty::U64], Ty::Ptr);
+        assert_eq!(wrapper, Some(Allocator::AllocWrapper));
+        let w = Allocator::AllocWrapper.function_attrs();
+        assert!(w.contains("memory(inaccessiblemem: readwrite)"), "{w}");
+        assert!(
+            !w.contains("allockind") && !w.contains("alloc-family"),
+            "{w}"
+        );
+        let free = Allocator::MiFree.function_attrs();
+        assert!(free.contains("allockind(\"free\")"), "{free}");
         assert_eq!(
             Allocator::of("mi_free", &[Ty::Ptr], Ty::Unit),
             Some(Allocator::MiFree)
         );
         assert_eq!(Allocator::of("mi_free", &[Ty::U64], Ty::Unit), None);
+    }
+
+    #[test]
+    fn mimalloc_zeroed_allocations_are_zeroed_allocators() {
+        assert_eq!(
+            Allocator::of("mi_zalloc", &[Ty::U64], Ty::Ptr),
+            Some(Allocator::MiZalloc)
+        );
+        let z = Allocator::MiZalloc.function_attrs();
+        assert!(z.contains("allockind(\"alloc,zeroed\")"), "{z}");
+        assert!(z.contains("allocsize(0)"), "{z}");
+        assert!(z.contains(MI_FAMILY), "{z}");
+        assert_eq!(
+            Allocator::of("mi_zalloc_aligned", &[Ty::U64, Ty::U64], Ty::Ptr),
+            Some(Allocator::MiZallocAligned)
+        );
+        let za = Allocator::MiZallocAligned.function_attrs();
+        assert!(za.contains("allockind(\"alloc,zeroed,aligned\")"), "{za}");
+        assert!(za.contains(MI_FAMILY), "{za}");
+        assert_eq!(
+            Allocator::MiZallocAligned.param_attrs(1),
+            " noundef allocalign"
+        );
     }
 }

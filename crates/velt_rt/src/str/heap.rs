@@ -71,8 +71,8 @@ unsafe fn lone_field<'a>(data: *mut u8) -> &'a AtomicU64 {
     &*(data.sub(16) as *const AtomicU64)
 }
 
-/// The `crumbs` field of a non-ASCII buffer (`crumbs.rs` builds, publishes and frees the
-/// table).
+/// The `crumbs` field of a non-ASCII buffer: std builds, publishes and extends the table
+/// (std/lang/string/crumbs.velt); the runtime frees it with the buffer (`crumbs.rs`).
 ///
 /// # Safety
 /// `data` must be a live buffer from [`alloc`] with a header.
@@ -81,7 +81,8 @@ pub(super) unsafe fn crumbs<'a>(data: *mut u8) -> &'a AtomicU64 {
 }
 
 /// The `crumbs` field of a buffer that has no breadcrumb table but whose slices' positions a
-/// thread remembers (`recent.rs`): like a table, it makes freeing the buffer bump the epoch.
+/// thread remembers (std's position cache, std/lang/string/positions.velt): like a table, it
+/// makes freeing the buffer bump the epoch (`recent.rs`).
 pub(super) const REMEMBERED: u64 = 1;
 
 /// The breadcrumb table in a `crumbs` field value: null for none (or [`REMEMBERED`]).
@@ -94,20 +95,20 @@ pub(super) fn table_of(field: u64) -> *mut u8 {
     }
 }
 
-/// The `crumbs` field value of table `t`.
-#[inline]
+/// The `crumbs` field value of table `t` (the runtime's tests attach one as std does).
+#[cfg(test)]
 pub(super) fn field_of(t: *mut u8) -> u64 {
     t.expose_provenance() as u64
 }
 
-/// Note that a thread remembers a position in a slice of the non-ASCII buffer at `data`, so
-/// freeing it must bump the epoch (`recent.rs`): sets the `crumbs` field to [`REMEMBERED`]
-/// unless it has a table.
+/// Note that a thread remembers a position in the non-ASCII buffer at `data`, so freeing it
+/// must bump the epoch (`recent.rs`): sets the `crumbs` field to [`REMEMBERED`] unless it has a
+/// table. std does this itself (std/lang/string/positions.velt); the runtime's tests do it here.
 ///
 /// # Safety
 /// `data` must be a live buffer from [`alloc`] with a header that the caller holds a reference
 /// to.
-#[inline]
+#[cfg(test)]
 pub(super) unsafe fn mark_remembered(data: *mut u8) {
     let field = crumbs(data);
     if field.load(Ordering::Relaxed) == 0 {

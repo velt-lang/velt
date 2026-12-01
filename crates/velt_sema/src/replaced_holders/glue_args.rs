@@ -100,6 +100,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::Exit
         | I::Panic
         | I::ArrayWithCapacity
+        | I::ArrayZeroed
         | I::ArrayLen
         | I::ArrayPush
         | I::ArrayPop
@@ -168,6 +169,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::HoldsDynamic
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
+        | I::FieldUnset
         | I::FnLength
         | I::FnName
         | I::ClosureSibling(_)

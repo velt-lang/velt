@@ -38,14 +38,37 @@ impl FnLower<'_, '_> {
         self.goto(done);
         self.switch_to(full_bb);
         self.within_depth(buf, depth, "[Array]", None, |lw, child| {
-            lw.format_elements(buf, arr, e, len, &child)
+            lw.format_elements(buf, arr, e, len, &child, ("[ ", " ]"))
         });
         self.goto(done);
         self.switch_to(done);
     }
 
-    /// `[ a, b, … ]` for a non-empty array of `len` elements: the first 100, then node's
-    /// `... n more items`.
+    /// The elements of the array whose content is at `arr` (of type `e`) between braces, as Node
+    /// prints the entries a map's or a set's iterator has left: `{ 1, 2 }`, `{  }` when empty.
+    /// `child`: the elements' depth.
+    pub(super) fn format_braced(&mut self, buf: &Operand, arr: &Place, e: TyId, child: &Operand) {
+        let len = self.rvalue_temp(
+            Ty::U64,
+            Rvalue::Use(Operand::Copy(proj(arr, Proj::Field(1)))),
+        );
+        let empty = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Eq, len.clone(), cint(0, Ty::U64)),
+        );
+        let (empty_bb, full_bb, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(empty, empty_bb, full_bb);
+        self.switch_to(empty_bb);
+        self.push_text(buf, "{  }");
+        self.goto(done);
+        self.switch_to(full_bb);
+        self.format_elements(buf, arr, e, len, child, ("{ ", " }"));
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// `[ a, b, … ]` (between `open` and `close`) for a non-empty array of `len` elements: the
+    /// first 100, then node's `... n more items`.
     fn format_elements(
         &mut self,
         buf: &Operand,
@@ -53,6 +76,7 @@ impl FnLower<'_, '_> {
         e: TyId,
         len: Operand,
         child: &Operand,
+        (open, close): (&str, &str),
     ) {
         let limit = cint(MAX_ARRAY_LENGTH, Ty::U64);
         let long = self.rvalue_temp(
@@ -67,7 +91,7 @@ impl FnLower<'_, '_> {
         self.assign(Place::local(shown), Rvalue::Use(limit.clone()));
         self.goto(start_bb);
         self.switch_to(start_bb);
-        self.push_text(buf, "[ ");
+        self.push_text(buf, open);
         let k = self.temp(Ty::U64);
         self.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
         self.count_loop(k, Operand::Copy(Place::local(shown)), |lw, k| {
@@ -91,7 +115,7 @@ impl FnLower<'_, '_> {
         self.inspect_more(buf, remaining);
         self.goto(close_bb);
         self.switch_to(close_bb);
-        self.push_text(buf, " ]");
+        self.push_text(buf, close);
     }
 
     /// A tuple, which node prints as the array it is.

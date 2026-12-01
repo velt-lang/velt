@@ -28,7 +28,6 @@ import { fnAddress, futDrop, inline, noInline, noteStdUse, stdUsed } from "velt/
 import * as end from "./sched_end";
 import * as ex from "./sched_exit";
 import * as io from "./sched_io";
-import * as tb from "./sched_io_table";
 import * as jn from "./sched_join";
 import * as latch from "./sched_latch";
 import * as loop from "./sched_loop";
@@ -37,6 +36,7 @@ import * as micro from "./sched_micro";
 import * as mod from "./sched_module";
 import * as node from "./sched_node";
 import * as al from "./sched_share_alias";
+import * as sd from "./sched_share_drop";
 import * as nc from "./sched_node_catch";
 import * as wn from "./sched_node_woken";
 import * as fg from "./sched_foreign";
@@ -183,8 +183,9 @@ export function schedFinish(code: i32): void {
   }
   wk.settleWakes();
   mv.settle(e);
-  // Streams dropped unclosed stay open to the end, as the runtime's: their buffers go now.
-  tb.releaseBuffers();
+  // Streams dropped unclosed stay open to the end, as the runtime's: their buffers go now, after
+  // the handed-over rejections still listed are decided (sched_end.velt `ended`).
+  end.ended();
   if (wk.counting()) {
     // The block counters see what module state holds as freed (velt_rt entry.rs `finish` then
     // drops the function properties and statics); otherwise it is kept to the end, as in Node.
@@ -321,7 +322,9 @@ export function schedPeek(f: usize): u32 {
 export function schedHandled(futs: usize, n: u64, qdrop: usize): void {
   const poll = fnAddress(node.nodePoll);
   for (let i: usize = 0; i < (n as usize); i++) {
-    const f = m.ld(futs + 8 * i);
+    // A holder of a shared promise claims it (sched_share_drop.velt), or gives the proxy it
+    // forwards to.
+    const f = sd.handledHolder(m.ld(futs + 8 * i), qdrop);
     if (!jn.joinHandled(f, qdrop)) {
       node.handled(f, qdrop, poll);
     }

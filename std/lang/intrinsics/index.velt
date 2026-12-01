@@ -50,6 +50,7 @@ export {
   arraySwapNested,
   arrayTruncate,
   arrayWithCapacity,
+  arrayZeroed,
 } from "velt/lang/intrinsics/array";
 export {
   atomicAddress,
