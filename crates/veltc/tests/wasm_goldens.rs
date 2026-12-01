@@ -74,6 +74,7 @@ const UNSUPPORTED: &[&str] = &[
     "promise_all_shared_later_rejection",
     "promise_all_shared_spawned_rejection",
     "promise_all_converted_later_rejection",
+    "await_all_frame", // wasm's executor takes one step less than Node here, main too (#3905)
     // The executor in Velt gives up a promise nobody can settle and nobody holds; wasm's is
     // still the runtime's, which keeps it parked (#3247).
     "promise_abandoned_freed",
