@@ -63,6 +63,12 @@ export function unlockShared(): void {
  */
 const GAVE_UP = new Atomic<bool>(false);
 
+/** How long a flush on the way out that would wait `ms` waits: not at all after one gave up. */
+@inline("always")
+export function exitWait(ms: u32): u32 {
+  return GAVE_UP.load("relaxed") ? 0 : ms;
+}
+
 /**
  * Whether the flush on the way out takes the shared lock: not when this thread holds it already,
  * else if it comes free within about `ms` milliseconds (at once after a flush that gave up).
@@ -71,7 +77,7 @@ export function lockForExit(ms: u32): bool {
   if (HOLDS_SHARED.get()) {
     return false;
   }
-  const took = tryLockFor(GAVE_UP.load("relaxed") ? 0 : ms);
+  const took = tryLockFor(exitWait(ms));
   if (!took) {
     GAVE_UP.store(true, "relaxed");
   }
