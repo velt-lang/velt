@@ -77,7 +77,8 @@ function carriedSlow(token: usize, k: usize, dst: usize): void {
  * (`E_MOVING`, which holds every decision back), and `leaving`'s token, as from no worker's own.
  */
 export function rescueStarts(g: usize): usize {
-  m.inc(g + t.E_MOVING);
+  // Before its takes' look at the gate (sched_turn_transit.velt `takingOff`), against the flip's.
+  m.incOrdered(g + t.E_MOVING);
   return leaving();
 }
 
@@ -270,6 +271,19 @@ export function drained(g: usize, pending: bool): usize {
     flip(g);
   }
   const now = tw.gate();
+  if (!looked(g, now) || !counted(g)) {
+    return 0;
+  }
+  return decided(g, now);
+}
+
+/**
+ * Under the list's lock, at gate `now`: has every worker acknowledged the flip or no old work,
+ * with no move of the monitor's under way and no push or move that raced the flip (which flips
+ * again)? Exported, as `counted` and `decided` are, so that the white-box tests reach a take
+ * between the parts.
+ */
+export function looked(g: usize, now: usize): bool {
   const all = m.load(g + t.E_STARTED);
   for (let i: usize = 0; i < all; i++) {
     const w = workerOf(g, i);
@@ -278,19 +292,31 @@ export function drained(g: usize, pending: bool): usize {
       !(m.load32(w + t.E_PARK) !== 0 && idle(w)) &&
       !inLaterTurn(w)
     ) {
-      return 0;
+      return false;
     }
   }
-  // After the acknowledgements: a worker that acknowledged after the monitor took its tasks
-  // (sched_turn_transit.velt `takingOff`) is seen with the monitor's count of the move.
+  // Tasks the monitor took before the flip are in no queue and unmarked (one taken since is
+  // marked: sched_turn_transit.velt `takingOff`). Before `E_TURN_RACED`: the move's end counts
+  // there (`landed`) before its `E_MOVING` goes.
   if (m.load(g + t.E_MOVING) !== 0) {
-    return 0;
+    return false;
   }
   if (m.load(g + t.E_TURN_RACED) !== m.ld(g + t.E_TURN_FLIP_RACED)) {
     flip(g);
-    return 0;
+    return false;
   }
-  // The ends first, then the marks.
+  return true;
+}
+
+/**
+ * Under the list's lock: are the ends, summed first, equal to the marks summed after them? From
+ * before the sums until the decision's end (`decided`, or here when they differ), a take's
+ * reservation waits (`tw.deciding`, sched_turn_transit.velt `takingOnce`): one made before this
+ * store is in the sum of the marks, and one made after it waits until the gate is stored.
+ */
+export function counted(g: usize): bool {
+  tw.decidingStarts();
+  const all = m.load(g + t.E_STARTED);
   let ends = m.load(g + t.E_TURN_X);
   for (let i: usize = 0; i < all; i++) {
     ends += m.load(workerOf(g, i) + t.E_TURN_E);
@@ -300,11 +326,18 @@ export function drained(g: usize, pending: bool): usize {
     marks += m.load(workerOf(g, i) + t.E_TURN_M);
   }
   if (ends !== marks) {
-    return 0;
+    tw.decidingEnds();
+    return false;
   }
+  return true;
+}
+
+/** Under the list's lock, after `counted` found the sums equal: the decision, at gate `now`. */
+export function decided(g: usize, now: usize): usize {
   const upTo = m.ld(g + t.E_TURN_FLIP);
   m.st(g + t.E_TURN_FLIP, 0);
   tw.setGate(now - 1);
+  tw.decidingEnds();
   return upTo;
 }
 

@@ -7,7 +7,9 @@
 //   what it took from one that had; the monitor's takes mark whatever the source;
 // - a take holds the decision from before the take until its marks are made, and its marks until
 //   their runs end; a site that skips its move's end (`landed`) leaves a flip during it to the
-//   thread's next acknowledgement, which flips again; a take ends the thread's look for work;
+//   thread's next acknowledgement, which flips again; a take ends the thread's look for work; a
+//   reservation during a decision's sums, or after a decision that came since its look at the
+//   gate, marks nothing (`takingOnce`);
 // - a move's end flips again after a flip during the move (`landed`, at a steal and a borrow),
 //   and so does the decision when a push or a move raced its flip (`drained`);
 // - a run begun as a new turn at an earlier flip is old for this one (the epoch tag, `runOld`);
@@ -313,6 +315,69 @@ describe("velt/lang/hooks moves between workers", () => {
     expect(ta.drained(ex, true)).toBe(5);
     restore(s);
     free([src], all);
+    m.release(ex, t.E_SIZE + 8);
+  });
+
+  it("waits out a decision between its sums and its end, and marks nothing it did not count", () => {
+    const s = save();
+    const w = t.here();
+    const ex = executor([w]);
+    m.st(w + t.E_TURN_E, m.ld(w + t.E_TURN_M));
+    m.st(ex + t.E_HR_SEQ, 5);
+    ta.flip(ex);
+    const g = tw.gate();
+    m.st(w + t.E_TURN_ACK, g);
+    // From a worker that had not acknowledged: a take would mark.
+    const src = worker();
+    // The decision looks and sums, with no reservation yet: equal.
+    expect(ta.looked(ex, g)).toBe(true);
+    expect(ta.counted(ex)).toBe(true);
+    expect(tw.deciding()).toBe(true);
+    // The take reserves now, after the sums: it must not mark, as the decision may decide. The
+    // monitor's take neither.
+    const off = m.load(t.main() + t.E_TURN_XM) - m.load(t.main() + t.E_TURN_X);
+    expect(tt.takingOnce(src, w, g)).toBe(tt.AGAIN);
+    expect(tt.takingOnce(src, 0, g)).toBe(tt.AGAIN);
+    expect(pending()).toBe(0);
+    expect(m.load(t.main() + t.E_TURN_XM) - m.load(t.main() + t.E_TURN_X)).toBe(off);
+    expect(ta.decided(ex, g)).toBe(5);
+    expect(tw.deciding()).toBe(false);
+    // Its next try finds no decision waiting.
+    const now = tw.gate();
+    expect(tt.takingOnce(src, w, now)).toBe(now);
+    expect(pending()).toBe(0);
+    // So the next decision is not held by a mark nobody counts off.
+    m.st(ex + t.E_HR_SEQ, 6);
+    ta.flip(ex);
+    m.st(w + t.E_TURN_ACK, tw.gate());
+    expect(ta.drained(ex, true)).toBe(6);
+    restore(s);
+    free([src], []);
+    m.release(ex, t.E_SIZE + 8);
+  });
+
+  it("marks nothing after a decision that came between its look at the gate and its reservation", () => {
+    const s = save();
+    const w = t.here();
+    const ex = executor([w]);
+    m.st(w + t.E_TURN_E, m.ld(w + t.E_TURN_M));
+    m.st(ex + t.E_HR_SEQ, 5);
+    ta.flip(ex);
+    const g = tw.gate();
+    m.st(w + t.E_TURN_ACK, g);
+    const src = worker();
+    // The take read the gate (`g`); the whole decision comes before its reservation.
+    expect(ta.drained(ex, true)).toBe(5);
+    expect(tt.takingOnce(src, w, g)).toBe(tt.AGAIN);
+    expect(pending()).toBe(0);
+    const now = tw.gate();
+    expect(tt.takingOnce(src, w, now)).toBe(now);
+    m.st(ex + t.E_HR_SEQ, 6);
+    ta.flip(ex);
+    m.st(w + t.E_TURN_ACK, tw.gate());
+    expect(ta.drained(ex, true)).toBe(6);
+    restore(s);
+    free([src], []);
     m.release(ex, t.E_SIZE + 8);
   });
 

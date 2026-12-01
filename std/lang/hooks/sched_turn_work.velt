@@ -110,6 +110,27 @@ export function setGate(g: usize): void {
   GATE.store(g as u64);
 }
 
+/**
+ * 1 while a decision reads its sums and, when they are equal, stores the gate (sched_turn_ack.velt
+ * `counted`, `decided`): a take's reservation waits it out (sched_turn_transit.velt `takingOnce`).
+ */
+const DECIDING = new Atomic<u64>(0);
+
+/** Under the list's lock: a decision reads its sums from now on (sequentially consistent). */
+export function decidingStarts(): void {
+  DECIDING.store(1);
+}
+
+/** Under the list's lock: the decision is over, its gate stored first when it decided. */
+export function decidingEnds(): void {
+  DECIDING.store(0);
+}
+
+/** Is a decision between its sums and its end (`decidingStarts`)? */
+export function deciding(): bool {
+  return DECIDING.load() !== 0;
+}
+
 /** Does `E_TURN` value `at` (not `OLD`, below `GATE_STEP`) say a yield queued the run's task? */
 @inline("always")
 export function yieldRun(at: usize): bool {

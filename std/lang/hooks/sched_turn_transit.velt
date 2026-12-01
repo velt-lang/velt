@@ -6,8 +6,9 @@
 //   flip is marked as the old turns' work, as that worker's acknowledgement would have marked it;
 //   a take on the monitor's thread marks whatever the source. The thread's own count holds the
 //   decision from before the take until the marks are made (`reserve`), so no decision comes
-//   between the take and the mark; and the take looks at the gate again after the reservation, so
-//   no mark is made once the decision is over (it would never be counted off).
+//   between the take and the mark; and after the reservation the take looks at the decision's flag
+//   and the gate, and waits out a decision under way, so no mark is made that a decision did not
+//   count (it would never be counted off: `takingOnce`).
 // - **A flip during the move.** Tasks taken before a flip and queued after it, on a worker that
 //   acknowledged it meanwhile, are the old turns' work that no acknowledgement saw. The move's end
 //   (sched_turn_ack.velt `landed`) flips again then; a site that skips it is caught at the thread's
@@ -20,7 +21,7 @@
 // (`arrived`), whether or not a decision waits, so every program run with the counters checks
 // every move it makes.
 
-import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import { atomicSpinHint, inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as t from "./sched_task";
 import * as tw from "./sched_turn_work";
@@ -93,34 +94,60 @@ function takingOff(src: usize): usize {
 @noInline
 export function takingAt(src: usize, w: usize): usize {
   while (true) {
-    const g = tw.gate();
-    if ((g & 1) === 0) {
-      return g;
+    const token = takingOnce(src, w, tw.gate());
+    if (token !== AGAIN) {
+      return token;
     }
-    reserve(w);
-    // After the reservation: either the decision's sum of the marks sees it, or this sees the gate
-    // the decision left.
-    if (tw.gate() === g) {
-      // Read before the take: once `src` acknowledged this flip, what it holds is marked or new.
-      if (w === 0) {
-        return g | MARKS | OFF;
-      }
-      if (m.load(src + t.E_TURN_ACK) !== g) {
-        return g | MARKS;
-      }
-      unreserve(w);
-      return g;
+    // A decision is between its sums and its end (under the list's lock, a few loads long).
+    while (tw.deciding()) {
+      atomicSpinHint();
     }
-    unreserve(w);
   }
+}
+
+/** `takingOnce`'s result when the take must try again (`takingAt`). */
+export const AGAIN: usize = ~(0 as usize);
+
+/**
+ * One try of `takingAt` with gate `g`, read before it (exported for the white-box tests, which
+ * reach a decision between the gate's read and the reservation, or during the reservation).
+ * After the reservation (sequentially consistent), the decision's flag (sched_turn_ack.velt
+ * `counted`) and the gate are read again:
+ * - the flag clear: either the decision sets it later, so its sum of the marks sees the
+ *   reservation, or it was over before, and the gate it left differs from `g` unless no decision
+ *   came since `g` was read;
+ * - the flag set: the decision may have summed the marks without the reservation, and may decide:
+ *   the reservation goes, and the take tries again once the decision is over (`AGAIN`).
+ * So no mark is made that a decision did not count, which would never be counted off and would
+ * hold every later decision.
+ */
+export function takingOnce(src: usize, w: usize, g: usize): usize {
+  if ((g & 1) === 0) {
+    return g;
+  }
+  reserve(w);
+  if (tw.deciding() || tw.gate() !== g) {
+    unreserve(w);
+    return AGAIN;
+  }
+  // Read before the take: once `src` acknowledged this flip, what it holds is marked or new.
+  if (w === 0) {
+    return g | MARKS | OFF;
+  }
+  if (m.load(src + t.E_TURN_ACK) !== g) {
+    return g | MARKS;
+  }
+  unreserve(w);
+  return g;
 }
 
 /** Holds the decision on thread `w`'s count of marks (0: the monitor's, off the workers). */
 function reserve(w: usize): void {
+  // Sequentially consistent, against the decision's flag and sums (sched_turn_ack.velt
+  // `counted`).
   if (w === 0) {
-    m.inc(t.main() + t.E_TURN_XM);
+    m.incOrdered(t.main() + t.E_TURN_XM);
   } else {
-    // Sequentially consistent, against the decision's reads (sched_turn_ack.velt `drained`).
     m.swap(w + t.E_TURN_M, m.ld(w + t.E_TURN_M) + 1);
   }
 }
