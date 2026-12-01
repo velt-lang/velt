@@ -70,10 +70,9 @@ impl FnCx<'_, '_> {
                 self.forward_declare(stmts, &forward, i, out);
             }
             if let ast::StmtKind::Var(v) = &s.kind {
-                if v.kind == ast::VarKind::AwaitUsing {
-                    // The rest of the block runs in a `try` whose `finally` awaits the cleanup.
-                    self.await_using(v, s.span, &stmts[i + 1..], out);
-                    return;
+                if matches!(v.kind, ast::VarKind::Using | ast::VarKind::AwaitUsing) {
+                    // The rest of the block runs in a `try` whose `finally` disposes (using.rs).
+                    return self.using_decl(v, s.span, &stmts[i + 1..], out);
                 }
                 // `const f = fn as T; f.a = …;`: the cast may take the writes (#921).
                 if let Some(pending) = callable_writes(v, &stmts[i + 1..]) {

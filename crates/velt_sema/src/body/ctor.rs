@@ -15,6 +15,7 @@ use super::stmt::is_super_call;
 use super::FnCx;
 use crate::defs::FnInfo;
 use crate::hir::{self, DefId, ExprKind as H, LocalId, StmtKind as S, TyId};
+use crate::types::Types;
 
 impl FnCx<'_, '_> {
     /// Sets up the `super(...)` rules before a constructor body is checked.
@@ -116,7 +117,7 @@ impl FnCx<'_, '_> {
         if let Some(base) = base.filter(|_| !self.f.super_called) {
             self.missing_super(f, &class, base);
         }
-        let assigned = assigned_fields(block, LocalId(0));
+        let assigned = assigned_fields(block, LocalId(0), &self.cx.ty);
         for (idx, name) in needed {
             if !assigned.contains(&idx) {
                 self.cx.error(
@@ -211,19 +212,39 @@ fn super_sites(s: &ast::Stmt, out: &mut Vec<velt_common::Span>) {
 }
 
 /// Fields of `this` assigned on every path through `b` (conservative).
-fn assigned_fields(b: &hir::Block, this: LocalId) -> Vec<u32> {
+fn assigned_fields(b: &hir::Block, this: LocalId, ty: &Types) -> Vec<u32> {
     let mut out = vec![];
     for s in &b.stmts {
         match &s.kind {
             S::Expr(e) => field_assign(e, this, &mut out),
-            S::Block(inner) => out.extend(assigned_fields(inner, this)),
+            S::Block(inner) => out.extend(assigned_fields(inner, this, ty)),
             S::If {
                 then,
                 els: Some(els),
                 ..
             } => {
-                let (t, e) = (assigned_fields(then, this), assigned_fields(els, this));
+                let (t, e) = (
+                    assigned_fields(then, this, ty),
+                    assigned_fields(els, this, ty),
+                );
                 out.extend(t.into_iter().filter(|x| e.contains(x)));
+            }
+            // Past a `try` whose `catch` (if any) never falls through, its body ran to the end:
+            // the rest of a block after a `using` declaration is one (`using.rs`).
+            S::Try {
+                body,
+                catch,
+                finally,
+            } => {
+                if catch
+                    .as_ref()
+                    .is_none_or(|(_, c)| crate::flow::block_diverges(c, ty))
+                {
+                    out.extend(assigned_fields(body, this, ty));
+                }
+                if let Some(f) = finally {
+                    out.extend(assigned_fields(f, this, ty));
+                }
             }
             _ => {}
         }
