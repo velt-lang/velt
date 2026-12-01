@@ -281,3 +281,53 @@ fn a_std_edit_reloads_and_the_next_library_replaces_the_first() {
     dev.wait_stdout(mark, "[  x]v3333").unwrap();
     dev.wait_stderr(mark, found).unwrap();
 }
+
+/// A program that exits at once ends its host before a slow link is done: the link runs in a
+/// process of its own (`velt cache hook-library`), which outlives the host. Twenty such starts
+/// link once (a lock per key), store one library, which the later starts load, and leave no
+/// temporary directory. Windows links no library.
+#[cfg(unix)]
+#[test]
+fn quick_exits_link_the_library_once_and_leave_nothing_behind() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    std::fs::write(dir.join("a.velt"), PROGRAM).unwrap();
+    run(dir, &[("VELT_PREBUILT_HOOKS", "fill")]);
+    // A linker that takes 2 s, longer than a start, and counts its runs: later starts find the
+    // first link still running (their own links wait for its lock, then find the library).
+    let (temp, runs, linker) = (dir.join("tmp"), dir.join("links"), dir.join("slow-cc"));
+    std::fs::create_dir_all(&temp).unwrap();
+    let script = format!(
+        "#!/bin/sh\necho link >> '{}'\nsleep 2\nexec cc \"$@\"\n",
+        runs.display()
+    );
+    std::fs::write(&linker, script).unwrap();
+    std::fs::set_permissions(&linker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (temp_s, linker_s) = (temp.display().to_string(), linker.display().to_string());
+    let env = [
+        ("TMPDIR", temp_s.as_str()),
+        ("VELT_LINKER", linker_s.as_str()),
+    ];
+    let found = "std/lang/string/trim: object found";
+    let mut loaded = 0;
+    for _ in 0..20 {
+        let (out, said) = dev(dir, &env, None);
+        assert_eq!(out, OUTPUT, "{said}");
+        loaded += usize::from(said.contains(found));
+    }
+    let links = std::fs::read_to_string(&runs).unwrap_or_default();
+    assert_eq!(links.lines().count(), 1, "links run: {links:?}");
+    assert!(loaded >= 10, "{loaded} of 20 starts loaded the library");
+    let libraries = dir.join("cache/v5/stdhooklib/files");
+    let stored: Vec<_> = (std::fs::read_dir(&libraries).unwrap().flatten())
+        .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
+        .filter(|f| f.path().extension().is_none())
+        .collect();
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    // The links' directories (`velt-hook-lib-*`), not the sockets of the `velt dev` killed here.
+    let left: Vec<_> = (std::fs::read_dir(&temp).unwrap().flatten())
+        .filter(|e| e.file_name().to_string_lossy().starts_with("velt-hook-"))
+        .collect();
+    assert!(left.is_empty(), "left in TMPDIR: {left:?}");
+}

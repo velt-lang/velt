@@ -630,11 +630,16 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   whose manifest has no `static` and no `tls` line (`RTLD_NOW`, its symbols local), stored in the
   build cache (kind `stdhooklib`) under BLAKE3 over `velt prebuilt hook library 1` and each such
   module's table entry and object key; a found module is one the library holds, and the program
-  calls `velt_hook_<entry>` there. A library the cache lacks is linked on a thread of the host's
-  (velt_link `link_hook_library`: the bundled lld on Linux, else the system's `cc` with
-  `-nostartfiles`; `-undefined dynamic_lookup` on macOS; once per key per host) while that check
-  compiles the modules in; `-v` prints `velt: std's prebuilt hook library is linked` (or why
-  not), and the next start or reload opens it. The library calls the runtime inside `velt`,
+  calls `velt_hook_<entry>` there. A library the cache lacks is linked by a detached process (its
+  own process group, no inherited streams; started once per key per host), the internal
+  `velt cache hook-library --target <t> --key <hex> <object>...`, while that check compiles the
+  modules in. It holds the lock file `<cache>/warm/hooks/<hex>.lock` while it links (a second
+  one waits, then finds the library stored), removes link directories older than ten minutes
+  (`$TMPDIR/velt-hook-lib-*`), links in a new private one (velt_link `link_hook_library`: the
+  bundled lld on Linux, else the system's `cc` with `-nostartfiles`; `-undefined dynamic_lookup`
+  on macOS) and stores the library. A host that exits, restarts or is killed doesn't stop it.
+  While the host runs, `-v` prints `velt: std's prebuilt hook library is linked` (or why not);
+  the next start or reload opens it. The library calls the runtime inside `velt`,
   which exports the `velt_rt_*` symbols dynamically (veltc `build.rs`). The std files of the
   library's modules are watched as the program's are, so an edit of one reloads. No build cache,
   no library yet, a link that fails or a library that doesn't open: every module is a miss, and
