@@ -1,0 +1,51 @@
+// check: only with VELT_THREADS=1
+// (One worker: with several, the read's timing under load decides the order, #4288; oldFirst has a white-box test.)
+// #4244's repro: on one worker, a task queued by no turn (the claimer, its file read's result in
+// while the rejection's turn computes) is ahead of that turn's own work (`main`, woken by the
+// turn's end, queued behind it). Node runs the turn's continuations before an I/O callback and
+// reports the rejection first; the worker runs the turn's work first while the decision waits,
+// and the claimer's run waits for the decision (sched_turn_order.velt).
+import { readFile } from "velt/fs";
+
+class Boom extends Error {}
+
+function spin(ms: number): void {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {}
+}
+
+async function rejectsAfterInput(go: Promise<void>): Promise<number> throws Boom {
+  await go;
+  spin(200);
+  throw new Boom("late");
+}
+
+async function claimAfterRead(f: string, q: Promise<number>): Promise<void> {
+  try {
+    await readFile(f);
+  } catch (e) {}
+  try {
+    await q;
+  } catch (e) {
+    console.log("late claim took it");
+  }
+}
+
+async function run(f: string): Promise<void> {
+  const go = Promise.withResolvers<void>();
+  const q = rejectsAfterInput(go.promise);
+  void spawn(claimAfterRead(f, q), { worker: 0 });
+  await yieldNow();
+  go.resolve();
+}
+
+async function main(): Promise<void> {
+  // The program's own binary: its read takes long enough to end during the spin, not before the
+  // yield's turn resumes `run` (as the Node twin reads Node's).
+  await spawn(run(process.argv[0]), { worker: 0 });
+  await sleep(300);
+  console.log("after");
+}
+
+await main();
+// timing: the spin keeps the rejection's turn busy until the read's result is in, and the sleep orders the report against the line after it.
