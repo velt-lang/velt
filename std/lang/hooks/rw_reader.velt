@@ -22,6 +22,7 @@ import {
   noInline,
 } from "velt/lang/intrinsics";
 import * as m from "./mem_raw";
+import { flushForExit, writeStrCold } from "./stdout";
 
 /** Slots for read callbacks nested in each other, then one more. */
 export const READ_SLOTS: usize = 16;
@@ -215,8 +216,6 @@ export function named(p: usize): bool {
   return false;
 }
 
-declare function velt_rt_flush(): void;
-declare function velt_rt_write_str(stream: u32, s: string): void;
 declare function velt_rt_exit(code: i32): never;
 
 /**
@@ -225,8 +224,8 @@ declare function velt_rt_exit(code: i32): never;
  */
 @noInline
 export function stop(message: string): never {
-  velt_rt_flush();
-  velt_rt_write_str(2, `panic: ${message}\n`);
+  flushForExit();
+  writeStrCold(2, `panic: ${message}\n`);
   velt_rt_exit(101);
 }
 

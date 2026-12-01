@@ -1,0 +1,143 @@
+// velt/lang/map (internal): `MapWalk<T>`, what a `MapIterator<T>` (std/prelude/map_iterator.velt)
+// or a `SetIterator<T>` (std/prelude/set_iterator.velt) reads its map through: one walk per kind
+// of value (keys, values, `[key, value]` pairs; a set's pairs, velt/collections
+// set_pair_walk.velt), so the iterator's class has only its own type argument and works through
+// `any` too.
+
+import { MAP_ADVANCE, MAP_ENTRY_AT, MAP_KEY_AT, MAP_VALUE_AT } from "velt/lang/hooks/keys";
+import { MapCursor } from "velt/lang/map/cursor";
+import { mapEntries, mapKeys, mapValues } from "velt/lang/map/live";
+
+/** A live walk over a map's entries, reading one kind of value of each. */
+export interface MapWalk<T> {
+  /** Moves `c` to the next entry; false past the last. */
+  advance(c: MapCursor): bool;
+  /** The value of the entry `c` is at, after `advance` returned true. */
+  read(c: MapCursor): T;
+  /** The values after `c`, moving it past the last (`toArray()`, `console.log` on a copy). */
+  rest(c: MapCursor): T[];
+  /** Whether the values are entries (`[key, value]`, a set's `[element, element]`). */
+  pairs(): bool;
+}
+
+/**
+ * What a map's or a set's iterator gives `console.log` (`[INSPECT]()`): whether it walks entries,
+ * and the values it has left. velt_vir's format glue prints it as Node prints the iterator
+ * (`[Map Iterator] { 1, 2 }`, `[Map Entries] { [ 1, 'a' ] }`).
+ */
+export struct IteratorShown<T> {
+  pairs: bool;
+  items: T[];
+}
+
+/** A walk over the keys of `map` (`Map.keys()`, a `Set`'s `values()`). */
+export function keyWalk<K, V>(map: Map<K, V>): MapWalk<K> {
+  return new KeyWalk<K, V>(map);
+}
+
+/** A walk over the values of `map` (`Map.values()`). */
+export function valueWalk<K, V>(map: Map<K, V>): MapWalk<V> {
+  return new ValueWalk<K, V>(map);
+}
+
+/** A walk over the `[key, value]` pairs of `map` (`Map.entries()`, `[Symbol.iterator]()`). */
+export function entryWalk<K, V>(map: Map<K, V>): MapWalk<[K, V]> {
+  return new EntryWalk<K, V>(map);
+}
+
+class KeyWalk<K, V> implements MapWalk<K> {
+  private map: Map<K, V>;
+
+  constructor(map: Map<K, V>) {
+    this.map = map;
+  }
+
+  advance(c: MapCursor): bool {
+    return this.map[MAP_ADVANCE](c);
+  }
+
+  read(c: MapCursor): K {
+    return this.map[MAP_KEY_AT](c);
+  }
+
+  rest(c: MapCursor): K[] {
+    if (c.pos == 0) {
+      // Not started: every live entry, read in one pass.
+      c.pos = this.map.entryValues.length;
+      return mapKeys(this.map);
+    }
+    const out: K[] = [];
+    while (this.map[MAP_ADVANCE](c)) {
+      out.push(this.map[MAP_KEY_AT](c));
+    }
+    return out;
+  }
+
+  pairs(): bool {
+    return false;
+  }
+}
+
+class ValueWalk<K, V> implements MapWalk<V> {
+  private map: Map<K, V>;
+
+  constructor(map: Map<K, V>) {
+    this.map = map;
+  }
+
+  advance(c: MapCursor): bool {
+    return this.map[MAP_ADVANCE](c);
+  }
+
+  read(c: MapCursor): V {
+    return this.map[MAP_VALUE_AT](c);
+  }
+
+  rest(c: MapCursor): V[] {
+    if (c.pos == 0) {
+      c.pos = this.map.entryValues.length;
+      return mapValues(this.map);
+    }
+    const out: V[] = [];
+    while (this.map[MAP_ADVANCE](c)) {
+      out.push(this.map[MAP_VALUE_AT](c));
+    }
+    return out;
+  }
+
+  pairs(): bool {
+    return false;
+  }
+}
+
+class EntryWalk<K, V> implements MapWalk<[K, V]> {
+  private map: Map<K, V>;
+
+  constructor(map: Map<K, V>) {
+    this.map = map;
+  }
+
+  advance(c: MapCursor): bool {
+    return this.map[MAP_ADVANCE](c);
+  }
+
+  read(c: MapCursor): [K, V] {
+    return this.map[MAP_ENTRY_AT](c);
+  }
+
+  rest(c: MapCursor): [K, V][] {
+    if (c.pos == 0) {
+      c.pos = this.map.entryValues.length;
+      return mapEntries(this.map);
+    }
+    const out: [K, V][] = [];
+    while (this.map[MAP_ADVANCE](c)) {
+      out.push(this.map[MAP_ENTRY_AT](c));
+    }
+    return out;
+  }
+
+  pairs(): bool {
+    return true;
+  }
+}

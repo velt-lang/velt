@@ -39,6 +39,10 @@ pub enum Intrinsic {
     // in `velt_sema::intrinsic_decls`); some are user-visible too.
     /// `(cap: usize) -> T[]`
     ArrayWithCapacity,
+    /// std only: `arrayZeroed<T>(n: usize) -> T[]`, `T` a number type: an array of `n` zero
+    /// elements (length and capacity `n`), its buffer zeroed by the allocator where it can be
+    /// (#2196 track K). Additive.
+    ArrayZeroed,
     /// `xs.length` (user-visible) `-> usize`
     ArrayLen,
     /// `xs.push(x)` (user-visible), `x` Owned

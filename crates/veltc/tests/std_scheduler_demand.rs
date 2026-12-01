@@ -239,7 +239,7 @@ fn copy_tree(from: &Path, to: &Path) {
 /// executor's code by role (`hookCall`), and a call names it only once live code reaches it
 /// (velt_sema `lazy_std/hook_stubs.rs`), not when a body is checked. So synchronous `velt/fs`,
 /// `velt/process` and `execSync` programs, and one that only imports `velt/net/dns`, build and run
-/// with every `lang/hooks/sched*` module gone from std. Importing the executor's modules instead
+/// with every `lang/hooks/sched*` module gone from std, and so does one that copies promises. Importing the executor's modules instead
 /// made `velt check` of such a program cost +56 % (notes-cli) to +305 % (`execSync`).
 #[test]
 fn programs_running_nothing_on_the_executor_load_none_of_it() {
@@ -273,11 +273,16 @@ fn programs_running_nothing_on_the_executor_load_none_of_it() {
                console.log(\"no lookup\");\n}\n";
     let exec = "import { execSync } from \"velt/process/child\";\nfunction main() {\n  \
                 console.log(execSync(\"echo\", [\"child\"]).stdout.trim());\n}\n";
+    // A copy of a promise lowers a share: without the executor, the off-task hub's
+    // (share_off.velt, #2196 J), which loads none of the executor either.
+    let promises = "function copies(xs: Promise<number>[]): number {\n  const ys = xs.slice();\n  \
+                    return ys.length + xs.length;\n}\nfunction main() {\n  console.log(copies([]));\n}\n";
     let programs = [
         ("sync_fs", fs.as_str(), "true four!\n"),
         ("sync_process", process, "true true\n"),
         ("dns_import", dns, "no lookup\n"),
         ("exec_sync", exec, "child\n"),
+        ("promise_copy", promises, "0\n"),
     ];
     for (name, src, want) in programs {
         let file = dir.path().join(format!("{name}.velt"));
