@@ -1,0 +1,27 @@
+// velt/lang/hooks (internal): the C library's registration of a function its `exit` runs, for
+// standard output's writer on macOS and Linux (out_posix.velt). Apart from the writer's other C
+// calls: no header declares it, and those are checked against theirs (`velt native headers --std`).
+
+import { Ptr } from "velt/ffi/ptr";
+import { noInline } from "velt/lang/intrinsics";
+
+declare c("c") function __cxa_atexit(
+  f: Ptr<u8> | null,
+  arg: Ptr<u8> | null,
+  dso: Ptr<u8> | null,
+): i32;
+
+/**
+ * Has the C library's `exit` call the C function at `f`, of C type `void f(void *)`: glibc's
+ * `atexit` is in its static part, which the dev JIT's loaded C library lacks; `__cxa_atexit` is
+ * exported by it and by macOS's.
+ * Out of line: the call stays the writer's, which the build stamp's record of what a program
+ * reaches outside itself leaves out (veltc `outside.rs`), however its callers are inlined.
+ */
+@noInline
+export function registerAtExit(f: usize): void {
+  // SAFETY: `f` is a C function taking a `void *` (null here); no shared object owns it.
+  unsafe {
+    __cxa_atexit(Ptr.orNull<u8>(f), null, null);
+  }
+}

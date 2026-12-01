@@ -1,0 +1,89 @@
+// velt/lang/hooks (tests): the exit flush's wait for the shared buffer's lock (stdout_lock.velt
+// `lockForExit`, `tryLockFor`). An exit must never wait forever for another thread's write:
+// - a thread that holds the lock itself (an exit under it) doesn't wait for it at all;
+// - a lock held elsewhere is waited for a bounded time, about as long as asked: by what the
+//   pauses waited, not by their count (on Windows a pause of 1 ms lasts a timer period, up to
+//   15.6 ms);
+// - a free lock is taken, also while threads are parked on it (the runtime's word 2);
+// - after one flush gave up, the exit's later flushes don't wait as long again.
+// The test holds the lock on its own thread, so `tryLockFor`, which doesn't look at who holds
+// it, sees it as another thread's. Nothing prints while it is held.
+import { addressAtomicCas } from "velt/lang/intrinsics";
+import { describe, expect, it } from "velt/test";
+import * as buf from "./stdout_lock";
+
+describe("the exit flush's lock", () => {
+  it("is not waited for by the thread that holds it", () => {
+    buf.lockShared();
+    const from = performance.now();
+    const took = buf.lockForExit(2000);
+    const ms = performance.now() - from;
+    buf.unlockShared();
+    expect(took).toBe(false);
+    expect(ms < 1000).toBe(true);
+  });
+
+  // No upper bound: the tries before the pauses give the core away (`SwitchToThread`,
+  // `sched_yield`), and on a loaded machine each may last a whole time slice, which the count of
+  // milliseconds waited leaves out. The pauses themselves are timed by the clock (on Windows the
+  // tick count, 15.6 ms a step), so the wait is at least what was asked, less a step.
+  it("is waited for at least about as long as asked while it is held", () => {
+    buf.lockShared();
+    const from = performance.now();
+    const took = buf.tryLockFor(300);
+    const ms = performance.now() - from;
+    buf.unlockShared();
+    expect(took).toBe(false);
+    expect(ms >= 250).toBe(true);
+  });
+
+  it("is taken when it is free", () => {
+    const took = buf.lockForExit(2000);
+    if (took) {
+      buf.unlockShared();
+    }
+    expect(took).toBe(true);
+  });
+
+  // The runtime's unlock leaves the word at 2 (free, threads parked) when it wakes one of several
+  // parked threads: the lock is free and must be taken at once. The scheduler's idle workers may
+  // take the lock meanwhile (their flush of the shared buffer), so the word is only ever changed
+  // from free, by compare-and-swap, and the lock given back through `unlockShared`.
+  it("is taken when it is free while threads are parked on it", () => {
+    const word = buf.lockWordForTests();
+    // SAFETY: the lock's word, which every user changes atomically.
+    while (unsafe { addressAtomicCas<u32>(word, 0, 2, "acqrel", "relaxed") } !== 0) {}
+    const from = performance.now();
+    const took = buf.tryLockFor(300);
+    const ms = performance.now() - from;
+    if (took) {
+      buf.unlockShared();
+    } else {
+      // Not taken: the word goes back to free, or the test's own output would wait on it.
+      // SAFETY: as above.
+      unsafe {
+        addressAtomicCas<u32>(word, 2, 0, "release", "relaxed");
+      }
+    }
+    expect(took).toBe(true);
+    expect(ms < 250).toBe(true);
+  });
+
+  // Last: the give-up lasts for the rest of the process. The lock is taken through its word, so
+  // that no thread holds it as far as `lockForExit` knows (a stuck holder elsewhere).
+  it("is waited for once per exit: a later flush after one that gave up tries briefly", () => {
+    const word = buf.lockWordForTests();
+    // SAFETY: as above.
+    while (unsafe { addressAtomicCas<u32>(word, 0, 1, "acquire", "relaxed") } !== 0) {}
+    const from = performance.now();
+    const first = buf.lockForExit(300);
+    const mid = performance.now();
+    const second = buf.lockForExit(2000);
+    const end = performance.now();
+    buf.unlockShared();
+    expect(first).toBe(false);
+    expect(mid - from >= 250).toBe(true);
+    expect(second).toBe(false);
+    expect(end - mid < 1000).toBe(true);
+  });
+});
