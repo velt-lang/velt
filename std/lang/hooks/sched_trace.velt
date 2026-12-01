@@ -1,0 +1,20 @@
+// velt/lang/hooks (internal, #4293 diagnostics only): one line to stderr per call.
+
+import { strByteAt, strByteLen } from "velt/lang/intrinsics";
+import * as os from "#sched-os";
+import * as r from "#reactor";
+import * as m from "./sched_mem";
+
+/** Writes `s` and a newline to stderr, with the monotonic time in microseconds. */
+export function trace(s0: string): void {
+  const s = `T ${(os.monotonicNs(r.MONOTONIC) / 1000) % 100000000} ${s0}\n`;
+  const len = strByteLen(s);
+  const buf = m.alloc(len + 4);
+  let k: usize = 0;
+  while (k < len) {
+    m.st32(buf + k, strByteAt(s, k as u64) as u32);
+    k++;
+  }
+  os.writeStderr(buf, k);
+  m.release(buf, len + 4);
+}

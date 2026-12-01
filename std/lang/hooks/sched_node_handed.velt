@@ -25,6 +25,7 @@ import * as dbg from "./sched_debug";
 import * as ex from "./sched_exit";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
+import * as tr0 from "./sched_trace";
 import * as nd from "./sched_node";
 import * as aw from "./sched_node_await";
 import * as x from "./sched_node_ext";
@@ -126,6 +127,7 @@ export function list(n: usize): void {
   m.st(n + nd.N_UNHANDLED_NEXT, m.ld(g + t.E_HR_HEAD));
   m.st(b + x.X_HR_SEQ, seq);
   m.storeRelease(g + t.E_HR_HEAD, n);
+  tr0.trace(`list n=${n % 1000000} seq=${seq} task=${m.ld(n + nd.N_TASK) % 1000000} w=${t.here() % 1000000} cur=${t.here() === 0 ? 0 : m.ld(t.here() + t.E_CURRENT) % 1000000} gate=${tw.gate()}`);
   tw.listed();
   // The turns under way are the old ones from now on: a turn that comes after this listing (a
   // yield's, a timer's) is a new one and does not hold the decision (#4147 review). A flip that
@@ -274,6 +276,7 @@ function decide(g: usize, upTo: usize): void {
       // Not claimed, and its owner's claim did not come first (`deliver`): reported, which ends the
       // process.
       m.or32(n + nd.N_FLAGS, nd.DELIVERED);
+      tr0.trace(`report n=${n % 1000000} seq=${m.ld(x.get(n) + x.X_HR_SEQ)} upTo=${upTo} awaiter=${m.load(n + aw.N_AWAITER)} flags=${m.load32(n + nd.N_FLAGS)}`);
       rp.reportHanded(n);
     } else if (
       (m.load32(n + nd.N_FLAGS) & (nd.DETACHED | nd.DELIVERED)) === nd.DETACHED &&

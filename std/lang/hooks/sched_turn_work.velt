@@ -52,6 +52,7 @@
 
 import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
+import * as tr0 from "./sched_trace";
 import * as t from "./sched_task";
 import * as ta from "./sched_turn_ack";
 import * as tf from "./sched_turn_fresh";
@@ -189,6 +190,7 @@ export function spawned(w: usize, k: usize): void {
 
 @noInline
 function spawnedSlow(w: usize, k: usize): void {
+  tr0.trace(`spawned-waiting w=${w % 1000000} k=${k % 1000000} gate=${gate()}`);
   if (w === 0) {
     return;
   }
@@ -306,6 +308,7 @@ export function mark(w: usize, k: usize): void {
   if ((m.load32(k + t.T_SKIPPED) & TURN) !== 0) {
     return;
   }
+  tr0.trace(`mark w=${w % 1000000} k=${k % 1000000} gate=${gate()}`);
   if (w === 0) {
     m.inc(t.main() + t.E_TURN_XM);
     if ((m.or32(k + t.T_SKIPPED, TURN) & TURN) !== 0) {
@@ -344,6 +347,7 @@ export function running(w: usize, k: usize, was: u32, mode: u32): bool {
 @noInline
 function runningSlow(w: usize, k: usize, was: u32, mode: u32): bool {
   const g = gate();
+  tr0.trace(`run w=${w % 1000000} k=${k % 1000000} was=${was} skipped=${m.load32(k + t.T_SKIPPED)} ack=${m.ld(w + t.E_TURN_ACK)} gate=${g}`);
   if ((g & CHECKS) !== 0) {
     tt.arrived(k);
     if ((g & 1) === 0) {

@@ -5,6 +5,7 @@
 
 import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
+import * as tr0 from "./sched_trace";
 import * as q from "./sched_queue";
 import * as t from "./sched_task";
 import * as tt from "./sched_turn_transit";
@@ -149,6 +150,7 @@ export function boundary(w: usize): void {
  */
 @noInline
 export function ack(w: usize, g: usize): void {
+  tr0.trace(`ack w=${w % 1000000} g=${g} inbox=${m.load(w + t.E_INBOX) === 0 ? 0 : 1} io=${m.ld(w + t.E_IHEAD) === 0 ? 0 : 1} rest=${m.ld(w + t.E_HEAD) === 0 ? 0 : 1} next=${m.ld(w + t.E_NEXT) === 0 ? 0 : 1} again=${m.ld(w + t.E_AGAIN) === 0 ? 0 : 1} pio=${m.load(w + t.E_PIO) === 0 ? 0 : 1} prest=${m.load(w + t.E_PREST) === 0 ? 0 : 1} plist=${m.ld(w + t.E_PLIST) === 0 ? 0 : 1} pwake=${m.ld(w + t.E_PWAKE) === 0 ? 0 : 1} offer=${m.load(w + t.E_OFFER) === 0 ? 0 : 1}`);
   const took = m.ld(w + t.E_TURN_TOOK);
   if (took !== 0) {
     // A move of this thread's that no `landed` ended: begun before this flip, it may have queued
@@ -336,6 +338,13 @@ export function counted(g: usize): bool {
 
 /** Under the list's lock, after `counted` found the sums equal: the decision, at gate `now`. */
 export function decided(g: usize, now: usize): usize {
+  const all = m.load(g + t.E_STARTED);
+  let s = `decided now=${now} flip=${m.ld(g + t.E_TURN_FLIP)} X=${m.load(g + t.E_TURN_X)} XM=${m.load(g + t.E_TURN_XM)} moving=${m.load(g + t.E_MOVING)} raced=${m.load(g + t.E_TURN_RACED)}/${m.ld(g + t.E_TURN_FLIP_RACED)} self=${t.here() % 1000000}`;
+  for (let i: usize = 0; i < all; i++) {
+    const w = workerOf(g, i);
+    s = `${s} | w${i}=${w % 1000000} ack=${m.load(w + t.E_TURN_ACK)} park=${m.load32(w + t.E_PARK)} turn=${m.load(w + t.E_TURN)} cur=${m.load(w + t.E_CURRENT) % 1000000} M=${m.load(w + t.E_TURN_M)} E=${m.load(w + t.E_TURN_E)} inbox=${m.load(w + t.E_INBOX) === 0 ? 0 : 1} q=${(m.load(w + t.E_IHEAD) | m.load(w + t.E_HEAD) | m.load(w + t.E_NEXT)) === 0 ? 0 : 1}`;
+  }
+  tr0.trace(s);
   const upTo = m.ld(g + t.E_TURN_FLIP);
   m.st(g + t.E_TURN_FLIP, 0);
   tw.setGate(now - 1);
