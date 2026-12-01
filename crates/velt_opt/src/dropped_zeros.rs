@@ -50,6 +50,9 @@ const CHUNK: usize = 64;
 /// every chunk.
 const BUDGET: usize = 4;
 
+/// The most candidates one pointer local may point to (`dead_stores`).
+const SHARED: usize = 8;
+
 /// Remove the dead zero stores of `func`'s string locals; returns whether any went.
 pub(crate) fn run(rt: &Runtime, func: &mut Function) -> bool {
     let dead = dead_stores(rt, func).0;
@@ -107,6 +110,16 @@ fn dead_stores(rt: &Runtime, func: &Function) -> (Vec<(usize, usize)>, usize) {
             });
         }
     }
+    // A pointer that may point to many candidates (one address temporary reused for each
+    // string) would put every block naming it on all their lists: those candidates keep their
+    // zeros, so the walk below costs at most `SHARED` entries a mention.
+    let mut sharing = vec![0usize; n];
+    for cand in &cands {
+        for q in &cand.ptrs {
+            sharing[q.0 as usize] += 1;
+        }
+    }
+    cands.retain(|c| c.ptrs.iter().all(|q| sharing[q.0 as usize] <= SHARED));
     // One walk: the blocks that name each candidate, or a pointer to one, at or above its floor.
     let mut owner: Vec<u32> = vec![NONE; n];
     let mut pointees: Vec<Vec<u32>> = vec![vec![]; n];
@@ -154,6 +167,8 @@ fn dead_stores(rt: &Runtime, func: &Function) -> (Vec<(usize, usize)>, usize) {
             seeds.extend_from_slice(&cand.named);
             zero_blocks.extend_from_slice(&cand.blocks);
         }
+        zero_blocks.sort_unstable();
+        zero_blocks.dedup();
         let live = Live {
             func,
             cfg: &cfg,
@@ -176,8 +191,11 @@ fn dead_stores(rt: &Runtime, func: &Function) -> (Vec<(usize, usize)>, usize) {
             }
         }
         match spent {
-            Some(w) => work += w,
-            None => break,
+            Ok(w) => work += w,
+            Err(w) => {
+                work += w;
+                break;
+            }
         }
     }
     (dead, work)

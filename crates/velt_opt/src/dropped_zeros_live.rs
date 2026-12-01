@@ -99,9 +99,6 @@ pub(super) struct Scratch {
     /// The blocks given a slot in this chunk.
     slotted: Vec<usize>,
     queued: Vec<bool>,
-    /// Per block: the chunk that decided it last.
-    decided: Vec<u32>,
-    chunk: u32,
     zeros: Vec<u64>,
     cur: Vec<u64>,
 }
@@ -113,8 +110,6 @@ impl Scratch {
             slab: vec![],
             slotted: vec![],
             queued: vec![false; nb],
-            decided: vec![0; nb],
-            chunk: 0,
             zeros: vec![],
             cur: vec![],
         }
@@ -138,8 +133,9 @@ pub(super) struct Live<'a> {
 
 impl Live<'_> {
     /// Runs the worklist from the blocks in `seeds`, then records the dead zero stores of the
-    /// blocks in `zero_blocks`. Returns the work done (seeds, the blocks and statements of each
-    /// visit and decision, set words allocated), or `None`, deciding nothing, when it would pass `budget`.
+    /// blocks in `zero_blocks` (each once). Returns the work done: the seeds, the blocks and
+    /// statements of each visit and decision, the set words allocated. `Err` with the work done
+    /// so far, deciding nothing, when the whole would pass `budget`.
     pub(super) fn decide(
         &self,
         st: &mut Scratch,
@@ -147,28 +143,39 @@ impl Live<'_> {
         zero_blocks: &[usize],
         budget: usize,
         dead: &mut Vec<(usize, usize)>,
-    ) -> Option<usize> {
+    ) -> Result<usize, usize> {
         let w = self.words;
-        st.chunk += 1;
         st.zeros.clear();
         st.zeros.resize(w, 0);
         st.cur.clear();
         st.cur.resize(w, 0);
         let mut cur = std::mem::take(&mut st.cur);
+        let cost = |b: usize| 1 + self.func.blocks[b].stmts.len();
+        // The decisions come last, but their cost is known now: kept out of the budget's rest.
+        let decisions: usize = zero_blocks.iter().map(|&b| cost(b)).sum();
         seeds.retain(|&b| !std::mem::replace(&mut st.queued[b], true));
         seeds.sort_unstable_by_key(|&b| self.cfg.pos[b]);
         let mut work: VecDeque<usize> = seeds.iter().copied().collect();
         let mut done = seeds.len();
+        if done + decisions > budget {
+            for b in work.drain(..) {
+                st.queued[b] = false;
+            }
+            self.reset(st, cur);
+            return Err(0);
+        }
         while let Some(b) = work.pop_front() {
             st.queued[b] = false;
-            done += 1 + self.func.blocks[b].stmts.len();
-            if done + zero_blocks.len() > budget {
+            // With the set word it may allocate.
+            if done + cost(b) + w + decisions > budget {
+                // This visit is not made.
                 for b in work.drain(..) {
                     st.queued[b] = false;
                 }
                 self.reset(st, cur);
-                return None;
+                return Err(done);
             }
+            done += cost(b);
             self.transfer(b, st, &mut cur, None);
             let s = st.slot[b];
             let same = match s {
@@ -195,14 +202,15 @@ impl Live<'_> {
                 }
             }
         }
+        if done + decisions > budget {
+            self.reset(st, cur);
+            return Err(done);
+        }
         for &b in zero_blocks {
-            if std::mem::replace(&mut st.decided[b], st.chunk) != st.chunk {
-                done += 1 + self.func.blocks[b].stmts.len();
-                self.transfer(b, st, &mut cur, Some(dead));
-            }
+            self.transfer(b, st, &mut cur, Some(dead));
         }
         self.reset(st, cur);
-        Some(done)
+        Ok(done + decisions)
     }
 
     /// Gives back the slots this chunk used, and the buffer `cur`.

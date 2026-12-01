@@ -126,9 +126,11 @@ fn a_read_far_from_the_drop_settles_in_a_few_sweeps() {
     let far = f.finish();
     let (dead, work) = dead_stores(&no_runtime(), &far);
     assert!(dead.is_empty());
-    // Each block visited once (the entry twice) and given a set of one word; the seeds and the
-    // decision.
-    assert!(work <= 2 * size_of(&far) + 16, "{work}");
+    // The seeds (the entry and the last block, 2); the last block visited (1 + its statement)
+    // and given a set (1); the entry (1 + its 4 statements: nothing live, no set); the 1,999
+    // blocks between, each visited (1) and given a set (1); the entry again (5); its decision
+    // (5).
+    assert_eq!(work, 2 + 2 + 1 + 5 + 1999 * 2 + 5 + 5);
 }
 
 /// The blocks and statements of `f`, the unit of the liveness's work.
@@ -237,6 +239,56 @@ fn a_read_in_the_next_iteration_keeps_the_zeros() {
         f.assign(zb, i, bin(BinOp::Add, copy_local(i), int(1, Ty::I64)));
         f.goto(zb, latch);
         f.goto(latch, head);
+        f.ret(exit, copy_local(out));
+        f.finish()
+    });
+    assert_eq!(removed, 0);
+}
+
+#[test]
+fn a_read_in_the_outer_loop_keeps_the_inner_loops_zeros() {
+    // The inner loop zeroes `s`; the outer loop's next iteration reads `s.1`. The inner header
+    // exits to the outer latch, which reverse postorder numbers below the zero store: the floor
+    // comes down through the inner back edge first, then through the outer one (a fixed point,
+    // not one step).
+    let removed = removed_keeping_the_result(|_| {
+        let mut f = FuncBuilder::new("f", &[], Ty::U64, Linkage::Export);
+        let s = f.local(Ty::Agg(STR_AGG));
+        let (out, i, j, w) = (
+            f.local(Ty::U64),
+            f.local(Ty::I64),
+            f.local(Ty::I64),
+            f.local(Ty::U64),
+        );
+        let (c, c2) = (f.local(Ty::Bool), f.local(Ty::Bool));
+        let (entry, h0, a, h1, z, l1, l0, exit) = (
+            f.block(),
+            f.block(),
+            f.block(),
+            f.block(),
+            f.block(),
+            f.block(),
+            f.block(),
+            f.block(),
+        );
+        f.assign(entry, out, Rvalue::Use(int(0, Ty::U64)));
+        f.assign(entry, i, Rvalue::Use(int(0, Ty::I64)));
+        f.assign(entry, s, string_of(5));
+        f.goto(entry, h0);
+        f.assign(h0, c, bin(BinOp::Lt, copy_local(i), int(3, Ty::I64)));
+        f.branch(h0, c, a, exit);
+        f.assign(a, w, Rvalue::Use(copy_place(field(s, 1))));
+        f.assign(a, out, bin(BinOp::Add, copy_local(out), copy_local(w)));
+        f.assign(a, j, Rvalue::Use(int(0, Ty::I64)));
+        f.goto(a, h1);
+        f.assign(h1, c2, bin(BinOp::Lt, copy_local(j), int(2, Ty::I64)));
+        f.branch(h1, c2, z, l0);
+        push_zeros(&mut f, z, s);
+        f.goto(z, l1);
+        f.assign(l1, j, bin(BinOp::Add, copy_local(j), int(1, Ty::I64)));
+        f.goto(l1, h1);
+        f.assign(l0, i, bin(BinOp::Add, copy_local(i), int(1, Ty::I64)));
+        f.goto(l0, h0);
         f.ret(exit, copy_local(out));
         f.finish()
     });
@@ -402,4 +454,35 @@ fn strings_across_a_loop_body_keep_their_result() {
     });
     // The next iteration assigns each string before reading it: all its zeros go.
     assert_eq!(removed, 3 * 200);
+}
+
+#[test]
+fn one_pointer_shared_by_many_strings_rejects_them() {
+    // `p = &s(k)` for every string, one pointer local: its candidates keep their zeros, and
+    // nothing walks a list per string for each block that names `p`.
+    let n = 4000;
+    let mut pb = ProgramBuilder::new();
+    let mut f = FuncBuilder::new("f", &[], Ty::U64, Linkage::Export);
+    let (p, out, w) = (f.local(Ty::Ptr), f.local(Ty::U64), f.local(Ty::U64));
+    let mut b = f.block();
+    f.assign(b, out, Rvalue::Use(int(0, Ty::U64)));
+    for k in 0..n {
+        let s = f.local(Ty::Agg(STR_AGG));
+        let next = f.block();
+        f.goto(b, next);
+        b = next;
+        f.assign(b, s, string_of(k as i128));
+        f.assign(b, p, Rvalue::AddrOf(Place::local(s)));
+        let mut word = deref(p, Ty::Agg(STR_AGG));
+        word.proj.push(Proj::Field(1));
+        f.assign(b, w, Rvalue::Use(copy_place(word)));
+        f.assign(b, out, bin(BinOp::Add, copy_local(out), copy_local(w)));
+        push_zeros(&mut f, b, s);
+    }
+    f.ret(b, copy_local(out));
+    pb.add(f.finish());
+    let prog = pb.finish();
+    let (dead, work) = dead_stores(&Runtime::find(&prog), &prog.funcs[0]);
+    assert!(dead.is_empty());
+    assert_eq!(work, 0);
 }
