@@ -508,6 +508,12 @@ export const CANCEL: u32 = 2097152;
  * with the block counters on (sched_task_lost.velt `list`).
  */
 export const LINKED: u32 = 4194304;
+/**
+ * Its root awaits a started promise of another task that nothing can wake (sched_node_await.velt
+ * `awaitedIdle`, #4108), whose waker it took back: the park looks at it with no promise listed
+ * (sched_task_lost.velt `counts`). Set with `LOST`, on the task's thread.
+ */
+export const AWAITS_AWAY: u32 = 16777216;
 
 /**
  * The join slot's word (`T_JOIN_STATE`): its lock (guards `T_JOINER`), the root is done (the

@@ -1578,7 +1578,6 @@ dependencies = [
  "mimalloc",
  "parking_lot",
  "velt_text",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1590,7 +1589,6 @@ dependencies = [
  "mimalloc",
  "parking_lot",
  "velt_text",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1602,7 +1600,6 @@ dependencies = [
  "mimalloc",
  "parking_lot",
  "velt_text",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

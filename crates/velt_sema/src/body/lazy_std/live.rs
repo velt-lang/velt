@@ -121,6 +121,11 @@ pub(crate) struct Live {
     /// A check by units walked this set
     /// ([`walk_units_program`]): the hooks are those its constructs demand.
     pub(super) units: bool,
+    /// The names of the `noteStdUse(name)` calls in live code: std's `if (stdUsed(name) …)`
+    /// blocks are walked from then on ([`walk::std_guard`]).
+    std_noted: FxHashSet<String>,
+    /// Live definitions with such a block whose name isn't noted yet, walked again once it is.
+    std_guarded: Vec<(String, DefId)>,
     /// With [`Live::units`], the modules lazy std would have loaded so far
     /// ([`walk_units_program`]; empty: every module). A std unit has every module's extensions
     /// and implementations, lazy std only those of the modules it loaded: the others' methods
@@ -198,6 +203,10 @@ struct Walk {
     module_state: bool,
     /// Calls of `hookCall`'s stubs not bound yet, `(caller, stub)` (`hook_stubs.rs`).
     stub_calls: Vec<(DefId, DefId)>,
+    /// The names of its `noteStdUse(name)` calls.
+    std_noted: Vec<String>,
+    /// Its definitions with an `if (stdUsed(name) …)` block it left out, not noted when walked.
+    std_guarded: Vec<(String, DefId)>,
     /// The last type added to `types` (a body repeats the same type many times in a row).
     last_type: Option<TyId>,
 }
@@ -368,6 +377,31 @@ fn walk_set(cx: &mut Ctx) {
     cx.lazy.live.todo.extend(pending);
 }
 
+/// Record the `noteStdUse` names a walk found, and the definitions whose `if (stdUsed(name) …)`
+/// blocks it left out: such a definition is walked again, whole, once live code notes its name
+/// (lowering compiles the block only then, `velt_vir` `std_used`; what lowering notes is in code
+/// it builds, which is live, so it never compiles a block this left out).
+fn note_std_uses(cx: &mut Ctx, noted: Vec<String>, guarded: Vec<(String, DefId)>) {
+    let live = &mut cx.lazy.live;
+    let mut new = false;
+    for n in noted {
+        new |= live.std_noted.insert(n);
+    }
+    live.std_guarded.extend(guarded);
+    if new
+        || live
+            .std_guarded
+            .iter()
+            .any(|(n, _)| live.std_noted.contains(n))
+    {
+        let (now, still): (Vec<_>, Vec<_>) = std::mem::take(&mut live.std_guarded)
+            .into_iter()
+            .partition(|(n, _)| live.std_noted.contains(n));
+        live.std_guarded = still;
+        live.todo.extend(now.into_iter().map(|(_, d)| d));
+    }
+}
+
 /// The definitions [`assume`]d that exist by now live: a class with its methods. Each is found by
 /// its name where its `DefId` holds something else (`Assumed::defs`).
 fn assumed_live(cx: &mut Ctx) {
@@ -408,6 +442,7 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     cx.lazy.live.tasks |= w.tasks;
     cx.lazy.live.module_state |= w.module_state;
     cx.lazy.live.ifaces.extend(w.ifaces);
+    note_std_uses(cx, w.std_noted, w.std_guarded);
     class_methods::note_texts(cx, &w.texts);
     let bound = match w.stub_calls.is_empty() {
         true => FxHashMap::default(),
