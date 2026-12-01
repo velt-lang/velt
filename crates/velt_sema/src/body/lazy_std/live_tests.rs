@@ -316,6 +316,35 @@ fn printing_an_integer_holds_no_any() {
     }
 }
 
+/// `anyPrimitive` tests an `any` for a `Date` only behind `stdUsed("Date")`, which `Date`'s
+/// constructor notes (#4204): a program that operates on objects held as `any` and makes no
+/// `Date` has neither `Date`'s text nor its zone names live, and one that makes a `Date` walks the
+/// test again once the constructor is live, with what it calls.
+#[test]
+fn the_date_test_of_any_primitive_is_live_with_a_date_only() {
+    let no_date = "const o: any = { valueOf: () => 3 };\nconsole.log(o + 1, o.valueOf());\n";
+    let (_, names) = checked(no_date);
+    assert!(
+        names.iter().any(|n| n.ends_with("::anyPrimitive")),
+        "{names:?}"
+    );
+    for name in ["::timeText", "Date.toString", "::dateZoneName"] {
+        assert!(!names.iter().any(|n| n.ends_with(name)), "{name} is live");
+    }
+    assert!(
+        !names.iter().any(|n| n.starts_with("std/time/zone_name::")),
+        "{names:?}"
+    );
+    let date = "const a: any = new Date(0);\nconsole.log(a + 1);\n";
+    let (_, names) = checked(date);
+    for name in ["::anyPrimitive", "::timeText", "::dateZoneName"] {
+        assert!(
+            names.iter().any(|n| n.ends_with(name)),
+            "{name} is not live"
+        );
+    }
+}
+
 #[test]
 fn a_module_demanded_after_the_passes_is_an_internal_error() {
     let src = "function main() {\n  const n: i64 = 7;\n  console.log(`${n}`);\n}\n";

@@ -1,0 +1,51 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// A promise handed to a task whose root awaits it for good, where the promise dies after the
+// hand-over through a chain of promises of its task (#4108, #4148 review): the innermost one's
+// run ends and gives its waker back up the chain (sched_node_lost.velt `chained`), with no run of
+// the handed-over one ending. That route leaves its word to `awayIdle`'s swap too
+// (sched_join_dead.velt `after`), so the receiver's waker is given back and both tasks are freed.
+function never(): Promise<number> {
+  return new Promise<number>((_res) => {});
+}
+
+async function later(): Promise<number> {
+  // timing: the promise dies after the hand-over, which is what is tested.
+  await sleep(1);
+  return await never();
+}
+
+async function one(p: Promise<number>): Promise<number> {
+  return await p;
+}
+
+async function two(): Promise<number> {
+  const p = one(one(later()));
+  void spawn(one(p));
+  return await never();
+}
+
+async function three(): Promise<number> {
+  const p = one(one(one(later())));
+  void spawn(one(p));
+  return await never();
+}
+
+async function four(): Promise<number> {
+  const p = one(one(one(one(later()))));
+  void spawn(one(p));
+  return await never();
+}
+
+async function main(): Promise<void> {
+  for (let i = 0; i < 5; i++) {
+    void spawn(two());
+    void spawn(three());
+    void spawn(four());
+  }
+  // timing: main waits until every task got as far as it can.
+  await sleep(30);
+  console.log("done");
+}
+
+await main();

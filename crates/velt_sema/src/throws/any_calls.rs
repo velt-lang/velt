@@ -419,7 +419,7 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
                     .collect();
                 let base = a.base;
                 for m in methods {
-                    if throwing_fn(cx, m, now) {
+                    if throwing_fn(cx, m, now) || defaults_throw(cx, m, now) {
                         return true;
                     }
                     let r = cx.fn_info(m).ret;
@@ -442,6 +442,24 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
         todo.extend(crate::types::children(&k));
     }
     false
+}
+
+/// Does a default of method `m` that its callers fill in throw? A call through `any` places it
+/// in the method's entry (`any_defaults`), which then throws it. `now`: as for [`throwing_fn`].
+fn defaults_throw(cx: &mut Ctx, m: hir::DefId, now: bool) -> bool {
+    let srcs: Vec<ThrowSrc> = (cx.fn_info(m).params.iter())
+        .filter_map(|p| p.default.as_ref())
+        .filter_map(|d| cx.default_throws.get(&d.span))
+        .flatten()
+        .cloned()
+        .collect();
+    !srcs.is_empty() && {
+        let t = match now {
+            true => super::srcs_now(cx, &srcs),
+            false => super::infer::srcs_final(cx, &srcs),
+        };
+        known_throwing(cx, t, now)
+    }
 }
 
 /// Is `d` a class or struct of the standard library (not an object type, `AdtKind::Anon`, nor a

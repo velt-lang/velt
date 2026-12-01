@@ -1,0 +1,55 @@
+// check: no leaks
+// A type parameter offered an integer literal by one argument and an `i64` by an arrow's result
+// (#4096): the literal is typed by the context, as in `const z: i64 = 0`, so `T` is the arrow's
+// `i64` (`computed(() => x * 2, 0)` with `x: i64`), in either order, for a generic class's
+// constructor and a generic method too, with two literals and a `T | null`. A float, or no other
+// candidate, keeps `number`, and so does a type that converts to `number` implicitly (`u8`):
+// then the literal fixes the parameter first, as before (generic_literal_widening.velt). Node's
+// output: the TypeScript twin is generic_literal_other_number.mjs.
+function computed<T>(fn: () => T, initial: T): T {
+  return initial;
+}
+function lit<T>(initial: T, fn: () => T): T {
+  return initial;
+}
+function pair<T>(a: T, b: T, fn: () => T): T {
+  return b;
+}
+function maybe<T>(a: T | null, fn: () => T): T {
+  return fn();
+}
+function apply<T>(init: T, f: (v: T) => T): T {
+  return f(init);
+}
+class Box<T> {
+  constructor(
+    public fn: () => T,
+    public init: T,
+  ) {}
+}
+class Calc {
+  m<T>(init: T, fn: () => T): T {
+    return init;
+  }
+}
+function main(): void {
+  const x: i64 = 3;
+  const y: i32 = 4;
+  const u: u8 = 1;
+  const a: i64 = computed(() => x * 2, 0);
+  const b: i64 = lit(0, () => x * 2);
+  const c: i64 = lit(-1, () => x);
+  const d: i64 = new Box(() => x, 7).init;
+  const e: i64 = new Calc().m(8, () => x);
+  const f: i64 = pair(1, 2, () => x);
+  const g: i32 = computed(() => y, 9);
+  const h: i64 = maybe(0, () => x);
+  console.log(a, b, c, d, e, f, g, h, a + x);
+  const k = computed(() => 2.5, 0);
+  const m = apply(0, (v) => v + 1);
+  const n = lit(0.5, () => 1.5);
+  const p = computed(() => u, 300);
+  const q = computed(() => u, -1);
+  console.log(k, m, n, p, q);
+}
+main();

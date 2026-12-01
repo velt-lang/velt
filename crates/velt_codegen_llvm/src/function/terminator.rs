@@ -149,7 +149,11 @@ impl Emitter<'_> {
             (Some(atomic), _) => Some(self.atomic(atomic, &params, ret, &raw)?),
             // A load or store of the thread-local value (tls.rs).
             (None, Some(tls)) => Some(self.tls(tls, &params, ret, &raw)?),
-            (None, None) => None,
+            // A WebAssembly instruction (wasm.rs).
+            (None, None) => match self.wasm_call(callee) {
+                Some(call) => Some(self.wasm(call, &params, ret)?),
+                None => None,
+            },
         };
         if let Some(result) = inline {
             if let (Some(dest), Some(result)) = (dest, result) {
