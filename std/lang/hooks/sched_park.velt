@@ -41,7 +41,7 @@ function parkable(e: usize): bool {
   if (e !== g) {
     // A test holds another worker here too, its park word up and worker 0 not told
     // (`VELT_SCHED_HANDLE_PAUSE=end`).
-    dbg.handlePause(dbg.END_WINDOW);
+    dbg.holdPark(g);
   }
   if (e === g) {
     if (ex.exitDue()) {
