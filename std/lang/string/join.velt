@@ -93,8 +93,8 @@ export function joinAt(parts: usize, count: usize, sep: string): string {
   const size = total as usize;
   // SAFETY: a builder made with a capacity above 23 is a heap buffer allocated up front with
   // nothing in it (rt_abi_async.md, `velt_rt_strbuf_new`): its data starts at word 0 (rt_abi.md
-  // "Strings") and has room for `size` bytes; the view is only written, and dropped before the
-  // builder is touched again.
+  // "Strings") and has room for `size` bytes, which the view only writes before the commit; it
+  // frees nothing when dropped.
   const dst: u8[] = unsafe { addressArray<u8>(strWord0(out) as usize, size) };
   const sepAt = strDataAddress(sep);
   let at: usize = 0;

@@ -14,6 +14,7 @@
 import {
   arraySetLen,
   arrayWithCapacity,
+  share,
   strAsciiWords,
   strByteLen,
   strLen,
@@ -78,7 +79,7 @@ function withCase(s: string, first: u8): string {
   // A string in the static form (its third word 0, rt_abi.md "Strings") may borrow its bytes:
   // with no letter to change it is copied below all the same, the mapping changing nothing.
   if (!hasLetter(s, n, first) && (strWord2(s) != 0 || n == 0)) {
-    return s;
+    return share(s);
   }
   if (n <= 23) {
     const head = velt_simd_u8x16_as_u64x2(mapped(block(s, 0, n), first));
