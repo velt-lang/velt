@@ -48,7 +48,7 @@ const CHUNK: usize = 64;
 /// keep their zero stores (a store kept is never wrong). Far above what any shape but strings
 /// live across one long loop body needs, which would otherwise cost a pass over the body for
 /// every chunk.
-const BUDGET: usize = 4;
+const BUDGET: usize = 3;
 
 /// The most candidates one pointer local may point to (`dead_stores`).
 const SHARED: usize = 8;
@@ -107,6 +107,7 @@ fn dead_stores(rt: &Runtime, func: &Function) -> (Vec<(usize, usize)>, usize) {
                 blocks,
                 floor,
                 named: vec![],
+                stmts: vec![],
             });
         }
     }
@@ -129,20 +130,33 @@ fn dead_stores(rt: &Runtime, func: &Function) -> (Vec<(usize, usize)>, usize) {
             pointees[q.0 as usize].push(c as u32);
         }
     }
-    for b in 0..func.blocks.len() {
+    for (b, block) in func.blocks.iter().enumerate() {
         let rpo = cfg.rpo[b];
-        live::named_locals(func, b, &mut |l| {
+        let mut note = |l: Local, at: Option<u32>| {
             let own = Some(owner[l.0 as usize]).filter(|&c| c != NONE);
             for c in own
                 .into_iter()
                 .chain(pointees[l.0 as usize].iter().copied())
             {
                 let cand = &mut cands[c as usize];
-                if rpo >= cand.floor && cand.named.last() != Some(&b) {
+                if rpo < cand.floor {
+                    continue;
+                }
+                if cand.named.last() != Some(&b) {
                     cand.named.push(b);
                 }
+                if let Some(si) = at {
+                    let here = (b as u32, si);
+                    if cand.stmts.last() != Some(&here) {
+                        cand.stmts.push(here);
+                    }
+                }
             }
-        });
+        };
+        for (si, st) in block.stmts.iter().enumerate() {
+            live::stmt_locals(st, &mut |l| note(l, Some(si as u32)));
+        }
+        live::term_locals(&block.term, &mut |l| note(l, None));
     }
     // Chunks of candidates in the order of their floors, so a chunk's blocks lie together.
     cands.sort_by_key(|c| c.floor);
@@ -151,6 +165,7 @@ fn dead_stores(rt: &Runtime, func: &Function) -> (Vec<(usize, usize)>, usize) {
     let mut idx: Vec<u32> = vec![NONE; n];
     let mut ptr_to: Vec<Vec<u32>> = vec![vec![]; n];
     let (mut floors, mut seeds, mut zero_blocks) = (vec![], vec![], vec![]);
+    let mut rel: Vec<(u32, u32)> = vec![];
     // The work allowed: a chunk that would pass it, and every chunk after, keep their zeros.
     let stmts: usize = func.blocks.iter().map(|b| b.stmts.len()).sum();
     let budget = BUDGET * (func.blocks.len() + stmts);
@@ -158,6 +173,7 @@ fn dead_stores(rt: &Runtime, func: &Function) -> (Vec<(usize, usize)>, usize) {
         floors.clear();
         seeds.clear();
         zero_blocks.clear();
+        rel.clear();
         for (i, cand) in chunk.iter().enumerate() {
             idx[cand.local.0 as usize] = i as u32;
             for q in &cand.ptrs {
@@ -166,15 +182,19 @@ fn dead_stores(rt: &Runtime, func: &Function) -> (Vec<(usize, usize)>, usize) {
             floors.push(cand.floor);
             seeds.extend_from_slice(&cand.named);
             zero_blocks.extend_from_slice(&cand.blocks);
+            rel.extend_from_slice(&cand.stmts);
         }
         zero_blocks.sort_unstable();
         zero_blocks.dedup();
+        rel.sort_unstable();
+        rel.dedup();
         let live = Live {
             func,
             cfg: &cfg,
             idx: &idx,
             ptr_to: &ptr_to,
             floors: &floors,
+            rel: &rel,
             words: chunk.len().div_ceil(64),
         };
         let spent = live.decide(
@@ -212,6 +232,8 @@ struct Cand {
     floor: u32,
     /// The blocks at or above its floor that name it or a pointer to it.
     named: Vec<usize>,
+    /// The statements (block, index) there that do.
+    stmts: Vec<(u32, u32)>,
 }
 
 /// The string local `l` when `s` is `l.k = 0`: a word of a local that is not a parameter.

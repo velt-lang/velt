@@ -99,6 +99,9 @@ pub(super) struct Scratch {
     /// The blocks given a slot in this chunk.
     slotted: Vec<usize>,
     queued: Vec<bool>,
+    /// Per block: its statements' range in the chunk's `rel` (`NONE`: none).
+    rel_from: Vec<u32>,
+    rel_to: Vec<u32>,
     zeros: Vec<u64>,
     cur: Vec<u64>,
 }
@@ -110,6 +113,8 @@ impl Scratch {
             slab: vec![],
             slotted: vec![],
             queued: vec![false; nb],
+            rel_from: vec![NONE; nb],
+            rel_to: vec![NONE; nb],
             zeros: vec![],
             cur: vec![],
         }
@@ -127,6 +132,9 @@ pub(super) struct Live<'a> {
     pub(super) ptr_to: &'a [Vec<u32>],
     /// Per candidate, ascending: its floor (candidates are indexed in that order).
     pub(super) floors: &'a [u32],
+    /// The statements (block, index) that name a candidate or a pointer to one, sorted: the
+    /// only ones a visit steps through (any other changes no bit of the chunk).
+    pub(super) rel: &'a [(u32, u32)],
     /// The words of a set.
     pub(super) words: usize,
 }
@@ -150,9 +158,15 @@ impl Live<'_> {
         st.cur.clear();
         st.cur.resize(w, 0);
         let mut cur = std::mem::take(&mut st.cur);
-        let cost = |b: usize| 1 + self.func.blocks[b].stmts.len();
+        for (k, &(b, _)) in self.rel.iter().enumerate() {
+            let b = b as usize;
+            if st.rel_from[b] == NONE {
+                st.rel_from[b] = k as u32;
+            }
+            st.rel_to[b] = k as u32 + 1;
+        }
         // The decisions come last, but their cost is known now: kept out of the budget's rest.
-        let decisions: usize = zero_blocks.iter().map(|&b| cost(b)).sum();
+        let decisions: usize = zero_blocks.iter().map(|&b| self.cost(st, b)).sum();
         seeds.retain(|&b| !std::mem::replace(&mut st.queued[b], true));
         seeds.sort_unstable_by_key(|&b| self.cfg.pos[b]);
         let mut work: VecDeque<usize> = seeds.iter().copied().collect();
@@ -167,7 +181,7 @@ impl Live<'_> {
         while let Some(b) = work.pop_front() {
             st.queued[b] = false;
             // With the set word it may allocate.
-            if done + cost(b) + w + decisions > budget {
+            if done + self.cost(st, b) + w + decisions > budget {
                 // This visit is not made.
                 for b in work.drain(..) {
                     st.queued[b] = false;
@@ -175,7 +189,7 @@ impl Live<'_> {
                 self.reset(st, cur);
                 return Err(done);
             }
-            done += cost(b);
+            done += self.cost(st, b);
             self.transfer(b, st, &mut cur, None);
             let s = st.slot[b];
             let same = match s {
@@ -213,8 +227,18 @@ impl Live<'_> {
         Ok(done + decisions)
     }
 
+    /// The work a visit of block `b` counts: one, and each of its statements, though it steps
+    /// only through those that name the chunk's candidates (the budget is the function's size).
+    fn cost(&self, _st: &Scratch, b: usize) -> usize {
+        1 + self.func.blocks[b].stmts.len()
+    }
+
     /// Gives back the slots this chunk used, and the buffer `cur`.
     fn reset(&self, st: &mut Scratch, cur: Vec<u64>) {
+        for &(b, _) in self.rel {
+            st.rel_from[b as usize] = NONE;
+            st.rel_to[b as usize] = NONE;
+        }
         for &b in &st.slotted {
             st.slot[b] = NONE;
         }
@@ -266,7 +290,12 @@ impl Live<'_> {
             }
         }
         term_operands(&block.term, &mut |op| self.read(cur, op));
-        for (si, s) in block.stmts.iter().enumerate().rev() {
+        let steps = match st.rel_from[b] {
+            NONE => &self.rel[..0],
+            f => &self.rel[f as usize..st.rel_to[b] as usize],
+        };
+        for &(_, si) in steps.iter().rev() {
+            let (si, s) = (si as usize, &block.stmts[si as usize]);
             if let Some(dead) = dead.as_deref_mut() {
                 if let Some(l) = super::zero_store(self.func, s) {
                     let c = self.idx[l.0 as usize];
@@ -341,28 +370,30 @@ fn clear_from(cur: &mut [u64], from: usize) {
     cur[word + 1..].fill(0);
 }
 
-/// Calls `f` with each local block `b` names: a place's local (a destination, an operand, an
-/// address taken), in its statements and its terminator.
-pub(super) fn named_locals(func: &Function, b: usize, f: &mut impl FnMut(Local)) {
-    let block = &func.blocks[b];
-    let mut op = |o: &Operand| {
+/// Calls `f` with each local statement `s` names: its destination's, its operands', an address
+/// it takes.
+pub(super) fn stmt_locals(s: &Stmt, f: &mut impl FnMut(Local)) {
+    stmt_operands(s, &mut |o| {
         if let Operand::Copy(p) = o {
             f(p.local);
         }
-    };
-    for s in &block.stmts {
-        stmt_operands(s, &mut op);
-    }
-    term_operands(&block.term, &mut op);
-    for s in &block.stmts {
-        if let Stmt::Assign(dest, rv) = s {
-            f(dest.local);
-            if let Rvalue::AddrOf(p) = rv {
-                f(p.local);
-            }
+    });
+    if let Stmt::Assign(dest, rv) = s {
+        f(dest.local);
+        if let Rvalue::AddrOf(p) = rv {
+            f(p.local);
         }
     }
-    if let Terminator::Call { dest: Some(d), .. } = &block.term {
+}
+
+/// Calls `f` with each local terminator `t` names: its operands', a call's destination's.
+pub(super) fn term_locals(t: &Terminator, f: &mut impl FnMut(Local)) {
+    term_operands(t, &mut |o| {
+        if let Operand::Copy(p) = o {
+            f(p.local);
+        }
+    });
+    if let Terminator::Call { dest: Some(d), .. } = t {
         f(d.local);
     }
 }

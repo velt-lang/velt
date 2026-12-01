@@ -449,11 +449,11 @@ fn strings_across_a_loop_body_stop_at_the_budget() {
 fn strings_across_a_loop_body_keep_their_result() {
     let removed = removed_keeping_the_result(|_| {
         let mut f = FuncBuilder::new("f", &[], Ty::U64, Linkage::Export);
-        loop_body_strings(&mut f, 200);
+        loop_body_strings(&mut f, 150);
         f.finish()
     });
     // The next iteration assigns each string before reading it: all its zeros go.
-    assert_eq!(removed, 3 * 200);
+    assert_eq!(removed, 3 * 150);
 }
 
 #[test]
@@ -485,4 +485,31 @@ fn one_pointer_shared_by_many_strings_rejects_them() {
     let (dead, work) = dead_stores(&Runtime::find(&prog), &prog.funcs[0]);
     assert!(dead.is_empty());
     assert_eq!(work, 0);
+}
+
+#[test]
+fn a_statement_naming_two_chunks_reads_only_its_own() {
+    // 66 strings, two chunks: `s0`..`s63`, then `s65` and `s64` (in floor order). `s1 = s65`
+    // names a candidate of each chunk, so both step through it; `s64`'s zeros, which a later
+    // read sees, stay.
+    let removed = removed_keeping_the_result(|_| {
+        let mut f = FuncBuilder::new("f", &[], Ty::U64, Linkage::Export);
+        let ss: Vec<Local> = (0..66).map(|_| f.local(Ty::Agg(STR_AGG))).collect();
+        let w = f.local(Ty::U64);
+        let (entry, z, r) = (f.block(), f.block(), f.block());
+        for (k, &s) in ss.iter().enumerate() {
+            f.assign(entry, s, string_of(10 * k as i128));
+        }
+        for &s in ss[..64].iter().chain([&ss[65]]) {
+            push_zeros(&mut f, entry, s);
+        }
+        f.goto(entry, z);
+        push_zeros(&mut f, z, ss[64]);
+        f.goto(z, r);
+        f.assign(r, ss[1], Rvalue::Use(copy_local(ss[65])));
+        f.assign(r, w, Rvalue::Use(copy_place(field(ss[64], 1))));
+        f.ret(r, copy_local(w));
+        f.finish()
+    });
+    assert_eq!(removed, 3 * 64);
 }
