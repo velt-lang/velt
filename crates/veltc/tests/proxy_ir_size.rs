@@ -46,16 +46,26 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// since a proxy of a function is callable (#3978): the proxy's apply slot, its `call` / `apply`
 /// / `bind` keys and the walk to the `apply` trap or the target (velt/lang/proxy/calls, about
 /// 3,100 lines), which a program with a proxy can reach whenever it calls a value held as `any`
-/// (the proxy's own member calls do). A real need can raise the budget; a new dependency of
-/// `Proxy` on the array algorithms or on `sort` can't get past it.
+/// (the proxy's own member calls do). 58,488 (with a fresh `VELT_HOME`) since an `any` table's
+/// format entry is made only where something formats a dynamic value (velt_vir
+/// `glue/demand.rs`): the program formats none, so it has no format glue for what its `any`
+/// values hold. A real need can raise the budget; a new dependency of `Proxy` on the array
+/// algorithms or on `sort` can't get past it.
 const READ_BUDGET: usize = 60_500;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
-    let lines = release_ir(READ).lines().count();
+    let ir = release_ir(READ);
+    let lines = ir.lines().count();
     assert!(
         lines <= READ_BUDGET,
         "one `new Proxy` is {lines} lines of release IR, over its budget of {READ_BUDGET}"
+    );
+    // Nothing formats a dynamic value: no quoting of a string inside a container
+    // (std/lang/hooks/inspect_quote, about 2,100 lines), which only format glue reaches.
+    assert!(
+        !ir.contains("inspect__quote"),
+        "the quoting of strings in containers for a program that prints a number"
     );
 }
 
@@ -72,7 +82,11 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// ([`one_proxy_stays_within_its_budget`]). About 1,000 more since the layout is kept between
 /// values (#3986: `Layout.reuse` and `release`, inspect_layout_cache's `giveLayout` and
 /// `firstSlot`, in place of the constructor), which saves its allocations for every value printed.
-const PRINTS_ANY_BUDGET: usize = 46_000;
+/// With a fresh `VELT_HOME`, 44,766 lines before strings inside containers were quoted by std
+/// (#2196) and 47,334 since: the value may hold strings, and std/lang/hooks/inspect_quote (about
+/// 2,100 lines) and `inspectStr`'s plain-ASCII path inlined into the format glue are prebuilt the
+/// same way.
+const PRINTS_ANY_BUDGET: usize = 48_568;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {

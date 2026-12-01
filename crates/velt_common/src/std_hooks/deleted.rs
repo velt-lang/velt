@@ -211,4 +211,8 @@ pub const DELETED: &[&str] = &[
     // (std/lang/string/case_wide.velt over generated tables).
     "velt_rt_str_to_upper",
     "velt_rt_str_to_lower",
+    // #2196: a string and an object key quoted as Node's `util.inspect` writes them inside a
+    // container (std/lang/hooks/inspect.velt `inspectStr`, `inspectKey`).
+    "velt_rt_strbuf_push_inspect_str",
+    "velt_rt_strbuf_push_inspect_key",
 ];
