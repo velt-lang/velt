@@ -740,6 +740,13 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   `Intrinsic::ModuleStateUsed()` (std only, additive, #2744): a constant `bool`, whether the
   program has module state (`Program::module_state`) or writes through `any` (a function's
   properties are module state), so that its tasks may take the module lock.
+  `Intrinsic::ArrayZeroed(n)` (std only, additive, #2196 track K): `arrayZeroed<T>(n: usize)`,
+  `T` a number type: an owned array of `n` zero elements, length and capacity `n`, which
+  generated code grows and frees as any array. Past the length limit it stops as
+  `ArrayWithCapacity` does. In a build whose generated code allocates through std's heap hooks
+  its buffer is std's zeroed allocation (the lowered hook `heapAllocZeroed`, mimalloc's
+  `mi_zalloc`, whose fresh pages need no write); elsewhere the runtime's allocation and a
+  `MemSet`. `Buffer.alloc` and every typed array's buffer are made with it.
   `Intrinsic::FrameAddress()` (std only, additive, #4040): a `usize`, an address in the calling
   function's stack frame (in its caller's when inlined). Lowering takes a fresh local, stores 0
   in it and casts its `AddrOf` to the result, so the local lives in memory in that frame; no

@@ -28,6 +28,8 @@ declare c("c") function mi_realloc_aligned(
   alignment: usize,
 ): Ptr<u8> | null;
 declare c("c") function mi_free(p: Ptr<u8> | null): void;
+declare c("c") function mi_zalloc(size: usize): Ptr<u8> | null;
+declare c("c") function mi_zalloc_aligned(size: usize, alignment: usize): Ptr<u8> | null;
 
 declare function velt_rt_exit(code: i32): never;
 declare function velt_rt_flush(): void;
@@ -102,6 +104,30 @@ function allocChecked(size: u64, align: u64): u64 {
   } else {
     // SAFETY: as above; `align` is a power of two.
     p = addr(unsafe { mi_malloc_aligned(size as usize, align as usize) });
+  }
+  if (p == 0) {
+    outOfMemory(size);
+  }
+  return p;
+}
+
+/**
+ * `size` zero bytes aligned to `align` (a power of two): the buffer of an `arrayZeroed` of more
+ * than 1 MiB, which lowering asks for itself in a build with these hooks (smaller ones are an
+ * allocation and a memset). mimalloc's zeroed allocation: memory fresh from the system is already
+ * zero, so the block's pages stay untouched until written. Out of line, so its call and its check
+ * stay whatever the caller does with the block: a request larger than memory stops the program
+ * (tests/golden/lang/buffer_alloc_unused_past_memory.velt).
+ */
+@noInline
+export function heapAllocZeroed(size: u64, align: u64): u64 {
+  let p: u64;
+  if (align <= MIN_ALIGN) {
+    // SAFETY: a plain allocation; the result is checked.
+    p = addr(unsafe { mi_zalloc(size as usize) });
+  } else {
+    // SAFETY: as above; `align` is a power of two.
+    p = addr(unsafe { mi_zalloc_aligned(size as usize, align as usize) });
   }
   if (p == 0) {
     outOfMemory(size);
