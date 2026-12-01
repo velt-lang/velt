@@ -804,6 +804,15 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   type is shared as one counted object, others may be shared by copying their fields. A fact of
   the whole program, so it is a table of the program, not a flag on the definition: a
   definition's checked form doesn't depend on what other code does (#2943).
+- `Program::unset_fields` (additive, #4082): the class fields `(class, field index)` that may
+  hold nothing when read, because a constructor lets `this` escape its straight-line code (a
+  closure made there, a method called on it, `this` handed on) before assigning them, or is a
+  base constructor that does so while a subclass's own fields are unassigned. Only fields of a
+  class instance, `Map`, function or type parameter; each subclass's entry is listed too.
+  Lowering tests the slot (its first word is zero, as `Intrinsic::FieldUnset` does) at every
+  read of such a field, each place formed through it and each destructuring of it, but not at
+  a store to it, and stops with the `TypeError` JavaScript throws there; a type parameter's
+  field only where it is instantiated with one of those types.
 - `Program::freezable` (additive, #2623): the object types (without type parameters) whose values
   may be frozen at run time: a type `Object.freeze` is given a value of that the program writes,
   or whose values reach `Object.isFrozen`, closed over the types sharing its storage (the same

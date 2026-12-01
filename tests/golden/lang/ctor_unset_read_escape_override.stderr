@@ -1,0 +1,2 @@
+TypeError: Cannot read properties of undefined (reading 'size') at
+ctor_unset_read_escape_override.velt:24:12

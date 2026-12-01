@@ -209,7 +209,13 @@ impl FnLower<'_, '_> {
                 }
                 None => {
                     let fp = self.field_place(place, ty, *index);
+                    // A field a constructor let escape unset shows `undefined`, as in Node
+                    // (unset_reads.rs).
+                    let after = self.when_unset(&fp, ty, *index, |lw| {
+                        lw.push_text(buf, "undefined");
+                    });
                     self.format_nested(buf, &fp, *t, child);
+                    self.unset_join(after);
                 }
             }
         }
@@ -282,7 +288,13 @@ impl FnLower<'_, '_> {
                         let vp = self.cell_value_place(&fp, *t, cell);
                         self.format_nested(buf, &vp, value, child);
                     }
-                    None => self.format_nested(buf, &fp, *t, child),
+                    None => {
+                        let after = self.when_unset(&fp, ty, *index, |lw| {
+                            lw.push_text(buf, "undefined");
+                        });
+                        self.format_nested(buf, &fp, *t, child);
+                        self.unset_join(after);
+                    }
                 },
             }
             self.goto(skip);

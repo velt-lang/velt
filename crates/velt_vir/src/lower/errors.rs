@@ -123,9 +123,34 @@ impl FnLower<'_, '_> {
             }
             return unit();
         }
-        self.record_throw_loc();
+        if !self.hands_on_error(inner) {
+            self.record_throw_loc();
+        }
         self.route_error(v, from);
         unit()
+    }
+
+    /// Is `inner` (a `throw`'s operand) the error a call's guard caught from a default of an
+    /// async function (velt_sema `async_defaults.rs`, the local `<default error>`)? Its `throw`
+    /// hands that error on to the call's promise: the location the default's own throw recorded
+    /// stays, so an uncaught report names it, as it names a body's throw.
+    fn hands_on_error(&self, inner: &hir::Expr) -> bool {
+        // The value thrown, or a share of it (a capture the closure only reads).
+        let inner = match &inner.kind {
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
+                args,
+            } if args.len() == 1 => &args[0],
+            _ => inner,
+        };
+        let hir::ExprKind::Local(l, _) = inner.kind else {
+            return false;
+        };
+        let name = (self.info.get(l.0 as usize))
+            .and_then(|i| i.vir)
+            .and_then(|v| self.locals.get(v.0 as usize))
+            .and_then(|d| d.name.as_deref());
+        name == Some("<default error>")
     }
 
     /// Remember where the error being thrown now came from, for an `Uncaught …` report
