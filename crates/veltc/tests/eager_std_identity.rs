@@ -267,6 +267,7 @@ const ALWAYS: &[&str] = &[
     "std/map_set_iterator_helper_any_first.velt",
     "std/map_set_iterators_any.velt",
     "std/map_set_iterators_any_left.velt",
+    "std/map_set_iterators_any_kinds.velt",
 ];
 
 #[test]

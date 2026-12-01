@@ -6,7 +6,7 @@
 // is not supported through `any` yet (#924). A program with no loop through `any` does not load
 // this module.
 
-import { MAP_ADVANCE, MAP_CURSOR, MAP_KEY_AT, MAP_STEP } from "velt/lang/hooks/keys";
+import { MAP_ADVANCE, MAP_CURSOR, MAP_STEP, MAP_VALUE_AT } from "velt/lang/hooks/keys";
 
 /** A loop's walk over the value held in an `any` (`anyWalk`). */
 export class AnyWalk {
@@ -44,7 +44,7 @@ export class AnyWalk {
     if (this.array) {
       return this.src[this.index - 1];
     }
-    return this.src[MAP_KEY_AT](this.cursor);
+    return this.src[MAP_VALUE_AT](this.cursor);
   }
 
   /** Closes the helper walked (a loop over it was left early, as `for...of` calls `return()`). */

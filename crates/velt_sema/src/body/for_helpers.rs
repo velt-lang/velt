@@ -16,9 +16,10 @@
 //! evaluation, which the loop takes in the other order: the callbacks are function or arrow
 //! literals or names, and the iterator is a variable or a `keys()`, `values()` or `entries()` call
 //! without arguments on a variable or `this`. A callback gets its position only when it takes one
-//! (a literal naming it, or a name whose function declares it), counted as an integer and passed
-//! `as number`; one with a rest parameter is left to the helper. Leaving the loop early, or a callback throwing, closes the iterator as the helper's `return()` would (a map's
-//! iterator has nothing to close, a helper's loop closes it).
+//! (a literal naming it, or a name whose function declares it or a rest parameter), counted as an
+//! integer and passed `as number`; a literal with a rest parameter is left to the helper. Leaving
+//! the loop early, or a callback throwing, closes the iterator as the helper's `return()` would
+//! (a map's iterator has nothing to close, a helper's loop closes it).
 
 use velt_common::Span;
 use velt_syntax::ast::{self, ExprKind as E};
@@ -177,17 +178,21 @@ impl FnCx<'_, '_> {
             rest: false,
         });
         let h = self.expr(step.callback, Some(expected), super::Want::Move);
-        let (params, ret) = match self.cx.ty.kind(h.ty) {
+        // A rest parameter takes the position too (`(...a) => a.length` sees both values, as
+        // JavaScript passes the helper's two arguments to it).
+        let (params, rest, ret) = match self.cx.ty.kind(h.ty) {
             TyKind::Closure(d) => {
                 let f = self.cx.fn_info(*d);
-                (f.params.len(), f.ret)
+                (f.params.len(), f.rest, f.ret)
             }
-            TyKind::FnPtr { params, ret, .. } => (params.len(), *ret),
+            TyKind::FnPtr {
+                params, ret, rest, ..
+            } => (params.len(), *rest, *ret),
             _ => return None,
         };
         let name = format!("<cb{k}@{}>", span.lo);
         self.hidden_local(syn.ident(&name), h, false, stmts);
-        Some((name, params >= 2, ret))
+        Some((name, params >= 2 || rest, ret))
     }
 }
 

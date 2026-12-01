@@ -35,6 +35,9 @@ for (const v of m.values().map((x) => x * 2).filter((y, i) => i / 2 != 0.5)) {
     );
     assert!(!v.contains("iterMap"), "the loop made a `map` helper");
     assert!(!v.contains("iterFilter"), "the loop made a `filter` helper");
+    // A position is counted only for the callback that takes one (`filter`'s, the second link).
+    assert!(!v.contains("<i0@"), "a position counted for `(x) => x * 2`");
+    assert!(v.contains("<i1@"), "no position counted for `(y, i) => …`");
 }
 
 #[test]

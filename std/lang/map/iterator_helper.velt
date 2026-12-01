@@ -4,7 +4,14 @@
 // prelude: only a program that calls a helper (std/lang/map/iterator_helpers.velt) or joins an
 // iterator loads it (`velt_sema` `iter_helpers.rs`).
 
-import { INSPECT, MAP_ADVANCE, MAP_CURSOR, MAP_KEY_AT, MAP_STEP } from "velt/lang/hooks/keys";
+import {
+  INSPECT,
+  MAP_ADVANCE,
+  MAP_CURSOR,
+  MAP_KEY_AT,
+  MAP_STEP,
+  MAP_VALUE_AT,
+} from "velt/lang/hooks/keys";
 import { MapCursor } from "velt/lang/map/cursor";
 
 /**
@@ -98,6 +105,15 @@ export class IteratorHelper<T, E = never> implements IterableIterator<T, E>, Ite
   /** Moves to the next value for `[MAP_KEY_AT]`; false once done. */
   [MAP_ADVANCE](c: MapCursor): bool throws E {
     return this.step();
+  }
+
+  /**
+   * The value at `c` as an `any`, boxed here where its type is known: what a loop through `any`
+   * reads (std/lang/hooks/any_walk.velt), for values of any type.
+   */
+  [MAP_VALUE_AT](c: MapCursor): any {
+    const v: any = this[MAP_KEY_AT](c);
+    return v;
   }
 
   /** The value the last `[MAP_ADVANCE]` moved to (read once). */

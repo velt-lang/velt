@@ -2,6 +2,12 @@
 // The position an iterator helper's callback gets is a `number`, as in Node (#3842): `i / 2` is
 // a fraction, and a callback may declare `i: number`; in a loop the compiler fuses and in a helper
 // kept as a value alike.
+function restNamed(...a) {
+  return a.length * 10 + a[a.length - 1];
+}
+
+const restArrow = (...a) => a[a.length - 1] != 1;
+
 function main() {
   const m = new Map([
     ["a", 1],
@@ -34,6 +40,23 @@ function main() {
   for (const v of m.values().map((x, i) => x * i)) {
     console.log("typed fused", v);
   }
+  // A rest parameter takes the value and the position, fused or stored.
+  for (const v of m.values().map((...a) => a.length)) {
+    console.log("rest fused", v);
+  }
+  for (const v of m.values().map((x, ...r) => r[0] / 2)) {
+    console.log("rest after fused", v);
+  }
+  for (const v of m.values().map(restNamed)) {
+    console.log("rest named fused", v);
+  }
+  for (const v of m.values().filter(restArrow)) {
+    console.log("rest arrow fused", v);
+  }
+  console.log("rest stored", [...m.values().map((...a) => a.length)].join(","));
+  console.log("rest after stored", [...m.values().map((x, ...r) => r[0] / 2)].join(","));
+  console.log("rest named stored", [...m.values().map(restNamed)].join(","));
+  console.log("rest arrow stored", [...m.values().filter(restArrow)].join(","));
   // The forms for a source whose callbacks may throw (the module's `E` forms).
   const big = (x) => {
     if (x > 9) {
