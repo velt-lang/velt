@@ -167,7 +167,7 @@ impl FnLower<'_, '_> {
         if rest.len() > 1 && rest.iter().all(|p| !may_fail(p)) {
             let p = self.place_expr(place);
             let bp = self.addr(p);
-            self.push_parts(&bp, rest);
+            self.push_parts(&bp, rest, false);
             return unit();
         }
         let text = match rest {

@@ -47,6 +47,95 @@ impl FnLower<'_, '_> {
         self.push_view(buf, p, w1);
     }
 
+    /// [`Self::push_text`] onto a fresh builder: a template literal's, made by `velt_rt_strbuf_new`
+    /// or taken over from a unique part, which no other code sees before it is finished. ASCII
+    /// text of up to `INLINE_PUSH_MAX` bytes is stored in place when it fits, without a call:
+    /// after the text of a plain heap builder with room ([`Self::push_ascii_inline`], which says
+    /// why no count is checked), or, up to 23 bytes, into an inline ASCII builder that still
+    /// fits. Anything else is appended as a view. Not for a string that may be shared (the
+    /// target of `s += ...`): that goes through [`Self::push_text`].
+    pub(super) fn push_text_fresh(&mut self, buf: &Operand, text: &str) {
+        let n = text.len();
+        if n == 0 || n > INLINE_PUSH_MAX || !text.is_ascii() {
+            return self.push_text(buf, text);
+        }
+        let sid = self.cx.static_bytes(text.as_bytes().to_vec(), 1);
+        let p = Operand::Const(Const::Static(sid), Ty::Ptr);
+        let (p2, slow_buf) = (p.clone(), buf.clone());
+        let n = n as u64;
+        let w1 = cint((n * 0x1_0000_0001) as i128, Ty::U64);
+        let mut words = [0u64; 3];
+        // Only text of at most 23 bytes is OR'd in as words (the rest is copied or appended).
+        for (i, b) in text.bytes().take(23).enumerate() {
+            words[i / 8] |= (b as u64) << (8 * (i % 8));
+        }
+        let copy = |lw: &mut Self, dst| {
+            lw.push_stmt(Stmt::MemCopy {
+                dst,
+                src: p,
+                size: n,
+            })
+        };
+        self.push_ascii_inline(buf, n, copy, |lw| {
+            if n <= 23 {
+                lw.push_inline_or_view(&slow_buf, words, n, p2, w1);
+            } else {
+                lw.push_view(&slow_buf, p2, w1);
+            }
+        });
+    }
+
+    /// The `n` (at most 23) ASCII bytes held in `words` appended to the builder at `buf`: OR'd
+    /// into an inline ASCII builder they still fit in ([`Self::inline_append_words`]), else
+    /// appended as the view `{ptr, w1, 0}` of the same bytes.
+    fn push_inline_or_view(
+        &mut self,
+        buf: &Operand,
+        words: [u64; 3],
+        n: u64,
+        ptr: Operand,
+        w1: Operand,
+    ) {
+        let p = Place {
+            local: self.copy_to_temp(buf.clone(), Ty::Ptr),
+            proj: vec![Proj::Deref(Ty::Agg(STR_AGG))],
+        };
+        let w2 = self.copy_to_temp(Operand::Copy(proj(&p, Proj::Field(2))), Ty::U64);
+        let tag = self.u64_op(
+            BinOp::UShr,
+            Operand::Copy(Place::local(w2)),
+            cint(56, Ty::U64),
+        );
+        let kind = self.u64_op(BinOp::BitAnd, tag.clone(), cint(0xe0, Ty::U64));
+        let ascii = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Eq, kind, cint(0x80, Ty::U64)),
+        );
+        let cur = self.u64_op(BinOp::BitAnd, tag, cint(0x1f, Ty::U64));
+        let total = self.u64_op(BinOp::Add, cur.clone(), cint(n as i128, Ty::U64));
+        let fits = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Le, total.clone(), cint(23, Ty::U64)),
+        );
+        let both = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, ascii, fits));
+        let (inline, call, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(both, inline, call);
+        self.switch_to(inline);
+        let held = self.temp(Ty::Agg(STR_AGG));
+        for (i, w) in words.into_iter().enumerate() {
+            self.assign(
+                proj(&Place::local(held), Proj::Field(i as u32)),
+                Rvalue::Use(cint(w as i128, Ty::U64)),
+            );
+        }
+        self.inline_append_words(&p, held, cur, total);
+        self.goto(done);
+        self.switch_to(call);
+        self.push_view(buf, ptr, w1);
+        self.goto(done);
+        self.switch_to(done);
+    }
+
     /// Append the bytes at `ptr` (a `Ptr`), `w1` being `units << 32 | len` with their exact unit
     /// count, to the builder at `buf`: the static-form string `{ptr, w1, 0}` handed to
     /// `velt_rt_str_append`, which copies the bytes (rt_abi.md "Strings"). The bytes only need

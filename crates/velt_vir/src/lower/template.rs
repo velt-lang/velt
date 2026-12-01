@@ -131,7 +131,7 @@ impl FnLower<'_, '_> {
         let (buf, bp) = self.new_strbuf(cap);
         // Owned from the start: a part that throws or returns early frees the partial text.
         self.own_temp(buf, ty);
-        self.push_parts(&bp, parts);
+        self.push_parts(&bp, parts, true);
         Operand::Copy(Place::local(buf))
     }
 
@@ -265,7 +265,7 @@ impl FnLower<'_, '_> {
     /// Append an evaluated part to the builder at `bp`.
     fn push_part(&mut self, bp: &Operand, p: &Part, v: Option<Operand>) {
         match (p, v) {
-            (Part::Text(s), _) => self.push_text(bp, s),
+            (Part::Text(s), _) => self.push_text_fresh(bp, s),
             (Part::Format(e, _), Some(v)) => {
                 let t = self.sub(e.ty);
                 // A template's `${n}` (`TemplateToString` of an integer, sema's `TextInt`).
@@ -549,10 +549,12 @@ impl FnLower<'_, '_> {
         (hp, Some(h))
     }
 
-    /// Evaluate `parts` in order, appending each to the string at address `bp`.
-    pub(super) fn push_parts(&mut self, bp: &Operand, parts: &[Part]) {
+    /// Evaluate `parts` in order, appending each to the string at address `bp`: a fresh builder
+    /// when `fresh` ([`Self::push_text_fresh`]), else a string that may be shared.
+    pub(super) fn push_parts(&mut self, bp: &Operand, parts: &[Part], fresh: bool) {
         for p in parts {
             match p {
+                Part::Text(s) if fresh => self.push_text_fresh(bp, s),
                 Part::Text(s) => self.push_text(bp, s),
                 Part::Format(e, implicit) => self.push_formatted(bp, e, *implicit),
                 Part::Str(e) => {

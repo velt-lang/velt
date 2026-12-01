@@ -14,8 +14,8 @@ instead of a runtime call. `JSON.stringify` writes through generated Velt code o
 
 ## Motivation
 
-Each append into the builder was a call into the runtime (`push_byte` for a `,`, `push_bytes` for
-`{"name":`, `push_str` for a string), whose fast path is a handful of instructions: check the
+Each append into the builder is a call into the runtime (`velt_rt_str_append` of a `,`, of
+`{"name":` or of a string), whose fast path is a handful of instructions: check the
 form, check room, copy, add to `w1`. In a writer that appends many short literal pieces the calls
 dominate. Velt code also needs a way to build strings without passing the runtime builder around
 as an opaque `string`, which is a trap: an argument after it that is a call makes the compiler
