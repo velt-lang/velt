@@ -363,11 +363,20 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
+/// The modules a program reaching nothing still runs, as lowering's `velt_main` calls them: std's
+/// start-up check of the CPU before `main` (`std_hooks` `cpu_start`), and std's writer of stdout
+/// and stderr, asked for its mode before and flushed after it (`init_output`, `flush_for_exit`;
+/// `mutex` is the lock of its shared buffer). A build that links the writer's prebuilt object
+/// loads neither of its two.
+const EVERY_PROGRAM: [&str; 3] = [
+    velt_common::std_module!(lang_hooks_cpu),
+    velt_common::std_module!(lang_hooks_mutex),
+    velt_common::std_module!(lang_hooks_out_native),
+];
+
 /// The editor checks every body of the prelude, and still demands only what `velt check` would
 /// reach: a conversion to a record in a prelude function nothing calls demands no record hooks.
-/// The one module demanded is std's start-up check of the CPU (`std_hooks` `cpu_start`), which
-/// lowering calls in every program's `velt_main` before `main`, so a program reaching nothing
-/// still runs it.
+/// The modules demanded are those of [`EVERY_PROGRAM`].
 #[test]
 fn the_editor_demands_nothing_for_code_that_nothing_reaches() {
     let dir = tempfile::tempdir().unwrap();
@@ -387,19 +396,15 @@ fn the_editor_demands_nothing_for_code_that_nothing_reaches() {
     );
     assert_eq!(cli, ide);
     let demanded: Vec<&str> = ide.1.iter().map(|m| m.as_str()).collect();
-    assert_eq!(
-        demanded,
-        [velt_common::std_module!(lang_hooks_cpu)],
-        "{:?}",
-        ide.1
-    );
+    assert_eq!(demanded, EVERY_PROGRAM, "{:?}", ide.1);
 }
 
-/// Every program runs std's start-up check of the CPU, so what it reaches is in every program's
-/// module set: it reaches no printing module on any target (on arm64 macOS a module constant of
-/// a class once brought in the integer printer, `number_text`, for every program).
+/// Every program runs std's start-up check of the CPU and std's writer ([`EVERY_PROGRAM`]), so what
+/// they reach is in every program's module set: they reach no number printing module on any target
+/// (on arm64 macOS a module constant of a class once brought in the integer printer,
+/// `number_text`, for every program).
 #[test]
-fn the_start_up_check_loads_no_printing_module_on_any_target() {
+fn the_start_up_check_and_the_writer_load_no_number_printing_on_any_target() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("main.velt");
     let src = "function main() {}\n".to_string();
@@ -416,9 +421,8 @@ fn the_start_up_check_loads_no_printing_module_on_any_target() {
         assert!(errs.is_empty(), "{target}: {errs:?}");
         let demanded: Vec<&str> = modules.iter().map(|m| m.as_str()).collect();
         assert_eq!(
-            demanded,
-            [velt_common::std_module!(lang_hooks_cpu)],
-            "{target}: the start-up check demands more than itself"
+            demanded, EVERY_PROGRAM,
+            "{target}: the start-up check or the writer demands more than itself"
         );
     }
 }
