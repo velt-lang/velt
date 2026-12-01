@@ -227,7 +227,7 @@ impl FnCx<'_, '_> {
             self.check_args_loose(args);
             return self.error_expr(span);
         }
-        if prop.name == crate::collect::DISPOSE && !getter {
+        if prop.name == crate::collect::DISPOSE && !getter && !self.f.using_hook {
             return self.explicit_dispose(recv, args, span);
         }
         if !getter

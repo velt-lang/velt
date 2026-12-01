@@ -1,0 +1,14 @@
+using b
+base dispose b
+caught RangeError: base b
+using d
+derived dispose d d-extra
+caught TypeError: derived d
+have true
+base dispose n
+caught base n
+have false
+async dispose
+caught An error was suppressed during disposal.
+error async close failed
+suppressed async body failed
