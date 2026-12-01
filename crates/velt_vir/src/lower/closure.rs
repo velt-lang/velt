@@ -197,6 +197,19 @@ impl<'c, 'h> FnLower<'c, 'h> {
             },
             _ => LkMode::Checked,
         };
+        // A closure such a callback makes that may outlive it (not `inner`): it may be called
+        // in read mode, as part of this callback or a later one, or outside every read.
+        let escapes_own = !read_callback
+            && !inner
+            && mode == LkMode::Checked
+            && self.mode == LkMode::Read
+            && self.own_captures
+            && !self.own_deep
+            && !f.is_async
+            && !f.is_generator
+            && self.cx.has_lock_set()
+            // What the `Checked` code runs right it keeps, without asking the mode each call.
+            && self.runs_own(def);
         // A generic closure (glue/generic_slots.rs) is only called through its interface
         // value's table, which instantiates its code: the value has none of its own.
         let generic = f.generics as usize > targs.len();
@@ -222,6 +235,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
             0 if own || inner => cfunc(self.cx.func_read_own(Work::Fn(def, targs.clone()), deep)),
             // Code whose mode is asked: the thread's mode picks the callback's instance.
             0 if read_callback && self.mode == LkMode::Checked => self.read_callback_code(def),
+            // One that may run after the callback that made it (stored, `fs.push(take)`):
+            // each call asks the thread's mode, and in read mode runs as a `ReadOwn`, which knows
+            // what it captured from the callback is the caller's (`Work::ByMode`).
+            0 if escapes_own => cfunc(
+                self.cx
+                    .func(Work::ByMode(Box::new(Work::Fn(def, targs.clone())))),
+            ),
             0 => cfunc(self.cx.func_direct(Work::Fn(def, targs.clone()), mode)),
             mask => cfunc(
                 self.cx

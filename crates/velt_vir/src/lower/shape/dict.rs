@@ -137,7 +137,11 @@ impl Cx<'_> {
     fn subst_work(&mut self, work: &Work, map: &[(TyId, TyId)]) -> Work {
         let mut w = work.clone();
         match &mut w {
-            Work::Checked(b) | Work::Read(b) | Work::ReadOwn(b) | Work::Deferred(b) => {
+            Work::Checked(b)
+            | Work::Read(b)
+            | Work::ReadOwn(b)
+            | Work::ByMode(b)
+            | Work::Deferred(b) => {
                 **b = self.subst_work(b, map);
             }
             Work::Glue(_, t) => *t = self.replace_tys(*t, map),
