@@ -1,14 +1,9 @@
-// velt/lang/string (tests): tests of join.velt, run by `velt test std/`: `Array<string>.join`
+// velt/lang/string (internal): tests of join.velt, run by `velt test std/`: `Array<string>.join`
 // gives the code units of its pieces and separators one after the other, as a model that lists
 // them, in each of its result forms; and, with it in S3a of #2196, a boolean's text is a static
 // literal and the case mapping copies a string that borrows its bytes.
 import { describe, expect, it } from "velt/test";
-import {
-  arrayDataAddress,
-  strBorrowedWords,
-  strWord1,
-  strWord2,
-} from "velt/lang/intrinsics";
+import { arrayDataAddress, strBorrowedWords, strWord1, strWord2 } from "velt/lang/intrinsics";
 import { boolText } from "velt/lang/hooks/string";
 
 /** The code units of `s`. */

@@ -227,19 +227,34 @@ function copyTo(to: usize, from: usize, n: usize) {
     arrayCopyBytes(dst, 0, src, 0, n);
   } else if (n >= 8) {
     // SAFETY: the first and the last 8 of the `n` bytes at `from` and of the room at `to`.
-    unsafe { storeBytes(to, wordAt(from), 8) };
+    unsafe {
+      storeBytes(to, wordAt(from), 8);
+    }
+    ;
     // SAFETY: as above.
-    unsafe { storeBytes(to + n - 8, wordAt(from + n - 8), 8) };
+    unsafe {
+      storeBytes(to + n - 8, wordAt(from + n - 8), 8);
+    }
+    ;
   } else if (n >= 4) {
     // SAFETY: the first and the last 4 of the `n` bytes, as above.
-    unsafe { storeBytes(to, tailWord(from, 4), 4) };
+    unsafe {
+      storeBytes(to, tailWord(from, 4), 4);
+    }
+    ;
     // SAFETY: as above.
-    unsafe { storeBytes(to + n - 4, tailWord(from + n - 4, 4), 4) };
+    unsafe {
+      storeBytes(to + n - 4, tailWord(from + n - 4, 4), 4);
+    }
+    ;
   } else {
     let k: usize = 0;
     while (k < n) {
       // SAFETY: byte `k` of the `n` at `from`, and of the room at `to`.
-      unsafe { addressStore<u8>(to + k, addressLoad<u8>(from + k)) };
+      unsafe {
+        addressStore<u8>(to + k, addressLoad<u8>(from + k));
+      }
+      ;
       k += 1;
     }
   }
@@ -257,7 +272,10 @@ unsafe function storeBytes(to: usize, w: u64, count: usize) {
   let k: usize = 0;
   while (k < count) {
     // SAFETY: the caller's bytes.
-    unsafe { addressStore<u8>(to + k, (w >> ((k as u64) << 3)) as u8) };
+    unsafe {
+      addressStore<u8>(to + k, (w >> ((k as u64) << 3)) as u8);
+    }
+    ;
     k += 1;
   }
 }

@@ -78,7 +78,9 @@ impl FnLower<'_, '_> {
                 }
             }
             // std's literal (velt/lang/hooks/string `boolText`): nothing allocated.
-            TyKind::Bool => hooks::bool_text(self, ty::Bool::arg(v)).emit_to(self, Place::local(out)),
+            TyKind::Bool => {
+                hooks::bool_text(self, ty::Bool::arg(v)).emit_to(self, Place::local(out))
+            }
             _ => {
                 let src = self.operand_addr(v, STR);
                 self.call_rt(Rt::StrClone, vec![src, o], None);
