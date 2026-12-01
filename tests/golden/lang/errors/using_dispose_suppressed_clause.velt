@@ -1,0 +1,19 @@
+// A `throws` clause that allows what the block and the hook throw, but not the `SuppressedError`
+// the cleanup throws when both do (#3902): the note names `Error`, which a program can write
+// (`SuppressedError` itself can't be named).
+class Bad extends Error {}
+class Other extends Error {}
+class Res {
+  [Symbol.dispose]() {
+    throw new Bad("hook");
+  }
+}
+function both(n: number): void throws Other | Bad {
+  using r = new Res();
+  if (n > 0) {
+    throw new Other("body");
+  }
+}
+function main() {
+  try { both(1); } catch (e) { console.log("caught"); }
+}

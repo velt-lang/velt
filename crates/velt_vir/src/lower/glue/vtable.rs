@@ -33,6 +33,11 @@ pub(in crate::lower) const SLOT_VALUE_HASH: i128 = -7;
 /// refers to something the trace glue visits; 0 otherwise.
 pub(in crate::lower) const SLOT_TRACE: i128 = -8;
 
+/// A class's `Glue::ObjDropDisposed`, in its class table only, which never holds
+/// `SLOT_VALUE_HASH`: for a class with a `[Symbol.dispose]()` hook that a `using` cleanup
+/// disposes of as one of its bases (glue/drop.rs `drop_disposed`); 0 otherwise.
+pub(in crate::lower) const SLOT_DROP_DISPOSED: i128 = -7;
+
 /// Memo key of a vtable: the class itself, or `Program::impls[i]` for a concrete type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(in crate::lower) enum VtableKey {
@@ -233,6 +238,10 @@ impl Cx<'_> {
             entries.push((slot as i128, self.self_entry(m, targs)));
         }
         entries.push((SLOT_DROP, self.func(Work::Glue(Glue::ObjDrop, cls))));
+        if self.dispose_of(d).is_some() {
+            let f = self.func(Work::Glue(Glue::ObjDropDisposed, cls));
+            entries.push((SLOT_DROP_DISPOSED, f));
+        }
         entries.push((SLOT_CLONE, self.func(Work::Glue(Glue::ObjClone, cls))));
         // Nothing dispatches it in a program that formats no object, and its glue may need hooks
         // that program doesn't have.
