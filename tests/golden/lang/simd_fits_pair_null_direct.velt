@@ -41,7 +41,10 @@ class H {
   b: i8[];
 
   constructor(a: i8[], o: i8[]) {
-    this.ok = sum(a, this.b, 0);
+    // Through a closure: a read of `this.b` in the constructor itself is refused, as tsc
+    // refuses it (TS2565, #4082).
+    const test = (): bool => sum(a, this.b, 0);
+    this.ok = test();
     this.b = o;
   }
 }

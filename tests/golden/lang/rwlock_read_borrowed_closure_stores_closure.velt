@@ -1,0 +1,35 @@
+// check: no leaks
+// A closure a `read` callback's call borrows (`forEach`) makes and stores another closure that
+// captured the caller's array: called after the read, that closure changes the caller's array,
+// not a copy of it (#3126).
+class N {
+  v = 1;
+}
+
+function main() {
+  const lock = new RwLock<{ items: number[] }>({ items: [1, 2] });
+  const out: N[] = [];
+  const nums: number[][] = [[1], [2], [3]];
+  const fs: (() => void)[] = [];
+  const takes: (() => number)[] = [];
+  for (let round = 0; round < 3; round++) {
+    lock.read((x) => {
+      [1, 2].forEach((k) => {
+        fs.push(() => {
+          out.push(new N());
+        });
+      });
+      [10, 20].forEach((k) => {
+        takes.push(() => nums.pop()!.length + k);
+      });
+      return x.items.length;
+    });
+  }
+  for (const f of fs) f();
+  let n = 0;
+  for (const t of takes) {
+    if (nums.length > 0) n += t();
+  }
+  console.log(out.length, fs.length, n, nums.length, takes.length);
+}
+main();

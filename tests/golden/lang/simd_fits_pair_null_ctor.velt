@@ -2,7 +2,7 @@
 // read `b`, which can be null: a field holding a pointer, read during construction.
 // crates/veltc/tests/simd_fits_both.rs runs this with each release backend. The first array is short:
 // with a long one the two tests read the null too (#349).
-// Here the constructor itself reads the field before it assigns it.
+// Here the constructor itself reads the field before it assigns it, through a closure it calls.
 
 import { i8x16 } from "velt/simd";
 import { args } from "velt/process";
@@ -37,7 +37,10 @@ class H {
   b: i8[];
 
   constructor(a: i8[], o: i8[]) {
-    this.ok = F(a, this.b, 0);
+    // Through a closure: a read of `this.b` in the constructor itself is refused, as tsc
+    // refuses it (TS2565, #4082).
+    const test = (): bool => F(a, this.b, 0);
+    this.ok = test();
     this.b = o;
   }
 }
