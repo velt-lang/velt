@@ -13,6 +13,8 @@
 //!   throw, every child is a heap future: on an early rejection or a throw the others must keep
 //!   running (JS), which an embedded state can't. Until the last element is evaluated, the
 //!   scope owns the children started so far.
+//!   A promise that is not a call's (read from a variable or a field) runs already: its first
+//!   poll comes after the last element, since a later element may still share it.
 //! - The elements' evaluation, the children's first runs among it, is a synchronous run under
 //!   way, as a started promise's first run is: when a child is a call of the program's async
 //!   function, the task's await word is raised once around it (rt_abi_async.md "Awaiting"), so
@@ -146,6 +148,11 @@ impl FnLower<'_, '_> {
         // a rejection reports its own throw, not the `await` (Node's stack points there), even
         // when a later child threw meanwhile.
         let mut locs: Vec<Option<Local>> = vec![];
+        // The children whose first poll comes after the last element: a promise that is not a
+        // call's (read from a variable or a field) runs already, so it has nothing to start, and
+        // a poll would adopt it (sched_node.velt `pollNode`) while a later element can still
+        // share it: its holders only wait for it, so nobody would drive it any more.
+        let mut waits: Vec<bool> = vec![];
         // The elements' evaluation from the first child's first poll on is a synchronous run
         // under way, as a started promise's first run is: a child's `await` of a settled value
         // yields, so the later elements run before it goes on, as in Node (rt_abi_async.md
@@ -181,14 +188,15 @@ impl FnLower<'_, '_> {
                 }
                 _ => None,
             };
-            if raise && !raised && self.raise_await_word(true) {
+            let call = matches!(e.kind, hir::ExprKind::Call { .. });
+            if raise && call && !raised && self.raise_await_word(true) {
                 raised = true;
                 let lower: Awaited = Rc::new(|lw| {
                     lw.raise_await_word(false);
                 });
                 self.own_run(word, lower.clone(), lower);
             }
-            if start {
+            if start && call {
                 let cx = self.child_cx();
                 // Its first poll; a pad of it drops this child alone, those before (and the
                 // word's raise) are the scope's.
@@ -206,7 +214,7 @@ impl FnLower<'_, '_> {
                 lw.cancel_children(std::slice::from_ref(&one), &[od], elem, slot)
             });
             self.own_run(d, abandon, cancel);
-            if start && later_awaits {
+            if start && call && later_awaits {
                 let save = loc.zip(err).map(|(l, e)| (l, self.result_of(elem, e)));
                 if let Some(j) = self.joins.last_mut() {
                     j.0.push((c.clone(), d, save));
@@ -215,6 +223,7 @@ impl FnLower<'_, '_> {
             children.push(c);
             done.push(d);
             locs.push(loc);
+            waits.push(start && !call);
         }
         self.joins.pop();
         for &d in &done {
@@ -237,6 +246,11 @@ impl FnLower<'_, '_> {
         // What a pad of a child's poll drops: what the cancel block does.
         let (cs, ds) = (children.clone(), done.clone());
         let drop_children: Awaited = Rc::new(move |lw| lw.cancel_children(&cs, &ds, elem, slot));
+        for (i, _) in waits.iter().enumerate().filter(|w| *w.1) {
+            let cx = self.child_cx();
+            let save = locs[i].zip(err).map(|(l, e)| (l, self.result_of(elem, e)));
+            self.poll_unless_done(&children[i], done[i], &cx, &drop_children, save);
+        }
         let (k, resume) = self.suspension();
         // Every child had its first poll at its element: whether all are done is in their
         // flags, and one woken since (by a later element) has woken the task, which polls it at
