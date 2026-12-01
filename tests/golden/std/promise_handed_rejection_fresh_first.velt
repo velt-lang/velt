@@ -5,8 +5,6 @@
 // reports the rejection first; the worker runs the turn's work first while the decision waits,
 // and the claimer's run waits for the decision (sched_turn_order.velt).
 import { readFile } from "velt/fs";
-import { tmpdir } from "velt/os";
-import { uuidv4 } from "velt/random/uuid";
 
 class Boom extends Error {}
 
@@ -41,7 +39,9 @@ async function run(f: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  await spawn(run(`${tmpdir()}/velt-missing-${uuidv4()}`), { worker: 0 });
+  // The program's own binary: its read takes long enough to end during the spin, not before the
+  // yield's turn resumes `run` (as the Node twin reads Node's).
+  await spawn(run(process.argv[0]), { worker: 0 });
   await sleep(300);
   console.log("after");
 }
