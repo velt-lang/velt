@@ -62,7 +62,8 @@ debug_row() { # <program> <fill|0>
   for s in base head; do
     local home="$work/home-$s-dbg$mode" exe="$work/$s-$name-dbg$mode"
     if [ "$mode" = fill ]; then
-      VELT_PREBUILT_HOOKS=fill velt "$s" "$home" build "$htree/$prog" -o "$exe" >/dev/null 2>&1
+      # Another output: the measured build must not find its own output up to date.
+      VELT_PREBUILT_HOOKS=fill velt "$s" "$home" build "$htree/$prog" -o "$exe-filling" >/dev/null 2>&1
     fi
     VELT_PREBUILT_HOOKS=$mode velt "$s" "$home" build "$htree/$prog" -o "$exe" >/dev/null 2>"$work/$s-$name.err" ||
       { echo "$prog: $s debug build failed"; cat "$work/$s-$name.err"; return 1; }
@@ -97,6 +98,14 @@ compile_rows() {
   done
 }
 
+# ROWS=debug runs the debug rows alone.
+if [ "${ROWS:-all}" = debug ]; then
+  for mode in fill 0; do
+    debug_row bench/stdport/string_join.velt "$mode"
+    debug_row bench/strings.velt "$mode"
+  done
+  exit 0
+fi
 compile_rows
 for p in bench/stdport/string_join.velt bench/strings.velt bench/stdport/string_methods.velt \
   bench/stdport/string_methods_long.velt bench/stdport/string_methods_wide.velt \
