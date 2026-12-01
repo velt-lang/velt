@@ -266,6 +266,32 @@ fn a_program_with_a_lock_set_links_the_objects() {
     }
 }
 
+/// A `Mutex` in a program that runs nothing on the executor and reads no clock:
+/// the object of its slow paths reads the clock's frequency on Windows, a
+/// process static the program's own code never reaches.
+const MUTEX: &str = r#"function main() {
+  const m = new Mutex<number>(1);
+  m.with((v) => {
+    v += 1;
+  });
+  console.log(m.with((v) => v));
+}
+"#;
+
+#[test]
+fn a_program_with_a_mutex_and_no_clock_links_its_object() {
+    for mode in [&["run", "--release"][..], &["run"]] {
+        let tmp = test_dir::TestDir::new();
+        let dir = tmp.path();
+        let filled = velt(dir, "m.velt", MUTEX, mode, &[FILL]);
+        assert_eq!(text(&filled.stdout), "2\n");
+        let served = velt(dir, "m.velt", MUTEX, mode, &[]);
+        let err = text(&served.stderr);
+        assert!(err.contains("mutex_slow: object found"), "{mode:?}: {err}");
+        assert_eq!(text(&served.stdout), "2\n");
+    }
+}
+
 /// A hook that may panic is one entry point (lowering gives it no instance per call site, as other
 /// std code that panics gets): its object is built, and a panic in it reports the hook's own site,
 /// as the module loaded in its place does.
