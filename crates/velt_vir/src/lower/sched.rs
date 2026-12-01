@@ -530,8 +530,8 @@ impl FnLower<'_, '_> {
                     );
                     Some(c.emit(self).op())
                 }
-                // `Promise.race` and `Promise.any` over an array (sched_race.velt `schedRace`):
-                // `velt_rt_race` has no reject drop.
+                // `Promise.race` and `Promise.any` over an array (sched_race.velt `schedRace`),
+                // with the result's drop when lowering gave one (`velt_rt_race`'s has none).
                 (Rt::Race | Rt::RaceOk, [futs, n, size, rest @ ..]) => {
                     let rdrop = match rest {
                         [d] => self.as_usize(d.clone()),
