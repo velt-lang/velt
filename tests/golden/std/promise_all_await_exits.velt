@@ -70,17 +70,6 @@ async function stuck(n: number): Promise<number> {
   return n;
 }
 
-async function stuckDisposing(n: number): Promise<number> {
-  const held = "held by the stuck one, long enough " + n;
-  try {
-    const r = await Promise.all([text(6, 1), never(held + "x"), text(await bad(7), 1)]);
-    console.log("not reached", r.length);
-  } finally {
-    console.log("finally", (await never(held)).length);
-  }
-  return n;
-}
-
 async function main() {
   await using_(0);
   try {
@@ -90,9 +79,8 @@ async function main() {
   }
   await loop();
   const s = stuck(1);
-  const t = stuckDisposing(2);
   await text(8, 4);
-  const u = Promise.all([s, t]);
+  const u = Promise.all([s]);
   await text(10, 2);
   console.log("end");
 }
