@@ -1,0 +1,28 @@
+plain 1
+K dispose 1
+plain 2
+K dispose 2
+ks 1 2
+cleared
+array 4
+K dispose 1
+K dispose 2
+K dispose 2
+K dispose 4
+ks 2
+K dispose 3
+K dispose 2
+ks 1
+plainQ 2
+holder 12
+Q close 12
+Q close 2
+plainQ 3
+holder 13
+Q close 13
+Q close 3
+qs 4 12 3
+Q close 20
+Q close 21
+qs 2
+end
