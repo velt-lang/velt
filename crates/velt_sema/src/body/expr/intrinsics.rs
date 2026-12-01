@@ -85,6 +85,7 @@ impl FnCx<'_, '_> {
         if matches!(
             i,
             Intrinsic::ArrayCopyBytes
+                | Intrinsic::ArrayZeroed
                 | Intrinsic::ArrayDataAddress
                 | Intrinsic::ArrayReadAddress
                 | Intrinsic::ArrayBytesWritten
@@ -139,7 +140,8 @@ impl FnCx<'_, '_> {
         self.intrinsic(Intrinsic::ExportedAddress, vec![lit], usize_ty, span)
     }
 
-    /// `arrayCopyBytes<T>` writes raw bytes as `T`s, so `T` must be a number type or `bool`: a
+    /// `arrayCopyBytes<T>` writes raw bytes as `T`s (and `arrayZeroed<T>` makes `T`s of zero
+    /// bytes), so `T` must be a number type or `bool`: a
     /// type that owns nothing and holds no address (for `bool`, the std caller keeps each byte 0
     /// or 1). Anything else (a string, an object, a pointer-like type to come) is an error here,
     /// not an ICE in lowering. A type parameter of a generic std function passes: sema checks the
@@ -168,6 +170,7 @@ impl FnCx<'_, '_> {
             Intrinsic::ArrayByteLength => {
                 "`arrayByteLength` gives the byte length of an array of numbers"
             }
+            Intrinsic::ArrayZeroed => "`arrayZeroed` makes an array of zero numbers",
             _ => "`arrayCopyBytes` writes bytes into an array of numbers",
         };
         self.cx
