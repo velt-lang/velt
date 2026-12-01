@@ -87,6 +87,9 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  */
 export const HANDLE_PAUSE = new Atomic<u64>(0);
 
+/** The window `end`. */
+export const END_WINDOW: u64 = 5;
+
 /** Turns the handle pause on when the environment asks for it (counted runs only). */
 export function handlePauseSetup(): void {
   const v = processEnv("VELT_SCHED_HANDLE_PAUSE");
@@ -97,7 +100,7 @@ export function handlePauseSetup(): void {
   } else if (v === "wake") {
     HANDLE_PAUSE.store(3, "relaxed");
   } else if (v === "end") {
-    HANDLE_PAUSE.store(5, "relaxed");
+    HANDLE_PAUSE.store(END_WINDOW, "relaxed");
   }
 }
 
@@ -108,6 +111,16 @@ export function handlePauseSetup(): void {
 @inline("always")
 export function handlePause(which: u64): void {
   if (HANDLE_PAUSE.load("relaxed") === which) {
+    handlePaused();
+  }
+}
+
+/** A pool job held back for 150 ms, past the other halves of the window `end`: as `handlePause`. */
+@inline("always")
+export function holdJob(): void {
+  if (HANDLE_PAUSE.load("relaxed") === END_WINDOW) {
+    handlePaused();
+    handlePaused();
     handlePaused();
   }
 }

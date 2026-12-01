@@ -186,7 +186,7 @@ function busy(g: usize, self: usize, asking: bool): bool {
   }
   if (!asking) {
     // A test holds worker 0 here (`VELT_SCHED_HANDLE_PAUSE=end`).
-    dbg.handlePause(5);
+    dbg.handlePause(dbg.END_WINDOW);
   }
   // The waits before the queues (`ioWaits`); a pass that began alive (sched_order_alive.velt).
   if (ioWaits(g) || (stdUsed("nodeTimers") && alive.passWaits())) {

@@ -263,9 +263,7 @@ function blockingMain(arg: Ptr<u8> | null): Ptr<u8> | null {
       return null;
     }
     // A test holds the job back past worker 0's look (`VELT_SCHED_HANDLE_PAUSE=end`).
-    dbg.handlePause(5);
-    dbg.handlePause(5);
-    dbg.handlePause(5);
+    dbg.holdJob();
     runJob(n);
     jobDone(p);
     lock(p);
