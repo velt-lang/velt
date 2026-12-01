@@ -234,9 +234,10 @@ impl Collector<'_, '_> {
             if strong {
                 self.ev.deep.extend(place_root(a));
                 self.ev.modified.extend(place_root(a));
-                continue;
             }
-            if !in_root_memory(a) {
+            // Weak evidence in every program, a known closure's changes aside: what reads
+            // `mutable` must not depend on whether the program reads a `shared` (`mutation`).
+            if bits.is_some() || !in_root_memory(a) {
                 continue;
             }
             if let Some(l) = place_root(a) {
@@ -391,7 +392,7 @@ impl VisitMut for Collector<'_, '_> {
                             PassMode::Borrow if written => self.ev.weak.insert(cap.outer),
                             // A closure sharing an object it changes changes the outer
                             // variable's object too (`FnInfo::modified_params`).
-                            PassMode::Owned if written && self.cx.frozen_reads => {
+                            PassMode::Owned if (written || changed) && self.cx.frozen_reads => {
                                 self.ev.modified.insert(cap.outer)
                             }
                             _ => false,
