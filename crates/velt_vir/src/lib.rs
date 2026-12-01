@@ -143,6 +143,12 @@ pub mod vir;
 /// count, at most [`MAX_ARRAY_LEN`].
 pub const ARRAY_AGG_NAME: &str = "T[]";
 
+/// The symbol prefix of the functions that append at an array's length (`xs[xs.length] = v`,
+/// lowering's `Work::ArrayAppend`): `(arr: ptr, v)` pushes `v` onto the array at `arr` and
+/// writes nothing else but that array's buffer and header (the reallocator's own memory aside),
+/// so optimizations may treat a call of one as such an append.
+pub const ARRAY_APPEND_PREFIX: &str = "_Garray_append_";
+
 /// The most elements an array holds, and the most bytes its buffer holds: 2^52 - 1 (JS allows
 /// 2^32 - 1 elements; Velt goes further, rt_abi.md "Array length limit"). Generated code checks
 /// it where it chooses a length (`lower/array`), `velt_rt_realloc` where an array grows, and the
