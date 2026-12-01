@@ -19,7 +19,6 @@ pub mod debug_alloc;
 pub mod dev;
 pub mod entry;
 pub mod freed;
-pub mod handle;
 pub mod hazard;
 pub mod inspect;
 pub mod mem;
