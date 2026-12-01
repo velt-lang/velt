@@ -8,6 +8,16 @@ import { addressAtomicCas, atomicAddress } from "velt/lang/intrinsics";
 /** The shared buffer's lock word (velt/lang/hooks/mutex: parks a waiting thread). */
 const LOCK = new Atomic<u64>(0);
 
+/** The lock word's held bit (as velt/lang/hooks/mutex's). */
+const LOCKED: u32 = 1;
+/** The bit the runtime sets while threads are parked on the lock (velt_rt `mutex.rs`). */
+const PARKED: u32 = 2;
+
+/** The lock word's address, for the tests (stdout_buffer.test.velt), which set the parked bit. */
+export function lockWordForTests(): usize {
+  return atomicAddress(LOCK);
+}
+
 /** Whether this thread holds the shared buffer's lock: an exit under it must not wait for it. */
 const HOLDS_SHARED = new ThreadLocal<bool>(false);
 
@@ -23,28 +33,52 @@ export function unlockShared(): void {
 }
 
 /**
+ * Set when a flush on the way out gave up waiting for the shared lock: the holder is stuck (a
+ * blocked pipe), and the exit's later flushes (the C library's `exit` running the registered one,
+ * a thread ending meanwhile) try only briefly instead of waiting as long again.
+ */
+const GAVE_UP = new Atomic<bool>(false);
+
+/**
  * Whether the flush on the way out takes the shared lock: not when this thread holds it already,
- * else if it comes free within about `ms` milliseconds.
+ * else if it comes free within about `ms` milliseconds (at once after a flush that gave up).
  */
 export function lockForExit(ms: u32): bool {
-  return !HOLDS_SHARED.get() && tryLockFor(ms);
+  if (HOLDS_SHARED.get()) {
+    return false;
+  }
+  const took = tryLockFor(GAVE_UP.load("relaxed") ? 0 : ms);
+  if (!took) {
+    GAVE_UP.store(true, "relaxed");
+  }
+  return took;
 }
 
 /**
  * Takes the shared lock if it comes free within about `ms` milliseconds: a hundred tries that give
  * the core away between them, then one after each pause (`#stdout-os`' `pauseMs`, which says how
  * long it waited). Not by std's clock: its per-thread buffer would be state the writer's prebuilt
- * object shares with the program.
+ * object shares with the program. A free word may still have the parked bit set (the runtime's
+ * unlock leaves it while other threads wait): the lock is taken as the runtime's `lock_slow` takes
+ * it, setting the held bit and keeping the parked one, so this thread's unlock wakes a waiter.
  */
 export function tryLockFor(ms: u32): bool {
   const a = atomicAddress(LOCK);
   let tries: u32 = 0;
   let waited: u32 = 0;
+  // The word the next try expects: free, with or without the parked bit.
+  let free: u32 = 0;
   while (true) {
     // SAFETY: the lock's word, changed only atomically (velt/lang/hooks/mutex).
-    if (unsafe { addressAtomicCas<u32>(a, 0, 1, "acquire", "relaxed") } === 0) {
+    const seen = unsafe { addressAtomicCas<u32>(a, free, free | LOCKED, "acquire", "relaxed") };
+    if (seen === free) {
       HOLDS_SHARED.set(true);
       return true;
+    }
+    free = seen & PARKED;
+    if ((seen & LOCKED) === 0) {
+      // Free, but the parked bit changed: try again at once.
+      continue;
     }
     if (tries < 100) {
       yieldThread();

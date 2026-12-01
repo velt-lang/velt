@@ -61,8 +61,13 @@ export function pauseMs(): u32 {
   return ms < 1 ? 1 : ms as u32;
 }
 
-/** Whether a thread's end may be the process's, whose last output it writes: never here. */
-export const END_WRITES: bool = false;
+/**
+ * Whether the end-of-thread callback running now is the process's end, which writes the last
+ * output: never here (`exit` runs the flush itself, with no buffer).
+ */
+export function endIsExit(): bool {
+  return false;
+}
 
 /** The thread key whose values are the threads' buffers (`registerThreadEnd`), plus one: 0 is none. */
 const END_KEY = new Atomic<u64>(0);
