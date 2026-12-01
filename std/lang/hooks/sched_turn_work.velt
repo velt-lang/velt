@@ -50,13 +50,11 @@
 //
 // Only programs that hand promises over carry this (`stdUsed("handedRejections")`).
 
-import { atomicAddress, inline, noInline, stdUsed } from "velt/lang/intrinsics";
-import * as r from "#reactor";
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as t from "./sched_task";
 import * as ta from "./sched_turn_ack";
 import * as tf from "./sched_turn_fresh";
-import * as to from "./sched_turn_order";
 import * as tt from "./sched_turn_transit";
 import * as wk from "./sched_wake";
 
@@ -114,38 +112,6 @@ export function checksOn(): void {
 /** Under the list's lock (sched_turn_ack.velt `flip`, `drained`): the gate becomes `g`. */
 export function setGate(g: usize): void {
   GATE.store(g as u64);
-  if (HOLDERS.load() !== 0) {
-    wakeHolders();
-  }
-}
-
-/**
- * Workers waiting on the gate's word for a decision (sched_turn_order.velt `pause`): a change of
- * the gate wakes them.
- */
-const HOLDERS = new Atomic<u64>(0);
-
-/** Wakes the workers waiting on the gate's word (a wake each; one that wakes for nothing looks again). */
-@noInline
-function wakeHolders(): void {
-  let n = HOLDERS.load();
-  const a = atomicAddress(GATE);
-  while (n > 0) {
-    r.wordWake(a);
-    n--;
-  }
-}
-
-/**
- * This worker waits on the gate's word (sched_turn_order.velt `pause`) while it is `g` (its low 32
- * bits: the waiting bit and the flips' low bits), `us` microseconds at most.
- */
-export function waitGate(g: usize, us: u32): void {
-  HOLDERS.add(1);
-  if (GATE.load() as usize === g) {
-    r.wordWaitFor(atomicAddress(GATE), (g & 0xffffffff) as u32, us);
-  }
-  HOLDERS.sub(1);
 }
 
 /**
@@ -357,13 +323,11 @@ export function mark(w: usize, k: usize): void {
 /**
  * A run of task `k` starts on worker `w` (sched_run.velt `run`), its state changed to `RUNNING`
  * from `was` by a swap (a wake can no longer clear `S_FRESH`): before its `E_CURRENT` (a release),
- * which the decision reads first (`inLaterTurn`); `mode`: its `E_MODE`. `RUN_DECIDE`: the caller
- * tries a decision (this worker acknowledged a flip, or a marked run before ended); `RUN_BACK`: the
- * task, a later turn's while a decision waits, went back to the front of the input queue, not
- * polled (sched_turn_order.velt `backFirst`); else 0.
+ * which the decision reads first (`inLaterTurn`); `mode`: its `E_MODE`. Whether the caller tries a
+ * decision: this worker acknowledged a flip, or a marked run before ended.
  */
 @inline("always")
-export function running(w: usize, k: usize, was: u32, mode: u32): u32 {
+export function running(w: usize, k: usize, was: u32, mode: u32): bool {
   // One load: a decision waits, or debug counters are on (`CHECKS`).
   if ((GATE.load("relaxed") & ((CHECKS as u64) | 1)) !== 0) {
     return runningSlow(w, k, was, mode);
@@ -374,15 +338,11 @@ export function running(w: usize, k: usize, was: u32, mode: u32): u32 {
     // other worker's decision, and a flip during its run is that run's listing, `listed`.)
     m.st(w + t.E_TURN, was as usize);
   }
-  return 0;
+  return false;
 }
 
-/** `running`'s answers. */
-export const RUN_DECIDE: u32 = 1;
-export const RUN_BACK: u32 = 2;
-
 @noInline
-function runningSlow(w: usize, k: usize, was: u32, mode: u32): u32 {
+function runningSlow(w: usize, k: usize, was: u32, mode: u32): bool {
   const g = gate();
   if ((g & CHECKS) !== 0) {
     tt.arrived(k);
@@ -391,7 +351,7 @@ function runningSlow(w: usize, k: usize, was: u32, mode: u32): u32 {
       if (mode !== 0) {
         m.st(w + t.E_TURN, was as usize);
       }
-      return 0;
+      return false;
     }
   }
   let decide = flushOld(w);
@@ -412,16 +372,12 @@ function runningSlow(w: usize, k: usize, was: u32, mode: u32): u32 {
     // mark it again meanwhile: taken with the change that clears it.
     m.and32(k + t.T_SKIPPED, ~TURN);
     m.st(w + t.E_TURN, OLD);
+  } else if (tf.freshQueued(k, was)) {
+    m.st(w + t.E_TURN, FRESH_RUN);
   } else {
-    // Not the turn's work: a later turn's, which waits for the decision (sched_turn_order.velt).
-    if (mode !== 0 && to.backFirst(w, k, was, mode)) {
-      // Between runs again.
-      m.st(w + t.E_TURN, 0);
-      return RUN_BACK;
-    }
-    m.st(w + t.E_TURN, tf.freshQueued(k, was) ? FRESH_RUN : g);
+    m.st(w + t.E_TURN, g);
   }
-  return decide ? RUN_DECIDE : 0;
+  return decide;
 }
 
 /** Worker `w`, between runs: the end of its last run, if marked, counts now. */

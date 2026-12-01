@@ -35,7 +35,10 @@ async function read(f: string): Promise<string> {
 }
 
 async function claimAfterRead(f: string, q: Promise<number>): Promise<void> {
-  console.log(`read ${await read(f)}`);
+  // Nothing printed: with other workers, the read's continuation may run before the report (a
+  // later turn on another worker is not held, std/lang/hooks/sched_turn_order.velt), so only what
+  // holds at any thread count is checked.
+  await read(f);
   try {
     await q;
   } catch (e) {

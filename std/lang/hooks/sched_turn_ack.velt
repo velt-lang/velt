@@ -5,6 +5,7 @@
 
 import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
+import * as hr from "./sched_node_handed";
 import * as q from "./sched_queue";
 import * as t from "./sched_task";
 import * as tt from "./sched_turn_transit";
@@ -173,8 +174,10 @@ export function ack(w: usize, g: usize): void {
   // The monitor may take these two meanwhile (and marks what it moves): not stamped.
   markList(w, m.load(w + t.E_PIO), g, false);
   markList(w, m.load(w + t.E_PREST), g, false);
-  // Its pops take the turn's work first until the decision (sched_turn_order.velt).
-  to.deciding(w, q.NEXT_RUNS);
+  if (hr.unclaimed()) {
+    // Its pops take the turn's work first until the decision (sched_turn_order.velt).
+    to.deciding(w, q.NEXT_RUNS);
+  }
   q.unlock(w, mode);
   // Its offer, which others take without the lock: taken whole, marked, and offered again in its
   // order (the newest on top).
@@ -267,7 +270,7 @@ export function flip(g: usize): void {
  * run (0: not yet, or no flip). A flip is made first when none waits and `pending` (entries
  * listed); another when a push or a move raced the last one.
  */
-export function drained(g: usize, pending: bool, self: usize = 0, keep: bool = false): usize {
+export function drained(g: usize, pending: bool, self: usize = 0): usize {
   if (m.ld(g + t.E_TURN_FLIP) === 0) {
     if (!pending) {
       return 0;
@@ -278,7 +281,7 @@ export function drained(g: usize, pending: bool, self: usize = 0, keep: bool = f
   if (!looked(g, now, self) || !counted(g)) {
     return 0;
   }
-  return decided(g, now, keep);
+  return decided(g, now);
 }
 
 /**
@@ -337,17 +340,11 @@ export function counted(g: usize): bool {
   return true;
 }
 
-/**
- * Under the list's lock, after `counted` found the sums equal: the decision, at gate `now`. With
- * `keep` (a report follows, sched_node_handed.velt `tryDecide`), the gate still says a decision
- * waits, so the workers go on holding their later turn's work until the report ends the process.
- */
-export function decided(g: usize, now: usize, keep: bool = false): usize {
+/** Under the list's lock, after `counted` found the sums equal: the decision, at gate `now`. */
+export function decided(g: usize, now: usize): usize {
   const upTo = m.ld(g + t.E_TURN_FLIP);
   m.st(g + t.E_TURN_FLIP, 0);
-  if (!keep) {
-    tw.setGate(now - 1);
-  }
+  tw.setGate(now - 1);
   tw.decidingEnds();
   return upTo;
 }

@@ -55,12 +55,7 @@ export function run(e: usize, k: usize, mode: u32): void {
   if (stdUsed("handedRejections")) {
     // The state it was queued in, taken with the change (a yield's), and its turn
     // (sched_turn_work.velt): a decision may come before this run.
-    const r = tw.running(e, k, m.swap32(k + t.T_STATE, t.RUNNING), mode);
-    if (r !== 0) {
-      if (r === tw.RUN_BACK) {
-        // Back in its queue until the decision (sched_turn_order.velt): not polled now.
-        return;
-      }
+    if (tw.running(e, k, m.swap32(k + t.T_STATE, t.RUNNING), mode)) {
       hr.beforeRun();
     }
   } else {
