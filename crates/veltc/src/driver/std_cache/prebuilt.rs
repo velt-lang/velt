@@ -141,11 +141,9 @@ impl Finder {
             .unwrap_or_default();
         // The prebuilt objects are not the JIT's, so its runtime doesn't matter here.
         let debug_runtime = crate::driver::debug_runtime(false);
-        // The toolchain's objects are for the target's default CPU and its release runtime: a
-        // build that links a debug runtime loads std's `debug-runtime` variants, which their
-        // manifests may not list.
+        // The toolchain's objects are for the target's default CPU, and for one kind of runtime,
+        // which their manifests' compiler line says (`shipped::compiler_line`).
         let shipped = match (&cpu, std::env::current_exe()) {
-            _ if debug_runtime => None,
             (None, Ok(exe)) => super::shipped::dir_of(&exe, &std_root, &target),
             _ => None,
         };
@@ -220,7 +218,7 @@ impl Finder {
     /// not pinned).
     fn shipped(&self, module_entry: &str) -> Option<Found> {
         let dir = self.shipped.as_ref()?;
-        let compiler = crate::commands::version::version_line();
+        let compiler = super::shipped::compiler_line(crate::driver::debug_runtime(false));
         let s = super::shipped::find(dir, module_entry, &self.std_root, &compiler, &self.target)?;
         if !s.tls.is_empty() && !velt_codegen_cl::has_thread_local_data(&self.target) {
             return None;
