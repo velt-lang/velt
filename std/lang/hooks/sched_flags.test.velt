@@ -60,6 +60,7 @@ describe("flag words", () => {
       "CANCEL",
       "LINKED",
       "ROOT_ALONE",
+      "AWAITS_AWAY",
     ];
     const flags: u32[] = [
       t.YIELDS,
@@ -86,6 +87,7 @@ describe("flag words", () => {
       t.CANCEL,
       t.LINKED,
       t.ROOT_ALONE,
+      t.AWAITS_AWAY,
     ];
     expect(clashes(names, flags).join(", ")).toBe("");
   });

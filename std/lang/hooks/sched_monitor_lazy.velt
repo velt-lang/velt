@@ -203,7 +203,7 @@ function lazyRescue(g: usize, now: usize): void {
   if (helper !== 0) {
     st.rescued();
   }
-  dbg.handlePause(6);
+  dbg.handlePause(7);
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
     if (helper !== 0 && t.movable(k)) {

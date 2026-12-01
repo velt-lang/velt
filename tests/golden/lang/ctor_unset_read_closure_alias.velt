@@ -1,0 +1,27 @@
+// A nested function the constructor creates reads a field before it is assigned, through
+// another reference to the object (`const self = this`; #4082): the read stops the program with
+// Node's `TypeError`. Called after the assignment, it reads the value.
+class Box {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+class C {
+  box: Box;
+  constructor(early: boolean) {
+    const self = this;
+    function g(): number {
+      return self.box.v;
+    }
+    if (early) {
+      console.log(g());
+    }
+    this.box = new Box(3);
+    console.log("after", g());
+  }
+}
+
+new C(false);
+new C(true);

@@ -92,14 +92,14 @@ export async function run<T>(work: () => T): Promise<T> {
   const h = shared(new HandOff<T>());
   submit(() => {
     const v = work();
-    if (dbg.handleHeld(8)) {
+    if (dbg.handleHeld(9)) {
       // A test's window (sched_debug.velt `give`): once its waiter has parked (at most a second),
       // the result comes in 50 ms later.
       const until = wt.now() + 1000000000;
       while (!waiting<T>(h) && wt.now() < until) {
         m.yieldCore();
       }
-      dbg.handlePause(8);
+      dbg.handlePause(9);
     }
     const left = h.give(v);
   });
@@ -272,6 +272,8 @@ function blockingMain(arg: Ptr<u8> | null): Ptr<u8> | null {
     if (n === 0) {
       return null;
     }
+    // A test holds the job back past worker 0's look (`VELT_SCHED_HANDLE_PAUSE=end`).
+    dbg.holdJob();
     runJob(n);
     jobDone(p);
     lock(p);

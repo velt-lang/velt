@@ -118,7 +118,7 @@ export function list(n: usize): void {
   m.inc(n + nd.N_REFS);
   m.or32(n + nd.N_FLAGS, HR_LISTED);
   // A test's window (sched_debug.velt `listing`): what the turn woke runs on meanwhile.
-  dbg.handlePause(7);
+  dbg.handlePause(8);
   const k = lock(g);
   const seq = m.ld(g + t.E_HR_SEQ) + 1;
   m.st(g + t.E_HR_SEQ, seq);

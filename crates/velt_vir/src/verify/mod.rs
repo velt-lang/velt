@@ -31,12 +31,33 @@ fn check_simd_extern(i: usize, e: &ExternFn, errs: &mut Vec<String>) {
     }
 }
 
-/// Whether a symbol names an operation backends emit inline (SIMD, atomics, field arithmetic): no
-/// function exists behind it, so it is only ever called directly.
+/// Whether a symbol names an operation backends emit inline (SIMD, atomics, field arithmetic,
+/// WebAssembly's instructions): no function exists behind it, so it is only ever called directly.
 pub(crate) fn inline_extern(symbol: &str) -> bool {
     symbol.starts_with("velt_atomic_")
         || symbol.starts_with("velt_simd_")
         || symbol.starts_with("velt_field_")
+        || symbol.starts_with("velt_wasm_")
+}
+
+/// A `velt_wasm_*` extern likewise (`crate::wasm`): an instruction with its signature.
+fn check_wasm_extern(i: usize, e: &ExternFn, errs: &mut Vec<String>) {
+    if !e.symbol.starts_with("velt_wasm_") {
+        return;
+    }
+    match crate::wasm::WasmCall::of_symbol(&e.symbol) {
+        None => errs.push(format!(
+            "extern#{i} {}: not a WebAssembly instruction",
+            e.symbol
+        )),
+        Some(call) if call.signature() != (e.params.as_slice(), e.ret) || e.noreturn => {
+            errs.push(format!(
+                "extern#{i} {}: signature differs from the WebAssembly instruction's",
+                e.symbol
+            ))
+        }
+        Some(_) => {}
+    }
 }
 
 /// A `velt_field_*` extern likewise (`crate::field`): an operation with that operation's
@@ -171,6 +192,7 @@ fn verify_program_on(p: &Program, jobs: usize) -> Result<(), Vec<String>> {
         check_atomic_extern(i, e, &mut errs);
         check_field_extern(i, e, &mut errs);
         check_math_extern(i, e, &mut errs);
+        check_wasm_extern(i, e, &mut errs);
     }
     check_symbols(p, &mut errs);
     check_statics(p, &mut errs);
@@ -209,6 +231,7 @@ pub(crate) fn verify_changed(p: &Program, changed: &[usize]) -> Result<(), Vec<S
         check_atomic_extern(i, e, &mut errs);
         check_field_extern(i, e, &mut errs);
         check_math_extern(i, e, &mut errs);
+        check_wasm_extern(i, e, &mut errs);
     }
     check_symbols(p, &mut errs);
     check_statics(p, &mut errs);

@@ -39,6 +39,11 @@ function parkable(e: usize): bool {
   // Idle: what its tasks printed reaches the OS before the worker sleeps, as the runtime's
   // workers do. A reader of a pipe waits for it, maybe for as long as the sleep (#2873).
   wk.handOffOutput();
+  if (e !== g) {
+    // A test holds another worker here too, its park word up and worker 0 not told
+    // (`VELT_SCHED_HANDLE_PAUSE=end`).
+    dbg.holdPark(g);
+  }
   if (e === g) {
     if (ex.exitDue()) {
       // `park` takes it (`takeExit`) with its park word down.
