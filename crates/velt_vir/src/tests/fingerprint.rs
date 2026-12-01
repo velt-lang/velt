@@ -154,7 +154,7 @@ fn f_fingerprint(v: &Variant, mode: Mode) -> Fingerprint {
         term: Terminator::Return(Operand::Const(Const::Unit, Ty::Unit)),
     });
     let (g, h) = (leaf("_V1g"), leaf("_V1h"));
-    let mut order = vec![
+    let mut order = [
         "_V1g".to_string(),
         "_V1h".into(),
         set_thrown_at.clone(),
@@ -504,9 +504,7 @@ fn thrower_fingerprint(lines: usize, mode: Mode) -> Fingerprint {
     let v = crate::lower_with(&hir, &opts);
     let f = super::user_fn(&v, "f");
     let set = crate::mangle::mangle(velt_common::std_hook!(set_thrown_at));
-    let records = super::frozen_uncaught::calls(&v, f)
-        .iter()
-        .any(|s| *s == set);
+    let records = super::frozen_uncaught::calls(&v, f).contains(&set);
     assert!(records, "`f` records no location:\n{v}");
     Canon::new(&v, mode).function(f)
 }
