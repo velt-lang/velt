@@ -344,6 +344,44 @@ fn the_date_test_of_any_primitive_is_live_with_a_date_only() {
     }
 }
 
+/// The `any` operators call into any_bigint.velt only behind `stdUsed("anyBigint")`, which lowering
+/// notes: it is live with velt/math's `BigInt`, whatever way one gets into an `any`, and not
+/// without (#4233).
+#[test]
+fn the_bigint_side_of_the_any_operators_is_live_with_bigints_only() {
+    let ops = "const t: any = \"2\";
+        console.log(o < t, o == t, o + t, o - t, +o, Number(o), JSON.stringify(t));
+";
+    let big = [
+        "::anyBigCompare",
+        "::bigCompareText",
+        "::anyBigLooseEq",
+        "::anyBigAdd",
+        "::anyBigNumber",
+        "::anyNumberOfBig",
+    ];
+    let (_, names) = checked(&format!("const o: any = {{ valueOf: () => 3 }};
+{ops}"));
+    for name in big {
+        assert!(!names.iter().any(|n| n.ends_with(name)), "{name} is live");
+    }
+    for o in [
+        "const o: any = BigInt(3);",
+        "const o: any = { valueOf: () => BigInt(3) };",
+        "function box<T>(v: T): unknown {
+  return v;
+}
+const o: any = box(BigInt(3));",
+    ] {
+        let (_, names) = checked(&format!("{o}
+{ops}"));
+        for name in big {
+            let live = names.iter().any(|n| n.ends_with(name));
+            assert!(live, "{name} is not live: {o}");
+        }
+    }
+}
+
 #[test]
 fn a_module_demanded_after_the_passes_is_an_internal_error() {
     let src = "function main() {\n  const n: i64 = 7;\n  console.log(`${n}`);\n}\n";
