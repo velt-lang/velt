@@ -126,6 +126,27 @@ const PRIVATE: &[(&str, &[&str])] = &[
     ),
     // The command-line arguments, read once and kept (#2196): `argList` reaches them by role.
     ("lang_hooks_process_argv", &["std/lang/hooks/process_argv"]),
+    // A `Mutex`'s waiting: the parked threads' table, and on Windows the constant words a sleep
+    // compares with; an `RwLock`'s reads, writes and read mode, whose writers' lock parks there
+    // too, with every thread's reader slots and the key or index whose call gives a thread's back
+    // when it ends (#2196 C3, #4086).
+    (
+        "lang_hooks_mutex_slow",
+        &[
+            "std/lang/hooks/mutex_slow",
+            "std/lang/hooks/park_table",
+            "std/lang/hooks/word_wait_win32",
+            "std/lang/hooks/rw_lock",
+            "std/lang/hooks/rw_read",
+            "std/lang/hooks/rw_write",
+            "std/lang/hooks/rw_reader",
+            "std/lang/hooks/rw_end",
+            "std/lang/hooks/read_mode",
+            "std/lang/hooks/thread_end_darwin",
+            "std/lang/hooks/thread_end_linux",
+            "std/lang/hooks/thread_end_win32",
+        ],
+    ),
 ];
 
 /// Per prebuilt module (its table entry): the std modules whose thread-local values its object
@@ -134,6 +155,18 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     // `charCodeAt`'s translation (#2816): the per-thread cache of the last translations, an entry
     // valid under `STR_EPOCH` alone (rt_abi.md "Breadcrumbs").
     ("lang_string_positions", &["std/lang/string/positions"]),
+    // A `Mutex`'s waiting on Linux and an `RwLock`'s waiting writers and readers everywhere read
+    // the clock (`#clock`): the thread's buffer for it; and each thread's record of `RwLock`
+    // readers, which the executor and the blocking pool read.
+    (
+        "lang_hooks_mutex_slow",
+        &[
+            "std/lang/hooks/clock_darwin",
+            "std/lang/hooks/clock_linux",
+            "std/lang/hooks/clock_win32",
+            "std/lang/hooks/rw_self",
+        ],
+    ),
 ];
 
 /// The modules whose thread-local values the object of prebuilt module `module_entry` uses as the

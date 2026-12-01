@@ -122,6 +122,13 @@ fn std_in(dir: &Path) -> PathBuf {
 /// `velt <args> <file>` in `dir`, whose `src` is written to `file`, with the copied std, the build
 /// cache `dir/cache` and the stats of the std cache; `env` adds variables.
 fn velt(dir: &Path, file: &str, src: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
+    let out = velt_output(dir, file, src, args, env);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    out
+}
+
+/// [`velt`], whose run may fail.
+fn velt_output(dir: &Path, file: &str, src: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
     runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     std::fs::write(dir.join(file), src).unwrap();
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
@@ -139,9 +146,7 @@ fn velt(dir: &Path, file: &str, src: &str, args: &[&str], env: &[(&str, &str)]) 
     for (k, v) in env {
         cmd.env(k, v);
     }
-    let out = cmd.output().unwrap();
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    out
+    cmd.output().unwrap()
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -223,6 +228,39 @@ fn a_program_with_a_lock_set_links_the_objects() {
         assert!(err.contains(": object found"), "{mode:?}: {err}");
         assert_eq!(text(&served.stdout), "[ [ 1, 2 ] ]\n2\n");
     }
+}
+
+/// A hook that may panic is one entry point (lowering gives it no instance per call site, as other
+/// std code that panics gets): its object is built, and a panic in it reports the hook's own site,
+/// as the module loaded in its place does.
+#[test]
+fn a_hook_that_may_panic_has_an_object_and_reports_its_own_site() {
+    let src = r#"import { value } from "velt/zz_prebuilt";
+
+function main() {
+  const s = "12";
+  console.log(value(s, 0, 2));
+  console.log(value(s, 0, 3));
+}
+"#;
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let mut outs = vec![];
+    for env in [&[FILL][..], &[]] {
+        let o = velt_output(dir, "p.velt", src, &["run", "--release"], env);
+        let err = text(&o.stderr);
+        let panic = (err.lines())
+            .find(|l| l.contains("the end is past the string"))
+            .unwrap_or_else(|| panic!("{err}"))
+            .to_string();
+        assert!(panic.contains("prebuilt_probe.velt:"), "{err}");
+        outs.push((found(&o), o.status.code(), text(&o.stdout), panic));
+    }
+    assert_eq!((outs[0].0, outs[1].0), ("module", "object"), "{outs:#?}");
+    assert_eq!(outs[0].1, outs[1].1);
+    assert_eq!(outs[0].2, "12\n");
+    assert_eq!(outs[0].2, outs[1].2);
+    assert_eq!(outs[0].3, outs[1].3);
 }
 
 /// The object's key holds no program facts: the object stored for one program serves another
