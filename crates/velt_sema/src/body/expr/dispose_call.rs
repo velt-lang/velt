@@ -37,6 +37,21 @@ impl FnCx<'_, '_> {
             self.cx.err("`[Symbol.dispose]()` takes no arguments", span);
             self.check_args_loose(args);
         }
+        let cleanup = self.f.using_disposes.iter().find(|(s, _)| *s == span);
+        if let Some(&(_, l)) = cleanup {
+            return self.using_cleanup(recv, l, span);
+        }
+        if let Some(&(_, l)) = self.f.using_drops.iter().find(|(s, _)| *s == span) {
+            // After an `await using`'s `[Symbol.asyncDispose]()`: dropped without the sync hook.
+            let local = &self.f.locals[l.0 as usize];
+            let (lty, lspan) = (local.ty, local.span);
+            let whole = self.mk(H::Local(l, UseMode::Borrow), lty, lspan);
+            let drop = H::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::DropDisposed),
+                args: vec![whole],
+            };
+            return self.mk(drop, self.cx.ty.unit, span);
+        }
         if let H::Local(l, _) = recv.kind {
             if self.local_kind(l) == LocalKind::Using {
                 let name = self.f.locals[l.0 as usize].name.clone();
@@ -66,6 +81,63 @@ impl FnCx<'_, '_> {
         };
         let unit = self.cx.ty.unit;
         self.mk(H::Block(block), unit, span)
+    }
+
+    /// The cleanup of `using` local `l` (`body/using.rs`), `recv` its class object (narrowed to
+    /// not `null`): the hook called as a method, so that what it throws goes to the enclosing
+    /// code, then the object dropped without it (`Intrinsic::DropDisposed`, also when the hook
+    /// threw), which leaves `l` null:
+    ///
+    /// ```text
+    /// if (isUnique(x)) { try { x[Symbol.dispose]() } finally { dropDisposed(x) } }
+    /// ```
+    ///
+    /// An object something else still holds is left to its last drop, whose glue runs the hook.
+    fn using_cleanup(&mut self, mut recv: hir::Expr, l: hir::LocalId, span: Span) -> hir::Expr {
+        set_place_mode(&mut recv, UseMode::Borrow);
+        let prop = ast::Ident {
+            name: DISPOSE.to_string(),
+            span,
+        };
+        let outer = std::mem::replace(&mut self.f.using_hook, true);
+        let hook = self.method_call_at(recv.clone(), &prop, &[], &[], None, span, false);
+        self.f.using_hook = outer;
+        let local = &self.f.locals[l.0 as usize];
+        let (lty, lspan) = (local.ty, local.span);
+        // A hook that takes `this` by value (it stores it, as a pool's `release(this)` does)
+        // gets a share, which the drop below still releases (`crate::ownership::soft`).
+        if !self.f.soft_moves.contains(&recv.span) {
+            self.f.soft_moves.push(recv.span);
+        }
+        let whole = self.mk(H::Local(l, UseMode::Borrow), lty, lspan);
+        let unit = self.cx.ty.unit;
+        let drop = H::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::DropDisposed),
+            args: vec![whole],
+        };
+        let drop = self.mk(drop, unit, span);
+        let stmt = |kind| hir::Stmt { kind, span };
+        let block = |stmts| hir::Block {
+            stmts,
+            value: None,
+            span,
+        };
+        let guarded = stmt(S::Try {
+            body: block(vec![stmt(S::Expr(hook))]),
+            catch: None,
+            finally: Some(block(vec![stmt(S::Expr(drop))])),
+        });
+        let bool_ty = self.cx.ty.bool_;
+        let unique = H::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::IsUnique),
+            args: vec![recv],
+        };
+        let out = stmt(S::If {
+            cond: self.mk(unique, bool_ty, span),
+            then: block(vec![guarded]),
+            els: None,
+        });
+        self.mk(H::Block(block(vec![out])), unit, span)
     }
 
     /// Does a value of type `ty` have a `[Symbol.dispose]()` drop hook (declared by its class

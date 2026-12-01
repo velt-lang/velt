@@ -1,0 +1,97 @@
+// More ways out of a block with a `using` declaration whose hook may throw (#3902): across an
+// `await`, a `catch` inside the block that handles its own error, a returned value read from
+// the value, a generator (whose hook runs when it finishes), an arrow, and nested blocks whose
+// hooks both throw (the outer one's `SuppressedError` holds the inner one's error).
+class CloseError extends Error {
+  code: number;
+  constructor(code: number) {
+    super(`close ${code}`);
+    this.code = code;
+  }
+}
+
+class Res {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {
+    console.log(`dispose ${this.id}`);
+    if (this.id < 0) {
+      throw new CloseError(-this.id);
+    }
+  }
+}
+
+async function tick(): Promise<void> {}
+
+async function acrossAwait(id: number): Promise<number> {
+  using r = new Res(id);
+  await tick();
+  console.log(`after await ${r.id}`);
+  return r.id * 10;
+}
+
+function ownCatch(): string {
+  using r = new Res(5);
+  try {
+    throw new Error("inner");
+  } catch (e) {
+    return `handled ${(e as Error).message}`;
+  }
+}
+
+function value(id: number): number {
+  using r = new Res(id);
+  return r.id + 1;
+}
+
+function* gen(): Generator<number> {
+  using r = new Res(7);
+  yield 1;
+  yield 2;
+}
+
+const arrow = (id: number): number => {
+  using r = new Res(id);
+  return id;
+};
+
+function nested(): void {
+  using outer = new Res(-1);
+  {
+    using inner = new Res(-2);
+    console.log("nested body");
+  }
+  console.log("unreached");
+}
+
+async function main() {
+  console.log(await acrossAwait(3));
+  try {
+    console.log(await acrossAwait(-4));
+  } catch (e) {
+    if (e instanceof CloseError) {
+      console.log(`close error code ${e.code}`);
+    }
+  }
+  console.log(ownCatch());
+  console.log(value(8));
+  try {
+    value(-9);
+  } catch (e) {
+    console.log(`caught ${(e as Error).message}`);
+  }
+  for (const v of gen()) {
+    console.log(`gen ${v}`);
+  }
+  console.log(arrow(11));
+  try {
+    nested();
+  } catch (e) {
+    const s: any = e;
+    console.log(`nested ${s.message}`);
+    console.log(`nested error ${(s.error as Error).message}`);
+    console.log(`nested suppressed ${(s.suppressed as Error).message}`);
+  }
+}
