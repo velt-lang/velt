@@ -683,7 +683,10 @@ async function main() {
         .find(|d| at(src, d).starts_with("parent:"))
         .unwrap_or_else(|| panic!("nothing at `parent`: {found:#?}"));
     assert!(no_fix(d), "{d}");
-    assert!(d["notes"].to_string().contains("goes to another task"), "{d}");
+    assert!(
+        d["notes"].to_string().contains("goes to another task"),
+        "{d}"
+    );
     let weak = src.replace("parent: Holder | null", "parent: weak Holder | null");
     std::fs::write(dir.path().join("main.velt"), &weak).unwrap();
     let o = velt(dir.path(), &["check", "main.velt"]);
