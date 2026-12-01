@@ -270,7 +270,7 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
             at,
         )
         .with_label(clause, "declared here")
-        .with_note(format!("add `{mn}` to the `throws` clause, or catch it"))
+        .with_note(crate::body::using::clause_note(cx, m, &mn))
     };
     cx.error(d);
 }
