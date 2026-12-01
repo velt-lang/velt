@@ -235,11 +235,12 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Paren(inner)
                 if matches!(
                     inner.kind,
-                    ast::ExprKind::Update { .. } | ast::ExprKind::Assign { .. }
+                    ast::ExprKind::Update { .. } | ast::ExprKind::Assign { .. } | ast::ExprKind::Comma(_)
                 ) =>
             {
                 self.expr_stmt(inner)
             }
+            ast::ExprKind::Comma(items) => self.dropped_comma(items, e.span),
             // `await null;`: one step (`expr::await_value`).
             ast::ExprKind::Await(inner)
                 if self.f.is_async && crate::body::expr::await_value::nothing_lit(inner) =>
