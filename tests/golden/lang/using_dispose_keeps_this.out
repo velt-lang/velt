@@ -1,0 +1,24 @@
+body
+dispose 1 call 1
+held 1
+calls 1
+work 1
+dispose 1
+work 2
+dispose 2
+work 3
+dispose 3
+work 4
+dispose 4
+odd 1,3
+use 1
+use 2
+use 3
+use 4
+use 5
+use 6
+kept 3,6 runs 6
+base3
+s6
+1000000 1006 333
+runs 1006
