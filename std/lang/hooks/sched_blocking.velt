@@ -113,6 +113,14 @@ export function submitted(): usize {
   return p === 0 ? 0 : m.load(p + P_SUBMITTED);
 }
 
+/** Wakes an idle pool thread with no job for it, as a spurious wake does (for tests). */
+export function wakeIdle(): void {
+  const p = POOL.load("acquire") as usize;
+  if (p !== 0) {
+    r.wordWake(p + P_WORD);
+  }
+}
+
 /** The pool's block, made on first use. */
 function pool(): usize {
   const p = POOL.load("acquire") as usize;
@@ -222,16 +230,20 @@ function next(p: usize): usize {
     if (n !== 0) {
       return n;
     }
+    const now = wt.now();
     if (since === 0) {
-      since = wt.now();
-    } else if (wt.now() - since >= KEEP_ALIVE_NS) {
+      since = now;
+    }
+    const idle = now - since;
+    if (idle >= KEEP_ALIVE_NS) {
       m.st(p + P_THREADS, m.ld(p + P_THREADS) - 1);
       return 0;
     }
     m.st(p + P_IDLE, m.ld(p + P_IDLE) + 1);
     const word = m.load32(p + P_WORD);
     unlock(p);
-    r.wordWaitFor(p + P_WORD, word, (KEEP_ALIVE_NS / 1000) as u32);
+    // What is left of the keep-alive, rounded up: a timed wait may end a little early.
+    r.wordWaitFor(p + P_WORD, word, ((KEEP_ALIVE_NS - idle + 999) / 1000) as u32);
     lock(p);
     if (m.ld(p + P_NOTIFY) > 0) {
       // Woken for a job: the waker took this thread off the idle count.
