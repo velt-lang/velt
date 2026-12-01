@@ -31,8 +31,8 @@
 //! an object shares (`velt_codegen_cl::has_thread_local_data`), an object with any is a miss.
 //!
 //! **Process statics.** The object imports the words of std's process statics it uses from the
-//! program (`prebuilt.rs` "State"), which defines and registers every one: the manifest lists
-//! them (`static` lines), and [`link`] finds each defined before it adds the object.
+//! program (`prebuilt.rs` "State"): the manifest lists them (`static` lines), and [`link`] defines
+//! those the program's own code doesn't reach.
 //!
 //! **Pinned.** Once sema has called the object's entry points, the build has to link it: a build
 //! that links takes the object found out of the cache's reach at once ([`pin`]: a hard link or a
@@ -577,15 +577,23 @@ pub(super) fn entry_line(symbol: &str, params: &[vir::Ty], ret: vir::Ty) -> Stri
     format!("{symbol} {params:?} -> {ret:?}")
 }
 
+/// The objects a program links ([`linked_objects`]), and what of theirs it defines: the symbols of
+/// their thread-local values and of the process statics they import.
+#[derive(Default)]
+pub(crate) struct Linked {
+    pub objects: Vec<PathBuf>,
+    pub tls: Vec<String>,
+    pub statics: Vec<String>,
+}
+
 /// After lowering: the objects of the prebuilt modules `program` calls into, which `found` (what
 /// the check found) has. Each extern of a prebuilt hook must have the signature its object's
 /// entry point was compiled with; anything else is a compiler bug.
 pub(crate) fn linked_objects(
     program: &vir::Program,
     found: &[(&'static str, Found)],
-) -> Result<(Vec<PathBuf>, Vec<String>), String> {
-    let mut objects = vec![];
-    let mut tls = vec![];
+) -> Result<Linked, String> {
+    let mut linked = Linked::default();
     for (module_entry, f) in found {
         let mut called = false;
         for (_, h) in prebuilt::of_module(module_entry) {
@@ -605,21 +613,35 @@ pub(crate) fn linked_objects(
         if !called {
             continue;
         }
-        // Every program defines std's process statics (`velt_vir` `static_atomic.rs`).
-        let defines = |sym: &String| {
-            (program.statics.iter())
-                .any(|s| s.symbol.as_ref() == Some(sym) && s.linkage == vir::Linkage::Export)
-        };
-        if let Some(missing) = f.statics.iter().find(|s| !defines(s)) {
-            return Err(format!(
-                "ICE: the object of `{module_entry}` imports `{missing}`, which the program does \
-                 not define"
-            ));
-        }
-        objects.push(f.object.clone());
-        tls.extend(f.tls.iter().cloned());
+        linked.objects.push(f.object.clone());
+        linked.tls.extend(f.tls.iter().cloned());
+        linked.statics.extend(f.statics.iter().cloned());
     }
-    Ok((objects, tls))
+    Ok(linked)
+}
+
+/// Define in `program` the process statics `statics` (the ones the objects it links import) that
+/// its own code doesn't reach, as a program with a `Mutex` that reads no clock: each an
+/// `Atomic<u64>` that starts at 0, as std declares them (std/lang/hooks/process_statics.velt).
+fn define_statics(program: &mut vir::Program, statics: &[String]) {
+    for symbol in statics {
+        if (program.statics.iter()).any(|s| s.symbol.as_ref() == Some(symbol)) {
+            continue;
+        }
+        let Some(i) = prebuilt::of_static_symbol(symbol) else {
+            continue;
+        };
+        // Named as lowering names it (`velt_vir` `static_atomic.rs`).
+        let name = format!("{}:{:?}", HOOKS[i].qualified(), vir::Ty::U64);
+        program.statics.push(vir::StaticData {
+            bytes: vec![0; 8],
+            align: 8,
+            mutable: Some(velt_vir::tls::stable_id(&name)),
+            symbol: Some(symbol.clone()),
+            linkage: vir::Linkage::Export,
+            ..Default::default()
+        });
+    }
 }
 
 /// Add the externs `tls` (the thread-local values of the objects `program` links) to `program`
@@ -682,8 +704,8 @@ pub(in crate::driver) fn export_calls_out(sess: &Session, program: &mut vir::Pro
 
 /// After `program` (for `target`) is optimized: the objects of the prebuilt modules it calls
 /// into, placed for the link after the std cache's own (`hook<n>.<ext>`, linked or copied as
-/// those are), in `sess.std_objects`, and their thread-local values' externs added to `program`,
-/// which defines their storage (module docs).
+/// those are), in `sess.std_objects`, and their thread-local values' externs and the process
+/// statics they import added to `program`, which defines their storage (module docs).
 pub(in crate::driver) fn link(
     sess: &mut Session,
     opts: &BuildOptions,
@@ -693,7 +715,8 @@ pub(in crate::driver) fn link(
     if sess.prebuilt.is_empty() {
         return Ok(());
     }
-    let (objects, tls) = linked_objects(program, &sess.prebuilt).map_err(BuildError::Ice)?;
+    let linked = linked_objects(program, &sess.prebuilt).map_err(BuildError::Ice)?;
+    let objects = linked.objects;
     if objects.is_empty() {
         return Ok(());
     }
@@ -707,7 +730,8 @@ pub(in crate::driver) fn link(
             "ICE: the prebuilt objects call `{missing}`, which the program does not export"
         )));
     }
-    define_tls(program, &tls);
+    define_statics(program, &linked.statics);
+    define_tls(program, &linked.tls);
     let place =
         OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, target).std_objects();
     if sess.turn.is_none() {
