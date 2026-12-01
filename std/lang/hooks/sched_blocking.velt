@@ -53,6 +53,7 @@ import * as m from "./sched_mem";
 import * as t from "./sched_task";
 import * as wt from "./sched_io_wait";
 import * as wk from "./sched_wake";
+import { releaseThread } from "./rw_self";
 
 /** The pool's block (0 until the first job). */
 const POOL = new Atomic<u64>(0);
@@ -270,6 +271,9 @@ function blockingMain(arg: Ptr<u8> | null): Ptr<u8> | null {
     const n = next(p);
     unlock(p);
     if (n === 0) {
+      // The thread ends: if a job read an `RwLock`, its reader record goes and its block of
+      // reader slots goes back.
+      releaseThread();
       return null;
     }
     // A test holds the job back past worker 0's look (`VELT_SCHED_HANDLE_PAUSE=end`).

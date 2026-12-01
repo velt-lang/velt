@@ -41,7 +41,7 @@ pub(in crate::lower) enum BoxHold {
     Yes,
 }
 
-/// The runtime's words at the start of an `RwLock<T>` (velt_rt `shared::RWLOCK_WORDS`).
+/// The runtime's words at the start of an `RwLock<T>` (std/lang/hooks/rw_read.velt `WORDS`).
 const RWLOCK_WORDS: u32 = 19;
 
 impl FnLower<'_, '_> {
@@ -294,7 +294,11 @@ impl FnLower<'_, '_> {
             }
             let vty = self.lock_value_ty(ty);
             self.cx.note_lock_value(vty);
-            self.call_rt(Rt::RwLockInit, vec![lock], None);
+            // Natively std's lock words are unlocked and biased at 0 too (rw_read.velt); a wasm
+            // build's runtime initializes its own (#4079).
+            if !self.std_sched() {
+                self.call_rt(Rt::RwLockInit, vec![lock], None);
+            }
         }
         self.owned_result(Some(m), ty)
     }
@@ -415,8 +419,8 @@ impl FnLower<'_, '_> {
                 let reader = self.rw_reader();
                 let h = self.temp(Ty::U64);
                 let args = vec![lock.clone(), Operand::Copy(Place::local(reader))];
-                self.call_rt(lock_fn, args, Some(Place::local(h)));
-                // The result without its tag (velt_rt `shared::HOW`).
+                self.rw_call(lock_fn, args, Some(Place::local(h)));
+                // The result without its tag (rw_read.velt `HOW`).
                 self.assign(
                     Place::local(reader),
                     Rvalue::Binary(
@@ -489,6 +493,9 @@ impl FnLower<'_, '_> {
                     .unwrap_or_else(|_| ice("a Mutex's unlock takes its lock word alone"));
                 let p = ty::USize::arg(self.as_usize(lock));
                 hooks::mutex_unlock(self, Construct::Mutex, p).emit(self);
+            }
+            Rt::RwLockReadUnlock | Rt::RwLockWriteUnlock => {
+                self.rw_call(unlock_fn, unlock_args, None)
             }
             _ => self.call_rt(unlock_fn, unlock_args, None),
         }
