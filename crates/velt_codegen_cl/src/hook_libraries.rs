@@ -6,16 +6,25 @@
 
 use std::sync::Mutex;
 
-/// The entry points of the libraries [`load_hook_library`] opened, by symbol. The libraries stay
-/// open for the life of the host, as the code calling into them does.
-static ENTRIES: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
+/// What [`load_hook_library`] opened: the library last opened, and its entry points by symbol.
+/// The libraries stay open for the life of the host, as the code calling into them does.
+struct Loaded {
+    file: Option<std::path::PathBuf>,
+    entries: Vec<(String, usize)>,
+}
 
-/// Open the hook library `file` (once per host) and take the addresses of its entry points
-/// `symbols` for the code compiled after it. `Err` (and nothing taken) when it doesn't open,
-/// or lacks one of them.
+static LOADED: Mutex<Loaded> = Mutex::new(Loaded {
+    file: None,
+    entries: Vec::new(),
+});
+
+/// Open the hook library `file` and take the addresses of its entry points `symbols` for the
+/// code compiled after it, in place of an earlier library's (a library of another std state
+/// is another file). Again for the same file, nothing. `Err` (and nothing taken) when it doesn't
+/// open, or lacks one of them.
 pub fn load_hook_library(file: &std::path::Path, symbols: &[String]) -> Result<(), String> {
-    let mut entries = ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
-    if symbols.iter().all(|s| entries.iter().any(|(n, _)| n == s)) {
+    let mut loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+    if loaded.file.as_deref() == Some(file) {
         return Ok(());
     }
     let handle = platform::open(file)?;
@@ -25,8 +34,8 @@ pub fn load_hook_library(file: &std::path::Path, symbols: &[String]) -> Result<(
             .ok_or_else(|| format!("`{}` has no `{s}`", file.display()))?;
         found.push((s.clone(), address as usize));
     }
-    entries.retain(|(n, _)| !symbols.contains(n));
-    entries.extend(found);
+    loaded.entries = found;
+    loaded.file = Some(file.to_path_buf());
     Ok(())
 }
 
@@ -35,8 +44,8 @@ pub(crate) fn lookup(name: &str) -> Option<*const u8> {
     if !name.starts_with("velt_hook_") {
         return None;
     }
-    let entries = ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
-    (entries.iter())
+    let loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+    (loaded.entries.iter())
         .find(|(n, _)| n == name)
         .map(|(_, a)| *a as *const u8)
 }

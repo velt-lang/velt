@@ -124,12 +124,15 @@ impl Finder {
         let os = velt_link::TargetOs::from_triple(&self.target)
             .ok_or_else(|| format!("no library for `{}`", self.target))?;
         let name = format!(
-            "velt-hooklib-{}-{}.{}",
+            ".lib-{}-{}.{}",
             std::process::id(),
             key.hex(),
             velt_link::hook_library_extension(os)
         );
-        let tmp = std::env::temp_dir().join(name);
+        // Beside the manifests, in the cache's own directory: not a name in a temporary
+        // directory others can write to, which a link could be made to write through.
+        std::fs::create_dir_all(&self.manifests).map_err(|e| e.to_string())?;
+        let tmp = self.manifests.join(name);
         let objects: Vec<PathBuf> = found.iter().map(|(_, f)| f.object.clone()).collect();
         let linked = velt_link::link_hook_library(&self.target, &objects, &tmp);
         let stored = linked.map(|()| cache.put_file(LIB_KIND, key, &tmp));
