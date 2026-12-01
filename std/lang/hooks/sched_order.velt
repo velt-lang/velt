@@ -378,7 +378,8 @@ function step(e: usize, k: usize, how: u32, all: bool, now: u64): u64 {
   l.unlock(b, kind);
   const d = upto !== 0 ? mv.sleeps(wb, upto) : 0;
   if (w !== 0) {
-    m.wakeOwned(w);
+    // A timer's turn: a later turn than the poll that granted it (sched_turn_fresh.velt).
+    t.wakeAsInput(w, true);
   }
   if (sooner) {
     ow.nudge(kind, e, all || ow.parksNext(e, k));
@@ -411,7 +412,8 @@ function stepAlone(wb: usize, b: usize, k: usize, how: u32, all: bool, now: u64)
   }
   const d = upto !== 0 ? mv.sleeps(wb, upto) : 0;
   if (w !== 0) {
-    m.wakeOwned(w);
+    // A timer's turn, as in `step`.
+    t.wakeAsInput(w, true);
   }
   return d;
 }
