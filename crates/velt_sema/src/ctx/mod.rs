@@ -19,36 +19,6 @@ mod slots;
 
 pub(crate) use def_table::DefTable;
 
-impl Ctx<'_> {
-    /// Freeze every definition there is now: a finished unit's (`crate::units`).
-    pub(crate) fn freeze_defs(&mut self) {
-        self.defs.freeze();
-        self.info.freeze();
-        self.def_spans.freeze();
-    }
-
-    /// Is `d` a finished unit's definition (`crate::units`), which nothing writes any more?
-    pub(crate) fn is_frozen(&self, d: DefId) -> bool {
-        self.info.is_frozen(d.0 as usize)
-    }
-
-    /// The checked functions of the unit being checked (from [`Ctx::unit_base`] on): what a
-    /// pass over function bodies after the bodies' check goes through.
-    pub(crate) fn unit_fns(&self) -> Vec<DefId> {
-        (self.fn_defs.iter().copied())
-            .filter(|d| d.0 >= self.unit_base)
-            .filter(|d| self.fn_info(*d).state == crate::defs::BodyState::Done)
-            .collect()
-    }
-
-    /// Lift the freeze: the passes that still run over every unit at once.
-    pub(crate) fn thaw_defs(&mut self) {
-        self.defs.thaw();
-        self.info.thaw();
-        self.def_spans.thaw();
-    }
-}
-
 /// A name visible at module level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Item {
@@ -249,6 +219,8 @@ pub(crate) struct Ctx<'m> {
     /// lowering counts them from its first pass (`hir::Program::counted_objects`).
     pub counted_objects: Vec<TyId>,
     pub assigned_objects: FxHashSet<DefId>, // `hir::Program::assigned_objects` (finalize.rs)
+    pub weak_crossed: FxHashSet<DefId>,     // `hir::Program::weak_crossed` (known_weak.rs)
+    pub crossing_seen: FxHashSet<TyId>,     // the types `Ctx::note_crossing` walked
     pub changes_held: FxHashSet<DefId>,     // `hir::Program::changes_held` (local_async/record.rs)
     pub glue_bodies: FxHashSet<DefId>,      // `hir::Program::glue_bodies` (body/expr/object_own.rs)
     pub replaced_unions: FxHashSet<DefId>,  // union defs readonly erasure replaced (union_layouts)
@@ -664,6 +636,8 @@ impl<'m> Ctx<'m> {
             canon_errors: FxHashMap::default(),
             counted_objects: Vec::new(),
             assigned_objects: FxHashSet::default(),
+            weak_crossed: FxHashSet::default(),
+            crossing_seen: FxHashSet::default(),
             changes_held: FxHashSet::default(),
             glue_bodies: FxHashSet::default(),
             replaced_unions: FxHashSet::default(),
