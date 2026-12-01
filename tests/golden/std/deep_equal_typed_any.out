@@ -1,0 +1,13 @@
+u8 true false false
+f64 true false
+kinds false false
+subarray true false
+subclass true false false
+empty true false
+frozen true false
+map true false
+set true false
+nested true false
+buffer true false
+listed 0=0.5 1=-2 | 0=2 1=3 | 
+json {"0":1,"1":2} {"v":{"0":2,"1":3}}
