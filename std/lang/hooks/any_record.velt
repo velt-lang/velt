@@ -3,6 +3,7 @@
 // (velt_common `ON_DEMAND_MODULES`), so that other programs don't load these hooks.
 
 import { arrayIndex, objectPrototypeKey } from "velt/lang/hooks/record";
+import { anyReflectCount, anyReflectInfo, anyReflectName } from "velt/lang/intrinsics";
 
 /**
  * `x as Record<string, any>` of an `any` holding an object that is not such a record (an object
@@ -40,17 +41,80 @@ function anyEntry(o: any, k: string): any {
 // holding an object or another record is a view of that one object, as in Node, not a copy. The
 // view is a record whose entries are a mirror of the source's: lowering keeps the source in the
 // record, sends a keyed read or write to the source (`recordViewGetOne` and the others) and
-// rebuilds the mirror before a read of the whole record (`recordViewSyncAll`), through `any`. A write
-// the source can't hold (a key an object type has no field for, a value of another type) stops
-// with a `TypeError` where Node goes on.
+// rebuilds the mirror before a read of the whole record (`recordViewSyncAll`), through `any`. A key
+// an object of a fixed shape (a class instance, an object type's value, an array) has no field
+// for can't be added to it, nor a key deleted from it. Then the view becomes a plain record of its
+// mirror, the copy the conversion made before views, and the key goes there, where Node adds or
+// deletes it on the object itself: `recordViewTrySetOne` writes the mirror instead of the source
+// and says so, and lowering asks before a delete or the write of a spread's keys
+// (`recordViewDeleteCopies`, `recordViewFlushCopies`). So does a write of a class instance's or
+// object type's key that no member takes the value for (velt_vir's `AnyTrySet` decides): a value
+// the field's type can't hold (a string or `null` for a `number` field, an object literal for a
+// class field), a method, `constructor`, a `readonly` field, a getter alone. Node stores such a
+// value in the object; here the object keeps its own, and the view holds the value.
 
 /** The source of a record view: the object an `any` held when it was converted. */
 export class RecordViewSource {
   target: any;
+  /**
+   * The source's shape, `OPEN`, `FIXED` or `ARRAY` (`viewShape`), or -1 before it is read: at the
+   * first write or delete that needs it, not at the cast, so a view only read never pays for it.
+   * (Fields of the source itself, not an object of a class of their own: a std class `any` never
+   * holds would be one more class a dispatch over the program's classes lists.)
+   */
+  kind: i32 = -1;
+  /** A `FIXED` source's fields, present or absent optional ones, read with `kind`. */
+  fields: string[] | null = null;
 
   constructor(target: any) {
     this.target = target;
   }
+}
+
+/** The shape of the source of `s`, read the first time it is asked for. */
+function viewShape(s: RecordViewSource): i32 {
+  if (s.kind < 0) {
+    const t = s.target;
+    const kind = shapeOf(t);
+    s.fields = kind == FIXED ? fieldsOf(t) : [];
+    s.kind = kind;
+  }
+  return s.kind;
+}
+
+/** The fields of the source of `s` (`viewShape`). */
+function viewFields(s: RecordViewSource): string[] {
+  viewShape(s);
+  const fields = s.fields;
+  return fields == null ? [] : fields;
+}
+
+/** A source that takes any key (a record, a map). */
+const OPEN: i32 = 0;
+/** A source of a fixed shape (a class instance, an object type's value): its fields only. */
+const FIXED: i32 = 1;
+/** An array: its elements and `length` only. */
+const ARRAY: i32 = 2;
+
+/** The shape of `t` (`RecordViewSource.shape`). */
+function shapeOf(t: any): i32 {
+  const info = anyReflectInfo(t);
+  if (info.startsWith("array|") || info.startsWith("tuple|")) {
+    return ARRAY;
+  }
+  const fixed =
+    info.startsWith("class|") || info.startsWith("object|") || info.startsWith("struct|");
+  return fixed ? FIXED : OPEN;
+}
+
+/** The fields of the fixed-shape `t`, present or absent optional ones. */
+function fieldsOf(t: any): string[] {
+  const out: string[] = [];
+  const n = anyReflectCount(t);
+  for (let i = 0; i < n; i++) {
+    out.push(anyReflectName(t, i));
+  }
+  return out;
 }
 
 /** The source of a view of the object `o` holds (moved in). */
@@ -81,10 +145,16 @@ export function recordViewSyncAll(s: RecordViewSource): Map<string, any> {
  * an own key, tested first (reading it is a method); any other key one read through `any`.
  */
 export function recordViewGetOne(s: RecordViewSource, k: string): any {
-  if (objectPrototypeKey(k) && !Object.hasOwn(s.target, k)) {
+  const t = s.target;
+  if (objectPrototypeKey(k) && !Object.hasOwn(t, k)) {
     return undefined;
   }
-  return anyEntry(s.target, k);
+  // Where the source's own read (velt_vir lower/record_view.rs, tried first) found no field or
+  // getter of a fixed shape (a method): `undefined`, as in the copy the view stands for.
+  if (!Array.isArray(t) && shapeOf(t) == FIXED) {
+    return undefined;
+  }
+  return anyEntry(t, k);
 }
 
 /** Whether the source has the own key `k`. */
@@ -109,6 +179,94 @@ export function recordViewSetOne(s: RecordViewSource, k: string, v: any) {
   }
 }
 
+/**
+ * `v` written to the source of `s` under `k`, as `recordViewSetOne` writes it, where the source's
+ * own write (velt_vir lower/any_try_set.rs, tried first) didn't take it: 1. `status` is what that
+ * write answered (-1: not tried). Where the fixed shape has no member that takes `v` under `k`
+ * (`KIND`: a method, a key it lacks, a value its type can't hold) or no room for `k`, `v` goes to
+ * `m`, the view's mirror, brought up to date first: 0, and the view is that copy from here on
+ * (module docs). Node stores such a value in the object itself.
+ */
+export function recordViewTrySetOne(
+  s: RecordViewSource,
+  m: Map<string, any>,
+  k: string,
+  v: any,
+  status: i32,
+): i32 {
+  const t = s.target;
+  if (status == SLOW) {
+    // A setter, or a field after a conversion.
+    t[k] = v;
+    return 1;
+  }
+  if (status == KIND) {
+    return copyWith(t, m, k, v);
+  }
+  const kind = viewShape(s);
+  if (kind == OPEN) {
+    // A record takes any key and value, and keeps taking it.
+    t[k] = v;
+    return 1;
+  }
+  if (kind == ARRAY) {
+    const i = arrayIndex(k);
+    if (k === "length" || (i >= 0 && i < (t.length as number) && !clash(t[i], v))) {
+      if (i >= 0) {
+        t[i] = v;
+      } else {
+        t[k] = v;
+      }
+      return 1;
+    }
+  } else if (viewFields(s).includes(k)) {
+    // A field, where the source's own write wasn't tried (a generic subclass): written as
+    // without a view. (No `in` here or below: a program's first `in` through `any` gives every
+    // `any` table that slot.)
+    t[k] = v;
+    return 1;
+  }
+  return copyWith(t, m, k, v);
+}
+
+/** The source's own write's answers (velt_vir lower/any_try_set.rs `ST_KIND`, `ST_SLOW`). */
+const KIND: i32 = 4;
+const SLOW: i32 = 5;
+
+/** `m` brought up to the entries of `t`, then `v` under `k` there: 0 (the view is that copy). */
+function copyWith(t: any, m: Map<string, any>, k: string, v: any): i32 {
+  m.clear();
+  for (const key of Object.keys(t)) {
+    m.set(key, anyEntry(t, key));
+  }
+  m.set(k.slice(0), v);
+  return 0;
+}
+
+/**
+ * Is `v` a value of another kind than the primitive `cur` holds (a string for an element of a
+ * `number[]`)? An element that holds a number, string or boolean is of that type, or of a union a
+ * later value of another kind may also fit, which is then taken as a clash too: the view becomes
+ * a copy, no stop.
+ */
+function clash(cur: any, v: any): bool {
+  if (typeof cur === "number") {
+    return typeof v !== "number";
+  }
+  if (typeof cur === "string") {
+    return typeof v !== "string";
+  }
+  if (typeof cur === "boolean") {
+    return typeof v !== "boolean";
+  }
+  return false;
+}
+
+/** Whether a delete through the view of `s` makes it a copy first: the source's shape is fixed. */
+export function recordViewDeleteCopies(s: RecordViewSource): bool {
+  return viewShape(s) != OPEN;
+}
+
 /** The key `k` deleted from the source. */
 export function recordViewDeleteOne(s: RecordViewSource, k: string) {
   const t = s.target;
@@ -128,4 +286,40 @@ export function recordViewWriteAll(
       t[k] = m.get(k);
     }
   }
+}
+
+/** Has the source of `s`, of a fixed shape or an array, room for the key `k`? */
+function fieldOf(s: RecordViewSource, kind: i32, k: string): bool {
+  const t = s.target;
+  if (kind == ARRAY) {
+    // An element it has (one past the end would be a hole Velt's arrays have no room for).
+    const i = arrayIndex(k);
+    return k === "length" || (i >= 0 && i < (t.length as number));
+  }
+  // A field (a setter is written through by `recordViewTrySetOne`, key by key).
+  return viewFields(s).includes(k);
+}
+
+/**
+ * Whether writing the keys of `keys` (what a spread wrote) to the source of `s` makes the view a
+ * copy first (module docs).
+ */
+export function recordViewFlushCopies(s: RecordViewSource, keys: Map<string, any>): bool {
+  const kind = viewShape(s);
+  if (kind == OPEN) {
+    return false;
+  }
+  // The spread wrote to the mirror at once only when the source had no keys, so no field holds a
+  // value its kind could clash with (`recordViewTrySetOne` tests the others, one by one).
+  for (const k of keys.keys()) {
+    if (!fieldOf(s, kind, k)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** The key `k` deleted from `m`, the mirror of a view made a copy (module docs). */
+export function recordViewCopyDelete(m: Map<string, any>, k: string) {
+  m.delete(k);
 }

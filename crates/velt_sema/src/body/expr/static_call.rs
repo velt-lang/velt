@@ -81,6 +81,12 @@ impl FnCx<'_, '_> {
             None if id.name == "Promise" && matches!(prop.name.as_str(), "resolve" | "reject") => {
                 Some(self.promise_settled(&prop.name, type_args, args, exp, span))
             }
+            None if id.name == "Promise"
+                && matches!(prop.name.as_str(), "all" | "race")
+                && matches!(type_args.len(), 1 | 2) =>
+            {
+                Some(self.promise_combinator_typed(prop, type_args, args, exp, span))
+            }
             None => self.namespace_builtin(id, prop, args, exp, span),
         }
     }

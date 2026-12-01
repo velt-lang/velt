@@ -3,15 +3,20 @@
 //! A class instance gives its class's name (a subclass's when it was converted through its
 //! base); an object literal or a record `"Object"`, an array `"Array"`, a primitive its
 //! wrapper's name (`"Number"`); the hook `anyCtorName` answers what is not a class
-//! instance. `x.constructor` as a value (a class object) is not supported yet.
+//! instance. A class instance reads it the same way, as `(x as object).constructor.name`
+//! (#4120): a value of a class type, a cast to one or a type parameter bounded by one, as a path
+//! or any other expression (`new C()`, a call, an element: checked once into a hidden local); a
+//! union of classes and an interface's value by the class held. A class no class extends gives its
+//! name as a constant, as an array gives `"Array"`. `x.constructor` as a value (a class
+//! object) is not supported yet.
 
 use velt_common::Span;
 use velt_syntax::ast;
 
 use super::setters::synth;
 use crate::any::Dynamic;
-use crate::body::{FnCx, Want};
-use crate::hir::{self, AdtKind, DefId};
+use crate::body::{FnCx, LocalKind, Want};
+use crate::hir::{self, AdtKind, DefId, TyId};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
 /// The standard library's classes whose instances JavaScript gives a constructor of the same
@@ -51,8 +56,8 @@ const STD_CTORS: &[&str] = &[
 ];
 
 impl FnCx<'_, '_> {
-    /// `X.constructor.name` / `X.constructor?.name` where `X` is an `any`, `object` or
-    /// `Function` (`None`: another member read, checked as usual).
+    /// `X.constructor.name` / `X.constructor?.name` where `X` is an `any`, `object`,
+    /// `Function` or class instance (`None`: another member read, checked as usual).
     pub(crate) fn ctor_name_read(
         &mut self,
         object: &ast::Expr,
@@ -70,9 +75,42 @@ impl FnCx<'_, '_> {
         else {
             return None;
         };
-        if ctor.name != "constructor" || !self.ctor_receiver(inner) {
+        if ctor.name != "constructor" {
             return None;
         }
+        // Another expression than a path (`new C()`, a call, an element) is checked once, held in
+        // a hidden local, and read as that path: its type then decides as a path's does.
+        if !super::method_value::is_path(inner)
+            && !matches!(strip(inner).kind, ast::ExprKind::Cast { .. })
+        {
+            return Some(self.ctor_name_of_held(inner, ctor, prop, span));
+        }
+        // A class instance reads its constructor's name as an `object` does (`x as object`):
+        // its class's, a subclass's when it holds one (a type parameter's by its class bound);
+        // a class no class extends, and an array, have a constant one.
+        let as_object;
+        let inner = match self.ctor_receiver(inner) {
+            true => inner,
+            false => match self.typed_receiver(inner) {
+                Receiver::Constant(name) => {
+                    let s = self.expr(inner, None, Want::Borrow);
+                    if self.cx.ty.is_bottom(s.ty) {
+                        return Some(self.error_expr(span));
+                    }
+                    let stmt = hir::Stmt {
+                        kind: hir::StmtKind::Expr(s),
+                        span: inner.span,
+                    };
+                    let lit = self.str_lit(&name, span);
+                    return Some(self.with_lets(vec![stmt], lit));
+                }
+                Receiver::Dynamic => {
+                    as_object = as_object_expr(inner);
+                    &as_object
+                }
+                Receiver::Other => return None,
+            },
+        };
         let s = self.expr(inner, None, Want::Borrow);
         if self.cx.ty.is_bottom(s.ty) {
             return Some(self.error_expr(span));
@@ -99,6 +137,126 @@ impl FnCx<'_, '_> {
                 self.cx.dynamic(t),
                 Some(Dynamic::Any | Dynamic::Object | Dynamic::Function)
             )
+        })
+    }
+
+    /// `inner.constructor.name` (`ctor`, `prop` its names) for an `inner` that is no path:
+    /// `inner` checked once into a hidden local, then the read of that local's.
+    fn ctor_name_of_held(
+        &mut self,
+        inner: &ast::Expr,
+        ctor: &ast::Ident,
+        prop: &ast::Ident,
+        span: Span,
+    ) -> hir::Expr {
+        self.push_scope_until(span.hi);
+        let held = self.expr(inner, None, Want::Move);
+        let name = ast::Ident {
+            name: "<receiver>".into(),
+            span: inner.span,
+        };
+        let local = self.declare_local(&name, held.ty, LocalKind::Const);
+        let init = hir::Stmt {
+            kind: hir::StmtKind::Let {
+                local,
+                init: Some(held),
+            },
+            span: inner.span,
+        };
+        let member = |object: ast::Expr, prop: &ast::Ident| {
+            let kind = ast::ExprKind::Member {
+                object: Box::new(object),
+                prop: prop.clone(),
+                optional: false,
+            };
+            synth(kind, span)
+        };
+        let path = synth(ast::ExprKind::Ident(name), inner.span);
+        let read = member(member(path, ctor), prop);
+        let value = self.expr(&read, None, Want::Borrow);
+        self.pop_scope();
+        self.with_lets(vec![init], value)
+    }
+
+    /// How `e` (a path or a cast) reads its constructor's name: a class's instance (of a class
+    /// type, a cast to one, or a type parameter bounded by one), a union of them or an
+    /// interface's value by its class, at run time; a class no class extends, or an array, by a
+    /// constant. A path is peeked at, a cast answered by its written type.
+    fn typed_receiver(&mut self, e: &ast::Expr) -> Receiver {
+        let e = strip(e);
+        let t = match &e.kind {
+            ast::ExprKind::Cast { ty, .. } => {
+                // Resolved again where the cast is checked: its errors are reported there.
+                let mark = self.cx.diags.len();
+                let t = self.resolve(ty);
+                self.cx.diags.truncate(mark);
+                Some(t)
+            }
+            _ => self.peek_ty(e),
+        };
+        match t {
+            Some(t) => self.receiver_of(t, 0),
+            None => Receiver::Other,
+        }
+    }
+
+    /// The union bounding type parameter `t` (`A | B` for `T extends A | B`) when it has no
+    /// interface bounds.
+    fn union_bound(&mut self, t: TyId) -> Option<TyId> {
+        let hir::TyKind::Param(p) = *self.cx.ty.kind(t) else {
+            return None;
+        };
+        if self.bounds.get(p as usize).is_some_and(|b| !b.is_empty()) {
+            return None;
+        }
+        let c = self.cx.constraint_of(p)?;
+        self.cx.union_members(c).is_some().then_some(c)
+    }
+
+    /// [`Self::typed_receiver`] of type `t` (`depth`: of nested unions).
+    fn receiver_of(&mut self, t: TyId, depth: u32) -> Receiver {
+        // A type parameter bounded by a union (`T extends A | B`) reads as a value of that
+        // union does: by its value's class at run time.
+        if let Some(u) = self.union_bound(t).filter(|_| depth < 8) {
+            return match self.receiver_of(u, depth + 1) {
+                Receiver::Other => Receiver::Other,
+                _ => Receiver::Dynamic,
+            };
+        }
+        let t = self.class_bound(t).unwrap_or(t);
+        if let Some((c, _)) = self.cx.class_of(t) {
+            return match (self.extended(c), self.class_ctor_name(c)) {
+                (false, Some(name)) => Receiver::Constant(name),
+                _ => Receiver::Dynamic,
+            };
+        }
+        match self.cx.ty.kind(t) {
+            hir::TyKind::Array(_) => return Receiver::Constant("Array".to_string()),
+            hir::TyKind::Dyn(..) if self.cx.dynamic(t).is_none() => return Receiver::Dynamic,
+            _ => {}
+        }
+        match self.cx.union_members(t) {
+            Some(members) if depth < 8 => {
+                let each = members
+                    .into_iter()
+                    .all(|m| !matches!(self.receiver_of(m, depth + 1), Receiver::Other));
+                match each {
+                    true => Receiver::Dynamic,
+                    false => Receiver::Other,
+                }
+            }
+            _ => Receiver::Other,
+        }
+    }
+
+    /// Does a class extend class `c`?
+    fn extended(&self, c: DefId) -> bool {
+        (0..self.cx.info.len() as u32).map(DefId).any(|d| {
+            self.cx
+                .adt(d)
+                .and_then(|a| a.base)
+                .and_then(|b| self.cx.class_of(b))
+                .is_some_and(|(b, _)| b == c)
         })
     }
 
@@ -142,6 +300,32 @@ impl FnCx<'_, '_> {
     fn record_def(&self, c: DefId) -> bool {
         self.cx.prelude_adt("Record") == Some(c)
     }
+}
+
+/// How a typed receiver reads `constructor.name` ([`FnCx::typed_receiver`]).
+enum Receiver {
+    Constant(String),
+    Dynamic,
+    Other,
+}
+
+/// `(e as object)`.
+fn as_object_expr(e: &ast::Expr) -> ast::Expr {
+    let ty = ast::TypeExpr {
+        kind: ast::TypeExprKind::Named {
+            path: vec![ast::Ident {
+                name: "object".into(),
+                span: e.span,
+            }],
+            args: vec![],
+        },
+        span: e.span,
+    };
+    let kind = ast::ExprKind::Cast {
+        expr: Box::new(e.clone()),
+        ty,
+    };
+    synth(kind, e.span)
 }
 
 /// `e` without parentheses.

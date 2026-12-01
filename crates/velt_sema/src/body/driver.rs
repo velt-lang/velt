@@ -648,6 +648,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
         fcx.hand_back_returns(&mut block);
     }
     fcx.wrap_adopted(&mut block);
+    super::stored_all::inline_stored_joins(fcx.cx, f.is_async, &mut block);
     fcx.rec_frame_scopes();
     fcx.finish_using_shares();
     fcx.note_refused_facts(diags_before);

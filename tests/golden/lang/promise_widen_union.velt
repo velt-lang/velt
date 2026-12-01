@@ -1,0 +1,55 @@
+// check: no leaks
+// A `Promise<A>` where a promise of a union holding every `A` is expected (`Promise<number>` as
+// `Promise<number | string>`, or a nullable one; #4011): the same promise in Node, settling and
+// rejecting as its source, also as a cast. And `Promise.all<T>` / `Promise.race<T>` with `T`
+// written, of promises of `T` (one that would be converted is refused,
+// promise_all_typed_converted).
+async function num(): Promise<number> {
+  return 1;
+}
+async function nul(): Promise<null> {
+  return null;
+}
+async function bad(): Promise<number> {
+  throw new Error("boom");
+}
+async function maybe(): Promise<string | null> {
+  return null;
+}
+function take(p: Promise<number | string>): Promise<number | string> {
+  return p;
+}
+function wide(): Promise<number | undefined> {
+  return num();
+}
+
+async function main(): Promise<void> {
+  console.log(await take(num()), await wide());
+  const m: Promise<string | number | null | undefined> = maybe();
+  console.log(await m);
+  const p = num();
+  const q: Promise<number | string> = p;
+  console.log(q === (p as Promise<unknown>), await q);
+  try {
+    const r: Promise<number | boolean> = bad();
+    await r;
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  const ps: Promise<number | string>[] = [num(), Promise.resolve("s")];
+  console.log((await Promise.all(ps)).join(","));
+  const u = await Promise.all<number>([num(), num()]);
+  console.log(u.join(","), u.length);
+  const w = await Promise.race<string | null>([maybe(), Promise.resolve("r")]);
+  console.log(w);
+  const t = p.then((v): number | string => v);
+  console.log(await t);
+  // A cast keeps the promise's rejections (TypeScript's promise has no error type).
+  try {
+    await (bad() as Promise<number | string>);
+  } catch (e) {
+    console.log("cast caught", (e as Error).message);
+  }
+  console.log(await (num() as Promise<number | boolean>), await (nul() as Promise<string | null>));
+}
+main();

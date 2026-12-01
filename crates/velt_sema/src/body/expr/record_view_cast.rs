@@ -67,4 +67,13 @@ impl FnCx<'_, '_> {
         self.record_args(core)
             .is_some_and(|(_, v)| self.cx.dynamic(v).is_some())
     }
+
+    /// Is the record type `t` (or `t | null`) one with `string` keys and `unknown` values: an
+    /// `any` converted to it is a view (`coerce_dynamic`) once `unknown` is `any` for lowering.
+    pub(super) fn record_of_unknown(&self, t: TyId) -> bool {
+        let core = self.cx.ty.core(t).unwrap_or(t);
+        self.record_args(core).is_some_and(|(k, v)| {
+            k == self.cx.ty.str_ && self.cx.dynamic(v) == Some(crate::any::Dynamic::Unknown)
+        })
+    }
 }

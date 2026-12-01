@@ -4,8 +4,8 @@
 //!   LLVM intrinsic are emitted as that intrinsic; `Math.round`, and on x86-64
 //!   `Math.floor`/`ceil`/`trunc`, are inline code (`rounding.rs`);
 //! - JS's ToInt32, `Math.clz32` and `Math.umulh` are emitted through small `alwaysinline`
-//!   helpers defined in the module (`inline_helper`): a guarded conversion with a bit-level cold
-//!   path, one `ctlz`, and the high half of a 128-bit multiply;
+//!   helpers defined in the module (`inline_helper`): a guarded conversion with an out-of-line
+//!   bit-level cold path, one `ctlz`, and the high half of a 128-bit multiply;
 //! - pure or read-only functions get `memory(none)` / `memory(read)`, so values stay in
 //!   registers across them and loop-invariant code moves past them;
 //! - the allocator functions carry LLVM allocator attributes (`Allocator`), like rustc's
@@ -30,11 +30,8 @@ pub(crate) fn math_intrinsic(op: MathOp) -> Option<&'static str> {
 
 /// JS ToInt32 (`velt_rt_math_to_int32`): for |x| < 2^63 one `fptosi` to `i64` and a truncation,
 /// which is exact (ToInt32 is the value modulo 2^32). NaN, ±Infinity and larger values take the
-/// cold path, which reads the low 32 bits off the double's bits: |x| ≥ 2^63 is the 53-bit
-/// mantissa shifted left by `exponent - 1075` ≥ 11, whose low 32 bits are 0 from a shift of 32
-/// on, which also covers NaN and ±Infinity (exponent 2047); negated for a negative `x`. The
-/// guard compares the double itself, so a value converted from a 32-bit integer folds to that
-/// integer.
+/// cold path ([`TO_INT32_SLOW`]). The guard compares the double itself, so a value converted from
+/// a 32-bit integer folds to that integer.
 const TO_INT32: &str = "define internal i32 @velt.to_int32(double %x) alwaysinline nounwind {
   %lo = fcmp oge double %x, 0xC3E0000000000000
   %hi = fcmp olt double %x, 0x43E0000000000000
@@ -45,6 +42,19 @@ fast:
   %r = trunc i64 %t to i32
   ret i32 %r
 slow:
+  %s = call i32 @velt.to_int32.slow(double %x)
+  ret i32 %s
+}";
+
+/// ToInt32's cold path, which reads the low 32 bits off the double's bits: |x| ≥ 2^63 is the
+/// 53-bit mantissa shifted left by `exponent - 1075` ≥ 11, whose low 32 bits are 0 from a shift of
+/// 32 on, which also covers NaN and ±Infinity (exponent 2047); negated for a negative `x`. Out of
+/// line (`cold noinline`): inline, arm64's early if-conversion turns the branch into selects
+/// whatever its weights say, and every conversion in a loop computes this path too (#4195:
+/// `bench/module_let.velt`, 21 instructions a turn instead of 12).
+const TO_INT32_SLOW: &str =
+    "define internal i32 @velt.to_int32.slow(double %x) cold noinline nounwind willreturn \
+memory(none) {
   %b = bitcast double %x to i64
   %e = lshr i64 %b, 52
   %ex = and i64 %e, 2047
@@ -187,9 +197,12 @@ alwaysinline nounwind {
 /// operation's signature (`MathOp::signature`).
 pub(crate) fn inline_helper(op: MathOp) -> Option<InlineHelper> {
     Some(match op {
-        MathOp::ToInt32 => ("@velt.to_int32", &[TO_INT32]),
+        MathOp::ToInt32 => ("@velt.to_int32", &[TO_INT32_SLOW, TO_INT32]),
         MathOp::MulInt32 => ("@velt.mul_int32", &[MUL_INT32]),
-        MathOp::AddInt32 => ("@velt.add_int32", &[FABS, ADD_INT32, TO_INT32]),
+        MathOp::AddInt32 => (
+            "@velt.add_int32",
+            &[FABS, ADD_INT32, TO_INT32_SLOW, TO_INT32],
+        ),
         MathOp::Clz32 => ("@velt.clz32", &[CLZ32]),
         MathOp::Clz64 => ("@velt.clz64", &[CLZ64_DECL, CLZ64]),
         MathOp::Ctz64 => ("@velt.ctz64", &[CTZ64_DECL, CTZ64]),

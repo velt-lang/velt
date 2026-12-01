@@ -182,6 +182,10 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     // thread_local.velt
     ("threadLocalGet", Op(I::ThreadLocalGet)),
     ("threadLocalSet", Op(I::ThreadLocalSet)),
+    // async_context.velt
+    ("contextEnter", Op(I::ContextEnter)),
+    ("contextFrame", Op(I::ContextFrame)),
+    ("contextLeave", Op(I::ContextLeave)),
     // types.velt
     ("fnCapturesNothing", Op(I::FnCapturesNothing)),
     ("holdsNull", Op(I::HoldsNull)),

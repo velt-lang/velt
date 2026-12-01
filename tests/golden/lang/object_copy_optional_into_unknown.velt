@@ -1,0 +1,39 @@
+// check: no leaks
+// An object type's optional field into an `unknown` (or `any`) field of another object type
+// (#3992): a primitive, an array, a nested object with optional fields of its own, present,
+// absent or holding `undefined`, as tsc assigns them. The nested object is the same object.
+type Deep = { inner?: { deep?: string }; n?: number };
+type Loose = { inner?: unknown; n?: unknown };
+
+function show(l: Loose): string {
+  return JSON.stringify(l) + " " + ("inner" in l) + " " + typeof l.inner;
+}
+
+const d: Deep = { inner: { deep: "x" } };
+console.log(show(d));
+d.inner!.deep = "changed";
+const l: Loose = d;
+console.log(JSON.stringify(l.inner), l.inner === d.inner);
+const e: Deep = {};
+console.log(show(e));
+const f: Deep = { inner: undefined, n: undefined };
+console.log(show(f), Object.keys(f as Loose).join(","));
+
+type Req = { inner: { deep?: string } };
+const r: Req = { inner: {} };
+const lr: { inner: unknown } = r;
+r.inner.deep = "late";
+console.log(JSON.stringify(lr));
+
+const rows: Loose[] = [d, e];
+console.log(rows.length, JSON.stringify(rows));
+
+type Many = { a?: { b?: { c?: string } } };
+const m: Many = { a: { b: { c: "deepest" } } };
+const lm: { a?: { b?: unknown } } = m;
+console.log(JSON.stringify(lm));
+
+type Prim = { s?: string; xs?: string[] };
+const p: Prim = { s: "s", xs: ["z"] };
+const lp = p as { s?: unknown; xs?: any };
+console.log(JSON.stringify(lp));
