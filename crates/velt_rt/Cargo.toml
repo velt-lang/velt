@@ -10,7 +10,6 @@ crate-type = ["staticlib", "rlib"]
 [dependencies]
 # The same C library mimalloc wraps, called directly by mem.rs for the small-alignment fast path.
 libmimalloc-sys = { version = "0.1.49", default-features = false, optional = true }
-lock_api = "0.4.14"
 mimalloc = { version = "0.1.52", default-features = false, optional = true }
 parking_lot = "0.12.5"
 velt_text = { path = "../velt_text" }
