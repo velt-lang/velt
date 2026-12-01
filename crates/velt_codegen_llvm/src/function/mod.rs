@@ -213,7 +213,7 @@ pub(crate) fn emit_function(
         slots: Default::default(),
     };
     let lanes = match target.lanes {
-        true => lanes::analyze(program, function),
+        true => lanes::analyze(program, function, target.vector_dots()),
         false => lanes::none(function),
     };
     emitter.slots = lanes.slots;

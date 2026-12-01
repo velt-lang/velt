@@ -257,6 +257,13 @@ fn a_dot_product_multiplies_once() {
     let e0 = on.find(", i64 0").expect("lane 0");
     let e1 = on.find(", i64 1").expect("lane 1");
     assert!(e0 < first && e1 < first, "{on}");
+    // x86-64: the same with AVX; scalar without it, where taking the lanes out copies registers.
+    let x86 = "x86_64-unknown-linux-gnu";
+    let (avx, _) = ir_for(&p, x86, Some("x86-64-v3"));
+    assert!(avx.contains("fmul <2 x double>"), "{avx}");
+    let (sse, off) = ir_for(&p, x86, None);
+    assert_eq!(sse.matches("fmul double").count(), 3, "{sse}");
+    assert_eq!(sse, off);
 }
 
 /// A splat (`v.scale(k)`), `Math.sqrt` per lane and a negation, and a slot as a param.

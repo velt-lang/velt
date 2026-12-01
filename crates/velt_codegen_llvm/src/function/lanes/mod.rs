@@ -127,8 +127,9 @@ pub(super) fn none(func: &Function) -> Lanes {
     }
 }
 
-/// Find the runs and slots of `func`.
-pub(super) fn analyze(program: &Program, func: &Function) -> Lanes {
+/// Find the runs and slots of `func`, dot products among them with `dots`
+/// (`Target::vector_dots`).
+pub(super) fn analyze(program: &Program, func: &Function, dots: bool) -> Lanes {
     let mut widths: Vec<usize> = (program.aggs.iter())
         .filter_map(|a| float_lanes(a).map(|(_, n)| n))
         .collect();
@@ -170,6 +171,7 @@ pub(super) fn analyze(program: &Program, func: &Function) -> Lanes {
             .collect(),
         lanes: &mut lanes,
         loose: false,
+        dots,
     };
     // A run can anchor one before it (a loop-carried value first written by constants): go
     // over the function again while runs are found. Anchored runs first, so that a struct's
@@ -232,6 +234,8 @@ struct Analysis<'a> {
     lanes: &'a mut Lanes,
     /// Runs of [`UNANCHORED`] lanes or more may be taken without an anchor (not copies).
     loose: bool,
+    /// Dot products become one vector multiply.
+    dots: bool,
 }
 
 /// What statement `s` does as one lane of a run, if it can be one: its operation and its
@@ -343,7 +347,7 @@ impl Analysis<'_> {
                     }
                 }
             }
-            if first.0 == LaneOp::Bin(BinOp::Mul) && self.free(b, i, 2 * w - 1) {
+            if self.dots && first.0 == LaneOp::Bin(BinOp::Mul) && self.free(b, i, 2 * w - 1) {
                 if let Some(found) = self.try_dot(b, i, w) {
                     return Some(self.commit(b, found));
                 }
