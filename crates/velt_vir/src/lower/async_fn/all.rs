@@ -12,9 +12,10 @@
 //!   any other promise is taken as a heap future. When they can reject, or a later element can
 //!   throw, every child is a heap future: on an early rejection or a throw the others must keep
 //!   running (JS), which an embedded state can't. Until the last element is evaluated, the
-//!   scope owns the children started so far.
-//!   A promise that is not a call's (read from a variable or a field) runs already: its first
-//!   poll comes after the last element, since a later element may still share it.
+//!   scope owns the children started so far; left by a throw, they have nothing to handle their
+//!   rejections (the array was never built), which are reported as Node does.
+//!   A promise that is not a call's (read from a variable or a field, a task's handle) runs
+//!   already: its first poll comes after the last element, since a later element may still share it.
 //! - The elements' evaluation, the children's first runs among it, is a synchronous run under
 //!   way, as a started promise's first run is: when a child is a call of the program's async
 //!   function, the task's await word is raised once around it (rt_abi_async.md "Awaiting"), so
@@ -58,6 +59,17 @@ use crate::lower::rt::Rt;
 use crate::lower::{cint, unit, FnLower, Work};
 use crate::vir::{self, BinOp, Const, Local, Operand, Place, Proj, Rvalue, Ty};
 
+/// What an element's promise is.
+#[derive(Clone, Copy, PartialEq)]
+enum Elem {
+    /// A call's, lazy until it is polled.
+    Call,
+    /// One that runs already: read from a place, or a task's handle.
+    Held,
+    /// A builtin's (a combinator, `sleep`).
+    Builtin,
+}
+
 /// One child of an inline `Promise.all`.
 #[derive(Clone)]
 enum Child {
@@ -86,7 +98,7 @@ impl FnLower<'_, '_> {
         // Each child starts as soon as its element is evaluated, before the next one: Node runs
         // an async call's synchronous part at the call (#4135). Until every element is
         // evaluated, the scope owns the children started so far: a later element that throws
-        // leaves them running, handled, as Node does, which an embedded state cannot (it lives
+        // leaves them running, as Node does, which an embedded state cannot (it lives
         // in this frame). So a call is embedded only when no later element can throw.
         let throws_after = self.throws_after(elems);
         // Not when an element after the first can suspend the function (an `await` in it): a
@@ -105,7 +117,7 @@ impl FnLower<'_, '_> {
         // when a later child threw meanwhile.
         let mut locs: Vec<Option<Local>> = vec![];
         // The children whose first poll comes after the last element: a promise that is not a
-        // call's (read from a variable or a field) runs already, so it has nothing to start, and
+        // call's (`Elem::Held`) runs already, so it has nothing to start, and
         // a poll would adopt it (sched_node.velt `pollNode`) while a later element can still
         // share it: its holders only wait for it, so nobody would drive it any more.
         let mut waits: Vec<bool> = vec![];
@@ -118,6 +130,7 @@ impl FnLower<'_, '_> {
         // a panic the task catches), as std's `firstRun` catches inside. Only a call the child
         // runs from its start has such an `await`: a leaf (`sleep(0)`) or a promise made before
         // has run what it runs at its making, and std code takes no steps.
+        let child_ty = err.map(|e| self.cx.intern(hir::TyKind::Promise(elem, e)));
         let word = self.temp(Ty::Bool);
         let raise = start && elems.iter().any(|e| self.first_run_is_a_call(e));
         let mut raised = false;
@@ -137,7 +150,8 @@ impl FnLower<'_, '_> {
                 }
                 _ => None,
             };
-            let call = matches!(e.kind, hir::ExprKind::Call { .. });
+            let kind = Self::elem_kind(e);
+            let call = kind != Elem::Held;
             if raise && call && !raised && self.raise_await_word(true) {
                 raised = true;
                 self.own_run(
@@ -159,7 +173,10 @@ impl FnLower<'_, '_> {
                 self.poll_unless_done(&c, d, &cx, &own, save);
             }
             let (one, od) = (c.clone(), d);
-            self.own_run(d, Rc::new(move |lw| lw.abandon_child(&one, od, elem, slot)));
+            let abandon: Awaited = Rc::new(move |lw| {
+                lw.abandon_child((&one, od), (elem, slot), child_ty, kind);
+            });
+            self.own_run(d, abandon);
             children.push(c);
             done.push(d);
             locs.push(loc);
@@ -426,15 +443,54 @@ impl FnLower<'_, '_> {
 
     /// What leaving the scope before every element is evaluated (a later element throws, or
     /// unwinds) does with child `c`, started already: an embedded state is cancelled, or its
-    /// result dropped; a heap child's result is dropped, or, pending, it keeps running on the
-    /// task, handled, as Node leaves a started call running (embedded only when no later
-    /// element can throw: `throws_after`).
-    fn abandon_child(&mut self, c: &Child, done: Local, elem: TyId, slot: TyId) {
-        match c {
-            Child::State { .. } => {
-                self.cancel_children(std::slice::from_ref(c), &[done], elem, slot);
-            }
-            Child::Heap(_) => self.release_sibling(c, done, elem, slot),
+    /// result dropped (embedded only when no later element can throw: `throws_after`). A heap
+    /// child's result is dropped, or, pending, it keeps running on the task. The array was never
+    /// built, so nothing handles its rejection: unlike a rejected join's other children
+    /// (`release_sibling`) it is let go of as a promise kept in a variable is, which reports it
+    /// (`pty` is its type if it can reject).
+    fn abandon_child(
+        &mut self,
+        (c, done): (&Child, Local),
+        (elem, slot): (TyId, TyId),
+        pty: Option<TyId>,
+        kind: Elem,
+    ) {
+        let Child::Heap(f) = c else {
+            return self.cancel_children(std::slice::from_ref(c), &[done], elem, slot);
+        };
+        let Some(pty) = pty.filter(|_| kind != Elem::Builtin) else {
+            return self.release_sibling(c, done, elem, slot);
+        };
+        let fp = Operand::Copy(Place::local(*f));
+        let (fin, pend, next) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(Operand::Copy(Place::local(done)), fin, pend);
+        self.switch_to(fin);
+        self.drop_child_result(c, elem, slot);
+        self.goto(next);
+        self.switch_to(pend);
+        if kind == Elem::Call {
+            // Lazy, polled once: a started promise of the task from now on.
+            let drop = self.unclaimed_drop_fn(pty);
+            self.call_rt(Rt::FutStartRejecting, vec![fp.clone(), drop], None);
+        }
+        self.goto(next);
+        self.switch_to(next);
+        self.fut_drop_call(vec![fp]);
+    }
+
+    /// What element `e`'s promise is ([`Elem`]).
+    fn elem_kind(e: &hir::Expr) -> Elem {
+        use hir::Intrinsic as I;
+        match &e.kind {
+            hir::ExprKind::Call { callee, args } => match callee {
+                hir::Callee::Intrinsic(I::PromiseWiden) if !args.is_empty() => {
+                    Self::elem_kind(&args[0])
+                }
+                hir::Callee::Intrinsic(I::Share | I::Spawn | I::SpawnHandled) => Elem::Held,
+                hir::Callee::Intrinsic(_) => Elem::Builtin,
+                _ => Elem::Call,
+            },
+            _ => Elem::Held,
         }
     }
 

@@ -1,0 +1,48 @@
+// An inline `Promise.all` left by a later element's throw, before the array is built: a call of an
+// element before it runs on with nothing to handle it, so its rejection is an unhandled one, which
+// ends the program, as in Node.
+class Failed extends Error {}
+
+async function slow(n: number): Promise<number> {
+  for (let i = 0; i < 5; i++) {
+    await yieldNow();
+  }
+  return n;
+}
+
+async function fails(n: number): Promise<number> {
+  await slow(n);
+  console.log("rejecting", n);
+  if (n > 0) {
+    throw new Failed("left " + n);
+  }
+  return n;
+}
+
+function boom(n: number): number {
+  if (n > 0) {
+    throw new Error("boom " + n);
+  }
+  return n;
+}
+
+async function other(n: number): Promise<number> {
+  if (n > 100) {
+    throw new RangeError("other");
+  }
+  return n;
+}
+
+async function main() {
+  await slow(1);
+  console.log("--");
+
+  try {
+    console.log((await Promise.all([slow(9), fails(8), other(boom(10))])).join(","));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  await slow(11);
+  await slow(12);
+  console.log("not reached");
+}
