@@ -1,0 +1,309 @@
+//! Tests for counters by one: loops no bound is known for, run in the reference interpreter
+//! before and after the pass.
+
+use super::super::tests::call;
+use super::*;
+use crate::testkit::builder::*;
+use crate::testkit::validate::assert_valid;
+use velt_vir::vir::{BlockId, Callee, ExternId, Program};
+
+/// The program's only extern.
+const KEEP: &str = "keep";
+
+/// What the loop of [`program`] does with the counter `c`.
+#[derive(Clone, Copy)]
+struct Shape {
+    start: f64,
+    op: BinOp,
+    by: f64,
+    /// Through a temporary, as lowering emits `c++`.
+    temp: bool,
+}
+
+const UP: Shape = Shape {
+    start: 0.0,
+    op: BinOp::Add,
+    by: 1.0,
+    temp: false,
+};
+
+/// Where the program's counter is and the block its loop steps it in.
+struct Parts {
+    c: Local,
+    body: BlockId,
+    head: BlockId,
+    latch: BlockId,
+    exit: BlockId,
+}
+
+/// `f(n, odd)`: `c = start; for (k = 0; k < n; k++) if (k < odd) c = c op by; return c`, with
+/// integer `k`; `more` adds to it.
+fn program_with(s: Shape, more: impl Fn(&mut FuncBuilder, &Parts)) -> (Program, Local) {
+    let mut pb = ProgramBuilder::new();
+    pb.ext(KEEP, &[Ty::F64], Ty::F64, false);
+    let mut fb = FuncBuilder::export("f", &[Ty::I64, Ty::I64], Ty::F64);
+    let (n, odd) = (fb.param(0), fb.param(1));
+    let (c, t) = (fb.local(Ty::F64), fb.local(Ty::F64));
+    let (k, go, hit) = (fb.local(Ty::I64), fb.local(Ty::Bool), fb.local(Ty::Bool));
+    let (entry, head, body) = (fb.block(), fb.block(), fb.block());
+    let (steps, latch, exit) = (fb.block(), fb.block(), fb.block());
+    fb.assign(entry, c, Rvalue::Use(float(s.start, Ty::F64)));
+    fb.assign(entry, k, Rvalue::Use(super::int(0)));
+    fb.goto(entry, head);
+    fb.assign(head, go, bin(BinOp::Lt, copy_local(k), copy_local(n)));
+    fb.branch(head, go, body, exit);
+    fb.assign(body, hit, bin(BinOp::Lt, copy_local(k), copy_local(odd)));
+    fb.branch(body, hit, steps, latch);
+    let sum = bin(s.op, copy_local(c), float(s.by, Ty::F64));
+    if s.temp {
+        fb.assign(steps, t, sum);
+        fb.assign(steps, c, Rvalue::Use(copy_local(t)));
+    } else {
+        fb.assign(steps, c, sum);
+    }
+    fb.goto(steps, latch);
+    fb.assign(latch, k, bin(BinOp::Add, copy_local(k), super::int(1)));
+    fb.goto(latch, head);
+    let parts = Parts {
+        c,
+        body,
+        head,
+        latch,
+        exit,
+    };
+    more(&mut fb, &parts);
+    fb.ret(exit, copy_local(c));
+    pb.add(fb.finish());
+    (pb.finish(), c)
+}
+
+fn program(s: Shape) -> (Program, Local) {
+    program_with(s, |_, _| {})
+}
+
+/// Runs the pass on `p`'s function: whether `c` became an integer is `replaced`, and the results
+/// must be the same.
+fn check((p, c): (Program, Local), replaced: bool) -> Program {
+    let mut q = p.clone();
+    assert_eq!(run(&mut q.funcs[0]), replaced, "{q}");
+    assert_valid(&q);
+    let set = (q.funcs[0].blocks.iter().flat_map(|b| &b.stmts))
+        .any(|s| matches!(s, Stmt::Assign(d, _) if d.local == c));
+    assert_eq!(!set, replaced, "{q}");
+    for n in [0, 1, 2, 5, 9] {
+        for odd in [0, 3, 100] {
+            assert_eq!(call(&p, &[n, odd]), call(&q, &[n, odd]), "{n} {odd}\n{q}");
+        }
+    }
+    q
+}
+
+#[test]
+fn a_counter_up_is_an_integer() {
+    check(program(UP), true);
+    check(program(Shape { temp: true, ..UP }), true);
+    check(program(Shape { start: -3.0, ..UP }), true);
+}
+
+#[test]
+fn a_counter_down_is_an_integer() {
+    let down = Shape {
+        op: BinOp::Sub,
+        ..UP
+    };
+    check(program(down), true);
+    check(program(Shape { temp: true, ..down }), true);
+    // `c += -1` and, from 3, through 0.
+    check(
+        program(Shape {
+            by: -1.0,
+            start: 3.0,
+            ..UP
+        }),
+        true,
+    );
+}
+
+/// Past 2^53 a double that counts by one stays there.
+#[test]
+fn a_counter_that_reaches_2_53_stays_there() {
+    let near = TWO_53 - 3.0;
+    let (p, c) = program(Shape { start: near, ..UP });
+    assert_eq!(call(&p, &[9, 100]), Ok(TWO_53.to_bits()));
+    assert_eq!(call(&p, &[2, 100]), Ok((TWO_53 - 1.0).to_bits()));
+    check((p, c), true);
+    check(
+        program(Shape {
+            start: TWO_53,
+            ..UP
+        }),
+        true,
+    );
+    let down = Shape {
+        start: -near,
+        op: BinOp::Sub,
+        ..UP
+    };
+    let (p, c) = program(down);
+    assert_eq!(call(&p, &[9, 100]), Ok((-TWO_53).to_bits()));
+    check((p, c), true);
+    // From the other end it counts exactly.
+    check(
+        program(Shape {
+            start: -TWO_53,
+            ..UP
+        }),
+        true,
+    );
+}
+
+#[test]
+fn another_step_or_start_stays_a_double() {
+    for by in [2.0, 0.5, 0.0, f64::NAN] {
+        check(program(Shape { by, ..UP }), false);
+    }
+    for start in [0.5, -0.0, f64::NAN, f64::INFINITY, TWO_53 + 2.0] {
+        check(program(Shape { start, ..UP }), false);
+    }
+    check(
+        program(Shape {
+            op: BinOp::Mul,
+            ..UP
+        }),
+        false,
+    );
+}
+
+#[test]
+fn a_counter_moved_both_ways_stays_a_double() {
+    // Past 2^53 the steps up are lost and the ones down are not.
+    let both = |fb: &mut FuncBuilder, p: &Parts| {
+        let back = bin(BinOp::Sub, copy_local(p.c), float(1.0, Ty::F64));
+        fb.assign(p.body, p.c, back);
+    };
+    check(program_with(UP, both), false);
+}
+
+#[test]
+fn a_counter_set_again_is_an_integer() {
+    let again = |fb: &mut FuncBuilder, p: &Parts| {
+        fb.assign(p.body, p.c, Rvalue::Use(float(7.0, Ty::F64)));
+    };
+    check(program_with(UP, again), true);
+}
+
+#[test]
+fn a_counter_set_to_another_value_stays_a_double() {
+    let other = |fb: &mut FuncBuilder, p: &Parts| {
+        fb.assign(p.body, p.c, Rvalue::Cast(copy_local(Local(0)), Ty::F64));
+    };
+    check(program_with(UP, other), false);
+}
+
+/// A read in the loop would convert and clamp on every iteration.
+#[test]
+fn a_counter_read_in_its_loop_stays_a_double() {
+    let reads = |fb: &mut FuncBuilder, p: &Parts| {
+        let x = fb.local(Ty::F64);
+        fb.assign(
+            p.body,
+            x,
+            bin(BinOp::Mul, copy_local(p.c), float(2.0, Ty::F64)),
+        );
+    };
+    check(program_with(UP, reads), false);
+}
+
+/// The same for a call's argument.
+#[test]
+fn a_counter_passed_to_a_call_in_its_loop_stays_a_double() {
+    let calls = |fb: &mut FuncBuilder, p: &Parts| {
+        let (x, after) = (fb.local(Ty::F64), fb.block());
+        let keep = Callee::Extern(ExternId(0));
+        let args = vec![copy_local(p.c)];
+        let next = fb.call(after, keep, args, Some(x));
+        fb.goto(next, p.head);
+        fb.goto(p.latch, after);
+    };
+    check(program_with(UP, calls), false);
+}
+
+/// `x = c++`: the temporary of the step is read by another statement too.
+#[test]
+fn a_counter_whose_sum_is_read_stays_a_double() {
+    let reads = |fb: &mut FuncBuilder, p: &Parts| {
+        let (t, x) = (fb.local(Ty::F64), fb.local(Ty::F64));
+        let sum = bin(BinOp::Add, copy_local(p.c), float(1.0, Ty::F64));
+        fb.assign(p.body, t, sum);
+        fb.assign(p.body, p.c, Rvalue::Use(copy_local(t)));
+        fb.assign(p.body, x, Rvalue::Use(copy_local(t)));
+    };
+    check(program_with(UP, reads), false);
+}
+
+/// `t = c + 1; c = 0; c = t`: the sum is of the counter before.
+#[test]
+fn a_counter_set_between_a_sum_and_its_copy_stays_a_double() {
+    let sets = |fb: &mut FuncBuilder, p: &Parts| {
+        let t = fb.local(Ty::F64);
+        let sum = bin(BinOp::Add, copy_local(p.c), float(1.0, Ty::F64));
+        fb.assign(p.body, t, sum);
+        fb.assign(p.body, p.c, Rvalue::Use(float(0.0, Ty::F64)));
+        fb.assign(p.body, p.c, Rvalue::Use(copy_local(t)));
+    };
+    check(program_with(UP, sets), false);
+}
+
+/// Several reads after the loop, in statements and in the return.
+#[test]
+fn reads_after_the_loop_are_converted() {
+    let reads = |fb: &mut FuncBuilder, p: &Parts| {
+        let x = fb.local(Ty::F64);
+        let twice = bin(BinOp::Add, copy_local(p.c), copy_local(p.c));
+        fb.assign(p.exit, x, twice);
+        fb.assign(p.exit, x, bin(BinOp::Add, copy_local(x), copy_local(p.c)));
+    };
+    check(program_with(UP, reads), true);
+    check(
+        program_with(
+            Shape {
+                start: TWO_53 - 1.0,
+                ..UP
+            },
+            reads,
+        ),
+        true,
+    );
+}
+
+/// Two counters in one loop: each is replaced, whatever the first did to the statements.
+#[test]
+fn two_counters_are_integers() {
+    let second = |fb: &mut FuncBuilder, p: &Parts| {
+        let (t, d) = (fb.local(Ty::F64), fb.local(Ty::F64));
+        fb.assign(BlockId(0), d, Rvalue::Use(float(10.0, Ty::F64)));
+        let sum = bin(BinOp::Add, copy_local(d), float(1.0, Ty::F64));
+        fb.assign(p.body, t, sum);
+        fb.assign(p.body, d, Rvalue::Use(copy_local(t)));
+        fb.assign(p.exit, d, bin(BinOp::Add, copy_local(d), copy_local(p.c)));
+    };
+    // `d` is also set from the sum after the loop, so only `c` is one.
+    check(program_with(UP, second), true);
+    let apart = |fb: &mut FuncBuilder, p: &Parts| {
+        let (t, d, x) = (fb.local(Ty::F64), fb.local(Ty::F64), fb.local(Ty::F64));
+        fb.assign(BlockId(0), d, Rvalue::Use(float(10.0, Ty::F64)));
+        let sum = bin(BinOp::Add, copy_local(d), float(1.0, Ty::F64));
+        fb.assign(p.body, t, sum);
+        fb.assign(p.body, d, Rvalue::Use(copy_local(t)));
+        fb.assign(p.exit, x, bin(BinOp::Add, copy_local(d), copy_local(p.c)));
+    };
+    let q = check(program_with(Shape { temp: true, ..UP }, apart), true);
+    let doubles = |s: &Stmt| matches!(s, Stmt::Assign(_, rv) if by_any_one(rv));
+    let left = (q.funcs[0].blocks[..5].iter().flat_map(|b| &b.stmts)).any(doubles);
+    assert!(!left, "{q}");
+}
+
+/// Whether `rv` adds a double 1.
+fn by_any_one(rv: &Rvalue) -> bool {
+    matches!(rv, Rvalue::Binary(BinOp::Add, _, Operand::Const(Const::Float(x), _)) if *x == 1.0)
+}
