@@ -15,7 +15,11 @@ pub enum Which {
 
 impl Which {
     fn takes(self, fix: &Fix) -> bool {
-        self == Which::Review || fix.applicability == Applicability::Safe
+        match fix.applicability {
+            Applicability::Safe => true,
+            Applicability::Review => self == Which::Review,
+            Applicability::Manual => false,
+        }
     }
 }
 
@@ -96,5 +100,19 @@ mod tests {
         let (edits, picked) = pick(&diags, Which::Review);
         assert_eq!(picked, [0, 2, 3]);
         assert_eq!(apply("a = b; c d", &edits[&FileId(0)]), "A = B; c C");
+    }
+
+    #[test]
+    fn no_mode_picks_a_manual_fix() {
+        let d = |f: Fix| Diagnostic::warning("w", Span::new(FileId(0), 0, 0)).with_fix(f);
+        let diags = [
+            d(fix(0, 1, "A", Applicability::Manual)),
+            d(fix(9, 10, "C", Applicability::Safe)),
+        ];
+        for which in [Which::Safe, Which::Review] {
+            let (edits, picked) = pick(&diags, which);
+            assert_eq!(picked, [1], "{which:?}");
+            assert_eq!(apply("a = b; c d", &edits[&FileId(0)]), "a = b; c C");
+        }
     }
 }
