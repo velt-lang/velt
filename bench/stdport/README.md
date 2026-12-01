@@ -70,6 +70,17 @@ runtime's `velt_rt_str_cmp`. Linux x86_64, release, cachegrind, 2026-11-30, the 
 runtime of each side: 772.2M instructions before, 659.6M after (−14.6%).
 `bench/sort` 632.3M → 627.2M. The Rust port executes 769.7M.
 
+`string_join`: 200,000 joins of three short words (an inline result), 20,000 of a hundred numbers
+(a buffer of ASCII), 20,000 of thirty pieces that are not all ASCII, and 2M booleans written in
+templates and with `String`. The join is Velt code (`joinAt`, `std/lang/string/join.velt`), a
+boolean's text `boolText` (`std/lang/hooks/string.velt`); they were the runtime's
+`velt_rt_str_join` and `velt_rt_str_from_bool`. Linux x86_64, release, cachegrind, 2026-12-01, the
+compiler, std and runtime of each side (`s3a_rows.sh`): 614.4M instructions before, 489.8M after
+(−20.3%); by part, short joins 120.6M → 105.1M, the numbers 183.6M → 107.0M, the wider text
+61.5M → 70.7M (the builder counts its units at the commit), the booleans 249.0M → 165.0M.
+`bench/strings` −3.4%, `bench/typical/wordcount` −3.3%. A debug build: −9.8% with the prebuilt
+objects filled, +137.6% with none (the join compiled by Cranelift).
+
 ## Integers and random numbers
 
 - `limb_mul` (64-bit limb arithmetic on `Math.umulh`, against `u128` in Rust): 976M instructions
