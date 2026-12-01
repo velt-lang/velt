@@ -169,13 +169,13 @@ function boundarySlow(g: usize): void {
  */
 @noInline
 export function beforeRun(): void {
-  tryDecide(t.main());
+  tryDecide(t.main(), t.here());
 }
 
-/** Tries the decision (`drained`) under the list's lock. */
-function tryDecide(g: usize): void {
+/** Tries the decision (`drained`) under the list's lock (`self`: the worker about to run, or 0). */
+function tryDecide(g: usize, self: usize = 0): void {
   const k = lock(g);
-  const upTo = ta.drained(g, m.ld(g + t.E_HR_HEAD) !== 0);
+  const upTo = ta.drained(g, m.ld(g + t.E_HR_HEAD) !== 0, self);
   unlock(g, k);
   decide(g, upTo);
 }

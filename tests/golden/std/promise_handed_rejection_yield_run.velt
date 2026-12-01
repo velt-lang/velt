@@ -4,6 +4,8 @@
 // is listed. That worker can't acknowledge the flip until its 1000 ms poll ends, but a run of a
 // task a yield queued is a later turn and it holds nothing queued, so it counts at once
 // (sched_turn_work.velt `inLaterTurn`), and the report comes before that poll ends, as in Node.
+import { workerCount } from "velt/task";
+
 class Boom extends Error {}
 
 function never(): Promise<number> {
@@ -42,7 +44,9 @@ async function main(): Promise<void> {
     open = res;
   });
   const go = Promise.withResolvers<void>();
-  const c = spawn(nextTurn(gate));
+  // Off worker 0 when there is another: a report decided on another worker hands its exit to
+  // worker 0 (sched_exit.velt `handToMain`), which must not be in the next turn's long poll then.
+  const c = spawn(nextTurn(gate), { worker: workerCount() > 1 ? 1 : 0 });
   void spawn(holder(rejectsSoon(open, go.promise)));
   // The two tasks start (as Node runs them at once) before the rejection's turn, so nothing of
   // theirs is queued behind the next turn's long poll when the rejection is listed.

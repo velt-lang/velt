@@ -577,4 +577,26 @@ describe("velt/lang/hooks the turn's work", () => {
     restore(s);
     free([src], [fresh, old, k]);
   });
+
+  it("lets the worker about to start a later turn's run decide before it", () => {
+    const s = save();
+    const w = worker();
+    const ex = executor([w]);
+    m.st(ex + t.E_HR_SEQ, 5);
+    ta.flip(ex);
+    const g = tw.gate();
+    // A flip after its acknowledgement; its coming run is a later turn's, stored before its
+    // `E_CURRENT`, and it holds nothing queued.
+    m.st(w + t.E_TURN, tw.FRESH_RUN);
+    expect(ta.looked(ex, g)).toBe(false);
+    expect(ta.looked(ex, g, w)).toBe(true);
+    // With something queued it holds old work still.
+    m.st(w + t.E_NEXT, task());
+    expect(ta.looked(ex, g, w)).toBe(false);
+    m.release(m.ld(w + t.E_NEXT), TASK);
+    m.st(w + t.E_NEXT, 0);
+    restore(s);
+    free([w], []);
+    m.release(ex, t.E_SIZE + 8);
+  });
 });
