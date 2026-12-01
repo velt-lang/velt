@@ -482,11 +482,11 @@ impl FnLower<'_, '_> {
         Some(super::unit())
     }
 
-    /// `velt_rt_strbuf_push_byte(buf, b)` in std code (the JSON writer's quotes and signs, the
-    /// inspect hooks' digits): an ASCII byte stored after the text of a plain heap builder with
+    /// `velt_rt_strbuf_push_byte(buf, b)` in std code with a constant ASCII byte (the JSON writer's
+    /// quotes, signs and points): the byte stored after the text of a plain heap builder with
     /// room, and its length raised by one byte and one unit, without a call
     /// ([`Self::push_ascii_inline`] says why the bytes after a builder's text are its own); any
-    /// other builder, and a byte that is not ASCII, calls the runtime. std passes this extern
+    /// other builder, and any other byte, calls the runtime. std passes this extern
     /// only builders. `None`: not such a call.
     fn strbuf_push_byte_inline(
         &mut self,
@@ -508,18 +508,16 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return Some(super::unit());
         }
-        let byte = self.copy_to_temp(byte, Ty::U8);
-        let byte = Operand::Copy(Place::local(byte));
         let call = |lw: &mut Self, b: &Operand, byte: &Operand| {
             lw.call_rt(Rt::StrbufPushByte, vec![b.clone(), byte.clone()], None)
         };
-        let ascii = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(BinOp::Lt, byte.clone(), cint(0x80, Ty::U8)),
-        );
-        let (fits, other, done) = (self.new_block(), self.new_block(), self.new_block());
-        self.branch(ascii, fits, other);
-        self.switch_to(fits);
+        // Only a constant ASCII byte (the writers' punctuation): a byte known only at run time is
+        // cold code (the start-up CPU check's names, the inspect hooks' digits), which the call
+        // keeps small.
+        if !matches!(byte, Operand::Const(Const::Int(v), _) if (0..0x80).contains(&v)) {
+            call(self, &b, &byte);
+            return Some(super::unit());
+        }
         let (b2, byte2, byte3) = (b.clone(), byte.clone(), byte.clone());
         self.push_ascii_inline(
             &b,
@@ -533,11 +531,6 @@ impl FnLower<'_, '_> {
             },
             |lw| call(lw, &b2, &byte3),
         );
-        self.goto(done);
-        self.switch_to(other);
-        call(self, &b, &byte);
-        self.goto(done);
-        self.switch_to(done);
         Some(super::unit())
     }
 

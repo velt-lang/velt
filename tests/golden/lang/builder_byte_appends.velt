@@ -1,7 +1,7 @@
 // check: no leaks
 // One-byte appends of std's writers stored in place (#2196 P1): JSON.stringify's quotes, signs,
-// points and zeros, and console.log's digits, into builders that start inline, grow, and fill
-// up to their last byte of room.
+// points and zeros into builders that start inline, grow, and fill up to their last byte of room,
+// and console.log's digits (a byte known only at run time, which keeps the call).
 const words: string[] = [];
 for (let i = 0; i < 300; i++) {
   words.push(i % 3 == 0 ? `w"${i}"` : i % 3 == 1 ? `ünï ${i}` : "");
