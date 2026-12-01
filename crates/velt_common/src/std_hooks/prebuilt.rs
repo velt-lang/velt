@@ -120,6 +120,16 @@ const PRIVATE: &[(&str, &[&str])] = &[
     ),
     // The command-line arguments, read once and kept (#2196): `argList` reaches them by role.
     ("lang_hooks_process_argv", &["std/lang/hooks/process_argv"]),
+    // A `Mutex`'s waiting: the parked threads' table, and on Windows the constant words a sleep
+    // compares with.
+    (
+        "lang_hooks_mutex_slow",
+        &[
+            "std/lang/hooks/mutex_slow",
+            "std/lang/hooks/park_table",
+            "std/lang/hooks/word_wait_win32",
+        ],
+    ),
 ];
 
 /// Per prebuilt module (its table entry): the std modules whose thread-local values its object
@@ -128,6 +138,8 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     // `charCodeAt`'s translation (#2816): the per-thread cache of the last translations, an entry
     // valid under `STR_EPOCH` alone (rt_abi.md "Breadcrumbs").
     ("lang_string_positions", &["std/lang/string/positions"]),
+    // A `Mutex`'s waiting reads the clock on Linux: the thread's buffer for it.
+    ("lang_hooks_mutex_slow", &["std/lang/hooks/clock_linux"]),
 ];
 
 /// The modules whose thread-local values the object of prebuilt module `module_entry` uses as the
