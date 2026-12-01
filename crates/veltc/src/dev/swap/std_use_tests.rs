@@ -8,9 +8,8 @@
 
 use std::path::Path;
 
-use velt_rt_host::dev::handover::reload::Reloaded;
-
 use crate::dev::edits::Snapshot;
+use crate::dev::handover::reload::Reloaded;
 use crate::driver::{self, BuildOptions, Session};
 
 /// Build and load `before` as `velt dev` does, then reload `after`, cold and warm: neither fails.

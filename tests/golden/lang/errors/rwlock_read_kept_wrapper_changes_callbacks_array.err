@@ -1,0 +1,7 @@
+rwlock_read_kept_wrapper_changes_callbacks_array.velt:29:15: error: this gives the caller's containers a closure that calls `take`, which the `read` callback made and still calls afterwards, and `take` changes `mine`
+rwlock_read_kept_wrapper_changes_callbacks_array.velt:39:15: error: this gives the caller's containers a closure that calls `take`, which the `read` callback made and still calls afterwards, and `take` changes `mine`
+rwlock_read_kept_wrapper_changes_callbacks_array.velt:48:15: error: this gives the caller's containers a closure that calls `take`, which the `read` callback made and still calls afterwards, and `take` changes `mine`
+rwlock_read_kept_wrapper_changes_callbacks_array.velt:57:15: error: this gives the caller's containers a closure that calls `take`, which the `read` callback made and still calls afterwards, and `take` changes `mine`
+rwlock_read_kept_wrapper_changes_callbacks_array.velt:74:15: error: this gives the caller's containers a closure that calls `take`, which the `read` callback made and still calls afterwards, and `take` changes `mine`
+rwlock_read_kept_wrapper_changes_callbacks_array.velt:83:15: error: this gives the caller's containers a closure that calls `take`, which the `read` callback made and still calls afterwards, and `take` changes `mine`
+rwlock_read_kept_wrapper_changes_callbacks_array.velt:101:15: error: this gives the caller's containers a closure that calls `take`, which the `read` callback made and still calls afterwards, and `take` changes `mine`
