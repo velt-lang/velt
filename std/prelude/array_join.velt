@@ -16,8 +16,9 @@ extend Array<string> {
     if (n < 2) {
       return n == 0 ? "" : this[0];
     }
-    // The elements are read in place by their address (std/lang/string/join.velt), as long as
-    // `this` is borrowed here: an array does not cross into the hook's prebuilt object.
+    // An array does not cross into the hook's prebuilt object: its elements are read in place
+    // by their address (std/lang/string/join.velt).
+    // SAFETY: only read, while `this` is borrowed here, so alive and unchanged.
     const parts = unsafe { arrayReadAddress(this) };
     return hookCall("string_join", parts, n, sep);
   }
