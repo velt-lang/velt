@@ -10,8 +10,8 @@
 // reader sees the state.
 //
 // The record holds what a reader needs on every read and what read mode keeps (read_mode.velt),
-// found through one thread-local. Each record is in a block of its own, on the block's third
-// cache line, which writers never read: a thread that ends gives its block back with its
+// found through one thread-local. Each record is in a block of its own, on the block's third and
+// fourth cache lines, which writers never read: a thread that ends gives its block back with its
 // record (`release`) for the next thread to claim, which zeroes the record. Blocks come from
 // the C library and are never freed, as writers scan them.
 
@@ -34,7 +34,7 @@ const SLOTS: usize = 17;
 const K_USED: usize = 136;
 const K_NEXT: usize = 144;
 const K_RECORD: usize = 256;
-const BLOCK: usize = 384;
+const BLOCK: usize = 512;
 
 /** A record: its block, then read mode's and the readers'. */
 const R_BLOCK: usize = 0;
@@ -46,9 +46,14 @@ export const R_HOLDS: usize = 16;
 export const R_REVOKED: usize = 24;
 /** Outermost reads this thread made holding a lock (every 1024th looks at the bias). */
 export const R_TOOK: usize = 32;
-/** Read mode's (read_mode.velt): from here to `RECORD`. */
+/** Read mode's (read_mode.velt): from here to `R_DROPS`. */
 export const R_MODE: usize = 40;
-const RECORD: usize = 128;
+/** How deep read mode's drops nest (read_mode.velt `dropWith`): its scratch words in use. */
+export const R_DROPS: usize = 128;
+/** `R_SCRATCH_WORDS` words for those drops, one per depth. */
+export const R_SCRATCH: usize = 136;
+export const R_SCRATCH_WORDS: usize = 8;
+const RECORD: usize = 256;
 
 /** In `R_DEPTH`: objects wait for this thread's reads to end; its outermost unlock frees them. */
 export const FREES_WAIT: u32 = 2147483648;
