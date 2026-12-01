@@ -52,7 +52,7 @@ const STR_SIZE: usize = 24;
 /** The longest string (rt_abi.md "Strings"): a longer join is the builder's fatal error. */
 const MAX_LEN: u64 = 0x7fffffff;
 
-/** A length past `MAX_LEN`, where the separators alone pass it. */
+/** A length past `MAX_LEN`, where the separators alone pass it: refused. */
 const TOO_LONG: u64 = MAX_LEN + 1;
 
 /** The most bytes an ASCII inline string holds (rt_abi.md "Strings"). */
@@ -173,9 +173,9 @@ export function joinAt(parts: usize, count: usize, sep: string): string {
   // Pass 1: the byte length, in 64 bits, whether all of it is ASCII, and whether it holds no
   // lone surrogate. Fewer than 2^32 pieces of under 2^31 bytes each sum to below 2^63, and the
   // separators' product is checked: no sum wraps. More pieces (an array of 96 GiB) are appended
-  // one by one, which is right for any join.
+  // one by one, which is right for any join, the builder's append stopping one too long.
   if (count > 0xffffffff) {
-    return pushed(parts, count, sep, TOO_LONG);
+    return pushed(parts, count, sep, 0);
   }
   const sepLen = strByteLen(sep);
   const gaps = (count - 1) as u64;
@@ -192,7 +192,12 @@ export function joinAt(parts: usize, count: usize, sep: string): string {
     }
     i += 1;
   }
-  if (!wellFormed || total > MAX_LEN || (!ascii && total <= INLINE_MAX)) {
+  if (total > MAX_LEN) {
+    // Refused before anything is allocated: a buffer up to the limit would not fit in a 32-bit
+    // target's memory.
+    panic("string too long");
+  }
+  if (!wellFormed || (!ascii && total <= INLINE_MAX)) {
     return pushed(parts, count, sep, total);
   }
   if (total <= INLINE_MAX) {
@@ -338,16 +343,13 @@ function shortAscii(parts: usize, count: usize, sep: string): string {
 }
 
 /**
- * The join appended piece by piece to a builder of `total` bytes (out of line: text with a lone
- * surrogate, short text that is not ASCII, or a join too long for a string). A join past the
- * longest string starts with no room, and the builder's append stops it at that length with the
- * runtime's fatal error, nothing allocated up front for it.
+ * The join appended piece by piece to a builder with room for `total` bytes (out of line: text
+ * with a lone surrogate, or short text that is not ASCII).
  */
 @noInline
 function pushed(parts: usize, count: usize, sep: string, total: u64): string {
   let buf = "";
-  const cap: u64 = total > MAX_LEN ? 0 : total;
-  velt_rt_strbuf_new(cap, buf);
+  velt_rt_strbuf_new(total, buf);
   let i: usize = 0;
   while (i < count) {
     if (i > 0) {
