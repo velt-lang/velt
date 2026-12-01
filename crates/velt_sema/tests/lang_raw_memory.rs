@@ -183,8 +183,13 @@ fn the_address_of_an_array_s_bytes_is_of_numbers_and_needs_unsafe() {
            console.log(at(xs) != 0);
          }",
     );
+    // Strings too, whose values are only read in place (std/lang/string/join.velt); nothing else
+    // that owns something.
+    std_ok(
+        "function main() { const xs: string[] = [\"a\"]; unsafe { console.log(arrayReadAddress(xs) != 0); } }",
+    );
     let e = std_err(
-        "function main() { const xs: string[] = []; unsafe { console.log(arrayReadAddress(xs)); } }",
+        "function main() { const xs: string[][] = []; unsafe { console.log(arrayReadAddress(xs)); } }",
     );
     assert!(
         e.contains("`arrayReadAddress` gives the address of the bytes of an array of numbers"),

@@ -36,7 +36,7 @@ macro_rules! with_string_hooks {
             /// `String(b)`, `${b}`, `b.toString()` and `"a" + b` of a boolean: the literal `"true"`
             /// or `"false"` (static, nothing allocated), which lowering calls (`stringify.rs`).
             bool_text => lang_hooks_string, "boolText", sig((bool) -> string), lowered,
-                replaces("velt_rt_str_from_bool"), bench("string_methods");
+                replaces("velt_rt_str_from_bool"), bench("string_join");
 
             // velt/lang/string/trim and fill: the methods that return part of a string or build one
             // (#2198), called by role as the searches are.
@@ -53,7 +53,7 @@ macro_rules! with_string_hooks {
             /// strings, which the prelude's `join` passes by their address: an array does not
             /// cross into a prebuilt object), at least two.
             string_join => lang_string_join, "joinAt", sig((usize, usize, &string) -> string),
-                replaces("velt_rt_str_join"), bench("string_methods"), prebuilt;
+                replaces("velt_rt_str_join"), bench("string_join"), prebuilt;
             /// `s.split(sep, limit)` with a string separator; `limit` after JavaScript's `ToUint32`.
             string_split => lang_string_split, "split", sig((&string, &string, u32) -> [string]),
                 replaces("velt_rt_str_split"), bench("string_methods");
