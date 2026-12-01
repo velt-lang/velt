@@ -659,7 +659,7 @@ impl LoopFacts {
             }
         }
         // Only a loop that writes nothing but elements is worth the walk.
-        let counted = quiet && counters::counted(aggs, func, lp);
+        let counted = quiet && counters::counted(aggs, func, usage, lp);
         LoopFacts {
             quiet,
             counted,
