@@ -78,6 +78,9 @@ impl Analysis<'_> {
     /// `j + 1` of any: every statement writes a local of its own (no memory, so reads of memory
     /// see what they saw before), and a statement reads another's local only when that one is
     /// earlier in its own group.
+    ///
+    /// Writing memory or a taken local, and a second write of a local, are each refused by
+    /// another rule too (the single writer, `classify`, `legal`), so no program needs them alone.
     fn reorderable(&self, stmts: &[Stmt], k: usize) -> bool {
         let mut writer: HashMap<Local, usize> = HashMap::new();
         for (s, stmt) in stmts.iter().enumerate() {
