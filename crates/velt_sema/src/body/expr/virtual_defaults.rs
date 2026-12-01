@@ -261,15 +261,10 @@ fn fill_body(cx: &mut Ctx, def: DefId, m: DefId, positions: &[usize], trailing: 
     let names = f.generics.names.clone();
     let params = f.params.clone();
     let mut ret = crate::body::returns::ret_of(cx, m, span);
-    // An async method's call gives `Promise<T, E>` with what it is known to reject with
-    // (`FnCx::async_call_ret`); so does the entry, which returns it.
+    // An async method's call gives `Promise<T, E>` with what it is known to reject with; so
+    // does the entry, which returns it.
     if cx.fn_info(m).is_async {
-        if let Some(v) = cx.ty.promise_payload(ret) {
-            let at = cx.fn_info(m).name_span;
-            if let Some(e) = crate::body::returns::throws_now(cx, m, &[], at) {
-                ret = cx.ty.promise_rejecting(v, e);
-            }
-        }
+        ret = crate::body::returns::async_call_ret(cx, m, ret);
     }
     cx.fn_info_mut(def).ret = ret;
     // The entry returns what its slot's methods return: nothing when they hand back their

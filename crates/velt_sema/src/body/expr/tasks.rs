@@ -421,14 +421,7 @@ impl FnCx<'_, '_> {
     /// The result type of calling async function `d` (declared `Promise<T>`): `Promise<T, E>`
     /// with what `d` is known to throw now (in `d`'s generic context).
     pub(crate) fn async_call_ret(&mut self, d: DefId, ret: TyId) -> TyId {
-        let Some(v) = self.cx.ty.promise_payload(ret) else {
-            return ret;
-        };
-        let at = self.cx.fn_info(d).name_span;
-        match crate::body::returns::throws_now(self.cx, d, &[], at) {
-            Some(e) => self.cx.ty.promise_rejecting(v, e),
-            None => ret,
-        }
+        crate::body::returns::async_call_ret(self.cx, d, ret)
     }
 
     /// Places passed to the owned params of async function `def` (`args` in param order): see
