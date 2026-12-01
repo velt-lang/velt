@@ -606,6 +606,7 @@ enums! {
         237 => ContextLeave,
         239 => FieldUnset,
         240 => ArrayZeroed,
+        241 => FieldLeftUnset,
     }
 }
 
