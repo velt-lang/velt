@@ -37,6 +37,7 @@ import {
   slotTake,
 } from "velt/lang/intrinsics";
 import * as m from "velt/lang/hooks/sched_mem";
+import { here, wakeAsInput } from "velt/lang/hooks/sched_task";
 import { publishOutput } from "#sync-output";
 
 const EMPTY: u32 = 0;
@@ -48,9 +49,11 @@ const ENDED: u32 = 5;
 const RETURNED: u32 = 6;
 const FILLING: u32 = 7;
 
-// The waker word's bits: a poll is storing its waker; a giver is taking it to wake it.
+// The waker word's bits: a poll is storing its waker; a giver is taking it to wake it; that giver
+// is off the workers (`wakeFrom`).
 const REGISTERING: u32 = 1;
 const WAKING: u32 = 2;
+const OFF_WORKER: u32 = 4;
 
 const B_REFS: usize = 0;
 const B_STATE: usize = 8;
@@ -284,9 +287,11 @@ function release(b: usize): void {
 
 /** Stores waker `w` (a poll's) as the one a give wakes; wakes it at once if a give is waking. */
 function register(b: usize, w: usize): void {
-  if (m.cas32(b + B_WAKE, 0, REGISTERING) !== 0) {
-    // A giver is waking the stored waker: this poll's runs again too.
-    m.wakeByRef(w);
+  const was = m.cas32(b + B_WAKE, 0, REGISTERING);
+  if (was !== 0) {
+    // A giver is waking the stored waker: this poll's runs again too, as the giver's wake would
+    // (`wakeFrom`).
+    wakeFrom(w, false, was);
     return;
   }
   const old = m.ld(b + B_WAKER);
@@ -296,21 +301,40 @@ function register(b: usize, w: usize): void {
       m.wakerDrop(old);
     }
   }
-  if (m.cas32(b + B_WAKE, REGISTERING, 0) !== REGISTERING) {
-    // A giver came while this poll stored it: the wake is this poll's to do.
+  const came = m.cas32(b + B_WAKE, REGISTERING, 0);
+  if (came !== REGISTERING) {
+    // A giver came while this poll stored it: the wake is this poll's to do (`wakeFrom`).
     const k = m.swap(b + B_WAKER, 0);
     m.store32(b + B_WAKE, 0);
     if (k !== 0) {
-      m.wakeOwned(k);
+      wakeFrom(k, true, came);
     }
+  }
+}
+
+/**
+ * A poll wakes waker `w` (`owned`: giving its reference) for a giver whose waker word was `word`.
+ * A giver off the workers (a blocking pool's thread, an OS wait's) brings an I/O event, so the
+ * wake is input there, as the giver's own would have been; a task's give marks as a task's wake
+ * does (std/lang/hooks/sched_turn_work.velt `woken`, #4147).
+ */
+function wakeFrom(w: usize, owned: bool, word: u32): void {
+  if ((word & OFF_WORKER) !== 0) {
+    wakeAsInput(w, owned);
+  } else if (owned) {
+    m.wakeOwned(w);
+  } else {
+    m.wakeByRef(w);
   }
 }
 
 /** Wakes the waiter of block `b`, giving its waker's count back (a registering poll does it). */
 function wakeWaiter(b: usize): void {
-  if (m.or32(b + B_WAKE, WAKING) === 0) {
+  // Off the workers, said to a registering poll that does the wake (`wakeFrom`).
+  const off = here() === 0 ? OFF_WORKER : 0;
+  if (m.or32(b + B_WAKE, WAKING | off) === 0) {
     const k = m.swap(b + B_WAKER, 0);
-    m.and32(b + B_WAKE, ~WAKING);
+    m.and32(b + B_WAKE, ~(WAKING | OFF_WORKER));
     if (k !== 0) {
       m.wakeOwned(k);
     }
@@ -379,9 +403,10 @@ function parkPoll(f: usize, cx: usize): u32 {
   }
   // Given, ended, taken, left or returned: nothing more to wait for.
   if (m.ld(f + F_DONE) === F_FIRST) {
-    // Already so at the first poll of a deferring park: the next poll ends it, after a wake.
+    // Already so at the first poll of a deferring park: the next poll ends it, after a wake, as
+    // input (an I/O event: the run it brings is a new turn's, not the poll's turn's, #4147).
     m.st(f + F_DONE, F_WAITING);
-    m.wakeByRef(w);
+    wakeAsInput(w, false);
     return 0;
   }
   m.st(f + F_DONE, F_ENDED);

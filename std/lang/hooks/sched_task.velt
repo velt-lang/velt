@@ -618,6 +618,27 @@ export function here(): usize {
   return WORKER.get() as usize;
 }
 
+/**
+ * Wakes waker `w` (`owned`: giving its reference) as input (`D_INPUT`), as a reactor turn's wakes
+ * are: a blocking pool's result, found by a poll on this thread (std/sync/hand_off.velt), is an
+ * I/O event, so the run it brings is a new turn's (sched_turn_work.velt `woken`), as in Node.
+ */
+export function wakeAsInput(w: usize, owned: bool): void {
+  const e = here();
+  const d = e !== 0 ? m.ld32(e + E_DISPATCH) : 0;
+  if (e !== 0) {
+    m.st32(e + E_DISPATCH, D_INPUT);
+  }
+  if (owned) {
+    m.wakeOwned(w);
+  } else {
+    m.wakeByRef(w);
+  }
+  if (e !== 0) {
+    m.st32(e + E_DISPATCH, d);
+  }
+}
+
 /** Worker `i`'s block. */
 export function worker(i: usize): usize {
   const g = main();
