@@ -212,13 +212,12 @@ pub(super) fn declared_lowered(cx: &mut Ctx, h: &velt_common::std_hooks::Hook) -
 /// live code loaded since (async code loads std/lang/string/positions, `charCodeAt`'s): lowering
 /// calls a loaded hook's own function (`velt_vir` `hook_calls.rs`), so each is marked live and
 /// checked, as it would have been had its module been loaded first (#4215). Whether any was.
+/// One live only once the passes have run is a late definition, as any (`check_found`).
 pub(super) fn check_loaded_declared(cx: &mut Ctx) -> bool {
     let mut marked = false;
     let mut still = vec![];
     for index in std::mem::take(&mut cx.lazy.stubs.lowered_declared) {
         match cx.std_def(&HOOKS[index].qualified()) {
-            // Loaded by what the passes after the check made: the next round has it.
-            Some(Item::Def(_)) if cx.lazy.live.finishing => cx.lazy.live.late.hooks.push(index),
             Some(Item::Def(d)) => marked |= super::live::mark(cx, d),
             _ => still.push(index),
         }
