@@ -1,0 +1,32 @@
+// A method the constructor calls reads a field it hasn't assigned yet through a method the
+// field's class inherits, with no override, called directly on the upcast receiver (#4082): the
+// stop names the member, as Node does.
+class Base {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+  len(): number {
+    return this.v;
+  }
+}
+
+class Box extends Base {
+  constructor(v: number) {
+    super(v);
+  }
+}
+
+class C {
+  box: Box;
+  constructor() {
+    this.show();
+    this.box = new Box(1);
+  }
+  show(): void {
+    console.log(this.box.len());
+  }
+}
+
+console.log("start");
+new C();

@@ -180,6 +180,15 @@ pub struct Program {
     /// field by field. A fact of the whole program, kept out of the definitions so a definition's
     /// checked form doesn't depend on what else the program does (#2943).
     pub assigned_objects: HashSet<DefId>,
+    /// The class fields (class, field index) that may hold nothing when read: a constructor
+    /// lets `this` escape (a closure made, a method called on it, `this` handed on) before it
+    /// assigns them, or it is a base constructor that does so while a subclass's fields are
+    /// unassigned (velt_sema `ctor_reads`). Only fields of a class instance, `Map`, function or
+    /// type parameter. Lowering tests the slot at every read of such a field, a destructuring
+    /// too, and stops with a `TypeError` where it holds nothing (a type parameter only where it
+    /// is one of those types); stores aren't tested. Every subclass's entry is listed too. A
+    /// fact of the whole program, as `assigned_objects` is. Additive.
+    pub unset_fields: HashSet<(DefId, u32)>,
     /// The object types (`Def::Adt`) whose values may be frozen at run time (#2623): a type
     /// `Object.freeze` is given a value of that the program writes, or whose values reach
     /// `Object.isFrozen`, and the types sharing its storage (`same_layout`). Each is a counted
@@ -196,6 +205,10 @@ pub struct Program {
     /// on it (velt_vir glue/many.rs). A fact of the whole program (it follows the program's
     /// fields), kept out of the definitions (#2943).
     pub changes_held: HashSet<DefId>,
+    /// The classes and interfaces whose values a value crossing to another task, a lock or a
+    /// copy may hold (`crate::weak_threads`): a `weak` field in one of them would not check. For
+    /// the `perf/cycle-capable` lint's fix (velt_vir `CycleEdge::Field`); nothing lowers by it.
+    pub weak_crossed: HashSet<DefId>,
     /// The library functions (std's, a package's) whose checked bodies sema writes for this
     /// program: a dispatch over the program's classes (`String(x)`, `x + ""`, `x.constructor`,
     /// `Object.prototype.toString` of an `any`; velt_sema `dynamic_class_match_where`). They are

@@ -50,7 +50,7 @@ pub fn set_probe_memo(memo: &'static dyn CodeCache) {
     let _ = PROBE_MEMO.set(memo);
 }
 
-fn memo() -> Option<&'static dyn CodeCache> {
+pub(crate) fn memo() -> Option<&'static dyn CodeCache> {
     PROBE_MEMO.get().copied()
 }
 
@@ -67,9 +67,17 @@ pub(crate) fn probe_limit() -> Duration {
 static ASKS_EVERY_CLANG: AtomicBool = AtomicBool::new(false);
 
 /// Ask every candidate in this process's search, even one that hung lately, and take back what is
-/// known of one that answers now, for later builds too. Before the first search.
+/// known of one that answers now, for later builds too; and download nothing: the pinned zig is
+/// used if installed, else described as what the first release build downloads (`velt doctor`).
+/// Before the first search.
 pub fn ask_every_clang() {
     ASKS_EVERY_CLANG.store(true, Ordering::Relaxed);
+}
+
+/// Whether this is `velt doctor`'s process ([`ask_every_clang`]), which also downloads nothing
+/// (`clang_zig`).
+pub(crate) fn asks_every_clang() -> bool {
+    ASKS_EVERY_CLANG.load(Ordering::Relaxed)
 }
 
 /// What a build's search needs to pay for a candidate that hangs only once in a while.
@@ -261,7 +269,7 @@ fn waits() -> Waits<'static> {
 }
 
 /// Whether a clang candidate can compile the backend's IR, by what it says it is.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Probe {
     Usable {
         /// The first line of its `--version`.
@@ -432,7 +440,15 @@ impl Failure {
 
 /// Compile the smallest IR there is with `args`, which read stdin and write stdout.
 pub(crate) fn try_compile(clang: &Path, args: &[&str], limit: Duration) -> Result<(), Failure> {
-    let mut cmd = Command::new(clang);
+    try_compile_with(Command::new(clang), args, limit)
+}
+
+/// [`try_compile`] with `cmd` starting the clang (`zig clang`).
+pub(crate) fn try_compile_with(
+    mut cmd: Command,
+    args: &[&str],
+    limit: Duration,
+) -> Result<(), Failure> {
     cmd.args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -668,7 +684,7 @@ pub(crate) fn judge(text: &str) -> Probe {
 }
 
 /// A clang version as printed by `clang --version`.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ClangVersion {
     pub(crate) apple: bool,
     pub(crate) major: u32,
@@ -684,6 +700,13 @@ impl ClangVersion {
         } else {
             MIN_LLVM_MAJOR
         }
+    }
+
+    /// Whether this is LLVM's clang of exactly version `pin` (`22.1.8`): not Apple's, whose
+    /// numbers are its own, and not a snapshot (`22.1.8git`). A distribution's build of that
+    /// release counts (`Ubuntu clang version 22.1.8 (++2026…)`).
+    pub(crate) fn is_release(&self, pin: &str) -> bool {
+        !self.apple && self.full == pin
     }
 
     pub(crate) fn describe(&self) -> String {

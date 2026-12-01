@@ -267,6 +267,14 @@ impl VisitMut for Declared {
                 self.at(l).1 = true;
             }
         }
+        // A local declared without an initializer, or a `catch` variable: the type it is read
+        // with (an async call's guard, `async_defaults.rs`).
+        if let E::Local(l, _) = e.kind {
+            let at = self.at(l);
+            if at.0.is_none() {
+                at.0 = Some(e.ty);
+            }
+        }
     }
 
     fn pat(&mut self, p: &mut Pat) {

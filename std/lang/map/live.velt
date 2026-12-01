@@ -181,6 +181,13 @@ export function mapKeys<K, V>(m: Map<K, V>): K[] {
     return mapLiveKeys(m);
   }
   const out: K[] = arrayWithCapacity(m._size);
+  if (m.dead == 0) {
+    // No deleted entry: every key is live, and no value needs reading.
+    for (let e: usize = 0; e < m.entryKeys.length; e++) {
+      out.push(share(m.entryKeys[e]));
+    }
+    return out;
+  }
   for (let e: usize = 0; e < m.entryKeys.length; e++) {
     if (holdsNull(nullAs<V>()) || m.entryValues[e] != null) {
       out.push(share(m.entryKeys[e]));

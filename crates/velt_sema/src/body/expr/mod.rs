@@ -20,6 +20,7 @@ mod assign_checks;
 mod assign_local;
 pub(crate) mod assign_paths;
 mod assign_pattern;
+mod async_defaults;
 mod atomic;
 mod bigint_call;
 mod bound_values;
@@ -286,10 +287,12 @@ use velt_syntax::ast;
 use super::{FnCx, Want};
 use crate::hir::{self, TyId};
 pub(crate) use args::deferred;
+pub(crate) use async_defaults::set_throw_srcs;
 pub(crate) use atomic::static_atomic_init;
 pub(crate) use call_apply::{is_member_read, read_root};
-pub(crate) use callables::{property_writes, PendingWrites};
+pub(crate) use callables::{callable_writes, PendingWrites};
 pub(crate) use cast_member::{is_cast_member, CastTest};
+pub(crate) use optional_chain::in_optional_chain;
 
 impl FnCx<'_, '_> {
     /// Check `e` against `exp`, converting (`WrapSome`/`Upcast`/`ToDyn`) or reporting a mismatch.
@@ -469,7 +472,10 @@ impl FnCx<'_, '_> {
                 optional,
             } => match self.prototype_read(object, prop, *optional, span) {
                 Some(h) => h,
-                None => match self.ctor_name_read(object, prop, span) {
+                None => match self
+                    .ctor_name_read(object, prop, span)
+                    .or_else(|| self.ctor_value_read(object, prop, span))
+                {
                     Some(h) => h,
                     None if prop.name.starts_with("[Symbol.") => {
                         match self.symbol_record_member(object, prop, span) {
