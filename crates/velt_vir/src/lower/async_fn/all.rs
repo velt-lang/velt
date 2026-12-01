@@ -171,6 +171,8 @@ impl FnLower<'_, '_> {
         self.branch(is_err, err_bb, next);
         self.switch_to(err_bb);
         let own = self.copy_to_temp(Operand::Copy(res), rv);
+        // Where the child threw it (its claim made that this thread's), for the raise below.
+        let held = self.hold_throw_loc();
         self.fut_drop_call(vec![Operand::Copy(Place::local(*f))]);
         for (j, (other, &od)) in children.iter().zip(done).enumerate() {
             if j != i {
@@ -187,7 +189,7 @@ impl FnLower<'_, '_> {
             &proj(&Place::local(own), Proj::Cast(ev)),
             Proj::Field(1),
         ));
-        self.record_throw_loc();
+        self.raise_held_loc(held);
         self.route_error(e, err);
         self.switch_to(next);
     }
