@@ -369,10 +369,9 @@ mod tests {
     fn a_buffer_with_breadcrumbs_is_not_adopted() {
         // A long non-ASCII string that has been indexed: its breadcrumbs locate the text where
         // it is, so it must not move behind a head.
-        let text = "日本語のテキスト".repeat(3 * crate::str::STRIDE);
+        let text = "日本語のテキスト".repeat(3 * 64);
         let mut part = long(&text);
-        let mid = unsafe { part.unit_to_byte(5 * crate::str::STRIDE) };
-        assert!(mid.byte > 0);
+        unsafe { crate::str::attach_crumbs_for_test(&part) };
         assert!(adopt(&mut part, &VeltStr::from_static(b"<p>"), 0).is_none());
         assert_eq!(unsafe { part.as_bytes() }, text.as_bytes());
         unsafe { part.release() };
@@ -382,15 +381,14 @@ mod tests {
     fn a_buffer_with_remembered_positions_is_not_adopted() {
         // A position translated in a slice is remembered for the slice's buffer (`REMEMBERED`);
         // once the slice is gone the buffer is unique again, and still must not move.
-        let text = "ありがとうございます、".repeat(2 * crate::str::STRIDE);
+        let text = "ありがとうございます、".repeat(2 * 64);
         let mut whole = long(&text);
         let mut slice = unsafe { whole.substring(3, text.len() - 3) };
         assert!(
             format!("{slice:?}").starts_with("VeltStr(slice"),
             "{slice:?}"
         );
-        let pos = unsafe { slice.unit_to_byte(3 * crate::str::STRIDE) };
-        assert!(pos.byte > 0);
+        unsafe { slice.mark_remembered() };
         unsafe { slice.release() };
         assert!(adopt(&mut whole, &VeltStr::from_static(b"<p>"), 0).is_none());
         assert_eq!(unsafe { whole.as_bytes() }, text.as_bytes());

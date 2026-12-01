@@ -370,6 +370,12 @@ with_stdout_hooks! {
     /// `velt_main`'s, in a program with a function C calls: the executor's link to the off-task
     /// hub, for a share on a C library's own thread (#2196 J).
     share_off_arm => lang_hooks_share_off, "shareOffArm", sig(() -> void), lowered;
+    /// The wrapper of a converted promise takes the promise it wraps, `(fut, quiet_drop)`, and
+    /// gives it back unpolled, `(fut, report_drop)`; whether a combinator handled the boxed promise
+    /// whose state is at `(state)` (velt_vir `async_fn/widen.rs`, #4158).
+    sched_wrapped => lang_hooks_sched_share_alias, "schedWrapped", sig((usize, usize) -> void), lowered;
+    sched_given_back => lang_hooks_sched_share_alias, "schedGivenBack", sig((usize, usize) -> void), lowered;
+    sched_box_handled => lang_hooks_sched_share_alias, "schedBoxHandled", sig((usize) -> bool), lowered;
     /// `velt_rt_futs_handled`'s: `(futs, n, quiet_drop)`.
     sched_handled => lang_hooks_sched, "schedHandled", sig((usize, u64, usize) -> void), lowered;
     /// `velt_rt_all`'s, `_with_drop`'s and `_or_reject`'s: `(futs, n, result_size, results,
