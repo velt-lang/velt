@@ -309,6 +309,8 @@ fn keep_impl_fns(cx: &mut Ctx, fns: Vec<DefId>) -> Vec<DefId> {
 /// body and captures are emptied so that passes over every definition (move checking) find
 /// nothing in it. (A function without a body would be an extern declaration.)
 fn drop_orphan(cx: &mut Ctx, d: DefId) {
+    // A function's value entry made in the rolled-back check is made again at its next use.
+    cx.value_entries.retain(|_, e| *e != d);
     if let Some(Def::Fn(f)) = &mut cx.defs[d.0 as usize] {
         f.body.block.stmts.clear();
         f.body.block.value = None;
