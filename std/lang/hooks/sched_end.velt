@@ -184,13 +184,13 @@ function busy(g: usize, self: usize, asking: bool): bool {
   if (m.load(g + t.E_KEEP) !== 0 || m.load(g + t.E_MOVING) !== 0) {
     return true;
   }
-  // The waits before the queues (`ioWaits`); a pass that began alive (sched_order_alive.velt).
-  if (ioWaits(g) || (stdUsed("nodeTimers") && alive.passWaits())) {
-    return true;
-  }
   if (!asking) {
     // A test holds worker 0 here (`VELT_SCHED_HANDLE_PAUSE=end`).
     dbg.handlePause(5);
+  }
+  // The waits before the queues (`ioWaits`); a pass that began alive (sched_order_alive.velt).
+  if (ioWaits(g) || (stdUsed("nodeTimers") && alive.passWaits())) {
+    return true;
   }
   const n = m.load(g + t.E_STARTED);
   for (let i: usize = 0; i < n; i++) {
