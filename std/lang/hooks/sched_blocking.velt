@@ -52,7 +52,7 @@ import * as m from "./sched_mem";
 import * as t from "./sched_task";
 import * as wt from "./sched_io_wait";
 import * as wk from "./sched_wake";
-import { publishOutput, threadEnd } from "./stdout";
+import { initOutput, publishOutput, threadEnd } from "./stdout";
 
 /** The pool's block (0 until the first job). */
 const POOL = new Atomic<u64>(0);
@@ -257,6 +257,7 @@ function runJob(n: usize): void {
 @cExport("std_sched_blocking")
 function blockingMain(arg: Ptr<u8> | null): Ptr<u8> | null {
   const p = m.addr(arg);
+  initOutput();
   lock(p);
   while (true) {
     const n = next(p);

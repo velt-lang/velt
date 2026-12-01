@@ -96,6 +96,9 @@ export function watchThreadExit(b: usize): void {
   }
 }
 
+/** A thread that runs the program's code starts: `exit` runs the flush from any thread. */
+export function coverThreadExit(): void {}
+
 /** This thread gave its buffer back (`threadEnd`): its end has nothing to do. */
 export function unwatchThreadExit(): void {
   watchThreadExit(0);
