@@ -357,6 +357,7 @@ reload_goldens! {
     hello_server
     imported_module
     in_flight
+    logging_server
     module_state_kept
     mutex_module_state
     new_function
