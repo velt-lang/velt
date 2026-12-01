@@ -1,0 +1,32 @@
+run c
+run d
+run e
+caught c
+run l
+run m
+2 2
+run a1
+run a2
+run a3
+race 1
+3
+run b1
+run b2
+run b3
+any 5
+3
+run c1
+run c2
+run c3
+settled 3 3
+ran d1
+ran d2
+ran d3
+caught d1
+ran e1
+ran e2
+ran e3
+race 1
+3
+ran tail
+end

@@ -521,6 +521,45 @@ fn a_leaf_counts_as_small_up_to_the_leaf_limit() {
 }
 
 #[test]
+fn a_call_of_an_append_keeps_a_leaf_a_leaf() {
+    // `xs[i] = v` calls the append at an array's length on its rare path (#4037): a callee of
+    // leaf size with that call is inlined at both calls, one calling another function is not.
+    for (name, calls) in [
+        (format!("{}t", velt_vir::ARRAY_APPEND_PREFIX), 0),
+        ("g".into(), 2),
+    ] {
+        let mut pb = ProgramBuilder::new();
+        let mut g = adder(&name, 1, Linkage::Internal);
+        g.inline = Inline::Never;
+        let g = pb.add(g);
+        let mut calling = adder("calling", LEAF_COST as usize - 4, Linkage::Internal);
+        let last = calling.blocks.len() - 1;
+        let ret = std::mem::replace(&mut calling.blocks[last].term, Terminator::Unreachable);
+        calling.blocks.push(velt_vir::vir::BasicBlock {
+            stmts: vec![],
+            term: ret,
+        });
+        calling.blocks[last].term = Terminator::Call {
+            callee: Callee::Func(g),
+            args: vec![copy_local(velt_vir::vir::Local(0))],
+            dest: Some(velt_vir::vir::Place::local(velt_vir::vir::Local(0))),
+            next: velt_vir::vir::BlockId(last as u32 + 1),
+            unwind: None,
+        };
+        calling.locs = vec![];
+        let calling = pb.add(calling);
+        let main = pb.add(caller(&[calling], 2));
+        let mut p = pb.finish();
+        inline(&mut p);
+        assert_eq!(
+            calls_to(&p.funcs[main.0 as usize], calling),
+            calls,
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn debug_builds_inline_std_forwarders_only() {
     // Trivial std functions become helpers; a user's stays a function, and so does a std
     // forwarder that calls another helper (helpers do not call each other).
