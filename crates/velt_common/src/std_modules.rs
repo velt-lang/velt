@@ -170,6 +170,7 @@ table! {
     lang_proxy_keys => "lang/proxy/keys",
     lang_proxy_reflect => "lang/proxy/reflect",
     lang_proxy_traps => "lang/proxy/traps",
+    lang_suppressed_error => "lang/suppressed_error",
     /// The prelude `Map`'s internals (std/lang/map/*.velt).
     lang_map => "lang/map",
     lang_math_fma_check => "lang/math/fma_check",
