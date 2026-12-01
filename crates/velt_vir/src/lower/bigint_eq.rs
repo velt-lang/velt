@@ -21,7 +21,7 @@ const ANY_BIGINT: &str = "anyBigint";
 impl Cx<'_> {
     /// Records, when a pass ends, that the program can hold a bigint as `any`.
     pub(super) fn note_any_bigint(&mut self) {
-        let held = (self.facts.dyn_types.iter()).any(|t| match self.types.kind(*t) {
+        let held = (self.facts.dyn_types.iter()).any(|t| match self.raw_kind(*t) {
             TyKind::Adt(d, _) => matches!(self.hir.def(*d), hir::Def::Adt(a) if a.name == BIGINT),
             _ => false,
         });
