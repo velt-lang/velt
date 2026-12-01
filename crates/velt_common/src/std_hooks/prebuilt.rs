@@ -140,6 +140,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/out_darwin",
             "std/lang/hooks/out_linux",
             "std/lang/hooks/out_win32",
+            "std/lang/hooks/out_exit_win32",
         ],
     ),
 ];

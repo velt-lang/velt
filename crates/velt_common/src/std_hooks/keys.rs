@@ -63,6 +63,9 @@ keys! {
     map_value_at => "MAP_VALUE_AT", "mapValueAt";
     map_entry_at => "MAP_ENTRY_AT", "mapEntryAt";
     map_live_at => "MAP_LIVE_AT", "mapLiveAt";
+    // MapIterator, SetIterator: a step of a loop over a held iterator that walks its map
+    // directly (`velt_sema` `for_map.rs`).
+    map_step => "MAP_STEP", "mapStep";
     // ThisFn: a call with a `this` and `bind` (`velt_vir` `this_fn.rs`).
     this_fn_apply => "THIS_FN_APPLY", "thisFnApply";
     this_fn_bind => "THIS_FN_BIND", "thisFnBind";
