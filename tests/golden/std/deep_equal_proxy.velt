@@ -1,0 +1,57 @@
+// `deepEqual` of a proxy compares through its traps, as Node's `util.isDeepStrictEqual` does
+// (#4274): a proxy with no traps equals its target and a copy of it, a `get` trap's values and
+// an `ownKeys` trap's keys are what compares, a proxy of a proxy reaches the innermost target,
+// an array target compares as an array, and the prototype still counts (a class instance's proxy
+// differs from a plain object with the same entries).
+class Box {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+class G {
+  box: Box;
+  constructor() {
+    this.box = new Box(1);
+  }
+}
+class Other {
+  box: Box;
+  constructor() {
+    this.box = new Box(1);
+  }
+}
+
+function main() {
+  const g = new G();
+  const p = new Proxy<G>(g, {});
+  console.log("plain", deepEqual(p, g), deepEqual(g, p), deepEqual(p, new G()), deepEqual(p, p));
+  console.log("other class", deepEqual(p, new Other()));
+  const pp = new Proxy<G>(p, {});
+  console.log("proxy of proxy", deepEqual(pp, g), deepEqual(pp, p));
+
+  const o: any = { a: 1, b: [2, 3] };
+  const po: any = new Proxy(o, {});
+  console.log("object", deepEqual(po, { a: 1, b: [2, 3] }), deepEqual(po, { a: 1, b: [2, 4] }), deepEqual(po, { a: 1 }));
+
+  const doubled: any = new Proxy(o, {
+    get(t: any, k: any): any {
+      return k === "a" ? 2 : t[k];
+    },
+  });
+  console.log("get trap", deepEqual(doubled, { a: 2, b: [2, 3] }), deepEqual(doubled, o));
+
+  const hidden: any = new Proxy(o, {
+    ownKeys(t: any): any[] {
+      return ["a"];
+    },
+  });
+  console.log("ownKeys trap", deepEqual(hidden, { a: 1 }), deepEqual(hidden, o));
+
+  const xs: any = [1, 2, 3];
+  const px: any = new Proxy(xs, {});
+  console.log("array", deepEqual(px, [1, 2, 3]), deepEqual(px, [1, 2]), deepEqual(px, { 0: 1, 1: 2, 2: 3 }));
+
+  const nested: any = { inner: new Proxy({ n: 5 }, {}) };
+  console.log("nested", deepEqual(nested, { inner: { n: 5 } }), deepEqual(nested, { inner: { n: 6 } }));
+}

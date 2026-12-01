@@ -1,0 +1,71 @@
+// velt/lang/hooks (internal): `deepEqual` and `toEqual` of a pair where one side is a proxy, as
+// Node compares it (`util.isDeepStrictEqual`, #4274): through the proxy's traps, so a proxy with
+// none compares as its target. std/lang/equal/generated.velt calls it by role
+// (`deep_eq_proxy`), and only in a program that makes a proxy (`stdUsed("proxy")`, the `Proxy`
+// constructor's), so other programs neither load nor test for it.
+//
+// Node first compares the prototypes. Velt's handlers have no `getPrototypeOf` trap, so a proxy's
+// prototype is its target's, through proxies of proxies; what Velt compares for it is the
+// runtime type, as for any value (`equalDynamic`). Then come the own enumerable keys, which
+// `Object.keys` lists through the `ownKeys` and `getOwnPropertyDescriptor` traps, each value read
+// through the `get` trap (an array target's keys are its indices).
+
+import { Proxy } from "velt/lang/proxy";
+import { equalByContent, equalByFields } from "velt/lang/equal/generated";
+import { PROXY_TARGET } from "velt/lang/hooks/keys";
+import { anyReflectInfo } from "velt/lang/intrinsics";
+
+/** `a` and `b` (one or both a proxy) deeply equal (`deep`: as `toEqual`, else as `deepEqual`). */
+export function deepEqProxy(a: any, b: any, deep: bool): bool {
+  if (a === b) {
+    return true;
+  }
+  const ta = innermost(a);
+  const tb = innermost(b);
+  if (typeOfTarget(ta) != typeOfTarget(tb)) {
+    return false;
+  }
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length != kb.length) {
+    return false;
+  }
+  for (const k of ka) {
+    if (!kb.includes(k) || !same(a[k], b[k], deep)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** `v`, or the target of the proxy `v` is, through proxies of proxies. */
+function innermost(v: any): any {
+  let t = v;
+  while (t instanceof Proxy) {
+    t = (t as Proxy)[PROXY_TARGET]();
+  }
+  return t;
+}
+
+/**
+ * What stands for a value's prototype: its runtime type (`kind|repr|name`, as `equalDynamic`
+ * compares), an array's and an object's without their element and field types, since Node's
+ * arrays share one prototype, and so do its plain objects.
+ */
+function typeOfTarget(t: any): string {
+  const info = anyReflectInfo(t);
+  const kind = info.slice(0, info.indexOf("|"));
+  if (kind == "array" || kind == "tuple") {
+    return "array";
+  }
+  if (kind == "object" || kind == "record") {
+    return "object";
+  }
+  const repr = info.indexOf("|", info.indexOf("|") + 1);
+  return info.slice(0, info.indexOf("|", repr + 1));
+}
+
+/** Two values read through the proxies, compared as the rest of the comparison does. */
+function same(x: any, y: any, deep: bool): bool {
+  return deep ? equalByFields(x, y) : equalByContent(x, y);
+}

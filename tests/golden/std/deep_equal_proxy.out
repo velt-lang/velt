@@ -1,0 +1,8 @@
+plain true true true true
+other class false
+proxy of proxy true true
+object true false false
+get trap true false
+ownKeys trap true false
+array true false false
+nested true false

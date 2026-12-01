@@ -17,6 +17,7 @@ import {
   hookCall,
   identity as valueIdentity,
   keyEq,
+  stdUsed,
   toAny,
 } from "velt/lang/intrinsics";
 import { recordEntriesOf } from "velt/lang/hooks/record";
@@ -116,6 +117,11 @@ function equalDynamic(a: any, b: any, deep: bool): bool {
   // type when the first three fields match.
   const ta = anyReflectInfo(a);
   const tb = anyReflectInfo(b);
+  // A proxy compares through its traps, as Node compares it (#4274): only in a program that
+  // makes one (std/lang/hooks/proxy_equal.velt).
+  if (stdUsed("proxy") && (ta.startsWith("proxy|") || tb.startsWith("proxy|"))) {
+    return hookCall("deep_eq_proxy", a, b, deep);
+  }
   if (typeFields(ta) != typeFields(tb)) {
     return false;
   }
