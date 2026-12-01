@@ -66,7 +66,9 @@ enum Elem {
     Call,
     /// One that runs already: read from a place, or a task's handle.
     Held,
-    /// A builtin's (a combinator, `sleep`).
+    /// `Promise.race` or `any` of an array: the runtime's future, not a promise it can start.
+    Race,
+    /// Another builtin's (`sleep`), with no rejection of its own.
     Builtin,
 }
 
@@ -367,11 +369,15 @@ impl FnLower<'_, '_> {
     /// function that is not async or of a builtin (`sleep`) returns a promise it made (a leaf,
     /// or one started there), as does every other expression.
     fn first_run_is_a_call(&self, e: &hir::Expr) -> bool {
-        let hir::ExprKind::Call { callee, .. } = &e.kind else {
+        let hir::ExprKind::Call { callee, args } = &e.kind else {
             return false;
         };
         match callee {
             hir::Callee::Def(d, _) => self.cx.is_async_fn(*d) && !self.std_fn(*d),
+            // A widened call's wrapper runs it in its own first poll.
+            hir::Callee::Intrinsic(hir::Intrinsic::PromiseWiden) => {
+                args.first().is_some_and(|p| self.first_run_is_a_call(p))
+            }
             hir::Callee::Intrinsic(_) => false,
             _ => true,
         }
@@ -466,16 +472,21 @@ impl FnLower<'_, '_> {
         self.branch(Operand::Copy(Place::local(done)), fin, pend);
         self.switch_to(fin);
         self.drop_child_result(c, elem, slot);
+        self.fut_drop_call(vec![fp.clone()]);
         self.goto(next);
         self.switch_to(pend);
-        if kind == Elem::Call {
+        let left = match kind {
+            Elem::Race => Operand::Copy(Place::local(self.box_race_future(fp, pty))),
+            _ => fp,
+        };
+        if kind != Elem::Held {
             // Lazy, polled once: a started promise of the task from now on.
             let drop = self.unclaimed_drop_fn(pty);
-            self.call_rt(Rt::FutStartRejecting, vec![fp.clone(), drop], None);
+            self.call_rt(Rt::FutStartRejecting, vec![left.clone(), drop], None);
         }
+        self.fut_drop_call(vec![left]);
         self.goto(next);
         self.switch_to(next);
-        self.fut_drop_call(vec![fp]);
     }
 
     /// What element `e`'s promise is ([`Elem`]).
@@ -483,10 +494,16 @@ impl FnLower<'_, '_> {
         use hir::Intrinsic as I;
         match &e.kind {
             hir::ExprKind::Call { callee, args } => match callee {
+                // The wrapper of a call is a lazy promise of its own.
                 hir::Callee::Intrinsic(I::PromiseWiden) if !args.is_empty() => {
-                    Self::elem_kind(&args[0])
+                    match Self::elem_kind(&args[0]) {
+                        Elem::Held => Elem::Held,
+                        _ => Elem::Call,
+                    }
                 }
                 hir::Callee::Intrinsic(I::Share | I::Spawn | I::SpawnHandled) => Elem::Held,
+                hir::Callee::Intrinsic(I::PromiseAll) => Elem::Call,
+                hir::Callee::Intrinsic(I::PromiseRace | I::PromiseAny) => Elem::Race,
                 hir::Callee::Intrinsic(_) => Elem::Builtin,
                 _ => Elem::Call,
             },
