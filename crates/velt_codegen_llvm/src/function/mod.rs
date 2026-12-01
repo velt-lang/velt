@@ -8,6 +8,7 @@
 
 mod atomic;
 mod tls;
+mod wasm;
 pub(crate) use tls::tls_globals;
 mod cast;
 mod ops;

@@ -250,6 +250,11 @@ pub enum Intrinsic {
     /// Such a function reaches no variable of its caller. Lowered to `f.env == null`, which
     /// velt_opt folds to a constant where it is known (const_fields after specialization).
     FnCapturesNothing,
+    /// Compiler-internal (#4082): `(field: place of a class's field) -> bool`, whether the field
+    /// still holds no value (the slot's first word is zero): a field of a type without an empty
+    /// value (a class instance, a `Map`, a function), read in a method a constructor calls before
+    /// it assigns the field (`ctor_reads.rs`). The field is not read.
+    FieldUnset,
     /// `f.length` of a function value: an `f64`, looked up by its code (`hir::Program::fn_shapes`,
     /// hir_encodings.md "Function values"). Additive.
     FnLength,
@@ -377,6 +382,19 @@ pub enum Intrinsic {
     /// `tl.set(v)`: `(tl: borrow ThreadLocal<T>, v: T)`, this thread's value becomes `v`; the
     /// receiver as for `ThreadLocalGet`. Additive.
     ThreadLocalSet,
+    /// std only (velt/async_context): `contextFrame<F>() -> F | null`, `F` a class: the frame of
+    /// the current async context (hir_encodings.md "Async context"), another reference to it, or
+    /// `null` for the empty context. A program that lowers one (`run` reads the frame it extends)
+    /// gives every async function's state the frame current where it is made, and polls it in that
+    /// frame (hir_encodings.md "Async context"). Additive.
+    ContextFrame,
+    /// std only: `contextEnter<F>(f: borrow F | null) -> u64`: `f` becomes the current frame (not
+    /// counted: the caller keeps it alive until the matching `ContextLeave`), and the word of the
+    /// one it replaces is returned. Additive.
+    ContextEnter,
+    /// std only: `contextLeave(prev: u64)`: the frame `prev` (`ContextEnter`'s result) is current
+    /// again. Additive.
+    ContextLeave,
 
     // M4 JSON (compile-time generated glue over the rt JSON reader)
     /// std only: `strCharCodeAt(s: borrow string, i: i64) -> i64` — the byte at `i`, or -1 when

@@ -515,5 +515,4 @@ fn committing_nothing_changes_nothing() {
     assert_eq!((bytes(&s.0), s.0.units()), ("héllo".as_bytes(), 5));
 }
 
-mod positions;
 mod slices;

@@ -98,6 +98,12 @@ macro_rules! with_any_hooks {
             any_prim_then => lang_hooks_any_ops, "anyPrimThen", sig((move any, &Fn(() -> any)) -> any);
             /// `ToNumber` of an object an `any` holds, for `-`, `*`, `<`, `+x` (`dynamic_arith.rs`).
             any_object_number => lang_hooks_any_ops, "anyObjectNumber", sig((&any, &string) -> f64);
+            /// `anyObjectNumber` of one operand of a binary `-`, `*`, `/`, ... beside the other, which tells a bigint's two errors apart (`dynamic_arith.rs`).
+            any_operand_number => lang_hooks_any_ops, "anyOperandNumber", sig((&any, &any, &string) -> f64);
+            /// `Number(v)` of an object or a bigint an `any` holds: `anyObjectNumber`, a bigint converted (`conversions.rs`).
+            any_number_of => lang_hooks_any_ops, "anyNumberOf", sig((&any, &string) -> f64);
+            /// The `any` operand of an arithmetic operator whose other operand is a bigint, checked to hold one (`ops.rs`).
+            any_big_operand => lang_hooks_any_ops, "anyBigOperand", sig((move any) -> any);
             /// `a + b` of dynamic values one of which holds a string or an object (`dynamic_arith.rs`).
             any_add => lang_hooks_any_ops, "anyAdd", sig((move any, move any, &string) -> any);
             /// `<`, `>`, `<=`, `>=` of dynamic values one of which holds an object (`dynamic_relational.rs`).
@@ -109,9 +115,9 @@ macro_rules! with_any_hooks {
             /// The rest element type of a class object's function type, read by `velt_vir` `glue/format.rs`.
             class_marker => lang_hooks_class_object, "ClassMarker", class, lowered;
             /// A class used as a value (`velt_sema` `ctor_objects.rs`; printed by `glue/format.rs`).
-            class_object => lang_hooks_class_object, "classObject", sig((&string, &string) -> FnRest(([ClassMarker(string)]) -> any)), lowered;
+            class_object => lang_hooks_class_object, "classObject", sig((&string, &string, &string) -> FnRest(([ClassMarker(string)]) -> any)), lowered;
             /// `class_object` of a class with static fields or accessors.
-            class_object_statics => lang_hooks_class_object, "classObjectStatics", sig((&string, &string) -> FnRest(([ClassMarker(bool)]) -> any)), lowered;
+            class_object_statics => lang_hooks_class_object, "classObjectStatics", sig((&string, &string, &string) -> FnRest(([ClassMarker(bool)]) -> any)), lowered;
             /// A call of a class object through `any`: Node's `TypeError` (`velt_vir` `any_not_fn.rs`).
             class_call_error => lang_hooks_class_object, "classCallError", sig((&any) -> void throws TypeError), lowered;
             /// `v.constructor` of an `any` holding no class instance (`velt_sema` `ctor_objects.rs`).

@@ -30,6 +30,7 @@ use super::AsyncInfo;
 use crate::lower::cleanup::Awaited;
 use crate::lower::operand::proj;
 use crate::lower::rt::Rt;
+use crate::lower::sequence::Later;
 use crate::lower::{cint, unit, FnLower, Work};
 use crate::vir::{self, BinOp, BlockId, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -68,6 +69,10 @@ impl FnLower<'_, '_> {
                             let pty = self.sub(inner.ty);
                             return self.await_all_inline(es, pty);
                         }
+                    }
+                    if let [ps] = args.as_slice() {
+                        let pty = self.sub(inner.ty);
+                        return self.await_all_runtime(ps, pty);
                     }
                 }
                 _ => {}
@@ -145,10 +150,29 @@ impl FnLower<'_, '_> {
         args: &[hir::Expr],
         modes: &[PassMode],
     ) -> Vec<Option<Operand>> {
+        let mut pending: Vec<Place> = vec![];
+        let out = self.async_args_held(args, modes, Later::default(), &mut pending);
+        // The call's state takes them now.
+        for p in pending {
+            self.take_temp(&p);
+        }
+        out
+    }
+
+    /// `async_args` with `after` what code evaluated after the call may do (a later element of an
+    /// inline `Promise.all`): the owned values stay the scope's, in `pending`, until the caller
+    /// takes them, so a throw before then drops them.
+    pub(super) fn async_args_held(
+        &mut self,
+        args: &[hir::Expr],
+        modes: &[PassMode],
+        after: Later,
+        pending: &mut Vec<Place>,
+    ) -> Vec<Option<Operand>> {
         let mut out = vec![];
         let later = self.later_each(args);
-        let mut pending: Vec<Place> = vec![];
         for ((a, mode), later) in args.iter().zip(modes).zip(later) {
+            let later = later.or(after);
             let t = self.vty(a.ty);
             let v = match (t, mode) {
                 (Ty::Unit, _) => {
@@ -168,7 +192,7 @@ impl FnLower<'_, '_> {
                     let v = self.maybe_transfer(v, a.ty);
                     let tmp = Place::local(self.copy_to_temp(v, t));
                     if *mode == PassMode::Owned {
-                        self.pending_owned(tmp.clone(), a.ty, later, &mut pending);
+                        self.pending_owned(tmp.clone(), a.ty, later, pending);
                     }
                     Some(Operand::Copy(tmp))
                 }
@@ -176,15 +200,11 @@ impl FnLower<'_, '_> {
                     let v = self.consume(a);
                     let v = self.hold_owned(v, a.ty, later);
                     let v = self.maybe_transfer(v, a.ty);
-                    Some(self.pending_scalar(v, a.ty, later, &mut pending))
+                    Some(self.pending_scalar(v, a.ty, later, pending))
                 }
                 _ => Some(self.expr_held(a, later)),
             };
             out.push(v);
-        }
-        // The call's state takes them now.
-        for p in pending {
-            self.take_temp(&p);
         }
         out
     }

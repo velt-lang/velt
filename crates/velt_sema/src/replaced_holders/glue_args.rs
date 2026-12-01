@@ -124,6 +124,9 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::AtomicSpinHint
         | I::ThreadLocalGet
         | I::ThreadLocalSet
+        | I::ContextFrame
+        | I::ContextEnter
+        | I::ContextLeave
         | I::ArrayRotateRight
         | I::ArrayRotateLeft
         | I::ArraySwapNested
@@ -165,6 +168,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::HoldsDynamic
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
+        | I::FieldUnset
         | I::FnLength
         | I::FnName
         | I::ClosureSibling(_)

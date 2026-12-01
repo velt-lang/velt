@@ -21,6 +21,7 @@
 
 import { addressLoad, fnAddress, futDrop, futPoll, stateDrop } from "velt/lang/intrinsics";
 import * as al from "./sched_all";
+import * as jd from "./sched_join_dead";
 import * as st from "./sched_all_step";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
@@ -75,8 +76,17 @@ export function childAt(f: usize, i: usize): usize {
   return m.ld(al.kid(m.ld(f - 8), i) + al.C_FUT);
 }
 
-/** The poll of race `f`: 1 once a child won. */
+/** The poll of race `f`: 1 once a child won, when the result in its slot becomes the awaiter's. */
 function racePoll(f: usize, cx: usize): u32 {
+  const r = pollRace(f, cx);
+  if (r === 1) {
+    m.st(m.ld(f - 8) + al.J_STATE, al.HANDED);
+  }
+  return r;
+}
+
+/** [`racePoll`] until the result is handed on. */
+function pollRace(f: usize, cx: usize): u32 {
   const j = m.ld(f - 8);
   if (m.ld(j + al.J_STATE) !== al.RUNNING) {
     return st.settledPoll(j, cx);
@@ -102,6 +112,7 @@ function racePoll(f: usize, cx: usize): u32 {
         return st.settled(j, cx, via);
       }
     }
+    jd.quiet(j);
     return 0;
   }
   // One batch a poll, as the join's (sched_all.velt). A child whose wake queued the awaiter waits
@@ -119,6 +130,7 @@ function racePoll(f: usize, cx: usize): u32 {
     }
     c = next;
   }
+  jd.quiet(j);
   return 0;
 }
 
@@ -198,7 +210,7 @@ function giveUpAll(j: usize): void {
     const c = al.kid(j, i);
     const k = m.ld(c + al.C_FUT);
     if (k !== 0) {
-      m.st(c + al.C_FUT, 0);
+      jd.leave(c);
       // SAFETY: the race owns `k`; a started promise runs on without its handle.
       unsafe {
         futDrop(k);
@@ -207,11 +219,24 @@ function giveUpAll(j: usize): void {
   }
 }
 
-/** The drop of race `f`: its children go (in array order) unless one won, then its reference. */
+/**
+ * The drop of race `f`: its children go (in array order) unless one won; a race that completed but
+ * whose awaiter was dropped before its step drops the result in its slot (the winner's, or
+ * `Promise.any`'s last rejection, #4229); then its reference.
+ */
 function raceDrop(f: usize): void {
   const j = m.ld(f - 8);
-  if (m.ld(j + al.J_STATE) === al.RUNNING) {
+  const state = m.ld(j + al.J_STATE);
+  if (state === al.RUNNING) {
     giveUpAll(j);
+  } else if (state === al.COMPLETE) {
+    const rdrop = m.ld(j + al.J_RDROP);
+    if (rdrop !== 0 && m.ld(j + al.J_SIZE) !== 0) {
+      // SAFETY: the slot holds the result that settled the race, not handed on.
+      unsafe {
+        stateDrop(rdrop, m.ld(j + al.J_RESULTS));
+      }
+    }
   }
   m.st(j + al.J_STATE, al.DROPPED);
   al.dropAwaiter(j, m.swap(j + al.J_WAKER, 0));

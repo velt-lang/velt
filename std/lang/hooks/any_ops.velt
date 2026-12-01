@@ -9,7 +9,10 @@ import {
   anyMethodCalled,
   anyPromise,
   anyToPrimitive,
+  share,
+  stdUsed,
 } from "velt/lang/intrinsics";
+import { anyBigAdd, anyBigCompare, anyBigLooseEq, anyBigNumber, TO_NUMBER } from "./any_bigint";
 import { anyJoin, anyOwnFn, anyPrimText, anyText } from "./any_text";
 
 // Past this many arguments Node's stack is out, and past `ANY_LIST_MAX` its array is.
@@ -80,7 +83,9 @@ function anyApplyOther(f: any, list: any): any {
  * to `anyPrimitivePlain`.
  */
 export function anyPrimitive(v: any, hint: string, at: string): any {
-  if (v instanceof Date) {
+  // Only a program that makes a `Date` (its constructor notes the use) can hold one: this block
+  // is compiled, and live, only there, so `Date`'s zone names stay out of the others (#4204).
+  if (stdUsed("Date") && v instanceof Date) {
     if (hint === "number") {
       return (v as Date).getTime();
     }
@@ -152,7 +157,56 @@ export function anyPrimThen(r: any, next: () => any): any {
  * `Date` its time, an object its `valueOf()`).
  */
 export function anyObjectNumber(v: any, at: string): number {
+  if (stdUsed("anyBigint") && typeof v === "bigint") {
+    panic(TO_NUMBER);
+  }
   return +anyPrimitive(v, "number", at);
+}
+
+/**
+ * `Number(v)` of an object, a function or a bigint an `any` holds: `anyObjectNumber`, but a
+ * bigint, also one an object's `ToPrimitive` gives, is its nearest number (`Number(2n)` is 2), as
+ * JavaScript's `Number` converts it.
+ */
+export function anyNumberOf(v: any, at: string): number {
+  if (stdUsed("anyBigint")) {
+    return anyNumberOfBig(v, at);
+  }
+  return anyObjectNumber(v, at);
+}
+
+/** `anyNumberOf` in a program that can hold a bigint as `any`. */
+function anyNumberOfBig(v: any, at: string): number {
+  const p = anyHoldsObject(v) ? anyPrimitive(v, "number", at) : share(v);
+  if (typeof p === "bigint") {
+    const n: number = p.toNumber();
+    return n;
+  }
+  return +p;
+}
+
+/**
+ * `anyObjectNumber(v)` of an operand of a binary arithmetic operator whose other operand is
+ * `other`: a bigint stops, with Node's TypeError beside a value that is no bigint
+ * (`anyBigNumber`).
+ */
+export function anyOperandNumber(v: any, other: any, at: string): number {
+  if (stdUsed("anyBigint") && typeof v === "bigint") {
+    anyBigNumber(other);
+  }
+  return +anyPrimitive(v, "number", at);
+}
+
+/**
+ * The `any` operand `v` of an arithmetic operator whose other operand is a bigint (`b - v`,
+ * which TypeScript types `bigint`): `v`, when it holds a bigint too; else Node's TypeError, which
+ * stops (`anyBigAdd`'s).
+ */
+export function anyBigOperand(v: any): any {
+  if (typeof v !== "bigint") {
+    anyBigNumber(v);
+  }
+  return v;
 }
 
 /**
@@ -171,6 +225,9 @@ export function anyAdd(a: any, b: any, at: string): any {
   if (typeof pa === "string" || typeof pb === "string") {
     return anyPrimText(pa, at) + anyPrimText(pb, at);
   }
+  if (stdUsed("anyBigint") && (typeof pa === "bigint" || typeof pb === "bigint")) {
+    return anyBigAdd(pa, pb);
+  }
   return +pa + +pb;
 }
 
@@ -185,7 +242,14 @@ export function anyRelational(a: any, b: any, op: i64, at: string): boolean {
   const pb = anyHoldsObject(b) ? anyPrimitive(b, "number", at) : b;
   let lt = false;
   let gt = false;
-  if (typeof pa === "string" && typeof pb === "string") {
+  if (stdUsed("anyBigint") && (typeof pa === "bigint" || typeof pb === "bigint")) {
+    const c = anyBigCompare(pa, pb);
+    lt = c < 0;
+    gt = c > 0;
+    if (c !== c) {
+      return false;
+    }
+  } else if (typeof pa === "string" && typeof pb === "string") {
     const x = pa as string;
     const y = pb as string;
     lt = x < y;
@@ -208,6 +272,15 @@ export function anyRelational(a: any, b: any, op: i64, at: string): boolean {
  * `[1, 2] == "1,2"`, an object by its `valueOf()`).
  */
 export function anyLooseEq(a: any, b: any, at: string): boolean {
+  if (
+    stdUsed("anyBigint") &&
+    (typeof a === "bigint" || typeof b === "bigint") &&
+    !anyHoldsObject(a) &&
+    !anyHoldsObject(b)
+  ) {
+    // Shares of the values, which the comparison takes (`a` and `b` are borrowed).
+    return anyBigLooseEq(share(a), share(b));
+  }
   if (anyHoldsObject(a)) {
     return anyPrimitive(a, "default", at) == b;
   }

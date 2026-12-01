@@ -2,7 +2,9 @@
 // runs with the argument given, and the error of the missing argument is caught), a closure
 // default next to another default, a `T | null` parameter (`null` passed stays `null`, a missing
 // argument or `undefined` gets the default), and a method returning `this` (a fluent setter,
-// chained). The typed calls print the same. The Node twin is any_call_defaults_shapes.mjs.
+// chained), and an async method whose body may throw (its call's promise type, with what it
+// rejects with, is the entry's). The typed calls print the same. The Node twin is
+// any_call_defaults_shapes.mjs.
 function boom(): number {
   throw new Error("boom");
 }
@@ -40,6 +42,14 @@ class A {
     return this;
   }
 }
+class T2 {
+  async a2(x: number = 1): Promise<number> {
+    if (x > 5) {
+      throw new Error("big");
+    }
+    return x + 1;
+  }
+}
 async function main() {
   const t: any = new T1();
   console.log(t.b(2), await t.a(3));
@@ -59,5 +69,12 @@ async function main() {
   console.log(a.set1().v, a.set1(9).v, a.set1().set1(8).v, a.named() === a);
   const at = new A();
   console.log(at.set1().v, at.set1(4).set1().v, at.named() === at);
+  const t2: any = new T2();
+  console.log(await t2.a2(), await t2.a2(3));
+  try {
+    await t2.a2(9);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
 }
 main();

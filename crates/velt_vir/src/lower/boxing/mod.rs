@@ -10,6 +10,7 @@
 
 mod cycles;
 mod cycles_keys;
+mod cycles_lint;
 mod cycles_scc;
 mod cycles_sites;
 mod kinds;
@@ -89,6 +90,10 @@ pub(super) struct Boxing {
     /// The prelude deletes a property of an `any` that is not a proxy (`AnyDelete`): the `any`
     /// tables have the delete slot (any_delete.rs).
     pub(super) any_delete: bool,
+    /// The program makes an array whose buffer has an owner (`addressArrayOwned`): an array's
+    /// drop tests for one (lower/array `free_buffer`). Without, a drop frees a buffer of
+    /// nonzero capacity, and nothing else (#4107).
+    pub(in crate::lower) array_owners: bool,
     /// The program lists the keys of an `any` (`AnyKeys`): the `any` tables have the keys slot
     /// (any_keys.rs).
     pub(super) any_keys: bool,
@@ -99,6 +104,10 @@ pub(super) struct Boxing {
     /// `any`): every `any` table has the `ToNumber` slot, not only those of primitives
     /// (any_number.rs).
     pub(super) any_number: bool,
+    /// The program enters an async context (`Intrinsic::ContextEnter`, velt/async_context):
+    /// every async function's state captures the current frame and polls in it
+    /// (async_context.rs). The type of a frame word (`Frame | null`).
+    pub(super) contexts: Option<TyId>,
     /// The program calls a value held as `any` (`SLOT_APPLY`, any_member.rs `any_slot`): only then
     /// does a function's apply slot call one that returns a promise, whose table, glue and
     /// executor a program that never calls it would carry for nothing (any_glue.rs).
@@ -337,12 +346,16 @@ pub(super) struct Facts {
     shared_fns: bool,
     /// A property of an `any` is deleted.
     any_delete: bool,
+    /// An array with an owner is made (`Boxing::array_owners`).
+    array_owners: bool,
     /// `Object.keys` of an `any` is listed.
     any_keys: bool,
     /// An `any` is reflected on.
     any_reflect: bool,
     /// An `any` is converted to a number.
     any_number: bool,
+    /// An async context is entered.
+    contexts: Option<TyId>,
     /// A value held as `any` is called.
     any_applies: bool,
     /// Method names called through `any`.
@@ -422,14 +435,17 @@ impl Cx<'_> {
         next.any_has |= self.facts.any_has;
         next.shared_fns |= self.facts.shared_fns;
         next.any_delete |= self.facts.any_delete;
+        next.array_owners |= self.facts.array_owners;
         next.any_keys |= self.facts.any_keys;
         next.any_reflect |= self.facts.any_reflect;
         next.any_number |= self.facts.any_number;
+        next.contexts = next.contexts.or(self.facts.contexts);
         next.any_applies |= self.facts.any_applies;
         next.any_promise_types |= (self.facts.dyn_types.iter())
             .filter(|t| matches!(self.kind(**t), TyKind::Promise(..)))
             .nth(1)
             .is_some();
+        self.note_any_bigint();
         next.any_call_keys
             .extend(self.facts.any_call_keys.iter().cloned());
         next.dyn_to_any
@@ -601,9 +617,11 @@ impl Boxing {
             fn_props,
             any_has,
             any_delete,
+            array_owners,
             any_keys,
             any_reflect,
             any_number,
+            contexts,
             any_applies,
             any_promise_types,
             any_call_keys,

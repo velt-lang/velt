@@ -1,0 +1,100 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// A started promise that waits for good, handed to another task whose root awaits it (#4108):
+// the run that left it with no waker gives that task's root waker back (sched_node_await.velt
+// `awaitedIdle`), so the receiving task is found parked for ever and dropped, and its drop hands
+// the promise back to its own task, which gives it up (`droppedAway`; with one thread,
+// `dropPending`). The sending task's root waits for good too (`waits`, `waitsLater`) or has
+// returned (`returns`). A receiver that only holds the promise and drops it (`holds`), and
+// promises handed over that do settle (`settles`) or still have a waker out (`sleeping`), are
+// left as they were.
+function never(): Promise<number> {
+  return new Promise<number>((_res) => {});
+}
+
+async function later(): Promise<number> {
+  await sleep(1);
+  return await never();
+}
+
+async function soon(): Promise<number> {
+  await sleep(2);
+  return 5;
+}
+
+async function one(p: Promise<number>): Promise<number> {
+  return await p;
+}
+
+let got = 0;
+let gone = 0;
+
+async function counted(p: Promise<number>): Promise<void> {
+  const v = await p;
+  got += v;
+}
+
+async function holds(p: Promise<number>): Promise<void> {
+  const q = p;
+  await sleep(1);
+  gone += 1;
+}
+
+async function waits(i: number): Promise<number> {
+  const p = one(never());
+  await sleep(1);
+  void spawn(one(p));
+  return await never();
+}
+
+async function waitsLater(i: number): Promise<number> {
+  const p = one(later());
+  void spawn(one(p));
+  return await never();
+}
+
+async function returns(i: number): Promise<number> {
+  const p = one(never());
+  await sleep(1);
+  void spawn(one(p));
+  return 1;
+}
+
+async function held(i: number): Promise<number> {
+  const p = one(never());
+  await sleep(1);
+  void spawn(holds(p));
+  return await never();
+}
+
+async function settles(i: number): Promise<number> {
+  const p = one(soon());
+  void spawn(counted(p));
+  return await never();
+}
+
+async function sleeping(i: number): Promise<number> {
+  const p = one(soon());
+  await sleep(1);
+  void spawn(counted(p));
+  return 1;
+}
+
+async function main(): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    void spawn(waits(i));
+    void spawn(waitsLater(i));
+    void spawn(returns(i));
+    void spawn(held(i));
+    void spawn(settles(i));
+    void spawn(sleeping(i));
+  }
+  for (let k = 0; k < 200 && (got < 200 || gone < 20); k++) {
+    await sleep(1);
+  }
+  console.log("got", got, "gone", gone);
+}
+
+await main();
+// timing: the promises sleep before they are handed over or settle, so that they are handed over
+// after a run of their own, and main waits until every task got as far as it can.

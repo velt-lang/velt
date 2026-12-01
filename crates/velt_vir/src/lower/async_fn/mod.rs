@@ -23,8 +23,10 @@
 //! intrinsics are in tasks.rs, shared-state intrinsics in sync.rs.
 
 mod all;
+mod all_frame;
 mod all_settle;
 pub(crate) mod await_order;
+mod context;
 mod ctor;
 mod foreign_promise;
 mod gen_object;
@@ -86,6 +88,9 @@ pub(super) struct AsyncInfo {
     pub inputs: Vec<Option<u32>>,
     /// VIR type of the result region at offset 0 (`Result<T, E>` for throwing functions).
     pub result: Ty,
+    /// The state field holding the frame of the async context captured where the state was
+    /// made (`Frame | null`), in a program that enters a context (context.rs).
+    pub ctx: Option<u32>,
 }
 
 /// Per-function state while lowering a poll function.
@@ -104,6 +109,8 @@ pub(super) struct AsyncCx {
     /// The locals holding the parameters and captures, which the state gives the body
     /// (spill.rs stores them): nothing in the body assigns them.
     inputs: Vec<Local>,
+    /// The context frame the state holds and the word it replaced at entry (context.rs).
+    ctx: Option<context::PollCtx>,
 }
 
 impl Cx<'_> {
@@ -155,18 +162,21 @@ impl Cx<'_> {
     /// Build `f$poll` and record the state layout in `asyncs`.
     fn poll_fn(&mut self, def: DefId, targs: &[TyId]) -> vir::Function {
         let f = self.fn_def(def);
-        let (mut func, inputs, result) = {
+        let (mut func, inputs, result, ctx) = {
             let mut lw = FnLower::bare(self, targs.to_vec());
             let inputs = lw.lower_poll_body(def, f);
             let result = lw.result_region();
+            let ctx = lw.asyncx.as_ref().and_then(|a| a.ctx).map(|c| c.frame);
             let sym = format!("{}$poll", lw.cx.instance_symbol(&f.name, targs));
             (
                 lw.finish(sym, vec![Ty::Ptr, Ty::Ptr], Ty::U32),
                 inputs,
                 result,
+                ctx,
             )
         };
-        let stored: Vec<Local> = inputs.iter().flatten().copied().collect();
+        let mut stored: Vec<Local> = inputs.iter().flatten().copied().collect();
+        stored.extend(ctx);
         let (state, fields) = spill::spill(self, &mut func, result, &f.name, &stored);
         func.is_poll = true;
         func.param_attrs = self.poll_param_attrs(state);
@@ -180,6 +190,7 @@ impl Cx<'_> {
             state,
             inputs,
             result,
+            ctx: ctx.and_then(|l| fields.get(&l).copied()),
         };
         self.asyncs.insert((def, targs.to_vec()), info);
         func
@@ -214,6 +225,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             generator: f.is_generator,
             async_gen: f.is_generator && f.is_async,
             inputs: vec![],
+            ctx: None,
         });
         self.switch_to(start);
         if f.is_generator {
@@ -226,9 +238,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.epoch_exempt = f.name.starts_with(super::epoch_sections::EPOCH_MODULE);
         let inputs = self.declare_async_locals(def, f);
         self.actx().inputs = inputs.iter().flatten().copied().collect();
+        self.declare_context(scan.awaits);
+        if let Some(c) = self.actx().ctx {
+            self.actx().inputs.push(c.frame);
+        }
         self.declare_drop_flags(f, &scan);
         self.lower_body(f);
+        self.context_check_suspends(scan.awaits);
         self.emit_dispatch();
+        self.context_restores();
         inputs
     }
 
@@ -336,6 +354,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// Terminator of a completed body: the result is stored, report READY (a generator: DONE).
     pub(super) fn finish_poll(&mut self) {
+        self.context_release();
         self.set_tag(DONE);
         let ready = if self.in_generator() {
             self.gen_code(generator::GEN_DONE)
@@ -368,6 +387,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// End of a cancel block: in an async generator, which may be polled again (`next()` after
     /// a closing `return()`), it is DONE.
     fn finish_cancel(&mut self) {
+        self.context_release();
         if !self.actx().async_gen {
             return self.terminate(Terminator::Return(cint(0, Ty::U32)));
         }
@@ -384,6 +404,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.live[d.0 as usize] = true;
         self.switch_to(d);
         self.drop_inputs(f);
+        self.context_release();
         // Finished: a generator closed before it started is done (`next()` after `return()`).
         // A cancelled async function is never polled again: its tag can stay.
         let done = match self.in_generator() {
@@ -468,10 +489,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             self.switch_to(BlockId(0));
         }
+        // Every case enters the state's context first (context.rs).
+        for (_, b) in &mut cases {
+            *b = self.context_entry(*b);
+        }
+        let default = self.context_entry(other);
+        self.switch_to(BlockId(0));
         self.terminate(Terminator::Switch {
             value: tag,
             cases,
-            default: other,
+            default,
         });
         self.switch_to(other);
         self.terminate(Terminator::Return(cint(0, Ty::U32)));
