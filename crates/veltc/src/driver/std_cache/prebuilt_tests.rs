@@ -191,9 +191,10 @@ fn store_stand_in(finder: &Finder, dir: &Path, hook: usize, statics: Vec<String>
     write_atomically(&finder.manifest_path(&key), &manifest.render()).unwrap();
 }
 
-/// `velt dev`'s finder (`prebuilt_jit.rs`): an object whose library can't be linked (here, not an
-/// object at all) or whose module imports a process static of the program is a miss, and the
-/// module is compiled in: never an error.
+/// `velt dev`'s finder (`prebuilt_jit.rs`): a library the cache lacks is a miss for this check
+/// (it is linked in the background), one that can't be linked (here, not an object at all) says
+/// why, and a module that imports a process static of the program is in none. Each module is
+/// compiled in: never an error.
 #[test]
 fn a_jit_finder_misses_what_its_library_cannot_hold() {
     let hook = prebuilt::of_symbol("velt_hook_prebuilt_probe_text").unwrap();
@@ -206,16 +207,21 @@ fn a_jit_finder_misses_what_its_library_cannot_hold() {
     let tmp = tempfile::tempdir().unwrap();
     let unlinkable = jit(tmp.path());
     store_stand_in(&unlinkable, tmp.path(), hook, vec![]);
-    assert!(unlinkable.cached(HOOKS[hook].module_entry).is_some());
-    let why = unlinkable.library().err().unwrap_or_default();
+    let (found, key) = unlinkable.qualifying().unwrap();
+    assert_eq!(found.len(), 1);
+    let objects: Vec<PathBuf> = found.iter().map(|(_, f)| f.object.clone()).collect();
+    let cache = unlinkable.cache.unwrap();
+    let why = jit::link(&unlinkable.target, cache, &key, &objects).unwrap_err();
     assert!(why.contains("linker"), "{why}");
+    let why = unlinkable.library().err().unwrap_or_default();
+    assert!(why.contains("being linked"), "{why}");
     assert!(!unlinkable.linked(hook));
     let tmp = tempfile::tempdir().unwrap();
     let shared = jit(tmp.path());
     let epoch = "velt_process_str_epoch".to_string();
     store_stand_in(&shared, tmp.path(), hook, vec![epoch]);
     assert!(shared.cached(HOOKS[hook].module_entry).is_some());
-    let why = shared.library().err().unwrap_or_default();
+    let why = shared.qualifying().err().unwrap_or_default();
     assert!(why.contains("none of their objects"), "{why}");
     assert!(!shared.linked(hook));
 }

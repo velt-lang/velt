@@ -728,6 +728,8 @@ pub(crate) fn warm(opts: &BuildOptions) -> Vec<(String, Result<bool, String>)> {
         .collect()
 }
 
+pub(crate) use jit::library_files;
+
 #[path = "prebuilt_jit.rs"]
 mod jit;
 

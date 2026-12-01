@@ -8,8 +8,13 @@ use std::path::Path;
 use std::process::Output;
 
 mod no_window;
+// The `velt dev` session only: its HTTP and signal helpers serve tests/reload.rs.
+#[allow(dead_code)]
+mod reload_support;
 mod runtime_support;
 mod test_dir;
+#[allow(dead_code)]
+mod wasm_tools;
 
 /// Strings made by the trim, case, replace and fill modules' objects and dropped by the program
 /// (and the other way round: the program's strings are what the objects read and copy).
@@ -58,8 +63,9 @@ fn run(dir: &Path, env: &[(&str, &str)]) -> Output {
 }
 
 /// What `velt dev -v a.velt` in `dir` prints until the program exits, under the debug allocator
-/// with the runtime's counters: its first line of output and its messages up to the counters.
-fn dev(dir: &Path, env: &[(&str, &str)]) -> (String, String) {
+/// with the runtime's counters: its first line of output and its messages up to the counters, and
+/// up to a line holding `until` as well when given (one a background thread prints).
+fn dev(dir: &Path, env: &[(&str, &str)], until: Option<&'static str>) -> (String, String) {
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(["dev", "-v", "a.velt"])
         .current_dir(dir)
@@ -85,10 +91,13 @@ fn dev(dir: &Path, env: &[(&str, &str)]) -> (String, String) {
     });
     std::thread::spawn(move || {
         let mut said = String::new();
+        let (mut counted, mut seen) = (false, until.is_none());
         for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
             said.push_str(&line);
             said.push('\n');
-            if line.starts_with("rc stats:") {
+            counted |= line.starts_with("rc stats:");
+            seen |= until.is_some_and(|u| line.contains(u));
+            if counted && seen {
                 break;
             }
         }
@@ -125,8 +134,12 @@ fn counter<'a>(line: &'a str, name: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no `{name}` in {line}"))
 }
 
-/// Without a library (no linker here), the modules are compiled in and `-v` says why; with one,
-/// the program calls the objects in it. The same output, and under the debug allocator the same
+/// What the thread that links the library says when it is done (`prebuilt_jit.rs`).
+const LINKED: &str = "std's prebuilt hook library";
+
+/// Without a library, the modules are compiled in and `-v` says why: the start that finds none
+/// links it in the background (here first with no linker, which fails), and the next one loads
+/// it and calls the objects in it. The same output, and under the debug allocator the same
 /// counters, all balanced: the strings the objects make are the runtime's blocks the program
 /// frees. Windows links no library: the modules are compiled in there.
 #[test]
@@ -136,15 +149,21 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
     std::fs::write(dir.join("a.velt"), PROGRAM).unwrap();
     // The objects, as `velt cache warm` stores them.
     run(dir, &[("VELT_PREBUILT_HOOKS", "fill")]);
-    let (out, compiled) = dev(dir, &[("VELT_PREBUILT_HOOKS", "0")]);
+    let (out, compiled) = dev(dir, &[("VELT_PREBUILT_HOOKS", "0")], None);
     assert_eq!(out, OUTPUT, "{compiled}");
-    let (out, unlinked) = dev(dir, &[("VELT_LINKER", "velt-no-such-linker")]);
+    let unlinkable = [("VELT_LINKER", "velt-no-such-linker")];
+    let (out, unlinked) = dev(dir, &unlinkable, Some(LINKED));
     assert_eq!(out, OUTPUT, "{unlinked}");
     assert!(
         unlinked.contains("std's prebuilt hook modules are compiled in"),
         "{unlinked}"
     );
-    let (out, loaded) = dev(dir, &[]);
+    let (out, linking) = dev(dir, &[], Some(LINKED));
+    assert_eq!(out, OUTPUT, "{linking}");
+    if cfg!(not(windows)) {
+        assert!(linking.contains("hook library is linked"), "{linking}");
+    }
+    let (out, loaded) = dev(dir, &[], None);
     assert_eq!(out, OUTPUT, "{loaded}");
     let found = if cfg!(windows) {
         "no object"
@@ -172,4 +191,93 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
         counter(with, "alloc").parse::<u64>().unwrap() >= 400,
         "{with}"
     );
+}
+
+/// A program that keeps printing a string `trim` made, tagged `v1`.
+const WATCHED: &str = r#"function main() {
+  const s = "  x" + (process.argv.length > 99 ? "!" : "") + "  ";
+  setInterval(() => {
+    console.log("[" + s.trim() + "]v1");
+  }, 100);
+}
+"#;
+
+/// What makes `trim` keep the leading blanks, in std/lang/string/trim.velt.
+const TRIM_BODY: &str = "return velt_rt_str_byte_slice(s, start as u64, trailing(s, start, n)";
+const TRIM_EDITED: &str = "return velt_rt_str_byte_slice(s, 0, trailing(s, start, n)";
+
+/// `velt build main.velt` in `dir`, storing the hook objects it misses (std from `std`).
+fn fill(dir: &Path, std: &Path) {
+    runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "main.velt", "-o", "filled"])
+        .current_dir(dir)
+        .env("VELT_STD", std)
+        .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .env("VELT_BUILD_STAMP", "off")
+        .env("VELT_PREBUILT_HOOKS", "fill")
+        .env_remove("VELT_RT_LINK")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+}
+
+/// One `velt dev` host, two std states. An edit of a std file of a module in the library reloads
+/// the program as an edit of a loaded std file does (its files are watched though the module is
+/// never loaded). Then, with the edited module's object stored, a reload links a second library
+/// and the program calls the edited `trim` in it, not the first library's. Windows links no
+/// library (velt_link `hook_library.rs`).
+#[cfg(not(windows))]
+#[test]
+fn a_std_edit_reloads_and_the_next_library_replaces_the_first() {
+    let tmp = test_dir::TestDir::new();
+    // The std copy beside the program's directory, not in it (whose files are watched anyway).
+    let (dir, std) = (&tmp.path().join("app"), tmp.path().join("std"));
+    wasm_tools::copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+        &std,
+    );
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join("main.velt"), WATCHED).unwrap();
+    fill(dir, &std);
+    let (std_s, cache) = (
+        std.display().to_string(),
+        dir.join("cache").display().to_string(),
+    );
+    let env = [
+        ("VELT_STD", std_s.as_str()),
+        ("VELT_BUILD_CACHE", cache.as_str()),
+        ("VELT_STD_OBJECT_STATS", "1"),
+    ];
+    let dev = reload_support::Dev::start_with_env(dir, &["-v"], &env);
+    // A program edit, tagging the lines `tag` (each a size of its own, so each edit is seen).
+    let edit = |tag: &str| {
+        let mark = dev.mark();
+        std::fs::write(dir.join("main.velt"), WATCHED.replace("]v1", tag)).unwrap();
+        mark
+    };
+    let found = "std/lang/string/trim: object found";
+    let linked = "hook library is linked";
+    // The first start links the library in the background; a reload loads it.
+    dev.wait_stdout(Default::default(), "[x]v1").unwrap();
+    dev.wait_stderr(Default::default(), linked).unwrap();
+    let mark = edit("]v11");
+    dev.wait_stdout(mark, "[x]v11").unwrap();
+    dev.wait_stderr(mark, found).unwrap();
+    // The std edit: `trim` keeps the leading blanks.
+    let trim = std.join("lang/string/trim.velt");
+    let src = std::fs::read_to_string(&trim).unwrap();
+    assert_eq!(src.matches(TRIM_BODY).count(), 1);
+    let mark = dev.mark();
+    std::fs::write(&trim, src.replace(TRIM_BODY, TRIM_EDITED)).unwrap();
+    dev.wait_stdout(mark, "[  x]v11").unwrap();
+    // Its object stored: a reload links the next library, and the one after loads it, which
+    // holds the edited `trim`.
+    fill(dir, &std);
+    let mark = edit("]v222");
+    dev.wait_stdout(mark, "[  x]v222").unwrap();
+    dev.wait_stderr(mark, linked).unwrap();
+    let mark = edit("]v3333");
+    dev.wait_stdout(mark, "[  x]v3333").unwrap();
+    dev.wait_stderr(mark, found).unwrap();
 }
