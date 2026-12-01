@@ -260,17 +260,13 @@ fn fill_body(cx: &mut Ctx, def: DefId, m: DefId, positions: &[usize], trailing: 
     };
     let names = f.generics.names.clone();
     let params = f.params.clone();
-    let ret = crate::body::returns::ret_of(cx, m, span);
+    let mut ret = crate::body::returns::ret_of(cx, m, span);
+    // An async method's call gives `Promise<T, E>` with what it is known to reject with (its
+    // body's errors, its defaults'); so does the entry, which returns it.
+    if cx.fn_info(m).is_async {
+        ret = crate::body::returns::async_call_ret(cx, m, ret);
+    }
     let self_args: Vec<TyId> = (0..names.len() as u32).map(|i| cx.ty.param(i)).collect();
-    // An async method's promise rejects with what it throws (its body's errors, its defaults'),
-    // known only from its body: the entry's result carries them, as a call's does.
-    let ret = match (cx.fn_info(m).is_async, cx.ty.promise_payload(ret)) {
-        (true, Some(v)) => match crate::body::returns::throws_now(cx, m, &self_args, span) {
-            Some(e) => cx.ty.promise_rejecting(v, e),
-            None => ret,
-        },
-        _ => ret,
-    };
     cx.fn_info_mut(def).ret = ret;
     // The entry returns what its slot's methods return: nothing when they hand back their
     // receiver (`crate::hand_back`).
