@@ -74,7 +74,7 @@ mod helpers;
 mod splice;
 
 use helpers::GENERATED_STD;
-pub(crate) use helpers::{run_helpers, run_helpers_into, std_forwarders};
+pub(crate) use helpers::{run_helpers, run_helpers_into, run_helpers_where, std_forwarders};
 
 use rustc_hash::FxHashMap;
 use velt_vir::vir::{
@@ -440,8 +440,11 @@ fn leaf_unless(program: &Program, func: &Function, goes: impl Fn(usize) -> bool)
     !math
         && func.blocks.iter().enumerate().all(|(bi, b)| match &b.term {
             Terminator::Call { callee, .. } => match callee {
+                // An append at an array's length is the store's rare path: the function stays
+                // a leaf, as it was when that store panicked (#4037).
                 Callee::Func(f) => {
-                    program.funcs.get(f.0 as usize).is_some_and(never_returns) || goes(bi)
+                    let g = program.funcs.get(f.0 as usize);
+                    g.is_some_and(|g| never_returns(g) || is_append(g)) || goes(bi)
                 }
                 Callee::Extern(e) => program
                     .externs
@@ -451,6 +454,11 @@ fn leaf_unless(program: &Program, func: &Function, goes: impl Fn(usize) -> bool)
             },
             _ => true,
         })
+}
+
+/// Whether `func` is an append at an array's length (`velt_vir::ARRAY_APPEND_PREFIX`).
+pub(crate) fn is_append(func: &Function) -> bool {
+    func.symbol.starts_with(velt_vir::ARRAY_APPEND_PREFIX)
 }
 
 /// Whether no call of `func` returns normally: no path through it returns (a panic helper such

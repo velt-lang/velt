@@ -1,0 +1,42 @@
+// A shared promise converted to a wider error type and stored, never awaited, still reports its
+// rejection at exit, as in Node (#4158): the conversion's wrapper takes a holder of its own, which
+// claims nothing for the promise's other holders (the array, read again below).
+// The Node twin is promise_converted_shared_stored_report.mjs.
+class Failed extends Error {}
+class Other extends Error {}
+
+async function c(name: string, x: i64, hops: i64): Promise<i64> throws Failed {
+  for (let i = 0; i < hops; i++) {
+    await Promise.resolve(0);
+  }
+  if (x < 0) {
+    throw new Failed(name);
+  }
+  return x;
+}
+
+async function o(name: string, x: i64, hops: i64): Promise<i64> throws Other {
+  for (let i = 0; i < hops; i++) {
+    await Promise.resolve(0);
+  }
+  if (x < 0) {
+    throw new Other(name);
+  }
+  return x;
+}
+
+function keep(w: Promise<i64, Failed | Other>): i64 {
+  return 1;
+}
+
+async function main() {
+  const qs = [o("b", -1, 2)];
+  const n = keep(qs[0]);
+  console.log(n, qs.length);
+  for (let i = 0; i < 4; i++) {
+    await Promise.resolve(0);
+  }
+  console.log("end");
+}
+
+main();

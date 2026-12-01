@@ -142,6 +142,12 @@ pub mod vir;
 /// count, at most [`MAX_ARRAY_LEN`].
 pub const ARRAY_AGG_NAME: &str = "T[]";
 
+/// The symbol prefix of the functions that append at an array's length (`xs[xs.length] = v`,
+/// lowering's `Work::ArrayAppend`): `(arr: ptr, v)` pushes `v` onto the array at `arr` and
+/// writes nothing else but that array's buffer and header (the reallocator's own memory aside),
+/// so optimizations may treat a call of one as such an append.
+pub const ARRAY_APPEND_PREFIX: &str = "_Garray_append_";
+
 /// The most elements an array holds, and the most bytes its buffer holds: 2^52 - 1 (JS allows
 /// 2^32 - 1 elements; Velt goes further, rt_abi.md "Array length limit"). Generated code checks
 /// it where it chooses a length (`lower/array`), `velt_rt_realloc` where an array grows, and the
@@ -264,6 +270,63 @@ pub struct LowerOptions<'a> {
     /// release builds for native targets, whose runtime need not see every block (a debug
     /// runtime checking or counting them does). Off, the program is the same without them.
     pub heap_hooks: bool,
+    /// Record what the cycle analysis needs in every pass (closure environments, generator
+    /// frames), for [`lower_with_cycle_sites`]. Off, nothing is recorded that is not needed
+    /// anyway; the program is the same either way.
+    pub cycle_sites: bool,
+}
+
+/// A cycle-capable entry of a program, for the `perf/cycle-capable` lint
+/// (docs/internals/design/cycles.md "The lint"). Additive.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CycleSite {
+    /// The entry as the analysis names it: `class TreeNode`, `TreeNode[]`, `closure
+    /// environments of `() => void``.
+    pub entry: String,
+    /// A class's declaration; `None` for the other entries.
+    pub decl: Option<velt_common::Span>,
+    /// The cyclic component of the ownership graph the entry is in: entries of one component
+    /// share their cycles (a class and the array of it its field holds).
+    pub component: u32,
+    /// A shortest cycle through the entry, as the names of the nodes it passes, the entry first
+    /// and last.
+    pub cycle: Vec<String>,
+    /// The edges out of the entry that stay in its component (each closes a cycle through it)
+    /// as the source writes them, in the order of the entry's fields.
+    pub edges: Vec<CycleEdge>,
+}
+
+/// An edge of an ownership cycle as the source writes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CycleEdge {
+    /// A strong field of a class (the class that declares it, for an inherited one).
+    Field {
+        class: String,
+        class_span: velt_common::Span,
+        field: String,
+    },
+    /// A strong capture of a closure.
+    Capture {
+        closure_span: velt_common::Span,
+        var: String,
+    },
+}
+
+/// [`lower_checked`], also returning the program's cycle-capable entries with the cycles that
+/// make them so (`opts.cycle_sites` is implied).
+pub fn lower_with_cycle_sites(
+    program: &hir::Program,
+    opts: &LowerOptions,
+) -> Result<(vir::Program, Vec<CycleSite>), Vec<velt_common::Diagnostic>> {
+    let opts = LowerOptions {
+        cycle_sites: true,
+        ..*opts
+    };
+    let (p, diags, sites) = lower::lower_program_cycle_sites(program, &opts);
+    match diags.is_empty() {
+        true => Ok((p, sites)),
+        false => Err(diags),
+    }
 }
 
 pub use lower::{CountedSeed, Delta, KeptLowering, Refused};
