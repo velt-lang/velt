@@ -255,6 +255,10 @@ pub struct Session {
     pub cached: Option<(usize, usize, &'static str)>,
     /// Objects of std functions the program links instead of compiling (`std_cache`).
     pub std_objects: Vec<PathBuf>,
+    /// Lowering also reports the cycle-capable entries (`velt_vir::lower_with_cycle_sites`)
+    /// into [`Session::cycle_sites`], their spans in [`Session::sm`]: `velt check --perf`.
+    pub want_cycle_sites: bool,
+    pub cycle_sites: Vec<velt_vir::CycleSite>,
     /// The prebuilt hook modules' objects the check found and called (`std_cache::prebuilt`).
     pub(crate) prebuilt: Vec<(&'static str, std_cache::Found)>,
     /// This build's turn at its output (`std_cache::Place::lock`), until the build returns.
@@ -510,24 +514,35 @@ fn lower_checked(
         counted_seed: seed_in.as_ref(),
         jit: dest == VirFor::Jit,
         heap_hooks: heap_hooks::heap_hooks(opts.release, dest == VirFor::Jit, &target),
+        cycle_sites: false,
     };
     let mut dev_opt = None;
-    let lowered = match warm::lower_kept(sess, &mut hir, &lower_opts, seed_in.is_some()) {
-        Ok(Some((p, how))) => {
-            dev_opt = Some(how);
-            Ok(p)
-        }
-        Ok(None) => match hir.as_deref() {
-            Some(hir) if seed_in.is_some() => {
-                velt_vir::lower_seeded(hir, &lower_opts).map(|(p, seed)| {
-                    sess.counted_seed = Some(seed);
-                    p
-                })
+    let sites_of = match (sess.want_cycle_sites, hir.as_deref()) {
+        (true, Some(hir)) => Some(velt_vir::lower_with_cycle_sites(hir, &lower_opts)),
+        _ => None,
+    };
+    let lowered = match sites_of {
+        Some(r) => r.map(|(p, sites)| {
+            sess.cycle_sites = sites;
+            p
+        }),
+        None => match warm::lower_kept(sess, &mut hir, &lower_opts, seed_in.is_some()) {
+            Ok(Some((p, how))) => {
+                dev_opt = Some(how);
+                Ok(p)
             }
-            Some(hir) => velt_vir::lower_checked(hir, &lower_opts),
-            None => return Err(BuildError::Ice("no checked program".into())),
+            Ok(None) => match hir.as_deref() {
+                Some(hir) if seed_in.is_some() => {
+                    velt_vir::lower_seeded(hir, &lower_opts).map(|(p, seed)| {
+                        sess.counted_seed = Some(seed);
+                        p
+                    })
+                }
+                Some(hir) => velt_vir::lower_checked(hir, &lower_opts),
+                None => return Err(BuildError::Ice("no checked program".into())),
+            },
+            Err(diags) => Err(diags),
         },
-        Err(diags) => Err(diags),
     };
     sess.sm = sm;
     // A lowering that gives no counted types (a splice) keeps them.

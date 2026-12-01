@@ -459,7 +459,7 @@ impl FnCx<'_, '_> {
         args: &[ast::Expr],
         (collect, system): (bool, bool),
     ) -> Vec<hir::Expr> {
-        let order = self.arg_order(c, args);
+        let order = self.arg_order(c, args, slots);
         // Slots fixed before any argument (explicit type arguments, the receiver's).
         let given: Vec<bool> = slots.iter().map(Option::is_some).collect();
         // A type argument fixed already, or one with a bound, which an argument narrowed from
