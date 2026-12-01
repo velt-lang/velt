@@ -3,7 +3,10 @@
 //!
 //! - The elements are evaluated in order, and each child runs its first poll right after its
 //!   own element, before the next element is evaluated: Node runs an async call's synchronous
-//!   part at the call (#4135). Not in a literal with an element after the first that can
+//!   part at the call (#4135). When the later elements only make their children (calls of the
+//!   program's async functions on literals and unshared variables), no first run can change
+//!   what they read: the first polls then run after the last element, in order, in the resume's
+//!   code, so each child has one poll here, which LLVM inlines (#4194). Not in a literal with an element after the first that can
 //!   suspend the function (an `await` in it): a child started before would wait for this join's
 //!   resume while the function awaits there. There the children are made at their elements and have their first
 //!   polls at the resume, as before #4135, which starts a call before the `await` later than
@@ -96,6 +99,12 @@ impl FnLower<'_, '_> {
         let locals = self.info.len();
         let hir = self.cx.hir;
         let start = !(elems.iter().skip(1)).any(|e| FlagScan::suspends(hir, e, locals));
+        // When the later elements only make children (`plain_later`), no first poll can change
+        // what they read: the first polls wait for the last element and run, in order, in the
+        // resume's code, with the word raised around them. One poll of each child in this
+        // function, which keeps a small child's `$poll` inlined in this one (#4194).
+        let fused = start && self.plain_later(elems);
+        let poll_now = start && !fused;
         let mut children: Vec<Child> = vec![];
         let mut done: Vec<Local> = vec![];
         // The elements' evaluation from the first child's first poll on is a synchronous run
@@ -118,7 +127,7 @@ impl FnLower<'_, '_> {
             }
             let d = self.temp(Ty::Bool);
             self.assign(Place::local(d), Rvalue::Use(Self::cbool(false)));
-            if raise && children.is_empty() && self.raise_await_word(true) {
+            if raise && poll_now && children.is_empty() && self.raise_await_word(true) {
                 raised = true;
                 self.own_run(
                     word,
@@ -127,7 +136,7 @@ impl FnLower<'_, '_> {
                     }),
                 );
             }
-            if start {
+            if poll_now {
                 let cx = self.child_cx();
                 // Its first poll; a pad of it drops this child alone, those before (and the
                 // word's raise) are the scope's.
@@ -159,17 +168,29 @@ impl FnLower<'_, '_> {
             self.assign(Place::local(f), Rvalue::Use(Self::cbool(true)));
             f
         });
-        // What a pad of a child's poll drops: what the cancel block does.
+        // Fused first polls: the word is raised here, before the resume's code runs them, and
+        // lowered after them; `up` tells the resume's pass whether it is the first.
+        let up = (fused && raise && self.raise_await_word(true)).then(|| {
+            let w = self.temp(Ty::Bool);
+            self.assign(Place::local(w), Rvalue::Use(Self::cbool(true)));
+            w
+        });
+        // What a pad of a child's poll drops: what the cancel block does, and the word if raised.
         let (cs, ds) = (children.clone(), done.clone());
-        let drop_children: Awaited = Rc::new(move |lw| lw.cancel_children(&cs, &ds, elem, slot));
+        let drop_children: Awaited = Rc::new(move |lw| {
+            if let Some(w) = up {
+                lw.lower_word_if(w);
+            }
+            lw.cancel_children(&cs, &ds, elem, slot)
+        });
         let (k, resume) = self.suspension();
         // Every child had its first poll at its element: whether all are done is in their
         // flags, and one woken since (by a later element) has woken the task, which polls it at
         // the resume. So no pass now: it would poll each pending child twice in a row.
-        // Unstarted children (`start` off) have their first polls there.
+        // Unstarted children (`start` off, or `fused`) have their first polls there.
         let all = self.temp(Ty::Bool);
         let decide = self.new_block();
-        if start {
+        if poll_now {
             let mut entry_done = Self::cbool(true);
             for &d in &done {
                 let both =
@@ -196,6 +217,9 @@ impl FnLower<'_, '_> {
             }
             let both = Rvalue::Binary(BinOp::BitAnd, all_done, Operand::Copy(Place::local(d)));
             all_done = self.rvalue_temp(Ty::Bool, both);
+        }
+        if let Some(w) = up {
+            self.lower_word_if(w);
         }
         self.assign(Place::local(all), Rvalue::Use(all_done));
         self.goto(decide);
@@ -324,6 +348,51 @@ impl FnLower<'_, '_> {
             hir::Callee::Intrinsic(_) => false,
             _ => true,
         }
+    }
+
+    /// Do the elements after the first only make their children: each a call of the program's
+    /// async function (lazy: its first poll runs it) whose arguments are literals and variables
+    /// no closure shares, in a literal where no call passes an argument to change? Then no
+    /// child's first run can change what a later element reads, and the first polls can wait
+    /// for the last element (`fused`).
+    fn plain_later(&self, elems: &[hir::Expr]) -> bool {
+        let plain = |a: &hir::Expr| match &a.kind {
+            hir::ExprKind::Lit(_) => true,
+            hir::ExprKind::Local(l, _) => !self.info[l.0 as usize].in_cell,
+            _ => false,
+        };
+        let mut_arg = |e: &hir::Expr| match &e.kind {
+            hir::ExprKind::Call {
+                callee: hir::Callee::Def(d, _),
+                ..
+            } => (self.cx.fn_def(*d).params.iter()).any(|p| p.mode == PassMode::BorrowMut),
+            _ => false,
+        };
+        !elems.iter().any(mut_arg)
+            && elems.iter().skip(1).all(|e| match &e.kind {
+                hir::ExprKind::Call {
+                    callee: hir::Callee::Def(d, _),
+                    args,
+                } => {
+                    self.cx.is_async_fn(*d)
+                        && !self.std_fn(*d)
+                        && args.len() == self.cx.fn_def(*d).params.len()
+                        && args.iter().all(plain)
+                }
+                _ => false,
+            })
+    }
+
+    /// Lower the word the fused first polls raised, if `w` says it is still raised (the first
+    /// pass), and clear `w`.
+    fn lower_word_if(&mut self, w: Local) {
+        let (bb, next) = (self.new_block(), self.new_block());
+        self.branch(Operand::Copy(Place::local(w)), bb, next);
+        self.switch_to(bb);
+        self.raise_await_word(false);
+        self.assign(Place::local(w), Rvalue::Use(Self::cbool(false)));
+        self.goto(next);
+        self.switch_to(next);
     }
 
     /// Raise (`up`) or lower the task's await word (`*(*cx)`, rt_abi_async.md "Awaiting") around
