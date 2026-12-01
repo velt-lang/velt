@@ -30,7 +30,7 @@ const strs: string[] = [
   "aaaaaaaabbbbbbbb\"cccccccc",
   "x'`\"$",
   "1234567890123456789012345",
-  "  ",
+  "\u2028\u2029",
   "\u0080",
 ];
 console.log(strs);

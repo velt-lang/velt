@@ -4,7 +4,7 @@ const strs = [
   "tab\there", "nl\nx", "cr\rx", "bs\bx", "ff\fx", "nul\u0000x", "esc\u001bx", "del\u007fx",
   "c1\u0085x\u009fy", "é ü 日本語 😀", " nbsp", "lone " + String.fromCharCode(0xd800) + " hi", "lo " + String.fromCharCode(0xdfff), "pair 😀",
   String.fromCharCode(0xd83d) + "\u0001", "ab'cd'ef'gh'ij'kl'mn'op", "aaaaaaaabbbbbbbb\"cccccccc", "x'`\"$",
-  "1234567890123456789012345", "  ", "\u0080",
+  "1234567890123456789012345", "\u2028\u2029", "\u0080",
 ];
 console.log(strs);
 const keys = {};
