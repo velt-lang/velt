@@ -1,7 +1,8 @@
 //! What `console.log` prints for a class object that has an `[INSPECT]()` method, as Node prints
 //! a custom inspect: a string result as it is, std's `NativeInspect` and `NamedInspect` texts,
-//! an array after the name and its length, and any other value after a name: the object's own
-//! class, or for the classes of [`FIXED_NAMES`] the std class's.
+//! an array after the name and its length, a map's or a set's iterator by its tag
+//! (`format_iterator.rs`), and any other value after a name: the object's own class, or for the
+//! classes of [`FIXED_NAMES`] the std class's.
 
 use velt_sema::hir::{DefId, TyId, TyKind};
 
@@ -48,7 +49,9 @@ impl FnLower<'_, '_> {
             _ = restore.emit(self);
         }
         let (name, base) = self.inspect_name(ty, m);
-        if matches!(self.cx.kind(rty), TyKind::Str) {
+        if let Some(kind) = self.std_iterator_inspect(m) {
+            self.format_std_iterator(buf, &res, rty, kind, depth);
+        } else if matches!(self.cx.kind(rty), TyKind::Str) {
             self.push_inspect_text(buf, &res);
         } else if self.is_named_inspect(rty) {
             // What Node prints under `this.constructor.name` (`URL`, `URLSearchParams`): the
