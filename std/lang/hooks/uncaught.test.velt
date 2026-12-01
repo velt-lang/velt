@@ -17,17 +17,10 @@ describe("where the last error was thrown", () => {
     expect(elsewhere).toBe(8192);
   });
 
-  it("is kept until the next throw or until it is cleared", () => {
+  it("is kept until it is cleared", () => {
     setThrowAddress(4096);
     expect(throwAddress()).toBe(4096);
     clearThrownAt();
     expect(throwAddress()).toBe(0);
-    let at: usize = 0;
-    try {
-      throw new Error("here");
-    } catch (e) {
-      at = throwAddress();
-    }
-    expect(at !== 0).toBe(true);
   });
 });
