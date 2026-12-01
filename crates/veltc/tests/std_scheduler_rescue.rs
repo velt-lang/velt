@@ -16,6 +16,7 @@ use no_window::command;
 
 mod no_window;
 mod runtime_support;
+mod std_copy;
 mod test_dir;
 
 fn manifest() -> &'static Path {
@@ -32,13 +33,30 @@ const RUNS: usize = 20;
 
 /// `src` built with `VELT_SCHEDULER=std` in `dir`: the executable.
 fn build_std(dir: &Path, name: &str, src: &str) -> PathBuf {
+    build_std_with(dir, name, src, None)
+}
+
+/// [`build_std`] against a copy of std whose module `velt/probe` exports std's count of worker
+/// 0's relaxes (`relaxCount`, std/lang/hooks/sched_stats.velt), which a program cannot import.
+fn build_with_relax_count(dir: &Path, name: &str, src: &str) -> PathBuf {
+    let probe = "export { relaxCount } from \"velt/lang/hooks/sched_stats\";\n";
+    let std = std_copy::with_probe(dir, probe);
+    build_std_with(dir, name, src, Some(&std))
+}
+
+/// [`build_std`] with `VELT_STD` set to `std` when given.
+fn build_std_with(dir: &Path, name: &str, src: &str, std: Option<&Path>) -> PathBuf {
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
     let exe = dir.join(format!(
         "{name}_std{}",
         if cfg!(windows) { ".exe" } else { "" }
     ));
-    let o = command(env!("CARGO_BIN_EXE_velt"))
+    let mut c = command(env!("CARGO_BIN_EXE_velt"));
+    if let Some(std) = std {
+        c.env("VELT_STD", std);
+    }
+    let o = c
         .arg("build")
         .arg(&file)
         .arg("-o")
@@ -137,8 +155,9 @@ fn rescue_count(err: &str, name: &str) -> Option<u64> {
         .ok()
 }
 
-/// Checks run `r` of `what`: exit 0, stdout `want`, a rescue, and (with the debug runtime, which
-/// counts) every block freed but `unfreed` at most.
+/// Checks run `r` of `what`: exit 0, stdout `want`, a rescue, worker 0 never taken for stalled in
+/// no poll (`idle-stalled`), and (with the debug runtime, which counts) every block freed but
+/// `unfreed` at most.
 fn check(r: &Run, what: &str, want: &str, unfreed: u64) {
     assert_ne!(
         r.code,
@@ -159,6 +178,14 @@ fn check(r: &Run, what: &str, want: &str, unfreed: u64) {
         rescues.is_some_and(|n| n > 0),
         "{what}: no rescue ({:?}), stderr: {}",
         rescues,
+        r.err
+    );
+    // Awake in no poll, worker 0 relaxes before its next poll: the monitor never takes it for
+    // stalled then (#3134; sched_relax.velt `stuck`), however long the OS leaves its thread.
+    assert_eq!(
+        rescue_count(&r.err, "idle-stalled"),
+        Some(0),
+        "{what}: the monitor took worker 0, in no poll, for stalled; stderr: {}",
         r.err
     );
     let Some(stats) = r.err.lines().rev().find(|l| l.starts_with("rc stats:")) else {
@@ -564,7 +591,7 @@ async function main() {
 /// mean worker 0 was lazy again, so its marks were set again (process.velt `setLazyWorker`).
 #[test]
 fn worker_0s_lines_keep_their_order_while_it_turns_shared_and_lazy_again() {
-    flip_rounds(&flip_output(TIMER_WAIT), RUNS, &[], LAZY_ROUNDS_MIN);
+    flip_rounds(&flip_output(TIMER_WAIT), RUNS, &[]);
 }
 
 /// [`worker_0s_lines_keep_their_order_while_it_turns_shared_and_lazy_again`] with `main` waiting
@@ -574,28 +601,21 @@ fn worker_0s_lines_keep_their_order_while_it_turns_shared_and_lazy_again() {
 /// most runs).
 #[test]
 fn worker_0s_lines_keep_their_order_while_it_turns_shared_and_lazy_again_with_sleeps() {
-    flip_rounds(&flip_output("sleep(40)"), RUNS, &[], LAZY_ROUNDS_MIN);
+    flip_rounds(&flip_output("sleep(40)"), RUNS, &[]);
 }
-
-/// Of five rounds that each start with a rescue of a lazy worker 0, how many must find it lazy
-/// (`locks-on`): after the first, worker 0 is lazy again in one of the four pauses at least. Each
-/// pause gives the spares time to retire many times over, but a loaded CI runner can still miss
-/// several (it went to 2 of 5 on a Windows runner with the fix in).
-/// The monitor used to take its request to retire back whenever a spare it had just woken to
-/// answer was slow to run (a tick; #3148, #3500), so on a machine with fewer cores than busy
-/// threads worker 0 was lazy again in one pause of four or none in most runs.
-const LAZY_ROUNDS_MIN: u64 = 2;
 
 /// [`worker_0s_lines_keep_their_order_while_it_turns_shared_and_lazy_again_with_sleeps`] with
 /// worker 0 held for 50 ms each time it wakes from its park ([`WAKE_HOLD`]). Woken by another
-/// thread (the carry of `main`'s sleep, the spares' hand-on), it was taken for stalled two ticks
-/// later, though it ran no poll, and the monitor took its requests to the spares to retire back
-/// (sched_relax.velt `calm`, #3134): worker 0 was lazy again in two pauses of four at most (1 on
-/// main, where the request to relax was taken back too). Now it is lazy again in all four; the
-/// check asks for three (`locks-on >= 4`), room for a loaded machine.
+/// thread (the carry of `main`'s sleep, the spares' hand-on) or its own timer, it was taken for
+/// stalled two ticks later, though it ran no poll, and the monitor took its requests to the spares
+/// to retire and to worker 0 to relax back (sched_relax.velt `calm` and `stuck`, #3134). The
+/// monitor counts each such decision taken while worker 0 ran no poll (`idle-stalled`, which
+/// `check` asks to be 0), so the hold's wakes make one in every run that takes a woken worker 0
+/// for stalled; and every pause waits for worker 0 to relax, so one that takes the request to
+/// relax back each time never ends its first pause.
 #[test]
 fn worker_0_woken_but_not_run_yet_counts_as_calm() {
-    flip_rounds(&flip_output("sleep(40)"), 5, &[WAKE_HOLD], 4);
+    flip_rounds(&flip_output("sleep(40)"), 5, &[WAKE_HOLD]);
 }
 
 /// `VELT_SCHED_HANDLE_PAUSE=wake` (read only in counted runs, sched_debug.velt): a shared worker 0
@@ -604,14 +624,46 @@ fn worker_0_woken_but_not_run_yet_counts_as_calm() {
 /// run yet, or one preempted before its next poll.
 const WAKE_HOLD: (&str, &str) = ("VELT_SCHED_HANDLE_PAUSE", "wake");
 
+/// [`worker_0s_lines_keep_their_order_while_it_turns_shared_and_lazy_again`] with worker 0 held,
+/// computing, for 200 ms as it takes on the shared mode a rescue gave it, once its queue is
+/// unlocked with `main` in it after its `await` ([`ADOPT_HOLD`]): the monitor takes it for stalled
+/// and moves `main` to a spare meanwhile, so `main` stores `GO` and the task prints its last line
+/// while worker 0 is held. What worker 0 printed while lazy (`main r moved`) is published before
+/// its queue opens (#4184): published after, it came out after `task r last`, and after
+/// `main r done` that `main` printed on the spare (every run; once in a few thousand on a loaded
+/// runner without the hold).
+#[test]
+fn worker_0s_lazy_lines_come_out_before_what_a_task_it_hands_on_prints() {
+    flip_rounds(&flip_output(TIMER_WAIT), 5, &[ADOPT_HOLD]);
+}
+
+/// `VELT_SCHED_HANDLE_PAUSE=adopt` (read only in counted runs, sched_debug.velt): worker 0 is held
+/// computing for 200 ms in sched_loop.velt `adopt`, after its queue's unlock.
+const ADOPT_HOLD: (&str, &str) = ("VELT_SCHED_HANDLE_PAUSE", "adopt");
+
+/// The `locks-on` of a run of five rounds whose pauses each wait for worker 0 to relax
+/// ([`FLIP_OUTPUT`], [`WOKEN_BY_SPARE`]): five, however long each step took. Worker 0 starts lazy
+/// and relaxes only out of the shared mode a rescue gave it, and the rescue of a lazy worker 0
+/// turns its locks on; so the turns on are one more than the relaxes that a later rescue follows,
+/// and every round ends its spin through a rescue after the pauses before it relaxed.
+const LAZY_ROUNDS: u64 = 5;
+
+/// The way a program of five rounds waits for worker 0 to leave the shared mode at the end of
+/// round `r` (sched_relax.velt; std/lang/hooks/sched_stats.velt `relaxCount`): `$WAIT` again until
+/// it relaxed for the `r + 1`th time, however long the monitor and the spares take to answer
+/// (the time of one `$WAIT` was enough in most runs, but not on a loaded runner, #3928).
+const PAUSE: &str = r#"while ((relaxCount() as i64) <= r) {
+      await $WAIT;
+    }"#;
+
 /// `runs` runs of five rounds of `src` (a [`FLIP_OUTPUT`]) with `env` set: each run's lines in
-/// order, and worker 0 lazy again after a rescue so that `min` rounds turned the locks on.
-fn flip_rounds(src: &str, runs: usize, env: &[(&str, &str)], min: u64) {
+/// order, and worker 0 lazy again after each round, so that every round turned the locks on.
+fn flip_rounds(src: &str, runs: usize, env: &[(&str, &str)]) {
     if !has_threads() {
         return;
     }
     let dir = test_dir::TestDir::new();
-    let exe = build_std(dir.path(), "flip_output", src);
+    let exe = build_with_relax_count(dir.path(), "flip_output", src);
     let want: String = (0..5)
         .map(|r| {
             format!(
@@ -623,16 +675,24 @@ fn flip_rounds(src: &str, runs: usize, env: &[(&str, &str)], min: u64) {
         let r = run_with(&exe, "1", env);
         let what = format!("run {i}");
         check(&r, &what, &want, 0);
-        assert!(
-            rescue_count(&r.err, "locks-on").is_some_and(|n| n >= min),
-            "{what}: worker 0 was not lazy again after a rescue: {}",
-            r.err
-        );
+        check_lazy_rounds(&r, &what);
     }
 }
 
+/// Run `r` of a program of five rounds (`what`) turned worker 0's locks on [`LAZY_ROUNDS`] times
+/// at least (a rescue that took it over while it was already shared counts none).
+fn check_lazy_rounds(r: &Run, what: &str) {
+    assert!(
+        rescue_count(&r.err, "locks-on").is_some_and(|n| n >= LAZY_ROUNDS),
+        "{what}: a round's rescue found worker 0 shared though it had relaxed: {}",
+        r.err
+    );
+}
+
 /// The program of [`worker_0s_lines_keep_their_order_while_it_turns_shared_and_lazy_again`].
-const FLIP_OUTPUT: &str = r#"const MOVED = new Atomic<i64>(0);
+const FLIP_OUTPUT: &str = r#"import { relaxCount } from "velt/probe";
+
+const MOVED = new Atomic<i64>(0);
 const GO = new Atomic<i64>(0);
 
 async function task(r: i64): Promise<void> {
@@ -661,16 +721,21 @@ async function main() {
     console.log(`main ${r} done`);
     // The spares go idle and retire; worker 0 becomes lazy again. The wait: a Node timer,
     // which anchors no task, or a `sleep`, which a retiring spare carries (`flip_output`).
-    await $WAIT;
+    $PAUSE
   }
 }
 "#;
 
-/// [`FLIP_OUTPUT`] with `wait` as `main`'s wait between rounds: a Node timer ([`TIMER_WAIT`])
-/// leaves `main` movable; a `sleep` anchors it to the spare a rescue moved it to, which carries
-/// the sleep to worker 0 when it retires.
+/// [`FLIP_OUTPUT`] with `wait` as `main`'s wait between rounds ([`PAUSE`]): a Node timer
+/// ([`TIMER_WAIT`]) leaves `main` movable; a `sleep` anchors it to the spare a rescue moved it to,
+/// which carries the sleep to worker 0 when it retires.
 fn flip_output(wait: &str) -> String {
-    FLIP_OUTPUT.replace("$WAIT", wait)
+    with_pause(FLIP_OUTPUT, wait)
+}
+
+/// `src` with its `$PAUSE` a [`PAUSE`] whose wait is `wait`.
+fn with_pause(src: &str, wait: &str) -> String {
+    src.replace("$PAUSE", &PAUSE.replace("$WAIT", wait))
 }
 
 /// The wait of [`worker_0s_lines_keep_their_order_while_it_turns_shared_and_lazy_again`].
@@ -680,14 +745,19 @@ const TIMER_WAIT: &str = "new Promise<void>((resolve) => setTimeout(() => resolv
 /// each round a rescued task resolves what `main` awaits and runs on, then `main` sleeps. Run on
 /// the spare, `main`'s sleep went into the spare's timer block, and a spare with a timer declines
 /// to retire, so worker 0 never was lazy again (on Windows the race made the worker-0 test above
-/// fail 9 runs in 10; this one wakes `main` mid-poll every round, on any OS).
+/// fail 9 runs in 10; this one wakes `main` mid-poll every round, on any OS). Each pause waits
+/// for worker 0 to relax ([`PAUSE`]): that run hangs.
 #[test]
 fn a_task_woken_by_a_spare_mid_poll_goes_home_so_the_spares_retire() {
     if !has_threads() {
         return;
     }
     let dir = test_dir::TestDir::new();
-    let exe = build_std(dir.path(), "woken_by_spare", WOKEN_BY_SPARE);
+    let exe = build_with_relax_count(
+        dir.path(),
+        "woken_by_spare",
+        &with_pause(WOKEN_BY_SPARE, "sleep(40)"),
+    );
     let want: String = (0..5)
         .map(|r| format!("task {r} before\ntask {r} after\nmain {r} moved\nmain {r} woken\n"))
         .collect();
@@ -695,16 +765,14 @@ fn a_task_woken_by_a_spare_mid_poll_goes_home_so_the_spares_retire() {
         let r = run(&exe, "1");
         let what = format!("run {i}");
         check(&r, &what, &want, 0);
-        assert!(
-            rescue_count(&r.err, "locks-on").is_some_and(|n| n >= LAZY_ROUNDS_MIN),
-            "{what}: worker 0 was not lazy again after a rescue: {}",
-            r.err
-        );
+        check_lazy_rounds(&r, &what);
     }
 }
 
 /// The program of [`a_task_woken_by_a_spare_mid_poll_goes_home_so_the_spares_retire`].
-const WOKEN_BY_SPARE: &str = r#"const MOVED = new Atomic<i64>(0);
+const WOKEN_BY_SPARE: &str = r#"import { relaxCount } from "velt/probe";
+
+const MOVED = new Atomic<i64>(0);
 const GO = new Atomic<i64>(0);
 
 async function task(r: i64, done: (v: i64) => void): Promise<void> {
@@ -738,7 +806,7 @@ async function main() {
     await promise;
     console.log(`main ${r} woken`);
     // The spares go idle and retire; worker 0 becomes lazy again.
-    await sleep(40);
+    $PAUSE
     await t;
   }
 }

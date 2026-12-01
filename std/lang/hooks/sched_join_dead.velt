@@ -39,6 +39,8 @@ import * as ls from "./sched_share_listed";
 import * as wt from "./sched_share_wait";
 import * as dr from "./sched_share_drive";
 import * as t from "./sched_task";
+import * as wp from "./sched_wake_pause";
+import * as tr from "./sched_node_transfer";
 import * as lt from "./sched_task_lost";
 
 /** The clones of join `j`'s records, which may wake it: its references but its own. */
@@ -309,11 +311,24 @@ export function release(n: usize): void {
     dr.idle(n);
   }
   const kid = ranKid(n);
+  const task = m.ld(n + nd.N_TASK);
+  if (kid === AWAY) {
+    // Held open in tests (sched_wake_pause.velt `VELT_SCHED_RELEASE_PAUSE`).
+    wp.beforeRelease(n + aw.N_AWAITER);
+  }
   nd.release(n);
-  if (kid) {
+  if (kid === AWAY) {
+    // Decided while the run's reference was held (`ranKid`): `awayIdle` reads only the waker its
+    // swap made its own (#4108).
+    lost.awayIdle(task, n);
+  } else if (kid !== 0) {
     after(n);
   }
 }
+
+/** `ranKid`'s verdicts: nothing to look at, `after`'s look, or `awayIdle`'s. */
+const AFTER: u32 = 1;
+const AWAY: u32 = 2;
 
 /**
  * A run of started node `n` by its task, with the one reference its caller holds for it (module
@@ -323,20 +338,26 @@ export function release(n: usize): void {
  * Asked only in a task `spawned`: one load and compare on the way out of every such run.
  */
 @inline("always")
-function ranKid(n: usize): bool {
+function ranKid(n: usize): u32 {
   if (m.load(n + nd.N_REFS) !== 3) {
-    return false;
+    return 0;
   }
   const fl = m.load32(n + nd.N_FLAGS);
   if ((fl & (nd.STARTED | BUSY)) !== nd.STARTED) {
-    return false;
+    return 0;
+  }
+  if ((fl & (tr.HANDED_OVER | sh.HUB_HERE | nd.DETACHED)) === tr.HANDED_OVER) {
+    // Its owner is on another task, which may store or take its waker in the word at any time
+    // (sched_node_await.velt `awaitNode`): only `awayIdle`'s swap reads it, after the run's
+    // reference goes, whatever the word holds now (#4108).
+    return AWAY;
   }
   const w = m.load(n + aw.N_AWAITER);
   if (w === 0 || (fl & sh.HUB_HERE) !== 0) {
-    return true;
+    return AFTER;
   }
   const vt = m.ld(w) - t.main();
-  return vt === t.E_ALL_VT || vt === t.E_NODE_VT;
+  return vt === t.E_ALL_VT || vt === t.E_NODE_VT ? AFTER : 0;
 }
 
 /**
@@ -360,6 +381,12 @@ export function waited(n: usize): void {
 @noInline
 function after(n: usize): void {
   const fl = m.load32(n + nd.N_FLAGS);
+  if ((fl & (tr.HANDED_OVER | sh.HUB_HERE | nd.DETACHED)) === tr.HANDED_OVER) {
+    // Handed over, and a promise below gave its waker back (`chained`, its count down first as
+    // `release`'s): its word is only swapped, as at the end of a run of its own (#4108).
+    lost.awayIdle(m.ld(n + nd.N_TASK), n);
+    return;
+  }
   if ((fl & sh.HUB_HERE) !== 0) {
     // sched_share_listed.velt `relist`, written out: a join's look may come back here.
     if ((fl & lt.LISTED) === 0 && m.load(n + nd.N_REFS) === 2) {

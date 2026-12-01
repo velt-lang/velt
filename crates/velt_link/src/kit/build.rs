@@ -287,10 +287,15 @@ pub(crate) fn version_script(symbols: &[StubSymbol]) -> String {
     out
 }
 
-/// `rustc --crate-type lib --emit obj` of a `no_std` startup source for `triple`.
+/// `rustc --crate-type lib --emit obj` of a `no_std` startup source for `triple`. rustc writes its
+/// intermediate objects (`velt_crt.velt_crt.<hash>-cgu.0.rcgu.o`, the same name for the same
+/// source and options) into its output directory, the working directory unless it is given one,
+/// and copies them to `out`: kit builds started at once from one directory (tests in parallel
+/// processes) would then remove each other's object (#4243). So each compile has a directory of
+/// its own, beside `out`, for its source and those objects.
 fn compile_crt(source: &str, triple: &str, extra: &[&str], out: &Path) -> Result<(), String> {
-    let dir = out.parent().unwrap_or(Path::new("."));
-    let src = dir.join(format!(
+    let work = WorkDir::new(out.parent().unwrap_or(Path::new(".")))?;
+    let src = work.0.join(format!(
         "{}.rs",
         out.file_stem().unwrap_or_default().to_string_lossy()
     ));
@@ -306,6 +311,7 @@ fn compile_crt(source: &str, triple: &str, extra: &[&str], out: &Path) -> Result
         "velt_crt",
     ]);
     cmd.arg(arg("--emit=obj=", out));
+    cmd.arg("--out-dir").arg(&work.0);
     cmd.args(["--target", triple]);
     cmd.args([
         "-C",
@@ -318,11 +324,38 @@ fn compile_crt(source: &str, triple: &str, extra: &[&str], out: &Path) -> Result
         "debug-assertions=off",
     ]);
     cmd.args(extra).arg(&src);
-    let result = run(cmd).map_err(|e| {
+    run(cmd).map_err(|e| {
         format!("{e}\n(the startup object needs the standard library for {triple}: `rustup target add {triple}`)")
-    });
-    let _ = std::fs::remove_file(&src);
-    result
+    })
+}
+
+/// A new directory of one compile's own in `parent`, removed when dropped. A name already taken
+/// (another process, a crash) is passed over, never written into.
+struct WorkDir(PathBuf);
+
+impl WorkDir {
+    fn new(parent: &Path) -> Result<WorkDir, String> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        for _ in 0..100 {
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = parent.join(format!(".velt-crt-{}-{n}", std::process::id()));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => return Ok(WorkDir(dir)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("cannot make {}: {e}", dir.display())),
+            }
+        }
+        Err(format!(
+            "cannot make a directory for rustc in {}",
+            parent.display()
+        ))
+    }
+}
+
+impl Drop for WorkDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// `lld -flavor <flavor>`.
@@ -421,6 +454,57 @@ mod tests {
             .map(|s| (s.name().unwrap().to_string(), s.size()))
             .collect();
         assert_eq!(found, vec![("f".into(), 0), ("d".into(), 24)]);
+    }
+
+    /// The host's target triple, from `rustc -vV`.
+    fn host_triple() -> Option<String> {
+        let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        let out = Command::new(rustc).arg("-vV").output().ok()?;
+        let text = String::from_utf8(out.stdout).ok()?;
+        text.lines()
+            .find_map(|l| l.strip_prefix("host: "))
+            .map(str::to_string)
+    }
+
+    /// Startup objects compiled at once from one working directory (kit builds of tests in
+    /// parallel processes) don't remove each other's intermediate objects, which rustc names
+    /// alike for the same source (#4243), and leave nothing behind but their objects.
+    #[test]
+    fn startup_objects_compile_at_once_from_one_directory() {
+        let Some(triple) = host_triple() else {
+            eprintln!("note: no rustc; skipping");
+            return;
+        };
+        let root = std::env::temp_dir().join(format!("velt-kit-crt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let source = "#![no_std]\npub fn velt_crt_check(x: u32) -> u32 { x.wrapping_mul(3) }\n";
+        for round in 0..6 {
+            let outs: Vec<PathBuf> = (0..8).map(|i| root.join(format!("{round}-{i}"))).collect();
+            let failures: Vec<String> = std::thread::scope(|s| {
+                let runs: Vec<_> = outs
+                    .iter()
+                    .map(|dir| {
+                        let triple = &triple;
+                        s.spawn(move || {
+                            std::fs::create_dir_all(dir).unwrap();
+                            compile_crt(source, triple, &[], &dir.join("crt1.o"))
+                        })
+                    })
+                    .collect();
+                runs.into_iter()
+                    .filter_map(|r| r.join().unwrap().err())
+                    .collect()
+            });
+            assert!(failures.is_empty(), "round {round}: {failures:?}");
+            for dir in &outs {
+                let left: Vec<_> = std::fs::read_dir(dir)
+                    .unwrap()
+                    .map(|e| e.unwrap().file_name())
+                    .collect();
+                assert_eq!(left, ["crt1.o"], "{}", dir.display());
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -149,6 +149,7 @@ impl FnLower<'_, '_> {
     /// `fast` when this function is not in read mode (the usual case), `slow` when it is: both
     /// inline code.
     pub(super) fn lk_split(&mut self, fast: impl FnOnce(&mut Self), slow: impl FnOnce(&mut Self)) {
+        self.lk_needed = true;
         match self.mode {
             // Code that never runs in read mode counts inline; code that always does, by read
             // mode's rules (`Work::Checked`, `Work::Read`).

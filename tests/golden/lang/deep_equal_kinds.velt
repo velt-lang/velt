@@ -1,8 +1,9 @@
 // `deepEqual` and `toEqual` on each kind of type their code is generated for (std/lang/equal):
-// numbers (SameValueZero against `Object.is`), strings, literal and enum types, arrays, tuples,
-// options, optional fields, object values and structs, unions (two number members by their
-// numbers), `Map`, `Record`, `Set`, `Date`, `shared` cells, class instances (by identity in
-// `deepEqual`, by the fields of their own class in `toEqual`), and function values.
+// numbers (`Object.is` in both), strings, literal and enum types, arrays, tuples, options,
+// optional fields, object values and structs, unions (two number members by their numbers),
+// `Map`, `Record`, `Set`, `Date`, `shared` cells, class instances (by the fields of their own
+// class in both, as Node's `isDeepStrictEqual` and Vitest compare them; #4006), and function
+// values.
 import { expect } from "velt/test";
 
 function toEq<T>(a: T, b: T): bool {

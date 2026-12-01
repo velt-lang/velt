@@ -10,6 +10,7 @@
 
 mod cycles;
 mod cycles_keys;
+mod cycles_lint;
 mod cycles_scc;
 mod cycles_sites;
 mod kinds;
@@ -89,6 +90,10 @@ pub(super) struct Boxing {
     /// The prelude deletes a property of an `any` that is not a proxy (`AnyDelete`): the `any`
     /// tables have the delete slot (any_delete.rs).
     pub(super) any_delete: bool,
+    /// The program makes an array whose buffer has an owner (`addressArrayOwned`): an array's
+    /// drop tests for one (lower/array `free_buffer`). Without, a drop frees a buffer of
+    /// nonzero capacity, and nothing else (#4107).
+    pub(in crate::lower) array_owners: bool,
     /// The program lists the keys of an `any` (`AnyKeys`): the `any` tables have the keys slot
     /// (any_keys.rs).
     pub(super) any_keys: bool,
@@ -356,6 +361,8 @@ pub(super) struct Facts {
     shared_fns: bool,
     /// A property of an `any` is deleted.
     any_delete: bool,
+    /// An array with an owner is made (`Boxing::array_owners`).
+    array_owners: bool,
     /// `Object.keys` of an `any` is listed.
     any_keys: bool,
     /// An `any` is reflected on.
@@ -443,6 +450,7 @@ impl Cx<'_> {
         next.any_has |= self.facts.any_has;
         next.shared_fns |= self.facts.shared_fns;
         next.any_delete |= self.facts.any_delete;
+        next.array_owners |= self.facts.array_owners;
         next.any_keys |= self.facts.any_keys;
         next.any_reflect |= self.facts.any_reflect;
         next.any_number |= self.facts.any_number;
@@ -452,6 +460,7 @@ impl Cx<'_> {
             .filter(|t| matches!(self.kind(**t), TyKind::Promise(..)))
             .nth(1)
             .is_some();
+        self.note_any_bigint();
         next.any_call_keys
             .extend(self.facts.any_call_keys.iter().cloned());
         next.dyn_to_any
@@ -623,6 +632,7 @@ impl Boxing {
             fn_props,
             any_has,
             any_delete,
+            array_owners,
             any_keys,
             any_reflect,
             any_number,

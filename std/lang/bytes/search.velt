@@ -95,9 +95,10 @@ export function xorMaskRange(d: u8[], mask: u32, start: usize, stop: usize) {
   }
 }
 
-// The position of the first set lane of `m`, a mask of the 16 bytes at `at`.
-function hit(at: usize, m: mask8x16): i64 {
-  return (at + (velt_simd_mask8x16_first(m) as usize)) as i64;
+// The position of the first set lane of `m`, a mask of the 16 bytes at `at`; 0 when the caller
+// only asks whether there is one (`position` false), so that the lane is not worked out at all.
+function hit(at: usize, m: mask8x16, position: bool): i64 {
+  return position ? (at + (velt_simd_mask8x16_first(m) as usize)) as i64 : 0;
 }
 
 /** Searches longer than this go to `indexOfByteLong`, so the caller's code stays small. */
@@ -115,25 +116,44 @@ export function indexOfByte(d: u8[], byte: u8, start: usize): i64 {
   if (n - start > SHORT_SEARCH) {
     return indexOfByteLong(d, byte, start);
   }
-  return indexOfByteFrom(d, byte, start);
+  return indexOfByteFrom(d, byte, start, true);
 }
 
 /** `indexOfByte` of a long search, not inlined into its callers. */
 @noInline
 function indexOfByteLong(d: u8[], byte: u8, start: usize): i64 {
-  return indexOfByteFrom(d, byte, start);
+  return indexOfByteFrom(d, byte, start, true);
 }
 
-// `indexOfByte`'s loops.
+/**
+ * Whether a byte at or after `start` is `byte`: `indexOfByte`'s loops without the matching lane's
+ * position, which a test `indexOfByte(…) >= 0` leaves to the optimizer to drop (LLVM 22 keeps it
+ * on the found path).
+ */
+export function includesByte(d: u8[], byte: u8, start: usize): bool {
+  const n = d.length;
+  if (n - start > SHORT_SEARCH) {
+    return includesByteLong(d, byte, start);
+  }
+  return indexOfByteFrom(d, byte, start, false) >= 0;
+}
+
+/** `includesByte` of a long search, not inlined into its callers. */
+@noInline
+function includesByteLong(d: u8[], byte: u8, start: usize): bool {
+  return indexOfByteFrom(d, byte, start, false) >= 0;
+}
+
+// `indexOfByte`'s loops; with `position` false a match is 0 (`includesByte`).
 @inline("always")
-function indexOfByteFrom(d: u8[], byte: u8, start: usize): i64 {
+function indexOfByteFrom(d: u8[], byte: u8, start: usize, position: bool): i64 {
   const n = d.length;
   const needle = velt_simd_u8x16_splat(byte);
   let i = start;
   if (n - i >= 16) {
     const m = velt_simd_u8x16_eq(velt_simd_u8x16_load(d, i as u64), needle);
     if (velt_simd_mask8x16_any(m)) {
-      return hit(i, m);
+      return hit(i, m, position);
     }
     i += 16;
     while (i + 64 <= n) {
@@ -147,29 +167,29 @@ function indexOfByteFrom(d: u8[], byte: u8, start: usize): i64 {
       );
       if (velt_simd_mask8x16_any(any)) {
         if (velt_simd_mask8x16_any(m0)) {
-          return hit(i, m0);
+          return hit(i, m0, position);
         }
         if (velt_simd_mask8x16_any(m1)) {
-          return hit(i + 16, m1);
+          return hit(i + 16, m1, position);
         }
         if (velt_simd_mask8x16_any(m2)) {
-          return hit(i + 32, m2);
+          return hit(i + 32, m2, position);
         }
-        return hit(i + 48, m3);
+        return hit(i + 48, m3, position);
       }
       i += 64;
     }
     while (i + 16 <= n) {
       const m = velt_simd_u8x16_eq(velt_simd_u8x16_load(d, i as u64), needle);
       if (velt_simd_mask8x16_any(m)) {
-        return hit(i, m);
+        return hit(i, m, position);
       }
       i += 16;
     }
     if (i < n) {
       const last = velt_simd_u8x16_eq(velt_simd_u8x16_load(d, (n - 16) as u64), needle);
       if (velt_simd_mask8x16_any(last)) {
-        return hit(n - 16, last);
+        return hit(n - 16, last, position);
       }
     }
     return -1;

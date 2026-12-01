@@ -1,0 +1,29 @@
+// A stored array joined right away whose callee has `await using` and no `await` expression
+// (#4098): its disposal is awaited at the end of the callee, so it isn't joined as the literal,
+// and the children keep Node's order. Node's output: the TypeScript twin is
+// stored_join_await_using.mjs.
+class Conn {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+  async [Symbol.asyncDispose](): Promise<void> {
+    console.log("dispose start " + this.name);
+    await Promise.resolve(0);
+    console.log("dispose end " + this.name);
+  }
+}
+
+async function use(name: string): Promise<number> {
+  await using c = new Conn(name);
+  console.log("body " + name);
+  return 1;
+}
+
+async function main() {
+  await Promise.resolve(0);
+  const ps = [use("a"), use("b")];
+  await Promise.all(ps);
+  console.log("joined");
+}
+main();
