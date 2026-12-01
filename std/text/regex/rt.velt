@@ -10,16 +10,7 @@ export declare function velt_rt_str_byte_slice(s: string, start: u64, end: u64, 
 export declare function velt_rt_strbuf_new(cap: u64, out: string);
 
 /** Appends `s` to the builder `buf`. */
-export declare function velt_rt_strbuf_push_str(buf: string, s: string);
-
-/** Appends the first `len` bytes of `bytes` to the builder `buf`: whole characters, `units`
- * UTF-16 code units of them (`len` when they are ASCII; all ones when not known). */
-export declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
-
-/** Appends the bytes at `bytes` to the builder `buf`: whole characters of a string's text, as
- * many bytes as the low half of `len` says, and as many UTF-16 code units as its high half
- * (equal to the bytes when they are ASCII; 0 when not known). */
-export declare function velt_rt_strbuf_push_bytes(buf: string, bytes: Ptr<u8>, len: u64);
+export declare function velt_rt_str_append(buf: string, s: string);
 
 /** Moves the text of the builder `buf` to `out`. */
 export declare function velt_rt_strbuf_finish(buf: string, out: string);

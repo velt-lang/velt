@@ -1,0 +1,23 @@
+a+b+c+d a+b-c-d
+tea crème brûlée, tea noir 😀 tea cafe crème brûlee, cafe noir 😀 cafe 36
+écaf crème brûlée, écaf noir 😀 écaf café crème brûlée, café noir [😀] café
+x😀😀😀z x😀|😀z
+461 56789Eabcdefghi
+😀😀�ab ab😀😀 3
+😀😀😀😀😀 30 true
+àéîõü straße ǆ ÀÉÎÕÜ STRASSE Ǆ
+ας οδος 40
+11111111 21i3v9 -0.1
+1e+21 0.0000010000 123.456000000000003069544618483633
+{"a":[1,2.5,"é😀",{"b":null,"c":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}],"d":true}
+[{"id":1,"name":"Zoë","tags":["a","😀"]},{"id":2,"name":"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyy","tags":[]}] 168
+{
+  title: 'a value long enough to break across lines when printed',
+  items: [ 1, 2, 3, 'four', { five: 5, six: 'six six six six six' } ],
+  more: { deeper: { deepest: 'the end of the line is near, very near' } }
+}
+prefix {
+  title: 'a value long enough to break across lines when printed',
+  items: [ 1, 2, 3, 'four', { five: 5, six: 'six six six six six' } ],
+  more: { deeper: { deepest: 'the end of the line is near, very near' } }
+}

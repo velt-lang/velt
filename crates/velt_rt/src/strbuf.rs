@@ -4,9 +4,13 @@
 //! print glue, so building a string of `n` parts costs O(total length) instead of O(n²).
 //! Because the layout is `VeltStr`'s, `finish` is a move (no copy). A builder starts inline and
 //! only allocates once the text passes 23 bytes, so short template literals never touch the heap.
-//! Any string can be appended to (`s += x`): in place when it is inline with room or the only
-//! reference to its heap buffer, otherwise the text moves to a fresh buffer first (strings are
-//! immutable values: other copies never see the append).
+//! Appending to a builder is appending to a string (`velt_rt_str_append`, the one append path):
+//! in place when it is inline with room or the only reference to its heap buffer, otherwise the
+//! text moves to a fresh buffer first (strings are immutable values: other copies never see the
+//! append). Text that is not a string is appended as a view of its bytes (lowering's literal
+//! text, std/lang/string/push_bytes.velt). What is left here makes, takes over, commits and
+//! finishes builders: buffer operations, which move to std with the buffer itself
+//! (docs/internals/design/string-core.md, S4).
 
 use crate::str::VeltStr;
 
@@ -55,112 +59,6 @@ pub unsafe extern "C" fn velt_rt_strbuf_commit(buf: *mut VeltStrBuf, n: u64, asc
     (*buf).commit(n as usize, ascii != 0);
 }
 
-/// Append the bytes of `s` (the caller keeps ownership of `s`; `s` may be the builder itself or
-/// lie in its buffer: `push_wtf8` copies such text out before the buffer can move).
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_strbuf_push_str(buf: *mut VeltStrBuf, s: *const VeltStr) {
-    if std::ptr::eq(buf, s) {
-        // Copy out first: growing the builder may move the bytes being read.
-        let sum = (*s).summary();
-        (*buf).push_with_summary(|v| v.extend_from_slice((*s).as_bytes()), |_| Some(sum));
-        return;
-    }
-    (*buf).push_str(&*s);
-}
-
-/// Append the bytes at `ptr` (canonical WTF-8: generated code pushes literal text). The low half
-/// of `len` is the byte count; the high half may be the UTF-16 unit count, as in a string's `w1`:
-/// equal to the byte count, the text is ASCII and needs no scan; 0 means unknown.
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_strbuf_push_bytes(buf: *mut VeltStrBuf, ptr: *const u8, len: u64) {
-    let (bytes, units) = (len as u32 as usize, (len >> 32) as usize);
-    if bytes == 0 {
-        return;
-    }
-    let text = std::slice::from_raw_parts(ptr, bytes);
-    if units == bytes {
-        push_ascii(buf, text);
-    } else {
-        push_counted(buf, text);
-    }
-}
-
-/// Append the first `n` (at most 24) bytes of the words `w0`, `w1`, `w2`, ASCII text, byte `i` in
-/// bits `8 * (i % 8)` of word `i / 8`: the slow path of std's `strbufPushAsciiWords` (#1982),
-/// which takes the words by value so that the compiled caller needs no stack for them and can
-/// make this a tail call.
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_strbuf_push_words(
-    buf: *mut VeltStrBuf,
-    w0: u64,
-    w1: u64,
-    w2: u64,
-    n: u64,
-) {
-    let mut bytes = [0u8; 24];
-    bytes[..8].copy_from_slice(&w0.to_le_bytes());
-    bytes[8..16].copy_from_slice(&w1.to_le_bytes());
-    bytes[16..].copy_from_slice(&w2.to_le_bytes());
-    let n = (n as usize).min(24);
-    if n > 0 {
-        push_ascii(buf, &bytes[..n]);
-    }
-}
-
-/// Append the first `len` bytes of the `u8[]` `bytes`: canonical WTF-8 text that Velt code
-/// built in a byte array (std/encoding/json/writer.velt's escaped string literals). `units` is their
-/// UTF-16 length: equal to `len` for ASCII text, any other count for text with no lone
-/// surrogates (escaped JSON strings: the escaper knows the count, so nothing is scanned), and
-/// `u64::MAX` when unknown (counted).
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_strbuf_push_u8s(
-    buf: *mut VeltStrBuf,
-    bytes: *const crate::bytes::VeltBytes,
-    len: u64,
-    units: u64,
-) {
-    let text = &(*bytes).as_bytes()[..len as usize];
-    if units == len {
-        push_ascii(buf, text);
-    } else if units != u64::MAX {
-        let sum = crate::str::Summary {
-            units: units as _,
-            lone: 0,
-        };
-        (*buf).push_wtf8(text, Some(sum));
-    } else {
-        push_counted(buf, text);
-    }
-}
-
-/// Append text whose summary is unknown (counted; out of line, off the hot ASCII paths).
-#[inline(never)]
-unsafe fn push_counted(buf: *mut VeltStrBuf, text: &[u8]) {
-    (*buf).push_wtf8(text, None);
-}
-
-/// Append ASCII text (numbers, keywords): its summary is known, so nothing is counted.
-#[inline(always)]
-unsafe fn push_ascii(buf: *mut VeltStrBuf, text: &[u8]) {
-    (*buf).push_ascii(text);
-}
-
-/// Append `true` / `false`.
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_strbuf_push_bool(buf: *mut VeltStrBuf, v: u8) {
-    push_ascii(buf, if v != 0 { b"true" } else { b"false" });
-}
-
-/// Append one byte (ASCII punctuation in generated glue: `{`, `,`, `:`, `"`…).
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_strbuf_push_byte(buf: *mut VeltStrBuf, byte: u8) {
-    if byte.is_ascii() {
-        push_ascii(buf, &[byte]);
-    } else {
-        push_counted(buf, &[byte]);
-    }
-}
-
 /// Append `s` as a string inside a container prints in `console.log` (node's `util.inspect`
 /// quoting and escaping, `crate::inspect`).
 #[no_mangle]
@@ -182,21 +80,21 @@ pub unsafe extern "C" fn velt_rt_strbuf_finish(buf: *mut VeltStrBuf, out: *mut V
     out.write(buf.replace(VeltStr::empty()).compact());
 }
 
-/// Free an unfinished builder (e.g. when an exception abandons a template literal); zeroes it.
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_strbuf_drop(buf: *mut VeltStrBuf) {
-    (*buf).release();
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::str::velt_rt_str_append;
     use std::mem::MaybeUninit;
 
     fn new_buf(cap: u64) -> VeltStrBuf {
         let mut b = MaybeUninit::uninit();
         unsafe { velt_rt_strbuf_new(cap, b.as_mut_ptr()) };
         unsafe { b.assume_init() }
+    }
+
+    /// Append static text, as lowering appends its literal text.
+    fn push(b: &mut VeltStrBuf, text: &'static str) {
+        unsafe { velt_rt_str_append(b, &VeltStr::from_static(text.as_bytes())) };
     }
 
     fn finish(mut b: VeltStrBuf) -> String {
@@ -210,70 +108,24 @@ mod tests {
     }
 
     #[test]
-    fn push_words_appends_the_first_n_bytes_of_three_words() {
-        // Words as std builds them: byte `i` in bits `8 * (i % 8)` of word `i / 8`.
-        let text = b"abcdefghijklmnopqrstuvwx";
-        let word = |i: usize| u64::from_le_bytes(text[i * 8..i * 8 + 8].try_into().unwrap());
-        for n in [0u64, 1, 7, 8, 9, 23, 24] {
-            for cap in [0u64, 40] {
-                // Inline (cap 0) and heap builders, after some text already there.
-                let mut b = new_buf(cap);
-                unsafe {
-                    velt_rt_strbuf_push_bytes(&mut b, b"id=".as_ptr(), 3 | (3 << 32));
-                    velt_rt_strbuf_push_words(&mut b, word(0), word(1), word(2), n);
-                }
-                let want = format!("id={}", std::str::from_utf8(&text[..n as usize]).unwrap());
-                assert_eq!(finish(b), want, "n {n}, cap {cap}");
-            }
-        }
-    }
-
-    #[test]
-    fn builder_matches_format() {
-        let mut b = new_buf(0);
-        let name = VeltStr::from_static("wörld".as_bytes());
-        unsafe {
-            velt_rt_strbuf_push_bytes(&mut b, b"x=-42 ".as_ptr(), 6);
-            velt_rt_strbuf_push_bool(&mut b, 1);
-            velt_rt_strbuf_push_str(&mut b, &name);
-            velt_rt_strbuf_push_bytes(&mut b, std::ptr::null(), 0);
-        }
-        let want = "x=-42 truewörld";
-        assert_eq!(finish(b), want);
-    }
-
-    #[test]
     fn short_results_stay_inline() {
         let mut b = new_buf(8);
-        unsafe {
-            velt_rt_strbuf_push_bytes(&mut b, b"line 123456".as_ptr(), 11);
-            velt_rt_strbuf_push_bytes(&mut b, b": fizz ok".as_ptr(), 9);
-        }
+        push(&mut b, "line 123456");
+        push(&mut b, ": fizz ok");
         assert!(b.is_inline());
         assert_eq!(finish(b), "line 123456: fizz ok");
     }
 
     #[test]
-    fn appending_to_existing_strings() {
-        // A static string is copied on first push; the builder may push itself.
-        let mut s = VeltStr::from_static(b"ab");
-        unsafe { velt_rt_strbuf_push_byte(&mut s, b'c') };
-        assert!(!s.is_static());
-        unsafe { velt_rt_strbuf_push_byte(&mut s, b'7') };
-        let sp: *mut VeltStr = &mut s;
-        unsafe { velt_rt_strbuf_push_str(sp, sp) };
-        // An uncounted view into the builder's own full buffer, which must grow (and may move).
-        let mut h = VeltStr::from_bytes(&[b'h'; 40]);
-        let view = unsafe { VeltStr::borrowed(h.as_bytes().as_ptr().add(30), 10) };
-        unsafe { velt_rt_strbuf_push_str(&mut h, &view) };
-        assert_eq!(finish(h), "h".repeat(50));
-        assert_eq!(finish(s), "abc7abc7");
-        let mut d = new_buf(64);
-        unsafe {
-            velt_rt_strbuf_push_byte(&mut d, b'z');
-            velt_rt_strbuf_drop(&mut d);
-        }
-        assert!(d.is_static() && d.is_empty());
+    fn a_short_heap_result_moves_inline() {
+        let mut b = new_buf(64);
+        assert!(b.is_heap());
+        push(&mut b, "short");
+        let mut out = MaybeUninit::uninit();
+        unsafe { velt_rt_strbuf_finish(&mut b, out.as_mut_ptr()) };
+        let out = unsafe { out.assume_init() };
+        assert!(out.is_inline());
+        assert_eq!(unsafe { out.as_bytes() }, b"short");
     }
 
     /// `velt_rt_strbuf_adopt(part, head, cap)`: the builder (taken over or not) and `part`.
@@ -301,7 +153,7 @@ mod tests {
             part.is_empty() && part.is_static(),
             "the part is left empty"
         );
-        unsafe { velt_rt_strbuf_push_bytes(&mut b, b"!".as_ptr(), 1) };
+        push(&mut b, "!");
         assert_eq!(finish(b), format!("<!DOCTYPE html>{body}!"));
     }
 
@@ -310,7 +162,7 @@ mod tests {
         let body = "rows rows rows rows rows rows rows rows rows";
         let mut part = long(body);
         let mut b = adopt(&mut part, &VeltStr::empty(), 0).expect("reused");
-        unsafe { velt_rt_strbuf_push_bytes(&mut b, b"</table>".as_ptr(), 8) };
+        push(&mut b, "</table>");
         assert_eq!(finish(b), format!("{body}</table>"));
     }
 

@@ -4,12 +4,12 @@
 // (encodings.velt, whose `utf8Bytes` is Node's `Buffer.from(s)`) nor the replacing decoder
 // (range_text.velt).
 
+import { pushU8s } from "velt/lang/string/push_bytes";
 import { scanValid, validRun } from "velt/encoding/utf8_run";
 import { arraySetLen, arrayWithCapacity, noInline, strByteLen } from "velt/lang/intrinsics";
 import { copyText } from "velt/lang/bytes/text";
 
 declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
 
 /**
  * The bytes `s` keeps: `utf8Bytes` with a lone surrogate as its three WTF-8 bytes, for decoders
@@ -85,6 +85,6 @@ function countedText(b: u8[], units: u64): string {
   const n = b.length as u64;
   let out = "";
   velt_rt_strbuf_new(0, out);
-  velt_rt_strbuf_push_u8s(out, b, n, units);
+  pushU8s(out, b, n, units);
   return out;
 }

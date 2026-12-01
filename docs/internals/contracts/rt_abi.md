@@ -130,9 +130,10 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
   4-byte code point (only when both sides have lone surrogates: units are unchanged, bytes and
   lone count shrink by 2). Code outside the runtime's string module never writes `w1`/`w2`.
 - Generated code reads the length (code units) inline:
-  `byte23 ≥ 0x80 ? (byte23 & 0x40 ? byte22 : byte23 & 0x1f) : (int64_t)w1 >> 32` (the high
-  half by an arithmetic shift, exact because strings are below 2 GiB; a zero-extending read
-  lets LLVM vectorize index loops badly). `charCodeAt(i)` tests the form: an inline string with
+  `byte23 ≥ 0x80 ? (byte23 & 0x40 ? byte22 : byte23 & 0x1f) : (w1 >> 32) & 0x7fffffff` (the
+  high half by a logical shift and a mask, exact because strings are below 2 GiB; the mask
+  bounds the count below 2^31, which a bare zero-extending read does not, and LLVM vectorizes
+  index loops badly without it). `charCodeAt(i)` tests the form: an inline string with
   bit 0x40 of byte 23 clear, or a static/heap string whose halves of `w1` are equal, is ASCII,
   and the byte at `i` is loaded inline (bounds-checked against the length); any other string
   calls std's `charCodeAtWide` (std/lang/string/positions.velt, the `string_char_code_at` hook,
@@ -1281,7 +1282,7 @@ Declared in std (Velt signatures; `u8[]`/`string` are passed as in rt_abi_async.
   loads only where live code calls it): ASCII of up to 23 bytes as an inline string
   (`StrAsciiWords`), longer text checked in Velt (`std/encoding/utf8_run.velt`) with its UTF-16
   length counted and copied into the runtime's builder (`velt_rt_strbuf_new`, written in place and
-  `velt_rt_strbuf_commit`, or `velt_rt_strbuf_push_u8s` with the length), which is the string.
+  `velt_rt_strbuf_commit`, or appended by std's `pushU8s` with the length), which is the string.
   Writing a string's bytes and comparing them (`write`, `utf8Equals`) is Velt code that reads the
   string's bytes in place (intrinsics `StrByteAt`, `StrLoadU8x16`, `StrLoadPartialU8x16`).
   After `const n = strByteLen(s)` with a local `s`, in a function that is not async, a generator,

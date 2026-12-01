@@ -2,6 +2,7 @@
 // The writer walks iteratively, with the open containers on a stack of its own, so a tree nested
 // as deeply as it can be never runs out of native stack.
 
+import { pushU8s } from "velt/lang/string/push_bytes";
 import {
   JsonTree,
   TREE_ARRAY,
@@ -35,7 +36,6 @@ import {
   strLoadPartialU8x16,
 } from "velt/lang/intrinsics";
 
-declare function velt_rt_strbuf_push_u8s(out: string, bytes: u8[], len: u64, units: u64);
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
 declare function velt_simd_u8x16_eq(a: u8x16, b: u8x16): mask8x16;
 declare function velt_simd_u8x16_lt(a: u8x16, b: u8x16): mask8x16;
@@ -229,7 +229,7 @@ export class TreeWriter {
     if (this.n > 0) {
       const len = this.n as u64;
       const units = len - this.extra;
-      velt_rt_strbuf_push_u8s(out, this.buf, len, units);
+      pushU8s(out, this.buf, len, units);
       this.n = 0;
       this.extra = 0;
     }

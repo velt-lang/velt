@@ -190,7 +190,7 @@ impl FnLower<'_, '_> {
             }
         }
         self.call_rt(Rt::WriteStr, vec![stream.clone(), bp.clone()], None);
-        self.call_rt(Rt::StrbufDrop, vec![bp], None);
+        self.call_rt(Rt::StrDrop, vec![bp], None);
     }
 
     /// Has the class `ty` a `toString()` hook that a class other than a JavaScript built-in

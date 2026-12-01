@@ -420,6 +420,12 @@ fn snapshot_greet() {
   let _14: u64
   let _15: agg#0
   let _16: ptr
+  let _17: u64
+  let _18: agg#0
+  let _19: ptr
+  let _20: u64
+  let _21: agg#0
+  let _22: ptr
   bb0:
     _2 = (*_0 as agg#0).1
     _3 = (*_0 as agg#0).2
@@ -437,11 +443,17 @@ fn snapshot_greet() {
     _16 = &_15
     call extern#3 velt_rt_strbuf_new(_14, _16) -> bb1
   bb1:
-    call extern#4 velt_rt_strbuf_push_bytes(_16, static#15, 30064771079_u64) -> bb2
+    _17 = cast static#16 as u64
+    _18 = agg#0 { _17, 30064771079_u64, 0_u64 }
+    _19 = &_18
+    call extern#4 velt_rt_str_append(_16, _19) -> bb2
   bb2:
-    call extern#10 velt_rt_strbuf_push_str(_16, _0) -> bb3
+    call extern#4 velt_rt_str_append(_16, _0) -> bb3
   bb3:
-    call extern#11 velt_rt_strbuf_push_byte(_16, 33_u8) -> bb4
+    _20 = cast static#17 as u64
+    _21 = agg#0 { _20, 4294967297_u64, 0_u64 }
+    _22 = &_21
+    call extern#4 velt_rt_str_append(_16, _22) -> bb4
   bb4:
     (*_1 as agg#0) = _15
     return ()

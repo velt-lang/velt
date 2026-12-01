@@ -11,6 +11,7 @@
 // place as an inline string; longer text is mapped into a byte array, which a string builder of
 // its size takes in one append.
 
+import { pushU8s } from "velt/lang/string/push_bytes";
 import {
   arraySetLen,
   arrayWithCapacity,
@@ -25,7 +26,6 @@ import { lowerWide, upperWide } from "velt/lang/string/case_wide";
 /** `s` itself, or its copy when it borrows its bytes (a key that points into text being parsed). */
 declare function velt_rt_str_own(s: string): string;
 declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
 declare function velt_rt_strbuf_finish(buf: string, out: string);
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
 declare function velt_simd_u8x16_store(v: u8x16, to: u8[], at: u64);
@@ -99,7 +99,7 @@ function withCase(s: string, first: u8): string {
   }
   let buf = "";
   velt_rt_strbuf_new(n as u64, buf);
-  velt_rt_strbuf_push_u8s(buf, bytes, n as u64, n as u64);
+  pushU8s(buf, bytes, n as u64, n as u64);
   let out = "";
   velt_rt_strbuf_finish(buf, out);
   return out;

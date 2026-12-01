@@ -14,7 +14,7 @@ instead of a runtime call. `JSON.stringify` writes through generated Velt code o
 
 ## Motivation
 
-Each append into the builder is a call into the runtime (`push_byte` for a `,`, `push_bytes` for
+Each append into the builder was a call into the runtime (`push_byte` for a `,`, `push_bytes` for
 `{"name":`, `push_str` for a string), whose fast path is a handful of instructions: check the
 form, check room, copy, add to `w1`. In a writer that appends many short literal pieces the calls
 dominate. Velt code also needs a way to build strings without passing the runtime builder around
@@ -66,7 +66,7 @@ if (w2 >> 62) == 0 && end <= w2 {         // a plain heap string (not inline, no
   store the n bytes at buf.ptr + (w1 & 0xffff_ffff)
   buf.w1 = w1 + n * 0x1_0000_0001         // n bytes, n units
 } else {
-  velt_rt_strbuf_push_bytes(buf, text, n) // grows, or stays inline
+  velt_rt_str_append(buf, &{text, n * 0x1_0000_0001, 0}) // a view of the text: grows, or stays inline
 }
 ```
 

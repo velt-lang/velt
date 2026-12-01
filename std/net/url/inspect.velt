@@ -2,7 +2,7 @@
 // `URLSearchParams`, as Node's custom inspects of the two write it (lib/internal/url.js).
 
 declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_push_str(buf: string, s: string);
+declare function velt_rt_str_append(buf: string, s: string);
 declare function velt_rt_strbuf_push_inspect_str(buf: string, s: string);
 declare function velt_rt_strbuf_finish(buf: string, out: string);
 
@@ -29,7 +29,7 @@ function quoted(s: string, indent: i64): string {
       const at = s.indexOf("\n", from);
       const end = at < 0 ? n : at + 1;
       if (from > 0) {
-        velt_rt_strbuf_push_str(out, separator);
+        velt_rt_str_append(out, separator);
       }
       const piece = s.slice(from, end);
       velt_rt_strbuf_push_inspect_str(out, piece);

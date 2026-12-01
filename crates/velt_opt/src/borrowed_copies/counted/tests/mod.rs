@@ -45,8 +45,8 @@ enum Between {
     StringExtern,
     /// A math operation (`f64.fromBits`), a statement.
     MathOperation,
-    /// A byte array's bytes (`data` itself) appended to a string builder.
-    BytesRangeExtern,
+    /// A string appended to another (`velt_rt_str_append`, which frees only string buffers).
+    AppendExtern,
     /// A pointer into the object (`&(*v).len`) read through.
     InteriorPointer,
     /// That pointer stored into the object holding the source.
@@ -64,7 +64,7 @@ struct Kit {
     alloc: ExternId,
     panic: ExternId,
     concat: ExternId,
-    range: ExternId,
+    append: ExternId,
     quiet: FuncId,
     freeing: FuncId,
     stuck: FuncId,
@@ -81,7 +81,12 @@ fn kit() -> Kit {
         Ty::Unit,
         false,
     );
-    let other = pb.ext("velt_rt_str_append", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
+    let other = pb.ext(
+        "velt_rt_lk_share_made",
+        &[Ty::Ptr, Ty::Ptr],
+        Ty::Unit,
+        false,
+    );
     let alloc = pb.ext("velt_rt_alloc", &[Ty::U64, Ty::U64], Ty::Ptr, false);
     let panic = pb.ext("velt_rt_panic", &[Ty::Ptr], Ty::Unit, true);
     let concat = pb.ext(
@@ -91,8 +96,7 @@ fn kit() -> Kit {
         false,
     );
     pb.ext("velt_rt_math_bits_f64", &[Ty::U64], Ty::F64, false);
-    let range_params = [Ty::Ptr, Ty::Ptr, Ty::U64, Ty::U64];
-    let range = pb.ext("velt_rt_strbuf_push_u8s", &range_params, Ty::Unit, false);
+    let append = pb.ext("velt_rt_str_append", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     // quiet(a) = a.len
     let mut fb = FuncBuilder::internal("quiet", &[Ty::Ptr], Ty::U64);
     let (a, b) = (fb.param(0), fb.block());
@@ -130,7 +134,7 @@ fn kit() -> Kit {
         alloc,
         panic,
         concat,
-        range,
+        append,
         quiet,
         freeing,
         stuck,
@@ -216,14 +220,9 @@ fn program(between: Between) -> (Program, FuncId) {
             let op = velt_vir::vir::Intrinsic::Math(velt_vir::math::MathOp::BitsF64);
             fb.assign(b, f, Rvalue::Intrinsic(op, vec![int(7, Ty::U64)]));
         }
-        Between::BytesRangeExtern => {
-            let args = vec![
-                copy_local(this),
-                copy_local(v),
-                int(1, Ty::U64),
-                int(1, Ty::U64),
-            ];
-            b = call(&mut fb, b, Callee::Extern(k.range), args)
+        Between::AppendExtern => {
+            let args = vec![copy_local(this), copy_local(v)];
+            b = call(&mut fb, b, Callee::Extern(k.append), args)
         }
         Between::InteriorPointer | Between::InteriorPointerEscapes => {
             let (ip, y) = (fb.local(Ty::Ptr), fb.local(Ty::U64));
@@ -379,7 +378,7 @@ fn a_copy_only_read_borrows() {
         Between::NoReturnFreeing,
         Between::StringExtern,
         Between::MathOperation,
-        Between::BytesRangeExtern,
+        Between::AppendExtern,
         Between::InteriorPointer,
     ] {
         assert!(borrowed(b), "{b:?}");

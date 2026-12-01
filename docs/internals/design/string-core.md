@@ -28,6 +28,10 @@ changes what a program sees; each is measured against its base by cachegrind (ro
   past ASCII** (#4080) are std code.
 - **`u8[]` to strings and back** (#4072, step S1's first part): std/lang/bytes/utf8_text.velt;
   `velt_rt_bytes_from_str` and `velt_rt_bytes_to_str` are gone.
+- **The builder's appends** (step S2a): every append to a builder is the string append; text
+  that is not a string is appended as a view of its bytes (lowering's literal text,
+  std/lang/string/push_bytes.velt). The unit count is read as rt_abi.md gives it,
+  `(w1 >> 32) & 0x7fffffff`, by lowering and the document alike.
 
 ## Steps
 
@@ -35,9 +39,9 @@ changes what a program sees; each is measured against its base by cachegrind (ro
 |---|---|---|---|
 | S0 | the runtime's position translation (str/crumbs.rs `unit_to_byte`, `byte_to_unit`, their tests); the table's layout and its free stay | none (no exports) | none: dead code |
 | S1 | `u8[]` and strings (bytes.rs, except what str/ needs): the conversions went with #4072; left the zeroed buffer | `velt_rt_bytes_zeroed` | stdport bytes_utf8, utf8_decode, utf8_valid, base64, hex |
-| S2 | the builder (strbuf.rs) as std's StringBuilder's hooks | the `velt_rt_strbuf_*` (13; 11 once #3998 lands) | strings.velt, string_methods*, json rows, template rows of bench/typical, number text rows |
+| S2 | the builder (strbuf.rs): its appends become the string append (S2a); making, adopting, committing and finishing a builder are buffer operations and move with S4; the two inspect pushes go with #3998 | S2a: `velt_rt_strbuf_push_str`, `_push_bytes`, `_push_words`, `_push_u8s`, `_push_bool`, `_push_byte`, `_drop`; with S4: `_new`, `_adopt`, `_commit`, `_finish` | strings.velt, string_methods*, json rows, template rows of bench/typical, number text rows |
 | S3 | concat, append, join, `from_bool`, `own`, ordering (push.rs, join.rs, order.rs) | `velt_rt_str_concat`, `_append`, `_join`, `_from_bool`, `_own`, `_cmp` | strings.velt, string_methods*, sort rows, template rows |
-| S4 | the buffer (heap.rs, stats.rs, invariants.rs): alloc, retain, release, grow, the header move | `velt_rt_str_clone`, `_drop` | every row: clone and drop are the hottest calls; hello and medium build cost |
+| S4 | the buffer (heap.rs, stats.rs, invariants.rs): alloc, retain, release, grow, the header move | `velt_rt_str_clone`, `_drop`, and the builder's `velt_rt_strbuf_new`, `_adopt`, `_commit`, `_finish` (S2) | every row: clone and drop are the hottest calls; hello and medium build cost |
 | S5 | slices and characters (slice.rs, str_ops/slice.rs; case mapping went with #4080), the table's free and the epoch (crumbs.rs, recent.rs) | `velt_rt_str_byte_slice`, `_from_char_code` | strings_utf16, string_methods_wide, split/trim rows, regex rows |
 
 After S5 velt_rt has no string code, and velt_rt_wasm drops its `#[path]` copies of str/,
@@ -68,9 +72,6 @@ strbuf.rs, bytes.rs and str_array.rs in the steps that delete them.
 - **`lone` when unknown on wasm32.** The runtime stores `usize::MAX` as a `u64`, which is
   `0xFFFF_FFFF` on wasm32, where rt_abi.md says all ones. std's buffer code (S4) stores and reads
   all ones of the `u64` on every target.
-- **The unit count read.** rt_abi.md gives `(int64_t)w1 >> 32` (an arithmetic shift, for LLVM's
-  vectorizer); lowering's `str_units` masks with `0x7fffffff` after a logical shift. Equal for
-  every valid string; S2 or S3 makes the two agree.
 - **The debug allocator.** String buffers come from the runtime's raw allocator today and are
   not counted in the debug block counts; from S4 they come from std's heap hooks and are counted.
   The checking allocator itself moves later (track L), after S4.

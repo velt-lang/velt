@@ -482,6 +482,6 @@ impl FnLower<'_, '_> {
         let at = self.rvalue_temp(Ty::Ptr, at);
         let hi = self.u64_op(BinOp::Shl, units, cint(32, Ty::U64));
         let w1 = self.u64_op(BinOp::BitOr, hi, bytes);
-        self.call_rt(Rt::StrbufPushBytes, vec![bp.clone(), at, w1], None);
+        self.push_view(bp, at, w1);
     }
 }

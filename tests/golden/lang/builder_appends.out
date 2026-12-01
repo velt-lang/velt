@@ -1,0 +1,39 @@
+3,37;4,38;5,39;6,40;7,41;8,42;9,43;10,44;11,45;12,46;14,48;15,49;16,50;17,51;18,52;19,53;20,54;21,55;22,56;23,57;24,58;25,59;26,60;27,61;28,62;29,63;30,64;31,65;32,66;33,67;34,68;35,69;36,70;37,71;38,72;39,73;40,74;41,75;42,76;43,77;44,78;
+k=7 b=true not=false
+123456789012345678901237
+1234567890123456789012347true
+712345678901234567890123456789012false
+7123456789012345678901234567890123true
+ünïcödé 7 日本語のテキスト true 😀 7
+true 2 128512
+true 3
+true 43
+5 "a\ud83db\ude00c"
+[] 0 x
+2097152 uvab
+100000 012345678901 0123456789
+abababab-abab 13
+é😀é😀é😀é😀é😀é😀 18
+{"name":"Zoë \"Z\"","emoji":"😀","lone":"\ud83d","long":"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwx","flags":[true,false,null],"n":-0.5}
+{
+  "name": "Zoë \"Z\"",
+  "emoji": "😀",
+  "lone": "\ud83d",
+  "long": "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwx",
+  "flags": [
+    true,
+    false,
+    null
+  ],
+  "n": -0.5
+}
+{
+  name: 'Zoë "Z"',
+  emoji: '😀',
+  lone: '\ud83d',
+  long: 'abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwx',
+  flags: [ true, false, null ],
+  n: -0.5
+}
+7|true|é|😀
+true false 1,2,3

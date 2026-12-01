@@ -8,11 +8,16 @@
 // (`@noInline`). No arrays (an indexed array in code every program runs makes the array helpers
 // and number printing live in every program), and no string conversion of the variables.
 
-import { addressLoad, noInline, strByteLen, strDataAddress } from "velt/lang/intrinsics";
+import {
+  addressLoad,
+  noInline,
+  strByteLen,
+  strDataAddress,
+  strbufPushAsciiWord,
+} from "velt/lang/intrinsics";
 
 declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_push_str(buf: string, s: string);
-declare function velt_rt_strbuf_push_byte(buf: string, byte: u8);
+declare function velt_rt_str_append(buf: string, s: string);
 declare function velt_rt_strbuf_finish(buf: string, out: string);
 // Addresses as `usize`, not velt/process's array and pointer (the same C types): no option to
 // unwrap, in code every program runs.
@@ -50,12 +55,12 @@ function pushNames(buf: string, mask: u32, arm: bool): void {
   while (i < len) {
     const on = ((mask >> b) & 1) != 0;
     if (on && !first) {
-      velt_rt_strbuf_push_str(buf, ", ");
+      velt_rt_str_append(buf, ", ");
     }
     while (i < len && at(base + i) != 44) {
       if (on) {
         const c = at(base + i);
-        velt_rt_strbuf_push_byte(buf, c);
+        strbufPushAsciiWord(buf, c as u64, 1);
       }
       i++;
     }
@@ -79,34 +84,34 @@ export function missingMessage(required: u64, have: u64, arm: bool): string {
   }
   let buf = "";
   velt_rt_strbuf_new(192, buf);
-  velt_rt_strbuf_push_str(buf, "this program was built for ");
+  velt_rt_str_append(buf, "this program was built for ");
   // The x86-64 level the program was built for, exactly, and the highest one this CPU has.
   const level: u32 = arm ? 0 : need == 0x3f ? 2 : need == 0x3fff ? 3 : need == 0x7ffff ? 4 : 0;
   const fits: u32 =
     arm ? 0 : (0x7ffff & ~got) == 0 ? 4 : (0x3fff & ~got) == 0 ? 3 : (0x3f & ~got) == 0 ? 2 : 0;
   if (level != 0) {
     const digit = (48 + level) as u8;
-    velt_rt_strbuf_push_str(buf, "x86-64-v");
-    velt_rt_strbuf_push_byte(buf, digit);
-    velt_rt_strbuf_push_str(buf, " (");
+    velt_rt_str_append(buf, "x86-64-v");
+    strbufPushAsciiWord(buf, digit as u64, 1);
+    velt_rt_str_append(buf, " (");
     pushNames(buf, need, arm);
-    velt_rt_strbuf_push_str(buf, ")");
+    velt_rt_str_append(buf, ")");
   } else {
     const what = arm ? "an arm64 CPU with " : "an x86-64 CPU with ";
-    velt_rt_strbuf_push_str(buf, what);
+    velt_rt_str_append(buf, what);
     pushNames(buf, need, arm);
   }
-  velt_rt_strbuf_push_str(buf, "; this CPU lacks ");
+  velt_rt_str_append(buf, "; this CPU lacks ");
   pushNames(buf, missing, arm);
-  velt_rt_strbuf_push_str(buf, "; rebuild it with `--cpu ");
+  velt_rt_str_append(buf, "; rebuild it with `--cpu ");
   if (fits != 0) {
     const digit = (48 + fits) as u8;
-    velt_rt_strbuf_push_str(buf, "x86-64-v");
-    velt_rt_strbuf_push_byte(buf, digit);
+    velt_rt_str_append(buf, "x86-64-v");
+    strbufPushAsciiWord(buf, digit as u64, 1);
   } else {
-    velt_rt_strbuf_push_str(buf, "baseline");
+    velt_rt_str_append(buf, "baseline");
   }
-  velt_rt_strbuf_push_str(buf, "`");
+  velt_rt_str_append(buf, "`");
   let out = "";
   velt_rt_strbuf_finish(buf, out);
   return out;

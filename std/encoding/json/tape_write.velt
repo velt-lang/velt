@@ -1,6 +1,7 @@
 // velt/encoding/json (internal): writing a tape value (tape.velt) as JSON text: strings copied or
 // re-escaped, numbers in their shortest form, into one byte buffer.
 
+import { pushU8s } from "velt/lang/string/push_bytes";
 import {
   ESCAPED_END,
   copyRun,
@@ -35,8 +36,6 @@ import {
 
 declare function velt_rt_strbuf_finish(buf: string, out: string);
 declare function velt_rt_strbuf_new(cap: u64, out: string);
-
-declare function velt_rt_strbuf_push_u8s(out: string, bytes: u8[], len: u64, units: u64);
 
 /**
  * `Tape.write`'s byte buffer: it goes to the builder once a round of the walk starts past
@@ -191,7 +190,7 @@ function writeFrom(
     if (n > OUT_CAP) {
       const len = n as u64;
       const units = len - extra;
-      velt_rt_strbuf_push_u8s(out, buf, len, units);
+      pushU8s(out, buf, len, units);
       n = 0;
       extra = 0;
     }
@@ -206,7 +205,7 @@ function writeFrom(
       if (r == NO_ROOM_AT) {
         const len = n as u64;
         const units = len - extra;
-        velt_rt_strbuf_push_u8s(out, buf, len, units);
+        pushU8s(out, buf, len, units);
         n = 0;
         extra = 0;
         r = tapeTextAfterFlush(decoded, out, buf, src, srcLen, w, p);
@@ -256,7 +255,7 @@ function writeFrom(
         if (n > OUT_CAP) {
           const len = n as u64;
           const units = len - extra;
-          velt_rt_strbuf_push_u8s(out, buf, len, units);
+          pushU8s(out, buf, len, units);
           n = 0;
           extra = 0;
         }
@@ -273,7 +272,7 @@ function writeFrom(
         const len = n as u64;
         const units = len - extra;
         if (len > 0) {
-          velt_rt_strbuf_push_u8s(out, buf, len, units);
+          pushU8s(out, buf, len, units);
         }
         return;
       }
@@ -282,7 +281,7 @@ function writeFrom(
       if (n > OUT_CAP) {
         const len = n as u64;
         const units = len - extra;
-        velt_rt_strbuf_push_u8s(out, buf, len, units);
+        pushU8s(out, buf, len, units);
         n = 0;
         extra = 0;
       }
@@ -313,7 +312,7 @@ function writeFrom(
       if (r == NO_ROOM_AT) {
         const len = n as u64;
         const units = len - extra;
-        velt_rt_strbuf_push_u8s(out, buf, len, units);
+        pushU8s(out, buf, len, units);
         n = 0;
         extra = 0;
         r = tapeTextAfterFlush(decoded, out, buf, src, srcLen, kw, kp);

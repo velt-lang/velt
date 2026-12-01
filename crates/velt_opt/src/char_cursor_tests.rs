@@ -22,7 +22,7 @@ enum Extra {
     AssignField,
     /// `l = s2`: the loop assigns the whole local.
     AssignWhole,
-    /// `velt_rt_strbuf_push_byte(&l, 1)`: a runtime function that may change it gets it.
+    /// `velt_rt_str_append(&l, &l)`: a runtime function that may change it gets it.
     PassToExtern,
     /// `velt_rt_str_clone(&l, &t)`: the clone only reads it.
     CloneFrom,
@@ -149,12 +149,7 @@ fn from() -> Function {
 /// and `Nested`), and the functions and externs it calls.
 fn program(extra: Extra, form: Form) -> Program {
     let mut pb = ProgramBuilder::new();
-    let push = pb.ext(
-        "velt_rt_strbuf_push_byte",
-        &[Ty::Ptr, Ty::U8],
-        Ty::Unit,
-        false,
-    );
+    let push = pb.ext("velt_rt_str_append", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     let clone = pb.ext(READERS[0], &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     let read_callee = match form {
         Form::Func => {
@@ -295,7 +290,7 @@ fn program(extra: Extra, form: Form) -> Program {
             at = f.call(
                 at,
                 Callee::Extern(push),
-                vec![copy_local(p), int(1, Ty::U8)],
+                vec![copy_local(p), copy_local(p)],
                 None,
             );
         }

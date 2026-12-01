@@ -6,6 +6,7 @@
 // here in one pass that counts its UTF-16 length (std/encoding/utf8_valid.velt), so the runtime's
 // builder copies each valid run once, into a buffer of the right kind, without counting it again.
 
+import { pushU8s } from "velt/lang/string/push_bytes";
 import { MAX_TEXT } from "#bytes-limit";
 import { scanValid, validRun } from "velt/encoding/utf8_run";
 import { asciiPrefix, maximalSequence } from "velt/encoding/utf8_valid";
@@ -20,7 +21,6 @@ import {
 } from "velt/lang/intrinsics";
 
 declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
 declare function velt_rt_strbuf_commit(buf: string, n: u64, ascii: u8);
 declare function velt_rt_exit(code: i32): never;
 declare function velt_rt_flush(): void;
@@ -138,7 +138,7 @@ function pushRun(out: string, b: u8[], from: usize, to: usize, units: usize) {
   const view: u8[] = unsafe { addressArray<u8>(arrayReadAddress(b) + from, n) };
   const len = n as u64;
   const counted = units as u64;
-  velt_rt_strbuf_push_u8s(out, view, len, counted);
+  pushU8s(out, view, len, counted);
 }
 
 /**
@@ -177,7 +177,7 @@ function pushDecoded(out: string, b: u8[], from: usize, to: usize) {
     if (run < i) {
       pushRun(out, b, run, i, units);
     }
-    velt_rt_strbuf_push_u8s(out, REPLACEMENT, 3, 1);
+    pushU8s(out, REPLACEMENT, 3, 1);
     // Invalid, or cut off by the range's end: the bytes one U+FFFD replaces.
     i += (-maximalSequence(b, i, to)) as usize;
     run = i;

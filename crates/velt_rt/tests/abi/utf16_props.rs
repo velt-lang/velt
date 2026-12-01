@@ -14,9 +14,12 @@
 //! `VELT_UTF16_CASES` changes the number of operations.
 
 use super::utf16_model::{self as model, show, wtf8_decode, wtf8_encode};
-use crate::str::{cmp_utf16, velt_rt_str_cmp, velt_rt_str_concat, velt_rt_str_drop, wtf8, VeltStr};
+use crate::str::{
+    cmp_utf16, velt_rt_str_append, velt_rt_str_cmp, velt_rt_str_concat, velt_rt_str_drop, wtf8,
+    VeltStr,
+};
 use crate::str_ops::slice::*;
-use crate::strbuf::{velt_rt_strbuf_new, velt_rt_strbuf_push_str};
+use crate::strbuf::velt_rt_strbuf_new;
 use std::mem::MaybeUninit;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -306,7 +309,7 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
                 let mut buf = Rt(buf.assume_init());
                 for p in &pieces {
                     let rp = to_rt(rng, p);
-                    velt_rt_strbuf_push_str(&mut buf.0, &rp.0);
+                    velt_rt_str_append(&mut buf.0, &rp.0);
                 }
                 let op = format!(
                     "builder of {:?}",
@@ -395,7 +398,7 @@ fn concatenation_matches_the_model_on_every_alphabet() {
             let mut buf = Rt(buf.assume_init());
             for p in [&s, &n, &s] {
                 let rp = to_rt(rng, p);
-                velt_rt_strbuf_push_str(&mut buf.0, &rp.0);
+                velt_rt_str_append(&mut buf.0, &rp.0);
             }
             if units(&buf.0) != [s.clone(), n.clone(), s.clone()].concat() {
                 return Err(format!("builder {m}"));

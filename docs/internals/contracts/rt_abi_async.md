@@ -956,7 +956,7 @@ surrogate pair joined at its end.
 **Inline appends (#1677).** `JSON.stringify`'s glue appends ASCII literal text (up to 32 bytes)
 without a call when it can: when bits 62 and 63 of `w2` are clear (a heap string, not a slice)
 and the text fits (`(w1 as u32) + n <= w2`), it stores the bytes after the text and adds
-`n * 0x1_0000_0001` to `w1`; otherwise it calls `velt_rt_strbuf_push_byte` / `_push_bytes`. It
+`n * 0x1_0000_0001` to `w1`; otherwise it appends the literal as a view of its bytes (below). It
 does not check the buffer's count: that builder is fresh and no other code reaches it before
 `finish`. So the heap form's `w1`/`w2` layout is part of this contract.
 
@@ -966,9 +966,17 @@ way, with room for all 24: when the builder is a plain heap string with
 `(w1 as u32) + 24 <= w2`, it copies the 24 bytes after the text and adds `len * 0x1_0000_0001`
 to `w1` (the bytes past the new end are spare capacity). An inline ASCII builder (byte 23 is
 `0x80 | n`, its bytes past `n` are 0) with `n + len <= 23` gets the words shifted `n` bytes on
-and OR'd into its own, and byte 23 becomes `0x80 | (n + len)`. Otherwise it calls
-`velt_rt_strbuf_push_words` with the words by value. Like the literal appends, it does not check
+and OR'd into its own, and byte 23 becomes `0x80 | (n + len)`. Otherwise it appends the first
+`len` bytes of the words as a view of them (below). Like the literal appends, it does not check
 the buffer's count, for the reason given there.
+
+**Appends.** A builder is a string, and every append to it is `velt_rt_str_append` (rt_abi.md):
+of a string, which may be the builder itself or lie in its buffer, or of text that is not a
+string as a static-form view `{ptr, units << 32 | len, 0}` of its bytes, made for that one call
+with their exact unit count (lowering's literal text, `true` / `false` and the words above;
+std's byte arrays and addresses, std/lang/string/push_bytes.velt, which counts the units when
+they are not known). The append copies the bytes, so they need to stay alive only for the call.
+An abandoned builder (an exception path) is dropped as a string (`velt_rt_str_drop`).
 
 **Invariant:** a count-1 buffer is appended to or adopted (and so possibly reallocated, and for
 an adoption its text moved within it) only while no borrowed static-form view into it is live.
@@ -982,17 +990,10 @@ buffer grows. An adopted string's head must not lie in its buffer.
 |---|---|---|
 | `velt_rt_strbuf_new` | `(u64 cap, VeltStrBuf* out)` | `cap` = initial capacity hint (≤ 23: starts inline, else allocates up front) |
 | `velt_rt_strbuf_adopt` | `(VeltStr* part, const VeltStr* head, u64 cap, VeltStrBuf* out) -> u8` | a builder holding `head + *part` in `part`'s own buffer, grown to `cap` (clamped like `new`'s hint): 1 when `part` is the only reference to a heap buffer of its own (not a slice, literal or inline string) whose layout fits the result, and `head` has no lone surrogate; `*out` is then the builder and `*part` empty. Otherwise 0 and nothing changes. `head` must not lie in `part`'s buffer. Template literals use it for a long fresh part |
-| `velt_rt_strbuf_push_str` | `(VeltStrBuf* b, const VeltStr* s)` | `s` may be `b` itself or lie in its buffer |
-| `velt_rt_strbuf_push_bytes` | `(VeltStrBuf* b, const u8* p, u64 len)` | static text chunks of a template; `len == 0` ⇒ `p` unused. The low 32 bits of `len` are the byte count; the high 32 bits may carry the UTF-16 unit count (as a string's `w1`): equal to the byte count, the text is ASCII and is not scanned; 0 means unknown (counted) |
-| `velt_rt_strbuf_push_words` | `(VeltStrBuf* b, u64 w0, u64 w1, u64 w2, u64 n)` | the first `n` (at most 24) bytes of the three words, ASCII, byte `i` in bits `8 * (i % 8)` of word `i / 8`: the slow path of `strbufPushAsciiWords`, by value so the caller needs no stack for the words (#1982) |
-| `velt_rt_strbuf_push_u8s` | `(VeltStrBuf* b, const VeltBytes* bytes, u64 len, u64 units)` | the first `len` bytes of a `u8[]` (canonical WTF-8 Velt code built, e.g. std/encoding/json/writer.velt); `units == len`: ASCII, not scanned; otherwise counted |
 | `velt_rt_strbuf_push_inspect_str` | `(VeltStrBuf* b, const VeltStr* s)` | a string as `console.log` shows it inside a container (node `util.inspect` quoting and escaping) |
 | `velt_rt_strbuf_push_inspect_key` | `(VeltStrBuf* b, const VeltStr* s)` | an object key as `console.log` shows it: bare if it matches `[A-Za-z_][A-Za-z0-9_]*` (node quotes `$`), else quoted like `push_inspect_str` |
-| `velt_rt_strbuf_push_bool` | `(VeltStrBuf* b, u8 v)` | `true`/`false` |
-| `velt_rt_strbuf_push_byte` | `(VeltStrBuf* b, u8 c)` | punctuation in generated glue |
 | `velt_rt_strbuf_finish` | `(VeltStrBuf* b, VeltStr* out)` | moves the text to `*out`; `*b` becomes empty (reusable, nothing to free) |
 | `velt_rt_strbuf_commit` | `(VeltStrBuf* b, u64 n, u8 ascii)` | the `n` bytes written after the text, in the builder's spare room (a unique heap buffer), become part of it: UTF-8, ASCII when `ascii` is 1 (not counted then) |
-| `velt_rt_strbuf_drop` | `(VeltStrBuf* b)` | abandon an unfinished builder (exception path); zeroes it |
 
 ### 12.2 String methods
 

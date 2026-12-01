@@ -248,20 +248,17 @@ fn concat_joins_halves() {
 }
 
 #[test]
-fn strbuf_pushes_carry_units() {
-    use crate::strbuf::*;
+fn builder_appends_carry_units() {
+    // The builder's appends are `velt_rt_str_append`s of static views (lowering's literal text,
+    // std/lang/string/push_bytes.velt), then of the builder itself.
     let mut b = Owned(VeltStr::empty());
     unsafe {
-        velt_rt_strbuf_new(0, &mut b.0);
-        velt_rt_strbuf_push_bytes(&mut b.0, "-42€ ".as_ptr(), 7);
-        velt_rt_strbuf_push_bool(&mut b.0, 1);
-        let s = VeltStr::from_static("😀".as_bytes());
-        velt_rt_strbuf_push_byte(&mut b.0, b'"');
-        velt_rt_strbuf_push_str(&mut b.0, &s);
-        velt_rt_strbuf_push_byte(&mut b.0, b'"');
-        velt_rt_strbuf_push_str(&mut b.0, &s);
+        crate::strbuf::velt_rt_strbuf_new(0, &mut b.0);
+        for piece in ["-42€ ", "true", "\"", "😀", "\"", "😀"] {
+            velt_rt_str_append(&mut b.0, &VeltStr::from_static(piece.as_bytes()));
+        }
         let p: *mut VeltStr = &mut b.0;
-        velt_rt_strbuf_push_str(p, p);
+        velt_rt_str_append(p, p);
     }
     let text = "-42€ true\"😀\"😀";
     assert_eq!(bytes(&b.0), text.repeat(2).as_bytes());

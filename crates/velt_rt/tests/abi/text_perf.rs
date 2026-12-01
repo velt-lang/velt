@@ -2,7 +2,7 @@
 //! (`cargo test -p velt_rt --release --lib text_perf -- --nocapture`): what is checked is
 //! counted, so a loaded machine can't fail it. Speed is measured by `bench/strings.velt`.
 
-use crate::str::{velt_rt_str_drop, VeltStr};
+use crate::str::{velt_rt_str_append, velt_rt_str_drop, VeltStr};
 use crate::strbuf::*;
 use std::mem::MaybeUninit;
 use std::time::Instant;
@@ -30,8 +30,9 @@ fn builder_1m_small_pushes() {
         let mut b = b.assume_init();
         let mut cap = heap_capacity(&b);
         for i in 0..1_000_000i64 {
-            velt_rt_strbuf_push_str(&mut b, &part);
-            velt_rt_strbuf_push_byte(&mut b, b'0' + (i & 7) as u8);
+            velt_rt_str_append(&mut b, &part);
+            let d = (i & 7) as usize;
+            velt_rt_str_append(&mut b, &VeltStr::from_static(&b"01234567"[d..d + 1]));
             let now = heap_capacity(&b);
             if now != cap {
                 grows += 1;

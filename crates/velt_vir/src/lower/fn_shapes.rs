@@ -173,7 +173,7 @@ impl FnLower<'_, '_> {
         self.switch_to(named);
         self.push_text(buf, ": ");
         let at = self.addr(name);
-        self.call_rt(Rt::StrbufPushStr, vec![buf.clone(), at], None);
+        self.call_rt(Rt::StrAppend, vec![buf.clone(), at], None);
         self.push_text(buf, "]");
         self.goto(done);
         self.switch_to(done);

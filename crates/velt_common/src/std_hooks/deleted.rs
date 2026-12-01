@@ -223,4 +223,15 @@ pub const DELETED: &[&str] = &[
     "velt_rt_process_chdir",
     "velt_rt_memory_rss",
     "velt_rt_memory_heap",
+    // #2196 (track K, S2a): the string builder's appends. Every append is the string append
+    // (`velt_rt_str_append`); text that is not a string is appended as a view of its bytes
+    // (lowering's literal text, std/lang/string/push_bytes.velt), and an abandoned builder is
+    // dropped as a string.
+    "velt_rt_strbuf_push_str",
+    "velt_rt_strbuf_push_bytes",
+    "velt_rt_strbuf_push_words",
+    "velt_rt_strbuf_push_u8s",
+    "velt_rt_strbuf_push_bool",
+    "velt_rt_strbuf_push_byte",
+    "velt_rt_strbuf_drop",
 ];

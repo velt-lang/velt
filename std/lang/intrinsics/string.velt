@@ -69,7 +69,8 @@ export declare function strAsciiWords(w0: u64, w1: u64, w2: u64, len: usize): st
  * (rt_abi.md "Strings"): no call, no count, and nothing to free. The bytes must stay alive and
  * unchanged while the string or any copy of it is used, so std makes one only from a sub-range
  * of a static string (a literal, or a view the runtime already handed out as static), which has
- * that lifetime. `strBorrowedWords(0, 0)` is the empty string.
+ * that lifetime, or as the text of one append that copies it and keeps no copy of the view
+ * (std/lang/string/push_bytes.velt). `strBorrowedWords(0, 0)` is the empty string.
  */
 @intrinsic
 export declare function strBorrowedWords(ptr: u64, w1: u64): string;

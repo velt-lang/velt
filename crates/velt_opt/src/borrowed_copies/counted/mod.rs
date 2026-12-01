@@ -67,26 +67,20 @@ use crate::locals::Usage;
 /// code reads (`velt_vir::math::effects`): allocation, and the string functions, which free
 /// only string buffers (never a counted object) and run no code of the program (an error's
 /// message built for a throw: `corrupt(\`page ${n}\`)`).
-const NO_FREE: [&str; 17] = [
+const NO_FREE: [&str; 12] = [
     "velt_rt_alloc",
     "velt_rt_realloc",
     "velt_rt_str_clone",
     "velt_rt_str_drop",
     "velt_rt_str_concat",
+    "velt_rt_str_append",
     "velt_rt_str_byte_slice",
     // A lone surrogate of a slice cut inside a pair (std/lang/string/positions.velt `cutWide`).
     "velt_rt_str_from_char_code",
     "velt_rt_set_throw_loc",
     "velt_rt_throw_loc",
     "velt_rt_strbuf_new",
-    "velt_rt_strbuf_push_str",
-    "velt_rt_strbuf_push_bytes",
-    "velt_rt_strbuf_push_words",
-    // A byte array's bytes appended (`utf8Slice`, std/lang/bytes/range_text.velt): only read.
-    "velt_rt_strbuf_push_u8s",
-    "velt_rt_strbuf_push_byte",
     "velt_rt_strbuf_finish",
-    "velt_rt_strbuf_drop",
 ];
 
 /// Whether a call of each callee may free a counted object.

@@ -1,0 +1,67 @@
+// velt/lang/string (internal): appending bytes that are not a string to a string builder (#2196
+// track K, step S2): the first bytes of a byte array, or the bytes at an address, canonical
+// WTF-8 text. Each is appended as a view of the bytes, `{at, units << 32 | len, 0}`, the static
+// form of a string (rt_abi.md "Strings"), which `velt_rt_str_append` copies into the builder.
+// The view lives only for that call, so the bytes need to stay alive and unchanged only while
+// it runs. The append joins a high surrogate ending the builder's text with a low one starting
+// the bytes, as for any string.
+//
+// Every builder call passes the builder first and only locals after it: an argument that is a
+// call would make the compiler copy the builder first, and the append would go to the copy.
+
+import { addressLoad, arrayReadAddress, strBorrowedWords } from "velt/lang/intrinsics";
+
+declare function velt_rt_str_append(buf: string, s: string);
+
+/** `units` when the UTF-16 length of the bytes is not known: they are counted. */
+export const UNITS_UNKNOWN: u64 = 0xffffffffffffffff;
+
+/**
+ * Appends the first `len` bytes of `bytes` (canonical WTF-8) to the builder `buf`. `units` is
+ * their UTF-16 length (equal to `len` for ASCII text), or `UNITS_UNKNOWN`.
+ */
+export function pushU8s(buf: string, bytes: u8[], len: u64, units: u64): void {
+  // SAFETY: the address of the elements of `bytes`, which this call borrows unchanged.
+  const at = unsafe { arrayReadAddress(bytes) } as u64;
+  // SAFETY: the first `len` bytes of `bytes`, alive and unchanged for the call; a byte array is
+  // never a builder's buffer.
+  unsafe {
+    pushAt(buf, at, len, units);
+  }
+}
+
+/**
+ * Appends the `len` bytes at `at` to the builder `buf`. Unsafe: they must be canonical WTF-8,
+ * alive and unchanged during the call, and not in `buf`'s buffer. `units` is their UTF-16
+ * length, or `UNITS_UNKNOWN`.
+ */
+export unsafe function pushAt(buf: string, at: u64, len: u64, units: u64): void {
+  if (len == 0) {
+    return;
+  }
+  let n = units;
+  if (n == UNITS_UNKNOWN) {
+    n = countUnits(at, len);
+  }
+  const view = strBorrowedWords(at, (n << 32) | len);
+  velt_rt_str_append(buf, view);
+}
+
+/**
+ * The UTF-16 length of the `len` bytes of canonical WTF-8 at `at`: one unit per byte that is not
+ * a continuation byte (`10xxxxxx`), and one more per lead byte of a 4-byte sequence (a pair).
+ */
+function countUnits(at: u64, len: u64): u64 {
+  let units: u64 = 0;
+  for (let i: u64 = 0; i < len; i++) {
+    // SAFETY: byte `i` of the `len` bytes `pushAt` was given, readable during its call.
+    const b = unsafe { addressLoad<u8>((at + i) as usize) };
+    if ((b & 0xc0) != 0x80) {
+      units += 1;
+    }
+    if (b >= 0xf0) {
+      units += 1;
+    }
+  }
+  return units;
+}

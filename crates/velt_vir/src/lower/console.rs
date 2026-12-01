@@ -135,7 +135,7 @@ impl FnLower<'_, '_> {
         }
         self.push_text(&bp, "\n");
         self.call_rt(Rt::WriteStr, vec![stream, bp.clone()], None);
-        self.call_rt(Rt::StrbufDrop, vec![bp], None);
+        self.call_rt(Rt::StrDrop, vec![bp], None);
     }
 
     /// Write the number, string or boolean at `place` (of type `ty`) as `console.log` does, and

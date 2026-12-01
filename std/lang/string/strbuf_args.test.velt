@@ -6,17 +6,17 @@
 import { describe, expect, it } from "velt/test";
 
 declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_push_str(buf: string, s: string);
+declare function velt_rt_str_append(buf: string, s: string);
 declare function velt_rt_strbuf_finish(buf: string, out: string);
 
 // `<`, then `what` as a literal union (`"a" | "b"`, inferred), then `>`.
 function wrapped(arm: bool): string {
   let buf = "";
   velt_rt_strbuf_new(64, buf);
-  velt_rt_strbuf_push_str(buf, "<");
+  velt_rt_str_append(buf, "<");
   const what = arm ? "a" : "b";
-  velt_rt_strbuf_push_str(buf, what);
-  velt_rt_strbuf_push_str(buf, ">");
+  velt_rt_str_append(buf, what);
+  velt_rt_str_append(buf, ">");
   let out = "";
   velt_rt_strbuf_finish(buf, out);
   return out;
@@ -27,7 +27,7 @@ function picked(arm: bool): string {
   const what = arm ? "an arm64 CPU" : "an x86-64 CPU";
   let buf = "";
   velt_rt_strbuf_new(64, buf);
-  velt_rt_strbuf_push_str(buf, what);
+  velt_rt_str_append(buf, what);
   let out = "";
   velt_rt_strbuf_finish(buf, out);
   return out;
@@ -40,7 +40,7 @@ function level(l: Level): string {
   let buf = "";
   velt_rt_strbuf_new(64, buf);
   if (l != "v2") {
-    velt_rt_strbuf_push_str(buf, l);
+    velt_rt_str_append(buf, l);
   }
   let out = "";
   velt_rt_strbuf_finish(buf, out);

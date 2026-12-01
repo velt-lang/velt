@@ -2,7 +2,7 @@
 // on the targets with a C library (`#args-sys`' native and WASI variants re-export these; the
 // browser's, std/process/args_none.velt, keeps none). A list is one block of the C library's: the
 // number of arguments, each argument's offset in the block, then per argument its length word for
-// `velt_rt_strbuf_push_bytes` (the bytes, and as many UTF-16 units again when it is ASCII) and its
+// its builder append (the bytes, and as many UTF-16 units again when it is ASCII, else 0) and its
 // UTF-8, padded to 8 bytes. A read makes the string with the runtime's builder from those bytes,
 // which are known to be well-formed: no decoding again. The block's address goes in a static
 // atomic of a number, which costs a program less to compile than an `Atomic<shared<string[]>>`,
@@ -10,17 +10,16 @@
 // outside the leak counters (as the weak core's memory, std/lang/hooks/weak_mem.velt).
 
 import { Ptr } from "velt/ffi/ptr";
+import { pushAt, UNITS_UNKNOWN } from "velt/lang/string/push_bytes";
 import {
   addressLoad,
   addressStore,
-  ptrFromAddress,
   strByteLen,
   strDataAddress,
   strLen,
 } from "velt/lang/intrinsics";
 
 declare function velt_rt_strbuf_new(cap: u64, out: string);
-declare function velt_rt_strbuf_push_bytes(buf: string, bytes: Ptr<u8>, len: u64);
 declare function velt_rt_strbuf_finish(buf: string, out: string);
 
 declare c("c") function calloc$argv(n: usize, size: usize): Ptr<u8> | null;
@@ -100,9 +99,13 @@ export function keptArg(at: usize, i: u64): string {
   let buf = "";
   velt_rt_strbuf_new(len as u64, buf);
   if (len > 0) {
+    // The high half of the word is the unit count, 0 when the text is not ASCII (counted then).
+    const high = word >> 32;
+    const units = high == 0 ? UNITS_UNKNOWN : high;
     // SAFETY: the block's `len` bytes of well-formed UTF-8 after the word, only read.
-    const bytes = unsafe { ptrFromAddress<u8>(from + 8) };
-    velt_rt_strbuf_push_bytes(buf, bytes, word);
+    unsafe {
+      pushAt(buf, (from + 8) as u64, len as u64, units);
+    }
   }
   let s = "";
   velt_rt_strbuf_finish(buf, s);
