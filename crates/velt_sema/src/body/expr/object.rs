@@ -48,14 +48,13 @@ impl FnCx<'_, '_> {
             return self.tuple_lit(elems, &ts, exp.expect("ICE: tuple"), span);
         }
         let raw_elem = exp.and_then(|t| self.literal_elem(t, elems));
-        let exp_elem = raw_elem.filter(|t| !self.cx.ty.has_error(*t));
+        let exp_elem = self.known_elem(raw_elem, elems);
         // A tuple element type that is only partly known (`[K, V][]` while inferring `K` and
         // `V`) still says the elements are tuples: the first one is checked against it.
         let tuple_shape = raw_elem.filter(|t| matches!(self.cx.ty.kind(*t), TyKind::Tuple(_)));
         // A function type unknown only in what it throws (from a generic callee's expected
         // result) still types the parameters of an arrow element.
         let first_hint = tuple_shape.or_else(|| raw_elem.and_then(|t| self.error_types_unknown(t)));
-        self.mark_void_elems(elems, exp_elem);
         if elems
             .iter()
             .any(|e| matches!(e.kind, ast::ExprKind::Spread(_)))

@@ -49,6 +49,8 @@ struct Value {
     /// Widened type of the returned value (`"a"` → `string`).
     ty: TyId,
     span: Span,
+    /// The new length of an array (`return xs.push(x)`).
+    length: bool,
 }
 
 /// Has inferring result types used up its stack budget (`Ctx::stack_budget`)? Each body checked
@@ -444,9 +446,11 @@ impl FnCx<'_, '_> {
             true => self.coerce(h, wide),
             false => h,
         };
+        let length = self.is_push_length(&h);
         self.f.returns.values.push(Value {
             ty: wide,
             span: h.span,
+            length,
         });
         Some(h)
     }
@@ -538,8 +542,10 @@ impl FnCx<'_, '_> {
             if tys.len() == 1 && r.nulls.is_empty() {
                 return unit;
             }
-            if r.nulls.is_empty() {
-                // TypeScript's `number | void`, whose value says nothing.
+            let dropped = |v: &Value| v.length || v.ty == unit || v.ty == never;
+            if r.nulls.is_empty() && r.values.iter().all(dropped) {
+                // `return xs.push(x)` beside `return log(x)`: TypeScript's `number | void`,
+                // whose value says nothing.
                 return unit;
             }
             tys.retain(|t| *t != unit);

@@ -523,11 +523,8 @@ impl FnCx<'_, '_> {
                 block
             }
             ast::ArrowBody::Block(b) => {
-                if self.f.ret.is_none() {
-                    self.mark_void_returns(b);
-                }
                 let mut stmts = vec![];
-                self.stmts_into(&b.stmts, &mut stmts);
+                self.fn_body_stmts(b, &mut stmts);
                 let mut block = hir::Block {
                     stmts,
                     value: None,

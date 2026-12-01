@@ -5,6 +5,7 @@
 
 use velt_syntax::ast;
 
+use super::args::Callable;
 use crate::body::FnCx;
 use crate::hir::{self, TyId, TyKind};
 
@@ -136,12 +137,15 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// [`Self::mark_void_siblings`] of an array literal's elements with no type from context.
-    pub(super) fn mark_void_elems(&mut self, elems: &[ast::Expr], elem: Option<TyId>) {
-        if elem.is_none() && elems.len() > 1 {
-            let es: Vec<&ast::Expr> = elems.iter().collect();
+    /// The element type `elem` an array literal's context gives, when it is known; else its
+    /// elements are joined ([`Self::mark_void_siblings`]).
+    pub(super) fn known_elem(&mut self, elem: Option<TyId>, es: &[ast::Expr]) -> Option<TyId> {
+        let elem = elem.filter(|t| !self.cx.ty.has_error(*t));
+        if elem.is_none() && es.len() > 1 {
+            let es: Vec<&ast::Expr> = es.iter().collect();
             self.mark_void_siblings(&es);
         }
+        elem
     }
 
     fn arrow_gives_nothing(&mut self, e: &ast::Expr, body: &ast::ArrowBody) -> bool {
@@ -161,15 +165,23 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// [`Self::mark_void_siblings`] of the values the function body `b` returns.
-    pub(crate) fn mark_void_returns(&mut self, b: &ast::Block) {
-        let mut values = vec![];
-        returned_values(b, &mut values);
-        self.mark_void_siblings(&values);
+    /// The statements of the function body `b`, the values it returns joined where its result is
+    /// inferred ([`Self::mark_void_siblings`]).
+    pub(crate) fn fn_body_stmts(&mut self, b: &ast::Block, out: &mut Vec<hir::Stmt>) {
+        if self.f.ret.is_none() {
+            let mut values = vec![];
+            returned_values(b, &mut values);
+            self.mark_void_siblings(&values);
+        }
+        self.stmts_into(&b.stmts, out);
     }
 
     /// [`Self::mark_void_siblings`] of the arguments passed for one type parameter.
-    pub(super) fn mark_void_args(&mut self, params: &[TyId], args: &[ast::Expr]) {
+    pub(super) fn mark_void_args(&mut self, c: &Callable, args: &[ast::Expr]) {
+        if args.len() < 2 {
+            return;
+        }
+        let params: Vec<TyId> = c.params.iter().map(|p| p.ty).collect();
         for (i, p) in params.iter().enumerate() {
             if !matches!(self.cx.ty.kind(*p), TyKind::Param(_)) || params[..i].contains(p) {
                 continue;
@@ -178,6 +190,31 @@ impl FnCx<'_, '_> {
                 .filter_map(|(q, a)| (q == p).then_some(a))
                 .collect();
             self.mark_void_siblings(&same);
+        }
+    }
+
+    /// Is `h` the new length of an array (`xs.push(x)`), or a conditional of such?
+    pub(crate) fn is_push_length(&self, h: &hir::Expr) -> bool {
+        use hir::{Callee, ExprKind as H, Intrinsic as I};
+        match &h.kind {
+            H::Cast(x) => self.is_push_length(x),
+            H::Call {
+                callee: Callee::Intrinsic(I::ArrayPush),
+                ..
+            } => true,
+            // Several items, or a spread (`push_items.rs`): the length read after them.
+            H::Block(hir::Block { value: Some(v), .. }) => {
+                self.is_push_length(v)
+                    || matches!(
+                        v.kind,
+                        H::Call {
+                            callee: Callee::Intrinsic(I::ArrayLen),
+                            ..
+                        }
+                    )
+            }
+            H::If { then, els, .. } => self.is_push_length(then) && self.is_push_length(els),
+            _ => false,
         }
     }
 
