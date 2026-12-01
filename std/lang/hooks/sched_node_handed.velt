@@ -44,6 +44,14 @@ export const HR_LISTED: u32 = 33554432;
  */
 const BUSY = new Atomic<u64>(0);
 
+/**
+ * The reports to come: one from when a decision takes off the list an entry it reports (`decide`,
+ * under the lock, flagging it `HR_ENDS`) until the report, which ends the process, or the owner's
+ * claim, which came first. While it is not 0, the gate keeps saying a decision waits
+ * (`tryDecide`).
+ */
+const ENDING = new Atomic<u64>(0);
+
 /** How long the program's end waits for `BUSY` at most, in milliseconds (a stuck thread). */
 const END_WAIT_MS: f64 = 5000.0;
 
@@ -52,6 +60,9 @@ const END_WAIT_MS: f64 = 5000.0;
  * it first (`deliver`): the other leaves the result alone.
  */
 export const HR_TOKEN: u32 = 67108864;
+
+/** A node's flag: counted in `ENDING`, a report to come (`decide`). */
+export const HR_ENDS: u32 = 268435456;
 
 /**
  * The owner of finished node `n` (flags `fl`) claims its result (sched_node.velt `pollNode`): it
@@ -172,12 +183,58 @@ export function beforeRun(): void {
   tryDecide(t.main(), t.here());
 }
 
-/** Tries the decision (`drained`) under the list's lock (`self`: the worker about to run, or 0). */
+/**
+ * Tries the decision (`drained`) under the list's lock (`self`: the worker about to run, or 0).
+ * When it would report (`reports`), the gate keeps saying a decision waits (`kept`), so the other
+ * workers hold their later turn's work (sched_turn_order.velt) until the report ends the process,
+ * maybe on worker 0 after a hand-off (sched_exit.velt `handToMain`): what they would print does not
+ * come before the end, as in Node, where the report ends the process before the next callback
+ * (#4272). Cleared at the decision's end when nothing was reported after all.
+ */
 function tryDecide(g: usize, self: usize = 0): void {
   const k = lock(g);
-  const upTo = ta.drained(g, m.ld(g + t.E_HR_HEAD) !== 0, self);
+  const head = m.ld(g + t.E_HR_HEAD);
+  // The number a decision now covers: the flip's, or the one a flip made now would take.
+  const flip = m.ld(g + t.E_TURN_FLIP);
+  const keep =
+    ENDING.load() !== 0 || (head !== 0 && reports(head, flip !== 0 ? flip : m.ld(g + t.E_HR_SEQ)));
+  const upTo = ta.drained(g, head !== 0, self, keep);
   unlock(g, k);
-  decide(g, upTo);
+  if (decide(g, upTo) || !keep || upTo === 0) {
+    return;
+  }
+  // Nothing was reported after all (a claim came meanwhile, or another decision took the entries
+  // and did not report): the gate is cleared, unless a report is under way (`ENDING`).
+  unkeep(g);
+}
+
+/** A report counted in `ENDING` does not come: the gate is cleared when none is left (`unkeep`). */
+function unending(g: usize): void {
+  if (ENDING.sub(1) === 1) {
+    unkeep(g);
+  }
+}
+
+/** A decision kept the gate (`tryDecide`) and nothing reports: cleared, if no flip waits. */
+function unkeep(g: usize): void {
+  const j = lock(g);
+  const v = tw.gate();
+  if ((v & 1) !== 0 && m.ld(g + t.E_TURN_FLIP) === 0 && ENDING.load() === 0) {
+    tw.setGate(v - 1);
+  }
+  unlock(g, j);
+}
+
+/** Would a decision up to number `upTo` report one of the listed nodes from `n` on? */
+function reports(n: usize, upTo: usize): bool {
+  let at = n;
+  while (at !== 0) {
+    if (m.ld(x.get(at) + x.X_HR_SEQ) <= upTo && !claimed(at)) {
+      return true;
+    }
+    at = m.ld(at + nd.N_UNHANDLED_NEXT);
+  }
+  return false;
 }
 
 /**
@@ -233,7 +290,7 @@ function settle(g: usize): void {
  * nobody claimed are reported. A node taken off as claimed that is found unclaimed after the lock
  * (its owner's wait ended meanwhile) goes back on the list.
  */
-function decide(g: usize, upTo: usize): void {
+function decide(g: usize, upTo: usize): bool {
   // Taken off the list under its lock, decided after it: a drop runs the result's glue.
   const k = lock(g);
   let prev: usize = 0;
@@ -242,6 +299,12 @@ function decide(g: usize, upTo: usize): void {
   while (n !== 0) {
     const next = m.ld(n + nd.N_UNHANDLED_NEXT);
     if (m.ld(x.get(n) + x.X_HR_SEQ) <= upTo || claimed(n)) {
+      if (!claimed(n)) {
+        // A report follows, unless its owner's claim comes first (below): the gate keeps saying a
+        // decision waits until the process ends (`tryDecide`).
+        ENDING.add(1);
+        m.or32(n + nd.N_FLAGS, HR_ENDS);
+      }
       if (prev === 0) {
         m.storeRelease(g + t.E_HR_HEAD, next);
       } else {
@@ -256,11 +319,12 @@ function decide(g: usize, upTo: usize): void {
   }
   if (done === 0) {
     unlock(g, k);
-    return;
+    return false;
   }
   // Under the lock: the program's end sees these entries listed or this decision under way.
   BUSY.add(1);
   unlock(g, k);
+  let reported = false;
   while (done !== 0) {
     const n = done;
     done = m.ld(n + nd.N_UNHANDLED_NEXT);
@@ -270,10 +334,12 @@ function decide(g: usize, upTo: usize): void {
     }
     m.st(n + nd.N_UNHANDLED_NEXT, 0);
     m.and32(n + nd.N_FLAGS, ~HR_LISTED);
+    const ends = (m.and32(n + nd.N_FLAGS, ~HR_ENDS) & HR_ENDS) !== 0;
     if (!claimed(n) && (m.or32(n + nd.N_FLAGS, HR_TOKEN) & HR_TOKEN) === 0) {
       // Not claimed, and its owner's claim did not come first (`deliver`): reported, which ends the
       // process.
       m.or32(n + nd.N_FLAGS, nd.DELIVERED);
+      reported = true;
       rp.reportHanded(n);
     } else if (
       (m.load32(n + nd.N_FLAGS) & (nd.DETACHED | nd.DELIVERED)) === nd.DETACHED &&
@@ -284,9 +350,14 @@ function decide(g: usize, upTo: usize): void {
       m.or32(n + nd.N_FLAGS, nd.DELIVERED);
       rp.reportHanded(n);
     }
+    if (ends && !reported) {
+      // Counted as a report to come, but its owner's claim came first: none.
+      unending(g);
+    }
     nd.release(n);
   }
   BUSY.sub(1);
+  return reported;
 }
 
 /** Node `n`, still listed (`HR_LISTED`), goes back on the list. */

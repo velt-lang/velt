@@ -9,6 +9,7 @@ import * as q from "./sched_queue";
 import * as t from "./sched_task";
 import * as tt from "./sched_turn_transit";
 import * as tf from "./sched_turn_fresh";
+import * as to from "./sched_turn_order";
 import * as tw from "./sched_turn_work";
 import * as wk from "./sched_wake";
 
@@ -172,6 +173,8 @@ export function ack(w: usize, g: usize): void {
   // The monitor may take these two meanwhile (and marks what it moves): not stamped.
   markList(w, m.load(w + t.E_PIO), g, false);
   markList(w, m.load(w + t.E_PREST), g, false);
+  // Its pops take the turn's work first until the decision (sched_turn_order.velt).
+  to.deciding(w, q.NEXT_RUNS);
   q.unlock(w, mode);
   // Its offer, which others take without the lock: taken whole, marked, and offered again in its
   // order (the newest on top).
@@ -264,7 +267,7 @@ export function flip(g: usize): void {
  * run (0: not yet, or no flip). A flip is made first when none waits and `pending` (entries
  * listed); another when a push or a move raced the last one.
  */
-export function drained(g: usize, pending: bool, self: usize = 0): usize {
+export function drained(g: usize, pending: bool, self: usize = 0, keep: bool = false): usize {
   if (m.ld(g + t.E_TURN_FLIP) === 0) {
     if (!pending) {
       return 0;
@@ -275,7 +278,7 @@ export function drained(g: usize, pending: bool, self: usize = 0): usize {
   if (!looked(g, now, self) || !counted(g)) {
     return 0;
   }
-  return decided(g, now);
+  return decided(g, now, keep);
 }
 
 /**
@@ -334,11 +337,17 @@ export function counted(g: usize): bool {
   return true;
 }
 
-/** Under the list's lock, after `counted` found the sums equal: the decision, at gate `now`. */
-export function decided(g: usize, now: usize): usize {
+/**
+ * Under the list's lock, after `counted` found the sums equal: the decision, at gate `now`. With
+ * `keep` (a report follows, sched_node_handed.velt `tryDecide`), the gate still says a decision
+ * waits, so the workers go on holding their later turn's work until the report ends the process.
+ */
+export function decided(g: usize, now: usize, keep: bool = false): usize {
   const upTo = m.ld(g + t.E_TURN_FLIP);
   m.st(g + t.E_TURN_FLIP, 0);
-  tw.setGate(now - 1);
+  if (!keep) {
+    tw.setGate(now - 1);
+  }
   tw.decidingEnds();
   return upTo;
 }

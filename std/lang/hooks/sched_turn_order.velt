@@ -1,0 +1,154 @@
+// velt/lang/hooks (internal): a worker's order while a decision of handed-over rejections waits
+// (sched_turn_work.velt, #4244, #4272). Node runs the turn's continuations before any I/O
+// callback, timer or `setImmediate`, and reports a rejection nobody handled in between. Here a
+// task queued by no turn (`S_FRESH`: input, a timer, a yield) may be ahead of the turn's own work
+// in the worker's queues, and its run, a later turn's, may come before the decision: a claim it
+// makes then counts, and what it prints comes before the report.
+//
+// So while a decision waits:
+// - The worker's acknowledgement of the flip sends its next pops to the slow path (`deciding`),
+//   which takes the turn's work first (`oldFirst`: a task marked `TURN`, from the slot, then
+//   the input queue, then the second, each looked at up to `SCAN` tasks deep).
+// - With none of the turn's work left here, the worker runs nothing else until the decision
+//   (`holds`), as Node runs a later turn's callbacks only once the turn's microtasks are drained
+//   and the rejections nobody handled reported (#4272): what such a run prints and claims comes
+//   after the report. Its pop finds nothing: it passes its idle path, whose park acknowledges a
+//   new flip and tries the decision (sched_park.velt `park`, which does not sleep with tasks
+//   queued), and pops again. With other threads at the executor only: the only one decides
+//   once its own old work ran.
+//   A run that is not the turn's work (a task queued by no turn, or by a later turn's run, or
+//   popped on the fast path before the worker acknowledged the flip) goes back to the front of
+//   the input queue at its start, unpolled (`backFirst`).
+// - A decision that reports keeps the gate saying a decision waits until the report ends the
+//   process (sched_node_handed.velt `tryDecide`, `ENDING`): what the other workers would run
+//   meanwhile does not come before the end either.
+// Neither changes anything while no decision waits, and `pop`'s fast path loads nothing more. A
+// worker holds for `HOLD_NS` at most, and the only thread at the executor never holds: a report
+// may come after a later turn's output then, never before.
+
+import { inline, noInline } from "velt/lang/intrinsics";
+import * as os from "#sched-os";
+import * as r from "#reactor";
+import * as m from "./sched_mem";
+import * as q from "./sched_queue";
+import * as t from "./sched_task";
+import * as tw from "./sched_turn_work";
+import * as wa from "./sched_wake_away";
+
+/** How deep `oldFirst` looks into each queue: the turn's work is near the front. */
+const SCAN: usize = 64;
+
+/**
+ * How long a worker holds its later turn's work for one flip at most (`holds`), in nanoseconds:
+ * a run of the turn on another worker that computes that long, or a chain of it that never ends,
+ * then lets this worker go on, and a report may come after what it runs, never before.
+ */
+const HOLD_NS: u64 = 1000000000;
+
+/** The gate this thread holds for (`holds`), and since when (the monotonic clock, ns). */
+const HOLD_GATE = new ThreadLocal<u64>(0);
+const HOLD_SINCE = new ThreadLocal<u64>(0);
+
+/** Does this worker hold its later turn's work for the waiting decision (`HOLD_NS` at most)? */
+@noInline
+export function holds(): bool {
+  const g = tw.gate() as u64;
+  const now = os.monotonicNs(r.MONOTONIC) as u64;
+  if (HOLD_GATE.get() !== g) {
+    HOLD_GATE.set(g);
+    HOLD_SINCE.set(now);
+    return true;
+  }
+  return now - HOLD_SINCE.get() < HOLD_NS;
+}
+
+/**
+ * Worker `e` acknowledged a flip (sched_turn_ack.velt `ack`, its queue locked): its next pops take
+ * the slow path, and its slot's task waits for it (its run count at the limit, so the slot's
+ * lock-free take, sched_queue.velt `popNextOwn`, leaves it while the queues hold tasks).
+ */
+export function deciding(e: usize, nextRuns: usize): void {
+  m.st(e + t.E_QSLOW, 1);
+  m.st(e + t.E_NEXT_RUNS, nextRuns);
+}
+
+/**
+ * The turn's work queued on worker `e` (its queue locked; `mode`: its `E_MODE`), taken out of its
+ * queue (0: none found).
+ */
+@noInline
+export function oldFirst(e: usize, mode: u32): usize {
+  const next = m.ld(e + t.E_NEXT);
+  if (next !== 0 && marked(next)) {
+    m.st(e + t.E_NEXT, 0);
+    return next;
+  }
+  const k = takeMarked(e, t.E_IHEAD, t.E_ITAIL);
+  if (k !== 0) {
+    m.st(e + t.E_ILEN, m.ld(e + t.E_ILEN) - 1);
+    return k;
+  }
+  const r = takeMarked(e, t.E_HEAD, t.E_TAIL);
+  if (r !== 0 && mode !== 0) {
+    m.st(e + t.E_RLEN, m.ld(e + t.E_RLEN) - 1);
+  }
+  return r;
+}
+
+/** Is task `k` the turn's work (`TURN`)? */
+@inline("always")
+function marked(k: usize): bool {
+  return (m.load32(k + t.T_SKIPPED) & tw.TURN) !== 0;
+}
+
+/** The first marked task of worker `e`'s queue at `head` (its tail at `tail`), unlinked. */
+function takeMarked(e: usize, head: usize, tail: usize): usize {
+  let prev: usize = 0;
+  let k = m.ld(e + head);
+  let seen: usize = 0;
+  while (k !== 0 && seen < SCAN) {
+    const next = m.ld(k + t.T_NEXT);
+    if (marked(k)) {
+      if (prev === 0) {
+        m.st(e + head, next);
+      } else {
+        m.st(prev + t.T_NEXT, next);
+      }
+      if (next === 0) {
+        m.st(e + tail, prev);
+      }
+      m.st(k + t.T_NEXT, 0);
+      return k;
+    }
+    prev = k;
+    k = next;
+    seen++;
+  }
+  return 0;
+}
+
+/**
+ * The run of task `k` on worker `w` (`mode`: its `E_MODE`, not 0) starts, not the turn's work while
+ * a decision waits, its state swapped to `RUNNING` from `was` (sched_turn_work.velt `running`): when
+ * the worker holds (`holds`), the task goes back to the front of its input queue in `was`, unpolled,
+ * and the run ends there. The reference a wake handed the poll went back already
+ * (sched_wake_away.velt `polled`): its `CARRY` goes. False when a wake came since the swap (the run
+ * goes on, as the wake's), or when the worker no longer holds.
+ */
+@noInline
+export function backFirst(w: usize, k: usize, was: u32, mode: u32): bool {
+  if (!holds() || m.cas32(k + t.T_STATE, t.RUNNING, was & ~wa.CARRY) !== t.RUNNING) {
+    return false;
+  }
+  q.lock(w, mode);
+  const head = m.ld(w + t.E_IHEAD);
+  m.st(k + t.T_NEXT, head);
+  m.st(w + t.E_IHEAD, k);
+  if (head === 0) {
+    m.st(w + t.E_ITAIL, k);
+  }
+  t.bump(w + t.E_ILEN, 1);
+  m.st(w + t.E_QSLOW, 1);
+  q.unlock(w, mode);
+  return true;
+}

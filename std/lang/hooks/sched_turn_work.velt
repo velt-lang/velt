@@ -55,6 +55,7 @@ import * as m from "./sched_mem";
 import * as t from "./sched_task";
 import * as ta from "./sched_turn_ack";
 import * as tf from "./sched_turn_fresh";
+import * as to from "./sched_turn_order";
 import * as tt from "./sched_turn_transit";
 import * as wk from "./sched_wake";
 
@@ -323,11 +324,13 @@ export function mark(w: usize, k: usize): void {
 /**
  * A run of task `k` starts on worker `w` (sched_run.velt `run`), its state changed to `RUNNING`
  * from `was` by a swap (a wake can no longer clear `S_FRESH`): before its `E_CURRENT` (a release),
- * which the decision reads first (`inLaterTurn`); `mode`: its `E_MODE`. Whether the caller tries a
- * decision: this worker acknowledged a flip, or a marked run before ended.
+ * which the decision reads first (`inLaterTurn`); `mode`: its `E_MODE`. `RUN_DECIDE`: the caller
+ * tries a decision (this worker acknowledged a flip, or a marked run before ended); `RUN_BACK`: the
+ * task, a later turn's while a decision waits, went back to the front of the input queue, not
+ * polled (sched_turn_order.velt `backFirst`); else 0.
  */
 @inline("always")
-export function running(w: usize, k: usize, was: u32, mode: u32): bool {
+export function running(w: usize, k: usize, was: u32, mode: u32): u32 {
   // One load: a decision waits, or debug counters are on (`CHECKS`).
   if ((GATE.load("relaxed") & ((CHECKS as u64) | 1)) !== 0) {
     return runningSlow(w, k, was, mode);
@@ -338,11 +341,15 @@ export function running(w: usize, k: usize, was: u32, mode: u32): bool {
     // other worker's decision, and a flip during its run is that run's listing, `listed`.)
     m.st(w + t.E_TURN, was as usize);
   }
-  return false;
+  return 0;
 }
 
+/** `running`'s answers. */
+export const RUN_DECIDE: u32 = 1;
+export const RUN_BACK: u32 = 2;
+
 @noInline
-function runningSlow(w: usize, k: usize, was: u32, mode: u32): bool {
+function runningSlow(w: usize, k: usize, was: u32, mode: u32): u32 {
   const g = gate();
   if ((g & CHECKS) !== 0) {
     tt.arrived(k);
@@ -351,7 +358,7 @@ function runningSlow(w: usize, k: usize, was: u32, mode: u32): bool {
       if (mode !== 0) {
         m.st(w + t.E_TURN, was as usize);
       }
-      return false;
+      return 0;
     }
   }
   let decide = flushOld(w);
@@ -372,12 +379,16 @@ function runningSlow(w: usize, k: usize, was: u32, mode: u32): bool {
     // mark it again meanwhile: taken with the change that clears it.
     m.and32(k + t.T_SKIPPED, ~TURN);
     m.st(w + t.E_TURN, OLD);
-  } else if (tf.freshQueued(k, was)) {
-    m.st(w + t.E_TURN, FRESH_RUN);
   } else {
-    m.st(w + t.E_TURN, g);
+    // Not the turn's work: a later turn's, which waits for the decision (sched_turn_order.velt).
+    if (mode !== 0 && to.backFirst(w, k, was, mode)) {
+      // Between runs again.
+      m.st(w + t.E_TURN, 0);
+      return RUN_BACK;
+    }
+    m.st(w + t.E_TURN, tf.freshQueued(k, was) ? FRESH_RUN : g);
   }
-  return decide;
+  return decide ? RUN_DECIDE : 0;
 }
 
 /** Worker `w`, between runs: the end of its last run, if marked, counts now. */
