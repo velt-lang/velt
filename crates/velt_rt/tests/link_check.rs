@@ -22,7 +22,6 @@ void velt_rt_flush(void);
 void velt_rt_str_concat(const VeltStr*, const VeltStr*, VeltStr*);
 void velt_rt_str_append(VeltStr*, const VeltStr*);
 void velt_rt_str_drop(VeltStr*);
-int32_t velt_rt_str_cmp(const VeltStr*, const VeltStr*);
 void* velt_rt_alloc(uint64_t, uint64_t);
 void velt_rt_free(void*, uint64_t, uint64_t);
 void velt_rt_panic(const VeltStr*);

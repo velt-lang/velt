@@ -120,11 +120,15 @@ pub enum Construct {
     /// equality's cycle guard (std/lang/hooks/deep_eq.velt) where a value can hold itself.
     /// `deepEqual` and `toEqual` reach the guard through std's generated code (`hookCall`).
     DeepEq,
+    /// `<`, `<=`, `>` or `>=` on operands that may be strings (a string, a type parameter's
+    /// value): std's order of strings (std/lang/hooks/str_order.velt), which only a program that
+    /// compares some loads. The prelude's `compareTo` reaches it by role (`hookCall`).
+    StrOrder,
 }
 
 impl Construct {
     /// Every construct, in bit order ([`ConstructSet`]).
-    pub const ALL: [Construct; 20] = [
+    pub const ALL: [Construct; 21] = [
         Construct::TextInt,
         Construct::TextUint,
         Construct::Format,
@@ -145,6 +149,7 @@ impl Construct {
         Construct::CharCode,
         Construct::DynamicNumber,
         Construct::DeepEq,
+        Construct::StrOrder,
     ];
 
     /// The construct as the ICE names it.
@@ -172,6 +177,7 @@ impl Construct {
             Construct::CharCode => "CharCode (strCharCodeAt: a code unit of a string)",
             Construct::DynamicNumber => "DynamicNumber (Number(s) of a string held as any)",
             Construct::DeepEq => "DeepEq (== on operands that may be aggregates)",
+            Construct::StrOrder => "StrOrder (an ordering of operands that may be strings)",
         }
     }
 
