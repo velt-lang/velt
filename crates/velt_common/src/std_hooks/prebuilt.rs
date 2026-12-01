@@ -40,11 +40,11 @@
 //! hashes). Only thread-local values: their static atomics would be copies, and stay refused.
 //!
 //! Std's process statics (a `process_static` entry, #2779) are the exception to the first rule:
-//! every program defines their words and hands the runtime their addresses (`velt_vir`
-//! `static_atomic.rs`), so the program's word is the one the runtime bumps. An object reaching
-//! one keeps no copy: it imports the program's word under [`static_symbol`], which every
-//! program exports, and its manifest lists each (`static` lines), which a program linking it
-//! defines.
+//! the program defines their words, and hands the runtime the address of the one it reads
+//! (`velt_vir` `static_atomic.rs`), so the program's word is the one the runtime bumps. An object
+//! reaching one keeps no copy: it imports the program's word under [`static_symbol`], and its
+//! manifest lists each (`static` lines), which a program linking it defines where its own code
+//! reaches none (veltc `std_cache/prebuilt.rs`).
 
 use super::{Hook, HOOKS};
 use crate::hook_sig::{Mode, Sig, T};
