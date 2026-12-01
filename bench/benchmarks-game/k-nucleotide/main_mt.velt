@@ -88,7 +88,7 @@ async function countTask(seq: shared<u8[]>, length: usize): Promise<Map<i64, i64
 }
 
 function printFrequencies(counts: Map<i64, i64>, total: f64, length: usize) {
-  const entries = counts.entries();
+  const entries = [...counts.entries()];
   entries.sort((a, b) => (a[1] != b[1] ? b[1] - a[1] : a[0] - b[0]));
   for (const [key, count] of entries) {
     console.log(`${keyToString(key, length)} ${toFixed3((100 * count) as f64 / total)}`);

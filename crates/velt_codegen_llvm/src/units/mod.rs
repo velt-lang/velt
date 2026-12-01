@@ -91,11 +91,12 @@ const MIN_UNIT_WEIGHT: usize = 16_000;
 /// lose the most to a split: cross-unit calls in their hot loops, and the entry file's code alone
 /// in a unit ([`plan_apart`]), where its callees are other modules' symbols (the awaits of
 /// bench/async/await_chain.velt cost one more instruction each on x86-64, 3.6 %). Since the
-/// executor is std code, every program with a task carries about 31 000 statements of it, so
-/// the bound is twice that: std's growth does not move a small program across it. (It was
-/// 32 000; five bench/async rows crossed it as std grew, #3097.) A split saves no build time
-/// worth having below it.
-const ONE_UNIT_BELOW: usize = 4 * MIN_UNIT_WEIGHT;
+/// executor is std code, every program with a task carries about 31 000 statements of it (more
+/// on Windows), so the bound leaves room for std to grow without moving a small program across
+/// it. (It was 32 000, then 64 000; bench/async rows crossed each as std grew: five at 32 000,
+/// #3097, and race_select on Windows at 64 000 with the parked-task work of #3126.) A split saves
+/// no build time worth having below it.
+const ONE_UNIT_BELOW: usize = 5 * MIN_UNIT_WEIGHT;
 /// At most this many units when the count is chosen from the size, up to `MAX_UNIT_WEIGHT`
 /// statements per unit. Programs split into 4 run as fast as in one unit (within ±3 %,
 /// bench/RESULTS.md); in 8, binary-trees and fib ran 5 % slower (the same machine code, placed

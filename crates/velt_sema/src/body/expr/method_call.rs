@@ -524,6 +524,11 @@ impl FnCx<'_, '_> {
         args: &[ast::Expr],
         span: Span,
     ) -> hir::Expr {
+        // `it.map(f)` and the other iterator helpers (`iter_helpers.rs`).
+        let recv = match self.iterator_helper_call(recv, prop, args, span) {
+            Ok(call) => return call,
+            Err(recv) => recv,
+        };
         if let Some((_, fty)) = self.field_of(recv.ty, &prop.name) {
             if fty == self.cx.ty.error {
                 // The field's own error was reported where it was declared.

@@ -9,9 +9,8 @@
 // integer writer `intWrite`, which it calls then.
 
 import { hookCall, inline, noInline, strAsciiWords, trunc } from "velt/lang/intrinsics";
+import { writeByte, writeStr } from "./stdout";
 
-declare function velt_rt_write_byte(stream: u32, b: u8);
-declare function velt_rt_write_str(stream: u32, s: string);
 declare function velt_rt_math_ctz64(x: u64): u64;
 
 /**
@@ -37,13 +36,14 @@ export function numberWrite(stream: u32, x: f64, end: u8): void {
 /** Writes `x` as `console.log` prints it (`-0` is `-0`) and `end`, by std's float printing. */
 @noInline
 function writeText(stream: u32, x: f64, end: u8): void {
-  if (x == 0) {
-    velt_rt_write_str(stream, strAsciiWords(0x302d | ((end as u64) << 16), 0, 0, 3));
-    return;
+  // One call of the writer, which is inlined where it is called.
+  const zero = x == 0;
+  const text: string =
+    zero ? strAsciiWords(0x302d | ((end as u64) << 16), 0, 0, 3) : hookCall("number_shortest", x);
+  writeStr(stream, text);
+  if (!zero) {
+    writeByte(stream, end);
   }
-  const text: string = hookCall("number_shortest", x);
-  velt_rt_write_str(stream, text);
-  velt_rt_write_byte(stream, end);
 }
 
 /**
@@ -70,25 +70,31 @@ export function wholeNumberWrite(stream: u32, v: i64, end: u8): void {
   const d = all >> z;
   const n = 8 - (z >> 3);
   const e = end as u64;
+  // The text's two words and length, then one call of the writer, which is inlined where it is
+  // called.
+  let w0: u64 = d;
+  let w1: u64 = e;
+  let len: usize = 9;
   if (!neg) {
     // The common case: the digits and `end`, one word below 10^7.
     if (n < 8) {
-      velt_rt_write_str(stream, strAsciiWords(d | (e << (n * 8)), 0, 0, (n + 1) as usize));
-      return;
+      w0 = d | (e << (n * 8));
+      w1 = 0;
+      len = (n + 1) as usize;
     }
-    velt_rt_write_str(stream, strAsciiWords(d, e, 0, 9));
-    return;
+  } else {
+    // The minus before the digits, as velt/lang/number/integer's `eightWords` places it.
+    const m = (d << 8) | 0x2d;
+    len = (n + 2) as usize;
+    if (n < 7) {
+      w0 = m | (e << ((n + 1) * 8));
+      w1 = 0;
+    } else {
+      w0 = m;
+      w1 = (d >> 56) | (e << ((n - 7) * 8));
+    }
   }
-  // The minus before the digits, as velt/lang/number/integer's `eightWords` places it.
-  const m = (d << 8) | 0x2d;
-  if (n < 7) {
-    velt_rt_write_str(stream, strAsciiWords(m | (e << ((n + 1) * 8)), 0, 0, (n + 2) as usize));
-    return;
-  }
-  velt_rt_write_str(
-    stream,
-    strAsciiWords(m, (d >> 56) | (e << ((n - 7) * 8)), 0, (n + 2) as usize),
-  );
+  writeStr(stream, strAsciiWords(w0, w1, 0, len));
 }
 
 // The eight ASCII digits of `x` (below 10^8), leading zeros included, the first in the low byte,
