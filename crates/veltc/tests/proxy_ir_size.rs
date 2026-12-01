@@ -49,7 +49,7 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// (the proxy's own member calls do). 68,794 on Windows since std writes stdout and stderr
 /// (#2196): the writer moved from the runtime into the program (std/lang/hooks/out_native,
 /// stdout_buffer, stdout_block and the OS's file, out_win32 there, about 9,200 lines there and
-/// fewer elsewhere), and a number's text goes to it inlined. 67,951 there since an `any` table's
+/// fewer elsewhere), and a number's text goes to it inlined. About 68,000 there since an `any` table's
 /// format entry is made only where something formats a dynamic value (velt_vir
 /// `glue/demand.rs`): the program formats none, so it has no format glue for what its `any`
 /// values hold. About 1,800 more since the table of live views is std's (#2196):
@@ -89,8 +89,8 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// values (#3986: `Layout.reuse` and `release`, inspect_layout_cache's `giveLayout` and
 /// `firstSlot`, in place of the constructor), which saves its allocations for every value printed.
 /// About 7,400 more on Windows since std writes stdout and stderr (#2196): the writer, as for
-/// `READ`. There, 52,356 lines before strings inside containers were quoted by std (#2196) and
-/// 54,924 since: the value may hold strings, and std/lang/hooks/inspect_quote (about 2,100 lines)
+/// `READ`. There, about 52,400 lines before strings inside containers were quoted by std (#2196) and
+/// 55,000 since: the value may hold strings, and std/lang/hooks/inspect_quote (about 2,100 lines)
 /// and `inspectStr`'s plain-ASCII path inlined into the format glue are prebuilt the same way.
 const PRINTS_ANY_BUDGET: usize = 56_068;
 
