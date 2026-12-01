@@ -704,11 +704,14 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   std/lang/suppressed_error, which the parser imports as `__SuppressedError` into a module outside
   std with a `using` declaration) and whose `finally` disposes when nothing was caught. The
   cleanup is `if (isUnique(x)) { try { x[Symbol.dispose]() } finally { dropDisposed(x) } }`:
-  the hook an ordinary method call (`Direct` or `Virtual`), so its error is the enclosing code's,
-  then `Intrinsic::DropDisposed` (additive), which drops the object without the hook and leaves
-  `x` `null` (the `catch` and the `finally` each hold a cleanup, so it borrows `x`). An object
-  another reference holds keeps its hook for its last drop (the drop glue, whose error is
-  uncaught). `await using` has the same shape around `await x[Symbol.asyncDispose]()`.
+  the hook is an ordinary method call (`Direct` or `Virtual`), so its error is the enclosing
+  code's, then `Intrinsic::DropDisposed` (additive), which drops the object without the hook and
+  leaves `x` `null` (the `catch` and the `finally` each hold a cleanup, so it borrows `x`). An
+  object another reference holds keeps its hook for its last drop (the drop glue, whose error is
+  uncaught), except one of a class whose hook may keep `this` (lowering's `keeps_this`): there
+  `isUnique` lowers to `true`, so the hook runs at the scope's end, and `dropDisposed` leaves the
+  object another reference holds with a drop that doesn't run the hook again. `await using` has
+  the same shape around `await x[Symbol.asyncDispose]()`.
 - Uncaught errors in `main` (or a detached task) print `Uncaught `, the error's text (what
   `Intrinsic::ErrorText` gives: `Bad [Error]: bad 3` for an error class, a string raw, another
   value as `console.log` shows it) and the throw's location to stderr, and exit 1.
