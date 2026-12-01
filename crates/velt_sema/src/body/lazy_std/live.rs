@@ -258,15 +258,6 @@ pub(crate) fn demanded(cx: &mut Ctx) -> HookSet {
     }
 }
 
-impl Live {
-    /// The program's live code holds a promise: a copy of one lowers a share
-    /// ([`super::share_off::share_off_hooks`]). Std code that mentions promises (the formatting
-    /// of one held as `any`) doesn't count: without the executor it holds none.
-    pub(super) fn has_promises(&self) -> bool {
-        self.promises
-    }
-}
-
 /// Start this check with what an earlier round learned too late ([`too_late`]).
 pub(crate) fn assume(cx: &mut Ctx, assumed: &Assumed) {
     cx.lazy.live.present = assumed.constructs;
@@ -387,13 +378,7 @@ fn walk_set(cx: &mut Ctx) {
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);
             if program_code(cx, d) {
-                // A promise in a type the program's own code uses (a local, a class it makes, an
-                // object literal): a copy of one lowers a share (`super::share_off`).
-                if !w.promises {
-                    let types = &w.types[start.0..];
-                    w.promises =
-                        (types.iter()).any(|&t| super::share_off::holds_promise_type(cx, t));
-                }
+                w.promises = w.promises || super::share_off::holds_promise(cx, &w.types[start.0..]);
                 constructs::note_program_code(cx, &w, start);
                 let thrown = w.thrown[thrown..].to_vec();
                 constructs::note_prints(cx, thrown.into_iter().map(|t| (t, false)));
