@@ -232,12 +232,12 @@ fn pays(func: &Function, counters: &mut Vec<Counter>) {
         }
         term_operands(&b.term, &mut |op| note(op, None));
     }
-    let mut k = 0;
-    counters.retain(|c| {
-        k += 1;
+    let pays = |(c, read): (Counter, Option<u32>)| {
         let least = c.steps.iter().map(|s| depth[s.block]).min().unwrap_or(0);
-        read[k - 1].is_none_or(|r| r < least)
-    });
+        read.is_none_or(|r| r < least).then_some(c)
+    };
+    let counted = std::mem::take(counters).into_iter().zip(read);
+    *counters = counted.filter_map(pays).collect();
 }
 
 fn replace(func: &mut Function, c: &Counter) {
