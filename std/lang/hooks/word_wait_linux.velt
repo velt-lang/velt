@@ -1,0 +1,11 @@
+// velt/lang/hooks (internal): a thread's sleep on a word of memory on Linux (`#word-wait`), for a
+// `Mutex`'s slow path (mutex_slow.velt): futex_linux.velt's.
+
+import { monotonicNs } from "./clock_linux";
+
+export { wordWait, wordWake } from "./futex_linux";
+
+/** A monotonic clock in microseconds. */
+export function wordClock(): u64 {
+  return monotonicNs() / 1000;
+}
