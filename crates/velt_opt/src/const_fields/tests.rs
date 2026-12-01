@@ -687,7 +687,14 @@ fn a_declarations_pointer_params_are_not_read_only() {
 #[test]
 fn a_param_handed_on_to_a_writer_is_not_read_only() {
     for writes in [false, true] {
-        for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
             let mut pb = ProgramBuilder::new();
             let mut ids = [FuncId(0); 3];
             for f in order {
@@ -699,19 +706,22 @@ fn a_param_handed_on_to_a_writer_is_not_read_only() {
             let b = fb.call(b, Callee::Func(first), vec![copy_local(p)], Some(x));
             let b = fb.call(b, Callee::Func(mid), vec![copy_local(p)], Some(x));
             fb.ret(b, copy_local(x));
-            pb.define(first, fb.finish());
+            pb.set(first, fb.finish());
             let mut fb = FuncBuilder::internal("mid", &[Ty::Ptr], Ty::I64);
             let (p, x, b) = (fb.param(0), fb.local(Ty::I64), fb.block());
             let b = fb.call(b, Callee::Func(last), vec![copy_local(p)], Some(x));
             fb.ret(b, copy_local(x));
-            pb.define(mid, fb.finish());
+            pb.set(mid, fb.finish());
             let mut fb = FuncBuilder::internal("last", &[Ty::Ptr], Ty::I64);
             let (p, b) = (fb.param(0), fb.block());
             if writes {
-                fb.push(b, Stmt::Assign(deref(p, Ty::I64), Rvalue::Use(int(1, Ty::I64))));
+                fb.push(
+                    b,
+                    Stmt::Assign(deref(p, Ty::I64), Rvalue::Use(int(1, Ty::I64))),
+                );
             }
             fb.ret(b, copy_place(deref(p, Ty::I64)));
-            pb.define(last, fb.finish());
+            pb.set(last, fb.finish());
             let program = pb.finish();
             let ro = readonly::ReadOnly::of(&program);
             for f in ids {
