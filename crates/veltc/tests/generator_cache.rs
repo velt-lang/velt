@@ -646,3 +646,78 @@ fn a_generator_whose_inputs_are_not_known_is_run_every_time() {
     std::fs::write(dir.join("gen.velt"), gen("three")).expect("gen");
     assert_eq!(run(&dir, &cache), "twothree User\n");
 }
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("dir");
+    for entry in std::fs::read_dir(from).expect("read dir").flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            copy_tree(&path, &to.join(entry.file_name()));
+        } else {
+            std::fs::copy(&path, to.join(entry.file_name())).expect("copy");
+        }
+    }
+}
+
+/// `velt run main.velt` in `dir` with `$VELT_STD` at `std`: its output.
+fn run_with_std(dir: &Path, cache: &Path, std: &Path) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_velt"))
+        .arg("run")
+        .arg(dir.join("main.velt"))
+        .current_dir(dir)
+        .env("VELT_BUILD_CACHE", cache)
+        .env("VELT_STD", std)
+        .output()
+        .expect("run velt");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Two std trees that differ in a module a generator imports (#4209): a build that switches
+/// `$VELT_STD` from one to the other runs the generator again. The files the first build
+/// recorded are the other tree's and unchanged, so neither the offer nor the output of the
+/// first tree may serve the second.
+#[test]
+fn a_build_with_another_std_tree_runs_its_generators_again() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let dir = tmp.path().join("prog");
+    let cache = tmp.path().join("cache");
+    std::fs::create_dir_all(&dir).expect("dir");
+    let std_of = |name: &str, word: &str| {
+        let std = tmp.path().join(name).join("std");
+        copy_tree(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+            &std,
+        );
+        std::fs::create_dir_all(std.join("zz_word")).expect("dir");
+        let text = format!("export const word = \"{word}\";\n");
+        std::fs::write(std.join("zz_word").join("index.velt"), text).expect("word");
+        std
+    };
+    let one = std_of("a", "one");
+    let two = std_of("b", "two");
+    std::fs::write(
+        dir.join("main.velt"),
+        "declare generated(\"./gen\") function hello<T>(): string;\n\
+         class User {}\n\
+         function main() { console.log(hello<User>()); }\n",
+    )
+    .expect("main");
+    std::fs::write(
+        dir.join("gen.velt"),
+        "import { InstanceRequest, Output } from \"velt/generate\";\n\
+         import { word } from \"velt/zz_word\";\n\
+         export function hello(req: InstanceRequest, out: Output): void {\n\
+         \x20 out.line(`return ${out.literal(word + \" \" + req.model.type(req.args[0]).display)}`);\n\
+         }\n",
+    )
+    .expect("gen");
+    assert_eq!(run_with_std(&dir, &cache, &one), "one User\n");
+    assert_eq!(run_with_std(&dir, &cache, &one), "one User\n");
+    assert_eq!(run_with_std(&dir, &cache, &two), "two User\n");
+    assert_eq!(run_with_std(&dir, &cache, &one), "one User\n");
+}

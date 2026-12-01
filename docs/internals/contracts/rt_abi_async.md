@@ -716,15 +716,17 @@ per process, on first use, and kept in a block of the C library's (std/process/a
 a prebuilt hook module loaded on demand (std/lang/hooks/process_argv.velt: `process_arg_count`,
 `process_arg_at`), which programs reach by role, one argument at a time (std/lang/hooks/
 process.velt `argList`). That first read takes velt's two variables without the environment's
-lock; std's `setEnv` and `removeEnv` finish it first (`process_args_ready`), so no change of the
-environment overlaps it.
+lock; std's `setEnv` and `removeEnv` keep it out while they change the environment, and keep
+velt's two variables as they were for it (`process_args_change`), so no change of the environment
+overlaps it.
 
 `process.memoryUsage()` is std code on native targets (`#memory-sys`: std/process/
 memory_linux.velt reads `/proc/self/statm`, its resident pages and, for `heapUsed`, those no file
 backs; memory_darwin.velt `task_info(TASK_VM_INFO)`'s `resident_size` and `phys_footprint`;
 memory_win32.velt kernel32's `K32GetProcessMemoryInfo`, `WorkingSetSize` and `PagefileUsage`).
-`velt_rt_memory_rss() -> i64` and `velt_rt_memory_heap() -> i64` are the WebAssembly runtime's
-only: both the linear memory's size (std/process/memory_wasm.velt).
+On WebAssembly both figures are the linear memory's size (std/process/memory_wasm.velt), which
+std reads with WebAssembly's `memory.size` instruction (rt_abi.md "WebAssembly's instructions");
+the WebAssembly runtime has no memory externs.
 
 Whether a file descriptor is a terminal (Node's `tty.isatty`) is std code on native targets
 (`#tty`: std/process/tty_posix.velt over `isatty`, tty_win32.velt over `GetConsoleMode`, each
@@ -733,13 +735,15 @@ cached for 0, 1 and 2); `velt_rt_isatty(i32 fd) -> u8` is the WebAssembly runtim
 
 The environment and the working directory are std code on native targets: `#env-sys`
 (std/process/env_posix.velt over `getenv`/`setenv`/`unsetenv` and `environ`, under one std lock;
-env_win32.velt over Win32's wide functions) and `#cwd-sys` (cwd_posix.velt over
-`getcwd`/`chdir`, cwd_win32.velt). The WebAssembly runtime keeps its own (std/process/env_wasm.velt
-and cwd_wasm.velt; WASI's environment, empty in the browser): `velt_rt_env_get(const VeltStr*
-name, VeltStr* out) -> u8` (0 = unset), `velt_rt_env_set(const VeltStr* name, const VeltStr*
-value)`, `velt_rt_env_remove(const VeltStr* name)`, `velt_rt_env_all(VeltStrArray* out)`
-(`[name0, value0, …]`), `velt_rt_process_cwd(IoResult<VeltStr>* out)` and
-`velt_rt_process_chdir(const VeltStr* path, VeltErr* out)`.
+env_win32.velt over Win32's wide functions) and `#cwd-sys` (cwd_posix.velt, cwd_libc.velt over
+`getcwd`/`chdir`, cwd_win32.velt). Under WASI they are the same std code over wasi-libc
+(env_wasi.velt: env_posix.velt with 4-byte table entries; cwd_wasi.velt: cwd_libc.velt
+changing to wasi-libc's `realpath` of the path, so `cwd()` reads back canonical, and ""
+refused); under a JS host the variables are the glue's
+`velt:env` table (velt_web.mjs `envHost`), which starts empty (env_js.velt), and the working
+directory fails with `ENOTSUP` (cwd_js.velt).
+The environment's module loads on demand (std/lang/hooks/process_env.velt, `process_env_read`).
+The WebAssembly runtime has no environment or working-directory externs.
 
 `Date.now()` and `performance.now()` are std hooks (`dateNow`, `perfNow`,
 std/lang/hooks/clock.velt over `#clock`: `clock_gettime`, the performance counter and
@@ -760,7 +764,7 @@ owner that takes it to 0 runs an Acquire fence, then drops the value and frees t
 | Symbol | Signature | Notes |
 |---|---|---|
 | `velt_rt_thread_yield` | `()` | `velt/sync`'s `Backoff.snooze` once spinning stops: let another thread run (`sched_yield`); nothing on wasm |
-| `velt_rt_mutex_lock` / `velt_rt_mutex_unlock` | `(u64* lock)` | WebAssembly only (velt_rt_wasm): `m.with(f)` = lock; call f; unlock. The `Mutex<T>` lock word is 8 bytes, align 8, inside the shared object, unlocked at 0, with nothing to destroy. On a native target the lock and unlock are std's (std/lang/hooks/mutex.velt): a compare-and-swap of the word's first 32 bits, and the slow paths of mutex_slow.velt (spin, then sleep on the word; the unlock wakes a sleeper, or hands the lock to the sleepers when one lost it too often). Blocks the thread; bodies must not await. |
+| `velt_rt_mutex_lock` / `velt_rt_mutex_unlock` | `(u64* lock)` | WebAssembly only (velt_rt_wasm): `m.with(f)` = lock; call f; unlock. The `Mutex<T>` lock word is 8 bytes, align 8, inside the shared object, unlocked at 0, with nothing to destroy. On a native target the lock and unlock are std's (std/lang/hooks/mutex.velt): a compare-and-swap of the whole 64-bit word (its held bit; the other bits are mutex_slow.velt's), and the slow paths of mutex_slow.velt (spin, then sleep on the word; the unlock wakes a sleeper, or hands the lock to the sleepers when one lost it too often). Blocks the thread; bodies must not await. |
 | `velt_rt_mutex_lock_checked` | `(u64* lock)` | WebAssembly only: the lock from code that may run in read mode (§9.1): there it stops the program before locking. On a native target std's `mutexLockChecked` (mutex_slow.velt) |
 | `velt_rt_rwlock_init` | `(u64* lock)` | the `RwLock<T>` lock words: 19 words (152 bytes), align 8, at the start of the `RwLock<T>`, then the value (std `prelude/sync.velt`; §9.2) |
 | `velt_rt_rwlock_read` | `(u64* lock, u64 reader) -> u64 how` | `rw.read(f)`: the lock shared with other readers; the thread is in read mode (§9.1) until the unlock, which takes `how` back. `reader` is `how & ~7` of an earlier `read` or `write` in the same call of the calling function (never across an `await`: the task may continue on another thread), else 0 |
@@ -1061,8 +1065,9 @@ built and edited in place, docs/internals/design/json-engine.md); it has no runt
 
 ## 13. Dev mode (`velt dev`, [hot-reload.md](../design/hot-reload.md))
 
-Nothing here changes the ABI generated code uses; it is how the runtime behaves under the
-`velt dev` supervisor, and how `velt` hosts JIT-compiled programs.
+Nothing here changes the ABI generated code uses; it is how std behaves under the `velt dev`
+supervisor (whose side of the dev channel is crates/veltc/src/dev/handover), and how `velt` hosts
+JIT-compiled programs.
 
 ### 13.1 Listener handover
 `VELT_DEV_SOCKET` names the supervisor's dev channel: a Unix socket path, or on Windows a local
