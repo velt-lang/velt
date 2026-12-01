@@ -921,6 +921,12 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   `Intrinsic::SameValue` (`Object.is`) by SameValue, and `Intrinsic::KeyEq`,
   `Intrinsic::IncludesEq` and `Intrinsic::Hash` by SameValueZero, also when an `any` holds it.
   It is Copy when its fields are (they always are).
+- `AdtDef::c_type` (additive): the type is declared with `declare c type` (design/c-ffi.md,
+  a type that exists only behind `Ptr<T>`). Its kind is `Class`, but it is never an object
+  with a class header: it gets no class id (`velt_vir` `class_test.rs`), no arm in a dispatch
+  over the program's classes (sema's `dynamic_class_match`) and no case in a subclass
+  dispatch, so a C binding std loads (a `timespec` in a clock module) changes no program's
+  class ids or dispatches, whether std is read up front or on demand (#4125).
 - `AdtDef::to_string`, `to_json`, `inspect` (additive): a class's `toString()`, `toJSON()` and
   `[util.inspect.custom]()` methods, own or inherited (sema's `hooks.rs`), as functions glue can
   call: instance methods with no type parameters of their own, neither async nor generators, that
