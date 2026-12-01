@@ -126,7 +126,7 @@ def main():
     env0.pop("VELT_CLANG", None)
 
     def exe(name, c):
-        return os.path.join(a.work, re.sub(r"[/ ]", "_", name) + "-" + c)
+        return os.path.join(a.work, re.sub(r"[^\w.-]", "_", f"{name}-{c}"))
 
     progs = []
     extra = []
