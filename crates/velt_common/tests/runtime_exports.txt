@@ -35,8 +35,6 @@ velt_rt velt_rt_mutex_lock_checked
 velt_rt velt_rt_mutex_lock_slow
 velt_rt velt_rt_mutex_unlock_slow
 velt_rt velt_rt_panic
-velt_rt velt_rt_rc_dec
-velt_rt velt_rt_rc_inc
 velt_rt velt_rt_realloc
 velt_rt velt_rt_rwlock_init
 velt_rt velt_rt_rwlock_read
@@ -70,7 +68,6 @@ velt_rt velt_rt_strbuf_push_inspect_str
 velt_rt velt_rt_strbuf_push_str
 velt_rt velt_rt_strbuf_push_u8s
 velt_rt velt_rt_strbuf_push_words
-velt_rt velt_rt_tcp_listen
 velt_rt velt_rt_thread_yield
 velt_rt velt_rt_throw_loc
 velt_rt velt_rt_tla_at
@@ -170,8 +167,6 @@ velt_rt_wasm velt_rt_mutex_unlock
 velt_rt_wasm velt_rt_panic
 velt_rt_wasm velt_rt_race
 velt_rt_wasm velt_rt_race_ok
-velt_rt_wasm velt_rt_rc_dec
-velt_rt_wasm velt_rt_rc_inc
 velt_rt_wasm velt_rt_rwlock_init
 velt_rt_wasm velt_rt_rwlock_read
 velt_rt_wasm velt_rt_rwlock_read_unlock

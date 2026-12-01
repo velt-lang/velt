@@ -1,0 +1,29 @@
+// A `Map<bigint, number>` keyed by bigints past 2^53 (ids, hashes) and past 2^1024, where every
+// bigint's nearest number is `Infinity`, by bigints past 2^1024 that differ only above their
+// lowest limb (multiples of 2^64, shifted values), and by bigints that differ only in a limb's
+// high bits: 20,000 keys of each set and read back. The keys' hash must tell them apart
+// (velt_vir bigint_eq.rs `bigint_hash`), or the map turns quadratic.
+function run(base: bigint, step: bigint, n: number): number {
+  const m = new Map<bigint, number>();
+  for (let i = 0; i < n; i++) {
+    m.set(base + BigInt(i) * step, i);
+  }
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    sum += m.get(base + BigInt(i) * step)!;
+  }
+  return sum + m.size;
+}
+
+const one = BigInt(1);
+const huge = BigInt(2) ** BigInt(1100);
+const limb = BigInt(2) ** BigInt(64);
+// Keys that differ only in the high bits of a limb: `i << 56`, and past 2^1024 `i << 120`.
+const high = BigInt(2) ** BigInt(56);
+const upper = BigInt(2) ** BigInt(120);
+console.log(
+  run(BigInt(2) ** BigInt(62), one, 20000),
+  run(huge, one, 20000),
+  run(huge, limb, 20000),
+);
+console.log(run(BigInt(0), high, 20000), run(huge, upper, 20000));
