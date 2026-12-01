@@ -209,6 +209,7 @@ mod truthy;
 mod type_kinds;
 mod type_tests;
 mod types;
+mod unset_reads;
 mod upcast;
 mod view_options;
 mod view_unswitch;
@@ -553,6 +554,11 @@ struct FnLower<'c, 'h> {
     /// The `BoxHold` the projection being lowered hands to the projection site lowered next
     /// (async_fn/sync.rs `projection_base`), which takes it.
     proj_hold: Option<async_fn::BoxHold>,
+    /// The use of the field read lowered next, by its span, for the message of its slot test
+    /// (unset_reads.rs).
+    unset_use: Option<(velt_common::Span, u32, unset_reads::UnsetUse)>,
+    /// The span of the store target lowered next: its slot isn't tested (unset_reads.rs).
+    unset_exempt: Option<velt_common::Span>,
     /// The locals this function's code may change (frozen.rs `changed_locals`), once asked.
     changed: Option<FxHashSet<LocalId>>,
     /// Function params of a `Work::Frozen` instance given closure literals: their code
