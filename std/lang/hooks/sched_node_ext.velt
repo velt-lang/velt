@@ -29,7 +29,9 @@ export const X_HUB: usize = 24;
 export const X_WAITS: usize = 32;
 /** The hub of a lazy shared promise the node drives (sched_share_drive.velt). */
 export const X_DRIVES: usize = 40;
-const X_BYTES: usize = 48;
+/** The number of a handed-over rejection on the executor's list (sched_node_handed.velt). */
+export const X_HR_SEQ: usize = 48;
+const X_BYTES: usize = 56;
 
 /** Node `n`'s side block, or 0 when it has none. */
 @inline("always")
