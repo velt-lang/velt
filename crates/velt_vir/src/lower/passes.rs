@@ -26,6 +26,21 @@ pub(crate) fn lower_program(
     (program, diags)
 }
 
+/// [`lower_program`], also returning the cycle-capable entries of the final pass
+/// (boxing/cycles_lint.rs; `opts.cycle_sites` set, so every pass records their facts).
+pub(crate) fn lower_program_cycle_sites(
+    hir: &hir::Program,
+    opts: &LowerOptions,
+) -> (
+    vir::Program,
+    Vec<velt_common::Diagnostic>,
+    Vec<crate::CycleSite>,
+) {
+    let (p, d, _, cx) = lower_program_kept(hir, opts, false, true);
+    let sites = cx.map_or_else(Vec::new, |mut cx| cx.cycle_sites());
+    (p, d, sites)
+}
+
 /// What [`lower_program_kept`] gives: the program, its diagnostics, its counted types, and the
 /// final pass's context.
 type Kept<'h> = (
@@ -89,7 +104,7 @@ pub(super) fn lower_program_kept<'h>(
         cx.no_await_steps = no_await_steps;
         cx.entry_no_steps = entry_no_steps;
         cx.facts_only = facts_only;
-        cx.cycle_facts = std::env::var_os("VELT_DEBUG_COUNTED").is_some();
+        cx.cycle_facts = opts.cycle_sites || std::env::var_os("VELT_DEBUG_COUNTED").is_some();
         cx.glue_slots.keep_all = want_seed || glue::demand_off();
         cx.shapes.wanted = shape::wanted(opts.shapes);
         cx.shapes.on = cx.shapes.wanted;

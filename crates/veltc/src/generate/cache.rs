@@ -1,12 +1,12 @@
 //! Caching generators' work (docs/internals/design/source-generators.md "Caching"), in the
 //! build cache:
 //!
-//! - **output**: what the host wrote for a round's input, by a key over the compiler, the host
-//!   program and the input (the requests and their model). A generator is a pure function of its
+//! - **output**: what the host wrote for a round's input, by a key over the compiler, the std
+//!   tree, the host program and the input (the requests and their model). A generator is a pure function of its
 //!   request, so equal keys mean equal output while the files the host's build read (the
 //!   generators, what they import) are unchanged; those are recorded as build-stamp entries
 //!   and checked like a stamp (by size and time, hashed only when those differ);
-//! - **offers**: per program (its root file), the generated modules its last build used, with
+//! - **offers**: per program (its root file) and std tree, the generated modules its last build used, with
 //!   each instance's fingerprint. The driver offers them to the first check, which then needs no
 //!   second round when nothing they were generated for changed.
 
@@ -27,13 +27,26 @@ const OFFER_KIND: &str = "generated-offer";
 pub(super) fn output_key(root: &Path, src: &str, input: &str) -> Option<Key> {
     crate::build_cache::cache()?;
     let mut h = KeyHasher::new();
-    h.part(b"generate-output-v5");
+    h.part(b"generate-output-v6");
     h.part(&crate::build_cache::compiler_identity().0);
+    std_part(&mut h);
     // Absolute: the same relative path in another directory is another program.
     h.part(vpm::relpath::absolute(root).as_os_str().as_encoded_bytes());
     h.part(src.as_bytes());
     h.part(input.as_bytes());
     Some(h.finish())
+}
+
+/// The std tree the build reads (`$VELT_STD`, or the one beside the compiler), resolved: an
+/// entry's build stamp lists the files of one tree, which stay unchanged when a build switches to
+/// another, so a key of either kind is the tree's too (#4209). Changes inside one tree are the
+/// stamp's to see.
+fn std_part(h: &mut KeyHasher) {
+    let std = velt_loader::std_root().map(|p| std::fs::canonicalize(&p).unwrap_or(p));
+    h.part(
+        std.as_deref()
+            .map_or(&b""[..], |p| p.as_os_str().as_encoded_bytes()),
+    );
 }
 
 /// The host's output for `key` and the files its build read, when those are unchanged.
@@ -115,8 +128,9 @@ pub(super) struct OfferFile {
 pub(super) fn offer_key(root: &Path, require_main: bool, whole_std: bool) -> Option<Key> {
     crate::build_cache::cache()?;
     let mut h = KeyHasher::new();
-    h.part(b"generate-offer-v3");
+    h.part(b"generate-offer-v4");
     h.part(&crate::build_cache::compiler_identity().0);
+    std_part(&mut h);
     // Absolute: the same relative path in another directory is another program.
     h.part(vpm::relpath::absolute(root).as_os_str().as_encoded_bytes());
     h.part(&[u8::from(require_main), u8::from(whole_std)]);

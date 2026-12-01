@@ -137,6 +137,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::ArrayGrow => Self::build_array_grow(cx),
             Work::ArrayTooLong => Self::build_array_too_long(cx),
             Work::RcOverflow => Self::build_rc_overflow(cx),
+            Work::ArrayAppend(t) => Self::build_array_append(cx, *t),
             Work::ArrayOwnerDrop => Self::build_array_owner_drop(cx),
             Work::Main => Self::build_main(cx),
             Work::SyncMainRoot => Self::build_sync_main_root(cx),

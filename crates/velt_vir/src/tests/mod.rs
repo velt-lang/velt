@@ -3,6 +3,7 @@
 //! checks outputs against the goldens and fails on leaks, double frees and backend traps.
 
 mod all_word;
+mod array_drop_owner;
 mod builder;
 mod builder_m2;
 mod builder_m3;
@@ -17,6 +18,7 @@ mod const_arrays;
 mod control;
 mod counted_seed;
 mod cpu_checks;
+mod ctor_name_const;
 mod drop_chain;
 mod drop_struct_fields;
 mod drops;
