@@ -747,6 +747,16 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   its buffer is std's zeroed allocation (the lowered hook `heapAllocZeroed`, mimalloc's
   `mi_zalloc`, whose fresh pages need no write); elsewhere the runtime's allocation and a
   `MemSet`. `Buffer.alloc` and every typed array's buffer are made with it.
+  `Intrinsic::StrFromWords(w0, w1, w2)` (std only, unsafe, additive, #2196 track K):
+  `strFromWords(w0: u64, w1: u64, w2: u64)`, the owned string whose value is the three words, in
+  any form (rt_abi.md "Strings"): a heap or slice form takes over one reference to its buffer,
+  which its drop gives back. Lowering assigns the words to a fresh owned temporary; no call.
+  `Intrinsic::StrStoreWords(s, w0, w1, w2)` (std only, unsafe, additive, #2196 track K):
+  `strStoreWords(s: Mut<string>, w0, w1, w2)`, the words stored as `s`'s value in place, the old
+  value not dropped (the caller gave its reference back or moved it into the words). The words
+  are evaluated first and `s`'s place taken last, as for `StrbufPushAsciiWords`; no call. std's
+  string core makes and updates heap strings with these two (a builder's length after a copy,
+  its buffer after growth).
   `Intrinsic::FrameAddress()` (std only, additive, #4040): a `usize`, an address in the calling
   function's stack frame (in its caller's when inlined). Lowering takes a fresh local, stores 0
   in it and casts its `AddrOf` to the result, so the local lives in memory in that frame; no

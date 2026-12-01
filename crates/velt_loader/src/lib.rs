@@ -123,6 +123,8 @@ pub struct LoadOptions<'a> {
     pub target: Option<String>,
     /// `--host`'s host package's condition (`vpm::host`), added to the target's for `#name`s.
     pub host_condition: Option<String>,
+    /// The program links a debug runtime: the build has std's `debug-runtime` condition.
+    pub debug_runtime: bool,
     /// Check that the variants of each `#name` import the program resolves export the same API
     /// ([`variants`]): `velt check`, `velt test` and the language server ask for it.
     pub check_variants: bool,
@@ -782,6 +784,8 @@ impl Loader<'_, '_> {
 
 #[cfg(test)]
 mod case_tests;
+#[cfg(test)]
+mod conditional_runtime_tests;
 #[cfg(test)]
 mod conditional_tests;
 #[cfg(test)]

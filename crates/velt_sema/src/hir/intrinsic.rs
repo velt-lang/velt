@@ -516,13 +516,15 @@ pub enum Intrinsic {
     /// `(s, at: u64, count: u64)` → u8x16: `count` (below 16) bytes from `at` in the low lanes, 0
     /// in the others, unchecked (a SIMD `load_partial` of the string's bytes).
     StrLoadPartialU8x16,
-    /// std only: `(w0: u64, w1: u64, w2: u64, len: usize)` → string: the inline ASCII string of
-    /// `len` (at most 23) bytes, byte `i` in bits `8 * (i % 8)` of word `i / 8`, bytes past `len` 0
-    /// (equality compares the words). No call: the inline form (rt_abi.md "Strings").
+    /// std only: `(w0, w1, w2: u64, len: usize)` → the inline ASCII string of `len` (at most 23)
+    /// bytes held in the words, bytes past `len` 0. No call: the inline form (rt_abi.md "Strings").
     StrAsciiWords,
-    /// std only: `(ptr: u64, w1: u64)` → string: the static form `{ptr, w1, 0}`, made only from a
-    /// sub-range of a static string (std/lang/intrinsics/string.velt says why). Additive.
+    /// std only: `(ptr, w1: u64)` → the static form `{ptr, w1, 0}` (lang/intrinsics/string.velt).
     StrBorrowedWords,
+    /// std only, unsafe: the owned string of three words (`strFromWords`, hir_encodings.md).
+    StrFromWords,
+    /// std only, unsafe: three words stored as a string in place (`strStoreWords`, the same).
+    StrStoreWords,
     /// std only: `(buf: Mut<string>, w0: u64, w1: u64, w2: u64, len: usize)`: appends the first
     /// `len` (at most 24) bytes of the words, ASCII, to the builder `buf` (which the call writes):
     /// stored after its text when its plain heap buffer has room for 24 more bytes, shifted in and
