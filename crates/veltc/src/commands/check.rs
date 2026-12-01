@@ -478,9 +478,9 @@ pub(crate) fn report_json(sess: &Session, failure: Option<&str>, lint: &[Diagnos
 
 /// One diagnostic: the first label is the primary `location`; the other labels (with their
 /// messages) follow in `labels`. `code` is the lint rule's (`null` for the compiler's own),
-/// `fixes` every fix (`{"title", "applicability": "safe"|"review", "edits": [{"location",
-/// "replacement"}]}`), and `fix` the first one when it is one edit, as `{"location",
-/// "replacement", "title"}`, else `null`.
+/// `fixes` every fix (`{"title", "applicability": "safe"|"review"|"manual", "edits":
+/// [{"location", "replacement"}]}`), and `fix` the first one not manual when it is one edit, as
+/// `{"location", "replacement", "title"}`, else `null`.
 fn diagnostic_json(d: &Diagnostic, sm: &SourceMap) -> Value {
     let severity = match d.severity {
         Severity::Error => "error",
@@ -507,11 +507,14 @@ fn diagnostic_json(d: &Diagnostic, sm: &SourceMap) -> Value {
             let applicability = match f.applicability {
                 velt_common::Applicability::Safe => "safe",
                 velt_common::Applicability::Review => "review",
+                velt_common::Applicability::Manual => "manual",
             };
             json!({"title": f.title, "applicability": applicability, "edits": edits})
         })
         .collect();
-    let fix = match d.fixes.first() {
+    // The first fix a `--fix` mode may apply: a manual one is never applied.
+    let fix = match (d.fixes.iter()).find(|f| f.applicability != velt_common::Applicability::Manual)
+    {
         Some(f) if f.edits.len() == 1 => json!({
             "location": location(sm, f.edits[0].0),
             "replacement": f.edits[0].1,

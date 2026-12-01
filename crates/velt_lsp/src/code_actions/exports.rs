@@ -63,6 +63,7 @@ pub fn fixes(analysis: &Analysis, lo: u32, hi: u32) -> Vec<Fix> {
             edits: vec![edit],
             diagnostic: None,
             preferred: false,
+            manual: false,
         })
         .collect()
 }
