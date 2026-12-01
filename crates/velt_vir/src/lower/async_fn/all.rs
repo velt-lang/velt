@@ -3,18 +3,19 @@
 //!
 //! - The elements are evaluated in order, and each child runs its first poll right after its
 //!   own element, before the next element is evaluated: Node runs an async call's synchronous
-//!   part at the call (#4135). Not in a literal with an element after the first that can
-//!   suspend the function (an `await` in it): a child started before would wait for this join's
-//!   resume while the function awaits there. There the children are made at their elements and have their first
-//!   polls at the resume, as before #4135, which starts a call before the `await` later than
-//!   Node does (#4224). When the promises cannot reject and no later element can throw,
+//!   part at the call (#4135). When a later element awaits, the resume of that `await` first
+//!   polls the children started so far (#4224). Not in a literal with a `yield` in an element
+//!   after the first: there the children are made at their elements and have their first polls
+//!   at the join's resume. When the promises cannot reject and no later element can throw,
 //!   a direct call of a compiled async function becomes a child state embedded in this state;
 //!   any other promise is taken as a heap future. When they can reject, or a later element can
 //!   throw, every child is a heap future: on an early rejection or a throw the others must keep
 //!   running (JS), which an embedded state can't. Until the last element is evaluated, the
 //!   scope owns the children started so far.
 //!   A promise that is not a call's (read from a variable or a field) runs already: its first
-//!   poll comes after the last element, since a later element may still share it.
+//!   poll comes after the last element, since a later element may still share it. So does a
+//!   call's that can reject when a later element awaits: it is started as a stored one, whose
+//!   rejection is reported when nothing has handled it by the next microtask checkpoint.
 //! - The elements' evaluation, the children's first runs among it, is a synchronous run under
 //!   way, as a started promise's first run is: when a child is a call of the program's async
 //!   function, the task's await word is raised once around it (rt_abi_async.md "Awaiting"), so
@@ -22,9 +23,8 @@
 //!   goes on (#4159, #3689). The scope lowers it again on every way out (a later element's
 //!   throw, an unwind). Leaves (`sleep(0)`), promises made before and std's async functions run
 //!   no `await` of the program's in their first polls: no raise for them. It is raised right
-//!   before the first child's first poll, after the first element's own `await` if any, and no
-//!   later element can suspend: the raise ends inside the poll that made it. On Windows x64 calls get no cleanup
-//!   pads: a panic in a child's first run that a `catchPanic` further up the task catches
+//!   before a child's first poll and lowered before an element that awaits and after the last:
+//!   the raise ends inside the poll that made it. On Windows x64 calls get no cleanup pads: a panic in a child's first run that a `catchPanic` further up the task catches
 //!   leaves the word raised on that task, which costs steps but keeps Node's order.
 //! - The join decides right after the elements, from the children's done flags: a child woken
 //!   by a later element has woken the task, which polls it at the resume, so none is polled
@@ -123,12 +123,12 @@ impl FnLower<'_, '_> {
         // leaves them running, handled, as Node does, which an embedded state cannot (it lives
         // in this frame). So a call is embedded only when no later element can throw.
         let throws_after = self.throws_after(elems);
-        // Not when an element after the first can suspend the function (an `await` in it): a
-        // child started before would wait for the join's resume while the function awaits
-        // there, where Node runs it on (#4224). Such a literal makes its children at their
-        // elements and gives them their first polls at the resume, as before #4135, embedded
-        // whenever the join cannot reject, and raises no word. The first element's own `await`
-        // comes before any child is made.
+        // Not when an element after the first holds a `yield`: the children started before would
+        // wait while the generator is not asked for its next value, where Node runs them on. Such
+        // a literal makes its children at their elements and gives them their first polls at the
+        // resume, embedded whenever the join cannot reject, and raises no word. An `await` there
+        // is no such wait: its resume polls the children started so far (`poll_started_first`,
+        // #4224). The first element's own `await` or `yield` comes before any child is made.
         let locals = self.info.len();
         let hir = self.cx.hir;
         let suspends: Vec<(bool, bool)> = (elems.iter())
@@ -156,10 +156,11 @@ impl FnLower<'_, '_> {
         // The elements' evaluation from the first child's first poll on is a synchronous run
         // under way, as a started promise's first run is: a child's `await` of a settled value
         // yields, so the later elements run before it goes on, as in Node (rt_abi_async.md
-        // "Awaiting"). Raised once, right before that poll (after the first element's own
-        // `await`, if any: nothing suspends from there to the last element, so the raise ends
-        // inside the poll that made it), and lowered on every way out (a later element's throw,
-        // a panic the task catches), as std's `firstRun` catches inside. Only a call the child
+        // "Awaiting"). Raised right before that poll and lowered before an element with an
+        // `await` and after the last one (then raised again before the next child's), so nothing
+        // suspends in between and the raise ends inside the poll that made it; lowered too on
+        // every way out (a later element's throw, a panic the task catches), as std's `firstRun`
+        // catches inside. Only a call the child
         // runs from its start has such an `await`: a leaf (`sleep(0)`) or a promise made before
         // has run what it runs at its making, and std code takes no steps.
         let word = self.temp(Ty::Bool);
@@ -174,10 +175,16 @@ impl FnLower<'_, '_> {
                 raised = false;
             }
             let embed = err.is_none() && (!start || !later_throws);
-            let c = self.all_child(e, embed);
+            // A call that can reject before the array is built (a later element awaits) is
+            // started as a stored promise is, in Node's sense: nothing handles its rejection
+            // until the join takes it, so one that comes before is reported (exit code 1).
+            let call = matches!(e.kind, hir::ExprKind::Call { .. });
+            let started = start && call && err.is_some() && suspends[i + 1..].iter().any(|s| s.0);
+            let c = self.all_child(e, embed, started);
             if self.dead() {
                 break;
             }
+            let call = call && !started;
             let d = self.temp(Ty::Bool);
             self.assign(Place::local(d), Rvalue::Use(Self::cbool(false)));
             let loc = match (&c, err, self.cx.locs.is_some()) {
@@ -188,7 +195,6 @@ impl FnLower<'_, '_> {
                 }
                 _ => None,
             };
-            let call = matches!(e.kind, hir::ExprKind::Call { .. });
             if raise && call && !raised && self.raise_await_word(true) {
                 raised = true;
                 let lower: Awaited = Rc::new(|lw| {
@@ -213,8 +219,9 @@ impl FnLower<'_, '_> {
             let cancel: Awaited = Rc::new(move |lw| {
                 lw.cancel_children(std::slice::from_ref(&one), &[od], elem, slot)
             });
-            self.own_run(d, abandon, cancel);
-            if start && call && later_awaits {
+            let left = if started { cancel.clone() } else { abandon };
+            self.own_run(d, left, cancel);
+            if start && call && suspends[i + 1..].iter().any(|s| s.0) {
                 let save = loc.zip(err).map(|(l, e)| (l, self.result_of(elem, e)));
                 if let Some(j) = self.joins.last_mut() {
                     j.0.push((c.clone(), d, save));
@@ -452,8 +459,8 @@ impl FnLower<'_, '_> {
 
     /// Evaluate one element into its child: a direct call of a compiled async function becomes
     /// a state embedded in this one, made from its arguments, if `embed` allows one; anything
-    /// else a heap future.
-    fn all_child(&mut self, e: &hir::Expr, embed: bool) -> Child {
+    /// else a heap future, `started` (as a call kept as a value is) or not.
+    fn all_child(&mut self, e: &hir::Expr, embed: bool, started: bool) -> Child {
         if let hir::ExprKind::Call {
             callee: hir::Callee::Def(d, targs),
             args,
@@ -477,7 +484,7 @@ impl FnLower<'_, '_> {
                 };
             }
         }
-        let fut = self.take_promise(e);
+        let fut = self.take_promise_as(e, !started);
         let l = self.temp(Ty::Ptr);
         if !self.dead() {
             self.assign(Place::local(l), Rvalue::Use(fut));

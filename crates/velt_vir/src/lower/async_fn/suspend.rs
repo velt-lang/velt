@@ -406,6 +406,11 @@ impl FnLower<'_, '_> {
     /// place without moving it is taken out (the place becomes null, which drops as nothing).
     /// A call is not started (start.rs): the awaiter or the new task runs it from the start.
     pub(super) fn take_promise(&mut self, e: &hir::Expr) -> Operand {
+        self.take_promise_as(e, true)
+    }
+
+    /// [`take_promise`](Self::take_promise); with `lazy` false, a call is started (start.rs).
+    pub(super) fn take_promise_as(&mut self, e: &hir::Expr, lazy: bool) -> Operand {
         use hir::ExprKind as K;
         let moved = matches!(
             e.kind,
@@ -423,7 +428,7 @@ impl FnLower<'_, '_> {
         if moved {
             return self.consume(e);
         }
-        self.lazy_call = matches!(e.kind, K::Call { .. });
+        self.lazy_call = lazy && matches!(e.kind, K::Call { .. });
         let v = self.expr(e);
         self.lazy_call = false;
         match v {
