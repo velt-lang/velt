@@ -19,8 +19,10 @@
 // head is read without the lock at each boundary, and only a finish of a handed-over rejection
 // with no awaiter takes the lock.
 
-import { inline, noInline, noteStdUse, stdUsed } from "velt/lang/intrinsics";
+import { atomicAddress, inline, noInline, noteStdUse, stdUsed } from "velt/lang/intrinsics";
+import * as r from "#reactor";
 import * as dbg from "./sched_debug";
+import * as ex from "./sched_exit";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
@@ -35,6 +37,15 @@ import * as tw from "./sched_turn_work";
 
 /** A node's flag: on the executor's list of handed-over rejections (`list`). */
 export const HR_LISTED: u32 = 33554432;
+
+/**
+ * Listings and decisions under way on any thread (`list`, `decide`): the program's end waits for
+ * them (`atExit`), so it neither decides before a listing nor exits while another thread reports.
+ */
+const BUSY = new Atomic<u64>(0);
+
+/** How long the program's end waits for `BUSY` at most, in milliseconds (a stuck thread). */
+const END_WAIT_MS: f64 = 5000.0;
 
 /**
  * A node's flag: its result is taken, by its owner's claim or by the decision here, whichever set
@@ -100,6 +111,7 @@ export function used(): void {
  */
 @noInline
 export function list(n: usize): void {
+  BUSY.add(1);
   const g = t.main();
   // A handed-over node has its side block from its hand-over (sched_node_transfer.velt).
   const b = x.make(n);
@@ -122,6 +134,7 @@ export function list(n: usize): void {
   // entries wait for those turns too: late at worst.
   ta.flip(g);
   unlock(g, k);
+  BUSY.sub(1);
 }
 
 /**
@@ -181,10 +194,38 @@ export function atExit(): void {
 @noInline
 function atExitSlow(): void {
   const g = t.main();
-  if (g === 0 || m.load(g + t.E_HR_HEAD) === 0) {
+  if (g === 0) {
     return;
   }
+  // What is listed is decided here. Another thread that took entries off first counts its
+  // decision under the list's lock (`BUSY`), which this waits for, as for a listing under way,
+  // whose entry is decided after.
   decide(g, m.load(g + t.E_HR_SEQ));
+  settle(g);
+  if (m.load(g + t.E_HR_HEAD) !== 0) {
+    decide(g, m.load(g + t.E_HR_SEQ));
+  }
+}
+
+/**
+ * On worker 0 (`g`), at the program's end: waits until no listing or decision is under way on
+ * another thread (`BUSY`). A decision that reports hands its exit here (sched_exit.velt
+ * `handToMain`), which this takes, so the exit code follows the report; a listing's entry is then
+ * on the list. At most `END_WAIT_MS`, so a stuck thread does not keep the program from ending.
+ */
+function settle(g: usize): void {
+  let busy = BUSY.load();
+  if (busy === 0) {
+    return;
+  }
+  const a = atomicAddress(BUSY);
+  const end = performance.now() + END_WAIT_MS;
+  while (busy !== 0 && performance.now() < end) {
+    ex.takeExit(g);
+    r.wordWaitFor(a, busy as u32, 1000);
+    busy = BUSY.load();
+  }
+  ex.takeExit(g);
 }
 
 /**
@@ -213,6 +254,12 @@ function decide(g: usize, upTo: usize): void {
     }
     n = next;
   }
+  if (done === 0) {
+    unlock(g, k);
+    return;
+  }
+  // Under the lock: the program's end sees these entries listed or this decision under way.
+  BUSY.add(1);
   unlock(g, k);
   while (done !== 0) {
     const n = done;
@@ -239,6 +286,7 @@ function decide(g: usize, upTo: usize): void {
     }
     nd.release(n);
   }
+  BUSY.sub(1);
 }
 
 /** Node `n`, still listed (`HR_LISTED`), goes back on the list. */
