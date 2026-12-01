@@ -5,12 +5,13 @@
 
 use std::borrow::Cow;
 
+use velt_common::Span;
 use velt_syntax::ast;
 
 use super::args::Callable;
 use super::callback::{synth, Callee, Wrap};
 use super::callback_wrap::Shape;
-use crate::body::FnCx;
+use crate::body::{FnCx, Want};
 use crate::hir::{self, TyId, TyKind};
 
 impl FnCx<'_, '_> {
@@ -108,11 +109,14 @@ impl FnCx<'_, '_> {
             }
         }
         let (mut void, mut values) = (false, vec![]);
-        // Named functions, and arrows with a written result, are told by their types.
-        let (arrows, mut named): (Vec<&ast::Expr>, Vec<&ast::Expr>) = (vs.iter().copied())
+        // Named functions, and arrows with a written result, are told by their types; what another
+        // expression gives is told only where something gives nothing.
+        let (arrows, others): (Vec<&ast::Expr>, Vec<&ast::Expr>) = (vs.iter().copied())
             .filter(|e| may_be_fn(e))
-            .partition(|e| matches!(e.kind, ast::ExprKind::Arrow { .. }));
-        if arrows.is_empty() && named.len() < 2 {
+            .partition(|e| is_arrow(e));
+        let (mut named, others): (Vec<&ast::Expr>, Vec<&ast::Expr>) =
+            others.into_iter().partition(|e| is_name(e));
+        if arrows.is_empty() && named.len() + others.len() < 2 {
             return;
         }
         for e in arrows {
@@ -126,7 +130,11 @@ impl FnCx<'_, '_> {
                 _ => named.push(e),
             }
         }
-        for e in named {
+        let names = named.len();
+        for (i, e) in named.into_iter().chain(others).enumerate() {
+            if i >= names && !void {
+                break;
+            }
             match self.trial_type(e) {
                 Some(t) if !self.is_fn_elem(t) => return,
                 Some(t) if self.fn_gives_nothing(t) => void = true,
@@ -139,34 +147,118 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// `h`, the value of `e`: converted to a function giving `void` when `e` is a function marked
-    /// as such ([`Self::mark_void_siblings`]). A marked arrow gives `void` already.
-    pub(super) fn dropped_result(&mut self, e: &ast::Expr, h: hir::Expr) -> hir::Expr {
-        if self.dropped_results.is_empty() || !self.dropped_results.contains(&e.span) {
+    /// `h`, the value of `e`, checked where `exp` is expected: converted to a function giving
+    /// `void` when `e` is a function marked as such ([`Self::mark_void_siblings`]; a marked arrow
+    /// gives `void` already), or one is expected where no frame holds the hidden local a
+    /// conversion of `h` needs (module state, a field initializer).
+    pub(super) fn dropped_result(
+        &mut self,
+        e: &ast::Expr,
+        h: hir::Expr,
+        exp: Option<TyId>,
+    ) -> hir::Expr {
+        let marked = !self.dropped_results.is_empty() && self.dropped_results.contains(&e.span);
+        if !marked && (exp.is_none() || !self.frameless() || !may_be_fn(e) || is_arrow(e)) {
             return h;
         }
         let Some(void) = self.void_fn(h.ty) else {
             return h;
         };
+        let by_name = self.frameless() && self.called_by_name(e);
+        let mut to = void;
+        if !marked {
+            // A name is wrapped by `adapted_fn_value`.
+            match exp.map(|t| self.cx.ty.core(t).unwrap_or(t)) {
+                Some(t) if !by_name && t != h.ty && self.gives_as_void(t, void) => to = t,
+                _ => return h,
+            }
+        }
         // The conversion checks a call of the function, at the same place.
         self.dropped_results.remove(&e.span);
         let outer = std::mem::replace(&mut self.dropping_result, true);
-        let h = match &e.kind {
-            // No frame holds a hidden local: a function or a constant is called by its name.
-            ast::ExprKind::Ident(id)
-                if self.frameless()
-                    && !self.is_local_name(&id.name)
-                    && (self.named_fn_sig(e, false).is_some() || self.names_module_constant(e)) =>
-            {
-                let shape = self.fn_shape(void);
-                let callee = Callee::Named(e.clone());
-                self.wrap(callee, shape, &shape.same(), Wrap::Call, Some(void))
-            }
-            _ => self.coerce(h, void),
+        let h = if by_name {
+            let shape = self.fn_shape(void);
+            let callee = Callee::Named(e.clone());
+            self.wrap(callee, shape, &shape.same(), Wrap::Call, Some(void))
+        } else if self.frameless() {
+            self.in_frame(e, to)
+        } else {
+            self.coerce(h, void)
         };
         self.dropping_result = outer;
-        self.dropped_results.insert(e.span);
+        if marked {
+            self.dropped_results.insert(e.span);
+        }
         h
+    }
+
+    /// Does the function type `t` give what `void` does, for as many parameters?
+    fn gives_as_void(&self, t: TyId, void: TyId) -> bool {
+        match (self.cx.ty.kind(t), self.cx.ty.kind(void)) {
+            (
+                TyKind::FnPtr {
+                    params: p, ret: r, ..
+                },
+                TyKind::FnPtr {
+                    params: q, ret: s, ..
+                },
+            ) => p.len() == q.len() && r == s,
+            _ => false,
+        }
+    }
+
+    /// `(() => e)()`, `e` converted to `to` in the arrow's frame and read once.
+    fn in_frame(&mut self, e: &ast::Expr, to: TyId) -> hir::Expr {
+        // An empty place where `e` starts: its own is that of a marked function.
+        let at = Span {
+            hi: e.span.lo,
+            ..e.span
+        };
+        let arrow = ast::ExprKind::Arrow {
+            type_params: vec![],
+            params: vec![],
+            ret: None,
+            throws: None,
+            body: ast::ArrowBody::Expr(Box::new(e.clone())),
+            is_async: false,
+        };
+        let callee = ast::ExprKind::Paren(Box::new(synth(arrow, at)));
+        let call = ast::ExprKind::Call {
+            callee: Box::new(synth(callee, at)),
+            type_args: vec![],
+            args: vec![],
+            optional: false,
+        };
+        let inner = TyKind::FnPtr {
+            params: vec![],
+            ret: to,
+            throws: self.cx.ty.error,
+            rest: false,
+        };
+        let inner = self.cx.ty.intern(inner);
+        let outer = self.immediate_hint.replace((at, inner));
+        let h = self.expr(&synth(call, at), Some(to), Want::Move);
+        self.immediate_hint = outer;
+        h
+    }
+
+    /// Does `e` name a module-level function or constant, which a wrapper calls by its name (a
+    /// `let` would be read when called, not once)?
+    fn called_by_name(&mut self, e: &ast::Expr) -> bool {
+        let ast::ExprKind::Ident(id) = &e.kind else {
+            return false;
+        };
+        if self.is_local_name(&id.name) {
+            return false;
+        }
+        match self.cx.lookup_item_at(self.module, &id.name, id.span) {
+            Some(crate::ctx::Item::Def(d)) => match &self.cx.info[d.0 as usize] {
+                crate::defs::DefInfo::Fn(_) => true,
+                crate::defs::DefInfo::Global(g) => !g.mutable,
+                _ => false,
+            },
+            _ => false,
+        }
     }
 
     /// The shape of the parameters of the function type `t`.
@@ -318,10 +410,21 @@ fn prop(p: &ast::ObjectProp) -> Option<(&ast::Ident, Cow<'_, ast::Expr>)> {
     }
 }
 
-/// May `e` be a function: an arrow, or a name (told without its type)?
+fn is_arrow(e: &ast::Expr) -> bool {
+    matches!(e.kind, ast::ExprKind::Arrow { .. })
+}
+
+fn is_name(e: &ast::Expr) -> bool {
+    matches!(
+        e.kind,
+        ast::ExprKind::Ident(_) | ast::ExprKind::Member { .. }
+    )
+}
+
+/// May `e` be a function (told without its type)?
 fn may_be_fn(e: &ast::Expr) -> bool {
     use ast::ExprKind as A;
-    matches!(e.kind, A::Arrow { .. } | A::Ident(_) | A::Member { .. })
+    is_arrow(e) || is_name(e) || matches!(e.kind, A::Call { .. } | A::Index { .. })
 }
 
 /// May the arrow body `b` give nothing (told without its types)?

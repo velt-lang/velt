@@ -87,7 +87,7 @@ impl FnCx<'_, '_> {
             None => {
                 let h = self.ident_expr(name, exp, Want::Move);
                 let e = super::callback::synth(ast::ExprKind::Ident(name.clone()), name.span);
-                self.dropped_result(&e, h)
+                self.dropped_result(&e, h, exp)
             }
         };
         // A function not written here, stored as the property (`literal_this.rs`).

@@ -37,7 +37,23 @@ function add(s        ) {
 
 // Module constants.
 const table = [add, note];
-const byName = new Map([["add", add], ["note", note]]);
+const byName = new Map([
+  ["add", add],
+  ["note", note],
+]);
+const members = { add, skip: (s        ) => {} };
+let latest = (s        ) => lines.push(s);
+
+class Sinks {
+  static add(s        ) {
+    return lines.push(s);
+  }
+  static skip(s        ) {}
+}
+
+const fromMembers = [members.add, members.skip];
+const fromStatics = [Sinks.add, Sinks.skip];
+const fromVariables = [latest, members.skip];
 const pair = lines.length == 0 ? { run: add } : { run: note };
 
 async function addTask(s        ) {
@@ -180,16 +196,29 @@ function main()       {
     f("module");
   }
   byName.get("add") ("map");
+  latest = (s) => lines.length;
+  for (const fs of [fromMembers, fromStatics, fromVariables]) {
+    fs[0]("member");
+    fs[1]("no");
+  }
   pair.run("pair");
   const add = (s        ) => lines.push(s);
   const run = (s        ) => {};
   const o2 = verbose ? { run: add } : { run };
   o2.run("s");
-  const handlers2 = [{ name: "t", run }, { name: "u", run: add }, { name: "v", run: note }];
+  const handlers2 = [
+    { name: "t", run },
+    { name: "u", run: add },
+    { name: "v", run: note },
+  ];
   for (const h of handlers2) {
     h.run(h.name);
   }
-  const m2 = new Map([["w", add], ["x", run], ["y", (s        ) => note(s)]]);
+  const m2 = new Map([
+    ["w", add],
+    ["x", run],
+    ["y", (s        ) => note(s)],
+  ]);
   for (const [k, f] of m2) {
     f(k);
   }
