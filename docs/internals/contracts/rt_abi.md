@@ -828,6 +828,17 @@ symbol's meaning and VIR signature (`TlsCall`), and each backend implements them
 
 LLVM strips thread-local globals to plain ones for single-threaded WebAssembly.
 
+## WebAssembly's instructions
+
+`velt_wasm_memory_size() -> u32` is WebAssembly's `memory.size` of memory 0: the linear memory's
+size in 64 KiB pages (std/process/memory_wasm.velt, `process.memoryUsage()`). **No runtime
+defines it**: `velt_vir::wasm` gives the symbol's meaning and VIR signature (`WasmCall`), the
+verifier checks a declaration against it, and the LLVM backend emits the call as
+`llvm.wasm.memory.size.i32` when it builds for WebAssembly, and refuses it for any other target
+(std declares it only in its WebAssembly variants; Cranelift builds no WebAssembly). The size grows
+as the allocator or the host grows the memory, so passes treat the call as any other extern, not
+as arithmetic.
+
 ## Module state
 
 ```c
