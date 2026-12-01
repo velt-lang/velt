@@ -317,7 +317,7 @@ fn crosses(sig: &velt_common::hook_sig::FnSig, params: &[Ty], ret: Ty) -> bool {
     });
     let result = match sig.ret {
         T::Str => params.last() == Some(&Ty::Ptr) && ret == Ty::Unit,
-        T::Void => ret == Ty::Unit,
+        T::Void | T::Never => ret == Ty::Unit,
         _ => scalar(&sig.ret, ret),
     };
     each && result

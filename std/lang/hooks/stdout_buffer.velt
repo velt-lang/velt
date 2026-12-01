@@ -78,7 +78,7 @@ function lineBuffered(): bool {
 
 @noInline
 function askMode(): bool {
-  const tty = isTerminalOut();
+  const tty = stdoutIsTerminal();
   MODE.store(tty ? 2 : 1, "relaxed");
   return tty;
 }
@@ -477,8 +477,4 @@ export function writeLast(b: usize, last: bool): void {
 /** Whether a flush on the way out ran: the process is ending. */
 export function exiting(): bool {
   return EXITING.load("relaxed");
-}
-
-function isTerminalOut(): bool {
-  return stdoutIsTerminal();
 }
