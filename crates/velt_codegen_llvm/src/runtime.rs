@@ -337,9 +337,7 @@ impl Allocator {
             }
             (Allocator::Alloc, 1) | (Allocator::Realloc, 2) => " noundef allocalign",
             (Allocator::MiMallocAligned | Allocator::MiZallocAligned, 1)
-            | (Allocator::MiReallocAligned, 2) => {
-                " noundef allocalign"
-            }
+            | (Allocator::MiReallocAligned, 2) => " noundef allocalign",
             _ => " noundef",
         }
     }
@@ -464,5 +462,28 @@ mod tests {
             Some(Allocator::MiFree)
         );
         assert_eq!(Allocator::of("mi_free", &[Ty::U64], Ty::Unit), None);
+    }
+
+    #[test]
+    fn mimalloc_zeroed_allocations_are_zeroed_allocators() {
+        assert_eq!(
+            Allocator::of("mi_zalloc", &[Ty::U64], Ty::Ptr),
+            Some(Allocator::MiZalloc)
+        );
+        let z = Allocator::MiZalloc.function_attrs();
+        assert!(z.contains("allockind(\"alloc,zeroed\")"), "{z}");
+        assert!(z.contains("allocsize(0)"), "{z}");
+        assert!(z.contains(MI_FAMILY), "{z}");
+        assert_eq!(
+            Allocator::of("mi_zalloc_aligned", &[Ty::U64, Ty::U64], Ty::Ptr),
+            Some(Allocator::MiZallocAligned)
+        );
+        let za = Allocator::MiZallocAligned.function_attrs();
+        assert!(za.contains("allockind(\"alloc,zeroed,aligned\")"), "{za}");
+        assert!(za.contains(MI_FAMILY), "{za}");
+        assert_eq!(
+            Allocator::MiZallocAligned.param_attrs(1),
+            " noundef allocalign"
+        );
     }
 }
