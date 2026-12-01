@@ -23,6 +23,7 @@
 //! intrinsics are in tasks.rs, shared-state intrinsics in sync.rs.
 
 mod all;
+mod all_frame;
 mod all_settle;
 pub(crate) mod await_order;
 mod context;

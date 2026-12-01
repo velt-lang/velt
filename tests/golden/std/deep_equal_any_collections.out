@@ -1,0 +1,5 @@
+set false true
+map with object keys false
+map with number keys false
+set in an object false
+map with string keys true

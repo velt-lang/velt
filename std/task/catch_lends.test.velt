@@ -1,0 +1,70 @@
+// velt/task (tests): `catchPanic`'s guarded promise lends its drop glue's words to `settled`
+// (std/task/catch_sched.velt `take`), so nothing may give it up as a promise nobody can wake
+// (std/lang/hooks/sched_node_lost.velt `unreachable`, sched_node_catch.velt `LENDS`). Today the
+// handle of a dropped `catchPanic` stays and keeps it referenced (#4257); this releases the
+// handle while the promise waits, as dropping it with the frame would, and checks the promise is
+// kept: given up, it would crash in `settled`'s poll called as the drop glue.
+import { describe, expect, it } from "velt/test";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as nd from "velt/lang/hooks/sched_node";
+import * as nc from "velt/lang/hooks/sched_node_catch";
+import * as lost from "velt/lang/hooks/sched_node_lost";
+import * as t from "velt/lang/hooks/sched_task";
+import { arm, bodyCatching, free, NONE, take } from "./catch_sched";
+
+async function waits(): Promise<number> {
+  await Promise.race<number>([]);
+  return 1;
+}
+
+/** The guarded node and its state's drop glue words, saved before `take` lends them. */
+let node: usize = 0;
+let glue: usize = 0;
+let glueNext: usize = 0;
+
+/**
+ * `catchPanic` up to its await of `settled`: the body's promise takes the arming and waits for
+ * ever; its handle goes, then the promise (its owner's drop, as the frame's would).
+ */
+async function lentThenDropped(): Promise<void> {
+  const outer = arm();
+  bodyCatching(true);
+  const p = waits();
+  bodyCatching(false);
+  const f = m.ld(t.exec() + nc.E_GUARDED);
+  if (f !== 0) {
+    node = nd.nodeOf(f);
+    glue = m.ld(node + nc.N_SETTLE);
+    glueNext = m.ld(node + nc.N_SETTLE + 8);
+  }
+  const h = take(outer);
+  if (h === 0 || h === NONE) {
+    node = 0;
+    return;
+  }
+  free(h);
+}
+
+describe("catchPanic's guarded promise", () => {
+  it("is not given up while it lends its drop glue, though nothing can wake it", async () => {
+    await lentThenDropped();
+    await yieldNow();
+    await yieldNow();
+    const n = node;
+    expect(n !== 0).toBe(true);
+    const fl = m.load32(n + nd.N_FLAGS);
+    expect(fl & nc.LENDS).toBe(nc.LENDS);
+    expect(fl & nd.FINISHED).toBe(0);
+    // Only its task's reference: without `LENDS` it would be given up.
+    expect(m.load(n + nd.N_REFS)).toBe(1);
+    // Its words back, and given up as a promise nobody can wake is (this test's reference is
+    // the run's).
+    m.st(n + nc.N_SETTLE, glue);
+    m.st(n + nc.N_SETTLE + 8, glueNext);
+    m.and32(n + nd.N_FLAGS, ~nc.LENDS);
+    m.inc(n + nd.N_REFS);
+    lost.parked(m.ld(n + nd.N_TASK), n);
+    expect(m.load32(n + nd.N_FLAGS) & nd.FINISHED).toBe(nd.FINISHED);
+    nd.release(n);
+  });
+});

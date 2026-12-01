@@ -1,0 +1,12 @@
+// An array buffer larger than memory (2^51 + 64 bytes) whose size is known only when the program
+// runs (`zero` comes from the clock), and which nothing reads after `fill` writes it: the
+// allocator's error all the same. A release build allocates it through a wrapper and frees it
+// with mimalloc's `mi_free`, of another allocator family, so the pair isn't one LLVM may delete
+// (velt_codegen_llvm's `Allocator`). Node stops at JS's 2^32 - 1 elements
+// (`RangeError: Invalid array length`).
+function main() {
+  console.log("before");
+  const zero = Math.min(Date.now(), 0);
+  const xs = new Array<number>(zero + 281474976710664).fill(0);
+  console.log("after");
+}

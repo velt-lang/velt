@@ -124,8 +124,25 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   cwd outside one), never overwriting, and takes no other option.
 - Backends: debug builds use `cranelift`; `--release` uses `llvm` when clang is found, else
   `cranelift` (with a one-line stderr note saying why). `--emit llvm` prints LLVM IR (no clang
-  needed). The search (`velt_codegen_llvm::clang_search`; `velt doctor` says which clang and why):
-  `$VELT_CLANG` first and final. On macOS, every `clang` and `clang-NN` in an absolute PATH entry
+  needed). The clang that compiles native IR is of one LLVM version on every OS, the pinned zig's
+  (zig 0.17.1: clang and LLVM 22.1.8, `velt_toolchain::zig::LLVM_VERSION`;
+  `velt_codegen_llvm::clang_zig`): a system clang that reports exactly that version (LLVM's, not
+  Apple's, not a snapshot; among the search's candidates below, absolute `PATH` entries only, in
+  its order, and compiling for the host), else the pinned zig's clang (`zig clang`, the same flags
+  as a system clang), downloaded on first use as for C headers (`$VELT_ZIG` names one).
+  `$VELT_CLANG` is first and final: neither is tried. When zig can't be had (offline on the first
+  build, a failed download, a `$VELT_ZIG` of another version) or its clang doesn't answer or
+  doesn't compile a small IR function for the host, the system search below is used, with a
+  one-line stderr warning naming why and the clang it chose. The download waits 5 s to connect and
+  10 s for silence (10 minutes in all while it arrives); a failure is kept as a stamp with its time
+  in `$VELT_HOME/cache/zig/<version>/download-failed`, and for 10 minutes the builds after it don't
+  try again. `velt doctor` downloads nothing: it names an installed zig, or says the first release
+  build downloads it, takes back a failure stamp (the next release build tries again), and doesn't
+  repeat the warning.
+  The object keys and `velt doctor` name the clang used and its version (for zig's, zig's version
+  with it). A zig bump is an LLVM upgrade. The search
+  (`velt_codegen_llvm::clang_search`; `velt doctor` says which clang and why): `$VELT_CLANG`
+  first and final. On macOS, every `clang` and `clang-NN` in an absolute PATH entry
   (an empty or relative one means the current directory, whose files this search must not run),
   Homebrew's `llvm` and `/usr/local/bin/clang`, ranked: any clang from LLVM above Apple's, then by
   version, the earlier on a tie; `/usr/bin/clang` last, not started when one from LLVM will do.
@@ -331,9 +348,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   package) is an error diagnostic with `location: null`. `-v` prints stage timings to stderr.
   Every JSON diagnostic also has `"code"` (the lint rule, such as `perf/<rule>` or
   `ts-compat/<rule>`; `null` for the check's own diagnostics), `"fixes"` (each `{"title",
-  "applicability": "safe"|"review", "edits": [{"location", "replacement"}]}`; empty for none) and
-  `"fix"` (the first fix when it is one edit, as `{"location", "replacement", "title"}`, else
-  `null`).
+  "applicability": "safe"|"review"|"manual", "edits": [{"location", "replacement"}]}`; empty for
+  none; a `manual` one no `--fix` mode applies) and `"fix"` (the first fix that is not `manual`,
+  when it is one edit, as `{"location", "replacement", "title"}`, else `null`).
   `--target <triple>` checks for that target (the `#name` variants it selects, the C functions it
   has; default the host). `--no-generators` runs no source generator; code that needs one is an
   error (also for `build`, `run` and `dev`).
@@ -467,8 +484,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   with kinds `cl` (Cranelift compiled functions, Cranelift's incremental-cache key with the
   Cranelift version), `stdfn` (the std cache below: objects of single std functions, file
   entries), `stdhook` (prebuilt hook modules, below), `llvm`
-  (unit objects, keyed by clang's path, size, time, reported version and arguments, the host
-  triple and the IR),
+  (unit objects, keyed by clang's path, size, time, reported version (for zig's clang, zig's
+  version with it) and arguments, whether it is zig's, the host triple and the IR),
   `std-ast` (std files' parses, `velt_syntax::encode_module`, keyed by the compiler identity,
   `AST_FORMAT`, plain TypeScript or not and the source's length, CRC-32 and 64-bit hash; only
   parses without diagnostics of files read from disk, never an editor's unsaved buffer; every

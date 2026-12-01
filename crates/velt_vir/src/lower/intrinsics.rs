@@ -332,6 +332,7 @@ impl FnLower<'_, '_> {
             }
             (
                 I::ArrayWithCapacity
+                | I::ArrayZeroed
                 | I::ArrayLen
                 | I::ArrayPush
                 | I::ArrayPop
@@ -416,6 +417,7 @@ impl FnLower<'_, '_> {
                 self.zero_value(vt)
             }
             (I::FnCapturesNothing, [f]) => self.fn_captures_nothing(f),
+            (I::FieldUnset, [f]) => self.field_unset(f),
             (I::FnLength, [f]) => self.fn_length(f),
             (I::FnName, [f]) => self.fn_name(f),
             (I::SimdShuffle(simd, mask), [a, b]) => self.simd_shuffle(simd, &mask, a, b),

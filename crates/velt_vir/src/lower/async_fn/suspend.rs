@@ -70,6 +70,10 @@ impl FnLower<'_, '_> {
                             return self.await_all_inline(es, pty);
                         }
                     }
+                    if let [ps] = args.as_slice() {
+                        let pty = self.sub(inner.ty);
+                        return self.await_all_runtime(ps, pty);
+                    }
                 }
                 _ => {}
             }

@@ -341,7 +341,7 @@ impl FnCx<'_, '_> {
         }
     }
 
-    pub(super) fn fn_call(
+    pub(in crate::body) fn fn_call(
         &mut self,
         d: DefId,
         name: &str,
@@ -375,6 +375,7 @@ impl FnCx<'_, '_> {
         self.std_callback_arg(d, args);
         self.system_args = self.cx.fn_info(d).has_buffer_params();
         self.c_args = self.cx.fn_info(d).c.is_some();
+        self.guard_async_defaults = self.async_fn(d);
         let ck = self.check_call(&c, slots, args, exp, span);
         self.void_task = None;
         self.task_callback = None;
@@ -389,7 +390,8 @@ impl FnCx<'_, '_> {
             callee: Callee::Def(d, ck.type_args),
             args: ck.args,
         };
-        self.mk(kind, ck.ret, span)
+        let call = self.mk(kind, ck.ret, span);
+        self.guarded_call(call, ck.guard)
     }
 
     /// Call through a function value (`TyKind::FnPtr`).
@@ -544,7 +546,8 @@ impl FnCx<'_, '_> {
             defaults: vec![],
         };
         let noted = self.note_value_args(&f, args);
-        let ck = self.check_call(&c, vec![], args, None, span);
+        self.guard_async_defaults = closure.is_some_and(|d| self.async_fn(d));
+        let mut ck = self.check_call(&c, vec![], args, None, span);
         let kept = self.cx.fn_sites.value_args.len() - noted;
         self.cx.fn_sites.value_args.truncate(kept);
         if throws != self.cx.ty.never {
@@ -566,11 +569,13 @@ impl FnCx<'_, '_> {
         }
         let mut f = f;
         set_place_mode(&mut f, UseMode::Borrow);
+        let guard = ck.guard.take();
         let kind = H::Call {
             callee: Callee::Indirect(Box::new(f)),
             args: ck.args,
         };
-        self.mk(kind, ck.ret, span)
+        let call = self.mk(kind, ck.ret, span);
+        self.guarded_call(call, guard)
     }
 
     #[allow(clippy::too_many_arguments)] // mirrors `obj.prop<T>(args)` plus the checking context
