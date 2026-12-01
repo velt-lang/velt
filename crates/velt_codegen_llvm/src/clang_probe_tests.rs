@@ -516,20 +516,31 @@ fn the_cpu_macros_are_asked_with_a_limit() {
     use crate::clang::cpu_macros;
     let tmp = TempDir::new("macros");
     let clang = tmp.file("clang-29");
+    let started_as = crate::clang_zig::Clang {
+        path: clang.clone(),
+        zig: false,
+    };
     script(&clang, "exec tail -f /dev/null");
     let short = Duration::from_millis(100);
     let started = Instant::now();
-    let err = cpu_macros(&clang, "aarch64-apple-darwin", "-mcpu", "m9", short).unwrap_err();
+    let err = cpu_macros(&started_as, "aarch64-apple-darwin", "-mcpu", "m9", short).unwrap_err();
     assert!(err.contains("did not say what `-mcpu=m9` has"), "{err}");
     assert!(
         started.elapsed() < Duration::from_secs(10),
         "the limit given"
     );
     script(&clang, "echo '#define __ARM_FEATURE_FP16_FML 1'");
-    let defines = cpu_macros(&clang, "aarch64-apple-darwin", "-mcpu", "m9", AMPLE).unwrap();
+    let defines = cpu_macros(&started_as, "aarch64-apple-darwin", "-mcpu", "m9", AMPLE).unwrap();
     assert_eq!(defines, "#define __ARM_FEATURE_FP16_FML 1\n");
     script(&clang, "echo 'error: no such target' >&2\nexit 1");
-    let err = cpu_macros(&clang, "x86_64-unknown-linux-gnu", "-march", "v9", AMPLE).unwrap_err();
+    let err = cpu_macros(
+        &started_as,
+        "x86_64-unknown-linux-gnu",
+        "-march",
+        "v9",
+        AMPLE,
+    )
+    .unwrap_err();
     assert!(
         err.contains("`clang -march=v9` failed:\nerror: no such target"),
         "{err}"

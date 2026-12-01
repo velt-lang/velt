@@ -43,7 +43,13 @@ impl FnLower<'_, '_> {
         }
     }
 
-    pub(super) fn field_expr(&mut self, base: &hir::Expr, index: u32, mode: UseMode) -> Operand {
+    /// `base.index` as a value, its slot not tested (`unset_reads.rs` `field_expr` tests it).
+    pub(super) fn field_expr_untested(
+        &mut self,
+        base: &hir::Expr,
+        index: u32,
+        mode: UseMode,
+    ) -> Operand {
         let bty = self.sub(base.ty);
         let write = std::mem::take(&mut self.owner_write);
         if self.cx.proxiable(bty) {
@@ -406,11 +412,22 @@ impl FnLower<'_, '_> {
             K::Field { base, index, .. } => {
                 let bty = self.sub(base.ty);
                 self.cx.note_tuple_write(bty);
+                if self.unset_tested_base(base) {
+                    let member = self.unset_field_name(bty, *index);
+                    self.note_unset_use(base, super::unset_reads::UnsetUse::Member(member));
+                }
                 let bp = self.place_expr_with(base, pre);
                 if !self.captured_root(base) {
                     self.target_barrier(&bp, bty);
                 }
                 let fp = self.field_place(&bp, bty, *index);
+                // A read the place is formed through (a store's target isn't one).
+                if self.unset_exempt.take_if(|s| *s == e.span).is_none()
+                    && self.unset_tested(bty, *index)
+                {
+                    let msg = self.unset_message(base, bty, *index);
+                    self.test_unset(fp.clone(), &msg);
+                }
                 self.weak_on_the_way(fp, bty, *index)
             }
             K::Index { base, index, .. } => {
@@ -485,7 +502,7 @@ impl FnLower<'_, '_> {
         };
         // Into the caller's container in a `read` callback: counted as the caller counts.
         let v = match self.captured_root(place) {
-            true => self.keep_for_caller(value),
+            true => self.keep_stored(value),
             false => self.consume(value),
         };
         if self.dead() {
@@ -511,6 +528,7 @@ impl FnLower<'_, '_> {
                 return done;
             }
         }
+        self.unset_exempt = Some(place.span);
         let p = self.place_expr_with(place, &mut pre);
         self.held_targets.truncate(held);
         let v = match self.cx.needs_drop(ty) {
@@ -577,8 +595,21 @@ impl FnLower<'_, '_> {
         self.store_assigned_absent(value, place, p, v.clone(), ty, shared, drops);
         self.goto(done);
         self.switch_to(append);
+        // The append is one call of an out-of-line, rare helper: the loops that store elements
+        // keep their size and their facts (a call that writes only that array's header).
+        let a = self.addr(hdr);
+        let f = self.cx.func(super::work::Work::ArrayAppend(bty));
+        // An aggregate element goes through a slot of this path's own (`build_array_append`).
         let elem = self.elem_ty(bty);
-        self.push_value(&hdr, elem, v);
+        let vt = self.cx.ty(elem);
+        let v = match vt {
+            Ty::Agg(_) => {
+                let slot = self.copy_to_temp(v, vt);
+                self.addr(Place::local(slot))
+            }
+            _ => v,
+        };
+        self.call(crate::vir::Callee::Func(f), vec![a, v], None, false);
         self.goto(done);
         self.switch_to(done);
         Some(unit())

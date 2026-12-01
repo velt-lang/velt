@@ -16,7 +16,11 @@
 //!   such a store changes none of the reads moved here; a copy loop `dst[d + i] = src[s + i]`
 //!   keeps both headers in registers), no store into a local whose address is taken, or by
 //!   `memcpy`/`memset`, and no call but SIMD operations that only compute or load (no store, no
-//!   optimistic load of atomic words). A free is a call, so no object is freed either, and no
+//!   optimistic load of atomic words), and appends at an array's length (`append_versions`):
+//!   an append writes the header it is given and the elements, and frees nothing a read here
+//!   reaches but the old element buffer, which no read here follows; after each one, the reads
+//!   made in front of the loop are made again into the same locals ([`reread_after`]), so the
+//!   loop sees the new data pointer and length. A free is a call, so no object is freed either, and no
 //!   other thread changes a plain field (sema's exclusivity; an `Atomic`'s word, which may
 //!   change, is never read here);
 //! - **the pointers are object or header pointers**: `p` is a pointer local the loop does not
@@ -70,15 +74,14 @@ use std::collections::HashMap;
 
 use velt_vir::simd::{Op, SimdCall};
 use velt_vir::vir::{
-    AggId, AggLayout, BasicBlock, BinOp, BlockId, Callee, Const, ExternFn, Function, Local,
-    LocalDecl, Operand, Place, Proj, Rvalue, Stmt, Terminator, Ty,
+    AggId, AggLayout, BasicBlock, Callee, ExternFn, Function, Local, LocalDecl, Operand, Place,
+    Proj, Rvalue, Stmt, Terminator, Ty,
 };
 
 use crate::locals::{place_ty, Usage};
 use crate::map_probe::region::{predecessors, Dominators};
-use crate::noalias::add_block;
 use crate::visit::{
-    stmt_operands, stmt_operands_mut, successors, successors_mut, term_operands, term_operands_mut,
+    stmt_operands, stmt_operands_mut, successors, term_operands, term_operands_mut,
 };
 
 /// Hoist the qualifying reads of `func`'s loops; returns whether anything changed.
@@ -111,6 +114,11 @@ pub(crate) fn run(aggs: &[AggLayout], kinds: &Kinds, func: &mut Function) -> boo
             }
         })
         .collect();
+    // A loop whose appends write a header whose own reads stay in it takes nothing out: its
+    // reads would be values merged over the appends' paths, which LLVM can't version or
+    // vectorize the loop on (`matmul_index`'s `c.data`), where the copy `append_versions`
+    // made keeps them plain reads in front of the loop nest.
+    let facts = without_kept_reads(aggs, kinds, func, (&loops, &doms), facts);
     let cx = Cx {
         aggs,
         kinds,
@@ -165,9 +173,11 @@ pub(crate) fn run(aggs: &[AggLayout], kinds: &Kinds, func: &mut Function) -> boo
         }
         locals.push(ls);
     }
+    let n = func.blocks.len();
     for (li, places) in hoists.iter().enumerate() {
         if !places.is_empty() {
             read_in_front(func, &loops[li], places, &locals[li]);
+            reread_after(kinds, func, (&loops[li], n), places, &locals[li]);
         }
     }
     for bi in 0..func.blocks.len() {
@@ -207,6 +217,10 @@ pub(crate) struct Kinds {
     computes: Vec<bool>,
     /// The array header aggregate, if the program has arrays.
     array: Option<AggId>,
+    /// Per function: whether it is an append at an array's length (`append_versions`): a call
+    /// that writes only the header it is given and the array's elements, after which the reads
+    /// moved in front of the loop are made again ([`reread_after`]).
+    appends: Vec<bool>,
 }
 
 impl Kinds {
@@ -226,7 +240,19 @@ impl Kinds {
                 .iter()
                 .position(|a| a.name == velt_vir::ARRAY_AGG_NAME)
                 .map(|i| AggId(i as u32)),
+            appends: vec![],
         }
+    }
+
+    /// With the program's appends (`append_versions::appends`).
+    pub(crate) fn with_appends(mut self, appends: Vec<bool>) -> Kinds {
+        self.appends = appends;
+        self
+    }
+
+    /// Whether a call of `callee` is an append, which the reads are made again after.
+    fn appends(&self, callee: &Callee) -> bool {
+        matches!(callee, Callee::Func(f) if self.appends.get(f.0 as usize) == Some(&true))
     }
 
     fn get(&self, id: AggId) -> Kind {
@@ -236,6 +262,118 @@ impl Kinds {
     /// Whether a call of `callee` only computes values.
     fn computes(&self, callee: &Callee) -> bool {
         matches!(callee, Callee::Extern(id) if self.computes.get(id.0 as usize) == Some(&true))
+    }
+}
+
+/// Per loop of `loops` (natural loops of `func`, `doms` its dominators), whether this pass will
+/// take the reads out of it with its appends left in: it writes nothing but elements, calls
+/// nothing but appends and tests only counters, and the length of every header an append in
+/// it is given is a read this pass takes out (and so makes again after the append). An array
+/// whose header it can't read in front of the loop (inline in an object it reaches some other
+/// way, `&(*c).data`) would be read from memory after every call: `append_versions` copies
+/// those loops instead.
+pub(crate) fn keeps_appends(
+    aggs: &[AggLayout],
+    kinds: &Kinds,
+    func: &Function,
+    (loops, doms): (&[Loop], &Dominators),
+) -> Vec<bool> {
+    let usage = Usage::of(func);
+    let elem = match kinds.array {
+        Some(array) => elements::element_pointers(aggs, func, array),
+        None => vec![false; func.locals.len()],
+    };
+    let facts: Vec<LoopFacts> = (loops.iter())
+        .map(|lp| LoopFacts::of(aggs, kinds, func, &usage, &elem, lp))
+        .collect();
+    let facts = without_kept_reads(aggs, kinds, func, (loops, doms), facts);
+    facts.iter().map(|f| f.quiet && f.counted).collect()
+}
+
+/// `facts` with every loop made not quiet that calls an append whose header's length is not
+/// a read taken out, or that is no larger than a copy loop (`Cx::append_kept`), until none is
+/// left to change.
+fn without_kept_reads(
+    aggs: &[AggLayout],
+    kinds: &Kinds,
+    func: &Function,
+    (loops, doms): (&[Loop], &Dominators),
+    mut facts: Vec<LoopFacts>,
+) -> Vec<LoopFacts> {
+    loop {
+        let cx = Cx {
+            aggs,
+            kinds,
+            func,
+            doms,
+            loops,
+            facts: &facts,
+        };
+        let drop: Vec<usize> = (0..loops.len())
+            .filter(|&li| facts[li].quiet)
+            .filter(|&li| {
+                let lp = &loops[li];
+                !(0..lp.body.len())
+                    .filter(|&b| lp.body[b])
+                    .all(|b| cx.append_kept(li, b))
+            })
+            .collect();
+        if drop.is_empty() {
+            return facts;
+        }
+        for li in drop {
+            facts[li].quiet = false;
+            facts[li].counted = false;
+        }
+    }
+}
+
+impl Cx<'_> {
+    /// For block `b` of loop `li`: unless it calls an append, true; otherwise whether the
+    /// append is one `append_versions` keeps as a detour: `li` is larger than
+    /// `append_versions::MAX_COPY_LOOP`, and the header's length is a read taken out
+    /// (`append_header_kept`). A copy's loop keeps plain reads in front of its nest, made once,
+    /// rather than values merged over the appends' paths.
+    fn append_kept(&self, li: usize, b: usize) -> bool {
+        let Terminator::Call { callee, .. } = &self.func.blocks[b].term else {
+            return true;
+        };
+        if !self.kinds.appends(callee) {
+            return true;
+        }
+        self.loops[li].size > crate::append_versions::MAX_COPY_LOOP && self.append_header_kept(b)
+    }
+
+    /// For block `b`: unless it calls an append, true; otherwise whether the length of the
+    /// header the append is given is a read this pass takes out of the loops around `b`.
+    fn append_header_kept(&self, b: usize) -> bool {
+        let block = &self.func.blocks[b];
+        let Terminator::Call { callee, args, .. } = &block.term else {
+            return true;
+        };
+        if !self.kinds.appends(callee) {
+            return true;
+        }
+        let Some(Operand::Copy(a)) = args.first() else {
+            return false;
+        };
+        if !a.proj.is_empty() {
+            return false;
+        }
+        // The length read through `a` itself: `a` a header pointer the loop doesn't assign. An
+        // address the loop makes of an object's field (`&(*c).data`) is not one: those reads,
+        // taken out and made again, become values later reads of the object are merged with.
+        let Some(array) = self.kinds.array else {
+            return false;
+        };
+        let around = self.loops_around(b);
+        let at = block.stmts.len();
+        let kept = |place: Place| self.target(&around, b, at, &Operand::Copy(place)).is_some();
+        let through = Place {
+            local: a.local,
+            proj: vec![Proj::Deref(Ty::Agg(array)), Proj::Field(1)],
+        };
+        kept(through)
     }
 }
 
@@ -342,7 +480,7 @@ fn calm(kinds: &Kinds, elem: &[bool], b: &BasicBlock) -> bool {
         Stmt::Nop => true,
     }) && match &b.term {
         Terminator::Call { callee, dest, .. } => {
-            kinds.computes(callee) && !dest.as_ref().is_some_and(deref)
+            (kinds.computes(callee) || kinds.appends(callee)) && !dest.as_ref().is_some_and(deref)
         }
         _ => true,
     }
@@ -513,7 +651,7 @@ impl LoopFacts {
                 }
             }
             if let Terminator::Call { callee, dest, .. } = &block.term {
-                quiet &= kinds.computes(callee);
+                quiet &= kinds.computes(callee) || kinds.appends(callee);
                 if let Some(d) = dest {
                     quiet &= !writes_memory(d) && !elements::is_element_store(elem, d);
                     note_def(&mut defs, d, None, (bi, block.stmts.len()));
@@ -521,7 +659,7 @@ impl LoopFacts {
             }
         }
         // Only a loop that writes nothing but elements is worth the walk.
-        let counted = quiet && counters::counted(aggs, func, lp);
+        let counted = quiet && counters::counted(aggs, func, usage, lp);
         LoopFacts {
             quiet,
             counted,
@@ -650,129 +788,11 @@ impl Cx<'_> {
     }
 }
 
-/// Read `places` (with locals `locals`) in front of loop `lp`: every edge into its head from
-/// outside goes to the reads first. Each place's pointers are tested for null, the root first;
-/// a read not made leaves its local 0 (the loop does not read it then).
-fn read_in_front(func: &mut Function, lp: &Loop, places: &[Place], locals: &[Local]) {
-    // Every read place and pointer prefix: (place, local). Prefixes of the places that end
-    // before a `Deref` are pointers, read like the places.
-    let mut reads: Vec<(Place, Local)> =
-        places.iter().cloned().zip(locals.iter().copied()).collect();
-    for p in places {
-        for (k, proj) in p.proj.iter().enumerate().skip(1) {
-            if !matches!(proj, Proj::Deref(_)) {
-                continue;
-            }
-            let prefix = Place {
-                local: p.local,
-                proj: p.proj[..k].to_vec(),
-            };
-            if !reads.iter().any(|(q, _)| *q == prefix) {
-                let l = Local(func.locals.len() as u32);
-                func.locals.push(LocalDecl::new(Ty::Ptr, None));
-                reads.push((prefix, l));
-            }
-        }
-    }
-    // The pointers followed, shortest first: (place of the pointer, local holding it).
-    let mut pointers: Vec<(Place, Local)> = vec![];
-    for (p, _) in &reads {
-        let k = last_deref(p);
-        let ptr = Place {
-            local: p.local,
-            proj: p.proj[..k].to_vec(),
-        };
-        if !pointers.iter().any(|(q, _)| *q == ptr) {
-            let l = if ptr.proj.is_empty() {
-                ptr.local
-            } else {
-                reads
-                    .iter()
-                    .find(|(q, _)| *q == ptr)
-                    .expect("ICE: pointer prefix is read")
-                    .1
-            };
-            pointers.push((ptr, l));
-        }
-    }
-    pointers.sort_by_key(|(p, _)| p.proj.len());
-    let head = BlockId(lp.head as u32);
-    // Build back to front: the last test continues into the head.
-    let mut next = head;
-    for (ptr, ptr_local) in pointers.iter().rev() {
-        let mut stmts = vec![];
-        for (p, l) in &reads {
-            let k = last_deref(p);
-            if p.proj[..k] == ptr.proj[..] && p.local == ptr.local {
-                let from = Place {
-                    local: *ptr_local,
-                    proj: p.proj[k..].to_vec(),
-                };
-                stmts.push(Stmt::Assign(
-                    Place::local(*l),
-                    Rvalue::Use(Operand::Copy(from)),
-                ));
-            }
-        }
-        let read = add_block(func, stmts, Terminator::Goto(next));
-        let nonnull = Local(func.locals.len() as u32);
-        func.locals.push(LocalDecl::new(Ty::Bool, None));
-        let test = Stmt::Assign(
-            Place::local(nonnull),
-            Rvalue::Binary(
-                BinOp::Ne,
-                Operand::Copy(Place::local(*ptr_local)),
-                Operand::Const(Const::Int(0), Ty::Ptr),
-            ),
-        );
-        next = add_block(
-            func,
-            vec![test],
-            Terminator::Branch {
-                cond: Operand::Copy(Place::local(nonnull)),
-                then: read,
-                els: next,
-            },
-        );
-    }
-    // Every local starts at 0, for the paths that skip its read.
-    let zeros: Vec<Stmt> = reads
-        .iter()
-        .map(|(_, l)| {
-            let ty = func.locals[l.0 as usize].ty;
-            Stmt::Assign(Place::local(*l), Rvalue::Use(Operand::Const(zero(ty), ty)))
-        })
-        .collect();
-    let first = add_block(func, zeros, Terminator::Goto(next));
-    // The blocks added in front of loops come after `lp.body`'s; none of them jumps to its head.
-    for bi in 0..lp.body.len() {
-        if lp.body[bi] {
-            continue;
-        }
-        successors_mut(&mut func.blocks[bi].term, &mut |t| {
-            if *t == head {
-                *t = first;
-            }
-        });
-    }
-}
+mod front;
+use front::{read_in_front, reread_after};
 
-/// Index of the last `Deref` in `p`'s projections (every hoisted place has one).
-fn last_deref(p: &Place) -> usize {
-    p.proj
-        .iter()
-        .rposition(|x| matches!(x, Proj::Deref(_)))
-        .expect("ICE: hoisted read goes through a pointer")
-}
-
-fn zero(ty: Ty) -> Const {
-    match ty {
-        Ty::F32 | Ty::F64 => Const::Float(0.0),
-        Ty::Bool => Const::Bool(false),
-        _ => Const::Int(0),
-    }
-}
-
+#[cfg(test)]
+mod append_tests;
 mod counters;
 #[cfg(test)]
 mod tests;

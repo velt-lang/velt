@@ -1,0 +1,41 @@
+// check: no leaks
+// Reflection over an object whose constructor let `this` escape before assigning a field
+// (#4082): `Object.keys`, `values`, `entries`, a spread into `any` and `JSON.stringify` of it read
+// the unset field as `undefined`, as Node does. Node's output: the TypeScript twin is
+// ctor_unset_reflect.mjs.
+class Box {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+
+function probe(a: A): void {
+  const x: any = a;
+  console.log(Object.keys(x).join(","));
+  console.log(Object.values(x).length);
+  console.log(Object.entries(x).length);
+  const s: any = { ...x };
+  console.log(Object.keys(s).join(","));
+  console.log(JSON.stringify(x));
+  const eq = a === a;
+  console.log(eq);
+}
+
+class A {
+  n: number;
+  box: Box;
+  constructor(set: boolean) {
+    this.n = 3;
+    if (set) {
+      this.box = new Box(2);
+    }
+    probe(this);
+    this.box = new Box(1);
+  }
+}
+
+new A(true);
+new A(false);
+console.log("end");

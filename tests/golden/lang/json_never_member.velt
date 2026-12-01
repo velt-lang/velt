@@ -1,0 +1,57 @@
+// `JSON.stringify` of an object with a `never` member (#3121) leaves the member out, as it
+// leaves out an `undefined` and as `console.log` does: the member holds no value to write
+// (a cast from `any` keeps none). Also held as `any` again, where reflecting the object
+// stopped the compiler (ICE: its entries listed the member). Node writes what its object holds
+// there; the Node twin (json_never_member.mjs) gives its objects no value in the member, which
+// it then leaves out too.
+interface W {
+  tag: string;
+  n: never;
+  m?: never;
+}
+
+interface Box<T> {
+  tag: string;
+  v: T;
+}
+
+interface Outer {
+  w: W;
+  k: number;
+}
+
+const raw: any = { tag: "t", n: undefined };
+const w = raw as W;
+console.log(JSON.stringify(w));
+console.log(JSON.stringify([w, w]));
+console.log(JSON.stringify(w, null, 2));
+const o = { w: raw, k: 2 } as any as Outer;
+console.log(JSON.stringify(o));
+const rawBox: any = { tag: "b", v: undefined };
+console.log(JSON.stringify(rawBox as Box<never>));
+const held: any = w;
+console.log(JSON.stringify(held), JSON.stringify([held]));
+console.log(JSON.stringify({ ...w }));
+
+// A member of type `null` is no `never`: it holds `null`, and JSON writes it.
+interface Z {
+  tag: string;
+  v: null;
+  n: never;
+  m?: never;
+}
+const rawZ: any = { tag: "z", v: null, n: undefined };
+const z = rawZ as Z;
+const heldZ: any = z;
+console.log(JSON.stringify(z), JSON.stringify(heldZ));
+
+// An optional `null` member: written when set, left out when absent, as on main.
+interface Y {
+  tag: string;
+  a?: null;
+}
+const ySet: Y = { tag: "s", a: null };
+const yLeft: Y = { tag: "l" };
+const yCast = ({ tag: "v", a: null } as any) as Y;
+const yHeld: any = ySet;
+console.log(JSON.stringify(ySet), JSON.stringify(yLeft), JSON.stringify(yCast), JSON.stringify(yHeld));
