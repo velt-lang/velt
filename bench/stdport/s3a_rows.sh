@@ -1,7 +1,8 @@
 #!/bin/bash
 # Cachegrind rows of #2196 K S3a (a boolean's text, `Array<string>.join` and the copy of a
 # borrowed string in Velt): base and head each with its own release compiler, std and release
-# runtime, `VELT_THREADS=1`, a fresh `VELT_HOME` per side and configuration.
+# runtime, `VELT_THREADS=1`, a fresh `VELT_HOME` and build cache per side and configuration (the
+# cache is otherwise the one next to the compiler's target directory).
 #
 # usage: bench/stdport/s3a_rows.sh <base-tree> <base-target> <head-tree> <head-target> <work>
 # Each target holds `release/velt` and `release/libvelt_rt.a` built from its tree
@@ -9,6 +10,7 @@
 # `<row> base=<Ir> head=<Ir> change=<%>`, after checking that both sides print the same output.
 set -eu
 btree=$1 btarget=$2 htree=$3 htarget=$4 work=$5
+rm -rf "$work"
 mkdir -p "$work"
 
 ir() { # <command...>: the instructions it executes (cachegrind `I refs`)
@@ -24,7 +26,7 @@ velt() { # <side> <home> <args...>
   local s=$1 home=$2
   shift 2
   read -r tree target <<<"$(side "$s")"
-  VELT_HOME="$home" VELT_STD="$tree/std" VELT_RT_LIB="$target/release/libvelt_rt.a" \
+  VELT_HOME="$home" VELT_BUILD_CACHE="$home/build-cache" VELT_STD="$tree/std" VELT_RT_LIB="$target/release/libvelt_rt.a" \
     "$target/release/velt" "$@"
 }
 
@@ -84,9 +86,9 @@ compile_rows() {
       read -r tree target <<<"$(side "$s")"
       args=("$hello")
       [ "$cmd" = build ] && args+=(-o "$work/hello-$s")
-      cold[i]=$(VELT_HOME="$home" VELT_STD="$tree/std" VELT_RT_LIB="$target/release/libvelt_rt.a" \
+      cold[i]=$(VELT_HOME="$home" VELT_BUILD_CACHE="$home/build-cache" VELT_STD="$tree/std" VELT_RT_LIB="$target/release/libvelt_rt.a" \
         ir "$target/release/velt" "$cmd" "${args[@]}")
-      warm[i]=$(VELT_HOME="$home" VELT_STD="$tree/std" VELT_RT_LIB="$target/release/libvelt_rt.a" \
+      warm[i]=$(VELT_HOME="$home" VELT_BUILD_CACHE="$home/build-cache" VELT_STD="$tree/std" VELT_RT_LIB="$target/release/libvelt_rt.a" \
         ir "$target/release/velt" "$cmd" "${args[@]}")
       i=$((i + 1))
     done
