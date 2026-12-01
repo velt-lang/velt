@@ -1,0 +1,59 @@
+// check: no leaks
+// velt/process's environment and working directory where there is no child process to ask, so
+// the same on WebAssembly (WASI: wasi-libc's `getenv`/`setenv`/`unsetenv`, `environ`, `getcwd`
+// and `chdir`) as natively: a variable set (with "=" and a non-ASCII letter in its value), read
+// back, listed by `envAll()`, overwritten, set to "" and removed; `envAll()` as a snapshot; the
+// working directory into a new directory and back (relative paths, one with "..", "." and a
+// trailing "/", and an absolute one); and `chdir`'s error, whose message is Node's (`ENOENT: no
+// such file or directory, chdir '<from>' -> '<to>'`). (Node: the same with `process.env.NAME = value`, `delete process.env.NAME`,
+// `process.env` for `envAll()`, `process.cwd()` and `process.chdir()`.)
+import { chdir, cwd, envAll, removeEnv, setEnv } from "velt/process";
+import { mkdirSync, removeSync } from "velt/fs";
+
+function ours(env: Record<string, string>): string[] {
+  return Object.keys(env).filter((k: string) => k.startsWith("VELT_PORTABLE_"));
+}
+
+function main() {
+  console.log(process.env.VELT_PORTABLE_A ?? "unset");
+  setEnv("VELT_PORTABLE_A", "värde=1");
+  setEnv("VELT_PORTABLE_B", "two words");
+  console.log(process.env.VELT_PORTABLE_A, process.env.VELT_PORTABLE_B);
+  const before = envAll();
+  console.log(ours(before), before["VELT_PORTABLE_A"]);
+  setEnv("VELT_PORTABLE_A", "second");
+  setEnv("VELT_PORTABLE_C", "");
+  console.log(process.env.VELT_PORTABLE_A, process.env.VELT_PORTABLE_C === "");
+  console.log(envAll()["VELT_PORTABLE_C"] === "", ours(before));
+  removeEnv("VELT_PORTABLE_A");
+  removeEnv("VELT_PORTABLE_NEVER_SET");
+  console.log(process.env.VELT_PORTABLE_A ?? "unset", ours(envAll()));
+  removeEnv("VELT_PORTABLE_B");
+  removeEnv("VELT_PORTABLE_C");
+  console.log(ours(envAll()));
+
+  const start = cwd();
+  const name = `velt-cwd-portable-${Date.now()}`;
+  mkdirSync(name);
+  chdir(name);
+  const inside = cwd();
+  console.log(inside !== start, inside.endsWith(name));
+  chdir("..");
+  console.log(cwd() === start);
+  chdir(`${name}/../${name}/./`);
+  console.log(cwd() === inside);
+  chdir(inside);
+  console.log(cwd() === inside);
+  chdir(start);
+  removeSync(name, { recursive: true });
+  try {
+    chdir(name);
+    console.log("no error");
+  } catch (e) {
+    const message = (e as Error).message;
+    console.log((e as any).code);
+    console.log(message.startsWith(`ENOENT: no such file or directory, chdir '${start}' -> `));
+    console.log(message.endsWith(` -> '${name}'`));
+  }
+  console.log(cwd() === start);
+}

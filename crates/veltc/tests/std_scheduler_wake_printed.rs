@@ -58,7 +58,7 @@ fn runs_in_order(program: &str, wakes: usize, threads: &str) {
     }
     runtime_support::build_native_runtime(manifest());
     let dir = test_dir::TestDir::new();
-    let src = program.replace("$WAKES", &wakes.to_string());
+    let src = format!("{program}{UNTIL}").replace("$WAKES", &wakes.to_string());
     let woken: Vec<String> = (0..wakes).map(|i| format!("woke {i}")).collect();
     // Built (and run once); the checked runs below.
     let env = [("VELT_RESCUE", "1"), ("VELT_RT_DEBUG_ALLOC", "1")];
@@ -97,6 +97,21 @@ fn runs_in_order(program: &str, wakes: usize, threads: &str) {
     }
 }
 
+/// The programs' spins: bounded, so a rescue that moves nothing fails the test with a line saying
+/// what it waited for, where it would hang.
+const UNTIL: &str = r#"
+function until(what: string, ready: () => bool): void {
+  // timing: a 10 s bound on what takes milliseconds; it only ends the broken case.
+  const end = Date.now() + 10000;
+  while (!ready()) {
+    if (Date.now() > end) {
+      console.log(`gave up waiting for ${what}`);
+      process.exit(1);
+    }
+  }
+}
+"#;
+
 const WOKEN: &str = r#"const RUNS_AWAY = new Atomic<i64>(0);
 const MOVED = new Atomic<i64>(0);
 
@@ -126,13 +141,13 @@ async function main() {
     tasks.push(spawn(filler()));
   }
   // A filler runs on another worker: this worker is shared now, and this poll still runs.
-  while (RUNS_AWAY.load() === 0) {}
+  until("a filler on another worker", () => RUNS_AWAY.load() !== 0);
   console.log("main line");
   for (const r of resolves) {
     r();
   }
   // Only a rescue, or another worker, runs a woken task while this poll spins.
-  while (MOVED.load() === 0) {}
+  until("a woken task on another worker", () => MOVED.load() !== 0);
   for (const t of tasks) {
     await t;
   }
@@ -170,7 +185,7 @@ async function waker(made: Channel<() => void>): Promise<void> {
     r();
   }
   // Only a rescue, or another worker, runs a woken task while this poll spins.
-  while (MOVED.load() === 0) {}
+  until("a woken task on another worker", () => MOVED.load() !== 0);
   DONE.store(1);
 }
 
@@ -183,7 +198,7 @@ async function main() {
   await yieldNow();
   console.log("main start");
   tasks.push(spawn(waker(made)));
-  while (DONE.load() === 0) {}
+  until("the waker's end", () => DONE.load() !== 0);
   for (const t of tasks) {
     await t;
   }

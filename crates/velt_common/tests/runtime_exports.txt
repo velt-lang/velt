@@ -92,10 +92,6 @@ velt_rt_wasm velt_rt_cell_new
 velt_rt_wasm velt_rt_cell_use
 velt_rt_wasm velt_rt_clear_throw_loc
 velt_rt_wasm velt_rt_current_worker
-velt_rt_wasm velt_rt_env_all
-velt_rt_wasm velt_rt_env_get
-velt_rt_wasm velt_rt_env_remove
-velt_rt_wasm velt_rt_env_set
 velt_rt_wasm velt_rt_exit
 velt_rt_wasm velt_rt_flush
 velt_rt_wasm velt_rt_free_after_reads
@@ -149,8 +145,6 @@ velt_rt_wasm velt_rt_lk_leave_to
 velt_rt_wasm velt_rt_lk_mode
 velt_rt_wasm velt_rt_lk_share_made
 velt_rt_wasm velt_rt_lk_write
-velt_rt_wasm velt_rt_memory_heap
-velt_rt_wasm velt_rt_memory_rss
 velt_rt_wasm velt_rt_microtask
 velt_rt_wasm velt_rt_module_block
 velt_rt_wasm velt_rt_module_ready
@@ -160,8 +154,6 @@ velt_rt_wasm velt_rt_mutex_lock
 velt_rt_wasm velt_rt_mutex_lock_checked
 velt_rt_wasm velt_rt_mutex_unlock
 velt_rt_wasm velt_rt_panic
-velt_rt_wasm velt_rt_process_chdir
-velt_rt_wasm velt_rt_process_cwd
 velt_rt_wasm velt_rt_race
 velt_rt_wasm velt_rt_race_ok
 velt_rt_wasm velt_rt_rwlock_init
