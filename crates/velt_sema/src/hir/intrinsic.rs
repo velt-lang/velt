@@ -255,6 +255,8 @@ pub enum Intrinsic {
     /// value (a class instance, a `Map`, a function), read in a method a constructor calls before
     /// it assigns the field (`ctor_reads.rs`). The field is not read.
     FieldUnset,
+    /// std only (#4226): `FieldUnset` of a field in `Program::unset_fields`, else `false`.
+    FieldLeftUnset,
     /// `f.length` of a function value: an `f64`, looked up by its code (`hir::Program::fn_shapes`,
     /// hir_encodings.md "Function values"). Additive.
     FnLength,
