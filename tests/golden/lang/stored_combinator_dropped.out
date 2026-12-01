@@ -31,13 +31,13 @@ any rejected
   freed any.b
   caught true
 all in a field
-  caught true
   freed fall.a
   freed fall.b
+  caught true
 race in a field
   freed frace.b
-  caught true
   freed frace.a
+  caught true
   freed w.a
   freed w.b
   freed v.a

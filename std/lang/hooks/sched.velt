@@ -57,6 +57,7 @@ export { schedSpawn, schedSpawnFut } from "./sched_spawn";
 export { schedYield, schedYieldFut } from "./sched_yield";
 import * as mk from "./sched_make";
 import * as wk from "./sched_wake";
+import * as rp from "./sched_node_report";
 
 /** The executor, started on first use (by the worker: `main`'s thread). */
 @inline("always")
@@ -430,6 +431,14 @@ export function schedUncaughtNow(): void {
 /** The exit after an uncaught error's report: `velt_rt_exit(code)` (sched_exit.velt). */
 export function schedExit(code: i32): never {
   ex.exitUncaught(code);
+}
+
+/**
+ * Asked by an unclaimed rejection's glue before it reports: whether the promise being dropped was
+ * handled after all, so it goes quietly (sched_node_report.velt `QUIET`, #4247).
+ */
+export function schedQuiet(): bool {
+  return rp.QUIET.get();
 }
 
 /** `velt_rt_tla_at`: the top-level `await` at `site` suspends. */

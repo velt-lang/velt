@@ -20,6 +20,13 @@ import * as tr from "./sched_node_transfer";
  * debug runtime's counters on, the exit gives that reference back (sched_exit.velt `giveBack`).
  */
 export const REPORTING = new ThreadLocal<u64>(0);
+/**
+ * While a handled node's result glue runs on this thread (`dropNow`): the glue's `schedQuiet`
+ * answers yes, and a rejection is dropped without its report. A node gets `HANDLED` without the
+ * quiet glue when its owner dropped it while awaiting it (sched_node_drop.velt `dropStarted`,
+ * #4247). Saved and restored around the call, so a drop inside the glue keeps its own answer.
+ */
+export const QUIET = new ThreadLocal<bool>(false);
 
 /**
  * Drops node `n`'s result, which nobody claims. A promise that can reject is reported (by its
@@ -134,6 +141,9 @@ function dropNow(n: usize, thrown: usize): void {
       loc.restore(thrown);
     }
     const rejecting = (fl & nd.REJECTING) !== 0;
+    if (rejecting && (fl & HANDLED) !== 0) {
+      return dropQuiet(n, rdrop, moved ? own : 0, moved);
+    }
     if (rejecting) {
       REPORTING.set(n as u64);
     }
@@ -147,6 +157,21 @@ function dropNow(n: usize, thrown: usize): void {
     if (moved) {
       loc.restore(own);
     }
+  }
+}
+
+/** `dropNow` of handled node `n`'s rejection: its glue `rdrop` asked to drop it quietly. */
+@noInline
+function dropQuiet(n: usize, rdrop: usize, own: usize, moved: bool): void {
+  const was = QUIET.get();
+  QUIET.set(true);
+  // SAFETY: the slot holds the finished result, `rdrop` its drop glue.
+  unsafe {
+    stateDrop(rdrop, n + nd.N_HEAD + 16);
+  }
+  QUIET.set(was);
+  if (moved) {
+    loc.restore(own);
   }
 }
 
