@@ -1,0 +1,87 @@
+// check: no leaks
+// requires: unix
+// A `Promise.all` join over an array the program holds, whose children all settled before its
+// first poll, completes at that poll and waits for Node's reaction step. Dropped there (a sibling
+// in an outer join panics), it drops the results it still holds (#4229): each child's value, the
+// rejection in its slot 0, or, for promises that can reject but all fulfilled, each value once.
+// Awaited to the end, the results are the awaiter's and are dropped once. (The drops are the
+// cleanup pads', which exist where panics unwind as Itanium exceptions: Linux and macOS.)
+import { catchPanic, PanicError } from "velt/task";
+
+class Failed extends Error {}
+
+class Held {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+  [Symbol.dispose]() {
+    console.log("  freed " + this.name);
+  }
+}
+
+async function ok(v: string): Promise<Held> {
+  return new Held(v);
+}
+
+async function maybe(v: string, fail: boolean): Promise<Held> throws Failed {
+  if (fail) {
+    throw new Failed("no " + v);
+  }
+  return new Held(v);
+}
+
+async function fulfilled(tag: string): Promise<number> {
+  const ps: Promise<Held>[] = [ok(tag + ".a"), ok(tag + ".b")];
+  const r = await Promise.all(ps);
+  return r.length;
+}
+
+async function rejected(tag: string, fail: boolean): Promise<number> {
+  const ps: Promise<Held, Failed>[] = [maybe(tag + ".a", false), maybe(tag + ".b", fail)];
+  try {
+    const r = await Promise.all(ps);
+    return r.length;
+  } catch (e) {
+    console.log("  rejected", (e as Error).message);
+    return -1;
+  }
+}
+
+async function bad(n: number): Promise<number> {
+  for (let i = 0; i < n; i++) {
+    await yieldNow();
+  }
+  panic("sibling panicked");
+}
+
+async function attempt(what: string, run: () => Promise<number>): Promise<void> {
+  console.log(what);
+  try {
+    console.log("  result", await catchPanic(run));
+  } catch (e) {
+    console.log("  caught", e instanceof PanicError);
+  }
+  for (let i = 0; i < 12; i++) {
+    await yieldNow();
+  }
+}
+
+async function main(): Promise<void> {
+  await attempt("fulfilled, dropped in its step", async () => {
+    const rs = await Promise.all([fulfilled("f"), bad(0)]);
+    return rs[0] + rs[1];
+  });
+  await attempt("rejected, dropped in its step", async () => {
+    const rs = await Promise.all([rejected("r", true), bad(0)]);
+    return rs[0] + rs[1];
+  });
+  await attempt("can reject but fulfilled, dropped in its step", async () => {
+    const rs = await Promise.all([rejected("c", false), bad(0)]);
+    return rs[0] + rs[1];
+  });
+  await attempt("fulfilled, awaited", () => fulfilled("g"));
+  await attempt("rejected, awaited", () => rejected("s", true));
+}
+
+main();
