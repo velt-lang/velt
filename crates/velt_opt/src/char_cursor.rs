@@ -33,9 +33,10 @@
 //!   and stores nothing to a string's words or of a string through a pointer.
 //!
 //! A loop that fails these keeps the plain call. The call of `charCodeAtWide` is there to be
-//! found because the function is `@noInline`; once this pass has run, the backend may inline it,
-//! and must inline `charCodeAtFrom` ([`Inline::Always`]), so a loop's step is a few compares and
-//! a byte load in place. Where the object holds the translation, both are calls of it.
+//! found because the function is `@noInline`, and it stays so: a release build serves it from
+//! std's object like every function std marks so. Once this pass has run, the backend must inline
+//! `charCodeAtFrom` ([`Inline::Always`]), so a loop's step is a few compares and a byte load in
+//! place. Where the object holds the translation, both are calls of it.
 
 use velt_vir::math::{CHAR_CODE_AT_ENTRY, CHAR_CODE_AT_FROM_ENTRY};
 use velt_vir::vir::{
@@ -108,7 +109,9 @@ pub(crate) struct Cursor {
 impl Cursor {
     /// `charCodeAtWide` and `charCodeAtFrom` in `program`, if it calls the first. Where the program
     /// calls the object's entry point, the object has the other one too: it is declared here.
-    /// From now on the backend may inline the Velt functions, and must inline `charCodeAtFrom`.
+    /// From now on the backend must inline `charCodeAtFrom`. `charCodeAtWide` stays `@noInline`:
+    /// a release build serves the functions std marks so from its objects, and the program's VIR
+    /// says which those are (`veltc` `std_cache`).
     pub(crate) fn find(program: &mut Program) -> Option<Cursor> {
         let func = |name: &str| {
             let name = velt_vir::mangle::mangle(name);
@@ -123,7 +126,6 @@ impl Cursor {
         };
         let mut pairs = vec![];
         if let (Some(wide), Some(from)) = (func(WIDE), func(FROM)) {
-            program.funcs[wide.0 as usize].inline = Inline::Default;
             program.funcs[from.0 as usize].inline = Inline::Always;
             pairs.push((Target::Func(wide), Target::Func(from)));
         }
@@ -145,7 +147,8 @@ impl Cursor {
         if pairs.is_empty() {
             return None;
         }
-        // The calls a loop's string may be handed to: both are `@noInline` until this pass.
+        // The calls a loop's string may be handed to (`charCodeAtFrom` is `@noInline` until this
+        // pass).
         let names = [WIDE, FROM].map(velt_vir::mangle::mangle);
         let translation = (program.funcs.iter())
             .map(|f| names.contains(&f.symbol))

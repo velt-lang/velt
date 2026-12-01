@@ -515,7 +515,7 @@ fn a_borrowed_string_s_loop_calls_no_velt_function_but_the_translation() {
 }
 
 #[test]
-fn the_backend_inlines_char_code_at_from_once_the_pass_has_run() {
+fn the_backend_inlines_char_code_at_from_once_the_pass_has_run_and_wide_stays_out_of_line() {
     let mut p = program(Extra::Nothing, Form::Func);
     let at = |p: &Program, name: &str| {
         let name = velt_vir::mangle::mangle(name);
@@ -525,7 +525,9 @@ fn the_backend_inlines_char_code_at_from_once_the_pass_has_run() {
     assert_eq!(p.funcs[w].inline, Inline::Never);
     assert_eq!(p.funcs[f].inline, Inline::Never);
     Cursor::find(&mut p).unwrap();
-    assert_eq!(p.funcs[w].inline, Inline::Default);
+    // A release build serves `charCodeAtWide` from std's object, as it does every function std
+    // marks `@noInline`: the program's VIR must keep saying so.
+    assert_eq!(p.funcs[w].inline, Inline::Never);
     assert_eq!(p.funcs[f].inline, Inline::Always);
 }
 
