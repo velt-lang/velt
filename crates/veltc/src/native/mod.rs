@@ -50,6 +50,11 @@ pub fn check_declares(
             continue;
         }
         if let Some(c) = &f.c {
+            let name = velt_vir::c_abi::base_name(&f.symbol);
+            if velt_vir::compiler_symbol(name) && !std_files.contains(&f.span.file) {
+                diags.push(compiler_symbol(f, name));
+                continue;
+            }
             c_decls::check(f, c, sm, graph, std_files, target, &mut checked, diags);
             continue;
         }
@@ -81,6 +86,20 @@ fn not_c(f: &hir::ExternFnDef) -> Diagnostic {
     .with_note(
         "to call C code, declare the function with `declare c(\"<library>\")` and list the \
          library in `native.c` of package.velt, or use the standard library's API",
+    )
+}
+
+/// The error for a `declare c` function, outside the standard library, named as one of the
+/// compiler's own externs (`velt_vir::compiler_symbol`).
+fn compiler_symbol(f: &hir::ExternFnDef, name: &str) -> Diagnostic {
+    Diagnostic::error(
+        format!("C function `{name}` has a name the compiler reserves"),
+        f.span,
+    )
+    .with_note(
+        "names starting with `velt_simd_`, `velt_arch_`, `velt_atomic_`, `velt_field_`, \
+         `velt_tls_`, `velt_math_`, `velt_wasm_` or `velt_eh_` are the compiler's own operations: \
+         give the C function another name",
     )
 }
 
