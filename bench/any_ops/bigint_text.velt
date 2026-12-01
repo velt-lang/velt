@@ -1,0 +1,10 @@
+// A bigint held as `any` compared with strings, each read as Node reads it (#4233).
+const v: any = BigInt("123456789012345678901");
+const texts: any[] = ["123456789012345678902", "0x6b14e9f812f366c35", " 12 ", "1e3"];
+let n = 0;
+for (let i = 0; i < 20000; i++) {
+  if (v < texts[i % 4]) {
+    n++;
+  }
+}
+console.log(n);

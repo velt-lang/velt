@@ -91,3 +91,6 @@ for (let i = 0; i < 300; i++) {
   tops.add(huge + (BigInt(i) << BigInt(120)));
 }
 console.log(tops.size, tops.has(BigInt(299) << BigInt(56)), tops.has(huge + (BigInt(300) << BigInt(120))));
+// `Number` of an object whose `ToPrimitive` is a bigint converts that.
+const held = { valueOf: () => BigInt(7) };
+console.log(Number(held), Number(held) + 1);

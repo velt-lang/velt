@@ -14,7 +14,7 @@ import { StringBuilder } from "velt/text/string_builder";
 import { appendJsonNumber, appendJsonString, appendJsonUint } from "velt/encoding/json/append";
 import { jsonWriteDepth, jsonWritersEnd } from "velt/encoding/json/deep";
 import { JsonValue } from "velt/prelude/json/json_value";
-import { anyIsPromise } from "velt/lang/intrinsics";
+import { anyIsPromise, stdUsed } from "velt/lang/intrinsics";
 import {
   beginVisit,
   callToJSON,
@@ -65,7 +65,7 @@ export function writeJsonAny(w: StringBuilder, v: any, key: string): void {
     w.append("null");
     return;
   }
-  if (typeof v === "bigint") {
+  if (stdUsed("anyBigint") && typeof v === "bigint") {
     bigintValue();
   }
   const t = typeOf(v);
