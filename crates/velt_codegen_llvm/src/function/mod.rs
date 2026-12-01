@@ -218,7 +218,7 @@ pub(crate) fn emit_function(
     };
     emitter.slots = lanes.slots;
     emitter.set_location(function.first_loc());
-    emitter.entry_block()?;
+    emitter.entry_block(&lanes.poison)?;
     for (bi, block) in function.blocks.iter().enumerate() {
         emitter.label(&format!("bb{bi}"));
         let mut runs = lanes.runs[bi].iter().peekable();
@@ -335,7 +335,7 @@ fn check_shape(function: &vir::Function) -> CodegenResult<()> {
 impl Emitter<'_> {
     /// A separate entry block holds the allocas and spills the params: VIR block 0 may be a
     /// loop header, and LLVM's entry block cannot have predecessors.
-    fn entry_block(&mut self) -> CodegenResult<()> {
+    fn entry_block(&mut self, poison: &[lanes::Run]) -> CodegenResult<()> {
         self.label("entry");
         let function = self.function;
         self.slot_allocas();
@@ -357,6 +357,7 @@ impl Emitter<'_> {
                 }
             }
         }
+        self.poison_stores(poison)?;
         for (i, &ty) in function.params.iter().enumerate() {
             if self.slots.of.get(i).copied().flatten().is_some() {
                 let lane = self.place(&vir::Place::local(vir::Local(i as u32)))?;

@@ -369,6 +369,72 @@ fn params_in_a_slot_are_stored_into_their_lanes() {
     }
 }
 
+/// A lane written alone makes LLVM promote its vector the slow way when that comes before any
+/// store of the whole: poison is stored in front (`first`).
+#[test]
+fn params_in_a_slot_are_stored_after_poison() {
+    let (on, off) = ir(&param_products([0, 1, 2, 3], [4, 5, 6, 7]));
+    let poison = "store <2 x double> poison, ptr %s";
+    // The operands' slots, two chunks each; not the products', which are written whole.
+    assert_eq!(on.matches(" poison, ptr %").count(), 4, "{on}");
+    assert!(on.find(poison) < on.find("store double %p0,"), "{on}");
+    assert!(!off.contains("poison"), "{off}");
+}
+
+#[test]
+fn a_slot_written_by_vectors_needs_no_poison() {
+    let p = program(|fb, b, a| lanewise(fb, b, a.vec3, 3, BinOp::Add));
+    let (on, _) = ir(&p);
+    assert!(on.contains("store <2 x double>"), "{on}");
+    assert!(!on.contains("poison, ptr"), "{on}");
+}
+
+/// `x` is a local struct whose first field is written by itself, then all of them, and which is
+/// added to another struct twice; with `taken`, its address is taken.
+fn added_twice(taken: bool) -> String {
+    let p = program(|fb, b, a| {
+        let x = fb.local(Agg(a.vec3));
+        let field = |k| Place {
+            local: x,
+            proj: vec![Proj::Field(k)],
+        };
+        if taken {
+            let q = fb.local(Ptr);
+            fb.assign(b, q, Rvalue::AddrOf(Place::local(x)));
+        }
+        let zero = Rvalue::Use(float(0.0, F64));
+        fb.push(b, Stmt::Assign(field(0), zero));
+        for k in 0..3 {
+            let copy = Rvalue::Use(copy_place(at(0, a.vec3, k)));
+            fb.push(b, Stmt::Assign(field(k), copy));
+        }
+        for _ in 0..2 {
+            let ts: Vec<Local> = (0..3).map(|_| fb.local(F64)).collect();
+            for (k, &t) in ts.iter().enumerate() {
+                let k = k as u32;
+                let y = copy_place(at(1, a.vec3, k));
+                fb.assign(b, t, bin(BinOp::Add, copy_place(field(k)), y));
+            }
+            let ops = ts.iter().map(|&t| copy_local(t)).collect();
+            fb.push(
+                b,
+                Stmt::Assign(whole(2, a.vec3), Rvalue::Aggregate(a.vec3, ops)),
+            );
+        }
+    });
+    ir(&p).0
+}
+
+/// Once per struct, however often its fields are read as a vector.
+#[test]
+fn a_struct_of_which_a_field_is_written_alone_is_stored_after_poison() {
+    let on = added_twice(false);
+    assert_eq!(on.matches("fadd <2 x double>").count(), 2, "{on}");
+    assert_eq!(on.matches("poison, ptr %").count(), 2, "{on}");
+    let on = added_twice(true);
+    assert!(!on.contains("poison, ptr %"), "{on}");
+}
+
 /// One local in two lanes of an operand (and not in all): it has one lane of a slot only.
 #[test]
 fn a_local_in_two_lanes_is_not_a_vector() {

@@ -23,6 +23,7 @@
 //! of an all-float aggregate (`p = Vec3 { _5, _6, _7 }`) become one vector store.
 
 mod emit;
+mod first;
 mod places;
 #[cfg(test)]
 mod tests;
@@ -100,6 +101,8 @@ pub(super) struct Run {
 pub(super) struct Lanes {
     pub slots: Slots,
     pub runs: Vec<Vec<Run>>,
+    /// Stores of poison at function entry (`first`).
+    pub poison: Vec<Run>,
 }
 
 /// No slots and no runs (lanes off): every local in its own alloca, as without this module.
@@ -110,6 +113,7 @@ pub(super) fn none(func: &Function) -> Lanes {
             list: Vec::new(),
         },
         runs: vec![Vec::new(); func.blocks.len()],
+        poison: Vec::new(),
     }
 }
 
@@ -152,6 +156,8 @@ pub(super) fn analyze(program: &Program, func: &Function) -> Lanes {
         a.loose = loose;
         a.sweep(&widths);
     }
+    let Analysis { covered, taken, .. } = a;
+    lanes.poison = first::stores(func, &lanes, &covered, &taken);
     for runs in &mut lanes.runs {
         runs.sort_by_key(|r| r.start);
     }
@@ -269,7 +275,7 @@ impl Analysis<'_> {
         }
         let first = self.shapes[b][i]?;
         for &w in widths {
-            if self.free(b, i, w) && self.same_shape(b, i..i + w, first) {
+            if self.same_shape(b, i + 1..i + w, first) && self.free(b, i, w) {
                 let idx: Vec<usize> = (i..i + w).collect();
                 let mut fresh = Vec::new();
                 if let Some((run, anchored)) = self.try_run(b, &idx, &mut fresh) {

@@ -151,6 +151,15 @@ impl Emitter<'_> {
         Ok(out)
     }
 
+    /// The stores of poison at function entry (`super::first`).
+    pub(in crate::function) fn poison_stores(&mut self, stores: &[Run]) -> CodegenResult<()> {
+        for s in stores {
+            let vals = vec!["poison".to_string(); self.chunks(s).len()];
+            self.store_vector(&s.dest, s, &vals)?;
+        }
+        Ok(())
+    }
+
     fn store_vector(&mut self, dest: &Vector, run: &Run, vals: &[String]) -> CodegenResult<()> {
         let t = scalar_type(run.ty);
         let (ptr, align, tag) = self.vector_address(dest, run.ty)?;
