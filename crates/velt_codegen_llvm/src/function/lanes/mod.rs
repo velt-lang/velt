@@ -129,7 +129,7 @@ pub(super) fn analyze(program: &Program, func: &Function) -> Lanes {
     if widths.is_empty() || !floats {
         return lanes;
     }
-    let shapes = (func.blocks.iter())
+    let shapes: Vec<Vec<_>> = (func.blocks.iter())
         .map(|b| {
             b.stmts
                 .iter()
@@ -137,10 +137,22 @@ pub(super) fn analyze(program: &Program, func: &Function) -> Lanes {
                 .collect()
         })
         .collect();
+    let alike: Vec<Vec<u32>> = shapes.iter().map(|s| alike(s, 1)).collect();
+    let least = widths.last().map_or(0, |&w| w as u32 - 1);
+    let starts = (func.blocks.iter().zip(&alike))
+        .map(|(b, alike)| {
+            (b.stmts.iter().zip(alike).enumerate())
+                .filter(|(_, (s, &n))| n >= least || literal(s))
+                .map(|(i, _)| i)
+                .collect()
+        })
+        .collect();
     let mut a = Analysis {
         aggs: &program.aggs,
         func,
         shapes,
+        alike,
+        starts,
         taken: address_taken(func),
         covered: (func.blocks.iter())
             .map(|b| vec![false; b.stmts.len()])
@@ -182,6 +194,10 @@ struct Analysis<'a> {
     func: &'a Function,
     /// Per block and statement: the operation and float type it does as one lane ([`shape`]).
     shapes: Vec<Vec<Option<(LaneOp, Ty)>>>,
+    /// Per block and statement: how many statements from it on have the shape of the next one.
+    alike: Vec<Vec<u32>>,
+    /// Per block: the statements a run may start at, by the shapes after them.
+    starts: Vec<Vec<usize>>,
     taken: Vec<bool>,
     covered: Vec<Vec<bool>>,
     lanes: &'a mut Lanes,
@@ -196,6 +212,23 @@ fn shape(aggs: &[AggLayout], func: &Function, s: &Stmt) -> Option<(LaneOp, Ty)> 
     let (dest, op, _) = lane(s)?;
     let ty = place_ty(aggs, func, dest)?;
     matches!(ty, Ty::F64 | Ty::F32).then_some((op, ty))
+}
+
+/// Per statement of `shapes` (a block's): how many from it on have the shape of the one `k`
+/// further on.
+fn alike(shapes: &[Option<(LaneOp, Ty)>], k: usize) -> Vec<u32> {
+    let mut out = vec![0; shapes.len()];
+    for i in (0..shapes.len().saturating_sub(k)).rev() {
+        if shapes[i].is_some() && shapes[i] == shapes[i + k] {
+            out[i] = out[i + 1] + 1;
+        }
+    }
+    out
+}
+
+/// Whether `s` is a struct literal.
+fn literal(s: &Stmt) -> bool {
+    matches!(s, Stmt::Assign(_, Rvalue::Aggregate(..)))
 }
 
 /// Statement `s` as one lane.
@@ -220,18 +253,18 @@ fn lane(s: &Stmt) -> Option<Lane<'_>> {
 
 impl Analysis<'_> {
     fn sweep(&mut self, widths: &[usize]) {
-        let func = self.func;
         for _ in 0..4 {
             let mut found = false;
-            for b in 0..func.blocks.len() {
-                let mut i = 0;
-                while i < func.blocks[b].stmts.len() {
-                    match self.run_at(b, i, widths) {
-                        Some(len) => {
-                            found = true;
-                            i += len;
-                        }
-                        None => i += 1,
+            for b in 0..self.starts.len() {
+                let mut next = 0;
+                for n in 0..self.starts[b].len() {
+                    let i = self.starts[b][n];
+                    if i < next {
+                        continue;
+                    }
+                    if let Some(len) = self.run_at(b, i, widths) {
+                        found = true;
+                        next = i + len;
                     }
                 }
             }
@@ -248,17 +281,6 @@ impl Analysis<'_> {
         }
     }
 
-    /// Whether statements `idx` of block `b` all have shape `shape`.
-    fn same_shape(
-        &self,
-        b: usize,
-        mut idx: impl Iterator<Item = usize>,
-        shape: (LaneOp, Ty),
-    ) -> bool {
-        let shapes = &self.shapes[b];
-        idx.all(|s| shapes.get(s) == Some(&Some(shape)))
-    }
-
     /// Whether statements `i .. i + n` of block `b` exist and are in no run yet.
     fn free(&self, b: usize, i: usize, n: usize) -> bool {
         let covered = &self.covered[b];
@@ -273,9 +295,9 @@ impl Analysis<'_> {
         if let Some(found) = self.aggregate(b, i) {
             return Some(self.commit(b, found));
         }
-        let first = self.shapes[b][i]?;
+        self.shapes[b][i]?;
         for &w in widths {
-            if self.same_shape(b, i + 1..i + w, first) && self.free(b, i, w) {
+            if self.alike[b][i] as usize >= w - 1 && self.free(b, i, w) {
                 let idx: Vec<usize> = (i..i + w).collect();
                 let mut fresh = Vec::new();
                 if let Some((run, anchored)) = self.try_run(b, &idx, &mut fresh) {
