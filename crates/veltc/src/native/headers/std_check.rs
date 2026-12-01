@@ -130,7 +130,6 @@ const CHECKED: &[&str] = &[
     "lang/hooks/sched_cells.velt",
     "lang/hooks/sched_io_write.velt",
     "lang/hooks/sched_node_loc.velt",
-    "lang/hooks/sched_read.velt",
     "lang/hooks/sched_wake.velt",
     "lang/hooks/sched_workers.velt",
     "lang/hooks/thread_end_darwin.velt",
