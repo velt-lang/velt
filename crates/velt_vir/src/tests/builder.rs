@@ -177,7 +177,7 @@ impl PB {
     /// `str_compare`), which a hand-built program has no std for: each forwards to an extern the
     /// interpreter compares or hashes the bytes with (`velt_test_str_eq`, `velt_test_str_hash`,
     /// `velt_test_str_cmp`). Tests of the hooks
-    /// themselves load the real std (std/lang/hooks/str_key.test.velt).
+    /// themselves load the real std (std/lang/hooks/str_key.test.velt, str_order.test.velt).
     fn str_key_hooks(&mut self) {
         let t = self.t;
         let u64 = self.types.intern(TyKind::Int(IntTy::U64));
@@ -293,6 +293,7 @@ impl PB {
             velt_common::std_hooks::hook_index::inspect_more,
             velt_common::std_hooks::hook_index::inspect_save,
             velt_common::std_hooks::hook_index::inspect_restore,
+            velt_common::std_hooks::hook_index::str_compare,
         ] {
             hooks_demanded.insert(i);
         }

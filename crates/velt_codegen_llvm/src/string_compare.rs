@@ -25,6 +25,11 @@ fn compare_symbol() -> &'static str {
     SYMBOL.get_or_init(|| velt_vir::mangle::mangle(velt_vir::math::STR_COMPARE))
 }
 
+/// Is `symbol` std's `strCompare`, or its entry point in the prebuilt object of its module?
+fn is_compare(symbol: &str) -> bool {
+    symbol == velt_vir::math::STR_COMPARE_ENTRY || symbol == compare_symbol()
+}
+
 /// The helper to call instead of std's `strCompare(args)` (the function `symbol`) in `function`,
 /// with its definition, when one argument is a one-byte literal.
 pub(crate) fn literal_compare(
@@ -34,7 +39,7 @@ pub(crate) fn literal_compare(
     ret: Ty,
     args: &[Operand],
 ) -> Option<(&'static str, String)> {
-    if symbol != compare_symbol() || params != [Ty::Ptr, Ty::Ptr] || ret != Ty::I32 {
+    if !is_compare(symbol) || params != [Ty::Ptr, Ty::Ptr] || ret != Ty::I32 {
         return None;
     }
     if is_one_byte_literal(function, &args[1]) {
@@ -197,10 +202,16 @@ mod tests {
         (f, args)
     }
 
+    /// The helper for a call of `strCompare`, the same for one of its entry in the object.
     fn pick(w1: i128, w2: i128, literal_first: bool) -> Option<&'static str> {
         let (f, args) = function(w1, w2, literal_first);
-        literal_compare(&f, compare_symbol(), &[Ty::Ptr, Ty::Ptr], Ty::I32, &args)
-            .map(|(name, _)| name)
+        let of = |symbol: &str| {
+            literal_compare(&f, symbol, &[Ty::Ptr, Ty::Ptr], Ty::I32, &args).map(|(name, _)| name)
+        };
+        let entry = of(velt_vir::math::STR_COMPARE_ENTRY);
+        assert_eq!(of(compare_symbol()), entry);
+        assert_eq!(of("velt_hook_str_compar"), None);
+        entry
     }
 
     #[test]

@@ -428,24 +428,21 @@ impl Emitter<'_> {
     ) -> Option<String> {
         let symbol = match callee {
             Callee::Extern(id) => &self.program.externs.get(id.0 as usize)?.symbol,
-            Callee::Func(id) => {
-                let symbol = &self.program.func(*id).symbol;
-                if let Some((name, def)) =
-                    string_compare::literal_compare(self.function, symbol, params, ret, args)
-                {
-                    self.intrinsics.need(def);
-                    return Some(name.to_string());
-                }
-                let (name, defs) =
-                    strings::hook_fast_path(symbol, params, ret, self.wide_pointer_slots)?;
-                for d in defs {
-                    self.intrinsics.need(d);
-                }
-                return Some(name.to_string());
-            }
+            Callee::Func(id) => &self.program.func(*id).symbol,
             Callee::Ptr { .. } => return None,
         };
-        let (name, defs) = strings::fast_path(symbol, params, ret)?;
+        if let Some((name, def)) =
+            string_compare::literal_compare(self.function, symbol, params, ret, args)
+        {
+            self.intrinsics.need(def);
+            return Some(name.to_string());
+        }
+        let (name, defs) = match callee {
+            Callee::Func(_) => {
+                strings::hook_fast_path(symbol, params, ret, self.wide_pointer_slots)?
+            }
+            _ => strings::fast_path(symbol, params, ret)?,
+        };
         for d in defs {
             self.intrinsics.need(d);
         }

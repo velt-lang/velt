@@ -65,6 +65,9 @@ pub(crate) struct Probes {
     /// std's `strEquals` and `strCompare` (and their clones), which only read the strings: the
     /// comparisons a `lookup` inlined into the caller would make.
     read_only_fns: FxHashSet<FuncId>,
+    /// The entry point of `strCompare` in its module's object, which a program that links the
+    /// object calls instead.
+    compare: Option<ExternId>,
     clone: Option<ExternId>,
     /// `velt_rt_alloc`: returns fresh memory, writes nothing a probe can read.
     alloc: Option<ExternId>,
@@ -102,6 +105,7 @@ impl Probes {
                 .union(&hooks(velt_vir::math::STR_COMPARE))
                 .copied()
                 .collect(),
+            compare: ext(velt_vir::math::STR_COMPARE_ENTRY),
             clone: ext(STR_CLONE),
             alloc: ext("velt_rt_alloc"),
         }
@@ -123,7 +127,8 @@ impl Probes {
                     || self.hash.contains(f)
                     || self.read_only_fns.contains(f)
             }
-            Callee::Extern(_) | Callee::Ptr { .. } => false,
+            Callee::Extern(e) => self.compare == Some(*e),
+            Callee::Ptr { .. } => false,
         }
     }
 

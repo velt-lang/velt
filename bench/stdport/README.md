@@ -65,7 +65,7 @@ Velt against the runtime's Rust, the same compiler and runtime with only the std
 
 `string_order`: 6M comparisons (`compareTo` and `<`) of short ASCII words, paths with a common
 start, text that is not ASCII and emoji against characters at U+E000 and above, then `sort()` of
-100,000 strings. The order is Velt code (`strCompare`, `std/lang/hooks/str_key.velt`); it was the
+100,000 strings. The order is Velt code (`strCompare`, `std/lang/hooks/str_order.velt`); it was the
 runtime's `velt_rt_str_cmp`. Linux x86_64, release, cachegrind, 2026-11-30, the compiler, std and
 runtime of each side: 772.2M instructions before, 659.6M after (−14.6%).
 `bench/sort` 632.3M → 627.2M. The Rust port executes 769.7M.

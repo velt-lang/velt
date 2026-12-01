@@ -105,7 +105,8 @@ impl FnLower<'_, '_> {
                 _ => self.rvalue_temp(Ty::Bool, Rvalue::Unary(vir::UnOp::Not, eq)),
             };
         }
-        let cmp = hooks::str_compare(self, ty::Str::arg(a), ty::Str::arg(b))
+        let order = hooks::Construct::StrOrder;
+        let cmp = hooks::str_compare(self, order, ty::Str::arg(a), ty::Str::arg(b))
             .emit(self)
             .op();
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(vop, cmp, cint(0, Ty::I32)))

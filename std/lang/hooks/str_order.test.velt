@@ -1,0 +1,163 @@
+// velt/lang/hooks (tests): tests of str_order.velt, run by `velt test std/`: `strCompare` orders by
+// UTF-16 code units, as a model that compares the code units one by one.
+import { describe, expect, it } from "velt/test";
+import { strCompare } from "velt/lang/hooks/str_order";
+
+/** `s` built again at run time (a heap or inline string, never the static literal). */
+function rebuilt(s: string): string {
+  let out = "";
+  for (const c of s) {
+    out += c;
+  }
+  return out;
+}
+
+/** Strings of every length from 0 to 70 (inline and heap forms, every tail length), ASCII. */
+function asciiStrings(): string[] {
+  const out: string[] = [];
+  let s = "";
+  for (let i = 0; i <= 70; i++) {
+    out.push(s);
+    s += String.fromCharCode(33 + ((i * 7) % 90));
+  }
+  return out;
+}
+
+/** The order of `a` and `b` by their UTF-16 code units, one by one (-1, 0 or 1): the model. */
+function unitOrder(a: string, b: string): i32 {
+  const n = (a.length < b.length ? a.length : b.length) as i64;
+  for (let i: i64 = 0; i < n; i++) {
+    const x = a.charCodeAt(i);
+    const y = b.charCodeAt(i);
+    if (x != y) {
+      return x < y ? -1 : 1;
+    }
+  }
+  return a.length < b.length ? -1 : a.length > b.length ? 1 : 0;
+}
+
+/**
+ * The pieces random strings are made of: ASCII, two- and three-byte characters (U+E000..U+FFFF,
+ * where byte order and code-unit order disagree, included), supplementary characters and lone
+ * surrogates (a lone high one followed by a lone low one is a pair once joined).
+ */
+function pieces(): string[] {
+  return [
+    "a",
+    "z",
+    "~",
+    "\0",
+    "é",
+    "ß",
+    "日",
+    String.fromCharCode(0xe000),
+    String.fromCharCode(0xffff),
+    "～",
+    "😀",
+    String.fromCodePoint(0x10000),
+    String.fromCodePoint(0x10ffff),
+    String.fromCharCode(0xd800),
+    String.fromCharCode(0xd83d),
+    String.fromCharCode(0xdbff),
+    String.fromCharCode(0xdc00),
+    String.fromCharCode(0xdfff),
+  ];
+}
+
+/** A small generator of the random cases (xorshift64), seeded so every run is the same. */
+class Rng {
+  state: u64 = 0x9e3779b97f4a7c15;
+
+  below(n: i64): i64 {
+    let x = this.state;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    this.state = x;
+    return ((x >> 11) % (n as u64)) as i64;
+  }
+}
+
+/** A random string of up to `most` pieces. */
+function randomString(rng: Rng, parts: string[], most: i64): string {
+  let s = "";
+  const n = rng.below(most + 1);
+  for (let i = 0; i < n; i++) {
+    s += parts[rng.below(parts.length as i64)];
+  }
+  return s;
+}
+
+describe("strCompare", () => {
+  it("orders by UTF-16 code units, as Node", () => {
+    // U+E000..U+FFFF sort after supplementary characters by code units ("～" < "😀" is false in
+    // Node), and a lone low surrogate after a supplementary character.
+    expect(strCompare("～", "😀")).toBe(1);
+    expect(strCompare("😀", "～")).toBe(-1);
+    expect(strCompare("a😀", "a～")).toBe(-1);
+    expect(strCompare(String.fromCharCode(0xdc00), String.fromCodePoint(0x10000))).toBe(1);
+    // A lone high surrogate against a pair that starts with it: the shorter is less, and so is
+    // the lone one followed by an ASCII character.
+    const hi = String.fromCharCode(0xd83d);
+    expect(strCompare(hi, "😀")).toBe(-1);
+    expect(strCompare(hi + "a", "😀")).toBe(-1);
+    expect(strCompare("😀", hi + "a")).toBe(1);
+    expect(strCompare("abc", "abd")).toBe(-1);
+    expect(strCompare("abd", "abc")).toBe(1);
+    expect(strCompare("ab", "ab")).toBe(0);
+    expect(strCompare("", "")).toBe(0);
+    expect(strCompare("", "a")).toBe(-1);
+    expect(strCompare("ab", "abc")).toBe(-1);
+    expect(strCompare("Z", "a")).toBe(-1);
+    expect(strCompare("é", "e")).toBe(1);
+    expect(strCompare("é", "z")).toBe(1);
+  });
+
+  it("finds the first difference at every position of every form", () => {
+    for (const s of asciiStrings()) {
+      expect(strCompare(s, rebuilt(s))).toBe(0);
+      expect(strCompare(s, s + "x")).toBe(-1);
+      expect(strCompare(s + "x", s)).toBe(1);
+      for (let i: i64 = 0; i < (s.length as i64); i++) {
+        // One character raised at `i`: in a word or in the tail, inline, heap or a slice.
+        const up =
+          s.slice(0, i) + String.fromCharCode((s.charCodeAt(i) + 1) as number) + s.slice(i + 1);
+        expect(strCompare(s, up)).toBe(-1);
+        expect(strCompare(rebuilt(up), s)).toBe(1);
+        expect(strCompare(("." + s).slice(1), up)).toBe(-1);
+      }
+    }
+  });
+
+  it("agrees with the code units on random strings of every alphabet", () => {
+    const rng = new Rng();
+    const parts = pieces();
+    for (let k = 0; k < 20000; k++) {
+      const s = randomString(rng, parts, 12);
+      // A near neighbour as often as an unrelated string.
+      let t = "";
+      if (rng.below(2) == 0) {
+        t = randomString(rng, parts, 12);
+      } else {
+        const cut = rng.below((s.length as i64) + 1);
+        t = s.slice(0, cut) + randomString(rng, parts, 3);
+      }
+      const want = unitOrder(s, t);
+      if (strCompare(s, t) != want || strCompare(t, s) != -want) {
+        // The failing pair, for the message.
+        expect(`${escape(s)} vs ${escape(t)}: ${strCompare(s, t)}`).toBe(`${want}`);
+      }
+      expect(s < t).toBe(want < 0);
+      expect(s.compareTo(t)).toBe(want as i64);
+    }
+  });
+});
+
+/** `s`'s code units in hex, for a failure's message. */
+function escape(s: string): string {
+  let out = "";
+  for (let i: i64 = 0; i < (s.length as i64); i++) {
+    out += s.charCodeAt(i).toString(16) + " ";
+  }
+  return out;
+}
