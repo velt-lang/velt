@@ -14,7 +14,7 @@ use velt_vir::vir::{Local, Operand, Rvalue, Stmt};
 use super::{Analysis, Found};
 
 /// The most statements per field a strided run spans.
-const MAX_STRIDE: usize = 6;
+pub(super) const MAX_STRIDE: usize = 6;
 
 /// The locals `s` reads.
 fn reads(s: &Stmt) -> Vec<Local> {
@@ -44,11 +44,7 @@ impl Analysis<'_> {
 
     fn strided(&self, b: usize, i: usize, w: usize, k: usize) -> Option<Found> {
         // Statement j of every group has the shape statement j of the first one has.
-        let shaped = (0..k).all(|j| match self.shapes[b].get(i + j).copied().flatten() {
-            Some(s) => self.same_shape(b, (1..w).map(|g| i + g * k + j), s),
-            None => false,
-        });
-        if !shaped || !self.free(b, i, w * k) {
+        if self.alike[b][k - 1][i] < (w - 1) * k || !self.free(b, i, w * k) {
             return None;
         }
         let stmts = &self.func.blocks[b].stmts[i..i + w * k];

@@ -148,12 +148,15 @@ pub(super) fn analyze(program: &Program, func: &Function, dots: bool) -> Lanes {
                 .collect()
         })
         .collect();
-    let alike: Vec<Vec<u32>> = shapes.iter().map(|s| alike(s, 1)).collect();
-    let least = widths.last().map_or(0, |&w| w as u32 - 1);
+    let alike: Vec<Alike> = shapes.iter().map(|s| alike(s)).collect();
+    let least = widths.last().map_or(0, |&w| w - 1);
     let starts: Vec<Vec<usize>> = (func.blocks.iter().zip(&alike))
         .map(|(b, alike)| {
-            (b.stmts.iter().zip(alike).enumerate())
-                .filter(|(_, (s, &n))| n >= least || literal(s))
+            (b.stmts.iter().enumerate())
+                .filter(|&(i, s)| {
+                    let runs = (1..=strided::MAX_STRIDE).any(|k| alike[k - 1][i] >= least * k);
+                    runs || literal(s) || (dots && product(s))
+                })
                 .map(|(i, _)| i)
                 .collect()
         })
@@ -222,8 +225,8 @@ struct Analysis<'a> {
     func: &'a Function,
     /// Per block and statement: the operation and float type it does as one lane ([`shape`]).
     shapes: Vec<Vec<Option<(LaneOp, Ty)>>>,
-    /// Per block and statement: how many statements from it on have the shape of the next one.
-    alike: Vec<Vec<u32>>,
+    /// Per block: how far shapes repeat ([`alike`]).
+    alike: Vec<Alike>,
     /// Per block: the statements a run may start at, by the shapes after them.
     starts: Vec<Vec<usize>>,
     /// Per start: how many slots there were and whether the sweep was loose when it last formed
@@ -247,16 +250,26 @@ fn shape(aggs: &[AggLayout], func: &Function, s: &Stmt) -> Option<(LaneOp, Ty)> 
     matches!(ty, Ty::F64 | Ty::F32).then_some((op, ty))
 }
 
-/// Per statement of `shapes` (a block's): how many from it on have the shape of the one `k`
-/// further on.
-fn alike(shapes: &[Option<(LaneOp, Ty)>], k: usize) -> Vec<u32> {
-    let mut out = vec![0; shapes.len()];
-    for i in (0..shapes.len().saturating_sub(k)).rev() {
-        if shapes[i].is_some() && shapes[i] == shapes[i + k] {
-            out[i] = out[i + 1] + 1;
+/// Per stride `k` (at `k - 1`) and statement of a block: how many statements from it on have the
+/// shape of the one `k` further on.
+type Alike = [Vec<usize>; strided::MAX_STRIDE];
+
+fn alike(shapes: &[Option<(LaneOp, Ty)>]) -> Alike {
+    std::array::from_fn(|k| {
+        let k = k + 1;
+        let mut out = vec![0; shapes.len()];
+        for i in (0..shapes.len().saturating_sub(k)).rev() {
+            if shapes[i].is_some() && shapes[i] == shapes[i + k] {
+                out[i] = out[i + 1] + 1;
+            }
         }
-    }
-    out
+        out
+    })
+}
+
+/// Whether `s` is a product (of a dot product).
+fn product(s: &Stmt) -> bool {
+    matches!(s, Stmt::Assign(_, Rvalue::Binary(BinOp::Mul, ..)))
 }
 
 /// Whether `s` is a struct literal.
@@ -336,9 +349,9 @@ impl Analysis<'_> {
         if let Some(found) = self.aggregate(b, i) {
             return Some(self.commit(b, found));
         }
-        self.shapes[b][i]?;
+        let (op, _) = self.shapes[b][i]?;
         for &w in widths {
-            if self.alike[b][i] as usize >= w - 1 && self.free(b, i, w) {
+            if self.alike[b][0][i] >= w - 1 && self.free(b, i, w) {
                 let idx: Vec<usize> = (i..i + w).collect();
                 let mut fresh = Vec::new();
                 if let Some((run, anchored)) = self.try_run(b, &idx, &mut fresh) {
@@ -347,7 +360,7 @@ impl Analysis<'_> {
                     }
                 }
             }
-            if self.dots && first.0 == LaneOp::Bin(BinOp::Mul) && self.free(b, i, 2 * w - 1) {
+            if self.dots && op == LaneOp::Bin(BinOp::Mul) && self.free(b, i, 2 * w - 1) {
                 if let Some(found) = self.try_dot(b, i, w) {
                     return Some(self.commit(b, found));
                 }
