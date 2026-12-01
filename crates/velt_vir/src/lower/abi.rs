@@ -93,6 +93,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             frame_closures: FxHashSet::default(),
             direct_siblings: FxHashMap::default(),
             called_here: FxHashSet::default(),
+            caller_bound: FxHashSet::default(),
             self_env: None,
             in_reflect: false,
             ref_loads: false,
