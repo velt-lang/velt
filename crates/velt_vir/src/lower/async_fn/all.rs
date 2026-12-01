@@ -64,7 +64,8 @@ use crate::vir::{self, BinOp, Const, Local, Operand, Place, Proj, Rvalue, Ty};
 enum Elem {
     /// A call's, lazy until it is polled.
     Call,
-    /// One that runs already: read from a place, or a task's handle.
+    /// One that runs already: read from a place, a task's handle, or what a function that isn't
+    /// async returns.
     Held,
     /// `Promise.race` or `any` of an array: the runtime's future, not a promise it can start.
     Race,
@@ -152,7 +153,7 @@ impl FnLower<'_, '_> {
                 }
                 _ => None,
             };
-            let kind = Self::elem_kind(e);
+            let kind = self.elem_kind(e);
             let call = kind != Elem::Held;
             if raise && call && !raised && self.raise_await_word(true) {
                 raised = true;
@@ -340,7 +341,13 @@ impl FnLower<'_, '_> {
         self.switch_to(pend);
         let quiet = self.result_drop_fn(rty).unwrap_or_else(|| cint(0, Ty::Ptr));
         // A lazy child joins the task's started promises and runs after this continuation; a
-        // started one (a stored `p` in the literal) keeps running; both are handled.
+        // started one (a stored `p` in the literal) keeps running; both are handled, a promise
+        // others hold too (a share of `p`), which letting go of the share wouldn't say.
+        let h = self.temp(Ty::Ptr);
+        self.assign(Place::local(h), Rvalue::Use(fp.clone()));
+        let at = self.addr(Place::local(h));
+        let one = vec![at, cint(1, Ty::U64), quiet.clone()];
+        self.call_rt(Rt::FutsHandled, one, None);
         self.call_rt(Rt::FutDetach, vec![fp, quiet], None);
         self.goto(next);
         self.switch_to(next);
@@ -490,13 +497,13 @@ impl FnLower<'_, '_> {
     }
 
     /// What element `e`'s promise is ([`Elem`]).
-    fn elem_kind(e: &hir::Expr) -> Elem {
+    fn elem_kind(&self, e: &hir::Expr) -> Elem {
         use hir::Intrinsic as I;
         match &e.kind {
             hir::ExprKind::Call { callee, args } => match callee {
                 // The wrapper of a call is a lazy promise of its own.
                 hir::Callee::Intrinsic(I::PromiseWiden) if !args.is_empty() => {
-                    match Self::elem_kind(&args[0]) {
+                    match self.elem_kind(&args[0]) {
                         Elem::Held => Elem::Held,
                         _ => Elem::Call,
                     }
@@ -505,6 +512,12 @@ impl FnLower<'_, '_> {
                 hir::Callee::Intrinsic(I::PromiseAll) => Elem::Call,
                 hir::Callee::Intrinsic(I::PromiseRace | I::PromiseAny) => Elem::Race,
                 hir::Callee::Intrinsic(_) => Elem::Builtin,
+                // A function that isn't async started the promise it returns, or got it.
+                hir::Callee::Def(d, _)
+                    if !self.cx.is_async_fn(*d) && !self.cx.is_async_host(*d) =>
+                {
+                    Elem::Held
+                }
                 _ => Elem::Call,
             },
             _ => Elem::Held,
