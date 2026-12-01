@@ -1,0 +1,60 @@
+// check: also with VELT_THREADS=4
+// A combinator handles every spawned child's rejection, the ones after the first included, when
+// the join handles are shared (#4158): the array read again after its join shares them, so the
+// combinator gets holders of shared join handles. A later rejection is quiet, as in Node, not an
+// uncaught error at exit: one that settled before the join (`main` waits until every child is
+// done) and one that settles after it (`late` yields a while first). The Node twin is
+// promise_all_shared_spawned_rejection.mjs.
+class Failed extends Error {}
+
+async function hot(name: string, x: i64): Promise<i64> throws Failed {
+  await yieldNow();
+  if (x < 0) {
+    throw new Failed(name);
+  }
+  return x;
+}
+
+async function late(name: string, x: i64): Promise<i64> throws Failed {
+  for (let i = 0; i < 20; i++) {
+    await yieldNow();
+  }
+  if (x < 0) {
+    throw new Failed(name);
+  }
+  return x;
+}
+
+function wait(ms: number): void {
+  const start = performance.now();
+  while (performance.now() - start < ms) {}
+}
+
+async function main() {
+  try {
+    const d = [spawn(hot("s1", -1)), spawn(hot("s2", 3)), spawn(hot("s3", -2))];
+    wait(100);
+    await Promise.all(d);
+    console.log(d.length);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  try {
+    const d = [spawn(hot("t1", -1)), spawn(late("t2", -2))];
+    wait(100);
+    await Promise.all(d);
+    console.log(d.length);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  const ws = [spawn(hot("u1", 1)), spawn(hot("u2", 2))];
+  const xs = await Promise.all(ws);
+  console.log(xs.length, ws.length);
+  for (let i = 0; i < 40; i++) {
+    await yieldNow();
+  }
+  wait(100);
+  console.log("end");
+}
+
+main();
