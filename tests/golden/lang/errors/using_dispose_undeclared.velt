@@ -1,0 +1,16 @@
+// A `using` value's hook that throws is a throwing call of the enclosing function (#3902): a
+// `throws` clause must allow its error.
+class Bad extends Error {}
+class Res {
+  [Symbol.dispose]() {
+    throw new Bad("hook");
+  }
+}
+class Other extends Error {}
+function declared(): void throws Other {
+  using r = new Res();
+  console.log("x");
+}
+function main() {
+  try { declared(); } catch (e) { console.log("caught"); }
+}

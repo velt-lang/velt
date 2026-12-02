@@ -4,7 +4,7 @@
 // layouts are sched_task.velt's.
 
 import { export as cExport } from "velt/ffi";
-import { inline, noInline } from "velt/lang/intrinsics";
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import { clearStdoutWritten, stdoutWrittenSince } from "./process";
 import { flushIdle, publishOutput } from "./stdout";
 import * as io from "./sched_io";
@@ -13,6 +13,8 @@ import * as m from "./sched_mem";
 import * as nc from "./sched_node_catch";
 import * as q from "./sched_queue";
 import * as tk from "./sched_task";
+import * as tf from "./sched_turn_fresh";
+import * as tw from "./sched_turn_work";
 import * as wa from "./sched_wake_away";
 import * as wp from "./sched_wake_pause";
 import * as yl from "./sched_yield_list";
@@ -119,7 +121,10 @@ export function wake(t: usize): void {
   let s = m.load32(t + tk.T_STATE);
   while (true) {
     if (s === tk.IDLE) {
-      const was = m.cas32(t + tk.T_STATE, tk.IDLE, tk.SCHEDULED);
+      // Marked as the waking run's turn's work before the state changes, so the poll this wake
+      // brings about takes the mark (sched_turn_work.velt); the other cases look after.
+      tw.woken(t);
+      const was = m.cas32(t + tk.T_STATE, tk.IDLE, tf.wokenState());
       if (was === tk.IDLE) {
         schedule(t);
         wp.afterWake();
@@ -129,11 +134,25 @@ export function wake(t: usize): void {
     } else if (s === tk.RUNNING) {
       const was = m.cas32(t + tk.T_STATE, tk.RUNNING, tk.NOTIFIED);
       if (was === tk.RUNNING) {
+        // After the change (sched_turn_work.velt).
+        tw.wokeOn(t);
         wp.afterWake();
         return;
       }
       s = was;
     } else {
+      // A state queued by no turn or a yielded root (sched_turn_work.velt `merged`; `IDLE`,
+      // `SCHEDULED`, `RUNNING`, `NOTIFIED` and `DONE` are below `YIELDED`): a task's wake's run may
+      // be the turn's. The state, again, when it changed meanwhile. A fresh wake leaves it.
+      if (stdUsed("handedRejections") && s >= tk.YIELDED && !tf.freshWake()) {
+        const now = tf.merged(t, s);
+        if (now !== s) {
+          s = now;
+          continue;
+        }
+      }
+      // Queued, due to run again or done already: as above.
+      tw.wokeOn(t);
       return;
     }
   }
@@ -376,6 +395,8 @@ export function toInbox(h: usize, t: usize): void {
     publishPrinted(w);
   }
   m.pushStack(h + tk.E_INBOX, t, tk.T_NEXT);
+  // After the push: a flip since the spawn's or wake's look (sched_turn_work.velt).
+  tw.pushedAway(w);
   unpark(h);
 }
 

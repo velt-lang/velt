@@ -73,6 +73,20 @@ pub(crate) fn throws_now(cx: &mut Ctx, d: DefId, targs: &[TyId], at: Span) -> Op
     later_throws(cx, d, targs, at)
 }
 
+/// What a call of async function `d` returns, given its declared `Promise<T>` `ret`:
+/// `Promise<T, E>` with what `d` is known to reject with now (`throws_now`); `ret` when that
+/// isn't known or `ret` isn't a promise.
+pub(crate) fn async_call_ret(cx: &mut Ctx, d: DefId, ret: TyId) -> TyId {
+    let Some(v) = cx.ty.promise_payload(ret) else {
+        return ret;
+    };
+    let at = cx.fn_info(d).name_span;
+    match throws_now(cx, d, &[], at) {
+        Some(e) => cx.ty.promise_rejecting(v, e),
+        None => ret,
+    }
+}
+
 /// What the throw sources `srcs` throw, from what is known now, within the stack budget as
 /// [`throws_now`] (a `catch` variable's type, a closure's error type).
 pub(crate) fn srcs_now(cx: &mut Ctx, srcs: &[ThrowSrc]) -> Option<TyId> {

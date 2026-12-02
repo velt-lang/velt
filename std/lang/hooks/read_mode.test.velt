@@ -1,0 +1,222 @@
+// velt/lang/hooks (tests): read mode's set of objects stores kept (read_mode.velt `lkKeptAgain`,
+// `lkKeptBefore`) and what a thread gives back when it reads no more (`releaseThread`) or ends,
+// run by `velt test std/`.
+import { describe, expect, it } from "velt/test";
+import { Ptr, export as cExport } from "velt/ffi";
+import { addressAtomicLoad, addressAtomicStore, exportedAddress } from "velt/lang/intrinsics";
+import * as th from "#sched-thread";
+import { rwRead, rwReadUnlock, WORDS } from "velt/lang/hooks/rw_read";
+import * as h from "velt/lang/hooks/rw_reader";
+import { threadEnd } from "velt/lang/hooks/rw_end";
+import * as rs from "velt/lang/hooks/rw_self";
+import * as rm from "velt/lang/hooks/read_mode";
+import * as mr from "velt/lang/hooks/mem_raw";
+
+/** A new `RwLock`'s words (zero: unlocked, biased). */
+function lock(): usize {
+  return mr.lastingZeroed(WORDS * 8);
+}
+
+/** The addresses `n` distinct objects could be at, 16 bytes apart, from `base`. */
+function at(base: usize, i: i64): usize {
+  return base + (i as usize) * 16;
+}
+
+/** Drop glue for the tests: the "object" is a counter, which it adds one to. */
+@cExport("std_test_read_mode_count_drop")
+function countDrop(slot: Ptr<u8> | null): void {
+  const c = mr.ld(mr.addr(slot));
+  mr.st(c, mr.ld(c) + 1);
+}
+
+/** `countDrop`'s C address, as lowering hands drop glue to read mode. */
+function dropGlue(): usize {
+  // SAFETY: an `@export` function's address, called only as drop glue on a slot.
+  return unsafe { exportedAddress(countDrop) };
+}
+
+/** A new word holding `v`. */
+function word(v: usize): usize {
+  const p = mr.lastingZeroed(8);
+  mr.st(p, v);
+  return p;
+}
+
+describe("the objects stores kept", () => {
+  it("answers for each object whether a store in these reads kept it, until the reads end", () => {
+    const p = lock();
+    const how = rwRead(p, 0);
+    // Enough to grow the set several times, at addresses as close as objects get.
+    const n: i64 = 5000;
+    const base: usize = 1048576;
+    for (let i: i64 = 0; i < n; i++) {
+      expect(rm.lkKeptBefore(at(base, i))).toBe(0);
+      expect(rm.lkKeptAgain(at(base, i))).toBe(0);
+    }
+    let again: i64 = 0;
+    let before: i64 = 0;
+    for (let i: i64 = 0; i < n; i++) {
+      again += rm.lkKeptAgain(at(base, i)) as i64;
+      before += rm.lkKeptBefore(at(base, i)) as i64;
+    }
+    expect(again).toBe(n);
+    expect(before).toBe(n);
+    // Not kept: between and past the kept ones.
+    expect(rm.lkKeptBefore(at(base, n))).toBe(0);
+    expect(rm.lkKeptBefore(at(base, 7) + 8)).toBe(0);
+    rwReadUnlock(p, how);
+    // The next reads start with none kept.
+    const next = rwRead(p, 0);
+    expect(rm.lkKeptBefore(at(base, 0))).toBe(0);
+    expect(rm.lkKeptAgain(at(base, 0))).toBe(0);
+    expect(rm.lkKeptAgain(at(base, 0))).toBe(1);
+    rwReadUnlock(p, next);
+  });
+});
+
+describe("the kept set's probing", () => {
+  it("finds objects that start at the same entry of its first table", () => {
+    // Seven objects (the first table, of 16 entries, holds them without growing) at one entry,
+    // and an eighth there that no store keeps. A new record: its table is the first.
+    rm.releaseThread();
+    const base: usize = 1048576;
+    const same: usize[] = [];
+    for (let i: i64 = 0; same.length < 8; i++) {
+      if (rm.keptHash(at(base, i), 16) === rm.keptHash(base, 16)) {
+        same.push(at(base, i));
+      }
+    }
+    const p = lock();
+    const how = rwRead(p, 0);
+    for (let i = 0; i < 7; i++) {
+      expect(rm.lkKeptAgain(same[i])).toBe(0);
+    }
+    let kept: i64 = 0;
+    for (let i = 0; i < 7; i++) {
+      kept += rm.lkKeptBefore(same[i]) as i64;
+    }
+    expect(kept).toBe(7);
+    expect(rm.lkKeptBefore(same[7])).toBe(0);
+    rwReadUnlock(p, how);
+  });
+});
+
+describe("the kept set after a large read", () => {
+  it("goes back to a small table once a read keeps far fewer", () => {
+    rm.releaseThread();
+    const p = lock();
+    const base: usize = 1048576;
+    let how = rwRead(p, 0);
+    for (let i: i64 = 0; i < 1000; i++) {
+      rm.lkKeptAgain(at(base, i));
+    }
+    rwReadUnlock(p, how);
+    // Kept about as many as it holds: emptied in place.
+    expect(rm.keptSize()).toBe(2048);
+    how = rwRead(p, 0);
+    rm.lkKeptAgain(base);
+    rwReadUnlock(p, how);
+    expect(rm.keptSize()).toBe(0);
+    how = rwRead(p, 0);
+    expect(rm.lkKeptAgain(base)).toBe(0);
+    expect(rm.lkKeptAgain(base)).toBe(1);
+    expect(rm.keptSize()).toBe(16);
+    rwReadUnlock(p, how);
+    expect(rm.keptSize()).toBe(16);
+  });
+});
+
+describe("a thread that ends", () => {
+  it("frees read mode's lists", () => {
+    const glue = dropGlue();
+    const drops = word(0);
+    rm.releaseThread();
+    const p = lock();
+    const how = rwRead(p, 0);
+    // An entry in each list: what waits to be freed, what leaves at the end, a kept object.
+    rm.freeAfterReads(drops, glue);
+    rm.lkShareMade(word(1 | (rm.LOCAL as usize)), drops, glue);
+    expect(rm.lkKeptAgain(1048576)).toBe(0);
+    rwReadUnlock(p, how);
+    expect(mr.ld(drops)).toBe(2);
+    // 8 entries each: 16, 24 and 8 bytes.
+    expect(rm.releaseThread()).toBe(128 + 192 + 128);
+    expect(rm.releaseThread()).toBe(0);
+  });
+
+  it("gives its block back with its record, which the next thread's claim zeroes", () => {
+    const p = lock();
+    rm.releaseThread();
+    const first = h.reader();
+    const block = h.slot(first, 0);
+    // Read mode's lists in use (a kept object), and a count the next record must not see.
+    const how = rwRead(p, 0);
+    expect(rm.lkKeptAgain(1048576)).toBe(0);
+    rwReadUnlock(p, how);
+    mr.st32(first + h.R_TOOK, 5);
+    rm.releaseThread();
+    expect(h.current()).toBe(0);
+    // A read after it claims the block given back (no other is free), and its record.
+    const again = rwRead(p, 0);
+    expect(h.current()).toBe(first);
+    expect(h.slot0(first)).toBe(block);
+    expect(mr.ld32(first + h.R_TOOK)).toBe(0);
+    expect(h.named(p)).toBe(true);
+    rwReadUnlock(p, again);
+    expect(h.named(p)).toBe(false);
+    rm.releaseThread();
+    rm.releaseThread();
+    expect(h.current()).toBe(0);
+  });
+
+  it("reads after the thread's end call with a record and block of its own", () => {
+    const p = lock();
+    rm.releaseThread();
+    h.reader();
+    const cell = rs.endCell();
+    expect(cell === 0).toBe(false);
+    // The end call, then more code on the thread (a later key's destructor, a C library's
+    // cleanup): it reads with a block it owns, not the one the call gave back.
+    threadEnd(mr.ptrTo<u8>(cell));
+    expect(h.current()).toBe(0);
+    expect(rs.endCell()).toBe(0);
+    const how = rwRead(p, 0);
+    const r = h.current();
+    expect(r === 0).toBe(false);
+    expect(load(h.slot0(r) + rs.K_USED) === 0).toBe(false);
+    expect(rs.endCell() === 0).toBe(false);
+    rwReadUnlock(p, how);
+    rm.releaseThread();
+    expect(h.current()).toBe(0);
+  });
+
+  it("gives back the block of a thread the C library started when that thread ends", () => {
+    const out = word(0);
+    // SAFETY: an `@export`ed `void* f(void*)`, what the thread runs.
+    expect(th.startDetached(unsafe { exportedAddress(endReader) }, out)).toBe(true);
+    const start = performance.now();
+    while (load(out) === 0 && performance.now() - start < 10000) {}
+    const block = load(out);
+    expect(block === 0).toBe(false);
+    // Once the thread is gone its block is free (another thread may claim it at once after).
+    while (load(block + rs.K_USED) !== 0 && performance.now() - start < 10000) {}
+    expect(load(block + rs.K_USED)).toBe(0);
+  });
+});
+
+/** A thread the C library runs (`startDetached`): it makes its record, puts its block at `out`. */
+@cExport("std_test_read_mode_end_reader")
+function endReader(out: Ptr<u8> | null): Ptr<u8> | null {
+  const r = h.reader();
+  // SAFETY: `out` is the test's word, which it reads until this is there.
+  unsafe {
+    addressAtomicStore<usize>(mr.addr(out), mr.ld(r + rs.R_BLOCK), "release");
+  }
+  return null;
+}
+
+/** The word at `a`, as another thread wrote it. */
+function load(a: usize): usize {
+  // SAFETY: the test's word, or a block's, which are never freed.
+  return unsafe { addressAtomicLoad<usize>(a, "acquire") };
+}

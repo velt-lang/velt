@@ -397,8 +397,15 @@ export function publishIfBuffered(): void {
   }
 }
 
-/** Writes this thread's buffer and the shared one to the OS. */
+/**
+ * Writes this thread's buffer and the shared one to the OS; after the exit's flush (a stop's report
+ * on stderr) without an endless wait for another thread's write.
+ */
 export function flush(): void {
+  if (EXITING.load("relaxed")) {
+    writeLast(LOCAL.get() as usize, false);
+    return;
+  }
   publishLocal();
   lockShared();
   writeShared();

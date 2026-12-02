@@ -326,12 +326,31 @@ pub enum CycleEdge {
         class: String,
         class_span: velt_common::Span,
         field: String,
+        /// The field is a back link (`velt_sema::back_links`: its type is `C | null`, `C` holds
+        /// the field's class through another field, and every write of it is paired with that
+        /// holding), it is neither optional nor out of line, and nothing the program does with
+        /// it stops `weak C | null` from checking.
+        weak_fix: bool,
+        /// A back link that cannot be `weak` as the program stands: why, for the finding.
+        no_fix: Option<NoWeak>,
     },
     /// A strong capture of a closure.
     Capture {
         closure_span: velt_common::Span,
         var: String,
     },
+}
+
+/// Why a back link cannot be `weak` as the program stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoWeak {
+    /// A test narrows a read of it here, which a `weak` field's does not.
+    Narrowed(velt_common::Span),
+    /// It is destructured here, not implemented for a `weak` field.
+    Destructured(velt_common::Span),
+    /// A value of its class crosses to another task, a lock or a copy, which a class with a
+    /// `weak` field cannot.
+    Crossed,
 }
 
 /// [`lower_checked`], also returning the program's cycle-capable entries with the cycles that

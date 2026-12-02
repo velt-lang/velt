@@ -7,6 +7,9 @@ import { addressLoad } from "velt/lang/intrinsics";
 import { timespec } from "./c_timespec";
 import { HEADER, freeBlock, newBlock } from "./stdout_block";
 
+/** A thread's sleep at the writer's lock, and its wake (stdout_lock.velt). */
+export { wordWait, wordWake } from "./ulock_darwin";
+
 // `end`: a function pointer (`Ptr<void>` until `CFunction`).
 declare c("c") function pthread_key_create$out(key: Ptr<u64> | null, end: Ptr<void> | null): i32;
 declare c("c") function pthread_setspecific$out(key: u64, value: Ptr<void> | null): i32;

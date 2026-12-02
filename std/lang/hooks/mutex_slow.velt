@@ -1,0 +1,196 @@
+// velt/lang/hooks (internal): how a thread waits for a `Mutex` another one holds (#2196), and how
+// an unlock wakes one that waits: the slow paths of mutex.velt's lock, which calls them by role.
+// Prebuilt (velt_common `std_hooks/prebuilt.rs`): `velt cache warm` compiles this module once into
+// an object of the build cache. The object is also an `RwLock`'s (#2196 C3): its reads, writes
+// and read mode (rw_read.velt, rw_write.velt, read_mode.velt), whose hooks are at the end of
+// this file, share the parked threads' table and each thread's record (rw_reader.velt) with it.
+//
+// The lock word is 64 bits: bit 0, `LOCKED`: held; bit 1, `PARKED`: threads may be parked on it
+// (park_table.velt, in a queue by the word's address), so its unlock comes here.
+//
+// `with` callbacks never await and are short, so a thread that finds the lock held spins briefly
+// without leaving the CPU, then parks. It does not yield its core in between: under contention
+// (many tasks sending to the same WebSocket connections from several threads) those system calls
+// were most of what the waiting threads did.
+//
+// An unlock with threads parked releases the lock and wakes the first, with the queue locked, so
+// the parked bit it leaves says whether more are parked. Now and then (`fairDue`, about every half
+// a millisecond) the lock goes straight to the woken thread, so threads that keep taking it cannot
+// starve a parked one. After the release another thread may lock, unlock and free the `Mutex`: the
+// unlock reads and writes the word no more.
+
+import {
+  addressAtomicCas,
+  addressAtomicLoad,
+  addressAtomicStore,
+  atomicSpinHint,
+  noInline,
+} from "velt/lang/intrinsics";
+import { mutexLock } from "./mutex";
+import { fairDue, finishUnpark, hasMore, park, takeFirst } from "./park_table";
+import * as rm from "./read_mode";
+import * as rr from "./rw_read";
+import * as rw from "./rw_write";
+import { flushForExit, writeStrCold } from "./stdout";
+
+const LOCKED: u64 = 1;
+const PARKED: u64 = 2;
+
+/** The token of a thread woken with the lock handed over to it. */
+const HANDED: u32 = 1;
+
+/** Rounds of spinning (1, 2, 4… pauses, 16 at most) before parking. */
+const SPINS: u32 = 10;
+
+declare function velt_rt_exit(code: i32): never;
+
+/** Locks the `Mutex` whose lock word is at `p`, which `mutexLock` found taken or parked on. */
+@noInline
+export function mutexLockSlow(p: usize): void {
+  let spins: u32 = 0;
+  let s = load(p);
+  while (true) {
+    if ((s & LOCKED) === 0) {
+      const was = cas(p, s, s | LOCKED);
+      if (was === s) {
+        return;
+      }
+      s = was;
+      continue;
+    }
+    if ((s & PARKED) === 0) {
+      if (spins < SPINS) {
+        for (let i: u32 = 0; i < (1 as u32) << (spins < 4 ? spins : 4); i++) {
+          atomicSpinHint();
+        }
+        spins++;
+        s = load(p);
+        continue;
+      }
+      const was = cas(p, s, s | PARKED);
+      if (was !== s) {
+        s = was;
+        continue;
+      }
+    }
+    if (park(p, LOCKED | PARKED) === HANDED) {
+      return;
+    }
+    spins = 0;
+    s = load(p);
+  }
+}
+
+/** Unlocks the `Mutex` whose lock word is at `p`, held by this thread, with threads parked. */
+@noInline
+export function mutexUnlockSlow(p: usize): void {
+  const n = takeFirst(p);
+  const left = n !== 0 && hasMore(n) ? PARKED : 0;
+  const hand = n !== 0 && fairDue(p);
+  // SAFETY: the lock word, held by this thread; `PARKED` only changes with the queue locked once
+  // it is set, or from a lock this store ends.
+  unsafe {
+    addressAtomicStore<u64>(p, hand ? LOCKED | left : left, "release");
+  }
+  finishUnpark(p, n, hand ? HANDED : 0);
+}
+
+/**
+ * Locks the `Mutex` whose lock word is at `p` in code that may run in a `read` callback (velt_vir:
+ * code not known to run outside one). There it stops the program, before locking: the callback
+ * shares the `RwLock`'s value without counting it, which a `with` callback could not tell from
+ * what it changes. As the runtime stopped it: not a panic a `catchUnwind` catches, and the message
+ * names no location. The unlock is `mutexUnlock`, as any lock's.
+ */
+export function mutexLockChecked(p: usize): void {
+  if (rm.lkMode() !== 0) {
+    refuse();
+  }
+  mutexLock(p);
+}
+
+@noInline
+function refuse(): never {
+  flushForExit();
+  writeStrCold(
+    2,
+    "panic: `with` cannot run inside a `read` callback, nor what locks (a promise's resolver, clearing a timer): the callback shares the `RwLock`'s value with other readers without counting it, which `with` could not tell from what it changes (return what you need from `read` and lock, resolve or clear after it)\n",
+  );
+  velt_rt_exit(101);
+}
+
+/** The lock word at `p`. */
+function load(p: usize): u64 {
+  // SAFETY: a `Mutex`'s lock word, changed only atomically.
+  return unsafe { addressAtomicLoad<u64>(p, "relaxed") };
+}
+
+/** Makes the word at `p` `to` if it is `from`; what it was. A lock and an unlock both use it. */
+function cas(p: usize, from: u64, to: u64): u64 {
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicCas<u64>(p, from, to, "acqrel", "relaxed") };
+}
+
+// An `RwLock`'s hooks (velt_common `std_hooks/module_hooks.rs`), lowered on a native target: the
+// entry points of this object into rw_read.velt, rw_write.velt and read_mode.velt.
+
+/** `rw.read(f)`'s lock of the `RwLock` at `p`, with this thread's record (or 0). */
+export function rwRead(p: usize, reader: usize): usize {
+  return rr.rwRead(p, reader);
+}
+
+/** The end of the read of the `RwLock` at `p` that returned `how`. */
+export function rwReadUnlock(p: usize, how: usize): void {
+  rr.rwReadUnlock(p, how);
+}
+
+/** `rw.write(f)`'s lock of the `RwLock` at `p`. */
+export function rwWrite(p: usize, reader: usize): usize {
+  return rw.rwWrite(p, reader);
+}
+
+/** The end of the write of the `RwLock` at `p`. */
+export function rwWriteUnlock(p: usize, reader: usize): void {
+  rw.rwWriteUnlock(p, reader);
+}
+
+/** 1 when this thread runs a `read` callback (std's executor asks too, by role). */
+export function lkMode(): u8 {
+  return rm.lkMode();
+}
+
+export function lkWrite(p: usize): void {
+  rm.lkWrite(p);
+}
+
+export function lkLeave(p: usize, obj: usize, drop: usize, keeps: u8): void {
+  rm.lkLeave(p, obj, drop, keeps);
+}
+
+export function lkLeaveTo(levels: u64): u64 {
+  return rm.lkLeaveTo(levels);
+}
+
+export function lkKeepMade(p: usize): void {
+  rm.lkKeepMade(p);
+}
+
+export function lkShareMade(p: usize, obj: usize, drop: usize): void {
+  rm.lkShareMade(p, obj, drop);
+}
+
+export function lkKeptAgain(obj: usize): u8 {
+  return rm.lkKeptAgain(obj);
+}
+
+export function lkKeptBefore(obj: usize): u8 {
+  return rm.lkKeptBefore(obj);
+}
+
+export function freeAfterReads(p: usize, drop: usize): void {
+  rm.freeAfterReads(p, drop);
+}
+
+export function xferKeepShared(enter: u8): void {
+  rm.xferKeepShared(enter);
+}

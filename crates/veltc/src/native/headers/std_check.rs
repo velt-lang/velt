@@ -120,6 +120,7 @@ const CHECKED: &[&str] = &[
     "lang/hooks/clock_darwin.velt",
     "lang/hooks/clock_linux.velt",
     "lang/hooks/clock_win32.velt",
+    "lang/hooks/futex_linux.velt",
     "lang/hooks/mem_raw.velt",
     "lang/hooks/os_posix.velt",
     "lang/hooks/out_darwin.velt",
@@ -132,10 +133,15 @@ const CHECKED: &[&str] = &[
     "lang/hooks/reactor_kqueue.velt",
     "lang/hooks/sched_cells.velt",
     "lang/hooks/sched_io_write.velt",
+    "lang/hooks/sched_node_loc.velt",
     "lang/hooks/sched_read.velt",
     "lang/hooks/stdout_block.velt",
     "lang/hooks/stdout_buffer.velt",
+    "lang/hooks/thread_end_darwin.velt",
+    "lang/hooks/thread_end_linux.velt",
+    "lang/hooks/thread_end_win32.velt",
     "lang/hooks/thread_posix.velt",
+    "lang/hooks/ulock_darwin.velt",
     "lang/hooks/uncaught_posix.velt",
     "lang/hooks/uncaught_win32.velt",
     "lang/hooks/unwind_itanium.velt",
@@ -216,7 +222,7 @@ fn runtime_exports() -> &'static HashSet<&'static str> {
 /// check skips exactly these names. Keep it short: an entry is a function std needs and the
 /// platform ships, but only in a private header.
 const NO_PUBLIC_HEADER: &[(&str, &str)] = &[
-    // macOS's futex (std/lang/hooks/reactor_kqueue.velt's park and wake): in libSystem, declared
+    // macOS's futex (std/lang/hooks/ulock_darwin.velt's wait and wake): in libSystem, declared
     // only by xnu's bsd/sys/ulock.h, which the SDK doesn't ship. libc++ and Rust's std call it
     // the same way.
     (
@@ -298,7 +304,7 @@ mod tests {
     fn only_the_runtime_s_exports_are_skipped() {
         let exports = runtime_exports();
         assert!(exports.contains("velt_rt_alloc"));
-        assert!(exports.contains("velt_rt_mutex_lock_slow"));
+        assert!(exports.contains("velt_rt_str_concat"));
         assert!(!exports.contains("velt_rt_not_exported"));
         assert!(!exports.contains("strlen"));
         // The WebAssembly runtime's lines are not velt_rt's.
