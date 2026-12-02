@@ -37,6 +37,12 @@ pub const DELETED: &[&str] = &[
     "velt_rt_str_hash",
     // #2196: a string's order (the `str_compare` hook, std/lang/hooks/str_order.velt).
     "velt_rt_str_cmp",
+    // #2196: a boolean's text, `Array<string>.join` and the owned copy of a borrowed string (the
+    // `bool_text` hook, std/lang/hooks/string.velt; the `string_join` hook,
+    // std/lang/string/join.velt; std/lang/string/case.velt, which alone called the copy).
+    "velt_rt_str_from_bool",
+    "velt_rt_str_join",
+    "velt_rt_str_own",
     // #2196: `Number(s)` of a string held as `any` (the `str_to_number` hook,
     // std/lang/hooks/string_number.velt), and deep equality's cycle guard (the `deep_eq_enter` and
     // `deep_eq_leave` hooks, std/lang/hooks/deep_eq.velt).

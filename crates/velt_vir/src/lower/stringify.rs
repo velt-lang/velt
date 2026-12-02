@@ -12,7 +12,7 @@ use crate::vir::{Operand, Place, Ty, STR_AGG};
 const STR: Ty = Ty::Agg(STR_AGG);
 
 impl FnLower<'_, '_> {
-    /// `ToString(x)` → owned string: `velt_rt_str_from_*` for scalars, a clone for strings, the
+    /// `ToString(x)` → owned string: std's text hooks for scalars, a clone for strings, the
     /// format glue into a builder for everything else.
     /// `implicit`: a `TemplateToString`, where a symbol throws.
     pub(super) fn stringify(&mut self, a: &hir::Expr, ty: TyId, implicit: bool) -> Operand {
@@ -77,7 +77,10 @@ impl FnLower<'_, '_> {
                     None => self.float_text_into(v, Place::local(out)),
                 }
             }
-            TyKind::Bool => self.call_rt(Rt::StrFromBool, vec![v, o], None),
+            // std's literal (velt/lang/hooks/string `boolText`): nothing allocated.
+            TyKind::Bool => {
+                hooks::bool_text(self, ty::Bool::arg(v)).emit_to(self, Place::local(out))
+            }
             _ => {
                 let src = self.operand_addr(v, STR);
                 self.call_rt(Rt::StrClone, vec![src, o], None);
