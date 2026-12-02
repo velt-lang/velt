@@ -5,6 +5,8 @@
 //! another function is converted to the function type giving `void` (`Promise<void>` beside one
 //! giving `Promise<void>`).
 
+mod shapes;
+
 use std::borrow::Cow;
 
 use velt_common::Span;
@@ -15,6 +17,10 @@ use super::callback::{synth, Callee, Wrap};
 use super::callback_wrap::Shape;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, TyId, TyKind};
+use shapes::{
+    arms, is_arrow, is_name, may_be_fn, may_give_nothing, may_not_complete, prop, returned_values,
+    returns_as_before, suspends, takes_untyped,
+};
 
 impl FnCx<'_, '_> {
     /// The function type `t` giving `void` (`Promise<void>` for a promise of a value). `None`
@@ -609,18 +615,6 @@ impl FnCx<'_, '_> {
     }
 }
 
-/// The name and the value of the property `p` of an object literal.
-fn prop(p: &ast::ObjectProp) -> Option<(&ast::Ident, Cow<'_, ast::Expr>)> {
-    match p {
-        ast::ObjectProp::KeyValue(name, v) => Some((name, Cow::Borrowed(v))),
-        ast::ObjectProp::Shorthand(name) => {
-            let value = synth(ast::ExprKind::Ident(name.clone()), name.span);
-            Some((name, Cow::Owned(value)))
-        }
-        _ => None,
-    }
-}
-
 /// What a function gives, for [`FnCx::mark_void_siblings`].
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Gives {
@@ -645,176 +639,4 @@ enum Join<'e> {
     Branches(&'e ast::Expr, &'e ast::Expr, &'e ast::Expr, Span),
     /// The values a function returns.
     Returns,
-}
-
-/// Do the returned functions `vs` (in order), told by `gives`, check as before: each arrow gives
-/// what every function returned before it gives (it is checked against them; one that never
-/// ends goes with any)?
-fn returns_as_before(vs: &[&ast::Expr], gives: &[(&ast::Expr, Gives)]) -> bool {
-    let value = |g: &Gives| matches!(g, Gives::Value | Gives::AsyncValue | Gives::PromiseValue);
-    let mut seen: Vec<bool> = vec![];
-    for e in vs {
-        let Some((_, g)) = gives.iter().find(|(x, _)| x.span == e.span) else {
-            continue;
-        };
-        if is_arrow(e) && *g == Gives::Never {
-            continue;
-        }
-        if is_arrow(e) && seen.iter().any(|v| *v != value(g)) {
-            return false;
-        }
-        seen.push(value(g));
-    }
-    true
-}
-
-/// May a statement of `stmts` not complete (a call of a function giving `never`, a `throw`, a
-/// loop), so the end of the function may not be reached (told without types)?
-fn may_not_complete(stmts: &[ast::Stmt]) -> bool {
-    use ast::{ExprKind as E, StmtKind as S};
-    stmts.iter().any(|s| match &s.kind {
-        S::Expr(e) => !matches!(e.kind, E::Assign { .. } | E::Update { .. }),
-        S::Var(v) => v
-            .init
-            .as_ref()
-            .is_some_and(|e| matches!(e.kind, E::Call { .. } | E::Await(_) | E::New { .. })),
-        S::Block(b) | S::Unsafe(b) => may_not_complete(&b.stmts),
-        S::If { els: None, .. } => false,
-        S::Throw(_)
-        | S::If { .. }
-        | S::Try { .. }
-        | S::Switch { .. }
-        | S::While { .. }
-        | S::DoWhile { .. }
-        | S::For { .. }
-        | S::ForOf { .. }
-        | S::Labeled { .. } => true,
-        _ => false,
-    })
-}
-
-/// Does block `b` hold an `await` or a `yield` (in nested functions too: told without types)?
-fn suspends(b: &ast::Block) -> bool {
-    struct Find(bool);
-    impl<'a> velt_syntax::visit::Visit<'a> for Find {
-        fn expr(&mut self, e: &'a ast::Expr) {
-            self.0 |= matches!(
-                e.kind,
-                ast::ExprKind::Await(_) | ast::ExprKind::Yield { .. }
-            );
-        }
-        fn stmt(&mut self, s: &'a ast::Stmt) {
-            self.0 |= matches!(s.kind, ast::StmtKind::ForOf { is_await: true, .. });
-        }
-    }
-    let mut find = Find(false);
-    velt_syntax::visit::walk_block(b, &mut find);
-    find.0
-}
-
-/// Is `e` an arrow with a parameter whose type is not written?
-fn takes_untyped(e: &ast::Expr) -> bool {
-    matches!(&e.kind, ast::ExprKind::Arrow { params, .. } if params.iter().any(|p| p.ty.is_none()))
-}
-
-fn is_arrow(e: &ast::Expr) -> bool {
-    matches!(e.kind, ast::ExprKind::Arrow { .. })
-}
-
-fn is_name(e: &ast::Expr) -> bool {
-    matches!(
-        e.kind,
-        ast::ExprKind::Ident(_) | ast::ExprKind::Member { .. }
-    )
-}
-
-/// May `e` be a function (told without its type)?
-fn may_be_fn(e: &ast::Expr) -> bool {
-    use ast::ExprKind as A;
-    is_arrow(e)
-        || is_name(e)
-        || matches!(
-            e.kind,
-            A::Call { .. } | A::Index { .. } | A::NonNull(_) | A::Cast { .. } | A::Await(_)
-        )
-        || matches!(
-            e.kind,
-            A::Binary {
-                op: ast::BinaryOp::Nullish | ast::BinaryOp::Or | ast::BinaryOp::And,
-                ..
-            }
-        )
-}
-
-/// May the arrow body `b` give nothing (told without its types)?
-fn may_give_nothing(b: &ast::ArrowBody) -> bool {
-    match b {
-        ast::ArrowBody::Block(b) => !crate::nested_closures::scan::returns_value(b),
-        ast::ArrowBody::Expr(e) => expr_may_give_nothing(e),
-    }
-}
-
-fn expr_may_give_nothing(e: &ast::Expr) -> bool {
-    match &e.kind {
-        ast::ExprKind::Paren(x) | ast::ExprKind::Await(x) => expr_may_give_nothing(x),
-        ast::ExprKind::Cond { then, .. } => expr_may_give_nothing(then),
-        ast::ExprKind::Unary { op, .. } => *op == ast::UnaryOp::Void,
-        ast::ExprKind::Call { .. } => true,
-        _ => false,
-    }
-}
-
-/// `e`, or the arms of a conditional.
-fn arms<'e>(e: &'e ast::Expr, out: &mut Vec<&'e ast::Expr>) {
-    match &e.kind {
-        ast::ExprKind::Paren(x) => arms(x, out),
-        ast::ExprKind::Cond { then, els, .. } => {
-            arms(then, out);
-            arms(els, out);
-        }
-        _ => out.push(e),
-    }
-}
-
-/// The values of the `return`s of body `b`, outside nested functions.
-fn returned_values<'e>(b: &'e ast::Block, out: &mut Vec<&'e ast::Expr>) {
-    b.stmts.iter().for_each(|s| stmt_returned(s, out));
-}
-
-fn stmt_returned<'e>(s: &'e ast::Stmt, out: &mut Vec<&'e ast::Expr>) {
-    use ast::StmtKind as S;
-    match &s.kind {
-        S::Return(Some(e)) => out.push(e),
-        S::If { then, els, .. } => {
-            returned_values(then, out);
-            if let Some(s) = els {
-                stmt_returned(s, out);
-            }
-        }
-        S::While { body, .. }
-        | S::DoWhile { body, .. }
-        | S::For { body, .. }
-        | S::ForOf { body, .. } => returned_values(body, out),
-        S::Block(b) | S::Unsafe(b) => returned_values(b, out),
-        S::Labeled { body, .. } => stmt_returned(body, out),
-        S::Switch { cases, .. } => {
-            for c in cases {
-                c.body.iter().for_each(|s| stmt_returned(s, out));
-            }
-        }
-        S::Try {
-            body,
-            catch,
-            finally,
-        } => {
-            returned_values(body, out);
-            if let Some((_, c)) = catch {
-                returned_values(c, out);
-            }
-            if let Some(f) = finally {
-                returned_values(f, out);
-            }
-        }
-        _ => {}
-    }
 }
