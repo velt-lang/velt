@@ -426,7 +426,7 @@ impl Emitter<'_> {
 
     /// Emit `%tN = <text>` and return `%tN`.
     fn inst(&mut self, text: impl std::fmt::Display) -> String {
-        let name = format!("%t{}", self.next_temp);
+        let name = numbered("%t", self.next_temp as u64);
         self.next_temp += 1;
         self.body.push_str("  ");
         self.body.push_str(&name);
@@ -444,11 +444,32 @@ impl Emitter<'_> {
 
     fn block(&self, id: vir::BlockId) -> CodegenResult<String> {
         if (id.0 as usize) < self.function.blocks.len() {
-            Ok(format!("%bb{}", id.0))
+            Ok(numbered("%bb", u64::from(id.0)))
         } else {
             bail!("unknown block bb{}", id.0)
         }
     }
+}
+
+/// `prefix` followed by `n` in decimal (`%t12`), without the formatting machinery: every
+/// instruction and place names one.
+fn numbered(prefix: &str, n: u64) -> String {
+    let mut digits = [0u8; 20];
+    let mut at = digits.len();
+    let mut n = n;
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    let mut s = String::with_capacity(prefix.len() + digits.len() - at);
+    s.push_str(prefix);
+    // ASCII digits.
+    s.extend(digits[at..].iter().map(|&d| d as char));
+    s
 }
 
 /// Whether any call of `function` has an unwind edge (vir.rs invariant 14).
@@ -502,5 +523,17 @@ fn inline_attrs(function: &vir::Function, too_large: bool, small_with_pads: bool
         vir::Inline::Default => "",
         vir::Inline::Always => " alwaysinline",
         vir::Inline::Never => " noinline",
+    }
+}
+
+#[cfg(test)]
+mod numbered_tests {
+    #[test]
+    fn numbers_are_written_in_decimal() {
+        assert_eq!(super::numbered("%t", 0), "%t0");
+        assert_eq!(super::numbered("%l", 9), "%l9");
+        assert_eq!(super::numbered("%bb", 10), "%bb10");
+        assert_eq!(super::numbered("%t", 4096), "%t4096");
+        assert_eq!(super::numbered("", u64::MAX), u64::MAX.to_string());
     }
 }

@@ -18,7 +18,7 @@ impl Emitter<'_> {
         let mut loc = match decl.ty {
             Ty::Unit => Loc::Unit,
             ty => Loc::Mem {
-                base: format!("%l{index}"),
+                base: super::numbered("%l", index as u64),
                 offset: 0,
                 base_align: size_align(self.program, ty)?.1,
                 ty,
