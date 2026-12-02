@@ -86,7 +86,10 @@ export function jsonKeyLeftOut(name: string): bool {
   // SAFETY: `p` is the block `jsonKeyListBegin` filled, alive until `jsonKeyListEnd`.
   const n = unsafe { addressLoad<u64>(p) } as usize;
   for (let i: usize = 0; i < n; i++) {
-    if (unsafe { strAt(p + 8 + i * STR_BYTES) } == name) {
+    const at = p + 8 + i * STR_BYTES;
+    // SAFETY: string `i` of that block.
+    const key = unsafe { strAt(at) };
+    if (key == name) {
       return false;
     }
   }

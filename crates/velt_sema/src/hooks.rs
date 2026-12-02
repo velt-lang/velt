@@ -80,7 +80,8 @@ fn hook_of(
     let f = cx.fn_info(m);
     let key = name == TO_JSON
         && f.params.first().is_some_and(|p| p.ty == cx.ty.str_)
-        && (f.params.len() == 1 || (defaulted && f.params[1..].iter().all(|p| p.default.is_some())));
+        && (f.params.len() == 1
+            || (defaulted && f.params[1..].iter().all(|p| p.default.is_some())));
     if (!f.params.is_empty() && !key)
         || f.is_async
         || f.is_generator
