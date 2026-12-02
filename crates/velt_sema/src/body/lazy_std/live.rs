@@ -692,32 +692,6 @@ pub(super) fn loaded_for(cx: &Ctx, m: DefId, owner: Option<DefId>) -> bool {
     owner_module == Some(module) || loaded.get(module).copied().unwrap_or(true)
 }
 
-/// The methods and constructors of every class and struct, by owner.
-fn methods<'a>(cx: &'a mut Ctx) -> &'a FxHashMap<DefId, Vec<DefId>> {
-    if cx.lazy.live.methods.is_none() {
-        let mut by = FxHashMap::default();
-        add_methods(cx, &mut by, 0);
-        cx.lazy.live.methods = Some(by);
-    }
-    cx.lazy
-        .live
-        .methods
-        .as_ref()
-        .expect("ICE: methods by owner")
-}
-
-/// Add the methods and constructors of the definitions from `from` on to `by`, by owner, in
-/// definition order.
-fn add_methods(cx: &Ctx, by: &mut FxHashMap<DefId, Vec<DefId>>, from: usize) {
-    for i in from..cx.info.len() {
-        if let DefInfo::Fn(f) = &cx.info[i] {
-            if let Some(o) = f.owner {
-                by.entry(o).or_default().push(DefId(i as u32));
-            }
-        }
-    }
-}
-
 /// The field defaults and redefined initializers of live class or struct `d` (its constructor
 /// runs them). Whether std's or the program's, their text conversions count for the float hooks.
 fn defaults(cx: &mut Ctx, d: DefId) {
