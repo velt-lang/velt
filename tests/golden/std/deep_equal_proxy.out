@@ -16,3 +16,6 @@ Error false false true
 MyErr false false true
 ArrayBuffer false false true
 function false false false
+Bytes false false true
+MyMap false false true
+When false false true

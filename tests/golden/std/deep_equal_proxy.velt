@@ -3,7 +3,8 @@
 // an `ownKeys` trap's keys are what compares, a proxy of a proxy reaches the innermost target,
 // an array target compares as an array, a target holding its proxy stops at the cycle, the
 // prototype still counts (a class instance's proxy differs from a plain object with the same
-// entries), and a proxy of a built-in with internal slots differs from the built-in.
+// entries), and a proxy of a built-in with internal slots (or of a class extending one) differs
+// from the built-in.
 class Box {
   v: number;
   constructor(v: number) {
@@ -17,6 +18,9 @@ class G {
   }
 }
 class MyErr extends Error {}
+class Bytes extends Uint8Array {}
+class MyMap extends Map<string, number> {}
+class When extends Date {}
 
 class Other {
   box: Box;
@@ -79,6 +83,9 @@ function main() {
     ["MyErr", () => new MyErr("m")],
     ["ArrayBuffer", () => new ArrayBuffer(2)],
     ["function", () => f],
+    ["Bytes", () => new Bytes([1])],
+    ["MyMap", () => new MyMap()],
+    ["When", () => new When(0)],
   ];
   for (const [name, make] of builtins) {
     const v: any = make();

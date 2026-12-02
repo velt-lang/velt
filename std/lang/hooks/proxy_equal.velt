@@ -23,7 +23,10 @@ import { Set } from "velt/collections/set";
 import { Proxy } from "velt/lang/proxy";
 import { equalByContent, equalByFields } from "velt/lang/equal/generated";
 import { PROXY_TARGET } from "velt/lang/hooks/keys";
-import { anyReflectInfo } from "velt/lang/intrinsics";
+import { anyReflectInfo, stdUsed } from "velt/lang/intrinsics";
+import { ArrayBuffer } from "velt/lang/typed_array/core";
+import { BufferView } from "velt/lang/typed_array/buffer_view";
+import { RegExp } from "velt/text/regex/regexp";
 
 /** `a` and `b` (one or both a proxy) deeply equal (`deep`: by `toEqual`'s rules). */
 export function deepEqProxy(a: any, b: any, deep: bool): bool {
@@ -77,53 +80,28 @@ function targetType(v: any): string {
 }
 
 /**
- * Is `name` the class of a `Date`, a `RegExp`, a typed array, an `ArrayBuffer` or a `DataView`? By
- * name: a program without a regular expression has no `RegExp` class to test against.
- */
-function slotClass(name: string): bool {
-  switch (name) {
-    case "Date":
-    case "RegExp":
-    case "ArrayBuffer":
-    case "SharedArrayBuffer":
-    case "DataView":
-    case "Int8Array":
-    case "Uint8Array":
-    case "Uint8ClampedArray":
-    case "Int16Array":
-    case "Uint16Array":
-    case "Int32Array":
-    case "Uint32Array":
-    case "Float16Array":
-    case "Float32Array":
-    case "Float64Array":
-    case "BigInt64Array":
-    case "BigUint64Array":
-      return true;
-    default:
-      return false;
-  }
-}
-
-/**
  * Is `v`, or the target of the proxy `v` is, a built-in Node compares by its internal slots: a
- * `Map`, a `Set`, a function, a `Date`, a `RegExp`, an error (of any class extending `Error`), a
- * typed array, an `ArrayBuffer` or a `DataView`?
+ * `Map`, a `Set`, a `Date`, a `RegExp`, an error, a typed array, a `DataView` or an `ArrayBuffer`,
+ * or an instance of a class extending one; or a function? By the class chain (`instanceof`), so
+ * a program's own class that only shares a name with one is not. `RegExp` only where the program
+ * makes one (`stdUsed("regexp")`, its constructor's), so a program without a regular expression
+ * compiles no test for it.
  */
 function slotted(v: any): bool {
   if (v instanceof Proxy) {
     return slotted(v[PROXY_TARGET]());
   }
-  if (v instanceof Error) {
+  if (v instanceof Error || v instanceof Map || v instanceof Set || v instanceof Date) {
+    return true;
+  }
+  if (v instanceof BufferView || v instanceof ArrayBuffer) {
+    return true;
+  }
+  if (stdUsed("regexp") && v instanceof RegExp) {
     return true;
   }
   const info = anyReflectInfo(v);
-  const kind = info.slice(0, info.indexOf("|"));
-  if (kind == "map" || kind == "set" || kind == "function") {
-    return true;
-  }
-  const at = info.indexOf("|", info.indexOf("|") + 1) + 1;
-  return slotClass(info.slice(at, info.indexOf("|", at)));
+  return info.startsWith("function|");
 }
 
 /** Two values read through the proxies, compared as the rest of the comparison does. */
