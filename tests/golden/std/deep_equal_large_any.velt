@@ -1,6 +1,6 @@
 // `deepEqual` of objects and maps with string keys held as `any`, past the 32 entries std's
-// `equalByName` scans for a name out of place: it then looks names up in an index of the other
-// value's entries, sorted by name (binary search). Keys in another order, a missing or extra
+// `equalByName` scans for a name out of place: it then looks names up in a hash index of the
+// other value's entries (open addressing on `strHash`). Keys in another order, a missing or extra
 // key, a changed value, deleted entries and keys out of ASCII all compare as in Node.
 function keys(n: number, prefix: string): string[] {
   const out: string[] = [];

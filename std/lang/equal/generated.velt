@@ -238,9 +238,10 @@ function equalByName(a: any, b: any, deep: bool): bool {
 const NAME_SCAN: i64 = 32;
 
 /**
- * A hash index of the names of `v`'s `m` live entries, deleted ones left out: open addressing
- * (linear probing) in a power of two of slots, at least twice `m`, each 0 or an entry's position
- * plus 1. Each entry's name goes to `names`, which `findName` compares with.
+ * A hash index of the names of the live entries among `v`'s `m` (its entry count, deleted ones
+ * included and left out of the index): open addressing (linear probing) in a power of two of
+ * slots, at least twice `m`, each 0 or an entry's position plus 1. Each entry's name goes to
+ * `names`, which `findName` compares with.
  */
 function namesOf(v: any, m: i64, names: string[]): i64[] {
   let size: i64 = 64;
