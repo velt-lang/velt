@@ -117,6 +117,34 @@ fn programs_at_the_same_relative_path_have_their_own_generators() {
     }
 }
 
+/// A generator that takes a `Mutex` is accepted: a lock's waits (its slow path's sleep on a word,
+/// through each OS's C functions) are no input.
+#[test]
+fn a_generator_that_takes_a_lock_runs() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let dir = tmp.path().join("prog");
+    let cache = tmp.path().join("cache");
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(
+        dir.join("main.velt"),
+        "declare generated(\"./gen\") function hello<T>(): string;\n\
+         class User {}\n\
+         function main() { console.log(hello<User>()); }\n",
+    )
+    .expect("main");
+    std::fs::write(
+        dir.join("gen.velt"),
+        "import { InstanceRequest, Output } from \"velt/generate\";\n\
+         export function hello(req: InstanceRequest, out: Output): void {\n\
+         \x20 const m = shared(new Mutex<number>(1));\n\
+         \x20 const n = m.with((v) => v + 1);\n\
+         \x20 out.line(`return ${out.literal(n.toString() + \" \" + req.model.type(req.args[0]).display)};`);\n\
+         }\n",
+    )
+    .expect("gen");
+    assert_eq!(run_relative(&dir, &cache), Ok("2 User\n".to_string()));
+}
+
 /// The generator module resolves to another file (`./gen` was `gen/index.velt`; a `gen.velt` added
 /// next to it wins): the cached output and the offered code are stale.
 #[test]

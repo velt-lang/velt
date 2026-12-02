@@ -1,0 +1,152 @@
+// check: no leaks
+// A `using` of an object whose class's hook keeps `this`, while something else holds it too: the
+// pool and another variable, a `Map`, a `WeakRef` the hook made last time (weakly held), or an
+// `RwLock`'s value's type (lock-set). The hook runs at the scope's end each time, as in
+// JavaScript, and the object lives on where the other reference holds it; its last drop frees it
+// without the hook (velt_vir rc.rs `is_unique`, glue/dispose_keeps.rs, #4085 item 3).
+class W {
+  id: number;
+  uses = 0;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {
+    this.uses++;
+    console.log(`W dispose ${this.id} ${this.uses}`);
+    if (this.uses < 3 && this.id < 7) {
+      refs.push(new WeakRef(this));
+      wpool.push(this);
+    }
+  }
+}
+let wpool: W[] = [];
+let refs: WeakRef<W>[] = [];
+let next = 1;
+
+function weakWork(): number {
+  const c = wpool.pop();
+  using w = c != null ? c : new W(next++);
+  return w.id;
+}
+
+function weak(): void {
+  using probe = new W(7);
+  const ref = new WeakRef(probe);
+  let s = 0;
+  for (let i = 0; i < 7; i++) {
+    s += weakWork();
+  }
+  console.log(`weak s ${s} pool ${wpool.length} refs ${refs.length} probe ${ref.deref()!.id}`);
+  wpool = [];
+  refs = [];
+}
+
+class Owner {
+  items: C[] = [];
+}
+class C {
+  id: number;
+  uses = 0;
+  owner: Owner;
+  constructor(id: number, owner: Owner) {
+    this.id = id;
+    this.owner = owner;
+  }
+  [Symbol.dispose]() {
+    this.uses++;
+    console.log(`C dispose ${this.id} ${this.uses}`);
+    if (this.uses < 3 && this.id < 100) {
+      const o = this.owner;
+      o.items.push(this);
+    }
+  }
+}
+
+function lockWork(o: Owner, id: number): number {
+  const c = o.items.pop();
+  using w = c != null ? c : new C(id, o);
+  return w.id;
+}
+
+function locked(): void {
+  const o = new Owner();
+  const lock = new RwLock<{ items: C[] }>({ items: [new C(100, o)] });
+  let s = 0;
+  for (let i = 0; i < 5; i++) {
+    s += lockWork(o, i + 1);
+  }
+  s += lock.read((x) => x.items[0].id + x.items.length);
+  lock.write((x) => {
+    x.items.push(new C(200, o));
+    while (x.items.length > 0) {
+      using c = x.items.pop()!;
+    }
+  });
+  console.log(`lock s ${s} pool ${o.items.length}`);
+  o.items = [];
+}
+
+class P {
+  id: number;
+  uses = 0;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {
+    this.uses++;
+    console.log(`P dispose ${this.id} ${this.uses}`);
+    if (this.uses < 3) {
+      ppool.push(this);
+    }
+  }
+}
+let ppool: P[] = [];
+
+function pooledWork(): number {
+  const c = ppool.pop();
+  using p = c != null ? c : new P(9);
+  return p.id;
+}
+
+function heldElsewhere(): void {
+  const first = new P(5);
+  ppool.push(first);
+  let s = 0;
+  for (let i = 0; i < 4; i++) {
+    s += pooledWork();
+  }
+  console.log(`held s ${s} pool ${ppool.length} first ${first.uses}`);
+  ppool = [];
+}
+
+class R {
+  id: number;
+  uses = 0;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {
+    this.uses++;
+    console.log(`R dispose ${this.id} ${this.uses}`);
+    reg.set(this.id, this);
+  }
+}
+let reg = new Map<number, R>();
+
+function inMap(): void {
+  for (let i = 1; i <= 3; i++) {
+    using r = new R(i);
+  }
+  const r3 = reg.get(3)!;
+  {
+    using again = r3;
+  }
+  console.log(`map ${reg.size} r3 ${r3.uses}`);
+  reg = new Map<number, R>();
+}
+
+inMap();
+heldElsewhere();
+weak();
+locked();
+weak();

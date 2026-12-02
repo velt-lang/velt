@@ -82,7 +82,8 @@ impl FnLower<'_, '_> {
         for i in 0..self.cx.hir.defs.len() {
             let s = DefId(i as u32);
             if let hir::Def::Adt(a) = self.cx.hir.def(s) {
-                if a.kind == hir::AdtKind::Class && s != d {
+                // A `declare c type` has no class id and no subclasses (#4125).
+                if a.kind == hir::AdtKind::Class && !a.c_type && s != d {
                     let (id, _) = self.cx.class_range(s);
                     if id > lo && id <= hi {
                         subs.push((id, s, a.generics));
