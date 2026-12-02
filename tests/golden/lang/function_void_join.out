@@ -14,4 +14,5 @@ settled
 tick 3
 tick 4
 Error: names
-picked,named,table,object,note task [ 1, 2, 3, 3 ]
+a! string b? string 4
+object,none 1,none 5,note uv,note task [ 1, 2, 3, 3 ]

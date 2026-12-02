@@ -78,6 +78,20 @@ async function check(s        ) {
 
 const taskTable = [addTask, noteTask];
 
+async function grow(s        ) {
+  return s + "?";
+}
+
+async function stop(s        ) {
+  console.log("stop", s);
+  process.exit(5);
+}
+
+function noneP(n        )                {
+  lines.push(`none ${n}`);
+  return Promise.resolve();
+}
+
 async function repeated(s        ) {
   return s.repeat(40);
 }
@@ -303,6 +317,30 @@ async function tasks()                {
   for (const h of asyncs) {
     await h("x");
   }
+  // An async function that never ends gives a promise of `never`: the value stays.
+  const grown = c ? async (s        ) => s + "!" : async (s        ) => { process.exit(4); };
+  const g1 = await grown("a");
+  const grownNamed = c ? grow : stop;
+  const g2 = await grownNamed("b");
+  const grownArray = [async (s        ) => s.length, async (s        ) => { process.exit(6); }];
+  console.log(g1, typeof g1, g2, typeof g2, await grownArray[0]("abcd"));
+  // A promise of a value after a function giving a promise of nothing.
+  const after = c ? noneP : (n        ) => Promise.resolve(n + 1);
+  await after(1);
+  const afterNamed = [noteTask, (s        ) => Promise.resolve(`t${s}`)];
+  for (const f of afterNamed) {
+    await f("2");
+  }
+  const afterArrow = [async (n        ) => {}, (n        ) => Promise.resolve(n + 1)];
+  for (const f of afterArrow) {
+    await f(3);
+  }
+  const afterTernary = c ? async (n        ) => {} : (n        ) => Promise.resolve(n + 1);
+  await afterTernary(4);
+  const afterUntyped = c ? noneP : (n) => Promise.resolve(n + 1);
+  await afterUntyped(5);
+  const untypedValue = c ? note : (s) => lines.push(s);
+  untypedValue("uv");
   await mixedTask(true, numbers);
   await mixedTask(false, numbers);
   console.log(lines.slice(-5).join(","), numbers);

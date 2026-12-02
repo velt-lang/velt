@@ -157,6 +157,15 @@ impl FnCx<'_, '_> {
                 return self.error_expr(e.span);
             }
         }
+        // An arrow joined with a function that gives nothing, converted after its check
+        // (`void_join`): it takes the other one's parameters, but gives what it gives. (The
+        // conversion checks it again, unmarked, as giving what the other one does.)
+        let converted =
+            self.dropped_results.contains(&e.span) && !self.void_arrows.contains(&e.span);
+        let exp = match converted {
+            true => exp.and_then(|t| self.params_only(t)),
+            false => exp,
+        };
         // Against a union of function types, the arrow is typed by one member; the caller
         // converts the closure to the union.
         let members = self.arrow_members(exp, *is_async, params.len());
@@ -254,7 +263,7 @@ impl FnCx<'_, '_> {
         frame.discards_value =
             ret.is_none() && (!is_async && ret_ty == Some(self.cx.ty.unit) || void_async);
         frame.asserted_ret = ret.is_none() && self.asserted_fn == Some(e.span);
-        frame.never_end = ret.is_none() && (exp.is_none() || promise_callback);
+        frame.never_end = ret.is_none() && (exp.is_none() || converted || promise_callback);
         frame.is_async = is_async;
         frame.return_site.ret_span = ret.filter(|_| !is_async).map(|t| t.span);
         frame.return_site.closure_at = Some(span);

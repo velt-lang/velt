@@ -101,8 +101,24 @@ impl FnCx<'_, '_> {
             return;
         }
         let mut gives = vec![];
+        let mut untyped = vec![];
         for e in arrows.into_iter().chain(named) {
-            match self.gives(e) {
+            match self.gives(e, None) {
+                Some(Gives::Other) => return,
+                Some(g) => gives.push((e, g)),
+                None if takes_untyped(e) => untyped.push(e),
+                None => {}
+            }
+        }
+        // An arrow whose parameters are typed by context only: by the parameters of another.
+        let hint = match untyped.is_empty() {
+            true => None,
+            false => (gives.iter())
+                .find_map(|(e, _)| self.trial_type(e))
+                .and_then(|t| self.params_only(t)),
+        };
+        for e in untyped.into_iter().filter(|_| hint.is_some()) {
+            match self.gives(e, hint) {
                 Some(Gives::Other) => return,
                 Some(g) => gives.push((e, g)),
                 None => {}
@@ -111,7 +127,7 @@ impl FnCx<'_, '_> {
         let nothing = |gs: &[(&ast::Expr, Gives)], n: Gives| gs.iter().any(|(_, g)| *g == n);
         if nothing(&gives, Gives::Nothing) || nothing(&gives, Gives::PromiseOfNothing) {
             for e in others {
-                match self.gives(e) {
+                match self.gives(e, None) {
                     Some(Gives::Other) => return,
                     Some(g) => gives.push((e, g)),
                     None => {}
@@ -146,8 +162,9 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// What the function `e` gives (`None`: it is not known, or gives `never`).
-    fn gives(&mut self, e: &ast::Expr) -> Option<Gives> {
+    /// What the function `e` gives (`None`: it is not known, or gives `never`), checked where
+    /// `hint` is expected when given (the parameters of another, [`Self::params_only`]).
+    fn gives(&mut self, e: &ast::Expr, hint: Option<TyId>) -> Option<Gives> {
         if let ast::ExprKind::Arrow {
             ret: None,
             body,
@@ -171,10 +188,20 @@ impl FnCx<'_, '_> {
                         false => Gives::Nothing,
                     })
                 }
+                // Its type says `Promise<void>` where it never ends: told by the body.
+                ast::ArrowBody::Block(_) if *is_async => {
+                    return match self.ends_never(e)? {
+                        true => None,
+                        false => Some(Gives::PromiseOfNothing),
+                    };
+                }
                 _ => {}
             }
         }
-        let t = self.trial_type(e)?;
+        let t = match hint {
+            Some(h) => self.trial_with(|lw| lw.expr(e, Some(h), Want::Borrow).ty)?,
+            None => self.trial_type(e)?,
+        };
         if !self.is_fn_elem(t) {
             return Some(Gives::Other);
         }
@@ -184,14 +211,91 @@ impl FnCx<'_, '_> {
         };
         let ty = &self.cx.ty;
         let is_async = matches!(&e.kind, ast::ExprKind::Arrow { is_async: true, .. });
-        Some(match ty.promise_payload(ret) {
+        let gives = match ty.promise_payload(ret) {
             _ if ret == ty.unit => Gives::Nothing,
             _ if ret == ty.never => return None,
             Some(v) if v == ty.unit => Gives::PromiseOfNothing,
             Some(_) if is_async => Gives::AsyncValue,
             Some(_) => Gives::PromiseValue,
             None => Gives::Value,
-        })
+        };
+        // A declared function giving nothing whose end may not be reached (TypeScript says
+        // `void` where it never ends, Velt too).
+        if matches!(gives, Gives::Nothing | Gives::PromiseOfNothing)
+            && matches!(e.kind, ast::ExprKind::Ident(_))
+            && self.ends_never(e)?
+        {
+            return None;
+        }
+        Some(gives)
+    }
+
+    /// Does the function `e`, an async arrow or a name of a declared function, never end?
+    /// Told by the type of its body checked as a sync arrow's, which is `never` where the end
+    /// can't be reached. `None` where that is not known: a body with `await` or `yield`, a
+    /// generic function, one whose check fails.
+    fn ends_never(&mut self, e: &ast::Expr) -> Option<bool> {
+        let at = Span {
+            hi: e.span.lo,
+            ..e.span
+        };
+        let (params, body) = match &e.kind {
+            ast::ExprKind::Arrow {
+                params,
+                ret: None,
+                body: ast::ArrowBody::Block(b),
+                type_params,
+                ..
+            } if type_params.is_empty() => (params.clone(), b),
+            ast::ExprKind::Ident(id) if !self.is_local_name(&id.name) => {
+                let Some(crate::ctx::Item::Def(d)) =
+                    self.cx.lookup_item_at(self.module, &id.name, id.span)
+                else {
+                    return Some(false);
+                };
+                let crate::defs::DefInfo::Fn(f) = &self.cx.info[d.0 as usize] else {
+                    return Some(false);
+                };
+                let Some(crate::defs::FnSource::Decl(decl)) = f.source else {
+                    return Some(false);
+                };
+                let sig = &decl.sig;
+                if sig.ret.is_some() || !may_not_complete(&decl.body.stmts) {
+                    return Some(false);
+                }
+                if !sig.generics.is_empty() {
+                    return None;
+                }
+                let params = (sig.params.iter())
+                    .map(|p| ast::ArrowParam {
+                        name: p.name.clone(),
+                        pattern: p.pattern.clone(),
+                        ty: Some(p.ty.clone()),
+                        default: p.default.clone(),
+                        optional: p.optional,
+                        rest: p.rest,
+                    })
+                    .collect();
+                (params, &decl.body)
+            }
+            _ => return Some(false),
+        };
+        if suspends(body) {
+            return None;
+        }
+        let arrow = ast::ExprKind::Arrow {
+            type_params: vec![],
+            params,
+            ret: None,
+            throws: None,
+            body: ast::ArrowBody::Block(body.clone()),
+            is_async: false,
+        };
+        let t = self.trial_type(&synth(arrow, at))?;
+        match self.cx.ty.kind(t) {
+            TyKind::FnPtr { ret, .. } => Some(*ret == self.cx.ty.never),
+            _ => None,
+        }
     }
 
     /// `h`, the value of `e`, checked where `exp` is expected: converted to a function giving
@@ -237,6 +341,28 @@ impl FnCx<'_, '_> {
             self.dropped_results.insert(e.span);
         }
         h
+    }
+
+    /// The function type `t` giving what is not known (`error`), for an arrow converted after a
+    /// check of its own: its parameters are typed by `t`, what it gives by its body.
+    pub(super) fn params_only(&mut self, t: TyId) -> Option<TyId> {
+        let t = self.cx.ty.core(t).unwrap_or(t);
+        let TyKind::FnPtr {
+            params,
+            throws,
+            rest,
+            ..
+        } = self.cx.ty.kind(t).clone()
+        else {
+            return None;
+        };
+        let ret = self.cx.ty.error;
+        Some(self.cx.ty.intern(TyKind::FnPtr {
+            params,
+            ret,
+            throws,
+            rest,
+        }))
     }
 
     /// Does the function type `t` give what `void` does, for as many parameters?
@@ -447,6 +573,30 @@ fn may_not_complete(stmts: &[ast::Stmt]) -> bool {
         | S::Labeled { .. } => true,
         _ => false,
     })
+}
+
+/// Does block `b` hold an `await` or a `yield` (in nested functions too: told without types)?
+fn suspends(b: &ast::Block) -> bool {
+    struct Find(bool);
+    impl<'a> velt_syntax::visit::Visit<'a> for Find {
+        fn expr(&mut self, e: &'a ast::Expr) {
+            self.0 |= matches!(
+                e.kind,
+                ast::ExprKind::Await(_) | ast::ExprKind::Yield { .. }
+            );
+        }
+        fn stmt(&mut self, s: &'a ast::Stmt) {
+            self.0 |= matches!(s.kind, ast::StmtKind::ForOf { is_await: true, .. });
+        }
+    }
+    let mut find = Find(false);
+    velt_syntax::visit::walk_block(b, &mut find);
+    find.0
+}
+
+/// Is `e` an arrow with a parameter whose type is not written?
+fn takes_untyped(e: &ast::Expr) -> bool {
+    matches!(&e.kind, ast::ExprKind::Arrow { params, .. } if params.iter().any(|p| p.ty.is_none()))
 }
 
 fn is_arrow(e: &ast::Expr) -> bool {
