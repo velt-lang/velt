@@ -1,0 +1,55 @@
+// check: also with VELT_RT_DEBUG_ALLOC=1 VELT_THREADS=4
+// check: also with VELT_RT_DEBUG_ALLOC=1 VELT_THREADS=8
+// Rejections a spawned task leaves in module state, each claimed there by two tasks that may run
+// on other workers while the turn's end reports one of them (#4271 review): a rejection is claimed
+// or reported, never both, and no claim takes an error the report dropped (a write after free
+// with the debug allocator). The decision looks again under the module lock, which a claim through
+// module state holds. Many at once, so the race bites in one run; one rejection nobody claims
+// keeps the report there even when every claim comes late (#4288). Every error is the same.
+class Boom extends Error {}
+
+const byName = new Map<string, Promise<number>>();
+const N: i64 = 16;
+
+async function rejects(): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  throw new Boom("x");
+}
+
+async function park(): Promise<void> {
+  for (let i: i64 = 0; i < N; i++) {
+    byName.set(`k${i}`, rejects());
+  }
+}
+
+async function claim(key: string): Promise<void> {
+  const q = byName.get(key);
+  byName.delete(key);
+  if (q !== undefined) {
+    try {
+      await q;
+    } catch (e) {}
+  }
+}
+
+async function other(): Promise<void> {
+  const q = rejects();
+  await Promise.resolve(0);
+}
+
+async function main(): Promise<void> {
+  await spawn(park());
+  await spawn(other());
+  // timing: the later turn whose claims race the turn end's decision, which is what is tested.
+  await sleep(0);
+  const hs: Promise<void>[] = [];
+  for (let i: i64 = 0; i < N; i++) {
+    hs.push(spawn(claim(`k${i}`)));
+    hs.push(spawn(claim(`k${i}`)));
+  }
+  for (const h of hs) {
+    await h;
+  }
+}
+
+await main();

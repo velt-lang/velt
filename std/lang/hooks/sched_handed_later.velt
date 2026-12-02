@@ -1,0 +1,119 @@
+// velt/lang/hooks (internal): a spawned task's rejection nobody claims, while a decision of
+// handed-over rejections waits (sched_node_handed.velt, #4271 review). Node reports the rejections
+// a turn left unhandled in the order they came. A task's rejection with no handle left is
+// reported at once (sched_join.velt `dropResult`): with an earlier rejection waiting for the
+// turn's end (one a task left in module state), it would be reported first and end the program.
+//
+// So while a rejection is listed, or a task's report already waits here, the task's report waits
+// (`defer`): the task is kept (a reference), with the list's number then. After a decision
+// (`decided`), the oldest one waiting is reported once no entry listed before it is left; at the
+// program's end, whatever waits is (`atExit`). A report ends the program, so one is reported at
+// most. Late, never early.
+
+import { atomicAddress, inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import * as jn from "./sched_join";
+import * as m from "./sched_mem";
+import * as hr from "./sched_node_handed";
+import * as t from "./sched_task";
+import * as wk from "./sched_wake";
+
+/** The tasks whose report waits: a stack of cells (`C_NEXT`, `C_TASK`, `C_SEQ`), never taken. */
+const LATER = new Atomic<u64>(0);
+
+const C_NEXT: usize = 0;
+const C_TASK: usize = 8;
+const C_SEQ: usize = 16;
+const C_SIZE: usize = 24;
+
+/** 1 while a thread reports a task that waited (`report`): one at a time. */
+const TAKING = new Atomic<u32>(0);
+
+/**
+ * Does a task's rejection nobody claims wait for a decision now (`defer`): an unclaimed rejection
+ * is listed (as the last listing or decision saw it), or a task's report waits already? Two
+ * relaxed loads, in line: every unclaimed task result's drop asks.
+ */
+@inline("always")
+export function waits(): bool {
+  return stdUsed("handedRejections") && (LATER.load("relaxed") !== 0 || hr.unclaimed());
+}
+
+/**
+ * Task `k`'s rejection, which nobody claims, waits for the decision of those listed before it
+ * (`waits` said so); sched_join.velt `dropLater` reports it then. The caller keeps its reference.
+ */
+@noInline
+export function defer(k: usize): void {
+  m.inc(k + t.T_REFS);
+  const c = m.alloc(C_SIZE);
+  m.st(c + C_TASK, k);
+  m.st(c + C_SEQ, m.load(t.main() + t.E_HR_SEQ));
+  m.pushStack(atomicAddress(LATER), c, C_NEXT);
+  // A decision that emptied the list before the push reported nothing: this thread does.
+  if (!hr.pending()) {
+    decided();
+  }
+}
+
+/** A decision ran (sched_node_handed.velt `tryDecide`): the oldest report waiting may come now. */
+@inline("always")
+export function decided(): void {
+  if (LATER.load("relaxed") !== 0) {
+    decidedSlow();
+  }
+}
+
+@noInline
+function decidedSlow(): void {
+  const c = oldest();
+  if (!hr.listedUpTo(m.ld(c + C_SEQ))) {
+    report(c);
+  }
+}
+
+/** The program ends (sched_node_handed.velt `atExit`, after its decisions): one that waits comes. */
+export function atExit(): void {
+  if (stdUsed("handedRejections") && LATER.load("relaxed") !== 0) {
+    report(oldest());
+  }
+}
+
+/** The cell pushed first (the stack's bottom): its rejection came first. */
+function oldest(): usize {
+  let c = LATER.load() as usize;
+  let last: usize = 0;
+  while (c !== 0) {
+    last = c;
+    c = m.ld(c + C_NEXT);
+  }
+  return last;
+}
+
+/**
+ * Reports the task of cell `c` (the oldest), which ends the program; a drop that goes quietly (a
+ * combinator handled the task meanwhile) comes back, its cell gone. One thread at a time.
+ */
+function report(c: usize): void {
+  if (TAKING.exchange(1) !== 0) {
+    return;
+  }
+  const k = m.ld(c + C_TASK);
+  unlinkOldest(c);
+  m.release(c, C_SIZE);
+  jn.dropLater(k);
+  wk.release(k);
+  TAKING.store(0);
+}
+
+/** Takes cell `c`, the stack's bottom, off it: pushes only change its top. */
+function unlinkOldest(c: usize): void {
+  const head = atomicAddress(LATER);
+  if (m.cas(head, c, 0) === c) {
+    return;
+  }
+  let p = m.load(head);
+  while (m.ld(p + C_NEXT) !== c) {
+    p = m.ld(p + C_NEXT);
+  }
+  m.st(p + C_NEXT, 0);
+}

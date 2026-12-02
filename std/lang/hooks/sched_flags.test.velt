@@ -118,6 +118,8 @@ describe("flag words", () => {
       "HUB_WATCHED",
       "HR_LISTED",
       "HR_TOKEN",
+      "HR_STATE",
+      "N_REPORTED",
     ];
     const flags: u32[] = [
       nd.STARTED,
@@ -144,6 +146,8 @@ describe("flag words", () => {
       sw.HUB_WATCHED,
       hr.HR_LISTED,
       hr.HR_TOKEN,
+      hr.HR_STATE,
+      al.N_REPORTED,
     ];
     expect(clashes(names, flags).join(", ")).toBe("");
   });

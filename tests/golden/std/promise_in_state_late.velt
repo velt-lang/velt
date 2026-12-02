@@ -1,0 +1,36 @@
+// check: only with VELT_THREADS=1
+// (One worker: the report must come before main's later turn, which another worker may run first, #4288.)
+// A rejected promise a spawned task leaves in module state, claimed only after a sleep: reported
+// once the turn it rejected in ends, as in Node, before the claim (#4254). A task that reaches
+// module state leaves its unclaimed rejections to the executor's turn end, which still reports
+// one that nobody claims in that turn.
+class Boom extends Error {}
+
+let held: Promise<number>[] = [];
+
+async function rejectsSoon(): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  console.log("throwing");
+  throw new Boom("soon");
+}
+
+async function park(): Promise<void> {
+  held.push(rejectsSoon());
+}
+
+async function main(): Promise<void> {
+  await spawn(park());
+  await sleep(200);
+  console.log("after");
+  const q = held.pop();
+  if (q !== undefined) {
+    try {
+      await q;
+    } catch (e) {
+      console.log("caught");
+    }
+  }
+}
+
+await main();
+// timing: the sleep orders the report against the lines after it, which is what is tested.

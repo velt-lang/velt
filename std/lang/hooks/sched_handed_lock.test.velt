@@ -1,0 +1,97 @@
+// velt/lang/hooks (tests): a turn-end decision of handed-over rejections against a claim through
+// module state (sched_node_handed.velt `decide`, #4271 review), run by `velt test std/`. The
+// decision takes the module lock (sched_module.velt `forDecision`), which a task that reaches
+// module state holds for its poll: so a claim in such a poll comes before the decision looks, or
+// after it. A node the decision reported is marked, so a holder's claim after it waits for good
+// (sched_share_alias.velt `reportedHere`). Two tasks pinned to two workers put the poll and the
+// decision on two threads, as a program does.
+import { describe, expect, it } from "velt/test";
+import { currentWorker, workerCount } from "velt/task";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as mm from "velt/lang/hooks/sched_module";
+import * as nd from "velt/lang/hooks/sched_node";
+import * as hr from "velt/lang/hooks/sched_node_handed";
+import * as sh from "velt/lang/hooks/sched_share";
+import * as al from "velt/lang/hooks/sched_share_alias";
+
+/** The steps the two tasks go through: 1 the poll holds the lock, 2 the decision starts, 3 it took the lock. */
+const STEP = new Atomic<u64>(0);
+/** 1 once the poll made its claim. */
+const CLAIMED = new Atomic<u64>(0);
+
+/** How long the poll waits for a decision that does not wait for it, in milliseconds. */
+const WINDOW_MS: f64 = 50.0;
+
+/** Bytes of a hand-made node or hub: past every field these read or write. */
+const BLOCK: usize = 256;
+
+describe("the turn-end decision's module lock", () => {
+  it("waits for a poll that holds it, and sees the claim that poll made", async () => {
+    if (workerCount() < 2) {
+      // One worker runs one task at a time: nothing to race.
+      return;
+    }
+    STEP.store(0);
+    CLAIMED.store(0);
+    const poll = spawn(
+      async () => {
+        // As a task that reaches module state: the lock, for this poll.
+        mm.touch();
+        STEP.store(1);
+        const ready = performance.now() + 1000.0;
+        while (STEP.load() < 2 && performance.now() < ready) {}
+        // The decision has started on the other worker. One that does not wait for the lock
+        // takes it at once; give it the window.
+        let early = false;
+        const end = performance.now() + WINDOW_MS;
+        while (performance.now() < end) {
+          if (STEP.load() === 3) {
+            early = true;
+            break;
+          }
+        }
+        CLAIMED.store(1);
+        return early;
+      },
+      { worker: 0 },
+    );
+    const decision = spawn(
+      async () => {
+        while (STEP.load() < 1) {}
+        STEP.store(2);
+        const took = mm.forDecision();
+        STEP.store(3);
+        const seen = CLAIMED.load();
+        mm.decided(took);
+        return [seen, currentWorker() as u64];
+      },
+      { worker: 1 },
+    );
+    expect(await poll).toBe(false);
+    expect(await decision).toEqual([1, 1]);
+  });
+});
+
+describe("a reported node", () => {
+  it(
+    "is marked, so its own hub's holders and those of the promise it stands for claim nothing",
+    () => {
+      // The program hands promises over, so the claim reads the marks (`stdUsed`).
+      hr.used();
+      const n = m.zeroed(BLOCK);
+      const h = m.zeroed(BLOCK);
+      expect(al.reportedHere(h, n)).toBe(false);
+      al.reported(n);
+      expect((m.load32(n + nd.N_FLAGS) & al.N_REPORTED) !== 0).toBe(true);
+      expect(al.reportedHere(h, n)).toBe(true);
+      // The hub of a converted node's promise, marked by its report (`REPORTED`).
+      const other = m.zeroed(BLOCK);
+      expect(al.reportedHere(h, other)).toBe(false);
+      m.or32(h + sh.H_FLAGS, al.REPORTED);
+      expect(al.reportedHere(h, other)).toBe(true);
+      m.release(n, BLOCK);
+      m.release(h, BLOCK);
+      m.release(other, BLOCK);
+    },
+  );
+});

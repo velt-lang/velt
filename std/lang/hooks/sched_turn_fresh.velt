@@ -100,6 +100,9 @@ export function wokenAgain(k: usize): void {
     ) {
       return;
     }
+    // Old: its next run is the turn's work, marked as a wake from another task marks it (a
+    // promise a hand-over left to run on it, #4271 review), before the state changes.
+    tw.woken(k);
   }
   m.store32(k + t.T_STATE, t.SCHEDULED);
 }

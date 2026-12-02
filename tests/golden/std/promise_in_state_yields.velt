@@ -1,0 +1,40 @@
+// check: only with VELT_THREADS=1
+// (One worker: the later poll with the yields left may run on another worker before the decision, #4288.)
+// Two yields of one task, each an immediate in Node: the first's turn rejects a promise left in
+// module state, the second's claims it. Node reports the rejection before the second turn runs
+// (#4271 review). The yields left go back on the task's list for a later poll, after the decision
+// (sched_fire.velt `fireYields`).
+// timing: the sleep keeps main alive past the yields.
+class Boom extends Error {}
+
+const byName = new Map<string, Promise<number>>();
+
+async function rejAfterYield(w: string): Promise<number> throws Boom {
+  await yieldNow();
+  console.log("throwing", w);
+  throw new Boom(w);
+}
+
+async function claimAfterYield(): Promise<void> {
+  await yieldNow();
+  console.log("second");
+  const q = byName.get("k0");
+  byName.delete("k0");
+  if (q !== undefined) {
+    try {
+      await q;
+    } catch (e) {
+      console.log("caught");
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  byName.set("k0", rejAfterYield("k0"));
+  const c = claimAfterYield();
+  await sleep(20);
+  await c;
+  console.log("done");
+}
+
+await main();

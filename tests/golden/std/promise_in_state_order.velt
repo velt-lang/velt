@@ -1,0 +1,46 @@
+// check: only with VELT_THREADS=1
+// (One worker: the report must come before main's later turn, which another worker may run first, #4288.)
+// Two rejections nobody claims: the first in a task that reached module state (decided at the
+// executor's turn end, #4254), the second, later, in a task that never did. Node reports the
+// first; while the executor's list holds one, a checkpoint lists its own too, so the reports keep
+// the order of the rejections (#4271 review: the later one was reported).
+class Boom extends Error {}
+
+let held: Promise<number>[] = [];
+
+async function rejectsSoon(w: string): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  console.log("throwing", w);
+  throw new Boom(w);
+}
+
+async function gate(): Promise<void> {
+  held.push(Promise.resolve(1));
+  const z = held.pop();
+  if (z !== undefined) {
+    await z;
+  }
+}
+
+async function untouched(): Promise<void> {
+  const q = rejectsSoon("untouched");
+  await Promise.resolve(0);
+  await Promise.resolve(0);
+}
+
+async function main(): Promise<void> {
+  await gate();
+  const p = rejectsSoon("main-first");
+  await Promise.resolve(0);
+  await Promise.resolve(0);
+  await spawn(untouched());
+  await sleep(5);
+  try {
+    await p;
+  } catch (e) {
+    console.log("caught");
+  }
+}
+
+await main();
+// timing: the sleep only gives a report time to come before the late claim, as in Node.

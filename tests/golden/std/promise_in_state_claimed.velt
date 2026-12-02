@@ -1,0 +1,69 @@
+// check: only with VELT_THREADS=1
+// (One worker: a claim in the same turn on another worker is sometimes reported, #4293.)
+// Rejected promises a spawned task leaves in module state (an array, a `Map`, a closure that
+// captured one) and another task claims in the same turn: handled, as in Node, whose one
+// microtask queue runs the claim before it reports (#4254). Before, the rejection was reported at
+// its own task's checkpoint, before the claimer ran.
+class Boom extends Error {}
+
+let held: Promise<number>[] = [];
+const byName = new Map<string, Promise<number>>();
+let later: (() => Promise<number, Boom>) | null = null;
+
+async function rejectsSoon(what: string): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  console.log("throwing", what);
+  throw new Boom(what);
+}
+
+async function park(): Promise<void> {
+  held.push(rejectsSoon("array"));
+}
+
+async function parkNamed(): Promise<void> {
+  byName.set("a", rejectsSoon("map"));
+}
+
+async function parkClosure(): Promise<void> {
+  const p = rejectsSoon("closure");
+  later = () => p;
+}
+
+async function claimNamed(): Promise<void> {
+  const q = byName.get("a");
+  byName.delete("a");
+  if (q !== undefined) {
+    try {
+      await q;
+    } catch (e) {
+      console.log("map caught");
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  await spawn(park());
+  const q = held.pop();
+  if (q !== undefined) {
+    try {
+      await q;
+    } catch (e) {
+      console.log("array caught");
+    }
+  }
+  await spawn(parkNamed());
+  await spawn(claimNamed());
+  await spawn(parkClosure());
+  const f = later;
+  later = null;
+  if (f !== null) {
+    try {
+      await f();
+    } catch (e) {
+      console.log("closure caught");
+    }
+  }
+  console.log("done");
+}
+
+await main();
