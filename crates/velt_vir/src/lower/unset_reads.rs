@@ -78,8 +78,9 @@ impl FnLower<'_, '_> {
         match self.cx.kind(t) {
             TyKind::Map(..) | TyKind::FnPtr { .. } | TyKind::Closure(_) => true,
             TyKind::Promise(..) | TyKind::Symbol | TyKind::Shared(_) => true,
-            // A tuple whose first element is one: that element's slot tells.
-            TyKind::Tuple(es) => es.first().is_some_and(|&e| self.unset_slot_ty(e)),
+            // An inline tuple or object type holding one (at any position or depth): that
+            // part's slot tells (`slot_part`).
+            TyKind::Tuple(_) | TyKind::Adt(..) => self.slot_part(t).is_some(),
             TyKind::Dyn(d, _) => {
                 let hir = self.cx.hir;
                 let any = hir.any_impl.map(|i| hir.impls[i as usize].iface);
@@ -140,6 +141,8 @@ impl FnLower<'_, '_> {
                 }
                 _ => String::new(),
             },
+            // A tuple's element is named by its index, as JavaScript names it (`a.f[1]`).
+            TyKind::Tuple(_) => index.to_string(),
             _ => String::new(),
         }
     }
@@ -252,12 +255,35 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// The first part (element or field, by index) of an inline tuple or object type `t` whose
+    /// type is a slot type (`unset_slot_ty`): a set value has a nonzero word there. `None` for
+    /// any other type, and for a boxed one (its box pointer is the slot).
+    fn slot_part(&mut self, t: TyId) -> Option<(u32, TyId)> {
+        if self.cx.boxed(t) {
+            return None;
+        }
+        let parts: Vec<TyId> = match self.cx.kind(t) {
+            TyKind::Tuple(es) => es,
+            TyKind::Adt(d, _) => match self.cx.hir.def(d) {
+                hir::Def::Adt(a) if a.kind != hir::AdtKind::Class => {
+                    let n = a.fields.len() as u32;
+                    (0..n).map(|i| self.cx.member_ty(t, i)).collect()
+                }
+                _ => return None,
+            },
+            _ => return None,
+        };
+        (parts.into_iter().enumerate())
+            .find(|&(_, e)| self.unset_slot_ty(e))
+            .map(|(i, e)| (i as u32, e))
+    }
+
     /// Whether the slot at `p`, of slot type `t` (`unset_slot_ty`), holds nothing: its first
-    /// word is zero; a tuple's first element's (its layout may put another first).
+    /// word is zero; for an inline tuple or object type, that of its first part of a slot type
+    /// (`slot_part`), wherever its layout puts it.
     pub(super) fn slot_empty(&mut self, mut p: Place, mut t: TyId) -> Operand {
-        while let TyKind::Tuple(es) = self.cx.kind(t) {
-            let Some(&e) = es.first() else { break };
-            p = crate::lower::operand::proj(&p, Proj::Field(0));
+        while let Some((i, e)) = self.slot_part(t) {
+            p = self.field_place(&p, t, i);
             t = e;
         }
         let at = self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(p));
