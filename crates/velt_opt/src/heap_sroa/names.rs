@@ -147,6 +147,7 @@ mod tests {
     use super::*;
     use crate::testkit::builder::*;
     use velt_vir::vir::Ty::*;
+    use velt_vir::vir::{Callee, ExternId, Place};
 
     /// `b = p; loop { a = b; keep a's field; [b = null] }`, the last only with `changes`.
     fn looped(changes: bool) -> Function {
@@ -248,6 +249,88 @@ mod tests {
         fb.assign(later, b, Rvalue::Use(int(0, Ptr)));
         fb.ret(later, copy_local(a));
         assert!(!forward(&mut fb.finish(), &[a, b]));
+    }
+
+    /// `b = p; a = b; q = &a or &b; return a`: a pointer can change either after the copy.
+    #[test]
+    fn a_name_or_object_whose_address_is_taken_stays() {
+        for of_name in [true, false] {
+            let mut fb = FuncBuilder::export("main", &[Ptr], Ptr);
+            let (a, b, q) = (fb.local(Ptr), fb.local(Ptr), fb.local(Ptr));
+            let entry = fb.block();
+            fb.assign(entry, b, Rvalue::Use(copy_local(Local(0))));
+            fb.assign(entry, a, Rvalue::Use(copy_local(b)));
+            let taken = if of_name { a } else { b };
+            fb.assign(entry, q, Rvalue::AddrOf(Place::local(taken)));
+            fb.ret(entry, copy_local(a));
+            assert!(!forward(&mut fb.finish(), &[a, b]), "{of_name}");
+        }
+    }
+
+    /// `a = a`, its only assignment, names nothing (and is not followed forever).
+    #[test]
+    fn a_copy_of_itself_is_no_name() {
+        let mut fb = FuncBuilder::export("main", &[Ptr], Ptr);
+        let a = fb.local(Ptr);
+        let entry = fb.block();
+        fb.assign(entry, a, Rvalue::Use(copy_local(a)));
+        fb.ret(entry, copy_local(a));
+        assert!(!forward(&mut fb.finish(), &[a]));
+    }
+
+    /// `x = a; a = b; return x`, `a` and `b` params: `a`'s entry value is read before the copy.
+    #[test]
+    fn a_param_assigned_once_is_no_name() {
+        let mut fb = FuncBuilder::export("main", &[Ptr, Ptr], Ptr);
+        let (a, b) = (fb.param(0), fb.param(1));
+        let x = fb.local(Ptr);
+        let entry = fb.block();
+        fb.assign(entry, x, Rvalue::Use(copy_local(a)));
+        fb.assign(entry, a, Rvalue::Use(copy_local(b)));
+        fb.ret(entry, copy_local(x));
+        let mut f = fb.finish();
+        forward(&mut f, &[a, b, x]);
+        assert_eq!(f.blocks[0].term, Terminator::Return(copy_local(x)), "{f:?}");
+        let entry_value = Stmt::Assign(Place::local(x), Rvalue::Use(copy_local(a)));
+        assert_eq!(f.blocks[0].stmts[0], entry_value);
+    }
+
+    /// `b = p; a = b; b = call(); return a`: the call assigns the object after the copy.
+    #[test]
+    fn a_name_whose_object_a_call_assigns_after_it_stays() {
+        let mut fb = FuncBuilder::export("main", &[Ptr], Ptr);
+        let (a, b) = (fb.local(Ptr), fb.local(Ptr));
+        let entry = fb.block();
+        fb.assign(entry, b, Rvalue::Use(copy_local(Local(0))));
+        fb.assign(entry, a, Rvalue::Use(copy_local(b)));
+        let next = fb.call(entry, Callee::Extern(ExternId(0)), vec![], Some(b));
+        fb.ret(next, copy_local(a));
+        assert!(!forward(&mut fb.finish(), &[a, b]));
+    }
+
+    /// A source variable keeps its name, for a debugger to show.
+    #[test]
+    fn a_described_name_stays() {
+        let mut f = described(looped(false), Local(2));
+        assert!(!forward(&mut f, &[Local(2), Local(3)]));
+    }
+
+    /// `f` with local `l` described for debuggers (a source variable).
+    fn described(mut f: Function, l: Local) -> Function {
+        use velt_vir::vir::{DebugTyId, LocalDebug, SrcLoc};
+        let decl = SrcLoc {
+            file: 0,
+            line: 1,
+            col: 1,
+        };
+        f.locals[l.0 as usize].debug = Some(LocalDebug {
+            decl,
+            end: None,
+            ty: DebugTyId(0),
+            by_ref: false,
+            param: false,
+        });
+        f
     }
 
     #[test]

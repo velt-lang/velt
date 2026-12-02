@@ -49,10 +49,10 @@ function main() {
 }
 "#;
 
-/// The lines that grow a buffer of bytes, of the program's own functions but `encoded`.
-fn grows() -> Vec<String> {
+/// The release VIR of `program`.
+fn release_vir(program: &str) -> String {
     let dir = test_dir::TestDir::new();
-    std::fs::write(dir.path().join("main.velt"), PROGRAM).unwrap();
+    std::fs::write(dir.path().join("main.velt"), program).unwrap();
     let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(["build", "--release", "main.velt", "--emit", "vir"])
         .current_dir(dir.path())
@@ -63,7 +63,12 @@ fn grows() -> Vec<String> {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let vir = String::from_utf8_lossy(&out.stdout).into_owned();
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// The lines that grow a buffer of bytes, of the program's own functions but `encoded`.
+fn grows() -> Vec<String> {
+    let vir = release_vir(PROGRAM);
     let own = ["velt_main(", "_V4main(", "_V5codes("];
     let ours = |f: &&str| {
         let head = f.lines().next().unwrap_or_default();
@@ -81,4 +86,21 @@ fn the_header_of_an_array_an_inlined_callee_returns_is_in_locals() {
     let lines = grows();
     assert!(!lines.is_empty(), "no push grows");
     assert!(lines.iter().all(|l| l.contains("realloc(_")), "{lines:#?}");
+}
+
+/// std's `shortPath` (the JSON reader's error paths) pushes into an array of its own in a loop:
+/// the push's grown path names it again (`this = starts`), the only thing that kept it on the heap
+/// (no copy of it joins another pointer). Its header is in locals: no array object is allocated.
+#[test]
+fn an_array_only_named_again_in_a_loop_is_in_locals() {
+    let program = "function main() {
+      const v = JSON.parseValue(`[{\"id\":1}]`);
+      console.log(v.at(0)?.get(\"id\")?.asNumber() ?? 0);
+    }";
+    let vir = release_vir(program);
+    let body = (vir.split("\nfn#"))
+        .find(|f| f.lines().next().is_some_and(|h| h.contains("N9shortPath")))
+        .unwrap_or_else(|| panic!("no shortPath in:\n{vir}"));
+    assert!(body.contains("realloc("), "{body}");
+    assert!(!body.contains("velt_rt_alloc(32_u64"), "{body}");
 }

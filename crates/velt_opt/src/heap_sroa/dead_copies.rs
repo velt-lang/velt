@@ -172,8 +172,8 @@ fn remove_batch(func: &mut Function, locals: &[Local]) -> bool {
 mod tests {
     use super::*;
     use crate::testkit::builder::*;
-    use velt_vir::vir::Operand;
     use velt_vir::vir::Ty::*;
+    use velt_vir::vir::{BlockId, Callee, ExternId, Operand, Place};
 
     /// `a = src` in a block from which `read` decides whether `a` is read; another path assigns
     /// `a` and reads it.
@@ -254,6 +254,105 @@ mod tests {
         let mut f = fb.finish();
         assert!(remove(&mut f, &[a, b]));
         assert!(f.blocks[1].stmts.is_empty());
+    }
+
+    /// `a = p` on one path, `a = null` on the other, then `tail` in the first path's block:
+    /// what reads the copy, if anything does.
+    fn copied_then(tail: impl FnOnce(&mut FuncBuilder, BlockId, Local)) -> Function {
+        let mut fb = FuncBuilder::export("main", &[Ptr, Bool], Ptr);
+        let a = fb.local(Ptr);
+        let (entry, ok, err) = (fb.block(), fb.block(), fb.block());
+        fb.branch(entry, Local(1), ok, err);
+        fb.assign(ok, a, Rvalue::Use(copy_local(Local(0))));
+        tail(&mut fb, ok, a);
+        fb.assign(err, a, Rvalue::Use(int(0, Ptr)));
+        fb.ret(err, copy_local(a));
+        fb.finish()
+    }
+
+    /// A call from `b` to a new block returning `p`, with `dest` and, with `pad`, an unwind
+    /// edge to a new block returning `a`.
+    fn call(fb: &mut FuncBuilder, b: BlockId, a: Local, dest: Option<Place>, pad: bool) {
+        let next = fb.block();
+        fb.ret(next, copy_local(Local(0)));
+        let unwind = pad.then(|| {
+            let pad = fb.block();
+            fb.ret(pad, copy_local(a));
+            pad
+        });
+        let callee = Callee::Extern(ExternId(0));
+        let (args, next) = (vec![], next);
+        fb.term(
+            b,
+            Terminator::Call {
+                callee,
+                args,
+                dest,
+                next,
+                unwind,
+            },
+        );
+    }
+
+    /// `q = &a` before the copy, and the copy read through `q` only.
+    #[test]
+    fn a_copy_read_through_its_address_stays() {
+        let mut f = copied_then(|fb, ok, a| {
+            let (q, x) = (fb.local(Ptr), fb.local(Ptr));
+            fb.assign(ok, q, Rvalue::AddrOf(Place::local(a)));
+            fb.assign(ok, x, Rvalue::Use(copy_place(deref(q, Ptr))));
+            fb.ret(ok, copy_local(x));
+        });
+        assert!(!remove(&mut f, &[Local(2)]));
+    }
+
+    /// `a = call()` that throws leaves `a` as it was, and the cleanup pad returns it.
+    #[test]
+    fn a_copy_a_throwing_call_would_overwrite_stays() {
+        let mut f = copied_then(|fb, ok, a| call(fb, ok, a, Some(Place::local(a)), true));
+        assert!(!remove(&mut f, &[Local(2)]));
+    }
+
+    /// `*a = call()`: the call's result is stored through the copy.
+    #[test]
+    fn a_copy_a_call_stores_its_result_through_stays() {
+        let mut f = copied_then(|fb, ok, a| call(fb, ok, a, Some(deref(a, I64)), false));
+        assert!(!remove(&mut f, &[Local(2)]));
+    }
+
+    /// Only the cleanup pad of a call after the copy reads it.
+    #[test]
+    fn a_copy_only_a_cleanup_pad_reads_stays() {
+        let mut f = copied_then(|fb, ok, a| call(fb, ok, a, None, true));
+        assert!(!remove(&mut f, &[Local(2)]));
+        // Without the pad's read, the copy goes.
+        let mut f = copied_then(|fb, ok, a| call(fb, ok, a, None, false));
+        assert!(remove(&mut f, &[Local(2)]));
+    }
+
+    /// A source variable keeps its copy, for a debugger to show.
+    #[test]
+    fn a_copy_into_a_described_variable_stays() {
+        let mut f = described(copies(false), Local(2));
+        assert!(!remove(&mut f, &[Local(2)]));
+    }
+
+    /// `f` with local `l` described for debuggers (a source variable).
+    fn described(mut f: Function, l: Local) -> Function {
+        use velt_vir::vir::{DebugTyId, LocalDebug, SrcLoc};
+        let decl = SrcLoc {
+            file: 0,
+            line: 1,
+            col: 1,
+        };
+        f.locals[l.0 as usize].debug = Some(LocalDebug {
+            decl,
+            end: None,
+            ty: DebugTyId(0),
+            by_ref: false,
+            param: false,
+        });
+        f
     }
 
     #[test]

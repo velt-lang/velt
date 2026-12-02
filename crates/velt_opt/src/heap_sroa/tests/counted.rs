@@ -223,6 +223,11 @@ fn a_counted_object_copied_in_a_loop_it_is_not_made_in_keeps_the_heap() {
 /// (`q = w`) in a loop; with `other`, the loop also names another object by `q`. Returns the
 /// loop's sum of `q.0`.
 fn named_in_a_loop(other: bool) -> Program {
+    named_in_a_loop_of(other, true)
+}
+
+/// [`named_in_a_loop`]; without `escapes`, there is no escaping pointer and no copy into it.
+fn named_in_a_loop_of(other: bool, escapes: bool) -> Program {
     let mut env = env();
     let mut fb = FuncBuilder::export("main", &[I64], I64);
     let n = fb.param(0);
@@ -232,18 +237,25 @@ fn named_in_a_loop(other: bool) -> Program {
     fb.assign(b, i, Rvalue::Use(int(0, I64)));
     fb.assign(b, s, Rvalue::Use(int(0, I64)));
     fb.assign(b, c, bin(BinOp::Eq, copy_local(n), int(0, I64)));
-    let (escapes, makes) = (fb.block(), fb.block());
-    fb.branch(b, c, escapes, makes);
-    let after = fb.call(escapes, Callee::Extern(env.make), vec![], Some(a));
-    let args = vec![copy_local(a), int(0, I64)];
-    let after = fb.call(after, Callee::Extern(env.keep), args, None);
-    fb.ret(after, int(0, I64));
+    let (escaping, makes) = (fb.block(), fb.block());
+    fb.branch(b, c, escaping, makes);
+    match escapes {
+        true => {
+            let after = fb.call(escaping, Callee::Extern(env.make), vec![], Some(a));
+            let args = vec![copy_local(a), int(0, I64)];
+            let after = fb.call(after, Callee::Extern(env.keep), args, None);
+            fb.ret(after, int(0, I64));
+        }
+        false => fb.ret(escaping, int(0, I64)),
+    }
     let b = env.new_counted(&mut fb, makes, w, int(1, I64), int(2, I64));
     let b = match other {
         true => env.new_counted(&mut fb, b, v, int(3, I64), int(4, I64)),
         false => b,
     };
-    fb.assign(b, a, Rvalue::Use(copy_local(w)));
+    if escapes {
+        fb.assign(b, a, Rvalue::Use(copy_local(w)));
+    }
     let (head, body, exit) = (fb.block(), fb.block(), fb.block());
     fb.goto(b, head);
     fb.assign(head, c, bin(BinOp::Lt, copy_local(i), copy_local(n)));
@@ -274,6 +286,13 @@ fn named_in_a_loop(other: bool) -> Program {
 fn a_counted_object_named_again_in_a_loop_is_replaced_late() {
     check(named_in_a_loop(false), &[0, 1, 5], false);
     check_pass(named_in_a_loop(false), &[0, 1, 5], true, run_late);
+}
+
+/// Without a copy that joins it to anything: only its names keep it on the heap.
+#[test]
+fn a_counted_object_only_named_again_in_a_loop_is_replaced_late() {
+    check(named_in_a_loop_of(false, false), &[0, 1, 5], false);
+    check_pass(named_in_a_loop_of(false, false), &[0, 1, 5], true, run_late);
 }
 
 #[test]
