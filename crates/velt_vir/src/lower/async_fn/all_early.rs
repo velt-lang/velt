@@ -6,6 +6,7 @@ use velt_sema::hir::{self, TyId};
 
 use super::all::Child;
 use crate::lower::cleanup::Awaited;
+use crate::lower::flags::FlagScan;
 use crate::lower::rt::Rt;
 use crate::lower::{cfunc, cint, FnLower, Work};
 use crate::vir::{self, Local, Operand, Place, Rvalue, Ty};
@@ -96,6 +97,47 @@ impl FnLower<'_, '_> {
             } => self.cx.is_async_fn(*d),
             _ => false,
         }
+    }
+
+    /// Operand `v` of `e`, an operand of a literal or a call before later ones (`rest`): when `e`
+    /// is a promise converted to a wider type that can reject and a later operand awaits, the
+    /// converter's wrapper, lazy until it is polled, has taken over reporting what it wraps
+    /// (sched_share_alias.velt `schedWrapped`). It starts now, so a rejection nobody claims by the
+    /// checkpoint is reported, as in Node, where the promise is nobody's until the literal or the
+    /// call takes it (`Promise.race([p, f(await g())])`, #4313).
+    pub(in crate::lower) fn start_converted(
+        &mut self,
+        v: Operand,
+        e: &hir::Expr,
+        rest: &[hir::Expr],
+    ) -> Operand {
+        if self.dead() || self.in_std() || !self.is_widened(e) {
+            return v;
+        }
+        let pty = self.sub(e.ty);
+        if self.cx.promise_error(pty).is_none() {
+            return v;
+        }
+        let (hir, locals) = (self.cx.hir, self.info.len());
+        if !rest.iter().any(|r| FlagScan::suspends(hir, r, locals).0) {
+            return v;
+        }
+        let l = self.copy_to_temp(v, Ty::Ptr);
+        let drop = self.unclaimed_drop_fn(pty);
+        let fp = Operand::Copy(Place::local(l));
+        self.call_rt(Rt::FutStartRejecting, vec![fp.clone(), drop], None);
+        fp
+    }
+
+    /// Is `e` a promise converted to a wider type (the wrapper `PromiseWiden` makes)?
+    pub(in crate::lower) fn is_widened(&self, e: &hir::Expr) -> bool {
+        matches!(
+            &e.kind,
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::PromiseWiden),
+                args,
+            } if !args.is_empty()
+        )
     }
 
     /// What element `e`'s promise is ([`Elem`]).

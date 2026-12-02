@@ -175,6 +175,17 @@ impl FnLower<'_, '_> {
             if self.dead() {
                 break;
             }
+            // A converted promise there is a wrapper of this join's, lazy until it is polled, that
+            // took over reporting what it wraps (sched_share_alias.velt `schedWrapped`). Started
+            // here, it settles with that promise while the later element waits, and a rejection
+            // nobody claims by the checkpoint is reported, as in Node. Nobody else holds it.
+            if stored && self.is_widened(e) {
+                if let (Child::Heap(f), Some(pty)) = (&c, child_ty) {
+                    let drop = self.unclaimed_drop_fn(pty);
+                    let fp = Operand::Copy(Place::local(*f));
+                    self.call_rt(Rt::FutStartRejecting, vec![fp, drop], None);
+                }
+            }
             let d = self.temp(Ty::Bool);
             self.assign(Place::local(d), Rvalue::Use(Self::cbool(false)));
             let loc = match (&c, err, self.cx.locs.is_some()) {

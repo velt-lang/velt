@@ -58,6 +58,7 @@ impl FnLower<'_, '_> {
                 _ => self.consume(e),
             };
             let v = self.hold_owned(v, e.ty, later);
+            let v = self.start_converted(v, e, &es[i + 1..]);
             vals.push(match to_caller {
                 true => v,
                 false => self.pending_value(v, e.ty, later, &mut pending),
