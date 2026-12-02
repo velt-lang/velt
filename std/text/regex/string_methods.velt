@@ -79,5 +79,5 @@ export function splitRegExp(s: string, re: RegExp, limit?: number): string[] {
   if (limit == undefined) {
     return re[Symbol.split](s);
   }
-  return re[Symbol.split](s, limit!);
+  return re[Symbol.split](s, limit);
 }
