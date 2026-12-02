@@ -89,12 +89,16 @@ fn dev(dir: &Path, env: &[(&str, &str)], until: Option<&'static str>) -> (String
         let first = std::io::BufReader::new(out).lines().next();
         let _ = sent.send((true, first.and_then(Result::ok).unwrap_or_default()));
     });
+    // What it said so far, for the failure when the limit ends it.
+    let so_far = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let kept = so_far.clone();
     std::thread::spawn(move || {
         let mut said = String::new();
         let (mut counted, mut seen) = (false, until.is_none());
         for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
             said.push_str(&line);
             said.push('\n');
+            kept.lock().unwrap_or_else(|e| e.into_inner()).clone_from(&said);
             counted |= line.starts_with("rc stats:");
             seen |= until.is_some_and(|u| line.contains(u));
             if counted && seen {
@@ -116,7 +120,13 @@ fn dev(dir: &Path, env: &[(&str, &str)], until: Option<&'static str>) -> (String
     }
     let _ = child.kill();
     let _ = child.wait();
-    let said = said.expect("`velt dev` printed no counters");
+    let said = said.unwrap_or_else(|| {
+        let so_far = so_far.lock().unwrap_or_else(|e| e.into_inner());
+        panic!(
+            "`velt dev` printed no counters{}, in {limit:?}; it said:\n{so_far}",
+            until.map(|u| format!(" or no `{u}`")).unwrap_or_default()
+        )
+    });
     (first.unwrap_or_else(|| panic!("no output\n{said}")), said)
 }
 
