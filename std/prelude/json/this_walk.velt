@@ -24,9 +24,25 @@ import { callToJSON, entryCount, entryName, entryValue, identity, typeOf } from 
 import { endVisitsTo, visitDepth } from "velt/reflect/reflect";
 import { anyIsPromise, noInline } from "velt/lang/intrinsics";
 import { callOn } from "velt/lang/this_fn";
+import { relayout } from "velt/encoding/json/relayout";
 
-// `JSON.stringify(value, f)` of the replacer `f` of type `Function`, as compact JSON text (the
-// compiler lays it out for `space`): `undefined` for the value itself throws a `TypeError`.
+/**
+ * `jsonStringifyThis` laid out with `space` (std/prelude/json/layout.velt's
+ * `jsonSpaceOfString` and `jsonSpaceOfNumber`), called by the compiler with its arguments evaluated, as JS reads them
+ * before it writes the value.
+ */
+function jsonStringifyThisSpaced(
+  value: any,
+  f: Function,
+  space: [string, bool],
+): string throws RangeError | TypeError {
+  const text = jsonStringifyThis(value, f);
+  return space[1] ? relayout(text, null, true, space[0]) : text;
+}
+
+// `JSON.stringify(value, f)` of the replacer `f` of type `Function`, as compact JSON text
+// (`jsonStringifyThisSpaced` lays it out for `space`): `undefined` for the value itself throws a
+// `TypeError`.
 function jsonStringifyThis(value: any, f: Function): string throws RangeError | TypeError {
   const mark = visitDepth();
   const depth = jsonReplacerDepthNow();

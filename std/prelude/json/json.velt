@@ -22,8 +22,6 @@
 import { jsonFlags, jsonMaxDepth } from "velt/encoding/json/options";
 import { StringBuilder } from "velt/text/string_builder";
 import { parseJsonTop, writeJsonTop } from "velt/encoding/json/generated";
-import { jsonKeyListPause, jsonKeyListResume } from "velt/encoding/json/key_list";
-import { stdUsed } from "velt/lang/intrinsics";
 import { JsonValue } from "velt/prelude/json/json_value";
 import { JsonParseOptions } from "velt/prelude/json/json_error";
 
@@ -52,13 +50,6 @@ export class JSON {
    */
   static stringify<T>(value: T): string {
     const w = new StringBuilder();
-    if (stdUsed("jsonKeyList")) {
-      // Not with the key list of a `JSON.stringify(value, keys)` whose `toJSON` calls this.
-      const list = jsonKeyListPause();
-      writeJsonTop<T>(w, value);
-      jsonKeyListResume(list);
-      return w.take();
-    }
     writeJsonTop<T>(w, value);
     return w.take();
   }

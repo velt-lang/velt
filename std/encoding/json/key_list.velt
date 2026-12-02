@@ -6,8 +6,9 @@
 // `JSON.stringify` with a key list (`stdUsed("jsonKeyList")`).
 //
 // The list is this thread's: a block of words (`[count, string × count]`, each string's three
-// words, rt_abi.md "Strings") whose address a thread-local holds, 0 when no list applies. A
-// `JSON.stringify` called while one is being written (in a `toJSON`) writes without it.
+// words, rt_abi.md "Strings") whose address a thread-local holds, 0 when no list applies. The
+// writers set it aside around the program's code they call (a `toJSON`, a getter, a proxy's
+// traps), so that what it writes, with `JSON.stringify` or `writeJson`, is written without it.
 
 import {
   addressLoad,
@@ -65,7 +66,7 @@ export function jsonKeyListEnd(prev: u64): void {
   }
 }
 
-/** Sets this thread's property list aside for a `JSON.stringify` without one; returns it. */
+/** Sets this thread's property list aside while the program's code runs; returns it. */
 export function jsonKeyListPause(): u64 {
   const p = KEY_LIST.get();
   KEY_LIST.set(0);

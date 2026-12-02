@@ -91,3 +91,22 @@ class Res {
   }
 }
 console.log(JSON.stringify({ r: new Res(), drop: new Res() }, ["r", "keep"]), log.join(","));
+// A `toJSON` that writes with `writeJson`: no list applies there either.
+class Writes {
+  toJSON() {
+    return JSON.stringify({ p: new T("p"), q: new T("q") });
+  }
+}
+console.log(JSON.stringify({ w: new Writes(), z: 1 }, ["w"]), log.join(","));
+log.length = 0;
+console.log(JSON.stringify({ w: new Writes(), z: 1 }, ["w"]), log.join(","));
+log.length = 0;
+// A getter that writes with `writeJson`: no list applies there.
+const writer = {
+  keep: 1,
+  get g() {
+    return JSON.stringify({ p: new T("gp"), q: new T("gq") });
+  },
+};
+console.log(JSON.stringify(writer, ["g"]), log.join(","));
+log.length = 0;

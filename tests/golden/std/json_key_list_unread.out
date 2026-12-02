@@ -20,3 +20,6 @@
 {"a":1} value,keys,toJSON
 {"b":"ob"} ob@b
 {"r":{"keep":"rk"}} rk@keep
+{"w":"{\"p\":\"p\",\"q\":\"q\"}"} rk@keep,p@p,q@q
+{"w":"{\"p\":\"p\",\"q\":\"q\"}"} p@p,q@q
+{"g":"{\"p\":\"gp\",\"q\":\"gq\"}"} gp@p,gq@q

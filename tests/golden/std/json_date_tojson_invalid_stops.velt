@@ -1,0 +1,15 @@
+// `JSON.stringify` of a date whose `valueOf()` is finite while its time is invalid reaches the
+// base `toISOString()`, which stops the program with Node's message, `RangeError: Invalid time
+// value`, as Node's uncaught `RangeError` ends its own (a `toJSON` cannot throw in Velt, so the
+// error can't be caught; #3652). What was written before it is printed.
+
+class Zero extends Date {
+  override valueOf(): number {
+    return 0;
+  }
+}
+function main(): void {
+  console.log("before", JSON.stringify(new Zero(0)));
+  console.log(JSON.stringify({ d: new Zero(NaN) }));
+  console.log("not reached");
+}
