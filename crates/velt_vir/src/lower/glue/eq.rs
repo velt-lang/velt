@@ -192,7 +192,7 @@ impl FnLower<'_, '_> {
                 self.fx_combine(h, env)
             }
             // By value, as the key equality above: the widened `f32` hashes as a number
-            // (`number_key_hash`: the integer it holds, else its mixed bits; hash_words.rs).
+            // (`number_key_hash`: the integer it holds, else its bits; hash_words.rs).
             TyKind::Float(f) if f.is_storage() && !self.bits_mode => {
                 let w = self.widen_half(Operand::Copy(place.clone()), f);
                 self.number_key_hash(w, Ty::F32)
