@@ -171,6 +171,10 @@ extend string {
   concat(...values: any[]): string {
     let s = this;
     for (const v of values) {
+      // JS's `ToString`, which rejects a symbol (`String(x)` alone writes one).
+      if (typeof v === "symbol") {
+        panic("TypeError: Cannot convert a Symbol value to a string");
+      }
       s += anyString(v, "");
     }
     return s;

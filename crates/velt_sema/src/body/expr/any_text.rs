@@ -164,7 +164,8 @@ impl FnCx<'_, '_> {
 
     /// A class instance of type `t` that user code puts in an `any`: std may write it as
     /// `String(x)` does (`s.concat(x)`), calling its `toString()` through `any`, so the classes'
-    /// methods are callable through `any` then (as user code's `String(x)` of an `any` makes them).
+    /// methods are callable through `any` where user code calls `concat` too
+    /// ([`Self::note_concat`]; as user code's `String(x)` of an `any` makes them).
     pub(crate) fn note_held_text(&mut self, t: TyId) {
         let TyKind::Adt(c, _) = *self.cx.ty.kind(t) else {
             return;
@@ -175,7 +176,17 @@ impl FnCx<'_, '_> {
             .is_some_and(|a| a.kind == hir::AdtKind::Class)
             && self.text_method(c, Hint::String).is_some()
         {
-            self.note_dyn_members();
+            self.cx.note_text_use(true);
+        }
+    }
+
+    /// A `concat` call on a receiver of type `t`: one on a string or an `any` in user code may
+    /// write a class instance held in an `any` ([`Self::note_held_text`]).
+    pub(crate) fn note_concat(&mut self, t: TyId) {
+        if !self.cx.scopes[self.module].is_std
+            && (self.cx.widened(t) == self.cx.ty.str_ || self.cx.dynamic(t).is_some())
+        {
+            self.cx.note_text_use(false);
         }
     }
 

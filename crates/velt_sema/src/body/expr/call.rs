@@ -629,6 +629,9 @@ impl FnCx<'_, '_> {
             }
         };
         let recv = self.record_present_member(recv, &prop.name);
+        if prop.name == "concat" {
+            self.note_concat(recv.ty);
+        }
         if self.record_internal_call(&recv, prop) {
             self.check_args_loose(args);
             return self.error_expr(span);
