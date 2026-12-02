@@ -238,6 +238,9 @@ with_stdout_hooks! {
     /// `str/recent.rs`): bumped by the runtime when a string buffer it may have remembered is
     /// freed or moved.
     str_epoch => lang_hooks_process_statics, "STR_EPOCH", process_static, lowered;
+    /// The performance counter's frequency on Windows (clock_win32.velt), which the Mutex hooks'
+    /// object reads with the program: not in the runtime's table.
+    clock_frequency => lang_hooks_process_statics, "CLOCK_FREQUENCY", process_static, lowered;
 
     // inspect_cycles.velt: `<ref *1>` and `[Circular *1]`, checked only where a live type can hold
     // itself (velt_sema `live_constructs.rs`); lowering tracks no cycle where they are unchecked.
@@ -309,8 +312,8 @@ with_stdout_hooks! {
     clock_start => lang_hooks_clock, "clockStart", sig(() -> void), lowered, constructs(Clock);
 
     // mutex.velt: a `Mutex`'s lock (#2196), inline on a native target: a compare-and-swap of its
-    // lock word, the runtime's parking only when the lock is taken or a thread waits. Not a
-    // `replaces`: a wasm build keeps velt_rt_wasm's `velt_rt_mutex_lock` and executor.
+    // lock word, the waiting (`mutex_lock_slow`) only when the lock is taken or a thread waits. Not
+    // a `replaces`: a wasm build keeps velt_rt_wasm's `velt_rt_mutex_lock` and executor.
     /// `m.with(f)`'s lock of the word at the address.
     mutex_lock => lang_hooks_mutex, "mutexLock", sig((usize) -> void), lowered,
         bench("mutex_with"), constructs(Mutex);
@@ -464,6 +467,9 @@ with_stdout_hooks! {
     sched_child_output => process_child_reactor, "velt_rt_child_output", sig(async (move CommandSpec, move string) -> IoResult(RawOutput));
     /// The exit after an uncaught error's report (`velt_rt_exit(code)` there): `(code)`.
     sched_exit => lang_hooks_sched, "schedExit", sig((i32) -> never), lowered;
+    /// Whether an unclaimed rejection being dropped now goes quietly (`_Gunclaimed_` asks before
+    /// it reports): its promise was handled, as by an awaiter dropped while it waited (#4247).
+    sched_quiet => lang_hooks_sched_node_report, "schedQuiet", sig(() -> bool), lowered;
     /// Module state's `velt_rt_module_state` (`(desc, slot)`), `_block` and `_ready` (workers).
     sched_module_state => lang_hooks_sched, "schedModuleState", sig((usize, u64) -> usize), lowered;
     sched_module_block => lang_hooks_sched, "schedModuleBlock", sig((usize) -> usize), lowered;

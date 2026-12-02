@@ -4,15 +4,38 @@
 // - a lock held elsewhere is waited for a bounded time, about as long as asked: by what the
 //   pauses waited, not by their count (on Windows a pause of 1 ms lasts a timer period, up to
 //   15.6 ms);
-// - a free lock is taken, also while threads are parked on it (the runtime's word 2);
+// - a free lock is taken, and threads asleep at it are woken one after another;
 // - after one flush gave up, the exit's later flushes don't wait as long again.
 // No wait has an upper bound by the clock here: the tries before the pauses give the core away, and
 // on a loaded machine each of the hundred may last a whole time slice.
 // The test holds the lock on its own thread, so `tryLockFor`, which doesn't look at who holds
 // it, sees it as another thread's. Nothing prints while it is held.
-import { addressAtomicCas } from "velt/lang/intrinsics";
+import { export as cExport } from "velt/ffi";
+import { addressAtomicCas, addressAtomicLoad, exportedAddress } from "velt/lang/intrinsics";
 import { describe, expect, it } from "velt/test";
+import { startDetached } from "#sched-thread";
+import { yieldThread } from "#stdout-os";
 import * as buf from "./stdout_lock";
+
+/** The threads that wait for the lock at once, how many reached it, and how many took it. */
+const WAITERS: u32 = 4;
+const AT_LOCK = new Atomic<u32>(0);
+const TOOK = new Atomic<u32>(0);
+
+@cExport("std_stdout_lock_test")
+function waiter(arg: usize): usize {
+  AT_LOCK.add(1, "acqrel");
+  buf.lockShared();
+  TOOK.add(1, "relaxed");
+  buf.unlockShared();
+  return arg;
+}
+
+/** The lock's word. */
+function wordAt(word: usize): u32 {
+  // SAFETY: the lock's word, which every user changes atomically.
+  return unsafe { addressAtomicLoad<u32>(word, "acquire") };
+}
 
 describe("the exit flush's lock", () => {
   it("is not waited for by the thread that holds it", () => {
@@ -44,32 +67,42 @@ describe("the exit flush's lock", () => {
     expect(took).toBe(true);
   });
 
-  // The runtime's unlock leaves the word at 2 (free, threads parked) when it wakes one of several
-  // parked threads: the lock is free and must be taken at once. The scheduler's idle workers may
-  // take the lock meanwhile (their flush of the shared buffer), so the word is only ever changed
-  // from free, by compare-and-swap, and the lock given back through `unlockShared`.
-  it("is taken when it is free while threads are parked on it", () => {
+  // Threads asleep at the lock: each unlock wakes one, and the last leaves the word free. The
+  // threads start through the executor's `#sched-thread`, outside the executor.
+  it("is taken by every thread that waits for it, one after another", () => {
     const word = buf.lockWordForTests();
-    // SAFETY: the lock's word, which every user changes atomically.
-    while (unsafe { addressAtomicCas<u32>(word, 0, 2, "acqrel", "relaxed") } !== 0) {}
-    const took = buf.tryLockFor(300);
-    if (took) {
-      buf.unlockShared();
-    } else {
-      // Not taken: the word goes back to free, or the test's own output would wait on it.
-      // SAFETY: as above.
-      unsafe {
-        addressAtomicCas<u32>(word, 2, 0, "release", "relaxed");
+    const from = performance.now();
+    const enough = () => performance.now() - from > 20000;
+    let started: u32 = 0;
+    buf.lockShared();
+    for (let i: u32 = 0; i < WAITERS; i++) {
+      // SAFETY: `waiter` is `@export`ed as a thread's start function.
+      if (startDetached(unsafe { exportedAddress(waiter) }, 0)) {
+        started++;
       }
     }
-    expect(took).toBe(true);
+    // Every one is at the lock, and one that sleeps marked the word.
+    while ((AT_LOCK.load("acquire") < WAITERS || wordAt(word) !== 2) && !enough()) {
+      yieldThread();
+    }
+    const waited = wordAt(word);
+    const early = TOOK.load("acquire");
+    buf.unlockShared();
+    while (TOOK.load("acquire") < WAITERS && !enough()) {
+      yieldThread();
+    }
+    const took = TOOK.load("acquire");
+    expect(started).toBe(WAITERS);
+    expect(waited).toBe(2);
+    expect(early).toBe(0);
+    expect(took).toBe(WAITERS);
   });
 
   // Last: the give-up lasts for the rest of the process. The lock is taken through its word, so
   // that no thread holds it as far as `lockForExit` knows (a stuck holder elsewhere).
   it("is waited for once per exit: a later flush after one that gave up tries briefly", () => {
     const word = buf.lockWordForTests();
-    // SAFETY: as above.
+    // SAFETY: the lock's word, which every user changes atomically.
     while (unsafe { addressAtomicCas<u32>(word, 0, 1, "acquire", "relaxed") } !== 0) {}
     const from = performance.now();
     const before = buf.exitWait(2000);

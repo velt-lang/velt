@@ -1,0 +1,2 @@
+using_dispose_suppressed_clause.velt:12:3: error: `both` throws `SuppressedError`, which its `throws` clause does not allow
+  = note: add `Error` to the `throws` clause (the `SuppressedError` a `using` declaration's cleanup throws when its block threw too is an `Error`), or catch it
