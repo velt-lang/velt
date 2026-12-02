@@ -6,7 +6,9 @@ import { JSON } from "velt/prelude/json/json";
 import { JsonValue } from "velt/prelude/json/json_value";
 import { TREE_BOOL, TREE_NUMBER, TREE_STRING } from "velt/encoding/json/tree";
 import { propertyList, relayout } from "velt/encoding/json/relayout";
-import { hookCall, noInline } from "velt/lang/intrinsics";
+import { hookCall, noInline, noteStdUse } from "velt/lang/intrinsics";
+import { writeJsonTop } from "velt/encoding/json/generated";
+import { jsonKeyListBegin, jsonKeyListEnd } from "velt/encoding/json/key_list";
 import { StringBuilder } from "velt/text/string_builder";
 import { replaceJsonResult } from "velt/encoding/json/any_replace";
 import { holdsJsonValue, jsonPresent, writeJsonResult } from "velt/encoding/json/any";
@@ -146,6 +148,30 @@ function jsonRelayoutNumber(text: string, keys: string, filter: bool, space: f64
   }
   const filtered = filter && keys.length > 0;
   return relayout(text, filtered ? propertyList(keys) : null, true, jsonGapOfNumber(space));
+}
+
+// `JSON.stringify(value, keys, space)` with a replacer array (its JSON text, `""` for no filter,
+// as `jsonAnyKeys` returns): the value's text, written while the list applies, so that a member
+// it leaves out is not read (#3767), laid out again with the list and the gap of a string
+// `space`. The compiler calls it after evaluating its arguments, as JS reads them first.
+function jsonStringifyListed<T>(value: T, keys: string, gap: string): string {
+  return jsonRelayout(jsonListedText<T>(value, keys), keys, true, gap);
+}
+
+// The same for a number `space`.
+function jsonStringifyListedNumber<T>(value: T, keys: string, space: f64): string {
+  return jsonRelayoutNumber(jsonListedText<T>(value, keys), keys, true, space);
+}
+
+// `JSON.stringify(value)` written while the replacer array `keys` applies (velt/encoding/json/
+// key_list).
+function jsonListedText<T>(value: T, keys: string): string {
+  noteStdUse("jsonKeyList");
+  const w = new StringBuilder();
+  const prev = jsonKeyListBegin(keys.length > 0 ? propertyList(keys) : null);
+  writeJsonTop<T>(w, value);
+  jsonKeyListEnd(prev);
+  return w.take();
 }
 
 // A replacer array of strings as `propertyList` reads it.

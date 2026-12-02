@@ -77,6 +77,9 @@ impl FnCx<'_, '_> {
             Some(a) => self.json_gap(a),
             None => ("jsonRelayout", self.str_lit("", span)),
         };
+        if filter {
+            return Some(self.json_listed_call(text, keys, (helper, gap), span));
+        }
         let b = self.cx.ty.bool_;
         let filter = self.mk(H::Lit(hir::Lit::Bool(filter)), b, span);
         let str_ = self.cx.ty.str_;
@@ -211,6 +214,54 @@ impl FnCx<'_, '_> {
         let kind = H::Call {
             callee: Callee::Def(d, targs),
             args: vec![value, f],
+        };
+        self.mk(kind, str_, span)
+    }
+
+    /// `JSON.stringify(value)` (`call`, checked) with the replacer array whose JSON text `keys`
+    /// holds and the gap that `helper` lays it out with: the prelude's
+    /// `jsonStringifyListed<T>(value, keys, gap)` (or `jsonStringifyListedNumber` for a number
+    /// `space`), which writes the value while the list applies, so that a member the list leaves
+    /// out is not read, neither its getter nor its `toJSON` called (#3767). The value, the keys
+    /// and the gap are evaluated first, as JS evaluates its arguments. A call already in error
+    /// stays one.
+    fn json_listed_call(
+        &mut self,
+        call: hir::Expr,
+        keys: hir::Expr,
+        (helper, gap): (&str, hir::Expr),
+        span: Span,
+    ) -> hir::Expr {
+        let str_ = self.cx.ty.str_;
+        if call.ty == self.cx.ty.error {
+            return self.error_expr(span);
+        }
+        let H::Call {
+            callee: Callee::Def(_, targs),
+            mut args,
+        } = call.kind
+        else {
+            panic!("ICE: `JSON.stringify(value)` checked to something other than a direct call");
+        };
+        let (Some(value), true) = (args.pop(), args.is_empty()) else {
+            panic!("ICE: `JSON.stringify(value)` checked to a call without one argument");
+        };
+        let name = match helper {
+            "jsonRelayoutNumber" => "jsonStringifyListedNumber",
+            _ => "jsonStringifyListed",
+        };
+        let Some(d) = self.cx.prelude_fn(name) else {
+            self.cx.err(
+                "`JSON.stringify` with a replacer needs the prelude (std/prelude)",
+                span,
+            );
+            return self.error_expr(span);
+        };
+        // What the `toJSON` methods throw, and the layout's `TypeError`s.
+        self.call_throws(d, &targs, str_, span);
+        let kind = H::Call {
+            callee: Callee::Def(d, targs),
+            args: vec![value, keys, gap],
         };
         self.mk(kind, str_, span)
     }

@@ -1,0 +1,35 @@
+// `JSON.stringify` calls a value's `toJSON` once and writes what it returns without calling that
+// result's own `toJSON` (#3734): `Outer`'s `Inner` is written by its members, `{}`. A `toJSON`
+// of a value nested inside the result is called, as for any member. Typed, in an array, a member
+// of a class, a result holding hooked values, and the same through `any`. The Node twin is
+// json_tojson_result_nested.mjs.
+
+class Inner {
+  toJSON(): string {
+    return "IN";
+  }
+}
+class Outer {
+  toJSON(): Inner {
+    return new Inner();
+  }
+}
+class Wrap {
+  o = new Outer();
+}
+class Holder {
+  toJSON(): { inner: Inner; list: Inner[] } {
+    return { inner: new Inner(), list: [new Inner()] };
+  }
+}
+class ToOuter {
+  toJSON(): Outer {
+    return new Outer();
+  }
+}
+const w = new Wrap();
+console.log(JSON.stringify(w), JSON.stringify(w as any));
+console.log(JSON.stringify(new Outer()), JSON.stringify([new Outer()]));
+console.log(JSON.stringify(new Holder()), JSON.stringify(new Holder() as any));
+console.log(JSON.stringify({ h: new Holder(), t: new ToOuter() }));
+console.log(JSON.stringify({ h: new Holder(), t: new ToOuter() } as any));

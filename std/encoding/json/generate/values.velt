@@ -11,7 +11,54 @@ import {
   keyOrder,
   member,
   needsKey,
+  toJsonMethod,
 } from "velt/encoding/json/generate/facts";
+
+/**
+ * In generated code, the condition under which the member named by the expression `name` is
+ * left out by the key list of a `JSON.stringify(value, keys)`, so that it is not read
+ * (velt/encoding/json/key_list); compiled only in a program that passes one.
+ */
+function leftOut(name: string): string {
+  return `stdUsed("jsonKeyList") && jsonKeyLeftOut(${name})`;
+}
+
+/**
+ * Can writing a value of type `id` run the program's code: a `toJSON` (of the value, of a value
+ * in it, or of what a dynamic value holds), or an object literal's getter? Only such a member is
+ * checked against a key list (`leftOut`); writing another runs nothing.
+ */
+export function runsCode(model: Model, id: i64, seen: i64[]): bool {
+  if (seen.includes(id)) {
+    return false;
+  }
+  seen.push(id);
+  const t = model.type(id);
+  if (isDynamic(t) || t.kind == "interface" || t.kind == "date" || toJsonMethod(t) >= 0) {
+    return true;
+  }
+  for (const f of t.fields) {
+    if (f.isGetter || runsCode(model, f.type, seen)) {
+      return true;
+    }
+  }
+  for (const s of t.subclasses) {
+    if (runsCode(model, s, seen)) {
+      return true;
+    }
+  }
+  for (const a of t.args) {
+    if (runsCode(model, a, seen)) {
+      return true;
+    }
+  }
+  for (const a of t.arms) {
+    if (runsCode(model, a, seen)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /** The function that writes a value of type `id`, and whether it takes the key. */
 export function writerOf(out: Output, model: Model, id: i64, raw: bool = false): [string, bool] {
@@ -205,6 +252,9 @@ export function writeFields(
       pending = "";
     }
     const name = out.literal(f.name);
+    // A member a key list may leave out is not read then (`leftOut`): one left out anyway is
+    // not written, any other is written as `null`, which the layout drops with its key.
+    const listed = !raw && runsCode(model, f.type, []);
     const [x, test, wid] = fieldRead(out, model, f, v);
     if (test.length > 0) {
       if (!maybe) {
@@ -212,7 +262,11 @@ export function writeFields(
         maybe = true;
       }
       const k = out.literal(key);
-      out.line(`if (${test}) {`);
+      if (listed) {
+        out.line(`if (${leftOut(name)}) {} else if (${test}) {`);
+      } else {
+        out.line(`if (${test}) {`);
+      }
       out.line(`if (sep) { w.append(","); }`);
       out.line(`sep = true;`);
       out.line(`w.append(${k});`);
@@ -235,7 +289,13 @@ export function writeFields(
     }
     pending = "";
     wrote = true;
-    writeValue(out, model, f.type, x, name, raw);
+    if (listed) {
+      out.line(`if (${leftOut(name)}) { w.append("null"); } else {`);
+      writeValue(out, model, f.type, x, name, raw);
+      out.line(`}`);
+    } else {
+      writeValue(out, model, f.type, x, name, raw);
+    }
   }
   const end = out.literal(pending + "}");
   out.line(`w.append(${end});`);
@@ -277,6 +337,9 @@ export function writeEntries(
   out.line(`let first = true;`);
   out.line(`for (const [k, x] of ${iter}) {`);
   const [ks, wid] = entryRead(out, model, kt, vid);
+  if (!raw && runsCode(model, vid, [])) {
+    out.line(`if (${leftOut(ks)}) { continue; }`);
+  }
   out.line(`if (!first) { w.append(","); }`);
   out.line(`first = false;`);
   out.line(`appendJsonString(w, ${ks});`);
