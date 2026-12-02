@@ -42,9 +42,9 @@ import {
   tableLen,
 } from "velt/lang/string/crumbs";
 import { nextUnit, unitAt } from "velt/lang/string/code_units";
+import { unitString } from "velt/lang/string/unit_string";
 
 declare function velt_rt_str_byte_slice(s: string, start: u64, end: u64, units: u64): string;
-declare function velt_rt_str_from_char_code(code: i64): string;
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
 declare function velt_simd_u8x16_and(a: u8x16, b: u8x16): u8x16;
 declare function velt_simd_u8x16_eq(a: u8x16, b: u8x16): mask8x16;
@@ -384,6 +384,6 @@ function cutWide(s: string, a: usize, b: usize): string {
   const low = (pa & 1) != 0;
   const from = low ? ba + 4 : ba;
   const middle = velt_rt_str_byte_slice(s, from, bb, ((b - a) as u64) - (pa & 1) - (pb & 1));
-  const head = low ? velt_rt_str_from_char_code(unitAt(s, pa) as i64) + middle : middle;
-  return (pb & 1) != 0 ? head + velt_rt_str_from_char_code(unitAt(s, pb - 1) as i64) : head;
+  const head = low ? unitString(unitAt(s, pa) as i64) + middle : middle;
+  return (pb & 1) != 0 ? head + unitString(unitAt(s, pb - 1) as i64) : head;
 }
