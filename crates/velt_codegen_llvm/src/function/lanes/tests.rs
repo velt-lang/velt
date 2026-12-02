@@ -198,6 +198,47 @@ fn a_lane_updating_its_own_field_is_vectorized() {
     assert_eq!(on.matches("fadd double").count(), 1, "{on}");
 }
 
+/// Memory behind a pointer keeps its vector accesses (`emit`): only a local's own memory, which
+/// LLVM replaces by registers, is read and written lane by lane. Through a pointer a chunk is
+/// one load and one store, which the struct math benchmarks rely on (nbody, vecmath).
+#[test]
+fn memory_behind_a_pointer_is_read_and_written_in_chunks() {
+    let p = program(|fb, b, a| {
+        for k in 0..3 {
+            let rv = bin(BinOp::Add, copy_place(at(0, a.vec3, k)), float(1.0, F64));
+            fb.push(b, Stmt::Assign(at(0, a.vec3, k), rv));
+        }
+    });
+    let (on, _) = ir(&p);
+    // The pointer param is loaded from its local (`%l0`), then the chunk from what it holds.
+    let lines: Vec<&str> = on.lines().map(str::trim).collect();
+    let through_pointer = |op: &str| {
+        lines.windows(2).any(|w| {
+            let Some(ptr) = w[0].strip_suffix(" = load ptr, ptr %l0, align 8") else {
+                return false;
+            };
+            match op {
+                "load" => w[1].ends_with(&format!("= load <2 x double>, ptr {ptr}, align 8")),
+                _ => {
+                    w[1].starts_with("store <2 x double> ") && w[1].contains(&format!("ptr {ptr},"))
+                }
+            }
+        })
+    };
+    assert!(
+        through_pointer("load"),
+        "no chunk loaded through the pointer:\n{on}"
+    );
+    assert!(
+        through_pointer("store"),
+        "no chunk stored through the pointer:\n{on}"
+    );
+    assert!(
+        !on.contains("insertelement") && !on.contains("extractelement"),
+        "{on}"
+    );
+}
+
 /// `t1 = t0 + …` inside one run: lane 1 reads lane 0's result.
 #[test]
 fn a_lane_reading_another_lanes_local_stays_scalar() {
