@@ -99,7 +99,7 @@ impl Loader<'_, '_> {
 
     fn compare(&mut self, r: &Resolved) {
         // The import's own error says why the build's variant did not load.
-        if !self.by_file.contains_key(&super::file_key(&r.selected)) {
+        if !self.by_file.contains_key(&self.keys.of(&r.selected)) {
             return;
         }
         let mut apis: Vec<(&str, Api)> = vec![];
@@ -251,7 +251,7 @@ impl Loader<'_, '_> {
         let mut path: Vec<(PathBuf, String)> = vec![];
         let outer = std::mem::replace(&mut self.variant_cut, false);
         let result = loop {
-            let key = (super::file_key(&file), name.clone());
+            let key = (self.keys.of(&file), name.clone());
             if let Some(done) = self.variant_sigs.get(&key) {
                 break done.clone();
             }
@@ -331,7 +331,7 @@ impl Loader<'_, '_> {
     /// `resolveSet`. Results that a cycle cut short are not kept, so a later question from
     /// elsewhere in the cycle gets the whole answer.
     fn star_exports(&mut self, file: &Path, base: &Path) -> StarResult {
-        let key = super::file_key(file);
+        let key = self.keys.of(file);
         if let Some(done) = self.variant_stars.get(&key) {
             return done.clone();
         }
@@ -435,7 +435,7 @@ impl Loader<'_, '_> {
 
     /// `file`'s exports as written ([`Table`]), read and parsed once per load.
     fn table(&mut self, file: &Path) -> TableResult {
-        let key = super::file_key(file);
+        let key = self.keys.of(file);
         if let Some(done) = self.variant_tables.get(&key) {
             return done.clone();
         }
@@ -541,7 +541,7 @@ impl Loader<'_, '_> {
     /// syntax errors are reported: nothing else checks a variant the build does not use;
     /// `true` in the error: a diagnostic says why).
     fn parsed(&mut self, file: &Path) -> Result<(FileId, ast::Module), (String, bool)> {
-        if let Some(&i) = self.by_file.get(&super::file_key(file)) {
+        if let Some(&i) = self.by_file.get(&self.keys.of(file)) {
             return Ok((self.modules[i].file, self.modules[i].ast.clone()));
         }
         let src = self
