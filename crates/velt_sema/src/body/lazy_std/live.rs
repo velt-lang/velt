@@ -124,6 +124,10 @@ pub(crate) struct Live {
     /// The program has module state (a live stored global): on a native target lowering calls
     /// module_blocks.velt's hooks for it ([`super::module_hooks`], #2196 9c).
     pub(super) module_state: bool,
+    /// The program's own live code holds a promise (a type its code uses holds one: a local, a
+    /// class it makes, an object literal), or an earlier round found that too late
+    /// ([`Live::has_promises`]).
+    pub(super) promises: bool,
     /// A check by units walked this set
     /// ([`walk_units_program`]): the hooks are those its constructs demand.
     pub(super) units: bool,
@@ -170,6 +174,8 @@ enum Gate {
 /// What walking live code found.
 #[derive(Default)]
 struct Walk {
+    /// A function of the program's own holds a promise ([`Live::promises`]).
+    promises: bool,
     refs: Vec<DefId>,
     types: Vec<TyId>,
     /// Operands converted to text (`ToString`, `TemplateToString`).
@@ -259,6 +265,7 @@ pub(crate) fn assume(cx: &mut Ctx, assumed: &Assumed) {
     cx.lazy.record_conversion = assumed.record_conversion;
     cx.lazy.live.tasks = assumed.tasks;
     cx.lazy.live.module_state = assumed.module_state;
+    cx.lazy.live.promises = assumed.promises;
     cx.lazy.stubs.demand_at_check(&assumed.hooks);
 }
 
@@ -372,6 +379,7 @@ fn walk_set(cx: &mut Ctx) {
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);
             if program_code(cx, d) {
+                w.promises = w.promises || super::share_off::holds_promise(cx, &w.types[start.0..]);
                 constructs::note_program_code(cx, &w, start);
                 let thrown = w.thrown[thrown..].to_vec();
                 constructs::note_prints(cx, thrown.into_iter().map(|t| (t, false)));
@@ -447,6 +455,7 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     }
     cx.lazy.live.kinds |= w.kinds;
     cx.lazy.live.tasks |= w.tasks;
+    cx.lazy.live.promises |= w.promises;
     cx.lazy.live.module_state |= w.module_state;
     cx.lazy.live.ifaces.extend(w.ifaces);
     note_std_uses(cx, w.std_noted, w.std_guarded);
