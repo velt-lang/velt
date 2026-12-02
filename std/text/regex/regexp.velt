@@ -38,13 +38,8 @@ import { Cursor, cursorCopy, keepTables, memoryOf } from "velt/text/regex/cursor
 import { Search } from "velt/text/regex/search";
 // The string methods that take a regex (compiler hooks).
 import "velt/text/regex/string_methods";
-import {
-  arrayWithCapacity,
-  isExactClass,
-  noInline,
-  noteStdUse,
-  strByteLen,
-} from "velt/lang/intrinsics";
+import { arrayWithCapacity, isExactClass, noInline, strByteLen } from "velt/lang/intrinsics";
+import { noteStdUse } from "velt/lang/intrinsics";
 
 /** A compiled regular expression: `new RegExp("(\\d+)-(\\d+)", "g")`. */
 export class RegExp implements Pattern {
@@ -75,9 +70,7 @@ export class RegExp implements Pattern {
    * a few strings, which a `shared` would cost more to make for every regex.
    */
   constructor(pattern: string | RegExp, flags?: string) {
-    // A program that makes one tests for it where a `RegExp` is not otherwise named
-    // (std/lang/hooks/proxy_equal.velt).
-    noteStdUse("regexp");
+    noteStdUse("regexp"); // a `RegExp` is made: std/lang/hooks/proxy_equal.velt tests for one
     if (typeof pattern === "string") {
       const f = flags ?? "";
       const names: string[] = [];
