@@ -1,6 +1,8 @@
 // velt/lang/promise (internal): tests of settling on a thread that polls no task (settle.velt: the
 // id `velt_rt_task_id` gives there is 0): the awaiter gets a value of its own, whatever the
-// thread does with it afterwards.
+// thread does with it afterwards. And an executor that panics, caught: its process's leak check
+// sees nothing of its promise left (where calls have no cleanup pads, Windows, the frames the
+// panic unwound keep what they own, and the check says so: std/test/plan.velt `leakedBlocks`).
 import { describe, expect, it } from "velt/test";
 import { Ptr, export as cExport } from "velt/ffi";
 import {
@@ -15,6 +17,8 @@ import {
 import * as th from "#sched-thread";
 import { enterForeignCall, leaveForeignCall, taskId } from "velt/lang/hooks/sched_id";
 import * as m from "velt/lang/hooks/sched_mem";
+import { catchPanic } from "velt/task";
+import { canCatchPanics } from "velt/task/unwind";
 
 class Val {
   n: i64;
@@ -111,5 +115,32 @@ describe("settling on a thread that polls no task", () => {
     const got = await caught;
     expect(got.n).toBe(1);
     expect(got.items.join()).toBe("item 1");
+  });
+});
+
+async function attempt(settles: bool): Promise<string> {
+  const p = new Promise<string>((resolve) => {
+    if (settles) {
+      resolve("settled first");
+    }
+    panic("boom");
+  });
+  return await p;
+}
+
+describe("an executor that panics", () => {
+  it("leaves no block or latch of its promise, settled or not", async () => {
+    if (!canCatchPanics()) {
+      return;
+    }
+    let caught = 0;
+    for (let i = 0; i < 6; i++) {
+      try {
+        await catchPanic(async () => await attempt(i % 2 == 1));
+      } catch (e) {
+        caught++;
+      }
+    }
+    expect(caught).toBe(6);
   });
 });

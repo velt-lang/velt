@@ -115,8 +115,9 @@ async function rejectLater<T, E>(ref: shared<BlockRef<T, E>>, reason: E): Promis
 /**
  * Run the executor with its `resolve` and `reject`, then take the promise's reference to block `b`
  * (made with the settlers' only): an executor that panics leaves no promise, and the unwinding
- * drops the settlers'. A function of its own, so that once it returns only what the executor kept
- * still references the settlers' reference.
+ * drops the settlers' (where calls have cleanup pads: on Windows this frame keeps it, as every
+ * frame a panic unwinds there keeps what it owns). A function of its own, so that once it returns
+ * only what the executor kept still references the settlers' reference.
  */
 export function runExecutor<T, E>(
   executor: (resolve: (value: T) => void, reject: (reason: E) => void) => void throws E,
