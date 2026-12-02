@@ -1,0 +1,5 @@
+// An imported module whose top-level code has the word `await` only in strings, templates and
+// comments, and in a function it makes, runs its statements as Node does (#4368).
+import { later, x } from "./_module_await_text/m";
+console.log("main", x, "await");
+console.log("main again", await later());

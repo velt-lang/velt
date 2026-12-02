@@ -1,0 +1,12 @@
+// The word `await` in a string, a template's text and a comment of an imported module's
+// top-level code is not an `await` (#4368).
+console.log("after await");
+const label = `await ${"text"}`;
+console.log(label, 'await', "a.await");
+// await in a comment
+/* await in a block comment */
+export const later = async (): Promise<number> => {
+  await Promise.resolve();
+  return 2;
+};
+export const x = 1;
