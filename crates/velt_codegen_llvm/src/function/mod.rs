@@ -320,7 +320,7 @@ impl Emitter<'_> {
                 Ty::Unit => {}
                 Ty::Agg(_) => {
                     let (size, align) = size_align(self.program, local.ty)?;
-                    self.line(format!(
+                    self.line(format_args!(
                         "%l{i} = alloca [{} x i8], align {align}",
                         size.max(1)
                     ));
@@ -328,7 +328,7 @@ impl Emitter<'_> {
                 scalar => {
                     let (_, align) = size_align(self.program, scalar)?;
                     let t = self.memory_type(scalar);
-                    self.line(format!("%l{i} = alloca {t}, align {align}"));
+                    self.line(format_args!("%l{i} = alloca {t}, align {align}"));
                 }
             }
         }
@@ -336,13 +336,13 @@ impl Emitter<'_> {
             let (_, align) = size_align(self.program, ty)?;
             let v = self.widen_for_store(&format!("%p{i}"), ty);
             let t = self.memory_type(ty);
-            self.line(format!("store {t} {v}, ptr %l{i}, align {align}"));
+            self.line(format_args!("store {t} {v}, ptr %l{i}, align {align}"));
         }
         if self.unwinds && has_unwind_edges(function) {
             // Where a landing block keeps the exception for `velt_eh_resume`.
-            self.line("%velt.exn = alloca ptr, align 8".into());
+            self.line("%velt.exn = alloca ptr, align 8");
         }
-        self.line("br label %bb0".into());
+        self.line("br label %bb0");
         Ok(())
     }
 
@@ -356,10 +356,10 @@ impl Emitter<'_> {
         self.set_location(None);
         for pad in std::mem::take(&mut self.pads) {
             self.label(&format!("lp{pad}"));
-            let lp = self.inst("landingpad { ptr, i32 } cleanup".into());
-            let e = self.inst(format!("extractvalue {{ ptr, i32 }} {lp}, 0"));
-            self.line(format!("store ptr {e}, ptr %velt.exn, align 8"));
-            self.line(format!("br label %bb{pad}"));
+            let lp = self.inst("landingpad { ptr, i32 } cleanup");
+            let e = self.inst(format_args!("extractvalue {{ ptr, i32 }} {lp}, 0"));
+            self.line(format_args!("store ptr {e}, ptr %velt.exn, align 8"));
+            self.line(format_args!("br label %bb{pad}"));
         }
         " personality ptr @velt_eh_personality"
     }
@@ -376,7 +376,7 @@ impl Emitter<'_> {
     /// Convert a register value of type `ty` to its [`Self::memory_type`] for a store.
     fn widen_for_store(&mut self, v: &str, ty: Ty) -> String {
         if self.wide_pointer_slots && ty == Ty::Ptr {
-            self.inst(format!("ptrtoint ptr {v} to i64"))
+            self.inst(format_args!("ptrtoint ptr {v} to i64"))
         } else {
             v.to_string()
         }
@@ -385,7 +385,7 @@ impl Emitter<'_> {
     /// Convert a loaded value of [`Self::memory_type`] back to a register value of type `ty`.
     fn narrow_after_load(&mut self, v: String, ty: Ty) -> String {
         if self.wide_pointer_slots && ty == Ty::Ptr {
-            self.inst(format!("inttoptr i64 {v} to ptr"))
+            self.inst(format_args!("inttoptr i64 {v} to ptr"))
         } else {
             v
         }
@@ -403,17 +403,30 @@ impl Emitter<'_> {
         let _ = writeln!(self.body, "{name}:");
     }
 
-    /// Emit one instruction without a result.
-    fn line(&mut self, text: String) {
-        let _ = writeln!(self.body, "  {text}{}", self.dbg_suffix);
+    /// Emit one instruction without a result. `text` is written straight into the body (pass
+    /// `format_args!`, not a `format!`ed string).
+    fn line(&mut self, text: impl std::fmt::Display) {
+        self.body.push_str("  ");
+        let _ = write!(self.body, "{text}");
+        self.end_line();
     }
 
     /// Emit `%tN = <text>` and return `%tN`.
-    fn inst(&mut self, text: String) -> String {
+    fn inst(&mut self, text: impl std::fmt::Display) -> String {
         let name = format!("%t{}", self.next_temp);
         self.next_temp += 1;
-        let _ = writeln!(self.body, "  {name} = {text}{}", self.dbg_suffix);
+        self.body.push_str("  ");
+        self.body.push_str(&name);
+        self.body.push_str(" = ");
+        let _ = write!(self.body, "{text}");
+        self.end_line();
         name
+    }
+
+    /// The current location and the end of an instruction's line.
+    fn end_line(&mut self) {
+        self.body.push_str(&self.dbg_suffix);
+        self.body.push('\n');
     }
 
     fn block(&self, id: vir::BlockId) -> CodegenResult<String> {
