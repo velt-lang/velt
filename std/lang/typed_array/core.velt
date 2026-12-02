@@ -114,11 +114,6 @@ export class ArrayBuffer {
     return v instanceof BufferView;
   }
 
-  /** `JSON.stringify` writes an `ArrayBuffer` as `{}`, as in JS. */
-  toJSON(): Record<string, number> {
-    return {};
-  }
-
   /** `"[object ArrayBuffer]"`, as `String(buffer)` gives in JS. */
   toString(): string {
     return "[object ArrayBuffer]";

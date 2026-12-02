@@ -125,8 +125,9 @@ export function hidden(model: Model, f: Field): bool {
 }
 
 /**
- * Is `t` a collection whose entries are no properties, which JavaScript writes as `{}`: a
- * `Map`, a `Set`, a `WeakMap` or a `WeakSet`?
+ * Is `t` a type whose state is no properties, which JavaScript writes as `{}`: a `Map`, a
+ * `Set`, a `WeakMap`, a `WeakSet`, an `ArrayBuffer` or a `DataView` (their bytes are no own
+ * properties either)?
  */
 export function writesEmpty(t: Type): bool {
   const k = t.kind;
@@ -135,7 +136,10 @@ export function writesEmpty(t: Type): bool {
   }
   const q = t.qualifiedName;
   const weak = q == "std/prelude/weak::WeakMap" || q == "std/prelude/weak_set::WeakSet";
-  return k == "opaque" && weak;
+  const bytes =
+    q == "std/lang/typed_array/core::ArrayBuffer" ||
+    q == "std/lang/typed_array/data_view::DataView";
+  return k == "opaque" && (weak || bytes);
 }
 
 /**
