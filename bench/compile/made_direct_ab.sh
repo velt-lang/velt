@@ -82,7 +82,7 @@ for p in "$OUT/src/views.velt" "$ROOT"/bench/typed_array/page_cells/{bytes,datav
   h=$(run "$HV" "$p" "h-$n")
   cmp -s "$OUT/out-b-$n.txt" "$OUT/out-h-$n.txt" || echo "$n: output differs" >&2
   row "run $n" "$b" "$h"
-  row "size $n" "$(stat -c %s "$OUT/run-b-$n")" "$(stat -c %s "$OUT/run-h-$n")"
+  row "size $n" "$(wc -c < "$OUT/run-b-$n")" "$(wc -c < "$OUT/run-h-$n")"
 done
 for n in hello app10k; do
   p="$OUT/src/$n.velt"
@@ -92,7 +92,7 @@ for n in hello app10k; do
     h=$(compile "$HV" $m "$p" "h-$n-$m")
     row "$m $n" "$b" "$h"
     if [ "$m" != check ]; then
-      row "size $m $n" "$(stat -c %s "$OUT/bin-b-$n-$m")" "$(stat -c %s "$OUT/bin-h-$n-$m")"
+      row "size $m $n" "$(wc -c < "$OUT/bin-b-$n-$m")" "$(wc -c < "$OUT/bin-h-$n-$m")"
     fi
   done
 done

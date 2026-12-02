@@ -733,13 +733,14 @@ fn speed_round(
         if sroa.vtables {
             vtables.store(true, std::sync::atomic::Ordering::Relaxed);
             // Their calls direct in this round, for the next one to inline.
-            let before: Vec<vir::FuncId> = callgraph::direct_calls(func).collect();
+            let mut before: Vec<vir::FuncId> = callgraph::direct_calls(func).collect();
+            before.sort_unstable();
             t.time("vtable_loads", || {
                 vtable_loads::run(aggs, statics, allocator, func)
             });
             t.time("constfold", || constfold::run(&fold, func));
             let mut direct: Vec<vir::FuncId> = (callgraph::direct_calls(func))
-                .filter(|c| !before.contains(c))
+                .filter(|c| before.binary_search(c).is_err())
                 .collect();
             direct.sort_unstable();
             direct.dedup();
