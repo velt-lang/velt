@@ -162,6 +162,23 @@ impl FnCx<'_, '_> {
         !self.cx.scopes[self.module].is_std || TEXT_FNS.iter().any(|f| self.fn_name.ends_with(f))
     }
 
+    /// A class instance of type `t` that user code puts in an `any`: std may write it as
+    /// `String(x)` does (`s.concat(x)`), calling its `toString()` through `any`, so the classes'
+    /// methods are callable through `any` then (as user code's `String(x)` of an `any` makes them).
+    pub(crate) fn note_held_text(&mut self, t: TyId) {
+        let TyKind::Adt(c, _) = *self.cx.ty.kind(t) else {
+            return;
+        };
+        if self
+            .cx
+            .adt(c)
+            .is_some_and(|a| a.kind == hir::AdtKind::Class)
+            && self.text_method(c, Hint::String).is_some()
+        {
+            self.note_dyn_members();
+        }
+    }
+
     /// The text of the dynamic value `h` (an `any`) as `String(h)` writes it.
     pub(crate) fn dynamic_text(&mut self, h: hir::Expr, span: Span) -> hir::Expr {
         self.dynamic_text_as(h, span, Hint::String)
