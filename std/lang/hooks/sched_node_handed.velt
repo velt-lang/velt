@@ -35,6 +35,7 @@ import * as t from "./sched_task";
 import * as tr from "./sched_node_transfer";
 import * as ta from "./sched_turn_ack";
 import * as tw from "./sched_turn_work";
+import * as th from "./sched_turn_hold";
 
 /** A node's flag: on the executor's list of handed-over rejections (`list`). */
 export const HR_LISTED: u32 = 33554432;
@@ -224,6 +225,7 @@ function tryDecide(g: usize, self: usize = 0): void {
   const upTo = ta.drained(g, head !== 0, self);
   unlock(g, k);
   decide(g, upTo);
+  th.decided();
 }
 
 /**

@@ -317,6 +317,21 @@ export function take(k: usize): usize {
   return first;
 }
 
+/**
+ * The yields from `y` on of a list `take` gave task `k` go back on its list, before those made
+ * since (their numbers are lower): their turns come in its next poll (sched_fire.velt).
+ */
+export function putBack(k: usize, y: usize): void {
+  const b = blockOf(k);
+  let r = y;
+  while (r !== 0) {
+    const nx = m.ld(r + Y_NEXT);
+    insert(b, r);
+    r = nx;
+  }
+  t.flags(k, t.YIELDS | t.LOCALS, 0);
+}
+
 /** Has task `k` yields waiting for their turn? Never in a program that never yields. */
 @inline("always")
 export function waiting(k: usize): bool {

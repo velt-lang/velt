@@ -53,6 +53,7 @@ import * as mv from "./sched_order_move";
 import * as ow from "./sched_order_wait";
 import * as sl from "./sched_sleep";
 import * as t from "./sched_task";
+import * as th from "./sched_turn_hold";
 import * as wk from "./sched_wake";
 
 /** A turn's future: its timer after the header. */
@@ -378,8 +379,9 @@ function step(e: usize, k: usize, how: u32, all: bool, now: u64): u64 {
   l.unlock(b, kind);
   const d = upto !== 0 ? mv.sleeps(wb, upto) : 0;
   if (w !== 0) {
-    // A timer's turn: a later turn than the poll that granted it (sched_turn_fresh.velt).
-    t.wakeAsInput(w, true);
+    // A timer's turn: a later turn than the poll that granted it (sched_turn_fresh.velt), held
+    // while a decision waits (sched_turn_hold.velt).
+    th.grant(w);
   }
   if (sooner) {
     ow.nudge(kind, e, all || ow.parksNext(e, k));
@@ -413,7 +415,7 @@ function stepAlone(wb: usize, b: usize, k: usize, how: u32, all: bool, now: u64)
   const d = upto !== 0 ? mv.sleeps(wb, upto) : 0;
   if (w !== 0) {
     // A timer's turn, as in `step`.
-    t.wakeAsInput(w, true);
+    th.grant(w);
   }
   return d;
 }

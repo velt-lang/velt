@@ -5,10 +5,11 @@
 // woke, as Node runs the microtasks between two timers' callbacks and between two immediates
 // (#3241).
 
-import { inline, noInline } from "velt/lang/intrinsics";
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as jd from "./sched_join_dead";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
+import * as hr from "./sched_node_handed";
 import * as node from "./sched_node";
 import * as wn from "./sched_node_woken";
 import * as run from "./sched_run";
@@ -40,8 +41,24 @@ export function fireDue(e: usize, k: usize): void {
       t.flags(k, t.TIMED, 0);
       return;
     }
+    if (stdUsed("handedRejections") && turnLeft(k)) {
+      // Node runs the turn's promises and decides its rejections before the next timer's
+      // callback: the sleeps left fire in a later poll (`runEnd`), and the root, whose own sleep
+      // may be one of them, waits for it too (`POLLED`).
+      t.flags(k, t.TIMED | t.LOCALS | t.POLLED, 0);
+      return;
+    }
     woken = resume(e, k, sl.fire(k, f), false, own, woken, false);
   }
+}
+
+/**
+ * Is the last turn of task `k` not over: a promise it woke waits for the next poll, or a
+ * rejection waits for the turn's end (sched_node_handed.velt)?
+ */
+@noInline
+function turnLeft(k: usize): bool {
+  return m.load(k + t.T_WOKEN) !== 0 || hr.pending();
 }
 
 /**
@@ -72,6 +89,12 @@ export function fireYields(e: usize, k: usize, rootTurn: usize): void {
       if (y === 0) {
         break;
       }
+    }
+    if (stdUsed("handedRejections") && rt === 0 && turnLeft(k)) {
+      // As in `fireDue`: the yields left have their turns in a later poll.
+      ls.putBack(k, y);
+      t.flags(k, t.POLLED, 0);
+      return;
     }
     const nx = ls.next(y);
     let w = ls.fire(k, y);

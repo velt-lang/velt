@@ -1,0 +1,26 @@
+// check: also with VELT_THREADS=1
+// A spawned task leaves two promises in module state, each rejecting from its own timer, both due
+// together: Node reports the first before the second timer's callback runs (#4271 review).
+// timing: the sleeps come due together, which is what is tested.
+class Boom extends Error {}
+
+const byName = new Map<string, Promise<number>>();
+
+async function rejLate(w: string): Promise<number> throws Boom {
+  await sleep(3);
+  console.log("throwing", w);
+  throw new Boom(w);
+}
+
+async function park(): Promise<void> {
+  byName.set("a", rejLate("a"));
+  byName.set("b", rejLate("b"));
+}
+
+async function main(): Promise<void> {
+  await spawn(park());
+  await sleep(50);
+  console.log("after");
+}
+
+await main();

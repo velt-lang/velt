@@ -336,6 +336,10 @@ function runEnd(e: usize, k: usize, mode: u32): void {
     // does not finish before. A later turn (sched_turn_work.velt).
     tf.yields(k);
     requeue(e, k, mode);
+  } else if (stdUsed("handedRejections") && t.has(k, t.TIMED) && m.load(k + t.T_WOKEN) === 0) {
+    // Due sleeps left for a decision that waits (sched_fire.velt `fireDue`): a later turn.
+    tf.yields(k);
+    requeue(e, k, mode);
   } else if (t.has(k, t.ROOT_DONE) && m.ld(k + t.T_LOCALS) === 0) {
     dn.finish(e, k);
   } else if (m.load(k + t.T_WOKEN) !== 0) {

@@ -1,0 +1,36 @@
+// check: also with VELT_THREADS=1
+// Two timers of one task due together: the first rejects a promise `main` left in module state,
+// the second claims it. Node runs the first callback, reports the rejection once its microtasks
+// are drained, and ends before the second (#4271 review: the turn's end came after both, so the
+// claim counted). The timers left fire in a later poll, after the decision (sched_fire.velt).
+// timing: the two sleeps come due together, which is what is tested.
+class Boom extends Error {}
+
+const byName = new Map<string, Promise<number>>();
+
+async function rejLate(w: string): Promise<number> throws Boom {
+  await sleep(3);
+  console.log("throwing", w);
+  throw new Boom(w);
+}
+
+async function claim(): Promise<void> {
+  const q = byName.get("k0");
+  byName.delete("k0");
+  if (q !== undefined) {
+    try {
+      await q;
+    } catch (e) {
+      console.log("caught");
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  byName.set("k0", rejLate("k0"));
+  await sleep(3);
+  await spawn(claim());
+  console.log("done");
+}
+
+await main();
