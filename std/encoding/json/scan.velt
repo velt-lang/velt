@@ -11,6 +11,7 @@ import { detailText, scannerEscape } from "velt/encoding/json/scan_escape";
 import { utf8Substring } from "velt/encoding";
 import { strByteAt, strByteLen, strLoadU8x16 } from "velt/lang/intrinsics";
 import { decimalValue } from "velt/lang/number/parse";
+import { inline } from "velt/lang/intrinsics/decorators";
 
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
 declare function velt_simd_u8x16_eq(a: u8x16, b: u8x16): mask8x16;
@@ -163,7 +164,13 @@ export class Scanner {
     return true;
   }
 
-  /** Lexes a number at the current position (`-` or a digit): `start`..`end`, `integer`. */
+  /**
+   * Lexes a number at the current position (`-` or a digit): `start`..`end`, `integer`. Always
+   * inlined: out of line, the scanner's fields go through memory for every digit, and whether
+   * the size limits leave it in a generated reader moved with unrelated std changes (a smaller
+   * `Map` insert cost `bench/json/parse_union` 6%, #4170).
+   */
+  @inline("always")
   number(): bool {
     const start = this.pos;
     const len = this.len;
