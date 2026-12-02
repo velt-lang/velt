@@ -72,6 +72,19 @@ export function schedFutAlias(w: usize, inner: usize, quiet: usize): void {
   nd.setFlags(n, ALIASED);
 }
 
+/**
+ * Proxy node `n` of a holder of hub `h` handed to another task (sched_share_hand.velt `newProxy`)
+ * stands for the promise as a converted one does: its owner's claim there is a claim of the
+ * promise, and its result is dropped quietly once someone claimed the promise (`resultDrop`).
+ */
+export function standsFor(n: usize, h: usize): void {
+  const b = x.make(n);
+  m.st(b + x.X_QUIET, m.ld(h + sh.H_RDROP));
+  sh.watch(h);
+  m.st(b + x.X_HUB, h);
+  nd.setFlags(n, ALIASED);
+}
+
 /** `velt_rt_fut_views`: the holders made from now on are views (`on` 1), or holders again (0). */
 export function schedFutViews(on: u8): void {
   const e = t.exec();

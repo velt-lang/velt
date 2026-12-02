@@ -348,9 +348,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   package) is an error diagnostic with `location: null`. `-v` prints stage timings to stderr.
   Every JSON diagnostic also has `"code"` (the lint rule, such as `perf/<rule>` or
   `ts-compat/<rule>`; `null` for the check's own diagnostics), `"fixes"` (each `{"title",
-  "applicability": "safe"|"review", "edits": [{"location", "replacement"}]}`; empty for none) and
-  `"fix"` (the first fix when it is one edit, as `{"location", "replacement", "title"}`, else
-  `null`).
+  "applicability": "safe"|"review"|"manual", "edits": [{"location", "replacement"}]}`; empty for
+  none; a `manual` one no `--fix` mode applies) and `"fix"` (the first fix that is not `manual`,
+  when it is one edit, as `{"location", "replacement", "title"}`, else `null`).
   `--target <triple>` checks for that target (the `#name` variants it selects, the C functions it
   has; default the host). `--no-generators` runs no source generator; code that needs one is an
   error (also for `build`, `run` and `dev`).

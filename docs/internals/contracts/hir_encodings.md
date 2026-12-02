@@ -698,6 +698,20 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
 - `Intrinsic::Attempt` (`attempt(f)`): see `hir/intrinsic.rs`; lowering calls `f` with the Result
   ABI and converts `Ok(v)` / `Err(e)` into the call's type by widening (`T | E`), or `null` / the
   error for `E | null`.
+- `using x = e; rest` of a class value with a `[Symbol.dispose]()` hook (outside generators) is
+  desugared by sema (`body/using.rs`, #3902): `rest` is a `Try` whose `catch` keeps the error
+  leaving it (rethrown with its own type, or wrapped with the hook's as a `SuppressedError`, of
+  std/lang/suppressed_error, which the parser imports as `__SuppressedError` into a module outside
+  std with a `using` declaration) and whose `finally` disposes when nothing was caught. The
+  cleanup is `if (isUnique(x)) { try { x[Symbol.dispose]() } finally { dropDisposed(x) } }`:
+  the hook is an ordinary method call (`Direct` or `Virtual`), so its error is the enclosing
+  code's, then `Intrinsic::DropDisposed` (additive), which drops the object without the hook and
+  leaves `x` `null` (the `catch` and the `finally` each hold a cleanup, so it borrows `x`). An
+  object another reference holds keeps its hook for its last drop (the drop glue, whose error is
+  uncaught), except one of a class whose hook may keep `this` (lowering's `keeps_this`): there
+  `isUnique` lowers to `true`, so the hook runs at the scope's end, and `dropDisposed` leaves the
+  object another reference holds with a drop that doesn't run the hook again. `await using` has
+  the same shape around `await x[Symbol.asyncDispose]()`.
 - Uncaught errors in `main` (or a detached task) print `Uncaught `, the error's text (what
   `Intrinsic::ErrorText` gives: `Bad [Error]: bad 3` for an error class, a string raw, another
   value as `console.log` shows it) and the throw's location to stderr, and exit 1.
@@ -740,6 +754,19 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   `Intrinsic::ModuleStateUsed()` (std only, additive, #2744): a constant `bool`, whether the
   program has module state (`Program::module_state`) or writes through `any` (a function's
   properties are module state), so that its tasks may take the module lock.
+  `Intrinsic::ArrayZeroed(n)` (std only, additive, #2196 track K): `arrayZeroed<T>(n: usize)`,
+  `T` a number type: an owned array of `n` zero elements, length and capacity `n`, which
+  generated code grows and frees as any array. Past the length limit it stops as
+  `ArrayWithCapacity` does. In a build whose generated code allocates through std's heap hooks
+  its buffer is std's zeroed allocation (the lowered hook `heapAllocZeroed`, mimalloc's
+  `mi_zalloc`, whose fresh pages need no write); elsewhere the runtime's allocation and a
+  `MemSet`. `Buffer.alloc` and every typed array's buffer are made with it.
+  `Intrinsic::FieldLeftUnset(f)` (std only, additive, #4226): `fieldLeftUnset(x.f)`, `f` a field
+  read (sema refuses anything else): a `bool`, whether the field is one a constructor may leave
+  unset (`Program::unset_fields`, as lowering tests its reads) and its slot holds nothing (its
+  first word is zero, as `Intrinsic::FieldUnset` tests it). The field is not read. For every other
+  field it is a constant `false` and nothing is emitted. The code velt/lang/equal generates
+  compares such fields with it, so `deepEqual` and `toEqual` read an unset field as `undefined`.
   `Intrinsic::FrameAddress()` (std only, additive, #4040): a `usize`, an address in the calling
   function's stack frame (in its caller's when inlined). Lowering takes a fresh local, stores 0
   in it and casts its `AddrOf` to the result, so the local lives in memory in that frame; no

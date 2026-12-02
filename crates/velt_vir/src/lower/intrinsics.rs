@@ -332,6 +332,7 @@ impl FnLower<'_, '_> {
             }
             (
                 I::ArrayWithCapacity
+                | I::ArrayZeroed
                 | I::ArrayLen
                 | I::ArrayPush
                 | I::ArrayPop
@@ -393,6 +394,16 @@ impl FnLower<'_, '_> {
                 Operand::Const(crate::vir::Const::Bool(self.needs_drop(a.ty)), Ty::Bool)
             }
             (I::IsUnique, [a]) => self.is_unique(a),
+            (I::DropDisposed, [a]) => {
+                let p = self.place_expr(a);
+                if !self.dead() {
+                    let t = self.sub(a.ty);
+                    self.drop_disposed(&p, t);
+                    // Left null, so the local's own drop at the end of its scope finds nothing.
+                    self.assign(p, Rvalue::Use(super::cint(0, crate::vir::Ty::Ptr)));
+                }
+                super::unit()
+            }
             (I::Freeze, [a]) => self.freeze_object(a),
             (I::IsFrozen, [a]) => self.is_frozen(a),
             (I::MayAlias, [a]) => {
@@ -417,6 +428,7 @@ impl FnLower<'_, '_> {
             }
             (I::FnCapturesNothing, [f]) => self.fn_captures_nothing(f),
             (I::FieldUnset, [f]) => self.field_unset(f),
+            (I::FieldLeftUnset, [f]) => self.field_left_unset(f),
             (I::FnLength, [f]) => self.fn_length(f),
             (I::FnName, [f]) => self.fn_name(f),
             (I::SimdShuffle(simd, mask), [a, b]) => self.simd_shuffle(simd, &mask, a, b),

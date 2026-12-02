@@ -604,7 +604,10 @@ enums! {
         235 => ContextFrame,
         236 => ContextEnter,
         237 => ContextLeave,
+        238 => DropDisposed,
         239 => FieldUnset,
+        240 => ArrayZeroed,
+        241 => FieldLeftUnset,
     }
 }
 
