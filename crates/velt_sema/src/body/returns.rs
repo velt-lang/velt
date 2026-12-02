@@ -540,9 +540,10 @@ impl FnCx<'_, '_> {
             // An arrow or function expression whose end is never reached and that returns
             // nothing (`(e) => { throw e; }`) gives `never`, as in TypeScript (a declared
             // function's is `void`).
+            // An `async` one too where its context expects `Promise<never>` (`never_ctx`).
             let closure = self.f.kind == crate::defs::FnKind::Closure
                 && self.f.never_end
-                && !self.f.is_async
+                && (!self.f.is_async || self.f.never_ctx)
                 && self.f.yield_ty.is_none();
             let never_only = r.bare.is_empty() && diverges && (!r.values.is_empty() || closure);
             return if never_only { never } else { unit };
@@ -612,6 +613,9 @@ impl FnCx<'_, '_> {
                 None => ms.contains(&t),
             };
         }
+        if self.never_fn_converts(t, to) {
+            return true;
+        }
         let mut cur = t;
         for _ in 0..64 {
             match self.cx.base_of(cur) {
@@ -633,8 +637,9 @@ impl FnCx<'_, '_> {
         span: Span,
         block: &hir::Block,
     ) -> bool {
+        // An `async` one too (`Promise<never>`, `ret` its value type): awaited, it is taken as
+        // never settling, so code after the `await` is unreachable (#4357).
         let reachable = ret == self.cx.ty.never
-            && !self.f.is_async
             && self.f.yield_ty.is_none()
             && !crate::flow::block_diverges(block, &self.cx.ty);
         if reachable {

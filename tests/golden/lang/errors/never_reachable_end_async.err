@@ -1,0 +1,3 @@
+never_reachable_end_async.velt:4:16: error: function `stop` returns `never`, so it cannot have a reachable end point
+never_reachable_end_async.velt:7:45: error: mismatched types
+expected (string) => Promise<never>, found (string) => Promise<void>

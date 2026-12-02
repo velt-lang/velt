@@ -1,0 +1,26 @@
+// An array of an `async` function giving nothing and a named one that never ends
+// (`Promise<never>`), dropped and kept: a `((s: string) => Promise<void>)[]`, `stop` in a promise
+// wrapper whose result slot is empty, which was a zero-sized field (an ICE in `promise widen`,
+// #4357).
+// Plain TypeScript: Node prints the same and exits with 5.
+async function note(s: string) { console.log("note " + s); }
+async function stop(s: string): Promise<never> { console.log("stop " + s); process.exit(5); }
+function noteP(s: string): Promise<void> { console.log("noteP " + s); return Promise.resolve(); }
+
+async function main() {
+  [note, stop];
+  [noteP, stop];
+  [async (s: string) => { console.log("arrow " + s); }, stop];
+  [stop, note];
+  const fs = [note, stop];
+  await fs[0]("a");
+  const gs = [stop, noteP];
+  await gs[1]("b");
+  const hs = [async (s: string) => { console.log("arrow " + s); }, stop];
+  await hs[0]("c");
+  console.log(fs.length, gs.length, hs.length);
+  await fs[1]("end");
+  console.log("not reached");
+}
+
+main();
