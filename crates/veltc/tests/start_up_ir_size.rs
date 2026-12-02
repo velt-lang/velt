@@ -21,8 +21,12 @@ mod test_dir;
 /// exit that closes stdout to the other threads, and with the check's `getenv` declared with
 /// pointers as std's other declarations of it (std/lang/cpu/check.velt). 11,025 there with the
 /// writer's lock a word of its own, which threads sleep on (std/lang/hooks/stdout_lock.velt
-/// `lockSlow`, 173, and `unlockSlow`, 48), where the runtime's mutex took it before.
-const HELLO_BUDGET: usize = 11_100;
+/// `lockSlow`, 173, and `unlockSlow`, 48), where the runtime's mutex took it before. 11,513 there
+/// (from 11,045; 10,442 to 10,681 on x86-64 Linux) with the process's end on Windows writing
+/// stdout without waiting for a lock a thread it ended held (std/lang/hooks/stdout_shared.velt
+/// `writeAtProcessEnd`, 145, and `writeEnd`, 183), the shared buffer's growth noting it moves
+/// (`publish`, +187) and the Windows writes noting how far a call got (`osWrite`, +69).
+const HELLO_BUDGET: usize = 11_600;
 
 #[test]
 fn hello_world_with_the_start_up_check_stays_within_its_budget() {
