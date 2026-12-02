@@ -163,18 +163,22 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
     run(dir, &[("VELT_PREBUILT_HOOKS", "fill")]);
     let (out, compiled) = dev(dir, &[("VELT_PREBUILT_HOOKS", "0")], None);
     assert_eq!(out, OUTPUT, "{compiled}");
+    // Windows starts no link, so nothing says how one ended.
+    let linked = (!cfg!(windows)).then_some(LINKED);
     let unlinkable = [("VELT_LINKER", "velt-no-such-linker")];
-    let (out, unlinked) = dev(dir, &unlinkable, Some(LINKED));
+    let (out, unlinked) = dev(dir, &unlinkable, linked);
     assert_eq!(out, OUTPUT, "{unlinked}");
     assert!(
         unlinked.contains("std's prebuilt hook modules are compiled in"),
         "{unlinked}"
     );
-    let (out, linking) = dev(dir, &[], Some(LINKED));
+    let (out, linking) = dev(dir, &[], linked);
     assert_eq!(out, OUTPUT, "{linking}");
-    if cfg!(not(windows)) {
-        assert!(linking.contains("hook library is linked"), "{linking}");
-    }
+    let why = match cfg!(windows) {
+        true => "Windows has no library",
+        false => "hook library is linked",
+    };
+    assert!(linking.contains(why), "{linking}");
     let (out, loaded) = dev(dir, &[], None);
     assert_eq!(out, OUTPUT, "{loaded}");
     let found = if cfg!(windows) {
