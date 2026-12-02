@@ -223,9 +223,27 @@ function tryDecide(g: usize, self: usize = 0): void {
     // Every entry claimed (or none left): nothing to order (sched_turn_order.velt).
     UNCLAIMED.store(0);
   }
-  const upTo = ta.drained(g, head !== 0, self);
+  if (head === 0) {
+    // Nothing listed: a flip that waits decides nothing, and the old turns' work need not be
+    // counted any more (#4271 review: a program that listed one rejection paid for every run).
+    ta.withdraw(g);
+    unlock(g, k);
+    th.decided();
+    hl.decided();
+    return;
+  }
+  const upTo = ta.drained(g, true, self);
   unlock(g, k);
   decide(g, upTo);
+  if (m.load(g + t.E_HR_HEAD) === 0) {
+    // The decision left nothing listed (claimed entries go at any boundary): the flip ends now,
+    // before the run that comes next.
+    const j = lock(g);
+    if (m.ld(g + t.E_HR_HEAD) === 0) {
+      ta.withdraw(g);
+    }
+    unlock(g, j);
+  }
   th.decided();
   hl.decided();
 }

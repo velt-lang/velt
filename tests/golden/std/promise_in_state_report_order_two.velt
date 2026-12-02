@@ -1,6 +1,7 @@
 // check: also with VELT_THREADS=1
 // As promise_in_state_report_order, with two spawned tasks whose handles are dropped once they are
-// done: the rejection listed first is still the one reported (#4271 review).
+// done: the rejection listed first is still the one reported (#4271 review). The two reject
+// silently: on several workers, which of them prints first is not what is tested.
 // timing: the sleep puts the line after it in a later turn, after the report.
 class Boom extends Error {}
 
@@ -9,9 +10,8 @@ async function rejNow(w: string): Promise<number> throws Boom {
   throw new Boom(w);
 }
 
-async function rejSoon(w: string): Promise<number> throws Boom {
+async function rejQuiet(w: string): Promise<number> throws Boom {
   await Promise.resolve(0);
-  console.log("throwing", w);
   throw new Boom(w);
 }
 
@@ -19,7 +19,7 @@ let held: Promise<number>[] = [];
 
 async function main(): Promise<void> {
   held.push(rejNow("k0"));
-  const hs: Promise<number>[] = [spawn(rejSoon("other")), spawn(rejSoon("third"))];
+  const hs: Promise<number>[] = [spawn(rejQuiet("other")), spawn(rejQuiet("third"))];
   await Promise.resolve(0);
   await Promise.resolve(0);
   hs.pop();

@@ -340,6 +340,20 @@ export function counted(g: usize): bool {
   return true;
 }
 
+/**
+ * Under the list's lock, with nothing listed: a flip that waits has nothing to decide (its entries
+ * were all claimed and left), so it ends now, and runs, spawns and boundaries take their fast
+ * paths again. A task still marked for it takes its mark on its next run, where its end counts
+ * at once (sched_turn_work.velt `running`), so the sums are equal again for the next flip.
+ */
+export function withdraw(g: usize): void {
+  if (m.ld(g + t.E_TURN_FLIP) === 0) {
+    return;
+  }
+  m.st(g + t.E_TURN_FLIP, 0);
+  tw.setGate(tw.gate() - 1);
+}
+
 /** Under the list's lock, after `counted` found the sums equal: the decision, at gate `now`. */
 export function decided(g: usize, now: usize): usize {
   const upTo = m.ld(g + t.E_TURN_FLIP);

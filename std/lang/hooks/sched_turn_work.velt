@@ -332,6 +332,11 @@ export function running(w: usize, k: usize, was: u32, mode: u32): bool {
   if ((GATE.load("relaxed") & ((CHECKS as u64) | 1)) !== 0) {
     return runningSlow(w, k, was, mode);
   }
+  if (stdUsed("handedRejections") && (m.load32(k + t.T_SKIPPED) & TURN) !== 0) {
+    // Marked for a flip that was withdrawn (sched_turn_ack.velt `withdraw`): its end counts now,
+    // as no decision waits for it, so the sums stay equal for the next flip.
+    staleMark(w, k);
+  }
   if (mode !== 0) {
     // A run begun with no decision waiting is old for a flip during it, unless a yield queued its
     // task: its state, `S_FRESH` and all. (The only thread at the executor, mode 0, is in no
@@ -339,6 +344,14 @@ export function running(w: usize, k: usize, was: u32, mode: u32): bool {
     m.st(w + t.E_TURN, was as usize);
   }
   return false;
+}
+
+/** Task `k`, starting on worker `w` with no decision waiting, takes its mark and its end counts. */
+@noInline
+function staleMark(w: usize, k: usize): void {
+  if ((m.and32(k + t.T_SKIPPED, ~TURN) & TURN) !== 0) {
+    bump(w, t.E_TURN_E);
+  }
 }
 
 @noInline
