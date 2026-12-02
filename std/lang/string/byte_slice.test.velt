@@ -156,6 +156,35 @@ describe("byteSlice", () => {
     expect(q).toBe("ababababab");
   });
 
+  it("writes an inline copy's tail bytes, units and lone mark past its first sixteen bytes", () => {
+    const hi = String.fromCharCode(0xdc00);
+    // The lone surrogate's ED is byte 15 of the piece, its A0..BF bytes 16 and 17.
+    const s = "x" + built("a", 15) + hi + "😀" + built("b", 60);
+    const p = byteSlice(s, 1, 23, UNCOUNTED);
+    expect(isInline(p)).toBe(true);
+    expect((strWord2(p) & INLINE_LONE) != 0).toBe(true);
+    expect((strWord2(p) >> 48) & 0xff).toBe(18);
+    expect(strWord2(p) >> 56).toBe(0xc0 | 0x20 | 22);
+    expect(p.length).toBe(18);
+    expect(p.charCodeAt(15)).toBe(0xdc00);
+    expect(p.codePointAt(16)).toBe(0x1f600);
+    // Units the caller knows are written as given; no lone surrogate, no mark.
+    const q = byteSlice(s, 19, 23, 2);
+    expect(isInline(q)).toBe(true);
+    expect((strWord2(q) & INLINE_LONE) != 0).toBe(false);
+    expect(q).toBe("😀");
+    // An ASCII piece of a string that is not ASCII is ASCII inline.
+    const r = byteSlice(s, 23, 46, UNCOUNTED);
+    expect(isInline(r)).toBe(true);
+    expect(strWord2(r) >> 56).toBe(0x80 | 23);
+    expect(r).toBe(built("b", 23));
+    // A piece of an inline string.
+    const t = "é" + built("c", 3);
+    const v = byteSlice(t, 2, 5, UNCOUNTED);
+    expect(isInline(v)).toBe(true);
+    expect(v).toBe("ccc");
+  });
+
   it("shares a slice that outlives its parent", () => {
     let s = built("parent text ", 20);
     const p = byteSlice(s, 12, 200, UNCOUNTED);
