@@ -15,6 +15,8 @@
 //! steps (`+ 2` is exact up to 2^54 for even numbers) and counters moved both ways (which lose
 //! count at 2^53 only on the way up) stay doubles.
 
+use rustc_hash::{FxHashMap, FxHashSet};
+
 use velt_vir::vir::{
     BinOp, Const, Function, Local, LocalDecl, Operand, Place, Rvalue, Stmt, Terminator, Ty,
 };
@@ -28,13 +30,11 @@ use crate::visit::{stmt_operands, stmt_operands_mut, term_operands, term_operand
 
 /// Replace such counters of `func`; returns whether there was any.
 pub(crate) fn run(func: &mut Function) -> bool {
-    let mut any = false;
-    // One at a time: the statements of the others move.
-    while let Some(c) = find(func).first() {
-        replace(func, c);
-        any = true;
+    let counters = find(func);
+    if !counters.is_empty() {
+        replace(func, &counters);
     }
-    any
+    !counters.is_empty()
 }
 
 /// A counter and how it is stepped.
@@ -52,6 +52,12 @@ struct Step {
     assign: usize,
     sum: Option<usize>,
 }
+
+/// A statement: its block and its index there.
+type At = (usize, usize);
+
+/// Per local, where a statement sets it (the last one).
+type SetAt = Vec<Option<At>>;
 
 fn is(op: &Operand, l: Local) -> bool {
     matches!(op, Operand::Copy(p) if p.local == l && p.proj.is_empty())
@@ -82,15 +88,17 @@ fn start(rv: &Rvalue) -> Option<f64> {
     }
 }
 
-/// The definition of `l` in statement `assign` of `block`, as a step. A temporary it goes
-/// through is set and read for it only, with the counter unchanged in between.
+/// The definition of `l` at `at` (block and statement), one of `defs`, as a step. A temporary it
+/// goes through is set and read for it only, with the counter unchanged in between.
 fn step(
     func: &Function,
     usage: &Usage,
-    block: usize,
-    assign: usize,
+    set_at: &SetAt,
+    defs: &[At],
+    at: At,
     l: Local,
 ) -> Option<(Step, bool)> {
+    let (block, assign) = at;
     let stmts = &func.blocks[block].stmts;
     let Stmt::Assign(_, rv) = &stmts[assign] else {
         return None;
@@ -107,9 +115,10 @@ fn step(
     if !t.proj.is_empty() || t.local == l || !once {
         return None;
     }
-    let sets = |s: &Stmt, x: Local| matches!(s, Stmt::Assign(d, _) if d.local == x);
-    let sum = (0..assign).rev().find(|&i| sets(&stmts[i], t.local))?;
-    if (sum..assign).any(|i| sets(&stmts[i], l)) {
+    let (_, sum) = set_at[t.local.0 as usize].filter(|&(b, s)| b == block && s < assign)?;
+    // `defs` is in order: the counter's definition before this one.
+    let before = defs.partition_point(|&d| d < at);
+    if before > 0 && defs[before - 1] >= (block, sum) {
         return None;
     }
     let Stmt::Assign(_, rv) = &stmts[sum] else {
@@ -139,7 +148,8 @@ fn find(func: &Function) -> Vec<Counter> {
         return vec![];
     }
     let usage = Usage::of(func);
-    let mut defs: Vec<Option<Vec<(usize, usize)>>> = (0..n)
+    let mut set_at: SetAt = vec![None; n];
+    let mut defs: Vec<Option<Vec<At>>> = (0..n)
         .map(|i| {
             let l = Local(i as u32);
             let kept = sums[i] && i >= func.params.len() && usage.is_register(l);
@@ -149,6 +159,7 @@ fn find(func: &Function) -> Vec<Counter> {
     for (bi, b) in func.blocks.iter().enumerate() {
         for (si, s) in b.stmts.iter().enumerate() {
             if let Stmt::Assign(d, _) = s {
+                set_at[d.local.0 as usize] = Some((bi, si));
                 if let Some(v) = &mut defs[d.local.0 as usize] {
                     v.push((bi, si));
                 }
@@ -161,7 +172,7 @@ fn find(func: &Function) -> Vec<Counter> {
     let mut out = vec![];
     for (i, defs) in defs.iter().enumerate() {
         let Some(defs) = defs else { continue };
-        out.extend(counter(func, &usage, Local(i as u32), defs));
+        out.extend(counter(func, &usage, &set_at, Local(i as u32), defs));
     }
     if !out.is_empty() {
         pays(func, &mut out);
@@ -170,7 +181,13 @@ fn find(func: &Function) -> Vec<Counter> {
 }
 
 /// `l` as a counter, if each of `defs`, its definitions, is a start or a step, all one way.
-fn counter(func: &Function, usage: &Usage, l: Local, defs: &[(usize, usize)]) -> Option<Counter> {
+fn counter(
+    func: &Function,
+    usage: &Usage,
+    set_at: &SetAt,
+    l: Local,
+    defs: &[At],
+) -> Option<Counter> {
     let mut steps = vec![];
     let mut way = None;
     for &(b, s) in defs {
@@ -183,7 +200,7 @@ fn counter(func: &Function, usage: &Usage, l: Local, defs: &[(usize, usize)]) ->
         if start(rv).is_some() {
             continue;
         }
-        let (step, up) = step(func, usage, b, s, l)?;
+        let (step, up) = step(func, usage, set_at, defs, (b, s), l)?;
         if *way.get_or_insert(up) != up {
             return None;
         }
@@ -211,10 +228,11 @@ fn pays(func: &Function, counters: &mut Vec<Counter>) {
             *d += 1;
         }
     }
-    let mut of = vec![None; func.locals.len()];
-    for (k, c) in counters.iter().enumerate() {
-        of[c.local.0 as usize] = Some(k);
-    }
+    let of = by_local(func, counters);
+    // The statements that read a counter to step it.
+    let steps: FxHashSet<At> = (counters.iter().flat_map(|c| &c.steps))
+        .map(|s| (s.block, s.sum.unwrap_or(s.assign)))
+        .collect();
     let mut read: Vec<Option<u32>> = vec![None; counters.len()];
     for (bi, b) in func.blocks.iter().enumerate() {
         let mut note = |op: &Operand, at: Option<usize>| {
@@ -222,8 +240,7 @@ fn pays(func: &Function, counters: &mut Vec<Counter>) {
             let Some(k) = of[p.local.0 as usize] else {
                 return;
             };
-            let steps = |s: &Step| s.block == bi && at == Some(s.sum.unwrap_or(s.assign));
-            if !counters[k].steps.iter().any(steps) {
+            if !at.is_some_and(|si| steps.contains(&(bi, si))) {
                 read[k] = read[k].max(Some(depth[bi]));
             }
         };
@@ -240,16 +257,39 @@ fn pays(func: &Function, counters: &mut Vec<Counter>) {
     *counters = counted.filter_map(pays).collect();
 }
 
-fn replace(func: &mut Function, c: &Counter) {
-    let l = c.local;
-    let twin = Local(func.locals.len() as u32);
-    // The twin holds the variable from now on (debuggers read its type).
-    let decl = &mut func.locals[l.0 as usize];
-    let (name, debug) = (decl.name.clone(), decl.debug.take());
-    func.locals.push(LocalDecl {
-        debug,
-        ..LocalDecl::new(Ty::I64, name)
-    });
+/// Per local, its index in `counters`.
+fn by_local(func: &Function, counters: &[Counter]) -> Vec<Option<usize>> {
+    let mut of = vec![None; func.locals.len()];
+    for (k, c) in counters.iter().enumerate() {
+        of[c.local.0 as usize] = Some(k);
+    }
+    of
+}
+
+/// A counter's `i64` and its direction.
+#[derive(Clone, Copy)]
+struct Twin {
+    local: Local,
+    up: bool,
+}
+
+fn replace(func: &mut Function, counters: &[Counter]) {
+    let mut twins: Vec<Option<Twin>> = vec![None; func.locals.len()];
+    for c in counters {
+        let local = Local(func.locals.len() as u32);
+        twins[c.local.0 as usize] = Some(Twin { local, up: c.up });
+        // The twin holds the variable from now on (debuggers read its type).
+        let decl = &mut func.locals[c.local.0 as usize];
+        let (name, debug) = (decl.name.clone(), decl.debug.take());
+        func.locals.push(LocalDecl {
+            debug,
+            ..LocalDecl::new(Ty::I64, name)
+        });
+    }
+    let sums: FxHashSet<At> = (counters.iter().flat_map(|c| &c.steps))
+        .filter_map(|s| Some((s.block, s.sum?)))
+        .collect();
+    let twin_of = |l: Local| twins.get(l.0 as usize).copied().flatten();
     let mut temps = vec![];
     for bi in 0..func.blocks.len() {
         let base = func.locals.len();
@@ -257,45 +297,62 @@ fn replace(func: &mut Function, c: &Counter) {
         rewrite_stmts(func, bi, |mut s, out| {
             let at = si;
             si += 1;
-            if c.steps.iter().any(|s| s.block == bi && s.sum == Some(at)) {
+            if sums.contains(&(bi, at)) {
                 return;
             }
             if let Stmt::Assign(d, rv) = &s {
-                if d.local == l {
+                if let Some(twin) = twin_of(d.local) {
                     let rv = match start(rv) {
                         Some(x) => Rvalue::Use(int(x as i64)),
                         None => {
-                            let op = if c.up { BinOp::Add } else { BinOp::Sub };
-                            Rvalue::Binary(op, Operand::Copy(Place::local(twin)), int(1))
+                            let op = if twin.up { BinOp::Add } else { BinOp::Sub };
+                            Rvalue::Binary(op, Operand::Copy(Place::local(twin.local)), int(1))
                         }
                     };
-                    out.push(Stmt::Assign(Place::local(twin), rv));
+                    out.push(Stmt::Assign(Place::local(twin.local), rv));
                     return;
                 }
             }
-            let mut value = None;
+            let mut reads = Reads::default();
             stmt_operands_mut(&mut s, &mut |op| {
-                if is(op, l) {
-                    let v = value.get_or_insert_with(|| read(c.up, twin, base, &mut temps, out));
-                    *op = Operand::Copy(Place::local(*v));
-                }
+                reads.rewrite(&twin_of, op, base, &mut temps, out)
             });
             out.push(s);
         });
         let mut before = vec![];
-        let mut value = None;
+        let mut reads = Reads::default();
         term_operands_mut(&mut func.blocks[bi].term, &mut |op| {
-            if is(op, l) {
-                let v =
-                    value.get_or_insert_with(|| read(c.up, twin, base, &mut temps, &mut before));
-                *op = Operand::Copy(Place::local(*v));
-            }
+            reads.rewrite(&twin_of, op, base, &mut temps, &mut before)
         });
         for s in before {
             push_stmt(func, bi, s, None);
         }
         let new = temps.drain(..).map(|ty| LocalDecl::new(ty, None));
         func.locals.extend(new);
+    }
+}
+
+/// The counters one statement or terminator reads, with the double read for each.
+#[derive(Default)]
+struct Reads(FxHashMap<Local, Local>);
+
+impl Reads {
+    /// Has `op` read the double its counter's twin counts, computed by statements pushed to `out`
+    /// the first time.
+    fn rewrite(
+        &mut self,
+        twin_of: &impl Fn(Local) -> Option<Twin>,
+        op: &mut Operand,
+        base: usize,
+        temps: &mut Vec<Ty>,
+        out: &mut Vec<Stmt>,
+    ) {
+        let Operand::Copy(p) = op else { return };
+        if let Some(twin) = twin_of(p.local) {
+            let value = (self.0.entry(twin.local))
+                .or_insert_with(|| read(twin.up, twin.local, base, temps, out));
+            *op = Operand::Copy(Place::local(*value));
+        }
     }
 }
 

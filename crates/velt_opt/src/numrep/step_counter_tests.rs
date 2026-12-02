@@ -175,6 +175,18 @@ fn another_step_or_start_stays_a_double() {
 }
 
 #[test]
+fn a_counter_taken_from_one_stays_a_double() {
+    // `c = 1 - c` is no step, whichever way the counter goes otherwise.
+    for op in [BinOp::Add, BinOp::Sub] {
+        let turned = |fb: &mut FuncBuilder, p: &Parts| {
+            let rv = bin(BinOp::Sub, float(1.0, Ty::F64), copy_local(p.c));
+            fb.assign(p.body, p.c, rv);
+        };
+        check(program_with(Shape { op, ..UP }, turned), false);
+    }
+}
+
+#[test]
 fn a_counter_moved_both_ways_stays_a_double() {
     // Past 2^53 the steps up are lost and the ones down are not.
     let both = |fb: &mut FuncBuilder, p: &Parts| {
@@ -301,6 +313,89 @@ fn two_counters_are_integers() {
     let doubles = |s: &Stmt| matches!(s, Stmt::Assign(_, rv) if by_any_one(rv));
     let left = (q.funcs[0].blocks[..5].iter().flat_map(|b| &b.stmts)).any(doubles);
     assert!(!left, "{q}");
+}
+
+/// Many counters in one loop, stepped with and without a temporary: all are replaced at
+/// once, and so is a counter one statement reads twice.
+#[test]
+fn many_counters_are_integers() {
+    let result = std::cell::Cell::new(None);
+    let many = |fb: &mut FuncBuilder, p: &Parts| {
+        let mut sum = p.c;
+        let mut first = None;
+        for i in 0..20 {
+            let (t, d, x) = (fb.local(Ty::F64), fb.local(Ty::F64), fb.local(Ty::F64));
+            fb.assign(BlockId(0), d, Rvalue::Use(float(i as f64, Ty::F64)));
+            let op = if i % 3 == 0 { BinOp::Sub } else { BinOp::Add };
+            let step = bin(op, copy_local(d), float(1.0, Ty::F64));
+            if i % 2 == 0 {
+                fb.assign(p.body, t, step);
+                fb.assign(p.body, d, Rvalue::Use(copy_local(t)));
+            } else {
+                fb.assign(p.body, d, step);
+            }
+            fb.assign(p.exit, x, bin(BinOp::Add, copy_local(sum), copy_local(d)));
+            sum = x;
+            first.get_or_insert(d);
+        }
+        // Two counters in one statement, and one twice.
+        let (x, y) = (fb.local(Ty::F64), fb.local(Ty::F64));
+        let d = first.unwrap();
+        fb.assign(p.exit, x, bin(BinOp::Sub, copy_local(d), copy_local(p.c)));
+        fb.assign(p.exit, y, bin(BinOp::Mul, copy_local(p.c), copy_local(p.c)));
+        fb.assign(p.exit, x, bin(BinOp::Add, copy_local(x), copy_local(y)));
+        let all = fb.local(Ty::F64);
+        fb.assign(p.exit, all, bin(BinOp::Add, copy_local(sum), copy_local(x)));
+        result.set(Some((p.exit, all)));
+    };
+    let (mut p, c) = program_with(UP, many);
+    // The function returns what the exit computes.
+    let (exit, all) = result.get().unwrap();
+    p.funcs[0].blocks[exit.0 as usize].term = Terminator::Return(copy_local(all));
+    let q = check((p, c), true);
+    let twins = (q.funcs[0].locals.iter())
+        .filter(|l| l.ty == Ty::I64)
+        .count();
+    assert!(twins > 20, "{q}");
+    let stepped = |s: &Stmt| {
+        matches!(
+            s,
+            Stmt::Assign(
+                _,
+                Rvalue::Binary(
+                    BinOp::Add | BinOp::Sub,
+                    _,
+                    Operand::Const(Const::Float(_), _)
+                )
+            )
+        )
+    };
+    let left = (q.funcs[0].blocks.iter().flat_map(|b| &b.stmts)).any(stepped);
+    assert!(!left, "{q}");
+}
+
+#[test]
+fn a_counter_copied_from_a_sum_of_another_block_stays_a_double() {
+    // `t = c + 1` before the loop, `c = t` in its latch, where another sum of the counter has the
+    // index of `t`'s in its own block.
+    let apart = |fb: &mut FuncBuilder, p: &Parts| {
+        let (t, w, u) = (fb.local(Ty::F64), fb.local(Ty::F64), fb.local(Ty::F64));
+        let sum = || bin(BinOp::Add, copy_local(p.c), float(1.0, Ty::F64));
+        fb.assign(BlockId(0), t, sum());
+        fb.assign(p.latch, u, Rvalue::Use(float(2.0, Ty::F64)));
+        fb.assign(p.latch, w, sum());
+        fb.assign(p.latch, p.c, Rvalue::Use(copy_local(t)));
+    };
+    let (mut p, c) = program_with(UP, apart);
+    // Without the loop's own step: `c` is set by the copy only.
+    let f = &mut p.funcs[0];
+    let steps = (f.blocks.iter())
+        .position(|b| {
+            b.stmts.len() == 1 && matches!(&b.stmts[0], Stmt::Assign(d, _) if d.local == c)
+        })
+        .unwrap();
+    f.blocks[steps].stmts.clear();
+    check((p, c), false);
 }
 
 /// Whether `rv` adds a double 1.
