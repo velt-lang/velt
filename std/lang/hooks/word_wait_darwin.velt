@@ -1,0 +1,15 @@
+// velt/lang/hooks (internal): a thread's sleep on a word of memory on macOS (`#word-wait`), for a
+// `Mutex`'s slow path (mutex_slow.velt): ulock_darwin.velt's.
+
+export { wordWait, wordWake } from "./ulock_darwin";
+
+declare c("c") function clock_gettime_nsec_np(clock: u32): u64;
+
+/** `CLOCK_UPTIME_RAW`. */
+const UPTIME_RAW: u32 = 8;
+
+/** A monotonic clock in microseconds. */
+export function wordClock(): u64 {
+  // SAFETY: no precondition.
+  return unsafe { clock_gettime_nsec_np(UPTIME_RAW) } / 1000;
+}

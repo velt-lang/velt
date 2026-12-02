@@ -125,6 +125,7 @@ mod dce;
 mod dead_fills;
 mod dead_funcs;
 mod divisions;
+mod dropped_zeros;
 mod enum_sroa;
 mod fits_pair;
 mod frame_slots;
@@ -560,6 +561,9 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 }
                 t.time("divisions", || divisions::run(func));
                 t.time("dead_fills", || dead_fills::run(aggs, allocator, func));
+                if t.time("dropped_zeros", || dropped_zeros::run(&runtime, func)) {
+                    t.time("simplify_cfg", || simplify_cfg::run(func));
+                }
                 false
             });
             promote_memory(program, served, t);
