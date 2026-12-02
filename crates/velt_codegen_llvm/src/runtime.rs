@@ -329,11 +329,18 @@ impl Allocator {
     }
 
     /// Attributes of param `i`: `allocptr` marks the block, `allocalign` its alignment.
+    ///
+    /// The block given to `free` or `realloc` is `nocapture`, as LLVM declares libc's: the call
+    /// keeps no copy of the pointer that the caller could use. Without it, a block freed in a
+    /// loop escapes there, and every load from it in an earlier part of the loop body stays a
+    /// load: a `Map` built and dropped once per turn of an outer loop reloaded its fields on
+    /// each turn of its inlined lookup loop (k-nucleotide, #4337). LLVM 21 and later read
+    /// `nocapture` as `captures(none)`.
     pub(crate) fn param_attrs(self, i: usize) -> &'static str {
         match (self, i) {
-            (Allocator::Realloc | Allocator::Free, 0) => " noundef allocptr",
+            (Allocator::Realloc | Allocator::Free, 0) => " noundef allocptr nocapture",
             (Allocator::MiRealloc | Allocator::MiReallocAligned | Allocator::MiFree, 0) => {
-                " allocptr"
+                " allocptr nocapture"
             }
             (Allocator::Alloc, 1) | (Allocator::Realloc, 2) => " noundef allocalign",
             (Allocator::MiMallocAligned | Allocator::MiZallocAligned, 1)
