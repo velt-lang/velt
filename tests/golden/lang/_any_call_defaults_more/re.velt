@@ -1,0 +1,2 @@
+// A module of any_call_defaults_more: lib's function re-exported.
+export { dflt as reDflt } from "./lib";

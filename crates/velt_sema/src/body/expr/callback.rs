@@ -150,11 +150,17 @@ impl FnCx<'_, '_> {
         if sig.required > n && !want.rest && undefined_args == 0 {
             return None;
         }
+        // A function whose value fills in its defaults (`any_defaults::value_entry`) takes
+        // `undefined` for them as it is: the value itself, the same function wherever it is taken.
+        let entry_fills = |s: &mut Self| match s.named_plain_fn(arg) {
+            Some(hir::FnWrapped::Fn(e, _)) => crate::any_defaults::value_target(s.cx, e) != e,
+            _ => false,
+        };
         if sig.shape() == want
             && !drops_result
             && !widens_result
             && !becomes_task
-            && !self.defaults_take_undefined(&sig, &want_tys)
+            && (!self.defaults_take_undefined(&sig, &want_tys) || entry_fills(self))
         {
             return None;
         }

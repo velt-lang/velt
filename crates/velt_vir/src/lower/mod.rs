@@ -211,6 +211,8 @@ mod transfer;
 mod transfer_map;
 mod truthy;
 mod type_kinds;
+#[cfg(test)]
+pub(crate) use type_kinds::keeps_queries;
 mod type_tests;
 mod types;
 mod unset_reads;
@@ -281,6 +283,12 @@ struct Cx<'h> {
     view_fn: Option<Option<DefId>>,
     /// The standard library's functions by qualified name, built on the first lookup of the
     /// JSON glue (json/reader.rs `json_std_fn`): one map, not a scan of every def per call.
+    /// The roots of the class hierarchies whose dispose hooks may keep `this`
+    /// (`type_kinds::keeping_roots`), found on first use.
+    keeps_roots: std::cell::OnceCell<rustc_hash::FxHashSet<velt_sema::hir::DefId>>,
+    /// Each class hierarchy's `Disposed`-table link slot (`Cx::disposed_link_slot`), by root;
+    /// none for one with a generic class. Found in one pass on first use.
+    link_slots: std::cell::OnceCell<FxHashMap<DefId, Option<i128>>>,
     std_fns: std::cell::OnceCell<FxHashMap<&'h str, DefId>>,
     /// The first function or class of each name and their modules, built on the first lookup
     /// of a std definition (std_defs.rs): one map, not a scan of every def per call (7% of a
