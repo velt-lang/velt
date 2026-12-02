@@ -15,11 +15,11 @@ use velt_syntax::ast;
 use super::args::Callable;
 use super::callback::{synth, Callee, Wrap};
 use super::callback_wrap::Shape;
-use crate::body::{FnCx, Want};
+use crate::body::{FnCx, MainJoins, Want};
 use crate::hir::{self, TyId, TyKind};
 use shapes::{
-    arms, is_arrow, is_name, may_be_fn, may_give_nothing, may_not_complete, prop, returned_values,
-    suspends, takes_untyped,
+    arms, gives_push, is_arrow, is_name, may_be_fn, may_give_nothing, may_not_complete, prop,
+    returned_values, suspends, takes_untyped,
 };
 
 impl FnCx<'_, '_> {
@@ -62,70 +62,185 @@ impl FnCx<'_, '_> {
     /// Marks the arrows of `es`, values joined with no type from context, that give a value and
     /// stand beside one that gives nothing: they drop it (`closure.rs`). Arrows stand beside each
     /// other as the values themselves, at one position of array literals (`[["a", f], ["b", g]]`)
-    /// and under one name of object literals. Whether one of them never ends.
-    pub(super) fn mark_void_siblings(&mut self, es: &[&ast::Expr]) -> bool {
-        self.mark_join(es, Join::Values)
+    /// and under one name of object literals.
+    pub(super) fn mark_void_siblings(&mut self, es: &[&ast::Expr]) {
+        self.mark_join(es, Join::Values);
     }
 
-    /// [`Self::mark_void_siblings`] of the branches of a `?:`. One with a member that is no
-    /// arrow (a named function) is joined as before (`main_ok`: the `?:` checks without marks,
-    /// TypeScript's union widened to a promise of an optional value, say); only one that doesn't
-    /// check that way is marked.
+    /// [`Self::mark_void_siblings`] of the branches of a `?:`, unless the `?:` checks as before
+    /// marks: then the way it does ([`Self::unmarked_way`]).
     pub(super) fn mark_void_branches(
         &mut self,
         cond: &ast::Expr,
         then: &ast::Expr,
         els: &ast::Expr,
         span: Span,
-    ) {
-        self.mark_join(&[then, els], Join::Branches(cond, then, els, span));
+    ) -> Option<MainJoins> {
+        match self.mark_join(&[then, els], Join::Branches(cond, then, els, span)) {
+            Joined::Unmarked(way) => Some(way),
+            Joined::New | Joined::Never => None,
+        }
     }
 
-    /// Does the `?:` check without marks ([`Self::mark_void_branches`])?
-    fn main_ternary_ok(
+    /// [`Self::array_lit`] against `exp` from [`Self::array_expected`], functions among its
+    /// elements joined ([`Self::array_join`]).
+    pub(super) fn array_lit_in(
         &mut self,
-        cond: &ast::Expr,
-        then: &ast::Expr,
-        els: &ast::Expr,
+        elems: &[ast::Expr],
+        exp: Option<TyId>,
         span: Span,
-    ) -> bool {
-        let outer = std::mem::replace(&mut self.main_joins, true);
-        let ok = self
-            .trial_with(|lw| lw.ternary(cond, then, els, None, span).ty)
-            .is_some();
-        self.main_joins = outer;
-        ok
+    ) -> hir::Expr {
+        let way = self.array_join(elems, exp, span);
+        self.joined(way, |s| s.array_lit_checked(elems, exp, span))
     }
 
-    /// Does the function body `b`, its result inferred, check without marks (its returned
-    /// functions joined as before them: [`Self::fn_body_stmts`])?
-    fn main_returns_ok(&mut self, b: &ast::Block) -> bool {
-        let outer = std::mem::replace(&mut self.main_joins, true);
-        let ok = self
-            .trial_with(|lw| {
-                lw.f.returns_kept = true;
+    /// `check`, with joins checked the way `way` says (`None`: as they are).
+    pub(super) fn joined(
+        &mut self,
+        way: Option<MainJoins>,
+        check: impl FnOnce(&mut Self) -> hir::Expr,
+    ) -> hir::Expr {
+        let Some(way) = way else {
+            return check(self);
+        };
+        let outer = std::mem::replace(&mut self.main_joins, way);
+        let h = check(self);
+        self.main_joins = outer;
+        h
+    }
+
+    /// The way the elements of an array literal with no element type from context (`exp`) are
+    /// checked as before marks, where they join functions that disagree and check that way;
+    /// else they are marked ([`Self::mark_void_siblings`]). Where a context says something of
+    /// the type (`[K, V][]` while inferring `K` and `V`), the literal alone doesn't say whether
+    /// its type fits: marked.
+    pub(super) fn array_join(
+        &mut self,
+        elems: &[ast::Expr],
+        exp: Option<TyId>,
+        span: Span,
+    ) -> Option<MainJoins> {
+        if self.main_joins != MainJoins::Off || elems.len() < 2 {
+            return None;
+        }
+        let es: Vec<&ast::Expr> = elems.iter().collect();
+        if let Some(t) = exp {
+            if matches!(self.cx.ty.kind(t), TyKind::Tuple(_)) {
+                return None;
+            }
+            let elem = self.literal_elem(t, elems);
+            if elem.is_none_or(|t| self.cx.ty.has_error(t)) {
+                self.mark_void_siblings(&es);
+            }
+            return None;
+        }
+        match self.mark_join(&es, Join::Array(elems, exp, span)) {
+            Joined::Unmarked(way) => Some(way),
+            Joined::New | Joined::Never => None,
+        }
+    }
+
+    /// The first way of checking `join` as before marks that passes: with `push` giving its new
+    /// length, then (where the join holds a function giving one: `pushes`) with it giving
+    /// nothing, as before it gave the length. `None`: neither checks.
+    fn unmarked_way(&mut self, join: &Join<'_>, pushes: bool) -> Option<MainJoins> {
+        let ways: &[MainJoins] = match pushes {
+            true => &[MainJoins::Length, MainJoins::Void],
+            false => &[MainJoins::Length],
+        };
+        for &way in ways {
+            let outer = std::mem::replace(&mut self.main_joins, way);
+            let ok = self.trial_with(|lw| lw.join_check(join)).is_some();
+            self.main_joins = outer;
+            if ok {
+                return Some(way);
+            }
+        }
+        None
+    }
+
+    /// Checks the code that joins (`join`), for [`Self::unmarked_way`].
+    fn join_check(&mut self, join: &Join<'_>) -> TyId {
+        match *join {
+            Join::Branches(cond, then, els, span) => self.ternary(cond, then, els, None, span).ty,
+            Join::Array(elems, exp, span) => self.array_lit_in(elems, exp, span).ty,
+            Join::Returns(b) => {
+                self.f.returns_kept = true;
                 let mut stmts = vec![];
-                lw.stmts_into(&b.stmts, &mut stmts);
+                self.stmts_into(&b.stmts, &mut stmts);
                 let mut block = hir::Block {
                     stmts,
                     value: None,
                     span: b.span,
                 };
-                lw.finish_inferred_ret(&mut block)
-            })
-            .is_some();
-        self.main_joins = outer;
-        ok
+                self.finish_inferred_ret(&mut block)
+            }
+            Join::Values => unreachable!("ICE: values side by side are not checked as before"),
+        }
     }
 
-    /// Marks `es` as [`Self::mark_void_siblings`] does, `join` saying where they are joined.
-    /// Whether they are joined as before (one never ends, or `join` keeps them).
-    fn mark_join(&mut self, es: &[&ast::Expr], join: Join<'_>) -> bool {
+    /// Marks `es` as [`Self::mark_void_siblings`] does, `join` saying where they are joined. A
+    /// `?:`, an array or `return`s whose functions disagree, or that hold one giving `push`'s
+    /// new length, are checked as before marks where that checks ([`Self::unmarked_way`]).
+    fn mark_join(&mut self, es: &[&ast::Expr], join: Join<'_>) -> Joined {
         let mut vs = vec![];
         es.iter().for_each(|e| arms(e, &mut vs));
         if vs.len() < 2 {
-            return false;
+            return Joined::New;
         }
+        let tried = !matches!(join, Join::Values);
+        let pushes = tried && vs.iter().any(|e| gives_push(e));
+        if pushes {
+            if let Some(way) = self.unmarked_way(&join, true) {
+                return Joined::Unmarked(way);
+            }
+        }
+        let Some(gives) = self.join_gives(&vs, pushes) else {
+            self.mark_inner(&vs);
+            return Joined::New;
+        };
+        let nothing = |gs: &[(&ast::Expr, Gives)], n: Gives| gs.iter().any(|(_, g)| *g == n);
+        // A value beside nothing, a promise of one beside a promise of nothing.
+        let (plain, promised) = (
+            nothing(&gives, Gives::Nothing),
+            nothing(&gives, Gives::PromiseOfNothing),
+        );
+        let marks = plain != promised;
+        if marks && tried && !pushes {
+            if let Some(way) = self.unmarked_way(&join, false) {
+                return Joined::Unmarked(way);
+            }
+        }
+        self.mark_inner(&vs);
+        self.never_ends_first(&gives, marks);
+        let never = nothing(&gives, Gives::Never);
+        if !marks {
+            return Joined::of(never);
+        }
+        for (e, g) in gives {
+            let arrow = matches!(&e.kind, ast::ExprKind::Arrow { ret: None, .. });
+            let marked = match g {
+                Gives::Value if plain => true,
+                Gives::AsyncValue if promised => true,
+                Gives::PromiseValue if promised => true,
+                _ => false,
+            };
+            if !marked {
+                continue;
+            }
+            self.dropped_results.insert(e.span);
+            // An arrow whose body says what it gives is checked as giving `void` (an async one
+            // `Promise<void>`); another function is converted.
+            if arrow && (g == Gives::Value || g == Gives::AsyncValue) {
+                self.void_arrows.insert(e.span);
+            }
+        }
+        Joined::of(never)
+    }
+
+    /// Marks the functions joined inside the arrays and objects `vs` joins: one position of the
+    /// arrays, one name of the objects ([`Self::mark_void_siblings`]).
+    fn mark_inner(&mut self, vs: &[&ast::Expr]) {
         let arrays: Vec<&[ast::Expr]> = (vs.iter())
             .filter_map(|e| match &e.kind {
                 ast::ExprKind::Array(xs) => Some(xs.as_slice()),
@@ -152,6 +267,16 @@ impl FnCx<'_, '_> {
                 self.mark_void_siblings(&values);
             }
         }
+    }
+
+    /// What the functions `vs` joins give, where that is known (`None`: one is no function, or
+    /// fewer than two may be). With `pushes`, an arrow giving `push`'s new length gives nothing,
+    /// as before it gave the length: the join didn't check otherwise.
+    fn join_gives<'e>(
+        &mut self,
+        vs: &[&'e ast::Expr],
+        pushes: bool,
+    ) -> Option<Vec<(&'e ast::Expr, Gives)>> {
         // Arrows are told by their bodies where those say enough, named functions and arrows with
         // a written result by their types; what another expression gives is told only where
         // something gives nothing.
@@ -161,13 +286,24 @@ impl FnCx<'_, '_> {
         let (named, others): (Vec<&ast::Expr>, Vec<&ast::Expr>) =
             others.into_iter().partition(|e| is_name(e));
         if arrows.is_empty() && named.len() + others.len() < 2 {
-            return false;
+            return None;
         }
         let mut gives = vec![];
         let mut untyped = vec![];
         for e in arrows.into_iter().chain(named) {
-            match self.gives(e, None) {
-                Some(Gives::Other) => return false,
+            let pushed = match &e.kind {
+                ast::ExprKind::Arrow {
+                    is_async,
+                    ret: None,
+                    ..
+                } if pushes && gives_push(e) => Some(match is_async {
+                    true => Gives::PromiseOfNothing,
+                    false => Gives::Nothing,
+                }),
+                _ => None,
+            };
+            match pushed.or_else(|| self.gives(e, None)) {
+                Some(Gives::Other) => return None,
                 Some(g) => gives.push((e, g)),
                 None if takes_untyped(e) => untyped.push(e),
                 None => {}
@@ -182,64 +318,22 @@ impl FnCx<'_, '_> {
         };
         for e in untyped.into_iter().filter(|_| hint.is_some()) {
             match self.gives(e, hint) {
-                Some(Gives::Other) => return false,
+                Some(Gives::Other) => return None,
                 Some(g) => gives.push((e, g)),
                 None => {}
             }
         }
-        let nothing = |gs: &[(&ast::Expr, Gives)], n: Gives| gs.iter().any(|(_, g)| *g == n);
-        if nothing(&gives, Gives::Nothing) || nothing(&gives, Gives::PromiseOfNothing) {
+        let nothing = |n: Gives| gives.iter().any(|(_, g)| *g == n);
+        if nothing(Gives::Nothing) || nothing(Gives::PromiseOfNothing) {
             for e in others {
                 match self.gives(e, None) {
-                    Some(Gives::Other) => return false,
+                    Some(Gives::Other) => return None,
                     Some(g) => gives.push((e, g)),
                     None => {}
                 }
             }
         }
-        // A value beside nothing, a promise of one beside a promise of nothing.
-        let (plain, promised) = (
-            nothing(&gives, Gives::Nothing),
-            nothing(&gives, Gives::PromiseOfNothing),
-        );
-        let marks = plain != promised;
-        // Beside a function that is no arrow, the members are joined as before where that checks.
-        if marks && gives.iter().any(|(e, _)| !is_arrow(e)) {
-            let kept = match join {
-                Join::Values => false,
-                Join::Branches(cond, then, els, span) => {
-                    self.main_ternary_ok(cond, then, els, span)
-                }
-                Join::Returns(body) => self.main_returns_ok(body),
-            };
-            if kept {
-                return true;
-            }
-        }
-        self.never_ends_first(&gives, marks);
-        let never = nothing(&gives, Gives::Never);
-        if !marks {
-            return never;
-        }
-        for (e, g) in gives {
-            let arrow = matches!(&e.kind, ast::ExprKind::Arrow { ret: None, .. });
-            let marked = match g {
-                Gives::Value if plain => true,
-                Gives::AsyncValue if promised => true,
-                Gives::PromiseValue if promised => true,
-                _ => false,
-            };
-            if !marked {
-                continue;
-            }
-            self.dropped_results.insert(e.span);
-            // An arrow whose body says what it gives is checked as giving `void` (an async one
-            // `Promise<void>`); another function is converted.
-            if arrow && (g == Gives::Value || g == Gives::AsyncValue) {
-                self.void_arrows.insert(e.span);
-            }
-        }
-        never
+        Some(gives)
     }
 
     /// The arrows of `gives` that never end are checked where the type of one giving a value is
@@ -552,29 +646,33 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The element type `elem` an array literal's context gives, when it is known; else its
-    /// elements are joined ([`Self::mark_void_siblings`]).
-    pub(super) fn known_elem(&mut self, elem: Option<TyId>, es: &[ast::Expr]) -> Option<TyId> {
-        let elem = elem.filter(|t| !self.cx.ty.has_error(*t));
-        if elem.is_none() && es.len() > 1 {
-            let es: Vec<&ast::Expr> = es.iter().collect();
-            self.mark_void_siblings(&es);
-        }
-        elem
+    /// The element type `elem` an array literal's context gives, when it is known (else its
+    /// elements are joined: [`Self::array_join`]).
+    pub(super) fn known_elem(&self, elem: Option<TyId>) -> Option<TyId> {
+        elem.filter(|t| !self.cx.ty.has_error(*t))
     }
 
     /// The statements of the function body `b`, the values it returns joined where its result is
-    /// inferred ([`Self::mark_void_siblings`]).
+    /// inferred: as before marks where that checks ([`Self::unmarked_way`]), else marked.
     pub(crate) fn fn_body_stmts(&mut self, b: &ast::Block, out: &mut Vec<hir::Stmt>) {
-        if self.f.ret.is_none() && self.main_joins {
-            // Checked as before marks ([`Self::main_returns_ok`]): nothing converted either.
-            self.f.returns_kept = true;
-        } else if self.f.ret.is_none() {
-            let mut values = vec![];
-            returned_values(b, &mut values);
-            self.f.returns_kept = self.mark_join(&values, Join::Returns(b));
+        if self.f.ret.is_some() {
+            return self.stmts_into(&b.stmts, out);
         }
+        if self.main_joins != MainJoins::Off {
+            // Checked as before marks: nothing converted either.
+            self.f.returns_kept = true;
+            return self.stmts_into(&b.stmts, out);
+        }
+        let mut values = vec![];
+        returned_values(b, &mut values);
+        let joined = self.mark_join(&values, Join::Returns(b));
+        self.f.returns_kept = !matches!(joined, Joined::New);
+        let Joined::Unmarked(way) = joined else {
+            return self.stmts_into(&b.stmts, out);
+        };
+        let outer = std::mem::replace(&mut self.main_joins, way);
         self.stmts_into(&b.stmts, out);
+        self.main_joins = outer;
     }
 
     /// [`Self::mark_void_siblings`] of the arguments passed for one type parameter.
@@ -661,4 +759,25 @@ enum Join<'e> {
     Branches(&'e ast::Expr, &'e ast::Expr, &'e ast::Expr, Span),
     /// The values the function body `.0` returns.
     Returns(&'e ast::Block),
+    /// The values of an array literal with no element type from context (`exp`) at `span`.
+    Array(&'e [ast::Expr], Option<TyId>, Span),
+}
+
+/// How functions were joined ([`FnCx::mark_join`]).
+enum Joined {
+    /// Marked where they disagree, or nothing to mark.
+    New,
+    /// One never ends: the others keep their types.
+    Never,
+    /// Checked as before marks, the way given.
+    Unmarked(MainJoins),
+}
+
+impl Joined {
+    fn of(never: bool) -> Self {
+        match never {
+            true => Joined::Never,
+            false => Joined::New,
+        }
+    }
 }

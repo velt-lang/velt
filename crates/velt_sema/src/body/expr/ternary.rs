@@ -7,7 +7,7 @@ use velt_syntax::ast;
 use super::ops::untyped;
 use super::widening_consts::plain_str;
 use crate::body::narrow::{nothing_word, only_nothings};
-use crate::body::{FnCx, Want};
+use crate::body::{FnCx, MainJoins, Want};
 use crate::hir::{self, ExprKind as H, Nothing, TyId};
 
 impl FnCx<'_, '_> {
@@ -19,12 +19,28 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
+        // Functions joined with no type from context: as before marks where that checks.
+        let joined = exp.is_none()
+            && self.main_joins == MainJoins::Off
+            && self.nothings_conditional_ty(then, els).is_none();
+        let way = match joined {
+            true => self.mark_void_branches(cond, then, els, span),
+            false => None,
+        };
+        self.joined(way, |s| s.ternary_in(cond, then, els, exp, span))
+    }
+
+    fn ternary_in(
+        &mut self,
+        cond: &ast::Expr,
+        then: &ast::Expr,
+        els: &ast::Expr,
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
         let (when_true, when_false) = self.narrowing(cond);
         let c = self.cond(cond);
         let exp = exp.or_else(|| self.nothings_conditional_ty(then, els));
-        if exp.is_none() && !self.main_joins {
-            self.mark_void_branches(cond, then, els, span);
-        }
         let outer = exp;
         let branch = |s: &mut Self,
                       e: &ast::Expr,

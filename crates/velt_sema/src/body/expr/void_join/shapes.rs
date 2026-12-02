@@ -169,3 +169,40 @@ fn stmt_returned<'e>(s: &'e ast::Stmt, out: &mut Vec<&'e ast::Expr>) {
         _ => {}
     }
 }
+
+/// Does `e` hold a function giving the new length of a `push` call (`(s) => log.push(s)`), as
+/// itself, an element or a property?
+pub(super) fn gives_push(e: &ast::Expr) -> bool {
+    use ast::ExprKind as E;
+    match &e.kind {
+        E::Arrow {
+            body: ast::ArrowBody::Expr(b),
+            ..
+        } => is_push(b),
+        E::Arrow {
+            body: ast::ArrowBody::Block(b),
+            ..
+        } => {
+            let mut vs = vec![];
+            returned_values(b, &mut vs);
+            vs.into_iter().any(is_push)
+        }
+        E::Array(xs) => xs.iter().any(gives_push),
+        E::Object(ps) => ps.iter().filter_map(prop).any(|(_, v)| gives_push(&v)),
+        E::Paren(x) => gives_push(x),
+        E::Cond { then, els, .. } => gives_push(then) || gives_push(els),
+        _ => false,
+    }
+}
+
+/// Is `e` a `push` call (`xs.push(x)`), told by its name?
+fn is_push(e: &ast::Expr) -> bool {
+    use ast::ExprKind as E;
+    match &e.kind {
+        E::Paren(x) => is_push(x),
+        E::Call { callee, .. } => {
+            matches!(&callee.kind, E::Member { prop, .. } if prop.name == "push")
+        }
+        _ => false,
+    }
+}

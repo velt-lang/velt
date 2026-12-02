@@ -1,0 +1,211 @@
+// check: no leaks
+// Functions that disagree (one gives a value, one nothing) joined with no type from context:
+// typed as before wherever that checks, and marked to drop the value only where it doesn't.
+const log: string[] = [];
+
+function growS(s: string) {
+  return s + "?";
+}
+
+function noteS(s: string) {
+  log.push("noteS " + s);
+}
+
+async function growA(s: string) {
+  return s + "!";
+}
+
+async function noteA(s: string) {
+  log.push("noteA " + s);
+}
+
+// Three returns, a named function between two others, both orders.
+function sel3(c0: boolean, c1: boolean) {
+  if (c0) {
+    return growA;
+  }
+  if (c1) {
+    return noteA;
+  }
+  return async (s: string) => s + "v";
+}
+
+function sel3r(c0: boolean, c1: boolean) {
+  if (c0) {
+    return async (s: string) => s + "v";
+  }
+  if (c1) {
+    return noteA;
+  }
+  return growA;
+}
+
+function sel4(c0: boolean, c1: boolean) {
+  if (c0) {
+    return (s: string) => s + "a";
+  }
+  if (c1) {
+    return noteS;
+  }
+  return (s: string) => s + "b";
+}
+
+const sel4r = (c0: boolean, c1: boolean) => {
+  if (c0) {
+    return noteS;
+  }
+  if (c1) {
+    return (s: string) => s + "a";
+  }
+  return (s: string) => s + "b";
+};
+
+// An arrow with a written result type beside a named function, both orders.
+function typed1(c: boolean) {
+  if (c) {
+    return growS;
+  }
+  return (s: string): void => {
+    log.push("ta " + s);
+  };
+}
+
+function typed1r(c: boolean) {
+  if (c) {
+    return (s: string): void => {
+      log.push("ta " + s);
+    };
+  }
+  return growS;
+}
+
+function typed2(c: boolean) {
+  if (c) {
+    return noteS;
+  }
+  return (s: string): string => s + "t";
+}
+
+function typed2r(c: boolean) {
+  if (c) {
+    return (s: string): string => s + "t";
+  }
+  return noteS;
+}
+
+const typed3 = (c: boolean) => {
+  if (c) {
+    return growA;
+  }
+  return async (s: string): Promise<void> => {
+    log.push("tA " + s);
+  };
+};
+
+const typed3r = (c: boolean) => {
+  if (c) {
+    return async (s: string): Promise<void> => {
+      log.push("tA " + s);
+    };
+  }
+  return growA;
+};
+
+function typed4(c: boolean) {
+  if (c) {
+    return noteA;
+  }
+  return async (s: string): Promise<string> => s + "T";
+}
+
+function typed4r(c: boolean) {
+  if (c) {
+    return async (s: string): Promise<string> => s + "T";
+  }
+  return noteA;
+}
+
+// An arrow giving `push`'s new length beside a value arrow of another type, both orders.
+function pickPush(c: boolean) {
+  if (c) {
+    return (s: string) => log.push(s);
+  }
+  return (s: string) => s + "r";
+}
+
+function pickPushR(c: boolean) {
+  if (c) {
+    return (s: string) => s + "r";
+  }
+  return (s: string) => log.push(s);
+}
+
+class K {
+  grow(s: string) {
+    return s + "k";
+  }
+}
+
+async function main() {
+  const ok = process.argv.length < 99;
+  const k = new K();
+  const r3 = await sel3(!ok, !ok)("c");
+  const r3r = await sel3r(!ok, !ok)("c");
+  await sel3r(!ok, ok)("n");
+  const r4 = sel4(!ok, !ok)("d");
+  sel4r(!ok, ok)("d");
+  sel4r(ok, ok)("n");
+  console.log(r3, r3r, r4);
+  const t1 = typed1(ok)("a");
+  typed1(!ok)("a");
+  const t1r = typed1r(!ok)("a");
+  typed1r(ok)("a");
+  const t2 = typed2(!ok)("b");
+  typed2(ok)("b");
+  const t2r = typed2r(ok)("b");
+  typed2r(!ok)("b");
+  const t3 = await typed3(ok)("c");
+  await typed3(!ok)("c");
+  const t3r = await typed3r(!ok)("c");
+  await typed3r(ok)("c");
+  const t4 = await typed4(!ok)("d");
+  await typed4(ok)("d");
+  const t4r = await typed4r(ok)("d");
+  await typed4r(!ok)("d");
+  console.log(t1, t1r, t2, t2r, t3, t3r, t4, t4r);
+  // `?:` of arrows only, one with a written result type, both orders.
+  const f1 = ok ? async (s: string) => s + "v" : async (s: string): Promise<void> => {
+    log.push("t " + s);
+  };
+  const r1 = await f1("a");
+  const f1r = !ok ? async (s: string): Promise<void> => {
+    log.push("t " + s);
+  } : async (s: string) => s + "v";
+  await f1r("b");
+  const f2 = ok ? (s: string) => Promise.resolve(s + "p") : async (s: string): Promise<void> => {};
+  const r2 = await f2("c");
+  console.log(r1, r2);
+  // `push` beside a value arrow: what the `push` gives is dropped.
+  const f = !ok ? (s: string) => log.push(s) : (s: string) => s + "b";
+  f("a");
+  const fr = ok ? (s: string) => s + "b" : (s: string) => log.push(s);
+  fr("a");
+  const fs = [(s: string) => log.push(s), (s: string) => s + "d"];
+  fs[1]("b");
+  fs[0]("b");
+  const fsr = [(s: string) => s + "d", (s: string) => log.push(s)];
+  fsr[1]("b2");
+  const g = !ok ? (s: string) => log.push(s) : (s: string) => ({ s });
+  g("c");
+  pickPush(ok)("d");
+  pickPushR(!ok)("d2");
+  const h = !ok ? (s: string) => log.push(s) : ok ? (s: string) => s + "c" : (s: string) => {
+    for (;;) {}
+  };
+  h("e");
+  const o = ok ? { run: (s: string) => log.push(s) } : { run: k.grow };
+  o.run("o");
+  console.log(log.length, log.join(","));
+}
+
+main();
