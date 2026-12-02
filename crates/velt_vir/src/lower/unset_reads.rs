@@ -335,10 +335,7 @@ impl FnLower<'_, '_> {
         // `p.then(f)` is std's `promiseThen(p, f)` (and `promiseThenAsync`, `promiseCatch`, ...).
         if let (hir::Callee::Def(d, _), Some(recv)) = (callee, args.first()) {
             if let hir::Def::Fn(f) = self.cx.hir.def(*d) {
-                let last = f.name.rsplit(['.', ':']).next().unwrap_or("");
-                let promise = ["then", "catch", "finally"].into_iter().find(|m| {
-                    (last.strip_prefix("promise")).is_some_and(|r| r.to_lowercase().starts_with(m))
-                });
+                let promise = promise_method(&f.name);
                 if let (None, Some(m)) = (f.self_ty, promise) {
                     return self.note_unset_use(recv, UnsetUse::Member(m.to_string()));
                 }
@@ -578,4 +575,15 @@ impl FnLower<'_, '_> {
         self.goto(done);
         self.switch_to(done);
     }
+}
+
+/// The method `p.then(f)`, `p.catch(g)` or `p.finally(h)` is, where `name` is std's function it
+/// compiles to (`promiseThen`, `promiseThenAsync`, `promiseCatch`, ...: sema promise_then.rs), by
+/// its qualified name: a user function of such a name is none.
+pub(super) fn promise_method(name: &str) -> Option<&'static str> {
+    let item = name.strip_prefix(concat!(velt_common::std_dir!(prelude), "promise::"))?;
+    ["then", "catch", "finally"].into_iter().find(|m| {
+        item.strip_prefix("promise")
+            .is_some_and(|r| r.to_lowercase().starts_with(m))
+    })
 }

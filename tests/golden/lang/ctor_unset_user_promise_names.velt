@@ -1,0 +1,26 @@
+// User functions named like std's promise calls (`promiseThen…`, `promiseCatch…`), handed fields a
+// constructor let escape unset (#4298): plain calls that don't read their arguments, which run on
+// as in Node (only std's own `promiseThen` family is `p.then(f)`).
+function promiseThenCount(a: number[]): number {
+  return 1;
+}
+function promiseCatchAll(p: Promise<number>, n: number): number {
+  return n;
+}
+function probe(x: H): void {
+  console.log(promiseThenCount(x.f));
+  console.log(promiseCatchAll(x.p, 2));
+}
+function dyn(x: any): void {}
+class H {
+  f: number[];
+  p: Promise<number>;
+  constructor() {
+    probe(this);
+    this.f = [1];
+    this.p = Promise.resolve(1);
+  }
+}
+console.log("start");
+dyn(new H());
+console.log("end");
