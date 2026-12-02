@@ -1,0 +1,7 @@
+mutex_with_promise_dispatched.velt:64:17
+mutex_with_promise_dispatched.velt:70:17
+mutex_with_promise_dispatched.velt:72:17
+mutex_with_promise_dispatched.velt:74:17
+error: `F.fire` starts a promise with the locked value, which would run after `with` releases the lock
+error: `Sub.go` starts a promise with the locked value, which would run after `with` releases the lock
+error: `Fired.run` starts a promise with the locked value, which would run after `with` releases the lock

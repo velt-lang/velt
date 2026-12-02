@@ -25,6 +25,7 @@
 
 mod callbacks;
 mod candidates;
+mod dispatch;
 mod handles;
 mod kept;
 mod later;

@@ -185,11 +185,11 @@ impl Stores<'_, '_, '_, '_> {
                 let named = self.r.named.get(&c.span).cloned().unwrap_or_default();
                 let mut flows = vec![];
                 for g in named {
-                    flows.extend(call_flows(self.s, &Callee::Def(g, vec![]), args));
+                    flows.extend(call_flows(self.s, &Callee::Def(g, vec![]), span, args));
                 }
                 flows
             }
-            _ => call_flows(self.s, callee, args),
+            _ => call_flows(self.s, callee, span, args),
         };
         // A method of the caller's own object (`all.concat(s.items)`) runs in a `read` callback
         // by the counts outside read mode, keeping what it is given as the caller keeps its

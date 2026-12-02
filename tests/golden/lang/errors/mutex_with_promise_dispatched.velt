@@ -1,0 +1,80 @@
+// A `with` callback that calls an interface method, an overriding or abstract method, or a type
+// parameter's method, one of whose implementations starts a promise with the locked value (#4363):
+// the promise would run after the lock is released, as with a call of that function by name. A
+// method none of whose implementations does so is allowed.
+class Item {
+  n: i64 = 0;
+}
+
+async function bump(o: Item): Promise<i64> {
+  await yieldNow();
+  o.n += 1;
+  return o.n;
+}
+
+interface Firer {
+  fire(o: Item): void;
+}
+
+class F implements Firer {
+  fire(o: Item) {
+    const p = bump(o);
+  }
+}
+
+class Quiet implements Firer {
+  fire(o: Item) {
+    o.n += 1;
+  }
+}
+
+class Base {
+  go(o: Item) {}
+}
+
+class Sub extends Base {
+  override go(o: Item) {
+    const p = bump(o);
+  }
+}
+
+abstract class Job {
+  abstract run(o: Item): void;
+}
+
+class Fired extends Job {
+  run(o: Item) {
+    const p = bump(o);
+  }
+}
+
+class Calm {
+  touch(o: Item) {
+    o.n += 1;
+  }
+}
+
+class Calmer extends Calm {
+  override touch(o: Item) {
+    o.n += 2;
+  }
+}
+
+function each<T extends Firer>(m: shared<Mutex<Item>>, f: T) {
+  m.with((v) => f.fire(v));
+}
+
+function main() {
+  const m = shared(new Mutex<Item>(new Item()));
+  const f: Firer = new F();
+  m.with((v) => f.fire(v));
+  const s: Base = new Sub();
+  m.with((v) => s.go(v));
+  const j: Job = new Fired();
+  m.with((v) => j.run(v));
+  each(m, new F());
+  const c: Calm = new Calmer();
+  m.with((v) => c.touch(v));
+  const q: Firer = new Quiet();
+  console.log(m.with((v) => v.n));
+}

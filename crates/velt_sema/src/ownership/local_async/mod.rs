@@ -56,7 +56,7 @@ mod keyed;
 mod labels;
 mod reach;
 mod record;
-mod targets;
+pub(in crate::ownership) mod targets;
 mod types;
 mod unknown_callees;
 mod values;

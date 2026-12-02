@@ -18,6 +18,7 @@ use std::collections::BTreeSet;
 
 use velt_common::Span;
 
+use super::dispatch::{dispatched, Dispatch};
 use super::regions::{pat_locals, reach, Facts, TypeFacts};
 use crate::body::places::{is_place, place_root};
 use crate::ctx::Ctx;
@@ -45,6 +46,8 @@ pub(super) struct Summaries {
     /// Object types with a field assigned somewhere (`Program::assigned_objects`, known only once
     /// sema is done): a copy of such a value can drift from the original.
     pub(super) assigned: FxHashSet<DefId>,
+    /// The methods each dispatched call may run (`super::dispatch`).
+    pub(super) dispatch: Dispatch,
 }
 
 impl Summaries {
@@ -71,6 +74,7 @@ impl Summaries {
             sums: FxHashMap::default(),
             captures,
             assigned: crate::assigned_fields::assigned_objects(cx),
+            dispatch: Dispatch::scan(cx),
         };
         // A body's summary depends only on the summaries of the functions it calls by name
         // (`Walk::callees`). A pass summarizes a function again only when one of those changed
@@ -150,6 +154,21 @@ impl Summaries {
 
     pub(super) fn get(&self, d: DefId) -> Option<&Summary> {
         self.sums.get(&d)
+    }
+
+    /// The arguments (indices into the call's) a promise of the call at `span` of `callee` may
+    /// use: its callee's summary, or the union of the summaries of the methods a dispatched call
+    /// may run.
+    pub(super) fn promised(&self, callee: &Callee, span: Span) -> u64 {
+        match callee {
+            Callee::Def(g, _) => self.get(*g).map_or(0, |s| s.promises),
+            _ if dispatched(callee) => {
+                let targets = self.dispatch.targets(span).iter();
+                let sums = targets.filter_map(|&(g, skip)| Some((self.get(g)?, skip)));
+                sums.fold(0, |b, (s, skip)| b | (s.promises << skip.min(63)))
+            }
+            _ => 0,
+        }
     }
 
     /// The variables closure `n` captures.
@@ -326,13 +345,16 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
         }
         if let Callee::Def(g, _) = callee {
             self.callees.insert(*g);
+        } else if dispatched(callee) {
+            let targets = self.s.dispatch.targets(span);
+            self.callees.extend(targets.iter().map(|t| t.0));
         }
         let spawned = self.spawned.contains(&span);
         if self.facts.holds_promise(ty) && !spawned {
             let all = bits.iter().fold(fn_bits, |b, x| b | x);
             self.promise(all);
         }
-        for (a, b) in call_flows(self.s, callee, args) {
+        for (a, b) in call_flows(self.s, callee, span, args) {
             match b {
                 // A call changes what is inside an argument; one whose type holds no shared
                 // value (`u8[]`, `i64[]`, a struct of numbers) keeps nothing of another (as
@@ -342,10 +364,20 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
                 None => self.store_into_fn(fn_bits, bits[a]),
             }
         }
-        if let (Callee::Def(g, _), false) = (callee, spawned) {
-            let p = self.s.get(*g).map_or(0, |s| s.promises);
+        if !spawned {
+            let p = self.s.promised(callee, span);
             let used = bits_of(p).filter_map(|a| bits.get(a)).fold(0, |b, x| b | x);
             self.promise(used);
+            // A named function passed as a value is given what the other arguments reach
+            // (`super::promises`).
+            for (i, a) in args.iter().enumerate() {
+                let E::FnRef(g, _) = a.kind else { continue };
+                if self.s.get(g).is_some_and(|s| s.promises != 0) {
+                    self.callees.insert(g);
+                    let others = bits.iter().enumerate().filter(|&(j, _)| j != i);
+                    self.promise(others.fold(0, |b, (_, x)| b | x));
+                }
+            }
         }
     }
 
@@ -362,12 +394,14 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
     }
 }
 
-/// The flows of a call: `(argument, destination)` pairs, the destination an argument index or
-/// `None` for the function value called. A known callee follows its summary; any other may
-/// store any argument into any argument it modifies, or keep it in the function value.
+/// The flows of the call at `span`: `(argument, destination)` pairs, the destination an argument
+/// index or `None` for the function value called. A known callee follows its summary; any other
+/// may store any argument into any argument it modifies, or keep it in the function value, and a
+/// dispatched call also does what the methods it may run do.
 pub(super) fn call_flows(
     s: &Summaries,
     callee: &Callee,
+    span: Span,
     args: &[Expr],
 ) -> Vec<(usize, Option<usize>)> {
     if let Callee::Def(g, _) = callee {
@@ -388,6 +422,17 @@ pub(super) fn call_flows(
     }
     if matches!(callee, Callee::Indirect(_)) {
         out.extend((0..args.len()).map(|a| (a, None)));
+    }
+    if dispatched(callee) {
+        for &(g, skip) in s.dispatch.targets(span) {
+            let Some(sum) = s.get(g) else { continue };
+            let shifted = sum.flows.iter().map(|&(a, b)| (a + skip, b + skip));
+            out.extend(
+                shifted
+                    .filter(|&(a, b)| a < args.len() && b < args.len())
+                    .map(|(a, b)| (a, Some(b))),
+            );
+        }
     }
     out
 }

@@ -18,7 +18,7 @@ use super::values::{fits, ValueIndex};
 
 /// A method a call may run, and how many of the call's arguments it does not take first (1
 /// for a literal's function, which takes no `this`).
-pub(super) type Target = (DefId, usize);
+pub(in crate::ownership) type Target = (DefId, usize);
 
 /// [`method_targets`] found so far, per kind of call, interface or class, and slot.
 type TargetCache = FxHashMap<(u8, u32, u32), Option<Vec<Target>>>;
@@ -42,7 +42,7 @@ pub(super) enum Read {
 /// The functions the literals of each object type store in each field: `None` when one stores
 /// a value that is not a closure or a named function, or a spread makes such an object.
 #[derive(Default)]
-pub(super) struct Literals {
+pub(in crate::ownership) struct Literals {
     fields: FxHashMap<(DefId, u32), Option<Vec<DefId>>>,
     /// Object types a spread makes: their fields hold what was copied.
     spread: Vec<DefId>,
@@ -105,7 +105,7 @@ impl Literals {
     }
 
     /// Scan the program's bodies (before any is taken out of `cx.defs`).
-    pub(super) fn scan(cx: &Ctx) -> Literals {
+    pub(in crate::ownership) fn scan(cx: &Ctx) -> Literals {
         let mut out = Literals::default();
         for (i, d) in cx.defs.iter().enumerate() {
             let def = DefId(i as u32);
@@ -297,7 +297,7 @@ pub(super) fn method_targets(
 }
 
 /// [`method_targets`] of a call whose receiver (`args[0]`) has type `recv`.
-pub(super) fn targets_for(
+pub(in crate::ownership) fn targets_for(
     cx: &Ctx,
     lits: &Literals,
     callee: &Callee,

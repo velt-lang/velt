@@ -17,6 +17,7 @@ use rustc_hash::FxHashSet;
 
 use velt_common::Span;
 
+use super::dispatch::dispatched;
 use super::regions::{Regions, IN, MOVED};
 use super::stores::wrap;
 use super::summary::outer_mode;
@@ -106,6 +107,7 @@ impl Promises<'_, '_, '_, '_> {
             // checked where it is made.
             return;
         }
+        self.passed_functions(args);
         if self.cx.holds_promise(e.ty) {
             let used: Vec<usize> = (0..args.len())
                 .filter(|&i| self.reaches_value(&args[i]))
@@ -115,14 +117,39 @@ impl Promises<'_, '_, '_, '_> {
             }
             return;
         }
-        let Callee::Def(g, _) = callee else { return };
-        let promises = self.s.get(*g).map_or(0, |s| s.promises);
-        let uses = (0..args.len().min(64))
-            .filter(|i| promises & (1 << i) != 0)
-            .any(|i| self.reaches_value(&args[i]));
-        if uses {
-            let name = self.cx.fn_info(*g).name.clone();
-            self.found.push(Made::ByCall(e.span, name));
+        // A call by name follows its callee's summary; a dispatched one, each method it may run.
+        let targets: Vec<(DefId, usize)> = match callee {
+            Callee::Def(g, _) => vec![(*g, 0)],
+            _ if dispatched(callee) => self.s.dispatch.targets(e.span).to_vec(),
+            _ => return,
+        };
+        for (g, skip) in targets {
+            let promises = self.s.get(g).map_or(0, |s| s.promises);
+            let uses = (0..args.len().saturating_sub(skip).min(64))
+                .filter(|i| promises & (1 << i) != 0)
+                .any(|i| self.reaches_value(&args[i + skip]));
+            if uses {
+                let name = self.cx.fn_info(g).name.clone();
+                self.found.push(Made::ByCall(e.span, name));
+            }
+        }
+    }
+
+    /// A named function passed to a call as a value is given what the other arguments reach, as
+    /// a closure passed there is (`super::stores`): one that makes a promise from an argument
+    /// and leaves it running, passed beside the locked value (`twice(v, fire)`), makes it with
+    /// the value.
+    fn passed_functions(&mut self, args: &[Expr]) {
+        for (i, a) in args.iter().enumerate() {
+            let E::FnRef(g, _) = a.kind else { continue };
+            if self.s.get(g).is_none_or(|s| s.promises == 0) {
+                continue;
+            }
+            let others = args.iter().enumerate().filter(|&(j, _)| j != i);
+            if others.into_iter().any(|(_, o)| self.reaches_value(o)) {
+                let name = self.cx.fn_info(g).name.clone();
+                self.found.push(Made::ByCall(a.span, name));
+            }
         }
     }
 
