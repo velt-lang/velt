@@ -199,6 +199,13 @@ async function printer(): Promise<void> {
   }
 }
 
+// Called outside a `read` callback too: its `with` is checked when it runs.
+function bump(m: shared<Mutex<number>>): void {
+  m.with((n) => {
+    n += 1;
+  });
+}
+
 function main() {
   for (let i = 0; i < 8; i++) {
     void spawn(printer());
@@ -207,11 +214,10 @@ function main() {
   while (performance.now() < end) {}
   const rw = shared(new RwLock<Store>(new Store()));
   const m = shared(new Mutex<number>(0));
+  bump(m);
   rw.read((v) => {
     if (process.argv[2] == "with") {
-      m.with((n) => {
-        n += 1;
-      });
+      bump(m);
     } else {
       const mine: Item[] = [];
       mine.push(v.items[0]);
