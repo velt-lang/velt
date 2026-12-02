@@ -22,7 +22,7 @@ declare c("c") function Sleep$out(ms: u32): void;
 declare c("c") function WaitOnAddress$out(
   word: Ptr<u8> | null,
   compare: Ptr<u8> | null,
-  size: usize,
+  size: u64,
   ms: u32,
 ): i32;
 declare c("c") function WakeByAddressSingle$out(word: Ptr<u8> | null): void;
