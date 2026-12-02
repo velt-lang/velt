@@ -79,6 +79,13 @@ impl Emitter<'_> {
                 let ret = abi_ret(op.signature().1)?;
                 Val::Scalar(self.inst(format!("call {ret} {target}({})", args.join(", "))))
             }
+            Rvalue::Intrinsic(Intrinsic::TruncI64 { f32 }, ops) => {
+                let [o] = ops.as_slice() else {
+                    bail!("trunc_i64 takes one operand, got {}", ops.len())
+                };
+                let v = self.scalar(o)?.0;
+                Val::Scalar(self.trunc_i64(&v, *f32))
+            }
         };
         let loc = self.place(place)?;
         self.write(loc, val)
