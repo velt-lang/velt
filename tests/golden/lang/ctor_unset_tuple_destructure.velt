@@ -1,0 +1,18 @@
+// Destructuring a tuple field of a class whose constructor lets `this` escape (#4298): the
+// program compiles, and a set field binds its elements. The tuple is boxed here (the object is
+// held through `any` too), and its slot is tested by the box pointer.
+function keep(h: H): void {}
+function dyn(x: any): void {}
+class H {
+  f: [number, string];
+  constructor() {
+    keep(this);
+    this.f = [1, "a"];
+  }
+}
+const h = new H();
+dyn(h);
+const { f } = h;
+console.log(f[0], f[1]);
+const [n, s] = h.f;
+console.log(n, s);

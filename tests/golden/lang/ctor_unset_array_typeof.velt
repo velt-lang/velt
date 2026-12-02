@@ -1,0 +1,19 @@
+// `typeof` of an array field that a constructor let escape unset, where the program boxes the
+// array (#4298): the read is tested as a class field's is, and stops with the `TypeError` Velt
+// gives every typed read of an unset field (#4111, the owner's q115), where it folded to
+// `"object"` as if the field were set. Node reads `undefined` there and goes on. Velt stops with
+// exit code 101.
+function probe(x: H): void {
+  console.log(typeof x.a);
+}
+function dyn(x: any): void {}
+class H {
+  a: number[];
+  constructor() {
+    probe(this);
+    this.a = [1];
+  }
+}
+console.log("start");
+dyn(new H());
+console.log("not reached");

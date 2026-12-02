@@ -842,8 +842,10 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   interface, `object` or `Function`; #4273), `any` or `unknown` (#4285), array, tuple,
   promise, `symbol` or shared cell (#4298) or type parameter; each subclass's entry is listed
   too. Lowering tests an array, tuple or object type's slot only where the value is a pointer
-  there (a boxed array or object type, a tuple whose first element is a slot type); elsewhere
-  its zero is a value and the field reads it.
+  there: a boxed array, tuple or object type by its box pointer; an inline tuple or object type
+  by its first part (at any position or depth) of a type tested so; elsewhere its zero is a
+  value and the field reads it. A closure a constructor makes lets `this` escape only when it
+  captures it.
   Lowering tests the slot (its first word is zero, as `Intrinsic::FieldUnset` does; for an
   `any` or `unknown` its descriptor word, as its first word may hold a primitive) at every
   read of such a field, each place formed through it and each destructuring of it, but not at

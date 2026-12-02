@@ -1,7 +1,8 @@
 // check: no leaks
 // Fields whose zero is a null pointer, that a constructor lets escape before assigning them
-// (#4298): an array the program boxes, a tuple whose first element is a class or an interface, a
-// promise, a symbol, and a generic class's field holding an array. Read while unset, each shows
+// (#4298): an array the program boxes, a tuple holding a class, an interface or such an array (at
+// any position), an object type holding one, a promise, a symbol, and a generic class's field
+// holding an array. Read while unset, each shows
 // `undefined` as in Node: printed, through `any`, by `typeof`, in `JSON` and `Object.keys`.
 // Before, every read exited 139. Node's output: the twin is ctor_unset_boxed_fields.mjs.
 interface Shape {
@@ -31,6 +32,12 @@ class H {
   ipair: [Shape, number];
   p: Promise<number>;
   sym: symbol;
+  later: [number, Sq];
+  ilater: [string, Shape];
+  arrs: [number, Shape[]];
+  obj: { a: Sq };
+  iobj: { s: Shape; k: number };
+  fobj: { f: () => number };
   constructor() {
     probe(this);
     this.nums = [1, 2];
@@ -40,6 +47,12 @@ class H {
     this.ipair = [new Sq(7), 8];
     this.p = Promise.resolve(9);
     this.sym = Symbol("k");
+    this.later = [1, new Sq(2)];
+    this.ilater = ["x", new Sq(3)];
+    this.arrs = [4, [new Sq(5)]];
+    this.obj = { a: new Sq(6) };
+    this.iobj = { s: new Sq(7), k: 8 };
+    this.fobj = { f: () => 9 };
   }
 }
 
@@ -53,5 +66,6 @@ class Gen<T> {
 
 const h = new H();
 console.log(h.nums, h.sqs.length, h.shapes[0].area(), h.pair[1], h.ipair[0].area(), typeof h.sym);
+console.log(h.later[1].area(), h.ilater[1].area(), h.arrs[1][0].area(), h.obj.a.area(), h.iobj.s.area(), h.fobj.f());
 const g = new Gen<number[]>([1]);
 console.log(g.item);

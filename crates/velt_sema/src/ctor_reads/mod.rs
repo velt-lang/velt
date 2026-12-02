@@ -158,9 +158,9 @@ fn holds_no_value(cx: &Ctx, class: DefId, f: u32) -> bool {
     };
     use crate::hir::TyKind as T;
     match cx.ty.kind(fl.ty) {
-        // A class instance; an object type or union too, tested where it holds a slot type
-        // (velt_vir `slot_part`, #4298).
-        T::Adt(..) => true,
+        // A class instance; an object type too, tested where it holds a slot type (velt_vir
+        // `slot_part`, #4298). Not an enum.
+        T::Adt(d, _) => cx.adt(*d).is_some(),
         // A type parameter: tested where it is one of those (velt_vir `field_unset`).
         T::Map(..) | T::FnPtr { .. } | T::Closure(_) | T::Param(_) => true,
         // An `any` or `unknown` too (#4285), whose zero isn't a value (its descriptor is null):
@@ -174,13 +174,21 @@ fn holds_no_value(cx: &Ctx, class: DefId, f: u32) -> bool {
     }
 }
 
-/// Is `h` a field read of an interface value (`dyn_slot`) or a function, which a constructor may
-/// leave unset: a test folded from its type (`typeof`, truthiness) keeps the read, so that
-/// lowering tests it where the field is one (`Program::unset_fields`), as it does for a class
-/// field. Elsewhere the kept read emits nothing.
+/// Is `h` a field read of an interface value (`dyn_slot`), a function or a type of #4298, which a
+/// constructor may leave unset: a test folded from its type (`typeof`, truthiness) keeps the
+/// read, so that lowering tests it where the field is one (`Program::unset_fields`), as it does
+/// for a class field. Elsewhere the kept read emits nothing.
 pub(crate) fn kept_field_read(cx: &Ctx, h: &Expr) -> bool {
     use crate::hir::TyKind as T;
-    let slot = matches!(cx.ty.kind(h.ty), T::FnPtr { .. } | T::Closure(_)) || dyn_slot(cx, h.ty);
+    // And the types of #4298, tested where they are a pointer (velt_vir `unset_slot_ty`).
+    let slot = match cx.ty.kind(h.ty) {
+        T::FnPtr { .. } | T::Closure(_) => true,
+        T::Array(_) | T::Tuple(_) | T::Promise(..) | T::Symbol | T::Shared(_) => true,
+        T::Adt(d, _) => cx
+            .adt(*d)
+            .is_some_and(|a| a.kind != crate::hir::AdtKind::Class),
+        _ => dyn_slot(cx, h.ty),
+    };
     matches!(h.kind, E::Field { .. }) && slot
 }
 
