@@ -234,6 +234,24 @@ impl FnLower<'_, '_> {
         self.stop_if_undefined_array(Operand::Copy(p), &msg(&name));
     }
 
+    /// Before a spread's source `e` is read (`Intrinsic::SpreadLen`): Node's `e is not iterable`
+    /// where it is the `undefined` box. A source sema bound to a temporary (not a place) is
+    /// named as `undefined`.
+    pub(super) fn check_undefined_spread(&mut self, e: &hir::Expr) {
+        let synthetic = match &e.kind {
+            hir::ExprKind::Local(l, _) => {
+                let info = self.info.get(l.0 as usize).and_then(|i| i.vir);
+                let name = info.and_then(|v| self.locals.get(v.0 as usize)?.name.clone());
+                !name.is_some_and(|n| n.starts_with(|c: char| c.is_alphabetic() || c == '_'))
+            }
+            _ => false,
+        };
+        self.check_undefined_path(e, |name| match synthetic {
+            true => NOT_ITERABLE.to_string(),
+            false => format!("TypeError: {name} is not iterable"),
+        });
+    }
+
     /// Before a call of std method `def` on `args[0]`, an array that may be the `undefined` box:
     /// Node's `TypeError` naming the method (`check_undefined_path`).
     pub(super) fn check_undefined_receiver(&mut self, def: hir::DefId, args: &[hir::Expr]) {

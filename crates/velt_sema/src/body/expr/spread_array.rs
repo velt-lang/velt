@@ -345,7 +345,7 @@ impl FnCx<'_, '_> {
             .count();
         let mut cap = self.mk(H::Lit(hir::Lit::Int(plain as u128)), usize_, span);
         for src in sources.iter().flatten() {
-            let len = self.intrinsic(Intrinsic::ArrayLen, vec![src.clone()], usize_, span);
+            let len = self.intrinsic(Intrinsic::SpreadLen, vec![src.clone()], usize_, span);
             let kind = H::Binary {
                 op: BinOp::Add,
                 lhs: Box::new(cap),
@@ -384,7 +384,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Stmt {
         let (usize_, unit) = (self.cx.ty.usize, self.cx.ty.unit);
-        let len = self.intrinsic(Intrinsic::ArrayLen, vec![src.clone()], usize_, span);
+        let len = self.intrinsic(Intrinsic::SpreadLen, vec![src.clone()], usize_, span);
         let target = self.mk(H::Local(out, UseMode::BorrowMut), arr_ty, span);
         let call = self.intrinsic(Intrinsic::ArrayReserve, vec![target, len], unit, span);
         hir::Stmt {

@@ -43,6 +43,10 @@ pub enum Intrinsic {
     ArrayZeroed,
     /// `xs.length` (user-visible) `-> usize`
     ArrayLen,
+    /// The length of a spread's source array (`[...xs]`, `body/expr/spread_array.rs`) `-> usize`:
+    /// `ArrayLen`, but where `xs` is the `undefined` box of an unset array field (#4320) it stops
+    /// with Node's `xs is not iterable`. Additive.
+    SpreadLen,
     /// `xs.push(x)` (user-visible), `x` Owned
     ArrayPush,
     /// `xs.pop()` (user-visible) `-> T | null`
