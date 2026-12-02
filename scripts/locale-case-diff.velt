@@ -1,0 +1,220 @@
+// The language-sensitive case mappings of every code point, alone and in the contexts the rules
+// read, and the languages of locale tags, for scripts/locale-case-diff.sh, which runs this in Velt
+// and in Node and compares (#4083).
+//
+// - Per language (en, tr, az, lt, el): a line per code point whose upper or lower case is not
+//   itself, with both;
+// - per language and block of 4,096 code points: a hash of each one's mappings in contexts (after
+//   `I`, `i`, `J`, before dots and accents, between Greek letters, beside `Σ`);
+// - per tag (every two- and three-letter language subtag, and a list of hard ones): what it does
+//   to `i` and `I`, or its RangeError, where that isn't the default.
+
+const LANGS = ["en", "tr", "az", "lt", "el"];
+
+function hex(s: string): string {
+  let out = "";
+  for (let i: i64 = 0; i < (s.length as i64); i++) {
+    out += " " + s.charCodeAt(i).toString(16);
+  }
+  return out;
+}
+
+/** A hash of the UTF-16 units of `s` onto `h`, below 2^32 (exact in a double). */
+function fold(h: number, s: string): number {
+  let x = h;
+  for (let i: i64 = 0; i < (s.length as i64); i++) {
+    x = (x * 31 + s.charCodeAt(i)) % 4294967296;
+  }
+  return x;
+}
+
+/** `x` in the contexts of the rules, one string. */
+function contexts(x: string): string {
+  return [
+    "I" + x + "\u0307",
+    "i" + x + "\u0307",
+    "J" + x + "\u0301",
+    "\u012e" + x + "\u0300",
+    x + "\u0307",
+    x + "\u0301",
+    x + "\u0308",
+    x + "\u0345",
+    x + "\u0313\u0301",
+    "ά" + x + "ι",
+    "ά" + x,
+    "α\u0301" + x,
+    "α\u0301" + x + "υ",
+    "ή" + x,
+    "a" + x + "ή",
+    x + "ή" + x,
+    x + "Σ",
+    "AΣ" + x,
+  ].join("|");
+}
+
+function tagResult(tag: string): string {
+  try {
+    return "i".toLocaleUpperCase(tag) + " " + "I".toLocaleLowerCase(tag);
+  } catch (e) {
+    return String(e);
+  }
+}
+
+function main(): void {
+  for (const lang of LANGS) {
+    let h = 7;
+    for (let c = 0; c <= 0x10ffff; c++) {
+      const s = String.fromCodePoint(c);
+      const u = s.toLocaleUpperCase(lang);
+      const l = s.toLocaleLowerCase(lang);
+      if (u !== s || l !== s) {
+        console.log(lang, c.toString(16), "upper" + hex(u), "lower" + hex(l));
+      }
+      const t = contexts(s);
+      h = fold(fold(h, t.toLocaleUpperCase(lang)), t.toLocaleLowerCase(lang));
+      if ((c & 4095) == 4095) {
+        console.log(lang, "contexts", (c >> 12).toString(16), h);
+        h = 7;
+      }
+    }
+  }
+  const letters = "abcdefghijklmnopqrstuvwxyz";
+  const tags: string[] = [];
+  for (const a of letters) {
+    for (const b of letters) {
+      tags.push(a + b);
+      for (const c of letters) {
+        tags.push(a + b + c);
+      }
+    }
+  }
+  for (const t of ["tr", "az", "lt", "el", "tur", "aze", "azj", "lit", "ell", "gre"]) {
+    for (const rest of [
+      "",
+      "-TR",
+      "-Latn",
+      "-Cyrl-AZ",
+      "-u-co-phonebk",
+      "-x-priv",
+      "-1901",
+      "-t-en",
+    ]) {
+      tags.push(t + rest);
+    }
+  }
+  for (const t of [
+    "TR",
+    "tr_TR",
+    "",
+    "x-tr",
+    "i-klingon",
+    "root",
+    "und",
+    "tr-1901-1901",
+    "tr-u-ca-gregory-u-nu-latn",
+    "tr-",
+    "-tr",
+    "tr--tr",
+    "tr-tr-tr",
+    "tr-Latn-Cyrl",
+    "tr-123",
+    "tr-1234",
+    "tr-12345",
+    "tr-a1b2c",
+    "tr-1abc",
+    "tr-abcd1",
+    "tr-u",
+    "tr-u-",
+    "tr-u-a",
+    "tr-u-ab",
+    "tr-u-abc-defghijkl",
+    "tr-x",
+    "tr-x-a",
+    "tr-x-abcdefghi",
+    "tr-a-bc",
+    "tr-a-bc-a-de",
+    "tr-u-ca-x-u-ca",
+    "en-gb-oed",
+    "art-lojban",
+    "zh-min-nan",
+    "cel-gaulish",
+    "i-default",
+    "trtr",
+    "trtrtr",
+    "ab-c",
+    "tr-t-en-t-de",
+    "tr-variant-variant",
+    "TR-1901-1901",
+    "tr-\u00e4",
+    "lt-LT",
+    "el-GR",
+    "az-Latn-AZ",
+    "abcdefghi",
+    "tr-u-a1",
+    "lt-U-a1-phonebk",
+    "tr-U-12-1234-12",
+    "az-U-419-12",
+    "tr-U-AZ-12-co-aa",
+    "lt-1234-U-m0",
+    "az-el-U-tur-a1",
+    "tr-t-12",
+    "tr-t-d0",
+    "az-t-true-1901",
+    "az-t-polyton-k0",
+    "el-1994-t-1a",
+    "el-t-latn-u-TR",
+    "el-true-t-en-s0-tr",
+    "en-t-h0-el-ca",
+    "tr-u-co",
+    "tr-u-attr-co-trad",
+    "tr-u-1ab",
+    "tr-t-en-latn-us-h0-hybrid",
+    "tr-t-es-419",
+    "tr-t-h0-abc-def",
+    "tr-u-co-co-12",
+    "tr-u-co-co-z9",
+    "tr-u-co-trad-co-z9",
+    "tr-u-co-nu-co-z9",
+    "tr-u-co-ab-co-12",
+    "tr-u-0a-0a-12",
+    "tr-u-0a-0a-Latn-s0",
+    "lit-u-co-co-s0",
+    "en-co-u-co-az-az-z9",
+    "tr-u-co-co-a",
+    "tr-u-co-co-abcdefghi",
+    "tr-u-abc-abc-z9",
+    "tr-u-co-co-t-12",
+    "tr-u-co-co-t-en",
+    "tr-t-en-1901-1901",
+    "tr-t-en-Latn-1901-1901",
+    "tr-t-en-US-1901-1901",
+    "el-T-de-1abc-1abc",
+    "tr-t-en-abcdefgh-abcdefgh",
+    "tr-t-ca-en-1902-1902-1902",
+    "tr-u-co-t-co-polyton-polyton",
+    "tr-t-h0-abc-h0-def",
+    "tr-x-a-x-b",
+    "abcdefgh-t-ca-ab-az-gregory",
+    "tr-t-en-en-en-Latn",
+    "qaa-9_a",
+    "tr-9ab",
+    "tr-12a",
+    "tr-1994-1994a",
+  ]) {
+    tags.push(t);
+  }
+  for (const t of tags) {
+    const r = tagResult(t);
+    if (r !== "I i") {
+      console.log("tag", JSON.stringify(t), r);
+    }
+  }
+  console.log(
+    "lists",
+    "i".toLocaleUpperCase(["en", "tr"]),
+    "i".toLocaleUpperCase(["tr", "!!"]),
+    "i".toLocaleUpperCase([]),
+  );
+}
+
+main();

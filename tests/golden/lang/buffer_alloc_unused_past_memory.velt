@@ -1,0 +1,11 @@
+// `Buffer.alloc(n)` larger than memory (2^48 + 16 bytes) whose buffer nothing reads: the
+// allocator's error all the same, on every target. A release build may delete an allocation
+// nothing uses only when it can't fail. `mi_zalloc` is an allocator to LLVM, but std's
+// `heapAllocZeroed` (std/lang/hooks/heap.velt), which calls it and returns the block, is
+// `@noInline`, so the call and its null check stay. Node fails here too, with
+// `RangeError: Array buffer allocation failed`.
+function main() {
+  console.log("before");
+  const b = Buffer.alloc(2 ** 48 + 16);
+  console.log("after");
+}

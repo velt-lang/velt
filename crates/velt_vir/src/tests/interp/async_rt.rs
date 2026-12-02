@@ -169,10 +169,6 @@ impl Interp<'_> {
     /// Mutexes (single-threaded: a second lock is a deadlock bug).
     fn rt_sync_shared(&mut self, sym: &str, a: &[u64]) -> Option<Result<u64, i32>> {
         Some(Ok(match sym {
-            "velt_rt_mutex_init" => {
-                self.write_bytes(a[0], &0u64.to_le_bytes());
-                0
-            }
             "velt_rt_mutex_lock" | "velt_rt_mutex_lock_checked" => {
                 assert_eq!(self.read_u64(a[0]), 0, "interp: mutex already locked");
                 self.write_bytes(a[0], &1u64.to_le_bytes());

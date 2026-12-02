@@ -146,9 +146,9 @@ fn stdout_and_stderr_on_one_pipe_keep_the_program_order() {
     assert!(out[18..].contains("six"), "{out:?}");
 }
 
-/// An exit the runtime takes by itself: a write to a value an `RwLock` holds, inside its `read`
-/// callback (lang/rwlock_read_write_panics.velt).
-const RUNTIME_EXIT: &str = r#"class Item {
+/// An exit std takes: a write to a value an `RwLock` holds, inside its `read` callback
+/// (lang/rwlock_read_write_panics.velt), which stops the program in std's lock.
+const LOCK_EXIT: &str = r#"class Item {
   name: string = "a";
 }
 
@@ -168,6 +168,117 @@ function main() {
 }
 "#;
 
+/// The lock's stop flushes stdout before its message, as a panic does.
+#[test]
+fn the_lock_s_exit_keeps_the_program_order() {
+    let dir = test_dir::TestDir::new();
+    let exe = build(dir.path(), "lock_exit", LOCK_EXIT);
+    let out = one_pipe(&exe);
+    assert!(
+        out.starts_with("before\npanic: cannot modify a value an `RwLock` holds"),
+        "{out:?}"
+    );
+    assert!(!out.contains("not reached"), "{out:?}");
+}
+
+/// The locks' stops while eight tasks print to a pipe nobody reads, so one blocks in its write with
+/// the writer's lock: a write to a value an `RwLock` holds inside its `read` callback, and a
+/// `Mutex`'s `with` there. Each stop flushes stdout on its way out, with the exit's bounded wait.
+const LOCK_STOP_BESIDE_A_STUCK_WRITE: &str = r#"class Item {
+  name: string = "a";
+}
+
+class Store {
+  items: Item[] = [new Item()];
+}
+
+async function printer(): Promise<void> {
+  while (true) {
+    console.log("a line that fills the pipe ".repeat(8));
+    await yieldNow();
+  }
+}
+
+// Called outside a `read` callback too: its `with` is checked when it runs.
+function bump(m: shared<Mutex<number>>): void {
+  m.with((n) => {
+    n += 1;
+  });
+}
+
+function main() {
+  for (let i = 0; i < 8; i++) {
+    void spawn(printer());
+  }
+  const end = performance.now() + 2000;
+  while (performance.now() < end) {}
+  const rw = shared(new RwLock<Store>(new Store()));
+  const m = shared(new Mutex<number>(0));
+  bump(m);
+  rw.read((v) => {
+    if (process.argv[2] == "with") {
+      bump(m);
+    } else {
+      const mine: Item[] = [];
+      mine.push(v.items[0]);
+      mine[0].name = "x";
+    }
+  });
+}
+"#;
+
+/// Each stop ends the program with its message (the deadline only bounds a hang). Without its
+/// flush the message's write waits for the stuck writer.
+#[test]
+fn a_lock_s_stop_does_not_wait_for_a_stuck_write() {
+    use std::io::Read;
+    let dir = test_dir::TestDir::new();
+    let exe = build(dir.path(), "lock_stuck", LOCK_STOP_BESIDE_A_STUCK_WRITE);
+    for (how, says) in [
+        ("write", "panic: cannot modify a value an `RwLock` holds"),
+        ("with", "panic: `with` cannot run inside a `read` callback"),
+    ] {
+        let mut child = command(&exe)
+            .arg(how)
+            .env("VELT_THREADS", "4")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break Some(status);
+            }
+            if start.elapsed() > std::time::Duration::from_secs(60) {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let status = status.unwrap_or_else(|| panic!("{how}: it hangs"));
+        assert_eq!(status.code(), Some(101), "{how}: {status}");
+        let mut err = String::new();
+        let mut pipe = child.stderr.take().unwrap();
+        pipe.read_to_string(&mut err).unwrap();
+        assert!(err.contains(says), "{how}: {err:?}");
+    }
+}
+
+/// An exit the runtime takes by itself: a `join` of more text than a string holds, of pieces that
+/// share one buffer.
+const RUNTIME_EXIT: &str = r#"function main() {
+  const piece = "ab".repeat(1 << 23);
+  const parts: string[] = [];
+  for (let i = 0; i < 130; i++) {
+    parts.push(piece);
+  }
+  console.log("before");
+  console.log(parts.join("").length);
+}
+"#;
+
 /// An exit the runtime takes by itself writes its message, and then the end of the process
 /// writes out what stdout holds (std's flush, registered at the start; the runtime calls no std
 /// code): on one pipe the message comes first. Nothing printed is lost.
@@ -176,12 +287,7 @@ fn a_runtime_exit_s_message_comes_before_the_stdout_flushed_after_it() {
     let dir = test_dir::TestDir::new();
     let exe = build(dir.path(), "runtime_exit", RUNTIME_EXIT);
     let out = one_pipe(&exe);
-    assert!(
-        out.starts_with("panic: cannot modify a value an `RwLock` holds"),
-        "{out:?}"
-    );
-    assert!(out.ends_with("\nbefore\n"), "{out:?}");
-    assert!(!out.contains("not reached"), "{out:?}");
+    assert_eq!(out, "panic: string too long\nbefore\n");
 }
 
 /// About 1.2 MB: lines, then a large byte array (written past the buffers), then two lines. That

@@ -1,0 +1,243 @@
+// velt/lang/hooks (internal): tasks taken out of a worker's queues, inbox or offer for another
+// worker (#4147, sched_turn_work.velt). The primitives that take them (sched_take.velt,
+// `takeAway`) read a token before the take (`taking`) and pass what they took through `away`, so
+// that the turn's work holds for every move, whatever its site does after:
+// - **The mark.** While a decision waits, a task taken from a worker that had not acknowledged the
+//   flip is marked as the old turns' work, as that worker's acknowledgement would have marked it;
+//   a take on the monitor's thread marks whatever the source. The thread's own count holds the
+//   decision from before the take until the marks are made (`reserve`), so no decision comes
+//   between the take and the mark; and after the reservation the take looks at the decision's flag
+//   and the gate, and waits out a decision under way, so no mark is made that a decision did not
+//   count (it would never be counted off: `takingOnce`).
+// - **A flip during the move.** Tasks taken before a flip and queued after it, on a worker that
+//   acknowledged it meanwhile, are the old turns' work that no acknowledgement saw. The move's end
+//   (sched_turn_ack.velt `landed`) flips again then; a site that skips it is caught at the thread's
+//   next acknowledgement (`E_TURN_TOOK`, sched_turn_ack.velt `ack`), and until then the thread
+//   does not count as out of work (`LOOKING` goes). A take on the monitor's thread is an ICE
+//   unless the monitor counts a move (`E_MOVING`, which holds every decision back).
+// A site that skips any of sched_turn_ack.velt's `leaving`, `carried` and `landed` can delay a
+// decision, never make one early. With debug counters on, the primitives also leave each task in
+// transit (`IN_TRANSIT`) until `carried` queues it, and a run of a task in transit is an ICE
+// (`arrived`), whether or not a decision waits, so every program run with the counters checks
+// every move it makes.
+
+import { atomicSpinHint, inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as t from "./sched_task";
+import * as tf from "./sched_turn_fresh";
+import * as tw from "./sched_turn_work";
+
+/** `T_SKIPPED`'s bit, with debug counters on: taken for another worker, not queued yet. */
+export const IN_TRANSIT: u32 = 4;
+
+/**
+ * `taking`'s token bits beside the gate: the tasks taken are marked (`away`), off the workers; and
+ * this take began the thread's move (`E_TURN_TOOK`) and ended its look for work (`LOOKING`).
+ */
+const MARKS: usize = 2;
+const OFF: usize = 4;
+const TOOK: usize = 8;
+const LOOKED: usize = 16;
+
+/** Are the checks on (debug counters, in a program that hands promises over)? */
+@inline("always")
+export function checks(): bool {
+  return stdUsed("handedRejections") && (tw.gate() & tw.CHECKS) !== 0;
+}
+
+/**
+ * Tasks are about to be taken out of worker `src` for another worker: the token for `away`. On a
+ * worker's thread, the take is a move under way until its end (`landed`) or the thread's next
+ * acknowledgement, and the thread is no longer out of work (`LOOKING`).
+ */
+@inline("always")
+export function taking(src: usize): usize {
+  if (!stdUsed("handedRejections")) {
+    return 0;
+  }
+  const g = tw.gate();
+  const w = t.here();
+  if (w === 0) {
+    return takingOff(src);
+  }
+  // What this changes, `away` puts back when nothing was taken (`TOOK`, `LOOKED`).
+  let own: usize = 0;
+  if (m.ld(w + t.E_TURN_TOOK) === 0) {
+    m.st(w + t.E_TURN_TOOK, g | 2);
+    own = TOOK;
+  }
+  if (m.ld(w + t.E_TURN) === tw.LOOKING) {
+    // Before the take, as sched_turn_work.velt `takingInbox`.
+    m.swap(w + t.E_TURN, 0);
+    own |= LOOKED;
+  }
+  if ((g & 1) !== 0) {
+    return takingAt(src, w) | own;
+  }
+  return g | own;
+}
+
+/** `taking` on the monitor's thread, which marks whatever the source. */
+@noInline
+function takingOff(src: usize): usize {
+  if (m.load(t.main() + t.E_MOVING) === 0) {
+    panic(
+      "ICE: the monitor took tasks without counting a move (sched_turn_ack.velt `rescueStarts`)",
+    );
+  }
+  return takingAt(src, 0);
+}
+
+/**
+ * `taking` while a decision may wait, on worker `w`'s thread (0: the monitor's; exported for the
+ * white-box tests).
+ */
+@noInline
+export function takingAt(src: usize, w: usize): usize {
+  while (true) {
+    const token = takingOnce(src, w, tw.gate());
+    if (token !== AGAIN) {
+      return token;
+    }
+    // A decision is between its sums and its end (under the list's lock, a few loads long). A
+    // decider the OS took off its core holds it longer: the core goes after 64 spins, as
+    // sched_mem.velt `spinLock` gives it.
+    let spins: u32 = 0;
+    while (tw.deciding()) {
+      spins++;
+      if (spins > 64) {
+        m.yieldCore();
+      } else {
+        atomicSpinHint();
+      }
+    }
+  }
+}
+
+/** `takingOnce`'s result when the take must try again (`takingAt`). */
+export const AGAIN: usize = ~(0 as usize);
+
+/**
+ * One try of `takingAt` with gate `g`, read before it (exported for the white-box tests, which
+ * reach a decision between the gate's read and the reservation, or during the reservation).
+ * After the reservation (sequentially consistent), the decision's flag (sched_turn_ack.velt
+ * `counted`) and the gate are read again:
+ * - the flag clear: either the decision sets it later, so its sum of the marks sees the
+ *   reservation, or it was over before, and the gate it left differs from `g` unless no decision
+ *   came since `g` was read;
+ * - the flag set: the decision may have summed the marks without the reservation, and may decide:
+ *   the reservation goes, and the take tries again once the decision is over (`AGAIN`).
+ * So no mark is made that a decision did not count, which would never be counted off and would
+ * hold every later decision.
+ */
+export function takingOnce(src: usize, w: usize, g: usize): usize {
+  if ((g & 1) === 0) {
+    return g;
+  }
+  reserve(w);
+  if (tw.deciding() || tw.gate() !== g) {
+    unreserve(w);
+    return AGAIN;
+  }
+  // Read before the take: once `src` acknowledged this flip, what it holds is marked or new.
+  if (w === 0) {
+    return g | MARKS | OFF;
+  }
+  if (m.load(src + t.E_TURN_ACK) !== g) {
+    return g | MARKS;
+  }
+  unreserve(w);
+  return g;
+}
+
+/** Holds the decision on thread `w`'s count of marks (0: the monitor's, off the workers). */
+function reserve(w: usize): void {
+  // Sequentially consistent, against the decision's flag and sums (sched_turn_ack.velt
+  // `counted`).
+  if (w === 0) {
+    m.incOrdered(t.main() + t.E_TURN_XM);
+  } else {
+    m.swap(w + t.E_TURN_M, m.ld(w + t.E_TURN_M) + 1);
+  }
+}
+
+/** The reservation's end. */
+function unreserve(w: usize): void {
+  if (w === 0) {
+    m.inc(t.main() + t.E_TURN_X);
+  } else {
+    tw.bump(w, t.E_TURN_E);
+  }
+}
+
+/** The chain from `k` (through `T_NEXT`) was taken after `taking` gave `token`. */
+@inline("always")
+export function away(token: usize, k: usize): usize {
+  if (stdUsed("handedRejections")) {
+    if ((token & (tw.CHECKS | MARKS)) !== 0) {
+      awaySlow(token, k);
+    }
+    if (k === 0 && (token & (TOOK | LOOKED)) !== 0) {
+      untaken(token);
+    }
+  }
+  return k;
+}
+
+/** Nothing was taken after `taking` gave `token`: the thread is as it was before. */
+@noInline
+function untaken(token: usize): void {
+  const w = t.here();
+  if ((token & TOOK) !== 0) {
+    m.st(w + t.E_TURN_TOOK, 0);
+  }
+  if ((token & LOOKED) !== 0) {
+    m.swap(w + t.E_TURN, tw.LOOKING);
+  }
+}
+
+/** Takes the stack at `src + at` (worker `src`'s inbox or offer) for another worker (`away`). */
+@inline("always")
+export function takeAway(src: usize, at: usize): usize {
+  const token = taking(src);
+  return away(token, m.takeStack(src + at));
+}
+
+@noInline
+function awaySlow(token: usize, k: usize): void {
+  const w = (token & OFF) !== 0 ? 0 : t.here();
+  let at = k;
+  while (at !== 0) {
+    if ((token & tw.CHECKS) !== 0) {
+      m.or32(at + t.T_SKIPPED, IN_TRANSIT);
+    }
+    // Queued by no turn: a later turn's, as an ack leaves it (sched_turn_work.velt `S_FRESH`).
+    if ((token & MARKS) !== 0 && !tf.freshQueued(at, m.load32(at + t.T_STATE))) {
+      tw.mark(w, at);
+    }
+    at = m.ld(at + t.T_NEXT);
+  }
+  if ((token & MARKS) !== 0) {
+    unreserve(w);
+  }
+}
+
+/** Task `k`, taken with `away`, is queued where it was taken from after all: no longer in transit. */
+@inline("always")
+export function kept(k: usize): void {
+  if (checks()) {
+    landedHere(k);
+  }
+}
+
+/** Task `k` reaches a queue (sched_turn_ack.velt `carried`, `kept`). */
+export function landedHere(k: usize): void {
+  m.and32(k + t.T_SKIPPED, ~IN_TRANSIT);
+}
+
+/** With the checks on: task `k` starts a run (sched_turn_work.velt `running`). */
+export function arrived(k: usize): void {
+  if ((m.load32(k + t.T_SKIPPED) & IN_TRANSIT) !== 0) {
+    panic("ICE: a task moved between workers without sched_turn_ack.velt `carried`");
+  }
+}
