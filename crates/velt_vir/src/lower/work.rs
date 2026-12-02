@@ -36,6 +36,9 @@ pub(super) enum Work {
     /// `(len: u64, index: i64|u64, at: ptr)`: index-out-of-bounds panic (true = signed index;
     /// `at` points to the ` at <location>` string suffix).
     Oob(bool),
+    /// `(index: i64|u64, at: ptr)`: the `TypeError` of an element of the `undefined` box read
+    /// (or written, the second flag) at `index` (true = signed index; undefined_array.rs).
+    UndefinedIndex(bool, bool),
     /// A caller-tracking function instance (track_caller.rs) for one call site.
     Tracked(DefId, Vec<TyId>, SrcLoc),
     /// `Work` compiled to run in velt_rt's read mode as well (boxing/locks.rs): its counts and

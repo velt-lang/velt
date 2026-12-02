@@ -152,6 +152,10 @@ impl FnLower<'_, '_> {
         let oob_bb = self.new_block();
         self.branch(ok, ok_bb, oob_bb);
         self.switch_to(oob_bb);
+        // The `undefined` of an unset array field: Node's `TypeError`, naming the index.
+        if self.cx.may_be_undefined_array(arr_ty) {
+            self.undefined_index(arr, i.clone(), ity, at_len.is_some());
+        }
         if let Some(at_len) = at_len {
             let eq = Rvalue::Binary(BinOp::Eq, iu.clone(), len.clone());
             let eq = self.rvalue_temp(Ty::Bool, eq);

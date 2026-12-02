@@ -294,6 +294,7 @@ impl<'h> Cx<'h> {
                 | Work::ArrayAppend(_)
                 | Work::ArrayOwnerDrop
                 | Work::Oob(_)
+                | Work::UndefinedIndex(..)
         ) || !self.has_lock_set();
         let work = self.generated_instance(work);
         let work = match (fixed, mode) {

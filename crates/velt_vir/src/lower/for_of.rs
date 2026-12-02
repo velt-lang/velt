@@ -32,6 +32,7 @@ impl FnLower<'_, '_> {
         share_elems: bool,
     ) {
         self.note_unset_use(iter, super::unset_reads::UnsetUse::Iterate);
+        self.check_undefined_path(iter, |name| format!("TypeError: {name} is not iterable"));
         // A table is iterated where it is stored, whatever arrays of its type are in this
         // program: its header is the inline value.
         let table = match consume {
