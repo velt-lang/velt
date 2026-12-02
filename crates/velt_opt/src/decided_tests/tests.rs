@@ -25,6 +25,8 @@ enum With {
     TakenLocal,
     /// Two cases go to one block.
     SharedCase,
+    /// The case block is also jumped to from the entry's other path.
+    OtherPred,
     /// The comparison's result is read again after the branch.
     ResultReadAgain,
     /// The join has more statements than are copied.
@@ -71,7 +73,13 @@ fn program(with: With) -> (Program, [BlockId; 5]) {
     );
     for (b, v) in [(ca, 10), (cb, 20), (cd, 30)] {
         fb.assign(b, r, Rvalue::Use(int(v, Ty::I64)));
-        fb.goto(b, join);
+        // The default (another tag) going on through `ca`.
+        let next = if with == With::OtherPred && b == cd {
+            ca
+        } else {
+            join
+        };
+        fb.goto(b, next);
     }
     match with {
         With::WriteThrough => fb.push(
@@ -175,6 +183,7 @@ fn a_case_or_join_that_may_change_the_tag_is_left() {
         With::Filled,
         With::TakenLocal,
         With::SharedCase,
+        With::OtherPred,
         With::ResultReadAgain,
         With::BigJoin,
         With::OtherField,

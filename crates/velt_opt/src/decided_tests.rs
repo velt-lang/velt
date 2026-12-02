@@ -39,16 +39,17 @@ pub(crate) fn run(func: &mut Function) -> bool {
         let Terminator::Switch {
             value: Operand::Copy(place),
             cases,
-            default,
+            ..
         } = &func.blocks[s].term
         else {
             continue;
         };
-        let (place, cases, default) = (place.clone(), cases.clone(), *default);
+        let (place, cases) = (place.clone(), cases.clone());
         for &(v, case) in &cases {
             let c = case.0 as usize;
-            let once = cases.iter().filter(|(_, b)| *b == case).count() == 1;
-            if c == s || preds[c] != 1 || !once || case == default {
+            // One edge in: not another case's or the default's too (each is an edge), nor a
+            // jump from elsewhere.
+            if c == s || preds[c] != 1 {
                 continue;
             }
             let Terminator::Goto(join) = func.blocks[c].term else {

@@ -17,17 +17,23 @@ function area(s: Shape): number {
   }
 }
 
-// The `rect` case empties the shape it measures: the caller's test sees `empty` then.
-function areaThenEmpty(s: { kind: "circle" | "rect" | "empty"; v: number }): number {
-  switch (s.kind) {
-    case "circle":
-      return s.v;
-    case "rect":
-      s.kind = "empty";
-      return 2 * s.v;
-    case "empty":
+class Cell {
+  kind: i32 = 0;
+  v: i32 = 0;
+}
+
+// Kind 1 becomes kind 2 while it is measured: the caller's test sees 2 then.
+function measure(c: Cell): i32 {
+  switch (c.kind) {
+    case 0:
+      return c.v;
+    case 1:
+      c.kind = 2;
+      return 2 * c.v;
+    case 2:
       return 0;
   }
+  return -1;
 }
 
 function main() {
@@ -60,19 +66,22 @@ function main() {
   }
   console.log(total, empties, rects);
 
-  const changing: { kind: "circle" | "rect" | "empty"; v: number }[] = [];
+  const cells: Cell[] = [];
   for (let i = 0; i < 6; i++) {
-    changing.push({ kind: i % 3 === 0 ? "circle" : i % 3 === 1 ? "rect" : "empty", v: i });
+    const c = new Cell();
+    c.kind = (i % 3) as i32;
+    c.v = i as i32;
+    cells.push(c);
   }
   let sum = 0;
-  let seenEmpty = 0;
+  let seenTwo = 0;
   for (let pass = 0; pass < 2; pass++) {
-    for (const s of changing) {
-      sum += areaThenEmpty(s);
-      if (s.kind === "empty") {
-        seenEmpty += 1;
+    for (const c of cells) {
+      sum += measure(c);
+      if (c.kind === 2) {
+        seenTwo += 1;
       }
     }
   }
-  console.log(sum, seenEmpty);
+  console.log(sum, seenTwo);
 }
