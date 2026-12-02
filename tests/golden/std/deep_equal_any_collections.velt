@@ -141,3 +141,63 @@ for (let i = 0; i < 2000; i++) {
 }
 big1.delete(-1);
 console.log("primitives", deepEqual(p1, p2), "large", deepEqual(big1 as any, big2 as any));
+
+// Booleans and `null` / `undefined` are members of their own.
+const bt: any = new Set<any>([true]);
+const bf: any = new Set<any>([false]);
+const btf: any = new Set<any>([true, false]);
+const nl: any = new Set<any>([null]);
+const ud: any = new Set<any>([undefined]);
+console.log(
+  "booleans",
+  deepEqual(bt, bf),
+  deepEqual(btf, new Set<any>([false, true]) as any),
+  deepEqual(nl, ud),
+);
+
+// A string-keyed map's key `""` holding `undefined` is a member (not a deleted entry).
+const eu1: any = new Map<string, any>([["", undefined]]);
+const eu2: any = new Map<any, any>([["", undefined]]);
+const gone = new Map<string, any>([["x", 1]]);
+gone.delete("x");
+console.log(
+  "key '' holding undefined",
+  deepEqual(eu1, eu2),
+  deepEqual(eu2, eu1),
+  deepEqual(gone as any, eu2),
+);
+
+// A subclass with fields of its own stays an ordinary class: by identity, as before.
+class F extends Set<number> {
+  tag: number;
+  constructor(tag: number) {
+    super();
+    this.tag = tag;
+  }
+}
+
+const f1 = new F(1);
+f1.add(1);
+const f2 = new F(2);
+f2.add(1);
+console.log(
+  "subclass with fields",
+  deepEqual(f1 as any, f2 as any),
+  deepEqual([f1] as any, [f2] as any),
+  deepEqual(f1 as any, f1 as any),
+);
+
+// A generic subclass compares by its members.
+class G<T> extends Set<T> {}
+
+const g1 = new G<number>();
+g1.add(1);
+g1.add(2);
+const g2 = new G<number>();
+g2.add(2);
+g2.add(1);
+console.log(
+  "generic subclass",
+  deepEqual(g1 as any, g2 as any),
+  deepEqual(new G<number>() as any, new G<number>() as any),
+);

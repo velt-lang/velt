@@ -10,7 +10,7 @@
 //! | `OP_COUNT` | | the number of entries, or `u64::MAX` when they cannot be listed |
 //! | `OP_NAME` | `*text` = the name of entry `index` | 0 |
 //! | `OP_VALUE` | `*value` = the value of entry `index` | 0 |
-//! | `OP_HOOK` | `*value` = what the class's `toJSON(*text)` returns (`undefined` without one); for a proxy, the value its traps give (`Proxy[PROXY_JSON]`) | 0 |
+//! | `OP_HOOK` | `*value` = what the class's `toJSON(*text)` returns (`undefined` without one); for a proxy, the value its traps give (`Proxy[PROXY_JSON]`); for a `Map` or `Record` with string keys and `*text` = U+0001 `size`, its live entries' count | 0 |
 //!
 //! Entries: the fields of an object, class or struct in JavaScript's key order (ES private
 //! fields, symbol keys and functions left out; an object literal's getter is run for its
@@ -18,9 +18,11 @@
 //! names), the entry positions of a `Map` with string keys or of a `Record` with string keys
 //! (insertion order: a deleted entry has the name `""` and the value `undefined`), and the
 //! value a `shared` cell holds, a typed array's elements, named `"0"`, `"1"`, … as Node's own
-//! keys (`any_reflect_typed.rs`), and a `Set`'s live elements or the live keys and values
-//! (alternating) of a `Map` with other keys, named `""` (`any_reflect_keyed.rs`). A class value
-//! is described by its own class (its class id), not the static type it was boxed as.
+//! keys (`any_reflect_typed.rs`), and the entry slots of a `Set` (its elements, named `"value"`)
+//! or of a `Map` with other keys (keys and values alternating, named `"key"` and `"value"`), and
+//! of a program's subclass of either without fields of its own, a deleted slot named `""` holding
+//! `undefined` (`any_reflect_keyed.rs`). A class value is described by its own class (its class
+//! id), not the static type it was boxed as.
 
 use velt_sema::hir::{self, DefId, Nothing, TyId, TyKind};
 
@@ -44,10 +46,16 @@ pub(super) const OP_NAME: i128 = 2;
 pub(super) const OP_VALUE: i128 = 3;
 pub(super) const OP_HOOK: i128 = 4;
 
+/// The key `OP_HOOK` answers a `Map`'s or `Record`'s live entries' count for (no `toJSON` call
+/// passes it: JSON keys are what a program writes, and this one starts with U+0001).
+const SIZE_KEY: &str = "\u{1}size";
+
 /// `OP_COUNT`'s answer for a value whose entries cannot be listed.
 const UNLISTED: i128 = -1;
 
-/// Field indexes of the prelude `Map` (glue/format_map.rs).
+/// Field indexes of the prelude `Map` (glue/format_map.rs; std/prelude/map.velt): its live
+/// entries' count, its keys, its values.
+const MAP_SIZE: u32 = 0;
 const MAP_KEYS: u32 = 1;
 const MAP_VALUES: u32 = 2;
 
@@ -72,7 +80,7 @@ enum Entries {
     /// elements are listed), and the class's own fields past that one's (`any_reflect_typed.rs`).
     Elements(DefId, DefId, Vec<u32>),
     /// A std `Set` (`set`, with its `Map<T, bool>`) or a `Map` with keys that are not strings:
-    /// its live elements, or keys and values alternating, without names (`any_reflect_keyed.rs`).
+    /// its slots, a set's `"value"`s or a map's `"key"` and `"value"` pairs (`any_reflect_keyed.rs`).
     Keyed {
         set: bool,
         map: TyId,
@@ -248,6 +256,19 @@ impl FnLower<'_, '_> {
                 self.any_nothing_into(Nothing::Undefined, &vp);
             }
             return self.ret_u64(0);
+        }
+        if let Entries::Map { record, map, .. } = &entries {
+            // A `Map` or `Record` with string keys asked for `SIZE_KEY`: its live entries' count,
+            // which tells a live entry of the key `""` holding `undefined` from a deleted one (both
+            // list as `""`; std/lang/equal/collections.velt).
+            let other = self.on_key(text, SIZE_KEY);
+            let (mp, map) = self.reflect_map(data, ty, *record, *map);
+            let n = Operand::Copy(self.field_place(&mp, map, MAP_SIZE));
+            let n = self.rvalue_temp(Ty::F64, Rvalue::Cast(n, Ty::F64));
+            let f64_ = self.cx.intern(TyKind::Float(hir::FloatTy::F64));
+            self.reflect_box(n, f64_, &vp, false);
+            self.ret_u64(0);
+            self.switch_to(other);
         }
         match self.hook(ty, Hook::ToJson) {
             Some(m) => {

@@ -15,3 +15,7 @@ nested true false
 key types mixed true true false false
 subclasses true true false false
 primitives true large true
+booleans false true false
+key '' holding undefined true true false
+subclass with fields false false true
+generic subclass true true

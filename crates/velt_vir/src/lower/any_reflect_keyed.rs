@@ -1,6 +1,6 @@
 //! The entries reflection lists for a std `Set` and for a prelude `Map` whose keys are not
-//! strings, held as `any`, and for a program's (non-generic) subclass of either: a set's
-//! elements named `"value"`, and a map's keys and values alternating, named `"key"` and `"value"`
+//! strings, held as `any`, and for a program's subclass of either without fields of its own: a
+//! set's elements named `"value"`, a map's keys and values alternating, named `"key"` and `"value"`
 //! (no pair type to box for each map), in insertion order, so `deepEqual` of an `any` compares
 //! them as Node compares a `Set` or a `Map` (std/lang/equal/collections.velt). An entry is a slot
 //! of the map's entry arrays: a deleted one has the name `""` and the value `undefined`, as a
@@ -17,8 +17,10 @@ use super::{Entries, MAP_KEYS, MAP_VALUES};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
-    /// The std `Set` or prelude `Map` type that `ty` is, or that the non-generic class `ty`
-    /// extends, and whether it is a set; `None` for another type.
+    /// The std `Set` or prelude `Map` type that `ty` is, or that the class `ty` extends (its base
+    /// types with `ty`'s type arguments), and whether it is a set; `None` for another type, and for
+    /// a subclass with fields of its own: its members alone don't tell it (Node compares those
+    /// fields too), so it stays an ordinary class.
     pub(super) fn keyed_std(&mut self, ty: TyId) -> Option<(TyId, bool)> {
         let mut cur = ty;
         loop {
@@ -28,21 +30,27 @@ impl FnLower<'_, '_> {
             if self.prelude_map(cur).is_some() {
                 return Some((cur, false));
             }
-            let TyKind::Adt(d, _) = self.cx.kind(cur) else {
+            let TyKind::Adt(d, args) = self.cx.kind(cur) else {
                 return None;
             };
-            if !self.keyed_subclass_ok(d) {
+            if self.cx.adt_def(d).kind != velt_sema::hir::AdtKind::Class {
                 return None;
             }
-            cur = self.cx.adt_def(d).base?;
+            let base = self.cx.adt_def(d).base?;
+            let next = self.cx.subst(base, &args);
+            if self.own_fields(d, next) {
+                return None;
+            }
+            cur = next;
         }
     }
 
-    /// Can the class `d` be listed through the std class it extends: a class (not generic, so its
-    /// base type is concrete) of the program's or std's?
-    fn keyed_subclass_ok(&self, d: DefId) -> bool {
-        let a = self.cx.adt_def(d);
-        a.kind == velt_sema::hir::AdtKind::Class && a.generics == 0
+    /// Does the class `d` declare fields past those of its base type `base`?
+    fn own_fields(&self, d: DefId, base: TyId) -> bool {
+        let TyKind::Adt(b, _) = self.cx.kind(base) else {
+            return false;
+        };
+        self.cx.adt_def(d).fields.len() > self.cx.adt_def(b).fields.len()
     }
 
     /// Is `ty` a program's subclass of a std `Set` or `Map` (not the std class itself)?

@@ -10,6 +10,7 @@
 
 import {
   anyReflectCount,
+  anyReflectHook,
   anyReflectInfo,
   anyReflectName,
   anyReflectValue,
@@ -75,16 +76,27 @@ export function equalCollections(a: any, b: any, set: bool, deep: bool): bool {
 
 /**
  * The entries of `v`'s `n` that start its live members: a set's slots, a keyed map's key slots
- * (every other entry), a named map's entries; a deleted one is named `""` (a named map's also
- * holds `undefined`: its key `""` can be live).
+ * (every other entry), a named map's entries; a deleted one is named `""`. A named map's deleted
+ * entry also holds `undefined`, as a live entry of the key `""` can: its live entries' count
+ * (velt_vir's reflection hook, key U+0001 `size`) tells whether that one is live.
  */
 function members(v: any, n: i64, set: bool, named: bool): i64[] {
   const out: i64[] = [];
   const step: i64 = set || named ? 1 : 2;
+  let unsure: i64 = -1;
   for (let e: i64 = 0; e + step <= n; e += step) {
-    if (anyReflectName(v, e) != "" || (named && typeof anyReflectValue(v, e) !== "undefined")) {
+    if (anyReflectName(v, e) != "") {
       out.push(e);
+    } else if (named) {
+      if (typeof anyReflectValue(v, e) !== "undefined") {
+        out.push(e);
+      } else if (unsure < 0) {
+        unsure = e;
+      }
     }
+  }
+  if (unsure >= 0 && (out.length as f64) < (anyReflectHook(v, "\u0001size") as f64)) {
+    out.push(unsure);
   }
   return out;
 }
@@ -146,7 +158,10 @@ function keyHash(v: any, e: i64, named: bool, k: i64): u64 {
   if (k == P_NUMBER) {
     const x = anyReflectValue(v, e) as f64;
     const bits = x != x ? 0x7ff8000000000000 : x == 0 ? 0 : x.toBits();
-    return (bits ^ (bits >> 29)) * 0x9e3779b97f4a7c15;
+    // splitmix64's finalizer: every bit of the double reaches the low bits the index masks.
+    let z = (bits ^ (bits >> 30)) * 0xbf58476d1ce4e5b9;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111eb;
+    return z ^ (z >> 31);
   }
   if (k == P_STRING) {
     return strHash(named ? anyReflectName(v, e) : (anyReflectValue(v, e) as string));
