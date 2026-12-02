@@ -10,7 +10,7 @@
 // program's end, whatever waits is (`atExit`). A report ends the program, so one is reported at
 // most. Late, never early.
 
-import { atomicAddress, noInline, stdUsed } from "velt/lang/intrinsics";
+import { atomicAddress, inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as jn from "./sched_join";
 import * as m from "./sched_mem";
 import * as hr from "./sched_node_handed";
@@ -25,9 +25,17 @@ const C_TASK: usize = 8;
 const C_SEQ: usize = 16;
 const C_SIZE: usize = 24;
 
-/** Does a task's rejection nobody claims wait for a decision now (`defer`)? */
+/** 1 while a thread reports a task that waited (`report`): one at a time. */
+const TAKING = new Atomic<u32>(0);
+
+/**
+ * Does a task's rejection nobody claims wait for a decision now (`defer`): an unclaimed rejection
+ * is listed (as the last listing or decision saw it), or a task's report waits already? Two
+ * relaxed loads, in line: every unclaimed task result's drop asks.
+ */
+@inline("always")
 export function waits(): bool {
-  return stdUsed("handedRejections") && (LATER.load("relaxed") !== 0 || hr.pending());
+  return stdUsed("handedRejections") && (LATER.load("relaxed") !== 0 || hr.unclaimed());
 }
 
 /**
@@ -48,10 +56,15 @@ export function defer(k: usize): void {
 }
 
 /** A decision ran (sched_node_handed.velt `tryDecide`): the oldest report waiting may come now. */
+@inline("always")
 export function decided(): void {
-  if (LATER.load("relaxed") === 0) {
-    return;
+  if (LATER.load("relaxed") !== 0) {
+    decidedSlow();
   }
+}
+
+@noInline
+function decidedSlow(): void {
   const c = oldest();
   if (!hr.listedUpTo(m.ld(c + C_SEQ))) {
     report(c);
@@ -76,10 +89,31 @@ function oldest(): usize {
   return last;
 }
 
-/** Reports the task of cell `c`, which ends the program. */
+/**
+ * Reports the task of cell `c` (the oldest), which ends the program; a drop that goes quietly (a
+ * combinator handled the task meanwhile) comes back, its cell gone. One thread at a time.
+ */
 function report(c: usize): void {
+  if (TAKING.exchange(1) !== 0) {
+    return;
+  }
   const k = m.ld(c + C_TASK);
+  unlinkOldest(c);
+  m.release(c, C_SIZE);
   jn.dropLater(k);
-  // Not reached once the report ended the program.
   wk.release(k);
+  TAKING.store(0);
+}
+
+/** Takes cell `c`, the stack's bottom, off it: pushes only change its top. */
+function unlinkOldest(c: usize): void {
+  const head = atomicAddress(LATER);
+  if (m.cas(head, c, 0) === c) {
+    return;
+  }
+  let p = m.load(head);
+  while (m.ld(p + C_NEXT) !== c) {
+    p = m.ld(p + C_NEXT);
+  }
+  m.st(p + C_NEXT, 0);
 }

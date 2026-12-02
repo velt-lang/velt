@@ -230,6 +230,24 @@ function tryDecide(g: usize, self: usize = 0): void {
   hl.decided();
 }
 
+/**
+ * `schedUncaughtFirst`, the hook a spawned task's root calls before it reports its uncaught error
+ * at once (`velt_vir` `async_fn/value.rs`): what is
+ * listed, which came first, is decided now, as the checkpoint decided it before #4254's turn's
+ * end, and its first rejection nobody claimed is reported; then a task's report that waits
+ * (sched_handed_later.velt). A report ends the program; with none, the caller reports its own.
+ */
+export function schedUncaughtFirst(): void {
+  if (!stdUsed("handedRejections")) {
+    return;
+  }
+  const g = t.main();
+  if (g !== 0 && m.load(g + t.E_HR_HEAD) !== 0) {
+    decide(g, m.load(g + t.E_HR_SEQ));
+  }
+  hl.atExit();
+}
+
 /** Is an entry listed at number `seq` or before still undecided (sched_handed_later.velt)? */
 export function listedUpTo(seq: usize): bool {
   const g = t.main();

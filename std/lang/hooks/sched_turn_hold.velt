@@ -8,7 +8,7 @@
 // held by that turn, so the timers after it wait too. Once a decision leaves nothing listed, the
 // held wakers are woken (`decided`). Late, never early.
 
-import { atomicAddress, noInline, stdUsed } from "velt/lang/intrinsics";
+import { atomicAddress, inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as hr from "./sched_node_handed";
 import * as t from "./sched_task";
@@ -42,8 +42,16 @@ function hold(w: usize): void {
 }
 
 /** A decision ran (sched_node_handed.velt `tryDecide`): with nothing listed, the held turns go on. */
+@inline("always")
 export function decided(): void {
-  if (HELD.load("relaxed") !== 0 && !hr.pending()) {
+  if (HELD.load("relaxed") !== 0) {
+    decidedSlow();
+  }
+}
+
+@noInline
+function decidedSlow(): void {
+  if (!hr.pending()) {
     wakeHeld();
   }
 }

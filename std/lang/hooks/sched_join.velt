@@ -44,33 +44,44 @@ export function joinDone(e: usize, k: usize, kind: u32): void {
   }
 }
 
-/**
- * Drops task `k`'s result in its slot, which nobody claimed. A rejection, which the drop reports,
- * waits while an earlier one waits for a turn's end (sched_handed_later.velt).
- */
+/** Drops task `k`'s result in its slot, which nobody claimed. */
 export function dropResult(k: usize): void {
   const rdrop = m.ld(k + t.T_RESULT_DROP);
   if (rdrop !== 0 && (m.load32(k + t.T_JOIN_STATE) & nc.J_PANICKED) === 0) {
-    if ((m.load32(k + t.T_JOIN_STATE) & t.J_REJECTS) !== 0 && hl.waits()) {
-      hl.defer(k);
-      return;
-    }
     dropWith(k, rdrop);
   }
 }
 
 /** The drop of task `k`'s result that waited (sched_handed_later.velt `report`). */
 export function dropLater(k: usize): void {
-  dropWith(k, m.ld(k + t.T_RESULT_DROP));
+  dropGlue(k, m.ld(k + t.T_RESULT_DROP));
 }
 
 /**
- * `dropResult` with drop glue `rdrop`. The caller holds a reference to `k` (the join handle's, or
- * the executor's while `k`'s root finishes) until the glue returns; a rejection the glue reports
- * ends the program instead, which gives that reference back first (sched_exit.velt).
+ * `dropResult` with drop glue `rdrop`. A rejection, which the glue reports, waits while an earlier
+ * one waits for a turn's end (sched_handed_later.velt): the tag byte of its `Result` is not 0, as
+ * sched_node_report.velt `watch` reads a node's. Out of line, as the drop is rare.
  */
 @noInline
 function dropWith(k: usize, rdrop: usize): void {
+  if (
+    hl.waits() &&
+    (m.load32(k + t.T_JOIN_STATE) & t.J_REJECTS) !== 0 &&
+    (m.ld32(k + t.T_SLOT) & 0xff) !== 0
+  ) {
+    hl.defer(k);
+    return;
+  }
+  dropGlue(k, rdrop);
+}
+
+/**
+ * The drop of task `k`'s result with glue `rdrop`. The caller holds a reference to `k` (the join
+ * handle's, or the executor's while `k`'s root finishes) until the glue returns; a rejection the
+ * glue reports ends the program instead, which gives that reference back first (sched_exit.velt).
+ */
+@inline("always")
+function dropGlue(k: usize, rdrop: usize): void {
   const e = t.here();
   let was: usize = 0;
   if (e !== 0) {
