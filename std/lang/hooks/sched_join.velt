@@ -16,6 +16,7 @@ import * as lf from "./sched_share_leaf";
 import * as t from "./sched_task";
 import * as lt from "./sched_task_lost";
 import * as wk from "./sched_wake";
+import * as hl from "./sched_handed_later";
 
 declare function velt_rt_flush(): void;
 declare function velt_rt_exit(code: i32): never;
@@ -43,12 +44,24 @@ export function joinDone(e: usize, k: usize, kind: u32): void {
   }
 }
 
-/** Drops task `k`'s result in its slot, which nobody claimed. */
+/**
+ * Drops task `k`'s result in its slot, which nobody claimed. A rejection, which the drop reports,
+ * waits while an earlier one waits for a turn's end (sched_handed_later.velt).
+ */
 export function dropResult(k: usize): void {
   const rdrop = m.ld(k + t.T_RESULT_DROP);
   if (rdrop !== 0 && (m.load32(k + t.T_JOIN_STATE) & nc.J_PANICKED) === 0) {
+    if ((m.load32(k + t.T_JOIN_STATE) & t.J_REJECTS) !== 0 && hl.waits()) {
+      hl.defer(k);
+      return;
+    }
     dropWith(k, rdrop);
   }
+}
+
+/** The drop of task `k`'s result that waited (sched_handed_later.velt `report`). */
+export function dropLater(k: usize): void {
+  dropWith(k, m.ld(k + t.T_RESULT_DROP));
 }
 
 /**

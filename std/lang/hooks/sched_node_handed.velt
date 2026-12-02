@@ -36,6 +36,7 @@ import * as tr from "./sched_node_transfer";
 import * as ta from "./sched_turn_ack";
 import * as tw from "./sched_turn_work";
 import * as th from "./sched_turn_hold";
+import * as hl from "./sched_handed_later";
 
 /** A node's flag: on the executor's list of handed-over rejections (`list`). */
 export const HR_LISTED: u32 = 33554432;
@@ -226,6 +227,25 @@ function tryDecide(g: usize, self: usize = 0): void {
   unlock(g, k);
   decide(g, upTo);
   th.decided();
+  hl.decided();
+}
+
+/** Is an entry listed at number `seq` or before still undecided (sched_handed_later.velt)? */
+export function listedUpTo(seq: usize): bool {
+  const g = t.main();
+  if (BUSY.load() !== 0) {
+    // A decision under way decides it, and looks again at its end.
+    return true;
+  }
+  const k = lock(g);
+  let n = m.ld(g + t.E_HR_HEAD);
+  let found = false;
+  while (n !== 0 && !found) {
+    found = m.ld(x.get(n) + x.X_HR_SEQ) <= seq;
+    n = m.ld(n + nd.N_UNHANDLED_NEXT);
+  }
+  unlock(g, k);
+  return found;
 }
 
 /**
@@ -253,6 +273,7 @@ function atExitSlow(): void {
   if (m.load(g + t.E_HR_HEAD) !== 0) {
     decide(g, m.load(g + t.E_HR_SEQ));
   }
+  hl.atExit();
 }
 
 /**
