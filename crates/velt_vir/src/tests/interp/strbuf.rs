@@ -21,7 +21,7 @@ impl Interp<'_> {
             "velt_rt_strbuf_new" => self.write_bytes(a[1], &[0; 24]),
             // Never reuses the part (the runtime may always refuse; the template then starts a builder).
             "velt_rt_strbuf_adopt" => return Some(0),
-            "velt_rt_strbuf_push_str" | "velt_rt_str_append" => {
+            "velt_rt_strbuf_push_str" | "velt_hook_str_append" => {
                 let s = self.str_bytes(a[1]);
                 self.buf_push(a[0], &s);
             }

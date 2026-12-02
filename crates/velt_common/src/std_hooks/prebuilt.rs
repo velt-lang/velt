@@ -20,7 +20,7 @@
 //! - a `&string` parameter: the address of the caller's string value (24 bytes), borrowed for
 //!   the call: the callee neither keeps nor releases it;
 //! - a `&mut string` parameter: the address of the caller's string value, which the callee may
-//!   rewrite in place, giving up the reference it held (`strAppend`, as `velt_rt_str_append` did);
+//!   rewrite in place, giving up the reference it held (`strAppend`, `s += t` in place);
 //! - a `string` result: through a trailing out-pointer to 24 bytes the caller provides, which
 //!   the callee fills with a string the caller then owns (and releases);
 //! - a `void` result: none.

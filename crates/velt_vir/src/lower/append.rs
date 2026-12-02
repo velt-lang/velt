@@ -1,7 +1,7 @@
 //! Appending to a string variable, a module-level `let` or a field in place: `s += x`,
 //! `s = s + x` and `` s = `${s}${x}` `` (sema lowers all three to `s = StrConcat(s, …)`). The old
 //! value of `s` is dead after the assignment, so the new text goes onto the end of it with
-//! `velt_rt_str_append` (amortized O(1): in place when `s` holds the only reference to its
+//! std's `strAppend` (amortized O(1): in place when `s` holds the only reference to its
 //! buffer, which grows geometrically) instead of copying the whole string every time, which made
 //! a loop of appends quadratic.
 //!
@@ -315,7 +315,7 @@ fn leaves_alone(e: &hir::Expr, t: &Target, is_fn: &dyn Fn(TyId) -> bool) -> bool
         }
         // An element of the target's array may be the target itself (`xs[0] += xs[i]`). A guard:
         // an `Index` part is never infallible, so it is never appended part by part, and a
-        // single `xs[i]` part is shared before `velt_rt_str_append`, which copies it.
+        // single `xs[i]` part is shared before `strAppend`, which copies it.
         K::Index { base, index, .. } => !t.element && alone(base) && alone(index),
         K::Unary { expr, .. } | K::Cast(expr) | K::Upcast(expr) => alone(expr),
         K::Binary { lhs, rhs, .. } => alone(lhs) && alone(rhs),

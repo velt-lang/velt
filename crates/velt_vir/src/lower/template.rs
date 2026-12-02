@@ -111,7 +111,7 @@ impl FnLower<'_, '_> {
                 // `<!DOCTYPE html>${page()}`: the page's buffer may hold both (`build_sized`).
                 return self.build_sized(&parts, ty);
             }
-            // Two strings: `velt_rt_str_concat` allocates exactly once, at the exact size.
+            // Two strings: std's `strConcat` allocates exactly once, at the exact size.
             let later = self.later_of(b);
             let va = self.expr_held(a, later);
             let vb = self.expr(b);

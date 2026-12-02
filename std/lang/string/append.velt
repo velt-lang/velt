@@ -1,9 +1,9 @@
-// velt/lang/string (internal): `s += t` and `a + b` (#2196 track K, S4 step 2), what the runtime's
-// `velt_rt_str_append` and `velt_rt_str_concat` did: an append writes in place when `s` is inline
-// with room or holds the only reference to a heap buffer of its kind with room, grows that buffer
-// geometrically when it is full (moving an ASCII buffer behind a header for its first other
-// text), and otherwise makes `s` a new string; a concatenation makes one string of exactly its
-// size. A high surrogate ending the text and a low one starting the piece join into the pair's
+// velt/lang/string (internal): `s += t` and `a + b` (#2196 track K, S4 step 2), the `str_append`
+// and `str_concat` hooks' work (std/lang/hooks/str_core.velt): an append writes in place when `s`
+// is inline with room or holds the only reference to a heap buffer of its kind with room, grows
+// that buffer geometrically when it is full (moving an ASCII buffer behind a header for its first
+// other text), and otherwise makes `s` a new string; a concatenation makes one string of exactly
+// its size. A high surrogate ending the text and a low one starting the piece join into the pair's
 // code point (canonical WTF-8), so the result counts two lone surrogates less.
 //
 // The piece is read where it is, so it may be `s` itself (`s += s`) or lie in `s`'s buffer: an
