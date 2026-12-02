@@ -86,14 +86,22 @@ struct Facts {
     stored_whole: bool,
 }
 
-/// Group the pointer locals of `func` and keep the groups whose objects can live in locals;
-/// `None` when there is none.
-pub(super) fn scan(aggs: &[AggLayout], allocator: Allocator, func: &Function) -> Option<Webs> {
+/// What [`scan`] finds.
+#[derive(Default)]
+pub(super) struct Scan {
+    /// The groups whose objects can live in locals; `None` when there is none.
+    pub webs: Option<Webs>,
+    /// The locals of groups with an allocation that cannot.
+    pub blocked: Vec<Local>,
+}
+
+/// Group the pointer locals of `func` and keep the groups whose objects can live in locals.
+pub(super) fn scan(aggs: &[AggLayout], allocator: Allocator, func: &Function) -> Scan {
     let allocates = func.blocks.iter().any(|b| {
         matches!(&b.term, Terminator::Call { callee: Callee::Extern(e), .. } if *e == allocator.alloc)
     });
     if !allocates {
-        return None;
+        return Scan::default();
     }
     let n = func.locals.len();
     let cand: Vec<bool> = (0..n)
@@ -128,7 +136,11 @@ pub(super) fn scan(aggs: &[AggLayout], allocator: Allocator, func: &Function) ->
         }
         scanner.term(&block.term);
     }
-    scanner.webs(aggs)
+    let blocked = scanner.blocked();
+    Scan {
+        webs: scanner.webs(aggs),
+        blocked,
+    }
 }
 
 /// `src` and the constant it is moved by, for `d = src` (0) and `d = src + c`.
@@ -396,6 +408,19 @@ impl Scanner {
                 None => self.place(d),
             }
         }
+    }
+
+    /// The locals of the groups that hold an allocation and have a use that does not fit.
+    fn blocked(&mut self) -> Vec<Local> {
+        let n = self.cand.len();
+        (0..n)
+            .filter(|&l| self.cand[l])
+            .filter(|&l| {
+                let (root, _) = self.groups.find(l);
+                self.facts[root].bad && self.facts[root].allocated
+            })
+            .map(|l| Local(l as u32))
+            .collect()
     }
 
     /// Number the groups that pass, with their object aggregates.

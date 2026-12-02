@@ -37,7 +37,7 @@ pub(crate) fn reset() {
 /// Does a value of type `t` hold an `any` / `unknown` by itself or through its parts? A type
 /// parameter does not count: the runtime reaches a function's properties only through a value
 /// typed `any` (generic code converts a `T` to `any` before it lists or prints it), and a generic
-/// standard library body is analysed once for every `T` (a promise's settlement).
+/// standard library body is analysed once for every `T`.
 pub(crate) fn holds_dynamic(cx: &Ctx, t: TyId) -> bool {
     match cx.ty.kind(t) {
         TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str | TyKind::Unit => {
