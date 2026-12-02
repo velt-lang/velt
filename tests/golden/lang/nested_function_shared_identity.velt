@@ -1,0 +1,90 @@
+// Nested function declarations are a new function object at each call of the enclosing
+// function, as in Node, also when another nested function uses them, when they call each
+// other, and when a call keeps them (#4367).
+function pair(): (() => number)[] {
+  function a(): number { return b(); }
+  function b(): number { return 1; }
+  return [a, b];
+}
+
+function evenOdd(): (n: number) => boolean {
+  function even(n: number): boolean { return n === 0 ? true : odd(n - 1); }
+  function odd(n: number): boolean { return n === 0 ? false : even(n - 1); }
+  return even;
+}
+
+const seen = new Set<() => number>();
+function reg(): void {
+  function h(): number { return 1; }
+  seen.add(h);
+  seen.add(h);
+}
+
+const kept: (() => number)[] = [];
+function keep(f: () => number): void {
+  kept.push(f);
+}
+function handOn(): void {
+  function g(): number { return kept.length; }
+  keep(g);
+}
+
+class Box {
+  f: () => number;
+  constructor(f: () => number) {
+    this.f = f;
+  }
+}
+function boxed(): Box {
+  function k(): number { return 3; }
+  return new Box(k);
+}
+
+let calls = 0;
+function listen(t: EventTarget, remove: boolean): void {
+  function h(): void { calls++; }
+  t.addEventListener("x", h);
+  if (remove) {
+    t.removeEventListener("x", h);
+  }
+}
+
+function mapped(xs: number[]): number[] {
+  function dbl(x: number): number { return x * 2; }
+  return xs.map(dbl).sort(cmp);
+  function cmp(p: number, q: number): number { return q - p; }
+}
+
+// A generator calling itself stays a declaration: a group can't hold it yet.
+function gens(): (n: number) => Generator<number> {
+  function* g(n: number): Generator<number> {
+    if (n > 0) {
+      yield n;
+      yield* g(n - 1);
+    }
+  }
+  return g;
+}
+
+function main() {
+  const [a1, b1] = pair();
+  const [a2, b2] = pair();
+  console.log(a1 === a2, b1 === b2, a1() + b1());
+  console.log(evenOdd() === evenOdd(), evenOdd()(4), evenOdd()(7));
+  reg();
+  reg();
+  console.log(seen.size);
+  handOn();
+  handOn();
+  console.log(kept.length, kept[0] === kept[1], kept[1]());
+  const x = boxed();
+  const y = boxed();
+  console.log(x.f === y.f, x.f() + y.f());
+  const t = new EventTarget();
+  listen(t, false);
+  listen(t, false);
+  listen(t, true);
+  t.dispatchEvent(new Event("x"));
+  console.log(calls);
+  console.log(mapped([1, 3, 2]), [...gens()(3)]);
+}
