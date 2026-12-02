@@ -1,0 +1,17 @@
+// A program's own classes named like built-ins compared by their internal slots (`Date`,
+// `RegExp`) are ordinary classes: a proxy of one compares through its traps and equals the
+// instance, as in Node (#4274; std/lang/hooks/proxy_equal.velt tests the class chain, not the
+// name).
+class Date {
+  t = 1;
+}
+class RegExp {
+  source = "a";
+}
+
+function main() {
+  const d: any = new Date();
+  const r: any = new RegExp();
+  console.log(deepEqual(new Proxy(d, {}), d), deepEqual(new Proxy(r, {}), r));
+  console.log(deepEqual(new Proxy(d, {}), new Date()), deepEqual(d, new Proxy(new Date(), {})));
+}
