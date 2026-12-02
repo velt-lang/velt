@@ -1,0 +1,81 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// An inline `Promise.all` with an `await` in an element after the first: a call that rejects
+// once the array is built rejects the join, as in Node (#4224). Node prints the same
+// (the file with `main()` called, `yieldNow` as `setImmediate`).
+async function bad(n: number): Promise<number> {
+  await yieldNow();
+  throw new Error("bad " + n);
+}
+
+async function late(n: number): Promise<number> {
+  for (let i = 0; i < 4; i++) {
+    await yieldNow();
+  }
+  throw new Error("late " + n);
+}
+
+async function soon(n: number): Promise<number> {
+  await Promise.resolve(0);
+  throw new Error("soon " + n);
+}
+
+async function now(n: number): Promise<number> {
+  if (n > 0) {
+    throw new Error("now " + n);
+  }
+  return n;
+}
+
+async function slow(n: number): Promise<number> {
+  await yieldNow();
+  await yieldNow();
+  return n;
+}
+
+async function pass(n: number): Promise<number> {
+  console.log("pass", n);
+  return n;
+}
+
+function thrower(n: number): number {
+  if (n > 0) {
+    throw new Error("thrower " + n);
+  }
+  return n;
+}
+
+async function go(k: number): Promise<void> {
+  try {
+    if (k === 1) {
+      console.log((await Promise.all([late(1), pass(await slow(2))])).join(","));
+    } else if (k === 2) {
+      console.log((await Promise.all([soon(1), pass(await pass(2))])).join(","));
+    } else if (k === 3) {
+      console.log((await Promise.all([now(1), pass(await pass(2)), now(0)])).join(","));
+    } else if (k === 4) {
+      console.log((await Promise.all([now(0), pass(await pass(2)), bad(3), pass(4)])).join(","));
+    } else if (k === 5) {
+      console.log((await Promise.all([now(0), late(5), pass(await slow(2)), slow(3)])).join(","));
+    } else if (k === 6) {
+      console.log((await Promise.all([slow(1), pass(await bad(2))])).join(","));
+    } else if (k === 7) {
+      const s = await Promise.allSettled([late(1), pass(await slow(2)), bad(3)]);
+      console.log(s.map((x) => x.status).join(","));
+    } else if (k === 8) {
+      console.log(await Promise.race([late(1), pass(await slow(2))]));
+    } else if (k === 9) {
+      console.log(await Promise.any([late(1), pass(await slow(2))]));
+    }
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}
+
+async function main() {
+  for (let k = 1; k <= 9; k++) {
+    await go(k);
+    console.log("--", k);
+  }
+  console.log("end");
+}
