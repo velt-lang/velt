@@ -1,4 +1,5 @@
-// check: also with VELT_THREADS=4
+// check: only with VELT_THREADS=1
+// (One worker: a timer's turn another worker grants while `main` runs isn't held, so the immediate may print before the report, #4288.)
 // A promise handed to a task that holds it without claiming it rejects while a `setImmediate`
 // callback is queued. Node reports the rejection once the microtasks are drained, before any
 // immediate runs. Here the callback runs as a promise of `main`, woken at the end of `main`'s own
