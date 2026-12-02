@@ -1,0 +1,1 @@
+TypeError: Cannot destructure property 'a' of 'x.f' as it is undefined.

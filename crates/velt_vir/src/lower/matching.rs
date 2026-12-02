@@ -182,6 +182,9 @@ impl FnLower<'_, '_> {
         if let hir::PatKind::Array { .. } | hir::PatKind::Tuple(_) = pat.kind {
             self.note_unset_use(init, super::unset_reads::UnsetUse::Destructure);
         }
+        if let hir::PatKind::Adt { fields } = &pat.kind {
+            self.test_destructured(init, fields);
+        }
         if self.frozen_map_entry(pat, init) {
             return;
         }

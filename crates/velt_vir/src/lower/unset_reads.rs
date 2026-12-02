@@ -177,6 +177,50 @@ impl FnLower<'_, '_> {
         format!("TypeError: {class}.{field} is read before the constructor assigns it")
     }
 
+    /// Records that member `index` of `base` (a `bty` value) is read through it, where `base` is a
+    /// field read.
+    pub(super) fn note_member_use(&mut self, base: &hir::Expr, bty: TyId, index: u32) {
+        if self.unset_tested_base(base) {
+            let member = self.unset_field_name(bty, index);
+            self.note_unset_use(base, UnsetUse::Member(member));
+        }
+    }
+
+    /// Before `init`, a read of a field a constructor may leave unset (an object type holding a
+    /// pointer: `slot_part`), is destructured by `fields`: Node's `Cannot destructure property 'a'
+    /// of 'x.f' as it is undefined.` where its slot holds nothing.
+    pub(super) fn test_destructured(&mut self, init: &hir::Expr, fields: &[(u32, hir::Pat)]) {
+        let (Some(&(first, _)), true) = (fields.first(), self.unset_soft_read(init)) else {
+            return;
+        };
+        let Some(name) = self.narrowed_path_name(init) else {
+            return;
+        };
+        let t = self.sub(init.ty);
+        let field = self.unset_field_name(t, first);
+        let msg = format!(
+            "TypeError: Cannot destructure property '{field}' of '{name}' as it is undefined."
+        );
+        let p = self.place_expr(init);
+        self.test_unset(p, t, &msg);
+    }
+
+    /// Is `cond` `fieldLeftUnset(x.f)` of a field whose reads aren't tested, a constant `false`?
+    pub(super) fn never_left_unset(&mut self, cond: &hir::Expr) -> bool {
+        let hir::ExprKind::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::FieldLeftUnset),
+            args,
+        } = &cond.kind
+        else {
+            return false;
+        };
+        let Some(hir::ExprKind::Field { base, index, .. }) = args.first().map(|a| &a.kind) else {
+            return false;
+        };
+        let bty = self.sub(base.ty);
+        !self.unset_slot(bty, *index)
+    }
+
     /// Whether `x` is a field read whose use is worth recording (any program with tested
     /// fields).
     pub(super) fn unset_tested_base(&self, x: &hir::Expr) -> bool {
@@ -256,6 +300,14 @@ impl FnLower<'_, '_> {
         if self.cx.hir.unset_fields.is_empty() {
             return;
         }
+        // The read itself, also where it is shared into the use (`p.then(f)` takes it).
+        let x = match &x.kind {
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
+                args,
+            } if args.len() == 1 => &args[0],
+            _ => x,
+        };
         if let hir::ExprKind::Field { base, index, .. } = &x.kind {
             self.unset_use = Some((base.span, *index, u));
         }
@@ -279,6 +331,18 @@ impl FnLower<'_, '_> {
                 }
             }
             return;
+        }
+        // `p.then(f)` is std's `promiseThen(p, f)` (and `promiseThenAsync`, `promiseCatch`, ...).
+        if let (hir::Callee::Def(d, _), Some(recv)) = (callee, args.first()) {
+            if let hir::Def::Fn(f) = self.cx.hir.def(*d) {
+                let last = f.name.rsplit(['.', ':']).next().unwrap_or("");
+                let promise = ["then", "catch", "finally"].into_iter().find(|m| {
+                    (last.strip_prefix("promise")).is_some_and(|r| r.to_lowercase().starts_with(m))
+                });
+                if let (None, Some(m)) = (f.self_ty, promise) {
+                    return self.note_unset_use(recv, UnsetUse::Member(m.to_string()));
+                }
+            }
         }
         let method = match callee {
             hir::Callee::Indirect(f) => return self.note_unset_use(f, UnsetUse::Call),
@@ -443,7 +507,8 @@ impl FnLower<'_, '_> {
         let hir::ExprKind::Field { base, .. } = &read.kind else {
             return None;
         };
-        if !matches!(base.kind, hir::ExprKind::Local(..))
+        // A path (a variable, a field of one), which reading again changes nothing.
+        if self.narrowed_path_name(base).is_none()
             || !self.cx.is_any_impl(impl_index)
             || !self.cx.is_dynamic(ty)
             || !self.unset_soft_read(read)
