@@ -312,10 +312,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             lw.switch_to(after);
             // Once per env in these reads: a second closure kept with it (`fs.push(() => take())`
-            // twice) finds the caller's objects counted already (velt_rt `velt_rt_lk_kept_again`).
+            // twice) finds the caller's objects counted already (`velt_rt_lk_kept_again`).
             let again = lw.temp(Ty::U8);
             let ev = Operand::Copy(Place::local(env));
-            lw.call_rt(Rt::LkKeptAgain, vec![ev], Some(Place::local(again)));
+            lw.rw_call(Rt::LkKeptAgain, vec![ev], Some(Place::local(again)));
             let seen = Rvalue::Binary(
                 BinOp::Eq,
                 Operand::Copy(Place::local(again)),

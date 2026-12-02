@@ -283,3 +283,57 @@ fn an_exit_while_tasks_print_is_the_last_output() {
         }
     }
 }
+
+/// Eight tasks print to a pipe nobody reads, so one blocks in its write with the writer's lock,
+/// while the program stops in std (a variable read before it is set): the exit's flush waits a
+/// bounded time, and the report's write to stderr after it must not wait for that lock again.
+const EXIT_BESIDE_A_STUCK_WRITE: &str = r#"async function printer(): Promise<void> {
+  while (true) {
+    console.log("a line that fills the pipe ".repeat(8));
+    await yieldNow();
+  }
+}
+
+function read(): number {
+  return late;
+}
+
+for (let i = 0; i < 8; i++) {
+  void spawn(printer());
+}
+const end = performance.now() + 2000;
+while (performance.now() < end) {}
+read();
+let late = Number("1");
+"#;
+
+/// The program ends and its report is on stderr. The deadline only bounds a hang.
+#[test]
+fn a_stop_s_report_does_not_wait_for_a_stuck_write() {
+    use std::io::Read;
+    let dir = test_dir::TestDir::new();
+    let exe = build(dir.path(), "stdout_stuck", EXIT_BESIDE_A_STUCK_WRITE);
+    let child = command(&exe)
+        .env("VELT_THREADS", "4")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut child = KillOnDrop(child);
+    let start = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.0.try_wait().unwrap() {
+            break status;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "it hangs");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(status.code(), Some(1), "{status}");
+    let mut err = String::new();
+    let mut pipe = child.0.stderr.take().unwrap();
+    pipe.read_to_string(&mut err).unwrap();
+    assert!(
+        err.contains("Uncaught ReferenceError: Cannot access 'late' before initialization"),
+        "{err:?}"
+    );
+}
