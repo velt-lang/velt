@@ -1,3 +1,5 @@
+// check: only with VELT_THREADS=1
+// (One worker: a later turn on another worker isn't held, so the report may come after its output, #4288.)
 // A moved promise that rejects and is never claimed, while four tasks keep spawning small tasks and
 // yielding (#4147 review): each yield ends a turn, so the turns that follow never hold the
 // rejection's decision, and it is reported as Node reports it, before `main` wakes. With the

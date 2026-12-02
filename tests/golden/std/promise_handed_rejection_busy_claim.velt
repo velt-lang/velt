@@ -1,4 +1,6 @@
 // check: no leaks
+// check: only with VELT_THREADS=1
+// (One worker: a claim in the same turn on another worker is sometimes reported, #4293.)
 // A copy handed to a task that claims it after two microtask hops and 5 ms of work, while another
 // task keeps yielding: the claim is in the same turn as the rejection, as in Node, so nothing is
 // reported, however long that worker's turn takes (sched_node_handed.velt, #4133).

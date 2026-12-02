@@ -1,0 +1,31 @@
+// A closure stored in an object by a function that never returns, with no panic: the object's
+// reference is its own, and giving it back leaves the caller's (velt_opt
+// `borrowed_copies/counted`: no release of the function's gives the increment back).
+class Held {
+  f: ((v: i64) => void) | null = null;
+}
+
+function drive(held: Held, f: (v: i64) => void, left: i64): void {
+  let n = left;
+  held.f = f;
+  while (true) {
+    held.f = null;
+    f(n);
+    n = n - 1;
+    if (n < 0) {
+      process.exit(0);
+    }
+  }
+}
+
+function make(tag: i64): (v: i64) => void {
+  const parts: i64[] = [tag, tag + 1];
+  return (v) => {
+    parts.push(v);
+    console.log(tag, parts.length as i64, v);
+  };
+}
+
+function main() {
+  drive(new Held(), make(7), 3);
+}
