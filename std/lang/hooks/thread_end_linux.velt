@@ -1,0 +1,49 @@
+// velt/lang/hooks (internal): a C function called when a thread ends (rw_reader.velt, #4086), on
+// Linux: one `pthread_key_create` key for the process, made by the first thread that asks, with
+// that function as its destructor; each thread sets its value with `pthread_setspecific`. The C
+// library calls the destructor with the value of each thread that ends with one set (not the
+// main thread's, which ends with the process).
+//
+// Pointers are `Ptr`s and integers the C types' (`pthread_key_t` is an `unsigned int` in glibc
+// and musl), as the headers declare them (`velt native headers --std` checks this file).
+
+import { Ptr } from "velt/ffi/ptr";
+import * as m from "./mem_raw";
+
+declare c("c") function pthread_key_create(key: Ptr<u32> | null, destructor: Ptr<void> | null): i32;
+declare c("c") function pthread_key_delete(key: u32): i32;
+declare c("c") function pthread_setspecific(key: u32, value: Ptr<void> | null): i32;
+
+/** The key plus one, or 0 before the first thread asked. */
+const KEY = new Atomic<u64>(0);
+
+/**
+ * When this thread ends, C function `end` (an `@export`ed `void f(void*)`) is called with
+ * `value` (not 0). Whether it will be: false when the C library has no key left. Every call
+ * passes the same `end`.
+ */
+export function watch(value: usize, end: usize): bool {
+  let k = KEY.load("acquire");
+  if (k === 0) {
+    const room = m.lastingZeroed(8);
+    // SAFETY: `room` holds a `pthread_key_t`; `end` is a C function of the destructor's
+    // signature.
+    const rc = unsafe { pthread_key_create(m.ptrTo<u32>(room), m.ptrTo<void>(end)) };
+    const made = (m.ld32(room) as u64) + 1;
+    m.lastingRelease(room);
+    if (rc !== 0) {
+      return false;
+    }
+    // Another thread may have made one first: this one goes, and its key is used.
+    const was = KEY.compareExchange(0, made, "acqrel", "acquire");
+    if (was !== 0) {
+      // SAFETY: the key just made, which no thread has a value for.
+      unsafe {
+        pthread_key_delete((made - 1) as u32);
+      }
+    }
+    k = was !== 0 ? was : made;
+  }
+  // SAFETY: a key `pthread_key_create` made; the value is passed back to `end` unread.
+  return unsafe { pthread_setspecific((k - 1) as u32, m.ptrTo<void>(value)) } === 0;
+}

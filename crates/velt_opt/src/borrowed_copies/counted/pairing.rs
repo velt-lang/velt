@@ -15,7 +15,9 @@
 //! - none holds it on entry; a copy holds what its source holds; null holds nothing; a pointer
 //!   into a new block (`p + 8`) is never null;
 //! - a member's null test tells, on each edge, about every member with the same value, and an
-//!   edge saying that a member which holds the object is null is never taken.
+//!   edge saying that a member which holds the object is null is never taken. A null member
+//!   says nothing about the others: the reference stays held (`_old = v` of `v = r`, tested
+//!   for the release of what `v` held before).
 //!
 //! A release through a member that holds the object is *paired* while the reference is held
 //! and the family's *own* otherwise. Paired releases go, and so do releases only ever reached
@@ -217,10 +219,6 @@ impl Held {
                 s.may.put(j, false);
             }
         }
-        // Nothing is held (the reference went with a member that was never set).
-        if let Some(h) = self.held.take() {
-            join_sets(&mut self.free, &h);
-        }
         self
     }
 }
@@ -319,9 +317,14 @@ impl Cx<'_> {
                         if let Some(after) = st.after.take() {
                             join_sets(&mut st.held, &after);
                         }
-                        // What the members hold now is in the family at the increment.
+                        // What the members hold now is in the family at the increment, and the
+                        // root, whose count was just written, holds the object.
                         if let Some(held) = &mut st.held {
                             held.late = Bits::empty(index.len());
+                            for j in held.equals(index[&fam.root]) {
+                                held.may.put(j, true);
+                                held.must.put(j, true);
+                            }
                         }
                     }
                     Event::Write {

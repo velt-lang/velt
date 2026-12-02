@@ -297,3 +297,28 @@ fn the_directory_is_an_installed_toolchain_s() {
     );
     assert_eq!(dir_of(&exe, &tmp.path().join("other/std"), "t"), None);
 }
+
+/// Objects made for a debug runtime (std's `debug-runtime` variants) serve builds that link one,
+/// and only those; a release runtime's serve the others. A debug `velt` takes the objects its own
+/// `velt cache hooks` wrote (tests/install_layout.rs).
+#[test]
+fn an_object_serves_builds_of_its_own_kind_of_runtime() {
+    let (tmp, std_root) = std_with("runtime", &FILES);
+    let dir = tmp.path().join("prefix/lib/hooks/t");
+    let (debug, release) = (compiler_line(true), compiler_line(false));
+    assert_ne!(debug, release);
+    write(&dir, "m", &built(&std_root, &RELS), &std_root, &debug, "t").unwrap();
+    assert!(find(&dir, "m", &std_root, &debug, "t").is_some());
+    assert!(find(&dir, "m", &std_root, &release, "t").is_none());
+    write(
+        &dir,
+        "m",
+        &built(&std_root, &RELS),
+        &std_root,
+        &release,
+        "t",
+    )
+    .unwrap();
+    assert!(find(&dir, "m", &std_root, &release, "t").is_some());
+    assert!(find(&dir, "m", &std_root, &debug, "t").is_none());
+}

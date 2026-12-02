@@ -75,6 +75,11 @@ export function release(h: usize, f: usize): void {
   }
   const i = wt.waiterIndex(h, f);
   if (i < m.ld(h + sh.H_WLEN)) {
+    // Dropped while it awaits the promise (#4247): that await handled it, as a combinator's
+    // handling does (`handledHolder`), so a rejection nobody takes now goes quietly.
+    if (sh.isOrig(h, f) || m.ld(f - sh.FRONT) === 0) {
+      m.or32(h + sh.H_FLAGS, sh.CLAIMED);
+    }
     wt.removeWaiter(h, i);
     if (i === 0 && (m.load32(h + sh.H_FLAGS) & (sh.AWAY | sh.DONE)) === sh.AWAY) {
       // The next waiter is woken by the node's finish now.

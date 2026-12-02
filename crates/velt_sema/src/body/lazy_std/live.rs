@@ -628,6 +628,10 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
                 TyKind::Dyn(..) => format_bit(cx, t),
                 // A rejected promise not handled is reported with its error.
                 TyKind::Promise(_, e) | TyKind::Result(_, e) => format_bit(cx, *e),
+                // An `RwLock` live code holds, made there or not (a field, a parameter, a
+                // generic's argument): its `write` lowers as a `Mutex`'s `with` does, and its
+                // reads, writes and read mode call std's hooks (live_walk.rs).
+                TyKind::Adt(d, _) if Some(*d) == cx.rwlock_ty() => Construct::RwLock.bit(),
                 _ => 0,
             };
             cx.lazy.live.present |= bit;

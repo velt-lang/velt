@@ -77,6 +77,7 @@ pub(super) fn adt(name: &str, kind: AdtKind, fields: Vec<(&str, TyId, Option<Exp
         is_copy,
         declared_struct: false,
         c_struct: false,
+        c_type: false,
         private_fields: false,
         opaque: false,
         base: None,

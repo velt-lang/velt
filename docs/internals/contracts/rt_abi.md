@@ -151,6 +151,9 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
   `{ptr, w1, 0}`, and `slice` / `substring` of a static ASCII string use it for the sub-range,
   exactly as the runtime's slice of a static string returns it (a borrow of the same bytes, with
   their lifetime).
+- std's string core makes and updates every form itself with `strFromWords(w0, w1, w2)` (the owned
+  string of three words, taking over a heap form's reference) and `strStoreWords(s, w0, w1, w2)`
+  (the words stored as `s` in place, the old value not dropped): no call (hir_encodings.md).
 - Invariants, checked by a **debug** runtime on every append (each appended piece is canonical
   WTF-8 with the unit and lone counts it is given, and the seam is canonical: O(piece), never a
   recount of the whole string) and in full after every operation by the runtime's own tests: the
