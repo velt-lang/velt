@@ -20,7 +20,7 @@ W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 if [ "$(uname)" = Darwin ]; then
   COUNT=time
-elif command -v perf >/dev/null && perf stat -x, -e instructions:u -o /dev/null true 2>/dev/null; then
+elif command -v perf >/dev/null && [[ $(perf stat -x, -e instructions:u true 2>&1 >/dev/null | awk -F, '/instructions/ {print $1}') =~ ^[0-9]+$ ]]; then
   COUNT=perf
 else
   COUNT=none
@@ -28,6 +28,14 @@ fi
 # Build program $2 with compiler $1, its VIR to $3; prints the instructions retired (empty when
 # not measured).
 build() {
+  local n
+  n=$(count "$@")
+  case $n in '' | *[!0-9]*) n= ;; esac
+  echo "$n"
+}
+
+# The build itself; prints the count as the counter wrote it.
+count() {
   case $COUNT in
     time)
       /usr/bin/time -l "$1" build --release --emit llvm "$ROOT/$2" >"$3" 2>"$W/err"
@@ -40,10 +48,10 @@ build() {
     *) "$1" build --release --emit llvm "$ROOT/$2" >"$3" 2>"$W/err" ;;
   esac
 }
-sb=0 sh=0 listed=0 n=0 d=0 failed=0
+listed=$(grep -c . "$LIST")
+sb=0 sh=0 n=0 d=0 failed=0
 while read -r f; do
   [ -n "$f" ] || continue
-  listed=$((listed + 1))
   b=$(build "$BASE" "$f" "$W/base.ll")
   h=$(build "$HEAD" "$f" "$W/head.ll")
   if [ ! -s "$W/base.ll" ] || [ ! -s "$W/head.ll" ]; then
