@@ -36,7 +36,7 @@
 // so for every holder `f - 8` holds its hub (for the original, the node's `N_HUB` word); a handle
 // handed to another task has a hub word of 0 and its proxy in its forward word.
 
-import { fnAddress, futDrop, futPoll, inline, noInline, statePoll, stdUsed } from "velt/lang/intrinsics";
+import { fnAddress, futDrop, futPoll, inline, noInline, statePoll } from "velt/lang/intrinsics";
 import * as pt from "./program_thread";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
@@ -78,7 +78,7 @@ export const H_ORIG_FWD: usize = 80;
  * converted promise standing for it (until its node is freed, sched_share_alias.velt), which
  * still reads `CLAIMED` after the promise went away.
  */
-const H_WATCH: usize = 88;
+export const H_WATCH: usize = 88;
 /** The task the promise is shared on, the only one that touches the hub (`sd.release` checks). */
 export const H_TASK: usize = 96;
 /**
@@ -298,18 +298,6 @@ export function peek(f: usize): bool {
   return true;
 }
 
-/** A converted promise standing for the promise of hub `h` keeps its block (`H_WATCH`). */
-export function watch(h: usize): void {
-  m.inc(h + H_WATCH);
-}
-
-/** Gives back one keep of hub `h`'s block (`H_WATCH`): the last frees it. */
-export function unwatch(h: usize): void {
-  if (m.dec(h + H_WATCH) === 1) {
-    m.release(h, H_BYTES);
-  }
-}
-
 /** A new holder of the promise of hub `h`: a handle of its own. */
 export function newHandle(h: usize): usize {
   m.inc(h + H_ROLES);
@@ -444,7 +432,7 @@ function pollHolder(h: usize, f: usize, cx: usize): u32 {
     }
     wt.removeWaiter(h, i);
   }
-  if (stdUsed("handedRejections") && reportedHere(h, n)) {
+  if (al.reportedHere(h, n)) {
     // Reported at a turn's end (sched_share_alias.velt `reported`): the report ends the process.
     return 0;
   }
@@ -470,12 +458,4 @@ function pollHolder(h: usize, f: usize, cx: usize): u32 {
     m.copy(f + 16, src, m.ld(h + H_SIZE));
   }
   return 1;
-}
-
-/** Was hub `h`'s node `n`, or the promise it stands for, reported at a turn's end? */
-@noInline
-function reportedHere(h: usize, n: usize): bool {
-  return (
-    (m.load32(h + H_FLAGS) & al.REPORTED) !== 0 || (m.load32(n + nd.N_FLAGS) & al.N_REPORTED) !== 0
-  );
 }

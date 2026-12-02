@@ -40,6 +40,7 @@ async function other(): Promise<void> {
 async function main(): Promise<void> {
   await spawn(park());
   await spawn(other());
+  // timing: the later turn whose claims race the turn end's decision, which is what is tested.
   await sleep(0);
   const hs: Promise<void>[] = [];
   for (let i: i64 = 0; i < N; i++) {
