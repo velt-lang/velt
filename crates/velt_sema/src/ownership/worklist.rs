@@ -9,7 +9,7 @@
 //! call chain in one pass instead of one whole-program round per call level; only recursion
 //! and dynamic dispatch send work back to bodies already visited.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::hash_map::Entry;
 use std::collections::BTreeSet;
 
@@ -37,8 +37,14 @@ pub(super) struct Worklist {
 }
 
 impl Worklist {
-    /// Everything pending, with the read dependencies of every body in `fns`.
-    pub(super) fn new(cx: &mut Ctx, fns: &[DefId], dispatch: &Dispatch) -> Worklist {
+    /// The bodies of `from` pending (`None`: all of `fns`) and every dispatch group, with the
+    /// read dependencies of every body in `fns`.
+    pub(super) fn new(
+        cx: &mut Ctx,
+        fns: &[DefId],
+        dispatch: &Dispatch,
+        from: Option<&FxHashSet<DefId>>,
+    ) -> Worklist {
         let reads: Vec<Vec<DefId>> = fns.iter().map(|&d| reads_of(cx, d)).collect();
         let order = callees_first(fns, &reads, dispatch);
         let at: FxHashMap<DefId, usize> = fns.iter().copied().zip(0..).collect();
@@ -50,7 +56,9 @@ impl Worklist {
             }
         }
         Worklist {
-            bodies: (0..order.len()).collect(),
+            bodies: (0..order.len())
+                .filter(|&p| from.is_none_or(|from| from.contains(&order[p])))
+                .collect(),
             joins: (0..dispatch.len()).collect(),
             changed_members: (0..dispatch.len()).map(|g| (g, None)).collect(),
             order,
