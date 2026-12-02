@@ -1,0 +1,42 @@
+v 1
+v 2
+a,b a,b
+e a 1
+e b 2
+k a
+k b
+k2 a
+k2 b
+1,2
+a+b
+a+b
+1+2
+7
+x 9
+x,a,b
+2,4,6
+a,c
+6
+true true 2
+f 1
+f 2
+f 3
+aabbcc
+ 10 m1
+20,30,40,50 m1,m2,m3,m4,m5
+b,c undefined
+c0,d1,e2
+[object Iterator Helper] Object [Iterator Helper] {}
+a1b2c3d4e5
+96
+rest 6
+rest 7
+rest 8
+rest 9
+rest 10
+live 1
+live 2
+1,2 1
+fulfilled,rejected
+1
+4

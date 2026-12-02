@@ -1,21 +1,36 @@
-//! `for...of` over an `any` (#924): the value must hold an array, whose elements the loop visits
-//! as `any`s, reading the length before each step as JavaScript's array iterator does:
+//! `for...of` over an `any` (#924), out of the program's code (std/lang/hooks/any_walk.velt, which a
+//! program with such a loop loads): the value must hold an array, whose elements the loop visits
+//! as `any`s, reading the length before each step as JavaScript's array iterator does, or a
+//! `Map`'s or a `Set`'s iterator (`MapIterator`, `SetIterator`) or a helper (`IteratorHelper`),
+//! walked live on its own cursor, as a loop over one held in a variable is (`for_map.rs`), so a
+//! loop left early leaves the rest:
 //!
 //! ```text
-//! { let <array> = it;  // checked: an array, else a TypeError
-//!   for (let <index> = 0; <index> < <array>.length; <index>++) {
-//!     kind pattern = <array>[<index>]; body } }
+//! { const <array> = it;
+//!   const <helper> = <array> instanceof IteratorHelper;   // only where the class is loaded
+//!   const <walk> = anyWalk(<array>, <helper>);            // else a TypeError
+//!   label: while (<walk>.next()) { kind pattern = <walk>.value(); body } }
 //! ```
 //!
+//! Where a helper may be walked, a loop left early closes it, as JavaScript's `for...of` calls
+//! its `return()` (a map's iterator has none, so it stays where it was): `any_walk_loop`. A spread
+//! of an `any` takes such an iterator's values in one pass ([`FnCx::any_iterator_values`]).
 //! Another value (a string, a `Map`, an iterable object) stops the program with a `TypeError`
 //! saying it is not supported through `any` yet, never a loop over the wrong values.
 
+use velt_common::Span;
 use velt_syntax::ast::{self, ExprKind as E};
 
 use super::consume::Synth;
 use super::for_iter::ForOfParts;
 use super::FnCx;
-use crate::hir::{self, ExprKind as H, Intrinsic, StmtKind as S, UseMode};
+use crate::ctx::Item;
+use crate::hir::{self, ExprKind as H, StmtKind as S, UseMode};
+
+/// The loops' module.
+pub(crate) const MODULE: &str = "std/lang/hooks/any_walk";
+/// The spreads' module.
+pub(crate) const VALUES: &str = "std/lang/hooks/any_values";
 
 impl FnCx<'_, '_> {
     /// `for (kind pattern of it) body` where `it` is an `any`.
@@ -27,85 +42,28 @@ impl FnCx<'_, '_> {
     ) {
         let span = p.span;
         let syn = Synth::new(span, self.f.locals.len());
-        let (bool_, never) = (self.cx.ty.bool_, self.cx.ty.never);
         self.push_scope_until(span.hi);
         let mut stmts = vec![];
         let init = self.share_if_place(it);
         let dty = init.ty;
         let array = self.hidden_local(syn.ident(&syn.array), init, false, &mut stmts);
-        // Not an array: a `TypeError`.
-        let read = self.mk(H::Local(array, UseMode::Borrow), dty, p.iter_span);
-        let is_array = self.intrinsic(Intrinsic::AnyIsArray, vec![read], bool_, p.iter_span);
-        let msg = self.str_lit(
-            "TypeError: `for...of` through `any` iterates arrays; this value is not one, which is not supported yet (#924)",
-            p.iter_span,
-        );
-        let stop = self.intrinsic(Intrinsic::Panic, vec![msg], never, p.iter_span);
-        stmts.push(hir::Stmt {
-            kind: S::If {
-                cond: is_array,
-                then: hir::Block {
-                    stmts: vec![],
-                    value: None,
-                    span: p.iter_span,
-                },
-                els: Some(hir::Block {
-                    stmts: vec![hir::Stmt {
-                        kind: S::Expr(stop),
-                        span: p.iter_span,
-                    }],
-                    value: None,
-                    span: p.iter_span,
-                }),
-            },
-            span: p.iter_span,
-        });
-        let index = syn.index_name();
-        let init = syn.stmt(ast::StmtKind::Var(ast::VarDecl {
-            kind: ast::VarKind::Let,
-            pattern: syn.ident_pat(&index),
-            ty: None,
-            init: Some(syn.int(0)),
-            span: syn.at,
-            c_const: false,
-            c_global: None,
-        }));
-        let length = syn.member(syn.name(&syn.array), "length");
-        let cond = syn.binary(ast::BinaryOp::Lt, syn.name(&index), length);
-        let update = syn.expr(E::Update {
-            op: ast::UpdateOp::Inc,
-            prefix: false,
-            target: Box::new(syn.name(&index)),
-        });
-        let element = syn.expr(E::Index {
-            object: Box::new(syn.name(&syn.array)),
-            index: Box::new(syn.name(&index)),
-            optional: false,
-            more: Vec::new(),
-        });
-        let decl = syn.stmt(ast::StmtKind::Var(ast::VarDecl {
-            kind: p.kind,
-            pattern: p.pattern.clone(),
-            ty: None,
-            init: Some(element),
-            span: p.pattern.span,
-            c_const: false,
-            c_global: None,
-        }));
-        let body = ast::Stmt {
-            kind: ast::StmtKind::Block(p.body.clone()),
-            span: p.body.span,
+        let helper = self.any_helper_local(&syn, array, dty, p.iter_span, &mut stmts);
+        let walk = format!("<walk@{}>", span.lo);
+        let made = self.any_walk_call("anyWalk", &syn.array, helper.as_deref(), p.iter_span);
+        let lp = match made {
+            Some(made) => {
+                self.hidden_local(syn.ident(&walk), made, false, &mut stmts);
+                any_walk_loop(&syn, &p, &walk, helper.as_deref())
+            }
+            // The module cannot be loaded (the editor's check): the body is checked alone.
+            None => syn.stmt(ast::StmtKind::While {
+                cond: syn.expr(E::Lit(ast::Lit::Bool(false))),
+                body: syn.block(vec![pattern_decl(&p, syn.name(&syn.array)), body_stmt(&p)]),
+            }),
         };
-        let lp = ast::Stmt {
-            kind: ast::StmtKind::For {
-                init: Some(Box::new(init)),
-                cond: Some(cond),
-                update: Some(update),
-                body: syn.block(vec![decl, body]),
-            },
-            span,
-        };
-        self.loop_stmt(&lp, p.label, &mut stmts);
+        self.push_scope_until(span.hi);
+        self.stmt(&lp, &mut stmts);
+        self.pop_scope();
         self.pop_scope();
         let block = hir::Block {
             stmts,
@@ -113,5 +71,165 @@ impl FnCx<'_, '_> {
             span,
         };
         Self::push(out, S::Block(block), span);
+    }
+
+    /// `<helper> = <array> instanceof IteratorHelper` into `stmts` where the class is loaded
+    /// (`helper_test`): its name, else `None`.
+    fn any_helper_local(
+        &mut self,
+        syn: &Synth,
+        array: hir::LocalId,
+        dty: hir::TyId,
+        span: Span,
+        stmts: &mut Vec<hir::Stmt>,
+    ) -> Option<String> {
+        let read = self.mk(H::Local(array, UseMode::Borrow), dty, span);
+        let test = self.helper_test(read, span)?;
+        let name = format!("<helper@{}>", self.f.locals.len());
+        self.hidden_local(syn.ident(&name), test, false, stmts);
+        Some(name)
+    }
+
+    /// The call `f(<array>, <helper> or false)` of the walks' module, the module demanded: `None`
+    /// where it cannot be loaded.
+    fn any_walk_call(
+        &mut self,
+        f: &str,
+        array: &str,
+        helper: Option<&str>,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let module = if f == "anyValues" { VALUES } else { MODULE };
+        if self.cx.loads.is_some() {
+            self.cx.demand_std(module);
+        }
+        let Some(Item::Def(d)) = self.cx.std_def(&format!("{module}::{f}")) else {
+            return None;
+        };
+        let syn = Synth::new(span, self.f.locals.len());
+        let helper = match helper {
+            Some(h) => syn.name(h),
+            None => syn.expr(E::Lit(ast::Lit::Bool(false))),
+        };
+        Some(self.fn_call(d, f, &[], &[syn.name(array), helper], None, span))
+    }
+
+    /// The `any` `h`, or the values it has left as an array when it holds a `Map`'s or a `Set`'s
+    /// iterator or a helper: `anyValues(h, <helper>)` (std/lang/hooks/any_values.velt). A spread
+    /// through `any` takes arrays; the iterators these methods returned were arrays before they
+    /// were iterators.
+    pub(super) fn any_iterator_values(&mut self, h: hir::Expr) -> hir::Expr {
+        let (ty, span) = (h.ty, h.span);
+        let syn = Synth::new(span, self.f.locals.len());
+        let name = format!("<any@{}>", self.f.locals.len());
+        self.push_scope_until(span.hi);
+        let mut lets = vec![];
+        let local = self.hidden_local(syn.ident(&name), h, false, &mut lets);
+        let helper = self.any_helper_local(&syn, local, ty, span, &mut lets);
+        let value = match self.any_walk_call("anyValues", &name, helper.as_deref(), span) {
+            Some(v) => self.coerce(v, ty),
+            None => self.mk(H::Local(local, UseMode::Move), ty, span),
+        };
+        self.pop_scope();
+        self.with_lets(lets, value)
+    }
+}
+
+/// The loop over the walk named `walk`, labelled as the `for...of` is. Where a helper may be
+/// walked (`helper` names the local holding whether it is one), a loop left early closes it:
+///
+/// ```text
+/// { let <open> = true;
+///   try { while (true) { <open> = false; if (!<walk>.next()) break; <open> = true;
+///                        kind pattern = <walk>.value(); body } }
+///   finally { if (<open> && <helper>) <walk>.close(); } }
+/// ```
+fn any_walk_loop(syn: &Synth, p: &ForOfParts<'_>, walk: &str, helper: Option<&str>) -> ast::Stmt {
+    let call = |method: &str| syn.call(syn.member(syn.name(walk), method), vec![]);
+    let decl = pattern_decl(p, call("value"));
+    let labelled = |lp: ast::Stmt| match p.label {
+        Some(l) => syn.stmt(ast::StmtKind::Labeled {
+            label: l.clone(),
+            body: Box::new(lp),
+        }),
+        None => lp,
+    };
+    let Some(helper) = helper else {
+        let lp = syn.stmt(ast::StmtKind::While {
+            cond: call("next"),
+            body: syn.block(vec![decl, body_stmt(p)]),
+        });
+        return labelled(lp);
+    };
+    let open = format!("<open@{}>", p.span.lo);
+    let flag = |b: bool| syn.expr(E::Lit(ast::Lit::Bool(b)));
+    let set_open = |b: bool| {
+        syn.expr_stmt(syn.expr(E::Assign {
+            op: None,
+            target: Box::new(syn.name(&open)),
+            value: Box::new(flag(b)),
+        }))
+    };
+    let opened = syn.stmt(ast::StmtKind::Var(ast::VarDecl {
+        kind: ast::VarKind::Let,
+        pattern: syn.ident_pat(&open),
+        ty: None,
+        init: Some(flag(true)),
+        span: syn.at,
+        c_const: false,
+        c_global: None,
+    }));
+    let ended = syn.stmt(ast::StmtKind::If {
+        cond: syn.expr(E::Unary {
+            op: ast::UnaryOp::Not,
+            expr: Box::new(call("next")),
+        }),
+        then: syn.block(vec![syn.stmt(ast::StmtKind::Break(None))]),
+        els: None,
+    });
+    let lp = labelled(syn.stmt(ast::StmtKind::While {
+        cond: flag(true),
+        body: syn.block(vec![
+            set_open(false),
+            ended,
+            set_open(true),
+            decl,
+            body_stmt(p),
+        ]),
+    }));
+    let close = syn.stmt(ast::StmtKind::If {
+        cond: syn.binary(ast::BinaryOp::And, syn.name(&open), syn.name(helper)),
+        then: syn.block(vec![syn.expr_stmt(call("close"))]),
+        els: None,
+    });
+    let guarded = syn.stmt(ast::StmtKind::Try {
+        body: syn.block(vec![lp]),
+        catch: None,
+        finally: Some(syn.block(vec![close])),
+    });
+    syn.stmt(ast::StmtKind::Block(syn.block(vec![opened, guarded])))
+}
+
+/// `kind pattern = init` of the loop's pattern.
+fn pattern_decl(p: &ForOfParts<'_>, init: ast::Expr) -> ast::Stmt {
+    ast::Stmt {
+        kind: ast::StmtKind::Var(ast::VarDecl {
+            kind: p.kind,
+            pattern: p.pattern.clone(),
+            ty: None,
+            init: Some(init),
+            span: p.pattern.span,
+            c_const: false,
+            c_global: None,
+        }),
+        span: p.pattern.span,
+    }
+}
+
+/// The loop's body as a statement.
+fn body_stmt(p: &ForOfParts<'_>) -> ast::Stmt {
+    ast::Stmt {
+        kind: ast::StmtKind::Block(p.body.clone()),
+        span: p.body.span,
     }
 }

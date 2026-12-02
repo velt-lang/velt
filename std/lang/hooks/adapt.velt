@@ -61,14 +61,11 @@ export function unknownMapIn(v: unknown): Map<unknown, unknown> {
   if (!(v instanceof Map)) {
     adaptMismatch(v, "a Map<unknown, unknown>");
   }
-  const a = v as any;
-  const ks = a.keys();
-  const vs = a.values();
-  const n = ks.length as number;
   const out = new Map<unknown, unknown>();
-  for (let i = 0; i < n; i++) {
-    out.set(ks[i], vs[i]);
-  }
+  const a = v as any;
+  a.forEach((x: any, k: any) => {
+    out.set(k, x);
+  });
   return out;
 }
 

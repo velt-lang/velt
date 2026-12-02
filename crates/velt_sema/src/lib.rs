@@ -47,6 +47,7 @@ mod assigned_fields;
 mod ast_walk;
 mod atomic_copies;
 mod augment_scope;
+pub mod back_links;
 mod body;
 mod brands;
 mod c_memory;
@@ -192,6 +193,7 @@ mod written_types;
 
 use velt_common::{Diagnostic, Diagnostics, Span};
 
+pub use body::lazy_std::ANY_BIGINT;
 pub use check_work::{check_work, CheckWork};
 pub use dispatch::{instantiation_work, InstantiationWork};
 pub use generating::{check_generating, check_generating_kept, Checked};
@@ -200,7 +202,7 @@ pub use kept_reload::member_name;
 pub use module_state::locked_access_work;
 pub use options::CheckOptions;
 pub use source_module::SourceModule;
-pub use std_load::{LoadFn, Loads, PrebuiltFn, StdBatch, StdLoads};
+pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, StdBatch, StdLoads};
 pub use throws::closure_site_defs;
 pub use timings::check_rounds;
 pub use visit::rebase_detached_locals;
