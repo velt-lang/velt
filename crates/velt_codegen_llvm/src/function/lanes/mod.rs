@@ -10,21 +10,25 @@
 //!
 //! Left alone, each lane is its own `alloca double` and LLVM's SLP vectorizer has to find the
 //! vector again, which on LLVM 23 it often doesn't. This analysis finds such runs: N
-//! consecutive statements (N the lane count of an all-float struct of the program) applying
-//! one operation to N lanes. A run's locals share one `alloca` slot, each local one lane, and
-//! the run becomes one vector instruction. Every other access to such a local stays a scalar
-//! load or store of its lane, which LLVM's scalar replacement turns into lane extracts and
-//! inserts, so grouping only decides speed, never results.
+//! statements (N the lane count of an all-float struct of the program) applying one operation
+//! to N lanes, consecutive or, when each field is a longer expression, one per group of the
+//! statements of a field (`strided`). A run's locals share one `alloca` slot, each local one
+//! lane, and the run becomes one vector instruction. Every other access to such a local stays
+//! a scalar load or store of its lane, which LLVM's scalar replacement turns into lane
+//! extracts and inserts, so grouping only decides speed, never results.
 //!
 //! A run's operands at one position are, lane by lane: the lanes of one slot in order,
 //! consecutive fields of one place (one vector load), one operand in every lane (a splat), or
 //! constants. A run of two or three lanes is only taken when one position is anchored in a
 //! struct: a whole all-float aggregate in memory, or a slot ([`UNANCHORED`]). Struct literals
-//! of an all-float aggregate (`p = Vec3 { _5, _6, _7 }`) become one vector store.
+//! of an all-float aggregate (`p = Vec3 { _5, _6, _7 }`) become one vector store, and dot
+//! products one vector multiply (`dot`).
 
+mod dot;
 mod emit;
 mod first;
 mod places;
+mod strided;
 #[cfg(test)]
 mod tests;
 
@@ -80,13 +84,16 @@ pub(super) enum LaneOp {
     Bin(BinOp),
     Neg,
     Math(MathOp),
+    /// A dot product: the lane products, then their sum in order (`Run::scalars`).
+    Dot,
 }
 
 /// Statements of a block done as one vector operation, at statement `start`.
 #[derive(Clone, Debug)]
 pub(super) struct Run {
     pub start: usize,
-    /// The statements it stands for from `start` on.
+    /// The statements it stands for from `start` on (0 for the second and later runs of a
+    /// strided group, which the first one's count covers).
     pub len: usize,
     /// The lane count.
     pub width: usize,
@@ -95,6 +102,8 @@ pub(super) struct Run {
     pub args: Vec<Vector>,
     /// A slot or memory lanes.
     pub dest: Vector,
+    /// For [`LaneOp::Dot`]: the locals of the products, then those of the partial sums.
+    pub scalars: Vec<Place>,
 }
 
 /// The analysis' result for one function: the slots, and the runs of each block by start.
@@ -118,8 +127,9 @@ pub(super) fn none(func: &Function) -> Lanes {
     }
 }
 
-/// Find the runs and slots of `func`.
-pub(super) fn analyze(program: &Program, func: &Function) -> Lanes {
+/// Find the runs and slots of `func`, dot products among them with `dots`
+/// (`Target::vector_dots`).
+pub(super) fn analyze(program: &Program, func: &Function, dots: bool) -> Lanes {
     let mut widths: Vec<usize> = (program.aggs.iter())
         .filter_map(|a| float_lanes(a).map(|(_, n)| n))
         .collect();
@@ -138,12 +148,15 @@ pub(super) fn analyze(program: &Program, func: &Function) -> Lanes {
                 .collect()
         })
         .collect();
-    let alike: Vec<Vec<u32>> = shapes.iter().map(|s| alike(s, 1)).collect();
-    let least = widths.last().map_or(0, |&w| w as u32 - 1);
+    let alike: Vec<Alike> = shapes.iter().map(|s| alike(s)).collect();
+    let least = widths.last().map_or(0, |&w| w - 1);
     let starts: Vec<Vec<usize>> = (func.blocks.iter().zip(&alike))
         .map(|(b, alike)| {
-            (b.stmts.iter().zip(alike).enumerate())
-                .filter(|(_, (s, &n))| n >= least || literal(s))
+            (b.stmts.iter().enumerate())
+                .filter(|&(i, s)| {
+                    let runs = (1..=strided::MAX_STRIDE).any(|k| alike[k - 1][i] >= least * k);
+                    runs || literal(s) || (dots && product(s))
+                })
                 .map(|(i, _)| i)
                 .collect()
         })
@@ -161,6 +174,7 @@ pub(super) fn analyze(program: &Program, func: &Function) -> Lanes {
             .collect(),
         lanes: &mut lanes,
         loose: false,
+        dots,
     };
     // A run can anchor one before it (a loop-carried value first written by constants): go
     // over the function again while runs are found. Anchored runs first, so that a struct's
@@ -173,6 +187,7 @@ pub(super) fn analyze(program: &Program, func: &Function) -> Lanes {
     let Analysis { covered, taken, .. } = a;
     lanes.poison = first::stores(func, &lanes, &covered, &taken);
     for runs in &mut lanes.runs {
+        // Stable: the runs of a strided group keep their order.
         runs.sort_by_key(|r| r.start);
     }
     lanes
@@ -210,8 +225,8 @@ struct Analysis<'a> {
     func: &'a Function,
     /// Per block and statement: the operation and float type it does as one lane ([`shape`]).
     shapes: Vec<Vec<Option<(LaneOp, Ty)>>>,
-    /// Per block and statement: how many statements from it on have the shape of the next one.
-    alike: Vec<Vec<u32>>,
+    /// Per block: how far shapes repeat ([`alike`]).
+    alike: Vec<Alike>,
     /// Per block: the statements a run may start at, by the shapes after them.
     starts: Vec<Vec<usize>>,
     /// Per start: how many slots there were and whether the sweep was loose when it last formed
@@ -222,6 +237,8 @@ struct Analysis<'a> {
     lanes: &'a mut Lanes,
     /// Runs of [`UNANCHORED`] lanes or more may be taken without an anchor (not copies).
     loose: bool,
+    /// Dot products become one vector multiply.
+    dots: bool,
 }
 
 /// What statement `s` does as one lane of a run, if it can be one: its operation and its
@@ -233,16 +250,26 @@ fn shape(aggs: &[AggLayout], func: &Function, s: &Stmt) -> Option<(LaneOp, Ty)> 
     matches!(ty, Ty::F64 | Ty::F32).then_some((op, ty))
 }
 
-/// Per statement of `shapes` (a block's): how many from it on have the shape of the one `k`
-/// further on.
-fn alike(shapes: &[Option<(LaneOp, Ty)>], k: usize) -> Vec<u32> {
-    let mut out = vec![0; shapes.len()];
-    for i in (0..shapes.len().saturating_sub(k)).rev() {
-        if shapes[i].is_some() && shapes[i] == shapes[i + k] {
-            out[i] = out[i + 1] + 1;
+/// Per stride `k` (at `k - 1`) and statement of a block: how many statements from it on have the
+/// shape of the one `k` further on.
+type Alike = [Vec<usize>; strided::MAX_STRIDE];
+
+fn alike(shapes: &[Option<(LaneOp, Ty)>]) -> Alike {
+    std::array::from_fn(|k| {
+        let k = k + 1;
+        let mut out = vec![0; shapes.len()];
+        for i in (0..shapes.len().saturating_sub(k)).rev() {
+            if shapes[i].is_some() && shapes[i] == shapes[i + k] {
+                out[i] = out[i + 1] + 1;
+            }
         }
-    }
-    out
+        out
+    })
+}
+
+/// Whether `s` is a product (of a dot product).
+fn product(s: &Stmt) -> bool {
+    matches!(s, Stmt::Assign(_, Rvalue::Binary(BinOp::Mul, ..)))
 }
 
 /// Whether `s` is a struct literal.
@@ -322,9 +349,9 @@ impl Analysis<'_> {
         if let Some(found) = self.aggregate(b, i) {
             return Some(self.commit(b, found));
         }
-        self.shapes[b][i]?;
+        let (op, _) = self.shapes[b][i]?;
         for &w in widths {
-            if self.alike[b][i] as usize >= w - 1 && self.free(b, i, w) {
+            if self.alike[b][0][i] >= w - 1 && self.free(b, i, w) {
                 let idx: Vec<usize> = (i..i + w).collect();
                 let mut fresh = Vec::new();
                 if let Some((run, anchored)) = self.try_run(b, &idx, &mut fresh) {
@@ -332,6 +359,17 @@ impl Analysis<'_> {
                         return Some(self.commit(b, (vec![run], fresh)));
                     }
                 }
+            }
+            if self.dots && op == LaneOp::Bin(BinOp::Mul) && self.free(b, i, 2 * w - 1) {
+                if let Some(found) = self.try_dot(b, i, w) {
+                    return Some(self.commit(b, found));
+                }
+            }
+        }
+        // Even widths only (`strided::even`).
+        for &w in widths.iter().filter(|&&w| strided::even(w)) {
+            if let Some(found) = self.try_strided(b, i, w) {
+                return Some(self.commit(b, found));
             }
         }
         None
@@ -390,6 +428,7 @@ impl Analysis<'_> {
             op: LaneOp::Copy,
             args: vec![arg],
             dest: Vector::Mem(dest),
+            scalars: Vec::new(),
         };
         Some((vec![run], Vec::new()))
     }
@@ -445,6 +484,7 @@ impl Analysis<'_> {
             op,
             args,
             dest,
+            scalars: Vec::new(),
         };
         Some((run, anchored))
     }

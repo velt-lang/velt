@@ -101,3 +101,43 @@ fn eight_lane_mul_is_a_vector_mul() {
         "no vector multiply in\n{ir}"
     );
 }
+
+/// The struct math goldens with AVX, where dot products are one vector multiply (on x86-64's
+/// default CPU they are scalar), on CPUs that have what `x86-64-v3` asks for.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn the_goldens_with_avx_print_the_same() {
+    if !(std::is_x86_feature_detected!("avx2")
+        && std::is_x86_feature_detected!("fma")
+        && std::is_x86_feature_detected!("bmi2")
+        && std::is_x86_feature_detected!("lzcnt")
+        && std::is_x86_feature_detected!("movbe")
+        && std::is_x86_feature_detected!("f16c"))
+    {
+        return;
+    }
+    let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/lang");
+    for name in [
+        "struct_float_lanes",
+        "struct_float_lanes_calls",
+        "struct_float_lanes_shapes",
+        "struct_float_lanes_dots",
+    ] {
+        let dir = test_dir::TestDir::new();
+        let src = golden.join(format!("{name}.velt"));
+        let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(["run", "--release", "--cpu", "x86-64-v3"])
+            .arg(&src)
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        let expected = std::fs::read_to_string(golden.join(format!("{name}.out"))).unwrap();
+        let printed = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+        assert_eq!(
+            printed,
+            expected.replace("\r\n", "\n"),
+            "{name}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

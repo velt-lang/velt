@@ -214,7 +214,7 @@ pub(crate) fn emit_function(
         slots: Default::default(),
     };
     let lanes = match target.lanes {
-        true => lanes::analyze(program, function),
+        true => lanes::analyze(program, function, target.vector_dots()),
         false => lanes::none(function),
     };
     emitter.slots = lanes.slots;
@@ -225,12 +225,17 @@ pub(crate) fn emit_function(
         let mut runs = lanes.runs[bi].iter().peekable();
         let mut si = 0;
         while si < block.stmts.len() {
-            if let Some(run) = runs.next_if(|r| r.start == si) {
-                emitter.set_location(function.loc(bi, si + run.len - 1));
+            // The runs that start here (several for a strided group), in order.
+            let mut covered = 0;
+            while let Some(run) = runs.next_if(|r| r.start == si) {
+                covered = covered.max(run.len);
+                emitter.set_location(function.loc(bi, si + covered - 1));
                 emitter
                     .lane_run(run)
-                    .map_err(|e| format!("bb{bi} stmts {si}..{} ({run:?}): {e}", si + run.len))?;
-                si += run.len;
+                    .map_err(|e| format!("bb{bi} stmts {si}..{} ({run:?}): {e}", si + covered))?;
+            }
+            if covered > 0 {
+                si += covered;
                 continue;
             }
             let s = &block.stmts[si];

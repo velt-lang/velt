@@ -8,6 +8,9 @@ use velt_vir::vir::*;
 
 use crate::emit_ir_lanes;
 
+mod dot;
+mod strided;
+
 const TRIPLE: &str = "aarch64-unknown-linux-gnu";
 
 /// A program with a `Vec3` (three `f64`), a four-`f64` struct and an eight-`f64` struct, the

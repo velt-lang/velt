@@ -13,10 +13,10 @@
 //! each chunk one value.
 
 use velt_vir::math::MathOp;
-use velt_vir::vir::{BinOp, Operand, Ty};
+use velt_vir::vir::{BinOp, Operand, Place, Ty};
 
 use super::{LaneOp, Run, Vector};
-use crate::function::Emitter;
+use crate::function::{Emitter, Val};
 use crate::tbaa::Access;
 use crate::types::scalar_type;
 use crate::CodegenResult;
@@ -82,6 +82,8 @@ impl Emitter<'_> {
                     };
                     self.inst(format!("{instr} {ct} {}, {}", a[c], b[c]))
                 }
+                // The products; `dot_sums` adds them up.
+                (LaneOp::Dot, [a, b]) => self.inst(format!("fmul {ct} {}, {}", a[c], b[c])),
                 (LaneOp::Math(m), [a]) => {
                     let name = match m {
                         MathOp::Sqrt => "sqrt",
@@ -99,7 +101,43 @@ impl Emitter<'_> {
             };
             out.push(v);
         }
-        self.store_vector(&run.dest, run, &out)
+        match run.op {
+            LaneOp::Dot => self.dot_sums(run, &out),
+            _ => self.store_vector(&run.dest, run, &out),
+        }
+    }
+
+    /// The products of a dot product (chunk by chunk) into their locals, and the sums lane by
+    /// lane in the source's order (`((p0 + p1) + p2) + …`), so the result is the scalar code's
+    /// to the bit.
+    fn dot_sums(&mut self, run: &Run, products: &[String]) -> CodegenResult<()> {
+        let t = scalar_type(run.ty);
+        let (prods, sums) = run.scalars.split_at(run.width);
+        let mut lanes = Vec::with_capacity(run.width);
+        for (&(_, k), chunk) in self.chunks(run).iter().zip(products) {
+            if k == 1 {
+                lanes.push(chunk.clone());
+                continue;
+            }
+            for i in 0..k {
+                let ct = chunk_type(k, t);
+                lanes.push(self.inst(format!("extractelement {ct} {chunk}, i64 {i}")));
+            }
+        }
+        for (p, e) in prods.iter().zip(&lanes) {
+            self.write_scalar(p, e)?;
+        }
+        let mut acc = lanes[0].clone();
+        for (k, s) in sums.iter().enumerate() {
+            acc = self.inst(format!("fadd {t} {acc}, {}", lanes[k + 1]));
+            self.write_scalar(s, &acc)?;
+        }
+        Ok(())
+    }
+
+    fn write_scalar(&mut self, p: &Place, v: &str) -> CodegenResult<()> {
+        let loc = self.place(p)?;
+        self.write(loc, Val::Scalar(v.to_string()))
     }
 
     /// The chunks of an operand vector.
