@@ -1204,16 +1204,23 @@ which later passes and backends must keep:
 | Function | Result | Parameters | Function attributes |
 |---|---|---|---|
 | `velt_rt_alloc`, `velt.heap.alloc` | `noalias noundef` | `align`: `allocalign` | `nounwind allockind("alloc,uninitialized,aligned") allocsize(0) memory(inaccessiblemem: readwrite) "alloc-family"="velt_rt_alloc"` |
-| `velt_rt_realloc`, `velt.heap.realloc` | `noalias noundef` | `p`: `allocptr`; `align`: `allocalign` | `nounwind allockind("realloc,aligned") allocsize(3) memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="velt_rt_alloc"` |
-| `velt_rt_free` | | `p`: `allocptr` | `nounwind allockind("free") memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="velt_rt_alloc"` |
-| `mi_malloc`, `mi_malloc_aligned` | `noalias` | | `nounwind memory(inaccessiblemem: readwrite)` |
-| `mi_realloc`, `mi_realloc_aligned`, `mi_free` | | | `nounwind memory(argmem: readwrite, inaccessiblemem: readwrite)` |
+| `velt_rt_realloc`, `velt.heap.realloc` | `noalias noundef` | `p`: `allocptr nocapture`; `align`: `allocalign` | `nounwind allockind("realloc,aligned") allocsize(3) memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="velt_rt_alloc"` |
+| `velt_rt_free` | | `p`: `allocptr nocapture` | `nounwind allockind("free") memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="velt_rt_alloc"` |
+| `mi_malloc`, `mi_zalloc` | `noalias` | | `nounwind allockind("alloc,uninitialized")` (`"alloc,zeroed"`) `allocsize(0) memory(inaccessiblemem: readwrite) "alloc-family"="mimalloc"` |
+| `mi_malloc_aligned`, `mi_zalloc_aligned` | `noalias` | `align`: `allocalign` | as above, with `aligned` in `allockind` |
+| `mi_realloc`, `mi_realloc_aligned` | `noalias` | `p`: `allocptr nocapture`; `align`: `allocalign` | `nounwind allockind("realloc")` (`"realloc,aligned"`) `allocsize(1) memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="mimalloc"` |
+| `mi_free` | | `p`: `allocptr nocapture` | `nounwind allockind("free") memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="mimalloc"` |
 
-Every parameter of these functions is `noundef`. The `mi_*` declarations have no `allockind`: with
-it LLVM deletes an allocation whose block is never read together with the hook's null check after
-it, so a request larger than memory would no longer stop the program
-(tests/golden/lang/array_from_past_memory.velt). A call of the runtime's functions or of a wrapper
-keeps its check inside, where LLVM doesn't see it. Debug builds, the JIT and WebAssembly keep calling the
+The runtime's functions and the wrappers' parameters are `noundef`. `velt.heap.alloc` is the
+exception to the table's `allockind` and family: it has neither, so LLVM never deletes its call
+with the hook's null check after it, and a request larger than memory stops the program whether or
+not its block is used (tests/golden/lang/array_alloc_runtime_exit_past_memory.velt). mimalloc's
+functions are another family than the wrappers', so a block of a run-time size, which the wrapper
+allocates and `mi_free` frees, is never a pair LLVM deletes (velt_codegen_llvm's runtime.rs,
+`Allocator`). The block given to a `free` or `realloc` is `nocapture`, as LLVM declares libc's: a
+block freed inside a loop does not escape there, so LLVM keeps what it read from the block in
+registers across the loop's stores through other pointers (#4337). A call of the runtime's
+functions or of a wrapper keeps its check inside, where LLVM doesn't see it. Debug builds, the JIT and WebAssembly keep calling the
 runtime's functions, and so does a release build that links a debug runtime (a `velt` built by
 cargo, or `$VELT_RT_LIB` naming one): the variables that make it check and count every block
 (`VELT_RT_DEBUG_ALLOC=1`, `VELT_RC_STATS=1`) are read when the program runs. So does one whose
