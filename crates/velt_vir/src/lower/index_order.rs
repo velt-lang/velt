@@ -109,6 +109,7 @@ impl FnLower<'_, '_> {
                 && !self.index_holds(base, index)
                 && self.index_holds(base, value)
             {
+                self.note_index_use(base, index, true);
                 let h = self.hold_base(base);
                 (self.held_targets).push((base.as_ref() as *const hir::Expr as usize, h));
                 let i = self.expr(index);

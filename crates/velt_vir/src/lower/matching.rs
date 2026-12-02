@@ -188,6 +188,9 @@ impl FnLower<'_, '_> {
                 false => super::undefined_array::NOT_ITERABLE.to_string(),
             });
         }
+        if let hir::PatKind::Adt { fields } = &pat.kind {
+            self.test_destructured(init, fields);
+        }
         if self.frozen_map_entry(pat, init) {
             return;
         }

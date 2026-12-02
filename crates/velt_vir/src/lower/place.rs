@@ -413,20 +413,18 @@ impl FnLower<'_, '_> {
             K::Field { base, index, .. } => {
                 let bty = self.sub(base.ty);
                 self.cx.note_tuple_write(bty);
-                if self.unset_tested_base(base) {
-                    let member = self.unset_field_name(bty, *index);
-                    self.note_unset_use(base, super::unset_reads::UnsetUse::Member(member));
-                }
+                // A read the place is formed through (a store's target isn't one): whether it
+                // is tested, and its message, before the base's own use is recorded over it.
+                let test = (self.unset_exempt.take_if(|s| *s == e.span).is_none()
+                    && self.unset_read_tested(base, bty, *index))
+                .then(|| self.unset_message(base, bty, *index));
+                self.note_member_use(base, bty, *index);
                 let bp = self.place_expr_with(base, pre);
                 if !self.captured_root(base) {
                     self.target_barrier(&bp, bty);
                 }
                 let fp = self.field_place(&bp, bty, *index);
-                // A read the place is formed through (a store's target isn't one).
-                if self.unset_exempt.take_if(|s| *s == e.span).is_none()
-                    && self.unset_read_tested(base, bty, *index)
-                {
-                    let msg = self.unset_message(base, bty, *index);
+                if let Some(msg) = test {
                     let fty = self.cx.member_ty(bty, *index);
                     self.test_unset(fp.clone(), fty, &msg);
                 }
