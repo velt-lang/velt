@@ -350,6 +350,9 @@ pub(crate) fn optional_defaults(args: &[ast::Expr]) -> Option<Vec<ast::Expr>> {
                             let (Some(ty), Some(d)) = (&p.ty, &p.default) else {
                                 return p.clone();
                             };
+                            // As written: an arrow's default it applies itself has the
+                            // parser's `| undefined` (`resolve::written_type`).
+                            let ty = &crate::resolve::written_type(ty);
                             let inner = format!("{}#in", p.name.name);
                             lets.push(default_let(&p.name, &inner, ty, d, span));
                             let undefined = ast::TypeExpr {
