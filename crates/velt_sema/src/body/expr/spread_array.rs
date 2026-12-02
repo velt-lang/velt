@@ -264,7 +264,7 @@ impl FnCx<'_, '_> {
                     set_place_mode(&mut src, UseMode::Borrow);
                     // Its length is known now: room for exactly it when the first
                     // allocation's spare room (`spread_capacity`) is too small.
-                    let reserve = self.reserve_for(out_l, arr_ty, &src, e.span);
+                    let reserve = self.reserve_for(out_l, arr_ty, (e, &src), e.span);
                     lets.push(reserve);
                     self.push_all(out_l, arr_ty, src, (et, elem), e.span)
                 }
@@ -344,8 +344,11 @@ impl FnCx<'_, '_> {
             .filter(|e| !matches!(e.kind, ast::ExprKind::Spread(_)))
             .count();
         let mut cap = self.mk(H::Lit(hir::Lit::Int(plain as u128)), usize_, span);
-        for src in sources.iter().flatten() {
-            let len = self.intrinsic(Intrinsic::ArrayLen, vec![src.clone()], usize_, span);
+        for (e, src) in elems.iter().zip(sources) {
+            let Some(src) = src else {
+                continue;
+            };
+            let len = self.spread_len(e, src, span);
             let kind = H::Binary {
                 op: BinOp::Add,
                 lhs: Box::new(cap),
@@ -375,16 +378,27 @@ impl FnCx<'_, '_> {
         cap
     }
 
+    /// The length of the source `src` of spread element `e` (`Intrinsic::SpreadLen`), with the
+    /// text Node names a call's source by (`f`, `o.m`: its callee) where `e` spreads a call.
+    fn spread_len(&mut self, e: &ast::Expr, src: &hir::Expr, span: Span) -> hir::Expr {
+        let (usize_, str_) = (self.cx.ty.usize, self.cx.ty.str_);
+        let mut args = vec![src.clone()];
+        if let Some(callee) = spread_callee(e) {
+            args.push(self.mk(H::Lit(hir::Lit::Str(callee)), str_, span));
+        }
+        self.intrinsic(Intrinsic::SpreadLen, args, usize_, span)
+    }
+
     /// `out.reserve(src.length);` (`Intrinsic::ArrayReserve`: one exact reallocation).
     fn reserve_for(
         &mut self,
         out: hir::LocalId,
         arr_ty: TyId,
-        src: &hir::Expr,
+        (e, src): (&ast::Expr, &hir::Expr),
         span: Span,
     ) -> hir::Stmt {
-        let (usize_, unit) = (self.cx.ty.usize, self.cx.ty.unit);
-        let len = self.intrinsic(Intrinsic::ArrayLen, vec![src.clone()], usize_, span);
+        let unit = self.cx.ty.unit;
+        let len = self.spread_len(e, src, span);
         let target = self.mk(H::Local(out, UseMode::BorrowMut), arr_ty, span);
         let call = self.intrinsic(Intrinsic::ArrayReserve, vec![target, len], unit, span);
         hir::Stmt {
@@ -514,5 +528,33 @@ impl FnCx<'_, '_> {
             self.intrinsic(Intrinsic::Share, vec![read], src_elem, span)
         };
         self.coerce(value, elem)
+    }
+}
+
+/// The callee of the call spread element `e` spreads (`...f()`, `...o.m()`), as Node names it in
+/// `f is not a function or its return value is not iterable`: a variable or a member path.
+fn spread_callee(e: &ast::Expr) -> Option<String> {
+    let ast::ExprKind::Spread(inner) = &e.kind else {
+        return None;
+    };
+    let mut inner = inner.as_ref();
+    while let ast::ExprKind::Paren(x) = &inner.kind {
+        inner = x;
+    }
+    let ast::ExprKind::Call { callee, .. } = &inner.kind else {
+        return None;
+    };
+    path_text(callee)
+}
+
+fn path_text(e: &ast::Expr) -> Option<String> {
+    match &e.kind {
+        ast::ExprKind::Ident(id) => Some(id.name.clone()),
+        ast::ExprKind::This => Some("this".to_string()),
+        ast::ExprKind::Paren(x) => path_text(x),
+        ast::ExprKind::Member { object, prop, .. } => {
+            Some(format!("{}.{}", path_text(object)?, prop.name))
+        }
+        _ => None,
     }
 }

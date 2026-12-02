@@ -1,0 +1,21 @@
+// A spread of a function's result that is an unset array field, where the program boxes the
+// array (#4320): it stops with the `TypeError` Node throws there, naming the callee (`get is not
+// a function or its return value is not iterable`). Velt stops with exit code 101 where Node's
+// uncaught error exits with 1.
+function get(x: H): number[] {
+  return x.a;
+}
+function probe(x: H): void {
+  console.log([...get(x)]);
+}
+function dyn(x: any): void {}
+class H {
+  a: number[];
+  constructor() {
+    probe(this);
+    this.a = [1];
+  }
+}
+console.log("start");
+dyn(new H());
+console.log("not reached");

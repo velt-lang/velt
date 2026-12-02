@@ -1,0 +1,23 @@
+// An element read of a value a function returned of an array field that a constructor let escape unset, where the program boxes the
+// array (#4320): the field holds the immortal `undefined` box, and the use stops with the
+// `TypeError` Node throws there, where it exited 139. Velt stops with exit code 101 where
+// Node's uncaught error exits with 1.
+function same(a: number[]): number[] {
+  return a;
+}
+function probe(x: H): void {
+  const r = same(x.a);
+  let i = 3;
+  console.log(r[i]);
+}
+function dyn(x: any): void {}
+class H {
+  a: number[];
+  constructor() {
+    probe(this);
+    this.a = [1];
+  }
+}
+console.log("start");
+dyn(new H());
+console.log("not reached");
