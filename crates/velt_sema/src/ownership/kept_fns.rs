@@ -232,6 +232,12 @@ pub(super) fn any_kept(cx: &mut Ctx, fns: &[DefId]) -> bool {
 /// [`force_roots`], and whose copies may now be shares, [`sharable`]). The others read nothing
 /// the rules change: they are visited again only when what they read changes (a callee's
 /// modes, a parameter forced to be owned), as the fixpoint's work list sees.
+///
+/// A closure that a body escapes in the first run is visited once there, before its creator
+/// (callees first), and a run seeded with these functions does not visit it again unless it is
+/// one of them or something it reads changes. That is sound: the escape changes what the
+/// creator does with the closure, not anything the closure's own body reads, so visiting it
+/// again would give the same answers.
 pub(super) fn ruled(cx: &Ctx, fns: &[DefId]) -> FxHashSet<DefId> {
     (fns.iter().copied())
         .filter(|d| {
