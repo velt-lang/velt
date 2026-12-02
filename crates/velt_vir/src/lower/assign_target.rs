@@ -59,6 +59,7 @@ impl FnLower<'_, '_> {
         if bp.proj.is_empty() {
             return None;
         }
+        self.test_pinned(place, base, &bp);
         let depth = bp.proj.len();
         let object = self.copy_to_temp(Operand::Copy(bp.clone()), Ty::Ptr);
         let counted = self.cx.counted(cty);

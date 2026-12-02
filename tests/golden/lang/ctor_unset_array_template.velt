@@ -1,5 +1,5 @@
-// A template and `String` of an array field whose array a constructor let escape unset (#4298): it reads `undefined`, as in Node,
-// where it exited 139.
+// A template and `String` of an array field whose array a constructor let escape unset (#4298): it
+// reads `undefined`, as in Node, where it exited 139.
 interface Shape {
   area(): number;
 }

@@ -1,5 +1,5 @@
-// Printing a tuple field read through a field of a field (`console.log(w.h.f)`), whose tuple a constructor let escape unset (#4298): it reads `undefined`, as in Node,
-// where it exited 139.
+// Printing a tuple field read through a field of a field (`console.log(w.h.f)`), whose tuple a
+// constructor let escape unset (#4298): it reads `undefined`, as in Node, where it exited 139.
 interface Shape {
   area(): number;
 }

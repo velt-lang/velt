@@ -1,0 +1,37 @@
+// Destructuring with a default (`const { b = 7 } = x.f`) a field whose object a constructor let
+// escape unset (#4298): it stops with a `TypeError`, as Node throws one, where it exited 139. Velt
+// stops with exit code 101 where Node's uncaught error exits with 1; the Node twin is
+// ctor_unset_destructure_default.mjs.
+interface Shape {
+  area(): number;
+}
+class Sq implements Shape {
+  s: number;
+  constructor(s: number) {
+    this.s = s;
+  }
+  area(): number {
+    return this.s;
+  }
+}
+function show(v: any): void {
+  console.log("show", v);
+}
+function getH(h: H): H {
+  return h;
+}
+function probe(x: H, w: { h: H }): void {
+  const { b = 7 } = x.f;
+  console.log(b);
+}
+function dyn(x: any): void {}
+class H {
+  f: { a: Sq; b: number };
+  constructor() {
+    probe(this, { h: this });
+    this.f = { a: new Sq(1), b: 2 };
+  }
+}
+console.log("start");
+dyn(new H());
+console.log("end");

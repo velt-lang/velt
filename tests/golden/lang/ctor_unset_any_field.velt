@@ -1,8 +1,8 @@
-// check: no leaks
-// Fields of type `any` and `unknown` that a constructor lets escape before assigning them
-// (#4285): they read `undefined` as in Node, printed, by `typeof`, compared, in `JSON`, in
-// `Object.keys` and through `deepEqual`, and `??=` assigns them, also for a generic class's field
-// holding `any`. Before, every one of these exited 139. Node's output: the twin is ctor_unset_any_field.mjs.
+// check: no leaks Fields of type `any` and `unknown` that a constructor lets escape before
+// assigning them (#4285): they read `undefined` as in Node, printed, by `typeof`, compared, in
+// `JSON`, in `Object.keys` and through `deepEqual`, and `??=` assigns them, also for a generic
+// class's field holding `any`. Before, every one of these exited 139. Node's output: the twin is
+// ctor_unset_any_field.mjs.
 function probe(a: H): void {
   console.log(a);
   console.log(typeof a.v, a.v === undefined, typeof a.u, a.u === undefined);
