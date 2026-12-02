@@ -1,0 +1,13 @@
+// Module constants holding arrows that call each other need a written type for the first, with a
+// rest parameter as with fixed ones (#3310): `top`'s initializer reads `later`, whose closure
+// calls `top` again. The rest form said "depends on itself" before, as if `top` were a value
+// computed from itself. Written, both run (const_closures_call_each_other.velt).
+const top = (...xs: number[]): number => (xs[0] <= 0 ? 0 : later(xs[0] - 1) + 1);
+const later = (n: number): number => (n <= 0 ? 0 : top(n - 1) + 1);
+
+const first = (x: number): number => (x <= 0 ? 0 : second(x - 1) + 1);
+const second = (n: number): number => (n <= 0 ? 0 : first(n - 1) + 1);
+
+function main() {
+  console.log(top(3), first(3));
+}

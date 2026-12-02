@@ -1,0 +1,38 @@
+// `const` arrows that call each other through the later `const`: a fixed-parameter and a
+// rest-parameter arrow are accepted alike and give Node's results, in a function, at module
+// level (with the first one's type written), and with a `let` (#3310). Each pair holds the other's cell, a cycle that counting does
+// not free until the cycle collector (#3119); `velt check --perf` reports it.
+// Node twin: const_closures_call_each_other.mjs.
+function fixed(): number {
+  const f = (x: number): number => (x <= 0 ? 0 : g(x - 1) + 1);
+  const g = (n: number): number => (n <= 0 ? 0 : f(n - 1) + 1);
+  return f(5);
+}
+
+function rest(): number {
+  const f = (...xs: number[]): number => (xs[0] <= 0 ? 0 : g(xs[0] - 1) + 1);
+  const g = (n: number): number => (n <= 0 ? 0 : f(n - 1) + 1);
+  return f(6);
+}
+
+function spread(): number {
+  const f = (...xs: number[]): number => g(...xs);
+  const g = (...ns: number[]): number => (ns[0] <= 0 ? ns.length : f(ns[0] - 1, ...ns));
+  return f(3);
+}
+
+function withLet(): number {
+  const f = (...xs: number[]): number => (xs[0] <= 0 ? 0 : g(xs[0] - 1) + 1);
+  let g = (n: number): number => (n <= 0 ? 0 : f(n - 1) + 1);
+  const first = f(4);
+  g = (n: number): number => n * 100;
+  return first + f(2);
+}
+
+// At module level the first needs its type written, with either kind of parameters
+// (errors/module_const_closures_call_each_other.velt).
+const top: (...xs: number[]) => number = (...xs: number[]): number =>
+  xs[0] <= 0 ? 0 : later(xs[0] - 1) + 1;
+const later = (n: number): number => (n <= 0 ? 0 : top(n - 1) + 1);
+
+console.log(fixed(), rest(), spread(), withLet(), top(7));

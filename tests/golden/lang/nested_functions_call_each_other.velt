@@ -1,0 +1,26 @@
+// check: no leaks
+// Nested `function` declarations that call each other, with and without a rest parameter and a
+// captured local: they hold no cell of one another, so nothing is left unfreed (#3310; the same
+// pair written as `const` arrows is a cycle, const_closures_call_each_other.velt).
+// Node twin: nested_functions_call_each_other.mjs.
+function run(k: number): number {
+  function f(...xs: number[]): number {
+    return xs[0] <= 0 ? k : g(xs[0] - 1) + 1;
+  }
+  function g(n: number): number {
+    return n <= 0 ? k : f(n - 1) + 1;
+  }
+  return f(5);
+}
+
+function plain(): number {
+  function even(n: number): boolean {
+    return n == 0 ? true : odd(n - 1);
+  }
+  function odd(n: number): boolean {
+    return n == 0 ? false : even(n - 1);
+  }
+  return even(10) && !odd(10) ? 1 : 0;
+}
+
+console.log(run(3), plain());

@@ -914,3 +914,56 @@ function main() {
         .unwrap_or_else(|| panic!("nothing at `parent?`: {found:#?}"));
     assert!(no_fix(d), "{d}");
 }
+
+/// Two `const` arrows that call each other hold each other's cell: a cycle of closures alone,
+/// with no class, which the package wrote and can fix. It is reported once, at a capture, with
+/// or without a rest parameter (#3310); nested `function` declarations make no cycle.
+#[test]
+fn closures_that_call_each_other_through_consts() {
+    let dir = test_dir::TestDir::new();
+    for (f, call) in [("(x: number)", "x"), ("(...xs: number[])", "xs[0]")] {
+        let src = format!(
+            "function run(): number {{
+  const f = {f}: number => ({call} <= 0 ? 0 : g({call} - 1) + 1);
+  const g = (n: number): number => (n <= 0 ? 0 : f(n - 1) + 1);
+  return f(5);
+}}
+
+function main() {{
+  console.log(run());
+}}
+"
+        );
+        let found = findings(dir.path(), &src);
+        assert_eq!(found.len(), 1, "{f}: {found:#?}");
+        let d = &found[0];
+        assert!(
+            message(d).starts_with(
+                "a closure can be part of a reference cycle through this closure's capture of `"
+            ),
+            "{d}"
+        );
+        let notes = d["notes"].to_string();
+        assert!(notes.contains("nested `function` declarations"), "{d}");
+        assert!(
+            !notes.contains("weak C"),
+            "no `weak` advice for closures alone: {d}"
+        );
+        assert!(no_fix(d), "{d}");
+    }
+    let src = "function run(k: number): number {
+  function f(n: number): number {
+    return n <= 0 ? k : g(n - 1) + 1;
+  }
+  function g(n: number): number {
+    return n <= 0 ? k : f(n - 1) + 1;
+  }
+  return f(5);
+}
+
+function main() {
+  console.log(run(3));
+}
+";
+    assert!(findings(dir.path(), src).is_empty());
+}

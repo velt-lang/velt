@@ -132,17 +132,32 @@ fn place(
     deps: bool,
 ) -> Option<Place> {
     let module_of = |file: FileId| modules.iter().find(|m| m.file == file);
+    let in_package = |(f, at): (FileId, u32)| {
+        module_of(f).is_some_and(|m| !m.is_std)
+            && of_span(Span::new(f, at, at)) != Profile::Dependency
+    };
     // A component with no class of the package (a dependency's signals and their reactions, a
     // std server and the closure that closes it) is not the package's to fix, even where one of
     // its closures captures a value of it: with `deps` it goes to the dependency, else nowhere.
-    let own = group.iter().any(|&i| {
-        let decl = items[i].decl.as_ref().and_then(|d| resolve(d, sm));
-        items[i].entry.starts_with("class ")
-            && decl.is_some_and(|(f, at)| {
-                module_of(f).is_some_and(|m| !m.is_std)
-                    && of_span(Span::new(f, at, at)) != Profile::Dependency
+    // A component of closures alone (two `const` arrows that call each other) is the package's
+    // when one of its captures is written there.
+    let class_items = group
+        .iter()
+        .filter(|&&i| items[i].entry.starts_with("class "));
+    let own = if class_items.clone().next().is_some() {
+        class_items.into_iter().any(|&i| {
+            (items[i].decl.as_ref())
+                .and_then(|d| resolve(d, sm))
+                .is_some_and(in_package)
+        })
+    } else {
+        group.iter().any(|&i| {
+            written(&items[i].edges).any(|e| match e {
+                Edge::Capture { closure, .. } => resolve(closure, sm).is_some_and(in_package),
+                Edge::Field { .. } => false,
             })
-    });
+        })
+    };
     let reported = |m: &SourceModule, s: Span| {
         let dep = of_span(s) == Profile::Dependency;
         !m.is_std && if own { deps || !dep } else { deps && dep }
@@ -322,7 +337,15 @@ fn finding(
         }
         None => notes.extend(place.no_fix.as_ref().map(|why| format!("no fix: {why}"))),
     }
-    if place.fix_ty.is_none() {
+    let closures_only = group.iter().all(|&i| !items[i].entry.starts_with("class "));
+    if closures_only {
+        notes.push(
+            "closures that call each other through the `const`s that hold them keep each other \
+             alive; nested `function` declarations call each other without holding one another; \
+             `// velt-allow(perf/cycle-capable): why` acknowledges an intended cycle"
+                .into(),
+        );
+    } else if place.fix_ty.is_none() {
         notes.push(
             "a back reference that should not keep its target alive can be a `weak T | null` \
              field, or a closure can capture a `weak` local (`const self: weak C | null = this`, \
