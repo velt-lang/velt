@@ -85,7 +85,6 @@ fn decided(
 ) -> Option<(Vec<Stmt>, BlockId)> {
     let block = &func.blocks[join.0 as usize];
     let reads = |op: &Operand| matches!(op, Operand::Copy(p) if p == place);
-    let is_local = |op: &Operand, l: Local| matches!(op, Operand::Copy(p) if p.proj.is_empty() && p.local == l);
     let (prefix, target) = match &block.term {
         Terminator::Switch {
             value,
@@ -104,7 +103,7 @@ fn decided(
                 return None;
             };
             let once = usage.is_register(c.local) && usage.get(c.local).reads == 1;
-            if !c.proj.is_empty() || !is_local(cond, c.local) || !once {
+            if !c.proj.is_empty() || !copies_local(cond, c.local) || !once {
                 return None;
             }
             let k = match (l, r) {
@@ -126,6 +125,11 @@ fn decided(
     };
     let still = prefix.iter().all(|s| keeps(usage, place, s));
     (still && prefix.len() <= MAX_COPIED).then(|| (prefix.to_vec(), target))
+}
+
+/// Whether `op` is a copy of the whole local `l`.
+fn copies_local(op: &Operand, l: Local) -> bool {
+    matches!(op, Operand::Copy(p) if p.proj.is_empty() && p.local == l)
 }
 
 /// Whether statement `s` leaves `place` as it was.

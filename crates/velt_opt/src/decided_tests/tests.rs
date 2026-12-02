@@ -59,6 +59,7 @@ fn program(with: With) -> (Program, [BlockId; 5]) {
         unreachable!()
     };
     fb.assign(entry, t, Rvalue::Use(int(0, Ty::I64)));
+    fb.assign(entry, x, Rvalue::Use(int(0, Ty::I64)));
     if with == With::TakenLocal {
         fb.assign(entry, a, Rvalue::AddrOf(Place::local(x)));
     }
@@ -194,5 +195,6 @@ fn a_case_or_join_that_may_change_the_tag_is_left() {
         let before = format!("{:?}", f.blocks[ca.0 as usize]);
         run(f);
         assert_eq!(format!("{:?}", f.blocks[ca.0 as usize]), before, "{with:?}");
+        assert_valid(&p);
     }
 }
