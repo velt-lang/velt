@@ -1023,7 +1023,6 @@ these rules; the runtime keeps the functions below.
 |---|---|---|
 | `velt_rt_str_byte_slice` | `(const VeltStr* s, u64 start, u64 end, u64 units, VeltStr* out)` | **[non-additive, #2816]** bytes `start..end` of the WTF-8 (velt/encoding `utf8Substring`, `trim`, `split`, and `slice` / `substring` / `charAt` / `at`, whose positions std translates); `units` is the piece's UTF-16 length, or `u64::MAX` when the caller doesn't know it (the runtime counts); the caller checks `start <= end <= len` and code point boundaries (`slice` itself is std's, the runtime's JS slice is gone) |
 | `velt_rt_str_join` | `(const VeltStrArray* parts, const VeltStr* sep, VeltStr* out)` | `parts.join(sep)`: sums the pieces' lengths and unit counts, then writes the result once (inline, or a heap buffer of exactly its size) |
-| `velt_rt_str_from_char_code` | `(i64 code, VeltStr* out)` | JS `ToUint16(code)`; a surrogate gives a lone surrogate, as JS. std makes the string of an ASCII unit itself (inline, no call) and calls this for the others |
 
 ### 12.3 JSON pull reader (`JSON.parse<T>`)
 

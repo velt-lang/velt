@@ -559,6 +559,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 if t.time("numrep", || numrep::run(&env, func)) {
                     numrep_cleanup(aggs, func, t);
                 }
+                t.time("numrep", || numrep::step_counter::run(func));
                 t.time("divisions", || divisions::run(func));
                 t.time("dead_fills", || dead_fills::run(aggs, allocator, func));
                 if t.time("dropped_zeros", || dropped_zeros::run(&runtime, func)) {

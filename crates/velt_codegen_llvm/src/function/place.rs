@@ -15,9 +15,22 @@ impl Emitter<'_> {
         let Some(decl) = self.function.locals.get(index) else {
             bail!("unknown local _{index}")
         };
-        let mut loc = match decl.ty {
-            Ty::Unit => Loc::Unit,
-            ty => Loc::Mem {
+        let slot = self.slots.of.get(index).copied().flatten();
+        let mut loc = match (decl.ty, slot) {
+            (Ty::Unit, _) => Loc::Unit,
+            (ty, Some((s, lane))) => {
+                // A lane of a vector slot (`lanes`): its own bytes of the slot's alloca.
+                let size = ty.scalar_size().unwrap_or(8);
+                Loc::Mem {
+                    base: super::numbered("%s", u64::from(s)),
+                    offset: u64::from(lane * size),
+                    base_align: size,
+                    ty,
+                    root: Some(p.local.0),
+                    tbaa: None,
+                }
+            }
+            (ty, None) => Loc::Mem {
                 base: super::numbered("%l", index as u64),
                 offset: 0,
                 base_align: size_align(self.program, ty)?.1,
