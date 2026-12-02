@@ -2,7 +2,7 @@
 //! code-unit positions on non-ASCII text checked by hand against node's results.
 
 use super::js_table as js;
-use crate::str::{velt_rt_str_drop, VeltStr};
+use crate::str::{str_drop, VeltStr};
 use crate::str_ops::slice::*;
 use std::mem::MaybeUninit;
 
@@ -11,7 +11,7 @@ fn lit(s: &'static str) -> VeltStr {
     VeltStr::from_static(s.as_bytes())
 }
 
-/// An owned heap string, freed with `velt_rt_str_drop` when it goes out of scope.
+/// An owned heap string, freed with `str_drop` when it goes out of scope.
 struct Heap(VeltStr);
 
 impl std::ops::Deref for Heap {
@@ -23,7 +23,7 @@ impl std::ops::Deref for Heap {
 
 impl Drop for Heap {
     fn drop(&mut self) {
-        unsafe { velt_rt_str_drop(&mut self.0) };
+        unsafe { str_drop(&mut self.0) };
     }
 }
 
@@ -67,7 +67,7 @@ fn code_unit_positions() {
         unsafe { byte_slice(&*h, 1, 5, units, t.as_mut_ptr()) };
         let mut t = unsafe { t.assume_init() };
         assert_eq!((unsafe { t.as_bytes() }, t.units()), ("éll".as_bytes(), 3));
-        unsafe { velt_rt_str_drop(&mut t) };
+        unsafe { str_drop(&mut t) };
     }
 }
 
@@ -86,7 +86,7 @@ fn half_pair_paths_match_js() {
     unsafe { crate::str::velt_rt_str_concat(&hi, &lo, glued.as_mut_ptr()) };
     let mut glued = unsafe { glued.assume_init() };
     assert_eq!(unsafe { glued.as_bytes() }, "😀".as_bytes());
-    unsafe { velt_rt_str_drop(&mut glued) };
+    unsafe { str_drop(&mut glued) };
 }
 
 #[test]
@@ -106,6 +106,6 @@ fn static_inputs_give_borrowed_results() {
     drop(h);
     unsafe {
         assert_eq!(t.as_bytes(), b"hello");
-        velt_rt_str_drop(&mut t);
+        str_drop(&mut t);
     }
 }

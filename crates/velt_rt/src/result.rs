@@ -265,7 +265,7 @@ mod tests {
         assert_eq!(code_name(r.err.code), "ENOENT");
         assert!(!r.err.message.is_static());
         let mut m = r.err.message;
-        unsafe { crate::str::velt_rt_str_drop(&mut m) };
+        unsafe { crate::str::str_drop(&mut m) };
         let ok: IoResult<u8> = IoResult::from_io(Ok(7u8), |v| v + 1);
         assert_eq!((ok.err.code, unsafe { ok.value.assume_init() }), (0, 8));
     }

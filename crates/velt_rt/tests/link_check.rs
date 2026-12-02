@@ -21,7 +21,6 @@ void velt_rt_write_byte(uint32_t, uint8_t);
 void velt_rt_flush(void);
 void velt_rt_str_concat(const VeltStr*, const VeltStr*, VeltStr*);
 void velt_rt_str_append(VeltStr*, const VeltStr*);
-void velt_rt_str_drop(VeltStr*);
 int32_t velt_rt_str_cmp(const VeltStr*, const VeltStr*);
 void* velt_rt_alloc(uint64_t, uint64_t);
 void velt_rt_free(void*, uint64_t, uint64_t);
@@ -50,7 +49,6 @@ int32_t velt_main(void) {
     velt_rt_str_concat(&a, &b, &c);
     velt_rt_str_append(&c, &b);
     velt_rt_write_str(1, &c); velt_rt_write_byte(1, '\n');
-    velt_rt_str_drop(&c);
     write_i64(1, -42); velt_rt_write_byte(1, ' ');
     write_u64(1, 18446744073709551615ull); velt_rt_write_byte(1, ' ');
     velt_rt_write_str(1, &f);
@@ -283,7 +281,6 @@ int32_t velt_main(void) {
     velt_rt_strbuf_push_byte(&b, '}');
     velt_rt_strbuf_finish(&b, &s);
     velt_rt_write_str(1, &s); velt_rt_write_byte(1, '\n');
-    velt_rt_str_drop(&s);
     return 0;
 }
 "#;

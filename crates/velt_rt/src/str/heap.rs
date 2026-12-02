@@ -241,7 +241,7 @@ pub(super) unsafe fn release(data: *mut u8, cap: usize, header: bool) {
 }
 
 /// Free a non-ASCII buffer and its breadcrumb table: out of line, so dropping a string (inlined
-/// into `velt_rt_str_drop` and generated code's drops) keeps a short register-light fast path.
+/// into `str_drop` and generated code's drops) keeps a short register-light fast path.
 ///
 /// # Safety
 /// As for [`release`], for the last reference to a buffer with a header.

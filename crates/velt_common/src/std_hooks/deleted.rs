@@ -31,6 +31,10 @@ pub const DELETED: &[&str] = &[
     "velt_rt_bytes_to_str",
     // #2196: a string's well-formedness (std/lang/string/well_formed.velt), which only std called.
     "velt_rt_str_is_well_formed",
+    // #2196 track K S4: a string's copy and drop (the `str_clone` and `str_drop` hooks,
+    // std/lang/hooks/str_core.velt).
+    "velt_rt_str_clone",
+    "velt_rt_str_drop",
     // #2196: a string's `==` and its hash as a key (the `str_equals` and `str_hash` hooks,
     // std/lang/hooks/str_key.velt).
     "velt_rt_str_eq",

@@ -31,18 +31,13 @@ import {
   rawFree,
   strByteAt,
 } from "velt/lang/intrinsics";
+import { HEADER, REMEMBERED } from "velt/lang/string/prefix";
 
 /** Units between two breadcrumbs, and the longest string a scan alone translates. */
 export const STRIDE: usize = 64;
 
 /** An entry's top bit: its unit is the low half of the 4-byte sequence at its offset. */
 export const LOW_HALF: u32 = 0x80000000;
-
-/** Bytes before a non-ASCII buffer's text: `crumbs`, `lone` and `count`. */
-const HEADER: usize = 24;
-
-/** The `crumbs` field of a buffer whose slices' positions a thread remembers. */
-const REMEMBERED: usize = 1;
 
 /** Bytes of each header field (an address or a count) on every target: a `usize` is 64-bit on
  * wasm32 too, and the runtime's fields are 8 bytes there as well. */
@@ -62,6 +57,23 @@ function tableOf(v: usize): usize {
 export function tableLen(t: usize): usize {
   // SAFETY: `t` is a live table; `len` is its first word.
   return unsafe { addressAtomicLoad<usize>(t, "acquire") };
+}
+
+/**
+ * Frees the tables of the `crumbs` field value `v` (`0`, `REMEMBERED` or a table, which keeps the
+ * one it replaced as `prev`): the last release of the buffer, when nothing reads them any more.
+ */
+export function freeTables(v: usize): void {
+  let t = tableOf(v);
+  while (t != 0) {
+    // SAFETY: `t` is a table no thread reads any more; `prev` is its third word.
+    const prev = tableOf(unsafe { addressLoad<usize>(t + 2 * WORD) });
+    // SAFETY: `t` came from `allocTable`'s `rawAlloc` of this size, and is freed once.
+    unsafe {
+      rawFree(t, 3 * WORD + 4 * tableCap(t));
+    }
+    t = prev;
+  }
 }
 
 /** The entries table `t` has room for. */

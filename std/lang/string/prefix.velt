@@ -1,0 +1,23 @@
+// velt/lang/string (internal): the prefix before the first byte of a string's heap buffer, as
+// docs/internals/contracts/rt_abi.md "Strings" and std-layout.md §12 lay it out (#2196 track K,
+// S4): an ASCII buffer is `[count][cap bytes]`, a non-ASCII one `[crumbs][lone][count][cap
+// bytes]`, each field 8 bytes on every target. std's one copy of these offsets; velt_rt's
+// `str/heap.rs` keeps its own for the code that still allocates there, until the string core's
+// last step deletes it.
+
+/** Bytes before the text of an ASCII buffer: the count. */
+export const COUNT: usize = 8;
+/** Bytes before the text of a non-ASCII buffer: the breadcrumb table, the lone count, the count. */
+export const HEADER: usize = 24;
+/** Bytes from the `lone` field to the text. */
+export const LONE: usize = 16;
+/**
+ * The `crumbs` field of a buffer that has no breadcrumb table but whose slices' positions a
+ * thread remembers (positions.velt): freeing or moving the buffer bumps the epoch, as a table does.
+ */
+export const REMEMBERED: usize = 1;
+
+/** Bytes before the text of a buffer, with a header (not ASCII) or without. */
+export function prefixOf(header: bool): usize {
+  return header ? HEADER : COUNT;
+}

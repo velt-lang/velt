@@ -61,7 +61,7 @@ impl VeltStrArray {
             crate::str::stats::block_free();
             let mut v = Vec::from_raw_parts(self.ptr, self.len as usize, self.cap as usize);
             for s in v.iter_mut() {
-                crate::str::velt_rt_str_drop(s);
+                crate::str::str_drop(s);
             }
         }
         *self = VeltStrArray {
