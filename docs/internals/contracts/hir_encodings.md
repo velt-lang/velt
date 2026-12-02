@@ -838,7 +838,9 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   hold nothing when read, because a constructor lets `this` escape its straight-line code (a
   closure made there, a method called on it, `this` handed on) before assigning them, or is a
   base constructor that does so while a subclass's own fields are unassigned. Only fields of a
-  class instance, `Map`, function or type parameter; each subclass's entry is listed too.
+  class instance, `Map`, function, interface value whose data pointer is never 0 once set (an
+  interface, `object` or `Function`, not `any` or `unknown`; #4273) or type parameter; each
+  subclass's entry is listed too.
   Lowering tests the slot (its first word is zero, as `Intrinsic::FieldUnset` does) at every
   read of such a field, each place formed through it and each destructuring of it, but not at
   a store to it, and stops with the `TypeError` JavaScript throws there; a type parameter's
