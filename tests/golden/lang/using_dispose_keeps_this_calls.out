@@ -1,0 +1,27 @@
+dispose 0
+dispose 1
+sub enroll 1
+kept 2
+took 1
+took 0
+kept 0
+R dispose 0
+R dispose 1
+R dispose 2
+ekept 3
+F dispose 0
+F dispose 1
+fkept 2
+S dispose 0
+loud 0
+S dispose 1
+loud 1
+items 2
+C dispose 1
+C dispose 2
+closures 2 30
+N dispose 0
+N dispose 1
+N dispose 2
+pool2 3
+end

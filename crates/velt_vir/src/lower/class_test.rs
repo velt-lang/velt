@@ -117,7 +117,9 @@ impl Cx<'_> {
         for i in 0..self.hir.defs.len() {
             let id = DefId(i as u32);
             if let hir::Def::Adt(a) = self.hir.def(id) {
-                if a.kind == AdtKind::Class {
+                // A `declare c type` is never an object with a class header: no id, so the ids
+                // don't depend on which C bindings std has loaded (#4125).
+                if a.kind == AdtKind::Class && !a.c_type {
                     let base = a.base.and_then(|b| match self.raw_kind(b) {
                         TyKind::Adt(bd, _) => Some(*bd),
                         _ => None,

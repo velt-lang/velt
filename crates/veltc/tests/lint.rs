@@ -442,3 +442,33 @@ function main() {
     assert_eq!(err.matches("is checked in a loop").count(), 2, "{err}");
     assert!(err.contains("= note: perf(cpu-check-in-loop)"), "{err}");
 }
+
+/// `then`, `catch` and `finally` of a promise held as `any`, and `then` read off an `any` value,
+/// call hooks of std/lang/hooks/any_promise, which the check loads on demand. The lint's
+/// analysis is given no load callback, so it adds no such module: it leaves those hooks out
+/// (#4218: `ICE: the prelude without ...anyPromiseCall`).
+#[test]
+fn perf_of_a_promise_held_as_any() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    package(dir, "");
+    write(
+        dir,
+        "src/main.velt",
+        "async function later(n: number): Promise<number> {
+  return n;
+}
+
+async function main(): Promise<void> {
+  const p: any = later(1);
+  const two = await p.then((v: any) => v + 1);
+  const c = await p.catch((e: any) => 0).finally(() => {});
+  const o: any = { then: 1 };
+  console.log(two, c, o.then);
+}
+",
+    );
+    let o = velt(dir, &["check", "--perf"]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(!stderr(&o).contains("ICE"), "{}", stderr(&o));
+}

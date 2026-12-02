@@ -304,6 +304,7 @@ impl PB {
             unset_fields: Default::default(),
             freezable: Default::default(),
             changes_held: Default::default(),
+            weak_crossed: Default::default(),
             glue_bodies: Default::default(),
             null_proto_records: false,
             fn_shapes: Default::default(),

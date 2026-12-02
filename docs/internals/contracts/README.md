@@ -47,7 +47,9 @@ A `velt_common::Diagnostic` may carry a lint `code` (`Option<Box<str>>`: `perf/n
 (docs/internals/design/lint-profiles.md). A `Fix` is a `title`, `edits: Vec<(Span,
 String)>` (replacements, possibly in several files, applied together or not at all) and an
 `applicability`: `Safe` (the program behaves the same; `velt check --fix` and editors' "fix all"
-apply it) or `Review` (it may change what the program does; `--fix=review`). `render` does not
+apply it), `Review` (it may change what the program does; `--fix=review`) or `Manual` (right
+only under a condition the compiler cannot prove; shown, never applied by a `--fix` mode, and not
+preferred in editors). `render` does not
 print them; a lint adds its code as the last note (`perf(number-double)`).
 
 ## Program loader
