@@ -98,7 +98,9 @@ fn dev(dir: &Path, env: &[(&str, &str)], until: Option<&'static str>) -> (String
         for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
             said.push_str(&line);
             said.push('\n');
-            kept.lock().unwrap_or_else(|e| e.into_inner()).clone_from(&said);
+            kept.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone_from(&said);
             counted |= line.starts_with("rc stats:");
             seen |= until.is_some_and(|u| line.contains(u));
             if counted && seen {
