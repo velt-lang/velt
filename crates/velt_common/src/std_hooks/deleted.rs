@@ -212,6 +212,9 @@ pub const DELETED: &[&str] = &[
     // (std/lang/string/case_wide.velt over generated tables).
     "velt_rt_str_to_upper",
     "velt_rt_str_to_lower",
+    // #2196 track K S5a: the string of one UTF-16 code unit, always inline
+    // (std/lang/string/unit_string.velt), which only std called.
+    "velt_rt_str_from_char_code",
     // #2196: a WebAssembly build's environment variables and working directory, std's
     // (std/process/env_wasi.velt and cwd_wasi.velt over wasi-libc, env_js.velt over the JS host's
     // `velt:env` and cwd_js.velt), and `process.memoryUsage()`'s figures, the linear memory's
@@ -224,4 +227,9 @@ pub const DELETED: &[&str] = &[
     "velt_rt_process_chdir",
     "velt_rt_memory_rss",
     "velt_rt_memory_heap",
+    // #2196: a `Mutex`'s waiting (std/lang/hooks/mutex_slow.velt), and the lock word's
+    // initialization, which lowering does.
+    "velt_rt_mutex_init",
+    "velt_rt_mutex_lock_slow",
+    "velt_rt_mutex_unlock_slow",
 ];

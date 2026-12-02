@@ -1,0 +1,382 @@
+// velt/lang/hooks (internal): read mode, the runtime's read_mode.rs in Velt: what lets
+// `RwLock.read` callbacks run on many threads at once without copying or counting anything
+// (docs/internals/contracts/rt_abi_async.md "Read mode").
+//
+// A thread is in read mode while it runs a `read` callback (`rwRead` to `rwReadUnlock`, nested
+// ones counted in its record's `R_DEPTH`, rw_reader.velt). A `with` or `write` there stops the
+// program (`refuseInRead`). The *lock-set* types are the counted types a value inside an `RwLock`
+// can reach; a compiled function that counts or writes their objects asks `lkMode` once whether
+// its thread is in read mode, and counts by these rules (velt_vir `rc.rs`). Their counts are
+// plain words, written by one thread at a time:
+// - while readers run, no writer does, and a reader changes the count of no object it did not make
+//   itself: a store object (one without `LOCAL`) is borrowed, never counted;
+// - an object a reader makes is `LOCAL`: only this thread reaches it, and it is counted as usual.
+//   One that leaves the callback loses the bit (`lkLeave`);
+// - a reader that writes a store object, through any reference, stops the program (`lkWrite`).
+//
+// The lists read mode keeps per thread (objects waiting to be freed, objects leaving at the end
+// of the reads, and the set of objects stores kept) are in the thread's record from `R_MODE` on:
+// arrays that grow, emptied when the outermost read ends. Their memory is the C library's, as the
+// record's is: it lives as long as the thread, outside the debug build's block counts.
+
+import { addressLoad, addressStore, noInline, stateDrop } from "velt/lang/intrinsics";
+import * as h from "./rw_reader";
+import * as m from "./mem_raw";
+import { LEAVING, M_KEPT, M_LEAVING, M_WAITING, WAITING } from "./rw_self";
+
+/** Set in the count word of a lock-set object made in read mode. */
+export const LOCAL: u64 = 4611686018427387904;
+/** Set, with `LOCAL`, in the count word of an object a reader made and stored outside every read. */
+export const STORED: u64 = 2305843009213693952;
+
+// The record's lists (`M_WAITING`, `M_LEAVING`, `M_KEPT`, with their entries' sizes) are where
+// rw_self.velt says, which frees them when the thread ends; then these.
+
+/** Transfers under way into the parts of an object the readers still reference. */
+const M_KEPT_UNDER: usize = h.R_MODE + 72;
+/** `lkLeaveTo`'s levels, with bit 0 flipped: 0 (a new record's) means 1. */
+const M_LEAVE_TO: usize = h.R_MODE + 80;
+
+/** The count word at `p`: a counted object's, alive, written only by this thread now. */
+function ld64(p: usize): u64 {
+  // SAFETY: as above.
+  return unsafe { addressLoad<u64>(p) };
+}
+
+function st64(p: usize, v: u64): void {
+  // SAFETY: as `ld64`.
+  unsafe {
+    addressStore<u64>(p, v);
+  }
+}
+
+/** 1 when this thread is in read mode, else 0 (`velt_rt_lk_mode`). */
+export function lkMode(): u8 {
+  return inRead(h.reader()) ? 1 : 0;
+}
+
+function inRead(r: usize): bool {
+  return m.ld32(r + h.R_DEPTH) !== 0;
+}
+
+function waits(r: usize): void {
+  m.st32(r + h.R_DEPTH, m.ld32(r + h.R_DEPTH) | h.FREES_WAIT);
+}
+
+/** Appends `n` bytes to the list at `r + list` (grown as needed): the new entry's address. */
+function append(r: usize, list: usize, n: usize): usize {
+  const len = m.ld(r + list + 8);
+  const cap = m.ld(r + list + 16);
+  if (len === cap) {
+    const to = cap === 0 ? 8 : cap * 2;
+    const a = m.lastingZeroed(to * n);
+    const old = m.ld(r + list);
+    if (old !== 0) {
+      m.copy(a, old, len * n);
+      m.lastingRelease(old);
+    }
+    m.st(r + list, a);
+    m.st(r + list + 16, to);
+  }
+  m.st(r + list + 8, len + 1);
+  return m.ld(r + list) + len * n;
+}
+
+/** Takes the last entry off the list at `r + list` into `out` (`n` bytes); false when empty. */
+function takeLast(r: usize, list: usize, n: usize, out: usize): bool {
+  const len = m.ld(r + list + 8);
+  if (len === 0) {
+    return false;
+  }
+  m.st(r + list + 8, len - 1);
+  m.copy(out, m.ld(r + list) + (len - 1) * n, n);
+  return true;
+}
+
+/**
+ * Releases the object `p` (count 1) with its drop glue `drop`, which takes a pointer to the
+ * reference: a scratch word of the record `r` of this thread, one per depth, as the glue may drop
+ * other such objects in turn (their `freeAfterReads`) while it still reads its own. Deeper than
+ * the record's words, a word of its own.
+ */
+function dropWith(r: usize, p: usize, drop: usize): void {
+  const depth = m.ld(r + h.R_DROPS);
+  const own = depth >= h.R_SCRATCH_WORDS;
+  const slot = own ? m.alloc(8) : r + h.R_SCRATCH + depth * 8;
+  m.st(r + h.R_DROPS, depth + 1);
+  m.st(slot, p);
+  // SAFETY: `drop` is the drop glue of `p`'s type, which takes the reference in the slot.
+  unsafe {
+    stateDrop(drop, slot);
+  }
+  m.st(r + h.R_DROPS, depth);
+  if (own) {
+    m.release(slot, 8);
+  }
+}
+
+/**
+ * The last reference to the lock-set object `p` goes (`velt_rt_free_after_reads`): freed with
+ * `drop` now, or, in read mode, once this thread's outermost read ends.
+ */
+export function freeAfterReads(p: usize, drop: usize): void {
+  const r = h.reader();
+  if (!inRead(r)) {
+    dropWith(r, p, drop);
+    return;
+  }
+  const e = append(r, M_WAITING, WAITING);
+  m.st(e, p);
+  m.st(e + 8, drop);
+  waits(r);
+}
+
+/**
+ * The outermost read of the thread of record `r` ended (rw_read.velt): what a nested read stored
+ * outside every read is no longer the reader's own, and what waited is freed.
+ */
+export function freeWaiting(r: usize): void {
+  clearKept(r);
+  const e = m.alloc(LEAVING);
+  while (takeLast(r, M_LEAVING, LEAVING, e)) {
+    // `lkLeave` took it with one more reference, its count word and its drop glue.
+    const c = m.ld(e);
+    st64(c, ld64(c) & ~(LOCAL | STORED));
+    dropWith(r, m.ld(e + 8), m.ld(e + 16));
+  }
+  while (takeLast(r, M_WAITING, WAITING, e)) {
+    dropWith(r, m.ld(e), m.ld(e + 8));
+  }
+  m.release(e, LEAVING);
+}
+
+/** This thread ends, out of every read (rw_self.velt `releaseThread`). */
+export { releaseThread } from "./rw_self";
+
+/** A `with` or `write` (`method`) is about to lock: in read mode it stops the program. */
+export function refuseInRead(method: string): void {
+  if (inRead(h.reader())) {
+    h.stop(
+      `\`${method}\` cannot run inside a \`read\` callback, nor what locks (a promise's resolver, clearing a timer): the callback shares the \`RwLock\`'s value with other readers without counting it, which \`${method}\` could not tell from what it changes (return what you need from \`read\` and lock, resolve or clear after it)`,
+    );
+  }
+}
+
+/** About to write the lock-set object whose count word is at `p` (`velt_rt_lk_write`). */
+export function lkWrite(p: usize): void {
+  const r = h.reader();
+  if (!inRead(r)) {
+    return;
+  }
+  const c = ld64(p);
+  if ((c & STORED) !== 0) {
+    h.stop(
+      "cannot change an object a `read` callback made after storing it outside the callback: it is the caller's from then on, as the same object (store it once it is complete, or change it through the caller's container after `read`)",
+    );
+  }
+  if ((c & LOCAL) === 0) {
+    h.stop(
+      "cannot modify a value an `RwLock` holds inside its `read` callback (other readers read it at the same time): change it in `write`",
+    );
+  }
+}
+
+function leaveTo(r: usize): u64 {
+  return (m.ld(r + M_LEAVE_TO) as u64) ^ 1;
+}
+
+/**
+ * The reader's own lock-set object `obj`, whose count word is at `p` (`LOCAL` set), is
+ * transferred out of a `read` callback (`velt_rt_lk_leave`): the bit goes once it reaches code
+ * outside read mode; one a nested callback stores outside every read keeps it until this thread's
+ * outermost read ends, with one more reference, which `drop` releases then. `keeps`: std's
+ * transfer map's answer for the transfer under way (1: it keeps what the caller holds).
+ */
+export function lkLeave(p: usize, obj: usize, drop: usize, keeps: u8): void {
+  const r = h.reader();
+  const d = h.depth(r) as u64;
+  if (d > leaveTo(r) || leaving(r, p)) {
+    return;
+  }
+  const c = ld64(p);
+  const unique = (c & (STORED - 1)) === 1 && m.ld32(r + M_KEPT_UNDER) === 0;
+  if (unique || (d <= 1 && keeps !== 1)) {
+    st64(p, c & ~LOCAL);
+    return;
+  }
+  leaveAfterReads(r, p, obj, drop);
+}
+
+/** A transfer keeping what the caller holds moves the reader's own object at `p` (`velt_rt_lk_keep_made`). */
+export function lkKeepMade(p: usize): void {
+  const r = h.reader();
+  if ((h.depth(r) as u64) > leaveTo(r) && !leaving(r, p)) {
+    st64(p, 1);
+  }
+}
+
+/** A value transferred out of a `read` callback holds the reader's own object `obj` (`velt_rt_lk_share_made`). */
+export function lkShareMade(p: usize, obj: usize, drop: usize): void {
+  const r = h.reader();
+  if ((h.depth(r) as u64) > leaveTo(r) || leaving(r, p)) {
+    return;
+  }
+  st64(p, ld64(p) | STORED);
+  leaveAfterReads(r, p, obj, drop);
+}
+
+/** Did a nested read's store leave the object at `p` the reader's own until the reads end? */
+function leaving(r: usize, p: usize): bool {
+  if ((m.ld32(r + h.R_DEPTH) & h.FREES_WAIT) === 0) {
+    return false;
+  }
+  const a = m.ld(r + M_LEAVING);
+  const n = m.ld(r + M_LEAVING + 8);
+  for (let i: usize = 0; i < n; i++) {
+    if (m.ld(a + i * LEAVING) === p) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function leaveAfterReads(r: usize, p: usize, obj: usize, drop: usize): void {
+  st64(p, ld64(p) + 1);
+  const e = append(r, M_LEAVING, LEAVING);
+  m.st(e, p);
+  m.st(e + 8, obj);
+  m.st(e + 16, drop);
+  waits(r);
+}
+
+/** 1 when a store in these reads kept the object `obj` as itself, else 0 (`velt_rt_lk_kept_before`). */
+export function lkKeptBefore(obj: usize): u8 {
+  return keptHas(h.reader(), obj) ? 1 : 0;
+}
+
+/** A store keeps `obj` as itself: 1 when one in these reads kept it already, else 0 (recorded). */
+export function lkKeptAgain(obj: usize): u8 {
+  const r = h.reader();
+  if (keptHas(r, obj)) {
+    return 1;
+  }
+  keptAdd(r, obj);
+  waits(r);
+  return 0;
+}
+
+// The objects stores kept (`M_KEPT`): a set, as the runtime's was, so a callback keeping n objects
+// costs O(n). A table of addresses open-addressed by linear probing (0: an empty entry, as no
+// object is at 0), its entries, its size: a power of two at least twice the entries. Emptied, not
+// freed, when the outermost read ends.
+
+/** The table entry `obj` probes from in a table of `size` entries. */
+export function keptHash(obj: usize, size: usize): usize {
+  return ((((obj as u64) * 0x9E3779B97F4A7C15) >> 32) as usize) & (size - 1);
+}
+
+function keptHas(r: usize, obj: usize): bool {
+  const size = m.ld(r + M_KEPT + 16);
+  if (size === 0) {
+    return false;
+  }
+  const a = m.ld(r + M_KEPT);
+  let i = keptHash(obj, size);
+  while (true) {
+    const v = m.ld(a + i * 8);
+    if (v === obj) {
+      return true;
+    }
+    if (v === 0) {
+      return false;
+    }
+    i = (i + 1) & (size - 1);
+  }
+}
+
+function keptAdd(r: usize, obj: usize): void {
+  const n = m.ld(r + M_KEPT + 8);
+  if ((n + 1) * 2 > m.ld(r + M_KEPT + 16)) {
+    keptGrow(r);
+  }
+  keptPut(m.ld(r + M_KEPT), m.ld(r + M_KEPT + 16), obj);
+  m.st(r + M_KEPT + 8, n + 1);
+}
+
+/** Puts `obj` (not in it) into the table at `a` of `size` entries, which has an empty one. */
+function keptPut(a: usize, size: usize, obj: usize): void {
+  let i = keptHash(obj, size);
+  while (m.ld(a + i * 8) !== 0) {
+    i = (i + 1) & (size - 1);
+  }
+  m.st(a + i * 8, obj);
+}
+
+/** Doubles the table (16 entries at first), moving its entries. */
+@noInline
+function keptGrow(r: usize): void {
+  const old = m.ld(r + M_KEPT);
+  const size = m.ld(r + M_KEPT + 16);
+  const to = size === 0 ? 16 : size * 2;
+  const a = m.lastingZeroed(to * 8);
+  for (let i: usize = 0; i < size; i++) {
+    const v = m.ld(old + i * 8);
+    if (v !== 0) {
+      keptPut(a, to, v);
+    }
+  }
+  if (old !== 0) {
+    m.lastingRelease(old);
+  }
+  m.st(r + M_KEPT, a);
+  m.st(r + M_KEPT + 16, to);
+}
+
+/**
+ * Empties the kept set when the outermost read ends. A table far larger than what these reads
+ * kept (one read kept many) goes, so a later read's clear costs what that read kept; the next
+ * `keptAdd` makes a small one.
+ */
+function clearKept(r: usize): void {
+  const n = m.ld(r + M_KEPT + 8);
+  if (n === 0) {
+    return;
+  }
+  const a = m.ld(r + M_KEPT);
+  const size = m.ld(r + M_KEPT + 16);
+  m.st(r + M_KEPT + 8, 0);
+  if (size > 64 && n * 8 < size) {
+    m.lastingRelease(a);
+    m.st(r + M_KEPT, 0);
+    m.st(r + M_KEPT + 16, 0);
+    return;
+  }
+  for (let i: usize = 0; i < size; i++) {
+    m.st(a + i * 8, 0);
+  }
+}
+
+/** The entries of this thread's kept set's table (0 before a store keeps one), for tests. */
+export function keptSize(): usize {
+  const r = h.current();
+  return r === 0 ? 0 : m.ld(r + M_KEPT + 16);
+}
+
+/** A transfer goes into (`enter` 1) or comes out of the parts of an object the readers still reference. */
+export function xferKeepShared(enter: u8): void {
+  const r = h.reader();
+  const k = m.ld32(r + M_KEPT_UNDER);
+  if (enter === 1) {
+    m.st32(r + M_KEPT_UNDER, k + 1);
+  } else if (k > 0) {
+    m.st32(r + M_KEPT_UNDER, k - 1);
+  }
+}
+
+/** The transfers that follow move into a frame `levels` callbacks out; returns the number replaced. */
+export function lkLeaveTo(levels: u64): u64 {
+  const r = h.reader();
+  const was = leaveTo(r);
+  m.st(r + M_LEAVE_TO, (levels ^ 1) as usize);
+  return was;
+}

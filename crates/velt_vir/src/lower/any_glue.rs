@@ -82,7 +82,8 @@ impl FnLower<'_, '_> {
         for i in 0..self.cx.hir.defs.len() {
             let s = DefId(i as u32);
             if let hir::Def::Adt(a) = self.cx.hir.def(s) {
-                if a.kind == hir::AdtKind::Class && s != d {
+                // A `declare c type` has no class id and no subclasses (#4125).
+                if a.kind == hir::AdtKind::Class && !a.c_type && s != d {
                     let (id, _) = self.cx.class_range(s);
                     if id > lo && id <= hi {
                         subs.push((id, s, a.generics));
@@ -376,6 +377,11 @@ impl FnLower<'_, '_> {
                 } else if self.union_like(fty) {
                     // A literal, union or interface field (`kind: "ok"`): the value it holds.
                     let fp = self.field_place(&vp, ty, i as u32);
+                    // An interface field a constructor let escape unset reads `undefined`.
+                    self.when_unset(&fp, ty, i as u32, |lw| {
+                        lw.any_nothing_into(velt_sema::hir::Nothing::Undefined, &outp);
+                        lw.ret_status(ST_OK);
+                    });
                     let v = self.share_value(Operand::Copy(fp), fty);
                     let any = self.cx.any_ty();
                     self.any_into(v, fty, any, &outp);
@@ -586,6 +592,11 @@ impl FnLower<'_, '_> {
                 // apply slot, on a share that keeps it alive while it runs (it may replace the
                 // field). The slot owns the arguments and writes `*out`.
                 let fp = self.field_place(&vp, ty, i as u32);
+                // An `object` / `Function` field a constructor let escape unset is `undefined`.
+                self.when_unset(&fp, ty, i as u32, |lw| {
+                    lw.any_drop_args(argv, 0, argc);
+                    lw.ret_status(ST_NOT_FN);
+                });
                 let v = self.share_value(Operand::Copy(fp), fty);
                 let vt = self.cx.ty(fty);
                 let held = Place::local(self.copy_to_temp(v, vt));

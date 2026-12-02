@@ -73,10 +73,9 @@ impl FnCx<'_, '_> {
                 if let Some(src) = super::for_map_held::loop_only_source(v, &stmts[i + 1..]) {
                     self.f.loop_only_iters.insert(src);
                 }
-                if v.kind == ast::VarKind::AwaitUsing {
-                    // The rest of the block runs in a `try` whose `finally` awaits the cleanup.
-                    self.await_using(v, s.span, &stmts[i + 1..], out);
-                    return;
+                if matches!(v.kind, ast::VarKind::Using | ast::VarKind::AwaitUsing) {
+                    // The rest of the block runs in a `try` whose `finally` disposes (using.rs).
+                    return self.using_decl(v, s.span, &stmts[i + 1..], out);
                 }
                 // `const f = fn as T; f.a = …;`: the cast may take the writes (#921).
                 if let Some(pending) = super::expr::callable_writes(v, &stmts[i + 1..]) {

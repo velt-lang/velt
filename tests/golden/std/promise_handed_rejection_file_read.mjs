@@ -7,7 +7,7 @@ let STOP = 0;
 async function rejects(n) { await Promise.resolve(0); throw new Boom("r" + n.toString()); }
 async function claimSame(q, hops) { for (let i = 0; i < hops; i++) { await Promise.resolve(0); } try { await q; } catch (e) {} }
 async function read(f) { try { return await readFile(f, "utf8"); } catch (e) { return "failed"; } }
-async function claimAfterRead(f, q) { console.log(`read ${await read(f)}`); try { await q; } catch (e) { console.log("late claim took it"); } }
+async function claimAfterRead(f, q) { await read(f); try { await q; } catch (e) { console.log("late claim took it"); } }
 async function reader(f) { while (STOP === 0) { if ((await read(f)) !== "failed") { console.log("read something"); } } }
 async function main() {
   const f = `${tmpdir()}/velt-handed-read-${randomUUID()}.txt`;
