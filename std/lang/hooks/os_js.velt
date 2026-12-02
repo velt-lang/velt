@@ -1,11 +1,11 @@
 // velt/lang/hooks (internal): the OS calls of the executor in Velt's core (`#sched-os`) on a JS
 // host, which has one thread and no C library: no other thread to give the core to, the host's
-// monotonic clock (`velt:clock`, as clock_js.velt reads it) and the runtime's stderr.
+// monotonic clock (`velt:clock`, as clock_js.velt reads it) and stderr's writer (stdout.velt).
 
 import { addressLoad } from "velt/lang/intrinsics";
+import { writeByte } from "./stdout";
 
 declare host("velt:clock") function now(): f64;
-declare function velt_rt_write_byte(stream: u32, b: u8): void;
 declare function velt_rt_exit(code: i32): never;
 
 /** One thread: nothing to give the core to. */
@@ -21,7 +21,7 @@ export function writeStderr(buf: usize, n: usize): void {
   for (let i: usize = 0; i < n; i++) {
     // SAFETY: `n` bytes at `buf`.
     unsafe {
-      velt_rt_write_byte(2, addressLoad<u8>(buf + i));
+      writeByte(2, addressLoad<u8>(buf + i));
     }
   }
 }
