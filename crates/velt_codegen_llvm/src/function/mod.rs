@@ -136,9 +136,10 @@ struct Emitter<'a> {
     pads: std::collections::BTreeSet<u32>,
 }
 
-/// Translate `function` into a complete `define ... { ... }` text.
+/// Translate `function` into a complete `define ... { ... }` text, appended to `out`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_function(
+    out: &mut String,
     (program, static_names): (&vir::Program, &StaticNames),
     (function, index): (&vir::Function, usize),
     how: Definition,
@@ -147,7 +148,7 @@ pub(crate) fn emit_function(
     debug: Option<&mut DebugInfo>,
     target: &Target,
     program_features: Option<&str>,
-) -> CodegenResult<String> {
+) -> CodegenResult<()> {
     check_shape(function)?;
     // Start-up code (`vir::Function::baseline`) is emitted for the baseline CPU throughout: its
     // attributes, and every choice of instructions the emitter makes from the CPU.
@@ -176,7 +177,8 @@ pub(crate) fn emit_function(
         static_names,
         function,
         intrinsics,
-        body: String::new(),
+        // About what its text takes, so the body rarely grows.
+        body: String::with_capacity(text_estimate(function)),
         next_temp: 0,
         debug,
         dbg_suffix: String::new(),
@@ -240,8 +242,9 @@ pub(crate) fn emit_function(
         true => STOP_UNWIND_ATTRS,
         false => FN_ATTRS,
     };
-    Ok(format!(
-        "{} {}({}) {attrs}{}{}{features}{personality}{define_dbg} {{\n{}}}\n",
+    let _ = writeln!(
+        out,
+        "{} {}({}) {attrs}{}{}{features}{personality}{define_dbg} {{",
         define_prefix(function, how)?,
         global_name(&function.symbol),
         definition_params(function)?,
@@ -251,8 +254,18 @@ pub(crate) fn emit_function(
             caps.too_large(index),
             !function.stops_unwind && crate::inlining::small_with_pads(function)
         ),
-        emitter.body
-    ))
+    );
+    out.push_str(&emitter.body);
+    out.push_str("}\n");
+    Ok(())
+}
+
+/// About how many bytes of text `function`'s body takes (most statements are one or two
+/// instructions of 30 to 60 bytes).
+fn text_estimate(function: &vir::Function) -> usize {
+    (function.blocks.iter())
+        .map(|b| 64 * b.stmts.len() + 48)
+        .sum()
 }
 
 /// The target features `function` gets for the CPU-extension operations of the program (#1330):
