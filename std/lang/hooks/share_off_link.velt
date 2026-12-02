@@ -4,8 +4,8 @@
 // identity (sched_share.velt) go through these addresses, so a program without one loads none
 // of the hub.
 
-/** The link block (`L_*` words), 0 until the hub is armed: then for the life of the process. */
-export const LINK = new Atomic<u64>(0);
+// The link block (`L_*` words) is at `SHARE_OFF_LINK` (process_statics.velt), 0 until the hub is
+// armed: then for the life of the process.
 
 /** `shareOff` taking its arguments as one block `[promise, size, share glue, drop glue]`. */
 export const L_SHARE: usize = 0;

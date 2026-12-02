@@ -96,7 +96,7 @@ pub fn process_static(qualified: &str) -> Option<&'static Hook> {
 /// environment variables the program changed itself and the environment's lock, which its
 /// `process.exit` reads and takes. Natively each
 /// is an ordinary static atomic of the program's, under no symbol.
-const WASM_STATICS: &[&str] = &["clock_origin", "env_own", "env_lock"];
+const WASM_STATICS: &[&str] = &["clock_origin", "env_own", "env_lock", "share_off_link"];
 
 /// Is process static `h` the program's word under its symbol ([`static_symbol`]) in a build for
 /// WebAssembly (`wasm`) or not: every one on WebAssembly, natively those the runtime or a native

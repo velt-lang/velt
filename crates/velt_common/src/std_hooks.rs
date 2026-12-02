@@ -250,6 +250,9 @@ with_stdout_hooks! {
     /// The environment's lock (env_posix.velt), which that object takes on WASI: not in the
     /// runtime's table.
     env_lock => lang_hooks_process_statics, "ENV_LOCK", process_static, lowered;
+    /// The executor's link to the off-task hub (share_off_link.velt), which that object's shares
+    /// read and `velt_main` arms: not in the runtime's table.
+    share_off_link => lang_hooks_process_statics, "SHARE_OFF_LINK", process_static, lowered;
 
     // inspect_cycles.velt: `<ref *1>` and `[Circular *1]`, checked only where a live type can hold
     // itself (velt_sema `live_constructs.rs`); lowering tracks no cycle where they are unchecked.
