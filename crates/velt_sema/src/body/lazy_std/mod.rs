@@ -42,6 +42,8 @@ use record_conversions::holds_string_record;
 
 pub(crate) use hook_stubs::{declared as declared_hook, stub as hook_stub};
 
+pub use live::ANY_BIGINT;
+
 pub(crate) use live::{
     assume, demanded as hooks_demanded, finish as finish_live, live_defs, prepare_walk,
     reach_again, too_late, walks, Assumed,
@@ -224,10 +226,10 @@ pub(crate) struct Lazy {
     dyn_held: FxHashSet<TyId>,
     dyn_generic: bool,
     /// Live types found unable to reach themselves (`live_constructs.rs` `may_cycle`), while
-    /// the live classes, `dyn_held`, `dyn_generic` and the live instantiations of generic
-    /// subclasses are `cycle_seen`; and whether one can, so the cycle hooks are reached.
+    /// the live classes, `dyn_held`, `dyn_generic`, the live instantiations of generic
+    /// subclasses and the implementations of interfaces are `cycle_seen`; and whether one can, so the cycle hooks are reached.
     cycle_closed: FxHashSet<TyId>,
-    cycle_seen: (usize, usize, bool, usize),
+    cycle_seen: ((usize, usize), bool, (usize, usize)),
     cycles: bool,
     /// Per live type `may_cycle` asked about: whether `console.log` takes it (`printable`).
     printable: FxHashMap<TyId, bool>,
@@ -269,7 +271,7 @@ impl Lazy {
             dyn_held: FxHashSet::default(),
             dyn_generic: false,
             cycle_closed: FxHashSet::default(),
-            cycle_seen: (0, 0, false, 0),
+            cycle_seen: ((0, 0), false, (0, 0)),
             cycles: false,
             printable: FxHashMap::default(),
             live: live::Live::new(),

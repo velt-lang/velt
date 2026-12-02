@@ -43,6 +43,12 @@ use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{DefId, TyId, TyKind};
 
+/// The `stdUsed` name of "the program can hold a bigint as `any`": the `any` table of velt/math's
+/// `BigInt` is built, which every way a bigint gets into an `any` does. Lowering notes it (velt_vir
+/// `bigint_eq.rs`). Without it, the `any` operators carry nothing for bigints
+/// (std/lang/hooks/any_ops.velt, #4233).
+pub const ANY_BIGINT: &str = "anyBigint";
+
 /// The live set of one check.
 #[derive(Clone, Default)]
 pub(crate) struct Live {
@@ -252,15 +258,6 @@ pub(crate) fn demanded(cx: &mut Ctx) -> HookSet {
     }
 }
 
-impl Live {
-    /// The program's live code holds a promise: a copy of one lowers a share
-    /// ([`super::share_off::share_off_hooks`]). Std code that mentions promises (the formatting
-    /// of one held as `any`) doesn't count: without the executor it holds none.
-    pub(super) fn has_promises(&self) -> bool {
-        self.promises
-    }
-}
-
 /// Start this check with what an earlier round learned too late ([`too_late`]).
 pub(crate) fn assume(cx: &mut Ctx, assumed: &Assumed) {
     cx.lazy.live.present = assumed.constructs;
@@ -381,13 +378,7 @@ fn walk_set(cx: &mut Ctx) {
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);
             if program_code(cx, d) {
-                // A promise in a type the program's own code uses (a local, a class it makes, an
-                // object literal): a copy of one lowers a share (`super::share_off`).
-                if !w.promises {
-                    let types = &w.types[start.0..];
-                    w.promises =
-                        (types.iter()).any(|&t| super::share_off::holds_promise_type(cx, t));
-                }
+                w.promises = w.promises || super::share_off::holds_promise(cx, &w.types[start.0..]);
                 constructs::note_program_code(cx, &w, start);
                 let thrown = w.thrown[thrown..].to_vec();
                 constructs::note_prints(cx, thrown.into_iter().map(|t| (t, false)));
@@ -586,10 +577,18 @@ pub(super) fn mark(cx: &mut Ctx, d: DefId) -> bool {
 /// velt/math's `BigInt` is live once it is loaded, which a program naming the type `bigint`
 /// does (#1088): a type holding it (`type Primitive = string | bigint`) gets its drop and
 /// printing glue, which call its methods, though no live code needs to have a value of it.
+/// Such a program may hold one as `any`, which lowering notes itself ([`ANY_BIGINT`], no
+/// `noteStdUse` in live code): std's blocks guarded with it are live too.
 fn bigint_root(cx: &mut Ctx) {
     let t = cx.bigint_type();
-    if cx.is_bigint_ty(t) && !cx.lazy.live.types.contains(&t) {
+    if !cx.is_bigint_ty(t) {
+        return;
+    }
+    if !cx.lazy.live.types.contains(&t) {
         live_types(cx, vec![t]);
+    }
+    if !cx.lazy.live.std_noted.contains(ANY_BIGINT) {
+        note_std_uses(cx, vec![ANY_BIGINT.to_string()], vec![]);
     }
 }
 
