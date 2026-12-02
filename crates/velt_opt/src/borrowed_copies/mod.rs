@@ -1,9 +1,9 @@
 //! Read-only string copies borrow their source instead of sharing it (#1670).
 //!
 //! `const src = this.src;` gives the local its own reference: lowering shares the string
-//! (`str_share`: `velt_rt_str_clone` for a heap string, a plain copy of the three words for an
-//! inline or static one) and drops it where the local dies (`str_drop`: `velt_rt_str_drop`, or
-//! zeroing). Both runtime calls are atomic count updates. When the local is only read and
+//! (`str_share`: std's `strClone` for a heap string, a plain copy of the three words for an
+//! inline or static one) and drops it where the local dies (`str_drop`: std's `strDrop`, or
+//! zeroing). Both calls are atomic count updates. When the local is only read and
 //! nothing can change the source while the local's text is still used, the count changes are
 //! not needed: the local can hold a plain copy of the source's words (a borrow), as call
 //! arguments already do (https://veltlang.com/docs/reference/memory/ "calls borrow").
@@ -414,7 +414,7 @@ struct Cx<'a> {
 type Point = (usize, usize);
 
 impl Cx<'_> {
-    /// `velt_rt_str_clone(_, &m)` ending block `bi`: `m`.
+    /// `strClone(_, &m)` ending block `bi`: `m`.
     fn clone_into(&self, bi: usize) -> Option<Local> {
         let Terminator::Call { callee, args, .. } = &self.func.blocks[bi].term else {
             return None;

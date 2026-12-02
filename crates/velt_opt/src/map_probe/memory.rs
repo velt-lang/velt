@@ -2,7 +2,7 @@
 //!
 //! A probe reads memory through its pointer arguments: the map, and a string key. Two such
 //! arguments are equal when they point to equal values: the same pointer with no write in
-//! between, or a local string whose last write copied an equal one (a `velt_rt_str_clone`, a
+//! between, or a local string whose last write copied an equal one (a std's `strClone`, a
 //! whole copy, a field-by-field rebuild, a copy through a pointer) or built it from equal words.
 
 use velt_vir::vir::{AggId, BinOp, Local, Operand, Place, Proj, Rvalue, Stmt, Terminator};

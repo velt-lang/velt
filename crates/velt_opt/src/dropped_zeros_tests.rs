@@ -17,7 +17,7 @@ pub(super) enum After {
     Returns,
     /// `s.1` is read after the drop (and returned).
     ReadsWord,
-    /// `velt_rt_str_drop(&s)` again: a second drop sees the zeros.
+    /// `strDrop(&s)` again: a second drop sees the zeros.
     DropsAgain,
     /// A call whose unwind pad reads `s`.
     UnwindReads,
@@ -72,7 +72,7 @@ fn program(after: After) -> Program {
 /// `program(after)` without the validator.
 fn build(after: After) -> Program {
     let mut pb = ProgramBuilder::new();
-    let drop = pb.ext("velt_rt_str_drop", &[Ty::Ptr], Ty::Unit, false);
+    let drop = pb.ext("velt_hook_str_drop", &[Ty::Ptr], Ty::Unit, false);
     let env = pb.agg("env", 8, 8, &[(Ty::Ptr, 0)]);
     let may_throw = pb.ext("may_throw", &[], Ty::Unit, false);
     let word = pb.ext("word", &[], Ty::U64, false);

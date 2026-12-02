@@ -15,7 +15,7 @@ use velt_vir::vir::{BinOp, BlockId, Callee, Const, Linkage, Place, Program, Proj
 /// so was a pass over every block for each chunk.)
 fn many_strings(n: usize, scoped: bool) -> Program {
     let mut pb = ProgramBuilder::new();
-    let drop = pb.ext("velt_rt_str_drop", &[Ty::Ptr], Ty::Unit, false);
+    let drop = pb.ext("velt_hook_str_drop", &[Ty::Ptr], Ty::Unit, false);
     let mut f = FuncBuilder::new("g", &[], Ty::U64, Linkage::Export);
     let t = f.local(Ty::U64);
     let mut b = f.block();

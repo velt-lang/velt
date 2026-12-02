@@ -56,7 +56,7 @@
 //!   inlined `m.set(k, (m.get(k) ?? 0) + 1)` probes once (#563).
 //! - `borrowed_copies`: once the rounds are done, a string local that only reads a copy of a
 //!   string (`const src = this.src`) borrows it instead of sharing it, when nothing can change
-//!   the source while the copy's text is read: no `velt_rt_str_clone` / `velt_rt_str_drop`
+//!   the source while the copy's text is read: no std's `strClone` / std's `strDrop`
 //!   pair (#1670). Before that, over the whole program callees first (`counted`), the same for
 //!   counted pointers (`const data = this.db.data`, an array or class object): no count
 //!   increment and release when no call that may free a counted object runs while the copy is

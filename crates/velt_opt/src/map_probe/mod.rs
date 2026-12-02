@@ -12,7 +12,7 @@
 //!   same text (a key `set` clones from the one `get` hashed counts);
 //! - nothing on a path from `Q` to `P` can write the memory they read ([`region`]): no store
 //!   through a pointer and no call other than the read-only probes themselves and
-//!   `velt_rt_str_clone` into a local (which writes the new value and the source's reference
+//!   std's `strClone` into a local (which writes the new value and the source's reference
 //!   count, never the text).
 //!
 //! It runs once inlining has settled, so the two probes of a fused `get` + `set` sit in one

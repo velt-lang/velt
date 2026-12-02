@@ -1,11 +1,11 @@
 //! The zeroing a string's drop leaves in a local that no path reads again goes (#4099).
 //!
-//! Lowering drops a string (velt_vir `lower/strings.rs` `str_drop`) by calling the runtime for a
-//! heap string, which gives up its count and zeroes it, and by zeroing the three words of any
-//! other in place: `l.0 = 0; l.1 = 0; l.2 = 0`. The zero makes the local the empty string, so a
+//! Lowering drops a string (velt_vir `lower/strings.rs` `str_drop`) by calling std's `strDrop` for a
+//! heap string, which gives up its count, and by zeroing the three words of every string after
+//! it, in place: `l.0 = 0; l.1 = 0; l.2 = 0`. The zero makes the local the empty string, so a
 //! later read or a second drop (a cleanup pad, a loop's next drop) sees nothing to own. Where the
 //! local dies there, the stores are dead, but LLVM keeps them: the local's address goes to
-//! `velt_rt_str_drop` on the heap path, so its slot is memory. In a loop that makes a short-lived
+//! std's `strDrop` on the heap path, so its slot is memory. In a loop that makes a short-lived
 //! string (`const s = \`${v}\`` and a read of `s.length`), that is three stores and a jump an
 //! iteration: `bench/stdport/int_to_string` ran about 5% of its instructions there.
 //!

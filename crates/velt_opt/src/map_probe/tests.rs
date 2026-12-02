@@ -29,7 +29,7 @@ struct Kit {
 
 fn kit() -> Kit {
     let mut pb = ProgramBuilder::new();
-    let clone = pb.ext("velt_rt_str_clone", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
+    let clone = pb.ext("velt_hook_str_clone", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     let other = pb.ext("velt_rt_str_push", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     let mut fb = FuncBuilder::internal(
         "_V3stdP7preludeP3mapN3MapM6lookup_T15string_2c_20f64",
@@ -246,7 +246,7 @@ fn the_kept_probe_feeds_the_replaced_one() {
 #[derive(Clone, Copy, PartialEq)]
 enum Middle {
     Nothing,
-    /// `velt_rt_str_clone(other, &z)` overwrites the key local.
+    /// `strClone(other, &z)` overwrites the key local.
     CloneOverKey,
     /// `z.0 = 0`: a partial write of the key local.
     PartialKeyWrite,
