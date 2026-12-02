@@ -118,7 +118,7 @@ impl Observed<'_> {
 
 /// Analyze `func`.
 pub(crate) fn analyze(aggs: &[AggLayout], func: &Function, ro: &ReadOnly) -> Facts {
-    let mut seen: FxHashMap<Local, Observed> = FxHashMap::default();
+    let mut seen: FxHashMap<Local, Observed<'_>> = FxHashMap::default();
     for (i, l) in func.locals.iter().enumerate().skip(func.params.len()) {
         if matches!(l.ty, Ty::Agg(_)) {
             seen.insert(Local(i as u32), Observed::default());

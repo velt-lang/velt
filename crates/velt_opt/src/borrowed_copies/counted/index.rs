@@ -4,7 +4,7 @@
 use velt_vir::vir::{Function, Local, Rvalue, Stmt, Terminator};
 
 use super::Point;
-use crate::visit::{stmt_places, successors, term_places};
+use crate::visit::{rvalue_operands, stmt_places, successors, term_places};
 
 pub(super) struct Index {
     /// The points naming local `l`, in order: `points[starts[l]..starts[l + 1]]`.
@@ -97,11 +97,29 @@ impl Index {
         l: Local,
         takes: impl Fn(&Rvalue) -> bool + 'a,
     ) -> impl Iterator<Item = Local> + 'a {
-        self.stmts(func, l).filter_map(move |(_, s)| match s {
-            Stmt::Assign(d, rv) if d.proj.is_empty() && takes(rv) => Some(d.local),
+        // A point names `l` once per mention: each statement once, and only one reading it.
+        let mut last = None;
+        self.stmts(func, l).filter_map(move |(at, s)| match s {
+            Stmt::Assign(d, rv)
+                if last.replace(at) != Some(at)
+                    && d.proj.is_empty()
+                    && takes(rv)
+                    && reads(rv, l) =>
+            {
+                Some(d.local)
+            }
             _ => None,
         })
     }
+}
+
+/// Whether `rv` reads `l` (an operand naming it, also through a projection).
+fn reads(rv: &Rvalue, l: Local) -> bool {
+    let mut found = false;
+    rvalue_operands(rv, &mut |op| {
+        found |= matches!(op, velt_vir::vir::Operand::Copy(p) if p.local == l);
+    });
+    found
 }
 
 #[cfg(test)]
@@ -140,7 +158,9 @@ mod tests {
         let terms: Vec<usize> = index.terms(&func, y).map(|(b, _)| b).collect();
         assert_eq!(terms, [0, 2]);
         let sums = |rv: &Rvalue| matches!(rv, Rvalue::Binary(..));
-        assert!(index.assigned(&func, y, sums).all(|d| d == a));
+        // `a = y + y` once; `a` is only its destination.
+        assert_eq!(index.assigned(&func, y, sums).collect::<Vec<_>>(), [a]);
+        assert_eq!(index.assigned(&func, a, sums).count(), 0);
         let next = |b| index.successors(b).collect::<Vec<_>>();
         assert_eq!([next(0), next(1), next(2)], [vec![1], vec![1, 2], vec![]]);
     }

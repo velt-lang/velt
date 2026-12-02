@@ -168,12 +168,10 @@ impl Sets {
         self.late.union(&other.late);
         self.must.intersect(&other.must);
         // Equal here only when equal on both sides.
-        let both: Vec<(u32, u32)> = (self.class.iter().copied())
-            .zip(other.class.iter().copied())
-            .collect();
-        for j in 0..both.len() {
-            let first = both.iter().position(|c| *c == both[j]).unwrap_or(j);
-            self.class[j] = first as u32;
+        let mut firsts: FxHashMap<(u32, u32), u32> = FxHashMap::default();
+        for j in 0..self.class.len() {
+            let both = (self.class[j], other.class[j]);
+            self.class[j] = *firsts.entry(both).or_insert(j as u32);
         }
     }
 }
