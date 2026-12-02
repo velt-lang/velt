@@ -188,9 +188,8 @@ impl FnLower<'_, '_> {
             // Before the array is built nothing handles a call's rejection: one that comes while a
             // later element awaits, or before one throws, is reported as a stored promise's. That
             // holds for a call through a function value or of an async closure (`Elem::Call`) too.
-            let fresh = matches!(kind, Elem::Fresh | Elem::Call)
-                && start
-                && (awaits_later || later_throws);
+            let fresh =
+                matches!(kind, Elem::Fresh | Elem::Call) && start && (awaits_later || later_throws);
             let early = child_ty.filter(|_| fresh).map(|pty| {
                 let turned = self.temp(Ty::Bool);
                 self.assign(Place::local(turned), Rvalue::Use(Self::cbool(false)));
