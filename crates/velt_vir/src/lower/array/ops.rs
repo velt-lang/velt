@@ -77,6 +77,8 @@ impl FnLower<'_, '_> {
             self.view_unsupported(&arr, aty, "sorting with a comparison function");
         }
         if !caller && self.cx.array_view(aty) {
+            // The `undefined` box of an unset field (undefined_array.rs), before any sync.
+            self.undefined_view_op(i, &arr, aty);
             // Each operation on a view syncs and writes back what it needs (array_view_ops.rs).
             return self.view_array_op(i, &args[1..], &arr, aty, ty);
         }

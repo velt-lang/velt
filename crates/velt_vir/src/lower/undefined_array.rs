@@ -26,11 +26,12 @@ use crate::vir::{
 /// highest is `FROZEN`, 1 << 60), so no release takes it as the last and no test as unique.
 const IMMORTAL: i128 = 1 << 40;
 
-/// The `undefined` box's data pointer, which tells it from every array: no buffer is at address
-/// 1, and with no length and no capacity nothing reads or frees it. Telling it by its own header
-/// (in the cache line its length is in) needs no load of the word, and LLVM may hoist the test
-/// out of a loop that doesn't change the array.
-const MARK: i128 = 1;
+/// The `undefined` box's data pointer, which tells it from every array: an address no allocation
+/// has (outside the canonical half), and even, so a view type doesn't read it as a view (whose
+/// data pointer is odd, array_view.rs); with no length and no capacity nothing reads or frees it.
+/// Telling it by its own header (in the cache line its length is in) needs no load of the word,
+/// and LLVM may hoist the test out of a loop that doesn't change the array.
+const MARK: i128 = 1 << 63;
 
 /// Node's `TypeError` of destructuring `undefined` by elements.
 pub(super) const NOT_ITERABLE: &str =
@@ -85,13 +86,12 @@ impl Cx<'_> {
         id
     }
 
-    /// Is `t` an array whose values may be the `undefined` box: a boxed array (not a view) of an
-    /// unset field's type?
+    /// Is `t` an array whose values may be the `undefined` box: a boxed array (a view type too) of
+    /// an unset field's type?
     pub(super) fn may_be_undefined_array(&mut self, t: TyId) -> bool {
         !self.hir.unset_fields.is_empty()
             && matches!(self.kind(t), TyKind::Array(_))
             && self.boxed(t)
-            && !self.array_view(t)
             && self.undefined_array_types().contains(&t)
     }
 }
@@ -154,6 +154,49 @@ impl FnLower<'_, '_> {
         )
     }
 
+    /// In a transfer of the array `p` of type `ty` to another task: goes to `done`, keeping it,
+    /// where it is the `undefined` box, which is immortal and never written (a copy would be a
+    /// real empty array).
+    pub(super) fn keep_undefined_array(&mut self, p: Operand, ty: TyId, done: vir::BlockId) {
+        if !self.cx.may_be_undefined_array(ty) {
+            return;
+        }
+        let u = self.is_undefined_array(p);
+        let go = self.new_block();
+        self.branch(u, done, go);
+        self.switch_to(go);
+    }
+
+    /// Before element `i` (of int type `ity`) of the array at `hdr` (its header) of type `t` is
+    /// written past its length: Node's `Cannot set properties of undefined (setting '{i}')`
+    /// where it is the `undefined` box (a view's write path, which reaches the bounds check as
+    /// a read).
+    pub(super) fn undefined_set_at(&mut self, hdr: &Place, t: TyId, i: Operand, ity: Ty) {
+        if !self.cx.may_be_undefined_array(t) {
+            return;
+        }
+        let p = self.addr(hdr.clone());
+        let u = self.is_undefined_array(p.clone());
+        let (stop, go) = (self.new_block(), self.new_block());
+        self.branch(u, stop, go);
+        self.switch_to(stop);
+        let signed = ity.is_signed();
+        let shown = match signed {
+            true => self.cast_to(i, ity, Ty::I64),
+            false => self.cast_to(i, ity, Ty::U64),
+        };
+        let f = self.cx.func(Work::UndefinedIndex(signed, true));
+        let at = self.panic_at();
+        self.call(
+            vir::Callee::Func(f),
+            vec![p, cint(0, Ty::U64), shown, at],
+            None,
+            false,
+        );
+        self.terminate(vir::Terminator::Unreachable);
+        self.switch_to(go);
+    }
+
     /// Stops with `msg` where the array pointer `p` is the `undefined` box.
     pub(super) fn stop_if_undefined_array(&mut self, p: Operand, msg: &str) {
         let u = self.is_undefined_array(p);
@@ -195,6 +238,22 @@ impl FnLower<'_, '_> {
         self.stop_if_undefined_array(p, &msg);
         self.goto(go);
         self.switch_to(go);
+    }
+
+    /// Before array intrinsic `i` on the array of view type `aty` whose box pointer `bxp` holds
+    /// (array_view.rs): `undefined_array_op` on its header, read without syncing a view, and
+    /// `push` (a view's push has no full path of its own).
+    pub(super) fn undefined_view_op(&mut self, i: hir::Intrinsic, bxp: &Place, aty: TyId) {
+        if !self.cx.may_be_undefined_array(aty) {
+            return;
+        }
+        if i == hir::Intrinsic::ArrayPush {
+            let msg = "TypeError: Cannot read properties of undefined (reading 'push')";
+            return self.stop_if_undefined_array(Operand::Copy(bxp.clone()), msg);
+        }
+        let payload = Ty::Agg(self.cx.array_agg());
+        let bx = self.operand_place(Operand::Copy(bxp.clone()), Ty::Ptr);
+        self.undefined_array_op(i, &proj(&bx, Proj::Deref(payload)));
     }
 
     /// `push(x)` on an array that may be the `undefined` box: tested where the array is full,
