@@ -63,6 +63,9 @@ impl<'a> Parser<'a> {
             items.push(self.import_meta_import());
             items.push(self.import_meta_item(span));
         }
+        if self.using_decl {
+            items.push(self.suppressed_error_import());
+        }
         items.extend(self.import_type_items());
         let mut fn_names = std::mem::take(&mut self.fn_names);
         // By span; the literal's own name, noted first, goes before what surrounds it.
@@ -575,7 +578,7 @@ impl<'a> Parser<'a> {
         self.expect(Tok::RParen)?;
         self.this_param = this_param;
         let checked: Vec<_> = params.iter().map(ParamDefault::of_param).collect();
-        for i in self.check_param_defaults(&checked, generator) {
+        for i in self.check_param_defaults(&checked, generator, false) {
             params[i].ty = super::param_patterns::applied_in_callee(params[i].ty.clone());
         }
         Ok(params)
@@ -728,6 +731,9 @@ impl<'a> Parser<'a> {
         let decl = self.finish_var_decl(lo, kind, pattern)?;
         if decl.init.is_none() {
             self.error("a `using` declaration must be initialized", decl.span);
+        }
+        if self.speculating == 0 {
+            self.using_decl = true;
         }
         Ok(decl)
     }

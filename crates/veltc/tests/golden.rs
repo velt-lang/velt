@@ -54,6 +54,9 @@
 //! - A golden with either budget runs on four workers in both modes (`VELT_THREADS=4`, unless a
 //!   `// check: also with` line sets its own): a worker may allocate blocks of its own, and a
 //!   budget must not depend on the cores of the machine it runs on (#3869).
+//! - A golden whose first lines contain `// check: only with NAME=VALUE` sets those variables in
+//!   every run (an `also with` run sets its own too): for a program whose output is fixed only
+//!   under them (`VELT_THREADS=1`: an order between workers that is not guaranteed, #4288).
 //! - A golden whose first lines contain `// check: also with NAME=VALUE` runs once more in each
 //!   mode with that environment variable set (several `NAME=VALUE`, separated by spaces, are set
 //!   together), and must print the same: for programs whose paths an environment switch selects
@@ -372,9 +375,21 @@ fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
         // Debug (unoptimized) and release (velt_opt Speed + Cranelift speed) must agree, and so
         // must each with a `// check: also with` variable set.
         let also = also_with_env(f);
+        // `// check: only with`: every run has those variables set, an `also with` run its own too.
+        let only = only_with_env(f);
+        let with_only = |kv: Option<EnvVar>| -> Option<EnvVar> {
+            match (&only, kv) {
+                (None, kv) => kv,
+                (Some(o), None) => Some(o.clone()),
+                (Some(o), Some(kv)) => Some(o.iter().cloned().chain(kv).collect()),
+            }
+        };
         let runs: Vec<(Option<&str>, Option<EnvVar>)> = modes()
             .into_iter()
-            .flat_map(|m| std::iter::once((m, None)).chain(also.clone().map(|kv| (m, Some(kv)))))
+            .flat_map(|m| {
+                std::iter::once((m, with_only(None)))
+                    .chain(also.clone().map(|kv| (m, with_only(Some(kv)))))
+            })
             .collect();
         // Checked in both modes: the block counts of a release build are its own.
         let leak_check = leak_allowance(f);
@@ -509,11 +524,22 @@ type EnvVar = Vec<(String, String)>;
 /// The variables of a `// check: also with NAME=VALUE [NAME=VALUE ...]` line among the golden's
 /// first lines.
 fn also_with_env(file: &Path) -> Option<EnvVar> {
+    env_line(file, "// check: also with ")
+}
+
+/// The variables of a `// check: only with NAME=VALUE [NAME=VALUE ...]` line among the golden's
+/// first lines: every run of the golden sets them.
+fn only_with_env(file: &Path) -> Option<EnvVar> {
+    env_line(file, "// check: only with ")
+}
+
+/// The `NAME=VALUE` pairs after `prefix` on one of the golden's first lines.
+fn env_line(file: &Path, prefix: &str) -> Option<EnvVar> {
     let src = std::fs::read_to_string(file).ok()?;
     let rest = src
         .lines()
         .take(10)
-        .find_map(|l| l.trim().strip_prefix("// check: also with "))?;
+        .find_map(|l| l.trim().strip_prefix(prefix))?;
     let vars: EnvVar = (rest.split_whitespace())
         .filter_map(|kv| kv.split_once('='))
         .map(|(name, value)| (name.to_string(), value.to_string()))

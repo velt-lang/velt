@@ -62,9 +62,9 @@ strbuf.rs, bytes.rs and str_array.rs in the steps that delete them.
 ## Open items
 
 - **Debug-only counters.** `VELT_RC_STATS` and the invariant checks are compiled into a debug
-  runtime only (`cfg(debug_assertions)`). std has no build-profile condition (`std/imports.velt`
-  selects by target only); S4 needs one (a `debug` condition for builds without `--release`) or
-  a run-time check of the variable at start, which costs a load and a branch per count change.
+  runtime only (`cfg(debug_assertions)`). std's copy of them is compiled in under std's own
+  `debug-runtime` condition, which a build has when the program links a debug runtime, with
+  `--release` too (std-layout.md §5 "Conditional imports"): release programs pay nothing.
 - **`lone` when unknown on wasm32.** The runtime stores `usize::MAX` as a `u64`, which is
   `0xFFFF_FFFF` on wasm32, where rt_abi.md says all ones. std's buffer code (S4) stores and reads
   all ones of the `u64` on every target.
