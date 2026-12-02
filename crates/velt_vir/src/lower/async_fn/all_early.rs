@@ -88,6 +88,48 @@ impl FnLower<'_, '_> {
         self.switch_to(saved);
     }
 
+    /// What leaving the scope before every element is evaluated (a later element throws, or
+    /// unwinds) does with child `c`, started already: an embedded state is cancelled, or its
+    /// result dropped (embedded only when no later element can throw: `throws_after`). A heap
+    /// child's result is dropped, or, pending, it keeps running on the task. The array was never
+    /// built, so nothing handles its rejection: unlike a rejected join's other children
+    /// (`release_sibling`) it is let go of as a promise kept in a variable is, which reports it
+    /// (`pty` is its type if it can reject).
+    pub(super) fn abandon_child(
+        &mut self,
+        (c, done): (&Child, Local),
+        (elem, slot): (TyId, TyId),
+        pty: Option<TyId>,
+        kind: Elem,
+    ) {
+        let Child::Heap(f) = c else {
+            return self.cancel_children(std::slice::from_ref(c), &[done], elem, slot);
+        };
+        let Some(pty) = pty.filter(|_| kind != Elem::Builtin) else {
+            return self.release_sibling(c, done, elem, slot);
+        };
+        let fp = Operand::Copy(Place::local(*f));
+        let (fin, pend, next) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(Operand::Copy(Place::local(done)), fin, pend);
+        self.switch_to(fin);
+        self.drop_child_result(c, elem, slot);
+        self.fut_drop_call(vec![fp.clone()]);
+        self.goto(next);
+        self.switch_to(pend);
+        let left = match kind {
+            Elem::Race => Operand::Copy(Place::local(self.box_race_future(fp, pty))),
+            _ => fp,
+        };
+        if kind != Elem::Held {
+            // Lazy, polled once: a started promise of the task from now on.
+            let drop = self.unclaimed_drop_fn(pty);
+            self.call_rt(Rt::FutStartRejecting, vec![left.clone(), drop], None);
+        }
+        self.fut_drop_call(vec![left]);
+        self.goto(next);
+        self.switch_to(next);
+    }
+
     /// Is `e` a call of an async function, not widened?
     pub(super) fn is_async_call(&self, e: &hir::Expr) -> bool {
         match &e.kind {

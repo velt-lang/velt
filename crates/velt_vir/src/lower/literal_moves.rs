@@ -74,6 +74,43 @@ impl FnLower<'_, '_> {
         vals
     }
 
+    /// The owned argument at `p` (of type `ty`), when an argument after it (`later`) may throw:
+    /// registered for dropping until the call takes it, so an error a later argument throws
+    /// frees it (`f(x, g())` where `g` throws), as it does a temporary. Unregistered (`take_temp`)
+    /// once every argument is evaluated.
+    pub(super) fn pending_owned(
+        &mut self,
+        p: Place,
+        ty: hir::TyId,
+        later: Later,
+        pending: &mut Vec<Place>,
+    ) {
+        if !later.memory || self.dead() || !self.needs_drop(ty) {
+            return;
+        }
+        let ty = self.sub(ty);
+        self.own_place(p.clone(), ty);
+        pending.push(p);
+    }
+
+    /// [`pending_owned`](Self::pending_owned) for an owned scalar argument `v` (a pointer to
+    /// its object), first copied to a temporary of its own when it needs to be.
+    pub(super) fn pending_scalar(
+        &mut self,
+        v: Operand,
+        ty: hir::TyId,
+        later: Later,
+        pending: &mut Vec<Place>,
+    ) -> Operand {
+        if !later.memory || self.dead() || !self.needs_drop(ty) {
+            return v;
+        }
+        let vt = self.vty(ty);
+        let tmp = self.copy_to_temp(v, vt);
+        self.pending_owned(Place::local(tmp), ty, later, pending);
+        Operand::Copy(Place::local(tmp))
+    }
+
     /// The owned value `v` (of type `ty`) of an operand, registered for dropping until the
     /// operands after it (`later`) are evaluated, in a temporary of its own when one of them
     /// may throw.
