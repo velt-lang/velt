@@ -31,6 +31,7 @@ const N_WORD: usize = 0;
 const N_TOKEN: usize = 4;
 const N_KEY: usize = 8;
 const N_NEXT: usize = 16;
+const N_WAKE: usize = 24;
 const NODE: usize = 64;
 
 /** The bucket's lock word: free, held, held with threads waiting; and a park word. */
@@ -144,6 +145,28 @@ export function park(key: usize, expected: u64): u32 {
     unlock(b);
     return 0;
   }
+  return queueAndWait(b, n, key);
+}
+
+/**
+ * Parks this thread on `key` while the `u64` at `word` masked with `mask` is `want`, looked at
+ * with the queue locked (an `RwLock`'s writer waits for its readers on its word's address plus
+ * one): as `park`.
+ */
+export function parkMasked(key: usize, word: usize, mask: u64, want: u64): u32 {
+  const b = bucketOf(key);
+  const n = self();
+  lock(b);
+  // SAFETY: a lock word, alive: this thread waits for it.
+  if ((unsafe { addressAtomicLoad<u64>(word, "relaxed") } & mask) !== want) {
+    unlock(b);
+    return 0;
+  }
+  return queueAndWait(b, n, key);
+}
+
+/** Puts record `n` at the end of bucket `b`'s queue (locked) as parked on `key`, unlocks, sleeps. */
+function queueAndWait(b: usize, n: usize, key: usize): u32 {
   m.st(n + N_KEY, key);
   m.st(n + N_NEXT, 0);
   m.st32(n + N_TOKEN, 0);
@@ -192,6 +215,65 @@ export function takeFirst(key: usize): usize {
     m.st(b + B_TAIL, before);
   }
   return n;
+}
+
+/**
+ * Locks the queue of `key` and takes every thread parked on it off it: the first one's record,
+ * the others linked behind it through `N_WAKE`, 0 when none is parked. `finishUnparkAll` wakes
+ * them and unlocks the queue.
+ */
+export function takeAll(key: usize): usize {
+  const b = bucketOf(key);
+  lock(b);
+  let first: usize = 0;
+  let last: usize = 0;
+  let before: usize = 0;
+  let n = m.ld(b + B_HEAD);
+  while (n !== 0) {
+    const next = m.ld(n + N_NEXT);
+    if (m.ld(n + N_KEY) !== key) {
+      before = n;
+    } else {
+      if (before === 0) {
+        m.st(b + B_HEAD, next);
+      } else {
+        m.st(before + N_NEXT, next);
+      }
+      if (next === 0) {
+        m.st(b + B_TAIL, before);
+      }
+      m.st(n + N_WAKE, 0);
+      if (last === 0) {
+        first = n;
+      } else {
+        m.st(last + N_WAKE, n);
+      }
+      last = n;
+    }
+    n = next;
+  }
+  return first;
+}
+
+/**
+ * Wakes the threads `takeAll` took off the queue of `key` (`n`, the first; 0: none), then
+ * unlocks it. Each is woken with the queue still locked: a woken thread parks again only after
+ * the unlock, so the links between the records hold until then.
+ */
+export function finishUnparkAll(key: usize, n: usize): void {
+  const b = bucketOf(key);
+  let k = n;
+  while (k !== 0) {
+    const next = m.ld(k + N_WAKE);
+    m.st32(k + N_TOKEN, 0);
+    // SAFETY: as `load32`.
+    unsafe {
+      addressAtomicStore<u32>(k + N_WORD, 0, "release");
+    }
+    wordWake(k + N_WORD);
+    k = next;
+  }
+  unlock(b);
 }
 
 /** Are threads parked behind `n`, which `takeFirst` gave (the queue locked)? */
