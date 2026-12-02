@@ -235,9 +235,13 @@ impl FnLower<'_, '_> {
     }
 
     /// Before a spread's source `e` is read (`Intrinsic::SpreadLen`): Node's `e is not iterable`
-    /// where it is the `undefined` box. A source sema bound to a temporary (not a place) is
-    /// named as `undefined`.
-    pub(super) fn check_undefined_spread(&mut self, e: &hir::Expr) {
+    /// where it is the `undefined` box. A call's result, which sema bound to a temporary, is named
+    /// by its callee (`callee`, a string literal), else as `undefined`.
+    pub(super) fn check_undefined_spread(&mut self, e: &hir::Expr, callee: Option<&hir::Expr>) {
+        let callee = match callee.map(|c| &c.kind) {
+            Some(hir::ExprKind::Lit(hir::Lit::Str(s))) => Some(s.clone()),
+            _ => None,
+        };
         let synthetic = match &e.kind {
             hir::ExprKind::Local(l, _) => {
                 let info = self.info.get(l.0 as usize).and_then(|i| i.vir);
@@ -246,9 +250,12 @@ impl FnLower<'_, '_> {
             }
             _ => false,
         };
-        self.check_undefined_path(e, |name| match synthetic {
-            true => NOT_ITERABLE.to_string(),
-            false => format!("TypeError: {name} is not iterable"),
+        self.check_undefined_path(e, |name| match (synthetic, callee) {
+            (true, Some(f)) => {
+                format!("TypeError: {f} is not a function or its return value is not iterable")
+            }
+            (true, None) => NOT_ITERABLE.to_string(),
+            (false, _) => format!("TypeError: {name} is not iterable"),
         });
     }
 

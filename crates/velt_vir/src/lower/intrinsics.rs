@@ -14,9 +14,9 @@ impl FnLower<'_, '_> {
     pub(super) fn intrinsic(&mut self, i: Intrinsic, args: &[hir::Expr], ty: TyId) -> Operand {
         use Intrinsic as I;
         // A spread's source: its length, after the `undefined` box's stop (undefined_array.rs).
-        if let (I::SpreadLen, [a]) = (i, args) {
-            self.check_undefined_spread(a);
-            return self.intrinsic(I::ArrayLen, args, ty);
+        if let (I::SpreadLen, [a, callee @ ..]) = (i, args) {
+            self.check_undefined_spread(a, callee.first());
+            return self.intrinsic(I::ArrayLen, &args[..1], ty);
         }
         // A method of a field a constructor may leave unset (`x.a.push(1)`, unset_reads.rs).
         if let Some(a) = args.first() {
