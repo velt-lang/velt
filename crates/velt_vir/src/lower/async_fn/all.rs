@@ -6,7 +6,8 @@
 //!   part at the call (#4135). When a later element awaits, the resume of that `await` first
 //!   polls the children started so far (#4224). Not in a literal with a `yield` in an element
 //!   after the first: there the children are made at their elements and have their first polls
-//!   at the join's resume. When the promises cannot reject and no later element can throw,
+//!   at the join's resume. Nor on WebAssembly, whose runtime takes no step for a first run's
+//!   `await` of a settled value. When the promises cannot reject and no later element can throw,
 //!   a direct call of a compiled async function becomes a child state embedded in this state;
 //!   any other promise is taken as a heap future. When they can reject, or a later element can
 //!   throw, every child is a heap future: on an early rejection or a throw the others must keep
@@ -108,7 +109,8 @@ impl FnLower<'_, '_> {
         // a literal makes its children at their elements and gives them their first polls at the
         // resume, embedded whenever the join cannot reject, and raises no word. An `await` there
         // is no such wait: its resume polls the children started so far (`poll_started_first`,
-        // #4224). The first element's own `await` or `yield` comes before any child is made.
+        // #4224). The first element's own `await` or `yield` comes before any child is made. Nor
+        // on WebAssembly (module docs): a child started here would run to its end first.
         let locals = self.info.len();
         let hir = self.cx.hir;
         let suspends: Vec<(bool, bool)> = (elems.iter())
@@ -116,7 +118,7 @@ impl FnLower<'_, '_> {
             .collect();
         let later_yields = suspends.iter().skip(1).any(|s| s.1);
         let later_awaits = suspends.iter().skip(1).any(|s| s.0);
-        let start = !later_yields;
+        let start = self.std_sched() && !later_yields;
         if start && later_awaits && !self.in_std() {
             self.cx
                 .sched_observers
