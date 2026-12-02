@@ -15,4 +15,8 @@ tick 3
 tick 4
 Error: names
 a! string b? string 4
+b! string 5 3
+a? b? c?
+s?
+undefined undefined undefined undefined k?
 object,none 1,none 5,note uv,note task [ 1, 2, 3, 3 ]

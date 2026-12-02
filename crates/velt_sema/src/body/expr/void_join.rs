@@ -56,12 +56,23 @@ impl FnCx<'_, '_> {
     /// Marks the arrows of `es`, values joined with no type from context, that give a value and
     /// stand beside one that gives nothing: they drop it (`closure.rs`). Arrows stand beside each
     /// other as the values themselves, at one position of array literals (`[["a", f], ["b", g]]`)
-    /// and under one name of object literals.
-    pub(super) fn mark_void_siblings(&mut self, es: &[&ast::Expr]) {
+    /// and under one name of object literals. Whether one of them never ends.
+    pub(super) fn mark_void_siblings(&mut self, es: &[&ast::Expr]) -> bool {
+        self.mark_join(es, false)
+    }
+
+    /// [`Self::mark_void_siblings`] of the branches of a `?:`: two named functions giving
+    /// promises, one of nothing, join as a promise of an optional value (`ternary.rs`), so they
+    /// are not marked.
+    pub(super) fn mark_void_branches(&mut self, es: &[&ast::Expr]) {
+        self.mark_join(es, true);
+    }
+
+    fn mark_join(&mut self, es: &[&ast::Expr], branches: bool) -> bool {
         let mut vs = vec![];
         es.iter().for_each(|e| arms(e, &mut vs));
         if vs.len() < 2 {
-            return;
+            return false;
         }
         let arrays: Vec<&[ast::Expr]> = (vs.iter())
             .filter_map(|e| match &e.kind {
@@ -98,13 +109,13 @@ impl FnCx<'_, '_> {
         let (named, others): (Vec<&ast::Expr>, Vec<&ast::Expr>) =
             others.into_iter().partition(|e| is_name(e));
         if arrows.is_empty() && named.len() + others.len() < 2 {
-            return;
+            return false;
         }
         let mut gives = vec![];
         let mut untyped = vec![];
         for e in arrows.into_iter().chain(named) {
             match self.gives(e, None) {
-                Some(Gives::Other) => return,
+                Some(Gives::Other) => return false,
                 Some(g) => gives.push((e, g)),
                 None if takes_untyped(e) => untyped.push(e),
                 None => {}
@@ -119,7 +130,7 @@ impl FnCx<'_, '_> {
         };
         for e in untyped.into_iter().filter(|_| hint.is_some()) {
             match self.gives(e, hint) {
-                Some(Gives::Other) => return,
+                Some(Gives::Other) => return false,
                 Some(g) => gives.push((e, g)),
                 None => {}
             }
@@ -128,7 +139,7 @@ impl FnCx<'_, '_> {
         if nothing(&gives, Gives::Nothing) || nothing(&gives, Gives::PromiseOfNothing) {
             for e in others {
                 match self.gives(e, None) {
-                    Some(Gives::Other) => return,
+                    Some(Gives::Other) => return false,
                     Some(g) => gives.push((e, g)),
                     None => {}
                 }
@@ -139,8 +150,17 @@ impl FnCx<'_, '_> {
             nothing(&gives, Gives::Nothing),
             nothing(&gives, Gives::PromiseOfNothing),
         );
-        if plain == promised {
-            return;
+        // Named functions giving promises in a `?:` join as a promise of an optional value.
+        let marks = plain != promised
+            && !(branches
+                && !plain
+                && vs.iter().all(|e| is_name(e))
+                && (gives.iter())
+                    .all(|(_, g)| matches!(g, Gives::PromiseOfNothing | Gives::PromiseValue)));
+        self.never_ends_first(&gives, marks);
+        let never = nothing(&gives, Gives::Never);
+        if !marks {
+            return never;
         }
         for (e, g) in gives {
             let arrow = matches!(&e.kind, ast::ExprKind::Arrow { ret: None, .. });
@@ -160,9 +180,40 @@ impl FnCx<'_, '_> {
                 self.void_arrows.insert(e.span);
             }
         }
+        never
     }
 
-    /// What the function `e` gives (`None`: it is not known, or gives `never`), checked where
+    /// The arrows of `gives` that never end are checked where the type of one giving a value is
+    /// expected (that type giving nothing, or a promise of nothing, where the others are `marked`
+    /// to drop their values): first in the join, their own type would be the others' context
+    /// (`never` or `Promise<void>`, not the value's).
+    fn never_ends_first(&mut self, gives: &[(&ast::Expr, Gives)], marked: bool) {
+        let nevers: Vec<Span> = (gives.iter())
+            .filter(|(e, g)| *g == Gives::Never && is_arrow(e))
+            .map(|(e, _)| e.span)
+            .collect();
+        if nevers.is_empty() {
+            return;
+        }
+        let value = gives
+            .iter()
+            .find(|(_, g)| matches!(g, Gives::Value | Gives::AsyncValue | Gives::PromiseValue));
+        let Some(t) = value.and_then(|(e, _)| self.trial_type(e)) else {
+            return;
+        };
+        let t = match marked {
+            true => match self.void_fn(t) {
+                Some(v) => v,
+                None => return,
+            },
+            false => t,
+        };
+        for at in nevers {
+            self.never_hints.insert(at, t);
+        }
+    }
+
+    /// What the function `e` gives (`None`: it is not known), checked where
     /// `hint` is expected when given (the parameters of another, [`Self::params_only`]).
     fn gives(&mut self, e: &ast::Expr, hint: Option<TyId>) -> Option<Gives> {
         if let ast::ExprKind::Arrow {
@@ -191,7 +242,7 @@ impl FnCx<'_, '_> {
                 // Its type says `Promise<void>` where it never ends: told by the body.
                 ast::ArrowBody::Block(_) if *is_async => {
                     return match self.ends_never(e)? {
-                        true => None,
+                        true => Some(Gives::Never),
                         false => Some(Gives::PromiseOfNothing),
                     };
                 }
@@ -213,7 +264,7 @@ impl FnCx<'_, '_> {
         let is_async = matches!(&e.kind, ast::ExprKind::Arrow { is_async: true, .. });
         let gives = match ty.promise_payload(ret) {
             _ if ret == ty.unit => Gives::Nothing,
-            _ if ret == ty.never => return None,
+            _ if ret == ty.never => return Some(Gives::Never),
             Some(v) if v == ty.unit => Gives::PromiseOfNothing,
             Some(_) if is_async => Gives::AsyncValue,
             Some(_) => Gives::PromiseValue,
@@ -225,7 +276,7 @@ impl FnCx<'_, '_> {
             && matches!(e.kind, ast::ExprKind::Ident(_))
             && self.ends_never(e)?
         {
-            return None;
+            return Some(Gives::Never);
         }
         Some(gives)
     }
@@ -459,7 +510,7 @@ impl FnCx<'_, '_> {
         if self.f.ret.is_none() {
             let mut values = vec![];
             returned_values(b, &mut values);
-            self.mark_void_siblings(&values);
+            self.f.returns_never_fn = self.mark_void_siblings(&values);
         }
         self.stmts_into(&b.stmts, out);
     }
@@ -546,6 +597,8 @@ enum Gives {
     AsyncValue,
     /// A promise of a value, not from an `async` arrow.
     PromiseValue,
+    /// Never ends (its type may say `void` or `Promise<void>` all the same).
+    Never,
     /// No function.
     Other,
 }

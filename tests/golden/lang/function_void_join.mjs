@@ -92,6 +92,48 @@ function noneP(n        )                {
   return Promise.resolve();
 }
 
+async function spin(s        ) {
+  while (true) {}
+}
+
+function stopSync(s        ) {
+  console.log("stop", s);
+  process.exit(7);
+}
+
+function growSync(s        ) {
+  return s + "?";
+}
+
+// Functions returned beside one that never ends keep their values.
+function pickGrow(c         ) {
+  if (c) {
+    return stop;
+  }
+  return grow;
+}
+
+function pickGrowLast(c         ) {
+  if (c) {
+    return grow;
+  }
+  return stop;
+}
+
+function pickSpin(c         ) {
+  if (c) {
+    return spin;
+  }
+  return grow;
+}
+
+function pickSync(c         ) {
+  if (c) {
+    return stopSync;
+  }
+  return growSync;
+}
+
 async function repeated(s        ) {
   return s.repeat(40);
 }
@@ -341,6 +383,21 @@ async function tasks()                {
   await afterUntyped(5);
   const untypedValue = c ? note : (s) => lines.push(s);
   untypedValue("uv");
+  // The one that never ends first.
+  const grownFirst = !c ? async (s        ) => { process.exit(4); } : async (s        ) => s + "!";
+  const g3 = await grownFirst("b");
+  const firstArray = [async (s        ) => { process.exit(6); }, async (s        ) => s.length];
+  const syncFirst = !c ? (s        ) => { process.exit(2); } : (s        ) => s.length;
+  console.log(g3, typeof g3, await firstArray[1]("abcde"), syncFirst("abc"));
+  console.log(await pickGrow(!c)("a"), await pickGrowLast(c)("b"), await pickSpin(!c)("c"));
+  console.log(pickSync(!c)("s"));
+  // Two named async functions, one giving nothing: a promise of an optional value.
+  const loadNamed = c ? noteTask : grow;
+  const n1 = await loadNamed("n");
+  const loadNamed2 = !c ? grow : noteTask;
+  const n2 = await loadNamed2("m");
+  const loadNamed3 = c ? grow : noteTask;
+  console.log(n1, typeof n1, n2, typeof n2, await loadNamed3("k"));
   await mixedTask(true, numbers);
   await mixedTask(false, numbers);
   console.log(lines.slice(-5).join(","), numbers);

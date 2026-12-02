@@ -162,6 +162,8 @@ impl FnCx<'_, '_> {
         // conversion checks it again, unmarked, as giving what the other one does.)
         let converted =
             self.dropped_results.contains(&e.span) && !self.void_arrows.contains(&e.span);
+        // One that never ends, first in the join: typed as one giving a value is (`void_join`).
+        let exp = exp.or_else(|| self.never_hints.get(&e.span).copied());
         let exp = match converted {
             true => exp.and_then(|t| self.params_only(t)),
             false => exp,

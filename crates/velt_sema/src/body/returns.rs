@@ -599,8 +599,9 @@ impl FnCx<'_, '_> {
         if to == self.cx.ty.f64 && self.exact_in_number(t) {
             return true;
         }
-        // A function giving a value where one giving `void` is returned too.
-        if self.void_fn(t) == Some(to) {
+        // A function giving a value where one giving `void` is returned too (not where that one
+        // never ends: its type says `void` all the same).
+        if !self.f.returns_never_fn && self.void_fn(t) == Some(to) {
             return true;
         }
         if to == self.cx.ty.str_ && self.is_string_enum(t) {

@@ -23,7 +23,7 @@ impl FnCx<'_, '_> {
         let c = self.cond(cond);
         let exp = exp.or_else(|| self.nothings_conditional_ty(then, els));
         if exp.is_none() {
-            self.mark_void_siblings(&[then, els]);
+            self.mark_void_branches(&[then, els]);
         }
         let outer = exp;
         let branch = |s: &mut Self,
