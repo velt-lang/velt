@@ -276,7 +276,7 @@ export function mapDeepEquals<K, V>(m: Map<K, V>, other: Map<K, V>, deep: bool):
   }
   for (let e: usize = 0; e < m.entryKeys.length; e++) {
     if (holdsNull(nullAs<V>()) || m.entryValues[e] != null) {
-      const p = m.keyHash(m.entryKeys[e]);
+      const p = other.keyHash(m.entryKeys[e]);
       const o = other.lookup(m.entryKeys[e], p);
       if (o < 0) {
         return mapDeepEqualsByContent(m, other, deep);

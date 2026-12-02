@@ -574,8 +574,7 @@ impl FnLower<'_, '_> {
                 let t = self.sub(a.ty);
                 let v = self.expr(a);
                 let p = self.place_of(v, t);
-                let whole = self.expr(whole);
-                self.key_hash(&p, t, whole)
+                self.key_hash(&p, t, |me| me.expr(whole))
             }
             (I::Sqrt | I::Floor | I::Ceil | I::Round | I::Trunc | I::FAbs, [a]) => self.math(i, a),
             (I::SharedNew, [a]) => self.shared_new(a, ty),

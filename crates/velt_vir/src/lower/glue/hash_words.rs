@@ -24,7 +24,7 @@
 use velt_sema::hir::{TyId, TyKind};
 
 use crate::lower::{cint, FnLower};
-use crate::vir::{BinOp, Intrinsic, Operand, Place, Rvalue, Ty, UnOp};
+use crate::vir::{BinOp, Const, Intrinsic, Operand, Place, Rvalue, Ty, UnOp};
 
 /// SplitMix64's multiplier.
 const MIX_K: u64 = 0xbf58_476d_1ce4_e5b9;
@@ -55,17 +55,20 @@ impl FnLower<'_, '_> {
     }
 
     /// `hash(key, whole)` of the key of type `ty` at `place`: `hash_value`'s, except for a float
-    /// key of a map whose float keys all hold integers (`whole`, a Bool operand), which hashes
-    /// as its truncation alone (`Map`'s `WHOLE_KEYS`, std/lang/map/layout.velt).
+    /// key of a map whose float keys all hold integers (`whole`, a Bool the closure lowers),
+    /// which hashes as its truncation alone (`Map`'s `WHOLE_KEYS`, std/lang/map/layout.velt).
+    /// Other keys don't lower `whole`: with it, a `Map`'s `get` and `set` of a string key read
+    /// the map's `shift` between their hashes, and LLVM no longer took the two for one.
     pub(in crate::lower) fn key_hash(
         &mut self,
         place: &Place,
         ty: TyId,
-        whole: Operand,
+        whole: impl FnOnce(&mut Self) -> Operand,
     ) -> Operand {
         match self.cx.kind(ty) {
             TyKind::Float(f) if !f.is_storage() && !self.bits_mode => {
                 let vt = self.cx.ty(ty);
+                let whole = whole(self);
                 self.whole_key_hash(Operand::Copy(place.clone()), vt, whole)
             }
             _ => self.hash_value(place, ty),
@@ -88,10 +91,15 @@ impl FnLower<'_, '_> {
         self.assign(Place::local(out), Rvalue::Cast(i, Ty::U64));
         self.goto(done);
         self.switch_to(off);
-        // A saturating `Cast` here, not the truncation above: given the same instruction in both
-        // arms, LLVM hoists it and folds what is left into a select (seen on x86-64). Out of
-        // range and for `NaN` the two may differ, which only ends `whole` for such a key.
-        let i = self.rvalue_temp(Ty::I64, Rvalue::Cast(v.clone(), Ty::I64));
+        // The truncation of `v + 0`, not of `v`. Given the same instruction in both arms, LLVM
+        // hoists it and folds what is left into a select (seen on x86-64). A saturating `Cast`
+        // kept them apart, but cost x86-64 two compares and selects per hash, and gave `NaN` 0
+        // against the whole arm's `i64::MIN`. Adding 0 changes only `-0`, to `0`, which
+        // truncates the same, so both arms truncate every float alike; LLVM keeps the addition
+        // (it would change the sign of `-0`).
+        let zero = Operand::Const(Const::Float(0.0), vt);
+        let plus = self.rvalue_temp(vt, Rvalue::Binary(BinOp::Add, v.clone(), zero));
+        let i = self.rvalue_temp(Ty::I64, Rvalue::Intrinsic(trunc, vec![plus]));
         let h = self.number_key_hash_of(v, vt, i);
         self.assign(Place::local(out), Rvalue::Use(h));
         self.goto(done);

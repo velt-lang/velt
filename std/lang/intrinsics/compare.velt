@@ -10,7 +10,7 @@ import type { Owned } from "./modes";
  * objects by identity, unions, options and tuples part by part. With `whole`, a float `value`
  * hashes as its truncation alone, which agrees with `keyEq` only among floats that hold integers
  * (and `NaN`): a `Map` passes it until it holds another float key. `hash(v, true) != hash(v,
- * false)` tells such a key.
+ * false)` tells such a key. `whole` is evaluated only when `value` is a float.
  */
 @intrinsic
 export declare function hash<T>(value: T, whole: bool): u64;
