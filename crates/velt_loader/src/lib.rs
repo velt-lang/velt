@@ -98,8 +98,7 @@ pub struct LoadOptions<'a> {
     /// the root's own relative imports. A module loaded for an extra root whose module path is
     /// taken or reserved gets a fallback path no import can name ([`Loader::fallback_name`]):
     /// those paths differ from the ones `velt build` and `velt test` give the module, so a clash
-    /// here is not one there. An extra root that cannot be read is reported in the diagnostics,
-    /// located in that file.
+    /// here is not one there. An unreadable extra root is a diagnostic located in that file.
     pub extra_roots: &'a [PathBuf],
     /// The build cache std's parsed modules are kept in across builds ([`std_ast`]; `None`:
     /// every std file is parsed).
@@ -123,6 +122,7 @@ pub struct LoadOptions<'a> {
     pub target: Option<String>,
     /// `--host`'s host package's condition (`vpm::host`), added to the target's for `#name`s.
     pub host_condition: Option<String>,
+    pub debug_runtime: bool, // A debug runtime is linked: std's `debug-runtime` condition holds.
     /// Check that the variants of each `#name` import the program resolves export the same API
     /// ([`variants`]): `velt check`, `velt test` and the language server ask for it.
     pub check_variants: bool,
