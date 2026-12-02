@@ -15,7 +15,7 @@
 
 use velt_sema::hir::{self, Intrinsic, TyId, TyKind};
 
-use super::hook_calls::Construct;
+use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::rt::Rt;
 use super::sequence::{root_local, Later};
@@ -412,7 +412,7 @@ impl FnLower<'_, '_> {
             // Two strings: one exact allocation, as `str_concat` does without a fresh part.
             let a = self.part_addr(a, &values[0]);
             let b = self.part_addr(b, &values[1]);
-            self.call_rt(Rt::StrConcat, vec![a, b, bp.clone()], None);
+            hooks::str_concat(self, ty::Str::arg(a), ty::Str::arg(b)).emit_to(self, Place::local(buf));
         } else {
             self.call_rt(Rt::StrbufNew, vec![cap, bp.clone()], None);
             for (p, v) in parts.iter().zip(values) {

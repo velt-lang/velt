@@ -8,8 +8,6 @@ use crate::vir::Ty;
 /// A `velt_rt` function used by lowering.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Rt {
-    StrConcat,
-    StrAppend,
     StrFromBool,
     StrCmp,
     /// `charCodeAt` on a non-ASCII string (ASCII is read inline).
@@ -128,8 +126,6 @@ impl Rt {
             (op.symbol(), params.to_vec(), ret, false)
         };
         match self {
-            Rt::StrConcat => ("velt_rt_str_concat", vec![Ptr, Ptr, Ptr], Unit, false),
-            Rt::StrAppend => ("velt_rt_str_append", vec![Ptr, Ptr], Unit, false),
             Rt::StrFromBool => ("velt_rt_str_from_bool", vec![Bool, Ptr], Unit, false),
             Rt::StrCmp => ("velt_rt_str_cmp", vec![Ptr, Ptr], I32, false),
             Rt::WriteStr => ("velt_rt_write_str", vec![U32, Ptr], Unit, false),

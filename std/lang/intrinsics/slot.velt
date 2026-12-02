@@ -73,3 +73,11 @@ export declare function rawAlloc(n: usize): usize;
 /** Gives back the block `rawAlloc(n)` returned. Unsafe: `p` is such a block, freed once. */
 @intrinsic
 export declare unsafe function rawFree(p: usize, n: usize): void;
+
+/**
+ * The block `rawAlloc(old)` returned at `p`, resized to `n` bytes: its new address, with the
+ * first `min(old, n)` bytes kept. The old address is given up (freed when the block moves).
+ * Unsafe: `p` is such a block of `old` bytes, not used after. Panics when memory runs out.
+ */
+@intrinsic
+export declare unsafe function rawRealloc(p: usize, old: usize, n: usize): usize;

@@ -607,8 +607,9 @@ fn cpu_hook(cx: &mut Ctx, found: &mut Vec<DefId>) {
     found.extend(demanded::hook(cx, velt_common::std_hook!(cpu_start)));
 }
 
-/// The hooks of a string's copy and drop (std/lang/hooks/str_core.velt, #2196 track K S4).
-const STRING_CORE: [&str; 2] = ["str_clone", "str_drop"];
+/// The hooks of a string's copy, drop, append and concatenation (std/lang/hooks/str_core.velt,
+/// #2196 track K S4).
+const STRING_CORE: [&str; 4] = ["str_clone", "str_drop", "str_append", "str_concat"];
 
 /// Declares std's copy and drop of a string the first time: lowering calls them for every copy
 /// and drop of a heap string. Where the build links their module's object, each is declared and

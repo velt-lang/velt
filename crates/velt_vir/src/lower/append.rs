@@ -15,7 +15,7 @@ use std::collections::VecDeque;
 
 use velt_sema::hir::{self, Callee, Intrinsic, LocalId, TyId, TyKind};
 
-use super::rt::Rt;
+use super::hook_calls::{self as hooks, ty, HookTy};
 use super::sequence::Later;
 use super::template::{flatten, Part};
 use super::{unit, FnLower};
@@ -234,10 +234,10 @@ impl FnLower<'_, '_> {
         unit()
     }
 
-    /// `velt_rt_str_append(&p, text)`.
+    /// std's `strAppend(&p, text)` (std/lang/hooks/str_core.velt).
     fn append_to(&mut self, p: Place, text: Operand) {
         let pa = self.addr(p);
-        self.call_rt(Rt::StrAppend, vec![pa, text], None);
+        hooks::str_append(self, ty::Str::arg(pa), ty::Str::arg(text)).emit(self);
     }
 }
 

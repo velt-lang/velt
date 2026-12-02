@@ -35,6 +35,10 @@ pub const DELETED: &[&str] = &[
     // std/lang/hooks/str_core.velt).
     "velt_rt_str_clone",
     "velt_rt_str_drop",
+    // #2196 track K S4 step 2: `s += t` and `a + b` (the `str_append` and `str_concat` hooks,
+    // std/lang/string/append.velt).
+    "velt_rt_str_append",
+    "velt_rt_str_concat",
     // #2196: a string's `==` and its hash as a key (the `str_equals` and `str_hash` hooks,
     // std/lang/hooks/str_key.velt).
     "velt_rt_str_eq",

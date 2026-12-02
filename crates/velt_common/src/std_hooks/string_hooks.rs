@@ -91,6 +91,13 @@ macro_rules! with_string_hooks {
             /// Gives up a heap string's reference to its buffer; the caller zeroes the string.
             str_drop => lang_hooks_str_core, "strDrop", sig((&string) -> void), lowered,
                 replaces("velt_rt_str_drop"), bench("string_methods"), prebuilt;
+            /// `s += t` in place (S4 step 2): `s`'s buffer when it holds the only reference and has
+            /// room or can grow, else a new string; `t` may be `s` or lie in its buffer.
+            str_append => lang_hooks_str_core, "strAppend", sig((&mut string, &string) -> void),
+                lowered, replaces("velt_rt_str_append"), bench("string_methods"), prebuilt;
+            /// `a + b` as one new string of its size (an empty operand: the other one, shared).
+            str_concat => lang_hooks_str_core, "strConcat", sig((&string, &string) -> string),
+                lowered, replaces("velt_rt_str_concat"), bench("string_methods"), prebuilt;
 
             // velt/lang/hooks/str_key: a string's `==` and its hash as a `Map`/`Set` key (#2196),
             // which lowering calls for every string comparison and key, so they load with the

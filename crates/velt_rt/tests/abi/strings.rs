@@ -83,7 +83,7 @@ fn half_pair_paths_match_js() {
     }
     // Gluing the halves back together gives the pair (canonical: its 4-byte sequence).
     let mut glued = MaybeUninit::<VeltStr>::uninit();
-    unsafe { crate::str::velt_rt_str_concat(&hi, &lo, glued.as_mut_ptr()) };
+    unsafe { crate::str::str_concat(&hi, &lo, glued.as_mut_ptr()) };
     let mut glued = unsafe { glued.assume_init() };
     assert_eq!(unsafe { glued.as_bytes() }, "😀".as_bytes());
     unsafe { str_drop(&mut glued) };

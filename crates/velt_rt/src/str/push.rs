@@ -210,7 +210,7 @@ impl VeltStr {
         true
     }
 
-    /// `a + b` as a new string (`velt_rt_str_concat`), allocated once at its exact size.
+    /// `a + b` as a new string (`str_concat`), allocated once at its exact size.
     ///
     /// # Safety
     /// Both strings must be valid.

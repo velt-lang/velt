@@ -45,6 +45,13 @@ export declare unsafe function addressArrayOwned<T>(
 export declare unsafe function addressStore<T>(address: usize, value: Copied<T>): void;
 
 /**
+ * Copies the `n` bytes at `src` to `dst` (a memcpy), unchecked. Unsafe: both ranges must be
+ * there, `dst`'s writable and nothing else's meanwhile, and the two must not overlap.
+ */
+@intrinsic
+export declare unsafe function addressCopy(dst: usize, src: usize, n: usize): void;
+
+/**
  * The integer `T` at `address`, read atomically with ordering `order` (as `Atomic.load`). Unsafe:
  * an aligned `T` must be there, and every thread must change it atomically.
  */
