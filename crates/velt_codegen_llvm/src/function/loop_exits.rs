@@ -11,9 +11,12 @@
 //!
 //! A `freeze` stops the walk: SCEV sees through no `freeze` of a value that may be poison, so
 //! the chain past it is no longer an induction variable's user. It compiles to no instruction.
-//! So in a function with at least [`MIN_LOOPS`] loops, every integer local a loop assigns and
-//! code after it reads is frozen at the start of each block the loop exits to: a load, a `freeze` and a store on the
-//! local's slot, which `mem2reg` turns into a `freeze` of the value the loop left. IndVars still
+//! So in a function with at least [`MIN_LOOPS`] loops, an integer local is frozen at the start
+//! of a block a loop exits to when the loop carries it (it is live at the loop's header), code
+//! after the loop reads it, the block is in no loop, and outside the loops its value reaches an
+//! addition, subtraction or multiplication: a load, a `freeze` and a store on the local's slot,
+//! which `mem2reg` turns into a `freeze` of the value the loop left. Each condition keeps the
+//! freezes off a shape where they cost run time (the comments in [`frozen`] and [`summed`]). IndVars still
 //! rewrites an exit value through the `freeze`'s operand (a closed form such as `n * (n - 1) / 2`
 //! for `s += i`), and a `freeze` of a value known not to be poison folds away. Only code after
 //! the loop sees such a value as opaque to SCEV.
@@ -28,7 +31,7 @@
 //! Locals whose address is taken are left alone (they live in memory, which SCEV does not
 //! follow), and so are floats (no SCEV) and cleanup pads (an unwind edge leaves no result).
 
-use velt_vir::vir::{self, BlockId, Callee, Operand, Rvalue, Stmt, Terminator};
+use velt_vir::vir::{self, BinOp, BlockId, Callee, Operand, Rvalue, Stmt, Terminator};
 
 /// The fewest loops a function has before its loop results are frozen: below it, LSR's walk
 /// stays short, and most functions are left as they were.
@@ -57,76 +60,64 @@ pub(super) fn frozen(function: &vir::Function) -> Frozen {
         .map(|b| successors(&b.term))
         .collect();
     let dom = Dominators::of(&succ);
-    // Natural loops by header: the blocks that reach a back edge's source without the header.
-    let mut bodies: Vec<(usize, Vec<bool>)> = Vec::new();
-    for (u, ss) in succ.iter().enumerate() {
-        for &h in ss {
-            if !dom.reached(u) || !dom.dominates(h, u) {
-                continue;
-            }
-            let at = match bodies.iter().position(|(head, _)| *head == h) {
-                Some(i) => i,
-                None => {
-                    bodies.push((h, vec![false; n]));
-                    bodies.len() - 1
-                }
-            };
-            let body = &mut bodies[at].1;
-            body[h] = true;
-            let mut work = vec![u];
-            while let Some(b) = work.pop() {
-                if body[b] {
-                    continue;
-                }
-                body[b] = true;
-                work.extend(dom.preds[b].iter().copied());
-            }
-        }
-    }
+    let bodies = loops(&succ, &dom);
     let ret = !bodies.is_empty() && function.ret.is_int();
     if bodies.len() < MIN_LOOPS {
         return Frozen { at: out, ret };
+    }
+    let mut in_loop = vec![false; n];
+    for &b in bodies.iter().flat_map(|(_, body)| body) {
+        in_loop[b] = true;
     }
     let taken = address_taken(function);
     let int = |l: u32| {
         let i = l as usize;
         !taken[i] && function.locals.get(i).is_some_and(|d| d.ty.is_int())
     };
-    let live = Live::of(function, &succ, &int);
-    for (_, body) in &bodies {
-        let mut assigned: Vec<u32> = Vec::new();
-        for (b, block) in function.blocks.iter().enumerate() {
-            if !body[b] {
-                continue;
+    let summed = summed(function, &in_loop, &int);
+    // Candidates: integer locals a loop assigns whose value reaches an addition after the
+    // loops. Only those enter the liveness, so a big function's thousands of temporaries cost
+    // it nothing.
+    let mut candidate = vec![false; function.locals.len()];
+    for &b in bodies.iter().flat_map(|(_, body)| body) {
+        for p in dests(&function.blocks[b]) {
+            let l = p.local.0 as usize;
+            if p.proj.is_empty() && summed[l] && int(p.local.0) {
+                candidate[l] = true;
             }
-            let dests = (block.stmts.iter())
-                .filter_map(|s| match s {
-                    Stmt::Assign(p, _) => Some(p),
-                    _ => None,
-                })
-                .chain(match &block.term {
-                    Terminator::Call { dest: Some(p), .. } => Some(p),
-                    _ => None,
-                });
-            for p in dests {
-                if p.proj.is_empty() && int(p.local.0) {
-                    assigned.push(p.local.0);
+        }
+    }
+    if !candidate.contains(&true) {
+        return Frozen { at: out, ret };
+    }
+    let live = Live::of(function, &succ, &|l| candidate[l as usize]);
+    for (head, body) in &bodies {
+        // Only what the loop carries from one iteration to the next (live at its header): a
+        // temporary of one iteration that an exit reads, such as an index a failed bounds
+        // check prints, is left (frozen, it kept `(x + dx + n) % n` a division in
+        // `bench/typical/grid.velt`).
+        let mut assigned: Vec<u32> = Vec::new();
+        for &b in body {
+            for p in dests(&function.blocks[b]) {
+                let l = p.local.0;
+                if p.proj.is_empty() && candidate[l as usize] && live.at_start(*head, l) {
+                    assigned.push(l);
                 }
             }
         }
         if assigned.is_empty() {
             continue;
         }
-        for (b, block) in function.blocks.iter().enumerate() {
-            if !body[b] {
-                continue;
-            }
-            let normal = match &block.term {
+        for &b in body {
+            let normal = match &function.blocks[b].term {
                 Terminator::Call { next, .. } => vec![next.0 as usize],
                 t => successors(t),
             };
             for e in normal {
-                if e < n && !body[e] {
+                // Only exits outside every loop: an inner loop's exit inside an outer loop
+                // (a map's probe loop inlined into a loop over the input) runs at every outer
+                // iteration, and its freezes there stop LLVM from optimizing the outer loop.
+                if e < n && !in_loop[e] {
                     // Only what code after the loop reads: a big function's loops assign many
                     // locals that die in them (inspect_layout_parse's `entry` froze 27,197 of
                     // them without this, its IR almost three times as large).
@@ -141,6 +132,103 @@ pub(super) fn frozen(function: &vir::Function) -> Frozen {
         locals.dedup();
     }
     Frozen { at: out, ret }
+}
+
+/// The natural loops of a function by header: the header and the blocks reachable from block 0
+/// that reach one of its back edges' sources without passing the header. Each body is a list
+/// of its blocks, so the work is the sum of the bodies' sizes, not loops times blocks.
+fn loops(succ: &[Vec<usize>], dom: &Dominators) -> Vec<(usize, Vec<usize>)> {
+    let n = succ.len();
+    // Per header, the sources of its back edges.
+    let mut slot = vec![usize::MAX; n];
+    let mut latches: Vec<(usize, Vec<usize>)> = Vec::new();
+    for (u, ss) in succ.iter().enumerate() {
+        for &h in ss {
+            if h >= n || !dom.reached(u) || !dom.dominates(h, u) {
+                continue;
+            }
+            if slot[h] == usize::MAX {
+                slot[h] = latches.len();
+                latches.push((h, Vec::new()));
+            }
+            latches[slot[h]].1.push(u);
+        }
+    }
+    let mut seen = vec![usize::MAX; n];
+    let mut bodies = Vec::with_capacity(latches.len());
+    for (k, (h, mut work)) in latches.into_iter().enumerate() {
+        seen[h] = k;
+        let mut body = vec![h];
+        while let Some(b) = work.pop() {
+            if seen[b] == k {
+                continue;
+            }
+            seen[b] = k;
+            body.push(b);
+            let preds = dom.preds[b].iter().copied();
+            work.extend(preds.filter(|&p| dom.reached(p)));
+        }
+        bodies.push((h, body));
+    }
+    bodies
+}
+
+/// The places a block assigns whole or in part: its statements' and its call's destinations.
+fn dests(block: &vir::BasicBlock) -> impl Iterator<Item = &vir::Place> {
+    (block.stmts.iter())
+        .filter_map(|s| match s {
+            Stmt::Assign(p, _) => Some(p),
+            _ => None,
+        })
+        .chain(match &block.term {
+            Terminator::Call { dest: Some(p), .. } => Some(p),
+            _ => None,
+        })
+}
+
+/// Per local: outside every loop, its value reaches an integer addition, subtraction or
+/// multiplication, directly or through copies and casts (an inlined call's result goes to the
+/// call's destination first). That is the chain #4327's walk goes down; a loop's result that
+/// only goes to a call, a comparison or a store is left alone (frozen, InstCombine moved the
+/// `freeze` of a sum back into its vectorized loop: `bench/simd/kernels.velt`, +3.75%).
+fn summed(function: &vir::Function, in_loop: &[bool], int: &impl Fn(u32) -> bool) -> Vec<bool> {
+    let mut sum = vec![false; function.locals.len()];
+    let mut copies: Vec<(usize, usize)> = Vec::new();
+    let whole = |op: &Operand| match op {
+        Operand::Copy(p) if p.proj.is_empty() && int(p.local.0) => Some(p.local.0 as usize),
+        _ => None,
+    };
+    for (b, block) in function.blocks.iter().enumerate() {
+        if in_loop[b] {
+            continue;
+        }
+        for s in &block.stmts {
+            match s {
+                Stmt::Assign(_, Rvalue::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul, x, y)) => {
+                    for l in [x, y].into_iter().filter_map(whole) {
+                        sum[l] = true;
+                    }
+                }
+                Stmt::Assign(p, Rvalue::Use(x) | Rvalue::Cast(x, _)) if p.proj.is_empty() => {
+                    if let Some(l) = whole(x) {
+                        copies.push((p.local.0 as usize, l));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &(to, from) in &copies {
+            if sum.get(to) == Some(&true) && !sum[from] {
+                sum[from] = true;
+                changed = true;
+            }
+        }
+    }
+    sum
 }
 
 /// The blocks a terminator goes to.

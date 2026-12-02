@@ -1,5 +1,5 @@
 //! Which locals are frozen where a loop exits (`loop_exits`), on hand-built VIR: a function of
-//! counting loops one after another, each adding its counter into an accumulator.
+//! counting loops one after another, each summing its counter, the sums added up after them.
 
 use super::*;
 use crate::tests::builder::*;
@@ -17,31 +17,78 @@ enum Extra {
     /// The first loop's body ends in a call that may unwind to a cleanup pad outside the loop
     /// (the last block of the exits [`counting`] returns).
     Unwind,
+    /// The first loop's body is an inner loop summing its own counter (`other`) into the sum;
+    /// the inner loop's exit, inside the outer loop, is the last block of the exits.
+    Nested,
+    /// The first loop computes `other = i + 1` in each iteration and leaves for a failure block
+    /// that reads it, outside the loops (the last block of the exits), when it is not below `n`.
+    Temporary,
+    /// Each sum goes to a call after its loop instead of the total.
+    Reported,
+    /// The first exit assigns the sum again before it adds it to the total.
+    Rewritten,
+    /// A block nothing reaches assigns `other` and goes into the first loop's body.
+    Unreached,
+    /// Each sum is copied to `other` after its loop, which is added to the total (an inlined
+    /// call's result goes to the call's destination first).
+    Copied,
 }
 
-/// `f(n)`: `loops` loops `for (i = 0; i < n; i++) s += i;`, then `return s`. Returns the
-/// function, the exit block of each loop and the locals `(i, s, other)`.
+/// `f(n)`: `loops` times `s = 0; for (i = 0; i < n; i++) s += i; t += s;`, then `return t`.
+/// Returns the function, the exit block of each loop and the locals `(i, s, other)`.
 fn counting(loops: usize, extra: Extra) -> (Function, Vec<BlockId>, [u32; 3]) {
     let mut fb = FuncBuilder::internal("f", &[I64], I64);
     let n = fb.param(0);
-    let (i, s, c) = (fb.local(I64), fb.local(I64), fb.local(Bool));
+    let (i, s, c, t) = (fb.local(I64), fb.local(I64), fb.local(Bool), fb.local(I64));
     let (other, q) = match extra {
         Extra::Float => (fb.local(F64), fb.local(Ptr)),
         _ => (fb.local(I64), fb.local(Ptr)),
     };
     let mut at = fb.block();
-    fb.assign(at, s, Rvalue::Use(int(0, I64)));
+    fb.assign(at, t, Rvalue::Use(int(0, I64)));
     if extra == Extra::Taken {
         fb.assign(at, q, Rvalue::AddrOf(Place::local(other)));
     }
     let mut exits = Vec::new();
     let mut pads = Vec::new();
     for k in 0..loops {
-        let (head, body, exit) = (fb.block(), fb.block(), fb.block());
+        let (head, mut body, exit) = (fb.block(), fb.block(), fb.block());
+        fb.assign(at, s, Rvalue::Use(int(0, I64)));
         fb.assign(at, i, Rvalue::Use(int(0, I64)));
         fb.goto(at, head);
         fb.assign(head, c, bin(BinOp::Lt, copy_local(i), copy_local(n)));
         fb.branch(head, c, body, exit);
+        if k == 0 && extra == Extra::Nested {
+            let (ihead, ibody, iexit) = (fb.block(), fb.block(), fb.block());
+            fb.assign(body, other, Rvalue::Use(int(0, I64)));
+            fb.goto(body, ihead);
+            fb.assign(ihead, c, bin(BinOp::Lt, copy_local(other), copy_local(n)));
+            fb.branch(ihead, c, ibody, iexit);
+            fb.assign(ibody, s, bin(BinOp::Add, copy_local(s), copy_local(other)));
+            fb.assign(
+                ibody,
+                other,
+                bin(BinOp::Add, copy_local(other), int(1, I64)),
+            );
+            fb.goto(ibody, ihead);
+            pads.push(iexit);
+            body = iexit;
+        }
+        if k == 0 && extra == Extra::Temporary {
+            let (fail, next) = (fb.block(), fb.block());
+            fb.assign(body, other, bin(BinOp::Add, copy_local(i), int(1, I64)));
+            fb.assign(body, c, bin(BinOp::Lt, copy_local(other), copy_local(n)));
+            fb.branch(body, c, next, fail);
+            fb.assign(fail, t, bin(BinOp::Add, copy_local(t), copy_local(other)));
+            fb.ret(fail, copy_local(t));
+            pads.push(fail);
+            body = next;
+        }
+        if k == 0 && extra == Extra::Unreached {
+            let dead = fb.block();
+            fb.assign(dead, other, Rvalue::Use(int(1, I64)));
+            fb.goto(dead, body);
+        }
         fb.assign(body, s, bin(BinOp::Add, copy_local(s), copy_local(i)));
         if k == 0 && matches!(extra, Extra::Taken | Extra::Float) {
             let one = match extra {
@@ -70,14 +117,39 @@ fn counting(loops: usize, extra: Extra) -> (Function, Vec<BlockId>, [u32; 3]) {
         }
         exits.push(exit);
         at = exit;
+        if k == 0 && extra == Extra::Rewritten {
+            fb.assign(at, s, Rvalue::Use(int(5, I64)));
+        }
+        if extra == Extra::Reported {
+            let next = fb.block();
+            let report = Terminator::Call {
+                callee: Callee::Extern(ExternId(0)),
+                args: vec![copy_local(s)],
+                dest: None,
+                next,
+                unwind: None,
+            };
+            fb.term(at, report);
+            at = next;
+        } else if extra == Extra::Copied {
+            fb.assign(at, other, Rvalue::Use(copy_local(s)));
+            fb.assign(at, t, bin(BinOp::Add, copy_local(t), copy_local(other)));
+        } else {
+            fb.assign(at, t, bin(BinOp::Add, copy_local(t), copy_local(s)));
+        }
     }
     // What the first loop also assigned is read after the loops, so it is live at their exits.
     match extra {
-        Extra::Taken => fb.assign(at, s, bin(BinOp::Add, copy_local(s), copy_local(other))),
-        Extra::Float => fb.assign(at, s, Rvalue::Cast(copy_local(other), I64)),
-        Extra::Nothing | Extra::Unwind => {}
+        Extra::Taken | Extra::Unreached => {
+            fb.assign(at, t, bin(BinOp::Add, copy_local(t), copy_local(other)))
+        }
+        Extra::Float => {
+            fb.assign(at, s, Rvalue::Cast(copy_local(other), I64));
+            fb.assign(at, t, bin(BinOp::Add, copy_local(t), copy_local(s)));
+        }
+        _ => {}
     }
-    fb.ret(at, copy_local(s));
+    fb.ret(at, copy_local(t));
     exits.extend(pads);
     (fb.finish(), exits, [i.0, s.0, other.0])
 }
@@ -95,6 +167,60 @@ fn each_loop_freezes_what_it_assigns_where_it_exits() {
     for b in elsewhere {
         assert!(frozen[b].is_empty(), "block {b}: {:?}", frozen[b]);
     }
+}
+
+/// The locals frozen at each exit [`counting`] returns.
+fn at_exits(loops: usize, extra: Extra) -> (Vec<Vec<u32>>, [u32; 3]) {
+    let (f, exits, locals) = counting(loops, extra);
+    let frozen = frozen(&f).at;
+    (
+        exits.iter().map(|e| frozen[e.0 as usize].clone()).collect(),
+        locals,
+    )
+}
+
+#[test]
+fn an_inner_loops_exit_inside_the_outer_loop_is_left() {
+    let (at, [_, s, _]) = at_exits(MIN_LOOPS, Extra::Nested);
+    // The outer loop's exit freezes the sum, the inner loop's exit nothing.
+    assert_eq!(at[0], vec![s]);
+    assert_eq!(at[MIN_LOOPS], Vec::<u32>::new());
+}
+
+#[test]
+fn a_temporary_of_one_iteration_is_left() {
+    // The failure block reads `other` in an addition, but the loop does not carry it.
+    let (at, [_, s, other]) = at_exits(MIN_LOOPS, Extra::Temporary);
+    assert_eq!(at[MIN_LOOPS], Vec::<u32>::new(), "other {other}");
+    assert_eq!(at[0], vec![s]);
+}
+
+#[test]
+fn a_sum_that_only_goes_to_a_call_is_left() {
+    let (at, _) = at_exits(MIN_LOOPS, Extra::Reported);
+    assert!(at.iter().all(Vec::is_empty), "{at:?}");
+}
+
+#[test]
+fn a_sum_copied_into_the_addition_is_frozen() {
+    let (at, [_, s, other]) = at_exits(MIN_LOOPS, Extra::Copied);
+    for frozen in &at {
+        assert_eq!(frozen, &vec![s], "other {other}");
+    }
+}
+
+#[test]
+fn a_sum_assigned_again_at_the_exit_is_left() {
+    let (at, [_, s, _]) = at_exits(MIN_LOOPS, Extra::Rewritten);
+    assert_eq!(at[0], Vec::<u32>::new());
+    assert_eq!(at[1], vec![s]);
+}
+
+#[test]
+fn an_unreached_block_joins_no_loop() {
+    // `other` is read after the loops, but only the unreached block assigns it.
+    let (at, [_, s, other]) = at_exits(MIN_LOOPS, Extra::Unreached);
+    assert_eq!(at[0], vec![s], "other {other}");
 }
 
 #[test]
