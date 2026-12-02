@@ -1,0 +1,325 @@
+// velt/lang/hooks (internal): the threads that wait for a `Mutex`, in queues by the address of its
+// lock word (mutex_slow.velt, which alone imports this), as parking_lot keeps them: a fixed table
+// of buckets, each a lock and a list of the threads parked on the addresses that hash there. A
+// thread parks on a word of its own (`#word-wait`), so a wake goes to the thread taken off the
+// queue and to no other.
+//
+// The table and each thread's record come from the C library and are never freed: the wake comes
+// after the bucket is unlocked, when the woken thread may have ended already.
+
+import {
+  addressAtomicCas,
+  addressAtomicLoad,
+  addressAtomicStore,
+  atomicSpinHint,
+  noInline,
+} from "velt/lang/intrinsics";
+import { wordClock, wordWait, wordWake } from "#word-wait";
+import * as m from "./mem_raw";
+
+/** A bucket, 64 bytes: its lock, the queue's ends, when the next handover is due, its random. */
+const B_LOCK: usize = 0;
+const B_HEAD: usize = 8;
+const B_TAIL: usize = 16;
+const B_DUE: usize = 24;
+const B_RANDOM: usize = 32;
+const BUCKET: usize = 64;
+const BUCKETS: usize = 256;
+
+/** A thread's record: its park word (`PARKED` while it waits), its address, the next in the queue. */
+const N_WORD: usize = 0;
+const N_TOKEN: usize = 4;
+const N_KEY: usize = 8;
+const N_NEXT: usize = 16;
+const N_WAKE: usize = 24;
+const NODE: usize = 64;
+
+/** The bucket's lock word: free, held, held with threads waiting; and a park word. */
+const HELD: u32 = 1;
+const WAITED: u32 = 2;
+const PARKED: u32 = 1;
+
+/** The table's address, once made. */
+const TABLE = new Atomic<usize>(0);
+
+/** This thread's record, once made. */
+const SELF = new ThreadLocal<u64>(0);
+
+/** The bucket of address `key`. */
+export function bucketOf(key: usize): usize {
+  let t = TABLE.load("acquire");
+  if (t === 0) {
+    t = makeTable();
+  }
+  const h = ((key as u64) >> 3) * 0x9e3779b97f4a7c15;
+  return t + ((h >> 56) as usize) * BUCKET;
+}
+
+@noInline
+function makeTable(): usize {
+  const made = m.lastingZeroed(BUCKET * BUCKETS);
+  const was = TABLE.compareExchange(0, made, "acqrel", "acquire");
+  if (was !== 0) {
+    m.lastingRelease(made);
+    return was;
+  }
+  return made;
+}
+
+/** This thread's record. */
+function self(): usize {
+  let n = SELF.get() as usize;
+  if (n === 0) {
+    n = m.lastingZeroed(NODE);
+    SELF.set(n as u64);
+  }
+  return n;
+}
+
+function load32(a: usize): u32 {
+  // SAFETY: a word of the table or of a record, which are never freed.
+  return unsafe { addressAtomicLoad<u32>(a, "relaxed") };
+}
+
+function cas32(a: usize, from: u32, to: u32): u32 {
+  // SAFETY: as `load32`.
+  return unsafe { addressAtomicCas<u32>(a, from, to, "acqrel", "relaxed") };
+}
+
+/** Locks bucket `b`: held for a few loads and stores, so it spins a little before it sleeps. */
+export function lock(b: usize): void {
+  if (cas32(b + B_LOCK, 0, HELD) !== 0) {
+    lockSlow(b);
+  }
+}
+
+@noInline
+function lockSlow(b: usize): void {
+  let spins: u32 = 0;
+  let take = HELD;
+  while (true) {
+    const s = load32(b + B_LOCK);
+    if (s === 0) {
+      if (cas32(b + B_LOCK, 0, take) === 0) {
+        return;
+      }
+      continue;
+    }
+    if (s === HELD && spins < 10) {
+      for (let i: u32 = 0; i < (1 as u32) << (spins < 4 ? spins : 4); i++) {
+        atomicSpinHint();
+      }
+      spins++;
+      continue;
+    }
+    if (s === WAITED || cas32(b + B_LOCK, HELD, WAITED) === HELD) {
+      wordWait(b + B_LOCK, WAITED);
+      // Others may sleep still: taken as waited for, so that its unlock wakes one.
+      take = WAITED;
+      spins = 0;
+    }
+  }
+}
+
+/** Unlocks bucket `b`, held by this thread, and wakes a thread asleep on its lock, if any. */
+export function unlock(b: usize): void {
+  if (cas32(b + B_LOCK, HELD, 0) !== HELD) {
+    // SAFETY: as `load32`; held by this thread.
+    unsafe {
+      addressAtomicStore<u32>(b + B_LOCK, 0, "release");
+    }
+    wordWake(b + B_LOCK);
+  }
+}
+
+/**
+ * Parks this thread on the `u64` at `key` while it is `expected`, looked at with the queue locked:
+ * the token of the `unparkOne` that woke it, 0 when it did not park.
+ */
+export function park(key: usize, expected: u64): u32 {
+  const b = bucketOf(key);
+  const n = self();
+  lock(b);
+  // SAFETY: a `Mutex`'s lock word, alive: this thread waits for it.
+  if (unsafe { addressAtomicLoad<u64>(key, "relaxed") } !== expected) {
+    unlock(b);
+    return 0;
+  }
+  return queueAndWait(b, n, key);
+}
+
+/**
+ * Parks this thread on `key` while the `u64` at `word` masked with `mask` is `want`, looked at
+ * with the queue locked (an `RwLock`'s writer waits for its readers on its word's address plus
+ * one): as `park`.
+ */
+export function parkMasked(key: usize, word: usize, mask: u64, want: u64): u32 {
+  const b = bucketOf(key);
+  const n = self();
+  lock(b);
+  // SAFETY: a lock word, alive: this thread waits for it.
+  if ((unsafe { addressAtomicLoad<u64>(word, "relaxed") } & mask) !== want) {
+    unlock(b);
+    return 0;
+  }
+  return queueAndWait(b, n, key);
+}
+
+/** Puts record `n` at the end of bucket `b`'s queue (locked) as parked on `key`, unlocks, sleeps. */
+function queueAndWait(b: usize, n: usize, key: usize): u32 {
+  m.st(n + N_KEY, key);
+  m.st(n + N_NEXT, 0);
+  m.st32(n + N_TOKEN, 0);
+  // SAFETY: as `load32`; not in a queue yet.
+  unsafe {
+    addressAtomicStore<u32>(n + N_WORD, PARKED, "relaxed");
+  }
+  const tail = m.ld(b + B_TAIL);
+  if (tail === 0) {
+    m.st(b + B_HEAD, n);
+  } else {
+    m.st(tail + N_NEXT, n);
+  }
+  m.st(b + B_TAIL, n);
+  unlock(b);
+  // SAFETY: as `load32`.
+  while (unsafe { addressAtomicLoad<u32>(n + N_WORD, "acquire") } === PARKED) {
+    wordWait(n + N_WORD, PARKED);
+  }
+  return m.ld32(n + N_TOKEN);
+}
+
+/**
+ * Locks the queue of the word at `key` and takes its first thread off it: the thread's record, 0
+ * when none is parked. `finishUnpark` unlocks the queue and wakes it.
+ */
+export function takeFirst(key: usize): usize {
+  const b = bucketOf(key);
+  lock(b);
+  let before: usize = 0;
+  let n = m.ld(b + B_HEAD);
+  while (n !== 0 && m.ld(n + N_KEY) !== key) {
+    before = n;
+    n = m.ld(n + N_NEXT);
+  }
+  if (n === 0) {
+    return 0;
+  }
+  const next = m.ld(n + N_NEXT);
+  if (before === 0) {
+    m.st(b + B_HEAD, next);
+  } else {
+    m.st(before + N_NEXT, next);
+  }
+  if (next === 0) {
+    m.st(b + B_TAIL, before);
+  }
+  return n;
+}
+
+/**
+ * Locks the queue of `key` and takes every thread parked on it off it: the first one's record,
+ * the others linked behind it through `N_WAKE`, 0 when none is parked. `finishUnparkAll` wakes
+ * them and unlocks the queue.
+ */
+export function takeAll(key: usize): usize {
+  const b = bucketOf(key);
+  lock(b);
+  let first: usize = 0;
+  let last: usize = 0;
+  let before: usize = 0;
+  let n = m.ld(b + B_HEAD);
+  while (n !== 0) {
+    const next = m.ld(n + N_NEXT);
+    if (m.ld(n + N_KEY) !== key) {
+      before = n;
+    } else {
+      if (before === 0) {
+        m.st(b + B_HEAD, next);
+      } else {
+        m.st(before + N_NEXT, next);
+      }
+      if (next === 0) {
+        m.st(b + B_TAIL, before);
+      }
+      m.st(n + N_WAKE, 0);
+      if (last === 0) {
+        first = n;
+      } else {
+        m.st(last + N_WAKE, n);
+      }
+      last = n;
+    }
+    n = next;
+  }
+  return first;
+}
+
+/**
+ * Wakes the threads `takeAll` took off the queue of `key` (`n`, the first; 0: none), then
+ * unlocks it. Each is woken with the queue still locked: a woken thread parks again only after
+ * the unlock, so the links between the records hold until then.
+ */
+export function finishUnparkAll(key: usize, n: usize): void {
+  const b = bucketOf(key);
+  let k = n;
+  while (k !== 0) {
+    const next = m.ld(k + N_WAKE);
+    m.st32(k + N_TOKEN, 0);
+    // SAFETY: as `load32`.
+    unsafe {
+      addressAtomicStore<u32>(k + N_WORD, 0, "release");
+    }
+    wordWake(k + N_WORD);
+    k = next;
+  }
+  unlock(b);
+}
+
+/** Are threads parked behind `n`, which `takeFirst` gave (the queue locked)? */
+export function hasMore(n: usize): bool {
+  const key = m.ld(n + N_KEY);
+  let k = m.ld(n + N_NEXT);
+  while (k !== 0) {
+    if (m.ld(k + N_KEY) === key) {
+      return true;
+    }
+    k = m.ld(k + N_NEXT);
+  }
+  return false;
+}
+
+/** Is a handover due in the queue of `key` (locked)? About every half a millisecond, at random. */
+export function fairDue(key: usize): bool {
+  const b = bucketOf(key);
+  const now = wordClock();
+  if (now < (m.ld(b + B_DUE) as u64)) {
+    return false;
+  }
+  let r = m.ld32(b + B_RANDOM);
+  if (r === 0) {
+    r = ((b >> 6) as u32) | 1;
+  }
+  r ^= r << 13;
+  r ^= r >> 17;
+  r ^= r << 5;
+  m.st32(b + B_RANDOM, r);
+  m.st(b + B_DUE, (now + ((r % 1000) as u64)) as usize);
+  return true;
+}
+
+/** Unlocks the queue of `key` and wakes the thread of record `n` (0: none) with `token`. */
+export function finishUnpark(key: usize, n: usize, token: u32): void {
+  const b = bucketOf(key);
+  if (n === 0) {
+    unlock(b);
+    return;
+  }
+  m.st32(n + N_TOKEN, token);
+  // SAFETY: as `load32`.
+  unsafe {
+    addressAtomicStore<u32>(n + N_WORD, 0, "release");
+  }
+  unlock(b);
+  wordWake(n + N_WORD);
+}

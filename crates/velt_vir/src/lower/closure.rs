@@ -92,6 +92,20 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.slot_empty(p, t)
     }
 
+    /// `Intrinsic::FieldLeftUnset` of field read `f`: as [`Self::field_unset`] where the field is
+    /// one a constructor may leave unset (`unset_tested`), else `false` with nothing emitted.
+    pub(super) fn field_left_unset(&mut self, f: &hir::Expr) -> Operand {
+        let no = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+        let hir::ExprKind::Field { base, index, .. } = &f.kind else {
+            return no;
+        };
+        let bty = self.sub(base.ty);
+        if !self.unset_tested(bty, *index) {
+            return no;
+        }
+        self.field_unset(f)
+    }
+
     /// `Intrinsic::ClosureSibling(def)` in a member of a recursive closure group: `{ code of
     /// def, this closure's env }`, a new reference to the env. The members' envs have one
     /// layout (sema captures the group's variables in one order in each), and a member's env

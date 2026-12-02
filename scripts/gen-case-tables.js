@@ -4,6 +4,10 @@
 //
 //   node scripts/gen-case-tables.js upper > std/lang/string/case_upper_table.velt
 //   node scripts/gen-case-tables.js lower > std/lang/string/case_lower_table.velt
+//   node scripts/gen-case-tables.js locale > std/lang/string/case_locale_table.velt
+//
+// (`locale`: the language-sensitive mappings of `toLocaleUpperCase` / `toLocaleLowerCase`,
+// scripts/gen-locale-case-table.js.)
 //
 // Each mapping is what Node's own methods give, asked one code point at a time, and each kind
 // what its `\p{Cased}` and `\p{Case_Ignorable}` match, so the tables are Node's by construction
@@ -16,8 +20,8 @@ const UNICODE = "17.0";
 
 const v = process.versions;
 const which = process.argv[2];
-if (which !== "upper" && which !== "lower") {
-  console.error("usage: node scripts/gen-case-tables.js upper|lower");
+if (which !== "upper" && which !== "lower" && which !== "locale") {
+  console.error("usage: node scripts/gen-case-tables.js upper|lower|locale");
   process.exit(2);
 }
 if (v.node.split(".")[0] !== NODE_MAJOR || v.icu !== ICU || v.unicode !== UNICODE) {
@@ -26,6 +30,11 @@ if (v.node.split(".")[0] !== NODE_MAJOR || v.icu !== ICU || v.unicode !== UNICOD
       `this is Node ${v.node} (ICU ${v.icu}, Unicode ${v.unicode})`,
   );
   process.exit(1);
+}
+
+if (which === "locale") {
+  require("./gen-locale-case-table.js").main({ NODE_MAJOR, ICU, UNICODE });
+  process.exit(0);
 }
 
 const upper = which === "upper";
