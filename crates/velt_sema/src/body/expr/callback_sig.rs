@@ -259,6 +259,17 @@ impl FnCx<'_, '_> {
         prop: &ast::Ident,
         with_ret: bool,
     ) -> Option<FnSig> {
+        let m = self.static_method_def(object, prop)?;
+        Some(self.def_sig(m, prop.span, with_ret))
+    }
+
+    /// The static method `object.prop` names (`C.s`, `this.s` in a static method), when it is
+    /// one taken as a value as it is (no type parameters of its own, no `this` read).
+    pub(super) fn static_method_def(
+        &mut self,
+        object: &ast::Expr,
+        prop: &ast::Ident,
+    ) -> Option<DefId> {
         let (d, via_this) = match (&object.kind, self.static_this) {
             (ast::ExprKind::This, Some((_, declaring))) => (declaring, true),
             (ast::ExprKind::Ident(id), _) => {
@@ -279,7 +290,7 @@ impl FnCx<'_, '_> {
         if f.generics.len() != owner_generics || uses_this {
             return None;
         }
-        Some(self.def_sig(m.def, prop.span, with_ret))
+        Some(m.def)
     }
 
     /// What calling the named function `d` gives: its result type, a promise of it for an
