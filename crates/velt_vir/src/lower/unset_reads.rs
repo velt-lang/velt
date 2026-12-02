@@ -41,7 +41,8 @@ impl FnLower<'_, '_> {
         if tested {
             if let Operand::Copy(p) = &v {
                 let msg = self.unset_message(base, bty, index);
-                self.test_unset(p.clone(), &msg);
+                let fty = self.cx.member_ty(bty, index);
+                self.test_unset(p.clone(), fty, &msg);
             }
         }
         v
@@ -70,8 +71,15 @@ impl FnLower<'_, '_> {
         if self.cx.is_class(t) {
             return true;
         }
+        // A boxed value (an array, an object type) is the pointer to its box (#4285).
+        if self.cx.boxed(t) {
+            return true;
+        }
         match self.cx.kind(t) {
             TyKind::Map(..) | TyKind::FnPtr { .. } | TyKind::Closure(_) => true,
+            TyKind::Promise(..) | TyKind::Symbol | TyKind::Shared(_) => true,
+            // A tuple whose first element is one: that element's slot tells.
+            TyKind::Tuple(es) => es.first().is_some_and(|&e| self.unset_slot_ty(e)),
             TyKind::Dyn(d, _) => {
                 let hir = self.cx.hir;
                 let any = hir.any_impl.map(|i| hir.impls[i as usize].iface);
@@ -221,12 +229,8 @@ impl FnLower<'_, '_> {
         if !self.unset_slot(ty, index) {
             return None;
         }
-        let at = self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(fp.clone()));
-        let Operand::Copy(at) = at else {
-            super::ice("a temporary is a copy")
-        };
-        let word = Operand::Copy(crate::lower::operand::proj(&at, Proj::Deref(Ty::U64)));
-        let empty = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, word, cint(0, Ty::U64)));
+        let fty = self.cx.member_ty(ty, index);
+        let empty = self.slot_empty(fp.clone(), fty);
         let (none, set, after) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(empty, none, set);
         self.switch_to(none);
@@ -248,14 +252,25 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Stops with `msg` when the slot at `p` holds nothing (its first word is zero).
-    pub(super) fn test_unset(&mut self, p: Place, msg: &str) {
+    /// Whether the slot at `p`, of slot type `t` (`unset_slot_ty`), holds nothing: its first
+    /// word is zero; a tuple's first element's (its layout may put another first).
+    pub(super) fn slot_empty(&mut self, mut p: Place, mut t: TyId) -> Operand {
+        while let TyKind::Tuple(es) = self.cx.kind(t) {
+            let Some(&e) = es.first() else { break };
+            p = crate::lower::operand::proj(&p, Proj::Field(0));
+            t = e;
+        }
         let at = self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(p));
         let Operand::Copy(at) = at else {
             super::ice("a temporary is a copy")
         };
         let word = Operand::Copy(crate::lower::operand::proj(&at, Proj::Deref(Ty::U64)));
-        let unset = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, word, cint(0, Ty::U64)));
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, word, cint(0, Ty::U64)))
+    }
+
+    /// Stops with `msg` when the slot at `p`, of type `t`, holds nothing (`slot_empty`).
+    pub(super) fn test_unset(&mut self, p: Place, t: TyId, msg: &str) {
+        let unset = self.slot_empty(p, t);
         let (stop, go) = (self.new_block(), self.new_block());
         self.branch(unset, stop, go);
         self.switch_to(stop);

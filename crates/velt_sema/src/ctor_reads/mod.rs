@@ -165,6 +165,10 @@ fn holds_no_value(cx: &Ctx, class: DefId, f: u32) -> bool {
         // lowering gives it `undefined` where the object is allocated (velt_vir
         // `unset_dynamic_fields`).
         T::Dyn(..) => true,
+        // An array, a tuple, a promise, a symbol or a shared cell: lowering tests the slot
+        // where the value is a pointer there (a boxed array, a tuple whose first element is
+        // one; velt_vir `unset_slot_ty`), else the field reads its zero as before.
+        T::Array(_) | T::Tuple(_) | T::Promise(..) | T::Symbol | T::Shared(_) => true,
         _ => false,
     }
 }

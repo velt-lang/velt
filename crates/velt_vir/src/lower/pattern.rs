@@ -257,7 +257,7 @@ impl FnLower<'_, '_> {
                     let fp = self.pat_field(place, ty, *i);
                     if !matches!(p.kind, PatKind::Wildcard) && self.unset_tested(ty, *i) {
                         let msg = self.unset_bound_message(ty, *i);
-                        self.test_unset(fp.clone(), &msg);
+                        self.test_unset(fp.clone(), fty, &msg);
                     }
                     self.bind_pat(p, &fp, fty, register);
                 }

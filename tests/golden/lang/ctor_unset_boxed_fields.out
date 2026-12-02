@@ -1,0 +1,16 @@
+H {
+  nums: undefined,
+  sqs: undefined,
+  shapes: undefined,
+  pair: undefined,
+  ipair: undefined,
+  p: undefined,
+  sym: undefined
+}
+undefined undefined undefined undefined undefined
+{} 7
+[ 1, 2 ] 1 4 6 7 symbol
+Gen { item: undefined }
+undefined undefined undefined undefined undefined
+{} 1
+[ 1 ]

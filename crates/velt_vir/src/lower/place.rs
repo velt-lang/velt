@@ -426,7 +426,8 @@ impl FnLower<'_, '_> {
                     && self.unset_tested(bty, *index)
                 {
                     let msg = self.unset_message(base, bty, *index);
-                    self.test_unset(fp.clone(), &msg);
+                    let fty = self.cx.member_ty(bty, *index);
+                    self.test_unset(fp.clone(), fty, &msg);
                 }
                 self.weak_on_the_way(fp, bty, *index)
             }
