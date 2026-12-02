@@ -16,6 +16,7 @@ use velt_loader as loader;
 
 pub(crate) mod all_std;
 mod cpu_check;
+mod debug_runtime;
 mod executable;
 mod heap_hooks;
 mod host_modules;
@@ -28,6 +29,7 @@ mod sema_stage;
 mod std_load;
 mod std_summary;
 mod units_key;
+pub(crate) use debug_runtime::debug_runtime;
 use sema_stage::sema_stage;
 use std_load::load_options;
 pub(crate) use std_load::{Served, StdLoad};

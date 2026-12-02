@@ -37,6 +37,8 @@ impl<'h> Cx<'h> {
             prelude_proxy: None,
             view_fn: None,
             std_fns: std::cell::OnceCell::new(),
+            keeps_roots: std::cell::OnceCell::new(),
+            link_slots: std::cell::OnceCell::new(),
             prelude_defs: std::cell::OnceCell::new(),
             weak_targets: std::cell::OnceCell::new(),
             to_primitive_classes: std::cell::OnceCell::new(),

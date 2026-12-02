@@ -1,0 +1,270 @@
+// velt/lang/hooks (internal): each thread's reader slots (hazard pointers) and its record, the
+// runtime's hazard.rs in Velt: how a reader tells writers on other threads what it reads without
+// writing memory other threads write. Each thread has one block of slots on cache lines of its
+// own; slot `d` names what the read callback at nesting depth `d` reads (an `RwLock`'s lock
+// words, rw_read.velt), and the last one is free for short uses. A writer scans every thread's
+// slots for what it is about to change (`named`).
+//
+// A reader stores into its slot and then reads the writer's state, and a writer stores its state
+// and then scans the slots, both sequentially consistent: either the writer sees the slot or the
+// reader sees the state.
+//
+// The record holds what a reader needs on every read and what read mode keeps (read_mode.velt),
+// found through one thread-local. Each record is in a block of its own, on the block's third and
+// fourth cache lines, which writers never read: a thread that ends gives its block back with its
+// record (`release`) for the next thread to claim, which zeroes the record. Blocks come from
+// the C library and are never freed, as writers scan them.
+
+import {
+  addressAtomicCas,
+  addressAtomicLoad,
+  addressAtomicStore,
+  noInline,
+} from "velt/lang/intrinsics";
+import * as re from "#rw-end";
+import * as m from "./mem_raw";
+import {
+  FREES_WAIT,
+  K_USED,
+  R_BLOCK,
+  R_DEPTH,
+  endCell,
+  selfRecord,
+  setEndCell,
+  setSelfRecord,
+} from "./rw_self";
+
+export { FREES_WAIT, R_DEPTH } from "./rw_self";
+
+/** Slots for read callbacks nested in each other, then one more. */
+export const READ_SLOTS: usize = 16;
+const SLOTS: usize = 17;
+
+/**
+ * A block: its slots, whether a thread owns it, the next in the list, then its thread's record;
+ * 128-byte aligned.
+ */
+const K_NEXT: usize = 144;
+const K_RECORD: usize = 256;
+const BLOCK: usize = 512;
+
+/** A record: its block and read depth (rw_self.velt), then read mode's and the readers'. */
+/** The `RwLock` whose lock the thread's outermost read holds, or 0. */
+export const R_HOLDS: usize = 16;
+/** The `RwLock` this thread last found revoked: its outermost reads take the lock at once. */
+export const R_REVOKED: usize = 24;
+/** Outermost reads this thread made holding a lock (every 1024th looks at the bias). */
+export const R_TOOK: usize = 32;
+/** Read mode's (read_mode.velt): from here to `R_DROPS`. */
+export const R_MODE: usize = 40;
+/** How deep read mode's drops nest (read_mode.velt `dropWith`): its scratch words in use. */
+export const R_DROPS: usize = 128;
+/** `R_SCRATCH_WORDS` words for those drops, one per depth. */
+export const R_SCRATCH: usize = 136;
+export const R_SCRATCH_WORDS: usize = 8;
+const RECORD: usize = 256;
+
+/** Every thread's block, a list blocks are only ever pushed onto. */
+const HEAD = new Atomic<usize>(0);
+
+/** This thread's record. */
+export function reader(): usize {
+  const r = selfRecord();
+  return r !== 0 ? r : made();
+}
+
+@noInline
+function made(): usize {
+  const b = claim();
+  const r = b + K_RECORD;
+  // A block given back holds its last thread's record.
+  for (let i: usize = 0; i < RECORD; i += 8) {
+    m.st(r + i, 0);
+  }
+  m.st(r + R_BLOCK, b);
+  setSelfRecord(r);
+  watchEnd(r);
+  return r;
+}
+
+/**
+ * When this thread ends, its record `r` goes back (rw_end.velt `threadEnd`), for a thread a C
+ * library started as for std's: the thread's end cell holds the record, made at its first record
+ * and set anew when a thread that released one reads again.
+ */
+function watchEnd(r: usize): void {
+  const c = endCell();
+  if (c !== 0) {
+    m.st(c, r);
+    return;
+  }
+  const n = m.lastingZeroed(8);
+  m.st(n, r);
+  if (re.watch(n)) {
+    setEndCell(n);
+  } else {
+    // No call at the end: the block stays the thread's (a pool thread's end still gives it back).
+    m.lastingRelease(n);
+  }
+}
+
+/** The read callbacks the thread of record `r` is in. */
+export function depth(r: usize): usize {
+  return (m.ld32(r + R_DEPTH) & ~FREES_WAIT) as usize;
+}
+
+/** The address of slot `i` of record `r`'s block. */
+export function slot(r: usize, i: usize): usize {
+  return m.ld(r + R_BLOCK) + i * 8;
+}
+
+/** Slot 0's address. */
+export function slot0(r: usize): usize {
+  return m.ld(r + R_BLOCK);
+}
+
+/** Entering a read callback (and read mode): its slot's address, 0 past `READ_SLOTS`. */
+export function push(r: usize): usize {
+  const v = m.ld32(r + R_DEPTH);
+  m.st32(r + R_DEPTH, v + 1);
+  const d = (v & ~FREES_WAIT) as usize;
+  return d < READ_SLOTS ? slot(r, d) : 0;
+}
+
+/** Leaving the innermost read callback without touching its slot. */
+export function leave(r: usize): void {
+  m.st32(r + R_DEPTH, m.ld32(r + R_DEPTH) - 1);
+}
+
+/** Leaving the innermost read callback (and read mode, the last): its slot's address, or 0. */
+export function pop(r: usize): usize {
+  const v = m.ld32(r + R_DEPTH) - 1;
+  m.st32(r + R_DEPTH, v);
+  const d = (v & ~FREES_WAIT) as usize;
+  return d < READ_SLOTS ? slot(r, d) : 0;
+}
+
+/**
+ * Does a read the thread of `r` is in name `p` (with any tag in its low 3 bits): the lock its
+ * outermost read holds, or a slot below its depth? (Slots at or past the depth may hold stale
+ * values, and so does the first while the outermost read holds a lock.)
+ */
+export function reads(r: usize, p: usize): bool {
+  const d = depth(r);
+  if (d === 0) {
+    return false;
+  }
+  const held = m.ld(r + R_HOLDS);
+  if (held === p) {
+    return true;
+  }
+  const to = d < READ_SLOTS ? d : READ_SLOTS;
+  for (let i: usize = held !== 0 ? 1 : 0; i < to; i++) {
+    if ((load(slot(r, i)) & ~(7 as usize)) === p) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function load(a: usize): usize {
+  // SAFETY: a slot or a block's word: blocks are never freed, and their words change atomically.
+  return unsafe { addressAtomicLoad<usize>(a, "relaxed") };
+}
+
+function loadSc(a: usize): usize {
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicLoad<usize>(a, "seqcst") };
+}
+
+/** Names `p` in the slot at `s` (0: clears it), as a reader publishes its read. */
+export function name(s: usize, p: usize): void {
+  // SAFETY: as `load`.
+  unsafe {
+    addressAtomicStore<usize>(s, p, "relaxed");
+  }
+}
+
+/** As `name`, release: after the read's reads. */
+export function nameRel(s: usize, p: usize): void {
+  // SAFETY: as `load`.
+  unsafe {
+    addressAtomicStore<usize>(s, p, "release");
+  }
+}
+
+/** As `name`, sequentially consistent: before the reader reads the lock's state. */
+export function nameSc(s: usize, p: usize): void {
+  // SAFETY: as `load`.
+  unsafe {
+    addressAtomicStore<usize>(s, p, "seqcst");
+  }
+}
+
+/** Takes block `b` if no thread owns it. */
+function take(b: usize): bool {
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicCas<usize>(b + K_USED, 0, 1, "acquire", "relaxed") } === 0;
+}
+
+/** A free block, or a new one pushed onto the list. */
+function claim(): usize {
+  let h = HEAD.load("acquire");
+  while (h !== 0) {
+    if (load(h + K_USED) === 0 && take(h)) {
+      return h;
+    }
+    h = load(h + K_NEXT);
+  }
+  // 128-byte aligned, the room before and after its own.
+  const raw = m.lastingZeroed(BLOCK + 128);
+  const b = (raw + 127) & ~(127 as usize);
+  m.st(b + K_USED, 1);
+  let head = HEAD.load("relaxed");
+  while (true) {
+    m.st(b + K_NEXT, head);
+    const was = HEAD.compareExchange(head, b, "release", "relaxed");
+    if (was === head) {
+      return b;
+    }
+    head = was;
+  }
+}
+
+/** Does a slot of any thread name `p`? Sequentially consistent, after the caller's own store. */
+export function named(p: usize): bool {
+  let h = HEAD.load("acquire");
+  while (h !== 0) {
+    for (let i: usize = 0; i < SLOTS; i++) {
+      if (loadSc(h + i * 8) === p) {
+        return true;
+      }
+    }
+    h = load(h + K_NEXT);
+  }
+  return false;
+}
+
+declare function velt_rt_flush(): void;
+declare function velt_rt_write_str(stream: u32, s: string): void;
+declare function velt_rt_exit(code: i32): never;
+
+/**
+ * Stops the program as the runtime stopped it: `panic: <message>` on stderr, exit code 101. Not
+ * a panic a `catchUnwind` catches, and the message names no location.
+ */
+@noInline
+export function stop(message: string): never {
+  velt_rt_flush();
+  velt_rt_write_str(2, `panic: ${message}\n`);
+  velt_rt_exit(101);
+}
+
+/** This thread's record, or 0 before its first read or after `release`. */
+export { selfRecord as current } from "./rw_self";
+
+/**
+ * This thread ends, out of every read: read mode's lists go, and its block goes back with its
+ * record (rw_self.velt `releaseThread`).
+ */
+export { releaseThread as release } from "./rw_self";

@@ -1,0 +1,45 @@
+// velt/lang/hooks (internal): a thread's sleep on a word of memory on macOS:
+// `__ulock_wait`, which the reactor (reactor_kqueue.velt) and a `Mutex`'s slow path share.
+
+import { Ptr } from "velt/ffi/ptr";
+import * as m from "./mem_raw";
+
+/** `UL_COMPARE_AND_WAIT | ULF_NO_ERRNO`: wait while the 32-bit word holds the value. */
+const COMPARE_AND_WAIT: u32 = 0x01000001;
+
+declare c("c") function __ulock_wait(
+  op: u32,
+  addr: Ptr<u8> | null,
+  value: u64,
+  timeoutUs: u32,
+): i32;
+declare c("c") function __ulock_wake(op: u32, addr: Ptr<u8> | null, wakeValue: u64): i32;
+
+/**
+ * Sleeps while the `u32` at `word` is `expected` (a lock's waiters: sched_module.velt,
+ * mutex_slow.velt); it may return early, so the caller looks again.
+ */
+export function wordWait(word: usize, expected: u32): void {
+  // SAFETY: `word` is an aligned word, alive at the call; a wake only names its address.
+  unsafe {
+    __ulock_wait(COMPARE_AND_WAIT, m.ptr(word), expected as u64, 0);
+  }
+}
+
+/**
+ * `wordWait` for at most `us` microseconds (the stall monitor's nap, cut short by a wake).
+ */
+export function wordWaitFor(word: usize, expected: u32, us: u32): void {
+  // SAFETY: as `wordWait`.
+  unsafe {
+    __ulock_wait(COMPARE_AND_WAIT, m.ptr(word), expected as u64, us);
+  }
+}
+
+/** Wakes one thread sleeping on the `u32` at `word`, if any. */
+export function wordWake(word: usize): void {
+  // SAFETY: as `wordWait`.
+  unsafe {
+    __ulock_wake(COMPARE_AND_WAIT, m.ptr(word), 0);
+  }
+}
