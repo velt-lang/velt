@@ -1195,15 +1195,17 @@ uses mimalloc too (its global allocator), so blocks move both ways.
 An allocation of a constant size and a free call the hook itself, inlined. An allocation of a
 run-time size (an array buffer) and growth call a wrapper of the hook instead, `velt.heap.alloc`
 and `velt.heap.realloc`: internal functions with `velt_rt_alloc`'s and `velt_rt_realloc`'s
-signatures and contracts, whose bodies are the hook. velt_codegen_llvm gives the wrappers'
-definitions and declarations the attributes it gives the runtime's two declarations, and keeps them
-out of line (`noinline`), so to the loops that fill or grow an array they are the same call (with
+signatures and contracts, whose bodies are the hook. velt_codegen_llvm gives `velt.heap.realloc`'s
+definition and declarations the attributes of `velt_rt_realloc`'s declaration, gives
+`velt.heap.alloc` only the attributes in its own row below (no `allocalign`, `allockind` or
+family), and keeps both out of line (`noinline`), so to the loops that fill or grow an array they are the same call (with
 the hook inlined there, LLVM compiled those loops worse: `heap_calls` says how). The attributes,
 which later passes and backends must keep:
 
 | Function | Result | Parameters | Function attributes |
 |---|---|---|---|
-| `velt_rt_alloc`, `velt.heap.alloc` | `noalias noundef` | `align`: `allocalign` | `nounwind allockind("alloc,uninitialized,aligned") allocsize(0) memory(inaccessiblemem: readwrite) "alloc-family"="velt_rt_alloc"` |
+| `velt_rt_alloc` | `noalias noundef` | `align`: `allocalign` | `nounwind allockind("alloc,uninitialized,aligned") allocsize(0) memory(inaccessiblemem: readwrite) "alloc-family"="velt_rt_alloc"` |
+| `velt.heap.alloc` | `noalias noundef` | | `nounwind allocsize(0) memory(inaccessiblemem: readwrite)` |
 | `velt_rt_realloc`, `velt.heap.realloc` | `noalias noundef` | `p`: `allocptr nocapture`; `align`: `allocalign` | `nounwind allockind("realloc,aligned") allocsize(3) memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="velt_rt_alloc"` |
 | `velt_rt_free` | | `p`: `allocptr nocapture` | `nounwind allockind("free") memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="velt_rt_alloc"` |
 | `mi_malloc`, `mi_zalloc` | `noalias` | | `nounwind allockind("alloc,uninitialized")` (`"alloc,zeroed"`) `allocsize(0) memory(inaccessiblemem: readwrite) "alloc-family"="mimalloc"` |
@@ -1211,8 +1213,8 @@ which later passes and backends must keep:
 | `mi_realloc`, `mi_realloc_aligned` | `noalias` | `p`: `allocptr nocapture`; `align`: `allocalign` | `nounwind allockind("realloc")` (`"realloc,aligned"`) `allocsize(1) memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="mimalloc"` |
 | `mi_free` | | `p`: `allocptr nocapture` | `nounwind allockind("free") memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="mimalloc"` |
 
-The runtime's functions and the wrappers' parameters are `noundef`. `velt.heap.alloc` is the
-exception to the table's `allockind` and family: it has neither, so LLVM never deletes its call
+The runtime's functions and the wrappers' parameters are `noundef`. `velt.heap.alloc` has no `allockind`
+and no family (and no `allocalign`), so LLVM never deletes its call
 with the hook's null check after it, and a request larger than memory stops the program whether or
 not its block is used (tests/golden/lang/array_alloc_runtime_exit_past_memory.velt). mimalloc's
 functions are another family than the wrappers', so a block of a run-time size, which the wrapper
