@@ -1,14 +1,23 @@
-// velt/lang/hooks (internal): `deepEqual` and `toEqual` of a pair where one side is a proxy, as
-// Node compares it (`util.isDeepStrictEqual`, #4274): through the proxy's traps, so a proxy with
-// none compares as its target. std/lang/equal/generated.velt calls it by role
+// velt/lang/hooks (internal): deep equality of a pair where one side is a proxy, as Node's
+// `util.isDeepStrictEqual` compares it (#4274): through the proxy's traps, so a proxy with none
+// compares as its target. std/lang/equal/generated.velt's `equalDynamic` calls it by role
 // (`deep_eq_proxy`), and only in a program that makes a proxy (`stdUsed("proxy")`, the `Proxy`
-// constructor's), so other programs neither load nor test for it.
+// constructor's), so other programs neither load nor test for it. That is `deepEqual` of `any`
+// values; `toEqual` compares an `any` by identity (std/lang/equal/generate), and reaches this
+// only for an interface value holding a proxy (`deep`).
 //
 // Node first compares the prototypes. Velt's handlers have no `getPrototypeOf` trap, so a proxy's
 // prototype is its target's, through proxies of proxies; what Velt compares for it is the
-// runtime type, as for any value (`equalDynamic`). Then come the own enumerable keys, which
-// `Object.keys` lists through the `ownKeys` and `getOwnPropertyDescriptor` traps, each value read
-// through the `get` trap (an array target's keys are its indices).
+// runtime type, as for any value (`equalDynamic`). A built-in whose state is in internal slots
+// (a `Map`, `Set`, `Date`, `RegExp`, error, typed array, `ArrayBuffer`, `DataView` or function)
+// compares by that state only with its own kind: a proxy of one is none of those to Node, so it
+// differs from the built-in itself (two such proxies compare as objects). Then come the own
+// enumerable keys, which `Object.keys` lists through the `ownKeys` and
+// `getOwnPropertyDescriptor` traps, each value read through the `get` trap (an array target's
+// keys are its indices).
+//
+// A trap that throws: `deepEqual` declares no error, so the error ends the program with its
+// message (`Uncaught Error: …`), where Node passes it to `deepEqual`'s caller.
 
 import { Set } from "velt/collections/set";
 import { Proxy } from "velt/lang/proxy";
@@ -16,14 +25,20 @@ import { equalByContent, equalByFields } from "velt/lang/equal/generated";
 import { PROXY_TARGET } from "velt/lang/hooks/keys";
 import { anyReflectInfo } from "velt/lang/intrinsics";
 
-/** `a` and `b` (one or both a proxy) deeply equal (`deep`: as `toEqual`, else as `deepEqual`). */
+/** `a` and `b` (one or both a proxy) deeply equal (`deep`: by `toEqual`'s rules). */
 export function deepEqProxy(a: any, b: any, deep: bool): bool {
   if (a === b) {
     return true;
   }
-  const ta = innermost(a);
-  const tb = innermost(b);
-  if (typeOfTarget(ta) != typeOfTarget(tb)) {
+  const t = targetType(a);
+  if (t != targetType(b)) {
+    return false;
+  }
+  // A proxy of a function is a function, and functions compare by identity.
+  if (t.startsWith("function|")) {
+    return false;
+  }
+  if (a instanceof Proxy != b instanceof Proxy && slotted(a)) {
     return false;
   }
   const ka = Object.keys(a);
@@ -39,22 +54,17 @@ export function deepEqProxy(a: any, b: any, deep: bool): bool {
   return true;
 }
 
-/** `v`, or the target of the proxy `v` is, through proxies of proxies. */
-function innermost(v: any): any {
-  let t = v;
-  while (t instanceof Proxy) {
-    t = (t as Proxy)[PROXY_TARGET]();
-  }
-  return t;
-}
-
 /**
- * What stands for a value's prototype: its runtime type (`kind|repr|name`, as `equalDynamic`
- * compares), an array's and an object's without their element and field types, since Node's
- * arrays share one prototype, and so do its plain objects.
+ * What stands for the prototype of `v`, or of the target of the proxy `v` is, through proxies of
+ * proxies: its runtime type (`kind|repr|name`, as `equalDynamic` compares), an array's and an
+ * object's without their element and field types, since Node's arrays share one prototype, and
+ * so do its plain objects.
  */
-function typeOfTarget(t: any): string {
-  const info = anyReflectInfo(t);
+function targetType(v: any): string {
+  if (v instanceof Proxy) {
+    return targetType(v[PROXY_TARGET]());
+  }
+  const info = anyReflectInfo(v);
   const kind = info.slice(0, info.indexOf("|"));
   if (kind == "array" || kind == "tuple") {
     return "array";
@@ -64,6 +74,56 @@ function typeOfTarget(t: any): string {
   }
   const repr = info.indexOf("|", info.indexOf("|") + 1);
   return info.slice(0, info.indexOf("|", repr + 1));
+}
+
+/**
+ * Is `name` the class of a `Date`, a `RegExp`, a typed array, an `ArrayBuffer` or a `DataView`? By
+ * name: a program without a regular expression has no `RegExp` class to test against.
+ */
+function slotClass(name: string): bool {
+  switch (name) {
+    case "Date":
+    case "RegExp":
+    case "ArrayBuffer":
+    case "SharedArrayBuffer":
+    case "DataView":
+    case "Int8Array":
+    case "Uint8Array":
+    case "Uint8ClampedArray":
+    case "Int16Array":
+    case "Uint16Array":
+    case "Int32Array":
+    case "Uint32Array":
+    case "Float16Array":
+    case "Float32Array":
+    case "Float64Array":
+    case "BigInt64Array":
+    case "BigUint64Array":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/**
+ * Is `v`, or the target of the proxy `v` is, a built-in Node compares by its internal slots: a
+ * `Map`, a `Set`, a function, a `Date`, a `RegExp`, an error (of any class extending `Error`), a
+ * typed array, an `ArrayBuffer` or a `DataView`?
+ */
+function slotted(v: any): bool {
+  if (v instanceof Proxy) {
+    return slotted(v[PROXY_TARGET]());
+  }
+  if (v instanceof Error) {
+    return true;
+  }
+  const info = anyReflectInfo(v);
+  const kind = info.slice(0, info.indexOf("|"));
+  if (kind == "map" || kind == "set" || kind == "function") {
+    return true;
+  }
+  const at = info.indexOf("|", info.indexOf("|") + 1) + 1;
+  return slotClass(info.slice(at, info.indexOf("|", at)));
 }
 
 /** Two values read through the proxies, compared as the rest of the comparison does. */

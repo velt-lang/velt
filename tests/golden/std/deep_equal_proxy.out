@@ -7,3 +7,12 @@ ownKeys trap true false
 array true false false
 nested true false
 cycle true true false
+Date false false true
+Set false false true
+Map false false true
+Uint8Array false false true
+RegExp false false true
+Error false false true
+MyErr false false true
+ArrayBuffer false false true
+function false false false
