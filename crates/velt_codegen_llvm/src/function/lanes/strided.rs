@@ -13,6 +13,16 @@ use velt_vir::vir::{Local, Operand, Rvalue, Stmt};
 
 use super::{Analysis, Found};
 
+/// Whether strided runs of `w` lanes are looked for: an even number. An odd one leaves a lane
+/// alone at the end of every vector operation (`emit::chunks`: a `Vec3` of `f64` is a
+/// `<2 x double>` and a `double`), and a strided group makes a slot for each of its
+/// intermediate results: a file of many such groups inlined into one loop, mixed with other
+/// struct statements that take those slots' lanes apart, had clang's SLP vectorizer take 70%
+/// of a build four times as long as without them, growing faster than the file.
+pub(super) fn even(w: usize) -> bool {
+    w.is_multiple_of(2)
+}
+
 /// The most statements per field a strided run spans.
 pub(super) const MAX_STRIDE: usize = 6;
 

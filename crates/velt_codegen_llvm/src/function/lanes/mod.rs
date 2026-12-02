@@ -366,7 +366,8 @@ impl Analysis<'_> {
                 }
             }
         }
-        for &w in widths {
+        // Even widths only (`strided::even`).
+        for &w in widths.iter().filter(|&&w| strided::even(w)) {
             if let Some(found) = self.try_strided(b, i, w) {
                 return Some(self.commit(b, found));
             }

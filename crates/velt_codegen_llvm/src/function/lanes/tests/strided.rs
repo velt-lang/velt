@@ -2,12 +2,12 @@
 
 use super::*;
 
-/// `out = a + (b - a) * k` field by field, each field's three statements together, the way
+/// `out = a + (b - a) * k` on `n` fields, each field's three statements together, the way
 /// velt_opt leaves a struct literal whose fields are longer expressions. With `cross`, every
 /// field multiplies by the first field's sum instead of `k`: the first field reads it before it
 /// is written, the others after, so the multiplications can't all run before the sums.
-fn lerp(fb: &mut FuncBuilder, b: BlockId, agg: AggId, cross: bool) {
-    let fields: Vec<(Local, Local, Local)> = (0..3)
+fn lerp(fb: &mut FuncBuilder, b: BlockId, agg: AggId, n: usize, cross: bool) {
+    let fields: Vec<(Local, Local, Local)> = (0..n)
         .map(|_| (fb.local(F64), fb.local(F64), fb.local(F64)))
         .collect();
     let factor = match cross {
@@ -40,7 +40,7 @@ fn lerp(fb: &mut FuncBuilder, b: BlockId, agg: AggId, cross: bool) {
 
 #[test]
 fn fields_of_several_statements_are_strided_runs() {
-    let p = program(|fb, b, a| lerp(fb, b, a.vec3, false));
+    let p = program(|fb, b, a| lerp(fb, b, a.quad, 4, false));
     let (on, _) = ir(&p);
     for needle in [
         "fsub <2 x double>",
@@ -54,6 +54,17 @@ fn fields_of_several_statements_are_strided_runs() {
     assert!(sub < mul && mul < add, "{on}");
 }
 
+/// A struct of three `f64` is not strided (`strided::even`): each vector operation would leave a
+/// lane alone.
+#[test]
+fn fields_of_an_odd_number_of_lanes_are_not_strided() {
+    let p = program(|fb, b, a| lerp(fb, b, a.vec3, 3, false));
+    let (on, _) = ir(&p);
+    for op in ["fsub <", "fmul <", "fadd <"] {
+        assert!(!on.contains(op), "{on}");
+    }
+}
+
 /// Fields of two statements, `m = x.k * t; s = m + y.k`, with the second read and `t` given per
 /// field; stored as a struct.
 fn two_statements(
@@ -62,22 +73,22 @@ fn two_statements(
     taken: bool,
 ) -> String {
     let p = program(|fb, b, a| {
-        let ms: Vec<Local> = (0..3).map(|_| fb.local(F64)).collect();
-        let sums: Vec<Local> = (0..3).map(|_| fb.local(F64)).collect();
+        let ms: Vec<Local> = (0..4).map(|_| fb.local(F64)).collect();
+        let sums: Vec<Local> = (0..4).map(|_| fb.local(F64)).collect();
         if taken {
             let q = fb.local(Ptr);
             fb.assign(b, q, Rvalue::AddrOf(Place::local(sums[0])));
         }
-        for k in 0..3 {
+        for k in 0..4 {
             let rv = first(fb, b, a, k, &sums);
             fb.assign(b, ms[k], rv);
-            let own = at(2, a.vec3, k as u32);
+            let own = at(2, a.quad, k as u32);
             let add = bin(
                 BinOp::Add,
                 copy_local(ms[k]),
                 match memory {
                     true => copy_local(Local(3)),
-                    false => copy_place(at(1, a.vec3, k as u32)),
+                    false => copy_place(at(1, a.quad, k as u32)),
                 },
             );
             match memory {
@@ -89,7 +100,7 @@ fn two_statements(
             let ops = sums.iter().map(|&t| copy_local(t)).collect();
             fb.push(
                 b,
-                Stmt::Assign(whole(2, a.vec3), Rvalue::Aggregate(a.vec3, ops)),
+                Stmt::Assign(whole(2, a.quad), Rvalue::Aggregate(a.quad, ops)),
             );
         }
     });
@@ -100,7 +111,7 @@ fn two_statements(
 fn scaled(a: Aggs, k: usize) -> Rvalue {
     bin(
         BinOp::Mul,
-        copy_place(at(0, a.vec3, k as u32)),
+        copy_place(at(0, a.quad, k as u32)),
         copy_local(Local(3)),
     )
 }
@@ -122,24 +133,24 @@ fn fields_that_write_memory_are_not_strided() {
 #[test]
 fn fields_adding_field_0s_product_are_not_strided() {
     let p = program(|fb, b, a| {
-        let ms: Vec<Local> = (0..3).map(|_| fb.local(F64)).collect();
-        let sums: Vec<Local> = (0..3).map(|_| fb.local(F64)).collect();
-        for k in 0..3 {
+        let ms: Vec<Local> = (0..4).map(|_| fb.local(F64)).collect();
+        let sums: Vec<Local> = (0..4).map(|_| fb.local(F64)).collect();
+        for k in 0..4 {
             fb.assign(b, ms[k], scaled(a, k));
-            let y = copy_place(at(1, a.vec3, k as u32));
+            let y = copy_place(at(1, a.quad, k as u32));
             fb.assign(b, sums[k], bin(BinOp::Add, y, copy_local(ms[0])));
         }
         let ops = sums.iter().map(|&t| copy_local(t)).collect();
         fb.push(
             b,
-            Stmt::Assign(whole(2, a.vec3), Rvalue::Aggregate(a.vec3, ops)),
+            Stmt::Assign(whole(2, a.quad), Rvalue::Aggregate(a.quad, ops)),
         );
     });
     let (on, _) = ir(&p);
     assert!(!on.contains("fmul <"), "{on}");
 }
 
-/// Field 0 multiplies by a param, fields 1 and 2 by field 0's sum: its own order is right, but
+/// Field 0 multiplies by a param, the others by field 0's sum: its own order is right, but
 /// the sum would be read before it is written.
 #[test]
 fn a_field_multiplying_by_field_0s_sum_is_not_strided() {
@@ -151,7 +162,7 @@ fn a_field_multiplying_by_field_0s_sum_is_not_strided() {
             };
             bin(
                 BinOp::Mul,
-                copy_place(at(0, a.vec3, k as u32)),
+                copy_place(at(0, a.quad, k as u32)),
                 copy_local(by),
             )
         },
@@ -163,7 +174,7 @@ fn a_field_multiplying_by_field_0s_sum_is_not_strided() {
 
 #[test]
 fn a_field_reading_another_fields_result_is_not_strided() {
-    let p = program(|fb, b, a| lerp(fb, b, a.vec3, true));
+    let p = program(|fb, b, a| lerp(fb, b, a.quad, 4, true));
     let (on, _) = ir(&p);
     assert!(!on.contains("fsub <"), "{on}");
 }
