@@ -168,16 +168,17 @@ fn holds_no_value(cx: &Ctx, class: DefId, f: u32) -> bool {
         // `unset_dynamic_fields`).
         T::Dyn(..) => true,
         // An array, a tuple, a promise, a symbol or a shared cell: lowering tests the slot
-        // where the value is a pointer there (a boxed array, a tuple holding one; velt_vir `unset_slot_ty`), else the field reads its zero as before.
+        // where the value is a pointer there (a boxed array, a tuple holding one; velt_vir
+        // `unset_slot_ty`), else the field reads its zero as before.
         T::Array(_) | T::Tuple(_) | T::Promise(..) | T::Symbol | T::Shared(_) => true,
         _ => false,
     }
 }
 
 /// Is `h` a field read of an interface value (`dyn_slot`) or a function, which a constructor may
-/// leave unset: a test folded from its type (`typeof`, truthiness) keeps the
-/// read, so that lowering tests it where the field is one (`Program::unset_fields`), as it does
-/// for a class field. Elsewhere the kept read emits nothing.
+/// leave unset: a test folded from its type (`typeof`, truthiness) keeps the read, so that
+/// lowering tests it where the field is one (`Program::unset_fields`), as it does for a class
+/// field. Elsewhere the kept read emits nothing.
 pub(crate) fn kept_field_read(cx: &Ctx, h: &Expr) -> bool {
     use crate::hir::TyKind as T;
     let slot = matches!(cx.ty.kind(h.ty), T::FnPtr { .. } | T::Closure(_)) || dyn_slot(cx, h.ty);
