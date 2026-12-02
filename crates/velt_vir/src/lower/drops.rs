@@ -225,6 +225,27 @@ impl FnLower<'_, '_> {
         false
     }
 
+    /// Register `run` in the innermost scope, as what releases something on every exit from it
+    /// (an unwind included) until [`take_run`](Self::take_run) with the same `key`.
+    pub(super) fn own_run(&mut self, key: vir::Local, run: super::cleanup::Awaited) {
+        if !self.dead() {
+            self.innermost().drops.push(DropEntry::Run(key, run));
+        }
+    }
+
+    /// Remove the entry [`own_run`](Self::own_run) registered with `key`: what it releases has
+    /// another owner now.
+    pub(super) fn take_run(&mut self, key: vir::Local) {
+        for s in self.scopes.iter_mut().rev() {
+            if let Some(pos) =
+                (s.drops.iter()).position(|d| matches!(d, DropEntry::Run(k, _) if *k == key))
+            {
+                s.drops.remove(pos);
+                return;
+            }
+        }
+    }
+
     pub(super) fn drop_entry(&mut self, d: &DropEntry) {
         if self.dead() {
             return;
@@ -245,6 +266,7 @@ impl FnLower<'_, '_> {
             DropEntry::Local(id) => self.drop_local(*id),
             DropEntry::Rest(p, ty, pat) => self.drop_rest(p.clone(), *ty, pat),
             DropEntry::ConsumedArray { arr, next, elem } => self.drop_consumed(arr, *next, *elem),
+            DropEntry::Run(_, run) => run(self),
         }
     }
 
