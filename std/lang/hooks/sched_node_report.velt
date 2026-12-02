@@ -170,6 +170,19 @@ function unclaimed(n: usize): bool {
     !al.handledElsewhere(n);
 }
 
+/**
+ * Was watched node `n` handed to another task since it finished, which has not claimed, dropped
+ * or listed it yet (`unclaimed` leaves such a node to that task)?
+ */
+@noInline
+function handedSince(n: usize): bool {
+  const fl = m.load32(n + nd.N_FLAGS);
+  const gone = nd.DELIVERED | HANDLED | nd.DETACHED | hr.HR_LISTED;
+  return (fl & (tr.HANDED_OVER | gone)) === tr.HANDED_OVER &&
+    m.ld(n + aw.N_AWAITER) === 0 &&
+    !al.handledElsewhere(n);
+}
+
 /** Runs the drop glue of node `n`'s result. */
 function dropNow(n: usize, thrown: usize): void {
   // A converted promise someone handled through the promise it stands for drops it quietly.
@@ -255,7 +268,11 @@ export function report(task: usize): void {
       } else {
         const watched = (m.and32(rev + nd.N_FLAGS, ~WATCHED) & WATCHED) !== 0;
         // `stdUsed` first: a program without `handedRejections` compiles as before.
-        if (stdUsed("handedRejections") && watched && toTurnEnd(task) && unclaimed(rev)) {
+        if (stdUsed("handedRejections") && watched && handedSince(rev)) {
+          // Handed to another task since it finished, which holds it unclaimed: the turn's end
+          // decides, as for one handed over before it finished (`watch`).
+          hr.list(rev);
+        } else if (stdUsed("handedRejections") && watched && toTurnEnd(task) && unclaimed(rev)) {
           inState(rev);
         } else if (!watched || unclaimed(rev)) {
           // A held rejection reported now is the owner's no more: its later drop leaves it.
