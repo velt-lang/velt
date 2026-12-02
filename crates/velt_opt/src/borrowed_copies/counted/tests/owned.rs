@@ -196,3 +196,48 @@ fn a_field_taken_after_the_copy_does_not_make_the_family_owned() {
     assert!(field_taken(false, false));
     assert!(field_taken(true, false));
 }
+
+/// `found = null; if (pick) { r = this.data; r.count++; old = found; release old; found = r };
+/// [freeing(this)]; if (found != null) x = found.len; release found`, what `let found = null; for
+/// (const b of list) if (…) { found = b; break; }` becomes: whether the increment and the
+/// release of `found` are gone.
+fn assigned_once_found(freeing_while_held: bool) -> bool {
+    let k = kit();
+    let mut fb = FuncBuilder::export("f", &[Ty::Ptr, Ty::Bool], Ty::U64);
+    let (this, pick) = (fb.param(0), fb.param(1));
+    let [found, old] = [Ty::Ptr, Ty::Ptr].map(|t| fb.local(t));
+    let [entry, take, join] = [fb.block(), fb.block(), fb.block()];
+    fb.assign(entry, found, Rvalue::Use(int(0, Ty::Ptr)));
+    fb.branch(entry, pick, take, join);
+    let (r, q) = share(&mut fb, take, field_of(this, k.obj, 0));
+    fb.assign(take, old, Rvalue::Use(copy_local(found)));
+    let (done, _) = release(&mut fb, take, old, k.free);
+    fb.assign(done, found, Rvalue::Use(copy_local(r)));
+    fb.goto(done, join);
+    let mut b = join;
+    if freeing_while_held {
+        b = fb.call(b, Callee::Func(k.freeing), vec![copy_local(this)], None);
+    }
+    let (c, len) = (fb.local(Ty::Bool), fb.local(Ty::U64));
+    let [yes, no] = [fb.block(), fb.block()];
+    fb.assign(b, len, Rvalue::Use(int(0, Ty::U64)));
+    fb.assign(b, c, bin(BinOp::Ne, copy_local(found), int(0, Ty::Ptr)));
+    fb.branch(b, c, yes, no);
+    let x = read_len(&mut fb, &k, yes, found);
+    fb.assign(yes, len, Rvalue::Use(copy_local(x)));
+    fb.goto(yes, no);
+    let (exit, q2) = release(&mut fb, no, found, k.free);
+    fb.ret(exit, copy_local(len));
+    let mut pb = k.pb;
+    let f = pb.add(fb.finish());
+    decide(pb.finish(), f, &[[q, q2]])[0]
+}
+
+#[test]
+fn a_null_member_says_nothing_about_the_reference_another_holds() {
+    // `old` is null when it is tested, and `r` holds the increment's reference: the release of
+    // `found` gives it back. (It was taken as the family's own: the increment went and the
+    // release stayed, which freed the object under its field.)
+    assert!(assigned_once_found(false));
+    assert!(!assigned_once_found(true));
+}

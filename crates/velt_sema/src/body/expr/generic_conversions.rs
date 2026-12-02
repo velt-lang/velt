@@ -402,9 +402,23 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The module-level function of no type parameters `callee` names, as a wrapper calling
-    /// it by name stands for it.
+    /// The module-level function or static method of no type parameters `callee` names (`f`,
+    /// `C.s`), as a wrapper calling it by name stands for it.
     pub(super) fn named_plain_fn(&mut self, callee: &ast::Expr) -> Option<hir::FnWrapped> {
+        if let ast::ExprKind::Member {
+            object,
+            prop,
+            optional: false,
+        } = &callee.kind
+        {
+            let m = self.static_method_def(object, prop)?;
+            // A standard library class's (`Math.max`) is checked only where it is called.
+            let std = self.cx.scopes[self.cx.fn_info(m).module].is_std;
+            if self.cx.fn_info(m).generics.len() != 0 || std {
+                return None;
+            }
+            return Some(hir::FnWrapped::Fn(self.wrapped_value(m, prop.span), vec![]));
+        }
         let ast::ExprKind::Ident(id) = &callee.kind else {
             return None;
         };
@@ -416,10 +430,20 @@ impl FnCx<'_, '_> {
                 if matches!(self.cx.info[d.0 as usize], crate::defs::DefInfo::Fn(_))
                     && self.cx.fn_info(d).generics.len() == 0 =>
             {
-                Some(hir::FnWrapped::Fn(d, vec![]))
+                Some(hir::FnWrapped::Fn(self.wrapped_value(d, id.span), vec![]))
             }
             _ => None,
         }
+    }
+
+    /// The function a wrapper of `d` stands for: `d` as a value (its defaults' entry,
+    /// `FnCx::fn_value_def`), which `===` compares with. A standard library function stays
+    /// itself: the live set (`lazy_std`) reaches an entry only through its value.
+    fn wrapped_value(&mut self, d: DefId, span: velt_common::Span) -> DefId {
+        if self.cx.scopes[self.cx.fn_info(d).module].is_std {
+            return d;
+        }
+        self.fn_value_def(d, span).0
     }
 
     /// `{ const g = h; (a0, …) => g(a0, …) }` as a value of `exp`, the arrow made by `make`:

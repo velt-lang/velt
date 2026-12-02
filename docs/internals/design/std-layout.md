@@ -160,7 +160,12 @@ authors change it beside the variants, and the packaged std carries it. Its `#na
 in std's modules; a variant is an internal file, never an `index.velt`, and the variants of one
 name export the same API (`crates/velt_loader/src/variants.rs`, run by `velt check --std`,
 `velt test` and the editor). `fs/fd/darwin.velt`, `linux.velt` and
-`unsupported.velt` are the `#fd-system` variants, for example.
+`unsupported.velt` are the `#fd-system` variants, for example. Besides the target's conditions, std's
+map may name two of its own, which no package names: `std-scheduler` (the executor in Velt) and
+`debug-runtime`, which a build has when the program links a debug runtime (`$VELT_RT_LIB`'s, or
+the one next to a debug `velt`, also with `--release`; veltc `driver/debug_runtime.rs`): the string
+core's `VELT_RC_STATS` counters and invariant checks are compiled in only then, as a debug runtime
+compiles them in today (#2196 track K).
 
 ### 6. Quality rules
 

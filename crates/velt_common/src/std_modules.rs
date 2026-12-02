@@ -146,6 +146,7 @@ table! {
     lang_hooks_sched_blocking => "lang/hooks/sched_blocking",
     lang_hooks_sched_cells => "lang/hooks/sched_cells",
     lang_hooks_sched_io => "lang/hooks/sched_io",
+    lang_hooks_sched_node_report => "lang/hooks/sched_node_report",
     lang_hooks_sched_node_transfer => "lang/hooks/sched_node_transfer",
     lang_hooks_sched_race => "lang/hooks/sched_race",
     lang_hooks_sched_share => "lang/hooks/sched_share",
@@ -172,6 +173,7 @@ table! {
     lang_proxy_keys => "lang/proxy/keys",
     lang_proxy_reflect => "lang/proxy/reflect",
     lang_proxy_traps => "lang/proxy/traps",
+    lang_suppressed_error => "lang/suppressed_error",
     /// The prelude `Map`'s internals (std/lang/map/*.velt).
     lang_map => "lang/map",
     lang_math_fma_check => "lang/math/fma_check",

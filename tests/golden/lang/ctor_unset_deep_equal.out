@@ -1,0 +1,7 @@
+unset, unset: true true
+set, unset: false false
+in arrays: false true
+in maps: false true
+toEqual: unset differs from set
+both set: true
+subclass set: true false
