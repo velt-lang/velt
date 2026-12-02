@@ -9,6 +9,15 @@ import type { Mut } from "./modes";
 @intrinsic
 export declare function arrayWithCapacity<T>(capacity: usize): T[];
 
+/**
+ * An array of `n` zero elements (`T` a number type), its length and capacity `n`: the
+ * allocator's zeroed memory where generated code allocates with mimalloc directly (a large
+ * block's pages stay untouched until written), else an allocation and a memset. Past the length
+ * limit it stops as `arrayWithCapacity` does.
+ */
+@intrinsic
+export declare function arrayZeroed<T>(n: usize): T[];
+
 /** Drops the elements from `length` on (nothing when the array is not longer). */
 @intrinsic
 export declare function arrayTruncate<T>(xs: Mut<T[]>, length: usize): void;
