@@ -48,5 +48,21 @@ function main() {
   const big1 = record(ks);
   const big2 = record(rev);
   console.log("nested", deepEqual({ big: big1, o: o1 }, { o: o1, big: big2 }));
+  // Deleted entries (listed as `""`) stay out of the index, so a real key `""` is found.
+  const dx = new Map();
+  const dy = new Map();
+  for (let i = 0; i < 3; i++) {
+    dy.set("gone" + i, i);
+  }
+  dy.set("", 5);
+  for (let i = 0; i < 40; i++) {
+    dx.set("k" + i, i);
+    dy.set("k" + (39 - i), 39 - i);
+  }
+  for (let i = 0; i < 3; i++) {
+    dy.delete("gone" + i);
+  }
+  dx.set("", 5);
+  console.log("deleted entries and a key ''", deepEqual(dx, dy), deepEqual(dy, dx));
 }
 main();

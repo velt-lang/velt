@@ -195,7 +195,7 @@ function equalByName(a: any, b: any, deep: bool): bool {
   // read each; else found by a scan of a small `b`, or in a hash index of a large one, made once
   // (`namesOf`: an array of slots, not a `Map<string, i64>`, whose code costs every program that
   // compares an `any` to build).
-  const names: string[] = [];
+  let names: string[] | null = null;
   let index: i64[] | null = null;
   let live: i64 = 0;
   for (let i: i64 = 0; i < n; i++) {
@@ -216,8 +216,10 @@ function equalByName(a: any, b: any, deep: bool): bool {
         }
       }
     } else {
-      if (index == null) {
-        index = namesOf(b, m, names);
+      if (index == null || names == null) {
+        const ns: string[] = [];
+        index = namesOf(b, m, ns);
+        names = ns;
       }
       j = findName(index, names, name);
     }
