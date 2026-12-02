@@ -9,6 +9,7 @@ import * as ex from "./sched_exit";
 import * as io from "./sched_io";
 import * as w from "./sched_io_write";
 import * as m from "./sched_mem";
+import * as hr from "./sched_node_handed";
 import * as mon from "./sched_monitor";
 import * as order from "./sched_order";
 import * as ow from "./sched_order_wait";
@@ -38,6 +39,11 @@ function parkable(e: usize): bool {
   // Idle: what its tasks printed reaches the OS before the worker sleeps, as the runtime's
   // workers do. A reader of a pipe waits for it, maybe for as long as the sleep (#2873).
   wk.handOffOutput();
+  if (e !== g) {
+    // A test holds another worker here too, its park word up and worker 0 not told
+    // (`VELT_SCHED_HANDLE_PAUSE=end`).
+    dbg.holdPark(g);
+  }
   if (e === g) {
     if (ex.exitDue()) {
       // `park` takes it (`takeExit`) with its park word down.
@@ -62,6 +68,10 @@ function parkable(e: usize): bool {
  */
 @noInline
 export function park(e: usize): void {
+  if (stdUsed("handedRejections")) {
+    // Every task it had ready ran: the end of its turn (sched_node_handed.velt).
+    hr.boundary();
+  }
   const b = m.ld(e + t.E_IO);
   m.st32(e + t.E_DISPATCH, t.D_INPUT);
   if (io.anyDue(b)) {

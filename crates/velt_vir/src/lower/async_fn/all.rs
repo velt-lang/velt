@@ -147,6 +147,9 @@ impl FnLower<'_, '_> {
         let word = self.temp(Ty::Bool);
         let raise = start && elems.iter().any(|e| self.first_run_is_a_call(e));
         let mut raised = false;
+        // This poll's copy of the `cx`, for the children's first polls: one for all of them
+        // until an element awaits (then the next poll's).
+        let mut first_cx: Option<Operand> = None;
         self.joins.push(Started::default());
         for (i, (e, later_throws)) in elems.iter().zip(throws_after).enumerate() {
             // No raise lasts over an `await`: it would outlive the poll that made it.
@@ -154,6 +157,9 @@ impl FnLower<'_, '_> {
                 self.take_run(word);
                 self.raise_await_word(false);
                 raised = false;
+            }
+            if suspends[i].0 {
+                first_cx = None;
             }
             let embed = err.is_none() && (!start || !later_throws);
             let awaits_later = start && suspends[i + 1..].iter().any(|s| s.0);
@@ -196,7 +202,10 @@ impl FnLower<'_, '_> {
                 self.own_run(word, lower.clone(), lower);
             }
             if start && call {
-                let cx = self.child_cx();
+                let cx = match &first_cx {
+                    Some(cx) => cx.clone(),
+                    None => first_cx.insert(self.child_cx()).clone(),
+                };
                 // Its first poll; a pad of it drops this child alone, those before (and the
                 // word's raise) are the scope's.
                 let (one, od) = (c.clone(), d);
@@ -260,7 +269,10 @@ impl FnLower<'_, '_> {
                     self.switch_to(poll);
                 }
             }
-            let cx = self.child_cx();
+            let cx = match &first_cx {
+                Some(cx) => cx.clone(),
+                None => first_cx.insert(self.child_cx()).clone(),
+            };
             let on_err = self.on_err(locs[i], elem, err, None);
             self.poll_unless_done(&children[i], done[i], &cx, &drop_children, on_err);
             self.goto(next);
@@ -397,7 +409,13 @@ impl FnLower<'_, '_> {
         self.switch_to(pend);
         let quiet = self.result_drop_fn(rty).unwrap_or_else(|| cint(0, Ty::Ptr));
         // A lazy child joins the task's started promises and runs after this continuation; a
-        // started one (a stored `p` in the literal) keeps running; both are handled.
+        // started one (a stored `p` in the literal) keeps running; both are handled, a promise
+        // others hold too (a share of `p`), which letting go of the share wouldn't say.
+        let h = self.temp(Ty::Ptr);
+        self.assign(Place::local(h), Rvalue::Use(fp.clone()));
+        let at = self.addr(Place::local(h));
+        let one = vec![at, cint(1, Ty::U64), quiet.clone()];
+        self.call_rt(Rt::FutsHandled, one, None);
         self.call_rt(Rt::FutDetach, vec![fp, quiet], None);
         self.goto(next);
         self.switch_to(next);
@@ -426,11 +444,15 @@ impl FnLower<'_, '_> {
     /// function that is not async or of a builtin (`sleep`) returns a promise it made (a leaf,
     /// or one started there), as does every other expression.
     fn first_run_is_a_call(&self, e: &hir::Expr) -> bool {
-        let hir::ExprKind::Call { callee, .. } = &e.kind else {
+        let hir::ExprKind::Call { callee, args } = &e.kind else {
             return false;
         };
         match callee {
             hir::Callee::Def(d, _) => self.cx.is_async_fn(*d) && !self.std_fn(*d),
+            // A widened call's wrapper runs it in its own first poll.
+            hir::Callee::Intrinsic(hir::Intrinsic::PromiseWiden) => {
+                args.first().is_some_and(|p| self.first_run_is_a_call(p))
+            }
             hir::Callee::Intrinsic(_) => false,
             _ => true,
         }
@@ -528,16 +550,21 @@ impl FnLower<'_, '_> {
         self.branch(Operand::Copy(Place::local(done)), fin, pend);
         self.switch_to(fin);
         self.drop_child_result(c, elem, slot);
+        self.fut_drop_call(vec![fp.clone()]);
         self.goto(next);
         self.switch_to(pend);
+        let left = match kind {
+            Elem::Race => Operand::Copy(Place::local(self.box_race_future(fp, pty))),
+            _ => fp,
+        };
         if kind != Elem::Held {
             // Lazy, polled once: a started promise of the task from now on.
             let drop = self.unclaimed_drop_fn(pty);
-            self.call_rt(Rt::FutStartRejecting, vec![fp.clone(), drop], None);
+            self.call_rt(Rt::FutStartRejecting, vec![left.clone(), drop], None);
         }
+        self.fut_drop_call(vec![left]);
         self.goto(next);
         self.switch_to(next);
-        self.fut_drop_call(vec![fp]);
     }
 
     /// For each element, whether one after it may throw while it is evaluated.

@@ -15,7 +15,8 @@ pub const DELETED: &[&str] = &[
     // (std/lang/hooks/cpu.velt, std/lang/cpu).
     "velt_rt_check_cpu",
     // #2196: byte arrays made and copied (std/lang/bytes/raw.velt), which only std called;
-    // `velt_rt_bytes_zeroed` stays for `Buffer.alloc` of 1 MiB or more.
+    // `Buffer.alloc` is the `arrayZeroed` intrinsic (track K S1).
+    "velt_rt_bytes_zeroed",
     "velt_rt_bytes_uninit",
     "velt_rt_bytes_set",
     "velt_rt_bytes_copy",
@@ -211,4 +212,16 @@ pub const DELETED: &[&str] = &[
     // (std/lang/string/case_wide.velt over generated tables).
     "velt_rt_str_to_upper",
     "velt_rt_str_to_lower",
+    // #2196: a WebAssembly build's environment variables and working directory, std's
+    // (std/process/env_wasi.velt and cwd_wasi.velt over wasi-libc, env_js.velt over the JS host's
+    // `velt:env` and cwd_js.velt), and `process.memoryUsage()`'s figures, the linear memory's
+    // size through WebAssembly's `memory.size` (std/process/memory_wasm.velt, velt_vir `wasm`).
+    "velt_rt_env_get",
+    "velt_rt_env_set",
+    "velt_rt_env_remove",
+    "velt_rt_env_all",
+    "velt_rt_process_cwd",
+    "velt_rt_process_chdir",
+    "velt_rt_memory_rss",
+    "velt_rt_memory_heap",
 ];

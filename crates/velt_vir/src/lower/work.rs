@@ -49,6 +49,12 @@ pub(super) enum Work {
     /// A `read` callback literal that code outside read mode calls: `Read`, and what it
     /// captured is that code's, never a store's object (`FnLower::own_captures`).
     ReadOwn(Box<Work>),
+    /// The code of a closure a `ReadOwn` callback makes that may run after the callback
+    /// returns (it is stored, closure.rs `closure_value`): its `Checked` code, whose entry asks
+    /// the thread's mode at each call and, in read mode, runs the closure as `ReadOwn` at an
+    /// unknown depth instead (`LkMode::Deferred` counting, its stores into the caller's containers made
+    /// outside every read), which knows what it captured is the caller's (#3126).
+    ByMode(Box<Work>),
     /// `Work` changing the caller's containers inside a `read` callback (`LkMode::Deferred`).
     Deferred(Box<Work>),
     /// A function instance whose params in the mask (bit `i`: `params[i]`, captures first)

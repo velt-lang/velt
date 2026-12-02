@@ -24,6 +24,7 @@
 
 mod all;
 pub(in crate::lower) mod all_early;
+mod all_frame;
 mod all_settle;
 pub(crate) mod await_order;
 mod context;

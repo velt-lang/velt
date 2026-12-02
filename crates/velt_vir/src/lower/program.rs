@@ -140,6 +140,7 @@ impl<'h> Cx<'h> {
             cur_mode: super::LkMode::Plain,
             cur_own: false,
             cur_own_deep: false,
+            by_mode_target: None,
             closure_parents: FxHashMap::default(),
             nothing_clashes: vec![],
             atomic_copies: vec![],
@@ -279,6 +280,7 @@ impl<'h> Cx<'h> {
             Work::Checked(_)
                 | Work::Read(_)
                 | Work::ReadOwn(_)
+                | Work::ByMode(_)
                 | Work::Deferred(_)
                 | Work::Main
                 | Work::ModuleInit(..)
@@ -382,19 +384,30 @@ impl<'h> Cx<'h> {
         let prof = super::lower_profile::enter();
         let shared = self.start_shared(fid);
         let func = match work {
-            Work::Checked(w) | Work::Read(w) | Work::ReadOwn(w) | Work::Deferred(w) => {
+            Work::Checked(w)
+            | Work::Read(w)
+            | Work::ReadOwn(w)
+            | Work::ByMode(w)
+            | Work::Deferred(w) => {
                 let deep = matches!(work, Work::ReadOwn(w) if matches!(**w, Work::Deferred(_)));
                 let (mode, suffix) = match work {
                     Work::Read(_) => (super::LkMode::Read, "_R"),
                     Work::ReadOwn(_) if deep => (super::LkMode::Read, "_OD"),
                     Work::ReadOwn(_) => (super::LkMode::Read, "_O"),
+                    Work::ByMode(_) => (super::LkMode::Checked, "_M"),
                     Work::Deferred(_) => (super::LkMode::Deferred, "_D"),
                     _ => (super::LkMode::Checked, "_K"),
                 };
+                // The instance its entry calls in read mode (abi.rs `lower_fn`).
+                if let Work::ByMode(inner) = work {
+                    let own = self.func_read_own((**inner).clone(), true);
+                    self.by_mode_target = Some(own);
+                }
                 self.cur_mode = mode;
                 self.cur_own = matches!(work, Work::ReadOwn(_));
                 self.cur_own_deep = deep;
                 let mut f = super::FnLower::build(self, w);
+                self.by_mode_target = None;
                 self.cur_own = false;
                 self.cur_own_deep = false;
                 // `_K` / `_R` follow no mangled name or suffix the plain version has.
@@ -647,7 +660,11 @@ impl<'h> Cx<'h> {
 /// The function and type arguments `work` builds code for.
 pub(super) fn work_target(work: &mut Work) -> Option<(&mut DefId, &mut Vec<TyId>)> {
     match work {
-        Work::Checked(w) | Work::Read(w) | Work::ReadOwn(w) | Work::Deferred(w) => work_target(w),
+        Work::Checked(w)
+        | Work::Read(w)
+        | Work::ReadOwn(w)
+        | Work::ByMode(w)
+        | Work::Deferred(w) => work_target(w),
         Work::Fn(d, a)
         | Work::Thunk(_, d, a)
         | Work::EnvDrop(d, a)
@@ -672,7 +689,11 @@ pub(super) fn work_target(work: &mut Work) -> Option<(&mut DefId, &mut Vec<TyId>
 
 pub(super) fn work_def(work: &Work) -> Option<DefId> {
     match work {
-        Work::Checked(w) | Work::Read(w) | Work::ReadOwn(w) | Work::Deferred(w) => work_def(w),
+        Work::Checked(w)
+        | Work::Read(w)
+        | Work::ReadOwn(w)
+        | Work::ByMode(w)
+        | Work::Deferred(w) => work_def(w),
         Work::Fn(d, _)
         | Work::Thunk(_, d, _)
         | Work::EnvDrop(d, _)

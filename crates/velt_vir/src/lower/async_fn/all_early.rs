@@ -17,9 +17,12 @@ pub(super) enum Elem {
     Fresh,
     /// Another call's, lazy until it is polled or running already, and others may hold it.
     Call,
-    /// One that runs already: read from a place, or a task's handle.
+    /// One that runs already: read from a place, a task's handle, or what a function that isn't
+    /// async returns.
     Held,
-    /// A builtin's (a combinator, `sleep`).
+    /// `Promise.race` or `any` of an array: the runtime's future, not a promise it can start.
+    Race,
+    /// Another builtin's (`sleep`), with no rejection of its own.
     Builtin,
 }
 
@@ -100,12 +103,25 @@ impl FnLower<'_, '_> {
         use hir::Intrinsic as I;
         match &e.kind {
             hir::ExprKind::Call { callee, args } => match callee {
+                // The wrapper of a call is a lazy promise of its own.
                 hir::Callee::Intrinsic(I::PromiseWiden) if !args.is_empty() => {
-                    self.elem_kind(&args[0])
+                    match self.elem_kind(&args[0]) {
+                        Elem::Held => Elem::Held,
+                        Elem::Fresh => Elem::Fresh,
+                        _ => Elem::Call,
+                    }
                 }
                 hir::Callee::Intrinsic(I::Share | I::Spawn | I::SpawnHandled) => Elem::Held,
+                hir::Callee::Intrinsic(I::PromiseAll) => Elem::Call,
+                hir::Callee::Intrinsic(I::PromiseRace | I::PromiseAny) => Elem::Race,
                 hir::Callee::Intrinsic(_) => Elem::Builtin,
                 _ if self.is_async_call(e) => Elem::Fresh,
+                // A function that isn't async started the promise it returns, or got it.
+                hir::Callee::Def(d, _)
+                    if !self.cx.is_async_fn(*d) && !self.cx.is_async_host(*d) =>
+                {
+                    Elem::Held
+                }
                 _ => Elem::Call,
             },
             _ => Elem::Held,

@@ -20,10 +20,13 @@ impl FnLower<'_, '_> {
         ty: TyId,
     ) -> Operand {
         use hir::Intrinsic as I;
-        if i == I::ArrayWithCapacity {
+        if i == I::ArrayWithCapacity || i == I::ArrayZeroed {
             let cap = self.expr(&args[0]);
             let cty = self.vty(args[0].ty);
             let cap = self.cast_to(cap, cty, Ty::U64);
+            if i == I::ArrayZeroed {
+                return self.zeroed(cap, ty);
+            }
             return self.with_capacity(cap, ty);
         }
         if i == I::ArrayMove {
@@ -102,7 +105,7 @@ impl FnLower<'_, '_> {
     ) -> Operand {
         let outer = self.mode;
         if let (hir::Intrinsic::ArrayPush, [x]) = (i, rest) {
-            let v = self.keep_for_caller(x);
+            let v = self.keep_stored(x);
             self.mode = LkMode::Deferred;
             let elem = self.elem_ty(aty);
             self.push_value(arr, elem, v);
