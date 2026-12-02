@@ -56,7 +56,11 @@ fn a_held_text_class_makes_the_member_slots_only_where_concat_is_called() {
     assert!(p.dyn_members.is_none());
     let p = ok_src(&held_text("  console.log(\"a\".concat(held));\n"));
     assert!(p.dyn_members.is_some());
-    let s = "  const s: string = \"a\";\n  console.log(s.concat(\"b\", 1));\n";
+    // Strings, numbers and booleans alone are checked as `s + a + b`: no `any` there.
+    let s = "  const s: string = \"a\";\n  console.log(s.concat(\"b\", 1, true));\n";
+    let p = ok_src(&held_text(s));
+    assert!(p.dyn_members.is_none());
+    let s = "  const o: any = 2;\n  console.log(\"a\".concat(\"b\", o));\n";
     let p = ok_src(&held_text(s));
     assert!(p.dyn_members.is_some());
     let p = ok_src(&held_text("  console.log([1].concat([2]));\n"));

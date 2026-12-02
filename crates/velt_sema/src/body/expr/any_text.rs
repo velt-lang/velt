@@ -190,6 +190,41 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// `s.concat(a, b)` of a string `s` (`object`) and values that are strings, numbers or
+    /// booleans: checked as `s + a + b`, which writes each as `concat` does, without putting it
+    /// in an `any` first. `None` for any other call.
+    pub(crate) fn concat_as_plus(
+        &mut self,
+        object: &ast::Expr,
+        args: &[ast::Expr],
+        exp: Option<TyId>,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let text = |s: &mut Self, e: &ast::Expr| s.trial_type(e).map(|t| s.cx.widened(t));
+        if args.is_empty() || text(self, object)? != self.cx.ty.str_ {
+            return None;
+        }
+        for a in args {
+            if matches!(a.kind, ast::ExprKind::Spread(_)) {
+                return None;
+            }
+            let t = text(self, a)?;
+            if t != self.cx.ty.str_ && t != self.cx.ty.bool_ && !self.cx.ty.is_numeric(t) {
+                return None;
+            }
+        }
+        let mut e = object.clone();
+        for a in args {
+            let kind = ast::ExprKind::Binary {
+                op: ast::BinaryOp::Add,
+                lhs: Box::new(e),
+                rhs: Box::new(a.clone()),
+            };
+            e = synth(kind, span);
+        }
+        Some(self.expr(&e, exp, Want::Move))
+    }
+
     /// The text of the dynamic value `h` (an `any`) as `String(h)` writes it.
     pub(crate) fn dynamic_text(&mut self, h: hir::Expr, span: Span) -> hir::Expr {
         self.dynamic_text_as(h, span, Hint::String)

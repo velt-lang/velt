@@ -602,6 +602,11 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.array_fill_new(object, prop, args, exp, span) {
             return h;
         }
+        if prop.name == "concat" && !optional {
+            if let Some(h) = self.concat_as_plus(object, args, exp, span) {
+                return h;
+            }
+        }
         if optional {
             return self.chain_with(exp, object, span, |s, recv| {
                 if s.record_internal_call(&recv, prop) {
