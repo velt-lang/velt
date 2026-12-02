@@ -58,7 +58,6 @@ fn is_hook(symbol: &str, name: &str) -> bool {
         .is_some_and(|tail| tail.is_empty() || tail.starts_with("_L"))
 }
 
-
 /// The functions this pass knows, by id in one program.
 pub(crate) struct Probes {
     /// `Map.lookup` instances (pure, may be reused) and their parameter types.

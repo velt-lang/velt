@@ -46,9 +46,9 @@ use velt_vir::vir::{
 
 use crate::invariant_reads::natural_loops;
 use crate::locals::place_ty;
-use crate::str_hooks::{is_clone_symbol, is_drop_symbol};
 use crate::map_probe::region::{predecessors, Dominators};
 use crate::noalias::add_block;
+use crate::str_hooks::{is_clone_symbol, is_drop_symbol};
 use crate::visit::successors_mut;
 
 /// std's `charCodeAt` of text that is not ASCII, by its qualified name.
@@ -61,9 +61,9 @@ const FROM: &str = velt_common::std_hook!(string_char_code_at_from);
 const NO_UNIT: i64 = -2;
 const NO_POS: u64 = 0xffff_ffff;
 
-/// std's `strClone(src, dst)` (`crate::str_hooks`) only reads the string it is handed first, which a
-/// loop may hand its string, as does std's `byteSlice(s, …, out)` (a function,
-/// `crate::borrowed_copies::byte_slices`); std's `strDrop` may drop a local's own string.
+// std's `strClone(src, dst)` (`crate::str_hooks`) only reads the string it is handed first, which a
+// loop may hand its string, as does std's `byteSlice(s, …, out)` (a function,
+// `crate::borrowed_copies::byte_slices`); std's `strDrop` may drop a local's own string.
 
 /// `charCodeAtWide` or `charCodeAtFrom`: a Velt function, or the object's entry point.
 #[derive(Clone, PartialEq)]
@@ -163,13 +163,17 @@ impl Cursor {
             pairs,
             translation,
             reader_fn: (program.funcs.iter())
-                .map(|f| crate::borrowed_copies::byte_slices(&f.symbol) || is_clone_symbol(&f.symbol))
+                .map(|f| {
+                    crate::borrowed_copies::byte_slices(&f.symbol) || is_clone_symbol(&f.symbol)
+                })
                 .collect(),
             reader: per_extern(&|s| {
                 is_clone_symbol(s) || s == CHAR_CODE_AT_ENTRY || s == CHAR_CODE_AT_FROM_ENTRY
             }),
             drop: per_extern(&is_drop_symbol),
-            drop_fn: (program.funcs.iter()).map(|f| is_drop_symbol(&f.symbol)).collect(),
+            drop_fn: (program.funcs.iter())
+                .map(|f| is_drop_symbol(&f.symbol))
+                .collect(),
             quiet: per_extern(&|s| velt_vir::math::effects(s).writes_nothing_visible()),
         })
     }

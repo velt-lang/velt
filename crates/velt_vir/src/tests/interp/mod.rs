@@ -501,8 +501,14 @@ impl Interp<'_> {
 fn str_core_hook(symbol: &str) -> Option<&'static str> {
     static NAMES: std::sync::LazyLock<[(String, &str); 2]> = std::sync::LazyLock::new(|| {
         [
-            (crate::mangle::mangle("std/lang/hooks/str_core::strClone"), "velt_hook_str_clone"),
-            (crate::mangle::mangle("std/lang/hooks/str_core::strDrop"), "velt_hook_str_drop"),
+            (
+                crate::mangle::mangle("std/lang/hooks/str_core::strClone"),
+                "velt_hook_str_clone",
+            ),
+            (
+                crate::mangle::mangle("std/lang/hooks/str_core::strDrop"),
+                "velt_hook_str_drop",
+            ),
         ]
     });
     NAMES.iter().find_map(|(mangled, hook)| {

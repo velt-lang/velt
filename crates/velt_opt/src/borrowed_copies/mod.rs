@@ -55,8 +55,8 @@ use velt_vir::vir::{
 };
 
 use crate::locals::Usage;
-use crate::str_hooks::StrHook;
 use crate::srclocs::push_stmt;
+use crate::str_hooks::StrHook;
 use crate::visit::{stmt_operands, successors, term_operands};
 
 /// `velt_rt_alloc(size, align)`: fresh memory, nothing else written.

@@ -14,7 +14,7 @@
 //! `VELT_UTF16_CASES` changes the number of operations.
 
 use super::utf16_model::{self as model, show, wtf8_decode, wtf8_encode};
-use crate::str::{cmp_utf16, velt_rt_str_cmp, velt_rt_str_concat, str_drop, wtf8, VeltStr};
+use crate::str::{cmp_utf16, str_drop, velt_rt_str_cmp, velt_rt_str_concat, wtf8, VeltStr};
 use crate::str_ops::slice::*;
 use crate::strbuf::{velt_rt_strbuf_new, velt_rt_strbuf_push_str};
 use std::mem::MaybeUninit;

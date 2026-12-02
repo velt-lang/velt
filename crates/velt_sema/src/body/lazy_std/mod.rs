@@ -620,7 +620,9 @@ fn string_core(cx: &mut Ctx, found: &mut Vec<DefId>) {
     }
     cx.lazy.string_core = true;
     let hooks = STRING_CORE.map(|name| {
-        let h = velt_common::std_hooks::HOOKS.iter().find(|h| h.name == name);
+        let h = velt_common::std_hooks::HOOKS
+            .iter()
+            .find(|h| h.name == name);
         h.expect("ICE: a string core hook missing from the table")
     });
     let mut declared = true;

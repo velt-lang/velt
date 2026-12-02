@@ -66,11 +66,6 @@ impl StrHook {
     pub(crate) fn is_extern(&self, e: ExternId) -> bool {
         self.ext == Some(e)
     }
-
-    /// Does the program call this hook at all?
-    pub(crate) fn present(&self) -> bool {
-        self.ext.is_some() || !self.fns.is_empty()
-    }
 }
 
 /// Is `symbol` the function `mangled` or an instance of it (`_L…`)?

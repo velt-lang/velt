@@ -198,8 +198,9 @@ pub(crate) fn run(program: &mut Program) -> Vec<bool> {
         // object in a release build), which allocates or shares and frees nothing.
         for &f in &scc {
             let func = &program.funcs[f.0 as usize];
-            frees.funcs[f.0 as usize] =
-                func.blocks.is_empty() && !super::byte_slices(&func.symbol) && !string_core(&func.symbol);
+            frees.funcs[f.0 as usize] = func.blocks.is_empty()
+                && !super::byte_slices(&func.symbol)
+                && !string_core(&func.symbol);
         }
         loop {
             let mut grew = false;
