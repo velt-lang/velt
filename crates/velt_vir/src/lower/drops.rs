@@ -61,13 +61,14 @@ impl FnLower<'_, '_> {
 
     /// The drops of every scope, innermost first, without `finally` blocks: the cleanup of an
     /// async function cancelled at a suspension point (dropping a future never runs user code).
+    /// What it registered with [`own_run`](Self::own_run) runs as on any exit: the children an
+    /// inline `Promise.all` started before an element that awaits go on as its stored promises
+    /// do, and a rejection of theirs nobody takes is reported.
     pub(super) fn emit_cancel_drops(&mut self) {
         let kept = self.pad_kept(0);
-        let outer = std::mem::replace(&mut self.cancelling, true);
         for i in (0..self.scopes.len()).rev() {
             self.emit_scope_drops(i);
         }
-        self.cancelling = outer;
         self.restore_pad_kept(0, kept);
     }
 
@@ -232,7 +233,8 @@ impl FnLower<'_, '_> {
 
     /// Register `run` in the innermost scope, as what releases something on every exit from it
     /// (an unwind included) until [`take_run`](Self::take_run) with the same `key`.
-    /// Cancelling the function runs `cancel` instead.
+    /// The pads of the polls a resume gives the children an inline `Promise.all` started
+    /// (`poll_started_first`) run `cancel` instead: one of them may be the child that panicked.
     pub(super) fn own_run(
         &mut self,
         key: vir::Local,
