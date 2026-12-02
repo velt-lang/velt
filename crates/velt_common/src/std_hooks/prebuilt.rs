@@ -112,20 +112,23 @@ pub fn of_symbol(symbol: &str) -> Option<usize> {
 }
 
 /// Per prebuilt module (its table entry): the std modules whose state its object keeps as its own
-/// (module docs, "State"), the module itself among them. Each is imported only by the others of
-/// its list and by tests (`veltc`'s `prebuilt_private_modules` test).
+/// (module docs, "State"), the module itself among them. Outside the executor's, each is imported
+/// only by the others of its list and by tests (the test
+/// `private_modules_are_imported_from_their_list_alone`).
 const PRIVATE: &[(&str, &[&str])] = &[
+    // The weak core's tables and its lock. Its memory (weak_mem.velt, with its C library calls,
+    // `#weak-os`) holds no state: the functions' properties (fn_props*.velt) read objects' words
+    // with it too.
     (
         "lang_hooks_weak",
         &[
             "std/lang/hooks/weak",
+            "std/lang/hooks/weak_examine",
             "std/lang/hooks/weak_graph",
             "std/lang/hooks/weak_maps",
-            "std/lang/hooks/weak_mem",
-            "std/lang/hooks/weak_os_posix",
-            "std/lang/hooks/weak_os_win32",
             "std/lang/hooks/weak_records",
             "std/lang/hooks/weak_refs",
+            "std/lang/hooks/weak_slots",
             "std/lang/hooks/weak_trial",
         ],
     ),
@@ -640,6 +643,99 @@ mod tests {
         {
             assert!(h.prebuilt, "{}", h.name);
         }
+    }
+
+    /// A private module (outside the executor's list) is imported only by modules of its list
+    /// and by tests: a program loads one only with the object's own module, never after its
+    /// hooks were declared (`velt_sema` `hook_stubs.rs` `late_conflicts`). A module without
+    /// state the program's code imports too (the weak core's `weak_mem`) is not on a list.
+    #[test]
+    fn private_modules_are_imported_from_their_list_alone() {
+        let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+        let mut files = vec![];
+        let mut dirs = vec![std.clone()];
+        while let Some(dir) = dirs.pop() {
+            for e in std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{dir:?}: {e}")) {
+                let path = e.expect("a directory entry").path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|x| x == "velt") {
+                    files.push(path);
+                }
+            }
+        }
+        // A module's name, `.test` kept for a test.
+        let module_of = |path: &std::path::Path| {
+            let rel = path
+                .strip_prefix(&std)
+                .expect("under std")
+                .with_extension("");
+            format!("std/{}", rel.to_string_lossy().replace('\\', "/"))
+        };
+        // Per conditional import (std/imports.velt, `"#name": { cond: "./path.velt", … }`): its
+        // variants.
+        let map = std::fs::read_to_string(std.join("imports.velt")).expect("std/imports.velt");
+        let mut variants: Vec<(String, String)> = vec![];
+        let mut name = String::new();
+        for line in map.lines().map(str::trim) {
+            if let Some(rest) = line.strip_prefix("\"#") {
+                name = format!("#{}", rest.split('"').next().unwrap_or_default());
+            } else if let Some((_, path)) = line.split_once(": \"./") {
+                let path = path.split('"').next().unwrap_or_default();
+                let module = format!("std/{}", path.trim_end_matches(".velt"));
+                variants.push((name.clone(), module));
+            }
+        }
+        assert!(
+            variants.iter().any(|(n, _)| n == "#weak-os"),
+            "{variants:?}"
+        );
+        // (importer, imported) per import of a std module.
+        let mut imports: Vec<(String, String)> = vec![];
+        for path in &files {
+            let importer = module_of(path);
+            let dir = importer
+                .rsplit_once('/')
+                .map_or("std", |(d, _)| d)
+                .to_string();
+            let src = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+            let specs = (src.lines())
+                .filter(|l| !l.trim_start().starts_with("//"))
+                .flat_map(|l| l.split("from \"").skip(1))
+                .filter_map(|rest| rest.split('"').next());
+            for spec in specs {
+                let imported = match (spec.strip_prefix("./"), spec.strip_prefix("velt/")) {
+                    (Some(local), _) => vec![format!("{dir}/{local}")],
+                    (_, Some(rest)) => vec![format!("std/{rest}")],
+                    _ => (variants.iter())
+                        .filter(|(n, _)| n == spec)
+                        .map(|(_, m)| m.clone())
+                        .collect(),
+                };
+                imports.extend(imported.into_iter().map(|m| (importer.clone(), m)));
+            }
+        }
+        // A test, or a module only tests import (weak_test_objects.velt). One nothing imports
+        // is a hook's module, loaded by its role.
+        let for_tests = |m: &str| {
+            let by: Vec<_> = imports
+                .iter()
+                .filter(|(_, i)| i == m)
+                .map(|(by, _)| by)
+                .collect();
+            m.ends_with(".test") || !by.is_empty() && by.iter().all(|by| by.ends_with(".test"))
+        };
+        let mut found = vec![];
+        for (importer, imported) in &imports {
+            for (object, list) in PRIVATE.iter().filter(|(o, _)| *o != EXECUTOR) {
+                let outside = !list.contains(&importer.as_str()) && !for_tests(importer);
+                if list.contains(&imported.as_str()) && outside {
+                    found.push(format!("{importer} imports {imported} ({object})"));
+                }
+            }
+        }
+        assert!(imports.len() > 100, "{} std imports", imports.len());
+        assert!(found.is_empty(), "{found:#?}");
     }
 
     /// Every fact an object's code reads (`stdUsed("name")` in its private modules) is noted
