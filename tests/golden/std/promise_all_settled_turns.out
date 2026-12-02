@@ -1,0 +1,22 @@
+arg a
+start a
+arg b
+start b
+end a
+end b
+2
+start loop0
+start loop0b
+end loop0
+end loop0b
+2
+start loop1
+start loop1b
+end loop1
+end loop1b
+2
+start top
+start top2
+end top
+end top2
+2

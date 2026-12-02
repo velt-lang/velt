@@ -284,7 +284,7 @@ impl FnLower<'_, '_> {
     /// The step itself ([`await_step`](Self::await_step)), in std code too: async generators
     /// take Node's steps in every caller (generator.rs).
     pub(super) fn step(&mut self, drop_held: impl FnOnce(&mut Self)) -> bool {
-        if self.dead() || self.cx.no_await_steps {
+        if self.dead() || self.cx.no_await_steps || self.entry_no_steps {
             return false;
         }
         let cx = self.poll_cx();

@@ -18,7 +18,12 @@ pub(crate) const OBSERVERS: &[&str] = &[
     "velt_rt_race",
     "velt_rt_race_ok",
     "velt_rt_all_or_reject",
+    INLINE_ALL,
 ];
+
+/// No runtime function: an inline `await Promise.all([…])` (all.rs) raises the word itself around
+/// each child's first run, which lowering notes under this name (`Cx::sched_observers`).
+pub(crate) const INLINE_ALL: &str = "inline Promise.all";
 
 /// Does `p` take `await` steps that nothing in it can observe? A runtime function is declared
 /// only once something calls it or takes its address. Under the executor in Velt the step and the
@@ -28,6 +33,43 @@ pub(crate) fn unobservable(p: &vir::Program, sched: (bool, bool)) -> bool {
     let (sched_steps, sched_observed) = sched;
     let declared = |name: &str| p.externs.iter().any(|e| e.symbol == name);
     (declared("velt_rt_await_tick") || sched_steps) && !sched_observed && !calls_observer(p)
+}
+
+/// Can the entry's poll function `entry` do without `await` steps, in a program whose only way
+/// to make a task's await word non-0 is an inline `Promise.all`'s raise (all.rs; the caller
+/// checks the hooks', `sched_steps` says whether the program takes steps as the hook)? Yes when
+/// no code of `p` calls a runtime observer and `entry` is only ever its task's root: `velt_main`
+/// alone calls it or takes its address (not itself, another function or read-only data). A
+/// join raises the word only while its elements are evaluated, inside one poll of its task
+/// (from its first child's first poll on; none when an element after the first can suspend:
+/// all.rs), and lowers it before that poll goes on; the root's poll never runs inside another poll of
+/// its task, and other tasks have words of their own. So no `await` of the entry's ever sees
+/// the word raised by one.
+pub(crate) fn entry_takes_no_steps(
+    p: &vir::Program,
+    sched_steps: bool,
+    entry: Option<vir::FuncId>,
+) -> bool {
+    let Some(entry) = entry else { return false };
+    let declared = |name: &str| p.externs.iter().any(|e| e.symbol == name);
+    if !(declared("velt_rt_await_tick") || sched_steps) || calls_observer(p) {
+        return false;
+    }
+    let target = entry.0 as usize;
+    let in_data = (p.statics.iter())
+        .any(|s| (s.relocs.iter()).any(|(_, c)| matches!(c, vir::Const::Func(f) if *f == entry)));
+    if in_data {
+        return false;
+    }
+    let mut referrers = vec![];
+    for (i, f) in p.funcs.iter().enumerate() {
+        crate::start_up::each_callee(p, i, &mut |j| {
+            if j == target {
+                referrers.push(f.symbol.as_str());
+            }
+        });
+    }
+    !referrers.is_empty() && referrers.iter().all(|s| *s == "velt_main")
 }
 
 /// Does code of `p` outside the executor in Velt call one of [`OBSERVERS`]? The executor's own
