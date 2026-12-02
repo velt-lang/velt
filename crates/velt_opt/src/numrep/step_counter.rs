@@ -22,9 +22,7 @@ use velt_vir::vir::{
 };
 
 use super::fact::TWO_53;
-use crate::invariant_reads::natural_loops;
 use crate::locals::Usage;
-use crate::map_probe::region::{predecessors, Dominators};
 use crate::srclocs::{push_stmt, rewrite_stmts};
 use crate::visit::{stmt_operands, stmt_operands_mut, term_operands, term_operands_mut};
 
@@ -216,18 +214,10 @@ fn counter(
 
 /// Keeps the counters whose every read is at a smaller loop depth than every step.
 fn pays(func: &Function, counters: &mut Vec<Counter>) {
-    let preds = predecessors(func);
-    let doms = Dominators::new(func, &preds);
-    let Some(loops) = natural_loops(func, &preds, &doms) else {
+    let Some(depth) = super::loop_depth::depths(func) else {
         counters.clear();
         return;
     };
-    let mut depth = vec![0u32; func.blocks.len()];
-    for lp in &loops {
-        for (d, _) in depth.iter_mut().zip(&lp.body).filter(|(_, &inside)| inside) {
-            *d += 1;
-        }
-    }
     let of = by_local(func, counters);
     // The statements that read a counter to step it.
     let steps: FxHashSet<At> = (counters.iter().flat_map(|c| &c.steps))

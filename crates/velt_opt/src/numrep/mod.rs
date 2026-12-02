@@ -40,6 +40,7 @@ mod flow;
 mod int32;
 mod int_compare;
 mod liveness;
+mod loop_depth;
 mod narrow;
 pub(crate) mod params;
 mod print;

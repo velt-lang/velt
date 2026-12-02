@@ -402,3 +402,108 @@ fn a_counter_copied_from_a_sum_of_another_block_stays_a_double() {
 fn by_any_one(rv: &Rvalue) -> bool {
     matches!(rv, Rvalue::Binary(BinOp::Add, _, Operand::Const(Const::Float(x), _)) if *x == 1.0)
 }
+
+/// The counter a param: its value on entry is no start (`find` leaves params out).
+#[test]
+fn a_param_counter_stays_a_double() {
+    let mut pb = ProgramBuilder::new();
+    pb.ext(KEEP, &[Ty::F64], Ty::F64, false);
+    let mut fb = FuncBuilder::export("f", &[Ty::I64, Ty::I64, Ty::F64], Ty::F64);
+    let (n, c) = (fb.param(0), fb.param(2));
+    let (k, go) = (fb.local(Ty::I64), fb.local(Ty::Bool));
+    let (entry, head, body, exit) = (fb.block(), fb.block(), fb.block(), fb.block());
+    fb.assign(entry, k, Rvalue::Use(super::int(0)));
+    fb.goto(entry, head);
+    fb.assign(head, go, bin(BinOp::Lt, copy_local(k), copy_local(n)));
+    fb.branch(head, go, body, exit);
+    fb.assign(body, c, bin(BinOp::Add, copy_local(c), float(1.0, Ty::F64)));
+    fb.assign(body, k, bin(BinOp::Add, copy_local(k), super::int(1)));
+    fb.goto(body, head);
+    fb.ret(exit, copy_local(c));
+    pb.add(fb.finish());
+    let mut q = pb.finish();
+    assert!(!run(&mut q.funcs[0]), "{q}");
+}
+
+/// `q = &c`: the counter can change through `q`, and be read through it.
+#[test]
+fn a_counter_whose_address_is_taken_stays_a_double() {
+    let taken = |fb: &mut FuncBuilder, p: &Parts| {
+        let q = fb.local(Ty::Ptr);
+        fb.assign(BlockId(0), q, Rvalue::AddrOf(Place::local(p.c)));
+        let x = fb.local(Ty::F64);
+        fb.assign(p.exit, x, Rvalue::Use(copy_place(deref(q, Ty::F64))));
+    };
+    check(program_with(UP, taken), false);
+}
+
+/// `c = keep(c)` before the loop: a call's result is no start.
+#[test]
+fn a_counter_set_by_a_call_stays_a_double() {
+    let called = |fb: &mut FuncBuilder, p: &Parts| {
+        let keep = Callee::Extern(ExternId(0));
+        let args = vec![copy_local(p.c)];
+        let next = fb.call(BlockId(0), keep, args, Some(p.c));
+        fb.goto(next, p.head);
+    };
+    check(program_with(UP, called), false);
+}
+
+/// One function of `loops` loops, each stepping its own counter, all read after them.
+fn many_loops(loops: usize) -> Program {
+    let mut pb = ProgramBuilder::new();
+    pb.ext(KEEP, &[Ty::F64], Ty::F64, false);
+    let mut fb = FuncBuilder::export("f", &[Ty::I64], Ty::F64);
+    let n = fb.param(0);
+    let (k, go, sum) = (fb.local(Ty::I64), fb.local(Ty::Bool), fb.local(Ty::F64));
+    let entry = fb.block();
+    fb.assign(entry, sum, Rvalue::Use(float(0.0, Ty::F64)));
+    let mut before = entry;
+    let mut counters = vec![];
+    for _ in 0..loops {
+        let c = fb.local(Ty::F64);
+        counters.push(c);
+        fb.assign(entry, c, Rvalue::Use(float(0.0, Ty::F64)));
+        let (head, body, after) = (fb.block(), fb.block(), fb.block());
+        fb.assign(before, k, Rvalue::Use(super::int(0)));
+        fb.goto(before, head);
+        fb.assign(head, go, bin(BinOp::Lt, copy_local(k), copy_local(n)));
+        fb.branch(head, go, body, after);
+        fb.assign(body, c, bin(BinOp::Add, copy_local(c), float(1.0, Ty::F64)));
+        fb.assign(body, k, bin(BinOp::Add, copy_local(k), super::int(1)));
+        fb.goto(body, head);
+        before = after;
+    }
+    for c in counters {
+        fb.assign(before, sum, bin(BinOp::Add, copy_local(sum), copy_local(c)));
+    }
+    fb.ret(before, copy_local(sum));
+    pb.add(fb.finish());
+    pb.finish()
+}
+
+/// The least of three runs of the pass on [`many_loops`].
+fn time_of(loops: usize) -> std::time::Duration {
+    let p = many_loops(loops);
+    (0..3)
+        .map(|_| {
+            let mut q = p.clone();
+            let start = std::time::Instant::now();
+            assert!(run(&mut q.funcs[0]));
+            start.elapsed()
+        })
+        .min()
+        .unwrap()
+}
+
+/// Four times the loops take less than eight times as long: the search is near linear in them
+/// (with every loop's body built as a set it was loops × blocks, sixteen times as long).
+#[test]
+fn many_loops_take_near_linear_time() {
+    let (small, large) = (time_of(2_000), time_of(8_000));
+    let bound = small * 8 + std::time::Duration::from_millis(5);
+    assert!(
+        large < bound,
+        "{small:?} for 2,000 loops, {large:?} for 8,000"
+    );
+}
