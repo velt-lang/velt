@@ -5,7 +5,10 @@
 //! another function is converted to the function type giving `void` (`Promise<void>` beside one
 //! giving `Promise<void>`).
 
+mod push;
 mod shapes;
+
+pub(crate) use push::stmt_holds_push;
 
 use std::borrow::Cow;
 
@@ -150,9 +153,17 @@ impl FnCx<'_, '_> {
         };
         for &way in ways {
             let outer = std::mem::replace(&mut self.main_joins, way);
-            let ok = self.trial_with(|lw| lw.join_check(join)).is_some();
+            let mut split = false;
+            let ok = self
+                .trial_with(|lw| {
+                    let t = lw.join_check(join);
+                    // With `push` giving its length, a join that holds one may split instead.
+                    split = pushes && way == MainJoins::Length && lw.split_join(t);
+                    t
+                })
+                .is_some();
             self.main_joins = outer;
-            if ok {
+            if ok && !split {
                 return Some(way);
             }
         }

@@ -146,6 +146,60 @@ class K {
   }
 }
 
+// `push` arrows side by side with other functions: at one position of nested arrays, through
+// returned arrays and in `new Map` entries, joined as before `push` gave its length.
+const atTop = [[(s: string) => log.push(s)], [noteS]];
+
+function mkPush(c: boolean) {
+  if (c) {
+    return [(s: string) => log.push(s)];
+  }
+  return [noteS];
+}
+
+function mkPushR(c: boolean) {
+  if (c) {
+    return [noteS];
+  }
+  return [(s: string) => log.push(s)];
+}
+
+function sideBySide() {
+  const t1 = [[(s: string) => log.push(s)], [noteS]];
+  t1[0][0]("s1");
+  t1[1][0]("s1");
+  const t1r = [[noteS], [(s: string) => log.push(s)]];
+  t1r[0][0]("s1r");
+  t1r[1][0]("s1r");
+  const t2 = [[(s: string) => log.push(s)], [growS]];
+  t2[0][0]("s2");
+  t2[1][0]("s2");
+  const t3 = [[(s: string) => log.push(s)], [(s: string) => {
+    log.push("n " + s);
+  }]];
+  t3[1][0]("s3");
+  const t4 = [[[(s: string) => log.push(s)]], [[noteS]]];
+  t4[0][0][0]("s4");
+  t4[1][0][0]("s4");
+  const t5 = [[(s: string) => log.push(s)], [noteS], [growS]];
+  t5[0][0]("s5");
+  t5[2][0]("s5");
+  mkPush(true)[0]("m1");
+  mkPush(false)[0]("m1");
+  mkPushR(true)[0]("m2");
+  mkPushR(false)[0]("m2");
+  const m = new Map([
+    ["a", (s: string) => log.push(s)],
+    ["b", growS],
+  ]);
+  for (const [k, f] of m) {
+    f(k);
+  }
+  atTop[0][0]("top");
+  atTop[1][0]("top");
+  console.log(log.join(","));
+}
+
 async function main() {
   const ok = process.argv.length < 99;
   const k = new K();
@@ -205,6 +259,7 @@ async function main() {
   h("e");
   const o = ok ? { run: (s: string) => log.push(s) } : { run: k.grow };
   o.run("o");
+  sideBySide();
   console.log(log.length, log.join(","));
 }
 

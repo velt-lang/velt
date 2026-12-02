@@ -520,6 +520,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// A `?:`, an array or a function body joining functions that disagree is checked as before
     /// marks where that checks (`void_join::unmarked_way`).
     pub main_joins: MainJoins,
+    /// A statement or initializer holding an arrow giving `push`'s length is being checked
+    /// (`void_join::push_checked`): those inside it are not checked again on their own.
+    pub push_retry: bool,
     /// One of them is being converted: a promise of a value is one of `void`.
     pub dropping_result: bool,
     /// The member of a recursive closure group whose arrow is about to be checked: group,
@@ -634,6 +637,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             void_arrows: Default::default(),
             never_hints: Default::default(),
             main_joins: MainJoins::Off,
+            push_retry: false,
             dropping_result: false,
             pending_member: None,
             adapting: false,
