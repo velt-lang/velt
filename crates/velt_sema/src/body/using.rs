@@ -1,14 +1,20 @@
 //! `using` and `await using` declarations (https://veltlang.com/docs/reference/memory/ "Resource cleanup").
 //!
-//! - `using x = e;` is a `const` whose value must have a `[Symbol.dispose]()` drop hook (or be
-//!   `null`). Locals are dropped at the end of their block, in reverse declaration order and on
-//!   every early exit, so the drop hook already runs where TS disposes; `using` adds that the
-//!   value cannot be moved away (`crate::moves`), so the end of the block is guaranteed.
-//! - `await using x = e;` with `[Symbol.asyncDispose]()` is desugared here: the rest of the
-//!   block becomes the body of a `try` whose `finally` awaits `x[Symbol.asyncDispose]()` (skipped
-//!   when `x` is `null`). The async method takes `this` by value, so the call consumes `x`; any
-//!   drop hook of its own runs when that method returns. Without `[Symbol.asyncDispose]` the
-//!   declaration falls back to `[Symbol.dispose]`, like TS.
+//! - `using x = e;` is a `const` whose value must have a `[Symbol.dispose]()` hook (or be
+//!   `null`); `using` adds that the value cannot be moved away (`crate::moves`), so the end of
+//!   the block is guaranteed. The rest of the block is desugared as TS disposes (`sync_using`):
+//!   it runs in a `try` whose `finally` runs the hook as a method call, so an error it throws
+//!   goes to the enclosing code (or is inferred into the function's `throws`), and when the
+//!   block is left by an error, one the hook throws too leaves as a `SuppressedError` holding
+//!   both (`dispose_after`). A value something else still holds keeps its hook for its last
+//!   drop (the drop glue, where an error is uncaught), as before. In a generator, whose
+//!   `finally` cannot throw, the hook stays the drop glue's.
+//! - `await using x = e;` with `[Symbol.asyncDispose]()` is desugared the same way: the rest of
+//!   the block becomes the body of a `try` whose `finally` awaits `x[Symbol.asyncDispose]()`
+//!   (skipped when `x` is `null`), with the same `SuppressedError` when the body threw. The
+//!   async method takes `this` by value, so the call consumes `x`; any drop hook of its own runs
+//!   when that method returns. Without `[Symbol.asyncDispose]` the declaration falls back to
+//!   `[Symbol.dispose]`, like TS.
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -29,22 +35,29 @@ pub(super) enum Disposal {
 }
 
 impl FnCx<'_, '_> {
-    /// Check that a `using` value (`await using` when `is_await`) of type `ty` can be disposed.
-    pub(super) fn check_disposable(&mut self, ty: TyId, is_await: bool, span: Span) -> Disposal {
+    /// How a `using` value (`await using` when `is_await`) of type `ty` is disposed; `None` when
+    /// it cannot be (no hook).
+    fn disposal_of(&mut self, ty: TyId, is_await: bool) -> Option<Disposal> {
         let inner = self.cx.ty.core(ty).unwrap_or(ty);
         if self.cx.ty.is_bottom(inner) {
-            return Disposal::Skip;
+            return Some(Disposal::Skip);
         }
-        if let TyKind::Adt(d, args) = self.cx.ty.kind(inner).clone() {
-            let has = |fx: &mut Self, name: &str| {
-                lookup_method(fx.cx, d, &args, name).is_some_and(|f| !f.is_static())
-            };
-            if is_await && has(self, ASYNC_DISPOSE) {
-                return Disposal::Async;
-            }
-            if has(self, DISPOSE) {
-                return Disposal::Sync;
-            }
+        let TyKind::Adt(d, args) = self.cx.ty.kind(inner).clone() else {
+            return None;
+        };
+        let has = |fx: &mut Self, name: &str| {
+            lookup_method(fx.cx, d, &args, name).is_some_and(|f| !f.is_static())
+        };
+        if is_await && has(self, ASYNC_DISPOSE) {
+            return Some(Disposal::Async);
+        }
+        has(self, DISPOSE).then_some(Disposal::Sync)
+    }
+
+    /// Check that a `using` value (`await using` when `is_await`) of type `ty` can be disposed.
+    pub(super) fn check_disposable(&mut self, ty: TyId, is_await: bool, span: Span) -> Disposal {
+        if let Some(d) = self.disposal_of(ty, is_await) {
+            return d;
         }
         let found = self.cx.display(ty);
         let (what, method) = if is_await {
@@ -65,8 +78,62 @@ impl FnCx<'_, '_> {
         Disposal::Skip
     }
 
+    /// Is a `using` value of type `ty` disposed by calling its `[Symbol.dispose]()` (`sync_using`):
+    /// a class object (or `null`) with the hook, outside a generator, whose `finally` cannot throw
+    /// (`generators.rs`); there the drop glue runs the hook at the end of the block.
+    fn disposes_by_method(&mut self, ty: TyId, is_await: bool) -> bool {
+        let inner = self.cx.ty.core(ty).unwrap_or(ty);
+        let class = match self.cx.ty.kind(inner) {
+            TyKind::Adt(d, _) => self.is_class_def(*d),
+            _ => false,
+        };
+        class && self.f.yield_ty.is_none() && self.disposal_of(ty, is_await) == Some(Disposal::Sync)
+    }
+
+    /// `using` or `await using` declaration `v` followed by the rest of its block (`rest`).
+    pub(super) fn using_decl(
+        &mut self,
+        v: &ast::VarDecl,
+        span: Span,
+        rest: &[ast::Stmt],
+        out: &mut Vec<hir::Stmt>,
+    ) {
+        match v.kind {
+            ast::VarKind::AwaitUsing => self.await_using(v, span, rest, out),
+            _ => self.sync_using(v, span, rest, out),
+        }
+    }
+
+    /// `using` declaration `v` followed by the rest of its block (`rest`): the rest in a `try`
+    /// that disposes of the value on every way out (module docs).
+    fn sync_using(
+        &mut self,
+        v: &ast::VarDecl,
+        span: Span,
+        rest: &[ast::Stmt],
+        out: &mut Vec<hir::Stmt>,
+    ) {
+        let start = out.len();
+        self.var_decl(v, span, out);
+        let local = match out.get(start).map(|s| &s.kind) {
+            Some(S::Let { local, .. }) => *local,
+            _ => return self.stmts_into(rest, out),
+        };
+        let ty = self.f.locals[local.0 as usize].ty;
+        let ast::PatternKind::Ident(name) = &v.pattern.kind else {
+            return self.stmts_into(rest, out);
+        };
+        if !self.disposes_by_method(ty, false) {
+            return self.stmts_into(rest, out);
+        }
+        self.f.using_disposes.push((v.span, local));
+        let nullable = self.cx.ty.opt_payload(ty).is_some();
+        let cleanup = || dispose_stmt(name, nullable, false, v.span);
+        self.dispose_after(rest, cleanup, span, out);
+    }
+
     /// `await using` declaration `v` followed by the rest of its block (`rest`).
-    pub(super) fn await_using(
+    fn await_using(
         &mut self,
         v: &ast::VarDecl,
         span: Span,
@@ -87,21 +154,135 @@ impl FnCx<'_, '_> {
                     .with_note("mark the enclosing function or arrow `async`"),
             );
         }
-        if disposal != Disposal::Async || !self.f.is_async {
+        if disposal == Disposal::Skip || !self.f.is_async {
             return self.stmts_into(rest, out);
         }
         let ast::PatternKind::Ident(name) = &v.pattern.kind else {
             return self.stmts_into(rest, out);
         };
         let nullable = self.cx.ty.opt_payload(ty).is_some();
+        if disposal == Disposal::Sync {
+            // `[Symbol.dispose]()` only: as `using`.
+            if !self.disposes_by_method(ty, true) {
+                return self.stmts_into(rest, out);
+            }
+            self.f.using_disposes.push((v.span, local));
+            let cleanup = || dispose_stmt(name, nullable, false, v.span);
+            return self.dispose_after(rest, cleanup, span, out);
+        }
+        if self.disposes_by_method(ty, false) {
+            // It has a `[Symbol.dispose]()` too, which TS doesn't run: the async method gets
+            // a share, and the object is dropped without the sync hook after it
+            // (`dispose_call.rs` `using_drops`).
+            self.f.using_drops.push((v.span, local));
+            let cleanup = || async_then_drop(name, nullable, span, v.span);
+            return self.dispose_after(rest, cleanup, span, out);
+        }
+        let cleanup = || dispose_stmt(name, nullable, true, span);
+        self.dispose_after(rest, cleanup, span, out);
+    }
+
+    /// `rest` followed by the cleanup statement `cleanup` on every way out of it, as TS's
+    /// `using` runs it:
+    ///
+    /// ```text
+    /// let <using thrown> = false;
+    /// try { rest }
+    /// catch (<using error>) {
+    ///   <using thrown> = true;
+    ///   try { cleanup } catch (<dispose error>) {
+    ///     throw new SuppressedError(<dispose error>, <using error>, "An error was …");
+    ///   }
+    ///   throw <using error>;
+    /// } finally {
+    ///   if (!<using thrown>) { cleanup }
+    /// }
+    /// ```
+    ///
+    /// The `catch` types its error by what `rest` throws and the rethrow keeps that type, so
+    /// the function's errors stay precise; a `try` whose body throws nothing gets no `catch`
+    /// (`using_tries`), so a hook that cannot throw adds no `SuppressedError`. The names cannot
+    /// be written in a program.
+    fn dispose_after(
+        &mut self,
+        rest: &[ast::Stmt],
+        cleanup: impl Fn() -> ast::Stmt,
+        span: Span,
+        out: &mut Vec<hir::Stmt>,
+    ) {
+        self.f.using_tries.push(span);
+        let b = Build { span };
+        let thrown = b.ident("<using thrown>");
+        let error = b.ident("<using error>");
+        let disposed = b.ident("<dispose error>");
+        let flag = ast::VarDecl {
+            kind: ast::VarKind::Let,
+            pattern: b.pat(&thrown),
+            ty: None,
+            init: Some(b.expr(ast::ExprKind::Lit(ast::Lit::Bool(false)))),
+            span,
+            c_const: false,
+            c_global: None,
+        };
+        self.stmt(&b.stmt(ast::StmtKind::Var(flag)), out);
+        let suppressed = b.expr(ast::ExprKind::New {
+            class: ast::TypeExpr {
+                kind: ast::TypeExprKind::Named {
+                    path: vec![b.ident(SUPPRESSED_ERROR)],
+                    args: vec![],
+                },
+                span,
+            },
+            args: vec![
+                b.read(&disposed),
+                b.read(&error),
+                b.expr(ast::ExprKind::Lit(ast::Lit::Str(SUPPRESSED_MESSAGE.into()))),
+            ],
+        });
+        let inner = ast::StmtKind::Try {
+            body: b.block(vec![cleanup()]),
+            catch: Some((
+                Some(b.pat(&disposed)),
+                b.block(vec![b.stmt(ast::StmtKind::Throw(suppressed))]),
+            )),
+            finally: None,
+        };
+        let set = b.expr(ast::ExprKind::Assign {
+            op: None,
+            target: Box::new(b.read(&thrown)),
+            value: Box::new(b.expr(ast::ExprKind::Lit(ast::Lit::Bool(true)))),
+        });
+        let handler = b.block(vec![
+            b.stmt(ast::StmtKind::Expr(set)),
+            b.stmt(inner),
+            b.stmt(ast::StmtKind::Throw(b.read(&error))),
+        ]);
+        let not_thrown = b.expr(ast::ExprKind::Unary {
+            op: ast::UnaryOp::Not,
+            expr: Box::new(b.read(&thrown)),
+        });
+        let finally = b.block(vec![b.stmt(ast::StmtKind::If {
+            cond: not_thrown,
+            then: b.block(vec![cleanup()]),
+            els: None,
+        })]);
         let body = ast::Block {
             stmts: rest.to_vec(),
             span: rest_span(rest, span),
         };
-        let finally = async_dispose_block(name, nullable, span);
-        self.try_stmt(&body, None, Some(&finally), span, out);
+        let catch = (Some(b.pat(&error)), handler);
+        self.try_stmt(&body, Some(&catch), Some(&finally), span, out);
     }
 }
+
+/// The class a `using` declaration's cleanup throws when the block it leaves threw too
+/// (std/lang/suppressed_error), under the name the parser imports it as into a module with a
+/// `using` declaration. std's modules don't get it: their hooks don't throw, so the `catch` that
+/// names it is never checked (`using_tries`).
+const SUPPRESSED_ERROR: &str = ast::SUPPRESSED_ERROR_CLASS;
+
+/// Its message there, TS's (`__disposeResources`).
+const SUPPRESSED_MESSAGE: &str = "An error was suppressed during disposal.";
 
 /// The span the statements after the declaration cover (empty at its end when there are none).
 fn rest_span(rest: &[ast::Stmt], decl: Span) -> Span {
@@ -111,58 +292,139 @@ fn rest_span(rest: &[ast::Stmt], decl: Span) -> Span {
     }
 }
 
-/// `{ await x[Symbol.asyncDispose](); }`, inside `if (x != null)` when `x` is nullable. The
-/// reads of `x` carry the span of its declared name, which `crate::moves` accepts as the one
-/// move out of a `using` local.
-fn async_dispose_block(name: &ast::Ident, nullable: bool, span: Span) -> ast::Block {
-    let expr = |kind| ast::Expr {
-        id: ast::NodeId(u32::MAX),
-        kind,
-        span,
-    };
+/// Synthetic AST nodes at one span.
+struct Build {
+    span: Span,
+}
+
+impl Build {
+    fn expr(&self, kind: ast::ExprKind) -> ast::Expr {
+        ast::Expr {
+            id: ast::NodeId(u32::MAX),
+            kind,
+            span: self.span,
+        }
+    }
+
+    fn stmt(&self, kind: ast::StmtKind) -> ast::Stmt {
+        ast::Stmt {
+            kind,
+            span: self.span,
+        }
+    }
+
+    fn block(&self, stmts: Vec<ast::Stmt>) -> ast::Block {
+        ast::Block {
+            stmts,
+            span: self.span,
+        }
+    }
+
+    fn ident(&self, name: &str) -> ast::Ident {
+        ast::Ident {
+            name: name.to_string(),
+            span: self.span,
+        }
+    }
+
+    fn read(&self, name: &ast::Ident) -> ast::Expr {
+        self.expr(ast::ExprKind::Ident(name.clone()))
+    }
+
+    fn pat(&self, name: &ast::Ident) -> ast::Pattern {
+        ast::Pattern {
+            id: ast::NodeId(u32::MAX),
+            kind: ast::PatternKind::Ident(name.clone()),
+            span: self.span,
+        }
+    }
+}
+
+/// The cleanup of `using` local `name`: `x[Symbol.dispose]()` at `span`, the declaration's
+/// (which `dispose_call.rs` takes as the cleanup), or `await x[Symbol.asyncDispose]()` when
+/// `is_await`; inside `if (x != null)` when `x` is nullable. The reads of `x` carry the span of
+/// its declared name, which `crate::moves` accepts as a move out of a `using` local.
+fn dispose_stmt(name: &ast::Ident, nullable: bool, is_await: bool, span: Span) -> ast::Stmt {
+    let b = Build { span };
     let local = || ast::Expr {
         id: ast::NodeId(u32::MAX),
         kind: ast::ExprKind::Ident(name.clone()),
         span: name.span,
     };
-    let method = expr(ast::ExprKind::Member {
+    let method = b.expr(ast::ExprKind::Member {
         object: Box::new(local()),
-        prop: ast::Ident {
-            name: ASYNC_DISPOSE.to_string(),
-            span,
-        },
+        prop: b.ident(if is_await { ASYNC_DISPOSE } else { DISPOSE }),
         optional: false,
     });
-    let call = expr(ast::ExprKind::Call {
+    let call = b.expr(ast::ExprKind::Call {
         callee: Box::new(method),
         type_args: vec![],
         args: vec![],
         optional: false,
     });
-    let mut stmt = ast::Stmt {
-        kind: ast::StmtKind::Expr(expr(ast::ExprKind::Await(Box::new(call)))),
-        span,
+    let call = match is_await {
+        true => b.expr(ast::ExprKind::Await(Box::new(call))),
+        false => call,
     };
-    if nullable {
-        let cond = expr(ast::ExprKind::Binary {
-            op: ast::BinaryOp::NotEq,
-            lhs: Box::new(local()),
-            rhs: Box::new(expr(ast::ExprKind::Lit(ast::Lit::Null))),
-        });
-        stmt = ast::Stmt {
-            kind: ast::StmtKind::If {
-                cond,
-                then: ast::Block {
-                    stmts: vec![stmt],
-                    span,
-                },
-                els: None,
-            },
-            span,
-        };
+    let stmt = b.stmt(ast::StmtKind::Expr(call));
+    if !nullable {
+        return stmt;
     }
-    ast::Block {
-        stmts: vec![stmt],
-        span,
+    let cond = b.expr(ast::ExprKind::Binary {
+        op: ast::BinaryOp::NotEq,
+        lhs: Box::new(local()),
+        rhs: Box::new(b.expr(ast::ExprKind::Lit(ast::Lit::Null))),
+    });
+    b.stmt(ast::StmtKind::If {
+        cond,
+        then: b.block(vec![stmt]),
+        els: None,
+    })
+}
+
+/// The cleanup of `await using` local `name` of a class with both hooks:
+/// `try { await x[Symbol.asyncDispose]() } finally { x[Symbol.dispose]() }`, the second call at
+/// `drop_span` (the declaration's), which `dispose_call.rs` takes as the drop of `x` without its
+/// sync hook (`using_drops`); inside `if (x != null)` when `x` is nullable.
+fn async_then_drop(name: &ast::Ident, nullable: bool, span: Span, drop_span: Span) -> ast::Stmt {
+    let b = Build { span };
+    let guarded = b.stmt(ast::StmtKind::Try {
+        body: b.block(vec![dispose_stmt(name, false, true, span)]),
+        catch: None,
+        finally: Some(b.block(vec![dispose_stmt(name, false, false, drop_span)])),
+    });
+    if !nullable {
+        return guarded;
+    }
+    let local = ast::Expr {
+        id: ast::NodeId(u32::MAX),
+        kind: ast::ExprKind::Ident(name.clone()),
+        span: name.span,
+    };
+    let cond = b.expr(ast::ExprKind::Binary {
+        op: ast::BinaryOp::NotEq,
+        lhs: Box::new(local),
+        rhs: Box::new(b.expr(ast::ExprKind::Lit(ast::Lit::Null))),
+    });
+    b.stmt(ast::StmtKind::If {
+        cond,
+        then: b.block(vec![guarded]),
+        els: None,
+    })
+}
+
+/// The note of a `throws` clause that doesn't allow error `m` (shown as `mn`): add it, or catch
+/// it. A `using` declaration's `SuppressedError` (std/lang/suppressed_error) can't be named in a
+/// program, so the clause names `Error`, which it is.
+pub(crate) fn clause_note(cx: &crate::ctx::Ctx, m: TyId, mn: &str) -> String {
+    let suppressed = match cx.ty.kind(m) {
+        TyKind::Adt(d, _) => cx.adt(*d).is_some_and(|a| {
+            cx.modules[a.module].path == velt_common::std_module!(lang_suppressed_error)
+        }),
+        _ => false,
+    };
+    match suppressed {
+        true => "add `Error` to the `throws` clause (the `SuppressedError` a `using` declaration's cleanup throws when its block threw too is an `Error`), or catch it".to_string(),
+        false => format!("add `{mn}` to the `throws` clause, or catch it"),
     }
 }

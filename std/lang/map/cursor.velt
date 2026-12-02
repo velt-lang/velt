@@ -18,3 +18,15 @@ export type MapCursor = {
   off: usize;
   segEnd: usize;
 };
+
+/** A cursor at the place `c` is at, which `[MAP_ADVANCE]` moves without moving `c`. */
+export function cursorCopy(c: MapCursor): MapCursor {
+  return {
+    pos: c.pos,
+    at: c.at,
+    next: c.next,
+    renumbers: c.renumbers,
+    off: c.off,
+    segEnd: c.segEnd,
+  };
+}

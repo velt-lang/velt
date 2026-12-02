@@ -100,6 +100,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::Exit
         | I::Panic
         | I::ArrayWithCapacity
+        | I::ArrayZeroed
         | I::ArrayLen
         | I::ArrayPush
         | I::ArrayPop
@@ -149,6 +150,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::ModuleStateUsed
         | I::MayAlias
         | I::IsUnique
+        | I::DropDisposed
         | I::WeakRead
         | I::Freeze
         | I::IsFrozen
@@ -169,6 +171,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
         | I::FieldUnset
+        | I::FieldLeftUnset
         | I::FnLength
         | I::FnName
         | I::ClosureSibling(_)

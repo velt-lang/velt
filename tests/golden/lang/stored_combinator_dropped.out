@@ -1,0 +1,53 @@
+all fulfilled
+  freed all.a
+  freed all.b
+  caught true
+allSettled fulfilled
+  freed set.a
+  freed set.b
+  caught true
+race fulfilled
+  freed race.b
+  freed race.a
+  caught true
+any fulfilled
+  freed any.a
+  freed any.b
+  caught true
+all rejected
+  freed all.a
+  freed all.b
+  caught true
+allSettled rejected
+  freed set.a
+  freed set.b
+  caught true
+race rejected
+  freed race.b
+  freed race.a
+  caught true
+any rejected
+  freed any.a
+  freed any.b
+  caught true
+all in a field
+  freed fall.a
+  freed fall.b
+  caught true
+race in a field
+  freed frace.b
+  freed frace.a
+  caught true
+all in a field, rejected
+  freed rall.a
+  freed rall.b
+  caught true
+race in a field, rejected
+  freed rrace.b
+  freed rrace.a
+  caught true
+  freed w.a
+  freed w.b
+  freed v.a
+  freed v.b
+awaited 3 -1

@@ -257,6 +257,17 @@ fn every_golden_has_the_same_vir_with_std_up_front_and_on_demand() {
 const ALWAYS: &[&str] = &[
     "lang/kept_fn_generic_sink.velt",
     "lang/method_value_on_off.velt",
+    // Iterator helpers and walks through `any`, whose modules a check demands (#4034).
+    "std/map_set_iterator_helpers.velt",
+    "std/map_set_iterator_shapes.velt",
+    "std/map_set_iterator_positions.velt",
+    "std/map_set_iterator_reduce_empty.velt",
+    "std/map_set_iterator_take_negative.velt",
+    "std/map_set_iterator_drop_nan.velt",
+    "std/map_set_iterator_helper_any_first.velt",
+    "std/map_set_iterators_any.velt",
+    "std/map_set_iterators_any_left.velt",
+    "std/map_set_iterators_any_kinds.velt",
 ];
 
 #[test]
