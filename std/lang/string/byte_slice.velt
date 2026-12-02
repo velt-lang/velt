@@ -50,6 +50,8 @@ declare function velt_simd_u8x16_lt(a: u8x16, b: u8x16): mask8x16;
 declare function velt_simd_u8x16_as_u64x2(v: u8x16): u64x2;
 declare function velt_simd_u64x2_lane(v: u64x2, index: u64): u64;
 declare function velt_simd_mask8x16_bitmask(m: mask8x16): u64;
+/** A heap copy of a static string, of its size, with the counts its words give. */
+declare function velt_rt_str_own(s: string): string;
 
 /** The `units` of a caller that doesn't know the piece's UTF-16 length: `byteSlice` counts it. */
 export const UNCOUNTED: u64 = 0xffffffffffffffff;
@@ -157,16 +159,23 @@ function sliced(s: string, start: u64, n: u64, u: u64, w2: u64, cap: u64, ascii:
 }
 
 /**
- * A copy of the `n` bytes (too many to be inline) from byte `start` of `s`: the first text of an
- * empty builder, which the runtime stores in a buffer of exactly its size, and counts unless it
- * is `ascii`.
+ * A copy of the `n` bytes (too many to be inline) from byte `start` of `s`, in a buffer of
+ * exactly its size. ASCII text: the runtime's copy of a borrowed view of the bytes, which needs no
+ * count. Other text: the first text of an empty builder, which counts its units and lone
+ * surrogates.
  */
 function copied(s: string, start: u64, n: u64, ascii: bool): string {
+  const at = strDataAddress(s) + (start as usize);
+  if (ascii) {
+    // SAFETY: the view of bytes `start..start + n` of `s` (ASCII, `n` units) lives only for the
+    // call below, while the caller borrows `s` and nothing changes it.
+    const view = unsafe { strBorrowedWords(at as u64, (n << 32) | n) };
+    return velt_rt_str_own(view);
+  }
   let out = "";
-  const size = ascii ? n | (n << 32) : n;
   // SAFETY: bytes `start..start + n` of `s`, which the caller borrows and nothing changes while
   // the append below reads them into `out`, a new string.
-  const bytes = unsafe { ptrFromAddress<u8>(strDataAddress(s) + (start as usize)) };
-  velt_rt_strbuf_push_bytes(out, bytes, size);
+  const bytes = unsafe { ptrFromAddress<u8>(at) };
+  velt_rt_strbuf_push_bytes(out, bytes, n);
   return out;
 }
