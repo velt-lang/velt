@@ -1,0 +1,19 @@
+// `globalThis.Symbol` is the global `Symbol` where a local named `Symbol` hides it, as in JS
+// (#1605): a wrapper named after the global calls the global, not itself. So do `Number` and
+// `String`.
+const Symbol: (d: string) => symbol = (d: string): symbol => {
+  console.log("make", d);
+  return globalThis.Symbol(d);
+};
+function num() {
+  const Number = (x: string) => 0;
+  return globalThis.Number("42") + Number("1");
+}
+function str() {
+  const String = 5;
+  return globalThis.String(String);
+}
+function main() {
+  console.log(String(Symbol("a")));
+  console.log(num(), str());
+}

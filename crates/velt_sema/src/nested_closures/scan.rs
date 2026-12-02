@@ -16,8 +16,13 @@ pub(crate) struct Scan {
     pub values: FxHashSet<String>,
     /// Names of the classes declared.
     pub classes: FxHashSet<String>,
+    /// Names of `values` read as a function value, not only called (`return f`, `[f]`, `g(f)`):
+    /// in JS each evaluation of a declaration so read is an object of its own (#1582).
+    pub held: FxHashSet<String>,
     /// The spans of identifiers read as the object of a member.
     member_roots: FxHashSet<Span>,
+    /// The spans of identifiers called (`f(…)`).
+    callees: FxHashSet<Span>,
     /// Names bound by variables and parameters (not nested function names).
     pub binds: FxHashSet<String>,
     /// `this` appears.
@@ -200,10 +205,16 @@ impl Scan {
                 self.refs.insert(id.name.clone());
                 if !self.member_roots.contains(&e.span) {
                     self.values.insert(id.name.clone());
+                    if !self.callees.contains(&e.span) {
+                        self.held.insert(id.name.clone());
+                    }
                 }
             }
             E::Member { object, .. } if matches!(object.kind, E::Ident(_)) => {
                 self.member_roots.insert(object.span);
+            }
+            E::Call { callee, .. } if matches!(callee.kind, E::Ident(_)) => {
+                self.callees.insert(callee.span);
             }
             // `new v()` of a variable (an `any` or a class value) reads it (`ctor_any.rs`).
             E::New { class, .. } => {
@@ -240,6 +251,7 @@ impl Scan {
                         ast::ObjectProp::Shorthand(id) => {
                             self.refs.insert(id.name.clone());
                             self.values.insert(id.name.clone());
+                            self.held.insert(id.name.clone());
                         }
                         ast::ObjectProp::Method(d) => self.func(d),
                         // `{ [k]: v }` reads `k`, also as an assignment target.

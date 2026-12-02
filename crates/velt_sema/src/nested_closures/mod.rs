@@ -326,6 +326,25 @@ impl Rw {
             .iter()
             .map(|c| c.encloses || c.free.iter().any(|n| locals.contains(n)))
             .collect();
+        // A declaration the block holds as a value (`return inner`) is a new function object at
+        // each evaluation in JS: as a closure constant it is one, with an identity of its own
+        // where the program compares functions (#1582). Only one no other nested function uses
+        // and that uses no other, so the others stay as they were; one calling itself becomes a
+        // group of its own, when a group fits it (else it stays, as before).
+        let held: FxHashSet<String> = stmts.iter().flat_map(|s| scan_stmt(s).held).collect();
+        for (i, c) in cands.iter().enumerate() {
+            let me = c.name.name.as_str();
+            let alone = !cands
+                .iter()
+                .any(|o| o.name.name != me && o.free.contains(me))
+                && !cands
+                    .iter()
+                    .any(|o| o.name.name != me && c.free.contains(&o.name.name));
+            let fits = !c.free.contains(me) || group_misfit(stmts, c).is_none();
+            if !conv[i] && held.contains(me) && alone && fits && c.decorated.is_none() {
+                conv[i] = true;
+            }
+        }
         loop {
             let names: FxHashSet<&str> = cands
                 .iter()

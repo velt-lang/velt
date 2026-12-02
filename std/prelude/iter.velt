@@ -4,8 +4,8 @@
 // any `Iterable<T, E>`: it calls `src[Symbol.iterator]()` once, then `next()` until a result
 // is `done`, and calls the iterator's `return()` when the loop is left early (`break`,
 // `return`, a thrown error). `E` is what `next()` throws (`never`: nothing); the loop throws
-// it too. Velt has no `undefined`, so a finished result has no `value` (reading `r.value`
-// without narrowing gives `T | null`).
+// it too. A finished result's `value` is `undefined`, as in JS (reading `r.value` without
+// narrowing gives `T | undefined`).
 
 import {
   generatorResume,
@@ -19,10 +19,12 @@ import { MAP_CURSOR } from "velt/lang/hooks/keys";
 import { entryWalk } from "velt/lang/map/walk";
 
 /**
- * One step of an iterator: `{ value, done: false }` for the next value, `{ done: true }` once it
- * is finished (Velt has no `undefined`: a finished result has no `value`).
+ * One step of an iterator: `{ value, done: false }` for the next value, `{ value: undefined,
+ * done: true }` once it is finished, which JS prints and `"value" in r` sees (TS's
+ * `IteratorReturnResult<undefined>`). `{ done: true }` builds one: the `value` it leaves out is
+ * `undefined`.
  */
-export type IteratorResult<T> = { value: T; done: false } | { done: true };
+export type IteratorResult<T> = { value: T; done: false } | { value: undefined; done: true };
 
 /**
  * Produces values one at a time with `next()` (`E`: what `next()` throws). `for...of` gets one

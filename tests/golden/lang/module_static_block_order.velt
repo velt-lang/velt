@@ -1,0 +1,7 @@
+// An imported module's class static fields and `static { … }` blocks run where the class is
+// declared, in order with the module's top-level statements, as Node runs a module's body
+// (#1608).
+import { av, bw, seen } from "./_module_static_block_order/m";
+function main() {
+  console.log("main", av, bw, seen);
+}

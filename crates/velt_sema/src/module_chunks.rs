@@ -104,6 +104,18 @@ fn split_module(module: &SourceModule, out: &mut Split) -> Option<Vec<ast::Item>
         })
         .map(|it| it.span.lo)
         .collect();
+    // A class's static fields that are evaluated once, in source order (not `readonly`), and
+    // its `static { … }` blocks, which are such fields (`velt_syntax` `parser::static_blocks`):
+    // module state slots at their own positions, run where the class is declared (#1608).
+    cuts.extend(module.ast.items.iter().flat_map(|it| {
+        match &it.kind {
+            ast::ItemKind::Class(t) | ast::ItemKind::Struct(t) => (t.fields.iter())
+                .filter(|f| f.is_static && !f.readonly && f.default.is_some())
+                .map(|f| f.span.lo)
+                .collect::<Vec<_>>(),
+            _ => vec![],
+        }
+    }));
     let mut promoted: FxHashSet<usize> = FxHashSet::default();
     let mut failed: FxHashSet<usize> = FxHashSet::default();
     let reported = out.diags.len();

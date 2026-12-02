@@ -45,6 +45,11 @@ use crate::SourceModule;
 /// The prefix of the variable standing for a property of `globalThis`.
 pub(crate) const PREFIX: &str = "globalThis.";
 
+/// The prefix of the name standing for a Node global read through `globalThis` where a local
+/// of the global's name is visible (`const Symbol = …; globalThis.Symbol(d)`, #1605): it names
+/// the prelude's item, which no local or module item hides (`Ctx::lookup_item`).
+pub(crate) const GLOBAL_READ: &str = "globalThis:";
+
 /// One place a program uses a property of `globalThis`.
 #[derive(Clone, Debug)]
 pub(crate) struct Site {

@@ -35,7 +35,7 @@ mod tests {
 
     #[test]
     fn value_undefined_in_an_object_literal_is_left_to_sema() {
-        // A finished iterator result (`{ done: true }` in Velt) leaves it out there.
+        // A finished iterator result's `value: undefined` is sema's to check.
         assert!(messages("function f() { return { done: true, value: undefined }; }").is_empty());
         assert!(messages("function f() { return { done: false, value: undefined }; }").is_empty());
     }
