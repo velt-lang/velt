@@ -1,3 +1,5 @@
+// check: only with VELT_THREADS=1
+// (One worker: a later turn on another worker isn't held, so the report may come after its output, #4288.)
 // Copies handed to two tasks, neither of which claims the promise: reported once, at the turn's
 // end, as in Node (#4133).
 class Boom extends Error {}

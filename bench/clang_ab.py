@@ -8,14 +8,17 @@ cachegrind there). Used for #2497 / #4167: which programs depend on the LLVM ver
 compiles velt's IR.
 
 usage: VELT_STD=<std> VELT_RT_LIB=<release libvelt_rt.a> \
-  bench/clang_ab.py [--velt <velt>] [--runs N] [--only <substring>] [--work <dir>] \
+  bench/clang_ab.py [--velt [<name>=]<velt>]... [--runs N] [--only <substring>] [--work <dir>] \
   [--inputs <dir>] --clang <name>=<path> --clang <name>=<path> ...
 
-`--clang default=` (empty path) is the clang velt picks itself. The benchmarks-game programs
+`--clang default=` (empty path) is the clang velt picks itself. `--program` adds programs (`--program
+structs/vecmath=bench/structs/vecmath_struct.velt`), `--only a,b` runs the names with `a` or `b`. Several `--velt base=<velt>
+--velt head=<velt>` compare compilers too: every program is built by each velt with each clang,
+and all the builds run interleaved. The benchmarks-game programs
 that read stdin need the fasta outputs bench/benchmarks-game/run.sh writes
 (`<target>/bench-game/fasta-25000000.txt`, `fasta-5000000.txt`; `--inputs` names that
-directory); without them they are skipped. Prints a Markdown table: each clang's CPU seconds and
-instructions, and each later clang against the first.
+directory); without them they are skipped. Prints a Markdown table: each build's CPU seconds and
+instructions, and each later build against the first.
 """
 import argparse
 import os
@@ -96,41 +99,55 @@ def wait_quiet(limit):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--velt", default=os.path.join(ROOT, "target", "release", "velt"))
+    ap.add_argument("--velt", action="append", help="[<name>=]<velt> (repeat to compare)")
     ap.add_argument("--runs", type=int, default=3)
-    ap.add_argument("--only", default="")
+    ap.add_argument("--only", default="", help="substrings of the names to run, comma-separated")
+    ap.add_argument("--program", action="append", default=[],
+                    help="<name>=<file.velt>[,<arg>...]: one more program")
     ap.add_argument("--work", default=os.path.join(ROOT, "target", "clang-ab"))
     ap.add_argument("--inputs", default=os.path.join(ROOT, "target", "bench-game"))
     ap.add_argument("--load", type=float, default=2.5, help="wait for a 1-minute load below this")
     ap.add_argument("--clang", action="append", required=True, help="<name>=<path>")
     a = ap.parse_args()
+    velts = []
+    for v in a.velt or [os.path.join(ROOT, "target", "release", "velt")]:
+        name, eq, path = v.partition("=")
+        velts.append((name, path) if eq else ("", v))
+    # One build per velt and clang: (label, velt, clang path).
     clangs = []
-    for c in a.clang:
-        name, _, path = c.partition("=")
-        clangs.append((name, path))
+    for vname, velt in velts:
+        for c in a.clang:
+            name, _, path = c.partition("=")
+            clangs.append((f"{vname}:{name}" if vname else name, velt, path))
     if len(clangs) < 2:
-        ap.error("give at least two --clang")
+        ap.error("give at least two --clang or two --velt")
     os.makedirs(a.work, exist_ok=True)
     env0 = dict(os.environ, VELT_BUILD_CACHE="off", VELT_THREADS="1")
     env0.pop("VELT_CLANG", None)
 
     def exe(name, c):
-        return os.path.join(a.work, re.sub(r"[/ ]", "_", name) + "-" + c)
+        return os.path.join(a.work, re.sub(r"[^\w.-]", "_", f"{name}-{c}"))
 
     progs = []
-    for name, src, args, stdin in programs(a.inputs):
-        if a.only and a.only not in name:
+    extra = []
+    for p in a.program:
+        name, _, rest = p.partition("=")
+        src, *args = rest.split(",")
+        extra.append((name, src, args, None))
+    only = [s for s in a.only.split(",") if s]
+    for name, src, args, stdin in programs(a.inputs) + extra:
+        if only and not any(s in name for s in only):
             continue
         if stdin and not os.path.exists(stdin):
             print(f"{name}: no {stdin} (run bench/benchmarks-game/run.sh once), skipped",
                   file=sys.stderr)
             continue
         ok = True
-        for c, path in clangs:
+        for c, velt, path in clangs:
             env = dict(env0)
             if path:
                 env["VELT_CLANG"] = path
-            r = subprocess.run([a.velt, "build", "--release", src, "-o", exe(name, c)], env=env,
+            r = subprocess.run([velt, "build", "--release", src, "-o", exe(name, c)], env=env,
                                capture_output=True, text=True)
             if r.returncode != 0:
                 print(f"{name} [{c}]: build failed: {r.stderr[-400:]}", file=sys.stderr)
@@ -142,7 +159,7 @@ def main():
     for _ in range(a.runs):
         wait_quiet(a.load)
         for name, args, stdin in progs:
-            for c, _ in clangs:
+            for c, _, _ in clangs:
                 r = run_once(exe(name, c), args, stdin, env0)
                 if r is None:
                     print(f"{name} [{c}]: run failed", file=sys.stderr)
@@ -155,12 +172,13 @@ def main():
                 best[(name, c)] = (cpu, ins)
 
     first = clangs[0][0]
-    cols = [f"CPU s {c}" for c, _ in clangs] + [f"instr {c}" for c, _ in clangs]
-    cols += [f"{c}/{first} CPU" for c, _ in clangs[1:]] + [f"{c}/{first} instr" for c, _ in clangs[1:]]
+    cols = [f"CPU s {c}" for c, _, _ in clangs] + [f"instr {c}" for c, _, _ in clangs]
+    cols += [f"{c}/{first} CPU" for c, _, _ in clangs[1:]]
+    cols += [f"{c}/{first} instr" for c, _, _ in clangs[1:]]
     print("| program | " + " | ".join(cols) + " |")
     print("|---|" + "---:|" * len(cols))
     for name, _, _ in progs:
-        rows = [best.get((name, c)) for c, _ in clangs]
+        rows = [best.get((name, c)) for c, _, _ in clangs]
         if any(r is None for r in rows):
             continue
         cells = [f"{r[0]:.3f}" for r in rows]
