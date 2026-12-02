@@ -252,11 +252,20 @@ impl Cx<'_> {
     /// The function sema declared for prebuilt hook `hook` in place of loading its module
     /// (`velt_sema` `lazy_std/hook_stubs.rs` `declared_lowered`), if it did.
     pub(super) fn hook_declared(&self, hook: &velt_common::std_hooks::Hook) -> Option<DefId> {
-        let symbol = velt_common::std_hooks::prebuilt::symbol(hook);
-        let found = self.hir.defs.iter().position(
-            |d| matches!(d, hir::Def::ExternFn(x) if x.symbol == symbol || x.name == symbol),
-        );
-        found.map(|i| DefId(i as u32))
+        let hir = self.hir;
+        let externs = self.hook_externs.get_or_init(|| {
+            let mut externs = rustc_hash::FxHashMap::default();
+            for (i, d) in hir.defs.iter().enumerate() {
+                if let hir::Def::ExternFn(x) = d {
+                    externs.entry(x.symbol.as_str()).or_insert(DefId(i as u32));
+                    externs.entry(x.name.as_str()).or_insert(DefId(i as u32));
+                }
+            }
+            externs
+        });
+        externs
+            .get(velt_common::std_hooks::prebuilt::symbol(hook).as_str())
+            .copied()
     }
 }
 
