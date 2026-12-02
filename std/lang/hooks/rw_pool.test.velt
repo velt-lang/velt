@@ -23,7 +23,13 @@ describe("a pool thread that read", () => {
     // The thread ends after its keep-alive; once it has, its block is free (another thread may
     // claim it at once after).
     const start = performance.now();
+    let woken = false;
     while (mr.ld(block + K_USED) !== 0 && performance.now() - start < 15000) {
+      if (!woken && performance.now() - start > 8000) {
+        // A wake with no job leaves the keep-alive as it is.
+        woken = true;
+        pool.wakeIdle();
+      }
       await yieldNow();
     }
     expect(mr.ld(block + K_USED)).toBe(0);
