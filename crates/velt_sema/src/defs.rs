@@ -302,7 +302,7 @@ pub(crate) struct FnInfo<'m> {
     pub modified_params: u64,
     /// A closure's: bit `i`, the body changes what capture `i` holds (a captured object it
     /// writes or hands to a function that may change it), which changes the enclosing
-    /// variable's object (`ownership::evidence`, in a program that reads a `shared`).
+    /// variable's object (`ownership::evidence`).
     pub modified_captures: u64,
     /// Async closures: the captured variables the body modifies (name, first place). Allowed
     /// when the closure stays on its task, an error when it may reach a thread boundary
