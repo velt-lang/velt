@@ -165,10 +165,10 @@ impl FnLower<'_, '_> {
             let awaits_later = start && suspends[i + 1..].iter().any(|s| s.0);
             // Before an `await` only a call of an async function is surely a promise of this
             // join's: any other expression may be a promise others hold (a share of a variable's,
-            // what a method returns), so it is taken as a stored one, polled after the last. So is
-            // a widened call, whose wrapper would take steps of its own at each poll.
+            // what a method returns), so it is taken as a stored one, polled after the last. A
+            // widened call is the join's own too (`Elem::Fresh`): the wrapper of a call made here.
             let kind = self.elem_kind(e);
-            let stored = awaits_later && !self.is_async_call(e);
+            let stored = awaits_later && !self.is_async_call(e) && kind != Elem::Fresh;
             let kind = if stored { Elem::Held } else { kind };
             let call = kind != Elem::Held;
             let c = self.all_child(e, embed, stored);
@@ -186,8 +186,11 @@ impl FnLower<'_, '_> {
                 _ => None,
             };
             // Before the array is built nothing handles a call's rejection: one that comes while a
-            // later element awaits, or before one throws, is reported as a stored promise's.
-            let fresh = kind == Elem::Fresh && start && (awaits_later || later_throws);
+            // later element awaits, or before one throws, is reported as a stored promise's. That
+            // holds for a call through a function value or of an async closure (`Elem::Call`) too.
+            let fresh = matches!(kind, Elem::Fresh | Elem::Call)
+                && start
+                && (awaits_later || later_throws);
             let early = child_ty.filter(|_| fresh).map(|pty| {
                 let turned = self.temp(Ty::Bool);
                 self.assign(Place::local(turned), Rvalue::Use(Self::cbool(false)));
