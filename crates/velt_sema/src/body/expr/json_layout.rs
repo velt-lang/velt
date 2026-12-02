@@ -352,11 +352,12 @@ impl FnCx<'_, '_> {
     }
 }
 
+/// Is `e` a literal `null` or `undefined` (a replacer or `space` JS reads as none)?
 fn is_null(e: &ast::Expr) -> bool {
     match &e.kind {
         ast::ExprKind::Lit(ast::Lit::Null) => true,
         ast::ExprKind::Paren(x) => is_null(x),
-        _ => false,
+        _ => crate::body::defaults::is_undefined(e),
     }
 }
 

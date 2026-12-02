@@ -1,8 +1,9 @@
 // `JSON.stringify(value, replacer, space)` evaluates its three arguments before it writes the
-// value, as Node does: `space` before any `toJSON` or replacer call, with no replacer (`null`), a
-// replacer function (typed, or a `Function` given the holder as `this`), a key list and none;
-// a number or a string `space`, one in (0, 1) breaking lines with an empty indent, as V8 does;
-// typed and through `any`. The Node twin is json_stringify_argument_order.mjs.
+// value, as Node does: `space` before any `toJSON` or replacer call, with no replacer (`null`, or
+// a literal `undefined`), a replacer function (typed, or a `Function` given the holder as
+// `this`), a key list, and no `space`; a number or a string `space`, one in (0, 1) breaking lines
+// with an empty indent, as V8 does; typed and through `any`. The Node twin is
+// json_stringify_argument_order.mjs.
 
 const order: string[] = [];
 class O {
@@ -49,3 +50,9 @@ show(JSON.stringify(v(), null, 0.5));
 show(JSON.stringify(v(), ["a"], 0.5));
 show(JSON.stringify(v(), null));
 show(JSON.stringify(v(), r()));
+// A literal `undefined` replacer is none, as `null` is.
+show(JSON.stringify(v(), undefined, s()));
+show(JSON.stringify(v(), undefined, ss()));
+show(JSON.stringify(v() as any, undefined, s()));
+show(JSON.stringify(v() as any, undefined, ss()));
+show(JSON.stringify(v(), undefined));

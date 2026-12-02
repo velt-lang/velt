@@ -1,0 +1,32 @@
+// A replacer function over a `Date` subclass, as Node walks it: the date is its `toJSON()`, which
+// reads the subclass's `valueOf()` and `toISOString()` overrides, before the replacer sees it (at
+// its key and inside its holder); the date's time is no member of its own. In an array, as a
+// member, invalid, with a gap, and through `any`. The Node twin is json_replacer_date_subclass.mjs.
+
+class Iso extends Date {
+  override toISOString(): string {
+    return "iso";
+  }
+}
+class Five extends Date {
+  override valueOf(): number {
+    return 5;
+  }
+}
+class Nan extends Date {
+  override valueOf(): number {
+    return NaN;
+  }
+}
+const id = (k: string, x: JsonValue): JsonValue => x;
+console.log(JSON.stringify([1, new Date(0), new Iso(0)], id));
+console.log(JSON.stringify({ d: new Iso(0) }, id));
+console.log(JSON.stringify({ f: new Five(0), n: new Nan(0), i: new Iso(NaN), bad: new Date(NaN) }, id));
+console.log(JSON.stringify([new Five(0), new Iso(0)], id, 1));
+console.log(JSON.stringify({ d: new Iso(0) } as any, id));
+const seen: string[] = [];
+const spy = (k: string, x: JsonValue): JsonValue => {
+  seen.push(`${k}=${JSON.stringify(x)}`);
+  return x;
+};
+console.log(JSON.stringify({ d: new Iso(0), f: new Five(0) }, spy), seen.join(" "));

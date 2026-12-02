@@ -45,3 +45,9 @@ show(JSON.stringify(v(), null, 0.5));
 show(JSON.stringify(v(), ["a"], 0.5));
 show(JSON.stringify(v(), null));
 show(JSON.stringify(v(), r()));
+// A literal `undefined` replacer is none, as `null` is.
+show(JSON.stringify(v(), undefined, s()));
+show(JSON.stringify(v(), undefined, ss()));
+show(JSON.stringify(v(), undefined, s()));
+show(JSON.stringify(v(), undefined, ss()));
+show(JSON.stringify(v(), undefined));
