@@ -1,4 +1,5 @@
-// check: also with VELT_THREADS=1
+// check: only with VELT_THREADS=1
+// (One worker: the later poll with the yields left may run on another worker before the decision, #4288.)
 // Two yields of one task, each an immediate in Node: the first's turn rejects a promise left in
 // module state, the second's claims it. Node reports the rejection before the second turn runs
 // (#4271 review). The yields left go back on the task's list for a later poll, after the decision

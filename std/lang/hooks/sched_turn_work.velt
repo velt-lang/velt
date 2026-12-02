@@ -332,10 +332,10 @@ export function running(w: usize, k: usize, was: u32, mode: u32): bool {
   if ((GATE.load("relaxed") & ((CHECKS as u64) | 1)) !== 0) {
     return runningSlow(w, k, was, mode);
   }
-  if (stdUsed("handedRejections")) {
-    // A flip was withdrawn (sched_turn_ack.velt `withdraw`): the end of a marked run it left
-    // (`OLD`) counts before the store below, and a task still marked takes its mark, its end
-    // counting now as no decision waits for it: the sums stay equal for the next flip.
+  if (stdUsed("handedRejections") && STALE.load("relaxed") !== 0) {
+    // A flip was withdrawn with marks pending (sched_turn_ack.velt `withdraw`): the end of a
+    // marked run it left (`OLD`) counts before the store below, and a task still marked takes its
+    // mark, its end counting now as no decision waits for it: the sums are equal for the next flip.
     if (m.ld(w + t.E_TURN) === OLD || (m.load32(k + t.T_SKIPPED) & TURN) !== 0) {
       staleMark(w, k);
     }
@@ -350,14 +350,24 @@ export function running(w: usize, k: usize, was: u32, mode: u32): bool {
 }
 
 /**
+ * 1 from a withdraw that left marks pending (sched_turn_ack.velt `withdraw`) until the sums are
+ * equal again: until then, each run on the fast path counts what the withdraw left (`staleMark`).
+ */
+export const STALE = new Atomic<u32>(0);
+
+/**
  * Task `k` starts on worker `w` with no decision waiting: the end of the worker's last run, if
- * marked, counts (`flushOld`); the task takes its own mark, if any, and its end counts too.
+ * marked, counts (`flushOld`); the task takes its own mark, if any, and its end counts too. Once
+ * no mark is pending, `STALE` goes.
  */
 @noInline
 function staleMark(w: usize, k: usize): void {
   flushOld(w);
   if ((m.and32(k + t.T_SKIPPED, ~TURN) & TURN) !== 0) {
     bump(w, t.E_TURN_E);
+  }
+  if (!waiting() && !ta.marksPending(t.main())) {
+    STALE.store(0);
   }
 }
 

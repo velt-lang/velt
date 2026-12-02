@@ -351,13 +351,31 @@ export function withdraw(g: usize): void {
     return;
   }
   m.st(g + t.E_TURN_FLIP, 0);
+  if (marksPending(g)) {
+    // Before the gate: a run that sees no decision waiting sees this too.
+    tw.STALE.store(1);
+  }
   tw.setGate(tw.gate() - 1);
+}
+
+/** Are marks pending: the ends summed are below the marks summed (as `counted` reads them)? */
+export function marksPending(g: usize): bool {
+  const all = m.load(g + t.E_STARTED);
+  let ends = m.load(g + t.E_TURN_X);
+  let marks = m.load(g + t.E_TURN_XM);
+  for (let i: usize = 0; i < all; i++) {
+    ends += m.load(workerOf(g, i) + t.E_TURN_E);
+    marks += m.load(workerOf(g, i) + t.E_TURN_M);
+  }
+  return ends !== marks;
 }
 
 /** Under the list's lock, after `counted` found the sums equal: the decision, at gate `now`. */
 export function decided(g: usize, now: usize): usize {
   const upTo = m.ld(g + t.E_TURN_FLIP);
   m.st(g + t.E_TURN_FLIP, 0);
+  // The sums are equal: nothing a withdraw left is pending (sched_turn_work.velt `STALE`).
+  tw.STALE.store(0);
   tw.setGate(now - 1);
   tw.decidingEnds();
   return upTo;
