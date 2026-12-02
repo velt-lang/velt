@@ -641,8 +641,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   on macOS) and stores the library. A host that exits, restarts or is killed doesn't stop it.
   When it ends, a thread of the host's opens the library, so the reload that takes it opens no
   file. While the host runs, `-v` prints
-  `velt: std's prebuilt hook library is linked and loaded` (or why not), and a reload that finds
-  it open prints `velt: std's prebuilt hook library is loaded already`. The next start opens it.
+  `velt: std's prebuilt hook library is linked and open` (or why not), and a reload that finds
+  it open prints `velt: std's prebuilt hook library is open already`. The next start opens it.
   The library calls the runtime inside `velt`,
   which exports the `velt_rt_*` symbols dynamically (veltc `build.rs`). The std files of the
   library's modules are watched as the program's are, so an edit of one reloads. No build cache,

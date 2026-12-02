@@ -118,26 +118,25 @@ impl Finder {
             return Err("Windows has no library of them: `velt.exe` exports no runtime".into());
         }
         let (found, key) = self.qualifying()?;
-        let symbols: Vec<String> = (found.iter())
-            .flat_map(|(m, _)| prebuilt::of_module(m).map(|(_, h)| prebuilt::symbol(h)))
-            .collect();
         let Some(library) = cache.path_of(LIB_KIND, &key) else {
             let link = Link {
                 target: self.target.clone(),
                 cache,
                 key,
                 objects: found.iter().map(|(_, f)| f.object.clone()).collect(),
-                symbols,
                 verbose: self.jit.as_ref().is_some_and(|l| l.verbose),
             };
             link_in_background(link);
             return Err("their library is being linked, for the next start or reload".into());
         };
         if self.jit.as_ref().is_some_and(|l| l.verbose)
-            && velt_codegen_cl::hook_library_loaded(&library)
+            && velt_codegen_cl::hook_library_open(&library)
         {
-            eprintln!("velt: std's prebuilt hook library is loaded already");
+            eprintln!("velt: std's prebuilt hook library is open already");
         }
+        let symbols: Vec<String> = (found.iter())
+            .flat_map(|(m, _)| prebuilt::of_module(m).map(|(_, h)| prebuilt::symbol(h)))
+            .collect();
         velt_codegen_cl::load_hook_library(&library, &symbols)
             .map_err(|e| format!("their library does not load: {e}"))?;
         // Each module's manifest lists the std files its world loaded, most of them shared.
@@ -185,10 +184,12 @@ impl Finder {
 /// no library goes on with the modules compiled in, as before, and does not wait for a linker (on
 /// macOS also the first load of a new signed file). The process is detached (its own process
 /// group, no inherited streams), so a host that exits, restarts or is killed does not stop it.
-/// A thread of the host's waits for it: once it is linked, the thread loads the library, so the
-/// reload that takes it finds it loaded (on macOS the first load of a new file checks its
-/// signature) and does not wait for that either. Under `-v` the thread says how the link ended
-/// and whether the library loaded, while the host runs.
+/// A thread of the host's waits for it: once it is linked, the thread opens the library, so the
+/// reload that takes it finds it open (on macOS the first open of a new file checks its
+/// signature) and does not wait for that either. It takes none of the library's entry points:
+/// only a check takes a library, its own key's, so a link of a std state the host has left since
+/// (an edit undone while it ran) never changes what a running check calls. Under `-v` the thread
+/// says how the link ended and whether the library opened, while the host runs.
 fn link_in_background(link: Link) {
     static STARTED: std::sync::Mutex<Vec<Key>> = std::sync::Mutex::new(Vec::new());
     let Link {
@@ -196,7 +197,6 @@ fn link_in_background(link: Link) {
         cache,
         key,
         objects,
-        symbols,
         verbose,
     } = link;
     {
@@ -233,15 +233,15 @@ fn link_in_background(link: Link) {
         Ok(child) => child,
         Err(e) => return say(&format!(": cannot start its link: {e}")),
     };
-    // Reaps it, says how it ended and loads what it linked; ends with the host, which the link
+    // Reaps it, says how it ended and opens what it linked; ends with the host, which the link
     // outlives.
     let waited = std::thread::Builder::new()
         .name("hook library".into())
         .spawn(move || match child.wait() {
             Ok(status) if status.success() => match cache.path_of(LIB_KIND, &key) {
-                Some(library) => match velt_codegen_cl::load_hook_library(&library, &symbols) {
-                    Ok(()) => say(" is linked and loaded"),
-                    Err(e) => say(&format!(" is linked but does not load: {e}")),
+                Some(library) => match velt_codegen_cl::open_hook_library(&library) {
+                    Ok(()) => say(" is linked and open"),
+                    Err(e) => say(&format!(" is linked but does not open: {e}")),
                 },
                 None => say(" is linked but gone from the build cache"),
             },
@@ -251,14 +251,12 @@ fn link_in_background(link: Link) {
     drop(waited);
 }
 
-/// What [`link_in_background`] links and then loads.
+/// What [`link_in_background`] links and then opens.
 struct Link {
     target: String,
     cache: &'static velt_build_cache::Cache,
     key: Key,
     objects: Vec<PathBuf>,
-    /// The library's entry points, for its load.
-    symbols: Vec<String>,
     /// `-v`: say how the link ended.
     verbose: bool,
 }
