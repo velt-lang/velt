@@ -375,8 +375,16 @@ fn new_array(e: &ast::Expr) -> Option<(Vec<ast::TypeExpr>, &ast::Expr)> {
     }
 }
 
+/// `Array`, or `globalThis.Array` (#4369).
 fn is_array_name(t: &ast::TypeExpr) -> bool {
-    matches!(&t.kind, ast::TypeExprKind::Named { path, .. } if path.len() == 1 && path[0].name == "Array")
+    let ast::TypeExprKind::Named { path, .. } = &t.kind else {
+        return false;
+    };
+    match path.as_slice() {
+        [name] => name.name == "Array",
+        [ns, name] => ns.name == "globalThis" && name.name == "Array",
+        _ => false,
+    }
 }
 
 /// `n` in `{ length: n }`.

@@ -466,7 +466,10 @@ impl FnCx<'_, '_> {
         if path.len() == 1 && self.env.params.contains(&path[0].name) {
             return None;
         }
-        match self.cx.lookup_path_at(self.module, path, ty.span)? {
+        // `x instanceof globalThis.C`: the global class `C` (#4369).
+        let item = (self.cx.lookup_path_at(self.module, path, ty.span))
+            .or_else(|| self.cx.global_this_type(self.module, path));
+        match item? {
             Item::Def(d)
                 if self
                     .cx

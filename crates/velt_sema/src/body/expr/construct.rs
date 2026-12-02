@@ -18,6 +18,9 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
+        if let Some(c) = self.global_this_class(class) {
+            return self.new_expr(&c, args, exp, span);
+        }
         self.note_direct_handler(class, args);
         if let Some(h) = self.new_through_value(class, args, span) {
             self.note_new_through_value();
@@ -313,6 +316,34 @@ impl FnCx<'_, '_> {
         out
     }
 
+    /// `new globalThis.X(args)` of a global class (#4369) is `new X(args)` where the name `X`
+    /// means that class, so the forms `new_expr` gives a global its own meaning in (`Promise`,
+    /// `Array`, `Proxy`, ...) apply. Where a declaration of the program hides `X`,
+    /// [`Self::class_name`] finds the global class.
+    fn global_this_class(&self, class: &ast::TypeExpr) -> Option<ast::TypeExpr> {
+        let ast::TypeExprKind::Named { path, args } = &class.kind else {
+            return None;
+        };
+        let [ns, name] = path.as_slice() else {
+            return None;
+        };
+        if ns.name != "globalThis" {
+            return None;
+        }
+        let global = self.cx.global_this_type(self.module, path);
+        let bare = self.cx.lookup_item_at(self.module, &name.name, name.span);
+        // `Array` and `Promise` are the compiler's own types, not the prelude's classes.
+        let builtin = super::NODE_GLOBALS.contains(&(name.name.as_str(), "function"))
+            && bare == self.cx.prelude_or_hook(&name.name);
+        (global.is_some_and(|g| bare == Some(g)) || builtin).then(|| ast::TypeExpr {
+            kind: ast::TypeExprKind::Named {
+                path: vec![name.clone()],
+                args: args.clone(),
+            },
+            span: class.span,
+        })
+    }
+
     fn class_name(&mut self, t: &ast::TypeExpr) -> Option<(DefId, Vec<Option<TyId>>)> {
         let ast::TypeExprKind::Named { path, args } = &t.kind else {
             self.cx.err("expected a class name after `new`", t.span);
@@ -323,7 +354,8 @@ impl FnCx<'_, '_> {
             .map(|i| i.name.as_str())
             .collect::<Vec<_>>()
             .join(".");
-        let item = self.lookup_type_path(path);
+        let item =
+            (self.lookup_type_path(path)).or_else(|| self.cx.global_this_type(self.module, path));
         let Some(Item::Def(d)) = item else {
             let msg = format!("cannot find class `{name}` in this scope");
             match item {
