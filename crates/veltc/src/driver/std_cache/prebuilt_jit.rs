@@ -265,11 +265,13 @@ struct Link {
 
 /// Run the rest of this process (a link of [`link_library`]) after other work: `velt dev`'s
 /// program and builds don't wait for it on a busy machine. The library is the same either way.
+/// The niceness goes up by 10 from the host's (to at most 19), never down: lowering it would need
+/// privileges.
 fn lower_priority() {
     #[cfg(unix)]
     // SAFETY: changes this process's scheduling priority only; a failure leaves it as it was.
     unsafe {
-        libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+        libc::nice(10);
     }
 }
 
