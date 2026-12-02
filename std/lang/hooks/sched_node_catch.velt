@@ -10,6 +10,7 @@
 // code, so no catch, no panic hook and no cleanup pads.
 
 import { noInline, statePoll } from "velt/lang/intrinsics";
+import { abandonReads } from "./rw_self";
 import * as m from "./sched_mem";
 import * as aw from "./sched_node_await";
 import * as nd from "./sched_node";
@@ -36,6 +37,12 @@ export const E_CATCH_AGAIN: usize = 872;
  * `catchPanic`, holds it: std/task/catch_sched.velt `settled`).
  */
 export const N_SETTLE: usize = 88;
+/**
+ * A node's flag: it lends its words from `N_SETTLE` on (std/task/catch_sched.velt `take` sets it,
+ * and nothing clears it), so its state's drop glue is gone. sched_node_lost.velt never gives it
+ * up: that would call `settled`'s poll as the state's drop glue.
+ */
+export const LENDS: u32 = 134217728;
 
 /**
  * Task flags: spawned while a catching poll ran, its root is polled through the catch; a panic
@@ -68,7 +75,12 @@ export function caughtPoll(e: usize, poll: usize, state: usize, cx: usize): u32 
   m.st(a, poll);
   m.st(a + 8, state);
   // SAFETY: the catching poll takes (arguments, cx) and polls the state they name with `cx`.
-  return unsafe { statePoll(m.ld(t.main() + E_CATCH_POLL), a, cx) };
+  const r = unsafe { statePoll(m.ld(t.main() + E_CATCH_POLL), a, cx) };
+  if (r === 2) {
+    // A poll never runs inside a `read` callback, so any the thread is in were the panic's.
+    abandonReads();
+  }
+  return r;
 }
 
 /** The exception of the catching poll on worker `e` that returned 2. */

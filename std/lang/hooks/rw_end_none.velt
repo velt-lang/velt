@@ -1,0 +1,13 @@
+// velt/lang/hooks (internal): the call at a thread's end that gives its `RwLock` record back
+// (rw_end.velt), where no such call can be asked for (WebAssembly, and targets without
+// `#thread-end`'s): nothing is called, and nothing is exported to C.
+
+import { Ptr } from "velt/ffi";
+
+/** Asks for nothing: false, so the caller keeps `cell` and the thread keeps its block. */
+export function watch(cell: usize): bool {
+  return false;
+}
+
+/** Never called here, where `watch` asks for no call: rw_end.velt's, without its C export. */
+export function threadEnd(cell: Ptr<u8> | null): void {}
