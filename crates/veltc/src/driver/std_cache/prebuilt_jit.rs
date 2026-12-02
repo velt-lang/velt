@@ -112,6 +112,11 @@ impl Finder {
     /// that follow; this one compiles the modules in.
     pub(super) fn library(&self) -> Result<Modules, String> {
         let cache = self.cache.ok_or("the build cache is off")?;
+        // No link to start in the background: it would fail at every start (velt_link
+        // `hook_library.rs`).
+        if velt_link::TargetOs::from_triple(&self.target) == Some(velt_link::TargetOs::Windows) {
+            return Err("Windows has no library of them: `velt.exe` exports no runtime".into());
+        }
         let (found, key) = self.qualifying()?;
         let Some(library) = cache.path_of(LIB_KIND, &key) else {
             let objects = found.iter().map(|(_, f)| f.object.clone()).collect();
