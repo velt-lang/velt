@@ -5,7 +5,8 @@
 //! count never reaches zero (`IMMORTAL`). Copies, stores and drops of it need no test; a use
 //! of it as an object compares the array with it and stops with Node's `TypeError` there.
 //!
-//! The box is allocated first thing in `velt_main` (`init_undefined_array`) and its address kept
+//! The box (told by its data pointer, `MARK`) is allocated first thing in `velt_main`
+//! (`init_undefined_array`) and its address kept
 //! in one writable word (`Cx::undefined_array_word`, a mutable static read through the
 //! `velt_atomic_*` externs; a VIR static is read-only otherwise). The exit's statics drop frees
 //! it (`free_undefined_array`). A program without such a field gets none of this.
@@ -24,6 +25,12 @@ use crate::vir::{
 /// The count of the `undefined` box: far from 0 and from every flag bit of a count word (the
 /// highest is `FROZEN`, 1 << 60), so no release takes it as the last and no test as unique.
 const IMMORTAL: i128 = 1 << 40;
+
+/// The `undefined` box's data pointer, which tells it from every array: no buffer is at address
+/// 1, and with no length and no capacity nothing reads or frees it. Telling it by its own header
+/// (in the cache line its length is in) needs no load of the word, and LLVM may hoist the test
+/// out of a loop that doesn't change the array.
+const MARK: i128 = 1;
 
 /// Node's `TypeError` of destructuring `undefined` by elements.
 pub(super) const NOT_ITERABLE: &str =
@@ -91,7 +98,9 @@ impl FnLower<'_, '_> {
         let p = self.counted_alloc(payload);
         let pp = self.operand_place(p.clone(), Ty::Ptr);
         let empty = self.zero_value(payload);
-        self.assign(proj(&pp, Proj::Deref(payload)), Rvalue::Use(empty));
+        let hdr = proj(&pp, Proj::Deref(payload));
+        self.assign(hdr.clone(), Rvalue::Use(empty));
+        self.assign(proj(&hdr, Proj::Field(0)), Rvalue::Use(cint(MARK, Ty::Ptr)));
         let c = self.count_place(p.clone());
         self.assign(c, Rvalue::Use(cint(IMMORTAL, Ty::U64)));
         let word = Operand::Const(Const::Static(self.cx.undefined_array_word()), Ty::Ptr);
@@ -115,8 +124,13 @@ impl FnLower<'_, '_> {
 
     /// Whether the array pointer `p` is the `undefined` box.
     pub(super) fn is_undefined_array(&mut self, p: Operand) -> Operand {
-        let u = self.undefined_array();
-        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, p, u))
+        let payload = Ty::Agg(self.cx.array_agg());
+        let pp = self.operand_place(p, Ty::Ptr);
+        let data = Operand::Copy(proj(&proj(&pp, Proj::Deref(payload)), Proj::Field(0)));
+        self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Eq, data, cint(MARK, Ty::Ptr)),
+        )
     }
 
     /// Stops with `msg` where the array pointer `p` is the `undefined` box.
@@ -149,9 +163,17 @@ impl FnLower<'_, '_> {
             | I::ArraySwapNested => "length",
             _ => return,
         };
-        let p = self.addr(arr.clone());
         let msg = format!("TypeError: Cannot read properties of undefined (reading '{name}')");
+        // The box is empty: a length that isn't 0 tests nothing more.
+        let len = Operand::Copy(proj(arr, Proj::Field(1)));
+        let empty = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, len, cint(0, Ty::U64)));
+        let (test, go) = (self.new_block(), self.new_block());
+        self.branch(empty, test, go);
+        self.switch_to(test);
+        let p = self.addr(arr.clone());
         self.stop_if_undefined_array(p, &msg);
+        self.goto(go);
+        self.switch_to(go);
     }
 
     /// `push(x)` on an array that may be the `undefined` box: tested where the array is full,
