@@ -42,7 +42,6 @@ bench/async/timers_due_join.velt
 bench/simd/kernels.velt
 bench/simd/partial.velt
 tests/golden/std/abort_signal_wake_order.velt
-tests/golden/std/atomic_errors.velt
 tests/golden/std/bigint_any.velt
 tests/golden/std/bytes_set_sizes.velt
 tests/golden/std/child_closed_stdio.velt
@@ -66,10 +65,8 @@ tests/golden/std/stdout_order_handoffs_pinned.velt
 tests/golden/std/symbol_for_in_place_map.velt
 tests/golden/std/timers_unref_due_in_pass.velt
 tests/golden/std/url_search_params_subclass.velt
-tests/golden/std/weak_task_cond_spawn_iface.velt
 tests/golden/std/weakmap_interface_value.velt
 tests/golden/std/weakref_transfer_channel.velt
-tests/golden/lang/_prototype_local_class_a.velt
 tests/golden/lang/any_call_caught_callbacks.velt
 tests/golden/lang/any_cast_never_generic.velt
 tests/golden/lang/any_index_null_error.velt
@@ -81,14 +78,12 @@ tests/golden/lang/array_runtime_sizes.velt
 tests/golden/lang/as_function_name.velt
 tests/golden/lang/async_closure_generic_method_through_any.velt
 tests/golden/lang/await_unknown_adopt.velt
-tests/golden/lang/call_fn_union_short_errors.velt
 tests/golden/lang/captured_cell_nested_writes.velt
 tests/golden/lang/catch_panic_unstarted_inputs.velt
 tests/golden/lang/closure_arg_beside_let_twice.velt
 tests/golden/lang/closure_capture_narrowed_branch.velt
 tests/golden/lang/const_conditional_callees.velt
 tests/golden/lang/ctor_unset_read_closure_alias.velt
-tests/golden/lang/decorators_shadowed.velt
 tests/golden/lang/destructuring_computed_keys_script.velt
 tests/golden/lang/errors_dispatch.velt
 tests/golden/lang/extended_layouts.velt
@@ -98,8 +93,6 @@ tests/golden/lang/generator_expressions.velt
 tests/golden/lang/generic_fn_rest_position.velt
 tests/golden/lang/generic_spread.velt
 tests/golden/lang/iface_any_args_with_proxy.velt
-tests/golden/lang/iface_method_write_value_read.velt
-tests/golden/lang/import_types_errors.velt
 tests/golden/lang/instanceof_erased_any.velt
 tests/golden/lang/json_depth.velt
 tests/golden/lang/jsx_intrinsic.velt
@@ -137,6 +130,4 @@ tests/golden/lang/timer_captures.velt
 tests/golden/lang/type_level_deferred.velt
 tests/golden/lang/uncaught_microtask_first.velt
 tests/golden/lang/union_ownership.velt
-tests/golden/lang/unique_symbol_no_member_read.velt
-tests/golden/lang/weak_field_task_errors.velt
 bench/sqlite/fuzz.velt

@@ -572,3 +572,63 @@ impl Cx<'_> {
         (!same.is_empty()).then_some((ne, same))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bits(n: usize, on: &[usize]) -> Bits {
+        let mut b = Bits::empty(n);
+        on.iter().for_each(|&i| b.put(i, true));
+        b
+    }
+
+    fn sets(may: &[usize], must: &[usize], late: &[usize], class: &[u32]) -> Sets {
+        let n = class.len();
+        let (may, must, late) = (bits(n, may), bits(n, must), bits(n, late));
+        let class = class.to_vec();
+        Sets {
+            may,
+            must,
+            late,
+            class,
+        }
+    }
+
+    /// Whether joining `other` into `s` changes it.
+    fn changes(s: &Sets, other: &Sets) -> bool {
+        let mut joined = s.clone();
+        joined.join(other);
+        let same = |a: &Sets, b: &Sets| {
+            (a.may == b.may && a.must == b.must && a.late == b.late) && a.class == b.class
+        };
+        !same(&joined, s)
+    }
+
+    #[test]
+    fn grows_exactly_when_a_join_changes_something() {
+        // Members 0 and 1 hold the object on every path and are copies of each other.
+        let base = sets(&[0, 1], &[0, 1], &[], &[0, 0, 2]);
+        let cases = [
+            ("the same", sets(&[0, 1], &[0, 1], &[], &[0, 0, 2])),
+            (
+                "another member may",
+                sets(&[0, 1, 2], &[0, 1], &[], &[0, 0, 2]),
+            ),
+            ("late", sets(&[0, 1], &[0, 1], &[1], &[0, 0, 2])),
+            (
+                "one no longer for certain",
+                sets(&[0, 1], &[0], &[], &[0, 0, 2]),
+            ),
+            ("the copies split", sets(&[0, 1], &[0, 1], &[], &[0, 1, 2])),
+            ("other copies", sets(&[0, 1], &[0, 1], &[], &[0, 1, 1])),
+        ];
+        for (what, other) in &cases {
+            assert_eq!(base.grows(other), changes(&base, other), "{what}");
+        }
+        let still: Vec<&str> = (cases.iter().filter(|(_, o)| !base.grows(o)))
+            .map(|(what, _)| *what)
+            .collect();
+        assert_eq!(still, ["the same"]);
+    }
+}
