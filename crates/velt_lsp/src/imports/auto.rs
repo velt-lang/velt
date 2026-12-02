@@ -112,6 +112,7 @@ impl ImportHelp {
                 edits: vec![edit::import_edit(analysis, &spec, name, is_type)],
                 diagnostic: Some(d.clone()),
                 preferred,
+                manual: false,
             }));
         }
         out
