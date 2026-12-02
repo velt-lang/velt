@@ -7,10 +7,18 @@
 // them by name (`borrowed_copies`, `dropped_zeros`, `char_cursor`, `map_probe`), and LLVM's
 // `velt.str_drop` tests the form inline before its call.
 
-import { noInline, strFromWords, strWord0, strWord1, strWord2 } from "velt/lang/intrinsics";
+import {
+  noInline,
+  rawFree,
+  strFromWords,
+  strWord0,
+  strWord1,
+  strWord2,
+} from "velt/lang/intrinsics";
 import type { Mut } from "velt/lang/intrinsics/modes";
 import { append, concat } from "velt/lang/string/append";
-import { release, retain } from "velt/lang/string/buffer_count";
+import { free, gaveLast, release, retain } from "velt/lang/string/buffer_count";
+import { COUNT } from "velt/lang/string/prefix";
 import { FIELD, OFFSET_SHIFT, SLICE, SLICE_HEADER } from "velt/lang/string/value_bits";
 
 /** The first byte of the buffer of a heap string with words `w0` and `w2`. */
@@ -43,13 +51,31 @@ export function strDrop(s: string): void {
   }
   const w0 = strWord0(s);
   if ((w2 & SLICE) != 0) {
-    release(bufferOf(w0, w2), (w2 & FIELD) as usize, (w2 & SLICE_HEADER) != 0);
-  } else {
-    // A plain heap string: `w2` is its capacity, and its buffer has a header unless the text is
-    // ASCII (the two halves of `w1` agree).
-    const w1 = strWord1(s);
-    release(w0 as usize, w2 as usize, (w1 >> 32) != (w1 & 0xffffffff));
+    dropSlice(w0, w2);
+    return;
   }
+  // A plain heap string, `w2` its capacity: the most common drop, so the count comes first and
+  // a buffer without a header (ASCII text: the two halves of `w1` agree) is freed here, with no
+  // call but the allocator's.
+  if (!gaveLast(w0 as usize)) {
+    return;
+  }
+  const w1 = strWord1(s);
+  if ((w1 >> 32) != (w1 & 0xffffffff)) {
+    free(w0 as usize, w2 as usize, true);
+    return;
+  }
+  // SAFETY: the last reference to a buffer without a header, `COUNT + w2` bytes from the
+  // allocator `rawAlloc` uses (as `free` gives back).
+  unsafe {
+    rawFree((w0 as usize) - COUNT, COUNT + (w2 as usize));
+  }
+}
+
+/** `strDrop` of a slice (words `w0` and `w2`): out of line, as slices drop less often. */
+@noInline
+function dropSlice(w0: u64, w2: u64): void {
+  release(bufferOf(w0, w2), (w2 & FIELD) as usize, (w2 & SLICE_HEADER) != 0);
 }
 
 /** `s += t` (std/lang/string/append.velt): in place when `s` can take the text. */
