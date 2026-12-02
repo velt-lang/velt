@@ -484,3 +484,37 @@ fn a_path_with_a_line_break_makes_a_stamp_that_never_matches() {
         assert!(!s.contains("end "), "{c:?}: {s}");
     }
 }
+
+#[test]
+fn a_generator_host_that_wrote_no_whole_inputs_never_matches() {
+    // A JIT host that crashed or exited before it wrote its inputs leaves an empty file (or none,
+    // read as empty), and one stopped while writing leaves part of a stamp: neither says the
+    // generators read nothing, which would let a program built on their old output be reused.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = vpm::relpath::absolute(tmp.path());
+    let (sm, seen) = build(&dir, &[("gen.velt", "g")]);
+    let host = dir.join("host-inputs");
+    let unknown = vec![unknown_entry(&host)];
+    let text = inputs_text(&sm, &seen, Path::new("/virtual/root.velt"), &[]);
+    let whole = generator_inputs_of(&text, &host);
+    assert!(
+        whole
+            .iter()
+            .any(|l| l.starts_with("file ") && l.ends_with("gen.velt")),
+        "{whole:?}"
+    );
+    assert!(!whole.contains(&unknown[0]), "{whole:?}");
+    assert_eq!(generator_inputs_of("", &host), unknown);
+    for (cut, _) in text.match_indices('\n').filter(|(i, _)| i + 1 < text.len()) {
+        assert_eq!(
+            generator_inputs_of(&text[..=cut], &host),
+            unknown,
+            "cut after {cut}"
+        );
+        assert_eq!(
+            generator_inputs_of(&text[..cut], &host),
+            unknown,
+            "cut at {cut}"
+        );
+    }
+}
