@@ -50,16 +50,7 @@ export function equalCollections(a: any, b: any, set: bool, deep: bool): bool {
     const k = keyKind(a, e, namedA);
     let j: i64 = -1;
     if (k != P_OBJECT) {
-      j = findPrimitive(
-        slots,
-        b,
-        pb,
-        kinds,
-        namedB,
-        keyAt(a, e, namedA),
-        keyHash(a, e, namedA, k),
-        k,
-      );
+      j = findPrimitive(slots, b, pb, kinds, namedB, a, e, namedA, k);
       if (j < 0 || (!set && !sameValue(a, e, namedA, b, pb[j], namedB, deep))) {
         return false;
       }
@@ -101,13 +92,12 @@ function members(v: any, n: i64, set: bool, named: bool): i64[] {
   return out;
 }
 
-/** The key (a set's element) of the member at entry `e` of `v`. */
-function keyAt(v: any, e: i64, named: bool): any {
-  if (named) {
-    const key: any = anyReflectName(v, e);
-    return key;
-  }
-  return anyReflectValue(v, e);
+/**
+ * The string key of the member at entry `e` of `v`: a named map's entry name, else the key held
+ * as `any` (no `string` is boxed for a named map's key).
+ */
+function keyText(v: any, e: i64, named: bool): string {
+  return named ? anyReflectName(v, e) : (anyReflectValue(v, e) as string);
 }
 
 /** Are the values of the map members at entries `ea` of `a` and `eb` of `b` equal? */
@@ -169,15 +159,18 @@ function keyHash(v: any, e: i64, named: bool, k: i64): u64 {
   return k as u64;
 }
 
-/** Are two primitive keys of kind `k` the same value (SameValueZero)? */
-function sameKey(x: any, y: any, k: i64): bool {
+/**
+ * Are the primitive keys (of kind `k`) of the members at entries `e` of `v` and `f` of `w` the
+ * same value (SameValueZero)?
+ */
+function sameKey(v: any, e: i64, named: bool, w: any, f: i64, wNamed: bool, k: i64): bool {
   if (k == P_NUMBER) {
-    const a = x as f64;
-    const b = y as f64;
+    const a = anyReflectValue(v, e) as f64;
+    const b = anyReflectValue(w, f) as f64;
     return a == b || (a != a && b != b);
   }
   if (k == P_STRING) {
-    return (x as string) == (y as string);
+    return keyText(v, e, named) == keyText(w, f, wNamed);
   }
   return true;
 }
@@ -213,7 +206,7 @@ function primitiveIndex(v: any, pos: i64[], kinds: i64[], named: bool): i64[] {
 
 /**
  * The index of the member of `b` (at entries `pb`, of `kinds`) not matched yet whose key is the
- * primitive `x` (of kind `k`, hashing to `hash`), or -1.
+ * primitive key (of kind `k`) of the member at entry `e` of `a`, or -1.
  */
 function findPrimitive(
   slots: i64[],
@@ -221,15 +214,16 @@ function findPrimitive(
   pb: i64[],
   kinds: i64[],
   namedB: bool,
-  x: any,
-  hash: u64,
+  a: any,
+  e: i64,
+  namedA: bool,
   k: i64,
 ): i64 {
   const mask = (slots.length as i64) - 1;
-  let h = (hash & (mask as u64)) as i64;
+  let h = (keyHash(a, e, namedA, k) & (mask as u64)) as i64;
   while (slots[h] != 0) {
     const j = slots[h] - 1;
-    if (kinds[j] == k && sameKey(keyAt(b, pb[j], namedB), x, k)) {
+    if (kinds[j] == k && sameKey(b, pb[j], namedB, a, e, namedA, k)) {
       return j;
     }
     h = (h + 1) & mask;
@@ -239,7 +233,8 @@ function findPrimitive(
 
 /**
  * The index of the member of `b` (at entries `pb`, of `kinds`) not matched yet that equals the
- * member (its key an object) at entry `e` of `a`, tried at index `i` first; -1 for none.
+ * member (its key an object) at entry `e` of `a`, tried at index `i` first; -1 for none. A key
+ * that is an object is held by a set or a keyed map, never a named map's entry name.
  */
 function objectMatch(
   a: any,
@@ -254,13 +249,13 @@ function objectMatch(
   deep: bool,
 ): i64 {
   const n = pb.length as i64;
-  const x = keyAt(a, e, namedA);
+  const x = anyReflectValue(a, e);
   for (let t: i64 = -1; t < n; t++) {
     const j = t < 0 ? i : t;
     if (j >= n || kinds[j] != P_OBJECT || (t >= 0 && j == i)) {
       continue;
     }
-    if (!equalDynamic(x, keyAt(b, pb[j], namedB), deep)) {
+    if (!equalDynamic(x, anyReflectValue(b, pb[j]), deep)) {
       continue;
     }
     if (set || sameValue(a, e, namedA, b, pb[j], namedB, deep)) {

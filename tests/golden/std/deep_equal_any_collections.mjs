@@ -138,3 +138,21 @@ const g2 = new G();
 g2.add(2);
 g2.add(1);
 console.log("generic subclass", deepEqual(g1, g2), deepEqual(new G(), new G()));
+
+// A string-keyed map's deleted entries (listed as `""` holding `undefined`) next to live ones,
+// against keyed maps: the map's live count tells which are members.
+const da = new Map([["", 1], ["x", undefined]]);
+da.delete("");
+const db = new Map([["y", 1], ["x", 2]]);
+db.delete("y");
+const two = new Map([["x", 1], ["", undefined]]);
+two.delete("x");
+const four = new Map([["a", undefined], ["", undefined]]);
+four.delete("a");
+console.log(
+  "deleted next to live",
+  deepEqual(da, new Map([["x", undefined]])),
+  deepEqual(db, new Map([["x", 2], ["", undefined]])),
+  deepEqual(two, new Map([["", undefined]])),
+  deepEqual(new Map([["", undefined]]), four),
+);

@@ -82,7 +82,9 @@ export function entryValue(v: any, i: i64): any {
  * What the `toJSON(key)` method of the class instance `v` holds returns (`typeOf(v).hasHook(
  * "toJSON")`), `undefined` when it has none. For a proxy (kind `"proxy"`), the plain value
  * Node's `JSON.stringify` reads through its traps: an array of its elements for an array
- * target, else an object of its own enumerable keys and their values.
+ * target, else an object of its own enumerable keys and their values. The key U+0001 `size` is
+ * reserved: in a program that compares sets or keyed maps held as `any`, a `Map` or `Record`
+ * with string keys answers it with its live entries' count (std's comparison asks it).
  */
 export function callToJSON(v: any, key: string): any {
   return anyReflectHook(v, key);

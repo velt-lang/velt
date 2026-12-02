@@ -201,3 +201,39 @@ console.log(
   deepEqual(g1 as any, g2 as any),
   deepEqual(new G<number>() as any, new G<number>() as any),
 );
+
+// A string-keyed map's deleted entries (listed as `""` holding `undefined`) next to live ones,
+// against keyed maps: the map's live count tells which are members.
+const da = new Map<string, any>([
+  ["", 1],
+  ["x", undefined],
+]);
+da.delete("");
+const db = new Map<string, any>([
+  ["y", 1],
+  ["x", 2],
+]);
+db.delete("y");
+const two = new Map<string, any>([
+  ["x", 1],
+  ["", undefined],
+]);
+two.delete("x");
+const four = new Map<string, any>([
+  ["a", undefined],
+  ["", undefined],
+]);
+four.delete("a");
+console.log(
+  "deleted next to live",
+  deepEqual(da as any, new Map<any, any>([["x", undefined]]) as any),
+  deepEqual(
+    db as any,
+    new Map<any, any>([
+      ["x", 2],
+      ["", undefined],
+    ]) as any,
+  ),
+  deepEqual(two as any, new Map<any, any>([["", undefined]]) as any),
+  deepEqual(new Map<any, any>([["", undefined]]) as any, four as any),
+);

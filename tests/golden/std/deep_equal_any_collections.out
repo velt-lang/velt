@@ -19,3 +19,4 @@ booleans false true false
 key '' holding undefined true true false
 subclass with fields false false true
 generic subclass true true
+deleted next to live true false true true
