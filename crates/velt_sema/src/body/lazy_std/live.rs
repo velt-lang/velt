@@ -43,10 +43,6 @@ use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{DefId, TyId, TyKind};
 
-/// The prelude's `Proxy` class, by its qualified name: a program that has it may make typed
-/// proxies' views ([`Construct::View`]).
-const PROXY_CLASS: &str = velt_common::std_item!(lang_proxy, "Proxy");
-
 /// The `stdUsed` name of "the program can hold a bigint as `any`": the `any` table of velt/math's
 /// `BigInt` is built, which every way a bigint gets into an `any` does. Lowering notes it (velt_vir
 /// `bigint_eq.rs`). Without it, the `any` operators carry nothing for bigints
@@ -657,7 +653,7 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
                 cx.lazy.live.present |= Construct::Weak.bit();
             }
             // The `Proxy` class: a typed proxy's view of an object (velt_vir `any_view.rs`).
-            if constructs::def_name(cx, d).as_deref() == Some(PROXY_CLASS) {
+            if constructs::def_name(cx, d).as_deref() == Some(constructs::PROXY_CLASS) {
                 cx.lazy.live.present |= Construct::View.bit();
             }
         }

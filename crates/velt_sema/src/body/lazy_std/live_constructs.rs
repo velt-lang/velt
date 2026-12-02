@@ -611,6 +611,10 @@ pub(super) fn demanded_for(present: ConstructSet) -> ConstructSet {
     integer | float | (present & alone)
 }
 
+/// The prelude's `Proxy` class, by its qualified name ([`def_name`]): a program that has it may
+/// make typed proxies' views ([`Construct::View`]).
+pub(super) const PROXY_CLASS: &str = velt_common::std_item!(lang_proxy, "Proxy");
+
 /// The name that finds function, class or constant `d` again next round.
 pub(in super::super) fn def_name(cx: &Ctx, d: DefId) -> Option<String> {
     match &cx.info[d.0 as usize] {
