@@ -27,7 +27,10 @@ console.log(JSON.stringify(lit, ["keep"]), gets, JSON.stringify(lit, ["g"]), get
 console.log(JSON.stringify({ lit, keep: 0 }, ["keep"]), gets, JSON.stringify({ lit }, ["lit", "g"]), gets);
 const log: string[] = [];
 class T {
-  constructor(public n: string) {}
+  n: string;
+  constructor(n: string) {
+    this.n = n;
+  }
   toJSON(key: string): string {
     log.push(`${this.n}@${key}`);
     return this.n;
