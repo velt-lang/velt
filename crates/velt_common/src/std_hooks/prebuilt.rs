@@ -120,6 +120,9 @@ const PRIVATE: &[(&str, &[&str])] = &[
     ),
     // The command-line arguments, read once and kept (#2196): `argList` reaches them by role.
     ("lang_hooks_process_argv", &["std/lang/hooks/process_argv"]),
+    // A string's copy and drop (#2196 track K S4): lowering reaches them through the hooks
+    // alone, in every program.
+    ("lang_hooks_str_core", &["std/lang/hooks/str_core"]),
     // A `Mutex`'s waiting: the parked threads' table, and on Windows the constant words a sleep
     // compares with; an `RwLock`'s reads, writes and read mode, whose writers' lock parks there
     // too, with every thread's reader slots and the key or index whose call gives a thread's back
