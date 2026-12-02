@@ -5,7 +5,6 @@ use std::borrow::Cow;
 
 use velt_syntax::ast;
 
-use super::Gives;
 use crate::body::expr::callback::synth;
 
 /// The name and the value of the property `p` of an object literal.
@@ -18,27 +17,6 @@ pub(super) fn prop(p: &ast::ObjectProp) -> Option<(&ast::Ident, Cow<'_, ast::Exp
         }
         _ => None,
     }
-}
-
-/// Do the returned functions `vs` (in order), told by `gives`, check as before: each arrow gives
-/// what every function returned before it gives (it is checked against them; one that never
-/// ends goes with any)?
-pub(super) fn returns_as_before(vs: &[&ast::Expr], gives: &[(&ast::Expr, Gives)]) -> bool {
-    let value = |g: &Gives| matches!(g, Gives::Value | Gives::AsyncValue | Gives::PromiseValue);
-    let mut seen: Vec<bool> = vec![];
-    for e in vs {
-        let Some((_, g)) = gives.iter().find(|(x, _)| x.span == e.span) else {
-            continue;
-        };
-        if is_arrow(e) && *g == Gives::Never {
-            continue;
-        }
-        if is_arrow(e) && seen.iter().any(|v| *v != value(g)) {
-            return false;
-        }
-        seen.push(value(g));
-    }
-    true
 }
 
 /// May a statement of `stmts` not complete (a call of a function giving `never`, a `throw`, a

@@ -600,7 +600,7 @@ impl FnCx<'_, '_> {
             return true;
         }
         // A function giving a value where one giving `void` is returned too (only where arrows
-        // alone are returned, which end: `Frame::returns_kept`).
+        // are joined that way: `Frame::returns_kept`).
         if !self.f.returns_kept && self.void_fn(t) == Some(to) {
             return true;
         }

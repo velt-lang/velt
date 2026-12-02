@@ -175,6 +175,27 @@ function selW(c         ) {
   };
 }
 
+// Three returns, a named function among them: their union, where it checks as before.
+function pick3(i        ) {
+  if (i == 0) return noteTask;
+  if (i == 1) return grow;
+  return async (s        ) => { lines.push(s); };
+}
+
+const pickS3 = (i        ) => {
+  if (i == 0) return (s        ) => s + "v";
+  if (i == 1) return note;
+  return (s        ) => s + "w";
+};
+
+class Pick3 {
+  pick(i        ) {
+    if (i == 0) return growSync;
+    if (i == 1) return note;
+    return (s        ) => s + "m";
+  }
+}
+
 function pickSync(c         ) {
   if (c) {
     return stopSync;
@@ -454,6 +475,10 @@ async function tasks()                {
   console.log(r1, r2, r3, r4, r5);
   selW(true)("w1");
   selW(false)("w2");
+  const t0 = await pick3(1)("a");
+  const t1 = pickS3(2)("b");
+  const t2 = new Pick3().pick(2)("c");
+  console.log(t0, t1, t2);
   // An arrow, then a named function, in `?:`: a promise of an optional value.
   const fa = c ? async (s        ) => s + "v" : noteTask;
   const ra = await fa("f");

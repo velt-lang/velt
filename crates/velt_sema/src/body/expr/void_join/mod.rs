@@ -19,7 +19,7 @@ use crate::body::{FnCx, Want};
 use crate::hir::{self, TyId, TyKind};
 use shapes::{
     arms, is_arrow, is_name, may_be_fn, may_give_nothing, may_not_complete, prop, returned_values,
-    returns_as_before, suspends, takes_untyped,
+    suspends, takes_untyped,
 };
 
 impl FnCx<'_, '_> {
@@ -92,6 +92,27 @@ impl FnCx<'_, '_> {
         let outer = std::mem::replace(&mut self.main_joins, true);
         let ok = self
             .trial_with(|lw| lw.ternary(cond, then, els, None, span).ty)
+            .is_some();
+        self.main_joins = outer;
+        ok
+    }
+
+    /// Does the function body `b`, its result inferred, check without marks (its returned
+    /// functions joined as before them: [`Self::fn_body_stmts`])?
+    fn main_returns_ok(&mut self, b: &ast::Block) -> bool {
+        let outer = std::mem::replace(&mut self.main_joins, true);
+        let ok = self
+            .trial_with(|lw| {
+                lw.f.returns_kept = true;
+                let mut stmts = vec![];
+                lw.stmts_into(&b.stmts, &mut stmts);
+                let mut block = hir::Block {
+                    stmts,
+                    value: None,
+                    span: b.span,
+                };
+                lw.finish_inferred_ret(&mut block)
+            })
             .is_some();
         self.main_joins = outer;
         ok
@@ -189,9 +210,7 @@ impl FnCx<'_, '_> {
                 Join::Branches(cond, then, els, span) => {
                     self.main_ternary_ok(cond, then, els, span)
                 }
-                // Their union, where that checks: each returned arrow is checked against the
-                // returns before it, as a `?:`'s second branch is against the first.
-                Join::Returns => returns_as_before(&vs, &gives),
+                Join::Returns(body) => self.main_returns_ok(body),
             };
             if kept {
                 return true;
@@ -547,10 +566,13 @@ impl FnCx<'_, '_> {
     /// The statements of the function body `b`, the values it returns joined where its result is
     /// inferred ([`Self::mark_void_siblings`]).
     pub(crate) fn fn_body_stmts(&mut self, b: &ast::Block, out: &mut Vec<hir::Stmt>) {
-        if self.f.ret.is_none() {
+        if self.f.ret.is_none() && self.main_joins {
+            // Checked as before marks ([`Self::main_returns_ok`]): nothing converted either.
+            self.f.returns_kept = true;
+        } else if self.f.ret.is_none() {
             let mut values = vec![];
             returned_values(b, &mut values);
-            self.f.returns_kept = self.mark_join(&values, Join::Returns);
+            self.f.returns_kept = self.mark_join(&values, Join::Returns(b));
         }
         self.stmts_into(&b.stmts, out);
     }
@@ -637,6 +659,6 @@ enum Join<'e> {
     Values,
     /// The branches of the `?:` `cond ? then : els` at `span`.
     Branches(&'e ast::Expr, &'e ast::Expr, &'e ast::Expr, Span),
-    /// The values a function returns.
-    Returns,
+    /// The values the function body `.0` returns.
+    Returns(&'e ast::Block),
 }
