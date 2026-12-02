@@ -39,13 +39,31 @@ pub(super) const NOT_ITERABLE: &str =
 impl Cx<'_> {
     /// Does the program have an array field a constructor may leave unset? Its slot then starts
     /// as the `undefined` box where the array is boxed.
-    pub(super) fn undefined_arrays(&self) -> bool {
+    pub(super) fn undefined_arrays(&mut self) -> bool {
+        !self.undefined_array_types().is_empty()
+    }
+
+    /// The array types (without type parameters) of the fields a constructor may leave unset:
+    /// only their values may be the box (a `u8[]` in a program whose unset field is a `number[]`
+    /// is never tested).
+    fn undefined_array_types(&mut self) -> Vec<TyId> {
         let hir = self.hir;
-        hir.unset_fields.iter().any(|&(d, i)| match hir.def(d) {
-            velt_sema::hir::Def::Adt(a) => (a.fields.get(i as usize))
-                .is_some_and(|f| matches!(self.kind(f.ty), TyKind::Array(_))),
-            _ => false,
-        })
+        let mut out = vec![];
+        for &(d, i) in hir.unset_fields.iter() {
+            let velt_sema::hir::Def::Adt(a) = hir.def(d) else {
+                continue;
+            };
+            let Some(f) = a.fields.get(i as usize) else {
+                continue;
+            };
+            if matches!(self.kind(f.ty), TyKind::Array(_))
+                && !self.mentions_params(f.ty)
+                && !out.contains(&f.ty)
+            {
+                out.push(f.ty);
+            }
+        }
+        out
     }
 
     /// The writable word holding the `undefined` box's address, made on first use. Memoized
@@ -67,14 +85,14 @@ impl Cx<'_> {
         id
     }
 
-    /// Is `t` an array whose values may be the `undefined` box: a boxed array (not a view) in a
-    /// program with an unset array field?
+    /// Is `t` an array whose values may be the `undefined` box: a boxed array (not a view) of an
+    /// unset field's type?
     pub(super) fn may_be_undefined_array(&mut self, t: TyId) -> bool {
         !self.hir.unset_fields.is_empty()
             && matches!(self.kind(t), TyKind::Array(_))
             && self.boxed(t)
             && !self.array_view(t)
-            && self.undefined_arrays()
+            && self.undefined_array_types().contains(&t)
     }
 }
 
@@ -196,27 +214,6 @@ impl FnLower<'_, '_> {
         });
         unit()
     }
-
-    /// On the out-of-bounds path of element `i` (of int type `ity`) of the array at `arr`: stops
-    /// where the array is the `undefined` box, naming the index as Node does (`Work::UndefinedIndex`);
-    /// `set` for a write.
-    pub(super) fn undefined_index(&mut self, arr: &Place, i: Operand, ity: Ty, set: bool) {
-        let p = self.addr(arr.clone());
-        let u = self.is_undefined_array(p);
-        let (stop, go) = (self.new_block(), self.new_block());
-        self.branch(u, stop, go);
-        self.switch_to(stop);
-        let signed = ity.is_signed();
-        let shown = match signed {
-            true => self.cast_to(i, ity, Ty::I64),
-            false => self.cast_to(i, ity, Ty::U64),
-        };
-        let f = self.cx.func(Work::UndefinedIndex(signed, set));
-        let at = self.panic_at();
-        self.call(vir::Callee::Func(f), vec![shown, at], None, false);
-        self.terminate(vir::Terminator::Unreachable);
-        self.switch_to(go);
-    }
 }
 
 impl FnLower<'_, '_> {
@@ -306,15 +303,30 @@ impl FnLower<'_, '_> {
 }
 
 impl<'c, 'h> FnLower<'c, 'h> {
-    /// `(index: i64|u64, at: ptr)`: `panic("TypeError: Cannot read properties of undefined
-    /// (reading '{index}')")`, or `set` / `setting` for a write, with the ` at <location>`
-    /// suffix `*at` (as `build_oob`).
+    /// `(arr: ptr, len: u64, index: i64|u64, at: ptr)`: the out-of-bounds stop of an array that
+    /// may be the `undefined` box. Where `arr` (its header) is the box: `panic("TypeError: Cannot
+    /// read properties of undefined (reading '{index}')")`, or `set` / `setting` for a write,
+    /// with the ` at <location>` suffix `*at`; else `build_oob`'s panic. Out of line, so the
+    /// in-bounds path of an access is as it is without the box.
     pub(super) fn build_undefined_index(cx: &'c mut Cx<'h>, signed: bool, set: bool) -> Function {
         let mut lw = FnLower::bare(cx, vec![]);
         let ity = if signed { Ty::I64 } else { Ty::U64 };
+        let arr = lw.new_local(Ty::Ptr, Some("arr".into()));
+        let len = lw.new_local(Ty::U64, Some("len".into()));
         let idx = lw.new_local(ity, Some("index".into()));
         let at = lw.new_local(Ty::Ptr, Some("at".into()));
         lw.push_scope(ScopeKind::Block);
+        let u = lw.is_undefined_array(Operand::Copy(Place::local(arr)));
+        let (stop, oob) = (lw.new_block(), lw.new_block());
+        lw.branch(u, stop, oob);
+        lw.switch_to(oob);
+        let f = lw.cx.func(Work::Oob(signed));
+        let args = [len, idx, at]
+            .map(|l| Operand::Copy(Place::local(l)))
+            .to_vec();
+        lw.call(vir::Callee::Func(f), args, None, false);
+        lw.terminate(vir::Terminator::Unreachable);
+        lw.switch_to(stop);
         let str_ty = lw.cx.str_ty();
         let str_vt = Ty::Agg(STR_AGG);
         let head = match set {
@@ -349,6 +361,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
             (true, true) => "_Gundefined_set_i64",
             (false, true) => "_Gundefined_set_u64",
         };
-        lw.finish(sym.into(), vec![ity, Ty::Ptr], Ty::Unit)
+        lw.finish(sym.into(), vec![Ty::Ptr, Ty::U64, ity, Ty::Ptr], Ty::Unit)
     }
 }

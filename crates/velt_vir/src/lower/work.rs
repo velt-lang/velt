@@ -36,8 +36,9 @@ pub(super) enum Work {
     /// `(len: u64, index: i64|u64, at: ptr)`: index-out-of-bounds panic (true = signed index;
     /// `at` points to the ` at <location>` string suffix).
     Oob(bool),
-    /// `(index: i64|u64, at: ptr)`: the `TypeError` of an element of the `undefined` box read
-    /// (or written, the second flag) at `index` (true = signed index; undefined_array.rs).
+    /// `(arr: ptr, len: u64, index: i64|u64, at: ptr)`: the out-of-bounds stop of an array that may
+    /// be the `undefined` box, Node's `TypeError` of an element of it read (or written, the second
+    /// flag) at `index` where it is (true = signed index; undefined_array.rs).
     UndefinedIndex(bool, bool),
     /// A caller-tracking function instance (track_caller.rs) for one call site.
     Tracked(DefId, Vec<TyId>, SrcLoc),

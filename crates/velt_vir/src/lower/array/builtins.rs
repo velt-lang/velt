@@ -81,6 +81,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
             false => Place::local(v),
         };
         let arr = proj(&Place::local(arr_p), Proj::Deref(Ty::Agg(a)));
+        // A write at the `undefined` box's length, 0 (undefined_array.rs, #4320).
+        if lw.cx.may_be_undefined_array(arr_ty) {
+            let msg = "TypeError: Cannot set properties of undefined (setting '0')";
+            lw.stop_if_undefined_array(Operand::Copy(Place::local(arr_p)), msg);
+        }
         lw.push_value(&arr, elem, Operand::Copy(value));
         lw.terminate(vir::Terminator::Return(unit()));
         let sym = format!(
