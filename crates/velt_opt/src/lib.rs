@@ -504,6 +504,19 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                     false
                 });
             }
+            // The objects whose appends are calls until here, and those only dead copies tie to an
+            // escaping pointer (#4172).
+            let allocator = heap_sroa::Allocator::find(program);
+            let aggs = &program.aggs;
+            each_function(served.bodies(&mut program.funcs), t, |t, func| {
+                if t.time("heap_sroa", || heap_sroa::run_late(aggs, allocator, func)) {
+                    t.time("sroa", || sroa::run(aggs, func));
+                    t.time("copyprop", || copyprop::run(func));
+                    t.time("dce", || dce::run(aggs, func));
+                    t.time("simplify_cfg", || simplify_cfg::run(func));
+                }
+                false
+            });
             let paired = t.time("fits_pair", || fits_pair::run(program));
             for f in paired {
                 let func = &mut program.funcs[f];
