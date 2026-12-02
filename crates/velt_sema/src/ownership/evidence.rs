@@ -17,8 +17,8 @@
 //!   One whose closure the body knows (a local only ever holding it, or a module-level `const`)
 //!   is checked by that closure: what it changes counts as a direct call's would. Any other (a
 //!   module `let`, a reassigned local, a field, a call's result) may change anything it is given,
-//!   as strong evidence, in a program that reads a `shared`. Array elements live in the array's heap buffer, not in the
-//!   root. A closure capturing a variable weakly passes that on to the enclosing function.
+//!   as strong evidence too (`FnInfo::modified_params`). Array elements live in the array's heap
+//!   buffer, not in the root. A closure capturing a variable weakly passes that on to the enclosing function.
 //!
 //! Evidence is flow-insensitive: a mutation on any path (one branch, a loop body, a closure)
 //! counts.
@@ -49,7 +49,7 @@ pub(super) struct Evidence {
     /// (`FnInfo::modified_params`).
     pub modified: FxHashSet<LocalId>,
     /// Locals changed through one of their parts (`o.f.x = 1`) or given to a function that
-    /// may change them (`derived`'s held values), where a program reads a `shared`.
+    /// may change them (`derived`'s held values).
     pub deep: FxHashSet<LocalId>,
 }
 
@@ -73,8 +73,7 @@ pub(super) fn modified_before_rebind(cx: &mut Ctx, b: &Block, l: LocalId) -> Opt
     Some(collect(cx, &mut prefix, 0..usize::MAX).mutated.contains(&l))
 }
 
-/// The evidence of `f`'s body, where a program reads a `shared` also through what `for…of`
-/// loops walk (`Ctx::loop_roots`): a loop's bindings are not bound into its source (a map's
+/// The evidence of `f`'s body, also through what `for…of` loops walk (`Ctx::loop_roots`): a loop's bindings are not bound into its source (a map's
 /// cursor loop, the iterator protocol), so a change to an element (also through a closure, an
 /// alias or an element of an element) counts as a change of the source's local, for
 /// `FnInfo::modified_params`.
@@ -89,7 +88,7 @@ pub(super) fn collect_in(cx: &mut Ctx, d: crate::hir::DefId, f: &mut FnDef) -> E
     // Std's own bodies change only what they write directly: its containers never change
     // what they hold or walk (`Map.set`'s value goes into an array the map then changes, an
     // iterator steps over its source). Their edges are not even collected.
-    if !cx.frozen_reads || cx.modules[cx.fn_info(d).module].is_std {
+    if cx.modules[cx.fn_info(d).module].is_std {
         return ev;
     }
     let edges = super::derived::edges(cx, f);
@@ -225,18 +224,21 @@ impl Collector<'_, '_> {
         // `forEach` keeps reading what it walks); any other this body can't resolve to one
         // closure may change whatever it is given (#1836).
         let param = matches!(&callee.kind, E::Local(l, _) if self.params.contains(&(l.0 as usize)));
-        let strong = bits.is_some() || (!param && self.cx.frozen_reads);
+        let strong = bits.is_some() || !param;
         for (i, a) in args.iter().enumerate() {
             let known_unchanged = bits.is_some_and(|b| i >= 64 || b & (1 << i) == 0);
             if known_unchanged || self.cx.is_copy(a.ty) {
                 continue;
             }
             if strong {
-                self.ev.deep.extend(place_root(a));
-                self.ev.modified.extend(place_root(a));
-                continue;
+                // Also what a call's result holds (`g(s.m.get(k)!)` changes `s`).
+                let r = super::derived::roots(self.cx, a).locals;
+                self.ev.deep.extend(r.iter().copied());
+                self.ev.modified.extend(r);
             }
-            if !in_root_memory(a) {
+            // Weak evidence in every program, a known closure's changes aside: what reads
+            // `mutable` must not depend on whether the program reads a `shared` (`mutation`).
+            if bits.is_some() || !in_root_memory(a) {
                 continue;
             }
             if let Some(l) = place_root(a) {
@@ -316,7 +318,7 @@ impl VisitMut for Collector<'_, '_> {
                 if let E::Local(l, _) = place.kind {
                     self.ev.reassigned.entry(l).or_insert(e.span);
                     self.skip.insert(&**place as *const Expr);
-                } else if self.cx.frozen_reads {
+                } else {
                     // `i.v = 1` on any local (an owned one too), `st.m.get(k)!.v = 1` through
                     // what a method of `st` returned.
                     // Through a part (`o.f.x = 1`, not `o.f = 1`): a change of what `o` holds.
@@ -343,9 +345,7 @@ impl VisitMut for Collector<'_, '_> {
                 mode: UseMode::BorrowMut,
                 ..
             }
-            | E::UnwrapSome(_, UseMode::BorrowMut)
-                if self.cx.frozen_reads =>
-            {
+            | E::UnwrapSome(_, UseMode::BorrowMut) => {
                 // The object at the place changes in place (`o.tags.push(x)`): a change
                 // through `o`, of what it holds.
                 let r = super::derived::roots(self.cx, e).locals;
@@ -381,21 +381,27 @@ impl VisitMut for Collector<'_, '_> {
                         let written = c.body.locals[cap.inner.0 as usize].mutable;
                         // What the closure changes of a captured object, as a call would
                         // (`() => { hook(this); }` changes `this`, #1836).
-                        let changed = i < 64 && changes & (1 << i) != 0 && self.cx.frozen_reads;
+                        let changed = i < 64 && changes & (1 << i) != 0;
                         match cap.mode {
-                            PassMode::BorrowMut => self.ev.mutated.insert(cap.outer),
-                            PassMode::Borrow if changed => {
-                                self.ev.deep.insert(cap.outer);
-                                self.ev.modified.insert(cap.outer)
+                            PassMode::BorrowMut => {
+                                self.ev.mutated.insert(cap.outer);
                             }
-                            PassMode::Borrow if written => self.ev.weak.insert(cap.outer),
+                            PassMode::Borrow => {
+                                if changed {
+                                    self.ev.deep.insert(cap.outer);
+                                    self.ev.modified.insert(cap.outer);
+                                }
+                                if written {
+                                    self.ev.weak.insert(cap.outer);
+                                }
+                            }
                             // A closure sharing an object it changes changes the outer
                             // variable's object too (`FnInfo::modified_params`).
-                            PassMode::Owned if written && self.cx.frozen_reads => {
-                                self.ev.modified.insert(cap.outer)
+                            PassMode::Owned if written || changed => {
+                                self.ev.modified.insert(cap.outer);
                             }
-                            _ => false,
-                        };
+                            _ => {}
+                        }
                     }
                 }
             }
@@ -403,12 +409,12 @@ impl VisitMut for Collector<'_, '_> {
                 callee: Callee::Indirect(callee),
                 args,
             } => self.indirect_args(callee, args),
-            // Only for a program that reads a `shared` (`FnInfo::modified_params`). Virtual
+            // What the callee changes of its arguments (`FnInfo::modified_params`). Virtual
             // calls don't reach a value read out of one (no class with subclasses is).
             E::Call {
                 callee: Callee::Def(d, _),
                 args,
-            } if self.cx.frozen_reads => {
+            } => {
                 let bits = self.cx.fn_info(*d).modified_params;
                 let std = self.cx.modules[self.cx.fn_info(*d).module].is_std;
                 // A callback changing what it is given (`xs.forEach((x) => { x.v = 1; })`)
@@ -425,10 +431,12 @@ impl VisitMut for Collector<'_, '_> {
                 }
                 for (i, a) in args.iter().enumerate().take(64) {
                     if bits & (1 << i) != 0 && !self.cx.is_copy(a.ty) {
+                        // Also what a call's result holds (`bump(s.m.get(k)!)` changes `s`).
+                        let r = super::derived::roots(self.cx, a).locals;
                         if !std {
-                            self.ev.deep.extend(place_root(a));
+                            self.ev.deep.extend(r.iter().copied());
                         }
-                        self.ev.modified.extend(place_root(a));
+                        self.ev.modified.extend(r);
                     }
                     // Std's containers change their own slots, never what they hold.
                     if let (E::Local(l, UseMode::BorrowMut), false) = (&a.kind, std) {
