@@ -1,6 +1,7 @@
-false
+false inner g
+local local true
 true 1
-true 6
+true 10
 false 4
 false 5
 true

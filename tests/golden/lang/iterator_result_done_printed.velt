@@ -1,11 +1,22 @@
 // A finished iterator's result is `{ value: undefined, done: true }`, as JS prints it, with a
 // `value` that `"value" in r` sees (#1584): generators, arrays, maps, strings and a result a
-// function returns.
+// function returns. An iterator the program writes that returns `{ done: true }` gives a
+// result without a `value`, as in JS.
 function* g(): Generator<number> {
   yield 1;
 }
 function finished(): IteratorResult<number> {
   return { value: undefined, done: true };
+}
+class Cnt {
+  i: number = 0;
+  next(): IteratorResult<number> {
+    this.i++;
+    if (this.i > 1) {
+      return { done: true };
+    }
+    return { value: this.i, done: false };
+  }
 }
 function main() {
   const it = g();
@@ -22,4 +33,8 @@ function main() {
   console.log("x"[Symbol.iterator]().next(), ""[Symbol.iterator]().next());
   const f = finished();
   console.log(f, f.value);
+  const c = new Cnt();
+  console.log(c.next(), c.next());
+  const own = c.next();
+  console.log("value" in own, JSON.stringify(own), own.value);
 }

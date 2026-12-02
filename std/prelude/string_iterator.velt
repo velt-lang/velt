@@ -27,7 +27,7 @@ export class StringIterator implements IterableIterator<string>, IteratorObject<
   next(): IteratorResult<string> {
     const at = this.pos;
     if (at >= (strByteLen(this.text) as u64)) {
-      return { done: true };
+      return { value: undefined, done: true };
     }
     const b = strByteAt(this.text, at);
     if (b < 0x80) {

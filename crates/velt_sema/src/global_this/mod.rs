@@ -359,8 +359,23 @@ pub(crate) fn check_sites(cx: &mut Ctx) {
     cx.global_props.sites = sites;
 }
 
-/// Drop the errors reported inside a site whose key was wrong, but the key's own.
+/// Drop the errors reported inside a site whose key was wrong, but the key's own. A read of a
+/// global a local hides (`GLOBAL_READ`) is named by the global's own name in every message.
 pub(crate) fn drop_site_errors(cx: &mut Ctx) {
+    for d in &mut cx.diags {
+        if d.message.contains(GLOBAL_READ) {
+            d.message = d.message.replace(GLOBAL_READ, "");
+        }
+        for text in d
+            .notes
+            .iter_mut()
+            .chain(d.labels.iter_mut().map(|l| &mut l.message))
+        {
+            if text.contains(GLOBAL_READ) {
+                *text = text.replace(GLOBAL_READ, "");
+            }
+        }
+    }
     if cx.global_props.sites.is_empty() {
         return;
     }

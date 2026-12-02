@@ -21,7 +21,7 @@ export class ArrayIterator<T> implements IterableIterator<T>, IteratorObject<T> 
   next(): IteratorResult<T> {
     if (this.finished || this.index >= this.items.length) {
       this.finished = true;
-      return { done: true };
+      return { value: undefined, done: true };
     }
     const value = share(this.items[this.index]);
     this.index++;

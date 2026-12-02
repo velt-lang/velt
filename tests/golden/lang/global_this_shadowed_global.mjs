@@ -12,8 +12,13 @@ function str() {
   const String = 5;
   return globalThis.String(String);
 }
+function hidden(Map, Boolean, JSON, Math) {
+  console.log(typeof globalThis.Map, typeof globalThis.JSON, typeof globalThis.Math, Map);
+  console.log(globalThis.Boolean(Boolean), globalThis.JSON.stringify([JSON]), globalThis.Math.max(Math, 2));
+}
 function main() {
   console.log(String(Symbol("a")));
   console.log(num(), str());
+  hidden(1, 0, 3, 4);
 }
 main();

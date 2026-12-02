@@ -1,0 +1,33 @@
+// A nested helper declared in a function that runs often and passed as a callback (`xs.map(sq)`,
+// `ys.sort(cmp)`): JS makes a new function object per call, but nothing can tell them apart
+// when the helper is only passed to a call, so it stays one function called directly (#1582).
+function total(xs: number[]): number {
+  function sq(x: number): number {
+    return x * x;
+  }
+  let s = 0;
+  for (const v of xs.map(sq)) {
+    s += v;
+  }
+  return s;
+}
+
+function ordered(ys: number[]): number {
+  function cmp(a: number, b: number): number {
+    return a - b;
+  }
+  const sorted = [...ys].sort(cmp);
+  return sorted[0] + sorted[sorted.length - 1];
+}
+
+function main() {
+  const xs = [1, 2, 3, 4, 5, 6, 7, 8];
+  const ys = [5, 3, 8, 1, 9, 2];
+  let acc = 0;
+  for (let i = 0; i < 300000; i++) {
+    xs[i % 8] = i % 13;
+    ys[i % 6] = (i * 7) % 11;
+    acc = (acc + total(xs) + ordered(ys)) % 1000000007;
+  }
+  console.log(acc);
+}

@@ -1,6 +1,6 @@
 // `globalThis.Symbol` is the global `Symbol` where a local named `Symbol` hides it, as in JS
 // (#1605): a wrapper named after the global calls the global, not itself. So do `Number` and
-// `String`.
+// `String`, and `typeof`, calls and members of the globals that parameters hide.
 const Symbol: (d: string) => symbol = (d: string): symbol => {
   console.log("make", d);
   return globalThis.Symbol(d);
@@ -13,7 +13,12 @@ function str() {
   const String = 5;
   return globalThis.String(String);
 }
+function hidden(Map: number, Boolean: number, JSON: number, Math: number) {
+  console.log(typeof globalThis.Map, typeof globalThis.JSON, typeof globalThis.Math, Map);
+  console.log(globalThis.Boolean(Boolean), globalThis.JSON.stringify([JSON]), globalThis.Math.max(Math, 2));
+}
 function main() {
   console.log(String(Symbol("a")));
   console.log(num(), str());
+  hidden(1, 0, 3, 4);
 }

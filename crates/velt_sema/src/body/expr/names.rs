@@ -366,15 +366,7 @@ impl FnCx<'_, '_> {
         if id.name.starts_with(crate::global_this::PREFIX) {
             return; // a property of `globalThis` no site gives a type: reported by the rewrite
         }
-        if let Some(g) = id.name.strip_prefix(crate::global_this::GLOBAL_READ) {
-            // A built-in Velt knows only by its name (`console`, `Math`), which the local hides.
-            self.cx.error(
-                velt_common::Diagnostic::error(
-                    format!("`globalThis.{g}` where a local named `{g}` is visible is not supported yet"),
-                    id.span,
-                )
-                .with_note(format!("rename the local `{g}`")),
-            );
+        if self.hidden_global_unsupported(id) {
             return;
         }
         if self.unknown_namespace_member(&id.name, id.span) {

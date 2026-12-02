@@ -6,6 +6,16 @@ function* g() {
 function finished() {
   return { value: undefined, done: true };
 }
+class Cnt {
+  i = 0;
+  next() {
+    this.i++;
+    if (this.i > 1) {
+      return { done: true };
+    }
+    return { value: this.i, done: false };
+  }
+}
 function main() {
   const it = g();
   console.log(it.next());
@@ -21,5 +31,9 @@ function main() {
   console.log("x"[Symbol.iterator]().next(), ""[Symbol.iterator]().next());
   const f = finished();
   console.log(f, f.value);
+  const c = new Cnt();
+  console.log(c.next(), c.next());
+  const own = c.next();
+  console.log("value" in own, JSON.stringify(own), own.value);
 }
 main();

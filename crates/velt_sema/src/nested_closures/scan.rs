@@ -16,13 +16,16 @@ pub(crate) struct Scan {
     pub values: FxHashSet<String>,
     /// Names of the classes declared.
     pub classes: FxHashSet<String>,
-    /// Names of `values` read as a function value, not only called (`return f`, `[f]`, `g(f)`):
-    /// in JS each evaluation of a declaration so read is an object of its own (#1582).
+    /// Names of `values` read as a function value where its identity can be seen (`return f`,
+    /// `[f]`, `x = f`, `f === g`): in JS each evaluation of a declaration is an object of its own
+    /// (#1582). Not when it is only called or passed to a call (`xs.map(f)`).
     pub held: FxHashSet<String>,
+    /// Find `held` (only the conversion asks: [`held_in`]).
+    track_held: bool,
     /// The spans of identifiers read as the object of a member.
     member_roots: FxHashSet<Span>,
-    /// The spans of identifiers called (`f(…)`).
-    callees: FxHashSet<Span>,
+    /// The spans of identifiers called or passed to a call (`f(…)`, `g(f)`, `new C(f)`).
+    not_held: FxHashSet<Span>,
     /// Names bound by variables and parameters (not nested function names).
     pub binds: FxHashSet<String>,
     /// `this` appears.
@@ -205,7 +208,7 @@ impl Scan {
                 self.refs.insert(id.name.clone());
                 if !self.member_roots.contains(&e.span) {
                     self.values.insert(id.name.clone());
-                    if !self.callees.contains(&e.span) {
+                    if self.track_held && !self.not_held.contains(&e.span) {
                         self.held.insert(id.name.clone());
                     }
                 }
@@ -213,11 +216,17 @@ impl Scan {
             E::Member { object, .. } if matches!(object.kind, E::Ident(_)) => {
                 self.member_roots.insert(object.span);
             }
-            E::Call { callee, .. } if matches!(callee.kind, E::Ident(_)) => {
-                self.callees.insert(callee.span);
+            E::Call { callee, args, .. } if self.track_held => {
+                let idents = std::iter::once(&**callee).chain(args);
+                let idents = idents.filter(|a| matches!(a.kind, E::Ident(_)));
+                self.not_held.extend(idents.map(|a| a.span));
             }
             // `new v()` of a variable (an `any` or a class value) reads it (`ctor_any.rs`).
-            E::New { class, .. } => {
+            E::New { class, args } => {
+                if self.track_held {
+                    let idents = args.iter().filter(|a| matches!(a.kind, E::Ident(_)));
+                    self.not_held.extend(idents.map(|a| a.span));
+                }
                 if let ast::TypeExprKind::Named { path, .. } = &class.kind {
                     if let Some(root) = path.first() {
                         self.refs.insert(root.name.clone());
@@ -251,7 +260,9 @@ impl Scan {
                         ast::ObjectProp::Shorthand(id) => {
                             self.refs.insert(id.name.clone());
                             self.values.insert(id.name.clone());
-                            self.held.insert(id.name.clone());
+                            if self.track_held {
+                                self.held.insert(id.name.clone());
+                            }
                         }
                         ast::ObjectProp::Method(d) => self.func(d),
                         // `{ [k]: v }` reads `k`, also as an assignment target.
@@ -280,6 +291,17 @@ pub(crate) fn scan_expr(e: &ast::Expr) -> Scan {
     let mut s = Scan::default();
     s.expr(e);
     s
+}
+
+/// The names `stmts` hold as function values where their identity can be seen
+/// ([`Scan::held`]).
+pub(super) fn held_in(stmts: &[ast::Stmt]) -> FxHashSet<String> {
+    let mut s = Scan {
+        track_held: true,
+        ..Scan::default()
+    };
+    stmts.iter().for_each(|st| s.stmt(st));
+    s.held
 }
 
 pub(crate) fn scan_stmt(st: &ast::Stmt) -> Scan {

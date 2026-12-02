@@ -1,6 +1,7 @@
 // A nested function declaration is a new function value each time its enclosing function runs,
 // as in JS (#1582), while one run sees one value: returned, stored, in an object, hoisted, a
-// generator, async, in a method, in a generic function and recursive.
+// generator, async, in a method, in a generic function and recursive. Each keeps its name
+// (`f.name`). One only called or passed to a call stays one function (nothing can tell).
 function outer() {
   function inner() {
     return 1;
@@ -18,7 +19,10 @@ function viaCall() {
   function b() {
     return 3;
   }
-  return b() + b();
+  function dbl(x: number): number {
+    return x * 2;
+  }
+  return b() + b() + [1, 2].map(dbl)[1];
 }
 function later() {
   return c;
@@ -68,7 +72,12 @@ function rec() {
   return fact;
 }
 function main() {
-  console.log(outer() === outer());
+  console.log(outer() === outer(), outer().name, gen().name);
+  function local() {
+    return 11;
+  }
+  const h = local;
+  console.log(local.name, h.name, h === local);
   const f = outer();
   console.log(f === f, f());
   console.log(many(), viaCall());

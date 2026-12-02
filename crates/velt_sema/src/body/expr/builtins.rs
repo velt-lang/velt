@@ -26,7 +26,11 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
+        // `globalThis.X(…)` where a local `X` hides the global (`global_this::GLOBAL_READ`).
         let name = id.name.as_str();
+        let name = name
+            .strip_prefix(crate::global_this::GLOBAL_READ)
+            .unwrap_or(name);
         match name {
             super::overload_arg::OVERLOAD_ARG => self.overload_arg(type_args, args, span),
             "panic" => self.simple_intrinsic(Intrinsic::Panic, "`panic`", args, exp, span),
@@ -72,7 +76,8 @@ impl FnCx<'_, '_> {
                     self.check_args_loose(args);
                     return h;
                 }
-                if !self.unknown_namespace_member(name, id.span)
+                if !self.hidden_global_unsupported(id)
+                    && !self.unknown_namespace_member(name, id.span)
                     && !self.fn_expr_self_ref(name, id.span)
                 {
                     let msg = format!("cannot find `{name}` in this scope");

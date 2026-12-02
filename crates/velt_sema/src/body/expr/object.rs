@@ -774,9 +774,9 @@ impl FnCx<'_, '_> {
         values
     }
 
-    /// `value: undefined` in a literal of a finished iterator result (an object type with a field
-    /// `done: true`): left out (issue #930), which fits a finished member without a `value`, and
-    /// one with it (the prelude's `IteratorResult<T>`, #1584) fills it with `undefined`. Only the
+    /// `value: undefined` in a literal of a finished iterator result without a `value` (an object
+    /// type with a field `done: true` and no `value`, as a program may declare one): TS's
+    /// `IteratorReturnResult` carries it, so the property is left out (issue #930). Only the
     /// `undefined` literal is left out: it has no effect.
     fn finished_result_value(
         &mut self,

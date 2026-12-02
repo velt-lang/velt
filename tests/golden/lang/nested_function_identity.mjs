@@ -17,7 +17,10 @@ function viaCall() {
   function b() {
     return 3;
   }
-  return b() + b();
+  function dbl(x) {
+    return x * 2;
+  }
+  return b() + b() + [1, 2].map(dbl)[1];
 }
 function later() {
   return c;
@@ -67,7 +70,12 @@ function rec() {
   return fact;
 }
 function main() {
-  console.log(outer() === outer());
+  console.log(outer() === outer(), outer().name, gen().name);
+  function local() {
+    return 11;
+  }
+  const h = local;
+  console.log(local.name, h.name, h === local);
   const f = outer();
   console.log(f === f, f());
   console.log(many(), viaCall());

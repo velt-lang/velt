@@ -5,7 +5,7 @@
 // is `done`, and calls the iterator's `return()` when the loop is left early (`break`,
 // `return`, a thrown error). `E` is what `next()` throws (`never`: nothing); the loop throws
 // it too. A finished result's `value` is `undefined`, as in JS (reading `r.value` without
-// narrowing gives `T | undefined`).
+// narrowing gives `T | undefined`); std's iterators and generators write it out, as JS's do.
 
 import {
   generatorResume,
@@ -19,12 +19,13 @@ import { MAP_CURSOR } from "velt/lang/hooks/keys";
 import { entryWalk } from "velt/lang/map/walk";
 
 /**
- * One step of an iterator: `{ value, done: false }` for the next value, `{ value: undefined,
- * done: true }` once it is finished, which JS prints and `"value" in r` sees (TS's
- * `IteratorReturnResult<undefined>`). `{ done: true }` builds one: the `value` it leaves out is
- * `undefined`.
+ * One step of an iterator: `{ value, done: false }` for the next value, `{ done: true }` once it
+ * is finished. Its `value` is optional, as an object literal decides: JS's own iterators and
+ * generators (and std's) give `{ value: undefined, done: true }`, which prints the `value` and
+ * `"value" in r` sees, and an iterator returning `{ done: true }` gives a result without one,
+ * as in JS (#1584).
  */
-export type IteratorResult<T> = { value: T; done: false } | { value: undefined; done: true };
+export type IteratorResult<T> = { value: T; done: false } | { value?: undefined; done: true };
 
 /**
  * Produces values one at a time with `next()` (`E`: what `next()` throws). `for...of` gets one
@@ -39,7 +40,7 @@ export interface Iterator<T, E = never> {
    * Returns a finished result, as in TS (`for...of` ignores it).
    */
   return(): IteratorResult<T> {
-    return { done: true };
+    return { value: undefined, done: true };
   }
 }
 
@@ -62,7 +63,7 @@ export interface AsyncIterator<T, E = never> {
    * Returns a finished result, as in TS (`for await` ignores it).
    */
   async return(): Promise<IteratorResult<T>> {
-    return { done: true };
+    return { value: undefined, done: true };
   }
 }
 
@@ -167,7 +168,7 @@ export class Generator<T, E = never, N = never> implements Iterator<T, E>, Itera
     if (generatorResume(this)) {
       return { value: generatorValue(this), done: false };
     }
-    return { done: true };
+    return { value: undefined, done: true };
   }
 
   // `next(value)` in a `Generator<T, E, N>` (the compiler calls this for it): like `next()`,
@@ -176,7 +177,7 @@ export class Generator<T, E = never, N = never> implements Iterator<T, E>, Itera
     if (generatorResumeWith(this, value)) {
       return { value: generatorValue(this), done: false };
     }
-    return { done: true };
+    return { value: undefined, done: true };
   }
 
   /**
@@ -191,7 +192,7 @@ export class Generator<T, E = never, N = never> implements Iterator<T, E>, Itera
       return { value: generatorValue(this), done: false };
     }
     if (r == 0) {
-      return { done: true };
+      return { value: undefined, done: true };
     }
     throw e;
   }
@@ -202,7 +203,7 @@ export class Generator<T, E = never, N = never> implements Iterator<T, E>, Itera
    */
   return(): IteratorResult<T> {
     generatorReturn(this);
-    return { done: true };
+    return { value: undefined, done: true };
   }
 
   /** A generator is its own iterator. */
