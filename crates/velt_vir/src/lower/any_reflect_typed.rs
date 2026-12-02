@@ -15,9 +15,45 @@ use super::Entries;
 use crate::vir::{self, BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
-    /// Is `d` one of std's typed arrays, or a class extending one?
+    /// Is `d` one of std's typed arrays, or a class extending one? Not std's abstract
+    /// `TypedArray` base itself, which declares no `length` (its subclasses each do) and has no
+    /// instance: a `BufferView`'s glue (an `ArrayBufferView` held as `any`) dispatches to it as to
+    /// every subclass, and it keeps the plain class glue.
     pub(in crate::lower) fn reflect_typed_array(&self, d: DefId) -> bool {
         self.class_builtin(d).is_some_and(|b| b.typed_len.is_some())
+            && self
+                .find_method(self.reflect_typed_std(d), "length")
+                .is_some()
+    }
+
+    /// Is `d` a std class that a typed array extends but is none itself (`BufferView`, which
+    /// `ArrayBufferView` names, and the abstract `TypedArray`)? `x[i]` of one held as `any` is
+    /// read by the glue of the object's own class.
+    pub(in crate::lower) fn typed_array_base(&self, d: DefId) -> bool {
+        let std = velt_common::std_modules::CANONICAL_PREFIX;
+        if !self.cx.adt_def(d).name.starts_with(std) || self.reflect_typed_array(d) {
+            return false;
+        }
+        (0..self.cx.hir.defs.len()).any(|i| {
+            let s = DefId(i as u32);
+            matches!(self.cx.hir.def(s), hir::Def::Adt(a) if a.kind == hir::AdtKind::Class)
+                && s != d
+                && self.extends(s, d)
+                && self.reflect_typed_array(s)
+        })
+    }
+
+    /// Does the class `s` extend `d` (through any number of bases)?
+    fn extends(&self, s: DefId, d: DefId) -> bool {
+        let mut cur = self.cx.adt_def(s).base;
+        while let Some(b) = cur {
+            match self.cx.kind(b) {
+                TyKind::Adt(c, _) if c == d => return true,
+                TyKind::Adt(c, _) => cur = self.cx.adt_def(c).base,
+                _ => return false,
+            }
+        }
+        false
     }
 
     /// The entries of the typed array class `d` (the type `ty`): the std class's elements, then
@@ -203,6 +239,12 @@ impl FnLower<'_, '_> {
 
     /// The method `name` of the std class `d`, or of its nearest base class that has one.
     fn reflect_method(&self, d: DefId, name: &str) -> DefId {
+        self.find_method(d, name)
+            .unwrap_or_else(|| super::super::ice(format_args!("a typed array without `{name}`")))
+    }
+
+    /// The method `name` of the class `d`, or of its nearest base class that has one.
+    fn find_method(&self, d: DefId, name: &str) -> Option<DefId> {
         let mut cur = Some(d);
         while let Some(c) = cur {
             let a = self.cx.adt_def(c);
@@ -212,14 +254,14 @@ impl FnLower<'_, '_> {
                 _ => false,
             });
             if let Some(i) = found {
-                return DefId(i as u32);
+                return Some(DefId(i as u32));
             }
             cur = match a.base.map(|b| self.cx.kind(b)) {
                 Some(TyKind::Adt(b, _)) => Some(b),
                 _ => None,
             };
         }
-        super::super::ice(format_args!("a typed array without `{name}`"))
+        None
     }
 
     /// The call of the (non-generic, non-throwing) method `m` on `this` with `args`, its

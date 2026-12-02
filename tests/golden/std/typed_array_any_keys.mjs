@@ -31,5 +31,10 @@ function main() {
   console.log(a.tag, s[2], s.length);
   const o = new Own([1]);
   console.log(JSON.stringify(o), JSON.stringify({ o: o }));
+  // Typed `ArrayBufferView` (std's `BufferView`), then held as `any`: read as the object's class.
+  const views = [new Uint8Array([7, 8]), new DataView(new ArrayBuffer(2))];
+  const v0 = views[0];
+  const v1 = views[1];
+  console.log(v0[1], v0["0"], Object.keys(v0), String(v0), v1[0], Object.keys(v1), String(v1));
 }
 main();

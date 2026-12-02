@@ -526,6 +526,12 @@ impl FnLower<'_, '_> {
             TyKind::Adt(d, _) if self.reflect_typed_array(d) => {
                 self.any_index_typed((data, i), &outp, ty, d)
             }
+            // An `ArrayBufferView` (`BufferView`): read by the object's own class's glue.
+            TyKind::Adt(d, _) if self.typed_array_base(d) => {
+                self.any_subclass_dispatch(Glue::AnyIndex, ty, d, &[data, i, out]);
+                self.any_nothing_into(Nothing::Undefined, &outp);
+                self.ret_status(ST_OK);
+            }
             // A record's key "0" (later); no field of a fixed shape is named by a number.
             TyKind::Adt(..) if self.prelude_record(ty).is_some() => self.ret_status(ST_UNSUPPORTED),
             TyKind::Adt(..) if self.plain_adt(ty).is_some() => {
