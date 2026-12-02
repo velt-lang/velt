@@ -517,6 +517,17 @@ impl<R> Call<R> {
         Val(Operand::Copy(Place::local(res)), PhantomData)
     }
 
+    /// The address of the hook's function, a `Ptr` (a function pointer the runtime calls); the
+    /// call's arguments are left out. Not for a generic hook's shared instance, which takes a
+    /// dictionary.
+    pub(super) fn address(self, lw: &mut FnLower<'_, '_>) -> Operand {
+        match Target::of(lw, self.def, self.targs) {
+            Target::Func(f, None) => Operand::Const(Const::Func(f), Ty::Ptr),
+            Target::Func(_, Some(_)) => ice("the address of a hook's shared generic instance"),
+            Target::Extern(e) => Operand::Const(Const::Extern(e), Ty::Ptr),
+        }
+    }
+
     /// The call, its result written to `dest` (an aggregate through the out-pointer).
     #[inline]
     pub(super) fn emit_to(self, lw: &mut FnLower<'_, '_>, dest: Place) {

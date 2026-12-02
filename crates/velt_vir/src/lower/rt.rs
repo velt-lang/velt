@@ -11,8 +11,6 @@ pub(super) enum Rt {
     StrConcat,
     StrAppend,
     StrFromBool,
-    StrClone,
-    StrDrop,
     StrCmp,
     /// `charCodeAt` on a non-ASCII string (ASCII is read inline).
     WriteStr,
@@ -133,8 +131,6 @@ impl Rt {
             Rt::StrConcat => ("velt_rt_str_concat", vec![Ptr, Ptr, Ptr], Unit, false),
             Rt::StrAppend => ("velt_rt_str_append", vec![Ptr, Ptr], Unit, false),
             Rt::StrFromBool => ("velt_rt_str_from_bool", vec![Bool, Ptr], Unit, false),
-            Rt::StrClone => ("velt_rt_str_clone", vec![Ptr, Ptr], Unit, false),
-            Rt::StrDrop => ("velt_rt_str_drop", vec![Ptr], Unit, false),
             Rt::StrCmp => ("velt_rt_str_cmp", vec![Ptr, Ptr], I32, false),
             Rt::WriteStr => ("velt_rt_write_str", vec![U32, Ptr], Unit, false),
             Rt::TlaAt => ("velt_rt_tla_at", vec![Ptr], Unit, false),

@@ -150,6 +150,7 @@ mod scc;
 mod simplify_cfg;
 mod srclocs;
 mod sroa;
+mod str_hooks;
 mod thread_tags;
 mod timings;
 mod visit;

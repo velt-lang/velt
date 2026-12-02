@@ -295,7 +295,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let tp = self.addr(Place::local(text));
         self.call_rt(Rt::StrbufFinish, vec![buf, tp.clone()], None);
         self.call_rt(Rt::WriteStr, vec![cint(2, Ty::U32), tp.clone()], None);
-        self.call_rt(Rt::StrDrop, vec![tp], None);
+        self.str_drop_at(tp);
     }
 
     /// What an uncaught report writes after `Uncaught ` for the error value at `ep` (for a

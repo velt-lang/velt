@@ -28,7 +28,7 @@ pub(super) struct Outcome {
     pub code: i32,
     /// Heap allocations still live at a normal exit (leaks).
     pub live_allocs: usize,
-    /// Number of heap blocks freed by `velt_rt_str_drop`.
+    /// Number of heap blocks freed by std's `strDrop` (`velt_hook_str_drop`).
     pub frees: usize,
     /// Heap blocks allocated, freed or not.
     pub allocations: usize,

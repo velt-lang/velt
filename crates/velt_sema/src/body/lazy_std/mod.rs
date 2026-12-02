@@ -214,6 +214,8 @@ pub(crate) struct Lazy {
     module_hooks: bool,
     /// [`cpu_hook`] has demanded std/lang/hooks/cpu.
     cpu_hook: bool,
+    /// [`string_core`] has declared std's copy and drop of a string, or loaded their module.
+    string_core: bool,
     /// The program's code converts a value that may hold a float to text: std's float printing
     /// is reached (`velt_common::std_hooks::ON_DEMAND_FLOAT`).
     float_text: bool,
@@ -262,6 +264,7 @@ impl Lazy {
             sched_hooks: false,
             module_hooks: false,
             cpu_hook: false,
+            string_core: false,
             float_text: false,
             dyn_held: FxHashSet::default(),
             dyn_generic: false,
@@ -442,6 +445,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         sched_hooks(cx, &mut found);
         module_hooks(cx, &mut found);
         cpu_hook(cx, &mut found);
+        string_core(cx, &mut found);
         let mut checked = false;
         for d in found {
             checked |= live::mark(cx, d);
@@ -603,6 +607,35 @@ fn cpu_hook(cx: &mut Ctx, found: &mut Vec<DefId>) {
     found.extend(demanded::hook(cx, velt_common::std_hook!(cpu_start)));
 }
 
+/// The hooks of a string's copy and drop (std/lang/hooks/str_core.velt, #2196 track K S4).
+const STRING_CORE: [&str; 2] = ["str_clone", "str_drop"];
+
+/// Declares std's copy and drop of a string the first time: lowering calls them for every copy
+/// and drop of a heap string. Where the build links their module's object, each is declared and
+/// lowering calls the declaration (`hook_stubs::declared_lowered`); otherwise the module is loaded
+/// and both are live.
+fn string_core(cx: &mut Ctx, found: &mut Vec<DefId>) {
+    if cx.lazy.string_core || cx.lazy.live.finishing {
+        return;
+    }
+    cx.lazy.string_core = true;
+    let hooks = STRING_CORE.map(|name| {
+        let h = velt_common::std_hooks::HOOKS.iter().find(|h| h.name == name);
+        h.expect("ICE: a string core hook missing from the table")
+    });
+    let mut declared = true;
+    for h in hooks {
+        declared &= hook_stubs::declared_lowered(cx, h);
+    }
+    if declared {
+        return;
+    }
+    cx.demand_std(velt_common::std_module!(lang_hooks_str_core));
+    for h in hooks {
+        found.extend(demanded::hook(cx, &h.qualified()));
+    }
+}
+
 /// Check the definition `d` if it is deferred and unchecked: whether it did.
 fn check_found(cx: &mut Ctx, d: DefId) -> bool {
     if !deferred(cx, d) {
@@ -745,7 +778,7 @@ mod tests;
 crate::units::codec::structs! {
     Lazy {
         on, check_all, native_executor, jit, modules, subclasses, user_record, generic_any,
-        record_conversion, record_hooks, sched_hooks, cpu_hook, float_text, dyn_held,
+        record_conversion, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
         dyn_generic, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         units_live_memo, units_live_constructs,
     }
