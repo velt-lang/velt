@@ -22,7 +22,7 @@
 //! (`word_hash`).
 
 use crate::lower::{cint, FnLower};
-use crate::vir::{BinOp, Operand, Rvalue, Ty, UnOp};
+use crate::vir::{BinOp, Intrinsic, Operand, Rvalue, Ty, UnOp};
 
 /// SplitMix64's multiplier.
 const MIX_K: u64 = 0xbf58_476d_1ce4_e5b9;
@@ -53,17 +53,22 @@ impl FnLower<'_, '_> {
     }
 
     /// The hash of float `v` (of type `vt`) as a key: the integer it holds, if it holds one
-    /// (`-0` is `0`), else its bits. Out of `i64`'s range the conversion saturates, and the
-    /// value it gives back differs, so such a float takes the bits too. Selects, not a branch:
+    /// (`-0` is `0`), else its bits. Out of `i64`'s range the truncation gives a value of the
+    /// target's (`Intrinsic::TruncI64`), the same for equal keys; a float it does not convert
+    /// back to takes its bits. Selects, not a branch:
     /// keys that are whole and keys that are not
     /// often alternate in one map (steps of 0.5), and a mispredicted branch costs more than
     /// computing both.
     pub(in crate::lower) fn number_key_hash(&mut self, v: Operand, vt: Ty) -> Operand {
-        let i = self.rvalue_temp(Ty::I64, Rvalue::Cast(v.clone(), Ty::I64));
+        // Not a `Cast`, which saturates: x86-64's `cvttsd2si` alone gives `i64::MIN` out of
+        // range, which converts back to -2^63 and so differs from the key, which takes its bits;
+        // saturating costs two compares and selects there.
+        let trunc = Intrinsic::TruncI64 { f32: vt == Ty::F32 };
+        let i = self.rvalue_temp(Ty::I64, Rvalue::Intrinsic(trunc, vec![v.clone()]));
         let back = self.rvalue_temp(vt, Rvalue::Cast(i.clone(), vt));
-        // Whole or `NaN`: neither below nor above the value converted back. `NaN` converts to 0
-        // and takes that: one hash for every `NaN`, shared with `0`, which the key comparison
-        // tells apart. Written as one test, `!(v < back || v > back)`, LLVM's `fcmp ueq`: an
+        // Whole or `NaN`: neither below nor above the value converted back. `NaN` truncates to
+        // the target's one value (0, or `i64::MIN` on x86-64) and takes that: one hash for every
+        // `NaN`, shared with that integer, which the key comparison tells apart. Written as one test, `!(v < back || v > back)`, LLVM's `fcmp ueq`: an
         // equality and a `NaN` test of their own each kept a compare and a select on x86-64.
         let lt = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, v.clone(), back.clone()));
         let gt = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Gt, v.clone(), back));
