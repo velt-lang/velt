@@ -32,7 +32,7 @@ function main() {
   d.self = d;
   console.log("cycle", deepEqual(pc, c), deepEqual(pc, d), deepEqual(pc, { a: 1, self: { a: 2, self: null } }));
   const f = (n) => n;
-  const builtins = [["Date", () => new Date(0)], ["Set", () => new Set([1])], ["Map", () => new Map([["a", 1]])], ["Uint8Array", () => new Uint8Array([1])], ["RegExp", () => /a/], ["Error", () => new Error("e")], ["MyErr", () => new MyErr("m")], ["ArrayBuffer", () => new ArrayBuffer(2)], ["function", () => f], ["Bytes", () => new Bytes([1])], ["MyMap", () => new MyMap()], ["When", () => new When(0)]];
+  const builtins = [["Date", () => new Date(0)], ["Set", () => new Set([1])], ["Map", () => new Map([["a", 1]])], ["Uint8Array", () => new Uint8Array([1])], ["RegExp", () => /a/], ["Error", () => new Error("e")], ["MyErr", () => new MyErr("m")], ["ArrayBuffer", () => new ArrayBuffer(2)], ["function", () => f], ["Bytes", () => new Bytes([1])], ["MyMap", () => new MyMap()], ["When", () => new When(0)], ["Buffer", () => Buffer.from([1, 2])]];
   for (const [name, make] of builtins) {
     const v = make(); const pv = new Proxy(v, {}); const pw = new Proxy(make(), {});
     console.log(name, deepEqual(pv, v), deepEqual(v, pv), deepEqual(pv, pw));

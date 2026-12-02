@@ -86,6 +86,7 @@ function main() {
     ["Bytes", () => new Bytes([1])],
     ["MyMap", () => new MyMap()],
     ["When", () => new When(0)],
+    ["Buffer", () => Buffer.from([1, 2])],
   ];
   for (const [name, make] of builtins) {
     const v: any = make();

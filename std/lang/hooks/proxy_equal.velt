@@ -9,7 +9,8 @@
 // Node first compares the prototypes. Velt's handlers have no `getPrototypeOf` trap, so a proxy's
 // prototype is its target's, through proxies of proxies; what Velt compares for it is the
 // runtime type, as for any value (`equalDynamic`). A built-in whose state is in internal slots
-// (a `Map`, `Set`, `Date`, `RegExp`, error, typed array, `ArrayBuffer`, `DataView` or function)
+// (a `Map`, `Set`, `Date`, `RegExp`, error, typed array, `ArrayBuffer`, `DataView`, `Buffer` or
+// function)
 // compares by that state only with its own kind: a proxy of one is none of those to Node, so it
 // differs from the built-in itself (two such proxies compare as objects). Then come the own
 // enumerable keys, which `Object.keys` lists through the `ownKeys` and
@@ -23,10 +24,9 @@ import { Set } from "velt/collections/set";
 import { Proxy } from "velt/lang/proxy";
 import { equalByContent, equalByFields } from "velt/lang/equal/generated";
 import { PROXY_TARGET } from "velt/lang/hooks/keys";
-import { anyReflectInfo, stdUsed } from "velt/lang/intrinsics";
+import { anyReflectInfo, hookCall, stdUsed } from "velt/lang/intrinsics";
 import { ArrayBuffer } from "velt/lang/typed_array/core";
 import { BufferView } from "velt/lang/typed_array/buffer_view";
-import { RegExp } from "velt/text/regex/regexp";
 
 /** `a` and `b` (one or both a proxy) deeply equal (`deep`: by `toEqual`'s rules). */
 export function deepEqProxy(a: any, b: any, deep: bool): bool {
@@ -80,12 +80,12 @@ function targetType(v: any): string {
 }
 
 /**
- * Is `v`, or the target of the proxy `v` is, a built-in Node compares by its internal slots: a
- * `Map`, a `Set`, a `Date`, a `RegExp`, an error, a typed array, a `DataView` or an `ArrayBuffer`,
- * or an instance of a class extending one; or a function? By the class chain (`instanceof`), so
- * a program's own class that only shares a name with one is not. `RegExp` only where the program
+ * Is `v`, or the target of the proxy `v` is, a built-in Node compares by its internal slots (a
+ * `Map`, `Set`, `Date`, `RegExp`, error, typed array, `DataView` or `ArrayBuffer`, or an instance
+ * of a class extending one), a `Buffer` (a byte array, `u8[]`) or a function? By the class chain (`instanceof`), so a
+ * program's own class that only shares a name with one is not. `RegExp` only where the program
  * makes one (`stdUsed("regexp")`, its constructor's), so a program without a regular expression
- * compiles no test for it.
+ * loads no regex module for it.
  */
 function slotted(v: any): bool {
   if (v instanceof Proxy) {
@@ -97,11 +97,21 @@ function slotted(v: any): bool {
   if (v instanceof BufferView || v instanceof ArrayBuffer) {
     return true;
   }
-  if (stdUsed("regexp") && v instanceof RegExp) {
+  if (stdUsed("regexp") && isRegExp(v)) {
     return true;
   }
+  // A function, and a `Buffer`: Velt's buffers are byte arrays (`u8[]`, std/prelude/bytes.velt).
   const info = anyReflectInfo(v);
-  return info.startsWith("function|");
+  return info.startsWith("function|") || info.startsWith("array||u8[]|");
+}
+
+/**
+ * Is `v` a `RegExp`? Asked of std/text/regex by role, so that only a program with a regular
+ * expression loads its module (the call stays in this function, out of `slotted`'s guarded
+ * branch, which would demand the module wherever the branch is checked).
+ */
+function isRegExp(v: any): bool {
+  return hookCall("any_is_regexp", v);
 }
 
 /** Two values read through the proxies, compared as the rest of the comparison does. */

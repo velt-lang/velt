@@ -250,6 +250,7 @@ table! {
     test => "test",
     test_registry => "test/registry",
     test_run => "test/run",
+    text_regex_is_regexp => "text/regex/is_regexp",
     text_regex_regexp => "text/regex/regexp",
     text_regex_regexp_match => "text/regex/regexp_match",
     text_regex_string_methods => "text/regex/string_methods",
