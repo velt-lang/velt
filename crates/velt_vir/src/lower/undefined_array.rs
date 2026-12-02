@@ -328,11 +328,6 @@ impl FnLower<'_, '_> {
             return;
         };
         let name = f.name.rsplit(['.', ':']).next().unwrap_or("").to_string();
-        // A generic element access (`Symbol(arrayGet)`) reaches the element, whose stop names
-        // the index as Node does.
-        if name.starts_with("Symbol(") {
-            return;
-        }
         // A setter (`x.a.length = 0`) sets, a getter reads.
         let msg = match (name.strip_prefix("set "), name.strip_prefix("get ")) {
             (Some(p), _) => {
