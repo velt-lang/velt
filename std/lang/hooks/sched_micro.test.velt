@@ -1,0 +1,110 @@
+// velt/lang/hooks (tests): whether a task's microtask queue reached a waiter's ticket
+// (sched_micro.velt `reached`), on queues built by hand: tickets with gaps (another queue's entries
+// took the ones between, or `enqueueNext` put a popped ticket back first), a wrapped head and
+// credit bits. An entry past the first is found at the distance between the tickets when they
+// follow one another, else by a binary search (`later`); every lookup is checked against a scan
+// of the queue.
+import { describe, expect, it } from "velt/test";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as mq from "velt/lang/hooks/sched_micro";
+import * as t from "velt/lang/hooks/sched_task";
+
+const CREDIT: u64 = 1 << 63;
+/** Every entry's waker: the one polling, so a lookup that finds its entry changes nothing. */
+const W: usize = 77;
+
+/** A task whose queue of capacity `cap` holds the tickets `tickets` from index `head`. */
+function taskWith(cap: usize, head: usize, tickets: usize[], credits: usize): usize {
+  const q = m.zeroed(48);
+  const buf = m.alloc(16 * cap);
+  for (let i: usize = 0; i < (tickets.length as usize); i++) {
+    const at = buf + 16 * ((head + i) & (cap - 1));
+    const credit = ((credits >> (i % 64)) & 1) !== 0;
+    m.st(at, W);
+    m.st(at + 8, credit ? tickets[i as i64] | (CREDIT as usize) : tickets[i as i64]);
+  }
+  m.st(q, buf);
+  m.st(q + 8, cap);
+  m.st(q + 16, head);
+  m.st(q + 24, tickets.length as usize);
+  const task = m.zeroed(t.T_BYTES);
+  m.st(task + t.T_MICRO, q);
+  return task;
+}
+
+function freeTask(task: usize): void {
+  const q = m.ld(task + t.T_MICRO);
+  m.release(m.ld(q), 16 * m.ld(q + 8));
+  m.release(q, 48);
+  m.release(task, t.T_BYTES);
+}
+
+/** Not reached: an entry holds ticket `k`. */
+function holds(tickets: usize[], k: usize): bool {
+  for (const x of tickets) {
+    if (x === k) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** The lookups of tickets around and between `tickets` that disagree with a scan. */
+function wrong(cap: usize, head: usize, tickets: usize[], credits: usize): number {
+  const task = taskWith(cap, head, tickets, credits);
+  let bad = 0;
+  const lo = tickets[0] - 1;
+  const hi = tickets[tickets.length - 1] + 2;
+  for (let k = lo; k <= hi; k++) {
+    if (mq.reached(task, k as u64, W) === holds(tickets, k)) {
+      bad++;
+    }
+  }
+  freeTask(task);
+  return bad;
+}
+
+describe("a microtask queue's lookup of a waiter's ticket", () => {
+  it("finds an entry the far probe misses, by the search at index 1 and in the middle", () => {
+    // From index 6 of 8 (wrapped): 10, 13, 14, 20, 21. Ticket 13 (index 1): the probe at index
+    // 3 holds 20, the search ends at index 1; 14 (index 2) is the search's first middle.
+    const tickets: usize[] = [10, 13, 14, 20, 21];
+    const task = taskWith(8, 6, tickets, 0b10010);
+    expect(mq.reached(task, 13, W)).toBe(false);
+    expect(mq.reached(task, 14, W)).toBe(false);
+    expect(mq.reached(task, 20, W)).toBe(false);
+    expect(mq.reached(task, 21, W)).toBe(false);
+    expect(mq.reached(task, 10, W)).toBe(false);
+    expect(mq.reached(task, 9, W)).toBe(true);
+    expect(mq.reached(task, 12, W)).toBe(true);
+    expect(mq.reached(task, 15, W)).toBe(true);
+    expect(mq.reached(task, 22, W)).toBe(true);
+    freeTask(task);
+  });
+
+  it("agrees with a scan for every ticket, gap, head and length", () => {
+    let bad = 0;
+    let lookups = 0;
+    let seed: usize = 12345;
+    for (const cap of [8, 16, 32, 128] as usize[]) {
+      for (const head of [0, 1, cap / 2, cap - 2, cap - 1] as usize[]) {
+        for (let len: usize = 1; len <= cap; len += len < 12 ? 1 : 7) {
+          for (let round = 0; round < 3; round++) {
+            const tickets: usize[] = [];
+            let next: usize = 1000;
+            for (let i: usize = 0; i < len; i++) {
+              seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+              // Mostly one apart (the probe's case), else gaps of 2 to 9.
+              next += (seed >> 8) % 3 === 0 ? 2 + ((seed >> 12) % 8) : 1;
+              tickets.push(next);
+            }
+            bad += wrong(cap, head, tickets, seed);
+            lookups += (tickets[tickets.length - 1] - tickets[0] + 4) as number;
+          }
+        }
+      }
+    }
+    expect(bad).toBe(0);
+    expect(lookups > 10000).toBe(true);
+  });
+});
