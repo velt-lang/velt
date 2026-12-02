@@ -22,7 +22,7 @@
 //! (`word_hash`).
 
 use crate::lower::{cint, FnLower};
-use crate::vir::{BinOp, Operand, Rvalue, Ty};
+use crate::vir::{BinOp, Operand, Rvalue, Ty, UnOp};
 
 /// SplitMix64's multiplier.
 const MIX_K: u64 = 0xbf58_476d_1ce4_e5b9;
@@ -61,16 +61,18 @@ impl FnLower<'_, '_> {
     pub(in crate::lower) fn number_key_hash(&mut self, v: Operand, vt: Ty) -> Operand {
         let i = self.rvalue_temp(Ty::I64, Rvalue::Cast(v.clone(), Ty::I64));
         let back = self.rvalue_temp(vt, Rvalue::Cast(i.clone(), vt));
-        let whole = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, back, v.clone()));
-        // `NaN` converts to 0 and takes that: one hash for every `NaN`, shared with `0`, which
-        // the key comparison tells apart.
-        let is_nan = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, v.clone(), v.clone()));
+        // Whole or `NaN`: neither below nor above the value converted back. `NaN` converts to 0
+        // and takes that: one hash for every `NaN`, shared with `0`, which the key comparison
+        // tells apart. Written as one test, `!(v < back || v > back)`, LLVM's `fcmp ueq`: an
+        // equality and a `NaN` test of their own each kept a compare and a select on x86-64.
+        let lt = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, v.clone(), back.clone()));
+        let gt = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Gt, v.clone(), back));
+        let apart = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, lt, gt));
+        let takes_int = self.rvalue_temp(Ty::Bool, Rvalue::Unary(UnOp::Not, apart));
         let int = self.rvalue_temp(Ty::U64, Rvalue::Cast(i, Ty::U64));
         // The bits count only where `v` is neither whole nor `NaN`, so never for `-0`.
         let bits = self.float_bits(v, vt);
-        let whole = self.bool_mask(whole);
-        let is_nan = self.bool_mask(is_nan);
-        let mask = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitOr, whole, is_nan));
+        let mask = self.bool_mask(takes_int);
         self.select(mask, int, bits)
     }
 }
