@@ -4,3 +4,4 @@ changed false
 maps with deleted entries true true
 keys out of ASCII true
 nested true
+deleted entries and a key '' true true
