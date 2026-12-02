@@ -1,0 +1,120 @@
+// velt/lang/string (internal): a byte range of a string as a string (#2196 track K S5b), the cut
+// of `slice`, `substring`, `charAt`, `at`, `trim`, `split`, `replace`, regex matches and JSON's
+// tape. Which form the piece takes is rt_abi.md "Strings" ("Which pieces share"):
+// - a piece of a static string borrows its bytes;
+// - the whole string is the string itself (another reference);
+// - a piece of a heap string that is too long to be inline and at least a quarter of its
+//   buffer's capacity (a buffer below 1 GiB) is a slice sharing that buffer;
+// - any other piece is a copy, inline when short, else in a buffer of its size.
+//
+// std writes the static and slice forms itself (value_bits.velt); the slice's reference to the
+// buffer is the runtime's retain (a copy of the string), moved into the slice's words. A copy is
+// the builder's first text, which the runtime puts in a string of exactly its size.
+
+import {
+  noInline,
+  ptrFromAddress,
+  share,
+  strBorrowedWords,
+  strByteLen,
+  strDataAddress,
+  strStoreWords,
+  strWord0,
+  strWord1,
+  strWord2,
+} from "velt/lang/intrinsics";
+import type { Ptr } from "velt/ffi/ptr";
+import { countUnits } from "velt/lang/string/unit_count";
+import {
+  FIELD,
+  INLINE,
+  INLINE_MAX,
+  INLINE_MAX_WIDE,
+  INLINE_WIDE,
+  OFFSET_SHIFT,
+  SHARE_DIVISOR,
+  SLICE,
+  SLICE_HEADER,
+  SLICE_MAX_CAP,
+} from "velt/lang/string/value_bits";
+
+declare function velt_rt_strbuf_push_bytes(buf: string, bytes: Ptr<u8>, len: u64);
+
+/** The `units` of a caller that doesn't know the piece's UTF-16 length: `byteSlice` counts it. */
+export const UNCOUNTED: u64 = 0xffffffffffffffff;
+
+/**
+ * Bytes `start..end` of `s`'s WTF-8 as a string (see the module doc for its form). `units` is
+ * the piece's UTF-16 length, which a caller that translated its positions knows, or `UNCOUNTED`.
+ * The caller has checked `start <= end <= strByteLen(s)` and that both are code point boundaries.
+ * `@noInline`: velt_opt knows it by name (`borrowed_copies`, `char_cursor`).
+ */
+@noInline
+export function byteSlice(s: string, start: u64, end: u64, units: u64): string {
+  if (start >= end) {
+    return "";
+  }
+  const n = end - start;
+  const w1 = strWord1(s);
+  const w2 = strWord2(s);
+  // ASCII: an inline string's tag says so, any other's two halves of `w1` agree.
+  const ascii = (w2 & INLINE) != 0 ? (w2 & INLINE_WIDE) == 0 : (w1 >> 32) == (w1 & 0xffffffff);
+  if (w2 == 0) {
+    const u = units != UNCOUNTED ? units : ascii ? n : countUnits(s, start as usize, end as usize) as u64;
+    // SAFETY: a sub-range of a static string's bytes, which live as long as it does (a literal,
+    // or a view the caller keeps alive as long as its pieces).
+    return unsafe { strBorrowedWords(strWord0(s) + start, (u << 32) | n) };
+  }
+  if (start == 0 && end == (strByteLen(s) as u64)) {
+    return share(s);
+  }
+  // A heap string (bit 63 clear, `w2` not 0) whose piece may be too long to be inline.
+  if ((w2 as i64) > 0 && n > INLINE_MAX_WIDE) {
+    const cap = (w2 & SLICE) != 0 ? w2 & FIELD : w2;
+    if (cap < SLICE_MAX_CAP && n * SHARE_DIVISOR >= cap) {
+      const u = units != UNCOUNTED ? units : ascii ? n : countUnits(s, start as usize, end as usize) as u64;
+      // Inline when ASCII of at most 23 bytes (the other text is at most 22 here).
+      if (u != n || n > INLINE_MAX) {
+        return sliced(s, start, n, u, w2, cap, ascii);
+      }
+    }
+  }
+  return copied(s, start, n, units == n || (units == UNCOUNTED && ascii));
+}
+
+/**
+ * The slice of `n` bytes from byte `start` of the heap string `s` (`u` code units), sharing its
+ * buffer of capacity `cap`: `{ptr, u << 32 | n, SLICE | header | offset << 31 | cap}`.
+ */
+function sliced(s: string, start: u64, n: u64, u: u64, w2: u64, cap: u64, ascii: bool): string {
+  // A slice's buffer keeps its header bit; a plain heap string's buffer has a header when its
+  // text is not ASCII.
+  const header = (w2 & SLICE) != 0 ? w2 & SLICE_HEADER : ascii ? 0 : SLICE_HEADER;
+  // A plain heap string's offset reads as 0 (its capacity is below 2^31).
+  const offset = ((w2 >> OFFSET_SHIFT) & FIELD) + start;
+  const w0 = strWord0(s) + start;
+  // Another reference to the buffer, the runtime's (a count increment): it moves into the slice.
+  let t = share(s);
+  // SAFETY: `t`'s reference to the buffer becomes the slice's, of the same buffer, which it keeps
+  // alive; the words are rt_abi.md's slice of bytes `start..start + n` (code point boundaries,
+  // `u` units) of a buffer below `SLICE_MAX_CAP`.
+  unsafe {
+    strStoreWords(t, w0, (u << 32) | n, SLICE | header | (offset << OFFSET_SHIFT) | cap);
+  }
+  return t;
+}
+
+/**
+ * A copy of the `n` bytes from byte `start` of `s`: the first text of an empty builder, which
+ * the runtime stores inline when short, else in a buffer of exactly its size, and counts unless
+ * it is `ascii`.
+ */
+function copied(s: string, start: u64, n: u64, ascii: bool): string {
+  let out = "";
+  const size = ascii ? n | (n << 32) : n;
+  // SAFETY: bytes `start..start + n` of `s`, which the caller borrows and nothing changes while
+  // the append below reads them into `out`, a new string.
+  const bytes = unsafe { ptrFromAddress<u8>(strDataAddress(s) + (start as usize)) };
+  velt_rt_strbuf_push_bytes(out, bytes, size);
+  return out;
+}

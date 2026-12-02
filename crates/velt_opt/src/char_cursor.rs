@@ -60,9 +60,10 @@ const FROM: &str = velt_common::std_hook!(string_char_code_at_from);
 const NO_UNIT: i64 = -2;
 const NO_POS: u64 = 0xffff_ffff;
 
-/// The runtime functions that only read the string they are handed first, which a loop may
-/// hand its string: `velt_rt_str_clone(src, dst)` and `velt_rt_str_byte_slice(s, …, out)`.
-const READERS: [&str; 2] = ["velt_rt_str_clone", "velt_rt_str_byte_slice"];
+/// The runtime function that only reads the string it is handed first, which a loop may hand its
+/// string: `velt_rt_str_clone(src, dst)`. std's `byteSlice(s, …, out)` is one too (a function,
+/// `crate::borrowed_copies::byte_slices`).
+const READERS: [&str; 1] = ["velt_rt_str_clone"];
 /// The runtime's string drop, which a loop over a string in memory may call on a local's own
 /// string.
 const STR_DROP: &str = "velt_rt_str_drop";
@@ -100,6 +101,9 @@ pub(crate) struct Cursor {
     translation: Vec<bool>,
     /// Per extern: one of the [`READERS`], or an entry point of the translation's object.
     reader: Vec<bool>,
+    /// Per function: std's `byteSlice` (or an instance), which only reads the string it is handed
+    /// first and writes its result through its out-pointer.
+    reader_fn: Vec<bool>,
     /// Per extern: the string drop.
     drop: Vec<bool>,
     /// Per extern: a runtime function that writes nothing compiled code reads.
@@ -159,6 +163,9 @@ impl Cursor {
         Some(Cursor {
             pairs,
             translation,
+            reader_fn: (program.funcs.iter())
+                .map(|f| crate::borrowed_copies::byte_slices(&f.symbol))
+                .collect(),
             reader: per_extern(&|s| {
                 READERS.contains(&s) || s == CHAR_CODE_AT_ENTRY || s == CHAR_CODE_AT_FROM_ENTRY
             }),
@@ -551,6 +558,12 @@ fn keeps(
         }
         match callee {
             Callee::Func(f) if cursor.translation.get(f.0 as usize) == Some(&true) => {}
+            // `byteSlice` reads its first argument and writes only its result.
+            Callee::Func(f) if cursor.reader_fn.get(f.0 as usize) == Some(&true) => {
+                if args.iter().skip(1).any(points) {
+                    return false;
+                }
+            }
             Callee::Extern(e) => {
                 let e = e.0 as usize;
                 let reader = cursor.reader.get(e) == Some(&true);

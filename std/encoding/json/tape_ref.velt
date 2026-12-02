@@ -26,6 +26,7 @@
 // that document goes, and holds nothing of the tape (key texts and positions): it never keeps a
 // tape alive. A copy for another task takes the index made so far with it.
 
+import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
 import {
   ESCAPED,
   ESCAPED_KEY,
@@ -45,11 +46,6 @@ import {
 import { tapeStringify, writeTape } from "velt/encoding/json/tape_write";
 import { INSPECT } from "velt/lang/hooks/keys";
 import { inline, noInline, strByteLen, strLoadPartialU8x16 } from "velt/lang/intrinsics";
-
-declare function velt_rt_str_byte_slice(s: string, start: u64, end: u64, units: u64): string;
-
-/** The piece's unit count, unknown: `velt_rt_str_byte_slice` counts it. */
-const UNCOUNTED: u64 = 0xffffffffffffffff;
 
 declare function velt_simd_u8x16_eq(a: u8x16, b: u8x16): mask8x16;
 declare function velt_simd_mask8x16_all(m: mask8x16): bool;
@@ -99,7 +95,7 @@ export class TapeRef {
       return this.tape.decoded[p as usize];
     }
     // A range between a string's quotes: whole characters.
-    return velt_rt_str_byte_slice(this.tape.src, p & 0xffffffff, p >> 32, UNCOUNTED);
+    return byteSlice(this.tape.src, p & 0xffffffff, p >> 32, UNCOUNTED);
   }
 
   /** Value `v`'s first word (its kind and flags). */

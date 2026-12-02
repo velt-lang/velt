@@ -73,13 +73,12 @@ use crate::locals::Usage;
 /// code reads (`velt_vir::math::effects`): allocation, and the string functions, which free
 /// only string buffers (never a counted object) and run no code of the program (an error's
 /// message built for a throw: `corrupt(\`page ${n}\`)`).
-const NO_FREE: [&str; 16] = [
+const NO_FREE: [&str; 15] = [
     "velt_rt_alloc",
     "velt_rt_realloc",
     "velt_rt_str_clone",
     "velt_rt_str_drop",
     "velt_rt_str_concat",
-    "velt_rt_str_byte_slice",
     "velt_rt_set_throw_loc",
     "velt_rt_throw_loc",
     "velt_rt_strbuf_new",
@@ -190,8 +189,11 @@ pub(crate) fn run(program: &mut Program) -> Vec<bool> {
             }
         }
         // Least fixed point over the component: optimistic, then whatever calls a freer frees.
+        // One imported from another unit may free, except std's `byteSlice` (its body is in std's
+        // object in a release build), which allocates or shares and frees nothing.
         for &f in &scc {
-            frees.funcs[f.0 as usize] = program.funcs[f.0 as usize].blocks.is_empty();
+            let func = &program.funcs[f.0 as usize];
+            frees.funcs[f.0 as usize] = func.blocks.is_empty() && !super::byte_slices(&func.symbol);
         }
         loop {
             let mut grew = false;
