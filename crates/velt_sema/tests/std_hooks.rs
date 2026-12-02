@@ -30,6 +30,7 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/recor
     import \"velt/ffi/ptr\";\nimport \"velt/ffi/str_bytes\";\nimport \"velt/ffi/c_string\";\n\
     import \"velt/ffi/export\";\n\
     import \"velt/lang/hooks/locale_compare\";\nimport \"velt/lang/hooks/sched\";\n\
+    import \"velt/lang/hooks/locale_case\";\n\
     import \"velt/lang/hooks/clock\";\n\
     import \"velt/lang/hooks/sched_blocking\";\n\
     import \"velt/lang/hooks/sched_cells\";\n\
@@ -399,7 +400,8 @@ fn every_hook_resolves_with_its_signature() {
 
 /// Lazy std checks the lowered hooks of the values a program has: lowering calls them
 /// (`velt_common` `hook_sig.rs`). This program holds an `any`, arrays and functions, and has no
-/// class object, no reference to a host value, no `**`, no `catchUnwind`, no weak collection and
+/// class object, no reference to a host value, no `**`, no `catchUnwind`, no weak collection, no
+/// `RwLock` and
 /// no `get message()` on an error class, which the unchecked hooks wait for. Its `any` may hold a float, so the float writers are
 /// checked (`TextFloat`).
 #[test]
@@ -425,6 +427,20 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "host_ref_handle",
             "class_object",
             "class_object_statics",
+            "rw_read",
+            "rw_read_unlock",
+            "rw_write",
+            "rw_write_unlock",
+            "lk_mode",
+            "lk_write",
+            "lk_leave",
+            "lk_leave_to",
+            "lk_keep_made",
+            "lk_share_made",
+            "lk_kept_again",
+            "lk_kept_before",
+            "free_after_reads",
+            "xfer_keep_shared",
             // A `Mutex`'s count, lowered in a `velt dev` build only (`Construct::MutexHeld`).
             "mutex_held_locked",
             "mutex_held_unlocked",

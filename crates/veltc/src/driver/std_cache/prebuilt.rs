@@ -31,8 +31,8 @@
 //! an object shares (`velt_codegen_cl::has_thread_local_data`), an object with any is a miss.
 //!
 //! **Process statics.** The object imports the words of std's process statics it uses from the
-//! program (`prebuilt.rs` "State"), which defines and registers every one: the manifest lists
-//! them (`static` lines), and [`link`] finds each defined before it adds the object.
+//! program (`prebuilt.rs` "State"): the manifest lists them (`static` lines), and [`link`] defines
+//! those the program's own code doesn't reach.
 //!
 //! **Pinned.** Once sema has called the object's entry points, the build has to link it: a build
 //! that links takes the object found out of the cache's reach at once ([`pin`]: a hard link or a
@@ -42,8 +42,9 @@
 //!
 //! **Which builds.** Executables built with the std cache on (`std_cache::wanted`, so not for
 //! WebAssembly, whose programs load the module as before, nor `VELT_STD_OBJECT=0`), and `velt
-//! check`, which looks the object up as a debug build would and links nothing. Not a source
-//! generator host, nor `velt dev`'s JIT, which links nothing.
+//! check`, which looks the object up as a debug build would and links nothing. `velt dev`'s JIT
+//! looks them up as a debug build would too, and calls them in a shared library it loads
+//! ([`jit`]). Not a source generator host.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -109,6 +110,11 @@ pub(crate) struct Finder {
     linking: bool,
     /// Per module (its table entry): what was found, `None` for a miss.
     seen: Mutex<HashMap<&'static str, Option<Found>>>,
+    /// `velt dev`'s JIT: it calls the objects in the library it loads ([`jit`]).
+    jit: Option<jit::Library>,
+    /// The objects are for a debug runtime (`driver::debug_runtime`: the program's, or `velt`'s for
+    /// the JIT), whose builds load std's `debug-runtime` variants: in the key and the toolchain's line.
+    debug_runtime: bool,
 }
 
 impl Finder {
@@ -116,7 +122,11 @@ impl Finder {
     pub(crate) fn for_build(opts: &BuildOptions) -> Option<Finder> {
         // An executable as the std cache serves it; anything else is `velt check` (the driver
         // asks for no other), which looks up what a debug build would.
-        let linking = opts.emit == crate::cli::Emit::Exe;
+        Finder::new(opts, opts.emit == crate::cli::Emit::Exe, false)
+    }
+
+    /// [`Finder::for_build`], `linking` (pinning) what it finds or not; `jit` for `velt dev`'s JIT.
+    fn new(opts: &BuildOptions, linking: bool, jit: bool) -> Option<Finder> {
         let wanted = match linking {
             true => super::wanted(opts) != Use::Off,
             false => {
@@ -139,7 +149,10 @@ impl Finder {
         let manifests = (crate::build_cache::root())
             .map(|root| root.join("warm").join("hooks"))
             .unwrap_or_default();
-        // The toolchain's objects are for the target's default CPU.
+        // The JIT's runtime is `velt`'s own; a program's, the one it links.
+        let debug_runtime = crate::driver::debug_runtime(jit);
+        // The toolchain's objects are for the target's default CPU, and for one kind of runtime,
+        // which their manifests' compiler line says (`shipped::compiler_line`).
         let shipped = match (&cpu, std::env::current_exe()) {
             (None, Ok(exe)) => super::shipped::dir_of(&exe, &std_root, &target),
             _ => None,
@@ -153,7 +166,8 @@ impl Finder {
             .part(velt_codegen_llvm::opt_flag().as_bytes())
             .part(target.as_bytes())
             .part(cpu.as_deref().unwrap_or("").as_bytes())
-            .part(std_root.as_os_str().as_encoded_bytes());
+            .part(std_root.as_os_str().as_encoded_bytes())
+            .part(&[u8::from(debug_runtime)]);
         Some(Finder {
             cache,
             manifests,
@@ -164,6 +178,8 @@ impl Finder {
             cpu,
             linking,
             seen: Mutex::default(),
+            jit: None,
+            debug_runtime,
         })
     }
 
@@ -175,7 +191,10 @@ impl Finder {
         }
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         let found = seen.entry(h.module_entry).or_insert_with(|| {
-            let found = self.find(h.module_entry);
+            let found = match &self.jit {
+                Some(library) => self.in_library(library, h.module_entry),
+                None => self.find(h.module_entry),
+            };
             if super::stats() {
                 let what = match &found {
                     Some(f) if f.shipped => "object found (shipped)",
@@ -214,7 +233,7 @@ impl Finder {
     /// not pinned).
     fn shipped(&self, module_entry: &str) -> Option<Found> {
         let dir = self.shipped.as_ref()?;
-        let compiler = crate::commands::version::version_line();
+        let compiler = super::shipped::compiler_line(self.debug_runtime);
         let s = super::shipped::find(dir, module_entry, &self.std_root, &compiler, &self.target)?;
         if !s.tls.is_empty() && !velt_codegen_cl::has_thread_local_data(&self.target) {
             return None;
@@ -313,7 +332,11 @@ impl Finder {
     /// `VELT_STD_OBJECT_FILL` (`velt cache warm`) or `VELT_PREBUILT_HOOKS=fill`, where clang is
     /// there: compile the objects of the modules this build looked for and missed, and store
     /// them. Each failure is said with `VELT_STD_OBJECT_STATS`; the build goes on either way.
+    /// Not for the JIT, whose misses include the modules its library leaves out ([`jit`]).
     pub(crate) fn fill(&self) {
+        if self.jit.is_some() {
+            return;
+        }
         let asked = std::env::var("VELT_PREBUILT_HOOKS").is_ok_and(|v| v == "fill");
         let clang = || velt_codegen_llvm::find_clang().is_some();
         if !(super::serve::fill() || asked && clang()) {
@@ -560,15 +583,23 @@ pub(super) fn entry_line(symbol: &str, params: &[vir::Ty], ret: vir::Ty) -> Stri
     format!("{symbol} {params:?} -> {ret:?}")
 }
 
+/// The objects a program links ([`linked_objects`]), and what of theirs it defines: the symbols of
+/// their thread-local values and of the process statics they import.
+#[derive(Default)]
+pub(crate) struct Linked {
+    pub objects: Vec<PathBuf>,
+    pub tls: Vec<String>,
+    pub statics: Vec<String>,
+}
+
 /// After lowering: the objects of the prebuilt modules `program` calls into, which `found` (what
 /// the check found) has. Each extern of a prebuilt hook must have the signature its object's
 /// entry point was compiled with; anything else is a compiler bug.
 pub(crate) fn linked_objects(
     program: &vir::Program,
     found: &[(&'static str, Found)],
-) -> Result<(Vec<PathBuf>, Vec<String>), String> {
-    let mut objects = vec![];
-    let mut tls = vec![];
+) -> Result<Linked, String> {
+    let mut linked = Linked::default();
     for (module_entry, f) in found {
         let mut called = false;
         for (_, h) in prebuilt::of_module(module_entry) {
@@ -588,21 +619,35 @@ pub(crate) fn linked_objects(
         if !called {
             continue;
         }
-        // Every program defines std's process statics (`velt_vir` `static_atomic.rs`).
-        let defines = |sym: &String| {
-            (program.statics.iter())
-                .any(|s| s.symbol.as_ref() == Some(sym) && s.linkage == vir::Linkage::Export)
-        };
-        if let Some(missing) = f.statics.iter().find(|s| !defines(s)) {
-            return Err(format!(
-                "ICE: the object of `{module_entry}` imports `{missing}`, which the program does \
-                 not define"
-            ));
-        }
-        objects.push(f.object.clone());
-        tls.extend(f.tls.iter().cloned());
+        linked.objects.push(f.object.clone());
+        linked.tls.extend(f.tls.iter().cloned());
+        linked.statics.extend(f.statics.iter().cloned());
     }
-    Ok((objects, tls))
+    Ok(linked)
+}
+
+/// Define in `program` the process statics `statics` (the ones the objects it links import) that
+/// its own code doesn't reach, as a program with a `Mutex` that reads no clock: each an
+/// `Atomic<u64>` that starts at 0, as std declares them (std/lang/hooks/process_statics.velt).
+fn define_statics(program: &mut vir::Program, statics: &[String]) {
+    for symbol in statics {
+        if (program.statics.iter()).any(|s| s.symbol.as_ref() == Some(symbol)) {
+            continue;
+        }
+        let Some(i) = prebuilt::of_static_symbol(symbol) else {
+            continue;
+        };
+        // Named as lowering names it (`velt_vir` `static_atomic.rs`).
+        let name = format!("{}:{:?}", HOOKS[i].qualified(), vir::Ty::U64);
+        program.statics.push(vir::StaticData {
+            bytes: vec![0; 8],
+            align: 8,
+            mutable: Some(velt_vir::tls::stable_id(&name)),
+            symbol: Some(symbol.clone()),
+            linkage: vir::Linkage::Export,
+            ..Default::default()
+        });
+    }
 }
 
 /// Add the externs `tls` (the thread-local values of the objects `program` links) to `program`
@@ -646,8 +691,8 @@ pub(in crate::driver) fn found(
 
 /// After `program` (for `target`) is optimized: the objects of the prebuilt modules it calls
 /// into, placed for the link after the std cache's own (`hook<n>.<ext>`, linked or copied as
-/// those are), in `sess.std_objects`, and their thread-local values' externs added to `program`,
-/// which defines their storage (module docs).
+/// those are), in `sess.std_objects`, and their thread-local values' externs and the process
+/// statics they import added to `program`, which defines their storage (module docs).
 pub(in crate::driver) fn link(
     sess: &mut Session,
     opts: &BuildOptions,
@@ -657,11 +702,13 @@ pub(in crate::driver) fn link(
     if sess.prebuilt.is_empty() {
         return Ok(());
     }
-    let (objects, tls) = linked_objects(program, &sess.prebuilt).map_err(BuildError::Ice)?;
+    let linked = linked_objects(program, &sess.prebuilt).map_err(BuildError::Ice)?;
+    let objects = linked.objects;
     if objects.is_empty() {
         return Ok(());
     }
-    define_tls(program, &tls);
+    define_statics(program, &linked.statics);
+    define_tls(program, &linked.tls);
     let place =
         OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, target).std_objects();
     if sess.turn.is_none() {
@@ -712,6 +759,11 @@ pub(crate) fn warm(opts: &BuildOptions) -> Vec<(String, Result<bool, String>)> {
         .map(|m| (m.to_string(), each(m)))
         .collect()
 }
+
+pub(crate) use jit::{library_files, link_library};
+
+#[path = "prebuilt_jit.rs"]
+mod jit;
 
 #[cfg(test)]
 #[path = "prebuilt_tests.rs"]

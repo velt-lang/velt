@@ -78,17 +78,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// `Intrinsic::FieldUnset` of field place `f`: its slot's first word is 0 (the field holds
     /// no value yet). The place is formed, never read as a value: an unset class pointer must
-    /// not be counted. Only a class instance, `Map` or function value never has 0 there once
-    /// set; a field of any other type here (a type parameter's other instances) is never
-    /// unset: it reads its zero (sema `ctor_logical`).
+    /// not be counted. Only a value of a slot type (`unset_slot_ty`) never has 0 there once set; a
+    /// field of any other type here (a type parameter's other instances) is never unset: it
+    /// reads its zero (sema `ctor_logical`).
     pub(super) fn field_unset(&mut self, f: &hir::Expr) -> Operand {
         let t = self.sub(f.ty);
-        let slot = self.cx.is_class(t)
-            || matches!(
-                self.cx.kind(t),
-                TyKind::Map(..) | TyKind::FnPtr { .. } | TyKind::Closure(_)
-            );
-        if !slot {
+        if !self.unset_slot_ty(t) {
             return Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
         }
         // The test itself isn't a read the slot test guards (unset_reads.rs).
@@ -100,6 +95,20 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         let word = Operand::Copy(proj(&at, Proj::Deref(Ty::U64)));
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, word, cint(0, Ty::U64)))
+    }
+
+    /// `Intrinsic::FieldLeftUnset` of field read `f`: as [`Self::field_unset`] where the field is
+    /// one a constructor may leave unset (`unset_tested`), else `false` with nothing emitted.
+    pub(super) fn field_left_unset(&mut self, f: &hir::Expr) -> Operand {
+        let no = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+        let hir::ExprKind::Field { base, index, .. } = &f.kind else {
+            return no;
+        };
+        let bty = self.sub(base.ty);
+        if !self.unset_tested(bty, *index) {
+            return no;
+        }
+        self.field_unset(f)
     }
 
     /// `Intrinsic::ClosureSibling(def)` in a member of a recursive closure group: `{ code of
