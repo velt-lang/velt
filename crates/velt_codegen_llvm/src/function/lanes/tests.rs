@@ -228,6 +228,58 @@ fn a_lane_reading_another_lanes_local_stays_scalar() {
     assert!(!on.contains("fadd <"), "{on}");
 }
 
+/// `q` received by copy: its lanes from memory, through a struct and an optional-like wrapper
+/// local that a zero fill also writes, as `channel.tryReceive() ?? …` leaves them (#4213).
+/// `read` then uses the wrapper.
+fn received(read: impl FnOnce(&mut FuncBuilder, BlockId, Aggs, Local)) -> (String, String) {
+    let p = program(|fb, b, a| {
+        let wrapper = fb.local(Agg(a.lanes8));
+        let t: Vec<Local> = (0..8).map(|_| fb.local(F64)).collect();
+        for (k, &tk) in t.iter().enumerate() {
+            fb.assign(b, tk, Rvalue::Use(copy_place(at(0, a.lanes8, k as u32))));
+        }
+        let ops = t.iter().map(|&tk| copy_local(tk)).collect();
+        let st = fb.local(Agg(a.lanes8));
+        fb.assign(b, st, Rvalue::Aggregate(a.lanes8, ops));
+        fb.assign(b, wrapper, Rvalue::Use(copy_local(st)));
+        let zeros = (0..8).map(|_| float(0.0, F64)).collect();
+        let fill = fb.local(Agg(a.lanes8));
+        fb.assign(b, fill, Rvalue::Aggregate(a.lanes8, zeros));
+        fb.assign(b, wrapper, Rvalue::Use(copy_local(fill)));
+        read(fb, b, a, wrapper);
+    });
+    ir(&p)
+}
+
+/// One field of the received struct is read: its copies stay scalar, which lets LLVM delete the
+/// seven others, where vector stores left a vector phi.
+#[test]
+fn copies_of_a_struct_read_by_one_field_stay_scalar() {
+    let (on, _) = received(|fb, b, _, w| {
+        let out = Place {
+            local: Local(2),
+            proj: vec![Proj::Deref(F64)],
+        };
+        let last = Place {
+            local: w,
+            proj: vec![Proj::Field(7)],
+        };
+        fb.push(b, Stmt::Assign(out, Rvalue::Use(copy_place(last))));
+    });
+    assert!(!on.contains(" x double>"), "{on}");
+}
+
+/// The same struct copied whole into memory: every lane is used, so its copies are vectors.
+#[test]
+fn copies_of_a_struct_copied_whole_are_vectors() {
+    let (on, _) = received(|fb, b, a, w| {
+        let out = whole(2, a.lanes8);
+        fb.push(b, Stmt::Assign(out, Rvalue::Use(copy_local(w))));
+    });
+    assert!(on.contains("load <2 x double>"), "{on}");
+    assert!(on.contains("store <2 x double>"), "{on}");
+}
+
 /// A splat (`v.scale(k)`), `Math.sqrt` per lane and a negation, and a slot as a param.
 #[test]
 fn splats_square_roots_and_negations() {
