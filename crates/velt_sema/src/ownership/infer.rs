@@ -104,18 +104,22 @@ fn fixpoint(
         }
         let before = cx.diags.len();
         let mut forced = vec![];
+        let mut flipped = false;
         let body_changed = with_body(cx, d, |cx, f| {
             let borrowed = super::fn_values::borrowed_fn_locals(cx, d, f);
             let patched =
                 super::patch::patch_calls(cx, &mut f.body.block, &borrowed, &mut reported);
-            let inferred = infer_body(cx, d, f) | patched;
+            let inferred = infer_body(cx, d, f, &mut flipped) | patched;
             forced = super::kept_fns::force_roots(cx, d, f);
             inferred
         });
         forced.into_iter().for_each(|r| work.changed(r));
         errors.extend(cx.diags.drain(before..).map(|e| (position[&d], e)));
-        if body_changed {
+        // A binding `Flip` turned into a move is read by the next visit's `moved_roots`.
+        if flipped {
             work.changed(d);
+        } else if body_changed {
+            work.visited_changed(d);
         }
         while let Some((g, members)) = work.next_join() {
             dispatch.join(cx, g, members.as_deref(), &mut changed);
@@ -229,7 +233,9 @@ fn through_class(cx: &Ctx, e: &Expr) -> bool {
     }
 }
 
-fn infer_body(cx: &mut Ctx, d: DefId, f: &mut FnDef) -> bool {
+/// Infers `d`'s modes from its body `f`. `flipped`: whether a borrowed binding became a move,
+/// which only the next visit's `moved_roots` sees.
+fn infer_body(cx: &mut Ctx, d: DefId, f: &mut FnDef, flipped: &mut bool) -> bool {
     let soft: FxHashSet<Span> = cx.fn_info(d).soft_moves.iter().copied().collect();
     let mut moved = moved_roots(cx, &mut f.body.block, &soft);
     // Parameters that must own their closure (`super::kept_fns`).
@@ -277,6 +283,7 @@ fn infer_body(cx: &mut Ctx, d: DefId, f: &mut FnDef) -> bool {
         changed: false,
     };
     visit::block(&mut f.body.block, &mut flip);
+    *flipped = flip.changed;
     changed | flip.changed
 }
 
