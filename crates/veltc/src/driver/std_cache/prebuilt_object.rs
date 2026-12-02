@@ -24,7 +24,8 @@
 //! The writer of stdout and stderr is the program's state too, which nearly every world reaches:
 //! its hooks (`prebuilt::calls_out`) are declared in the world, not compiled ([`declare_calls_out`]),
 //! so the object calls the program's, and nothing else outside the object
-//! ([`calls_nothing_else`]).
+//! ([`calls_nothing_else`]). On WebAssembly the writer is the runtime's (out_rt.velt), which keeps
+//! nothing in the program: an object for it compiles the writer's calls.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -119,7 +120,12 @@ pub(super) fn build(
     program.funcs.iter_mut().for_each(|f| f.locs.clear());
     let entries = entry_points(&mut program, &hooks)?;
     import_process_statics(&mut program);
-    let calls = declare_calls_out(&mut program)?;
+    // On WebAssembly the writer is the runtime's (`#stdout-sys`' out_rt.velt): no state of the
+    // program's, so the object compiles it as it compiles any std code.
+    let calls = match wasm {
+        true => vec![],
+        false => declare_calls_out(&mut program)?,
+    };
     velt_opt::optimize(&mut program, velt_opt::OptLevel::Speed);
     // The entry stays declared (`dead_funcs` drops a declaration nothing calls).
     if !program.funcs.iter().any(|f| f.symbol == "velt_main") {

@@ -658,7 +658,9 @@ pub(in crate::driver) fn link(
     if objects.is_empty() {
         return Ok(());
     }
+    // An object for WebAssembly compiles the writer it calls (`prebuilt_object::build`).
     if let Some(missing) = (prebuilt::calls_out())
+        .filter(|_| !wasm)
         .map(|h| velt_vir::mangle::mangle(&h.qualified()))
         .find(|s| {
             !(program.funcs.iter()).any(|f| &f.symbol == s && f.linkage != vir::Linkage::Internal)
