@@ -15,6 +15,7 @@ import * as loc from "./sched_node_loc";
 import * as ol from "./sched_order_list";
 import * as wn from "./sched_node_woken";
 import * as t from "./sched_task";
+import * as tw from "./sched_turn_work";
 import * as wk from "./sched_wake";
 
 /**
@@ -85,6 +86,7 @@ export function finish(e: usize, k: usize): void {
     return;
   }
   m.store32(k + t.T_STATE, t.DONE);
+  tw.finished(k);
   // A promise woken while it waited, that finished before the task took it (its owner adopted
   // it, or a microtask ran it), is still on the woken stack with a reference: given back.
   let n = wn.takeWoken(k);

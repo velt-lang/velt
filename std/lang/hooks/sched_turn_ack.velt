@@ -353,7 +353,7 @@ export function withdraw(g: usize): void {
   m.st(g + t.E_TURN_FLIP, 0);
   if (marksPending(g)) {
     // Before the gate: a run that sees no decision waiting sees this too.
-    tw.STALE.store(1);
+    tw.staleFrom();
   }
   tw.setGate(tw.gate() - 1);
 }
