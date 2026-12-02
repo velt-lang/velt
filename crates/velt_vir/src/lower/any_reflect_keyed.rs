@@ -5,7 +5,9 @@
 //! them as Node compares a `Set` or a `Map` (std/lang/equal/collections.velt). An entry is a slot
 //! of the map's entry arrays: a deleted one has the name `""` and the value `undefined`, as a
 //! `Map<string, V>`'s, so each read is one slot. Such a map's `repr` is `keyed` (`reflect_info`),
-//! which tells it from a `Map<string, V>`, whose entries are named by their keys.
+//! which tells it from a `Map<string, V>`, whose entries are named by their keys. Listing them notes
+//! `stdUsed("anyCollections")` (velt_sema `ANY_COLLECTIONS`): std compares their members only in a
+//! program that has one.
 
 use velt_sema::hir::{DefId, TyId, TyKind};
 
@@ -59,6 +61,7 @@ impl FnLower<'_, '_> {
                 return Some(Entries::Unlisted);
             }
             let map = self.cx.adt_field_tys(std)[0];
+            self.cx.note_std_use(velt_sema::ANY_COLLECTIONS);
             return Some(Entries::Keyed {
                 set: true,
                 map,
@@ -73,6 +76,7 @@ impl FnLower<'_, '_> {
         if !self.reflect_boxable(k) || !self.reflect_boxable(v) {
             return Some(Entries::Unlisted);
         }
+        self.cx.note_std_use(velt_sema::ANY_COLLECTIONS);
         Some(Entries::Keyed {
             set: false,
             map: std,

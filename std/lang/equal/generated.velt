@@ -18,6 +18,7 @@ import {
   hookCall,
   identity as valueIdentity,
   keyEq,
+  stdUsed,
   toAny,
 } from "velt/lang/intrinsics";
 import { recordEntriesOf } from "velt/lang/hooks/record";
@@ -192,7 +193,9 @@ export function equalDynamic(a: any, b: any, deep: bool): bool {
     }
   }
   let r = true;
-  if (keyed) {
+  // Only a program with a set or a keyed map compiles their comparison (velt_sema
+  // `ANY_COLLECTIONS`): one that has none never has `keyed` here.
+  if (stdUsed("anyCollections") && keyed) {
     r = equalCollections(a, b, kind == "set", deep);
   } else if (byName) {
     r = equalByName(a, b, deep);
