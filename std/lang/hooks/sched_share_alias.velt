@@ -118,6 +118,30 @@ function claimedSlow(n: usize): void {
 }
 
 /**
+ * A hub's flag (`sh.H_FLAGS`): a converted node that stands for its promise was reported at a
+ * turn's end (sched_node_handed.velt `decide`, under the module lock): a holder's claim after it
+ * comes too late and waits for good (sched_share.velt `holderPoll`), as the report ends the process.
+ */
+export const REPORTED: u32 = 128;
+
+/**
+ * A node's flag: reported at a turn's end (sched_node_handed.velt `decide`, under the module lock):
+ * a holder of its own hub (its owner shared it) claims nothing after, as for `REPORTED`.
+ */
+export const N_REPORTED: u32 = 134217728;
+
+/**
+ * Node `n` is reported at a turn's end: neither its own hub's holders nor, when it is converted,
+ * the holders of the promise it stands for claim anything after.
+ */
+export function reported(n: usize): void {
+  m.or32(n + nd.N_FLAGS, N_REPORTED);
+  if ((m.load32(n + nd.N_FLAGS) & ALIASED) !== 0) {
+    m.or32(m.ld(x.get(n) + x.X_HUB) + sh.H_FLAGS, REPORTED);
+  }
+}
+
+/**
  * The drop glue for node `n`'s result nobody claimed (`rdrop`, which reports a rejection), or its
  * quiet one when it is converted and someone handled the promise it stands for.
  */

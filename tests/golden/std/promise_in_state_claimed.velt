@@ -1,4 +1,3 @@
-// check: also with VELT_THREADS=1
 // check: only with VELT_THREADS=1
 // (One worker: a claim in the same turn on another worker is sometimes reported, #4293.)
 // Rejected promises a spawned task leaves in module state (an array, a `Map`, a closure that

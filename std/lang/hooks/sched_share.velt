@@ -36,7 +36,7 @@
 // so for every holder `f - 8` holds its hub (for the original, the node's `N_HUB` word); a handle
 // handed to another task has a hub word of 0 and its proxy in its forward word.
 
-import { fnAddress, futDrop, futPoll, inline, noInline, statePoll } from "velt/lang/intrinsics";
+import { fnAddress, futDrop, futPoll, inline, noInline, statePoll, stdUsed } from "velt/lang/intrinsics";
 import * as pt from "./program_thread";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
@@ -444,6 +444,10 @@ function pollHolder(h: usize, f: usize, cx: usize): u32 {
     }
     wt.removeWaiter(h, i);
   }
+  if (stdUsed("handedRejections") && reportedHere(h, n)) {
+    // Reported at a turn's end (sched_share_alias.velt `reported`): the report ends the process.
+    return 0;
+  }
   if (isOrig(h, f) || m.ld(f - FRONT) === 0) {
     m.or32(h + H_FLAGS, CLAIMED);
     dn.claimed(n);
@@ -466,4 +470,12 @@ function pollHolder(h: usize, f: usize, cx: usize): u32 {
     m.copy(f + 16, src, m.ld(h + H_SIZE));
   }
   return 1;
+}
+
+/** Was hub `h`'s node `n`, or the promise it stands for, reported at a turn's end? */
+@noInline
+function reportedHere(h: usize, n: usize): bool {
+  return (
+    (m.load32(h + H_FLAGS) & al.REPORTED) !== 0 || (m.load32(n + nd.N_FLAGS) & al.N_REPORTED) !== 0
+  );
 }

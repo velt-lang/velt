@@ -10,7 +10,7 @@ class Boom extends Error {}
 
 let errs: Boom[] = [];
 let held: Promise<number>[] = [];
-const N = 1000000;
+const N = 20000000;
 
 async function rejectsSoon(): Promise<number> throws Boom {
   await Promise.resolve(0);

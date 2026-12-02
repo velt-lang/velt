@@ -25,6 +25,7 @@ import * as dbg from "./sched_debug";
 import * as ex from "./sched_exit";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
+import * as mm from "./sched_module";
 import * as nd from "./sched_node";
 import * as aw from "./sched_node_await";
 import * as x from "./sched_node_ext";
@@ -313,12 +314,17 @@ function decide(g: usize, upTo: usize): void {
       relink(g, n);
       continue;
     }
+    // Under the module lock: a holder that reached the promise through module state claims it,
+    // and takes a share of its result, under it too. So a report looks again under it (the claim
+    // comes before, or after the report and waits), and a drop never meets that share.
+    const took = mm.forDecision();
     m.st(n + nd.N_UNHANDLED_NEXT, 0);
     m.and32(n + nd.N_FLAGS, ~HR_LISTED);
     if (!claimed(n) && (m.or32(n + nd.N_FLAGS, HR_TOKEN) & HR_TOKEN) === 0) {
       // Not claimed, and its owner's claim did not come first (`deliver`): reported, which ends the
       // process.
       m.or32(n + nd.N_FLAGS, nd.DELIVERED);
+      al.reported(n);
       rp.reportHanded(n);
     } else if (
       (m.load32(n + nd.N_FLAGS) & (nd.DETACHED | nd.DELIVERED)) === nd.DETACHED &&
@@ -330,6 +336,7 @@ function decide(g: usize, upTo: usize): void {
       rp.reportHanded(n);
     }
     nd.release(n);
+    mm.decided(took);
   }
   BUSY.sub(1);
 }

@@ -215,12 +215,8 @@ export function report(task: usize): void {
         nd.release(rev);
       } else {
         const watched = (m.and32(rev + nd.N_FLAGS, ~WATCHED) & WATCHED) !== 0;
-        let moved = false;
-        if (stdUsed("handedRejections")) {
-          // Its own block: a program without `handedRejections` compiles as before.
-          moved = watched && toTurnEnd(task) && unclaimed(rev);
-        }
-        if (moved) {
+        // `stdUsed` first: a program without `handedRejections` compiles as before.
+        if (stdUsed("handedRejections") && watched && toTurnEnd(task) && unclaimed(rev)) {
           inState(rev);
         } else if (!watched || unclaimed(rev)) {
           // A held rejection reported now is the owner's no more: its later drop leaves it.
