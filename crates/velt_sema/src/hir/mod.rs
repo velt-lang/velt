@@ -475,6 +475,11 @@ pub struct AdtDef {
     /// `declare c struct` (c-ffi.md "C structs"): a Copy value with C's layout and no identity,
     /// never counted or boxed, compared by content. Additive.
     pub c_struct: bool,
+    /// `declare c type` (design/c-ffi.md): a type only C knows, used behind `Ptr<T>`.
+    /// Never a Velt object with a class header, so it has no class id and no arm in a dispatch
+    /// over classes: which C bindings std has loaded doesn't change a program's classes (#4125).
+    /// Kind `Class`. Additive.
+    pub c_type: bool,
     /// Some field (own or inherited) is `private` or an ES private field (`#x`, whose name keeps
     /// the `#`). `JSON.parse` cannot build such a type: decoding does not run the constructor,
     /// and could forge the runtime handles std types keep in private fields.

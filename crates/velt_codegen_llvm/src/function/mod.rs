@@ -11,6 +11,7 @@ mod tls;
 mod wasm;
 pub(crate) use tls::tls_globals;
 mod cast;
+mod lanes;
 mod ops;
 mod place;
 mod stmt;
@@ -106,6 +107,8 @@ struct Emitter<'a> {
     half_native: crate::half::HalfNative,
     /// The CPU features the code may use without checking (`Target::cpu_features`, `--cpu`).
     cpu_features: u32,
+    /// The largest chunk of a lane slot in bytes (`Target::vector_bytes`).
+    vector_bytes: u32,
     /// The program's array header aggregate (tbaa.rs).
     array: Option<vir::AggId>,
     /// The aggregate string bytes are read through (tbaa.rs).
@@ -134,6 +137,8 @@ struct Emitter<'a> {
     unwinds: bool,
     /// The pad blocks invoked so far (each gets a landing block `%lpN`), ascending.
     pads: std::collections::BTreeSet<u32>,
+    /// The float locals that live in a lane of a vector slot (`lanes`).
+    slots: lanes::Slots,
 }
 
 /// Translate `function` into a complete `define ... { ... }` text.
@@ -186,6 +191,7 @@ pub(crate) fn emit_function(
         simd_caps: target.simd_caps(),
         half_native: target.half_native(),
         cpu_features: target.cpu_features,
+        vector_bytes: target.vector_bytes(),
         array,
         text: crate::tbaa::text_agg(program),
         objects: crate::tbaa::object_aggs(program),
@@ -205,16 +211,39 @@ pub(crate) fn emit_function(
             == velt_vir::eh::Catching::Itanium
             && !function.stops_unwind,
         pads: Default::default(),
+        slots: Default::default(),
     };
+    let lanes = match target.lanes {
+        true => lanes::analyze(program, function, target.vector_dots()),
+        false => lanes::none(function),
+    };
+    emitter.slots = lanes.slots;
     emitter.set_location(function.first_loc());
-    emitter.entry_block()?;
+    emitter.entry_block(&lanes.poison)?;
     for (bi, block) in function.blocks.iter().enumerate() {
         emitter.label(&format!("bb{bi}"));
-        for (si, s) in block.stmts.iter().enumerate() {
+        let mut runs = lanes.runs[bi].iter().peekable();
+        let mut si = 0;
+        while si < block.stmts.len() {
+            // The runs that start here (several for a strided group), in order.
+            let mut covered = 0;
+            while let Some(run) = runs.next_if(|r| r.start == si) {
+                covered = covered.max(run.len);
+                emitter.set_location(function.loc(bi, si + covered - 1));
+                emitter
+                    .lane_run(run)
+                    .map_err(|e| format!("bb{bi} stmts {si}..{} ({run:?}): {e}", si + covered))?;
+            }
+            if covered > 0 {
+                si += covered;
+                continue;
+            }
+            let s = &block.stmts[si];
             emitter.set_location(function.loc(bi, si));
             emitter
                 .stmt(s)
                 .map_err(|e| format!("bb{bi} stmt {si} ({s:?}): {e}"))?;
+            si += 1;
         }
         emitter.set_location(function.term_loc(bi));
         emitter.block = bi;
@@ -312,12 +341,14 @@ fn check_shape(function: &vir::Function) -> CodegenResult<()> {
 impl Emitter<'_> {
     /// A separate entry block holds the allocas and spills the params: VIR block 0 may be a
     /// loop header, and LLVM's entry block cannot have predecessors.
-    fn entry_block(&mut self) -> CodegenResult<()> {
+    fn entry_block(&mut self, poison: &[lanes::Run]) -> CodegenResult<()> {
         self.label("entry");
         let function = self.function;
+        self.slot_allocas();
         for (i, local) in function.locals.iter().enumerate() {
             match local.ty {
                 Ty::Unit => {}
+                _ if self.slots.of.get(i).copied().flatten().is_some() => {}
                 Ty::Agg(_) => {
                     let (size, align) = size_align(self.program, local.ty)?;
                     self.line(format!(
@@ -332,7 +363,13 @@ impl Emitter<'_> {
                 }
             }
         }
+        self.poison_stores(poison)?;
         for (i, &ty) in function.params.iter().enumerate() {
+            if self.slots.of.get(i).copied().flatten().is_some() {
+                let lane = self.place(&vir::Place::local(vir::Local(i as u32)))?;
+                self.write(lane, Val::Scalar(format!("%p{i}")))?;
+                continue;
+            }
             let (_, align) = size_align(self.program, ty)?;
             let v = self.widen_for_store(&format!("%p{i}"), ty);
             let t = self.memory_type(ty);

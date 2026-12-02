@@ -14,9 +14,11 @@ import {
   anyReflectInfo,
   anyReflectName,
   anyReflectValue,
+  fieldLeftUnset,
   hookCall,
   identity as valueIdentity,
   keyEq,
+  stdUsed,
   toAny,
 } from "velt/lang/intrinsics";
 import { recordEntriesOf } from "velt/lang/hooks/record";
@@ -106,6 +108,38 @@ function typeFields(info: string): string {
 }
 
 /**
+ * Two dynamic values compared as `equalDynamic` compares them (`deep`: as `toEqual`), for
+ * std/lang/hooks/proxy_equal.velt's values read through a proxy, without an instance of the
+ * generated functions.
+ */
+export function equalAny(a: any, b: any, deep: bool): bool {
+  return equalDynamic(a, b, deep);
+}
+
+/**
+ * `a` and `b`, one or both a proxy, compared through the traps (`deep_eq_proxy`) under the cycle
+ * guard, as `equalDynamic` compares other objects: a proxy whose target holds the proxy stops at
+ * the cycle.
+ */
+function equalProxied(a: any, b: any, deep: bool): bool {
+  const ia = identity(a);
+  const ib = identity(b);
+  if (ia == 0 || ib == 0) {
+    return hookCall("deep_eq_proxy", a, b, deep);
+  }
+  if (ia == ib) {
+    return true;
+  }
+  const seen = beginPair(ia, ib, !deep);
+  if (seen != 0) {
+    return seen == 1;
+  }
+  const r: bool = hookCall("deep_eq_proxy", a, b, deep);
+  endPair(!deep);
+  return r;
+}
+
+/**
  * Two values whose structure only their dynamic type shows (an `any`, an interface value, a std
  * type keeping its state private): equal when they are the same value, else when they are of one
  * runtime type and their entries are equal (`deep`: compared as `toEqual` does; else as
@@ -116,6 +150,11 @@ function equalDynamic(a: any, b: any, deep: bool): bool {
   // type when the first three fields match.
   const ta = anyReflectInfo(a);
   const tb = anyReflectInfo(b);
+  // A proxy compares through its traps, as Node compares it (#4274): only in a program that
+  // makes one (std/lang/hooks/proxy_equal.velt).
+  if (stdUsed("proxy") && (ta.startsWith("proxy|") || tb.startsWith("proxy|"))) {
+    return equalProxied(a, b, deep);
+  }
   if (typeFields(ta) != typeFields(tb)) {
     return false;
   }
