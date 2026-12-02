@@ -394,6 +394,16 @@ impl FnLower<'_, '_> {
                 Operand::Const(crate::vir::Const::Bool(self.needs_drop(a.ty)), Ty::Bool)
             }
             (I::IsUnique, [a]) => self.is_unique(a),
+            (I::DropDisposed, [a]) => {
+                let p = self.place_expr(a);
+                if !self.dead() {
+                    let t = self.sub(a.ty);
+                    self.drop_disposed(&p, t);
+                    // Left null, so the local's own drop at the end of its scope finds nothing.
+                    self.assign(p, Rvalue::Use(super::cint(0, crate::vir::Ty::Ptr)));
+                }
+                super::unit()
+            }
             (I::Freeze, [a]) => self.freeze_object(a),
             (I::IsFrozen, [a]) => self.is_frozen(a),
             (I::MayAlias, [a]) => {
