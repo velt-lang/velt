@@ -1,0 +1,71 @@
+// check: also with VELT_THREADS=4
+// Converted promises started before a later element that awaits (#4313) that fulfil: the
+// race and the join take their values as before.
+class Failed extends Error {}
+
+async function slow(n: number): Promise<number> {
+  for (let i = 0; i < 5; i++) {
+    await yieldNow();
+  }
+  return n;
+}
+
+async function fails(n: number): Promise<number> {
+  await slow(n);
+  console.log("rejecting", n);
+  if (n > 0) {
+    throw new Failed("left " + n);
+  }
+  return n;
+}
+
+async function early(n: number): Promise<number> {
+  console.log("early", n);
+  if (n > 0) {
+    throw new Failed("early " + n);
+  }
+  return n;
+}
+
+async function other(n: number): Promise<number> {
+  if (n > 100) {
+    throw new RangeError("other " + n);
+  }
+  return n;
+}
+
+function rejected(): Promise<number, Failed> {
+  return Promise.reject(new Failed("rej"));
+}
+
+function boom(n: number): number {
+  if (n > 0) {
+    throw new Error("boom " + n);
+  }
+  return n;
+}
+
+class K {
+  async m(n: number): Promise<number> {
+    console.log("method", n);
+    if (n > 0) {
+      throw new Failed("method " + n);
+    }
+    return n;
+  }
+}
+
+function msg(e: unknown): string {
+  return (e as Error).message;
+}
+
+async function main() {
+  const p = fails(0);
+  const r = await Promise.race([p, other(await slow(2))]);
+  console.log("won", r);
+  const all = await Promise.all([fails(0), other(await slow(2)), fails(0)]);
+  console.log("got", all.join(","));
+  const ps = [fails(0), other(await slow(1))];
+  console.log("array", (await Promise.all(ps)).join(","));
+  console.log("end");
+}
