@@ -405,12 +405,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(made);
         match self.holds_lock_set(ty) {
             // The caller's reference from now on; the readers still reference it, so it and
-            // its parts stay their own until the reads end (velt_rt `velt_rt_lk_keep_made`,
+            // its parts stay their own until the reads end (`velt_rt_lk_keep_made`,
             // `velt_rt_xfer_keep_shared`).
             true => {
                 self.unless_kept_again(o.clone(), done);
                 let c = self.count_addr(o);
-                self.call_rt(Rt::LkKeepMade, vec![c], None);
+                self.rw_call(Rt::LkKeepMade, vec![c], None);
                 self.enter_kept(entered);
                 self.goto(unique);
             }
@@ -434,14 +434,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let (leave, out) = (self.new_block(), self.new_block());
         self.branch(was, leave, out);
         self.switch_to(leave);
-        self.call_rt(Rt::XferKeepShared, vec![cint(0, Ty::U8)], None);
+        self.rw_call(Rt::XferKeepShared, vec![cint(0, Ty::U8)], None);
         self.goto(out);
         self.switch_to(out);
     }
 
     /// The parts of the object being kept go on under an object the reader still references.
     fn enter_kept(&mut self, entered: vir::Local) {
-        self.call_rt(Rt::XferKeepShared, vec![cint(1, Ty::U8)], None);
+        self.rw_call(Rt::XferKeepShared, vec![cint(1, Ty::U8)], None);
         self.assign(Place::local(entered), Rvalue::Use(cint(1, Ty::U8)));
     }
 
@@ -485,7 +485,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// In read mode, goes to `done` when a store in these reads kept the object `o` (now moved
     /// on, its count back at 1) as itself already: its parts were kept then, and counting the
-    /// caller's objects among them again would leak them (velt_rt `velt_rt_lk_kept_before`).
+    /// caller's objects among them again would leak them (`velt_rt_lk_kept_before`).
     /// (`entered`: it came here from a keep of its own, which recorded it just now.)
     fn unless_kept_before(&mut self, o: Operand, done: vir::BlockId, entered: vir::Local) {
         let kept = self.temp(Ty::U8);
@@ -503,7 +503,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(ask);
         self.lk_split(
             |_| {},
-            |lw| lw.call_rt(Rt::LkKeptBefore, vec![o], Some(Place::local(kept))),
+            |lw| lw.rw_call(Rt::LkKeptBefore, vec![o], Some(Place::local(kept))),
         );
         self.goto(join);
         self.switch_to(join);
@@ -521,10 +521,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
     }
 
     /// Goes to `done` when a store in these reads kept the object `o` already: its parts were
-    /// kept then, and are not counted again (velt_rt `velt_rt_lk_kept_again`).
+    /// kept then, and are not counted again (`velt_rt_lk_kept_again`).
     fn unless_kept_again(&mut self, o: Operand, done: vir::BlockId) {
         let again = self.temp(Ty::U8);
-        self.call_rt(Rt::LkKeptAgain, vec![o], Some(Place::local(again)));
+        self.rw_call(Rt::LkKeptAgain, vec![o], Some(Place::local(again)));
         let seen = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(
@@ -543,7 +543,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// object `o` the reader made stays itself, as in JavaScript: the caller's from then on, with
     /// its parts transferred in turn (at `unique`), so what the reader shares with the value
     /// inside it becomes a copy. A later change through the reader's references stops the
-    /// program instead of changing only a copy (velt_rt `velt_rt_lk_share_made`; going to an
+    /// program instead of changing only a copy (`velt_rt_lk_share_made`; going to an
     /// outer reader's variable it stays that reader's own). Reached again in the same transfer it stays itself (the transfer map
     /// maps it to itself). Anything else goes on at `go`, as outside such a transfer.
     fn share_made(&mut self, o: Operand, ty: TyId, keep: vir::Local, to: [vir::BlockId; 3]) {
@@ -562,7 +562,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let c = self.count_place(o.clone());
         let mine = self.is_local(&c);
         self.branch(mine, made, go);
-        // Stored outside before in these reads (velt_rt `STORED`): the caller's already, its
+        // Stored outside before in these reads (read_mode.velt `STORED`): the caller's already, its
         // parts transferred then, and unchanged by the reader since.
         self.switch_to(made);
         let c = self.count_place(o.clone());
@@ -594,7 +594,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(first);
         let c = self.count_addr(o.clone());
         let glue = cfunc(self.cx.func(Work::Glue(Glue::Drop, ty)));
-        self.call_rt(Rt::LkShareMade, vec![c, o.clone(), glue], None);
+        self.rw_call(Rt::LkShareMade, vec![c, o.clone(), glue], None);
         self.xfer_record(o.clone(), o);
         self.goto(unique);
     }

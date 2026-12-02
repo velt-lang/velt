@@ -4,13 +4,15 @@
 //! the lock set for an object the reader made, whose parts the reader held uncounted, and count
 //! those parts once more. So the store of such an object as a whole takes only its reference,
 //! and one inside a value the reader makes (`{ o: out }`) is recorded as kept as itself first
-//! (velt_rt `velt_rt_lk_kept_again`), which keeps the transfer out of its parts.
+//! (`velt_rt_lk_kept_again`), which keeps the transfer out of its parts.
 
 use velt_sema::hir::{self, ExprKind as K, Intrinsic, LocalId, StmtKind as S, TyId, TyKind};
 
+use super::cint;
+use super::operand::proj;
 use super::rt::Rt;
 use super::FnLower;
-use crate::vir::{Operand, Place, Rvalue, Ty};
+use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 /// How deep `callers_object` follows conditions and a callback's variables.
 const DEPTH: u32 = 8;
@@ -35,11 +37,28 @@ impl FnLower<'_, '_> {
         if self.fn_value_type(ty) {
             return true;
         }
+        // A record or a tuple held inline (`{ g: Gen<number> }`, `[Arr, number]`): when each
+        // part that reaches the lock set is such a value, as each is on its own.
+        if self.inline_parts(ty) {
+            let tys = self.cx.part_types(ty);
+            return (tys.into_iter())
+                .all(|t| !self.cx.reaches_lock_set(t) || self.callers_own_type(t));
+        }
         let t = match self.cx.kind(ty) {
             TyKind::Option(e, _) => e,
             _ => ty,
         };
         self.cx.ty(ty) == Ty::Ptr && self.cx.counted(t) && !self.cx.lock_counted(t)
+    }
+
+    /// Is `ty` an object of a counted class outside the lock set (or an option of one), which
+    /// every holder counts as any object?
+    pub(super) fn outside_object(&mut self, ty: TyId) -> bool {
+        let t = match self.cx.kind(ty) {
+            TyKind::Option(e, _) => e,
+            _ => ty,
+        };
+        self.cx.is_class(t) && self.cx.ty(ty) == Ty::Ptr && self.callers_own_type(ty)
     }
 
     /// Is `e`, in a `read` callback that code outside read mode calls, one of that code's own
@@ -99,11 +118,11 @@ impl FnLower<'_, '_> {
 
     /// Before the store of `e` (`held_by_caller`), a value the reader makes holding the caller's
     /// own objects (`callers_object`) outside the lock set (`{ o: out }`, `[[7]], out`): each is
-    /// recorded as kept as itself in these reads (velt_rt `velt_rt_lk_kept_again`), so the
+    /// recorded as kept as itself in these reads (`velt_rt_lk_kept_again`), so the
     /// transfer leaves its parts alone. Each branch of a condition is recorded, the one not
     /// taken too: the record only keeps its parts from being counted again, which the caller
     /// holds counted, and it stays alive until the reads end (`callers_object`), as the record
-    /// requires (velt_rt `KEPT`).
+    /// requires (read_mode.velt `M_KEPT`).
     pub(super) fn note_callers_own(&mut self, e: &hir::Expr) {
         if self.dead() {
             return;
@@ -134,7 +153,7 @@ impl FnLower<'_, '_> {
                 };
                 let o = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(p)));
                 let seen = self.temp(Ty::U8);
-                self.call_rt(Rt::LkKeptAgain, vec![o], Some(Place::local(seen)));
+                self.rw_call(Rt::LkKeptAgain, vec![o], Some(Place::local(seen)));
             }
             _ => {}
         }
@@ -142,7 +161,7 @@ impl FnLower<'_, '_> {
 }
 
 /// The value `l` is bound to by its `let` in `b`, if it has one.
-fn let_init(b: &hir::Block, l: LocalId) -> Option<hir::Expr> {
+pub(super) fn let_init(b: &hir::Block, l: LocalId) -> Option<hir::Expr> {
     b.stmts.iter().find_map(|s| match &s.kind {
         S::Let {
             local,
@@ -161,4 +180,211 @@ fn let_init(b: &hir::Block, l: LocalId) -> Option<hir::Expr> {
             .or_else(|| finally.as_ref().and_then(|f| let_init(f, l))),
         _ => None,
     })
+}
+
+impl FnLower<'_, '_> {
+    /// In a keep (glue/transfer_env.rs), the caller's capture at `slot` of type `ty`, which
+    /// read mode may hold uncounted: transferred as any value, except what a test of the value
+    /// at run time positively finds to be the caller's own (anything it cannot decide is
+    /// transferred, which is safe): an interface value, looked through its adapters, whose
+    /// object is of a counted class outside the lock set (any instance of a generic one; the
+    /// transfer would keep its parts once more, the caller's own, counted already); a null
+    /// one; and such values in a record's or a tuple's fields, each decided the same way.
+    pub(super) fn keep_callers_capture(&mut self, slot: Place, ty: TyId) {
+        match self.cx.kind(ty) {
+            TyKind::Dyn(..) => {
+                let (done, other) = (self.new_block(), self.new_block());
+                self.adapter_is_own(&slot, ty, None, done);
+                let ranges = self.own_class_ranges();
+                if ranges.is_empty() {
+                    self.transfer_in_place(slot, ty);
+                    self.goto(done);
+                    return self.switch_to(done);
+                }
+                let inner = self.through_adapters(&slot, ty);
+                let proxies = self.cx.has_proxies();
+                let id = self.dyn_class_id(&inner, proxies);
+                for (lo, hi) in ranges {
+                    let ge = Rvalue::Binary(BinOp::Ge, id.clone(), cint(lo as i128, Ty::U64));
+                    let ge = self.rvalue_temp(Ty::Bool, ge);
+                    let lt = Rvalue::Binary(BinOp::Le, id.clone(), cint(hi as i128, Ty::U64));
+                    let lt = self.rvalue_temp(Ty::Bool, lt);
+                    let both = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, ge, lt));
+                    let next = self.new_block();
+                    self.branch(both, done, next);
+                    self.switch_to(next);
+                }
+                self.goto(other);
+                self.switch_to(other);
+                self.transfer_in_place(slot, ty);
+                self.goto(done);
+                self.switch_to(done);
+            }
+            TyKind::Option(e, _) if self.decided_inside(e) => {
+                let some = self.option_is_some(&slot, ty);
+                let (yes, done) = (self.new_block(), self.new_block());
+                self.branch(some, yes, done);
+                self.switch_to(yes);
+                let payload = self.some_payload(&slot, ty);
+                self.keep_callers_capture(payload, e);
+                self.goto(done);
+                self.switch_to(done);
+            }
+            TyKind::Adt(..) | TyKind::Tuple(_)
+                if !self.cx.is_class(ty) && !self.cx.boxed(ty) && !self.is_enum(ty) =>
+            {
+                let tys = self.cx.part_types(ty);
+                for (i, t) in tys.into_iter().enumerate() {
+                    // A part that is the caller's own as a whole (`{ g: Gen<number>, s: Src }`).
+                    if !self.cx.is_unit(t)
+                        && self.cx.reaches_lock_set(t)
+                        && !self.callers_own_type(t)
+                    {
+                        let fp = self.field_place(&slot, ty, i as u32);
+                        self.keep_callers_capture(fp, t);
+                    }
+                }
+            }
+            _ => self.transfer_in_place(slot, ty),
+        }
+    }
+
+    /// Goes to `own` (setting `out`) when the caller's interface value at `slot` (of type `ty`)
+    /// is an adapter (`G<number[]>` held as `G<unknown>`): the caller made it outside the
+    /// reads, and it counts what it wraps as any object, a lock-set one too (adapters.rs).
+    fn adapter_is_own(&mut self, slot: &Place, ty: TyId, out: Option<&Place>, own: vir::BlockId) {
+        if !self.cx.has_adapters() || self.cx.is_dynamic(ty) || self.cx.is_narrow_dynamic(ty) {
+            return;
+        }
+        let id = self.vtable_class_id(Operand::Copy(proj(slot, Proj::Field(1))));
+        let ask = cint(super::adapters::ASK_INNER as i128, Ty::U64);
+        let wraps = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, ask));
+        let (yes, next) = (self.new_block(), self.new_block());
+        self.branch(wraps, yes, next);
+        self.switch_to(yes);
+        if let Some(out) = out {
+            let t = Operand::Const(crate::vir::Const::Bool(true), Ty::Bool);
+            self.assign(out.clone(), Rvalue::Use(t));
+        }
+        self.goto(own);
+        self.switch_to(next);
+    }
+
+    /// Does `keep_callers_capture` decide a value of `ty` by more than its transfer: an
+    /// interface value, or a record or a tuple holding one?
+    pub(super) fn decided_inside(&mut self, ty: TyId) -> bool {
+        match self.cx.kind(ty) {
+            TyKind::Dyn(..) => true,
+            TyKind::Adt(..) | TyKind::Tuple(_)
+                if !self.cx.is_class(ty) && !self.cx.boxed(ty) && !self.is_enum(ty) =>
+            {
+                let tys = self.cx.part_types(ty);
+                tys.into_iter().any(|t| self.decided_inside(t))
+            }
+            _ => false,
+        }
+    }
+
+    /// Is the caller's value at `slot` of type `ty` positively its own at run time
+    /// (`keep_callers_capture`), as a `bool` operand: an interface value whose object is of a
+    /// counted class outside the lock set, null, or a record or a tuple of such values. A type
+    /// the test does not decide is `false`.
+    pub(super) fn callers_value_own(&mut self, slot: &Place, ty: TyId) -> Operand {
+        let out = Place::local(self.temp(Ty::Bool));
+        self.assign(
+            out.clone(),
+            Rvalue::Use(Operand::Const(crate::vir::Const::Bool(false), Ty::Bool)),
+        );
+        match self.cx.kind(ty) {
+            TyKind::Dyn(..) => {
+                let done = self.new_block();
+                self.adapter_is_own(slot, ty, Some(&out), done);
+                let ranges = self.own_class_ranges();
+                if ranges.is_empty() {
+                    self.goto(done);
+                    self.switch_to(done);
+                    return Operand::Copy(out);
+                }
+                let inner = self.through_adapters(slot, ty);
+                let proxies = self.cx.has_proxies();
+                let id = self.dyn_class_id(&inner, proxies);
+                for (lo, hi) in ranges {
+                    let ge = Rvalue::Binary(BinOp::Ge, id.clone(), cint(lo as i128, Ty::U64));
+                    let ge = self.rvalue_temp(Ty::Bool, ge);
+                    let le = Rvalue::Binary(BinOp::Le, id.clone(), cint(hi as i128, Ty::U64));
+                    let le = self.rvalue_temp(Ty::Bool, le);
+                    let both = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, ge, le));
+                    let (yes, next) = (self.new_block(), self.new_block());
+                    self.branch(both, yes, next);
+                    self.switch_to(yes);
+                    self.assign(
+                        out.clone(),
+                        Rvalue::Use(Operand::Const(crate::vir::Const::Bool(true), Ty::Bool)),
+                    );
+                    self.goto(done);
+                    self.switch_to(next);
+                }
+                self.goto(done);
+                self.switch_to(done);
+            }
+            TyKind::Option(e, _) if self.decided_inside(e) => {
+                let some = self.option_is_some(slot, ty);
+                let (yes, none, done) = (self.new_block(), self.new_block(), self.new_block());
+                self.branch(some, yes, none);
+                self.switch_to(none);
+                self.assign(
+                    out.clone(),
+                    Rvalue::Use(Operand::Const(crate::vir::Const::Bool(true), Ty::Bool)),
+                );
+                self.goto(done);
+                self.switch_to(yes);
+                let payload = self.some_payload(slot, ty);
+                let own = self.callers_value_own(&payload, e);
+                self.assign(out.clone(), Rvalue::Use(own));
+                self.goto(done);
+                self.switch_to(done);
+            }
+            TyKind::Adt(..) | TyKind::Tuple(_)
+                if !self.cx.is_class(ty) && !self.cx.boxed(ty) && !self.is_enum(ty) =>
+            {
+                self.assign(
+                    out.clone(),
+                    Rvalue::Use(Operand::Const(crate::vir::Const::Bool(true), Ty::Bool)),
+                );
+                let tys = self.cx.part_types(ty);
+                let done = self.new_block();
+                for (i, t) in tys.into_iter().enumerate() {
+                    if self.cx.is_unit(t) || !self.cx.reaches_lock_set(t) {
+                        continue;
+                    }
+                    let fp = self.field_place(slot, ty, i as u32);
+                    let own = self.callers_value_own(&fp, t);
+                    let (go, not) = (self.new_block(), self.new_block());
+                    self.branch(own, go, not);
+                    self.switch_to(not);
+                    self.assign(
+                        out.clone(),
+                        Rvalue::Use(Operand::Const(crate::vir::Const::Bool(false), Ty::Bool)),
+                    );
+                    self.goto(done);
+                    self.switch_to(go);
+                }
+                self.goto(done);
+                self.switch_to(done);
+            }
+            _ => {}
+        }
+        Operand::Copy(out)
+    }
+
+    /// The class ids (`class_test.rs` ranges) of the counted class hierarchies outside the lock
+    /// set: an object of one of them is the caller's own when the caller holds it.
+    fn own_class_ranges(&mut self) -> Vec<(u64, u64)> {
+        let mut roots: Vec<velt_sema::hir::DefId> = (self.cx.boxing.roots.iter())
+            .filter(|r| !self.cx.boxing.lock_roots.contains(r))
+            .copied()
+            .collect();
+        roots.sort_by_key(|r| r.0);
+        roots.into_iter().map(|r| self.cx.class_range(r)).collect()
+    }
 }

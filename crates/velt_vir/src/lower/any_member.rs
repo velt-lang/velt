@@ -299,6 +299,19 @@ impl FnLower<'_, '_> {
             Nothing::Undefined
         };
         let t = self.cx.intern(TyKind::Option(b, n));
+        if n == Nothing::Undefined {
+            // One immortal box for every `undefined` (`Cx::undefined_box`): no allocation, and
+            // its drop frees nothing.
+            let imp = self.cx.hir.any_impl.unwrap_or(0);
+            let data = Operand::Const(Const::Static(self.cx.undefined_box()), Ty::Ptr);
+            let desc = self.vtable_addr(VtableKey::Impl(imp, t));
+            let any = self.cx.any_ty();
+            let Ty::Agg(a) = self.cx.ty(any) else {
+                ice("an `any` is an aggregate")
+            };
+            self.assign(out.clone(), Rvalue::Aggregate(a, vec![data, desc]));
+            return;
+        }
         let none = self.none_value(t);
         self.any_box_raw(none, t, out);
     }

@@ -84,14 +84,22 @@ impl Cx<'_> {
     /// program reads. More for a class of a hook module read on demand, which a program with std
     /// read up front has whether it uses it or not, so none may move another class's id: the
     /// state of `console.log`'s line breaking (std/lang/hooks/inspect_layout_container.velt)
-    /// where the program builds one, then a record view's source (record_view.rs), then the
-    /// line breaking's state where nothing builds it (its constructor is unchecked): numbered
+    /// where the program builds one, then the iterator helpers' and the walks through `any`'s
+    /// classes, then a record view's source (record_view.rs), then the line breaking's state
+    /// where nothing builds it (its constructor is unchecked): numbered
     /// last of all, an id no code reads.
     fn on_demand_rank(&self, d: DefId) -> u8 {
         let hir::Def::Adt(a) = self.hir.def(d) else {
             return 0;
         };
         if a.name == super::record_view::VIEW_SOURCE {
+            return 3;
+        }
+        // The iterator helpers' and the walks through `any`'s, which a check demands where it
+        // finds them needed, with std up front too (`velt_sema::iteration_module`): a program has
+        // them both ways or neither, but read after the classes std up front reads.
+        let module = a.name.rsplit_once("::").map_or("", |(m, _)| m);
+        if velt_sema::iteration_module(module) {
             return 2;
         }
         if a.name != velt_common::std_hooks::INSPECT_LAYOUT_STATE {
@@ -99,7 +107,7 @@ impl Cx<'_> {
         }
         match a.ctor.is_some_and(|c| !self.hir.unchecked.contains(&c)) {
             true => 1,
-            false => 3,
+            false => 4,
         }
     }
 
@@ -109,7 +117,9 @@ impl Cx<'_> {
         for i in 0..self.hir.defs.len() {
             let id = DefId(i as u32);
             if let hir::Def::Adt(a) = self.hir.def(id) {
-                if a.kind == AdtKind::Class {
+                // A `declare c type` is never an object with a class header: no id, so the ids
+                // don't depend on which C bindings std has loaded (#4125).
+                if a.kind == AdtKind::Class && !a.c_type {
                     let base = a.base.and_then(|b| match self.raw_kind(b) {
                         TyKind::Adt(bd, _) => Some(*bd),
                         _ => None,

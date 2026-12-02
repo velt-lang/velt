@@ -184,17 +184,6 @@ pub const CHAR_CODE_AT: &[(usize, [i64; 5])] = &[
     (14, [-1, 56320, -1, -1, -1]),
     (15, [-1, 233, 44, 55357, 56832]),
 ];
-pub const FROM_CHAR_CODE: &[(i64, u16)] = &[
-    (65, 0x41),
-    (233, 0xe9),
-    (55357, 0xd83d),
-    (56832, 0xde00),
-    (128512, 0xf600),
-    (-1, 0xffff),
-    (65601, 0x41),
-    (65535, 0xffff),
-    (0, 0x0),
-];
 pub const INDEX_OF_FROMS: [i64; 4] = [0, 1, 3, 100];
 pub const LAST_INDEX_OF_FROMS: [i64; 4] = [-1, 1, 3, i64::MAX];
 /// (s, needle, `indexOf` from each of `INDEX_OF_FROMS`, `lastIndexOf` from each of

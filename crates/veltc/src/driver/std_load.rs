@@ -25,6 +25,7 @@ pub(super) fn load_options<'a>(
         std_root_as_std: generator_build,
         target: Some(opts.target()),
         host_condition: opts.host.as_ref().map(|h| h.config.condition.clone()),
+        debug_runtime: super::debug_runtime::debug_runtime(scope.jit),
         check_variants: opts.check_variants,
         extra_roots: &scope.extra_roots,
         std_ast_cache: crate::build_cache::std_ast_cache(),
@@ -94,7 +95,8 @@ impl<'a> StdLoad<'a> {
         // With std up front (`VELT_EAGER_STD`), only the executor's modules, the TLS client's
         // and server's and the one of `JSON.stringify`'s replacer function are left to demand
         // (the TLS ones are refused, so the program is checked again with them up front, as
-        // without it); anything else demanded is not served, as without a loader.
+        // without it), and the iterator helpers' and the walks through `any`'s; anything else
+        // demanded is not served, as without a loader.
         let executor_only: Vec<String>;
         let demanded = match loader::demand_std_on() {
             true => demanded,
@@ -104,6 +106,7 @@ impl<'a> StdLoad<'a> {
                         loader::executor_module(p)
                             || loader::tls_module(p)
                             || loader::json_replace_module(p)
+                            || velt_sema::iteration_module(p)
                     })
                     .cloned()
                     .collect();

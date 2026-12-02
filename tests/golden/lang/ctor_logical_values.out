@@ -1,0 +1,8 @@
+AsValue 9 9 1 0
+AsValue 5 5 5 1
+InClosure 2
+InClosure 7
+G 2 1
+Handed 5
+AliasGetter 1 7
+Looped 37 1

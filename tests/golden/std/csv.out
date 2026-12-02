@@ -22,9 +22,9 @@ junk after quote error: Unexpected character after closing quote on line 3 3
 Invalid CSV delimiter: "::" 0
 Invalid CSV delimiter: "\"" 0
 3
-Ada 36 London 3 [ 'name', 'age', 'city' ]
-Linus 28  3 [ 'name', 'age', 'city' ]
-Grace, Rear Adm. 85 New York 3 [ 'name', 'age', 'city' ]
+Ada 36 London 3 [Map Iterator] { 'name', 'age', 'city' }
+Linus 28  3 [Map Iterator] { 'name', 'age', 'city' }
+Grace, Rear Adm. 85 New York 3 [Map Iterator] { 'name', 'age', 'city' }
 0 0
 "id,text,note\n1,plain,\n2,\"with, comma\",\"say \"\"hi\"\"\"\n3,\"two\nlines\",\"cr\rhere\"\n4, spaced ,ünïcode\n"
 true

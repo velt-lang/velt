@@ -1,0 +1,128 @@
+// check: no leaks
+// check: only with VELT_THREADS=1
+// (One worker: a claim in the same turn is sometimes reported with several, #4293.)
+// Rejections of promises handed to other tasks that a holder there claims in the same turn, a
+// few microtasks later, are handled, as in Node: a copy (`clone`) or a moved promise awaited
+// after microtask hops, copies handed to two tasks of which one claims, and a copy claimed there
+// after the task's own copy is dropped. The turn's end
+// decides them (sched_node_handed.velt, #4133) and reports nothing.
+class Boom extends Error {}
+
+function never(): Promise<number> {
+  return new Promise<number>((_res) => {});
+}
+
+async function rejectsSoon(): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  console.log("throwing");
+  throw new Boom("soon");
+}
+
+async function rejectsLater(): Promise<number> throws Boom {
+  await sleep(2);
+  console.log("throwing");
+  throw new Boom("later");
+}
+
+async function dropper(q: Promise<number>): Promise<void> {
+  await Promise.resolve(0);
+  console.log("dropper ends");
+}
+
+async function quickDropper(q: Promise<number>): Promise<void> {
+  console.log("dropper ends");
+}
+
+async function holder(q: Promise<number>): Promise<number> {
+  return await never();
+}
+
+async function claimer(q: Promise<number>): Promise<void> {
+  await Promise.resolve(0);
+  try {
+    await q;
+  } catch (e) {
+    console.log("claimer caught");
+  }
+}
+
+async function hops(q: Promise<number>): Promise<void> {
+  for (let i = 0; i < 4; i++) {
+    await Promise.resolve(0);
+  }
+  try {
+    await q;
+  } catch (e) {
+    console.log("hops caught");
+  }
+}
+
+async function late(q: Promise<number>): Promise<void> {
+  await sleep(5);
+  try {
+    await q;
+  } catch (e) {
+    console.log("late caught");
+  }
+}
+
+async function spin(): Promise<void> {
+  for (let i = 0; i < 2000; i++) {
+    await yieldNow();
+  }
+  console.log("spin done");
+}
+
+async function settledLater(q: Promise<number>): Promise<void> {
+  for (let i = 0; i < 4; i++) {
+    await Promise.resolve(0);
+  }
+  const s = await Promise.allSettled([q]);
+  console.log("settled", s.length);
+}
+
+async function main(): Promise<void> {
+  {
+    const p = rejectsSoon();
+    const a = spawn(hops(p.clone()));
+    await a;
+  }
+  {
+    const a = spawn(claimer(rejectsSoon()));
+    await a;
+  }
+  {
+    const a = spawn(hops(rejectsSoon()));
+    await a;
+  }
+  {
+    const p = rejectsSoon();
+    const a = spawn(dropper(p.clone()));
+    const b = spawn(claimer(p.clone()));
+    await a;
+    await b;
+  }
+  {
+    // The task's own copy goes after the rejection, before the handed copy's claim there.
+    let a: Promise<void> | null = null;
+    {
+      const p = rejectsSoon();
+      a = spawn(hops(p.clone()));
+      await Promise.resolve(0);
+      await Promise.resolve(0);
+    }
+    if (a !== null) {
+      await a;
+    }
+  }
+  {
+    // Moved and taken by a combinator a few microtasks later (`claimed`: `HANDLED`).
+    const a = spawn(settledLater(rejectsSoon()));
+    await a;
+  }
+  await sleep(200);
+  console.log("after");
+}
+
+await main();
+// timing: main sleeps at the end only so that a report, if one came, would come first.

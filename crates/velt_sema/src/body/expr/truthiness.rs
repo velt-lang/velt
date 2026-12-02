@@ -318,7 +318,7 @@ impl FnCx<'_, '_> {
 
     /// `{ h; value }`; just `value` when evaluating `h` has no effect.
     fn after_effects(&mut self, h: hir::Expr, value: hir::Expr) -> hir::Expr {
-        if crate::body::places::is_place(&h) || matches!(h.kind, H::Lit(_)) {
+        if crate::ctor_reads::folds_away(self.cx, &h) || matches!(h.kind, H::Lit(_)) {
             return value;
         }
         let span = h.span;
@@ -600,7 +600,6 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> (hir::Expr, hir::Expr, TyId) {
-        let error = self.cx.ty.error;
         if t.ty == f.ty || self.cx.ty.is_bottom(f.ty) {
             let ty = t.ty;
             return (t, f, ty);
@@ -613,6 +612,7 @@ impl FnCx<'_, '_> {
         if let Some(ty) = joined {
             return (t, f, ty);
         }
+        let (t, f) = self.iterator_join(t, f);
         // Each conversion is tried on a copy: a failed one may give back a changed operand (a
         // literal no longer written as one), which then no longer converts to `exp` (#3370).
         let tt = t.ty;
@@ -625,7 +625,7 @@ impl FnCx<'_, '_> {
             Ok(t) => return (t, f, ft),
             Err(_) => t,
         };
-        if let Some(e) = exp.filter(|e| *e != error) {
+        if let Some(e) = exp.filter(|e| *e != self.cx.ty.error) {
             let t = self.coerce(t, e);
             let f = self.coerce(f, e);
             return (t, f, e);

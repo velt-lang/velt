@@ -305,7 +305,8 @@ middle of. As in Rust ("panic while panicking"), it aborts: `panicRaise` sets th
 `UNWINDING` just before it raises, `caughtPanic` clears it when the catch has the exception, and a
 `panicRaise` that finds it set prints `panic while unwinding: aborting` and calls `abort()`.
 Nothing is added to the normal path. A consequence is that a catch inside a destructor run by a
-cleanup cannot catch either (test `a_panic_during_a_cleanup_aborts`).
+cleanup cannot catch either (test `a_panic_during_a_cleanup_aborts`). So a call in a pad needs no
+unwind edge, and the inliner gives the calls in an inlined body's pads none.
 
 #### Async state machines
 

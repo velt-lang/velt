@@ -258,6 +258,7 @@ impl FnCx<'_, '_> {
         }
         // A declared generic function: no value to look at, and known here.
         if let hir::ExprKind::FnRef(d, _) = obj.kind {
+            let d = crate::any_defaults::value_target(self.cx, d);
             return self.declared_fn_member(d, prop, span);
         }
         let is_fn = matches!(

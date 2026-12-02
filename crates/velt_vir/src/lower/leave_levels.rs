@@ -1,6 +1,6 @@
 //! Where a value a `read` callback stores goes, for what it made (rt_abi_async.md §9.1). The
 //! transfer glue moves an object the reader made out of the callback and clears its `LOCAL`
-//! bit unless the frame it goes to still runs in read mode (velt_rt `velt_rt_lk_leave`). A
+//! bit unless the frame it goes to still runs in read mode (`velt_rt_lk_leave`). A
 //! callback's result goes to the code that called `read`, one callback out: by default the bit
 //! stays when the thread is still in read mode after this callback (a nested `read`'s result,
 //! the outer reader's own). A value sema transferred into a container (`Intrinsic::Transfer`)
@@ -18,9 +18,9 @@ use super::caller_aliases::binds;
 use super::frozen::place_root;
 use super::rt::Rt;
 use super::{cfunc, cint, FnLower, LkMode, Work};
-use crate::vir::{BinOp, Operand, Place, Rvalue, Ty};
+use crate::vir::{BinOp, Callee, FuncId, Local, Operand, Place, Rvalue, Terminator, Ty};
 
-/// A frame outside every read (velt_rt `velt_rt_lk_leave_to`).
+/// A frame outside every read (`velt_rt_lk_leave_to`).
 const OUTSIDE: u64 = u64::MAX;
 
 impl FnLower<'_, '_> {
@@ -44,11 +44,11 @@ impl FnLower<'_, '_> {
         }
         let was = self.temp(Ty::U64);
         let to = vec![cint(i128::from(levels), Ty::U64)];
-        self.call_rt(Rt::LkLeaveTo, to, Some(Place::local(was)));
+        self.rw_call(Rt::LkLeaveTo, to, Some(Place::local(was)));
         let v = self.share_stored(v, ty, share);
         let back = vec![Operand::Copy(Place::local(was))];
         let ignored = self.temp(Ty::U64);
-        self.call_rt(Rt::LkLeaveTo, back, Some(Place::local(ignored)));
+        self.rw_call(Rt::LkLeaveTo, back, Some(Place::local(ignored)));
         v
     }
 
@@ -194,6 +194,52 @@ impl FnLower<'_, '_> {
         Operand::Copy(Place::local(code))
     }
 
+    /// The entry of a `Work::ByMode` instance with `n` params (captures' env, params, out
+    /// pointer: the first `n` locals) returning `ret`: in read mode the call goes to `target`,
+    /// the same closure's `ReadOwn` instance at an unknown depth, which takes the same params, and
+    /// its result is this one's; otherwise this instance's body runs, the closure's
+    /// `Work::Checked` code, which finds the mode asked already. A body whose own code does not
+    /// depend on the mode (`lk_needed`: no lock-set object counted or written; its callees ask
+    /// for themselves) skips the test (`by_mode_done`), as its `Work::Checked` instance asks
+    /// nothing either.
+    pub(super) fn by_mode_entry(&mut self, target: FuncId, n: usize, ret: Ty) {
+        let start = self.cur;
+        let m = self.lk_mode();
+        let reading = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, m, cint(0, Ty::U8)));
+        let (read, plain) = (self.new_block(), self.new_block());
+        self.branch(reading, read, plain);
+        self.switch_to(read);
+        let args = (0..n as u32)
+            .map(|i| Operand::Copy(Place::local(Local(i))))
+            .collect();
+        let v = match ret {
+            Ty::Unit => {
+                self.call(Callee::Func(target), args, None, false);
+                super::unit()
+            }
+            t => {
+                let d = self.temp(t);
+                self.call(Callee::Func(target), args, Some(Place::local(d)), false);
+                Operand::Copy(Place::local(d))
+            }
+        };
+        self.terminate(Terminator::Return(v));
+        self.switch_to(plain);
+        // The call above is the test's own: what the body needs is counted from here.
+        self.lk_needed = false;
+        self.by_mode_branch = Some((start, plain));
+    }
+
+    /// After a `Work::ByMode` body (`by_mode_entry`): a body that never depends on the mode goes
+    /// straight to its plain code, without asking.
+    pub(super) fn by_mode_done(&mut self) {
+        if let Some((start, plain)) = self.by_mode_branch.take() {
+            if !self.lk_needed {
+                self.blocks[start.0 as usize].1 = Some(Terminator::Goto(plain));
+            }
+        }
+    }
+
     /// `f`, transfers moving what a `read` callback made into code outside every read (velt_rt
     /// `velt_rt_lk_leave_to(u64::MAX)`): in a nested callback (`in_caller_frame`), or the result
     /// of a `read` that a `Work::Deferred` instance calls (async_fn/sync.rs).
@@ -203,11 +249,11 @@ impl FnLower<'_, '_> {
         }
         let was = self.temp(Ty::U64);
         let to = vec![cint(i128::from(OUTSIDE), Ty::U64)];
-        self.call_rt(Rt::LkLeaveTo, to, Some(Place::local(was)));
+        self.rw_call(Rt::LkLeaveTo, to, Some(Place::local(was)));
         f(self);
         let back = vec![Operand::Copy(Place::local(was))];
         let ignored = self.temp(Ty::U64);
-        self.call_rt(Rt::LkLeaveTo, back, Some(Place::local(ignored)));
+        self.rw_call(Rt::LkLeaveTo, back, Some(Place::local(ignored)));
     }
 
     /// Are the arguments `xs` of a call whose result a `read` callback stores into the caller's

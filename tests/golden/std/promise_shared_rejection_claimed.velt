@@ -1,0 +1,28 @@
+// check: no leaks
+// Shared promises (copies by `clone`) that reject are handled when a holder waits for them as
+// they reject, or claims them in the same turn: in another task, by `catch`, or through
+// `Promise.allSettled` over copies. Nothing is reported, as in Node (#4126).
+class Boom extends Error {}
+async function rejects(): Promise<number> throws Boom { await sleep(1); throw new Boom("x"); }
+async function claimer(q: Promise<number>): Promise<void> {
+  await Promise.resolve(0);
+  await Promise.resolve(0);
+  try { await q; } catch (e) { console.log("claimed in another task"); }
+}
+async function main(): Promise<void> {
+  const p2 = rejects();
+  const c = p2.clone();
+  const all = Promise.allSettled([p2.clone(), c.clone()]);
+  const s = await all;
+  console.log("settled", s.length);
+  const p3 = rejects();
+  const q3 = p3.clone();
+  await q3.catch((e) => { console.log("catch handler"); return 0; });
+  const p4 = rejects();
+  const q4 = p4.clone();
+  const j = spawn(claimer(q4));
+  await j;
+  console.log("end");
+}
+await main();
+// timing: the promises reject after a sleep (1 ms), while their holders wait or are about to claim.

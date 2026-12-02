@@ -1,0 +1,39 @@
+// check: only with VELT_THREADS=1
+// (One worker: a later turn on another worker isn't held, so the report may come after its output, #4288.)
+// A moved promise that rejects and is never claimed, while the same turn goes on with 2000 spawned
+// tasks awaited one after the other (#4147 review): Node runs those as microtasks, so it reports
+// the rejection only once the loop is over and the turn ends; so does Velt, the loop being the
+// turn's work (sched_turn_work.velt).
+class Boom extends Error {}
+
+async function rejectsSoon(): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  console.log("throwing");
+  throw new Boom("soon");
+}
+
+async function work(): Promise<number> {
+  await Promise.resolve(0);
+  return 1;
+}
+
+async function holder(q: Promise<number>): Promise<number> {
+  // timing: it holds the promise past the rejection's turn without claiming it.
+  await sleep(200);
+  return 0;
+}
+
+async function main(): Promise<void> {
+  const p = rejectsSoon();
+  void spawn(holder(p));
+  let n = 0;
+  for (let i = 0; i < 2000; i++) {
+    n += await spawn(work());
+  }
+  console.log("loop done", n);
+  // timing: the report comes long before this.
+  await sleep(300);
+  console.log("not reached");
+}
+
+await main();

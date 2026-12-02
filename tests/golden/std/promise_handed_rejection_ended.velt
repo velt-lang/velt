@@ -1,0 +1,82 @@
+// check: only with VELT_THREADS=1
+// (One worker: a later turn on another worker isn't held, so the report may come after its output, #4288.)
+// A copy handed to a task that ended before the promise rejected: no holder elsewhere can claim it
+// any more, so `main`'s own copy is watched again and the rejection is reported at its turn, as
+// in Node, before `main` goes on after its sleep (#4133).
+class Boom extends Error {}
+
+function never(): Promise<number> {
+  return new Promise<number>((_res) => {});
+}
+
+async function rejectsSoon(): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  console.log("throwing");
+  throw new Boom("soon");
+}
+
+async function rejectsLater(): Promise<number> throws Boom {
+  await sleep(2);
+  console.log("throwing");
+  throw new Boom("later");
+}
+
+async function dropper(q: Promise<number>): Promise<void> {
+  await Promise.resolve(0);
+  console.log("dropper ends");
+}
+
+async function quickDropper(q: Promise<number>): Promise<void> {
+  console.log("dropper ends");
+}
+
+async function holder(q: Promise<number>): Promise<number> {
+  return await never();
+}
+
+async function claimer(q: Promise<number>): Promise<void> {
+  await Promise.resolve(0);
+  try {
+    await q;
+  } catch (e) {
+    console.log("claimer caught");
+  }
+}
+
+async function hops(q: Promise<number>): Promise<void> {
+  for (let i = 0; i < 4; i++) {
+    await Promise.resolve(0);
+  }
+  try {
+    await q;
+  } catch (e) {
+    console.log("hops caught");
+  }
+}
+
+async function late(q: Promise<number>): Promise<void> {
+  await sleep(5);
+  try {
+    await q;
+  } catch (e) {
+    console.log("late caught");
+  }
+}
+
+async function spin(): Promise<void> {
+  for (let i = 0; i < 2000; i++) {
+    await yieldNow();
+  }
+  console.log("spin done");
+}
+
+async function main(): Promise<void> {
+  const p = rejectsLater();
+  const a = spawn(quickDropper(p.clone()));
+  await a;
+  await sleep(200);
+  console.log("after");
+}
+
+await main();
+// timing: the sleeps order the report against the lines after them, which is what is tested.

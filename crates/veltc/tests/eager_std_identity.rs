@@ -257,6 +257,17 @@ fn every_golden_has_the_same_vir_with_std_up_front_and_on_demand() {
 const ALWAYS: &[&str] = &[
     "lang/kept_fn_generic_sink.velt",
     "lang/method_value_on_off.velt",
+    // Iterator helpers and walks through `any`, whose modules a check demands (#4034).
+    "std/map_set_iterator_helpers.velt",
+    "std/map_set_iterator_shapes.velt",
+    "std/map_set_iterator_positions.velt",
+    "std/map_set_iterator_reduce_empty.velt",
+    "std/map_set_iterator_take_negative.velt",
+    "std/map_set_iterator_drop_nan.velt",
+    "std/map_set_iterator_helper_any_first.velt",
+    "std/map_set_iterators_any.velt",
+    "std/map_set_iterators_any_left.velt",
+    "std/map_set_iterators_any_kinds.velt",
 ];
 
 #[test]
@@ -686,4 +697,40 @@ fn a_module_demanded_while_another_is_added_checks_as_up_front() {
         on_demand == up_front,
         "std on demand and up front give another VIR"
     );
+}
+
+/// std code converting an `any` to an interface (`c as Iterable<any>`): lowering wraps the value
+/// in the interface's adapter, whose methods are live with std on demand as with std up front
+/// (#4216: `Iterable adapter.[Symbol.iterator] built by lowering but not live`).
+#[test]
+fn std_code_converting_an_any_to_an_interface_runs_on_demand_and_up_front() {
+    let tmp = test_dir::TestDir::new();
+    let std = tmp.path().join("std");
+    copy_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+        &std,
+    );
+    let prelude = std.join("prelude/assert.velt");
+    let mut src = std::fs::read_to_string(&prelude).unwrap();
+    src.push_str(
+        "\n/** Test only. */\nexport function itemsOfAny(c: any): any[] {\n  return Array.from(c as Iterable<any>);\n}\n",
+    );
+    std::fs::write(&prelude, src).unwrap();
+    let main = tmp.path().join("main.velt");
+    std::fs::write(
+        &main,
+        "const s: any = new Set([1, 2, 3]);\nconst items = itemsOfAny(s);\nconsole.log(items.length, items[2]);\n",
+    )
+    .unwrap();
+    for eager in ["0", "1"] {
+        let out = velt_with_std(&std, tmp.path())
+            .env("VELT_EAGER_STD", eager)
+            .arg("run")
+            .arg(&main)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "VELT_EAGER_STD={eager}: {err}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "3 3\n", "{eager}");
+    }
 }

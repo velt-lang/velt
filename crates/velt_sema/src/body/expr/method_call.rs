@@ -227,7 +227,7 @@ impl FnCx<'_, '_> {
             self.check_args_loose(args);
             return self.error_expr(span);
         }
-        if prop.name == crate::collect::DISPOSE && !getter {
+        if prop.name == crate::collect::DISPOSE && !getter && !self.f.using_hook {
             return self.explicit_dispose(recv, args, span);
         }
         if !getter
@@ -377,11 +377,13 @@ impl FnCx<'_, '_> {
                     None => (c, slot, def),
                 };
                 let mark = self.undefined_args.len();
-                let ck = self.check_call(&c, slots, args, exp, span);
+                self.guard_async_defaults = self.async_fn(def);
+                let mut ck = self.check_call(&c, slots, args, exp, span);
                 if fill.is_none() || general {
                     self.note_left_out((def, general), args, span, mark);
                 }
                 let recv = self.receiver(recv, None, self.this_mode(def), self.is_async_fn(def));
+                let recv = self.hoist_receiver(recv, &mut ck.guard);
                 let mut all = vec![recv];
                 all.extend(ck.args);
                 self.call_throws(throws_def, &ck.type_args, ck.ret, span);
@@ -390,6 +392,7 @@ impl FnCx<'_, '_> {
                     args: all,
                 };
                 let call = self.mk(kind, ck.ret, span);
+                let call = self.guarded_call(call, ck.guard);
                 self.this_result(call, def, this_recv)
             }
             Resolved::Iface {
@@ -451,7 +454,8 @@ impl FnCx<'_, '_> {
         let stored = self.stored_arg_site(&recv, &name, args);
         let outer = std::mem::replace(&mut self.cx.fn_sites.push, stored);
         let mark = self.undefined_args.len();
-        let ck = self.check_call(&c, slots, args, exp, span);
+        self.guard_async_defaults = self.async_fn(def);
+        let mut ck = self.check_call(&c, slots, args, exp, span);
         if self.cx.fn_info(def).this.is_some() {
             self.note_left_out((def, false), args, span, mark);
         }
@@ -464,6 +468,7 @@ impl FnCx<'_, '_> {
             self.this_mode(def),
             self.is_async_fn(def),
         );
+        let recv = self.hoist_receiver(recv, &mut ck.guard);
         let mut all = vec![recv];
         all.extend(ck.args);
         if let Some(h) = self.sync_call(def, &mut all, ck.ret, span) {
@@ -475,6 +480,7 @@ impl FnCx<'_, '_> {
             args: all,
         };
         let call = self.mk(kind, ck.ret, span);
+        let call = self.guarded_call(call, ck.guard);
         self.this_result(call, def, this_recv)
     }
 
@@ -518,6 +524,11 @@ impl FnCx<'_, '_> {
         args: &[ast::Expr],
         span: Span,
     ) -> hir::Expr {
+        // `it.map(f)` and the other iterator helpers (`iter_helpers.rs`).
+        let recv = match self.iterator_helper_call(recv, prop, args, span) {
+            Ok(call) => return call,
+            Err(recv) => recv,
+        };
         if let Some((_, fty)) = self.field_of(recv.ty, &prop.name) {
             if fty == self.cx.ty.error {
                 // The field's own error was reported where it was declared.

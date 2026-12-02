@@ -62,6 +62,16 @@ export const imports: Imports = {
     default: "./lang/hooks/reactor_none.velt",
   },
   /**
+   * A thread's sleep on a word of memory, and its wake, for a `Mutex`'s slow path
+   * (std/lang/hooks/mutex_slow.velt), which native programs alone reach.
+   */
+  "#word-wait": {
+    darwin: "./lang/hooks/word_wait_darwin.velt",
+    linux: "./lang/hooks/word_wait_linux.velt",
+    win32: "./lang/hooks/word_wait_win32.velt",
+    default: "./lang/hooks/word_wait_none.velt",
+  },
+  /**
    * The two OS calls the executor in Velt's core makes whatever its reactor (std/lang/hooks/
    * sched_mem.velt, sched_io_wait.velt): `sched_yield` and `clock_gettime`, or on Windows
    * `SwitchToThread` and the performance counter.
@@ -139,6 +149,28 @@ export const imports: Imports = {
     win32: "./lang/hooks/thread_win32.velt",
     native: "./lang/hooks/thread_posix.velt",
     default: "./lang/hooks/thread_none.velt",
+  },
+  /**
+   * A C function called when a thread ends (std/lang/hooks/rw_end.velt: a thread's `RwLock`
+   * record goes back): a `pthread_key_create` key's destructor on macOS and Linux, an `FlsAlloc`
+   * callback on Windows; elsewhere none.
+   */
+  "#thread-end": {
+    darwin: "./lang/hooks/thread_end_darwin.velt",
+    linux: "./lang/hooks/thread_end_linux.velt",
+    win32: "./lang/hooks/thread_end_win32.velt",
+    default: "./lang/hooks/thread_end_none.velt",
+  },
+  /**
+   * The C function a thread's end calls to give its `RwLock` record back (rw_end.velt, an
+   * `@export`), on the targets with `#thread-end`'s call; elsewhere, WebAssembly included, no
+   * call and no export (rw_end_none.velt).
+   */
+  "#rw-end": {
+    darwin: "./lang/hooks/rw_end.velt",
+    linux: "./lang/hooks/rw_end.velt",
+    win32: "./lang/hooks/rw_end.velt",
+    default: "./lang/hooks/rw_end_none.velt",
   },
   /**
    * What starting a child differs in between macOS and Linux (std/process/child/spawn_posix.velt,
@@ -451,14 +483,15 @@ export const imports: Imports = {
   },
   /**
    * The environment's variables: the C library's on macOS and Linux (each with its own way to
-   * `environ`), Win32's on Windows, the WebAssembly runtime's there. Nothing in them throws: the
-   * executor reads variables.
+   * `environ`), Win32's on Windows, wasi-libc's under WASI, the glue's `velt:env` table under a
+   * JS host. Nothing in them throws: the executor reads variables.
    */
   "#env-sys": {
     darwin: "./process/env_darwin.velt",
     linux: "./process/env_linux.velt",
     win32: "./process/env_win32.velt",
-    default: "./process/env_wasm.velt",
+    wasi: "./process/env_wasi.velt",
+    default: "./process/env_js.velt",
   },
   /**
    * The command-line arguments as the OS keeps them, and where std keeps them once read
@@ -478,7 +511,8 @@ export const imports: Imports = {
   "#cwd-sys": {
     win32: "./process/cwd_win32.velt",
     native: "./process/cwd_posix.velt",
-    default: "./process/cwd_wasm.velt",
+    wasi: "./process/cwd_wasi.velt",
+    default: "./process/cwd_js.velt",
   },
   /**
    * Whether `console.log`'s line breaking keeps its layout between values: not with the debug

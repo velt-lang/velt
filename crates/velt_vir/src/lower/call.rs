@@ -21,6 +21,7 @@ impl FnLower<'_, '_> {
         ty: TyId,
     ) -> Operand {
         let transfer = std::mem::take(&mut self.transfer_call);
+        self.note_call_use(callee, args);
         match callee {
             hir::Callee::Intrinsic(i) => self.intrinsic(*i, args, ty),
             hir::Callee::Def(def, targs) => match self.cx.hir.def(*def) {
@@ -221,7 +222,7 @@ impl FnLower<'_, '_> {
             let (symbol, ret) = (x.symbol.clone(), x.ret);
             return self.sched_extern(&symbol, args, ret);
         }
-        if let Some(v) = self.strbuf_push_literal(&x.symbol, args) {
+        if let Some(v) = self.strbuf_extern(&x.symbol, args) {
             return v;
         }
         let foreign = x
