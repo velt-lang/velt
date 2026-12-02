@@ -127,6 +127,54 @@ function pickSpin(c         ) {
   return grow;
 }
 
+// A value function returned beside a named one giving nothing: their union, as TypeScript's.
+function selS(c         ) {
+  if (c) {
+    return growSync;
+  }
+  return note;
+}
+
+function selS2(c         ) {
+  if (c) {
+    return note;
+  }
+  return growSync;
+}
+
+function selA(c         ) {
+  if (c) {
+    return noteTask;
+  }
+  return grow;
+}
+
+function selV(c         ) {
+  if (c) {
+    return (s        ) => s + "v";
+  }
+  return note;
+}
+
+function selV2(c         ) {
+  if (c) {
+    return (s        ) => {
+      lines.push(s);
+    };
+  }
+  return growSync;
+}
+
+// An arrow after a function that gives otherwise: joined, the value dropped.
+function selW(c         ) {
+  if (c) {
+    return growSync;
+  }
+  return (s        ) => {
+    lines.push(s);
+  };
+}
+
 function pickSync(c         ) {
   if (c) {
     return stopSync;
@@ -398,6 +446,27 @@ async function tasks()                {
   const n2 = await loadNamed2("m");
   const loadNamed3 = c ? grow : noteTask;
   console.log(n1, typeof n1, n2, typeof n2, await loadNamed3("k"));
+  const r1 = selS(true)("a");
+  const r2 = selS2(false)("b");
+  const r3 = await selA(false)("c");
+  const r4 = selV(true)("d");
+  const r5 = selV2(false)("e");
+  console.log(r1, r2, r3, r4, r5);
+  selW(true)("w1");
+  selW(false)("w2");
+  // An arrow, then a named function, in `?:`: a promise of an optional value.
+  const fa = c ? async (s        ) => s + "v" : noteTask;
+  const ra = await fa("f");
+  const fb = !c ? async (s        ) => { lines.push(s); } : grow;
+  const rb = await fb("g");
+  const fc = c ? (s        ) => Promise.resolve(s + "p") : noteTask;
+  const rc = await fc("h");
+  console.log(ra, rb, rc);
+  // The other order: the value is dropped.
+  const fd = !c ? noteTask : async (s        ) => s + "v";
+  await fd("i");
+  const fe = c ? grow : async (s        ) => { lines.push(s); };
+  await fe("j");
   await mixedTask(true, numbers);
   await mixedTask(false, numbers);
   console.log(lines.slice(-5).join(","), numbers);

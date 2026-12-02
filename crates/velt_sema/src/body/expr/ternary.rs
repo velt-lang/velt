@@ -22,8 +22,8 @@ impl FnCx<'_, '_> {
         let (when_true, when_false) = self.narrowing(cond);
         let c = self.cond(cond);
         let exp = exp.or_else(|| self.nothings_conditional_ty(then, els));
-        if exp.is_none() {
-            self.mark_void_branches(&[then, els]);
+        if exp.is_none() && !self.main_joins {
+            self.mark_void_branches(cond, then, els, span);
         }
         let outer = exp;
         let branch = |s: &mut Self,

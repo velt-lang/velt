@@ -58,17 +58,42 @@ impl FnCx<'_, '_> {
     /// other as the values themselves, at one position of array literals (`[["a", f], ["b", g]]`)
     /// and under one name of object literals. Whether one of them never ends.
     pub(super) fn mark_void_siblings(&mut self, es: &[&ast::Expr]) -> bool {
-        self.mark_join(es, false)
+        self.mark_join(es, Join::Values)
     }
 
-    /// [`Self::mark_void_siblings`] of the branches of a `?:`: two named functions giving
-    /// promises, one of nothing, join as a promise of an optional value (`ternary.rs`), so they
-    /// are not marked.
-    pub(super) fn mark_void_branches(&mut self, es: &[&ast::Expr]) {
-        self.mark_join(es, true);
+    /// [`Self::mark_void_siblings`] of the branches of a `?:`. One with a member that is no
+    /// arrow (a named function) is joined as before (`main_ok`: the `?:` checks without marks,
+    /// TypeScript's union widened to a promise of an optional value, say); only one that doesn't
+    /// check that way is marked.
+    pub(super) fn mark_void_branches(
+        &mut self,
+        cond: &ast::Expr,
+        then: &ast::Expr,
+        els: &ast::Expr,
+        span: Span,
+    ) {
+        self.mark_join(&[then, els], Join::Branches(cond, then, els, span));
     }
 
-    fn mark_join(&mut self, es: &[&ast::Expr], branches: bool) -> bool {
+    /// Does the `?:` check without marks ([`Self::mark_void_branches`])?
+    fn main_ternary_ok(
+        &mut self,
+        cond: &ast::Expr,
+        then: &ast::Expr,
+        els: &ast::Expr,
+        span: Span,
+    ) -> bool {
+        let outer = std::mem::replace(&mut self.main_joins, true);
+        let ok = self
+            .trial_with(|lw| lw.ternary(cond, then, els, None, span).ty)
+            .is_some();
+        self.main_joins = outer;
+        ok
+    }
+
+    /// Marks `es` as [`Self::mark_void_siblings`] does, `join` saying where they are joined.
+    /// Whether they are joined as before (one never ends, or `join` keeps them).
+    fn mark_join(&mut self, es: &[&ast::Expr], join: Join<'_>) -> bool {
         let mut vs = vec![];
         es.iter().for_each(|e| arms(e, &mut vs));
         if vs.len() < 2 {
@@ -150,13 +175,22 @@ impl FnCx<'_, '_> {
             nothing(&gives, Gives::Nothing),
             nothing(&gives, Gives::PromiseOfNothing),
         );
-        // Named functions giving promises in a `?:` join as a promise of an optional value.
-        let marks = plain != promised
-            && !(branches
-                && !plain
-                && vs.iter().all(|e| is_name(e))
-                && (gives.iter())
-                    .all(|(_, g)| matches!(g, Gives::PromiseOfNothing | Gives::PromiseValue)));
+        let marks = plain != promised;
+        // Beside a function that is no arrow, the members are joined as before where that checks.
+        if marks && gives.iter().any(|(e, _)| !is_arrow(e)) {
+            let kept = match join {
+                Join::Values => false,
+                Join::Branches(cond, then, els, span) => {
+                    self.main_ternary_ok(cond, then, els, span)
+                }
+                // Their union, where that checks: each returned arrow is checked against the
+                // returns before it, as a `?:`'s second branch is against the first.
+                Join::Returns => returns_as_before(&vs, &gives),
+            };
+            if kept {
+                return true;
+            }
+        }
         self.never_ends_first(&gives, marks);
         let never = nothing(&gives, Gives::Never);
         if !marks {
@@ -510,7 +544,7 @@ impl FnCx<'_, '_> {
         if self.f.ret.is_none() {
             let mut values = vec![];
             returned_values(b, &mut values);
-            self.f.returns_never_fn = self.mark_void_siblings(&values);
+            self.f.returns_kept = self.mark_join(&values, Join::Returns);
         }
         self.stmts_into(&b.stmts, out);
     }
@@ -601,6 +635,37 @@ enum Gives {
     Never,
     /// No function.
     Other,
+}
+
+/// Where functions are joined ([`FnCx::mark_join`]).
+enum Join<'e> {
+    /// Values side by side: array elements, properties, arguments for one type parameter.
+    Values,
+    /// The branches of the `?:` `cond ? then : els` at `span`.
+    Branches(&'e ast::Expr, &'e ast::Expr, &'e ast::Expr, Span),
+    /// The values a function returns.
+    Returns,
+}
+
+/// Do the returned functions `vs` (in order), told by `gives`, check as before: each arrow gives
+/// what every function returned before it gives (it is checked against them; one that never
+/// ends goes with any)?
+fn returns_as_before(vs: &[&ast::Expr], gives: &[(&ast::Expr, Gives)]) -> bool {
+    let value = |g: &Gives| matches!(g, Gives::Value | Gives::AsyncValue | Gives::PromiseValue);
+    let mut seen: Vec<bool> = vec![];
+    for e in vs {
+        let Some((_, g)) = gives.iter().find(|(x, _)| x.span == e.span) else {
+            continue;
+        };
+        if is_arrow(e) && *g == Gives::Never {
+            continue;
+        }
+        if is_arrow(e) && seen.iter().any(|v| *v != value(g)) {
+            return false;
+        }
+        seen.push(value(g));
+    }
+    true
 }
 
 /// May a statement of `stmts` not complete (a call of a function giving `never`, a `throw`, a

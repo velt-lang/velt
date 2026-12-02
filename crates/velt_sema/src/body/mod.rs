@@ -506,6 +506,8 @@ pub(crate) struct FnCx<'a, 'm> {
     pub void_arrows: rustc_hash::FxHashSet<Span>,
     /// Arrows of such joins that never end, and the function type they are checked as.
     pub never_hints: rustc_hash::FxHashMap<Span, TyId>,
+    /// A `?:` is checked without marks, as it was before them (`void_join::main_ternary_ok`).
+    pub main_joins: bool,
     /// One of them is being converted: a promise of a value is one of `void`.
     pub dropping_result: bool,
     /// The member of a recursive closure group whose arrow is about to be checked: group,
@@ -619,6 +621,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             dropped_results: Default::default(),
             void_arrows: Default::default(),
             never_hints: Default::default(),
+            main_joins: false,
             dropping_result: false,
             pending_member: None,
             adapting: false,
