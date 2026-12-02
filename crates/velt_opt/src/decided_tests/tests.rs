@@ -33,6 +33,10 @@ enum With {
     BigJoin,
     /// The join tests another field.
     OtherField,
+    /// The join switches on another field.
+    SwitchOnOtherField,
+    /// The join's branch reads another `Bool` than the comparison's, which is read once later.
+    OtherCondition,
 }
 
 /// `switch (*p).0 [0 => a, 1 => b], default d` where each sets `r` and jumps to
@@ -105,12 +109,12 @@ fn program(with: With) -> (Program, [BlockId; 5]) {
         _ => {}
     }
     fb.assign(join, t, bin(BinOp::Add, copy_local(t), copy_local(r)));
-    let tested = if with == With::OtherField {
+    let tested = if matches!(with, With::OtherField | With::SwitchOnOtherField) {
         tag(1)
     } else {
         tag(0)
     };
-    if with == With::SwitchJoin {
+    if matches!(with, With::SwitchJoin | With::SwitchOnOtherField) {
         fb.term(
             join,
             Terminator::Switch {
@@ -126,11 +130,24 @@ fn program(with: With) -> (Program, [BlockId; 5]) {
             BinOp::Eq
         };
         fb.assign(join, c, bin(op, copy_place(tested), int(1, Ty::U32)));
-        fb.branch(join, c, yes, no);
+        // Another `Bool`, set in the entry: the comparison then decides nothing.
+        let cond = if with == With::OtherCondition {
+            let d = fb.local(Ty::Bool);
+            let p0 = copy_place(tag(0));
+            fb.push(
+                entry,
+                Stmt::Assign(Place::local(d), bin(BinOp::Eq, p0, int(0, Ty::U32))),
+            );
+            d
+        } else {
+            c
+        };
+        fb.branch(join, cond, yes, no);
     }
     let sum = bin(BinOp::Add, copy_local(t), int(100, Ty::I64));
     fb.assign(yes, x, sum);
-    if with == With::ResultReadAgain {
+    // With `OtherCondition`, the comparison's result is read once too, but not by the branch.
+    if matches!(with, With::ResultReadAgain | With::OtherCondition) {
         let read = Rvalue::Cast(copy_local(c), Ty::I64);
         fb.assign(yes, x, read);
     }
@@ -188,6 +205,8 @@ fn a_case_or_join_that_may_change_the_tag_is_left() {
         With::ResultReadAgain,
         With::BigJoin,
         With::OtherField,
+        With::SwitchOnOtherField,
+        With::OtherCondition,
     ] {
         // The case of 0 (`ca`) is the one each changes; the case of 1 may still go on.
         let (mut p, [ca, ..]) = program(with);
