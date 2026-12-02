@@ -626,6 +626,7 @@ fn effect_of(i: Intrinsic) -> Option<String> {
         | I::StrLoadPartialU8x16
         | I::Panic
         | I::ArrayWithCapacity
+        | I::ArrayZeroed
         | I::ArrayLen
         | I::ArrayPush
         | I::ArrayPop

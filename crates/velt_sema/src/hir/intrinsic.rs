@@ -38,6 +38,10 @@ pub enum Intrinsic {
     // M2: std calls declared in std/lang/intrinsics (`velt_sema::intrinsic_decls`), some public.
     /// `(cap: usize) -> T[]`
     ArrayWithCapacity,
+    /// std only: `arrayZeroed<T>(n: usize) -> T[]`, `T` a number type: an array of `n` zero
+    /// elements (length and capacity `n`), its buffer zeroed by the allocator where it can be
+    /// (#2196 track K). Additive.
+    ArrayZeroed,
     /// `xs.length` (user-visible) `-> usize`
     ArrayLen,
     /// `xs.push(x)` (user-visible), `x` Owned
