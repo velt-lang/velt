@@ -15,6 +15,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 LIST=${4:-$HERE/opt_vir_ab.list}
 W=$(mktemp -d)
+trap 'rm -rf "$W"' EXIT
 case $(uname) in Darwin) TIME=(-l) ;; *) TIME=(-v) ;; esac
 instr() { awk '/instructions retired/ {print $1} /Instructions/ {print $NF}' "$1" | head -1; }
 sb=0 sh=0 n=0 d=0
