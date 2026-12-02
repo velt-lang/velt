@@ -3,6 +3,7 @@
 //! (`Budget::brought`, #4336).
 
 use super::*;
+use velt_vir::vir::{BlockId, Local};
 
 /// Internal `name(x)` running a loop whose body calls each of `callees` twice.
 fn looping_named(name: &str, callees: &[FuncId]) -> Function {
@@ -121,4 +122,54 @@ fn a_caller_inherits_what_came_into_its_callee_s_loops() {
         .push(caller_named("top", &[inner], 1, Linkage::Export));
     assert_eq!(calls_per_round(&mut p, top, leaf), [2, 2]);
     assert_eq!(calls_to(&p.funcs[top.0 as usize], inner), 0, "called once");
+}
+
+/// `brought_into_a_loop` with a looping `leaf`, whose call in `outer` passes `arg` (made in
+/// `outer`'s block by `make`, from `outer`'s param).
+fn brought_with(
+    make: impl FnOnce(&mut FuncBuilder, BlockId, Local) -> Operand,
+) -> (Program, FuncId, FuncId) {
+    let mut pb = ProgramBuilder::new();
+    let leaf = pb.add(looping_adder("leaf", NESTED_LOOP_COST as usize + 50));
+    let mut fb = FuncBuilder::new("outer", &[Ty::I64], Ty::I64, Linkage::Internal);
+    let acc = fb.param(0);
+    let b = fb.block();
+    let arg = make(&mut fb, b, acc);
+    let b = fb.call(b, Callee::Func(leaf), vec![arg], Some(acc));
+    fb.ret(b, copy_local(acc));
+    let outer = pb.add(fb.finish());
+    pb.add(caller_named("other", &[leaf], 1, Linkage::Export));
+    let looping = pb.add(looping_caller(&[outer]));
+    (pb.finish(), leaf, looping)
+}
+
+#[test]
+fn a_brought_call_passing_a_constant_takes_the_loop_limit_in_later_rounds() {
+    // `outer` passes `leaf` a constant (`mapWide`'s `upper`): inlined into the loop, `leaf`
+    // folds its tests of it, so round two takes the brought calls at the loop limit.
+    let (mut p, leaf, looping) = brought_with(|_, _, _| int(7, Ty::I64));
+    assert_eq!(calls_per_round(&mut p, looping, leaf), [2, 0]);
+}
+
+#[test]
+fn a_brought_call_passing_a_local_holding_a_constant_takes_the_loop_limit_in_later_rounds() {
+    // The same through a local every assignment of which is a constant.
+    let (mut p, leaf, looping) = brought_with(|fb, b, _| {
+        let k = fb.local(Ty::I64);
+        fb.assign(b, k, Rvalue::Use(int(7, Ty::I64)));
+        copy_local(k)
+    });
+    assert_eq!(calls_per_round(&mut p, looping, leaf), [2, 0]);
+}
+
+#[test]
+fn a_brought_call_passing_a_local_that_starts_as_a_constant_keeps_the_nested_limit() {
+    // `k = 0; k = k + x`: a value the loop computes, not a constant.
+    let (mut p, leaf, looping) = brought_with(|fb, b, acc| {
+        let k = fb.local(Ty::I64);
+        fb.assign(b, k, Rvalue::Use(int(0, Ty::I64)));
+        fb.assign(b, k, bin(BinOp::Add, copy_local(k), copy_local(acc)));
+        copy_local(k)
+    });
+    assert_eq!(calls_per_round(&mut p, looping, leaf), [2, 2]);
 }
