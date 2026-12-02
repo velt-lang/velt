@@ -352,6 +352,7 @@ fn walk_set(cx: &mut Ctx) {
             bigint_root(cx);
             assumed_live(cx);
             open(cx);
+            super::hook_stubs::check_loaded_declared(cx);
             if cx.lazy.live.todo.is_empty() {
                 break;
             }
