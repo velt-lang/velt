@@ -194,6 +194,7 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
 }
 
 /// A program that keeps printing a string `trim` made, tagged `v1`.
+#[cfg(not(windows))]
 const WATCHED: &str = r#"function main() {
   const s = "  x" + (process.argv.length > 99 ? "!" : "") + "  ";
   setInterval(() => {
@@ -203,10 +204,13 @@ const WATCHED: &str = r#"function main() {
 "#;
 
 /// What makes `trim` keep the leading blanks, in std/lang/string/trim.velt.
+#[cfg(not(windows))]
 const TRIM_BODY: &str = "return velt_rt_str_byte_slice(s, start as u64, trailing(s, start, n)";
+#[cfg(not(windows))]
 const TRIM_EDITED: &str = "return velt_rt_str_byte_slice(s, 0, trailing(s, start, n)";
 
 /// `velt build main.velt` in `dir`, storing the hook objects it misses (std from `std`).
+#[cfg(not(windows))]
 fn fill(dir: &Path, std: &Path) {
     runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
