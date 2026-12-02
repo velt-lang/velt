@@ -8,14 +8,38 @@ use velt_vir::vir::Function;
 use crate::map_probe::region::{predecessors, Dominators};
 use crate::visit::successors;
 
+#[cfg(test)]
+thread_local! {
+    /// The work `depths` did on this thread (see [`charge`]), which tests read to check that it
+    /// grows linearly: a count, unlike a time, doesn't depend on how busy the machine is.
+    pub(super) static WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts `n` steps of work: a block taken from the worklist, a step up the union-find, or a
+/// per-block array made (its length).
+#[inline]
+fn charge(n: usize) {
+    #[cfg(test)]
+    WORK.with(|w| w.set(w.get() + n as u64));
+    let _ = n;
+}
+
+/// `vec![v; n]` for an array with an entry per block, counted.
+fn per_block<T: Clone>(n: usize, v: T) -> Vec<T> {
+    charge(n);
+    vec![v; n]
+}
+
 /// Per block, the number of loops it is in; `None` when the control flow is irreducible (a loop
 /// entered elsewhere than at its header).
 pub(super) fn depths(func: &Function) -> Option<Vec<u32>> {
     let n = func.blocks.len();
+    // The predecessors and the dominator tree: one array each.
+    charge(2 * n);
     let preds = predecessors(func);
     let doms = Dominators::new(func, &preds);
     let reachable = |b: usize| doms.dominates(b, b);
-    let mut latches: Vec<Vec<usize>> = vec![vec![]; n];
+    let mut latches: Vec<Vec<usize>> = per_block(n, vec![]);
     for u in (0..n).filter(|&u| reachable(u)) {
         for v in successors(&func.blocks[u].term) {
             let v = v.0 as usize;
@@ -31,12 +55,16 @@ pub(super) fn depths(func: &Function) -> Option<Vec<u32>> {
     // Inner loops first: a loop's header dominates the headers of the loops inside it.
     headers.sort_unstable_by_key(|&h| std::cmp::Reverse(doms.rank(h)));
     // Per block, the innermost loop's header (a header's own entry is its parent loop's).
-    let mut inner: Vec<Option<usize>> = vec![None; n];
-    let mut rep: Vec<usize> = (0..n).collect();
-    let mut seen = vec![usize::MAX; n];
+    let mut inner: Vec<Option<usize>> = per_block(n, None);
+    let mut rep: Vec<usize> = per_block(n, 0);
+    for (b, r) in rep.iter_mut().enumerate() {
+        *r = b;
+    }
+    let mut seen = per_block(n, usize::MAX);
     for &h in &headers {
         let mut work = latches[h].clone();
         while let Some(b) = work.pop() {
+            charge(1);
             let b = find(&mut rep, b);
             if b == h || seen[b] == h {
                 continue;
@@ -49,7 +77,7 @@ pub(super) fn depths(func: &Function) -> Option<Vec<u32>> {
         }
     }
     // Outer loops first, so that a header's parent has its depth.
-    let mut depth = vec![0u32; n];
+    let mut depth = per_block(n, 0u32);
     for &h in headers.iter().rev() {
         depth[h] = 1 + inner[h].map_or(0, |p| depth[p]);
     }
@@ -65,9 +93,11 @@ pub(super) fn depths(func: &Function) -> Option<Vec<u32>> {
 fn find(rep: &mut [usize], mut b: usize) -> usize {
     let mut root = b;
     while rep[root] != root {
+        charge(1);
         root = rep[root];
     }
     while rep[b] != root {
+        charge(1);
         let next = rep[b];
         rep[b] = root;
         b = next;

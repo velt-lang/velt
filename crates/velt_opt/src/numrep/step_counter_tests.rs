@@ -482,28 +482,23 @@ fn many_loops(loops: usize) -> Program {
     pb.finish()
 }
 
-/// The least of three runs of the pass on [`many_loops`].
-fn time_of(loops: usize) -> std::time::Duration {
-    let p = many_loops(loops);
-    (0..3)
-        .map(|_| {
-            let mut q = p.clone();
-            let start = std::time::Instant::now();
-            assert!(run(&mut q.funcs[0]));
-            start.elapsed()
-        })
-        .min()
-        .unwrap()
+/// The work the loop depths took in a run of the pass on [`many_loops`] (counted, not timed:
+/// `loop_depth::WORK` is this thread's).
+fn work_of(loops: usize) -> u64 {
+    let mut p = many_loops(loops);
+    super::super::loop_depth::WORK.with(|w| w.set(0));
+    assert!(run(&mut p.funcs[0]));
+    super::super::loop_depth::WORK.with(|w| w.get())
 }
 
-/// Four times the loops take less than eight times as long: the search is near linear in them
-/// (with every loop's body built as a set it was loops × blocks, sixteen times as long).
+/// Four times the loops take less than five times the work: the loop depths are near linear in
+/// the blocks (with every loop's body built as a set they were loops × blocks, sixteen times).
 #[test]
-fn many_loops_take_near_linear_time() {
-    let (small, large) = (time_of(2_000), time_of(8_000));
-    let bound = small * 8 + std::time::Duration::from_millis(5);
+fn many_loops_take_near_linear_work() {
+    let (small, large) = (work_of(2_000), work_of(8_000));
+    assert!(small > 0);
     assert!(
-        large < bound,
-        "{small:?} for 2,000 loops, {large:?} for 8,000"
+        large < small * 5,
+        "{small} steps for 2,000 loops, {large} for 8,000"
     );
 }
