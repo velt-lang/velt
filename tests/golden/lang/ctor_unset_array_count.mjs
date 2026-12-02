@@ -3,28 +3,17 @@
 let held = [];
 function keep(x) {
   held.push(x.a);
-}
-function copy(x) {
-  return x.a;
+  x.a = [5];
 }
 function dyn(x) {}
 class H {
   a;
   constructor() {
     keep(this);
-    for (let i = 0; i < 100; i++) {
-      dyn(copy(this));
-    }
+    this.a = [9];
   }
 }
-const hs = [];
 for (let i = 0; i < 3; i++) {
-  const h = new H();
-  dyn(h);
-  hs.push(h);
+  dyn(new H());
 }
-for (const h of hs) {
-  h.a = [1, 2];
-}
-held = held.slice(1);
-console.log(held.length, held[0], hs[2].a);
+console.log(held.length, held[0]);

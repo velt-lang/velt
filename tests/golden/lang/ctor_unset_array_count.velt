@@ -1,32 +1,21 @@
 // check: no leaks
 // The immortal `undefined` box of unset array fields (#4320) outlives every reference to it: the
-// fields are replaced outside their constructors, many copies are dropped, and some are kept until
-// the program exits, when the box is freed once.
+// fields are replaced while the constructors run (dropping a reference the field never counted),
+// copies are kept in a module variable and dropped at exit, and the box is freed once, last.
 let held: number[][] = [];
 function keep(x: H): void {
   held.push(x.a);
-}
-function copy(x: H): number[] {
-  return x.a;
+  x.a = [5];
 }
 function dyn(x: any): void {}
 class H {
   a: number[];
   constructor() {
     keep(this);
-    for (let i = 0; i < 100; i++) {
-      dyn(copy(this));
-    }
+    this.a = [9];
   }
 }
-const hs: H[] = [];
 for (let i = 0; i < 3; i++) {
-  const h = new H();
-  dyn(h);
-  hs.push(h);
+  dyn(new H());
 }
-for (const h of hs) {
-  h.a = [1, 2];
-}
-held = held.slice(1);
-console.log(held.length, held[0], hs[2].a);
+console.log(held.length, held[0]);
