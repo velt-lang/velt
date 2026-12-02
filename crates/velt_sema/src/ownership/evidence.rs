@@ -431,10 +431,12 @@ impl VisitMut for Collector<'_, '_> {
                 }
                 for (i, a) in args.iter().enumerate().take(64) {
                     if bits & (1 << i) != 0 && !self.cx.is_copy(a.ty) {
+                        // Also what a call's result holds (`bump(s.m.get(k)!)` changes `s`).
+                        let r = super::derived::roots(self.cx, a).locals;
                         if !std {
-                            self.ev.deep.extend(place_root(a));
+                            self.ev.deep.extend(r.iter().copied());
                         }
-                        self.ev.modified.extend(place_root(a));
+                        self.ev.modified.extend(r);
                     }
                     // Std's containers change their own slots, never what they hold.
                     if let (E::Local(l, UseMode::BorrowMut), false) = (&a.kind, std) {
