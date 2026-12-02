@@ -114,11 +114,10 @@ pub(crate) fn shown_path(file: &Path, dir: &Path, relative: bool) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn keys_are_found_once_per_load() {
         let tmp = tempfile::tempdir().unwrap();
