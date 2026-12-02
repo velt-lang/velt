@@ -71,12 +71,9 @@ impl FnCx<'_, '_> {
         void: bool,
         span: Span,
     ) -> hir::Expr {
-        let (mut stmts, mut ty) = (vec![], self.cx.ty.unit);
+        let mut stmts = vec![];
         for e in items {
             let h = self.dropped(e, void);
-            if h.ty == self.cx.ty.never {
-                ty = h.ty;
-            }
             Self::push(&mut stmts, S::Expr(h), e.span);
         }
         let block = hir::Block {
@@ -84,7 +81,7 @@ impl FnCx<'_, '_> {
             value: None,
             span,
         };
-        self.mk(H::Block(block), ty, span)
+        self.mk(H::Block(block), self.cx.ty.unit, span)
     }
 
     /// `a, b, …`: the operands but the last are dropped, in order; the value is the last one's.

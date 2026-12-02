@@ -32,6 +32,17 @@ class Counter {
   }
 }
 
+// Types stated by the last operand: fields and parameters with no annotation.
+class Inferred {
+  n = (note("ifield"), 7);
+  s = (note("sfield"), "str");
+  m = (note("mfield"), [1, 2]);
+}
+
+function defaults(y = (note("idefault"), 3), z = (0, "z")) {
+  return y + z.length;
+}
+
 let current               = null;
 
 function load(i        )               {
@@ -135,6 +146,26 @@ function main()       {
   if ((p = load(1), p) && p.y === 2) {
     console.log("narrowed", p.x);
   }
+  // The last operand is checked after the others: what they assign narrows it.
+  let u                  = 1;
+  if ((u = "str", typeof u === "string")) {
+    console.log(u.toUpperCase());
+  }
+  let w                = null;
+  console.log((w = "abc", w.length));
+  const inf = new Inferred();
+  console.log(inf.n + 1, inf.s.toUpperCase(), inf.m.length, defaults(), defaults(1, "zz"));
+  // Declarations in a function inside an operand.
+  const r = (note("decl"), (() => {
+    class K {
+      v = 5;
+    }
+    function inner()         {
+      return new K().v;
+    }
+    return inner();
+  })());
+  console.log(r);
 
   // Values that own something, as a value, a receiver, an argument and an operand.
   const xs = [1, 2, 3];
