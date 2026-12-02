@@ -24,7 +24,7 @@ import { Set } from "velt/collections/set";
 import { Proxy } from "velt/lang/proxy";
 import { equalAny } from "velt/lang/equal/generated";
 import { PROXY_TARGET } from "velt/lang/hooks/keys";
-import { anyReflectInfo, toAny } from "velt/lang/intrinsics";
+import { anyReflectInfo } from "velt/lang/intrinsics";
 import { ArrayBuffer } from "velt/lang/typed_array/core";
 import { BufferView } from "velt/lang/typed_array/buffer_view";
 
@@ -44,14 +44,19 @@ export function deepEqProxy(a: any, b: any, deep: bool): bool {
   if (a instanceof Proxy != b instanceof Proxy && slotted(a)) {
     return false;
   }
-  // As Node: the same number of own enumerable keys, and each of `a`'s an own key of `b`
-  // (`Object.hasOwn`, through `b`'s `getOwnPropertyDescriptor` trap when it is a proxy).
+  // As Node: the same own enumerable keys, each value equal. `b`'s keys go into a `Map` once
+  // (the prelude's, no module to load), not `Object.hasOwn` per key: that would throw what a
+  // `getOwnPropertyDescriptor` trap throws, an error the generated `equalByContent` can't declare.
   const ka = Object.keys(a);
-  if (ka.length != Object.keys(b).length) {
+  const kb = new Map<string, bool>();
+  for (const k of Object.keys(b)) {
+    kb.set(k, true);
+  }
+  if (ka.length != kb.size) {
     return false;
   }
   for (const k of ka) {
-    if (!Object.hasOwn(toAny(b), k) || !same(a[k], b[k], deep)) {
+    if (!kb.has(k) || !same(a[k], b[k], deep)) {
       return false;
     }
   }
