@@ -1,8 +1,8 @@
 //! How the loader names files: their identity for deduplication ([`file_key`]), how messages
 //! show them, and which canonical module paths are std's.
 
+use foldhash::{HashMap, HashSet};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 

@@ -3,8 +3,8 @@
 //! load `util.velt` on Windows or macOS (whose file systems ignore case) when it would fail on
 //! Linux. Names come from directory listings, read once per directory for the whole load.
 
+use foldhash::HashMap;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 /// How a path's names compare with the files on disk.
