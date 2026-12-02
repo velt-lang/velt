@@ -161,6 +161,16 @@ async function main(): Promise<void> {
     const rs = await Promise.all([fieldRace("frace", false), bad()]);
     return rs[0] + rs[1];
   });
+  // #4247: rejected, the field's clone awaited when the panic drops it; quiet, as the `await`
+  // handled it.
+  await attempt("all in a field, rejected", async () => {
+    const rs = await Promise.all([fieldAll("rall", true), bad()]);
+    return rs[0] + rs[1];
+  });
+  await attempt("race in a field, rejected", async () => {
+    const rs = await Promise.all([fieldRace("rrace", true), bad()]);
+    return rs[0] + rs[1];
+  });
   console.log("awaited", await catchPanic(() => all("w", false)), await catchPanic(() => any("v", true)));
 }
 

@@ -298,6 +298,9 @@ pub(crate) struct Ctx<'m> {
     pub fn_defs: Vec<DefId>,
     /// Named functions used as values (`FnRef`) with type arguments, checked after ownership.
     pub fn_values: Vec<(DefId, Vec<TyId>, Span)>,
+    /// The entry each function with defaults its callers fill in is used through as a value
+    /// (`any_defaults::value_entry`), one per function.
+    pub value_entries: FxHashMap<DefId, DefId>,
     /// Declarations of the `for…of` bindings over a value read out of a `shared` (or what a
     /// method of one returns): the ownership pass refuses changing them
     /// (`ownership::finish::frozen_bindings`).
