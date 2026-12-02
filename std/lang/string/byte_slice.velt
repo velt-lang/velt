@@ -46,6 +46,7 @@ import {
 declare function velt_rt_strbuf_push_bytes(buf: string, bytes: Ptr<u8>, len: u64);
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
 declare function velt_simd_u8x16_eq(a: u8x16, b: u8x16): mask8x16;
+declare function velt_simd_u8x16_and(a: u8x16, b: u8x16): u8x16;
 declare function velt_simd_u8x16_lt(a: u8x16, b: u8x16): mask8x16;
 declare function velt_simd_u8x16_as_u64x2(v: u8x16): u64x2;
 declare function velt_simd_u64x2_lane(v: u64x2, index: u64): u64;
@@ -117,7 +118,7 @@ function inlined(s: string, start: u64, end: u64, units: u64, ascii: bool): stri
   const w0 = velt_simd_u64x2_lane(words, 0);
   const w1 = velt_simd_u64x2_lane(words, 1);
   const w2 = velt_simd_u64x2_lane(velt_simd_u8x16_as_u64x2(tail), 0);
-  const u = ascii ? n : units != UNCOUNTED ? units : countUnits(s, start as usize, end as usize) as u64;
+  const u = ascii ? n : units != UNCOUNTED ? units : unitsOf(head, tail, n);
   if (u == n) {
     return strAsciiWords(w0, w1, w2, n as usize);
   }
@@ -134,6 +135,23 @@ function inlined(s: string, start: u64, end: u64, units: u64, ascii: bool): stri
   // boundaries, at most 22 bytes, every byte past it zero), its unit count in byte 22 and its tag
   // in byte 23 as rt_abi.md "Strings" lays them out.
   return unsafe { strFromWords(w0, w1, w2 | (u << 48) | (n << 56) | INLINE | INLINE_WIDE | lone) };
+}
+
+/**
+ * UTF-16 units of the `n` bytes in `head` and `tail` (the lanes past them 0): one per byte that is
+ * no continuation byte, plus one per four-byte lead.
+ */
+function unitsOf(head: u8x16, tail: u8x16, n: u64): u64 {
+  const top = velt_simd_u8x16_splat(0xc0);
+  const cont = velt_simd_u8x16_splat(0x80);
+  const three = velt_simd_u8x16_splat(0xef);
+  const tails =
+    velt_simd_mask8x16_bitmask(velt_simd_u8x16_eq(velt_simd_u8x16_and(head, top), cont)) |
+    (velt_simd_mask8x16_bitmask(velt_simd_u8x16_eq(velt_simd_u8x16_and(tail, top), cont)) << 16);
+  const fours =
+    velt_simd_mask8x16_bitmask(velt_simd_u8x16_lt(three, head)) |
+    (velt_simd_mask8x16_bitmask(velt_simd_u8x16_lt(three, tail)) << 16);
+  return n - (tails.countOnes() as u64) + (fours.countOnes() as u64);
 }
 
 /**
