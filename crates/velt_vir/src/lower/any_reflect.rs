@@ -64,8 +64,9 @@ enum Entries {
         v: TyId,
     },
     Shared(TyId),
-    /// The elements of a typed array (the class): `any_reflect_typed.rs`.
-    Elements(DefId),
+    /// A typed array: its class, the std typed array class it is or extends (whose `length` and
+    /// elements are listed), and the class's own fields past that one's (`any_reflect_typed.rs`).
+    Elements(DefId, DefId, Vec<u32>),
 }
 
 impl FnLower<'_, '_> {
@@ -390,7 +391,7 @@ impl FnLower<'_, '_> {
             TyKind::Tuple(es) if es.iter().all(|e| self.reflect_boxable(*e)) => Entries::Tuple(es),
             TyKind::Shared(e) if self.reflect_boxable(e) => Entries::Shared(e),
             TyKind::Array(_) | TyKind::Tuple(_) | TyKind::Shared(_) => Entries::Unlisted,
-            TyKind::Adt(d, _) if self.reflect_typed_array(d) => Entries::Elements(d),
+            TyKind::Adt(d, _) if self.reflect_typed_array(d) => self.reflect_typed_entries(ty, d),
             TyKind::Adt(d, _) if matches!(self.cx.hir.def(d), hir::Def::Adt(_)) => {
                 let a = self.cx.adt_def(d);
                 if a.opaque {
@@ -449,7 +450,9 @@ impl FnLower<'_, '_> {
             }
             Entries::Tuple(es) => self.ret_u64(es.len() as i128),
             Entries::Shared(_) => self.ret_u64(1),
-            Entries::Elements(d) => self.reflect_typed_count(data, ty, *d),
+            Entries::Elements(_, std, fields) => {
+                self.reflect_typed_count(data, ty, *std, fields.len())
+            }
             Entries::Array(_) => {
                 let vp = self.any_value_place(data, ty);
                 let arr = self.content(&vp, ty);
@@ -619,7 +622,9 @@ impl FnLower<'_, '_> {
                 self.switch_to(no);
                 self.reflect_nothing(text, value);
             }
-            Entries::Elements(d) => self.reflect_typed_entry((data, index), ty, *d, text, value),
+            Entries::Elements(d, std, fields) => {
+                self.reflect_typed_entry((data, index), ty, (*d, *std, fields), text, value)
+            }
             Entries::None | Entries::Unlisted => self.reflect_nothing(text, value),
         }
     }

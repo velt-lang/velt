@@ -4,8 +4,28 @@ import { isDeepStrictEqual as deepEqual } from "node:util";
 
 class Bytes extends Uint8Array {}
 
+class Tagged extends Uint8Array {
+  tag = "";
+}
+
+class Short extends Uint8Array {
+  get length() {
+    return 1;
+  }
+}
+
+function tagged(xs, tag) {
+  const t = new Tagged(xs);
+  t.tag = tag;
+  return t;
+}
+
 function eq(x, y) {
   return deepEqual(x, y);
+}
+
+function entryCount(v) {
+  return Object.keys(v).length;
 }
 
 function listed(v) {
@@ -35,6 +55,14 @@ function main() {
   console.log("nested", eq([{ a: new Uint8ClampedArray([300]) }], [{ a: new Uint8ClampedArray([255]) }]), eq([new Float64Array([0])], [new Float64Array([-0])]));
   console.log("buffer", eq(Buffer.from([1, 2]), Buffer.from([1, 2])), eq(Buffer.from([1, 2]), Buffer.from([1, 3])));
   console.log("listed", listed(new Float64Array([0.5, -2])), "|", listed(view), "|", listed(new Int8Array(0)));
+  const t1 = tagged([4, 5], "a");
+  const t2 = tagged([4, 5], "b");
+  const t3 = tagged([4, 5], "a");
+  console.log("own field", eq(t1, t2), eq(t1, t3), listed(t1));
+  const h1 = new Short([1, 2, 3]);
+  const h2 = new Short([1, 9, 9]);
+  const h3 = new Short([1, 2, 3]);
+  console.log("own length", entryCount(h1), eq(h1, h2), eq(h1, h3), listed(h1));
   console.log("json", JSON.stringify(a), JSON.stringify({ v: view }));
 }
 main();
