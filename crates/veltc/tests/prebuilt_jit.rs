@@ -448,7 +448,11 @@ fn the_library_links_at_a_lower_priority() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     let (linker, niceness) = (dir.join("record-cc"), dir.join("niceness"));
-    let script = format!("#!/bin/sh\nnice > '{}'\nexit 1\n", niceness.display());
+    // `ps` reads a niceness on Linux and macOS alike (macOS's `nice` prints none).
+    let script = format!(
+        "#!/bin/sh\nps -o nice= -p $$ > '{}'\nexit 1\n",
+        niceness.display()
+    );
     std::fs::write(&linker, script).unwrap();
     std::fs::set_permissions(&linker, std::fs::Permissions::from_mode(0o755)).unwrap();
     let os = if cfg!(target_os = "macos") {
@@ -457,7 +461,11 @@ fn the_library_links_at_a_lower_priority() {
         "unknown-linux-gnu"
     };
     let target = format!("{}-{os}", std::env::consts::ARCH);
-    let ours: i32 = String::from_utf8(no_window::command("nice").output().unwrap().stdout)
+    let ps = no_window::command("ps")
+        .args(["-o", "nice=", "-p", &std::process::id().to_string()])
+        .output()
+        .unwrap();
+    let ours: i32 = String::from_utf8(ps.stdout)
         .unwrap()
         .trim()
         .parse()
