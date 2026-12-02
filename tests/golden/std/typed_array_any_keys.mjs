@@ -2,6 +2,11 @@
 class Tagged extends Uint8Array {
   tag = "";
 }
+class Own extends Uint8Array {
+  toJSON() {
+    return { own: 1 };
+  }
+}
 class Short extends Uint8Array {
   get length() {
     return 1;
@@ -24,5 +29,7 @@ function main() {
   console.log(ks.join(","));
   console.log(JSON.stringify(a), JSON.stringify({ t: a, f: f }), JSON.stringify([s]));
   console.log(a.tag, s[2], s.length);
+  const o = new Own([1]);
+  console.log(JSON.stringify(o), JSON.stringify({ o: o }));
 }
 main();

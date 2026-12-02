@@ -337,7 +337,8 @@ impl FnLower<'_, '_> {
             self.any_subclass_dispatch(Glue::AnyGet, ty, d, &[data, key, out]);
             if self.reflect_typed_array(d) {
                 // `t["0"]`: an element (any_reflect_typed.rs).
-                self.index_key(key, &outp, |lw, idx, undef| {
+                let max = super::any_get_builtin::TYPED_INDEX_MAX;
+                self.index_key(key, &outp, max, |lw, idx, undef| {
                     lw.typed_element_into((data, ty, d), idx, &outp, undef)
                 });
             }
