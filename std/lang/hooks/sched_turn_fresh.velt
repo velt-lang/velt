@@ -14,8 +14,12 @@
 //   (sched_turn_work.velt `spawned`), a wake by a task's run (a settlement, a join's wake of its
 //   joiner: `woken`), and a task's wake that finds the task fresh-queued or its root yielded,
 //   which takes the bit off (`merged`), as that wake's work comes with the run;
-// - old, conservatively (late at worst): a wake of a running task, which records no cause
-//   (`NOTIFIED`), whoever wakes it; a task in no queue the monitor moves (`E_MOVING`).
+// - a promise of a task woken during the task's poll on its thread (a Node timer's turn granted at
+//   the poll's end, `T_WOKEN`, which the next poll runs): fresh when every such wake was input and
+//   nothing else woke the task (`nodeWokenHere`, `N_INPUT` and `N_TURN`; `wokenAgain`; #4271 R3);
+// - old, conservatively (late at worst): any other wake of a running task (`NOTIFIED`), which
+//   records no cause, a blocking pool's result that comes in during the poll among them; a task in
+//   no queue the monitor moves (`E_MOVING`).
 // A queue path not in this list is old: a report may come late, never early.
 // A promise that reaches another task through module state, not a spawn's argument, is not
 // handed over at all, so none of this sees it (#4254).
@@ -64,6 +68,51 @@ export function queuedAgain(was: u32): u32 {
     return was * 8 - 23;
   }
   return t.SCHEDULED;
+}
+
+/**
+ * `T_SKIPPED`'s bits: a promise of the task was woken during its poll, on its thread, by input
+ * (`N_INPUT`) or by a turn (`N_TURN`) (`nodeWokenHere`); read and cleared at the poll's end
+ * (`wokenAgain`).
+ */
+export const N_INPUT: u32 = 64;
+export const N_TURN: u32 = 128;
+
+/** A promise of task `k` was woken during `k`'s poll on this thread (sched_node_wake.velt). */
+@noInline
+export function nodeWokenHere(k: usize): void {
+  m.or32(k + t.T_SKIPPED, freshWake() ? N_INPUT : N_TURN);
+}
+
+/**
+ * Task `k`'s poll woke promises of it (`T_WOKEN`, sched_run.velt `runEnd`): it is queued again,
+ * `S_FRESH` when only input woke them on its thread (`nodeWokenHere`) and nothing woke the task
+ * itself. The fresh state replaces `RUNNING` with a compare-and-swap: a wake from another thread
+ * that changed it meanwhile (`NOTIFIED`, no cause) makes the run old, so its turn's work is waited
+ * for (#4294 review).
+ */
+@inline("always")
+export function wokenAgain(k: usize): void {
+  if (stdUsed("handedRejections")) {
+    const sk = m.and32(k + t.T_SKIPPED, ~(N_INPUT | N_TURN)) & (N_INPUT | N_TURN);
+    if (
+      sk === N_INPUT && m.cas32(k + t.T_STATE, t.RUNNING, t.SCHEDULED | tw.S_FRESH) === t.RUNNING
+    ) {
+      return;
+    }
+  }
+  m.store32(k + t.T_STATE, t.SCHEDULED);
+}
+
+/**
+ * Task `k`'s poll starts (sched_run.velt `run`): what woke its promises in an earlier poll
+ * (`N_INPUT`, `N_TURN`) is no cause for this one's end.
+ */
+@inline("always")
+export function pollStarts(k: usize): void {
+  if ((m.ld32(k + t.T_SKIPPED) & (N_INPUT | N_TURN)) !== 0) {
+    m.and32(k + t.T_SKIPPED, ~(N_INPUT | N_TURN));
+  }
 }
 
 /**
