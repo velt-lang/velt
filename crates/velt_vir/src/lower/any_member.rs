@@ -26,8 +26,8 @@ use velt_sema::hir::{self, Nothing, TyId, TyKind};
 use super::any::{SLOT_NUMBER, TAG_NULL, TAG_NUMBER, TAG_STRING, TAG_UNDEFINED};
 use super::any_proxy::ProxyKey;
 use super::glue::{Glue, VtableKey};
-use super::operand::proj;
 use super::hook_calls::{self as hooks, ty, HookTy};
+use super::operand::proj;
 use super::rt::Rt;
 use super::{cint, ice, Cx, FnLower, Work};
 use crate::vir::{
@@ -467,7 +467,8 @@ impl FnLower<'_, '_> {
         let c = self.operand_addr(c, s);
         let all = self.temp(s);
         let allp = self.addr(Place::local(all));
-        hooks::str_concat(self, ty::Str::arg(abp), ty::Str::arg(c)).emit_to(self, Place::local(all));
+        hooks::str_concat(self, ty::Str::arg(abp), ty::Str::arg(c))
+            .emit_to(self, Place::local(all));
         self.call_rt(Rt::Panic, vec![allp], None);
     }
 

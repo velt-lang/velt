@@ -45,7 +45,14 @@ import {
   loneOf,
   startsWithLow,
 } from "velt/lang/string/text_parts";
-import { INLINE, INLINE_LONE, INLINE_MAX, INLINE_MAX_WIDE, INLINE_WIDE, SLICE } from "velt/lang/string/value_bits";
+import {
+  INLINE,
+  INLINE_LONE,
+  INLINE_MAX,
+  INLINE_MAX_WIDE,
+  INLINE_WIDE,
+  SLICE,
+} from "velt/lang/string/value_bits";
 
 /** `s += t`. */
 export function append(s: Mut<string>, t: string): void {
@@ -104,15 +111,25 @@ function appendText(s: Mut<string>, at: usize, n: usize, units: usize, lone: u64
  * room, and gives it its new tag: `units` code units (an ASCII string's are its bytes) and
  * `flags` (`INLINE_WIDE`, `INLINE_LONE`; 0 for ASCII).
  */
-function appendInline(s: Mut<string>, len: usize, at: usize, n: usize, units: usize, flags: u64): void {
+function appendInline(
+  s: Mut<string>,
+  len: usize,
+  at: usize,
+  n: usize,
+  units: usize,
+  flags: u64,
+): void {
   const here = strDataAddress(s);
   // SAFETY: `s` is inline, so `here` is its own 24 bytes, with room for `n` more after its `len`;
   // a piece that is `s` itself is its first `len` bytes, apart from where it is written.
   unsafe {
     addressCopy(here + len, at, n);
   }
+  // SAFETY: word 0 of `s`'s own 24 bytes, the text now in place.
   const w0 = unsafe { addressLoad<u64>(here) };
+  // SAFETY: word 1 of them.
   const w1 = unsafe { addressLoad<u64>(here + 8) };
+  // SAFETY: word 2 of them.
   const w2 = unsafe { addressLoad<u64>(here + 16) };
   const len2 = (len + n) as u64;
   // Byte 22 is text in a 23-byte ASCII string, else 0 or the unit count rewritten here.
@@ -128,7 +145,15 @@ function appendInline(s: Mut<string>, len: usize, at: usize, n: usize, units: us
  * Copies the `n` bytes at `at` into the unique buffer `data` of the heap string `s`, after its
  * `len` bytes of text, with room and of the right kind, and counts them.
  */
-function appendUnique(s: Mut<string>, data: usize, len: usize, at: usize, n: usize, units: usize, lone: u64): void {
+function appendUnique(
+  s: Mut<string>,
+  data: usize,
+  len: usize,
+  at: usize,
+  n: usize,
+  units: usize,
+  lone: u64,
+): void {
   // SAFETY: the caller's only reference, with room for `n` bytes after the text; the piece, if it
   // lies in this buffer, is within its first `len` bytes (the text), apart from the destination.
   unsafe {
@@ -170,6 +195,7 @@ function appendSlow(s: Mut<string>, at: usize, n: usize, units: usize, lone: u64
         addressCopy(copy, at, n);
       }
       appendSlow(s, copy, n, units, lone);
+      // SAFETY: the block of `rawAlloc(n)` above, no longer read.
       unsafe {
         rawFree(copy, n);
       }
@@ -198,7 +224,17 @@ function appendSlow(s: Mut<string>, at: usize, n: usize, units: usize, lone: u64
   const old = unsafe { strFromWords(w0, w1, w2) };
   // A string's first text gets a buffer of its size; text appended to other text twice the room.
   const cap = len == 0 ? need : grown(need, need);
-  const r = joinedText(strDataAddress(old), len, 0, 0, at, n, total, addLone(loneOf(old), lone), cap);
+  const r = joinedText(
+    strDataAddress(old),
+    len,
+    0,
+    0,
+    at,
+    n,
+    total,
+    addLone(loneOf(old), lone),
+    cap,
+  );
   moveInto(s, r);
 }
 
@@ -229,7 +265,14 @@ function appendJoined(s: Mut<string>, at: usize, n: usize, units: usize, lone: u
  * The text of `a` with the `n` bytes at `at` after it, which start with a low surrogate that
  * joins the high one ending `a`. Room to grow when `spare` (an append), else exactly its size.
  */
-export function joined(a: string, at: usize, n: usize, units: usize, lone: u64, spare: bool): string {
+export function joined(
+  a: string,
+  at: usize,
+  n: usize,
+  units: usize,
+  lone: u64,
+  spare: bool,
+): string {
   const len = strByteLen(a);
   const from = strDataAddress(a);
   const pair = joinedPair(from + len - 3, at);

@@ -10,11 +10,7 @@ use std::cmp::Ordering;
 ///
 /// # Safety
 /// `a` and `b` must be valid strings and `out` writable.
-pub unsafe fn str_concat(
-    a: *const VeltStr,
-    b: *const VeltStr,
-    out: *mut VeltStr,
-) {
+pub unsafe fn str_concat(a: *const VeltStr, b: *const VeltStr, out: *mut VeltStr) {
     let (a, b) = (&*a, &*b);
     let s = if b.is_empty() {
         a.share()
