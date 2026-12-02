@@ -39,6 +39,7 @@
 
 mod clone;
 mod demand;
+mod dispose_keeps;
 mod drop;
 mod drop_chain;
 mod drop_depth;
