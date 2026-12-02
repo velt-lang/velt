@@ -169,6 +169,7 @@ impl FnLower<'_, '_> {
 
     pub(super) fn index_expr(&mut self, base: &hir::Expr, index: &hir::Expr) -> Operand {
         let bty = self.sub(base.ty);
+        self.note_index_use(base, index, false);
         let mut pre_i = None;
         // A table's header is the inline value, also where arrays of its type are boxes.
         let arr = match self.table_read(base) {
@@ -423,7 +424,7 @@ impl FnLower<'_, '_> {
                 let fp = self.field_place(&bp, bty, *index);
                 // A read the place is formed through (a store's target isn't one).
                 if self.unset_exempt.take_if(|s| *s == e.span).is_none()
-                    && self.unset_tested(bty, *index)
+                    && self.unset_read_tested(base, bty, *index)
                 {
                     let msg = self.unset_message(base, bty, *index);
                     let fty = self.cx.member_ty(bty, *index);

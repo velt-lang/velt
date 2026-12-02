@@ -278,6 +278,9 @@ impl FnLower<'_, '_> {
                     | hir::TyKind::Op(hir::TyOp::Inline(_) | hir::TyOp::Alias(_), _)
             )
             && self.any_unpacks(cty);
+        if let Some(r) = self.unset_soft_to_dyn(e, cty, (ty, impl_index)) {
+            return r;
+        }
         let v = self.consume(e);
         if self.dead() {
             return unit();

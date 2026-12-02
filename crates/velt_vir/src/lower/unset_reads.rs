@@ -24,6 +24,14 @@ pub(super) enum UnsetUse {
     Member(String),
     /// It is called.
     Call,
+    /// An element of it is read at an index that is not a constant.
+    Element,
+    /// A member or element of it is written: the member's name.
+    Set(String),
+    /// It is iterated (`for (.. of a.f)`).
+    Iterate,
+    /// It is destructured by elements (`const [x] = a.f`).
+    Destructure,
 }
 
 impl FnLower<'_, '_> {
@@ -31,7 +39,7 @@ impl FnLower<'_, '_> {
     /// docs).
     pub(super) fn field_expr(&mut self, base: &hir::Expr, index: u32, mode: UseMode) -> Operand {
         let bty = self.sub(base.ty);
-        let tested = self.unset_tested(bty, index);
+        let tested = self.unset_read_tested(base, bty, index);
         // A member of a tested field read through this one (`a.box.v`).
         if self.unset_tested_base(base) {
             let member = self.unset_field_name(bty, index);
@@ -46,6 +54,16 @@ impl FnLower<'_, '_> {
             }
         }
         v
+    }
+
+    /// Whether the read `base.index` of a `bty` value is tested: a field of a type of #4298 only
+    /// where its value is used as an object (a member or element of it read, it called:
+    /// `unset_used`); a plain read passes it on, as an unset field passes `undefined` on.
+    pub(super) fn unset_read_tested(&mut self, base: &hir::Expr, bty: TyId, index: u32) -> bool {
+        self.unset_tested(bty, index) && {
+            let fty = self.cx.member_ty(bty, index);
+            self.unset_stops(fty) || self.unset_used(base, index)
+        }
     }
 
     /// Whether field `index` of a `bty` value is one whose reads are tested here.
@@ -67,6 +85,22 @@ impl FnLower<'_, '_> {
     /// constructor left unset: a class instance, a `Map`, a function, or an interface value
     /// that holds an object or a box (an interface, `object`, `Function`; sema `dyn_slot`, #4273),
     /// not `any` or `unknown`, which may hold a primitive there.
+    /// Does every typed read of an unset field of slot type `t` stop (#4111, #4273): a class
+    /// instance, a `Map`, a function or an interface value? A field of the other slot types
+    /// (#4298: a boxed array, a tuple or object type holding a pointer, a promise, a symbol, a
+    /// shared cell) stops only where its value is used as an object; glue reads it as
+    /// `undefined` (`when_unset`).
+    pub(super) fn unset_stops(&mut self, t: TyId) -> bool {
+        if self.cx.is_class(t) {
+            return true;
+        }
+        match self.cx.kind(t) {
+            TyKind::Map(..) | TyKind::FnPtr { .. } | TyKind::Closure(_) => true,
+            TyKind::Dyn(..) => self.unset_slot_ty(t),
+            _ => false,
+        }
+    }
+
     pub(super) fn unset_slot_ty(&mut self, t: TyId) -> bool {
         if self.cx.is_class(t) {
             return true;
@@ -101,8 +135,23 @@ impl FnLower<'_, '_> {
                 None
             }
         };
-        if let Some(UnsetUse::Member(m)) = &used {
-            return format!("TypeError: Cannot read properties of undefined (reading '{m}')");
+        match &used {
+            Some(UnsetUse::Member(m)) => {
+                return format!("TypeError: Cannot read properties of undefined (reading '{m}')")
+            }
+            // Node names the index's value, which isn't known here.
+            Some(UnsetUse::Element) => {
+                return "TypeError: Cannot read properties of undefined".to_string()
+            }
+            Some(UnsetUse::Set(m)) => {
+                return format!("TypeError: Cannot set properties of undefined (setting '{m}')")
+            }
+            Some(UnsetUse::Destructure) => {
+                return "TypeError: undefined is not iterable (cannot read property \
+                    Symbol(Symbol.iterator))"
+                    .to_string()
+            }
+            _ => {}
         }
         let path = match self.narrowed_path_name(base) {
             Some(root) => format!("{root}.{field}"),
@@ -110,6 +159,7 @@ impl FnLower<'_, '_> {
         };
         match used {
             Some(UnsetUse::Call) => format!("TypeError: {path} is not a function"),
+            Some(UnsetUse::Iterate) => format!("TypeError: {path} is not iterable"),
             _ => format!("TypeError: {path} is read before the constructor assigns it"),
         }
     }
@@ -145,6 +195,59 @@ impl FnLower<'_, '_> {
             TyKind::Tuple(_) => index.to_string(),
             _ => String::new(),
         }
+    }
+
+    /// Whether the use recorded for the read `base.index` (`note_unset_use`) needs its value.
+    pub(super) fn unset_used(&self, base: &hir::Expr, index: u32) -> bool {
+        matches!(&self.unset_use, Some((s, i, _)) if *s == base.span && *i == index)
+    }
+
+    /// Records that an element of the read `base` is read, or written (`set`), at `index`
+    /// (`a.f[0]`).
+    pub(super) fn note_index_use(&mut self, base: &hir::Expr, index: &hir::Expr, set: bool) {
+        if !self.unset_tested_base(base) {
+            return;
+        }
+        let key = match &index.kind {
+            hir::ExprKind::Lit(hir::Lit::Int(n)) => Some(n.to_string()),
+            hir::ExprKind::Lit(hir::Lit::Float(f)) if f.fract() == 0.0 => Some(format!("{f}")),
+            hir::ExprKind::Lit(hir::Lit::Str(s)) => Some(s.to_string()),
+            _ => None,
+        };
+        let u = match (key, set) {
+            (Some(k), true) => UnsetUse::Set(k),
+            (Some(k), false) => UnsetUse::Member(k),
+            (None, _) => UnsetUse::Element,
+        };
+        self.note_unset_use(base, u);
+    }
+
+    /// Records that intrinsic `i` uses its receiver `recv` (`a.f.push(1)`, `a.f.length`), named
+    /// as JavaScript names the member.
+    pub(super) fn note_intrinsic_use(&mut self, i: hir::Intrinsic, recv: &hir::Expr) {
+        use hir::Intrinsic as I;
+        if !self.unset_tested_base(recv) {
+            return;
+        }
+        let name = match i {
+            I::ArrayLen | I::StrLen => "length",
+            I::ArrayPush => "push",
+            I::ArrayPop => "pop",
+            I::StrAt => "at",
+            I::StrCharCodeAt => "charCodeAt",
+            // An array's own operations std code calls on it.
+            I::ArraySwap
+            | I::ArrayRemove
+            | I::ArrayTruncate
+            | I::ArrayMove
+            | I::ArraySetLen
+            | I::ArrayReserve
+            | I::ArrayRotateRight
+            | I::ArrayRotateLeft
+            | I::ArraySwapNested => "length",
+            _ => return,
+        };
+        self.note_unset_use(recv, UnsetUse::Member(name.to_string()));
     }
 
     /// Records that the read `x` lowered next is used as `u` (for its message), when it is a
@@ -233,16 +336,7 @@ impl FnLower<'_, '_> {
             return None;
         }
         let fty = self.cx.member_ty(ty, index);
-        let empty = self.slot_empty(fp.clone(), fty);
-        let (none, set, after) = (self.new_block(), self.new_block(), self.new_block());
-        self.branch(empty, none, set);
-        self.switch_to(none);
-        unset(self);
-        if !self.dead() {
-            self.goto(after);
-        }
-        self.switch_to(set);
-        Some(after)
+        Some(self.when_slot_empty(fp, fty, unset))
     }
 
     /// Ends the field's set path at `after` (from `when_unset`) and goes on there.
@@ -292,6 +386,88 @@ impl FnLower<'_, '_> {
         };
         let word = Operand::Copy(crate::lower::operand::proj(&at, Proj::Deref(Ty::U64)));
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, word, cint(0, Ty::U64)))
+    }
+
+    /// Is `e` a read of a field of a type of #4298 that a constructor may leave unset, whose
+    /// value passes on untested (`unset_read_tested`)?
+    pub(super) fn unset_soft_read(&mut self, e: &hir::Expr) -> bool {
+        let hir::ExprKind::Field { base, index, .. } = &e.kind else {
+            return false;
+        };
+        if self.cx.hir.unset_fields.is_empty() {
+            return false;
+        }
+        let bty = self.sub(base.ty);
+        let fty = self.cx.member_ty(bty, *index);
+        self.unset_tested(bty, *index) && !self.unset_stops(fty)
+    }
+
+    /// Goes on where the slot at `p`, of type `t`, holds a value, after running `unset` where it
+    /// holds nothing; `unset_join` ends the set path at the block returned.
+    pub(super) fn when_slot_empty(
+        &mut self,
+        p: &Place,
+        t: TyId,
+        unset: impl FnOnce(&mut Self),
+    ) -> crate::vir::BlockId {
+        let empty = self.slot_empty(p.clone(), t);
+        let (none, set, after) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(empty, none, set);
+        self.switch_to(none);
+        unset(self);
+        if !self.dead() {
+            self.goto(after);
+        }
+        self.switch_to(set);
+        after
+    }
+
+    /// `e` as `any` / `unknown` `ty` (through `impl_index`), where `e` reads a field of a local
+    /// of a type of #4298 that a constructor may leave unset: `undefined` where its slot holds
+    /// nothing, as an unset field passes `undefined` on (`unset_read_tested`). The slot is
+    /// tested before the value is taken, which counts it.
+    pub(super) fn unset_soft_to_dyn(
+        &mut self,
+        e: &hir::Expr,
+        cty: TyId,
+        (ty, impl_index): (TyId, u32),
+    ) -> Option<Operand> {
+        // The read itself, also where it is shared into the `any` (`keep(x.f)`).
+        let read = match &e.kind {
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
+                args,
+            } if args.len() == 1 => &args[0],
+            _ => e,
+        };
+        let hir::ExprKind::Field { base, .. } = &read.kind else {
+            return None;
+        };
+        if !matches!(base.kind, hir::ExprKind::Local(..))
+            || !self.cx.is_any_impl(impl_index)
+            || !self.cx.is_dynamic(ty)
+            || !self.unset_soft_read(read)
+            || matches!(self.cx.kind(cty), TyKind::Promise(..)) && !self.cx.executor_loaded()
+        {
+            return None;
+        }
+        let p = self.place_expr(read);
+        let vt = self.cx.ty(ty);
+        let out_local = self.temp(vt);
+        let out = Place::local(out_local);
+        let after = self.when_slot_empty(&p, cty, |lw| {
+            lw.any_nothing_into(hir::Nothing::Undefined, &out)
+        });
+        let v = self.consume(e);
+        let r = self.value_to_dyn(v, cty, ty, impl_index);
+        // The value made here is the joined one's, which owns it (the `undefined` frees nothing).
+        let owned = matches!(&r, Operand::Copy(rp) if self.take_temp(rp));
+        self.assign(out.clone(), Rvalue::Use(r));
+        self.unset_join(Some(after));
+        if owned {
+            self.own_temp(out_local, ty);
+        }
+        Some(Operand::Copy(out))
     }
 
     /// Stops with `msg` when the slot at `p`, of type `t`, holds nothing (`slot_empty`).
