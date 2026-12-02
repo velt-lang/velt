@@ -5,27 +5,60 @@
 #   llvm_ir_ab.sh BASE_VELT HEAD_VELT STD LIST
 #
 # LIST holds one program per line, relative to the repository (`opt_vir_ab.list` beside this
-# script is the usual one); a program neither compiler builds is left out. Instructions are
-# velt's own (`/usr/bin/time -l` on macOS, `-v` on Linux: children are not counted); clang
-# does not run (`--emit llvm`).
+# script is the usual one). Every program must build with both compilers and give the same IR:
+# the script exits 1 when one differs or does not build, or when fewer programs were compared
+# than LIST holds. Instructions are velt's own: `/usr/bin/time -l` on macOS, `perf stat -e
+# instructions:u` on Linux (children are not counted); without `perf` they are not measured.
 set -uo pipefail
 BASE=$1
 HEAD=$2
 export VELT_STD=$3 VELT_BUILD_CACHE=off
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
 LIST=$4
-ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
-case $(uname) in Darwin) TIME=(-l) ;; *) TIME=(-v) ;; esac
-instr() { awk '/instructions retired/ {print $1} /Instructions/ {print $NF}' "$1" | head -1; }
-sb=0 sh=0 n=0 d=0
+if [ "$(uname)" = Darwin ]; then
+  COUNT=time
+elif command -v perf >/dev/null && perf stat -x, -e instructions:u -o /dev/null true 2>/dev/null; then
+  COUNT=perf
+else
+  COUNT=none
+fi
+# Build program $2 with compiler $1, its VIR to $3; prints the instructions retired (empty when
+# not measured).
+build() {
+  case $COUNT in
+    time)
+      /usr/bin/time -l "$1" build --release --emit llvm "$ROOT/$2" >"$3" 2>"$W/err"
+      awk '/instructions retired/ {print $1}' "$W/err" | head -1
+      ;;
+    perf)
+      perf stat -x, -e instructions:u -o "$W/perf" "$1" build --release --emit llvm "$ROOT/$2" >"$3" 2>"$W/err"
+      awk -F, '/instructions/ {print $1}' "$W/perf" | head -1
+      ;;
+    *) "$1" build --release --emit llvm "$ROOT/$2" >"$3" 2>"$W/err" ;;
+  esac
+}
+sb=0 sh=0 listed=0 n=0 d=0 failed=0
 while read -r f; do
   [ -n "$f" ] || continue
-  /usr/bin/time "${TIME[@]}" "$BASE" build --release --emit llvm "$ROOT/$f" >"$W/base.ll" 2>"$W/base.err"
-  /usr/bin/time "${TIME[@]}" "$HEAD" build --release --emit llvm "$ROOT/$f" >"$W/head.ll" 2>"$W/head.err"
-  [ -s "$W/base.ll" ] || continue
+  listed=$((listed + 1))
+  b=$(build "$BASE" "$f" "$W/base.ll")
+  h=$(build "$HEAD" "$f" "$W/head.ll")
+  if [ ! -s "$W/base.ll" ] || [ ! -s "$W/head.ll" ]; then
+    failed=$((failed + 1))
+    echo "does not build: $f"
+    continue
+  fi
   n=$((n + 1))
   cmp -s "$W/base.ll" "$W/head.ll" || { d=$((d + 1)); echo "differs: $f"; }
-  sb=$((sb + $(instr "$W/base.err"))) sh=$((sh + $(instr "$W/head.err")))
+  sb=$((sb + ${b:-0})) sh=$((sh + ${h:-0}))
 done <"$LIST"
-echo "programs $n, IR differs in $d; instructions base $sb, head $sh ($(echo "scale=2; 100 * ($sh - $sb) / $sb" | bc)%)"
+if [ "$sb" -gt 0 ]; then
+  counted="instructions base $sb, head $sh ($(echo "scale=2; 100 * ($sh - $sb) / $sb" | bc)%)"
+else
+  counted="instructions not measured"
+fi
+echo "programs $n of $listed, IR differs in $d, $failed do not build; $counted"
+[ "$d" -eq 0 ] && [ "$failed" -eq 0 ] && [ "$n" -eq "$listed" ]
