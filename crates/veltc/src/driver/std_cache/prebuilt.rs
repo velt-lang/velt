@@ -112,6 +112,9 @@ pub(crate) struct Finder {
     seen: Mutex<HashMap<&'static str, Option<Found>>>,
     /// `velt dev`'s JIT: it calls the objects in the library it loads ([`jit`]).
     jit: Option<jit::Library>,
+    /// The objects are for a debug runtime (`driver::debug_runtime`: the program's, or `velt`'s for
+    /// the JIT), whose builds load std's `debug-runtime` variants: in the key and the toolchain's line.
+    debug_runtime: bool,
 }
 
 impl Finder {
@@ -119,11 +122,11 @@ impl Finder {
     pub(crate) fn for_build(opts: &BuildOptions) -> Option<Finder> {
         // An executable as the std cache serves it; anything else is `velt check` (the driver
         // asks for no other), which looks up what a debug build would.
-        Finder::new(opts, opts.emit == crate::cli::Emit::Exe)
+        Finder::new(opts, opts.emit == crate::cli::Emit::Exe, false)
     }
 
-    /// [`Finder::for_build`], `linking` (pinning) what it finds or not.
-    fn new(opts: &BuildOptions, linking: bool) -> Option<Finder> {
+    /// [`Finder::for_build`], `linking` (pinning) what it finds or not; `jit` for `velt dev`'s JIT.
+    fn new(opts: &BuildOptions, linking: bool, jit: bool) -> Option<Finder> {
         let wanted = match linking {
             true => super::wanted(opts) != Use::Off,
             false => {
@@ -146,8 +149,8 @@ impl Finder {
         let manifests = (crate::build_cache::root())
             .map(|root| root.join("warm").join("hooks"))
             .unwrap_or_default();
-        // The prebuilt objects are not the JIT's, so its runtime doesn't matter here.
-        let debug_runtime = crate::driver::debug_runtime(false);
+        // The JIT's runtime is `velt`'s own; a program's, the one it links.
+        let debug_runtime = crate::driver::debug_runtime(jit);
         // The toolchain's objects are for the target's default CPU, and for one kind of runtime,
         // which their manifests' compiler line says (`shipped::compiler_line`).
         let shipped = match (&cpu, std::env::current_exe()) {
@@ -176,6 +179,7 @@ impl Finder {
             linking,
             seen: Mutex::default(),
             jit: None,
+            debug_runtime,
         })
     }
 
@@ -229,7 +233,7 @@ impl Finder {
     /// not pinned).
     fn shipped(&self, module_entry: &str) -> Option<Found> {
         let dir = self.shipped.as_ref()?;
-        let compiler = super::shipped::compiler_line(crate::driver::debug_runtime(false));
+        let compiler = super::shipped::compiler_line(self.debug_runtime);
         let s = super::shipped::find(dir, module_entry, &self.std_root, &compiler, &self.target)?;
         if !s.tls.is_empty() && !velt_codegen_cl::has_thread_local_data(&self.target) {
             return None;

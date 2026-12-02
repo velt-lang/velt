@@ -17,6 +17,7 @@ fn finder(dir: &Path) -> Finder {
         linking: true,
         seen: Mutex::default(),
         jit: None,
+        debug_runtime: false,
     }
 }
 
