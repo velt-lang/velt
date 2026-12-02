@@ -959,7 +959,12 @@ without a call when it can: when bits 62 and 63 of `w2` are clear (a heap string
 and the text fits (`(w1 as u32) + n <= w2`), it stores the bytes after the text and adds
 `n * 0x1_0000_0001` to `w1`; otherwise it calls `velt_rt_strbuf_push_byte` / `_push_bytes`. It
 does not check the buffer's count: that builder is fresh and no other code reaches it before
-`finish`. So the heap form's `w1`/`w2` layout is part of this contract.
+`finish`. So the heap form's `w1`/`w2` layout is part of this contract. std's calls of
+`velt_rt_strbuf_push_byte` with a constant ASCII byte (the JSON writer's quotes, signs and points)
+take the same path, with the call when it fails; a byte known only at run time (cold code: the
+start-up CPU check, the inspect hooks' digits) keeps the call. std passes that function only
+builders, whose bytes after the text are theirs (a string `toString()` shared ends at or before
+the builder's text, and every other append checks the count).
 
 **Words appended inline (#1982).** std's intrinsic `strbufPushAsciiWords(buf, w0, w1, w2, len)`
 (numbers as text, std/lang/number) appends up to 24 ASCII bytes held in three words the same

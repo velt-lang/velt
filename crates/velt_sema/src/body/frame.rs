@@ -103,6 +103,19 @@ pub(crate) struct Frame {
     /// The span of `m as C`, a downcast of a `using` local `m` that initializes a `const`
     /// (`stmt.rs` `using_alias`): the `const` is another name for `m`, which stays its own.
     pub using_alias: Option<Span>,
+    /// The cleanup of a `using` local (`using.rs` `sync_using`): the span of the
+    /// `x[Symbol.dispose]()` call its desugaring writes, which calls the hook as a method (its
+    /// error goes to the enclosing code) and then drops `x` without it (`dispose_call.rs`).
+    pub using_disposes: Vec<(Span, LocalId)>,
+    /// The span of the `x[Symbol.dispose]()` call an `await using` cleanup of a class with both
+    /// hooks writes after the async one (`using.rs` `async_then_drop`): the drop of `x` without
+    /// its sync hook, which TS does not run (`dispose_call.rs`).
+    pub using_drops: Vec<(Span, LocalId)>,
+    /// The spans of the `try` statements of `using` desugarings: one whose body throws nothing
+    /// gets no handler (`errors.rs` `try_stmt`).
+    pub using_tries: Vec<Span>,
+    /// Checking the hook call of such a cleanup: `[Symbol.dispose]()` is called as a method.
+    pub using_hook: bool,
     /// Marks of locals: [`READONLY`] for one declared with a read-only array or collection type,
     /// which the body may not write to (`readonly_arrays.rs`), [`NUMBER_RECORD`] for one declared
     /// with a number-keyed record type (`expr::number_records`).
@@ -313,6 +326,10 @@ impl Frame {
             using_shares: vec![],
             await_using: Default::default(),
             using_alias: None,
+            using_disposes: vec![],
+            using_drops: vec![],
+            using_hook: false,
+            using_tries: vec![],
             local_marks: Default::default(),
             assign_hint: None,
             record_reads: Default::default(),

@@ -228,13 +228,28 @@ impl Boxing {
                 }
             }
         }
+        // A class whose dispose hook may keep `this` is counted: its drop gives the hook a
+        // reference of its own (glue/dispose_keeps.rs).
+        let roots = super::type_kinds::keeping_roots(hir);
         Boxing {
             any_call_keys: hir.any_call_names.iter().cloned().collect(),
             recursive,
             boxes: hir.counted_objects.iter().copied().collect(),
+            roots,
             ..Boxing::default()
         }
     }
+}
+
+/// The root of class `d`'s hierarchy (`Cx::class_root` without a `Cx`).
+pub(super) fn hir_class_root(hir: &hir::Program, mut d: DefId) -> DefId {
+    while let hir::Def::Adt(a) = hir.def(d) {
+        match a.base.map(|b| hir.types.kind(b)) {
+            Some(TyKind::Adt(b, _)) => d = *b,
+            _ => break,
+        }
+    }
+    d
 }
 
 /// Object types (anonymous ones, which field-only interfaces are by now) that reach themselves
