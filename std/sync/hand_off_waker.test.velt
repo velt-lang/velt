@@ -1,0 +1,93 @@
+// velt/sync (tests): a poll's wake for a giver (std/sync/hand_off_waker.velt `registerStore`,
+// `registerEnd`): a giver off the workers (a blocking pool's thread) brings an I/O event, so the
+// poll's wake is input there (`E_DISPATCH` is `D_INPUT` during it, then as before), and a task's
+// give keeps the poll's dispatch (#4147). On a hand-built block, with a waker whose table records
+// the dispatch it was woken under, in each of `register`'s two places a giver can meet it.
+import { describe, expect, it } from "velt/test";
+import { fnAddress } from "velt/lang/intrinsics";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as t from "velt/lang/hooks/sched_task";
+import { B_WAKE, B_WAKER, OFF_WORKER, WAKING, registerEnd, registerStore } from "./hand_off_waker";
+
+/** The dispatch the test waker was last woken under (`NONE`: not woken). */
+const SEEN = new Atomic<u32>(0);
+const NONE: u32 = 99;
+
+/** This thread's dispatch (`E_DISPATCH`; the tests run on a worker). */
+function dispatch(): u32 {
+  return m.ld32(t.here() + t.E_DISPATCH);
+}
+
+function wakerClone(w: usize): usize {
+  return w;
+}
+
+function wakerWake(w: usize): void {
+  SEEN.store(dispatch());
+}
+
+function wakerDrop(w: usize): void {}
+
+/** A waker (its header, then its table) whose wakes record the dispatch (`SEEN`). */
+function testWaker(): usize {
+  const w = m.zeroed(40);
+  m.st(w, w + 8);
+  m.st(w + 8, fnAddress(wakerClone));
+  m.st(w + 16, fnAddress(wakerWake));
+  m.st(w + 24, fnAddress(wakerWake));
+  m.st(w + 32, fnAddress(wakerDrop));
+  return w;
+}
+
+/** A promise handed to another task: the program tells input apart (`handedRejections`). */
+async function holdOne(p: Promise<number>): Promise<number> {
+  return await p;
+}
+
+async function oneValue(): Promise<number> {
+  return 1;
+}
+
+/** A hand-off block's waker word and waker (the rest is not read here). */
+function block(): usize {
+  return m.zeroed(64);
+}
+
+describe("velt/sync HandOff's wake for a giver", () => {
+  it("hands a promise over (the program tells input apart)", async () => {
+    expect(await spawn(holdOne(oneValue()))).toBe(1);
+  });
+
+  it("wakes as input for a giver off the workers that is waking as the poll registers", () => {
+    const w = testWaker();
+    for (const giver of [WAKING | OFF_WORKER, WAKING]) {
+      const b = block();
+      m.store32(b + B_WAKE, giver);
+      SEEN.store(NONE);
+      expect(registerStore(b, w)).toBe(false);
+      expect(SEEN.load()).toBe(giver === WAKING ? 0 : t.D_INPUT);
+      expect(dispatch()).toBe(0);
+      m.release(b, 64);
+    }
+    m.release(w, 40);
+  });
+
+  it("wakes as input for a giver off the workers that came while the poll stored its waker", () => {
+    const w = testWaker();
+    for (const giver of [WAKING | OFF_WORKER, WAKING]) {
+      const b = block();
+      expect(registerStore(b, w)).toBe(true);
+      expect(m.ld(b + B_WAKER)).toBe(w);
+      // The giver's `or32`, between the poll's two compare-and-swaps.
+      m.or32(b + B_WAKE, giver);
+      SEEN.store(NONE);
+      registerEnd(b);
+      expect(SEEN.load()).toBe(giver === WAKING ? 0 : t.D_INPUT);
+      expect(dispatch()).toBe(0);
+      expect(m.ld(b + B_WAKER)).toBe(0);
+      expect(m.load32(b + B_WAKE)).toBe(0);
+      m.release(b, 64);
+    }
+    m.release(w, 40);
+  });
+});

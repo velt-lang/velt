@@ -65,6 +65,7 @@ pub(super) fn load_options<'a>(
         // compared as `velt check` does.
         target: graph.and_then(|g| variant_target(g, root)),
         host_condition: None,
+        debug_runtime: crate::driver::debug_runtime(false),
         check_variants: true,
         extra_roots: &[],
         std_ast_cache: crate::build_cache::std_ast_cache(),

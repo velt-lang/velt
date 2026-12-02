@@ -1,0 +1,50 @@
+// check: only with VELT_THREADS=1
+// (One worker: a later turn on another worker isn't held, so the report may come after its output, #4288.)
+// A moved promise that rejects and is never claimed, while a task keeps spawning work every
+// millisecond (#4147 review): each tick is a turn of its own (a timer's), so it never holds the
+// rejection's turn open, and the rejection is reported as Node reports it, at once
+// (sched_turn_work.velt).
+class Boom extends Error {}
+
+async function rejectsSoon(): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  console.log("throwing");
+  throw new Boom("soon");
+}
+
+async function work(): Promise<void> {
+  await Promise.resolve(0);
+}
+
+async function holder(q: Promise<number>): Promise<number> {
+  // timing: it holds the promise past the rejection's turn without claiming it.
+  await sleep(200);
+  return 0;
+}
+
+let stop = false;
+
+async function ticker(): Promise<void> {
+  while (!stop) {
+    // timing: a timer's turn, again and again, which is what is tested.
+    await sleep(1);
+    for (let i = 0; i < 20; i++) {
+      void spawn(work());
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  const t = spawn(ticker());
+  // timing: the ticker runs a few turns first.
+  await sleep(5);
+  const p = rejectsSoon();
+  void spawn(holder(p));
+  // timing: the report comes long before this.
+  await sleep(300);
+  stop = true;
+  await t;
+  console.log("not reached");
+}
+
+await main();

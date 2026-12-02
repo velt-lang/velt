@@ -1,0 +1,15 @@
+unset
+värde=1 two words
+[ 'VELT_PORTABLE_A', 'VELT_PORTABLE_B' ] värde=1
+second true
+true [ 'VELT_PORTABLE_A', 'VELT_PORTABLE_B' ]
+unset [ 'VELT_PORTABLE_B', 'VELT_PORTABLE_C' ]
+[]
+true true
+true
+true
+true
+ENOENT
+true
+true
+true

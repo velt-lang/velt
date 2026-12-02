@@ -1,0 +1,23 @@
+after await 3
+dispose 3
+30
+after await -4
+dispose -4
+close error code 4
+dispose 5
+handled inner
+dispose 8
+9
+dispose -9
+caught close 9
+gen 1
+gen 2
+dispose 7
+dispose 11
+11
+nested body
+dispose -2
+dispose -1
+nested An error was suppressed during disposal.
+nested error close 1
+nested suppressed close 2

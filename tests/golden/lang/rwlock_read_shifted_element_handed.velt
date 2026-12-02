@@ -1,0 +1,67 @@
+// check: no leaks
+// What a call takes out of the caller's array of arrays in a `read` callback (`shift()`, a
+// `number[][] | null`) is handed to the reader: in a closure stored and called in a later
+// `read`, in a `sort` comparator, and taken out by a closure another one calls (#3126).
+function keepit<T>(out: T[][], v: T): () => number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  const fs: (() => number)[] = [];
+  lock.read((x) => {
+    fs.push(() => {
+      out.push([v, v]);
+      return out.shift()!.length;
+    });
+  });
+  return fs[0];
+}
+
+function stored(): void {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  const a: string[][] = [["x"]];
+  const b: number[][][] = [[[1]]];
+  const f = keepit(a, "q");
+  const g = keepit(b, [1]);
+  let n = f() + f() + g() + g();
+  n += lock.read((x) => f() + g() + x.items.length);
+  console.log(n, JSON.stringify(a), JSON.stringify(b));
+}
+
+function sorted(): void {
+  const lock = new RwLock<{ items: number[] }>({ items: [1, 2, 3] });
+  const out: number[][][] = [[[1]], [[2]], [[3]], [[4]]];
+  let n = 0;
+  for (let i = 0; i < 3; i++) {
+    lock.read((x) => {
+      const s = [3, 1, 2];
+      s.sort((p, q) => {
+        out.push([[1]]);
+        out.shift();
+        return p - q;
+      });
+      n += s[0] + x.items.length;
+    });
+  }
+  console.log(n, out.length, out.every((e) => e.length === 1));
+}
+
+function returned(): void {
+  const lock = new RwLock<{ items: number[] }>({ items: [1, 2, 3] });
+  const out: number[][][] = [[[1]], [[2]], [[3]], [[4]], [[5]], [[6]], [[7]], [[8]]];
+  let n = 0;
+  for (let i = 0; i < 3; i++) {
+    lock.read((x) => {
+      const tk = () => out.shift()!;
+      const tw = () => {
+        const q = tk();
+        out.push([[9]]);
+        return q;
+      };
+      n += tw().length + x.items.length;
+    });
+  }
+  console.log(n, JSON.stringify(out));
+}
+
+stored();
+sorted();
+returned();
+stored();

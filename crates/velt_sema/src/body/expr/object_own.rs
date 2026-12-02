@@ -308,10 +308,12 @@ impl FnCx<'_, '_> {
             .map(DefId)
             .filter(|&d| {
                 !held_by_std.contains(&d)
-                    && self
-                        .cx
-                        .adt(d)
-                        .is_some_and(|a| a.kind == AdtKind::Class && !is_internal(&a.name))
+                    && self.cx.adt(d).is_some_and(|a| {
+                        // A `declare c type` is never an object (#4125).
+                        a.kind == AdtKind::Class
+                            && !is_internal(&a.name)
+                            && !a.decl.is_some_and(|t| t.c_type)
+                    })
             })
             .collect::<Vec<_>>()
             .into_iter()
@@ -482,6 +484,8 @@ fn std_string_tag(s: &FnCx<'_, '_>, d: DefId, name: &str) -> Option<&'static str
         "WeakSet" if is("WeakSet") => "WeakSet",
         "Date" if is("Date") => "Date",
         "Set" => "Set",
+        "MapIterator" if is("MapIterator") => "Map Iterator",
+        "SetIterator" if is("SetIterator") => "Set Iterator",
         "RegExp" => "RegExp",
         _ if s
             .cx

@@ -1,0 +1,17 @@
+// A constructor's first `??=` / `||=` of a field, before anything could have assigned it
+// (#4082): JavaScript reads `undefined` and assigns, as tsc accepts, so it is the plain
+// assignment, for a number, string, boolean and class field, also as a value. After an
+// assignment, or a method call that may assign, it tests the field as usual.
+class Box { v: number; constructor(v: number) { this.v = v; } }
+class N { n: number; constructor() { this.n ||= 3; console.log("N", this.n); } }
+class SB { s: string; b: boolean; constructor() { this.s ||= "dflt"; this.b ||= true; console.log("SB", this.s, this.b); } }
+class Q { n: number; constructor() { this.n ??= 3; console.log("Q", this.n); } }
+class B { box: Box; constructor() { this.box ??= new Box(1); console.log("B", this.box.v); } }
+class V { box: Box; constructor() { const x = (this.box ??= new Box(9)); console.log("V", x.v, this.box.v); } }
+class Later { n: number; constructor() { this.n = 0; this.n ||= 4; console.log("Later", this.n); } }
+class Init {
+  n: number;
+  constructor(set: boolean) { this.init(set); this.n ||= 3; console.log("Init", this.n); }
+  init(set: boolean): void { if (set) this.n = 5; }
+}
+new N(); new SB(); new Q(); new B(); new V(); new Later(); new Init(true); new Init(false);

@@ -1,0 +1,36 @@
+// check: no leaks
+// check: also with VELT_RESCUE=1 VELT_SCHED_HANDLE_PAUSE=moving
+// check: only with VELT_THREADS=1
+// (One worker: a claim in the same turn on another worker is sometimes reported, #4293.)
+// A promise moved to a task that claims it at once, while `main`'s worker computes: with one
+// worker and the rescue on, the monitor moves the claimer to a spare worker, and the pause holds
+// it in no queue meanwhile. The claim is in the same turn as the rejection, as in Node, so
+// nothing is reported: no boundary decides while the monitor moves tasks (sched_node_handed.velt,
+// #4147).
+class Boom extends Error {}
+
+async function rejectsSoon(): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  console.log("throwing");
+  throw new Boom("soon");
+}
+
+async function claimer(q: Promise<number>): Promise<void> {
+  try {
+    await q;
+  } catch (e) {
+    console.log("caught");
+  }
+}
+
+async function main(): Promise<void> {
+  const p = rejectsSoon();
+  const a = spawn(claimer(p));
+  // timing: the work is what is tested: a stalled worker, whose queued claimer the monitor moves.
+  const until = performance.now() + 20;
+  while (performance.now() < until) {}
+  await a;
+  console.log("after");
+}
+
+await main();

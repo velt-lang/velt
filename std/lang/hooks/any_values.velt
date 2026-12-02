@@ -1,0 +1,16 @@
+// velt/lang/hooks (internal): a spread through `any` (`velt_sema` `for_any.rs`
+// `any_iterator_values`), out of the program's code; a program with no spread through `any` does
+// not load this module.
+
+/**
+ * What a spread of `x` takes: the values a `Map`'s or a `Set`'s iterator or a helper (`helper`,
+ * which the caller tests, as only a program that makes helpers has their class) has left, as an
+ * array, in one pass (their `toArray()`, leaving them done); anything else as it is (the spread
+ * takes arrays).
+ */
+export function anyValues(x: any, helper: bool): any {
+  if (x instanceof MapIterator || x instanceof SetIterator || helper) {
+    return x.toArray();
+  }
+  return x;
+}

@@ -29,6 +29,62 @@ macro_rules! with_module_hooks {
             /// The blocks go (the executor's counted normal end, sched_module.velt `dropAtExit`, by
             /// role).
             module_drop => lang_hooks_module_blocks, "moduleDrop", sig(() -> void), prebuilt;
+            // mutex_slow.velt: how a thread waits for a held `Mutex` and its unlock wakes it, which
+            // mutex.velt calls by role, and the lock from code that may run in a `read` callback,
+            // which lowering calls (velt_vir `async_fn/sync.rs`).
+            /// The lock of the taken word at the address: spins, then sleeps.
+            mutex_lock_slow => lang_hooks_mutex_slow, "mutexLockSlow", sig((usize) -> void), prebuilt;
+            /// The unlock of the word at the address, with threads asleep on it.
+            mutex_unlock_slow => lang_hooks_mutex_slow, "mutexUnlockSlow", sig((usize) -> void), prebuilt;
+            /// `m.with(f)`'s lock where the code may run in a `read` callback.
+            mutex_lock_checked => lang_hooks_mutex_slow, "mutexLockChecked", sig((usize) -> void), lowered, prebuilt,
+                constructs(Mutex);
+            // rw_read.velt, rw_write.velt: an `RwLock`'s reads and writes on a native target
+            // (velt_vir `async_fn/sync.rs`), `(lock words, this thread's record or 0)`; a read
+            // returns how it went in, for its unlock, a write the record. Not `replaces`: a wasm
+            // build keeps velt_rt_wasm's one-thread lock (#4079).
+            /// `rw.read(f)`'s lock.
+            rw_read => lang_hooks_mutex_slow, "rwRead", sig((usize, usize) -> usize), lowered, prebuilt,
+                constructs(RwLock);
+            /// The end of the read that returned the second argument.
+            rw_read_unlock => lang_hooks_mutex_slow, "rwReadUnlock", sig((usize, usize) -> void), lowered, prebuilt,
+                constructs(RwLock);
+            /// `rw.write(f)`'s lock.
+            rw_write => lang_hooks_mutex_slow, "rwWrite", sig((usize, usize) -> usize), lowered, prebuilt,
+                constructs(RwLock);
+            /// The end of the write that returned the second argument.
+            rw_write_unlock => lang_hooks_mutex_slow, "rwWriteUnlock", sig((usize, usize) -> void), lowered, prebuilt,
+                constructs(RwLock);
+            // read_mode.velt: what code that counts or writes the objects an `RwLock`'s value
+            // reaches asks and tells read mode (velt_vir `rc.rs`, `leave_levels.rs`,
+            // `glue/transfer.rs`, `callers_own.rs`) on a native target.
+            /// 1 when this thread runs a `read` callback.
+            lk_mode => lang_hooks_mutex_slow, "lkMode", sig(() -> u8), lowered, prebuilt, constructs(RwLock);
+            /// About to write the object whose count word is at the address.
+            lk_write => lang_hooks_mutex_slow, "lkWrite", sig((usize) -> void), lowered, prebuilt, constructs(RwLock);
+            /// `(count word, object, drop glue, keeps)`: the reader's own object leaves a callback.
+            lk_leave => lang_hooks_mutex_slow, "lkLeave", sig((usize, usize, usize, u8) -> void), lowered, prebuilt,
+                constructs(RwLock);
+            /// The frame the next transfers go to, in callbacks out; returns the one it replaces.
+            lk_leave_to => lang_hooks_mutex_slow, "lkLeaveTo", sig((u64) -> u64), lowered, prebuilt, constructs(RwLock);
+            /// A transfer keeping what the caller holds moves the reader's own object.
+            lk_keep_made => lang_hooks_mutex_slow, "lkKeepMade", sig((usize) -> void), lowered, prebuilt,
+                constructs(RwLock);
+            /// `(count word, object, drop glue)`: a value leaving a callback holds the reader's own object.
+            lk_share_made => lang_hooks_mutex_slow, "lkShareMade", sig((usize, usize, usize) -> void), lowered, prebuilt,
+                constructs(RwLock);
+            /// 1 when a store in these reads kept the object already; else 0, recorded.
+            lk_kept_again => lang_hooks_mutex_slow, "lkKeptAgain", sig((usize) -> u8), lowered, prebuilt,
+                constructs(RwLock);
+            /// 1 when a store in these reads kept the object.
+            lk_kept_before => lang_hooks_mutex_slow, "lkKeptBefore", sig((usize) -> u8), lowered, prebuilt,
+                constructs(RwLock);
+            /// `(object, drop glue)`: its last reference goes; freed now or when the reads end.
+            free_after_reads => lang_hooks_mutex_slow, "freeAfterReads", sig((usize, usize) -> void), lowered, prebuilt,
+                constructs(RwLock);
+            /// A transfer goes into (1) or out of (0) the parts of an object the readers reference.
+            xfer_keep_shared => lang_hooks_mutex_slow, "xferKeepShared", sig((u8) -> void), lowered, prebuilt,
+                constructs(RwLock);
             // mutex_held.velt: under `velt dev` (velt_vir `LowerOptions::jit`) a `with` counts the
             // `Mutex` it holds, after its lock and before its unlock, for the executor's module
             // lock (sched_module.velt `take`, #3467); other builds lower and demand neither.

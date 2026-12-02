@@ -1,0 +1,53 @@
+// check: only with VELT_THREADS=1
+// (One worker: a later turn on another worker isn't held, so the report may come after its output, #4288.)
+// A moved promise that rejects and is never claimed, while four tasks keep spawning small tasks and
+// yielding (#4147 review): each yield ends a turn, so the turns that follow never hold the
+// rejection's decision, and it is reported as Node reports it, before `main` wakes. With the
+// decision waiting for those turns too, it would come only at the end (sched_turn_work.velt).
+class Boom extends Error {}
+
+async function rejectsSoon(): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  console.log("throwing");
+  throw new Boom("soon");
+}
+
+async function holder(q: Promise<number>): Promise<number> {
+  // timing: it holds the promise past the rejection's turn without claiming it.
+  await sleep(200);
+  return 0;
+}
+
+async function work(): Promise<void> {
+  await Promise.resolve(0);
+}
+
+let stop = false;
+
+async function spawner(): Promise<void> {
+  while (!stop) {
+    void spawn(work());
+    void spawn(work());
+    await yieldNow();
+  }
+}
+
+async function main(): Promise<void> {
+  const ts: Promise<void>[] = [];
+  for (let i = 0; i < 4; i++) {
+    ts.push(spawn(spawner()));
+  }
+  // timing: the spawners run a while first.
+  await sleep(5);
+  const p = rejectsSoon();
+  void spawn(holder(p));
+  // timing: the report comes long before this.
+  await sleep(300);
+  console.log("after");
+  stop = true;
+  for (const t of ts) {
+    await t;
+  }
+}
+
+await main();

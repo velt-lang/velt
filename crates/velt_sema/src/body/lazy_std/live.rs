@@ -43,6 +43,12 @@ use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{DefId, TyId, TyKind};
 
+/// The `stdUsed` name of "the program can hold a bigint as `any`": the `any` table of velt/math's
+/// `BigInt` is built, which every way a bigint gets into an `any` does. Lowering notes it (velt_vir
+/// `bigint_eq.rs`). Without it, the `any` operators carry nothing for bigints
+/// (std/lang/hooks/any_ops.velt, #4233).
+pub const ANY_BIGINT: &str = "anyBigint";
+
 /// The live set of one check.
 #[derive(Clone, Default)]
 pub(crate) struct Live {
@@ -346,6 +352,7 @@ fn walk_set(cx: &mut Ctx) {
             bigint_root(cx);
             assumed_live(cx);
             open(cx);
+            super::hook_stubs::check_loaded_declared(cx);
             if cx.lazy.live.todo.is_empty() {
                 break;
             }
@@ -562,10 +569,18 @@ pub(super) fn mark(cx: &mut Ctx, d: DefId) -> bool {
 /// velt/math's `BigInt` is live once it is loaded, which a program naming the type `bigint`
 /// does (#1088): a type holding it (`type Primitive = string | bigint`) gets its drop and
 /// printing glue, which call its methods, though no live code needs to have a value of it.
+/// Such a program may hold one as `any`, which lowering notes itself ([`ANY_BIGINT`], no
+/// `noteStdUse` in live code): std's blocks guarded with it are live too.
 fn bigint_root(cx: &mut Ctx) {
     let t = cx.bigint_type();
-    if cx.is_bigint_ty(t) && !cx.lazy.live.types.contains(&t) {
+    if !cx.is_bigint_ty(t) {
+        return;
+    }
+    if !cx.lazy.live.types.contains(&t) {
         live_types(cx, vec![t]);
+    }
+    if !cx.lazy.live.std_noted.contains(ANY_BIGINT) {
+        note_std_uses(cx, vec![ANY_BIGINT.to_string()], vec![]);
     }
 }
 
@@ -601,6 +616,10 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
                 TyKind::Dyn(..) => format_bit(cx, t),
                 // A rejected promise not handled is reported with its error.
                 TyKind::Promise(_, e) | TyKind::Result(_, e) => format_bit(cx, *e),
+                // An `RwLock` live code holds, made there or not (a field, a parameter, a
+                // generic's argument): its `write` lowers as a `Mutex`'s `with` does, and its
+                // reads, writes and read mode call std's hooks (live_walk.rs).
+                TyKind::Adt(d, _) if Some(*d) == cx.rwlock_ty() => Construct::RwLock.bit(),
                 _ => 0,
             };
             cx.lazy.live.present |= bit;
@@ -712,18 +731,25 @@ fn defaults(cx: &mut Ctx, d: DefId) {
 /// them through a bound or a table). An interface is live where live code holds a value of it or
 /// calls its methods on a type parameter's value; every one is once live code holds an `any`,
 /// whose tables reach them. A type parameter's implementation (`impl<T> any for T`) is for every
-/// type.
+/// type. An interface adapter's (`iface_adapt`) is once live code holds an `any` and the
+/// interface: lowering wraps what an `any` converted to the interface holds in one, a type no
+/// code names (#4216: `x as Iterable<any>` in std code).
 fn live_impls(cx: &mut Ctx) {
     let mut marked = vec![];
     let live = &cx.lazy.live;
+    let adapters: FxHashSet<usize> = (cx.iface_adapters.values())
+        .map(|a| a.impl_index as usize)
+        .collect();
     for (k, imp) in cx.impls.iter().enumerate() {
         if live.impls.contains(&k)
             || !(live.kinds & DYNAMIC != 0 || live.ifaces.contains(&imp.iface))
         {
             continue;
         }
+        let adapted =
+            adapters.contains(&k) && live.kinds & DYNAMIC != 0 && live.ifaces.contains(&imp.iface);
         let (for_live_type, owner) = match cx.ty.kind(imp.ty) {
-            TyKind::Adt(d, _) => (live.adts.contains(d), Some(*d)),
+            TyKind::Adt(d, _) => (adapted || live.adts.contains(d), Some(*d)),
             k => match kind_bit(k) {
                 0 => (true, None),
                 bit => (live.kinds & bit != 0, None),

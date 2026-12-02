@@ -82,7 +82,8 @@ impl FnLower<'_, '_> {
         for i in 0..self.cx.hir.defs.len() {
             let s = DefId(i as u32);
             if let hir::Def::Adt(a) = self.cx.hir.def(s) {
-                if a.kind == hir::AdtKind::Class && s != d {
+                // A `declare c type` has no class id and no subclasses (#4125).
+                if a.kind == hir::AdtKind::Class && !a.c_type && s != d {
                     let (id, _) = self.cx.class_range(s);
                     if id > lo && id <= hi {
                         subs.push((id, s, a.generics));
@@ -141,6 +142,50 @@ impl FnLower<'_, '_> {
             .as_ref()
             .and_then(|m| m.get(&d).cloned())
             .unwrap_or_default()
+    }
+
+    /// The members of `d` a call through `any` may reach: `dyn_members_of`, or, in a program
+    /// that has no members by name (`Program::dyn_members` is `None`: only std's hook modules
+    /// use members of an `any`), std class `d`'s methods under std's own symbol keys that such a
+    /// call names (`std/lang/hooks/any_walk.velt`'s `[MAP_CURSOR]()` of a `Map`'s iterator). No
+    /// program can name those keys (std-layout.md §10b), and the methods are live with their class.
+    fn call_members_of(&mut self, d: DefId) -> Vec<DynMember> {
+        if self.cx.hir.dyn_members.is_some() {
+            return self.dyn_members_of(d);
+        }
+        let (class, generics) = {
+            let a = self.cx.adt_def(d);
+            (a.name.clone(), a.generics)
+        };
+        if !velt_common::std_modules::is_std(&class) {
+            return vec![];
+        }
+        let keys: Vec<String> = (self.cx.boxing.any_call_keys.iter())
+            .filter(|k| k.starts_with('\u{FFFF}'))
+            .cloned()
+            .collect();
+        let args: Vec<TyId> = (0..generics)
+            .map(|k| self.cx.intern(TyKind::Param(k)))
+            .collect();
+        let owner = self.cx.intern(TyKind::Adt(d, args));
+        let mut out = vec![];
+        for key in keys {
+            let full = format!("{class}.{key}");
+            let found = self.cx.hir.defs.iter().position(|f| match f {
+                hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
+                _ => false,
+            });
+            if let Some(i) = found {
+                out.push(DynMember {
+                    name: key,
+                    kind: DynMemberKind::Method,
+                    def: DefId(i as u32),
+                    owner,
+                    rest: false,
+                });
+            }
+        }
+        out
     }
 
     /// Call the function value at `fp` (type `fty`) with the arguments; box the result into
@@ -318,6 +363,11 @@ impl FnLower<'_, '_> {
                     self.ret_status(ST_UNSUPPORTED);
                 } else if self.cx.any_boxable(fty) {
                     let fp = self.field_place(&vp, ty, i as u32);
+                    // A field a constructor let escape unset reads `undefined` (unset_reads.rs).
+                    self.when_unset(&fp, ty, i as u32, |lw| {
+                        lw.any_nothing_into(velt_sema::hir::Nothing::Undefined, &outp);
+                        lw.ret_status(ST_OK);
+                    });
                     let v = match self.cx.weak_field(ty, i as u32) {
                         Some(_) => self.weak_value(fp, fty), // the target (weak_fields.rs)
                         None => self.share_value(Operand::Copy(fp), fty),
@@ -327,6 +377,11 @@ impl FnLower<'_, '_> {
                 } else if self.union_like(fty) {
                     // A literal, union or interface field (`kind: "ok"`): the value it holds.
                     let fp = self.field_place(&vp, ty, i as u32);
+                    // An interface field a constructor let escape unset reads `undefined`.
+                    self.when_unset(&fp, ty, i as u32, |lw| {
+                        lw.any_nothing_into(velt_sema::hir::Nothing::Undefined, &outp);
+                        lw.ret_status(ST_OK);
+                    });
                     let v = self.share_value(Operand::Copy(fp), fty);
                     let any = self.cx.any_ty();
                     self.any_into(v, fty, any, &outp);
@@ -525,12 +580,23 @@ impl FnLower<'_, '_> {
             let fty = self.cx.member_ty(ty, i as u32);
             if matches!(self.cx.kind(fty), TyKind::FnPtr { .. }) {
                 let fp = self.field_place(&vp, ty, i as u32);
+                // A function field a constructor let escape unset is `undefined`: not a
+                // function, as Node says (unset_reads.rs).
+                self.when_unset(&fp, ty, i as u32, |lw| {
+                    lw.any_drop_args(argv, 0, argc);
+                    lw.ret_status(ST_NOT_FN);
+                });
                 self.any_apply_value(&fp, fty, true, argv, argc, &outp);
             } else if self.cx.is_dynamic(fty) {
                 // An `any` field (`f: any`, holding a function or not): called through its own
                 // apply slot, on a share that keeps it alive while it runs (it may replace the
                 // field). The slot owns the arguments and writes `*out`.
                 let fp = self.field_place(&vp, ty, i as u32);
+                // An `object` / `Function` field a constructor let escape unset is `undefined`.
+                self.when_unset(&fp, ty, i as u32, |lw| {
+                    lw.any_drop_args(argv, 0, argc);
+                    lw.ret_status(ST_NOT_FN);
+                });
                 let v = self.share_value(Operand::Copy(fp), fty);
                 let vt = self.cx.ty(fty);
                 let held = Place::local(self.copy_to_temp(v, vt));
@@ -553,7 +619,7 @@ impl FnLower<'_, '_> {
             }
             self.switch_to(next);
         }
-        for m in self.dyn_members_of(d) {
+        for m in self.call_members_of(d) {
             let field = fields.contains(&m.name) && !this_methods.contains(&m.name);
             if m.kind.is_setter() || field || !self.cx.any_called(&m.name) {
                 continue;

@@ -79,6 +79,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/fn_props",
     // The inline `Mutex` lock (#2196), demanded by a `Mutex`'s `with` (`Construct::Mutex`).
     "std/lang/hooks/mutex",
+    // Its waiting, which mutex.velt calls by role, and its checked lock.
+    "std/lang/hooks/mutex_slow",
     // The errors of a write to a frozen object (#2623), demanded by sema's test of the mark.
     "std/lang/hooks/frozen",
     // The transfer map (#3584), demanded by a construct that can start a transfer
@@ -89,6 +91,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/mutex_held",
     // `process.argv` and the arguments' readers under it (#2196), demanded where it is read.
     "std/lang/hooks/process_argv",
+    // The environment's variables (`#env-sys`, #2196), demanded where `processEnv` is live.
+    "std/lang/hooks/process_env",
     // The string searches, which the prelude's methods call by role (`hookCall`, #2198).
     "std/lang/string/search",
     // The other string methods in Velt, called by role too (#2198).

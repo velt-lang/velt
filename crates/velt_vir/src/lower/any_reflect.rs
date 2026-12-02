@@ -17,7 +17,8 @@
 //! value; an absent optional field is `undefined`), the elements of an array or a tuple (no
 //! names), the entry positions of a `Map` with string keys or of a `Record` with string keys
 //! (insertion order: a deleted entry has the name `""` and the value `undefined`), and the
-//! value a `shared` cell holds. A class value is described by its own class (its class id),
+//! value a `shared` cell holds, and a typed array's elements, named `"0"`, `"1"`, … as Node's own
+//! keys (`any_reflect_typed.rs`). A class value is described by its own class (its class id),
 //! not the static type it was boxed as.
 
 use velt_sema::hir::{self, DefId, Nothing, TyId, TyKind};
@@ -27,6 +28,9 @@ use super::hooks::Hook;
 use super::operand::proj;
 use super::{cint, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
+
+#[path = "any_reflect_typed.rs"]
+mod typed;
 
 pub(super) const SLOT_REFLECT: i128 = 18;
 
@@ -60,6 +64,9 @@ enum Entries {
         v: TyId,
     },
     Shared(TyId),
+    /// A typed array: its class, the std typed array class it is or extends (whose `length` and
+    /// elements are listed), and the class's own fields past that one's (`any_reflect_typed.rs`).
+    Elements(DefId, DefId, Vec<u32>),
 }
 
 impl FnLower<'_, '_> {
@@ -384,6 +391,7 @@ impl FnLower<'_, '_> {
             TyKind::Tuple(es) if es.iter().all(|e| self.reflect_boxable(*e)) => Entries::Tuple(es),
             TyKind::Shared(e) if self.reflect_boxable(e) => Entries::Shared(e),
             TyKind::Array(_) | TyKind::Tuple(_) | TyKind::Shared(_) => Entries::Unlisted,
+            TyKind::Adt(d, _) if self.reflect_typed_array(d) => self.reflect_typed_entries(ty, d),
             TyKind::Adt(d, _) if matches!(self.cx.hir.def(d), hir::Def::Adt(_)) => {
                 let a = self.cx.adt_def(d);
                 if a.opaque {
@@ -442,6 +450,9 @@ impl FnLower<'_, '_> {
             }
             Entries::Tuple(es) => self.ret_u64(es.len() as i128),
             Entries::Shared(_) => self.ret_u64(1),
+            Entries::Elements(_, std, fields) => {
+                self.reflect_typed_count(data, ty, *std, fields.len())
+            }
             Entries::Array(_) => {
                 let vp = self.any_value_place(data, ty);
                 let arr = self.content(&vp, ty);
@@ -611,6 +622,9 @@ impl FnLower<'_, '_> {
                 self.switch_to(no);
                 self.reflect_nothing(text, value);
             }
+            Entries::Elements(d, std, fields) => {
+                self.reflect_typed_entry((data, index), ty, (*d, *std, fields), text, value)
+            }
             Entries::None | Entries::Unlisted => self.reflect_nothing(text, value),
         }
     }
@@ -661,6 +675,24 @@ impl FnLower<'_, '_> {
             .unwrap_or_else(|| super::ice("fields of a non-ADT"));
         let optional = self.cx.adt_def(d).fields[f as usize].optional;
         let fp = self.field_place(&vp, ty, f);
+        // A field a constructor let escape unset is `undefined` (unset_reads.rs).
+        let after = self.when_unset(&fp, ty, f, |lw| {
+            lw.any_nothing_into(Nothing::Undefined, out);
+        });
+        self.reflect_field_rest(&fp, ty, f, (fty, optional), out);
+        self.unset_join(after);
+    }
+
+    /// [`Self::reflect_field_value`] of field `f` at `fp`, a field that holds a value.
+    fn reflect_field_rest(
+        &mut self,
+        fp: &Place,
+        ty: TyId,
+        f: u32,
+        (fty, optional): (TyId, bool),
+        out: &Place,
+    ) {
+        let fp = fp.clone();
         // Held out of line: the cell's value while it is there, else `undefined`.
         if let Some((cell, value)) = self.cx.cell_field(ty, f) {
             let present = self.option_is_some(&fp, fty);

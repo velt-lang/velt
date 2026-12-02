@@ -1,0 +1,40 @@
+// check: only with VELT_THREADS=1
+// (One worker: the second timer may run on another worker before the decision, #4288.)
+// Two timers of a promise and of the task it was moved to are both due at one look (`main`
+// computes past both deadlines), so one expiry wakes both: the rejection's and the claim's.
+// Node runs each timer as its own macrotask, and the claim's is a later turn than the
+// rejection's, so the rejection is reported (#4231 item 1, sched_turn_work.velt `S_FRESH`).
+// timing: the 20 ms computation makes the 2 ms and 5 ms timers due together; the order checked
+// follows from the turns, and the 300 ms sleep only waits.
+class Boom extends Error {}
+
+function spin(ms: number): void {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {}
+}
+
+async function rejectsAt2(): Promise<number> throws Boom {
+  await sleep(2);
+  throw new Boom("first timer");
+}
+
+async function claimAt5(q: Promise<number>): Promise<void> {
+  await sleep(5);
+  try {
+    await q;
+  } catch (e) {
+    console.log("second timer took it");
+  }
+}
+
+async function main(): Promise<void> {
+  const q = rejectsAt2();
+  void spawn(claimAt5(q));
+  // The claimer arms its timer, then both timers are due at the next look.
+  await yieldNow();
+  spin(20);
+  await sleep(300);
+  console.log("after");
+}
+
+await main();

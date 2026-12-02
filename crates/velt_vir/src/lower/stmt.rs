@@ -5,7 +5,7 @@
 use velt_sema::hir::{self, LocalId, TyKind};
 
 use super::operand::proj;
-use super::{cint, ice, unit, FnLower, ScopeKind};
+use super::{cint, ice, unit, FnLower, LkMode, ScopeKind};
 use crate::vir::{BlockId, Const, Operand, Place, Proj, Rvalue, Terminator};
 
 impl FnLower<'_, '_> {
@@ -89,6 +89,35 @@ impl FnLower<'_, '_> {
     }
 
     fn let_stmt(&mut self, local: LocalId, init: Option<&hir::Expr>) {
+        // In a `read` callback, a variable bound to what the caller's captured variable holds
+        // (`const old = out`) and never given another value holds an object the caller made:
+        // dropped by the counts outside read mode, as the variable's own old value is when it is
+        // overwritten (drops.rs `drop_old`), its parts with it (#3126). Only for a type outside
+        // the lock set, whose binding counted it (rc.rs `retain_of`): a lock-set object of the
+        // caller's is held uncounted in read mode, and dropped so.
+        let counted = init
+            .map(|e| self.sub(e.ty))
+            .filter(|&t| !self.cx.lock_counted(t));
+        if let (Some(mut e), Some(_)) = (init, counted) {
+            // Through a share (`const old = out` reads `out` shared).
+            while let hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
+                args,
+            } = &e.kind
+            {
+                match args.as_slice() {
+                    [a] => e = a,
+                    _ => break,
+                }
+            }
+            if self.mode == LkMode::Read
+                && self.own_captures
+                && self.captured_root(e)
+                && !self.body_changes(local)
+            {
+                self.caller_bound.insert(local);
+            }
+        }
         if self.init_local(local) {
             self.declare_init_local(local, init);
         }

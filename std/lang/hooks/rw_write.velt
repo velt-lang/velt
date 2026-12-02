@@ -1,0 +1,167 @@
+// velt/lang/hooks (internal): `RwLock.write` and its unlock, the runtime's rwlock_write.rs in
+// Velt: a writer revokes the readers' bias, without holding `lock`, before it writes (rw_read.velt
+// has the words and the readers).
+//
+// The bias is revoked before `lock` is taken, and never while it is held: a writer holding it
+// while it waits for the readers' slots would wait for a reader whose nested read of another lock
+// waits for that lock's writer, which may be waiting for this writer's readers in turn. A writer
+// finding another revoking waits for it the same way.
+//
+// One writer at a time revokes, and each change of `state` has one owner: 0 to `REVOKING` (the
+// revoker's compare-exchange), `REVOKING` to `MUTEX` (that revoker alone), `MUTEX` to 0 (`rebias`,
+// a compare-exchange by a reader holding `lock`). A revoker held up anywhere can therefore never
+// take a later revocation for its own: while it revokes, `state` stays `REVOKING`, which no reader
+// biases again.
+
+import {
+  addressAtomicRmw,
+  addressAtomicStore,
+  atomicSpinHint,
+  noInline,
+} from "velt/lang/intrinsics";
+import { monotonicNs } from "#clock";
+import { yieldCore } from "#sched-os";
+import * as l from "./rw_lock";
+import * as h from "./rw_reader";
+import * as m from "./mem_raw";
+import { refuseInRead } from "./read_mode";
+import {
+  cas64Sc,
+  EXCLUSIVE,
+  ld64,
+  ld64Acq,
+  lockSlow,
+  MAX_INHIBIT,
+  MUTEX,
+  REVOKING,
+  W_INHIBIT,
+  W_STATE,
+  W_UNTIL,
+} from "./rw_read";
+
+/** `until` while a writer revoked the bias and does not hold `lock` yet: no reader biases it. */
+const NEVER: u64 = 18446744073709551615;
+
+/**
+ * `rw.write(f)` on the `RwLock` at `p`: the lock alone; this thread's record, for the unlock.
+ * Inside a `read` callback it stops the program, before taking anything: of the same lock it
+ * would wait for itself, and of another the callback could not tell the reader's uncounted
+ * objects from what it changes (read_mode.velt).
+ */
+export function rwWrite(p: usize, reader: usize): usize {
+  const r = reader !== 0 ? reader : h.reader();
+  if (m.ld32(r + h.R_DEPTH) !== 0) {
+    writeInRead(r, p);
+  }
+  // Fast: `lock` is free, and the bias is revoked once this holds it (no reader biases it again
+  // then). Acquire: the revoker's `MUTEX` follows the slots it saw cleared.
+  if (!l.tryLockExclusive(p)) {
+    writeSlow(p);
+  } else if ((ld64Acq(p + W_STATE) & MUTEX) === 0) {
+    // Biased, or another writer waits for its readers: let `lock` go.
+    l.unlockExclusive(p);
+    writeSlow(p);
+  }
+  return r;
+}
+
+/** `rwWrite` past its fast path, not holding `lock`. */
+@noInline
+function writeSlow(p: usize): void {
+  let until: u64 = 0;
+  let revoked = false;
+  while (true) {
+    const s = ld64Acq(p + W_STATE);
+    if (s === 0) {
+      const u = revoke(p);
+      if (u === 0) {
+        // Another writer started revoking first: wait for it.
+        continue;
+      }
+      until = u;
+      revoked = true;
+    } else if (s === REVOKING) {
+      let spins: u32 = 0;
+      while (ld64Acq(p + W_STATE) === REVOKING) {
+        spins++;
+        if (spins < 64) {
+          atomicSpinHint();
+        } else {
+          yieldCore();
+        }
+      }
+      continue;
+    }
+    if (!l.tryLockExclusive(p)) {
+      lockSlow(p, EXCLUSIVE);
+    }
+    if ((ld64Acq(p + W_STATE) & MUTEX) !== 0) {
+      break;
+    }
+    // A reader biased the lock again before this took it, or another writer started revoking:
+    // let `lock` go and look again (rare).
+    l.unlockExclusive(p);
+  }
+  if (revoked) {
+    // SAFETY: a lock word, as rw_read.velt's `ld64`.
+    unsafe {
+      addressAtomicStore<u64>(p + W_UNTIL, until, "relaxed");
+    }
+  }
+}
+
+@noInline
+function writeInRead(r: usize, p: usize): never {
+  if (h.reads(r, p)) {
+    h.stop("deadlock: `write` on an `RwLock` inside its own `read` callback");
+  }
+  refuseInRead("write");
+  h.stop("ICE: a write inside a read went on");
+}
+
+/**
+ * A writer about to take `lock` of a biased `RwLock`: readers take `lock` from now on; waits for
+ * the ones in slots. Returns until when the bias stays revoked, which the writer stores once it
+ * holds `lock`, or 0 when another writer started revoking first.
+ */
+@noInline
+function revoke(p: usize): u64 {
+  // Sequentially consistent: readers store their slot, then read `state`; this writer stores
+  // `state`, then reads the slots.
+  if (cas64Sc(p + W_STATE, 0, REVOKING) !== 0) {
+    return 0;
+  }
+  // No reader biases the lock again until the writer holds `lock`.
+  // SAFETY: as `ld64`.
+  const until = unsafe { addressAtomicRmw<u64>(p + W_UNTIL, "exchange", NEVER, "relaxed") };
+  const t0 = monotonicNs();
+  let spins: u32 = 0;
+  while (h.named(p)) {
+    spins++;
+    if (spins < 64) {
+      atomicSpinHint();
+    } else {
+      yieldCore();
+    }
+  }
+  const t1 = monotonicNs();
+  const biasedFor = until === NEVER || t0 < until ? 0 : t0 - until;
+  const last = ld64(p + W_INHIBIT);
+  const took = t1 - t0 > 1000 ? t1 - t0 : 1000;
+  let inhibit = biasedFor < last ? (last * 2 < MAX_INHIBIT ? last * 2 : MAX_INHIBIT) : last / 2;
+  if (inhibit < 9 * took) {
+    inhibit = 9 * took;
+  }
+  // SAFETY: as `ld64`.
+  unsafe {
+    addressAtomicStore<u64>(p + W_INHIBIT, inhibit, "relaxed");
+    // Writers holding `lock` may write from now on (release: after the readers' reads).
+    addressAtomicStore<u64>(p + W_STATE, MUTEX, "release");
+  }
+  return t1 + inhibit;
+}
+
+/** Ends the write that `rwWrite` returned `reader` for. */
+export function rwWriteUnlock(p: usize, reader: usize): void {
+  l.unlockExclusive(p);
+}
