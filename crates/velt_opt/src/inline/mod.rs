@@ -17,7 +17,16 @@
 //!   the callee's tests fold, `passes_static`): the callee already chose which of its own
 //!   callees to take when it was optimized, and taking the rest again at the loop limit made a
 //!   17-line row parser 16 times its size (`Number`, 910 statements, twice, through the
-//!   `integer` helper its loop calls, #2707).
+//!   `integer` helper its loop calls, #2707). The caller remembers which callees came into its
+//!   loops that way (`Budget::brought`). In the pipeline's later rounds, where every block is the
+//!   caller's own, the calls of such a callee that has a loop of its own keep the nested limit.
+//!   That callee does its work in its loop, so the call is paid once per run of it. Before,
+//!   k-nucleotide's `frequencies` (772, once its map's resize was `@cold`) was refused in
+//!   `main`'s loop in one round and taken in the next, and its map's fields were then reloaded
+//!   on each turn of the copy (+6% on x86, #4336). A callee without a loop is a step of the
+//!   caller's loop and gets the loop limit then, as before (`jsPow`, 545, which a `pow` hook
+//!   brings into a loop: 5% fewer instructions inlined). A caller inherits what came into the
+//!   loops of a callee it inlines (`main`, called once, into `velt_main`).
 //!
 //! The budget is the program's: it may at most double in size, plus `BUDGET_SLACK`. Callers are
 //! visited bottom-up, so spent first come, first served, the first ones (deep library code, glue)
@@ -72,14 +81,14 @@
 
 mod helpers;
 mod splice;
+mod statics;
 
 use helpers::GENERATED_STD;
 pub(crate) use helpers::{run_helpers, run_helpers_into, run_helpers_where, std_forwarders};
+use statics::passes_static;
 
 use rustc_hash::FxHashMap;
-use velt_vir::vir::{
-    Callee, Const, FuncId, Function, Inline, Operand, Program, Rvalue, Stmt, Terminator,
-};
+use velt_vir::vir::{Callee, FuncId, Function, Inline, Program, Rvalue, Stmt, Terminator};
 
 use crate::callgraph::{direct_calls, CallGraph};
 use crate::scc::on_cycle;
@@ -193,6 +202,10 @@ pub(crate) struct Budget {
     /// Per caller, recursive functions it has a copy of (inlined into it, directly or within
     /// another callee's body): their cycles are not inlined into it again (module docs).
     cycles: FxHashMap<FuncId, Vec<FuncId>>,
+    /// Per caller, the callees whose calls came into its loops with an inlined body: in later
+    /// rounds, where every block is the caller's own, their calls keep the nested limit
+    /// (`NESTED_LOOP_COST`, module docs).
+    brought: FxHashMap<FuncId, Vec<FuncId>>,
 }
 
 impl Budget {
@@ -204,6 +217,22 @@ impl Budget {
             set_aside: vec![],
             set_aside_total: 0,
             cycles: FxHashMap::default(),
+            brought: FxHashMap::default(),
+        }
+    }
+
+    /// Whether a call of `callee` (`target`) in a loop of `caller` keeps the nested limit in a
+    /// later round: it came into the loop with an inlined body, and `target` has a loop of its
+    /// own (module docs). One without is a step of the caller's loop, as the loop's own calls.
+    fn keeps_nested(&self, caller: FuncId, callee: FuncId, target: &Function) -> bool {
+        (self.brought.get(&caller)).is_some_and(|b| b.contains(&callee)) && has_loop(target)
+    }
+
+    /// A call of `callee` came into a loop of `caller` with an inlined body.
+    fn bring(&mut self, caller: FuncId, callee: FuncId) {
+        let mine = self.brought.entry(caller).or_default();
+        if !mine.contains(&callee) {
+            mine.push(callee);
         }
     }
 
@@ -507,6 +536,9 @@ fn inline_into(
     let mut nested = vec![false; in_loop.len()];
     // The recursive functions this caller gets copies of in this round.
     let mut copied: Vec<FuncId> = vec![];
+    // The callees whose calls come into its loops with inlined bodies in this round: for later
+    // rounds (`Budget::brought`); in this one, `nested` marks their blocks.
+    let mut brought: Vec<FuncId> = vec![];
     let mut changed = false;
     let mut bi = 0;
     while bi < program.funcs[fi].blocks.len() {
@@ -537,13 +569,14 @@ fn inline_into(
         }
         // Only a nested call in a loop asks, and only of a callee the nested limit would refuse.
         let size = cost(target);
-        let asks = in_loop[here] && nested[here] && size > NESTED_LOOP_COST && size <= LOOP_COST;
+        let is_nested = nested[here] || budget.keeps_nested(caller, callee, target);
+        let asks = in_loop[here] && is_nested && size > NESTED_LOOP_COST && size <= LOOP_COST;
         let passes_static = asks && passes_static(&program.funcs[fi], args);
         let site = Site {
             caller,
             caller_cost,
             in_loop: in_loop[here],
-            nested: nested[here],
+            nested: is_nested,
             passes_static,
             from: &from[here],
             room: budget.room(),
@@ -572,7 +605,13 @@ fn inline_into(
             if let Some(n) = state.call_sites.get_mut(nested.0 as usize) {
                 *n += 1;
             }
+            if in_loop[here] {
+                brought.push(nested);
+            }
         }
+        // What came into the callee's loops with inlined bodies comes into the caller's with
+        // this one (`main`'s loop, inlined into `velt_main`).
+        brought.extend(budget.brought.get(&callee).into_iter().flatten().copied());
         let resume = splice::resume_extern(&program.externs);
         splice::inline_call(&program.aggs, &mut program.funcs[fi], here, &body, resume);
         let grown = program.funcs[fi].blocks.len();
@@ -591,41 +630,10 @@ fn inline_into(
             }
         }
     }
+    for f in brought {
+        budget.bring(caller, f);
+    }
     changed
-}
-
-/// Whether a call in `func` with `args` passes a static (a string literal, a table): itself, or a
-/// local `func` stores one in, or the address of such a local (an `any` key is a pair whose second
-/// half is the key's text). A callee given a compile-time key folds its tests of it once inlined,
-/// so a nested call that passes one keeps the loop limit: a JSON tape's `find` (881 statements)
-/// looking up a literal name, a proxy's `get` trap reading a literal property.
-///
-/// It does not follow the flow: a local assigned a static anywhere in `func` (in any inlined copy
-/// too) counts for every call that passes it, even one that sees another value on its way
-/// (`let k = cond ? "a" : dyn`). That errs only toward the old limit (`LOOP_COST`).
-fn passes_static(func: &Function, args: &[Operand]) -> bool {
-    use velt_vir::vir::Local;
-    let is_static = |o: &Operand| matches!(o, Operand::Const(Const::Static(_), _));
-    if args.iter().any(is_static) {
-        return true;
-    }
-    let mut holds = rustc_hash::FxHashSet::<Local>::default();
-    let mut points: Vec<(Local, Local)> = vec![];
-    for s in func.blocks.iter().flat_map(|b| &b.stmts) {
-        match s {
-            Stmt::Assign(p, Rvalue::Use(o)) if is_static(o) => {
-                holds.insert(p.local);
-            }
-            Stmt::Assign(p, Rvalue::AddrOf(q)) if p.proj.is_empty() => {
-                points.push((p.local, q.local))
-            }
-            _ => {}
-        }
-    }
-    let held =
-        |l: Local| holds.contains(&l) || points.iter().any(|&(p, q)| p == l && holds.contains(&q));
-    args.iter()
-        .any(|a| matches!(a, Operand::Copy(p) if p.proj.is_empty() && held(p.local)))
 }
 
 /// Per function of the program's own (not [`library`]), what this round would charge it with the
@@ -677,7 +685,7 @@ fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<Func
                 caller,
                 caller_cost,
                 in_loop: in_loop[bi],
-                nested: false,
+                nested: budget.keeps_nested(caller, callee, &program.funcs[callee.0 as usize]),
                 passes_static: false,
                 from: &[],
                 room: u64::MAX,
@@ -739,6 +747,11 @@ fn calls<'a>(
         let gated_elsewhere = !target.target.is_empty() && target.target != func.target;
         (splice::arity_matches(args, target) && !gated_elsewhere).then_some((*callee, bi))
     })
+}
+
+/// Whether `func` has a loop.
+fn has_loop(func: &Function) -> bool {
+    loop_blocks(func).contains(&true)
 }
 
 /// Per block of `func`: whether it lies on a cycle of the control-flow graph (in a loop).
