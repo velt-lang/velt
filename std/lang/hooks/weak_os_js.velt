@@ -1,0 +1,55 @@
+// velt/lang/hooks (internal): the memory of the weak core (weak_mem.velt, `#weak-os`) in the
+// browser (wasm32-unknown-unknown), which has no C library: the allocator compiled code uses, a
+// header before each block holding its size for the free, and no other thread to give the core
+// to. The off-task hub's table (share_off_table.velt) takes its blocks here too. The WebAssembly
+// runtime has no leak counters, so these blocks count nowhere, as the C library's do natively.
+
+import { addressLoad, addressStore, rawAlloc, rawFree } from "velt/lang/intrinsics";
+
+/** The header before a block: its size with the header; 16 keeps the block's words aligned. */
+const HEADER: usize = 16;
+
+/** `n` bytes set to 0 (0: none could be made). */
+export function zeroed(n: usize): usize {
+  const total = ((n + 7) & ~(7 as usize)) + HEADER;
+  const p = rawAlloc(total);
+  if (p === 0) {
+    return 0;
+  }
+  for (let i: usize = 0; i < total; i += 8) {
+    // SAFETY: a word of the block just made.
+    unsafe {
+      addressStore<u64>(p + i, 0);
+    }
+  }
+  // SAFETY: the header of the block just made.
+  unsafe {
+    addressStore<usize>(p, total);
+  }
+  return p + HEADER;
+}
+
+/** Gives back a block `zeroed` made (0: none). */
+export function release(p: usize): void {
+  if (p === 0) {
+    return;
+  }
+  const at = p - HEADER;
+  // SAFETY: `p` came from `zeroed`, whose header holds the size, and is not used after.
+  unsafe {
+    rawFree(at, addressLoad<usize>(at));
+  }
+}
+
+/** Copies `n` bytes from `src` to `dst` (blocks that do not overlap). */
+export function copy(dst: usize, src: usize, n: usize): void {
+  for (let i: usize = 0; i < n; i++) {
+    // SAFETY: `n` bytes at each, the caller's.
+    unsafe {
+      addressStore<u8>(dst + i, addressLoad<u8>(src + i));
+    }
+  }
+}
+
+/** One thread: nothing to give the core to. */
+export function yieldCore(): void {}
