@@ -92,7 +92,9 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// `READ`. There, about 52,400 lines before strings inside containers were quoted by std (#2196) and
 /// 55,000 since: the value may hold strings, and std/lang/hooks/inspect_quote (about 2,100 lines)
 /// and `inspectStr`'s plain-ASCII path inlined into the format glue are prebuilt the same way.
-const PRINTS_ANY_BUDGET: usize = 56_068;
+/// About 56,400 since the writer's lock waits on a word (std/lang/hooks/stdout_lock and
+/// word_wait_win32).
+const PRINTS_ANY_BUDGET: usize = 57_500;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {
