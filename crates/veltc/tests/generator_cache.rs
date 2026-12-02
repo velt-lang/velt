@@ -85,8 +85,15 @@ fn a_changed_generator_is_run_again_without_the_build_cache() {
     std::fs::write(dir.join("gen.velt"), generator("hello")).expect("gen");
     let off = Path::new("off");
     assert_eq!(run(&dir, off), "hello User\n");
-    let stamp = std::fs::read_to_string(dir.join("target/velt/main.build-stamp")).expect("stamp");
-    let lists = |l: &str| l.starts_with("file ") && l.ends_with("/gen.velt");
+    // The stamp sits beside the executable, named after it (`main.exe` on Windows).
+    let exe = format!("main{}", std::env::consts::EXE_SUFFIX);
+    let stamp =
+        std::fs::read_to_string(dir.join(format!("target/velt/{exe}.build-stamp"))).expect("stamp");
+    let lists = |l: &str| {
+        l.starts_with("file ")
+            && l.rsplit('\t').next().map(|p| Path::new(p).file_name())
+                == Some(Some("gen.velt".as_ref()))
+    };
     assert!(
         stamp.lines().any(lists),
         "the stamp lists the generator:\n{stamp}"
