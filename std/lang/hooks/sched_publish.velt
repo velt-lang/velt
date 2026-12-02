@@ -1,0 +1,25 @@
+// velt/lang/hooks (internal): a worker of the executor in Velt (sched.velt, #2649) makes what its
+// thread printed visible to the other threads, through the runtime's latch (sched_workers.velt
+// `setUp` opens one per worker); with one thread (WebAssembly) there is nothing to publish to.
+
+import { inline } from "velt/lang/intrinsics";
+import * as th from "#sched-thread";
+import * as m from "./sched_mem";
+import * as tk from "./sched_task";
+
+declare c("c") function velt_rt_latch_open$rt(l: u64): void;
+
+/**
+ * Publishes what this thread printed into the runtime's shared buffer, ahead of what any other
+ * thread prints from now on (the runtime's `publish_before_handoff`, reached through the opening
+ * of a latch that is open already); worker `w` is this thread's.
+ */
+@inline("always")
+export function publish(w: usize): void {
+  if (th.SUPPORTED) {
+    // SAFETY: the worker's latch handle, open, never freed.
+    unsafe {
+      velt_rt_latch_open$rt(m.ld(w + tk.E_LATCH) as u64);
+    }
+  }
+}

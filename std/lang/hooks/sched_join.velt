@@ -12,6 +12,7 @@ import * as m from "./sched_mem";
 import * as mk from "./sched_make";
 import * as nc from "./sched_node_catch";
 import * as loc from "./sched_node_loc";
+import * as pb from "./sched_publish";
 import * as lf from "./sched_share_leaf";
 import * as t from "./sched_task";
 import * as lt from "./sched_task_lost";
@@ -439,7 +440,7 @@ export function polledFlags(e: usize, k: usize, mode: u32): void {
     if (mode === 0 || mode === t.M_LAZY) {
       // `run` published nothing for this poll (a worker out of the shared mode while the slots'
       // locks are on: rescued during the poll, or after a rescue was taken back).
-      wk.publish(e);
+      pb.publish(e);
     }
     if ((fl & nc.T_PANICKED) !== 0) {
       panickedEnd(e, k, kindFor(k));

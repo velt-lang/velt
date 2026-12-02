@@ -34,7 +34,7 @@ import * as m from "velt/lang/hooks/sched_mem";
 import * as tb from "velt/lang/hooks/sched_io_table";
 import * as t from "velt/lang/hooks/sched_task";
 import * as wt from "velt/lang/hooks/sched_io_wait";
-import * as wk from "velt/lang/hooks/sched_wake";
+import * as pb from "velt/lang/hooks/sched_publish";
 import { addrText, cText, resolve } from "velt/net/fd_addr";
 
 const SOCK_STREAM: i32 = 1;
@@ -135,7 +135,7 @@ export async function connectUntil(
   // A connect hands work to the peer: what this thread printed comes first (fd_io.velt).
   const w = t.here();
   if (w !== 0 && (m.ld32(w + t.E_MODE) !== 0 || m.ld(w + t.E_LAZY) !== 0)) {
-    wk.publish(w);
+    pb.publish(w);
   }
   const found = await resolve(addr, false);
   if (found.code !== 0) {

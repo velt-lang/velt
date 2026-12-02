@@ -193,7 +193,7 @@ function rescues(n: usize): bool {
  * (each worker's start at `i << 48`, so tickets stay distinct across workers).
  */
 function setUp(e: usize, w: usize, i: usize): void {
-  // One thread (WebAssembly) has no output to publish (sched_wake.velt `publish`): no latch, so
+  // One thread (WebAssembly) has no output to publish (sched_publish.velt): no latch, so
   // its module links none of the runtime's executor.
   let l: u64 = 0;
   if (th.SUPPORTED) {

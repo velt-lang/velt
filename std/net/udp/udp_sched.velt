@@ -25,7 +25,7 @@ import * as m from "velt/lang/hooks/sched_mem";
 import * as tb from "velt/lang/hooks/sched_io_table";
 import * as t from "velt/lang/hooks/sched_task";
 import * as wt from "velt/lang/hooks/sched_io_wait";
-import * as wk from "velt/lang/hooks/sched_wake";
+import * as pb from "velt/lang/hooks/sched_publish";
 import * as fa from "velt/net/fd_addr";
 import * as fs from "velt/net/fd_socket";
 import { RawDatagram } from "./rt";
@@ -106,7 +106,7 @@ export async function velt_rt_udp_send_to(
   // what this thread printed comes first (the runtime's `publish_before_handoff`).
   const w = t.here();
   if (w !== 0 && (m.ld32(w + t.E_MODE) !== 0 || m.ld(w + t.E_LAZY) !== 0)) {
-    wk.publish(w);
+    pb.publish(w);
   }
   const found = await fa.resolve(addr, false);
   if (found.code !== 0) {

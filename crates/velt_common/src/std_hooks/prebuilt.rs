@@ -231,6 +231,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_order_wait",
             "std/lang/hooks/sched_park",
             "std/lang/hooks/sched_peek",
+            "std/lang/hooks/sched_publish",
             "std/lang/hooks/sched_queue",
             "std/lang/hooks/sched_race",
             "std/lang/hooks/sched_read",
