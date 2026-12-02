@@ -96,7 +96,10 @@ export function writeByte(stream: u32, c: u8): void {
   }
 }
 
-/** Writes the `n` bytes at `p` to stderr, after what stdout holds. */
+/**
+ * Writes the `n` bytes at `p` to stderr, after what stdout holds; on the way out (an exit's report
+ * after its flush) without an endless wait for another thread's write of stdout.
+ */
 @noInline
 function writeErr(p: usize, n: usize): void {
   buf.flush();
