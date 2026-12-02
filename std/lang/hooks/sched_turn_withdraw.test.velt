@@ -1,0 +1,46 @@
+// velt/lang/hooks (tests): a decision with nothing left to decide ends (sched_turn_ack.velt
+// `withdraw`, #4271 review), run by `velt test std/`. An already rejected promise handed to a
+// spawned task is listed for the turn's end; the task claims it, and the entry leaves the list at
+// the next decision tried. With nothing listed, the flip that waited for the old turns' work ends
+// then: the gate's "a decision waits" bit clears, and runs, spawns and boundaries take their fast
+// paths again, however much work the old turns go on to make.
+import { describe, expect, it } from "velt/test";
+import * as hr from "velt/lang/hooks/sched_node_handed";
+import * as tw from "velt/lang/hooks/sched_turn_work";
+
+class Boom extends Error {}
+
+async function holdOne(q: Promise<number, Boom>): Promise<number> {
+  try {
+    return await q;
+  } catch (e) {
+    return 0;
+  }
+}
+
+async function oneFail(): Promise<number> throws Boom {
+  throw new Boom("x");
+}
+
+async function work(i: number): Promise<number> {
+  await Promise.resolve(0);
+  return i;
+}
+
+describe("a flip with nothing listed", () => {
+  it("ends once the entry is claimed, while the old turns go on making work", async () => {
+    const got: number = await spawn(holdOne(oneFail()));
+    // The old turns' work goes on: tasks this run spawns are marked as theirs.
+    const hs: Promise<number>[] = [];
+    for (let i = 0; i < 50; i++) {
+      hs.push(spawn(work(i)));
+    }
+    // A boundary tries the decision: the claimed entry leaves, and nothing is listed.
+    hr.boundary();
+    const after = tw.waiting();
+    for (const h of hs) {
+      await h;
+    }
+    expect([got, after ? 1 : 0, hr.pending() ? 1 : 0]).toEqual([0, 0, 0]);
+  });
+});
