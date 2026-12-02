@@ -25,7 +25,13 @@
 //! - every path from the increment to a return passes a release that gives the increment's
 //!   reference back (a member's null test that finds it null counts): so no call took the
 //!   reference over, and no member was overwritten while holding it. Those releases are the
-//!   *paired* ones. A family may release more than it took: one whose root owns its object
+//!   *paired* ones. In a program that catches panics the same goes for a path that ends without
+//!   returning (a panic, an unwind continued): the frame's cleanup releases what it owns, so a
+//!   reference nothing gave back there went elsewhere (`held.f = f; panic(…)`, whose store is of
+//!   a value read beside the family's), and outlives the frame. (Where a panic unwinds without
+//!   pads, Windows x64, frames leak what they own, and this says nothing.) And in every program
+//!   at least one release must be paired: with none, the reference went elsewhere on every
+//!   path, whether it panics or loops for ever. A family may release more than it took: one whose root owns its object
 //!   (`for (const b of bytes())`: the loop's copy and the temporary are one register by now)
 //!   releases the owner's reference too, after the paired release. Such a release is the
 //!   family's *own*, and stays (`pairing.rs`, #2455);
@@ -67,15 +73,13 @@ use crate::locals::Usage;
 /// code reads (`velt_vir::math::effects`): allocation, and the string functions, which free
 /// only string buffers (never a counted object) and run no code of the program (an error's
 /// message built for a throw: `corrupt(\`page ${n}\`)`).
-const NO_FREE: [&str; 17] = [
+const NO_FREE: [&str; 16] = [
     "velt_rt_alloc",
     "velt_rt_realloc",
     "velt_rt_str_clone",
     "velt_rt_str_drop",
     "velt_rt_str_concat",
     "velt_rt_str_byte_slice",
-    // A lone surrogate of a slice cut inside a pair (std/lang/string/positions.velt `cutWide`).
-    "velt_rt_str_from_char_code",
     "velt_rt_set_throw_loc",
     "velt_rt_throw_loc",
     "velt_rt_strbuf_new",
@@ -102,6 +106,9 @@ pub(crate) struct Frees {
     glue: Vec<bool>,
     /// `velt_rt_free`, which frees a counted object's block through its count pointer.
     free: Option<ExternId>,
+    /// Whether the program catches panics (it has cleanup pads, vir.rs invariant 14): what a
+    /// path that never returns left in memory is read again.
+    catches: bool,
 }
 
 impl Frees {
@@ -170,6 +177,7 @@ pub(crate) fn run(program: &mut Program) -> Vec<bool> {
         free: (program.externs.iter())
             .position(|e| e.symbol == "velt_rt_free")
             .map(|i| ExternId(i as u32)),
+        catches: (program.externs.iter()).any(|e| velt_vir::eh::is_resume(&e.symbol)),
     };
     let mut changed = vec![false; n];
     for scc in CallGraph::of(program).sccs_bottom_up() {

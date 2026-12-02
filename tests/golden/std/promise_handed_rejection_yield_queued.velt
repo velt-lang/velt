@@ -1,3 +1,5 @@
+// check: only with VELT_THREADS=1
+// (One worker: a later turn on another worker isn't held, so the report may come after its output, #4288.)
 // A moved promise that rejects in the turn where a task woken beside it yields (#4147 review):
 // Node runs both continuations as that turn's microtasks, and the yield's next turn after the
 // report. With one worker, Velt runs the yielding task first, so its yield queues it again before

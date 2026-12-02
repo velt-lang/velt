@@ -35,28 +35,10 @@ fn heap(s: &str) -> Heap {
     Heap(h)
 }
 
-/// Run an out-param ABI function, return the text (a lone surrogate as U+FFFD, as the tables
-/// write it with `toWellFormed()`) and free the result.
-fn take(f: impl FnOnce(*mut VeltStr)) -> String {
-    let mut out = MaybeUninit::<VeltStr>::uninit();
-    f(out.as_mut_ptr());
-    let mut s = unsafe { out.assume_init() };
-    let text = unsafe { s.to_string_lossy() };
-    unsafe { velt_rt_str_drop(&mut s) };
-    text
-}
-
 #[test]
 fn char_codes_match_js() {
     for &(s, i, want) in js::CHAR_CODE_AT {
         assert_eq!(unsafe { char_code_at(&lit(s), i) }, want);
-    }
-    for &(code, want) in js::FROM_CHAR_CODE {
-        assert_eq!(
-            take(|o| unsafe { velt_rt_str_from_char_code(code, o) }),
-            want,
-            "{code}"
-        );
     }
 }
 

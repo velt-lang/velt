@@ -19,13 +19,12 @@ import {
   unitsMatch,
 } from "velt/lang/string/code_units";
 import { findTwoWay } from "velt/lang/string/two_way";
+import { unitString } from "velt/lang/string/unit_string";
 
 declare function velt_rt_str_byte_slice(s: string, start: u64, end: u64, units: u64): string;
 
 /** The piece's unit count, unknown: `velt_rt_str_byte_slice` counts it. */
 const UNCOUNTED: u64 = 0xffffffffffffffff;
-
-declare function velt_rt_str_from_char_code(code: i64): string;
 
 /**
  * The first match of the half needle `needle` in `s` that starts at position `from` or later:
@@ -80,7 +79,7 @@ export function unitsAfter(s: string, p: u64, needle: string, m: usize): u64 {
 /** The lone surrogate that is the high (`!low`) or low half of the pair at byte `i` of `s`. */
 function halfOf(s: string, i: usize, low: bool): string {
   const c = codePoint4(s, i) - 0x10000;
-  return velt_rt_str_from_char_code((low ? 0xdc00 + (c & 0x3ff) : 0xd800 + (c >> 10)) as i64);
+  return unitString((low ? 0xdc00 + (c & 0x3ff) : 0xd800 + (c >> 10)) as i64);
 }
 
 /**
