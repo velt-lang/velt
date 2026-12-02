@@ -302,6 +302,7 @@ impl<'p> Hashing<'p> {
             is_copy,
             declared_struct,
             c_struct,
+            c_type,
             private_fields,
             opaque,
             base,
@@ -314,7 +315,7 @@ impl<'p> Hashing<'p> {
             vtable,
             span: _,
         } = a;
-        let flags = (is_copy, declared_struct, c_struct);
+        let flags = (is_copy, declared_struct, c_struct, c_type);
         let more = (private_fields, opaque);
         let hooks = [ctor, dispose, to_string, to_json, inspect].map(|h| self.opt_name(*h));
         // Where each inherited initializer runs; the initializer is a declaration.

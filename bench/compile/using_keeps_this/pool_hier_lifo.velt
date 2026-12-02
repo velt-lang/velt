@@ -1,0 +1,38 @@
+const pool: B[] = [];
+let n = 0;
+
+class B {
+  id: number = 0;
+  [Symbol.dispose]() {
+    n += 1;
+    pool.push(this);
+  }
+}
+
+class D extends B {
+  override [Symbol.dispose]() {
+    n += 2;
+    pool.push(this);
+  }
+}
+
+function get(i: number): B {
+  const p = pool.pop();
+  if (p != undefined) {
+    return p;
+  }
+  return i % 2 == 0 ? new D() : new B();
+}
+
+function main() {
+  pool.push(new D());
+  pool.push(new B());
+  let s = 0;
+  for (let i = 0; i < 1000000; i++) {
+    using p = get(i);
+    s += p.id;
+  }
+  console.log(s, n, pool.length);
+}
+
+main();
