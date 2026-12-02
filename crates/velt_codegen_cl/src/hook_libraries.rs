@@ -39,6 +39,13 @@ pub fn load_hook_library(file: &std::path::Path, symbols: &[String]) -> Result<(
     Ok(())
 }
 
+/// Whether `file` is the hook library [`load_hook_library`] opened last: loading it again does
+/// nothing.
+pub fn hook_library_loaded(file: &std::path::Path) -> bool {
+    let loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+    loaded.file.as_deref() == Some(file)
+}
+
 /// The address of hook entry point `name` in an opened hook library.
 pub(crate) fn lookup(name: &str) -> Option<*const u8> {
     if !name.starts_with("velt_hook_") {

@@ -176,7 +176,7 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
     assert_eq!(out, OUTPUT, "{linking}");
     let why = match cfg!(windows) {
         true => "Windows has no library",
-        false => "hook library is linked",
+        false => "hook library is linked and loaded",
     };
     assert!(linking.contains(why), "{linking}");
     let (out, loaded) = dev(dir, &[], None);
@@ -277,13 +277,16 @@ fn a_std_edit_reloads_and_the_next_library_replaces_the_first() {
         mark
     };
     let found = "std/lang/string/trim: object found";
-    let linked = "hook library is linked";
-    // The first start links the library in the background; a reload loads it.
+    let linked = "hook library is linked and loaded";
+    // The first start links the library in the background, and the thread waiting for the link
+    // loads it; a reload takes it, and opens no file.
     dev.wait_stdout(Default::default(), "[x]v1").unwrap();
     dev.wait_stderr(Default::default(), linked).unwrap();
     let mark = edit("]v11");
     dev.wait_stdout(mark, "[x]v11").unwrap();
     dev.wait_stderr(mark, found).unwrap();
+    dev.wait_stderr(mark, "hook library is loaded already")
+        .unwrap();
     // The std edit: `trim` keeps the leading blanks.
     let trim = std.join("lang/string/trim.velt");
     let src = std::fs::read_to_string(&trim).unwrap();
@@ -350,4 +353,41 @@ fn quick_exits_link_the_library_once_and_leave_nothing_behind() {
         .filter(|e| e.file_name().to_string_lossy().starts_with("velt-hook-"))
         .collect();
     assert!(left.is_empty(), "left in TMPDIR: {left:?}");
+}
+
+/// The link runs after other work (`velt cache hook-library` lowers its own priority): its linker,
+/// here one that records the niceness it inherited and fails, runs 10 nicer than `velt dev`.
+#[cfg(unix)]
+#[test]
+fn the_library_links_at_a_lower_priority() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let (linker, niceness) = (dir.join("record-cc"), dir.join("niceness"));
+    let script = format!("#!/bin/sh\nnice > '{}'\nexit 1\n", niceness.display());
+    std::fs::write(&linker, script).unwrap();
+    std::fs::set_permissions(&linker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let os = if cfg!(target_os = "macos") {
+        "apple-darwin"
+    } else {
+        "unknown-linux-gnu"
+    };
+    let target = format!("{}-{os}", std::env::consts::ARCH);
+    let ours: i32 = String::from_utf8(no_window::command("nice").output().unwrap().stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["cache", "hook-library", "--target", &target, "--key"])
+        .arg("0".repeat(64))
+        .arg(dir.join("none.o"))
+        .env("VELT_LINKER", &linker)
+        .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "the stand-in linker fails");
+    let theirs = std::fs::read_to_string(&niceness)
+        .unwrap_or_else(|_| panic!("the linker did not run\n{}", text(&out.stderr)));
+    assert_eq!(theirs.trim().parse::<i32>().unwrap(), (ours + 10).min(19));
 }
