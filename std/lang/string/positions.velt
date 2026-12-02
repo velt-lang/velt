@@ -17,8 +17,8 @@
 //   static string's entry never expires.
 //
 // `charCodeAt` and `slice` (with `substring`, `charAt` and `at`) of non-ASCII text are the
-// translation's callers here (#2816): a slice cuts a byte range, which the runtime shares or
-// copies knowing the piece's unit count.
+// translation's callers here (#2816): a slice cuts a byte range, which `byteSlice`
+// (byte_slice.velt) shares, borrows or copies knowing the piece's unit count.
 
 import { byteSlice } from "velt/lang/string/byte_slice";
 import {
