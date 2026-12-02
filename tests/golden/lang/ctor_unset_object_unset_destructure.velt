@@ -1,6 +1,6 @@
-// Destructuring an object-type field (`const { a } = x.f`) whose value a constructor let escape unset (#4298): it stops with the `TypeError` Node throws
-// there, where it exited 139. Velt stops with exit code 101 where Node's uncaught error exits
-// with 1.
+// Destructuring an object-type field (`const { a } = x.f`) whose value a constructor let escape
+// unset (#4298): it stops with the `TypeError` Node throws there, where it exited 139. Velt stops
+// with exit code 101 where Node's uncaught error exits with 1.
 interface Shape {
   area(): number;
 }

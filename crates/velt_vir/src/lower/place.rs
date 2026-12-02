@@ -415,10 +415,10 @@ impl FnLower<'_, '_> {
                 self.cx.note_tuple_write(bty);
                 // A read the place is formed through (a store's target isn't one): whether it
                 // is tested, and its message, before the base's own use is recorded over it.
-                let test = (self.unset_exempt.take_if(|s| *s == e.span).is_none()
-                    && self.unset_read_tested(base, bty, *index))
-                .then(|| self.unset_message(base, bty, *index));
-                self.note_member_use(base, bty, *index);
+                let target = self.unset_exempt.take_if(|s| *s == e.span).is_some();
+                let test = (!target && self.unset_read_tested(base, bty, *index))
+                    .then(|| self.unset_message(base, bty, *index));
+                self.note_member_use(base, bty, *index, target);
                 let bp = self.place_expr_with(base, pre);
                 if !self.captured_root(base) {
                     self.target_barrier(&bp, bty);
@@ -473,6 +473,7 @@ impl FnLower<'_, '_> {
 
     /// `place = value`: evaluate the target's indices, then the new value; drop the old, store.
     pub(super) fn assign_expr(&mut self, place: &hir::Expr, value: &hir::Expr) -> Operand {
+        self.note_unset_pass(value);
         if let Some((d, c)) = self.c_global_of(place) {
             return self.c_global_assign(d, &c, value);
         }

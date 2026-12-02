@@ -1,5 +1,5 @@
-// `typeof` of an object-type field (`{ a: Sq }`) whose value a constructor let escape unset (#4298): it reads `undefined`, as in Node,
-// where it exited 139.
+// `typeof` of an object-type field (`{ a: Sq }`) whose value a constructor let escape unset
+// (#4298): it reads `undefined`, as in Node, where it exited 139.
 interface Shape {
   area(): number;
 }

@@ -1,5 +1,5 @@
-// An `any` argument read through a field of a field (`show(w.h.f)`), whose array a constructor let escape unset (#4298): it reads `undefined`, as in Node,
-// where it exited 139.
+// An `any` argument read through a field of a field (`show(w.h.f)`), whose array a constructor let
+// escape unset (#4298): it reads `undefined`, as in Node, where it exited 139.
 interface Shape {
   area(): number;
 }
