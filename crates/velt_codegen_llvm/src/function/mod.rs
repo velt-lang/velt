@@ -177,8 +177,7 @@ pub(crate) fn emit_function(
         static_names,
         function,
         intrinsics,
-        // About what its text takes, so the body rarely grows.
-        body: String::with_capacity(text_estimate(function)),
+        body: String::new(),
         next_temp: 0,
         debug,
         dbg_suffix: String::new(),
@@ -258,14 +257,6 @@ pub(crate) fn emit_function(
     out.push_str(&emitter.body);
     out.push_str("}\n");
     Ok(())
-}
-
-/// About how many bytes of text `function`'s body takes (most statements are one or two
-/// instructions of 30 to 60 bytes).
-fn text_estimate(function: &vir::Function) -> usize {
-    (function.blocks.iter())
-        .map(|b| 64 * b.stmts.len() + 48)
-        .sum()
 }
 
 /// The target features `function` gets for the CPU-extension operations of the program (#1330):
