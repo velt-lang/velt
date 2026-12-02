@@ -79,8 +79,19 @@ fn holds(cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
                 .map_or(vec![], |a| a.fields.iter().map(|f| f.ty).collect());
             fields.into_iter().any(|f| holds(cx, f, seen))
         }
-        // An interface value may be an object of any class implementing it.
-        TyKind::Dyn(..) => true,
+        // An interface value is an object of a type implementing it: dynamic when one of those
+        // holds an `any` (std's `MapIterator` holds a `MapWalk`, whose walks hold a map). With
+        // no implementation listed, any class may be one.
+        TyKind::Dyn(i, args) => {
+            if args.iter().any(|&a| holds(cx, a, seen)) {
+                return true;
+            }
+            let imps: Vec<TyId> = (cx.impls.iter())
+                .filter(|x| x.iface == i)
+                .map(|x| x.ty)
+                .collect();
+            imps.is_empty() || imps.into_iter().any(|x| holds(cx, x, seen))
+        }
         _ => false,
     }
 }
