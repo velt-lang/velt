@@ -15,6 +15,7 @@ export VELT_STD=$3 VELT_BUILD_CACHE=off
 LIST=$4
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 W=$(mktemp -d)
+trap 'rm -rf "$W"' EXIT
 case $(uname) in Darwin) TIME=(-l) ;; *) TIME=(-v) ;; esac
 instr() { awk '/instructions retired/ {print $1} /Instructions/ {print $NF}' "$1" | head -1; }
 sb=0 sh=0 n=0 d=0
