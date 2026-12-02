@@ -482,6 +482,7 @@ impl FnLower<'_, '_> {
                 (_, PassMode::Owned) => {
                     let v = self.owned_arg(a);
                     let v = self.hold_owned(v, a.ty, later);
+                    let v = self.start_converted(v, a, &args[i + 1..]);
                     argv.push(self.pending_scalar(v, a.ty, later, &mut pending));
                 }
                 (_, m) => {
@@ -643,6 +644,7 @@ impl FnLower<'_, '_> {
                 true => self.transfer_copy(v, a.ty),
                 false => v,
             };
+            let v = self.start_converted(v, a, &args[i + 1..]);
             match t {
                 Ty::Unit => {}
                 Ty::Agg(_) => {

@@ -178,7 +178,7 @@ impl FnLower<'_, '_> {
     ) -> Vec<Option<Operand>> {
         let mut out = vec![];
         let later = self.later_each(args);
-        for ((a, mode), later) in args.iter().zip(modes).zip(later) {
+        for (i, ((a, mode), later)) in args.iter().zip(modes).zip(later).enumerate() {
             let later = later.or(after);
             let t = self.vty(a.ty);
             let v = match (t, mode) {
@@ -207,6 +207,7 @@ impl FnLower<'_, '_> {
                     let v = self.consume(a);
                     let v = self.hold_owned(v, a.ty, later);
                     let v = self.maybe_transfer(v, a.ty);
+                    let v = self.start_converted(v, a, &args[i + 1..]);
                     Some(self.pending_scalar(v, a.ty, later, pending))
                 }
                 _ => Some(self.expr_held(a, later)),
