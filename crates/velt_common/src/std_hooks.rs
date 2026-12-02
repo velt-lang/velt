@@ -548,9 +548,6 @@ with_any_hooks! {
     /// `deepEqual` / `toEqual` of a pair where one side is a proxy, through its traps (#4274;
     /// std/lang/hooks/proxy_equal.velt), from std/lang/equal/generated.velt's `equalDynamic`.
     deep_eq_proxy => lang_hooks_proxy_equal, "deepEqProxy", sig((&any, &any, bool) -> bool);
-    /// Whether an `any` holds a `RegExp`, for `deepEqProxy` (std/text/regex/is_regexp.velt), asked
-    /// only in a program that makes one (`stdUsed("regexp")`).
-    any_is_regexp => text_regex_is_regexp, "anyIsRegExp", sig((&any) -> bool);
     /// `delete o.k` / `delete o[k]` of an `any`: a proxy's `deleteProperty` trap (`proxy.rs`).
     any_delete_proxy => lang_hooks_proxy, "anyDeleteProxy", sig((&any, move any) -> bool);
     /// `delete o[KEY]` of an `any` with a symbol constant `KEY` (`velt_sema` `proxy.rs`).

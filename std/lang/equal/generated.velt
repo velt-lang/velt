@@ -107,6 +107,15 @@ function typeFields(info: string): string {
 }
 
 /**
+ * Two dynamic values compared as `equalDynamic` compares them (`deep`: as `toEqual`), for
+ * std/lang/hooks/proxy_equal.velt's values read through a proxy, without an instance of the
+ * generated functions.
+ */
+export function equalAny(a: any, b: any, deep: bool): bool {
+  return equalDynamic(a, b, deep);
+}
+
+/**
  * `a` and `b`, one or both a proxy, compared through the traps (`deep_eq_proxy`) under the cycle
  * guard, as `equalDynamic` compares other objects: a proxy whose target holds the proxy stops at
  * the cycle.

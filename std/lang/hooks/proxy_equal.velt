@@ -22,9 +22,9 @@
 
 import { Set } from "velt/collections/set";
 import { Proxy } from "velt/lang/proxy";
-import { equalByContent, equalByFields } from "velt/lang/equal/generated";
+import { equalAny } from "velt/lang/equal/generated";
 import { PROXY_TARGET } from "velt/lang/hooks/keys";
-import { anyReflectInfo, hookCall, stdUsed } from "velt/lang/intrinsics";
+import { anyReflectInfo, toAny } from "velt/lang/intrinsics";
 import { ArrayBuffer } from "velt/lang/typed_array/core";
 import { BufferView } from "velt/lang/typed_array/buffer_view";
 
@@ -44,13 +44,14 @@ export function deepEqProxy(a: any, b: any, deep: bool): bool {
   if (a instanceof Proxy != b instanceof Proxy && slotted(a)) {
     return false;
   }
+  // As Node: the same number of own enumerable keys, and each of `a`'s an own key of `b`
+  // (`Object.hasOwn`, through `b`'s `getOwnPropertyDescriptor` trap when it is a proxy).
   const ka = Object.keys(a);
-  const kb = new Set(Object.keys(b));
-  if (ka.length != kb.size) {
+  if (ka.length != Object.keys(b).length) {
     return false;
   }
   for (const k of ka) {
-    if (!kb.has(k) || !same(a[k], b[k], deep)) {
+    if (!Object.hasOwn(toAny(b), k) || !same(a[k], b[k], deep)) {
       return false;
     }
   }
@@ -83,9 +84,8 @@ function targetType(v: any): string {
  * Is `v`, or the target of the proxy `v` is, a built-in Node compares by its internal slots (a
  * `Map`, `Set`, `Date`, `RegExp`, error, typed array, `DataView` or `ArrayBuffer`, or an instance
  * of a class extending one), a `Buffer` (a byte array, `u8[]`) or a function? By the class chain (`instanceof`), so a
- * program's own class that only shares a name with one is not. `RegExp` only where the program
- * makes one (`stdUsed("regexp")`, its constructor's), so a program without a regular expression
- * loads no regex module for it.
+ * program's own class that only shares a name with one is not. A `RegExp` by its reflected type
+ * instead (below), so a program's subclass of `RegExp` is not taken for one.
  */
 function slotted(v: any): bool {
   if (v instanceof Proxy) {
@@ -97,24 +97,20 @@ function slotted(v: any): bool {
   if (v instanceof BufferView || v instanceof ArrayBuffer) {
     return true;
   }
-  if (stdUsed("regexp") && isRegExp(v)) {
+  const info = anyReflectInfo(v);
+  // A `RegExp`, told from a program's own class of that name by the hooks std's declares (a
+  // `toString` and Node's custom inspect), so the regex module isn't loaded to test for it.
+  if (
+    info.startsWith("class||RegExp|") && info.indexOf("Symbol(nodejs.util.inspect.custom)") >= 0
+  ) {
     return true;
   }
-  // A function, and a `Buffer`: Velt's buffers are byte arrays (`u8[]`, std/prelude/bytes.velt).
-  const info = anyReflectInfo(v);
+  // A function, and a `Buffer`: Velt's buffers are byte arrays (`u8[]`, std/prelude/bytes.velt),
+  // so a proxy of any `u8[]` differs from it (in Node a plain array's proxy equals the array).
   return info.startsWith("function|") || info.startsWith("array||u8[]|");
-}
-
-/**
- * Is `v` a `RegExp`? Asked of std/text/regex by role, so that only a program with a regular
- * expression loads its module (the call stays in this function, out of `slotted`'s guarded
- * branch, which would demand the module wherever the branch is checked).
- */
-function isRegExp(v: any): bool {
-  return hookCall("any_is_regexp", v);
 }
 
 /** Two values read through the proxies, compared as the rest of the comparison does. */
 function same(x: any, y: any, deep: bool): bool {
-  return deep ? equalByFields(x, y) : equalByContent(x, y);
+  return equalAny(x, y, deep);
 }
