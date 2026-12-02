@@ -7,7 +7,8 @@
 //!   suspend the function (an `await` in it): a child started before would wait for this join's
 //!   resume while the function awaits there. There the children are made at their elements and have their first
 //!   polls at the resume, as before #4135, which starts a call before the `await` later than
-//!   Node does (#4224). When the promises cannot reject and no later element can throw,
+//!   Node does (#4224). Nor where the executor in Velt doesn't run the program (WebAssembly):
+//!   its runtime takes no step for a first run's `await` of a settled value. When the promises cannot reject and no later element can throw,
 //!   a direct call of a compiled async function becomes a child state embedded in this state;
 //!   any other promise is taken as a heap future. When they can reject, or a later element can
 //!   throw, every child is a heap future: on an early rejection or a throw the others must keep
@@ -109,10 +110,14 @@ impl FnLower<'_, '_> {
         // there, where Node runs it on (#4224). Such a literal makes its children at their
         // elements and gives them their first polls at the resume, as before #4135, embedded
         // whenever the join cannot reject, and raises no word. The first element's own `await`
-        // comes before any child is made.
+        // comes before any child is made. Nor where the executor in Velt doesn't run the program
+        // (WebAssembly's runtime): there a first run's `await` of a settled value goes straight
+        // on unless the runtime itself runs it as a synchronous run, which a raised word does not
+        // say, so a child started here would run to its end before the next element.
         let locals = self.info.len();
         let hir = self.cx.hir;
-        let start = !(elems.iter().skip(1)).any(|e| FlagScan::suspends(hir, e, locals));
+        let start =
+            self.std_sched() && !(elems.iter().skip(1)).any(|e| FlagScan::suspends(hir, e, locals));
         let mut children: Vec<Child> = vec![];
         let mut done: Vec<Local> = vec![];
         // Where each heap child that can reject threw, saved right after the poll that ended it:
