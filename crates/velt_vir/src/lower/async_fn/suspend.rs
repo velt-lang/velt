@@ -204,10 +204,10 @@ impl FnLower<'_, '_> {
                     Some(Operand::Copy(tmp))
                 }
                 (_, PassMode::Owned) => {
-                    let v = self.consume(a);
+                    let view = self.converted_early(a, &args[i + 1..]);
+                    let v = self.view_widened(view, |lw| lw.consume(a));
                     let v = self.hold_owned(v, a.ty, later);
                     let v = self.maybe_transfer(v, a.ty);
-                    let v = self.start_converted(v, a, &args[i + 1..]);
                     Some(self.pending_scalar(v, a.ty, later, pending))
                 }
                 _ => Some(self.expr_held(a, later)),

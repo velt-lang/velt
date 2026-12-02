@@ -479,9 +479,9 @@ impl FnLower<'_, '_> {
                     argv.push(self.addr(Place::local(tmp)));
                 }
                 (_, PassMode::Owned) => {
-                    let v = self.owned_arg(a);
+                    let view = self.converted_early(a, &args[i + 1..]);
+                    let v = self.view_widened(view, |lw| lw.owned_arg(a));
                     let v = self.hold_owned(v, a.ty, later);
-                    let v = self.start_converted(v, a, &args[i + 1..]);
                     argv.push(self.pending_scalar(v, a.ty, later, &mut pending));
                 }
                 (_, m) => {
@@ -569,6 +569,7 @@ impl FnLower<'_, '_> {
                 (Some(PassMode::Borrow), false) if self.inline_table(a) => self.table_read(a),
                 _ => None,
             };
+            self.view_widen = self.converted_early(a, &args[i + 1..]);
             let v = if let Some(p) = table {
                 Operand::Copy(p)
             } else if self.moved_arg(a) {
@@ -602,11 +603,11 @@ impl FnLower<'_, '_> {
                     _ => self.hold(v, a.ty, later),
                 }
             };
+            self.view_widen = false;
             let v = match transfer {
                 true => self.transfer_copy(v, a.ty),
                 false => v,
             };
-            let v = self.start_converted(v, a, &args[i + 1..]);
             match t {
                 Ty::Unit => {}
                 Ty::Agg(_) => {

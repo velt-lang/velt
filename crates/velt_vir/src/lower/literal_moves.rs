@@ -55,10 +55,12 @@ impl FnLower<'_, '_> {
                     continue;
                 }
                 Some(_) if self.shared_part(e) => self.consume_shared(e),
-                _ => self.consume(e),
+                _ => {
+                    let view = self.converted_early(e, &es[i + 1..]);
+                    self.view_widened(view, |lw| lw.consume(e))
+                }
             };
             let v = self.hold_owned(v, e.ty, later);
-            let v = self.start_converted(v, e, &es[i + 1..]);
             vals.push(match to_caller {
                 true => v,
                 false => self.pending_value(v, e.ty, later, &mut pending),
@@ -74,10 +76,10 @@ impl FnLower<'_, '_> {
         vals
     }
 
-    /// The owned argument at `p` (of type `ty`), when an argument after it (`later`) may throw:
-    /// registered for dropping until the call takes it, so an error a later argument throws
-    /// frees it (`f(x, g())` where `g` throws), as it does a temporary. Unregistered (`take_temp`)
-    /// once every argument is evaluated.
+    /// The owned operand at `p` (of type `ty`: a call's argument, a literal's element), when an
+    /// operand after it (`later`) may throw: registered for dropping until the call or the literal
+    /// takes it, so an error a later operand throws frees it (`f(x, g())` where `g` throws), as it
+    /// does a temporary. Unregistered (`take_temp`) once every operand is evaluated.
     pub(super) fn pending_owned(
         &mut self,
         p: Place,

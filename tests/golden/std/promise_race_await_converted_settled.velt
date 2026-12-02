@@ -1,0 +1,60 @@
+// check: also with VELT_THREADS=4
+// A stored promise that settled already, before a `Promise.race` / `Promise.any` element that
+// awaits, converted to the literal's wider error type, beside a rejected one: it wins, as in Node.
+// Its conversion stays lazy until the combinator takes it, so it is ready when the combinator
+// looks (#4313).
+class Failed extends Error {}
+
+async function settled(s: string, n: number): Promise<number, Failed> {
+  console.log(s, "s");
+  await Promise.resolve(0);
+  console.log(s, "e");
+  if (n < 0) {
+    throw new Failed("settled " + n);
+  }
+  return n;
+}
+
+async function settledOk(s: string, n: number): Promise<number> {
+  console.log(s, "s");
+  await Promise.resolve(0);
+  console.log(s, "e");
+  return n;
+}
+
+async function now(s: string, n: number): Promise<number> {
+  console.log(s, n);
+  return n;
+}
+
+function rejected(n: number): Promise<number, Error> {
+  return Promise.reject(new Error("rej " + n));
+}
+
+function msg(e: unknown): string {
+  return (e as Error).message;
+}
+
+async function main() {
+  const p0 = settled("a", 0);
+  try {
+    console.log("race", await Promise.race([p0, rejected(4), now("x", await now("w", 3))]));
+  } catch (e) {
+    console.log("caught", msg(e));
+  }
+  console.log("again", await p0);
+  const p1 = settled("b", 1);
+  try {
+    console.log("any", await Promise.any([p1, rejected(5), now("y", await now("v", 6))]));
+  } catch (e) {
+    console.log("caught", msg(e));
+  }
+  console.log("again", await p1);
+  const p2 = settledOk("c", 2);
+  try {
+    console.log("race", await Promise.race([p2, rejected(7), now("z", await now("u", 8))]));
+  } catch (e) {
+    console.log("caught", msg(e));
+  }
+  console.log("again", await p2);
+}

@@ -1,0 +1,63 @@
+// check: also with VELT_THREADS=4
+// One stored promise twice in an array literal before an element that awaits, converted to the
+// element type's wider error type, rejects while that element waits, and nothing ever takes the
+// array's promises: reported at the checkpoint, as in Node (#4313).
+class Failed extends Error {}
+
+async function slow(n: number): Promise<number> {
+  for (let i = 0; i < 5; i++) {
+    await yieldNow();
+  }
+  return n;
+}
+
+async function fails(n: number): Promise<number> {
+  await slow(n);
+  console.log("rejecting", n);
+  if (n > 0) {
+    throw new Failed("left " + n);
+  }
+  return n;
+}
+
+async function okv(n: number): Promise<number> {
+  await slow(n);
+  return n;
+}
+
+async function other(n: number): Promise<number> {
+  if (n > 100) {
+    throw new RangeError("other " + n);
+  }
+  return n;
+}
+
+function msg(e: unknown): string {
+  return (e as Error).message;
+}
+
+function keep(p: Promise<number, Error>, x: number): Promise<number, Error> {
+  console.log("keep", x);
+  return p;
+}
+
+class Box {
+  p: Promise<number, Error>;
+  x: number;
+  constructor(p: Promise<number, Error>, x: number) {
+    this.p = p;
+    this.x = x;
+  }
+}
+
+async function main() {
+  try {
+    const p = fails(1);
+    const xs = [p, p, other(await slow(2))];
+    console.log("len", xs.length);
+  } catch (e) {
+    console.log("caught", msg(e));
+  }
+  await slow(20);
+  console.log("end");
+}

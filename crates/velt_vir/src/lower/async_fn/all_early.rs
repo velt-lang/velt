@@ -141,34 +141,35 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Operand `v` of `e`, an operand of a literal or a call before later ones (`rest`): when `e`
-    /// is a promise converted to a wider type that can reject and a later operand awaits, the
-    /// converter's wrapper, lazy until it is polled, has taken over reporting what it wraps
-    /// (sched_share_alias.velt `schedWrapped`). It starts now, so a rejection nobody claims by the
-    /// checkpoint is reported, as in Node, where the promise is nobody's until the literal or the
-    /// call takes it (`Promise.race([p, f(await g())])`, #4313).
-    pub(in crate::lower) fn start_converted(
-        &mut self,
-        v: Operand,
-        e: &hir::Expr,
-        rest: &[hir::Expr],
-    ) -> Operand {
+    /// Is `e`, an operand of a literal or a call before later ones (`rest`), a promise converted
+    /// to a wider type that can reject, with a later operand that awaits? Its converter's wrapper
+    /// stays lazy until the literal or the call takes it, and the promise is nobody's until then,
+    /// as in Node (`Promise.race([p, f(await g())])`, #4313): a rejection nobody claims by the
+    /// checkpoint is reported. So the wrapper awaits a view of the promise, shared, whose take
+    /// claims nothing (async_fn/widen.rs): the promise is reported as any shared one nobody
+    /// claimed, and claimed only by whoever takes the wrapper.
+    pub(in crate::lower) fn converted_early(&mut self, e: &hir::Expr, rest: &[hir::Expr]) -> bool {
         if self.dead() || self.in_std() || !self.is_widened(e) {
-            return v;
+            return false;
         }
         let pty = self.sub(e.ty);
         if self.cx.promise_error(pty).is_none() {
-            return v;
+            return false;
         }
         let (hir, locals) = (self.cx.hir, self.info.len());
-        if !rest.iter().any(|r| FlagScan::suspends(hir, r, locals).0) {
-            return v;
-        }
-        let l = self.copy_to_temp(v, Ty::Ptr);
-        let drop = self.unclaimed_drop_fn(pty);
-        let fp = Operand::Copy(Place::local(l));
-        self.call_rt(Rt::FutStartRejecting, vec![fp.clone(), drop], None);
-        fp
+        rest.iter().any(|r| FlagScan::suspends(hir, r, locals).0)
+    }
+
+    /// `lower` run with the next promise conversion awaiting a view (`view_widen`) when `on`.
+    pub(in crate::lower) fn view_widened<T>(
+        &mut self,
+        on: bool,
+        lower: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        self.view_widen = on;
+        let v = lower(self);
+        self.view_widen = false;
+        v
     }
 
     /// Is `e` a promise converted to a wider type (the wrapper `PromiseWiden` makes)?
