@@ -35,7 +35,10 @@ mod statics;
 mod turn;
 
 pub(super) use prebuilt::{found as prebuilt_found, link as prebuilt_link};
-pub(crate) use prebuilt::{warm as prebuilt_warm, Finder, Found};
+pub(crate) use prebuilt::{
+    library_files as prebuilt_library_files, link_library as prebuilt_link_library,
+    warm as prebuilt_warm, Finder, Found,
+};
 pub(crate) use shipped::ship as prebuilt_ship;
 
 use std::collections::{HashMap, HashSet};
