@@ -168,6 +168,7 @@ fn budget_caps_growth() {
         set_aside: vec![],
         set_aside_total: 0,
         cycles: FxHashMap::default(),
+        brought: FxHashMap::default(),
     };
     run(&mut p, &mut budget, crate::Served::default());
     assert_valid(&p);
@@ -387,12 +388,20 @@ fn a_nested_call_passing_the_address_of_a_local_holding_a_static_keeps_the_loop_
     nested_call_passing_a_static(Key::Address);
 }
 
+#[test]
+fn a_nested_call_passing_a_string_literal_keeps_the_loop_limit() {
+    // A `string` literal's shape: a value `{ static as u64, length, 0 }` built in a local, whose
+    // address the call passes (`Lexer.at("//")`, #4336).
+    nested_call_passing_a_static(Key::Literal);
+}
+
 /// How `outer` passes the static to `leaf` in [`nested_call_passing_a_static`].
 #[derive(Clone, Copy)]
 enum Key {
     Direct,
     Local,
     Address,
+    Literal,
 }
 
 /// `leaf(x, key)`, past `NESTED_LOOP_COST` and under `LOOP_COST`, called twice by `outer` with a
@@ -401,6 +410,7 @@ fn nested_call_passing_a_static(how: Key) {
     let mut pb = ProgramBuilder::new();
     let key = pb.stat(b"key", 1);
     let pair = pb.agg("pair", 16, 8, &[(Ty::I64, 0), (Ty::Ptr, 8)]);
+    let text = pb.agg("text", 24, 8, &[(Ty::U64, 0), (Ty::U64, 8), (Ty::U64, 16)]);
     let mut fb = FuncBuilder::new("leaf", &[Ty::I64, Ty::Ptr], Ty::I64, Linkage::Internal);
     let x = fb.param(0);
     let b = fb.block();
@@ -425,6 +435,16 @@ fn nested_call_passing_a_static(how: Key) {
             fb.push(at, Stmt::Assign(field(pr, 1), Rvalue::Use(stat)));
             let a = fb.local(Ty::Ptr);
             fb.assign(at, a, Rvalue::AddrOf(velt_vir::vir::Place::local(pr)));
+            copy_local(a)
+        }
+        Key::Literal => {
+            let addr = fb.local(Ty::U64);
+            fb.assign(at, addr, Rvalue::Cast(stat, Ty::U64));
+            let s = fb.local(Ty::Agg(text));
+            let fields = vec![copy_local(addr), int(3, Ty::U64), int(0, Ty::U64)];
+            fb.assign(at, s, Rvalue::Aggregate(text, fields));
+            let a = fb.local(Ty::Ptr);
+            fb.assign(at, a, Rvalue::AddrOf(velt_vir::vir::Place::local(s)));
             copy_local(a)
         }
     };
@@ -755,6 +775,8 @@ fn a_callee_called_once_is_inlined_whatever_its_cleanup_pads_add() {
 }
 
 mod budget;
+mod consts;
+mod rounds;
 
 #[test]
 fn a_rare_callee_is_inlined_only_where_trivial() {
