@@ -222,7 +222,7 @@ impl FnLower<'_, '_> {
             let (symbol, ret) = (x.symbol.clone(), x.ret);
             return self.sched_extern(&symbol, args, ret);
         }
-        if let Some(v) = self.strbuf_push_literal(&x.symbol, args) {
+        if let Some(v) = self.strbuf_extern(&x.symbol, args) {
             return v;
         }
         let foreign = x
