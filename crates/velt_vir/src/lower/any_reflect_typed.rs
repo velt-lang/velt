@@ -16,7 +16,7 @@ use crate::vir::{self, BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
     /// Is `d` one of std's typed arrays, or a class extending one?
-    pub(super) fn reflect_typed_array(&self, d: DefId) -> bool {
+    pub(in crate::lower) fn reflect_typed_array(&self, d: DefId) -> bool {
         self.class_builtin(d).is_some_and(|b| b.typed_len.is_some())
     }
 
@@ -123,9 +123,54 @@ impl FnLower<'_, '_> {
         self.reflect_nothing(text, value);
     }
 
+    /// `x[i]` through `any` of the typed array class `d` held in `data` (`AnyIndex`, `i` an
+    /// `f64`): element `i` for a whole `i` below its length, else `undefined`, as in JavaScript.
+    pub(in crate::lower) fn any_index_typed(
+        &mut self,
+        (data, i): (vir::Local, vir::Local),
+        out: &Place,
+        ty: TyId,
+        d: DefId,
+    ) {
+        let iv = Operand::Copy(Place::local(i));
+        let idx = self.rvalue_temp(Ty::U64, Rvalue::Cast(iv.clone(), Ty::U64));
+        let back = self.rvalue_temp(Ty::F64, Rvalue::Cast(idx.clone(), Ty::F64));
+        let whole = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, back, iv));
+        let (yes, undef) = (self.new_block(), self.new_block());
+        self.branch(whole, yes, undef);
+        self.switch_to(yes);
+        self.typed_element_into((data, ty, d), idx, out, undef);
+        self.switch_to(undef);
+        self.any_nothing_into(hir::Nothing::Undefined, out);
+        self.ret_status(super::super::any_member::ST_OK);
+    }
+
+    /// Element `idx` (a `u64`) of the typed array class `d` held in `data`, boxed into `out`
+    /// (`ST_OK`) when below its std class's length; else to `undef`.
+    pub(in crate::lower) fn typed_element_into(
+        &mut self,
+        (data, ty, d): (vir::Local, TyId, DefId),
+        idx: Operand,
+        out: &Place,
+        undef: vir::BlockId,
+    ) {
+        let std = self.reflect_typed_std(d);
+        let len = self.reflect_typed_len(data, ty, std);
+        let inside = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, idx.clone(), len));
+        let read = self.new_block();
+        self.branch(inside, read, undef);
+        self.switch_to(read);
+        let obj = self.any_value_place(data, ty);
+        let get = self.reflect_method(std, velt_common::std_key!(typed_array_get));
+        let v = self.reflect_call(get, Operand::Copy(obj), vec![idx], Ty::F64);
+        let f64_ = self.cx.intern(TyKind::Float(hir::FloatTy::F64));
+        self.reflect_box(v, f64_, out, false);
+        self.ret_status(super::super::any_member::ST_OK);
+    }
+
     /// The std typed array class `d` is or extends (`Uint8Array`, …): the nearest class of std
     /// in its chain.
-    fn reflect_typed_std(&self, d: DefId) -> DefId {
+    pub(in crate::lower) fn reflect_typed_std(&self, d: DefId) -> DefId {
         let mut cur = Some(d);
         while let Some(c) = cur {
             let a = self.cx.adt_def(c);
@@ -144,7 +189,12 @@ impl FnLower<'_, '_> {
 
     /// The `length` of the typed array in the `any` slot `data`, by the std class `std`'s getter,
     /// as a `u64`.
-    fn reflect_typed_len(&mut self, data: vir::Local, ty: TyId, std: DefId) -> Operand {
+    pub(in crate::lower) fn reflect_typed_len(
+        &mut self,
+        data: vir::Local,
+        ty: TyId,
+        std: DefId,
+    ) -> Operand {
         let obj = self.any_value_place(data, ty);
         let length = self.reflect_method(std, "length");
         let n = self.reflect_call(length, Operand::Copy(obj), vec![], Ty::F64);

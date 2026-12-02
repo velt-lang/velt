@@ -296,12 +296,16 @@ impl FnLower<'_, '_> {
         };
         let mut hooks: Vec<&str> = vec![];
         let [to_json, to_string, inspect] = velt_sema::HOOK_NAMES;
+        // A typed array's `toJSON` is std's stand-in for Node's own keys, which its entries
+        // are here (`any_reflect_typed.rs`), a subclass's own fields included: JSON of one held
+        // as `any` writes them, as Node.
+        let typed = matches!(self.cx.kind(ty), TyKind::Adt(d, _) if self.reflect_typed_array(d));
         for (h, name) in [
             (Hook::ToJson, to_json),
             (Hook::ToString, to_string),
             (Hook::Inspect, inspect),
         ] {
-            if self.hook(ty, h).is_some() {
+            if self.hook(ty, h).is_some() && !(typed && matches!(h, Hook::ToJson)) {
                 hooks.push(name);
             }
         }

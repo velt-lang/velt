@@ -84,6 +84,42 @@ impl FnLower<'_, '_> {
         let TyKind::Array(elem) = self.cx.kind(ty) else {
             return;
         };
+        self.index_key(key, out, |lw, idx, undef| {
+            let vp = lw.any_value_place(data, ty);
+            let arr = lw.content(&vp, ty);
+            let len = Operand::Copy(proj(&arr, Proj::Field(1)));
+            let inside = lw.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, idx.clone(), len));
+            let read = lw.new_block();
+            lw.branch(inside, read, undef);
+            lw.switch_to(read);
+            if lw.cx.any_boxable(elem) {
+                let ep = lw.elem_place(&arr, idx, elem);
+                let x = lw.share_value(Operand::Copy(ep), elem);
+                lw.any_box_into(x, elem, out);
+                lw.ret_status(ST_OK);
+            } else if lw.union_like(elem) {
+                // A union element (`[1, "two"]` as `any`): the member it holds.
+                let ep = lw.elem_place(&arr, idx, elem);
+                let x = lw.share_value(Operand::Copy(ep), elem);
+                let any = lw.cx.any_ty();
+                lw.any_into(x, elem, any, out);
+                lw.ret_status(ST_OK);
+            } else {
+                lw.ret_status(ST_UNSUPPORTED);
+            }
+        });
+    }
+
+    /// `x[key]` with a key that starts with a digit: for a canonical array index (decimal digits
+    /// without a leading `0`, below 2^32 - 1) `read(idx, undef)` reads it, ending its block or
+    /// going to `undef` (`undefined`, as for any other key of that kind: no member name starts with
+    /// a digit); continues in the block for another key.
+    pub(in crate::lower) fn index_key(
+        &mut self,
+        key: vir::Local,
+        out: &Place,
+        read: impl FnOnce(&mut Self, Operand, vir::BlockId),
+    ) {
         let k = Operand::Copy(Place::local(key));
         let c = self.str_lead_bytes(&k, 1);
         let off = Rvalue::Binary(BinOp::Sub, c.clone(), cint(b'0' as i128, Ty::I64));
@@ -157,28 +193,7 @@ impl FnLower<'_, '_> {
         let small = self.new_block();
         self.branch(big, undef, small);
         self.switch_to(small);
-        let vp = self.any_value_place(data, ty);
-        let arr = self.content(&vp, ty);
-        let len = Operand::Copy(proj(&arr, Proj::Field(1)));
-        let inside = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, idx.clone(), len));
-        let read = self.new_block();
-        self.branch(inside, read, undef);
-        self.switch_to(read);
-        if self.cx.any_boxable(elem) {
-            let ep = self.elem_place(&arr, idx, elem);
-            let x = self.share_value(Operand::Copy(ep), elem);
-            self.any_box_into(x, elem, out);
-            self.ret_status(ST_OK);
-        } else if self.union_like(elem) {
-            // A union element (`[1, "two"]` as `any`): the member it holds.
-            let ep = self.elem_place(&arr, idx, elem);
-            let x = self.share_value(Operand::Copy(ep), elem);
-            let any = self.cx.any_ty();
-            self.any_into(x, elem, any, out);
-            self.ret_status(ST_OK);
-        } else {
-            self.ret_status(ST_UNSUPPORTED);
-        }
+        read(self, idx, undef);
         self.switch_to(undef);
         self.any_nothing_into(Nothing::Undefined, out);
         self.ret_status(ST_OK);
