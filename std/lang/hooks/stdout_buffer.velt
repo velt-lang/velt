@@ -480,8 +480,3 @@ export function writeLast(b: usize, last: bool): void {
     unlockShared();
   }
 }
-
-/** Whether a flush on the way out ran: the process is ending. */
-export function exiting(): bool {
-  return EXITING.load("relaxed");
-}
