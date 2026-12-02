@@ -1,0 +1,73 @@
+// The two paths of `Map.upsert` apart (#4337): `map_upsert_paths <mode> <n>` counts n i64 keys
+// the way k-nucleotide counts its k-mers (a counting function called from `main` with other work
+// around it), and prints the map's size and a checksum.
+// mode 1: hits only. 1,024 distinct keys, inserted first, then n upserts of keys already present.
+// mode 2: inserts only. n distinct keys, each upserted once into a map that grows.
+// Modes 1 and 2 count in `frequencies`, which the inliner may take into `main`; modes 3 and 4 are
+// the same through `frequenciesOutOfLine` (`@noInline`), so each compiler shows both layouts.
+// bench/map_upsert_paths_ab.sh runs both modes for several compilers, per function on Linux.
+import { noInline } from "velt/compiler";
+import { args } from "velt/process";
+
+// n keys of a xorshift sequence: `distinct` of them when `distinct` > 0 (a key is its value
+// modulo `distinct`), else all distinct (a multiplicative bijection of the index).
+function keys(n: usize, distinct: i64): i64[] {
+  const out: i64[] = [];
+  let y: u64 = 88172645463325252;
+  for (let i: usize = 0; i < n; i++) {
+    y ^= y << 13;
+    y ^= y >> 7;
+    y ^= y << 17;
+    if (distinct > 0) {
+      out.push(((y >> 11) as i64) % distinct);
+    } else {
+      out.push(((i as u64) * 0x9e3779b97f4a7c15 >> 1) as i64);
+    }
+  }
+  return out;
+}
+
+// How often each key occurs: k-nucleotide's `frequencies`.
+function frequencies(ks: i64[], counts: Map<i64, i64>): Map<i64, i64> {
+  for (let i: usize = 0; i < ks.length; i++) {
+    counts.upsert(ks[i], 1, (c) => c + 1);
+  }
+  return counts;
+}
+
+// `frequencies`, always a call of its own.
+@noInline
+function frequenciesOutOfLine(ks: i64[], counts: Map<i64, i64>): Map<i64, i64> {
+  for (let i: usize = 0; i < ks.length; i++) {
+    counts.upsert(ks[i], 1, (c) => c + 1);
+  }
+  return counts;
+}
+
+function checksum(counts: Map<i64, i64>): i64 {
+  let sum: i64 = 0;
+  for (const [k, v] of counts) {
+    sum = (sum + k * 31 + v) & 0xffffffffffff;
+  }
+  return sum;
+}
+
+function main() {
+  const a = args();
+  const mode = a.length > 0 ? Number(a[0]) : 1;
+  const n = (a.length > 1 ? Number(a[1]) : 10000000) as usize;
+  const counts = new Map<i64, i64>();
+  let ks: i64[];
+  if (mode == 1 || mode == 3) {
+    for (let k: i64 = 0; k < 1024; k++) {
+      counts.set(k, 0);
+    }
+    ks = keys(n, 1024);
+  } else {
+    ks = keys(n, 0);
+  }
+  const done = mode <= 2 ? frequencies(ks, counts) : frequenciesOutOfLine(ks, counts);
+  console.log(`mode=${mode} n=${n} size=${done.size} checksum=${checksum(done)}`);
+}
+
+main();
