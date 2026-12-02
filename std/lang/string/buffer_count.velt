@@ -28,20 +28,28 @@ export function retain(data: usize): void {
  * without), freeing it with the last one.
  */
 export function release(data: usize, cap: usize, header: bool): void {
+  if (gaveLast(data)) {
+    free(data, cap, header);
+  }
+}
+
+/**
+ * Gives up a reference to the buffer whose text is at `data`: true when it was the last one, and
+ * the caller frees the buffer (`free`, or `rawFree` of a buffer without a header).
+ */
+export function gaveLast(data: usize): bool {
   const count = data - COUNT;
   // SAFETY: as `retain`; the caller's reference keeps the buffer alive until here.
-  if (unsafe { addressAtomicLoad<u64>(count, "acquire") } != 1) {
-    // SAFETY: as above; the reference given up is the caller's.
-    if (unsafe { addressAtomicRmw<u64>(count, "sub", 1, "acqrel") } != 1) {
-      return;
-    }
+  if (unsafe { addressAtomicLoad<u64>(count, "acquire") } == 1) {
+    return true;
   }
-  free(data, cap, header);
+  // SAFETY: as above; the reference given up is the caller's.
+  return unsafe { addressAtomicRmw<u64>(count, "sub", 1, "acqrel") } == 1;
 }
 
 /** Frees the buffer whose text is at `data` once nobody holds a reference to it. */
 @noInline
-function free(data: usize, cap: usize, header: bool): void {
+export function free(data: usize, cap: usize, header: bool): void {
   if (header) {
     const field = data - HEADER;
     // SAFETY: the last reference: nothing reads the field or its tables any more.
