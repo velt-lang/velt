@@ -45,6 +45,8 @@ pub(super) struct Summaries {
     /// Object types with a field assigned somewhere (`Program::assigned_objects`, known only once
     /// sema is done): a copy of such a value can drift from the original.
     pub(super) assigned: FxHashSet<DefId>,
+    /// The functions summarized when restricted (`compute`'s `asked` and their callees).
+    wanted: Option<FxHashSet<DefId>>,
 }
 
 impl Summaries {
@@ -77,6 +79,7 @@ impl Summaries {
             sums: FxHashMap::default(),
             captures,
             assigned: crate::assigned_fields::assigned_objects(cx),
+            wanted,
         };
         // A body's summary depends only on the summaries of the functions it calls by name
         // (`Walk::callees`). A pass summarizes a function again only when one of those changed
@@ -155,6 +158,11 @@ impl Summaries {
     }
 
     pub(super) fn get(&self, d: DefId) -> Option<&Summary> {
+        // A summary read outside the restricted set would read `None` and lose its errors.
+        debug_assert!(
+            self.wanted.as_ref().is_none_or(|w| w.contains(&d)),
+            "ICE: the `with` checks read a summary they did not ask for"
+        );
         self.sums.get(&d)
     }
 
@@ -482,8 +490,12 @@ impl<F: Facts + ?Sized> Visit for Walk<'_, '_, F> {
 /// The functions whose summaries the checks of `found`'s callbacks may read: those called by
 /// name in the bodies `take_bodies` gathers (the callback and closures, which a function value
 /// may resolve to wherever they are made) and the named functions those values resolve to
-/// (each named somewhere as a value, `ExprKind::FnRef`).
+/// (each named somewhere as a value, `ExprKind::FnRef`). Not the candidates of an opaque callback
+/// (`candidates.rs`): every named function with the callback's parameter types, even one only
+/// ever called directly, so a program with one summarizes every function (`check_locked`).
 pub(super) fn asked(cx: &Ctx, found: &super::callbacks::Found) -> FxHashSet<DefId> {
+    // Each callback is also a closure or a function named as a value, found below; these two
+    // only keep the set right should that stop holding.
     let mut out: FxHashSet<DefId> = found.callbacks.iter().map(|c| c.0).collect();
     out.extend(found.named.iter().map(|n| n.0));
     for &d in &cx.fn_defs {
