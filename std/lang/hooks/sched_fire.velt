@@ -43,12 +43,27 @@ export function fireDue(e: usize, k: usize): void {
     }
     if (stdUsed("handedRejections") && turnLeft(k)) {
       // Node runs the turn's promises and decides its rejections before the next timer's
-      // callback: the sleeps left fire in a later poll (`runEnd`), and the root, whose own sleep
-      // may be one of them, waits for it too (`POLLED`).
-      t.flags(k, t.TIMED | t.LOCALS | t.POLLED, 0);
+      // callback: the sleeps left fire in a later poll (`runEnd`). A root whose own sleep is one
+      // of them waits for it too (`POLLED`: polled, the sleep's deadline would let it go on); a
+      // root a turn woke goes on in this poll, as the turn's work.
+      t.flags(k, t.TIMED | t.LOCALS | (rootDue(k, f) ? t.POLLED : 0), 0);
       return;
     }
     woken = resume(e, k, sl.fire(k, f), false, own, woken, false);
+  }
+}
+
+/** Does the root of task `k` await one of the due sleeps from `f` on (its due list, circular)? */
+function rootDue(k: usize, f: usize): bool {
+  let s = f;
+  while (true) {
+    if (sl.waiter(s) === k) {
+      return true;
+    }
+    s = m.ld(s + sl.S_NEXT);
+    if (s === f) {
+      return false;
+    }
   }
 }
 
@@ -91,9 +106,9 @@ export function fireYields(e: usize, k: usize, rootTurn: usize): void {
       }
     }
     if (stdUsed("handedRejections") && rt === 0 && turnLeft(k)) {
-      // As in `fireDue`: the yields left have their turns in a later poll.
+      // As in `fireDue`: the yields left have their turns in a later poll. The root is polled
+      // all the same: one that awaits a yield left goes on only at that yield's turn.
       ls.putBack(k, y);
-      t.flags(k, t.POLLED, 0);
       return;
     }
     const nx = ls.next(y);

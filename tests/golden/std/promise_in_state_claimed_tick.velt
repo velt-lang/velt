@@ -1,0 +1,38 @@
+// check: also with VELT_THREADS=1
+// A rejected promise a spawned task kept in module state, claimed by `main` in the same turn while
+// a yield of `main`'s task is pending: handled, and the yield's turn comes after (#4271 review).
+class Boom extends Error {}
+
+let held: Promise<number>[] = [];
+
+async function rejSoon(w: string): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  console.log("throwing", w);
+  throw new Boom(w);
+}
+
+async function tick(): Promise<void> {
+  await yieldNow();
+  console.log("tick");
+}
+
+async function park(): Promise<void> {
+  held.push(rejSoon("a"));
+}
+
+async function main(): Promise<void> {
+  const t = tick();
+  await spawn(park());
+  const q = held.pop();
+  if (q !== undefined) {
+    try {
+      await q;
+    } catch (e) {
+      console.log("caught");
+    }
+  }
+  await t;
+  console.log("done");
+}
+
+await main();
