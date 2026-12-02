@@ -74,7 +74,8 @@ export function byteSlice(s: string, start: u64, end: u64, units: u64): string {
   // ASCII: an inline string's tag says so, any other's two halves of `w1` agree.
   const ascii = (w2 & INLINE) != 0 ? (w2 & INLINE_WIDE) == 0 : (w1 >> 32) == (w1 & 0xffffffff);
   if (w2 == 0) {
-    const u = units != UNCOUNTED ? units : ascii ? n : countUnits(s, start as usize, end as usize) as u64;
+    const u =
+      units != UNCOUNTED ? units : ascii ? n : countUnits(s, start as usize, end as usize) as u64;
     // SAFETY: a sub-range of a static string's bytes, which live as long as it does (a literal,
     // or a view the caller keeps alive as long as its pieces).
     return unsafe { strBorrowedWords(strWord0(s) + start, (u << 32) | n) };
@@ -86,7 +87,8 @@ export function byteSlice(s: string, start: u64, end: u64, units: u64): string {
   if ((w2 as i64) > 0 && n > INLINE_MAX_WIDE) {
     const cap = (w2 & SLICE) != 0 ? w2 & FIELD : w2;
     if (cap < SLICE_MAX_CAP && n * SHARE_DIVISOR >= cap) {
-      const u = units != UNCOUNTED ? units : ascii ? n : countUnits(s, start as usize, end as usize) as u64;
+      const u =
+        units != UNCOUNTED ? units : ascii ? n : countUnits(s, start as usize, end as usize) as u64;
       // Inline when ASCII of at most 23 bytes (the other text is at most 22 here).
       if (u != n || n > INLINE_MAX) {
         return sliced(s, start, n, u, w2, cap, ascii);

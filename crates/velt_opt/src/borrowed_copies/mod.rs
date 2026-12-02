@@ -487,7 +487,11 @@ impl Cx<'_> {
                 Edit::Zero { .. } => None,
             })
             .collect();
-        let next = |b: usize| successors(&self.func.blocks[b].term).into_iter().map(|s| s.0 as usize);
+        let next = |b: usize| {
+            successors(&self.func.blocks[b].term)
+                .into_iter()
+                .map(|s| s.0 as usize)
+        };
         // A drop, or the zero lowering's drop leaves where the string held no reference (its
         // test of the form, which this walk does not follow, chose that arm).
         let releases = |b: usize| {

@@ -1,7 +1,7 @@
-// velt/lang/string (tests): white-box tests of byte_slice.velt, run by `velt test std/`: the form
-// of each piece `byteSlice` cuts (rt_abi.md "Strings", "Which pieces share") read from its words,
-// and its text. tests/golden/lang/string_byte_slice_forms.velt has the runtime release each form
-// under the debug allocator.
+// velt/lang/string (internal): white-box tests of byte_slice.velt, run by `velt test std/`: the
+// form of each piece `byteSlice` cuts (rt_abi.md "Strings", "Which pieces share") read from its
+// words, and its text. tests/golden/lang/string_byte_slice_forms.velt has the runtime release each
+// form under the debug allocator.
 import { describe, expect, it } from "velt/test";
 import { strByteLen, strWord0, strWord1, strWord2 } from "velt/lang/intrinsics";
 import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";

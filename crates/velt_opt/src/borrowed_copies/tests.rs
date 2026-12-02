@@ -758,7 +758,12 @@ fn clone_never_released(dropped_on_one_path: bool) -> Program {
     let tail = if dropped_on_one_path {
         let (drop_it, tail) = (fb.block(), fb.block());
         fb.branch(after, c, drop_it, tail);
-        let dropped = fb.call(drop_it, Callee::Extern(kit.drop), vec![copy_local(tp)], None);
+        let dropped = fb.call(
+            drop_it,
+            Callee::Extern(kit.drop),
+            vec![copy_local(tp)],
+            None,
+        );
         fb.goto(dropped, tail);
         tail
     } else {
@@ -775,7 +780,10 @@ fn clone_never_released(dropped_on_one_path: bool) -> Program {
         tail,
         Stmt::Assign(
             deref(out, Ty::Agg(STR_AGG)),
-            Rvalue::Aggregate(STR_AGG, vec![copy_local(w0), word(7 << 32 | 7), word(1 << 62)]),
+            Rvalue::Aggregate(
+                STR_AGG,
+                vec![copy_local(w0), word(7 << 32 | 7), word(1 << 62)],
+            ),
         ),
     );
     fb.ret(tail, Operand::Const(Const::Unit, Ty::Unit));

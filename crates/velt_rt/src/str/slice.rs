@@ -36,9 +36,9 @@
 //! (std/lang/string/byte_slice.velt, with its copy of these bits in value_bits.velt); the runtime
 //! reads them here to release a slice's buffer until the buffer code moves into std (#2196 S4).
 
-use super::{heap, wtf8, VeltStr};
 #[cfg(test)]
 use super::{fits_inline, invariants, pack, Summary};
+use super::{heap, wtf8, VeltStr};
 
 /// Bit 62 of `w2`: a slice (bit 63 clear: not inline).
 pub(super) const SLICE: u64 = 1 << 62;

@@ -33,7 +33,6 @@ pub(crate) unsafe fn byte_slice(
     });
 }
 
-
 /// `s.charCodeAt(i)` for the runtime's tests: the UTF-16 code unit at `i`
 /// (the high or the low surrogate of a pair), or -1 when out of range. The method itself is std's
 /// (`charCodeAtWide`, std/lang/string/positions.velt, #2816).
