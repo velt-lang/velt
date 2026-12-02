@@ -20,7 +20,8 @@ mkdir -p "$5"
 WORK=$(cd "$5" && pwd)
 shift 5
 if [ $# -eq 0 ]; then
-  set -- inline_all_settled inline_all_handler inline_all_await_element inline_all_yields \
+  set -- inline_all_settled inline_all_handler inline_all_await_element inline_all_await_rejecting \
+    inline_all_await_closure inline_all_await_handler inline_all_yields \
     inline_all_yields_twice fanout_all_throwing
 fi
 export VELT_BUILD_CACHE=off VELT_BUILD_STAMP=off VELT_THREADS=1

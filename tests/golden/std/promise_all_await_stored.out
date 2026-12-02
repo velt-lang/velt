@@ -1,0 +1,93 @@
+a 0
+s 0
+a 1
+s 1
+now 2
+a 2
+a 3
+4,2
+a 0
+s 0
+a 1
+b 0
+t 0
+a 2
+t 1
+now 2
+3,1,2
+-- 1
+s 0
+s 1
+now 2
+caught early b
+again early b
+-- 2
+caught late l
+again early b
+-- 3
+s 0
+s 1
+now 2
+caught early b
+again early b
+-- 4
+s 0
+s 1
+now 2
+caught early b
+again early b
+-- 5
+s 0
+s 1
+now 2
+caught early b
+again early b
+-- 6
+caught late l
+again early b
+-- 7
+i 0
+s 0
+i 1
+s 1
+now 2
+i 2
+3,2
+again early b
+-- 8
+fresh 0
+s 0
+fresh 1
+s 1
+now 2
+fresh 2
+3,2
+again early b
+-- 9
+s 0
+s 1
+now 2
+caught failing
+again early b
+-- 10
+g 0
+caught late l
+again early b
+-- 11
+now 1
+g 1
+s 0
+now 1
+2,1
+again early b
+-- 12
+x 0
+y 0
+s 0
+x 1
+s 1
+s 2
+now 3
+2,3
+again early b
+end

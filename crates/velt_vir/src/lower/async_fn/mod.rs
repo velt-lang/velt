@@ -23,6 +23,7 @@
 //! intrinsics are in tasks.rs, shared-state intrinsics in sync.rs.
 
 mod all;
+pub(in crate::lower) mod all_early;
 mod all_frame;
 mod all_settle;
 pub(crate) mod await_order;
@@ -344,7 +345,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
     }
 
     /// The `cx` param of the poll function.
+    ///
+    /// While an inline `Promise.all` has children started, an `await` of a later element polls
+    /// with a copy, as they do: yields made with the task's own cx are taken to have none beside
+    /// them (sched_yield.velt `rootYield`), so the children's would take this one's turns.
     fn poll_cx(&mut self) -> Operand {
+        if self.joins.iter().any(|j| !j.is_empty()) {
+            return self.child_cx();
+        }
         Operand::Copy(Place::local(self.actx().cx))
     }
 

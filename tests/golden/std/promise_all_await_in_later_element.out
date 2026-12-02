@@ -1,0 +1,138 @@
+f start 1
+g 5
+f mid 1
+f start 5
+f start 3
+f end 1
+f mid 5
+f mid 3
+f end 5
+f end 3
+all 1,5,3
+f start 1
+g 5
+f mid 1
+f start 5
+f start 3
+f end 1
+f mid 5
+f mid 3
+f end 5
+f end 3
+inner 1,5,3
+3
+f start 1
+f start 2
+g 3
+f mid 1
+f mid 2
+g 3
+f end 1
+f end 2
+g 4
+f start 4
+f mid 4
+f end 4
+nested 1,2,4
+3
+f start 10
+g 11
+f mid 10
+f start 11
+g 13
+f end 10
+f mid 11
+f end 11
+cond 10,11,13
+f start 10
+f start 12
+g 13
+f mid 10
+f mid 12
+f end 10
+f end 12
+cond 10,12,13
+slow start 1
+slow start 2
+slow end 1
+slow end 2
+slow start 2
+slow start 3
+slow end 3
+slow end 2
+1,2,3
+f start 1
+g 5
+after stored
+f mid 1
+f start 5
+f start 3
+f end 1
+f mid 5
+f mid 3
+f end 5
+f end 3
+stored 1,5,3
+3
+g 1
+f start 1
+g 2
+f mid 1
+f start 2
+g 3
+f end 1
+f mid 2
+f start 3
+f end 2
+f mid 3
+f end 3
+1,2,3
+g 1
+g 2
+g 2
+1,2
+a0
+a1
+b0
+d0
+a2
+b1
+d1
+c0
+e0
+c1
+3,2,2,1
+x0
+x1
+y0
+y1
+v4
+z0
+w0
+v3
+h0
+i0
+i1
+i2
+i3
+i4
+i5
+i6
+1,7,7,3
+1,0,2,2,2
+m0
+n0
+2
+o0
+o1
+p0
+2
+slow start 1
+slow end 1
+1,1
+slow start 2
+slow end 2
+2,2,102,2,2
+slow start 3
+slow end 3
+2,3,2,102
