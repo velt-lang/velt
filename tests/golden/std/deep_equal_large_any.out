@@ -1,0 +1,6 @@
+records reversed true true
+missing, extra false false false
+changed false
+maps with deleted entries true true
+keys out of ASCII true
+nested true
