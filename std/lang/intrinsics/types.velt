@@ -67,3 +67,11 @@ export declare function needsDrop<T>(value: T): bool;
  */
 @intrinsic
 export declare function fnCapturesNothing<F>(f: F): bool;
+
+/**
+ * For a field read `x.f`: whether the field is one a constructor may leave unset (it let `this`
+ * escape before assigning it) and it holds nothing yet, where JavaScript reads `undefined`. A
+ * constant `false` for every other field. The field is not read.
+ */
+@intrinsic
+export declare function fieldLeftUnset<T>(field: T): bool;

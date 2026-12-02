@@ -139,6 +139,16 @@ impl FnLower<'_, '_> {
         self.terminate(crate::vir::Terminator::Unreachable);
     }
 
+    /// `schedQuiet()` (sched_node_report.velt): whether the unclaimed rejection being dropped goes
+    /// quietly, as a `bool` temporary; `None` where the executor in Velt isn't loaded.
+    pub(super) fn sched_quiet(&mut self) -> Option<Operand> {
+        if !self.std_sched() || !self.sched_hook_live(velt_common::std_hook!(sched_quiet)) {
+            return None;
+        }
+        let q = hooks::sched_quiet(self).emit(self).op();
+        Some(self.rvalue_temp(Ty::Bool, Rvalue::Use(q)))
+    }
+
     /// Does `velt_rt_fut_share` go to the executor's hub (sched_share.velt, #2854)? Only where the
     /// executor is loaded: a program that runs nothing on it has none of its nodes, and every
     /// promise it shares is the runtime's, for the runtime's hub.
