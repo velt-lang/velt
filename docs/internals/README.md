@@ -58,9 +58,7 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    `Cursor.int` ⇄ `Cursor.real` does not keep its entry out of the loops that call it),
    `const_fields`, and per function (on several threads when there are enough functions, like
    every per-function loop of the release pipeline: `velt_opt::parallel`) `vtable_loads`,
-   `constfold`, `null_stores` (the null a pointer starts with, when no read sees it), `copyprop`,
-   `addr_forward`, `null_drops` (a closure's environment in the frame whose drop entry is only
-   ever null loses the call through it, so `sroa` can split it), `heap_sroa`, `enum_sroa` (an enum local such as a
+   `constfold`, `copyprop`, `addr_forward`, `heap_sroa`, `enum_sroa` (an enum local such as a
    throwing call's `Result`, split into one local per slot its variants use), `sroa`, `dce`,
    `thread_tags` (a jump into the test of an inlined callee's `Result` tag that the jumping
    block just set goes where the tag sends it) and `simplify_cfg`; then `dead_funcs`,
