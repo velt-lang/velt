@@ -24,7 +24,7 @@ export function take(outer: u64): u64 {
 }
 
 /** Never called: `take` gives no handle. */
-export async function settled(h: u64): Promise<bool> {
+export function settled(h: u64): Promise<bool> {
   panic("ICE: catchPanic asked a promise's outcome on WebAssembly, where none catches panics");
 }
 
