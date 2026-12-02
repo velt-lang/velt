@@ -128,62 +128,95 @@ fn the_entry_root_takes_no_steps_beside_an_inline_join() {
     );
 }
 
-/// Does the poll function of `name` change the await word by one with `op` anywhere?
-fn poll_steps_word(v: &vir::Program, name: &str, op: BinOp) -> bool {
-    let f = (v.funcs.iter())
-        .find(|f| f.is_poll && f.symbol.contains(name))
-        .unwrap_or_else(|| panic!("no poll function of `{name}` in:\n{v}"));
-    f.blocks.iter().any(|b| steps_word(b, op))
-}
-
-/// A literal with an `await` in an element after the first keeps the lowering without the
-/// raise: a child started before that `await` would wait there for the join's resume (#4224).
-/// An `await` in the first element comes before any child, so that literal raises the word.
+/// A literal with an `await` in an element, the first or a later one, raises the word around the
+/// first polls of its children and lowers it before the next `await`: no way from a raise returns
+/// from the poll (suspends) before the word is lowered. A raise kept across polls makes every later
+/// `await` of the task take a step (await_order.rs `entry_takes_no_steps` relies on it too).
 #[test]
-fn an_await_in_a_later_element_raises_no_word() {
-    let src = "async function f(n: number): Promise<number> {\n  await null;\n  return n;\n}\n\
-        async function g(): Promise<number> {\n  return 5;\n}\n\
-        async function later(): Promise<number> {\n\
-        \x20 const r = await Promise.all([f(1), f(await g()), f(3)]);\n  return r[0];\n}\n\
-        async function first(): Promise<number> {\n\
-        \x20 const r = await Promise.all([f(await g()), f(2), f(3)]);\n  return r[0];\n}\n\
-        async function main() {\n  console.log((await later()) + (await first()));\n}\n";
+fn no_raise_of_the_word_lasts_over_an_await_in_an_element() {
+    let src = "async function f(n: number): Promise<number> {
+  await null;
+  return n;
+}
+        async function g(): Promise<number> {
+  await null;
+  return 5;
+}
+        async function later(): Promise<number> {
+          const r = await Promise.all([f(1), f(await g()), f(3), f(await g()), f(5)]);
+          return r[0];
+}
+        async function first(): Promise<number> {
+          const r = await Promise.all([f(await g()), f(2), f(3)]);
+  return r[0];
+}
+        async function main() {
+  console.log((await later()) + (await first()));
+}
+";
     let v = super::lower_src(src);
-    assert!(
-        !poll_steps_word(&v, "5later", BinOp::Add),
-        "no raise with an await in a later element:\n{v}"
-    );
-    assert!(
-        poll_steps_word(&v, "5first", BinOp::Add),
-        "a raise with an await in the first element:\n{v}"
-    );
-    // Raised after the first element's `await`, so no way from the raise returns from the poll
-    // (suspends) before the word is lowered: a raise kept across polls makes every later `await`
-    // of the task take a step (await_order.rs `entry_takes_no_steps` relies on it too).
-    let first = (v.funcs.iter())
-        .find(|f| f.is_poll && f.symbol.contains("5first"))
-        .unwrap();
-    for (i, b) in first.blocks.iter().enumerate() {
-        if !steps_word(b, BinOp::Add) {
-            continue;
-        }
-        let mut seen = vec![false; first.blocks.len()];
-        let mut work = vec![i];
-        while let Some(j) = work.pop() {
-            if std::mem::replace(&mut seen[j], true) {
-                continue;
+    for (name, raises) in [("5later", 3), ("5first", 1)] {
+        let poll = (v.funcs.iter())
+            .find(|f| f.is_poll && f.symbol.contains(name))
+            .unwrap_or_else(|| {
+                panic!(
+                    "no poll function of `{name}` in:
+{v}"
+                )
+            });
+        let raised: Vec<usize> = (0..poll.blocks.len())
+            .filter(|&i| steps_word(&poll.blocks[i], BinOp::Add))
+            .collect();
+        assert_eq!(
+            raised.len(),
+            raises,
+            "raises of `{name}`:
+{v}"
+        );
+        for i in raised {
+            let mut seen = vec![false; poll.blocks.len()];
+            let mut work = vec![i];
+            while let Some(j) = work.pop() {
+                if std::mem::replace(&mut seen[j], true) {
+                    continue;
+                }
+                let blk = &poll.blocks[j];
+                if j != i && steps_word(blk, BinOp::Sub) {
+                    continue;
+                }
+                assert!(
+                    !matches!(blk.term, vir::Terminator::Return(_)),
+                    "`{name}` returns from the raise in block {i} without lowering the word:
+{v}"
+                );
+                work.extend(reachable_next(&blk.term));
             }
-            let blk = &first.blocks[j];
-            if j != i && steps_word(blk, BinOp::Sub) {
-                continue;
-            }
-            assert!(
-                !matches!(blk.term, vir::Terminator::Return(_)),
-                "the poll returns from the raise in block {i} without lowering the word:\n{v}"
-            );
-            work.extend(reachable_next(&blk.term));
         }
     }
+}
+
+/// An `await` in a later element is the holder's own and takes a step behind the children's: the
+/// entry keeps its steps beside such a join (await_order.rs `INLINE_ALL_AWAITS`).
+#[test]
+fn the_entry_keeps_its_steps_beside_a_join_that_awaits_in_a_later_element() {
+    let child = "async function step(n: number): Promise<number> {
+  await null;
+  return n;
+}
+";
+    let root = format!(
+        "{child}async function main() {{
+  const r = await Promise.all([step(1), step(await step(2))]);
+           console.log(r[0] + r[1]);
+}}
+"
+    );
+    let v = super::lower_src(&root);
+    assert!(
+        ticks_in(&v, "_V4main$poll") > 0,
+        "the entry keeps its steps:
+{v}"
+    );
 }
 
 /// The blocks a terminator goes to next (not its pad).

@@ -1,0 +1,38 @@
+// An inline `Promise.all` whose first call rejects in its first run, before a later element
+// throws: the array was never built, so nothing handles that rejection, and it ends the program
+// at the next turn, as in Node (#4224). Where no element throws, the join takes it.
+async function early(n: number): Promise<number> {
+  if (n > 0) {
+    throw new Error("early " + n);
+  }
+  return n;
+}
+
+async function now(n: number): Promise<number> {
+  console.log("now", n);
+  return n;
+}
+
+function boom(n: number): number {
+  if (n > 0) {
+    throw new Error("boom " + n);
+  }
+  return n;
+}
+
+async function main() {
+  for (const k of [0, 1]) {
+    try {
+      console.log((await Promise.all([early(k), now(boom(0)), early(2 * k)])).join(","));
+    } catch (e) {
+      console.log("caught", (e as Error).message);
+    }
+  }
+  try {
+    console.log((await Promise.all([early(3), now(4), now(boom(5))])).join(","));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  await yieldNow();
+  console.log("not reached");
+}

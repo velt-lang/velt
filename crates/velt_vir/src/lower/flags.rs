@@ -215,9 +215,10 @@ impl<'h, 'p> FlagScan<'h, 'p> {
         }
     }
 
-    /// Can evaluating `e`, an expression of a body with `locals` locals, suspend its function:
-    /// does it hold an `await` or a `yield` (not in a closure, a function of its own)?
-    pub(super) fn suspends(hir: &'h hir::Program, e: &hir::Expr, locals: usize) -> bool {
+    /// What can suspend the function while it evaluates `e`, an expression of a body with
+    /// `locals` locals: does it hold an `await`, and does it hold a `yield` (not in a closure, a
+    /// function of its own)?
+    pub(super) fn suspends(hir: &'h hir::Program, e: &hir::Expr, locals: usize) -> (bool, bool) {
         let mut s = FlagScan {
             hir,
             pick: None,
@@ -234,7 +235,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             yields: false,
         };
         s.expr(e);
-        s.awaits || s.yields
+        (s.awaits, s.yields)
     }
 
     fn exprs(&mut self, es: &[hir::Expr]) {
