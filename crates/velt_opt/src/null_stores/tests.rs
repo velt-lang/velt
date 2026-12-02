@@ -157,3 +157,29 @@ fn two_other_assignments_or_an_unknown_one_are_left() {
     assert!(!run(&mut f));
     assert_eq!(nulls(&f), 2);
 }
+
+/// Values not of the lowering's shape: `p` the address of a field behind a pointer, `q` a copy
+/// of a register assigned twice. Each null is read by nothing, but stays.
+#[test]
+fn other_values_than_the_lowerings_are_left() {
+    let mut fb = FuncBuilder::internal("f", &[Ty::Ptr], Ty::Unit);
+    let (x, p, q, r, c) = (
+        fb.local(Ty::I64),
+        fb.local(Ty::Ptr),
+        fb.local(Ty::Ptr),
+        fb.local(Ty::Ptr),
+        fb.local(Ty::Bool),
+    );
+    let b = fb.block();
+    fb.assign(b, p, null());
+    fb.assign(b, q, null());
+    fb.assign(b, p, Rvalue::AddrOf(deref(Local(0), Ty::I64)));
+    fb.assign(b, r, Rvalue::AddrOf(Place::local(x)));
+    fb.assign(b, r, Rvalue::AddrOf(Place::local(x)));
+    fb.assign(b, q, Rvalue::Use(copy_local(r)));
+    fb.assign(b, c, bin(BinOp::Eq, copy_local(p), copy_local(q)));
+    fb.ret(b, Operand::Const(Const::Unit, Ty::Unit));
+    let mut f = fb.finish();
+    assert!(!run(&mut f));
+    assert_eq!(nulls(&f), 2);
+}

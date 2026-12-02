@@ -62,10 +62,13 @@ fn candidates(func: &Function) -> Vec<Local> {
             && p.0 as usize >= func.params.len()
             && usage.get(p).defs == of_nulls + 1
             && func.locals[p.0 as usize].debug.is_none();
+        // The value lowering gives such a local. Only the shape: removing a null no read sees
+        // is right whatever the other value, and a copy of `p` itself is a copy of a local
+        // assigned more than once.
         let value = match rv {
             Rvalue::AddrOf(target) => !derefs(target),
             Rvalue::Use(Operand::Copy(src)) => {
-                as_register(&usage, src).is_some_and(|q| q != p && usage.get(q).defs <= 1)
+                as_register(&usage, src).is_some_and(|q| usage.get(q).defs <= 1)
             }
             _ => false,
         };
