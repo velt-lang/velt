@@ -1,6 +1,7 @@
 // velt/lang/map (internal): tests of the key hash `Map` scrambles (`hash`, the compiler's glue in
 // velt_vir lower/glue/hash_words.rs), run by `velt test std/`. Integers hash as themselves, a
-// float holding an integer as that integer, an object as its address over 8; and integers in a row
+// float holding an integer as that integer and other floats as their bits (every NaN as 0), an
+// object as its address over 8; and integers in a row
 // (ids, counters, integer-valued `number`s) spread over the home
 // slots so that linear probing displaces them little, which a multiplication in front of
 // `Map`'s Fibonacci hashing undid at some sizes.
@@ -64,13 +65,14 @@ describe("hash", () => {
     expect(hash(xs[3])).toBe(1);
   });
 
-  it("is one value for every NaN, and not an integer's for a fraction or a huge float", () => {
-    expect(hash(NaN)).toBe(hash(0.0 / 0.0));
-    expect(hash(NaN)).toBe(hash(-NaN));
-    expect(hash(2.5) == hash(2.5)).toBe(true);
-    expect(hash(2.5) == 2 || hash(2.5) == 3).toBe(false);
+  it("is 0 for every NaN, and a fraction's or a huge float's bits", () => {
+    expect(hash(NaN)).toBe(0);
+    expect(hash(0.0 / 0.0)).toBe(0);
+    expect(hash(-NaN)).toBe(0);
+    expect(hash(2.5)).toBe(0x4004000000000000);
+    expect(hash(-0.25)).toBe(0xbfd0000000000000);
     // Past i64's range the conversion saturates: such floats are told apart by their bits.
-    expect(hash(1e19) == hash(1e20)).toBe(false);
+    expect(hash(1e19)).toBe(0x43e158e460913d00);
     expect(hash(9223372036854775807.0) == hash(1e19)).toBe(false);
   });
 
@@ -98,6 +100,21 @@ describe("hash", () => {
         hs.push(hash(i as f64));
       }
       expect(meanDisplacement(hs) < 0.01).toBe(true);
+    }
+  });
+
+  it("spreads fractions in a row and past i64's range", () => {
+    for (const n of [256 as usize, 1000, 30000]) {
+      const [quarters, thirds, huge]: u64[][] = [[], [], []];
+      for (let i: usize = 0; i < n; i++) {
+        const x = i as f64;
+        quarters.push(hash(x * 0.25 + 0.125));
+        thirds.push(hash((x * 3.0 + 1.0) / 3.0));
+        huge.push(hash(1e19 + x * 1e5));
+      }
+      expect(meanDisplacement(quarters) < 1.0).toBe(true);
+      expect(meanDisplacement(thirds) < 1.0).toBe(true);
+      expect(meanDisplacement(huge) < 1.0).toBe(true);
     }
   });
 
