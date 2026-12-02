@@ -1,0 +1,15 @@
+// An `RwLock` the program writes but never makes (a field that stays null): its type alone brings
+// std's RwLock code in, and the program builds and runs (#4125).
+class Box {
+  l: shared<RwLock<i64[]>> | null = null;
+}
+
+function main() {
+  const b = new Box();
+  if (b.l != null) {
+    b.l.write((xs) => {
+      xs.push(1);
+    });
+  }
+  console.log("ok");
+}

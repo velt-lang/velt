@@ -121,7 +121,30 @@ impl FnLower<'_, '_> {
             );
             self.assign(hdr, Rvalue::Use(vt));
         }
+        self.unset_dynamic_fields(&Place::local(obj), ty, d);
         Place::local(obj)
+    }
+
+    /// An `any` or `unknown` field a constructor may leave unset (`Program::unset_fields`, #4285)
+    /// starts as `undefined`, as in JavaScript: its zero isn't a value (the descriptor is null).
+    /// The immortal `undefined` (`Cx::undefined_box`) costs two stores. Nothing is emitted for
+    /// any other field, or where no constructor lets `this` escape.
+    fn unset_dynamic_fields(&mut self, obj: &Place, ty: TyId, d: hir::DefId) {
+        if self.cx.hir.unset_fields.is_empty() {
+            return;
+        }
+        let n = self.cx.adt_def(d).fields.len() as u32;
+        for i in 0..n {
+            if !self.cx.hir.unset_fields.contains(&(d, i)) {
+                continue;
+            }
+            let fty = self.cx.member_ty(ty, i);
+            if !self.cx.is_dynamic(fty) || self.cx.is_narrow_dynamic(fty) {
+                continue;
+            }
+            let fp = self.field_place(obj, ty, i);
+            self.any_nothing_into(hir::Nothing::Undefined, &fp);
+        }
     }
 
     /// `new C<T>(args)`: allocate (half-built until the end: a throw frees the object without

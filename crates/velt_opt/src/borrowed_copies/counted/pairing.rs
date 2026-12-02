@@ -15,14 +15,17 @@
 //! - none holds it on entry; a copy holds what its source holds; null holds nothing; a pointer
 //!   into a new block (`p + 8`) is never null;
 //! - a member's null test tells, on each edge, about every member with the same value, and an
-//!   edge saying that a member which holds the object is null is never taken.
+//!   edge saying that a member which holds the object is null is never taken. A null member
+//!   says nothing about the others: the reference stays held (`_old = v` of `v = r`, tested
+//!   for the release of what `v` held before).
 //!
 //! A release through a member that holds the object is *paired* while the reference is held
 //! and the family's *own* otherwise. Paired releases go, and so do releases only ever reached
 //! with a member that holds nothing (they do nothing); own releases stay. The family is left
 //! as it is when a release is paired on one path and its own on another, when a path
-//! increments again or returns while the reference is held, or when a member is overwritten
-//! while it is.
+//! increments again or returns while the reference is held (or, in a program that catches,
+//! ends without returning), when a member is overwritten while it is, or when no release is
+//! paired.
 //!
 //! A family is *owned* when every path that gave the increment's reference back goes on to a
 //! release of its own before it returns, through a member whose value was in the family at
@@ -217,10 +220,6 @@ impl Held {
                 s.may.put(j, false);
             }
         }
-        // Nothing is held (the reference went with a member that was never set).
-        if let Some(h) = self.held.take() {
-            join_sets(&mut self.free, &h);
-        }
         self
     }
 }
@@ -319,9 +318,14 @@ impl Cx<'_> {
                         if let Some(after) = st.after.take() {
                             join_sets(&mut st.held, &after);
                         }
-                        // What the members hold now is in the family at the increment.
+                        // What the members hold now is in the family at the increment, and the
+                        // root, whose count was just written, holds the object.
                         if let Some(held) = &mut st.held {
                             held.late = Bits::empty(index.len());
+                            for j in held.equals(index[&fam.root]) {
+                                held.may.put(j, true);
+                                held.must.put(j, true);
+                            }
                         }
                     }
                     Event::Write {
@@ -343,6 +347,8 @@ impl Cx<'_> {
             match term {
                 Terminator::Return(_) if st.held.is_some() => return false,
                 Terminator::Return(_) => unowned |= st.after.is_some(),
+                // The end of a panic's path: no cleanup gave the reference back (module doc).
+                Terminator::Unreachable if st.held.is_some() && self.frees.catches => return false,
                 Terminator::Call { .. } if st.held.is_some() => {
                     held_calls.insert(b);
                 }
@@ -390,6 +396,9 @@ impl Cx<'_> {
             if !st.is_empty() {
                 for s in successors(term) {
                     let s = s.0 as usize;
+                    if self.never_taken(term, s) {
+                        continue;
+                    }
                     match &tests[b] {
                         Some(t) if (s == t.null) != (s == t.set) => {
                             let mut to = st.clone();
@@ -406,6 +415,10 @@ impl Cx<'_> {
                 states[b] = st;
             }
         }
+        // Nothing gives the increment's reference back: it went elsewhere.
+        if paired.is_empty() {
+            return false;
+        }
         // A release no path reaches with its member holding the object does nothing: it goes
         // with the paired ones.
         let (kept, releases) = (fam.releases.drain(..)).partition(|r| own.contains(&r.test));
@@ -414,6 +427,18 @@ impl Cx<'_> {
         fam.owned = !unowned && !own.is_empty();
         fam.held_calls = held_calls;
         true
+    }
+
+    /// Whether `term` never goes on to `s`, an empty block ending in `Unreachable`: where a call
+    /// that only unwinds would return to, or a branch to the impossible (a `switch`'s no case).
+    fn never_taken(&self, term: &Terminator, s: usize) -> bool {
+        let block = &self.func.blocks[s];
+        let dead = block.stmts.is_empty() && matches!(block.term, Terminator::Unreachable);
+        dead && match term {
+            Terminator::Call { unwind, .. } => unwind.is_some_and(|pad| pad.0 as usize != s),
+            Terminator::Goto(_) => false,
+            _ => true,
+        }
     }
 
     /// What the statements of block `b` do to the family, in order.

@@ -1,0 +1,17 @@
+local
+  caught true
+  ran on: local
+  freed local
+field
+  caught true
+  ran on: field
+  freed field
+element
+  caught true
+  ran on: element
+  freed element
+second
+  caught true
+  ran on: second
+  freed second
+done

@@ -1,0 +1,7 @@
+// velt/lang/hooks (internal): a C function called when a thread ends (rw_reader.velt, #4086),
+// where no such call can be asked for: nothing is called.
+
+/** Asks for nothing: false, so the caller keeps what it would have given `end`. */
+export function watch(value: usize, end: usize): bool {
+  return false;
+}

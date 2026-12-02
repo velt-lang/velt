@@ -16,6 +16,7 @@ use velt_loader as loader;
 
 pub(crate) mod all_std;
 mod cpu_check;
+mod debug_runtime;
 mod executable;
 mod heap_hooks;
 mod host_modules;
@@ -28,6 +29,7 @@ mod sema_stage;
 mod std_load;
 mod std_summary;
 mod units_key;
+pub(crate) use debug_runtime::debug_runtime;
 use sema_stage::sema_stage;
 use std_load::load_options;
 pub(crate) use std_load::{Served, StdLoad};
@@ -35,7 +37,9 @@ mod warm;
 pub use warm::{compile_for_jit_warm, copy_files};
 pub(crate) mod stamp;
 mod std_cache;
-pub(crate) use std_cache::{prebuilt_ship, prebuilt_warm};
+pub(crate) use std_cache::{
+    prebuilt_library_files, prebuilt_link_library, prebuilt_ship, prebuilt_warm,
+};
 mod timings;
 
 use executable::build_on_current_thread;
@@ -162,8 +166,8 @@ pub struct CheckScope {
     /// Check by units (`velt_sema::CheckOptions::units`; `VELT_UNITS` for `velt check`).
     pub units: bool,
     /// A `hookCall` of a prebuilt hook may call its module's object, where the build cache holds
-    /// it, instead of loading the module (`std_cache::prebuilt`): builds that link, and `velt
-    /// check`.
+    /// it, instead of loading the module (`std_cache::prebuilt`): builds that link, `velt dev`'s
+    /// JIT (in a library it loads) and `velt check`.
     pub prebuilt: bool,
     /// std modules loaded up front (velt_loader `LoadOptions::preload`): those an earlier check
     /// of the program demanded that could not be served in the middle of it ([`sema_stage`]).
@@ -419,9 +423,11 @@ fn prebuilt_finder(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Option<std_cache::Finder> {
-    (scope.prebuilt && !sess.generator_build)
-        .then(|| std_cache::Finder::for_build(opts))
-        .flatten()
+    match (scope.prebuilt && !sess.generator_build, scope.jit) {
+        (false, _) => None,
+        (true, false) => std_cache::Finder::for_build(opts),
+        (true, true) => std_cache::Finder::for_jit(opts, sess.verbose),
+    }
 }
 
 /// Is the build's target wasm32 (`velt_sema::CheckOptions::wasm32`)?
@@ -458,7 +464,7 @@ fn compile_to_vir_linking(
         extra_roots: vec![],
         eager_std: false,
         units: false,
-        prebuilt: dest == VirFor::Link && opts.emit == Emit::Exe,
+        prebuilt: dest == VirFor::Link && opts.emit == Emit::Exe || dest == VirFor::Jit,
         jit: dest == VirFor::Jit,
     };
     // A build by units lowers what a check by units checks (`all_std`); std's prebuilt objects

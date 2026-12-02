@@ -1,0 +1,50 @@
+// Fields of an interface type, `object` and `Function` that a constructor lets escape before
+// assigning them (#4273): their slots hold nothing, as a class field's do (#4082), so a read
+// shows `undefined` as in Node: printed, read through `any`, by `typeof`, in `JSON` and
+// `Object.keys`, and `??=` assigns them. Before, every one of these exited 139. Node's output:
+// the twin is ctor_unset_interface.mjs.
+interface Shape {
+  area(): number;
+}
+class Sq implements Shape {
+  s: number;
+  constructor(s: number) {
+    this.s = s;
+  }
+  area(): number {
+    return this.s * this.s;
+  }
+}
+
+function probe(a: H): void {
+  console.log(a);
+  const d = a as any;
+  console.log(typeof d.shape, d.shape === undefined, typeof d.obj, typeof d.fn);
+  console.log(JSON.stringify(d), Object.keys(d));
+}
+
+class H {
+  shape: Shape;
+  obj: object;
+  fn: Function;
+  constructor(n: number) {
+    probe(this);
+    this.shape = new Sq(n);
+    this.obj = new Sq(n + 1);
+    this.fn = () => n;
+  }
+}
+
+class L {
+  shape: Shape;
+  constructor() {
+    const self = this;
+    console.log(self);
+    this.shape ??= new Sq(5);
+    console.log(this.shape.area());
+  }
+}
+
+const h = new H(2);
+console.log(h.shape.area(), (h.obj as Sq).area());
+new L();
