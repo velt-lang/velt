@@ -8,6 +8,7 @@ use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
 
 use super::demanded;
+use super::live::Live;
 
 /// The off-task hub's hooks (share_off.velt): lowering calls them for a copy of a promise and its
 /// identity in a program that runs nothing on the executor (velt_vir `share_promise`, #2196 J).
@@ -17,8 +18,17 @@ pub(super) const SHARE_OFF_HOOKS: &[&str] = &[
     velt_common::std_hook!(share_off_arm),
 ];
 
+impl Live {
+    /// The program's live code holds a promise: a copy of one lowers a share
+    /// ([`share_off_hooks`]). Std code that mentions promises (the formatting
+    /// of one held as `any`) doesn't count: without the executor it holds none.
+    pub(super) fn has_promises(&self) -> bool {
+        self.promises
+    }
+}
+
 /// Adds [`SHARE_OFF_HOOKS`] to `found` the first time, on a native target, when live code holds a
-/// promise ([`live::Live::has_promises`]): any copy of one lowers a share. A program without
+/// promise ([`Live::has_promises`]): any copy of one lowers a share. A program without
 /// promises (hello) never loads their module.
 pub(super) fn share_off_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
     // With the executor live, its own hub shares every promise of a task: the off-task hub serves
@@ -48,9 +58,15 @@ fn exports_to_c(cx: &Ctx) -> bool {
     })
 }
 
+/// Does one of `types`, which the program's own code uses (a local, a class it makes, an object
+/// literal), hold a promise: a copy of one lowers a share?
+pub(super) fn holds_promise(cx: &Ctx, types: &[TyId]) -> bool {
+    types.iter().any(|&t| holds_promise_type(cx, t))
+}
+
 /// Does a value of `t` hold a promise, itself or in a part (an element, a field, a member of a
 /// tuple, a `Map`'s key or value), within 8 levels: a copy of it shares the promise?
-pub(super) fn holds_promise_type(cx: &Ctx, t: TyId) -> bool {
+fn holds_promise_type(cx: &Ctx, t: TyId) -> bool {
     fn holds(cx: &Ctx, t: TyId, args: &[TyId], depth: u32) -> bool {
         if depth > 8 {
             return false;
