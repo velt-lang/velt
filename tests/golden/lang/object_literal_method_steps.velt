@@ -1,6 +1,7 @@
 // An object literal's async method called through an interface, whose promise may reject, takes
 // the steps Node takes (#3277): its slot method awaits the function in the literal's field
-// without a step of its own, so its `then` callbacks run in Node's order among other tasks'.
+// without a step of its own, so its `then` callbacks run in Node's order among the callbacks of
+// other tasks.
 interface Job {
   run(tag: string): Promise<number>;
 }
