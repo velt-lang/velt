@@ -22,6 +22,19 @@ m.set(-two63, 100);
 m.delete(NaN);
 console.log(m.has(NaN), m.get(-two63), m.size);
 
+const c = new Map();
+c.set(9223372036854775808, "2^63");
+c.set(-9223372036854775808, "-2^63");
+c.set(1e300, "1e300");
+c.set(NaN, "nan");
+c.set(4.5, "4.5");
+let byText = "";
+for (const t of ["9223372036854775808", "-9223372036854775808", "1e300", "NaN", "4.5"]) {
+  byText += `${c.get(parseFloat(t))} `;
+}
+console.log(byText);
+console.log(c.get(-(0 / 0)), c.has(-NaN), c.get(0 * Infinity));
+
 const f = new Map();
 const fkeys = [
   -two63, two63, 1e30, -1e30, Infinity, NaN, 16777217, 0.25,

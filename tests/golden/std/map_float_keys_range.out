@@ -3,5 +3,7 @@
 undefined false 8
 true false 15
 false 100 15
+2^63 -2^63 1e300 nan 4.5 
+nan true nan
 8 0 1 2 3 4 5 6 7 
 16 false true true
