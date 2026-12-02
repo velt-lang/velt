@@ -188,9 +188,11 @@ impl FnLower<'_, '_> {
                 let h = self.pointer_hash(code);
                 let env = Operand::Copy(proj(place, Proj::Field(1)));
                 let env = self.cast_to(env, Ty::Ptr, Ty::U64);
+                let env = self.pointer_hash(env);
                 self.fx_combine(h, env)
             }
-            // By value, as the key equality above: the widened `f32`'s (hash_words.rs).
+            // By value, as the key equality above: the widened `f32` hashes as a number
+            // (`number_key_hash`: the integer it holds, else its mixed bits; hash_words.rs).
             TyKind::Float(f) if f.is_storage() && !self.bits_mode => {
                 let w = self.widen_half(Operand::Copy(place.clone()), f);
                 self.number_key_hash(w, Ty::F32)

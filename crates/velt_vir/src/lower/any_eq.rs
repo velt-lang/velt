@@ -127,7 +127,8 @@ impl FnLower<'_, '_> {
                 let p = self.deref_param(data, ty);
                 self.cast_to(Operand::Copy(p), Ty::Bool, Ty::U64)
             }
-            // Numbers of every width hash their value as a float (`1` as `i32` is `1`).
+            // Numbers of every width hash as the `f64` they equal (`1` as `i32` is `1.0`), which
+            // `number_key_hash` hashes as the integer it holds, or else by its mixed bits.
             TyKind::Int(_) | TyKind::Float(_) => {
                 let p = self.deref_param(data, ty);
                 let f = match self.cx.kind(ty) {

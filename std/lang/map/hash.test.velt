@@ -15,7 +15,8 @@ class Item {
 /**
  * The mean distance from its home slot of each of the hashes `hs` (scrambled as `Map` does),
  * placed by linear probing into the `Map` index for that many keys: the smallest power of two
- * holding them at 3/4. The total is the same in every insertion order, Robin Hood's included.
+ * holding them at 3/4. The total is the same in every insertion order, Robin Hood's included;
+ * each key here takes the first free slot at or after its home, wrapping past the last slot.
  */
 function meanDisplacement(hs: u64[]): f64 {
   let slots: usize = 8;
@@ -26,24 +27,15 @@ function meanDisplacement(hs: u64[]): f64 {
   for (let s = slots; s > 1; s = s >> 1) {
     shift--;
   }
-  // Keys per home slot, then each home's keys placed from the first free slot at or after it.
-  const per: usize[] = new Array<usize>(slots).fill(0);
-  for (const h of hs) {
-    per[((h * FIB) >> shift) as usize]++;
-  }
+  const taken: bool[] = new Array<bool>(slots).fill(false);
   let total: usize = 0;
-  let next: usize = 0;
-  // Two rounds: keys pushed past the last slot wrap around to the first ones.
-  for (let round = 0; round < 2; round++) {
-    for (let s: usize = 0; s < slots; s++) {
-      const at = s + round * slots;
-      if (next < at) {
-        next = at;
-      }
-      const n = round == 0 ? per[s] : 0;
-      total += n * (next - at) + (n * (n - 1)) / 2;
-      next += n;
+  for (const h of hs) {
+    let s = ((h * FIB) >> shift) as usize;
+    while (taken[s]) {
+      s = (s + 1) & (slots - 1);
+      total++;
     }
+    taken[s] = true;
   }
   return (total as f64) / (hs.length as f64);
 }
