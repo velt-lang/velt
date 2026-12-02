@@ -11,10 +11,19 @@
 //! would spill both halves around calls and move lanes between registers where the halves
 //! meet. A slot is an array alloca accessed chunk by chunk, so LLVM's scalar replacement makes
 //! each chunk one value.
+//!
+//! A struct local's own memory (no pointer on the way) is read and written lane by lane, the
+//! chunks put together and taken apart in registers. Its alloca is what a call writes: once LLVM
+//! inlines the call, the callee's stores are scalar, and a chunk loaded where a lane was stored
+//! makes LLVM's scalar replacement promote that alloca as a vector, a load, an insert and a store
+//! per lane store, which it does in time proportional to the block for each such alloca:
+//! quadratic in a function into which thousands of calls are inlined (`first`). Scalar accesses
+//! give it one value per lane, and the vector instructions stay.
 
 use velt_vir::math::MathOp;
 use velt_vir::vir::{BinOp, Operand, Place, Ty};
 
+use super::places::behind_pointer;
 use super::{LaneOp, Run, Vector};
 use crate::function::{Emitter, Val};
 use crate::tbaa::Access;
@@ -148,10 +157,21 @@ impl Emitter<'_> {
         match v {
             Vector::Slot(_) | Vector::Mem(_) => {
                 let (ptr, align, tag) = self.vector_address(v, run.ty)?;
+                let by_lane = matches!(v, Vector::Mem(p) if !behind_pointer(p));
                 for (lane, k) in parts {
-                    let (at, a) = self.lane_address(&ptr, align, run.ty, lane);
                     let ct = chunk_type(k, t);
-                    out.push(self.inst(format!("load {ct}, ptr {at}, align {a}{tag}")));
+                    if !by_lane || k == 1 {
+                        let (at, a) = self.lane_address(&ptr, align, run.ty, lane);
+                        out.push(self.inst(format!("load {ct}, ptr {at}, align {a}{tag}")));
+                        continue;
+                    }
+                    let mut chunk = "poison".to_string();
+                    for i in 0..k {
+                        let (at, a) = self.lane_address(&ptr, align, run.ty, lane + i);
+                        let x = self.inst(format!("load {t}, ptr {at}, align {a}{tag}"));
+                        chunk = self.inst(format!("insertelement {ct} {chunk}, {t} {x}, i64 {i}"));
+                    }
+                    out.push(chunk);
                 }
             }
             Vector::Splat(o) => {
@@ -201,10 +221,19 @@ impl Emitter<'_> {
     fn store_vector(&mut self, dest: &Vector, run: &Run, vals: &[String]) -> CodegenResult<()> {
         let t = scalar_type(run.ty);
         let (ptr, align, tag) = self.vector_address(dest, run.ty)?;
+        let by_lane = matches!(dest, Vector::Mem(p) if !behind_pointer(p));
         for ((lane, k), v) in self.chunks(run).into_iter().zip(vals) {
-            let (at, a) = self.lane_address(&ptr, align, run.ty, lane);
             let ct = chunk_type(k, t);
-            self.line(format!("store {ct} {v}, ptr {at}, align {a}{tag}"));
+            if !by_lane || k == 1 {
+                let (at, a) = self.lane_address(&ptr, align, run.ty, lane);
+                self.line(format!("store {ct} {v}, ptr {at}, align {a}{tag}"));
+                continue;
+            }
+            for i in 0..k {
+                let x = self.inst(format!("extractelement {ct} {v}, i64 {i}"));
+                let (at, a) = self.lane_address(&ptr, align, run.ty, lane + i);
+                self.line(format!("store {t} {x}, ptr {at}, align {a}{tag}"));
+            }
         }
         Ok(())
     }

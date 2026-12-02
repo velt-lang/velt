@@ -480,14 +480,59 @@ fn added_twice(taken: bool) -> String {
     ir(&p).0
 }
 
-/// Once per struct, however often its fields are read as a vector.
+/// A struct local's own memory is read lane by lane (`emit`): a chunk loaded where a call
+/// LLVM inlines stored lanes makes its scalar replacement quadratic in the block. No poison is
+/// stored in front either: that is for slots (`first`).
 #[test]
-fn a_struct_of_which_a_field_is_written_alone_is_stored_after_poison() {
-    let on = added_twice(false);
-    assert_eq!(on.matches("fadd <2 x double>").count(), 2, "{on}");
-    assert_eq!(on.matches("poison, ptr %").count(), 2, "{on}");
-    let on = added_twice(true);
-    assert!(!on.contains("poison, ptr %"), "{on}");
+fn a_struct_locals_fields_are_read_one_by_one() {
+    for taken in [false, true] {
+        let on = added_twice(taken);
+        assert_eq!(on.matches("fadd <2 x double>").count(), 2, "{on}");
+        assert!(!on.contains("poison, ptr %"), "{on}");
+        assert!(!on.contains("load <2 x double>, ptr %l"), "{on}");
+        assert!(
+            on.contains("insertelement <2 x double> poison, double"),
+            "{on}"
+        );
+    }
+}
+
+/// A struct literal into a struct local's own memory: a store per lane, taken from the vector.
+#[test]
+fn a_struct_local_is_written_one_lane_at_a_time() {
+    let p = program(|fb, b, a| {
+        let x = fb.local(Agg(a.vec3));
+        let ts: Vec<Local> = (0..3).map(|_| fb.local(F64)).collect();
+        for (k, &t) in ts.iter().enumerate() {
+            let k = k as u32;
+            let sum = bin(
+                BinOp::Add,
+                copy_place(at(0, a.vec3, k)),
+                copy_place(at(1, a.vec3, k)),
+            );
+            fb.assign(b, t, sum);
+        }
+        let ops = ts.iter().map(|&t| copy_local(t)).collect();
+        fb.push(
+            b,
+            Stmt::Assign(Place::local(x), Rvalue::Aggregate(a.vec3, ops)),
+        );
+        for k in 0..3 {
+            let field = Place {
+                local: x,
+                proj: vec![Proj::Field(k)],
+            };
+            fb.push(
+                b,
+                Stmt::Assign(at(2, a.vec3, k), Rvalue::Use(copy_place(field))),
+            );
+        }
+    });
+    let (on, _) = ir(&p);
+    assert!(on.contains("fadd <2 x double>"), "{on}");
+    let vector_store = |l: &str| l.contains("store <2 x double>") && l.contains("ptr %l");
+    assert!(!on.lines().any(vector_store), "{on}");
+    assert!(on.contains("extractelement <2 x double>"), "{on}");
 }
 
 /// One local in two lanes of an operand (and not in all): it has one lane of a slot only.
