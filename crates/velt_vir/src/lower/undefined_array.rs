@@ -60,7 +60,7 @@ impl Cx<'_> {
             bytes: vec![0; 8],
             align: 8,
             relocs: vec![],
-            mutable: Some(crate::tls::stable_id("undefined array")),
+            mutable: Some(crate::tls::stable_id("velt.lower.undefined_array")),
             ..Default::default()
         });
         self.static_map.insert(key, id);
@@ -70,7 +70,8 @@ impl Cx<'_> {
     /// Is `t` an array whose values may be the `undefined` box: a boxed array (not a view) in a
     /// program with an unset array field?
     pub(super) fn may_be_undefined_array(&mut self, t: TyId) -> bool {
-        matches!(self.kind(t), TyKind::Array(_))
+        !self.hir.unset_fields.is_empty()
+            && matches!(self.kind(t), TyKind::Array(_))
             && self.boxed(t)
             && !self.array_view(t)
             && self.undefined_arrays()
@@ -78,7 +79,9 @@ impl Cx<'_> {
 }
 
 impl FnLower<'_, '_> {
-    /// The `undefined` box's address.
+    /// The `undefined` box's address. The word is written once, first thing in `velt_main`,
+    /// before the program can start a thread (a thread's start orders it after), and never again:
+    /// relaxed loads see it.
     pub(super) fn undefined_array(&mut self) -> Operand {
         let word = Operand::Const(Const::Static(self.cx.undefined_array_word()), Ty::Ptr);
         let load = AtomicCall::Load {
@@ -246,7 +249,8 @@ impl FnLower<'_, '_> {
             hir::ExprKind::Local(l, _) => {
                 let info = self.info.get(l.0 as usize).and_then(|i| i.vir);
                 let name = info.and_then(|v| self.locals.get(v.0 as usize)?.name.clone());
-                !name.is_some_and(|n| n.starts_with(|c: char| c.is_alphabetic() || c == '_'))
+                // Sema names its temporaries `<spread>`, never a name a program can write.
+                name.is_none_or(|n| n.starts_with('<'))
             }
             _ => false,
         };
