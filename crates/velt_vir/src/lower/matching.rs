@@ -181,7 +181,12 @@ impl FnLower<'_, '_> {
     pub(super) fn let_pat(&mut self, pat: &Pat, init: &hir::Expr) {
         if let hir::PatKind::Array { .. } | hir::PatKind::Tuple(_) = pat.kind {
             self.note_unset_use(init, super::unset_reads::UnsetUse::Destructure);
-            self.check_undefined_path(init, |_| super::undefined_array::NOT_ITERABLE.to_string());
+            // Node names a variable (`l is not iterable`), and nothing else.
+            let local = matches!(init.kind, hir::ExprKind::Local(..));
+            self.check_undefined_path(init, |name| match local {
+                true => format!("TypeError: {name} is not iterable"),
+                false => super::undefined_array::NOT_ITERABLE.to_string(),
+            });
         }
         if self.frozen_map_entry(pat, init) {
             return;

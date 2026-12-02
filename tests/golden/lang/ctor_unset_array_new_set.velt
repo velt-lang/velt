@@ -1,0 +1,21 @@
+// A `Set` made from an unset array field's `undefined` box (#4320): it runs on as Node's does.
+function same(a: number[]): number[] {
+  return a;
+}
+function first<T>(xs: T[]): T {
+  return xs[0];
+}
+function probe(x: H): void {
+  console.log(new Set(x.a).size);
+}
+function dyn(x: any): void {}
+class H {
+  a: number[];
+  constructor() {
+    probe(this);
+    this.a = [1];
+  }
+}
+console.log("start");
+dyn(new H());
+console.log("end");

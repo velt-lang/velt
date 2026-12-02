@@ -294,10 +294,11 @@ impl FnLower<'_, '_> {
     }
 
     /// Before a spread's source `e` is read (`Intrinsic::SpreadLen`): Node's `e is not iterable`
-    /// where it is the `undefined` box. A call's result, which sema bound to a temporary, is named
-    /// by its callee (`callee`, a string literal), else as `undefined`.
-    pub(super) fn check_undefined_spread(&mut self, e: &hir::Expr, callee: Option<&hir::Expr>) {
-        let callee = match callee.map(|c| &c.kind) {
+    /// where it is the `undefined` box, or the text sema gives (`text`, a string literal: a call's
+    /// source, a spread into a rest parameter, `Array.from`); a temporary without one is
+    /// `undefined`.
+    pub(super) fn check_undefined_spread(&mut self, e: &hir::Expr, text: Option<&hir::Expr>) {
+        let text = match text.map(|c| &c.kind) {
             Some(hir::ExprKind::Lit(hir::Lit::Str(s))) => Some(s.clone()),
             _ => None,
         };
@@ -310,12 +311,10 @@ impl FnLower<'_, '_> {
             }
             _ => false,
         };
-        self.check_undefined_path(e, |name| match (synthetic, callee) {
-            (true, Some(f)) => {
-                format!("TypeError: {f} is not a function or its return value is not iterable")
-            }
-            (true, None) => NOT_ITERABLE.to_string(),
-            (false, _) => format!("TypeError: {name} is not iterable"),
+        self.check_undefined_path(e, |name| match (text, synthetic) {
+            (Some(t), _) => format!("TypeError: {t}"),
+            (None, true) => NOT_ITERABLE.to_string(),
+            (None, false) => format!("TypeError: {name} is not iterable"),
         });
     }
 
@@ -329,9 +328,29 @@ impl FnLower<'_, '_> {
             return;
         };
         let name = f.name.rsplit(['.', ':']).next().unwrap_or("").to_string();
-        self.check_undefined_path(recv, |_| {
-            format!("TypeError: Cannot read properties of undefined (reading '{name}')")
-        });
+        // A generic element access (`Symbol(arrayGet)`) reaches the element, whose stop names
+        // the index as Node does.
+        if name.starts_with("Symbol(") {
+            return;
+        }
+        // A setter (`x.a.length = 0`) sets, a getter reads.
+        let msg = match (name.strip_prefix("set "), name.strip_prefix("get ")) {
+            (Some(p), _) => {
+                format!("TypeError: Cannot set properties of undefined (setting '{p}')")
+            }
+            (_, Some(p)) => {
+                format!("TypeError: Cannot read properties of undefined (reading '{p}')")
+            }
+            _ => format!("TypeError: Cannot read properties of undefined (reading '{name}')"),
+        };
+        self.check_undefined_path(recv, |_| msg);
+        // `xs.concat(ys)` with `ys` the box: Node appends `undefined` as an element, which a typed
+        // array can't hold, so it stops, naming what is undefined.
+        if name == "concat" {
+            for a in &args[1..] {
+                self.check_undefined_path(a, |n| format!("TypeError: {n} is undefined"));
+            }
+        }
     }
 
     /// The owned array `v` of type `cty` as `any` / `unknown` `ty` (through `impl_index`):

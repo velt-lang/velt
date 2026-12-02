@@ -264,7 +264,7 @@ impl FnCx<'_, '_> {
                     set_place_mode(&mut src, UseMode::Borrow);
                     // Its length is known now: room for exactly it when the first
                     // allocation's spare room (`spread_capacity`) is too small.
-                    let reserve = self.reserve_for(out_l, arr_ty, (e, &src), e.span);
+                    let reserve = self.reserve_for(out_l, arr_ty, (e, &src), span);
                     lets.push(reserve);
                     self.push_all(out_l, arr_ty, src, (et, elem), e.span)
                 }
@@ -383,8 +383,23 @@ impl FnCx<'_, '_> {
     fn spread_len(&mut self, e: &ast::Expr, src: &hir::Expr, span: Span) -> hir::Expr {
         let (usize_, str_) = (self.cx.ty.usize, self.cx.ty.str_);
         let mut args = vec![src.clone()];
-        if let Some(callee) = spread_callee(e) {
-            args.push(self.mk(H::Lit(hir::Lit::Str(callee)), str_, span));
+        // Node's text where it isn't the source's name alone: a call's source, and any source
+        // spread into a rest parameter (`Math.max(...xs)`).
+        let pack = self.rest_packs.contains(&span);
+        let text = match (spread_source(e), pack) {
+            (Source::Call(f), false) => Some(format!(
+                "{f} is not a function or its return value is not iterable"
+            )),
+            (Source::Call(f), true) => Some(format!(
+                "{f}(...) is not iterable (cannot read property undefined)"
+            )),
+            (Source::Path(p), true) => Some(format!(
+                "{p} is not iterable (cannot read property undefined)"
+            )),
+            _ => None,
+        };
+        if let Some(text) = text {
+            args.push(self.mk(H::Lit(hir::Lit::Str(text)), str_, span));
         }
         self.intrinsic(Intrinsic::SpreadLen, args, usize_, span)
     }
@@ -531,20 +546,26 @@ impl FnCx<'_, '_> {
     }
 }
 
-/// The callee of the call spread element `e` spreads (`...f()`, `...o.m()`), as Node names it in
-/// `f is not a function or its return value is not iterable`: a variable or a member path.
-fn spread_callee(e: &ast::Expr) -> Option<String> {
+/// What spread element `e` spreads, as Node names it: a call's callee (`...f()`, `...o.m()`), or a
+/// variable or member path (`...xs`, `...o.xs`).
+enum Source {
+    Call(String),
+    Path(String),
+    Other,
+}
+
+fn spread_source(e: &ast::Expr) -> Source {
     let ast::ExprKind::Spread(inner) = &e.kind else {
-        return None;
+        return Source::Other;
     };
     let mut inner = inner.as_ref();
     while let ast::ExprKind::Paren(x) = &inner.kind {
         inner = x;
     }
-    let ast::ExprKind::Call { callee, .. } = &inner.kind else {
-        return None;
-    };
-    path_text(callee)
+    match &inner.kind {
+        ast::ExprKind::Call { callee, .. } => path_text(callee).map_or(Source::Other, Source::Call),
+        _ => path_text(inner).map_or(Source::Other, Source::Path),
+    }
 }
 
 fn path_text(e: &ast::Expr) -> Option<String> {
