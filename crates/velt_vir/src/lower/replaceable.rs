@@ -519,6 +519,7 @@ fn runs_nothing(i: hir::Intrinsic) -> bool {
                 | I::Panic
                 | I::StrConcat
                 | I::ArrayWithCapacity
+                | I::ArrayZeroed
                 | I::ArrayPush
                 | I::ArrayPop
                 | I::ArraySwap

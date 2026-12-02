@@ -1,0 +1,274 @@
+// A `[Symbol.dispose]()` hook calling into a class whose methods all call each other through
+// `this`, none keeping it: whether the hook may keep `this` is found in time linear in the calls
+// (velt_vir type_kinds.rs `Keeps`; walking each path took minutes from about 13 methods), and
+// the class is not marked: `using` runs the hook once, as in Node.
+class P {
+  n: number = 0;
+  m0(d: number): void {
+    this.n += 1;
+    if (d > 0) {
+      this.m1(d - 1);
+      this.m2(d - 1);
+      this.m3(d - 1);
+      this.m4(d - 1);
+      this.m5(d - 1);
+      this.m6(d - 1);
+      this.m7(d - 1);
+      this.m8(d - 1);
+      this.m9(d - 1);
+      this.m10(d - 1);
+      this.m11(d - 1);
+      this.m12(d - 1);
+      this.m13(d - 1);
+    }
+  }
+  m1(d: number): void {
+    this.n += 1;
+    if (d > 0) {
+      this.m0(d - 1);
+      this.m2(d - 1);
+      this.m3(d - 1);
+      this.m4(d - 1);
+      this.m5(d - 1);
+      this.m6(d - 1);
+      this.m7(d - 1);
+      this.m8(d - 1);
+      this.m9(d - 1);
+      this.m10(d - 1);
+      this.m11(d - 1);
+      this.m12(d - 1);
+      this.m13(d - 1);
+    }
+  }
+  m2(d: number): void {
+    this.n += 1;
+    if (d > 0) {
+      this.m0(d - 1);
+      this.m1(d - 1);
+      this.m3(d - 1);
+      this.m4(d - 1);
+      this.m5(d - 1);
+      this.m6(d - 1);
+      this.m7(d - 1);
+      this.m8(d - 1);
+      this.m9(d - 1);
+      this.m10(d - 1);
+      this.m11(d - 1);
+      this.m12(d - 1);
+      this.m13(d - 1);
+    }
+  }
+  m3(d: number): void {
+    this.n += 1;
+    if (d > 0) {
+      this.m0(d - 1);
+      this.m1(d - 1);
+      this.m2(d - 1);
+      this.m4(d - 1);
+      this.m5(d - 1);
+      this.m6(d - 1);
+      this.m7(d - 1);
+      this.m8(d - 1);
+      this.m9(d - 1);
+      this.m10(d - 1);
+      this.m11(d - 1);
+      this.m12(d - 1);
+      this.m13(d - 1);
+    }
+  }
+  m4(d: number): void {
+    this.n += 1;
+    if (d > 0) {
+      this.m0(d - 1);
+      this.m1(d - 1);
+      this.m2(d - 1);
+      this.m3(d - 1);
+      this.m5(d - 1);
+      this.m6(d - 1);
+      this.m7(d - 1);
+      this.m8(d - 1);
+      this.m9(d - 1);
+      this.m10(d - 1);
+      this.m11(d - 1);
+      this.m12(d - 1);
+      this.m13(d - 1);
+    }
+  }
+  m5(d: number): void {
+    this.n += 1;
+    if (d > 0) {
+      this.m0(d - 1);
+      this.m1(d - 1);
+      this.m2(d - 1);
+      this.m3(d - 1);
+      this.m4(d - 1);
+      this.m6(d - 1);
+      this.m7(d - 1);
+      this.m8(d - 1);
+      this.m9(d - 1);
+      this.m10(d - 1);
+      this.m11(d - 1);
+      this.m12(d - 1);
+      this.m13(d - 1);
+    }
+  }
+  m6(d: number): void {
+    this.n += 1;
+    if (d > 0) {
+      this.m0(d - 1);
+      this.m1(d - 1);
+      this.m2(d - 1);
+      this.m3(d - 1);
+      this.m4(d - 1);
+      this.m5(d - 1);
+      this.m7(d - 1);
+      this.m8(d - 1);
+      this.m9(d - 1);
+      this.m10(d - 1);
+      this.m11(d - 1);
+      this.m12(d - 1);
+      this.m13(d - 1);
+    }
+  }
+  m7(d: number): void {
+    this.n += 1;
+    if (d > 0) {
+      this.m0(d - 1);
+      this.m1(d - 1);
+      this.m2(d - 1);
+      this.m3(d - 1);
+      this.m4(d - 1);
+      this.m5(d - 1);
+      this.m6(d - 1);
+      this.m8(d - 1);
+      this.m9(d - 1);
+      this.m10(d - 1);
+      this.m11(d - 1);
+      this.m12(d - 1);
+      this.m13(d - 1);
+    }
+  }
+  m8(d: number): void {
+    this.n += 1;
+    if (d > 0) {
+      this.m0(d - 1);
+      this.m1(d - 1);
+      this.m2(d - 1);
+      this.m3(d - 1);
+      this.m4(d - 1);
+      this.m5(d - 1);
+      this.m6(d - 1);
+      this.m7(d - 1);
+      this.m9(d - 1);
+      this.m10(d - 1);
+      this.m11(d - 1);
+      this.m12(d - 1);
+      this.m13(d - 1);
+    }
+  }
+  m9(d: number): void {
+    this.n += 1;
+    if (d > 0) {
+      this.m0(d - 1);
+      this.m1(d - 1);
+      this.m2(d - 1);
+      this.m3(d - 1);
+      this.m4(d - 1);
+      this.m5(d - 1);
+      this.m6(d - 1);
+      this.m7(d - 1);
+      this.m8(d - 1);
+      this.m10(d - 1);
+      this.m11(d - 1);
+      this.m12(d - 1);
+      this.m13(d - 1);
+    }
+  }
+  m10(d: number): void {
+    this.n += 1;
+    if (d > 0) {
+      this.m0(d - 1);
+      this.m1(d - 1);
+      this.m2(d - 1);
+      this.m3(d - 1);
+      this.m4(d - 1);
+      this.m5(d - 1);
+      this.m6(d - 1);
+      this.m7(d - 1);
+      this.m8(d - 1);
+      this.m9(d - 1);
+      this.m11(d - 1);
+      this.m12(d - 1);
+      this.m13(d - 1);
+    }
+  }
+  m11(d: number): void {
+    this.n += 1;
+    if (d > 0) {
+      this.m0(d - 1);
+      this.m1(d - 1);
+      this.m2(d - 1);
+      this.m3(d - 1);
+      this.m4(d - 1);
+      this.m5(d - 1);
+      this.m6(d - 1);
+      this.m7(d - 1);
+      this.m8(d - 1);
+      this.m9(d - 1);
+      this.m10(d - 1);
+      this.m12(d - 1);
+      this.m13(d - 1);
+    }
+  }
+  m12(d: number): void {
+    this.n += 1;
+    if (d > 0) {
+      this.m0(d - 1);
+      this.m1(d - 1);
+      this.m2(d - 1);
+      this.m3(d - 1);
+      this.m4(d - 1);
+      this.m5(d - 1);
+      this.m6(d - 1);
+      this.m7(d - 1);
+      this.m8(d - 1);
+      this.m9(d - 1);
+      this.m10(d - 1);
+      this.m11(d - 1);
+      this.m13(d - 1);
+    }
+  }
+  m13(d: number): void {
+    this.n += 1;
+    if (d > 0) {
+      this.m0(d - 1);
+      this.m1(d - 1);
+      this.m2(d - 1);
+      this.m3(d - 1);
+      this.m4(d - 1);
+      this.m5(d - 1);
+      this.m6(d - 1);
+      this.m7(d - 1);
+      this.m8(d - 1);
+      this.m9(d - 1);
+      this.m10(d - 1);
+      this.m11(d - 1);
+      this.m12(d - 1);
+    }
+  }
+  [Symbol.dispose](): void {
+    this.m0(1);
+    console.log(`P dispose ${this.n}`);
+  }
+}
+
+function main() {
+  let total = 0;
+  for (let i = 0; i < 3; i++) {
+    using p = new P();
+    p.m1(0);
+    total += p.n;
+  }
+  console.log(`total ${total}`);
+}
+main();

@@ -418,6 +418,9 @@ impl Loader<'_, '_> {
             parsed.module
         };
         import_meta::fill(&mut ast, path, canonical == "main");
+        if is_std {
+            import_meta::no_suppressed_error(&mut ast);
+        }
         let index = self.modules.len();
         self.by_file.insert(key, index);
         let is_dependency = matches!(origin, Origin::Package { .. });
