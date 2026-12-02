@@ -216,9 +216,10 @@ impl Runtime {
     pub(crate) fn keeps_no_argument(&self, callee: &Callee, returns: bool) -> bool {
         match callee {
             Callee::Extern(e) => {
-                let known = [self.drop, self.clone, self.byte_slice];
+                let known = [self.drop, self.clone];
                 self.read_only.contains(e) || known.contains(&Some(*e))
             }
+            Callee::Func(f) if self.byte_slice_fns.contains(f) => true,
             Callee::Func(f) => {
                 self.read_only_fns.contains(f) && (!returns || self.returns_no_address(callee))
             }
