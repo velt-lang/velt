@@ -1,9 +1,10 @@
 //! How the loader names files: their identity for deduplication ([`file_key`]), how messages
 //! show them, and which canonical module paths are std's.
 
+use foldhash::{HashMap, HashSet};
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
 
 use velt_common::std_modules;
 
@@ -42,19 +43,65 @@ pub(crate) fn file_key(path: &Path) -> PathBuf {
 /// and each key costs a file system round trip per path component (`realpath`). Kept for the
 /// whole load, as the directory listings are ([`crate::case::DirNames`]): the files do not move
 /// while a program loads.
+///
+/// A directory's files share its canonical path: a file its listing names exactly as spelled,
+/// and not as a link, is keyed below the directory's key, with no `realpath` of its own. (A
+/// name spelled in another case or normalization than on disk, or a link, takes the
+/// `realpath`, which spells it as on disk.)
 #[derive(Default)]
-pub(crate) struct FileKeys(RefCell<HashMap<PathBuf, PathBuf>>);
+pub(crate) struct FileKeys {
+    keys: RefCell<HashMap<PathBuf, PathBuf>>,
+    /// By directory as spelled: its canonical path and the names of its entries that are not
+    /// links (`None`: it has no canonical path, or cannot be listed).
+    dirs: RefCell<HashMap<PathBuf, Option<Listing>>>,
+}
+
+/// A directory's canonical path and the names of its entries that are not links.
+struct Listing {
+    canonical: PathBuf,
+    plain: HashSet<OsString>,
+}
 
 impl FileKeys {
     /// [`file_key`] of `path`.
     pub(crate) fn of(&self, path: &Path) -> PathBuf {
-        if let Some(key) = self.0.borrow().get(path) {
+        if let Some(key) = self.keys.borrow().get(path) {
             return key.clone();
         }
-        let key = file_key(path);
-        self.0.borrow_mut().insert(path.to_path_buf(), key.clone());
+        let key = self.below_dir(path).unwrap_or_else(|| file_key(path));
+        self.keys
+            .borrow_mut()
+            .insert(path.to_path_buf(), key.clone());
         key
     }
+
+    /// `path`'s key as its directory's key and its name, when the directory lists that name as
+    /// it is spelled and not as a link.
+    fn below_dir(&self, path: &Path) -> Option<PathBuf> {
+        let Some(Component::Normal(name)) = path.components().next_back() else {
+            return None;
+        };
+        let dir = path.parent().filter(|d| !d.as_os_str().is_empty())?;
+        let mut dirs = self.dirs.borrow_mut();
+        let listing = dirs.entry(dir.to_path_buf()).or_insert_with(|| list(dir));
+        let listing = listing.as_ref()?;
+        listing
+            .plain
+            .contains(name)
+            .then(|| listing.canonical.join(name))
+    }
+}
+
+/// [`Listing`] of `dir`. Not noted for the build stamp: a key is not an input (as `realpath`
+/// is not one), and the names a build depends on are noted where it probes them.
+fn list(dir: &Path) -> Option<Listing> {
+    let canonical = std::fs::canonicalize(dir).ok()?;
+    let plain = (std::fs::read_dir(&canonical).ok()?)
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| !t.is_symlink()))
+        .map(|e| e.file_name())
+        .collect();
+    Some(Listing { canonical, plain })
 }
 
 /// How a message names `file`, a candidate for an import in directory `dir`: relative to `dir`
@@ -85,5 +132,44 @@ mod tests {
         std::fs::remove_file(&link).unwrap();
         assert_eq!(file_key(&link), link);
         assert_eq!(keys.of(&link), real);
+    }
+
+    /// A key found below its directory's is the one `realpath` finds: for a plain file, a link
+    /// (whose key is its target's), a name spelled in another case (on a file system that
+    /// ignores case, the key is the name on disk), a directory reached through a link, and a
+    /// path through `..`.
+    #[cfg(unix)]
+    #[test]
+    fn keys_below_a_directory_are_the_realpath() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("pkg");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::create_dir(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("main.velt"), "").unwrap();
+        std::fs::write(dir.join("sub/util.velt"), "").unwrap();
+        std::os::unix::fs::symlink(dir.join("sub/util.velt"), dir.join("link.velt")).unwrap();
+        std::os::unix::fs::symlink(dir.join("sub"), dir.join("alias")).unwrap();
+        let ignores_case = dir.join("MAIN.velt").exists();
+        let keys = FileKeys::default();
+        let paths = [
+            dir.join("main.velt"),
+            dir.join("link.velt"),
+            dir.join("MAIN.velt"),
+            dir.join("alias/util.velt"),
+            dir.join("sub/../main.velt"),
+            dir.join("sub/util.velt"),
+            dir.join("sub"),
+            dir.join("missing.velt"),
+        ];
+        for p in &paths {
+            assert_eq!(keys.of(p), file_key(p), "{}", p.display());
+        }
+        let real = std::fs::canonicalize(dir.join("sub/util.velt")).unwrap();
+        assert_eq!(keys.of(&dir.join("link.velt")), real);
+        assert_eq!(keys.of(&dir.join("alias/util.velt")), real);
+        if ignores_case {
+            let on_disk = std::fs::canonicalize(dir.join("main.velt")).unwrap();
+            assert_eq!(keys.of(&dir.join("MAIN.velt")), on_disk);
+        }
     }
 }
