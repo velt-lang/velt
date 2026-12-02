@@ -275,13 +275,21 @@ impl Target {
         if let hir::Def::ExternFn(x) = lw.cx.hir.def(def) {
             let (symbol, ret) = (x.symbol.clone(), x.ret);
             // An aggregate (a `&string` of a prebuilt hook) by address, as `extern_call` passes it.
-            let params: Vec<Ty> = (x.params.clone().into_iter())
+            let mut params: Vec<Ty> = (x.params.clone().into_iter())
                 .map(|p| match lw.cx.ty(p) {
                     Ty::Agg(_) => Ty::Ptr,
                     t => t,
                 })
                 .collect();
-            let ret = lw.cx.ty(ret);
+            // A `string` result through the trailing out-pointer the call passes (`emit`,
+            // `emit_to`): the extern's signature is scalar-only.
+            let ret = match lw.cx.ty(ret) {
+                Ty::Agg(_) => {
+                    params.push(Ty::Ptr);
+                    Ty::Unit
+                }
+                t => t,
+            };
             return Target::Extern(lw.cx.extern_sym(&symbol, params, ret, false));
         }
         match lw.cx.shared_call(def, &targs, lw.mode) {
