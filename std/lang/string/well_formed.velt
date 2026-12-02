@@ -27,9 +27,9 @@ import {
 import { noEd } from "velt/lang/hooks/str_key";
 
 /** Bit 63 of `w2`: an inline string. */
-const INLINE: u64 = 0x8000000000000000;
+export const INLINE: u64 = 0x8000000000000000;
 /** Byte 23 of an inline string that may hold lone surrogates has this bit set (bit 61 of `w2`). */
-const INLINE_LONE: u64 = 0x2000000000000000;
+export const INLINE_LONE: u64 = 0x2000000000000000;
 /** The longest string (velt_rt `str::MAX_LEN`): a plain heap string's `w2` is its capacity, from
  * 1 to this; a slice's has bit 62 set. */
 const MAX_LEN: u64 = 0x7fffffff;
