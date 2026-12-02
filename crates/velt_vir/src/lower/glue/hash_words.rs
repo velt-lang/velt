@@ -21,8 +21,10 @@
 //! The bits of a float compared by bits and a SIMD value's first half still pass that mixer
 //! (`word_hash`).
 
+use velt_sema::hir::{TyId, TyKind};
+
 use crate::lower::{cint, FnLower};
-use crate::vir::{BinOp, Intrinsic, Operand, Rvalue, Ty, UnOp};
+use crate::vir::{BinOp, Intrinsic, Operand, Place, Rvalue, Ty, UnOp};
 
 /// SplitMix64's multiplier.
 const MIX_K: u64 = 0xbf58_476d_1ce4_e5b9;
@@ -52,6 +54,51 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::UShr, x, cint(3, Ty::U64)))
     }
 
+    /// `hash(key, whole)` of the key of type `ty` at `place`: `hash_value`'s, except for a float
+    /// key of a map whose float keys all hold integers (`whole`, a Bool operand), which hashes
+    /// as its truncation alone (`Map`'s `WHOLE_KEYS`, std/lang/map/layout.velt).
+    pub(in crate::lower) fn key_hash(
+        &mut self,
+        place: &Place,
+        ty: TyId,
+        whole: Operand,
+    ) -> Operand {
+        match self.cx.kind(ty) {
+            TyKind::Float(f) if !f.is_storage() && !self.bits_mode => {
+                let vt = self.cx.ty(ty);
+                self.whole_key_hash(Operand::Copy(place.clone()), vt, whole)
+            }
+            _ => self.hash_value(place, ty),
+        }
+    }
+
+    /// The hash of float `v` (of type `vt`) where `whole` says every float key of the map holds
+    /// an integer: there the truncation alone, else `number_key_hash`. The two agree on such
+    /// keys (and on `NaN`), so a map switches without rehashing (std/lang/map/table.velt). A branch,
+    /// not a select: a select waits for both sides, and the round trip is the longer chain
+    /// (llvm-mca, x86-64, from key to hash: 12 cycles against 20 on Skylake); a map's `whole`
+    /// stays the same from lookup to lookup, which predicts it.
+    fn whole_key_hash(&mut self, v: Operand, vt: Ty, whole: Operand) -> Operand {
+        let out = self.temp(Ty::U64);
+        let (on, off, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(whole, on, off);
+        self.switch_to(on);
+        let trunc = Intrinsic::TruncI64 { f32: vt == Ty::F32 };
+        let i = self.rvalue_temp(Ty::I64, Rvalue::Intrinsic(trunc, vec![v.clone()]));
+        self.assign(Place::local(out), Rvalue::Cast(i, Ty::U64));
+        self.goto(done);
+        self.switch_to(off);
+        // A saturating `Cast` here, not the truncation above: given the same instruction in both
+        // arms, LLVM hoists it and folds what is left into a select (seen on x86-64). Out of
+        // range and for `NaN` the two may differ, which only ends `whole` for such a key.
+        let i = self.rvalue_temp(Ty::I64, Rvalue::Cast(v.clone(), Ty::I64));
+        let h = self.number_key_hash_of(v, vt, i);
+        self.assign(Place::local(out), Rvalue::Use(h));
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(Place::local(out))
+    }
+
     /// The hash of float `v` (of type `vt`) as a key: the integer it holds, if it holds one
     /// (`-0` is `0`), else its bits. Out of `i64`'s range the truncation gives a value of the
     /// target's (`Intrinsic::TruncI64`), the same for equal keys; a float it does not convert
@@ -65,6 +112,12 @@ impl FnLower<'_, '_> {
         // saturating costs two compares and selects there.
         let trunc = Intrinsic::TruncI64 { f32: vt == Ty::F32 };
         let i = self.rvalue_temp(Ty::I64, Rvalue::Intrinsic(trunc, vec![v.clone()]));
+        self.number_key_hash_of(v, vt, i)
+    }
+
+    /// `number_key_hash` of `v` given `i`, its truncation to I64 (any conversion that is exact
+    /// for whole floats in range).
+    fn number_key_hash_of(&mut self, v: Operand, vt: Ty, i: Operand) -> Operand {
         let back = self.rvalue_temp(vt, Rvalue::Cast(i.clone(), vt));
         // Whole or `NaN`: neither below nor above the value converted back. `NaN` truncates to
         // the target's one value (0, or `i64::MIN` on x86-64) and takes that: one hash for every

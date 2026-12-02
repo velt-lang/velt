@@ -69,7 +69,7 @@ impl Looks<'_> {
                     | Intrinsic::WeakMapDelete => (Seen::Key, args.get(1..2).unwrap_or(&[])),
                     Intrinsic::WeakRefNew => (Seen::Key, &args[..]),
                     // Hashing a key of std's `Map` (and so `Set`).
-                    Intrinsic::Hash => (Seen::Key, &args[..]),
+                    Intrinsic::Hash => (Seen::Key, args.get(..1).unwrap_or(&[])),
                     _ => return,
                 };
                 for a in keys {

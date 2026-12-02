@@ -42,54 +42,82 @@ function meanDisplacement(hs: u64[]): f64 {
 
 describe("hash", () => {
   it("is an integer itself", () => {
-    expect(hash(5 as i64)).toBe(5);
-    expect(hash(0 as u8)).toBe(0);
-    expect(hash(-1 as i32)).toBe(0xffffffffffffffff);
-    expect(hash(true)).toBe(1);
+    expect(hash(5 as i64, false)).toBe(5);
+    expect(hash(0 as u8, false)).toBe(0);
+    expect(hash(-1 as i32, false)).toBe(0xffffffffffffffff);
+    expect(hash(true, false)).toBe(1);
   });
 
   it("is the integer a float holds, -0 as 0", () => {
-    expect(hash(3.0)).toBe(3);
-    expect(hash(-2.0)).toBe(hash(-2 as i64));
-    expect(hash(-0.0)).toBe(0);
-    expect(hash(0.0)).toBe(0);
-    expect(hash(7 as f32)).toBe(7);
+    expect(hash(3.0, false)).toBe(3);
+    expect(hash(-2.0, false)).toBe(hash(-2 as i64, false));
+    expect(hash(-0.0, false)).toBe(0);
+    expect(hash(0.0, false)).toBe(0);
+    expect(hash(7 as f32, false)).toBe(7);
   });
 
   it("is the integer an `any` holds, as a number of any width or a bool", () => {
     const xs: any[] = [3, 3 as u8, 3.0, true];
-    expect(hash(xs[0])).toBe(3);
-    expect(hash(xs[1])).toBe(3);
-    expect(hash(xs[2])).toBe(3);
-    expect(hash(xs[3])).toBe(1);
+    expect(hash(xs[0], false)).toBe(3);
+    expect(hash(xs[1], false)).toBe(3);
+    expect(hash(xs[2], false)).toBe(3);
+    expect(hash(xs[3], false)).toBe(1);
   });
 
   it("is one integer for every NaN, and a fraction's or a huge float's bits", () => {
     // The integer a NaN truncates to is the target's: 0, or the smallest i64 on x86-64.
-    const nan = hash(NaN);
+    const nan = hash(NaN, false);
     expect(nan == 0 || nan == 0x8000000000000000).toBe(true);
-    expect(hash(0.0 / 0.0)).toBe(nan);
-    expect(hash(-NaN)).toBe(nan);
-    expect(hash(2.5)).toBe(0x4004000000000000);
-    expect(hash(-0.25)).toBe(0xbfd0000000000000);
+    expect(hash(0.0 / 0.0, false)).toBe(nan);
+    expect(hash(-NaN, false)).toBe(nan);
+    expect(hash(2.5, false)).toBe(0x4004000000000000);
+    expect(hash(-0.25, false)).toBe(0xbfd0000000000000);
     // Past i64's range the truncation gives back another value: such floats are told apart by
     // their bits.
-    expect(hash(1e19)).toBe(0x43e158e460913d00);
-    expect(hash(9223372036854775807.0) == hash(1e19)).toBe(false);
+    expect(hash(1e19, false)).toBe(0x43e158e460913d00);
+    expect(hash(9223372036854775807.0, false) == hash(1e19, false)).toBe(false);
   });
+
+  it(
+    "with `whole`, is the same for floats holding integers and NaN, and differs for others",
+    () => {
+      for (const v of [
+        3.0,
+        -2.0,
+        0.0,
+        -0.0,
+        NaN,
+        -NaN,
+        4503599627370496.0,
+        -9223372036854775808.0,
+      ]) {
+        expect(hash(v, true)).toBe(hash(v, false));
+      }
+      for (const v of [2.5, -0.25, 1e19, -1e19, Infinity, -Infinity, 5e-324]) {
+        expect(hash(v, true) == hash(v, false)).toBe(false);
+      }
+      expect(hash(2.5, true)).toBe(2);
+      expect(hash(7.75 as f32, true)).toBe(7);
+      // Other keys ignore it.
+      expect(hash(5 as i64, true)).toBe(5);
+      expect(hash("ab", true)).toBe(hash("ab", false));
+      const t: [f64, i64] = [2.5, 1];
+      expect(hash(t, true)).toBe(hash(t, false));
+    },
+  );
 
   it("is an object's identity", () => {
     const a = new Item();
     const b = new Item();
-    expect(hash(a) == hash(a)).toBe(true);
-    expect(hash(a) == hash(b)).toBe(false);
+    expect(hash(a, false) == hash(a, false)).toBe(true);
+    expect(hash(a, false) == hash(b, false)).toBe(false);
   });
 
   it("spreads integers in a row", () => {
     for (const n of [256 as usize, 1000, 30000]) {
       const hs: u64[] = [];
       for (let i: usize = 0; i < n; i++) {
-        hs.push(hash(i as i64));
+        hs.push(hash(i as i64, false));
       }
       expect(meanDisplacement(hs) < 0.01).toBe(true);
     }
@@ -99,7 +127,7 @@ describe("hash", () => {
     for (const n of [256 as usize, 1000, 30000]) {
       const hs: u64[] = [];
       for (let i: usize = 0; i < n; i++) {
-        hs.push(hash(i as f64));
+        hs.push(hash(i as f64, false));
       }
       expect(meanDisplacement(hs) < 0.01).toBe(true);
     }
@@ -110,9 +138,9 @@ describe("hash", () => {
       const [quarters, thirds, huge]: u64[][] = [[], [], []];
       for (let i: usize = 0; i < n; i++) {
         const x = i as f64;
-        quarters.push(hash(x * 0.25 + 0.125));
-        thirds.push(hash((x * 3.0 + 1.0) / 3.0));
-        huge.push(hash(1e19 + x * 1e5));
+        quarters.push(hash(x * 0.25 + 0.125, false));
+        thirds.push(hash((x * 3.0 + 1.0) / 3.0, false));
+        huge.push(hash(1e19 + x * 1e5, false));
       }
       expect(meanDisplacement(quarters) < 1.0).toBe(true);
       expect(meanDisplacement(thirds) < 1.0).toBe(true);
@@ -129,7 +157,7 @@ describe("hash", () => {
       items.push(new Item());
     }
     for (let i: usize = 1; i < items.length; i++) {
-      const [a, b] = [hash(items[i - 1]), hash(items[i])];
+      const [a, b] = [hash(items[i - 1], false), hash(items[i], false)];
       const apart = a > b ? a - b : b - a;
       expect(apart > 0 && apart < 0x100000000).toBe(true);
     }

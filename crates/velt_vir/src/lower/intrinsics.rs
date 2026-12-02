@@ -570,11 +570,12 @@ impl FnLower<'_, '_> {
                 let (pa, pb) = self.two_places(a, b);
                 self.same_value_values(&pa, &pb, t)
             }
-            (I::Hash, [a]) => {
+            (I::Hash, [a, whole]) => {
                 let t = self.sub(a.ty);
                 let v = self.expr(a);
                 let p = self.place_of(v, t);
-                self.hash_value(&p, t)
+                let whole = self.expr(whole);
+                self.key_hash(&p, t, whole)
             }
             (I::Sqrt | I::Floor | I::Ceil | I::Round | I::Trunc | I::FAbs, [a]) => self.math(i, a),
             (I::SharedNew, [a]) => self.shared_new(a, ty),

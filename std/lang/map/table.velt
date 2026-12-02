@@ -6,14 +6,16 @@ import {
   arraySwap,
   arrayTruncate,
   arrayWithCapacity,
+  hash,
   holdsNull,
   keyOf,
+  needsDrop,
   nullAs,
   share,
 } from "velt/lang/intrinsics";
 import { place, shiftIn } from "velt/lang/map/slots";
 import { mapNextSeq, mapSeqTail } from "velt/lang/map/order";
-import { INITIAL_SLOTS, MAX_ENTRIES, POS_MASK } from "velt/lang/map/layout";
+import { FIB, INITIAL_SLOTS, MAX_ENTRIES, POS_MASK, WHOLE_KEYS } from "velt/lang/map/layout";
 
 /**
  * Backward-shift deletion: moves the rest of the probe cluster one slot left until an empty
@@ -51,7 +53,7 @@ export function mapResize<K, V>(m: Map<K, V>, capacity: usize) {
     c = c >> 1;
     bits++;
   }
-  const shift = 64 - bits;
+  const shift = (64 - bits) | (m.shift & WHOLE_KEYS);
   for (let s: usize = 0; s < m.slots.length; s++) {
     const w = m.slots[s];
     if (w != 0) {
@@ -157,6 +159,8 @@ export function mapDropEntries<K, V>(m: Map<K, V>) {
   arrayTruncate(m.entryValues, 0);
   m._size = 0;
   m.dead = 0;
+  // No slot holds a hash any more: float keys may hash as whole numbers again.
+  m.shift = m.shift | WHOLE_KEYS;
   mapSeqTail(m, 0, next);
   m.renumbers++;
 }
@@ -164,6 +168,16 @@ export function mapDropEntries<K, V>(m: Map<K, V>) {
 /** Appends a new entry; `s` is `lookup`'s miss result for `key`. */
 export function mapAppend<K, V>(m: Map<K, V>, key: K, value: V, p: u64, s: i64) {
   m.edits++;
+  // Keys that own memory (strings, objects, tuples) hash the same either way: the test, constant
+  // for them, spares them hashing every new key twice.
+  if (!needsDrop(key) && (m.shift & WHOLE_KEYS) != 0 && hash(key, true) != hash(key, false)) {
+    // The first float key that holds no integer: float keys hash by `hash(key, false)` from now
+    // on. The keys in the map hash the same either way (any other would have ended this before),
+    // so their slot words stay; only this key's hash and slot change.
+    m.shift = m.shift & ~WHOLE_KEYS;
+    p = hash(key, false) * FIB;
+    s = m.lookup(key, p);
+  }
   if ((m._size + 1) * 4 > m.slots.length * 3) {
     mapResize(m, m.slots.length == 0 ? INITIAL_SLOTS : m.slots.length * 2);
     s = m.lookup(key, p);

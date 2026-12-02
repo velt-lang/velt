@@ -70,3 +70,16 @@ export const MAX_ENTRIES: usize = 0x80000000;
  * which keeps the bit; no map reaches 2^63 edits.
  */
 export const NULL_PROTO: u64 = 0x8000000000000000;
+
+/**
+ * A bit of `shift`, set while every float key of the map holds an integer: until the map holds a
+ * fraction, an infinity or a float out of `i64`'s range, its float keys hash as their truncation
+ * (`hash(key, true)`), the shortest chain from key to slot; after, as the integer they hold or
+ * else their bits (`hash(key, false)`). `NaN` and `-0` keep a map whole. The two agree on every
+ * key a whole map holds, so the first other key (`mapAppend`) changes no slot word but its own;
+ * emptying the map (`clear`, deleting the last entry) makes it whole again. Keys of other types
+ * hash the same either way. Shifts take their amount modulo 64, so `p >> shift` ignores the bit
+ * (a home slot index has at most 61 bits); the lookups load `shift` anyway, so testing it takes
+ * no load and no register of its own.
+ */
+export const WHOLE_KEYS: u64 = 64;

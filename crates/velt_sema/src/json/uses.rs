@@ -96,11 +96,10 @@ pub(super) fn uses_of(
             args,
         } if looks => {
             let how = match i {
-                // `IncludesEq`: `includes`; `KeyEq`: `Map` keys, which `Hash` shows too.
-                Intrinsic::Same
-                | Intrinsic::SameValue
-                | Intrinsic::KeyEq
-                | Intrinsic::IncludesEq => Seen::Identity,
+                // `IncludesEq`: `includes`. `KeyEq` compares `Map` and `Set` keys, as `Hash` hashes
+                // them: either may be reached first.
+                Intrinsic::KeyEq => Seen::Key,
+                Intrinsic::Same | Intrinsic::SameValue | Intrinsic::IncludesEq => Seen::Identity,
                 _ => Seen::Printed,
             };
             for a in args {

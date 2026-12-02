@@ -1,0 +1,73 @@
+// velt/lang/map (internal): tests of `WHOLE_KEYS` (std/lang/map/layout.velt), run by
+// `velt test std/`: which keys end a map's whole-number hashing, what makes it whole again, and
+// a copy of the slot words (`mapCopyFrom`, which a record spread uses for keys that are no
+// numbers) taking the source's hashing with them.
+import { describe, expect, it } from "velt/test";
+import { mapCopyFrom } from "velt/lang/map/table";
+import { WHOLE_KEYS } from "velt/lang/map/layout";
+
+function whole<K, V>(m: Map<K, V>): bool {
+  return (m.shift & WHOLE_KEYS) != 0;
+}
+
+describe("WHOLE_KEYS", () => {
+  it("stays set for integers, NaN and -0, and is cleared by any other float key", () => {
+    const m = new Map<number, i64>();
+    for (const k of [0, -0, 3, -4, NaN, 4503599627370496, -9223372036854775808]) {
+      m.set(k, 1);
+    }
+    expect(whole(m)).toBe(true);
+    for (const k of [2.5, Infinity, -Infinity, 1e19, 5e-324]) {
+      const f = new Map<number, i64>([[1, 1]]);
+      f.set(k, 2);
+      expect(whole(f)).toBe(false);
+      expect(f.get(k)).toBe(2);
+      expect(f.get(1)).toBe(1);
+    }
+  });
+
+  it("is set again by emptying the map", () => {
+    const m = new Map<number, i64>([
+      [1, 1],
+      [1.5, 2],
+    ]);
+    expect(whole(m)).toBe(false);
+    m.delete(1);
+    expect(whole(m)).toBe(false);
+    m.delete(1.5);
+    expect(whole(m)).toBe(true);
+    m.set(0.5, 3);
+    m.clear();
+    expect(whole(m)).toBe(true);
+  });
+
+  it("never changes for keys of other types", () => {
+    const s = new Map<string, i64>([["2.5", 1]]);
+    const t = new Map<[f64, i64], i64>([[[2.5, 1], 1]]);
+    expect(whole(s)).toBe(true);
+    expect(whole(t)).toBe(true);
+  });
+
+  it("goes with the slot words a copy takes", () => {
+    const src = new Map<number, i64>([
+      [1, 1],
+      [2.5, 2],
+      [3, 3],
+    ]);
+    const dst = new Map<number, i64>();
+    expect(mapCopyFrom(dst, src)).toBe(true);
+    expect(whole(dst)).toBe(false);
+    expect(dst.get(2.5)).toBe(2);
+    expect(dst.get(3)).toBe(3);
+    const wsrc = new Map<number, i64>([
+      [1, 1],
+      [2, 2],
+    ]);
+    const wdst = new Map<number, i64>();
+    expect(mapCopyFrom(wdst, wsrc)).toBe(true);
+    expect(whole(wdst)).toBe(true);
+    wdst.set(0.5, 5);
+    expect(wdst.get(0.5)).toBe(5);
+    expect(wdst.get(2)).toBe(2);
+  });
+});
