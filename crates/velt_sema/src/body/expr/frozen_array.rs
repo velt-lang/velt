@@ -102,7 +102,11 @@ impl FnCx<'_, '_> {
         if self.cx.scopes[self.module].is_std || !self.cx.frozen_array_checked(t) {
             return None;
         }
-        let path = if chain { hand_back_root(object) } else { object };
+        let path = if chain {
+            hand_back_root(object)
+        } else {
+            object
+        };
         if is_plain_path(path) || pure_path(path) {
             if std::ptr::eq(path, object) || self.same_array(path, t) {
                 return Some(path);
@@ -478,7 +482,12 @@ impl FnCx<'_, '_> {
 /// xs.sort(); xs }`): the block keeps its shape, so a chain (`xs.sort().join()`) still runs its
 /// statements first and borrows the receiver (`split_hand_back`), and either way the block gives
 /// the receiver, which is what the method returns where it writes nothing.
-fn frozen_hand_back(mut call: hir::Expr, cond: hir::Expr, then: hir::Expr, unit: TyId) -> hir::Expr {
+fn frozen_hand_back(
+    mut call: hir::Expr,
+    cond: hir::Expr,
+    then: hir::Expr,
+    unit: TyId,
+) -> hir::Expr {
     let H::Block(b) = &mut call.kind else {
         unreachable!("ICE: a hand-back call is a block");
     };

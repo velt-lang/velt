@@ -31,7 +31,7 @@ import {
 import { find, findAll } from "velt/text/regex/find";
 import { CURSOR, REPLACE_CALLING } from "velt/text/regex/keys";
 import { past, positionOf, textOf } from "velt/text/regex/offsets";
-import { matchOf } from "velt/text/regex/match_of";
+import { groupTexts, matchOf } from "velt/text/regex/match_of";
 import { Program } from "velt/text/regex/program";
 import { RegExpMatch } from "velt/text/regex/regexp_match";
 import { own } from "velt/lang/intrinsics/decorators";
@@ -253,15 +253,7 @@ export class RegExp implements Pattern {
     }
     if (!this.global) {
       const m = this.exec(s);
-      if (m == null) {
-        return null;
-      }
-      const out: string[] = arrayWithCapacity(m.captures.length + 1);
-      out.push(m.value.clone());
-      for (const c of m.captures) {
-        out.push(c ?? "");
-      }
-      return out;
+      return m == null ? null : groupTexts(m);
     }
     this.#cursor.at.store(0);
     const found = this.sticky ? this.stickyTexts(s) : this.matches(s);
