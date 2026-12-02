@@ -18,7 +18,6 @@ pub mod cell_owner;
 pub mod debug_alloc;
 pub mod entry;
 pub mod freed;
-pub mod handle;
 pub mod inspect;
 pub mod mem;
 pub mod panic;

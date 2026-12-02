@@ -54,9 +54,21 @@ fn table_covers_the_documented_abi() {
         .filter(|n| n != "velt_rt_wasm" && !wasm_only.contains(n))
         .collect();
     // That the tables were read at all, not how big the native ABI is: it shrinks as std takes
-    // it over (#2196; 60 rows with the stdout writer, the latch and the shared-promise hub in
-    // std).
-    assert!(documented.len() > 30, "found only {documented:?}");
+    // it over (#2196).
+    assert!(documented.len() > 20, "found only {documented:?}");
+    // A few rows of both tables: a parse that drops rows misses one (when std takes one over,
+    // name another).
+    for known in [
+        "velt_rt_exit",
+        "velt_rt_alloc",
+        "velt_rt_str_concat",
+        "velt_rt_thread_yield",
+    ] {
+        assert!(
+            documented.contains(known),
+            "{known} not read from the tables"
+        );
+    }
     let missing: Vec<&String> = documented
         .iter()
         .filter(|n| !table.contains(n.as_str()))
