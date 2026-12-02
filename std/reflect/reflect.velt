@@ -54,9 +54,9 @@ export function kindOf(v: any): string {
  * - an array or a tuple: its elements;
  * - a `Map<string, V>` or a `Record<string, V>`: its entry positions, in insertion order (a
  *   deleted entry is listed with the name `""` and the value `undefined`);
- * - a `Map` with keys that are not strings (`repr` `keyed`): its keys and values alternating
- *   (`key0`, `value0`, `key1`, …), in insertion order, without names; a `Set`: its elements, in
- *   insertion order, without names (deleted ones are not listed);
+ * - a `Map` with keys that are not strings (`repr` `keyed`): its live entries' keys and values,
+ *   in insertion order, by position: entry `2k` is the key of entry `k`, entry `2k + 1` its value;
+ *   a `Set`: its live elements, in insertion order. Their entries are named `""`;
  * - a `shared` cell: the value it holds;
  * - anything else: none.
  */

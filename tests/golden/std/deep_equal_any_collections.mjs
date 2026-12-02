@@ -66,3 +66,37 @@ const nest1 = [new Map([[1, new Set(["a", "b"])]]), new Set([new Map([[2, 3]])])
 const nest2 = [new Map([[1, new Set(["b", "a"])]]), new Set([new Map([[2, 3]])])];
 const nest3 = [new Map([[1, new Set(["b", "c"])]]), new Set([new Map([[2, 3]])])];
 console.log("nested", deepEqual(nest1, nest2), deepEqual(nest1, nest3));
+
+// A `Map` with string keys and one with other keys holding the same entries are equal.
+const sk = new Map([["a", 1]]);
+const ak = new Map([["a", 1]]);
+const ak2 = new Map([["a", 2]]);
+const nk = new Map([[1, 1]]);
+console.log("key types mixed", deepEqual(sk, ak), deepEqual(ak, sk), deepEqual(sk, ak2), deepEqual(new Map([["1", 1]]), nk));
+
+// Subclasses compare by their members; a subclass and its base class differ.
+class S extends Set {}
+class M extends Map {}
+const ss1 = new S();
+ss1.add(1);
+ss1.add(2);
+const ss2 = new S();
+ss2.add(2);
+ss2.add(1);
+const ms1 = new M();
+ms1.set(1, "a");
+const ms2 = new M();
+ms2.set(1, "b");
+console.log("subclasses", deepEqual(new S(), new S()), deepEqual(ss1, ss2), deepEqual(ss1, new Set([1, 2])), deepEqual(ms1, ms2));
+
+// Primitive members of every kind, out of order, and a large set with a deleted entry.
+const p1 = new Set([0, NaN, "1", 1, null, undefined, true, { a: 1 }]);
+const p2 = new Set([{ a: 1 }, true, undefined, null, 1, "1", NaN, -0]);
+const big1 = new Set([-1]);
+const big2 = new Set();
+for (let i = 0; i < 2000; i++) {
+  big1.add(i);
+  big2.add(1999 - i);
+}
+big1.delete(-1);
+console.log("primitives", deepEqual(p1, p2), "large", deepEqual(big1, big2));

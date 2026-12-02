@@ -1,31 +1,64 @@
 //! The entries reflection lists for a std `Set` and for a prelude `Map` whose keys are not
-//! strings, held as `any`: a set's elements, and a map's keys and values alternating (`key0`,
-//! `value0`, `key1`, …: no pair type to box for each map), in insertion order and without names, so `deepEqual` of an `any` compares them as Node compares a
-//! `Set` or a `Map` (std/lang/equal/generated.velt). Only the live entries are listed: a set or a
-//! map with no deleted entry reads entry `i` at position `i`; one with deleted entries scans for
-//! the `i`-th live one. Such a map's `repr` is `keyed` (`reflect_info`), which tells it from a
-//! `Map<string, V>`, whose entries are named by their keys.
+//! strings, held as `any`, and for a program's (non-generic) subclass of either: a set's
+//! elements named `"value"`, and a map's keys and values alternating, named `"key"` and `"value"`
+//! (no pair type to box for each map), in insertion order, so `deepEqual` of an `any` compares
+//! them as Node compares a `Set` or a `Map` (std/lang/equal/collections.velt). An entry is a slot
+//! of the map's entry arrays: a deleted one has the name `""` and the value `undefined`, as a
+//! `Map<string, V>`'s, so each read is one slot. Such a map's `repr` is `keyed` (`reflect_info`),
+//! which tells it from a `Map<string, V>`, whose entries are named by their keys.
 
-use velt_sema::hir::{TyId, TyKind};
+use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::super::operand::proj;
 use super::super::{cint, FnLower};
 use super::{Entries, MAP_KEYS, MAP_VALUES};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
-/// Field indexes of the prelude `Map` (std/prelude/map.velt): its live entries, its deleted ones.
-const MAP_SIZE: u32 = 0;
-const MAP_DEAD: u32 = 3;
-
 impl FnLower<'_, '_> {
-    /// The entries of `ty` when it is a std `Set` or a prelude `Map` with keys that are not
-    /// strings: `Some(Unlisted)` when its keys or values can't be boxed; `None` for another type.
+    /// The std `Set` or prelude `Map` type that `ty` is, or that the non-generic class `ty`
+    /// extends, and whether it is a set; `None` for another type.
+    pub(super) fn keyed_std(&mut self, ty: TyId) -> Option<(TyId, bool)> {
+        let mut cur = ty;
+        loop {
+            if self.std_set(cur).is_some() {
+                return Some((cur, true));
+            }
+            if self.prelude_map(cur).is_some() {
+                return Some((cur, false));
+            }
+            let TyKind::Adt(d, _) = self.cx.kind(cur) else {
+                return None;
+            };
+            if !self.keyed_subclass_ok(d) {
+                return None;
+            }
+            cur = self.cx.adt_def(d).base?;
+        }
+    }
+
+    /// Can the class `d` be listed through the std class it extends: a class (not generic, so its
+    /// base type is concrete) of the program's or std's?
+    fn keyed_subclass_ok(&self, d: DefId) -> bool {
+        let a = self.cx.adt_def(d);
+        a.kind == velt_sema::hir::AdtKind::Class && a.generics == 0
+    }
+
+    /// Is `ty` a program's subclass of a std `Set` or `Map` (not the std class itself)?
+    pub(super) fn keyed_subclass(&mut self, ty: TyId) -> bool {
+        self.keyed_std(ty).is_some_and(|(std, _)| std != ty)
+    }
+
+    /// The entries of `ty` when it is a std `Set`, a prelude `Map` with keys that are not strings,
+    /// or a subclass of either (of a `Map` with any keys): `Some(Unlisted)` when its keys or values
+    /// can't be boxed; `None` for another type.
     pub(super) fn reflect_keyed_entries(&mut self, ty: TyId) -> Option<Entries> {
-        if let Some((t, v)) = self.std_set(ty) {
+        let (std, set) = self.keyed_std(ty)?;
+        if set {
+            let (t, v) = self.std_set(std)?;
             if !self.reflect_boxable(t) {
                 return Some(Entries::Unlisted);
             }
-            let map = self.cx.adt_field_tys(ty)[0];
+            let map = self.cx.adt_field_tys(std)[0];
             return Some(Entries::Keyed {
                 set: true,
                 map,
@@ -33,8 +66,8 @@ impl FnLower<'_, '_> {
                 v,
             });
         }
-        let (k, v) = self.prelude_map(ty)?;
-        if matches!(self.cx.kind(k), TyKind::Str) {
+        let (k, v) = self.prelude_map(std)?;
+        if matches!(self.cx.kind(k), TyKind::Str) && std == ty {
             return None;
         }
         if !self.reflect_boxable(k) || !self.reflect_boxable(v) {
@@ -42,13 +75,14 @@ impl FnLower<'_, '_> {
         }
         Some(Entries::Keyed {
             set: false,
-            map: ty,
+            map: std,
             k,
             v,
         })
     }
 
-    /// The prelude `Map` of the set or map held in `data` (`set`: the set's, in its field 0).
+    /// The prelude `Map` of the set or map held in `data` (`set`: the set's, in its field 0; a
+    /// subclass object starts with the std class's fields).
     fn keyed_map(&mut self, data: vir::Local, ty: TyId, set: bool) -> Place {
         let vp = self.any_value_place(data, ty);
         match set {
@@ -57,7 +91,7 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Answers `OP_COUNT`: the set's live elements, or twice the map's live entries.
+    /// Answers `OP_COUNT`: the map's entry slots, live or deleted, twice for a map.
     pub(super) fn reflect_keyed_count(
         &mut self,
         data: vir::Local,
@@ -65,17 +99,19 @@ impl FnLower<'_, '_> {
         (set, map): (bool, TyId),
     ) {
         let mp = self.keyed_map(data, ty, set);
-        let n = Operand::Copy(self.field_place(&mp, map, MAP_SIZE));
-        let mut n = self.rvalue_temp(Ty::U64, Rvalue::Cast(n, Ty::U64));
+        let tys = self.cx.adt_field_tys(map);
+        let keys = self.field_place(&mp, map, MAP_KEYS);
+        let keys = self.content(&keys, tys[MAP_KEYS as usize]);
+        let mut n = Operand::Copy(proj(&keys, Proj::Field(1)));
         if !set {
             n = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, n.clone(), n));
         }
         self.terminate(Terminator::Return(n));
     }
 
-    /// Answers `OP_NAME` (into `text`: `""`) or `OP_VALUE` (into `value`) for entry `index`: the
-    /// set's live element `index`, or the key (`index` even) or value (odd) of the map's live
-    /// entry `index / 2`; past them, no entry.
+    /// Answers `OP_NAME` (into `text`) or `OP_VALUE` (into `value`) for entry `index`: the set's
+    /// slot `index` (`"value"`, the element), or the key (`index` even: `"key"`) or value (odd:
+    /// `"value"`) of the map's slot `index / 2`; a deleted slot, or past them, no entry.
     pub(super) fn reflect_keyed_entry(
         &mut self,
         (data, index): (vir::Local, vir::Local),
@@ -91,12 +127,6 @@ impl FnLower<'_, '_> {
         }
         let mp = self.keyed_map(data, ty, set);
         let tys = self.cx.adt_field_tys(map);
-        let size = Operand::Copy(self.field_place(&mp, map, MAP_SIZE));
-        let size = self.rvalue_temp(Ty::U64, Rvalue::Cast(size, Ty::U64));
-        let inside = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, i.clone(), size));
-        let (yes, none) = (self.new_block(), self.new_block());
-        self.branch(inside, yes, none);
-        self.switch_to(yes);
         let keys = self.field_place(&mp, map, MAP_KEYS);
         let keys = self.content(&keys, tys[MAP_KEYS as usize]);
         let values = self.field_place(&mp, map, MAP_VALUES);
@@ -104,86 +134,59 @@ impl FnLower<'_, '_> {
         let TyKind::Array(slot_t) = self.cx.kind(tys[MAP_VALUES as usize]) else {
             super::super::ice("Map.entryValues is not an array")
         };
-        // The position of live entry `i`: `i` itself without deleted entries, else a scan.
-        let pos = self.temp(Ty::U64);
-        self.assign(Place::local(pos), Rvalue::Use(i.clone()));
-        let dead = Operand::Copy(self.field_place(&mp, map, MAP_DEAD));
-        let dead = self.rvalue_temp(Ty::U64, Rvalue::Cast(dead, Ty::U64));
-        let dense = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, dead, cint(0, Ty::U64)));
-        let (read, scan) = (self.new_block(), self.new_block());
-        self.branch(dense, read, scan);
-        self.switch_to(scan);
-        let seen = self.temp(Ty::U64);
-        self.assign(Place::local(pos), Rvalue::Use(cint(0, Ty::U64)));
-        self.assign(Place::local(seen), Rvalue::Use(cint(0, Ty::U64)));
-        let (head, body, live_bb, next) = (
-            self.new_block(),
-            self.new_block(),
-            self.new_block(),
-            self.new_block(),
-        );
-        self.goto(head);
-        self.switch_to(head);
-        let p = Operand::Copy(Place::local(pos));
         let len = Operand::Copy(proj(&keys, Proj::Field(1)));
-        let left = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, p.clone(), len));
-        self.branch(left, body, none);
-        self.switch_to(body);
-        let slot = self.elem_place(&values, p.clone(), slot_t);
-        let (live, _) = self.map_entry_live(&mp, map, (p.clone(), &slot, slot_t, v));
-        self.branch(live, live_bb, next);
-        self.switch_to(live_bb);
-        let s = Operand::Copy(Place::local(seen));
-        let hit = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, s.clone(), i));
-        let count = self.new_block();
-        self.branch(hit, read, count);
-        self.switch_to(count);
-        self.assign(
-            Place::local(seen),
-            Rvalue::Binary(BinOp::Add, s, cint(1, Ty::U64)),
-        );
-        self.goto(next);
-        self.switch_to(next);
-        self.assign(
-            Place::local(pos),
-            Rvalue::Binary(BinOp::Add, p, cint(1, Ty::U64)),
-        );
-        self.goto(head);
-        // Live entry `i`, at `pos`.
+        let inside = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, i.clone(), len));
+        let (yes, none) = (self.new_block(), self.new_block());
+        self.branch(inside, yes, none);
+        self.switch_to(yes);
+        let slot = self.elem_place(&values, i.clone(), slot_t);
+        let (live, vp) = self.map_entry_live(&mp, map, (i.clone(), &slot, slot_t, v));
+        let read = self.new_block();
+        self.branch(live, read, none);
         self.switch_to(read);
+        let kp = self.elem_place(&keys, i, k);
+        if set {
+            self.keyed_out(text, value, "value", (Operand::Copy(kp), k));
+            self.switch_to(none);
+            self.reflect_nothing(text, value);
+            return;
+        }
+        let odd = Rvalue::Binary(
+            BinOp::BitAnd,
+            Operand::Copy(Place::local(index)),
+            cint(1, Ty::U64),
+        );
+        let odd = self.rvalue_temp(Ty::U64, odd);
+        let (key_bb, value_bb) = (self.new_block(), self.new_block());
+        self.terminate(Terminator::Switch {
+            value: odd,
+            cases: vec![(0, key_bb)],
+            default: value_bb,
+        });
+        self.switch_to(key_bb);
+        self.keyed_out(text, value, "key", (Operand::Copy(kp), k));
+        self.switch_to(value_bb);
+        self.keyed_out(text, value, "value", (Operand::Copy(vp), v));
+        self.switch_to(none);
+        self.reflect_nothing(text, value);
+    }
+
+    /// The entry named `name` holding the value at `p` (of type `t`): its name into `text`, its
+    /// value boxed into `value`; returns 0.
+    fn keyed_out(
+        &mut self,
+        text: Option<&Place>,
+        value: Option<&Place>,
+        name: &str,
+        (p, t): (Operand, TyId),
+    ) {
         if let Some(tp) = text {
-            let s = self.str_lit("");
+            let s = self.str_lit(name);
             self.assign(tp.clone(), Rvalue::Use(s));
         }
         if let Some(out) = value {
-            let p = Operand::Copy(Place::local(pos));
-            let kp = self.elem_place(&keys, p.clone(), k);
-            if set {
-                self.reflect_box(Operand::Copy(kp), k, out, false);
-            } else {
-                let odd = Rvalue::Binary(
-                    BinOp::BitAnd,
-                    Operand::Copy(Place::local(index)),
-                    cint(1, Ty::U64),
-                );
-                let odd = self.rvalue_temp(Ty::U64, odd);
-                let (key_bb, value_bb) = (self.new_block(), self.new_block());
-                self.terminate(Terminator::Switch {
-                    value: odd,
-                    cases: vec![(0, key_bb)],
-                    default: value_bb,
-                });
-                self.switch_to(key_bb);
-                self.reflect_box(Operand::Copy(kp), k, out, false);
-                self.ret_u64(0);
-                self.switch_to(value_bb);
-                let slot = self.elem_place(&values, p.clone(), slot_t);
-                let (_, vp) = self.map_entry_live(&mp, map, (p, &slot, slot_t, v));
-                self.reflect_box(Operand::Copy(vp), v, out, false);
-            }
+            self.reflect_box(p, t, out, false);
         }
         self.ret_u64(0);
-        self.switch_to(none);
-        self.reflect_nothing(text, value);
     }
 }

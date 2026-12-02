@@ -10,8 +10,8 @@ export class RuntimeType {
    */
   readonly kind: string;
   /**
-   * `i64`, `u8`, `f64`, … for a number; `keyed` for a `Map` whose keys are not strings (its
-   * entries are its keys and values, alternating: `entryCount`); `""` otherwise.
+   * `i64`, `u8`, `f64`, … for a number; `keyed` for a `Map` whose keys are not strings and
+   * whose entries are listed (keys and values by position: `entryCount`); `""` otherwise.
    */
   readonly repr: string;
   /** The type's name as messages show it (`User`, `Map`, `number`). */

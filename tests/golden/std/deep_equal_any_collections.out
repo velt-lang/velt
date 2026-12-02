@@ -12,3 +12,6 @@ empty true true false
 key types false false
 NaN true
 nested true false
+key types mixed true true false false
+subclasses true true false false
+primitives true large true

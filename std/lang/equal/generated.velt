@@ -21,6 +21,7 @@ import {
   toAny,
 } from "velt/lang/intrinsics";
 import { recordEntriesOf } from "velt/lang/hooks/record";
+import { equalCollections } from "velt/lang/equal/collections";
 
 /**
  * Deep equality as `deepEqual` and `assertEq` compare (Node's `util.isDeepStrictEqual`): arrays,
@@ -99,6 +100,18 @@ function floatEqual(x: f64, y: f64, deep: bool): bool {
   return deep ? Object.is(x, y) : x == y || (x != x && y != y);
 }
 
+/**
+ * Are the runtime type texts `ta` and `tb` (of two types) of two maps of one class, one `keyed`
+ * (`map|keyed|<name>|…`) and the other not (`map||<name>|…`)?
+ */
+function mixedMaps(ta: string, tb: string): bool {
+  // After the prefixes: `<name>|<hooks>`, the same for one class.
+  if (ta.startsWith("map|keyed|") && tb.startsWith("map||")) {
+    return ta.slice(10) == tb.slice(5);
+  }
+  return tb.startsWith("map|keyed|") && ta.startsWith("map||") && tb.slice(10) == ta.slice(5);
+}
+
 /** The `kind|repr|name` of a runtime type text (`anyReflectInfo`): what tells two types apart. */
 function typeFields(info: string): string {
   const kind = info.indexOf("|");
@@ -112,15 +125,18 @@ function typeFields(info: string): string {
  * runtime type and their entries are equal (`deep`: compared as `toEqual` does; else as
  * `deepEqual`, Node's `util.isDeepStrictEqual`). Numbers compare with `Object.is`.
  */
-function equalDynamic(a: any, b: any, deep: bool): bool {
+export function equalDynamic(a: any, b: any, deep: bool): bool {
   // `kind|repr|name|hooks` (velt/reflect `typeOf`), then `|own` for some classes: one runtime
   // type when the first three fields match.
   const ta = anyReflectInfo(a);
   const tb = anyReflectInfo(b);
+  // A `Map<string, V>` and a `keyed` map (of other keys) of one class compare by their members.
+  let mixed = false;
   if (typeFields(ta) != typeFields(tb)) {
-    // Two empty `Map`s are equal whatever their keys (a `keyed` one's are no strings).
-    const maps = ta.startsWith("map|") && tb.startsWith("map|");
-    return maps && anyReflectCount(a) == 0 && anyReflectCount(b) == 0;
+    mixed = mixedMaps(ta, tb);
+    if (!mixed) {
+      return false;
+    }
   }
   const kind = ta.slice(0, ta.indexOf("|"));
   if (kind == "number" && (ta.startsWith("number|f64|") || ta.startsWith("number|f32|"))) {
@@ -151,18 +167,19 @@ function equalDynamic(a: any, b: any, deep: bool): bool {
     return deep ? Object.is(x, y) : x === y;
   }
   // By name: an object's keys and a map's in any order, as Node compares them. `keyed`: a
-  // `Set`'s elements and the entries of a `Map` with keys that are not strings, in any order.
+  // `Set`'s members and the entries of a `Map` with keys that are not strings (or of two maps
+  // with keys of two types), in any order (collections.velt).
   let byName = kind == "object" || kind == "record";
   let keyed = false;
   if (!byName) {
     if (kind == "map") {
-      keyed = ta.startsWith("map|keyed|");
+      keyed = mixed || ta.startsWith("map|keyed|") || tb.startsWith("map|keyed|");
       byName = !keyed;
     } else {
       keyed = kind == "set";
     }
   }
-  if (n < 0 || (!byName && n != anyReflectCount(b))) {
+  if (n < 0 || (!byName && !keyed && n != anyReflectCount(b))) {
     return false;
   }
   const ia = identity(a);
@@ -176,7 +193,7 @@ function equalDynamic(a: any, b: any, deep: bool): bool {
   }
   let r = true;
   if (keyed) {
-    r = equalUnordered(a, b, n, kind == "set" ? 1 : 2, deep);
+    r = equalCollections(a, b, kind == "set", deep);
   } else if (byName) {
     r = equalByName(a, b, deep);
   } else {
@@ -243,53 +260,6 @@ function equalByName(a: any, b: any, deep: bool): bool {
     }
   }
   return live == liveB;
-}
-
-/**
- * Two `Set`s, or two `Map`s with keys that are not strings, held as `any`, each listing its `n`
- * entries: a set's live elements, a map's keys and values alternating (`step` 2). Equal when each
- * member of `a` (an element, a key with its value) equals another member of `b`, in any order, as
- * Node compares them. A member is tried at its own position first, so members in one order cost
- * one comparison each; past the first out of place, `b`'s members already matched are marked.
- */
-function equalUnordered(a: any, b: any, n: i64, step: i64, deep: bool): bool {
-  const members = n / step;
-  let used: bool[] | null = null;
-  for (let i: i64 = 0; i < members; i++) {
-    if (used == null) {
-      if (sameMember(a, b, i * step, i * step, step, deep)) {
-        continue;
-      }
-      // Members `0` to `i - 1` of `b` matched in order.
-      const marks: bool[] = [];
-      for (let j: i64 = 0; j < members; j++) {
-        marks.push(j < i);
-      }
-      used = marks;
-    }
-    let found = false;
-    for (let j: i64 = 0; j < members; j++) {
-      if (!used[j] && sameMember(a, b, i * step, j * step, step, deep)) {
-        used[j] = true;
-        found = true;
-        break;
-      }
-    }
-    if (!found) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/** Are the `step` entries of `a` from `i` equal to those of `b` from `j` (`equalUnordered`)? */
-function sameMember(a: any, b: any, i: i64, j: i64, step: i64, deep: bool): bool {
-  for (let k: i64 = 0; k < step; k++) {
-    if (!equalDynamic(anyReflectValue(a, i + k), anyReflectValue(b, j + k), deep)) {
-      return false;
-    }
-  }
-  return true;
 }
 
 /** Up to how many entries `equalByName` scans for a name out of place, past which it indexes. */

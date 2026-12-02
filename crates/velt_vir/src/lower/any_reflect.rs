@@ -19,8 +19,8 @@
 //! (insertion order: a deleted entry has the name `""` and the value `undefined`), and the
 //! value a `shared` cell holds, a typed array's elements, named `"0"`, `"1"`, … as Node's own
 //! keys (`any_reflect_typed.rs`), and a `Set`'s live elements or the live keys and values
-//! (alternating) of a `Map` with other keys, without names (`any_reflect_keyed.rs`). A class value is described by its own class (its class id),
-//! not the static type it was boxed as.
+//! (alternating) of a `Map` with other keys, named `""` (`any_reflect_keyed.rs`). A class value
+//! is described by its own class (its class id), not the static type it was boxed as.
 
 use velt_sema::hir::{self, DefId, Nothing, TyId, TyKind};
 
@@ -293,15 +293,28 @@ impl FnLower<'_, '_> {
             TyKind::Adt(..) if self.is_proxy(ty) => "proxy",
             TyKind::Adt(..) if self.fn_props(ty) => "function",
             TyKind::Adt(..) if self.prelude_map(ty).is_some() => {
-                // Keys and values listed alternating (`any_reflect_keyed.rs`).
-                if !matches!(self.prelude_map(ty), Some((k, _)) if matches!(self.cx.kind(k), TyKind::Str))
-                {
+                // Keys and values listed alternating (`any_reflect_keyed.rs`); not when they
+                // can't be boxed, and the map lists no entries.
+                if matches!(self.reflect_keyed_entries(ty), Some(Entries::Keyed { .. })) {
                     repr = "keyed".to_string();
                 }
                 "map"
             }
             TyKind::Adt(..) if self.prelude_record(ty).is_some() => "record",
             TyKind::Adt(..) if self.std_set(ty).is_some() => "set",
+            // A program's subclass of a `Set` or `Map`: its members (`any_reflect_keyed.rs`).
+            TyKind::Adt(..) if self.keyed_subclass(ty) => {
+                let set = self.keyed_std(ty).is_some_and(|(_, set)| set);
+                let listed = matches!(self.reflect_keyed_entries(ty), Some(Entries::Keyed { .. }));
+                if listed && !set {
+                    repr = "keyed".to_string();
+                }
+                if set {
+                    "set"
+                } else {
+                    "map"
+                }
+            }
             TyKind::Adt(d, _) => match self.cx.hir.def(d) {
                 hir::Def::Adt(a) => match a.kind {
                     hir::AdtKind::Class => "class",
