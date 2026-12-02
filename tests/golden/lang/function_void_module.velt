@@ -1,3 +1,4 @@
+// check: no leaks
 // Functions giving a value as ones giving void, in module state and field initializers, where no
 // frame holds what converts them (#4232). Output = Node (function_void_module.mjs).
 const xs: string[] = [];

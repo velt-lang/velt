@@ -77,7 +77,7 @@ impl FnCx<'_, '_> {
                 let first = first_typed_elem(elems);
                 let h = self.expr(&elems[first], first_hint, Want::Move);
                 // `[c.kind, "x"]` is a `string[]`: literal types widen for inference.
-                let t = self.first_elem_ty(elems, first, h.ty);
+                let t = self.cx.widened(h.ty);
                 out[first] = Some(h);
                 // `[1, null]` is a `(number | null)[]`.
                 self.with_literal_nothings(elems, t)

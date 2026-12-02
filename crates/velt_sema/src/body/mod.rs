@@ -500,10 +500,10 @@ pub(crate) struct FnCx<'a, 'm> {
     pub this_defaulted: rustc_hash::FxHashSet<Span>,
     /// The expression statement being checked, whose value is discarded (`expr_stmt`).
     pub discard_at: Option<Span>,
-    /// The arrow whose result is inferred whatever type is expected (`expr/void_join.rs`).
-    pub infer_result: Option<Span>,
-    /// The arrows that drop their result, joined with one that gives nothing (the same file).
+    /// The functions that drop their result, joined with one that gives nothing
+    /// (`expr/void_join.rs`), and the arrows of them checked as giving `void`.
     pub dropped_results: rustc_hash::FxHashSet<Span>,
+    pub void_arrows: rustc_hash::FxHashSet<Span>,
     /// One of them is being converted: a promise of a value is one of `void`.
     pub dropping_result: bool,
     /// The member of a recursive closure group whose arrow is about to be checked: group,
@@ -614,8 +614,8 @@ impl<'a, 'm> FnCx<'a, 'm> {
             this_casts: Default::default(),
             this_defaulted: Default::default(),
             discard_at: None,
-            infer_result: None,
             dropped_results: Default::default(),
+            void_arrows: Default::default(),
             dropping_result: false,
             pending_member: None,
             adapting: false,

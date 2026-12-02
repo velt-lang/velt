@@ -421,8 +421,7 @@ impl FnCx<'_, '_> {
                     .map(|v| v.ty)
                     .find(|t| *t != never)
             })
-            .flatten()
-            .map(|t| self.sibling_hint(t, e));
+            .flatten();
         let outer = std::mem::replace(&mut self.cx.rec.in_return, true);
         let h = self.expr(e, hint, Want::Move);
         self.cx.rec.in_return = outer;

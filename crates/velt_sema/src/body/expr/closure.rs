@@ -223,11 +223,12 @@ impl FnCx<'_, '_> {
             .map(|ps| ps.len())
             .filter(|&n| n < params.len() && params[n..].iter().all(|p| p.default.is_some()))
             .unwrap_or(params.len());
-        let infer = self.infer_result.take_if(|s| *s == e.span).is_some();
         let ret_ty = match ret {
             Some(t) => Some(self.closure_ret_annotation(t, is_async)),
-            None if infer => None,
-            None if self.dropped_results.contains(&e.span) => Some(self.cx.ty.unit),
+            None if self.void_arrows.contains(&e.span) => match is_async {
+                true => Some(self.cx.ty.async_result(self.cx.ty.unit)),
+                false => Some(self.cx.ty.unit),
+            },
             None => exp_ret
                 .map(|r| {
                     if is_async {
@@ -248,7 +249,10 @@ impl FnCx<'_, '_> {
         frame.assign_ends = self.arrow_scans.assignment_ends(e);
         // A future owns everything it uses: async closures always capture by value.
         frame.escaping = escaping || is_async;
-        frame.discards_value = ret.is_none() && !is_async && ret_ty == Some(self.cx.ty.unit);
+        // A marked async arrow gives `Promise<void>`: it drops its value too (`void_join`).
+        let void_async = is_async && self.void_arrows.contains(&span);
+        frame.discards_value =
+            ret.is_none() && (!is_async && ret_ty == Some(self.cx.ty.unit) || void_async);
         frame.asserted_ret = ret.is_none() && self.asserted_fn == Some(e.span);
         frame.never_end = ret.is_none() && (exp.is_none() || promise_callback);
         frame.is_async = is_async;

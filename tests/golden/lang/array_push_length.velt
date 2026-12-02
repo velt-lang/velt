@@ -1,3 +1,4 @@
+// check: no leaks
 // `push` and `unshift` return the new length (#4232), output = Node (array_push_length.mjs). A
 // call whose value is dropped, or where `void` is expected, gives nothing.
 

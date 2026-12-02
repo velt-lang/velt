@@ -1,3 +1,4 @@
+// check: no leaks
 // The length `push` and `unshift` return in a program that freezes arrays of the type: a number,
 // as elsewhere, and the error of a frozen array (#4232, array_push_length_frozen.mjs).
 function main() {

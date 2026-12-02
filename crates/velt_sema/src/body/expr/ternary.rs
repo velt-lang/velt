@@ -280,7 +280,7 @@ impl FnCx<'_, '_> {
                 Some(_) => {}
             }
         }
-        Some(self.sibling_hint(first.ty, second))
+        Some(first.ty)
     }
 
     /// Common type of two branches (coercing one to the other, or both to `exp`), else their

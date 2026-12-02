@@ -1,3 +1,4 @@
+// check: no leaks
 // A `&&`, `||` or `?:` whose value is dropped runs its branches as statements (#4232): they need no
 // common type, narrow as an `if` does, and what they give is dropped. Output = Node
 // (dropped_branches.mjs).

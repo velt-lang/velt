@@ -78,6 +78,14 @@ async function check(s        ) {
 
 const taskTable = [addTask, noteTask];
 
+async function repeated(s        ) {
+  return s.repeat(40);
+}
+
+async function counted(s        ) {
+  return { s, n: s.length };
+}
+
 async function tick()                {
   for (let i = 0; i < 5; i++) {
     await null;
@@ -229,6 +237,11 @@ function main()       {
   typed[0]("aa");
   console.log(add("ab") > 0);
 
+  // An arrow that never ends gives `never`, not `void`: the value stays.
+  const parse = verbose ? (s        ) => s.length : (s        ) => { process.exit(2); };
+  const steps = [(s        ) => s.length, (s        ) => { lines.push(s); process.exit(3); }];
+  console.log(parse("abc"), steps[0]("abcd"));
+
   // A value beside `void`.
   const either = (n        ) => (n > 0 ? numbers.push(n) : note("neg"));
   either(5);
@@ -276,6 +289,19 @@ async function tasks()                {
     await q("bad");
   } catch (e) {
     console.log(String(e));
+  }
+  // A string and an object dropped by the promise of nothing, through both branches.
+  for (let i = 0; i < 6; i++) {
+    const g = i % 2 == 0 ? repeated : noteTask;
+    await g(`r${i}`);
+    const k = i % 3 == 0 ? counted : noteTask;
+    await k(`c${i}`);
+  }
+  const load = c ? (n        ) => Promise.resolve(n) : (n        ) => Promise.resolve();
+  await load(1);
+  const asyncs = [async (s        ) => s + "!", async (s        ) => ({ s }), async (s        ) => {}];
+  for (const h of asyncs) {
+    await h("x");
   }
   await mixedTask(true, numbers);
   await mixedTask(false, numbers);

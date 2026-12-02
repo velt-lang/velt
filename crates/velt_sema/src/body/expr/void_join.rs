@@ -1,7 +1,9 @@
 //! Functions joined with one that gives nothing: `c ? (s) => xs.push(s) : (s) => {}`, an array of
-//! both, or two `return`s. The first one's type is the context the next is checked in, which must
-//! not make an arrow without a result return a `number`. Their common type is the function type
-//! giving `void`, which the others convert to (TypeScript's union of the two is called as that).
+//! both, two `return`s. They are looked at together before they are checked, as no type from
+//! context says what they give: where one gives nothing, the others drop what they give, as
+//! TypeScript's union of the two is called. An arrow giving a value is checked as giving `void`;
+//! another function is converted to the function type giving `void` (`Promise<void>` beside one
+//! giving `Promise<void>`).
 
 use std::borrow::Cow;
 
@@ -15,27 +17,6 @@ use crate::body::{FnCx, Want};
 use crate::hir::{self, TyId, TyKind};
 
 impl FnCx<'_, '_> {
-    /// The context of the function `e` beside one of type `hint`: `hint` giving `void` when `e`
-    /// gives nothing, else `hint`.
-    pub(crate) fn sibling_hint(&mut self, hint: TyId, e: &ast::Expr) -> TyId {
-        match self.void_fn(hint) {
-            Some(void) if self.gives_nothing(e, hint) => void,
-            _ => hint,
-        }
-    }
-
-    /// The element type of the array literal `elems` that its element `first`, of type `t`, gives:
-    /// `t` widened, or the function type giving `void` when another element gives nothing.
-    pub(super) fn first_elem_ty(&mut self, elems: &[ast::Expr], first: usize, t: TyId) -> TyId {
-        let t = self.cx.widened(t);
-        if !self.is_fn_elem(t) {
-            return t;
-        }
-        (elems.iter().enumerate())
-            .filter(|(i, _)| *i != first)
-            .fold(t, |t, (_, e)| self.sibling_hint(t, e))
-    }
-
     /// The function type `t` giving `void` (`Promise<void>` for a promise of a value). `None`
     /// when `t` is no function type, or gives what takes `undefined` as it is.
     pub(crate) fn void_fn(&mut self, t: TyId) -> Option<TyId> {
@@ -108,43 +89,109 @@ impl FnCx<'_, '_> {
                 self.mark_void_siblings(&values);
             }
         }
-        let (mut void, mut values) = (false, vec![]);
-        // Named functions, and arrows with a written result, are told by their types; what another
-        // expression gives is told only where something gives nothing.
+        // Arrows are told by their bodies where those say enough, named functions and arrows with
+        // a written result by their types; what another expression gives is told only where
+        // something gives nothing.
         let (arrows, others): (Vec<&ast::Expr>, Vec<&ast::Expr>) = (vs.iter().copied())
             .filter(|e| may_be_fn(e))
             .partition(|e| is_arrow(e));
-        let (mut named, others): (Vec<&ast::Expr>, Vec<&ast::Expr>) =
+        let (named, others): (Vec<&ast::Expr>, Vec<&ast::Expr>) =
             others.into_iter().partition(|e| is_name(e));
         if arrows.is_empty() && named.len() + others.len() < 2 {
             return;
         }
-        for e in arrows {
-            match &e.kind {
-                ast::ExprKind::Arrow {
-                    ret: None, body, ..
-                } => match self.arrow_gives_nothing(e, body) {
-                    true => void = true,
-                    false => values.push(e.span),
-                },
-                _ => named.push(e),
+        let mut gives = vec![];
+        for e in arrows.into_iter().chain(named) {
+            match self.gives(e) {
+                Some(Gives::Other) => return,
+                Some(g) => gives.push((e, g)),
+                None => {}
             }
         }
-        let names = named.len();
-        for (i, e) in named.into_iter().chain(others).enumerate() {
-            if i >= names && !void {
-                break;
+        let nothing = |gs: &[(&ast::Expr, Gives)], n: Gives| gs.iter().any(|(_, g)| *g == n);
+        if nothing(&gives, Gives::Nothing) || nothing(&gives, Gives::PromiseOfNothing) {
+            for e in others {
+                match self.gives(e) {
+                    Some(Gives::Other) => return,
+                    Some(g) => gives.push((e, g)),
+                    None => {}
+                }
             }
-            match self.trial_type(e) {
-                Some(t) if !self.is_fn_elem(t) => return,
-                Some(t) if self.fn_gives_nothing(t) => void = true,
-                Some(t) if self.void_fn(t).is_some() => values.push(e.span),
+        }
+        // A value beside nothing, a promise of one beside a promise of nothing.
+        let (plain, promised) = (
+            nothing(&gives, Gives::Nothing),
+            nothing(&gives, Gives::PromiseOfNothing),
+        );
+        if plain == promised {
+            return;
+        }
+        for (e, g) in gives {
+            let arrow = matches!(&e.kind, ast::ExprKind::Arrow { ret: None, .. });
+            let marked = match g {
+                Gives::Value if plain => true,
+                Gives::AsyncValue if promised => true,
+                Gives::PromiseValue if promised => true,
+                _ => false,
+            };
+            if !marked {
+                continue;
+            }
+            self.dropped_results.insert(e.span);
+            // An arrow whose body says what it gives is checked as giving `void` (an async one
+            // `Promise<void>`); another function is converted.
+            if arrow && (g == Gives::Value || g == Gives::AsyncValue) {
+                self.void_arrows.insert(e.span);
+            }
+        }
+    }
+
+    /// What the function `e` gives (`None`: it is not known, or gives `never`).
+    fn gives(&mut self, e: &ast::Expr) -> Option<Gives> {
+        if let ast::ExprKind::Arrow {
+            ret: None,
+            body,
+            is_async,
+            ..
+        } = &e.kind
+        {
+            match body {
+                // A value, told without its type.
+                _ if !may_give_nothing(body) => {
+                    return Some(if *is_async {
+                        Gives::AsyncValue
+                    } else {
+                        Gives::Value
+                    })
+                }
+                // Each statement completes: the end is reached.
+                ast::ArrowBody::Block(b) if !may_not_complete(&b.stmts) => {
+                    return Some(match is_async {
+                        true => Gives::PromiseOfNothing,
+                        false => Gives::Nothing,
+                    })
+                }
                 _ => {}
             }
         }
-        if void {
-            self.dropped_results.extend(values);
+        let t = self.trial_type(e)?;
+        if !self.is_fn_elem(t) {
+            return Some(Gives::Other);
         }
+        let t = self.cx.ty.core(t).unwrap_or(t);
+        let TyKind::FnPtr { ret, .. } = *self.cx.ty.kind(t) else {
+            return Some(Gives::Other);
+        };
+        let ty = &self.cx.ty;
+        let is_async = matches!(&e.kind, ast::ExprKind::Arrow { is_async: true, .. });
+        Some(match ty.promise_payload(ret) {
+            _ if ret == ty.unit => Gives::Nothing,
+            _ if ret == ty.never => return None,
+            Some(v) if v == ty.unit => Gives::PromiseOfNothing,
+            Some(_) if is_async => Gives::AsyncValue,
+            Some(_) => Gives::PromiseValue,
+            None => Gives::Value,
+        })
     }
 
     /// `h`, the value of `e`, checked where `exp` is expected: converted to a function giving
@@ -280,23 +327,6 @@ impl FnCx<'_, '_> {
         elem
     }
 
-    fn arrow_gives_nothing(&mut self, e: &ast::Expr, body: &ast::ArrowBody) -> bool {
-        if !may_give_nothing(body) {
-            return false;
-        }
-        match body {
-            // `never`, not `void`.
-            ast::ArrowBody::Block(b) => !matches!(
-                b.stmts.last().map(|s| &s.kind),
-                Some(ast::StmtKind::Throw(_))
-            ),
-            ast::ArrowBody::Expr(_) => {
-                let t = self.trial_type(e);
-                t.is_some_and(|t| self.fn_gives_nothing(t))
-            }
-        }
-    }
-
     /// The statements of the function body `b`, the values it returns joined where its result is
     /// inferred ([`Self::mark_void_siblings`]).
     pub(crate) fn fn_body_stmts(&mut self, b: &ast::Block, out: &mut Vec<hir::Stmt>) {
@@ -366,36 +396,6 @@ impl FnCx<'_, '_> {
         };
         self.mk(hir::ExprKind::Block(block), unit, span)
     }
-
-    /// Is `t` a function type giving `void` or a promise of it?
-    fn fn_gives_nothing(&self, t: TyId) -> bool {
-        let TyKind::FnPtr { ret, .. } = self.cx.ty.kind(t) else {
-            return false;
-        };
-        self.cx.ty.promise_payload(*ret).unwrap_or(*ret) == self.cx.ty.unit
-    }
-
-    /// Is `e` a function that gives nothing, or a conditional with one: an arrow with no written
-    /// result whose body gives nothing with parameters typed by `hint`, or a name of one?
-    fn gives_nothing(&mut self, e: &ast::Expr, hint: TyId) -> bool {
-        let ty = match &e.kind {
-            ast::ExprKind::Paren(inner) => return self.gives_nothing(inner, hint),
-            ast::ExprKind::Cond { then, els, .. } => {
-                return self.gives_nothing(then, hint) || self.gives_nothing(els, hint)
-            }
-            ast::ExprKind::Ident(_) | ast::ExprKind::Member { .. } => self.trial_type(e),
-            ast::ExprKind::Arrow {
-                ret: None, body, ..
-            } if may_give_nothing(body) => {
-                let outer = self.infer_result.replace(e.span);
-                let ty = self.trial_with(|cx| cx.closure_checked(e, Some(hint), false).ty);
-                self.infer_result = outer;
-                ty
-            }
-            _ => None,
-        };
-        ty.is_some_and(|t| self.fn_gives_nothing(t))
-    }
 }
 
 /// The name and the value of the property `p` of an object literal.
@@ -408,6 +408,45 @@ fn prop(p: &ast::ObjectProp) -> Option<(&ast::Ident, Cow<'_, ast::Expr>)> {
         }
         _ => None,
     }
+}
+
+/// What a function gives, for [`FnCx::mark_void_siblings`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gives {
+    Nothing,
+    PromiseOfNothing,
+    Value,
+    /// An `async` arrow giving a value.
+    AsyncValue,
+    /// A promise of a value, not from an `async` arrow.
+    PromiseValue,
+    /// No function.
+    Other,
+}
+
+/// May a statement of `stmts` not complete (a call of a function giving `never`, a `throw`, a
+/// loop), so the end of the function may not be reached (told without types)?
+fn may_not_complete(stmts: &[ast::Stmt]) -> bool {
+    use ast::{ExprKind as E, StmtKind as S};
+    stmts.iter().any(|s| match &s.kind {
+        S::Expr(e) => !matches!(e.kind, E::Assign { .. } | E::Update { .. }),
+        S::Var(v) => v
+            .init
+            .as_ref()
+            .is_some_and(|e| matches!(e.kind, E::Call { .. } | E::Await(_) | E::New { .. })),
+        S::Block(b) | S::Unsafe(b) => may_not_complete(&b.stmts),
+        S::If { els: None, .. } => false,
+        S::Throw(_)
+        | S::If { .. }
+        | S::Try { .. }
+        | S::Switch { .. }
+        | S::While { .. }
+        | S::DoWhile { .. }
+        | S::For { .. }
+        | S::ForOf { .. }
+        | S::Labeled { .. } => true,
+        _ => false,
+    })
 }
 
 fn is_arrow(e: &ast::Expr) -> bool {
@@ -424,7 +463,19 @@ fn is_name(e: &ast::Expr) -> bool {
 /// May `e` be a function (told without its type)?
 fn may_be_fn(e: &ast::Expr) -> bool {
     use ast::ExprKind as A;
-    is_arrow(e) || is_name(e) || matches!(e.kind, A::Call { .. } | A::Index { .. })
+    is_arrow(e)
+        || is_name(e)
+        || matches!(
+            e.kind,
+            A::Call { .. } | A::Index { .. } | A::NonNull(_) | A::Cast { .. } | A::Await(_)
+        )
+        || matches!(
+            e.kind,
+            A::Binary {
+                op: ast::BinaryOp::Nullish | ast::BinaryOp::Or | ast::BinaryOp::And,
+                ..
+            }
+        )
 }
 
 /// May the arrow body `b` give nothing (told without its types)?
