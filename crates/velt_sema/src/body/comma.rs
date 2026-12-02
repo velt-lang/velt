@@ -11,12 +11,9 @@ use crate::hir::{self, ExprKind as H, StmtKind as S};
 impl FnCx<'_, '_> {
     /// `a, b, …` whose value is dropped: each operand is an expression statement.
     pub(super) fn dropped_comma(&mut self, items: &[ast::Expr], span: Span) -> hir::Expr {
-        let (mut stmts, mut ty) = (vec![], self.cx.ty.unit);
+        let mut stmts = vec![];
         for e in items {
             let h = self.expr_stmt(e);
-            if h.ty == self.cx.ty.never {
-                ty = h.ty;
-            }
             Self::push(&mut stmts, S::Expr(h), e.span);
         }
         let block = hir::Block {
@@ -24,7 +21,7 @@ impl FnCx<'_, '_> {
             value: None,
             span,
         };
-        self.mk(H::Block(block), ty, span)
+        self.mk(H::Block(block), self.cx.ty.unit, span)
     }
 
     /// `a, b, …`: the operands but the last are dropped, in order; the value is the last one's.
