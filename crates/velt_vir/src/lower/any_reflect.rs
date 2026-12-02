@@ -17,8 +17,9 @@
 //! value; an absent optional field is `undefined`), the elements of an array or a tuple (no
 //! names), the entry positions of a `Map` with string keys or of a `Record` with string keys
 //! (insertion order: a deleted entry has the name `""` and the value `undefined`), and the
-//! value a `shared` cell holds, and a typed array's elements, named `"0"`, `"1"`, … as Node's own
-//! keys (`any_reflect_typed.rs`). A class value is described by its own class (its class id),
+//! value a `shared` cell holds, a typed array's elements, named `"0"`, `"1"`, … as Node's own
+//! keys (`any_reflect_typed.rs`), and a `Set`'s live elements or the live keys and values
+//! (alternating) of a `Map` with other keys, without names (`any_reflect_keyed.rs`). A class value is described by its own class (its class id),
 //! not the static type it was boxed as.
 
 use velt_sema::hir::{self, DefId, Nothing, TyId, TyKind};
@@ -31,6 +32,9 @@ use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, 
 
 #[path = "any_reflect_typed.rs"]
 mod typed;
+
+#[path = "any_reflect_keyed.rs"]
+mod keyed;
 
 pub(super) const SLOT_REFLECT: i128 = 18;
 
@@ -67,6 +71,14 @@ enum Entries {
     /// A typed array: its class, the std typed array class it is or extends (whose `length` and
     /// elements are listed), and the class's own fields past that one's (`any_reflect_typed.rs`).
     Elements(DefId, DefId, Vec<u32>),
+    /// A std `Set` (`set`, with its `Map<T, bool>`) or a `Map` with keys that are not strings:
+    /// its live elements, or keys and values alternating, without names (`any_reflect_keyed.rs`).
+    Keyed {
+        set: bool,
+        map: TyId,
+        k: TyId,
+        v: TyId,
+    },
 }
 
 impl FnLower<'_, '_> {
@@ -280,7 +292,14 @@ impl FnLower<'_, '_> {
             TyKind::Dyn(..) => "interface",
             TyKind::Adt(..) if self.is_proxy(ty) => "proxy",
             TyKind::Adt(..) if self.fn_props(ty) => "function",
-            TyKind::Adt(..) if self.prelude_map(ty).is_some() => "map",
+            TyKind::Adt(..) if self.prelude_map(ty).is_some() => {
+                // Keys and values listed alternating (`any_reflect_keyed.rs`).
+                if !matches!(self.prelude_map(ty), Some((k, _)) if matches!(self.cx.kind(k), TyKind::Str))
+                {
+                    repr = "keyed".to_string();
+                }
+                "map"
+            }
             TyKind::Adt(..) if self.prelude_record(ty).is_some() => "record",
             TyKind::Adt(..) if self.std_set(ty).is_some() => "set",
             TyKind::Adt(d, _) => match self.cx.hir.def(d) {
@@ -373,8 +392,11 @@ impl FnLower<'_, '_> {
                 v,
             };
         }
-        if let Some((k, v)) = self.prelude_map(ty) {
-            if !matches!(self.cx.kind(k), TyKind::Str) || !self.reflect_boxable(v) {
+        if let Some(keyed) = self.reflect_keyed_entries(ty) {
+            return keyed;
+        }
+        if let Some((_, v)) = self.prelude_map(ty) {
+            if !self.reflect_boxable(v) {
                 return Entries::Unlisted;
             }
             return Entries::Map {
@@ -382,9 +404,6 @@ impl FnLower<'_, '_> {
                 map: ty,
                 v,
             };
-        }
-        if self.std_set(ty).is_some() {
-            return Entries::Unlisted;
         }
         match self.cx.kind(ty) {
             TyKind::Array(e) if self.reflect_boxable(e) => Entries::Array(e),
@@ -453,6 +472,7 @@ impl FnLower<'_, '_> {
             Entries::Elements(_, std, fields) => {
                 self.reflect_typed_count(data, ty, *std, fields.len())
             }
+            Entries::Keyed { set, map, .. } => self.reflect_keyed_count(data, ty, (*set, *map)),
             Entries::Array(_) => {
                 let vp = self.any_value_place(data, ty);
                 let arr = self.content(&vp, ty);
@@ -624,6 +644,10 @@ impl FnLower<'_, '_> {
             }
             Entries::Elements(d, std, fields) => {
                 self.reflect_typed_entry((data, index), ty, (*d, *std, fields), text, value)
+            }
+            Entries::Keyed { set, map, k, v } => {
+                let at = (data, index);
+                self.reflect_keyed_entry(at, ty, (*set, *map, *k, *v), text, value)
             }
             Entries::None | Entries::Unlisted => self.reflect_nothing(text, value),
         }

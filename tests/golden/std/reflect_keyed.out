@@ -1,0 +1,9 @@
+set set "" 3 ["":3 "":1 "":2]
+set after delete set "" 3 ["":3 "":2 "":9]
+number keys map "keyed" 6 ["":1 "":"a" "":2 "":"b" "":3 "":"c"]
+after delete map "keyed" 4 ["":1 "":"a" "":3 "":"c"]
+object keys map "keyed" 2 ["":{"k":1} "":[1,2]]
+string keys map "" 1 ["x":1]
+empty set "" 0 []
+past the end "" undefined
+JSON {} {}

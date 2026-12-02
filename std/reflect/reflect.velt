@@ -46,14 +46,17 @@ export function kindOf(v: any): string {
 }
 
 /**
- * How many entries `v` lists, or -1 when it cannot list them (a proxy, a `Map` with keys that
- * are not strings, an object with a field no `any` can hold):
+ * How many entries `v` lists, or -1 when it cannot list them (a proxy, an object with a field no
+ * `any` can hold):
  * - an object, a class instance or a struct: its fields, in JavaScript's key order (array index
  *   names first), without ES private fields (`#x`), symbol keys and functions; an object
  *   literal's getter is listed with the fields;
  * - an array or a tuple: its elements;
  * - a `Map<string, V>` or a `Record<string, V>`: its entry positions, in insertion order (a
  *   deleted entry is listed with the name `""` and the value `undefined`);
+ * - a `Map` with keys that are not strings (`repr` `keyed`): its keys and values alternating
+ *   (`key0`, `value0`, `key1`, …), in insertion order, without names; a `Set`: its elements, in
+ *   insertion order, without names (deleted ones are not listed);
  * - a `shared` cell: the value it holds;
  * - anything else: none.
  */

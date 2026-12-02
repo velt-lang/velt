@@ -118,7 +118,9 @@ function equalDynamic(a: any, b: any, deep: bool): bool {
   const ta = anyReflectInfo(a);
   const tb = anyReflectInfo(b);
   if (typeFields(ta) != typeFields(tb)) {
-    return false;
+    // Two empty `Map`s are equal whatever their keys (a `keyed` one's are no strings).
+    const maps = ta.startsWith("map|") && tb.startsWith("map|");
+    return maps && anyReflectCount(a) == 0 && anyReflectCount(b) == 0;
   }
   const kind = ta.slice(0, ta.indexOf("|"));
   if (kind == "number" && (ta.startsWith("number|f64|") || ta.startsWith("number|f32|"))) {
@@ -135,6 +137,7 @@ function equalDynamic(a: any, b: any, deep: bool): bool {
     kind == "tuple" ||
     kind == "shared" ||
     kind == "map" ||
+    kind == "set" ||
     kind == "record";
   if (!listed) {
     return deep ? false : sameValueZeroAny(a, b);
@@ -147,8 +150,18 @@ function equalDynamic(a: any, b: any, deep: bool): bool {
     const y = b.getTime();
     return deep ? Object.is(x, y) : x === y;
   }
-  // By name: an object's keys and a map's in any order, as Node compares them.
-  const byName = kind == "object" || kind == "record" || kind == "map";
+  // By name: an object's keys and a map's in any order, as Node compares them. `keyed`: a
+  // `Set`'s elements and the entries of a `Map` with keys that are not strings, in any order.
+  let byName = kind == "object" || kind == "record";
+  let keyed = false;
+  if (!byName) {
+    if (kind == "map") {
+      keyed = ta.startsWith("map|keyed|");
+      byName = !keyed;
+    } else {
+      keyed = kind == "set";
+    }
+  }
   if (n < 0 || (!byName && n != anyReflectCount(b))) {
     return false;
   }
@@ -162,7 +175,9 @@ function equalDynamic(a: any, b: any, deep: bool): bool {
     }
   }
   let r = true;
-  if (byName) {
+  if (keyed) {
+    r = equalUnordered(a, b, n, kind == "set" ? 1 : 2, deep);
+  } else if (byName) {
     r = equalByName(a, b, deep);
   } else {
     for (let i: i64 = 0; i < n; i++) {
@@ -228,6 +243,53 @@ function equalByName(a: any, b: any, deep: bool): bool {
     }
   }
   return live == liveB;
+}
+
+/**
+ * Two `Set`s, or two `Map`s with keys that are not strings, held as `any`, each listing its `n`
+ * entries: a set's live elements, a map's keys and values alternating (`step` 2). Equal when each
+ * member of `a` (an element, a key with its value) equals another member of `b`, in any order, as
+ * Node compares them. A member is tried at its own position first, so members in one order cost
+ * one comparison each; past the first out of place, `b`'s members already matched are marked.
+ */
+function equalUnordered(a: any, b: any, n: i64, step: i64, deep: bool): bool {
+  const members = n / step;
+  let used: bool[] | null = null;
+  for (let i: i64 = 0; i < members; i++) {
+    if (used == null) {
+      if (sameMember(a, b, i * step, i * step, step, deep)) {
+        continue;
+      }
+      // Members `0` to `i - 1` of `b` matched in order.
+      const marks: bool[] = [];
+      for (let j: i64 = 0; j < members; j++) {
+        marks.push(j < i);
+      }
+      used = marks;
+    }
+    let found = false;
+    for (let j: i64 = 0; j < members; j++) {
+      if (!used[j] && sameMember(a, b, i * step, j * step, step, deep)) {
+        used[j] = true;
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Are the `step` entries of `a` from `i` equal to those of `b` from `j` (`equalUnordered`)? */
+function sameMember(a: any, b: any, i: i64, j: i64, step: i64, deep: bool): bool {
+  for (let k: i64 = 0; k < step; k++) {
+    if (!equalDynamic(anyReflectValue(a, i + k), anyReflectValue(b, j + k), deep)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Up to how many entries `equalByName` scans for a name out of place, past which it indexes. */

@@ -1,0 +1,36 @@
+// velt/reflect's entries of a `Set` and of a `Map` whose keys are not strings, held as `any`: a
+// set's live elements, and such a map's live keys and values alternating (`repr` `keyed`), in
+// insertion order and without names. A `Map` with string keys lists its entries by key, as before.
+// `JSON.stringify` of either still writes `{}`, as Node.
+import { entryCount, entryName, entryValue, typeOf } from "velt/reflect";
+
+function show(label: string, v: any): void {
+  const n = entryCount(v);
+  const parts: string[] = [];
+  for (let i = 0; i < n; i++) {
+    parts.push(JSON.stringify(entryName(v, i)) + ":" + JSON.stringify(entryValue(v, i)));
+  }
+  const t = typeOf(v);
+  console.log(label, t.kind, JSON.stringify(t.repr), n, "[" + parts.join(" ") + "]");
+}
+
+function main(): void {
+  const s = new Set([3, 1, 2]);
+  show("set", s as any);
+  s.delete(1);
+  s.add(9);
+  show("set after delete", s as any);
+  const m = new Map<number, string>([[1, "a"], [2, "b"], [3, "c"]]);
+  show("number keys", m as any);
+  m.delete(2);
+  show("after delete", m as any);
+  const o = new Map<{ k: number }, number[]>([[{ k: 1 }, [1, 2]]]);
+  show("object keys", o as any);
+  show("string keys", new Map<string, number>([["x", 1]]) as any);
+  show("empty", new Set<number>() as any);
+  // Past the entries: the name `""`, the value `undefined`.
+  const past: any = m;
+  console.log("past the end", JSON.stringify(entryName(past, 4)), typeof entryValue(past, 4));
+  console.log("JSON", JSON.stringify(s as any), JSON.stringify(m as any));
+}
+main();

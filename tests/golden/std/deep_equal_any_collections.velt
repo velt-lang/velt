@@ -1,9 +1,7 @@
-// A `Set`, and a `Map` with keys other than strings, held as `any`: `deepEqual` compares them by
-// identity for now, where Node's `isDeepStrictEqual` compares their members (#4202). The
-// compiler's reflection lists no entries for them, so std's `equalDynamic` can't read them. This
-// pins today's output: each `false` here is `true` in Node, so the golden has no Node twin until
-// #4202 lands. A `Map` with string keys, the last line, compares by its entries in any order, as
-// in Node.
+// A `Set`, and a `Map` with keys other than strings, held as `any`: `deepEqual` compares their
+// members in any order, as Node's `isDeepStrictEqual` does. velt/reflect lists a set's live
+// elements and such a map's live keys and values, alternating (its `repr` is `keyed`), which std's
+// `equalDynamic` matches unordered. A `Map` with string keys compares by its entries in any order.
 const s1: any = new Set([1, 2]);
 const s2: any = new Set([2, 1]);
 const m1: any = new Map([[{ k: 1 }, 1]]);
@@ -19,3 +17,54 @@ console.log("map with object keys", deepEqual(m1, m2));
 console.log("map with number keys", deepEqual(n1, n2));
 console.log("set in an object", deepEqual(o1, o2));
 console.log("map with string keys", deepEqual(t1, t2));
+
+// Members that differ, or sizes.
+const s3: any = new Set([1, 3]);
+const s4: any = new Set([1, 2, 3]);
+console.log("set differs", deepEqual(s1, s3), deepEqual(s1, s4), deepEqual(s4, s1));
+const n3: any = new Map([[1, "b"]]);
+const n4: any = new Map([[2, "a"]]);
+console.log("map differs", deepEqual(n1, n3), deepEqual(n1, n4));
+
+// Objects as members, out of order; each of `a`'s matches another of `b`'s.
+const os1: any = new Set([{ a: 1 }, { a: 2 }, [3]]);
+const os2: any = new Set([[3], { a: 2 }, { a: 1 }]);
+const os3: any = new Set([{ a: 1 }, { a: 1 }, [3]]);
+console.log("set of objects", deepEqual(os1, os2), deepEqual(os1, os3), deepEqual(os3, os1));
+const om1: any = new Map([[{ k: 1 }, "x"], [{ k: 2 }, "y"]]);
+const om2: any = new Map([[{ k: 2 }, "y"], [{ k: 1 }, "x"]]);
+const om3: any = new Map([[{ k: 2 }, "x"], [{ k: 1 }, "y"]]);
+console.log("map of object keys", deepEqual(om1, om2), deepEqual(om1, om3));
+
+// Deleted members are left out.
+const d1 = new Set([5, 6, 7]);
+d1.delete(6);
+const d2 = new Map<number, string>([[1, "a"], [2, "b"], [3, "c"]]);
+d2.delete(1);
+d2.delete(3);
+d2.set(4, "d");
+console.log(
+  "after delete",
+  deepEqual(d1 as any, new Set([7, 5]) as any),
+  deepEqual(d2 as any, new Map([[4, "d"], [2, "b"]]) as any),
+  deepEqual(d1 as any, new Set([5, 6, 7]) as any),
+);
+
+// Empty ones; a `Set` and a `Map` differ; number keys and string keys differ.
+const e1: any = new Set<number>();
+const e2: any = new Set<string>();
+const e3: any = new Map<number, number>();
+const e4: any = new Map<string, number>();
+console.log("empty", deepEqual(e1, e2), deepEqual(e3, e4), deepEqual(e1, e3));
+const k1: any = new Map([[1, 1]]);
+const k2: any = new Map([["1", 1]]);
+console.log("key types", deepEqual(k1, k2), deepEqual(k2, k1));
+
+// `NaN` and nested collections.
+const nan1: any = new Set([NaN, 1]);
+const nan2: any = new Set([1, NaN]);
+console.log("NaN", deepEqual(nan1, nan2));
+const nest1: any = [new Map([[1, new Set(["a", "b"])]]), new Set([new Map([[2, 3]])])];
+const nest2: any = [new Map([[1, new Set(["b", "a"])]]), new Set([new Map([[2, 3]])])];
+const nest3: any = [new Map([[1, new Set(["b", "c"])]]), new Set([new Map([[2, 3]])])];
+console.log("nested", deepEqual(nest1, nest2), deepEqual(nest1, nest3));
