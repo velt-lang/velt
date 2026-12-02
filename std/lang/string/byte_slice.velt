@@ -9,7 +9,8 @@
 //
 // std writes the static, slice and inline forms itself (value_bits.velt); the slice's reference
 // to the buffer is the runtime's retain (a copy of the string), moved into the slice's words. A
-// longer copy is the builder's first text, which the runtime puts in a string of exactly its size.
+// longer copy is in a buffer of exactly its size: the runtime's copy of a borrowed view of ASCII
+// text, or the builder's first text of any other (which counts its units and lone surrogates).
 
 import {
   noInline,
