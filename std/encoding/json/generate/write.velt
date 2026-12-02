@@ -185,12 +185,17 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
     if (m >= 0) {
       const ret = t.methods[m].ret;
       const arg = t.methods[m].params > 0 ? key : "";
-      // The program's code runs without a `JSON.stringify` key list (velt/encoding/json/key_list).
+      // The program's code runs without a `JSON.stringify` key list (velt/encoding/json/key_list;
+      // a replacer's view, `raw`, never has one).
       const list = out.fresh("list");
-      out.line(`let ${list}: u64 = 0;`);
-      out.line(`if (stdUsed("jsonKeyList")) { ${list} = jsonKeyListPause(); }`);
+      if (!raw) {
+        out.line(`let ${list}: u64 = 0;`);
+        out.line(`if (stdUsed("jsonKeyList")) { ${list} = jsonKeyListPause(); }`);
+      }
       out.line(`const j = ${v}.toJSON(${arg});`);
-      out.line(`if (stdUsed("jsonKeyList")) { jsonKeyListResume(${list}); }`);
+      if (!raw) {
+        out.line(`if (stdUsed("jsonKeyList")) { jsonKeyListResume(${list}); }`);
+      }
       writeHookResult(out, model, ret, key);
       return;
     }
