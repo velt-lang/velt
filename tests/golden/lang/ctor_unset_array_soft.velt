@@ -1,0 +1,29 @@
+// Array and tuple fields that a constructor let escape unset, where the program boxes them
+// (#4298), read without being used as objects: the program runs on, as in Node. Printing the
+// value, or handing it to an `any` parameter, gives `undefined`.
+function show(v: any): void {
+  console.log("show", v);
+}
+class Sq {
+  s: number = 1;
+}
+function probe(x: H): void {
+  console.log(x.a);
+  show(x.a);
+  show(x.t);
+  console.log("passed");
+}
+function dyn(x: any): void {}
+class H {
+  a: number[];
+  t: [Sq, number];
+  constructor() {
+    probe(this);
+    this.a = [1];
+    this.t = [new Sq(), 2];
+  }
+}
+console.log("start");
+const h = new H();
+dyn(h);
+console.log(h.a.length, h.t[1]);
