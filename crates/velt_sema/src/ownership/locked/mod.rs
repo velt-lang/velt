@@ -59,7 +59,9 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
     if found.callbacks.is_empty() && found.named.is_empty() && found.opaque.is_empty() {
         return vec![];
     }
-    let summaries = summary::Summaries::compute(cx);
+    // An opaque callback's candidates may ask about any function.
+    let asked = found.opaque.is_empty().then(|| summary::asked(cx, &found));
+    let summaries = summary::Summaries::compute(cx, asked);
     // Before the callbacks are rewritten: a candidate is checked as written. Only programs with
     // an opaque callback pay for the candidates.
     if !found.opaque.is_empty() {
