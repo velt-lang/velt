@@ -9,14 +9,16 @@
 # A `velt` links the runtime library of its own profile (a debug `velt`, a debug one): BASE_RT_LIB
 # and HEAD_RT_LIB name each side's `libvelt_rt_wasm.a` instead (`$VELT_RT_LIB`; a release one,
 # cargo's `wasm32-wasip1/release/`). Needs wasmtime and valgrind on PATH, and the wasm32-wasip1
-# Rust target. Prints a Markdown table.
+# Rust target. Prints a Markdown table. A run is stopped after `VELT_ROWS_LIMIT` seconds (default
+# 900; its row says "> 900 s").
 set -euo pipefail
 
 if [ $# -lt 4 ]; then
-  sed -n '2,12p' "$0"
+  sed -n '2,13p' "$0"
   exit 2
 fi
 base_velt=$1 base_std=$2 head_velt=$3 head_std=$4
+limit=${VELT_ROWS_LIMIT:-900}
 shift 4
 root=$(cd "$(dirname "$0")/.." && pwd)
 if [ $# -eq 0 ]; then
@@ -40,9 +42,18 @@ instructions() {
   local cwasm="${1%.wasm}.cwasm"
   # For the baseline x86-64: valgrind's CPU lacks some of the host's extensions.
   wasmtime compile --target x86_64-unknown-linux-gnu "$1" -o "$cwasm"
-  valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file="$cwasm.cg" \
-    wasmtime run --allow-precompiled --dir . "$cwasm" >/dev/null 2>"$cwasm.log" ||
-    { echo "$1 failed: $cwasm.log" >&2; echo fails; return; }
+  local st=0
+  timeout -s KILL "$limit" valgrind --tool=cachegrind --cache-sim=no \
+    --cachegrind-out-file="$cwasm.cg" \
+    wasmtime run --allow-precompiled --dir . "$cwasm" >/dev/null 2>"$cwasm.log" || st=$?
+  if [ "$st" = 137 ]; then
+    echo "> ${limit} s"
+    return
+  elif [ "$st" != 0 ]; then
+    echo "$1 failed: $cwasm.log" >&2
+    echo fails
+    return
+  fi
   grep -E "I +refs:" "$cwasm.log" | tr -d ',' | awk '{print $NF}'
 }
 
@@ -54,7 +65,7 @@ for p in "$@"; do
   bs=$(stat -c %s "$b") hs=$(stat -c %s "$h")
   bi=$(cd "$work" && instructions "$b") hi=$(cd "$work" && instructions "$h")
   awk -v n="$(basename "$p")" -v bs="$bs" -v hs="$hs" -v bi="$bi" -v hi="$hi" 'BEGIN {
-    d = (bi == "fails" || hi == "fails") ? "" : sprintf("%+.1f%%", (hi - bi) * 100 / bi)
+    d = (bi !~ /^[0-9]+$/ || hi !~ /^[0-9]+$/) ? "" : sprintf("%+.1f%%", (hi - bi) * 100 / bi)
     printf "| %s | %d | %d | %+.1f%% | %s | %s | %s |\n", n, bs, hs, (hs - bs) * 100 / bs,
       bi, hi, d
   }'
