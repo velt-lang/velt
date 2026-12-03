@@ -266,6 +266,7 @@ mod throws_mismatch;
 mod top_level_await;
 pub(super) mod trial_memo;
 mod truthiness;
+mod truthiness_errors;
 mod tuple_text;
 mod type_tests;
 mod typeof_member;
