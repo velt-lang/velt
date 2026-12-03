@@ -39,7 +39,7 @@ pub(super) use prebuilt::{
 };
 pub(crate) use prebuilt::{
     library_files as prebuilt_library_files, link_library as prebuilt_link_library,
-    warm as prebuilt_warm, Finder, Found,
+    say_link as prebuilt_say_link, warm as prebuilt_warm, Finder, Found, SAY as PREBUILT_SAY,
 };
 pub(crate) use shipped::ship as prebuilt_ship;
 
