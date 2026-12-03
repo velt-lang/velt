@@ -267,6 +267,9 @@ impl FnCx<'_, '_> {
             if let Some(c) = closure {
                 self.f.closure_consts.insert(local, c);
             }
+            if let H::FnRef(d, args) = &v.kind {
+                self.f.fn_consts.insert(local, (*d, args.clone()));
+            }
             (local, v)
         });
         let named_call = call.clone();

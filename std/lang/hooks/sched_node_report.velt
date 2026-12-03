@@ -276,9 +276,14 @@ export function reportHanded(n: usize): void {
 
 /**
  * Reports watched shared node `n`'s rejection, which no holder claimed by its task's checkpoint
- * (sched_share_watch.velt `checked`).
+ * (sched_share_watch.velt `checked`). The slot's bytes are the hub's copy, dropped only by a
+ * report, which ends the process: a converted promise whose promise someone handled (its drop
+ * would be the quiet one) has nothing to report, and the hub keeps its result.
  */
 export function reportShared(n: usize): void {
+  if (al.handledElsewhere(n)) {
+    return;
+  }
   dropNow(n, 0);
 }
 

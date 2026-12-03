@@ -339,3 +339,53 @@ fn a_function_small_but_for_its_cleanup_pads_gets_inlinehint() {
     assert!(!head("plain").contains("inlinehint"), "{}", head("plain"));
     assert!(!head("large").contains("inlinehint"), "{}", head("large"));
 }
+
+/// A call-site hint (`Function::inline_calls`, #4304: the child polls of an inline join) makes
+/// the caller's calls of that callee `alwaysinline`, where they fit under the caller limit; the
+/// same calls without the hint are left to LLVM, which keeps a callee of two sites a call.
+#[test]
+fn hinted_calls_are_alwaysinline_where_they_fit() {
+    let program = |child_blocks: usize, hint: bool| {
+        let mut pb = ProgramBuilder::new();
+        let sink = pb.ext("sink", &[I64], Unit, false);
+        let child = calling(&mut pb, "child", sink, child_blocks);
+        let main = main_calling(&mut pb, &[child, child]);
+        let mut p = pb.finish();
+        if hint {
+            p.funcs[main.0 as usize].inline_calls = vec![child];
+        }
+        (p, main.0 as usize)
+    };
+    let ir = |p: &Program| crate::emit_ir(p, "x86_64-unknown-linux-gnu").unwrap();
+
+    let (p, main) = program(200, true);
+    assert_eq!(Caps::of(&p).hinted(main).len(), 2);
+    let text = ir(&p);
+    assert_eq!(
+        text.matches("call void @\"child\"() alwaysinline").count(),
+        2,
+        "{text}"
+    );
+
+    let (p, main) = program(200, false);
+    assert!(Caps::of(&p).hinted(main).is_empty());
+    assert!(!ir(&p).contains("alwaysinline\n"), "{}", ir(&p));
+
+    // Two copies past the limit: the first fits, the second stays a call.
+    let half = CALLER_LIMIT as usize / 2 + 100;
+    let (p, main) = program(half, true);
+    let caps = Caps::of(&p);
+    assert_eq!(caps.hinted(main).len(), 1);
+    assert_eq!(caps.kept(main).len(), 1);
+    let text = ir(&p);
+    assert_eq!(
+        text.matches("call void @\"child\"() alwaysinline").count(),
+        1,
+        "{text}"
+    );
+    assert_eq!(
+        text.matches("call void @\"child\"() noinline").count(),
+        1,
+        "{text}"
+    );
+}
