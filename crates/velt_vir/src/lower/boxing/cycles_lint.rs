@@ -47,7 +47,9 @@ impl Cx<'_> {
                     if !members.contains(&to) {
                         continue;
                     }
-                    if let Some((mut e, key)) = self.cycle_edge(&g.nodes[i], &g.nodes[to], &mut parents) {
+                    if let Some((mut e, key)) =
+                        self.cycle_edge(&g.nodes[i], &g.nodes[to], &mut parents)
+                    {
                         if let (
                             CycleEdge::Field {
                                 weak_fix, no_fix, ..
@@ -241,8 +243,7 @@ impl Cx<'_> {
         cap: &hir::Capture,
     ) -> bool {
         let hir = self.hir;
-        let parents =
-            parents.get_or_insert_with(|| velt_sema::back_links::closure_parents(hir));
+        let parents = parents.get_or_insert_with(|| velt_sema::back_links::closure_parents(hir));
         let (mut def, mut outer) = (def, cap.outer);
         // Each step goes to an enclosing function: as deep as closures nest.
         for _ in 0..hir.defs.len() {

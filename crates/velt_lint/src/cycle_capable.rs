@@ -381,7 +381,10 @@ fn finding(
 /// (`Edge::Capture::local`), holding a function value with `functions` (closures that call each
 /// other)?
 fn locals_only(items: &[CycleCapable], group: &[usize], functions: bool) -> bool {
-    let mut edges = group.iter().flat_map(|&i| written(&items[i].edges)).peekable();
+    let mut edges = group
+        .iter()
+        .flat_map(|&i| written(&items[i].edges))
+        .peekable();
     edges.peek().is_some()
         && edges.all(|e| match e {
             Edge::Capture {
@@ -391,8 +394,7 @@ fn locals_only(items: &[CycleCapable], group: &[usize], functions: bool) -> bool
         })
         && group.iter().all(|&i| {
             let item = &items[i];
-            !item.entry.starts_with("class ")
-                && !item.cycle.iter().any(|n| n.starts_with("class "))
+            !item.entry.starts_with("class ") && !item.cycle.iter().any(|n| n.starts_with("class "))
         })
 }
 

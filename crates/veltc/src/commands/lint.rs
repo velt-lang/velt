@@ -200,14 +200,12 @@ fn cycle_records(sess: &Session) -> Vec<CycleCapable> {
                         var,
                         local,
                         function,
-                    } => {
-                        real(closure_span).then(|| Edge::Capture {
-                            closure: at(*closure_span),
-                            var: var.clone(),
-                            local: *local,
-                            function: *function,
-                        })
-                    }
+                    } => real(closure_span).then(|| Edge::Capture {
+                        closure: at(*closure_span),
+                        var: var.clone(),
+                        local: *local,
+                        function: *function,
+                    }),
                 })
                 .collect(),
         })
