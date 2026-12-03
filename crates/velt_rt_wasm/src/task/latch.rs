@@ -1,6 +1,7 @@
 //! `velt_rt_latch_*` on the current-thread executor: the one-shot latch behind
-//! `new Promise((resolve, reject) => …)` (see velt_rt's task/latch.rs). One thread, so a flag
-//! and one waker slot per pending wait (waiters.rs).
+//! `new Promise((resolve, reject) => …)` on WebAssembly (natively std's,
+//! std/lang/hooks/sched_latch.velt). One thread, so a flag and one waker slot per pending wait
+//! (waiters.rs).
 
 use std::cell::Cell;
 use std::sync::Arc;
