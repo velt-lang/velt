@@ -79,9 +79,7 @@ pub(crate) fn entry_takes_no_steps(
     !referrers.is_empty() && referrers.iter().all(|s| *s == "velt_main")
 }
 
-/// Does code of `p` outside the executor in Velt call one of [`OBSERVERS`]? The executor's own
-/// modules (std/lang/hooks/sched*.velt) call the runtime's latch to wake its workers, which is
-/// none of the program's doing: counted, it would keep every program's steps (#3081).
+/// Does code of `p` call one of [`OBSERVERS`]?
 fn calls_observer(p: &vir::Program) -> bool {
     let ids: Vec<u32> = (p.externs.iter().enumerate())
         .filter(|(_, e)| OBSERVERS.contains(&e.symbol.as_str()))
@@ -91,17 +89,5 @@ fn calls_observer(p: &vir::Program) -> bool {
         return false;
     }
     let calls = |b: &vir::BasicBlock| matches!(&b.term, vir::Terminator::Call { callee: vir::Callee::Extern(x), .. } if ids.contains(&x.0));
-    (p.funcs.iter())
-        .filter(|f| !in_executor(&f.symbol))
-        .any(|f| f.blocks.iter().any(calls))
-}
-
-/// Is `symbol` a function of the executor in Velt: of a std/lang/hooks module whose name starts
-/// with `sched` (`_V3stdP4langP5hooksP11sched__wakeN7publish`)?
-fn in_executor(symbol: &str) -> bool {
-    let Some(rest) = symbol.strip_prefix("_V3stdP4langP5hooksP") else {
-        return false;
-    };
-    rest.trim_start_matches(|c: char| c.is_ascii_digit())
-        .starts_with("sched")
+    p.funcs.iter().any(|f| f.blocks.iter().any(calls))
 }
