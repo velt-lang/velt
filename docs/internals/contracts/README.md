@@ -125,6 +125,18 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   interface (Linux; macOS untested, LLDB needs `plugin.jit-loader.gdb.enable on`); on COFF no line
   tables, and internal functions become external symbols so the PDB names them.
 
+## Unsaturated truncation (additive VIR extension, #4315)
+- `vir::Intrinsic::TruncI64 { f32 }`: an `F64` (`F32` when `f32`) truncated toward zero to an
+  `I64`, unlike `Rvalue::Cast` without saturation. Exact in `i64`'s range
+  (`Intrinsic::trunc_i64`); for `NaN` and out of range the target defines the value, and both
+  backends give the same one for a target: `i64::MIN` on x86-64 (the bare `cvttsd2si`), the
+  saturated value elsewhere. It declares no extern (vir.rs invariant 12).
+- Only the hash of a number key uses it (`number_key_hash`), which needs one value within a
+  process, not one value on every target: a debug (Cranelift) and a release (LLVM) build of a
+  program on one machine run the same lowering.
+- `velt_opt` folds and interprets it only for an operand in range; out of range the constant
+  folder leaves it to run time and the reference interpreter traps (`Trap::Invalid`).
+
 ## Namespaces and call signatures (additive AST extension)
 - `ItemKind::Namespace(Namespace)` (`ast/blocks.rs`): `[declare] namespace N { … }` with its
   items (type aliases, interfaces, nested namespaces; each `Item::exported` as written).
@@ -369,6 +381,19 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   it `cold` (`cold noinline` with `Never`, or where it would be `noinline` for its size).
   Cranelift ignores it. `Function::new` sets `false`; lowering sets it from the decorators;
   `velt_opt` keeps it on clones.
+- `vir::Function::inline_calls: Vec<FuncId>` (#4304): a call-site hint, the functions whose
+  direct calls in this body a backend should inline. Lowering sets it on the poll function of an
+  async function for the polls of an inline `Promise.all`'s children (`async_fn/all.rs`
+  `poll_unless_done`): each child is polled at its element and at the join, two call sites where
+  there was one, which put the child over LLVM's once-called bonus. `Function::new` sets it
+  empty; `velt_opt` keeps it on clones, renumbers it in `dead_funcs`, and at the end of
+  `optimize` (`inline::hints::check`) keeps a hint only for a callee other than the function
+  itself that only this function calls, whose address is not taken, with internal linkage, not
+  `Never`, and no larger than the inliner's once-called limit. The LLVM backend's inlining model
+  (`inlining::Caps`) marks each hinted call that fits the caller's size limit `alwaysinline` at
+  the call site and counts its size into the caller; one that doesn't fit is `noinline` like any
+  other kept call. The std object cache's fingerprint includes the hints. Cranelift ignores
+  them.
 
 ## Debug variables (additive VIR extension)
 - `vir::Program::debug_types: Vec<DebugTy>` and `vir::LocalDecl::debug: Option<LocalDebug>`

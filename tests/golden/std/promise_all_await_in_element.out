@@ -1,0 +1,16 @@
+f start 5
+f start 2
+f start 3
+f end 5
+f end 2
+f end 3
+all 5,2,3
+start c
+end c
+start c
+start a
+start b
+end c
+end a
+end b
+inner 3

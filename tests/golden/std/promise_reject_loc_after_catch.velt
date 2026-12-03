@@ -1,0 +1,22 @@
+// check: also with VELT_THREADS=4
+// A rejection no `throw` of the program made (`Promise.reject(e)`) has no location of its own: a
+// `throw` the program caught before is not where it came from. Raised by an `await`, it is
+// reported at that `await` (#4329).
+class Failed extends Error {}
+
+function boom(n: number): number {
+  if (n > 0) {
+    throw new Error("boom " + n);
+  }
+  return n;
+}
+
+async function main() {
+  const p: Promise<number, Failed> = Promise.reject(new Failed("rej"));
+  try {
+    boom(1);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  console.log("got", await p);
+}

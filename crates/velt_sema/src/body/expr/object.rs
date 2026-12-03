@@ -113,6 +113,7 @@ impl FnCx<'_, '_> {
                 }
             }
             None if self.cx.class_of(elem).is_some() => self.common_base(elems, &mut out, elem),
+            None if self.never_result_fn(elem) => self.never_fn_elem(elems, &mut out, elem),
             _ => elem,
         };
         if exp_elem.is_none() && !self.is_fn_elem(elem) {
@@ -143,61 +144,6 @@ impl FnCx<'_, '_> {
         }
         let ty = self.cx.ty.array(elem);
         self.mk(H::ArrayLit(hs), ty, span)
-    }
-
-    /// Element type of an array literal whose first element is of the non-nullable type
-    /// `first`: the nullable type of the first element that is a `first | null` (or `first |
-    /// undefined`), else `first`. Checks the elements into `out`.
-    fn nullable_elem(
-        &mut self,
-        elems: &[ast::Expr],
-        out: &mut [Option<hir::Expr>],
-        first: TyId,
-    ) -> TyId {
-        // Promises, and containers of them, join their elements' errors and nullability place
-        // by place (`common_rejection`); checked against the first one's type here, a later
-        // `[ok, Promise.reject(e)]` row would no longer be a tuple.
-        let promises = self.promise_elems(first);
-        let t = &self.cx.ty;
-        if t.opt_payload(first).is_some() || t.is_bottom(first) || promises || elems.len() < 2 {
-            return first;
-        }
-        for (i, e) in elems.iter().enumerate() {
-            if out[i].is_none() {
-                out[i] = Some(self.mixed_elem(e, first));
-            }
-            let ty = out[i].as_ref().map_or(first, |h| h.ty);
-            if ty != first && self.cx.ty.core(ty) == Some(first) {
-                return ty;
-            }
-        }
-        first
-    }
-
-    /// Element type of an array literal whose first element is of class `first`: the class of
-    /// the elements that every other element's class extends (`[new B(), new A()]` is `A[]`,
-    /// as TS infers the common base). Checks the elements into `out`.
-    fn common_base(
-        &mut self,
-        elems: &[ast::Expr],
-        out: &mut [Option<hir::Expr>],
-        first: TyId,
-    ) -> TyId {
-        let mut elem = first;
-        for (i, e) in elems.iter().enumerate() {
-            if out[i].is_none() {
-                out[i] = Some(self.expr(e, Some(elem), Want::Move));
-            }
-            let t = out[i].as_ref().map_or(elem, |h| h.ty);
-            if t != elem {
-                if let Some((base, _)) = self.cx.class_of(t) {
-                    if self.cx.is_instance_of(elem, base) {
-                        elem = t;
-                    }
-                }
-            }
-        }
-        self.iterator_elems(out).unwrap_or(elem)
     }
 
     fn tuple_lit(&mut self, elems: &[ast::Expr], ts: &[TyId], ty: TyId, span: Span) -> hir::Expr {

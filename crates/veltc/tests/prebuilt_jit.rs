@@ -155,6 +155,10 @@ const LINKED: &str = "std's prebuilt hook library";
 /// counters, all balanced: the strings the objects make are the runtime's blocks the program
 /// frees. Windows links no library: the modules are compiled in there.
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "#4387: on macOS the library is not loaded"
+)]
 fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
@@ -176,7 +180,7 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
     assert_eq!(out, OUTPUT, "{linking}");
     let why = match cfg!(windows) {
         true => "Windows has no library",
-        false => "hook library is linked",
+        false => "hook library is linked and open",
     };
     assert!(linking.contains(why), "{linking}");
     let (out, loaded) = dev(dir, &[], None);
@@ -277,13 +281,16 @@ fn a_std_edit_reloads_and_the_next_library_replaces_the_first() {
         mark
     };
     let found = "std/lang/string/trim: object found";
-    let linked = "hook library is linked";
-    // The first start links the library in the background; a reload loads it.
+    let linked = "hook library is linked and open";
+    // The first start links the library in the background, and the thread waiting for the link
+    // opens it; a reload takes it, and opens no file.
     dev.wait_stdout(Default::default(), "[x]v1").unwrap();
     dev.wait_stderr(Default::default(), linked).unwrap();
     let mark = edit("]v11");
     dev.wait_stdout(mark, "[x]v11").unwrap();
     dev.wait_stderr(mark, found).unwrap();
+    dev.wait_stderr(mark, "hook library is open already")
+        .unwrap();
     // The std edit: `trim` keeps the leading blanks.
     let trim = std.join("lang/string/trim.velt");
     let src = std::fs::read_to_string(&trim).unwrap();
@@ -302,12 +309,99 @@ fn a_std_edit_reloads_and_the_next_library_replaces_the_first() {
     dev.wait_stderr(mark, found).unwrap();
 }
 
+/// A link of a std state the host has left (an edit undone while it ran) that ends during a check
+/// of the current state changes nothing that check calls: the thread waiting for it only opens
+/// the library. A stand-in linker holds the edited state's link until the check of the undone
+/// state has taken its library, then lets it end. Windows links no library.
+#[cfg(unix)]
+#[test]
+fn a_stale_link_ending_during_a_check_changes_nothing_it_calls() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = test_dir::TestDir::new();
+    let (dir, std) = (&tmp.path().join("app"), tmp.path().join("std"));
+    wasm_tools::copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+        &std,
+    );
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join("main.velt"), WATCHED).unwrap();
+    fill(dir, &std);
+    // A link started while `hold` exists waits for `release`.
+    let (hold, release, linker) = (
+        tmp.path().join("hold"),
+        tmp.path().join("release"),
+        tmp.path().join("held-cc"),
+    );
+    let script = format!(
+        "#!/bin/sh\nif [ -e '{}' ]; then\n  while [ ! -e '{}' ]; do sleep 0.05; done\nfi\nexec cc \"$@\"\n",
+        hold.display(),
+        release.display()
+    );
+    std::fs::write(&linker, script).unwrap();
+    std::fs::set_permissions(&linker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (std_s, cache, linker_s) = (
+        std.display().to_string(),
+        dir.join("cache").display().to_string(),
+        linker.display().to_string(),
+    );
+    let env = [
+        ("VELT_STD", std_s.as_str()),
+        ("VELT_BUILD_CACHE", cache.as_str()),
+        ("VELT_STD_OBJECT_STATS", "1"),
+        ("VELT_LINKER", linker_s.as_str()),
+    ];
+    let dev = reload_support::Dev::start_with_env(dir, &["-v"], &env);
+    let edit = |tag: &str| {
+        let mark = dev.mark();
+        std::fs::write(dir.join("main.velt"), WATCHED.replace("]v1", tag)).unwrap();
+        mark
+    };
+    let found = "std/lang/string/trim: object found";
+    // The first state's library, linked and taken by a check.
+    dev.wait_stderr(Default::default(), "hook library is linked and open")
+        .unwrap();
+    let mark = edit("]v11");
+    dev.wait_stdout(mark, "[x]v11").unwrap();
+    dev.wait_stderr(mark, found).unwrap();
+    // The edited state: `trim` keeps the leading blanks; its objects stored, a check starts its
+    // library's link, which the stand-in holds.
+    let trim = std.join("lang/string/trim.velt");
+    let src = std::fs::read_to_string(&trim).unwrap();
+    let mark = dev.mark();
+    std::fs::write(&trim, src.replace(TRIM_BODY, TRIM_EDITED)).unwrap();
+    dev.wait_stdout(mark, "[  x]v11").unwrap();
+    fill(dir, &std);
+    std::fs::write(&hold, b"").unwrap();
+    let mark = edit("]v222");
+    dev.wait_stdout(mark, "[  x]v222").unwrap();
+    dev.wait_stderr(mark, "their library is being linked")
+        .unwrap();
+    std::fs::remove_file(&hold).unwrap();
+    // The edit undone and the first state's objects stored again (the edited state's replaced
+    // `trim`'s manifest): a check takes the first state's library from the cache, and the held
+    // link ends while it runs.
+    let mark = dev.mark();
+    std::fs::write(&trim, &src).unwrap();
+    dev.wait_stdout(mark, "[x]v222").unwrap();
+    fill(dir, &std);
+    let mark = edit("]v3333");
+    dev.wait_stderr(mark, found).unwrap();
+    std::fs::write(&release, b"").unwrap();
+    dev.wait_stderr(mark, "hook library is linked and open")
+        .unwrap();
+    dev.wait_stdout(mark, "[x]v3333").unwrap();
+}
+
 /// A program that exits at once ends its host before a slow link is done: the link runs in a
 /// process of its own (`velt cache hook-library`), which outlives the host. Twenty such starts
 /// link once (a lock per key), store one library, which the later starts load, and leave no
 /// temporary directory. Windows links no library.
 #[cfg(unix)]
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "#4387: on macOS the library is not loaded"
+)]
 fn quick_exits_link_the_library_once_and_leave_nothing_behind() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = test_dir::TestDir::new();
@@ -350,4 +444,51 @@ fn quick_exits_link_the_library_once_and_leave_nothing_behind() {
         .filter(|e| e.file_name().to_string_lossy().starts_with("velt-hook-"))
         .collect();
     assert!(left.is_empty(), "left in TMPDIR: {left:?}");
+}
+
+/// The link runs after other work (`velt cache hook-library` lowers its own priority): its linker,
+/// here one that records the niceness it inherited and fails, runs 10 nicer than its caller. The
+/// command runs 5 nicer than this test, so a niceness set rather than added (10) fails too.
+#[cfg(unix)]
+#[test]
+fn the_library_links_at_a_lower_priority() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let (linker, niceness) = (dir.join("record-cc"), dir.join("niceness"));
+    // `ps` reads a niceness on Linux and macOS alike (macOS's `nice` prints none).
+    let script = format!(
+        "#!/bin/sh\nps -o nice= -p $$ > '{}'\nexit 1\n",
+        niceness.display()
+    );
+    std::fs::write(&linker, script).unwrap();
+    std::fs::set_permissions(&linker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let os = if cfg!(target_os = "macos") {
+        "apple-darwin"
+    } else {
+        "unknown-linux-gnu"
+    };
+    let target = format!("{}-{os}", std::env::consts::ARCH);
+    let ps = no_window::command("ps")
+        .args(["-o", "nice=", "-p", &std::process::id().to_string()])
+        .output()
+        .unwrap();
+    let ours: i32 = String::from_utf8(ps.stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let out = no_window::command("nice")
+        .args(["-n", "5", env!("CARGO_BIN_EXE_velt")])
+        .args(["cache", "hook-library", "--target", &target, "--key"])
+        .arg("0".repeat(64))
+        .arg(dir.join("none.o"))
+        .env("VELT_LINKER", &linker)
+        .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "the stand-in linker fails");
+    let theirs = std::fs::read_to_string(&niceness)
+        .unwrap_or_else(|_| panic!("the linker did not run\n{}", text(&out.stderr)));
+    assert_eq!(theirs.trim().parse::<i32>().unwrap(), (ours + 15).min(19));
 }

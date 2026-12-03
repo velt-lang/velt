@@ -557,6 +557,10 @@ impl FnCx<'_, '_> {
             self.cx.match_ty(p.ty, candidate, slots);
             self.infer_from_generic(p.ty, h.ty, slots);
             self.never_element(p.ty, h.ty, slots);
+            let explicit = |k: u32| given.get(k as usize).copied().unwrap_or(true);
+            if !matches!(self.cx.ty.kind(p.ty), TyKind::Param(k) if explicit(*k)) {
+                self.never_fn_slot(p.ty, h.ty, slots);
+            }
             out[i] = Some(h);
         }
         out.into_iter()
