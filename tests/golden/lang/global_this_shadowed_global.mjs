@@ -47,6 +47,42 @@ async function promises(Promise) {
   const one = await globalThis.Promise.reject(new Error("r")).catch(() => 7);
   console.log(all, one);
 }
+function declaredFunction() {
+  const v = globalThis.String(1);
+  function String(x) {
+    return "local";
+  }
+  return v + String(2);
+}
+function declaredClass() {
+  class Math {
+    static max(a, b) {
+      return -1;
+    }
+  }
+  return globalThis.Math.max(1, 2) + Math.max(1, 2);
+}
+function declaredInBlock() {
+  if (true) {
+    function Number(x) {
+      return -5;
+    }
+    return globalThis.Number("3") + "," + Number("3");
+  }
+  return "";
+}
+function prototypes(Array, Promise) {
+  const p = globalThis.Promise.resolve(Promise);
+  return [
+    Object.getPrototypeOf([1]) === globalThis.Array.prototype,
+    Object.getPrototypeOf(p) === globalThis.Promise.prototype,
+    globalThis.Array.isArray.call(null, [Array]),
+  ];
+}
+function calls(console) {
+  globalThis.console.log.call(null, "x", console);
+  return console;
+}
 async function main() {
   console.log(String(Symbol("a")));
   console.log(num(), str());
@@ -54,5 +90,8 @@ async function main() {
   statics(1, 2);
   console.log(objects(3), iterates(1, 2, 3));
   await promises(4);
+  console.log(declaredFunction(), declaredClass(), declaredInBlock());
+  console.log(prototypes(1, 2));
+  calls(3);
 }
 main();

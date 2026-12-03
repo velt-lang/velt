@@ -54,6 +54,18 @@ pub(super) fn string_consts(module: &ast::Module) -> FxHashMap<String, String> {
     out
 }
 
+/// The value name a declaration statement binds: a function's, a class's, a struct's, an enum's
+/// or a namespace's.
+pub(super) fn item_value_name(item: &ast::Item) -> Option<String> {
+    match &item.kind {
+        I::Function(f) => Some(f.sig.name.name.clone()),
+        I::Class(t) | I::Struct(t) => Some(t.name.name.clone()),
+        I::Enum(e) => Some(e.name.name.clone()),
+        I::Namespace(n) => Some(n.name.name.clone()),
+        _ => None,
+    }
+}
+
 /// Does `module` bind `name` anywhere, at any depth: a variable, a parameter (of a function,
 /// a method, an arrow), a `catch` or `for…of` binding, a function, class, struct, enum or
 /// namespace, or an import? `Symbol.for` makes a key of `globalThis` only in a module that

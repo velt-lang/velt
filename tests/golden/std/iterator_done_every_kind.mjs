@@ -32,6 +32,17 @@ async function lastAsync(it) {
   return r;
 }
 
+function* caught() {
+  try {
+    yield 1;
+  } catch (e) {}
+}
+
+function* echo() {
+  const x = yield 1;
+  console.log("echo got", x);
+}
+
 async function main() {
   show("array", last([1, 2][Symbol.iterator]()));
   show("array empty", [][Symbol.iterator]().next());
@@ -90,6 +101,40 @@ async function main() {
   parts("response body return", await body2[Symbol.asyncIterator]().return());
   const req = new Request("http://localhost/", { method: "POST", body: "ef" }).body;
   parts("request body end", await lastAsync(req[Symbol.asyncIterator]()));
+  const mk = m.keys();
+  last(mk);
+  show("map keys again", mk.next());
+  const sv = s.values();
+  last(sv);
+  show("set values again", sv.next());
+  const c = caught();
+  c.next();
+  show("generator throw caught", c.throw(new Error("y")));
+  const ev = echo();
+  ev.next();
+  show("generator next(v) end", ev.next(2));
+  show("generator next(v) again", ev.next(3));
+  const hm = new Set([1, 2]).values().map((x) => x * 2);
+  hm.next();
+  show("helper return", hm.return());
+  const again = new ReadableStream({
+    start(c) {
+      c.enqueue("e");
+      c.close();
+    },
+  });
+  const ai = again[Symbol.asyncIterator]();
+  await lastAsync(ai);
+  parts("stream iterator again", await ai.next());
+  parts("stream iterator return after end", await ai.return());
+  const kept = new ReadableStream({
+    start(c) {
+      c.enqueue("f");
+    },
+  });
+  parts("stream preventCancel return", await kept.values({ preventCancel: true }).return());
+  const req2 = new Request("http://localhost/", { method: "POST", body: "gh" }).body;
+  parts("request body return", await req2[Symbol.asyncIterator]().return());
 }
 
 main();
