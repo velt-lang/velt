@@ -18,7 +18,6 @@ use velt_syntax::ast;
 
 use super::consume::Synth;
 use super::FnCx;
-use crate::ctx::Item;
 use crate::hir::{self, TyId, TyKind};
 
 /// The helpers for a source that throws nothing.
@@ -102,13 +101,11 @@ impl FnCx<'_, '_> {
             // the program now makes: check it again with the class up front (module docs).
             l.kept.refuse_served(CLASS_MODULE);
         }
-        let Some(Item::Def(d)) = self.cx.std_def(&hook.qualified()) else {
-            // A check that cannot load (`check_for_ide` without a load callback): the callbacks were
-            // checked by `unloaded_helper_args`; a join's arm is left unchecked, as an unloaded
-            // hook's call is (`hook_call.rs`).
+        // A check that cannot load (`check_for_ide` without a load callback): the callbacks were
+        // checked by `unloaded_helper_args`; a join's arm is left unchecked, as an unloaded
+        // hook's call is (`hook_call.rs`). A loaded check without it is an internal error.
+        let Some(d) = self.cx.hook_fn(hook, span) else {
             if self.cx.loads.is_some() {
-                let msg = format!("ICE: the iterator helper `{f}` ({module}) is not loaded");
-                self.cx.error(Diagnostic::error(msg, span));
                 self.check_args_loose(rest);
             }
             return self.error_expr(span);

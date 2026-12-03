@@ -62,9 +62,10 @@ impl FnCx<'_, '_> {
         if !left && !(self.is_bigint(rt) && self.is_number_ty(lt)) {
             return Err(Box::new((l, r)));
         }
+        use velt_common::std_hooks::{hook_index, HOOKS};
         let Some(d) = self
             .cx
-            .prelude_fn(velt_common::std_hook_name!(big_int_compare_number))
+            .hook_fn(&HOOKS[hook_index::big_int_compare_number], span)
         else {
             return Err(Box::new((l, r)));
         };

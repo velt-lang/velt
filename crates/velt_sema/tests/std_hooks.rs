@@ -622,21 +622,11 @@ fn a_generic_union_is_compared_with_its_type_arguments() {
     assert_eq!(show(&p, x, None), shown);
 }
 
-/// A walk through `any` whose module is loaded without its hook is an internal error, as a
-/// missing iterator helper is, not a loop that runs no step or a spread that gives the `any`
-/// back (#2197): `anyWalk` and `anyValues` renamed in std, a check with a loader.
-#[test]
-fn a_walk_through_any_missing_from_its_module_is_an_ice() {
-    let src = format!(
-        "{ITERATION}function main() {{\n  const a: any = [1, 2, 3];\n  let n = 0;\n  \
-         for (const x of a) {{\n    n += 1;\n  }}\n  const b: any[] = [...a];\n  \
-         console.log(n, b.length);\n}}\n"
-    );
-    let mut l = load_src(&src);
-    for (module, item) in [
-        ("std/lang/hooks/any_walk", "function anyWalk("),
-        ("std/lang/hooks/any_values", "function anyValues("),
-    ] {
+/// The rendered diagnostics of `src` checked with a loader (that serves nothing more), with each
+/// `(module, "function name(")` of `renamed` renamed in std first.
+fn check_renamed(src: &str, renamed: &[(&str, &str)]) -> String {
+    let mut l = load_src(src);
+    for (module, item) in renamed {
         edit_module(&mut l, module, |src| {
             assert!(src.contains(item), "`{item}` moved");
             src.replace(item, &item.replace('(', "Renamed("))
@@ -653,10 +643,60 @@ fn a_walk_through_any_missing_from_its_module_is_an_ice() {
     let gen = Default::default();
     let (_, d) =
         velt_sema::check_generating(&l.modules, l.root, opts, &gen, &[], None, Some(loads));
-    let err = l.render(&d);
+    l.render(&d)
+}
+
+/// A walk through `any` whose module is loaded without its hook is an internal error, as a
+/// missing iterator helper is, not a loop that runs no step or a spread that gives the `any`
+/// back (#2197): `anyWalk` and `anyValues` renamed in std, a check with a loader.
+#[test]
+fn a_walk_through_any_missing_from_its_module_is_an_ice() {
+    let src = format!(
+        "{ITERATION}function main() {{\n  const a: any = [1, 2, 3];\n  let n = 0;\n  \
+         for (const x of a) {{\n    n += 1;\n  }}\n  const b: any[] = [...a];\n  \
+         console.log(n, b.length);\n}}\n"
+    );
+    let err = check_renamed(
+        &src,
+        &[
+            ("std/lang/hooks/any_walk", "function anyWalk("),
+            ("std/lang/hooks/any_values", "function anyValues("),
+        ],
+    );
     for hook in ["anyWalk", "anyValues"] {
         assert!(
-            err.contains(&format!("ICE: the walk through `any` `{hook}`")),
+            err.contains(&format!("ICE: std's `{hook}`")),
+            "no internal error for the missing `{hook}`:\n{err}"
+        );
+    }
+}
+
+/// A prelude function sema calls by role (a row of `prelude_hooks.rs`) missing from its module
+/// is an internal error, not a program that builds without it and fails at run time (a replacer
+/// returning `any`) or a user error (`BigInt(10) < 11`'s mismatched types): `jsonReplacerOfAny`,
+/// `bigIntCompareNumber` and `consoleNumber` renamed in std.
+#[test]
+fn a_prelude_function_sema_calls_missing_is_an_ice() {
+    let src = format!(
+        "{ITERATION}{PRELUDE_ON_USE}import \"velt/lang/hooks/json_replace\";\n\
+         function main() {{\n  const o = {{ f: 1 }};\n  \
+         console.log(JSON.stringify(o, (k: string, v: any): any => k == \"f\" ? 99 : v));\n  \
+         console.log(BigInt(10) < 11);\n  const v: any = 3;\n  console.log(\"%d!\", v);\n}}\n"
+    );
+    let err = check_renamed(
+        &src,
+        &[
+            ("std/prelude/json/layout", "function jsonReplacerOfAny("),
+            (
+                "std/prelude/bigint/convert",
+                "function bigIntCompareNumber(",
+            ),
+            ("std/prelude/console_format", "function consoleNumber("),
+        ],
+    );
+    for hook in ["jsonReplacerOfAny", "bigIntCompareNumber", "consoleNumber"] {
+        assert!(
+            err.contains(&format!("ICE: std's `{hook}`")),
             "no internal error for the missing `{hook}`:\n{err}"
         );
     }

@@ -19,13 +19,12 @@
 //! saying it is not supported through `any` yet, never a loop over the wrong values.
 
 use velt_common::std_hooks::{hook_index as ix, Hook, HOOKS};
-use velt_common::{std_module, Diagnostic, Span};
+use velt_common::{std_module, Span};
 use velt_syntax::ast::{self, ExprKind as E};
 
 use super::consume::Synth;
 use super::for_iter::ForOfParts;
 use super::FnCx;
-use crate::ctx::Item;
 use crate::hir::{self, ExprKind as H, StmtKind as S, UseMode};
 
 /// The loops' module.
@@ -107,20 +106,7 @@ impl FnCx<'_, '_> {
         helper: Option<&str>,
         span: Span,
     ) -> Option<hir::Expr> {
-        let module = hook.module();
-        if self.cx.loads.is_some() {
-            self.cx.demand_std(&module);
-        }
-        let Some(Item::Def(d)) = self.cx.std_def(&hook.qualified()) else {
-            if self.cx.loads.is_some() {
-                let msg = format!(
-                    "ICE: the walk through `any` `{}` ({module}) is not loaded",
-                    hook.item
-                );
-                self.cx.error(Diagnostic::error(msg, span));
-            }
-            return None;
-        };
+        let d = self.cx.hook_fn(hook, span)?;
         let syn = Synth::new(span, self.f.locals.len());
         let helper = match helper {
             Some(h) => syn.name(h),
