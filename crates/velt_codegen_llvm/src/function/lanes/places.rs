@@ -103,6 +103,12 @@ pub(super) fn pointer_reads(p: &Place) -> impl Iterator<Item = Place> + '_ {
         })
 }
 
+/// Whether `p` is reached through a pointer, rather than being its local's own memory (an
+/// alloca of this function).
+pub(super) fn behind_pointer(p: &Place) -> bool {
+    p.proj.iter().any(|x| matches!(x, Proj::Deref(_)))
+}
+
 /// Per local: its address is taken somewhere in `func` (`&l` or `&l.f…`), so a pointer may
 /// reach its memory.
 pub(super) fn address_taken(func: &Function) -> Vec<bool> {
