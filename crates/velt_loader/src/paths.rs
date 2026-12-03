@@ -1,6 +1,8 @@
 //! How the loader names files: their identity for deduplication ([`file_key`]), how messages
 //! show them, and which canonical module paths are std's.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use velt_common::std_modules;
@@ -36,6 +38,25 @@ pub(crate) fn file_key(path: &Path) -> PathBuf {
     }
 }
 
+/// The [`file_key`]s a load found, by path as spelled: one file is named by every import of it,
+/// and each key costs a file system round trip per path component (`realpath`). Kept for the
+/// whole load, as the directory listings are ([`crate::case::DirNames`]): the files do not move
+/// while a program loads.
+#[derive(Default)]
+pub(crate) struct FileKeys(RefCell<HashMap<PathBuf, PathBuf>>);
+
+impl FileKeys {
+    /// [`file_key`] of `path`.
+    pub(crate) fn of(&self, path: &Path) -> PathBuf {
+        if let Some(key) = self.0.borrow().get(path) {
+            return key.clone();
+        }
+        let key = file_key(path);
+        self.0.borrow_mut().insert(path.to_path_buf(), key.clone());
+        key
+    }
+}
+
 /// How a message names `file`, a candidate for an import in directory `dir`: relative to `dir`
 /// for relative (and path alias) imports (`dup.ts`, `../lib/x.velt`), the full path otherwise.
 pub(crate) fn shown_path(file: &Path, dir: &Path, relative: bool) -> String {
@@ -43,5 +64,26 @@ pub(crate) fn shown_path(file: &Path, dir: &Path, relative: bool) -> String {
         vpm::relpath::relative(file, dir)
     } else {
         file.display().to_string()
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_are_found_once_per_load() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let (real, link) = (dir.join("real.velt"), dir.join("link.velt"));
+        std::fs::write(&real, "").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let keys = FileKeys::default();
+        assert_eq!(keys.of(&link), real);
+        assert_eq!(keys.of(&dir.join("sub/../real.velt")), real);
+        // The key stays what the load found first.
+        std::fs::remove_file(&link).unwrap();
+        assert_eq!(file_key(&link), link);
+        assert_eq!(keys.of(&link), real);
     }
 }
