@@ -28,7 +28,20 @@ fn block_ends(b: &Block, ty: &Types, tsc: bool) -> bool {
 }
 
 fn expr_diverges(e: &Expr, ty: &Types, tsc: bool) -> bool {
-    if e.ty == ty.never && !(tsc && matches!(e.kind, ExprKind::Await(_))) {
+    if tsc {
+        // TypeScript ends a path at statements: `throw`, a call of a function giving `never`,
+        // and a `switch` (a `Match`) whose every clause ends; never at an `await`, a `?:` or a
+        // block whose statements don't end, whatever their type.
+        match &e.kind {
+            ExprKind::Await(_) | ExprKind::If { .. } => return false,
+            ExprKind::Block(b) => return block_ends(b, ty, tsc),
+            ExprKind::Match { arms, .. } if e.ty == ty.never => {
+                return arms.iter().all(|a| expr_diverges(&a.body, ty, tsc));
+            }
+            _ => {}
+        }
+    }
+    if e.ty == ty.never {
         return true;
     }
     match &e.kind {
@@ -39,8 +52,11 @@ fn expr_diverges(e: &Expr, ty: &Types, tsc: bool) -> bool {
 
 fn stmt_diverges(s: &Stmt, ty: &Types, tsc: bool) -> bool {
     match &s.kind {
-        StmtKind::Let { init, .. } => init.as_ref().is_some_and(|e| expr_diverges(e, ty, tsc)),
-        StmtKind::LetPat { init, .. } => expr_diverges(init, ty, tsc),
+        // A declaration's initializer never ends a path for TypeScript (`const v = fail()`).
+        StmtKind::Let { init, .. } => {
+            !tsc && init.as_ref().is_some_and(|e| expr_diverges(e, ty, tsc))
+        }
+        StmtKind::LetPat { init, .. } => !tsc && expr_diverges(init, ty, tsc),
         StmtKind::Expr(e) => expr_diverges(e, ty, tsc),
         StmtKind::Return(_) | StmtKind::Break(_) | StmtKind::Continue(_) => true,
         StmtKind::Try {

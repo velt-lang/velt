@@ -341,6 +341,20 @@ impl FnCx<'_, '_> {
                 return self.adapt_fn(h, exp);
             }
         }
+        // The same for an `async` one (`Promise<never>`, an `async` arrow that always throws)
+        // as a function of another promise (`[stopA]` as `Array<(s: string) => Promise<void>>`).
+        if let Some(mid) = self
+            .never_promise_fn(h.ty, exp)
+            .filter(|_| !self.frameless())
+        {
+            // Its value first, its errors kept (`(s: string) => Promise<void, Error>`), then
+            // that function as any whose errors the written type doesn't say.
+            let h = self.adapt_fn(h, mid)?;
+            return match mid == exp {
+                true => Ok(h),
+                false => self.try_coerce(h, exp),
+            };
+        }
         if self.converts_by_state(h.ty, exp) {
             return self.coerce_hidden_nothings(h, exp);
         }

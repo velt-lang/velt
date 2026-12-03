@@ -1,7 +1,8 @@
 // As in TypeScript, an `await` of a promise that never settles doesn't end a function's body
 // (#4382): one declared `Promise<never>` that ends with it has a reachable end (TS2534), one
 // declared to give a value doesn't return on that path (TS2355, TS2366), and an arrow ending
-// with it gives `Promise<void>`. Calling a `never` function, `return await`, and `throw` end it.
+// with it gives `Promise<void>`. Calling a `never` function, `return await`, and `throw` end it;
+// a `switch` ends when every clause does, and a `?:` or an initializer never ends a path.
 async function stop(s: string): Promise<never> {
   console.log("stop " + s);
   process.exit(0);
@@ -36,4 +37,62 @@ const h: (s: string) => Promise<never> = async (s) => {
   await stop(s);
 };
 
-async function main() {}
+// A `switch` ends only when every clause does; a `?:` and a declaration's initializer never
+// end a path, whatever their type; a call of a `never` function as a statement does.
+async function s1(k: number): Promise<number> {
+  switch (k) {
+    case 1:
+      return 1;
+    default:
+      await stop("d");
+  }
+}
+async function s2(k: number): Promise<number> {
+  switch (k) {
+    default:
+      await stop("d");
+  }
+}
+async function t1(k: number): Promise<number> {
+  k > 0 ? fail() : await stop("x");
+}
+async function t2(k: number): Promise<number> {
+  k > 0 ? await stop("a") : await stop("b");
+}
+async function v1(k: number): Promise<number> {
+  const v = fail();
+}
+async function v2(k: number): Promise<number> {
+  const w = k > 0 ? fail() : fail();
+}
+async function n1(k: number): Promise<never> {
+  const v = fail();
+}
+const a1 = async (k: number) => {
+  const v = fail();
+};
+const a2 = async function (k: number) {
+  const v = fail();
+};
+async function ok1(k: number): Promise<number> {
+  switch (k) {
+    case 1:
+      return 1;
+    default:
+      fail();
+  }
+}
+type U = "a" | "b";
+function ok2(u: U): number {
+  switch (u) {
+    case "a":
+      return 1;
+    case "b":
+      return 2;
+  }
+}
+
+async function main() {
+  const pa1: Promise<never> = a1(1);
+  const pa2: Promise<never> = a2(1);
+}

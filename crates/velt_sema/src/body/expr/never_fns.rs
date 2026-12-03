@@ -96,6 +96,80 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// `t`, a function whose promise never settles (`Promise<never, E>`, an `async` arrow that
+    /// always throws), used as `to`, the same function type giving a promise of another value
+    /// (`Promise<T, F>`): `to` giving `Promise<T, E>`, which `t` converts to by its value alone
+    /// (`adapt_fn`, the promise's value converted where it settles). `None` for anything else.
+    pub(super) fn never_promise_fn(&mut self, t: TyId, to: TyId) -> Option<TyId> {
+        let (
+            TyKind::FnPtr {
+                params: tp,
+                ret: tr,
+                rest: tx,
+                ..
+            },
+            TyKind::FnPtr {
+                params: op,
+                ret: or,
+                throws,
+                rest: ox,
+            },
+        ) = (self.cx.ty.kind(t).clone(), self.cx.ty.kind(to).clone())
+        else {
+            return None;
+        };
+        let never = self.cx.ty.never;
+        let (&TyKind::Promise(v, e), &TyKind::Promise(w, _)) =
+            (self.cx.ty.kind(tr), self.cx.ty.kind(or))
+        else {
+            return None;
+        };
+        if tp != op || tx != ox || v != never || w == never {
+            return None;
+        }
+        let ret = self.cx.ty.promise_rejecting(w, e);
+        Some(self.cx.ty.intern(TyKind::FnPtr {
+            params: op,
+            ret,
+            throws,
+            rest: ox,
+        }))
+    }
+
+    /// A slot that, once every argument is checked, only the value of a promise that never
+    /// settles reached (`Promise.all([stopA("x")])`: `Promise<T>[]` against `Promise<never,
+    /// Error>[]`) is `never`, as TypeScript infers it; `match_ty` takes nothing from `never`.
+    pub(super) fn never_promise_slot(
+        &mut self,
+        pat: TyId,
+        actual: TyId,
+        slots: &mut [Option<TyId>],
+    ) {
+        let never = self.cx.ty.never;
+        match (
+            self.cx.ty.kind(pat).clone(),
+            self.cx.ty.kind(actual).clone(),
+        ) {
+            (TyKind::Promise(v, _), TyKind::Promise(w, _)) => {
+                if let (TyKind::Param(k), true) = (self.cx.ty.kind(v).clone(), w == never) {
+                    if let Some(slot @ None) = slots.get_mut(k as usize) {
+                        *slot = Some(never);
+                    }
+                }
+            }
+            _ => {
+                let (Some(p), Some(a)) =
+                    (self.cx.ty.array_elem(pat), self.cx.ty.array_elem(actual))
+                else {
+                    return;
+                };
+                if matches!(self.cx.ty.kind(a), TyKind::Promise(..)) {
+                    self.never_promise_slot(p, a, slots);
+                }
+            }
+        }
+    }
+
     /// The note for a variable that would hold the `void` result of an awaited call through a
     /// function value (`const r = await f("x")`, `f` the join of a never-ending function and
     /// one giving nothing): what to write instead (`stmt.rs`'s "cannot have type `void`").

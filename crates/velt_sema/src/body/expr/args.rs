@@ -555,6 +555,11 @@ impl FnCx<'_, '_> {
             }
             out[i] = Some(h);
         }
+        for (p, h) in c.params.iter().zip(&out) {
+            if let Some(h) = h {
+                self.never_promise_slot(p.ty, h.ty, slots);
+            }
+        }
         out.into_iter()
             .map(|h| h.expect("ICE: arg checked"))
             .collect()

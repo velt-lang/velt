@@ -43,9 +43,74 @@ async function second() {
   console.log(xs.length, ys.length, await t("t"), all);
 }
 
+// An `async` arrow that always throws (`Promise<never>`) in `Promise.all`, `race` and
+// `allSettled`, in an array of written function type, and as a `Promise<number>`; a `switch`
+// whose clauses all end, and one whose `default` calls a `never` function, end the body.
+const stopA = async (s) => {
+  throw new Error(s);
+};
+async function len(s) {
+  return s.length;
+}
+function failN() {
+  throw new Error("n");
+}
+async function pick(k) {
+  switch (k) {
+    case 1:
+      return 10;
+    default:
+      failN();
+  }
+}
+
+function side(s) {
+  switch (s) {
+    case "l":
+      return 1;
+    case "r":
+      return 2;
+  }
+}
+
+async function third() {
+  try {
+    const r = await Promise.all([stopA("all")]);
+    console.log(r.length);
+  } catch (e) {
+    console.log("caught", e.message);
+  }
+  try {
+    console.log("race", await Promise.race([len("ab"), stopA("race")]));
+  } catch (e) {
+    console.log("caught", e.message);
+  }
+  const s = await Promise.allSettled([stopA("settled")]);
+  console.log(s.length, s[0].status);
+  try {
+    await Promise.all(["m"].map(async (x) => await stopA(x)));
+  } catch (e) {
+    console.log("caught", e.message);
+  }
+  const fns = [stopA];
+  try {
+    await fns[0]("arr");
+  } catch (e) {
+    console.log("caught", e.message);
+  }
+  const p = stopA("p");
+  try {
+    console.log(await p);
+  } catch (e) {
+    console.log("caught", e.message);
+  }
+  console.log(await pick(1), side("r"));
+}
+
 async function main() {
   await first();
   await second();
+  await third();
 }
 
 main();
