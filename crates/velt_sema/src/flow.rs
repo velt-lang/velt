@@ -3,43 +3,59 @@
 //!
 //! A `while (true)` loop with no `break` targeting it diverges; `return`, `break`, `continue` and
 //! `never`-typed expressions (`panic`, `process.exit`) diverge.
+//!
+//! An `await` of a promise that never settles (`await stop()`, `Promise<never>`) ends its path
+//! too: the code after it never runs. TypeScript's checks don't take it so (TS2534, TS2355,
+//! TS2366, and an `async` arrow's inferred `Promise<never>`), and [`block_ends_tsc`] gives
+//! their answer (#4382).
 
 use crate::hir::{Block, Expr, ExprKind, Lit, Stmt, StmtKind};
 use crate::types::Types;
 
 pub(crate) fn block_diverges(b: &Block, ty: &Types) -> bool {
-    b.stmts.iter().any(|s| stmt_diverges(s, ty))
-        || b.value.as_ref().is_some_and(|v| expr_diverges(v, ty))
+    block_ends(b, ty, false)
 }
 
-fn expr_diverges(e: &Expr, ty: &Types) -> bool {
-    if e.ty == ty.never {
+/// [`block_diverges`] as TypeScript's checks see it: an `await` of a promise that never settles
+/// doesn't end the path.
+pub(crate) fn block_ends_tsc(b: &Block, ty: &Types) -> bool {
+    block_ends(b, ty, true)
+}
+
+fn block_ends(b: &Block, ty: &Types, tsc: bool) -> bool {
+    b.stmts.iter().any(|s| stmt_diverges(s, ty, tsc))
+        || b.value.as_ref().is_some_and(|v| expr_diverges(v, ty, tsc))
+}
+
+fn expr_diverges(e: &Expr, ty: &Types, tsc: bool) -> bool {
+    if e.ty == ty.never && !(tsc && matches!(e.kind, ExprKind::Await(_))) {
         return true;
     }
     match &e.kind {
-        ExprKind::Block(b) => block_diverges(b, ty),
+        ExprKind::Block(b) => block_ends(b, ty, tsc),
         _ => false,
     }
 }
 
-fn stmt_diverges(s: &Stmt, ty: &Types) -> bool {
+fn stmt_diverges(s: &Stmt, ty: &Types, tsc: bool) -> bool {
     match &s.kind {
-        StmtKind::Let { init, .. } => init.as_ref().is_some_and(|e| expr_diverges(e, ty)),
-        StmtKind::LetPat { init, .. } => expr_diverges(init, ty),
-        StmtKind::Expr(e) => expr_diverges(e, ty),
+        StmtKind::Let { init, .. } => init.as_ref().is_some_and(|e| expr_diverges(e, ty, tsc)),
+        StmtKind::LetPat { init, .. } => expr_diverges(init, ty, tsc),
+        StmtKind::Expr(e) => expr_diverges(e, ty, tsc),
         StmtKind::Return(_) | StmtKind::Break(_) | StmtKind::Continue(_) => true,
         StmtKind::Try {
             body,
             catch,
             finally,
         } => {
-            finally.as_ref().is_some_and(|f| block_diverges(f, ty))
-                || (block_diverges(body, ty)
-                    && catch.as_ref().is_none_or(|(_, c)| block_diverges(c, ty)))
+            finally.as_ref().is_some_and(|f| block_ends(f, ty, tsc))
+                || (block_ends(body, ty, tsc)
+                    && catch.as_ref().is_none_or(|(_, c)| block_ends(c, ty, tsc)))
         }
         StmtKind::If { cond, then, els } => {
-            expr_diverges(cond, ty)
-                || (block_diverges(then, ty) && els.as_ref().is_some_and(|b| block_diverges(b, ty)))
+            expr_diverges(cond, ty, tsc)
+                || (block_ends(then, ty, tsc)
+                    && els.as_ref().is_some_and(|b| block_ends(b, ty, tsc)))
         }
         StmtKind::While {
             label,
@@ -47,7 +63,7 @@ fn stmt_diverges(s: &Stmt, ty: &Types) -> bool {
             body,
             step,
         } => {
-            if expr_diverges(cond, ty) {
+            if expr_diverges(cond, ty, tsc) {
                 return true;
             }
             let always = matches!(cond.kind, ExprKind::Lit(Lit::Bool(true)));
@@ -57,8 +73,8 @@ fn stmt_diverges(s: &Stmt, ty: &Types) -> bool {
                     .as_ref()
                     .is_some_and(|s| expr_breaks_to(s, label.as_deref(), 0))
         }
-        StmtKind::ForOf { iter, .. } => expr_diverges(iter, ty),
-        StmtKind::Block(b) => block_diverges(b, ty),
+        StmtKind::ForOf { iter, .. } => expr_diverges(iter, ty, tsc),
+        StmtKind::Block(b) => block_ends(b, ty, tsc),
     }
 }
 

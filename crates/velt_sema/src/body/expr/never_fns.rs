@@ -58,6 +58,28 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// The join of two promises of one value, or where one never settles (`c ? stop(x) :
+    /// grow(x)`, a `Promise<never, Error>` and a `Promise<string>`): a promise of that value
+    /// rejecting with both's errors, as TS has no error types to tell them apart (#4382).
+    /// `None` for anything else.
+    pub(crate) fn promise_join(&mut self, a: TyId, b: TyId) -> Option<TyId> {
+        let (&TyKind::Promise(v, e), &TyKind::Promise(w, f)) =
+            (self.cx.ty.kind(a), self.cx.ty.kind(b))
+        else {
+            return None;
+        };
+        let value = match (self.cx.ty.is_bottom(v), self.cx.ty.is_bottom(w)) {
+            (true, _) => w,
+            (_, true) => v,
+            _ if v == w => v,
+            _ => return None,
+        };
+        let never = self.cx.ty.never;
+        let errors: Vec<TyId> = [e, f].into_iter().filter(|x| *x != never).collect();
+        let err = self.cx.error_union(&errors)?;
+        Some(self.cx.ty.promise_rejecting(value, err))
+    }
+
     /// A slot an earlier argument fixed to a function whose result never arrives (`stop`) takes
     /// the type of a later argument that function converts to: `either(ok, stop, async (s:
     /// string) => { … })` is a `(s: string) => Promise<void>`. The arguments are converted to

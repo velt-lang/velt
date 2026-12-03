@@ -747,7 +747,7 @@ impl FnCx<'_, '_> {
         }
         if ret != self.cx.ty.unit
             && !self.cx.ty.is_bottom(ret)
-            && !crate::flow::block_diverges(block, &self.cx.ty)
+            && !crate::flow::block_ends_tsc(block, &self.cx.ty)
         {
             if self
                 .cx

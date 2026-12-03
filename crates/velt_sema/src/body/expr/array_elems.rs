@@ -1,6 +1,7 @@
 //! The element type of an array literal without an expected type (`array_lit_in`), joined from
 //! its elements as TypeScript joins them: a nullable element's type, a common base class, the
-//! errors of promises, a function the never-ending ones convert to.
+//! errors of promises and of functions returning promises, a function the never-ending ones
+//! convert to.
 
 use velt_syntax::ast;
 
@@ -89,6 +90,73 @@ impl FnCx<'_, '_> {
         let errors: Vec<TyId> = errors.into_iter().filter(|e| *e != never).collect();
         let err = self.cx.error_union(&errors).unwrap_or(never);
         self.cx.ty.promise_rejecting(value, err)
+    }
+
+    /// Is `t` a function type returning a promise (an `async` function's)?
+    pub(super) fn promise_fn(&self, t: TyId) -> bool {
+        matches!(self.cx.ty.kind(t), TyKind::FnPtr { ret, .. }
+            if matches!(self.cx.ty.kind(*ret), TyKind::Promise(..)))
+    }
+
+    /// Element type of an array literal whose first element is a function returning a promise
+    /// (`[grow, stop]`, `async` functions): a function of the same parameters returning a
+    /// promise of the value the elements give (one that never settles, `Promise<never>`, fits
+    /// any) and rejecting with the union of their errors, as TS has no error types to tell them
+    /// apart (#4382). Checks the elements into `out`; `first` when they differ otherwise, which
+    /// `coerce` then reports.
+    pub(super) fn common_fn_rejection(
+        &mut self,
+        elems: &[ast::Expr],
+        out: &mut [Option<hir::Expr>],
+        first: TyId,
+    ) -> TyId {
+        let TyKind::FnPtr {
+            params,
+            throws,
+            rest,
+            ..
+        } = self.cx.ty.kind(first).clone()
+        else {
+            return first;
+        };
+        let (mut value, mut errors) = (None, vec![]);
+        for (i, e) in elems.iter().enumerate() {
+            if out[i].is_none() {
+                out[i] = Some(self.expr(e, Some(first), Want::Move));
+            }
+            let t = out[i].as_ref().map_or(first, |h| h.ty);
+            let TyKind::FnPtr {
+                params: p,
+                ret,
+                throws: x,
+                rest: r,
+            } = self.cx.ty.kind(t).clone()
+            else {
+                return first;
+            };
+            let TyKind::Promise(v, err) = *self.cx.ty.kind(ret) else {
+                return first;
+            };
+            if p != params || x != throws || r != rest {
+                return first;
+            }
+            match value {
+                _ if self.cx.ty.is_bottom(v) => {}
+                Some(w) if w != v => return first,
+                _ => value = Some(v),
+            }
+            errors.push(err);
+        }
+        let never = self.cx.ty.never;
+        let errors: Vec<TyId> = errors.into_iter().filter(|e| *e != never).collect();
+        let err = self.cx.error_union(&errors).unwrap_or(never);
+        let ret = self.cx.ty.promise_rejecting(value.unwrap_or(never), err);
+        self.cx.ty.intern(TyKind::FnPtr {
+            params,
+            ret,
+            throws,
+            rest,
+        })
     }
 
     /// Element type of an array literal whose first element is a function whose result never
