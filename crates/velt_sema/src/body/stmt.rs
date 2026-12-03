@@ -106,21 +106,6 @@ impl FnCx<'_, '_> {
     }
 
     pub fn stmt(&mut self, s: &ast::Stmt, out: &mut Vec<hir::Stmt>) {
-        // One holding an arrow giving `push`'s length: as before it gave it, where only that
-        // checks (`void_join::push_checked`).
-        let off = self.main_joins == super::MainJoins::Off && !self.push_retry;
-        if off && super::expr::stmt_holds_push(s) {
-            let checked = self.push_checked(true, |lw| {
-                let mut o = vec![];
-                lw.stmt_checked(s, &mut o);
-                o
-            });
-            return out.extend(checked);
-        }
-        self.stmt_checked(s, out);
-    }
-
-    fn stmt_checked(&mut self, s: &ast::Stmt, out: &mut Vec<hir::Stmt>) {
         // `super(args)` only where it runs exactly once on every path (`ctor::super_sites`): a
         // statement of the constructor's body itself, or one per branch of an `if` / `else`;
         // never in a loop, `try` or a branch the other path skips.

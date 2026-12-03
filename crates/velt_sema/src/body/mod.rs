@@ -258,10 +258,8 @@ pub(crate) enum OptionalSlot {
 pub(crate) enum MainJoins {
     /// Marked where they disagree: the value of one beside one giving nothing is dropped.
     Off,
-    /// As before marks: a join checked that way, `push` giving its new length.
-    Length,
-    /// As before marks and before `push` gave its length: it gives nothing.
-    Void,
+    /// As before marks: a join that checks that way.
+    Unmarked,
 }
 
 pub(crate) struct FnCx<'a, 'm> {
@@ -518,11 +516,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// Arrows of such joins that never end, and the function type they are checked as.
     pub never_hints: rustc_hash::FxHashMap<Span, TyId>,
     /// A `?:`, an array or a function body joining functions that disagree is checked as before
-    /// marks where that checks (`void_join::unmarked_way`).
+    /// marks where that checks (`void_join::unmarked_ok`).
     pub main_joins: MainJoins,
-    /// A statement or initializer holding an arrow giving `push`'s length is being checked
-    /// (`void_join::push_checked`): those inside it are not checked again on their own.
-    pub push_retry: bool,
     /// One of them is being converted: a promise of a value is one of `void`.
     pub dropping_result: bool,
     /// The member of a recursive closure group whose arrow is about to be checked: group,
@@ -637,7 +632,6 @@ impl<'a, 'm> FnCx<'a, 'm> {
             void_arrows: Default::default(),
             never_hints: Default::default(),
             main_joins: MainJoins::Off,
-            push_retry: false,
             dropping_result: false,
             pending_member: None,
             adapting: false,

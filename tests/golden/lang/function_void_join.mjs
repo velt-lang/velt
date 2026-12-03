@@ -360,7 +360,7 @@ function main()       {
   gs2[1]("z");
   const typed = [(s        )         => lines.push(s), (s        )       => {}];
   typed[0]("aa");
-  console.log(add("ab") > 0);
+  console.log(lines.push("ab") > 0);
 
   // An arrow that never ends gives `never`, not `void`: the value stays.
   const parse = verbose ? (s        ) => s.length : (s        ) => { process.exit(2); };

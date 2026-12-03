@@ -363,7 +363,7 @@ function main(): void {
   gs2[1]("z");
   const typed = [(s: string): number => lines.push(s), (s: string): void => {}];
   typed[0]("aa");
-  console.log(add("ab") > 0);
+  console.log(lines.push("ab") > 0);
 
   // An arrow that never ends gives `never`, not `void`: the value stays.
   const parse = verbose ? (s: string) => s.length : (s: string) => { process.exit(2); };
@@ -381,10 +381,10 @@ function main(): void {
   console.log(numbers);
   numbers.length = 0;
 
-  // Where both give a value, the value stays.
-  const value = verbose ? (n: number) => numbers.push(n) : (n: number) => numbers.length;
+  // Where both give a value, the value stays (`push`'s through a written result type).
+  const value = verbose ? (n: number): number => numbers.push(n) : (n: number) => numbers.length;
   console.log(value(1), value(2) + 1);
-  const values = [(n: number) => numbers.push(n), (n: number) => n * 2];
+  const values = [(n: number): number => numbers.push(n), (n: number) => n * 2];
   console.log(values[0](3), values[1](4));
   console.log(lines.join(","), numbers);
 }

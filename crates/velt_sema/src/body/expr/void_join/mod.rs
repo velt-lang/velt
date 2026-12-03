@@ -5,10 +5,9 @@
 //! another function is converted to the function type giving `void` (`Promise<void>` beside one
 //! giving `Promise<void>`).
 
-mod push;
 mod shapes;
 
-pub(crate) use push::stmt_holds_push;
+pub(crate) use shapes::is_push;
 
 use std::borrow::Cow;
 
@@ -21,8 +20,8 @@ use super::callback_wrap::Shape;
 use crate::body::{FnCx, MainJoins, Want};
 use crate::hir::{self, TyId, TyKind};
 use shapes::{
-    arms, gives_push, is_arrow, is_name, may_be_fn, may_give_nothing, may_not_complete, prop,
-    returned_values, suspends, takes_untyped,
+    arms, is_arrow, is_name, may_be_fn, may_give_nothing, may_not_complete, prop, returned_values,
+    suspends, takes_untyped,
 };
 
 impl FnCx<'_, '_> {
@@ -71,7 +70,7 @@ impl FnCx<'_, '_> {
     }
 
     /// [`Self::mark_void_siblings`] of the branches of a `?:`, unless the `?:` checks as before
-    /// marks: then the way it does ([`Self::unmarked_way`]).
+    /// marks ([`Self::unmarked_ok`]): then [`MainJoins::Unmarked`].
     pub(super) fn mark_void_branches(
         &mut self,
         cond: &ast::Expr,
@@ -80,7 +79,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Option<MainJoins> {
         match self.mark_join(&[then, els], Join::Branches(cond, then, els, span)) {
-            Joined::Unmarked(way) => Some(way),
+            Joined::Unmarked => Some(MainJoins::Unmarked),
             Joined::New | Joined::Never => None,
         }
     }
@@ -138,39 +137,20 @@ impl FnCx<'_, '_> {
             return None;
         }
         match self.mark_join(&es, Join::Array(elems, exp, span)) {
-            Joined::Unmarked(way) => Some(way),
+            Joined::Unmarked => Some(MainJoins::Unmarked),
             Joined::New | Joined::Never => None,
         }
     }
 
-    /// The first way of checking `join` as before marks that passes: with `push` giving its new
-    /// length, then (where the join holds a function giving one: `pushes`) with it giving
-    /// nothing, as before it gave the length. `None`: neither checks.
-    fn unmarked_way(&mut self, join: &Join<'_>, pushes: bool) -> Option<MainJoins> {
-        let ways: &[MainJoins] = match pushes {
-            true => &[MainJoins::Length, MainJoins::Void],
-            false => &[MainJoins::Length],
-        };
-        for &way in ways {
-            let outer = std::mem::replace(&mut self.main_joins, way);
-            let mut split = false;
-            let ok = self
-                .trial_with(|lw| {
-                    let t = lw.join_check(join);
-                    // With `push` giving its length, a join that holds one may split instead.
-                    split = pushes && way == MainJoins::Length && lw.split_join(t);
-                    t
-                })
-                .is_some();
-            self.main_joins = outer;
-            if ok && !split {
-                return Some(way);
-            }
-        }
-        None
+    /// Does `join` check as before marks ([`MainJoins::Unmarked`])?
+    fn unmarked_ok(&mut self, join: &Join<'_>) -> bool {
+        let outer = std::mem::replace(&mut self.main_joins, MainJoins::Unmarked);
+        let ok = self.trial_with(|lw| lw.join_check(join)).is_some();
+        self.main_joins = outer;
+        ok
     }
 
-    /// Checks the code that joins (`join`), for [`Self::unmarked_way`].
+    /// Checks the code that joins (`join`), for [`Self::unmarked_ok`].
     fn join_check(&mut self, join: &Join<'_>) -> TyId {
         match *join {
             Join::Branches(cond, then, els, span) => self.ternary(cond, then, els, None, span).ty,
@@ -191,22 +171,15 @@ impl FnCx<'_, '_> {
     }
 
     /// Marks `es` as [`Self::mark_void_siblings`] does, `join` saying where they are joined. A
-    /// `?:`, an array or `return`s whose functions disagree, or that hold one giving `push`'s
-    /// new length, are checked as before marks where that checks ([`Self::unmarked_way`]).
+    /// `?:`, an array or `return`s whose functions disagree are checked as before marks where
+    /// that checks ([`Self::unmarked_ok`]).
     fn mark_join(&mut self, es: &[&ast::Expr], join: Join<'_>) -> Joined {
         let mut vs = vec![];
         es.iter().for_each(|e| arms(e, &mut vs));
         if vs.len() < 2 {
             return Joined::New;
         }
-        let tried = !matches!(join, Join::Values);
-        let pushes = tried && vs.iter().any(|e| gives_push(e));
-        if pushes {
-            if let Some(way) = self.unmarked_way(&join, true) {
-                return Joined::Unmarked(way);
-            }
-        }
-        let Some(gives) = self.join_gives(&vs, pushes) else {
+        let Some(gives) = self.join_gives(&vs) else {
             self.mark_inner(&vs);
             return Joined::New;
         };
@@ -217,10 +190,8 @@ impl FnCx<'_, '_> {
             nothing(&gives, Gives::PromiseOfNothing),
         );
         let marks = plain != promised;
-        if marks && tried && !pushes {
-            if let Some(way) = self.unmarked_way(&join, false) {
-                return Joined::Unmarked(way);
-            }
+        if marks && !matches!(join, Join::Values) && self.unmarked_ok(&join) {
+            return Joined::Unmarked;
         }
         self.mark_inner(&vs);
         self.never_ends_first(&gives, marks);
@@ -281,13 +252,8 @@ impl FnCx<'_, '_> {
     }
 
     /// What the functions `vs` joins give, where that is known (`None`: one is no function, or
-    /// fewer than two may be). With `pushes`, an arrow giving `push`'s new length gives nothing,
-    /// as before it gave the length: the join didn't check otherwise.
-    fn join_gives<'e>(
-        &mut self,
-        vs: &[&'e ast::Expr],
-        pushes: bool,
-    ) -> Option<Vec<(&'e ast::Expr, Gives)>> {
+    /// fewer than two may be).
+    fn join_gives<'e>(&mut self, vs: &[&'e ast::Expr]) -> Option<Vec<(&'e ast::Expr, Gives)>> {
         // Arrows are told by their bodies where those say enough, named functions and arrows with
         // a written result by their types; what another expression gives is told only where
         // something gives nothing.
@@ -302,18 +268,7 @@ impl FnCx<'_, '_> {
         let mut gives = vec![];
         let mut untyped = vec![];
         for e in arrows.into_iter().chain(named) {
-            let pushed = match &e.kind {
-                ast::ExprKind::Arrow {
-                    is_async,
-                    ret: None,
-                    ..
-                } if pushes && gives_push(e) => Some(match is_async {
-                    true => Gives::PromiseOfNothing,
-                    false => Gives::Nothing,
-                }),
-                _ => None,
-            };
-            match pushed.or_else(|| self.gives(e, None)) {
+            match self.gives(e, None) {
                 Some(Gives::Other) => return None,
                 Some(g) => gives.push((e, g)),
                 None if takes_untyped(e) => untyped.push(e),
@@ -664,7 +619,7 @@ impl FnCx<'_, '_> {
     }
 
     /// The statements of the function body `b`, the values it returns joined where its result is
-    /// inferred: as before marks where that checks ([`Self::unmarked_way`]), else marked.
+    /// inferred: as before marks where that checks ([`Self::unmarked_ok`]), else marked.
     pub(crate) fn fn_body_stmts(&mut self, b: &ast::Block, out: &mut Vec<hir::Stmt>) {
         if self.f.ret.is_some() {
             return self.stmts_into(&b.stmts, out);
@@ -678,10 +633,10 @@ impl FnCx<'_, '_> {
         returned_values(b, &mut values);
         let joined = self.mark_join(&values, Join::Returns(b));
         self.f.returns_kept = !matches!(joined, Joined::New);
-        let Joined::Unmarked(way) = joined else {
+        let Joined::Unmarked = joined else {
             return self.stmts_into(&b.stmts, out);
         };
-        let outer = std::mem::replace(&mut self.main_joins, way);
+        let outer = std::mem::replace(&mut self.main_joins, MainJoins::Unmarked);
         self.stmts_into(&b.stmts, out);
         self.main_joins = outer;
     }
@@ -780,8 +735,8 @@ enum Joined {
     New,
     /// One never ends: the others keep their types.
     Never,
-    /// Checked as before marks, the way given.
-    Unmarked(MainJoins),
+    /// Checked as before marks.
+    Unmarked,
 }
 
 impl Joined {

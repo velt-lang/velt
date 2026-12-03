@@ -66,7 +66,8 @@ function main() {
   console.log(keep && root.children.push({ name: "d", children: [] }));
   const grid             = [[], [1]];
   console.log(grid[1].push(2), grid.push([3]), grid[grid.push([]) - 1].push(9), grid);
-  console.log(grow([1, 2], 3), grow(["a"], "b"), grow                 (["a"], 2), inferred(b, "q") + 1);
+  inferred(b, "q");
+  console.log(grow([1, 2], 3), grow(["a"], "b"), grow                 (["a"], 2), b.length + 1);
 
   // A receiver that is a call's result, evaluated once.
   console.log(make().push(3), make().push(3, 4, 5), made);

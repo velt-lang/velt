@@ -86,12 +86,10 @@ impl FnCx<'_, '_> {
         self.mk(H::Block(block), ty, span)
     }
 
-    /// Is the new length the `push` call at `span` gives dropped: an expression statement, where
-    /// `void` is expected (`exp`), or in a join checked as before `push` gave it?
+    /// Is the new length the `push` call at `span` gives dropped: an expression statement, or
+    /// where `void` is expected (`exp`: a function's inferred result too, `is_push`)?
     pub(super) fn push_dropped(&self, exp: Option<TyId>, span: Span) -> bool {
-        self.discard_at == Some(span)
-            || exp == Some(self.cx.ty.unit)
-            || self.main_joins == crate::body::MainJoins::Void
+        self.discard_at == Some(span) || exp == Some(self.cx.ty.unit)
     }
 
     /// A plain item, converted to the element type; bound to a temporary unless it is a

@@ -200,8 +200,101 @@ function sideBySide() {
   console.log(log.join(","));
 }
 
+// Functions giving `push`'s value without being a `push` arrow where they join: a named function,
+// a method, a constant and an arrow calling one. An inferred result never comes from `push`, so
+// each gives nothing and joins as before; both orders, in arrays, nested arrays, objects, `?:`
+// and `return`.
+function pushS(s        ) {
+  return log.push(s);
+}
+
+const pushP = (s        ) => log.push(s);
+
+class KA {
+  add(s        ) {
+    return log.push(s);
+  }
+}
+
+const ka = new KA();
+
+function selP(c         ) {
+  if (c) {
+    return pushP;
+  }
+  return (s        ) => s + "r";
+}
+
+function selPR(c         ) {
+  if (c) {
+    return (s        ) => s + "r";
+  }
+  return pushP;
+}
+
+const heldTop = [[pushP], [growS]];
+heldTop[0][0]("top0");
+heldTop[1][0]("top1");
+const heldTopS = [pushS, growS];
+heldTopS[0]("top2");
+
+function held(ok         ) {
+  const a = [pushP, growS];
+  a[0]("a");
+  a[1]("a");
+  const ar = [growS, pushP];
+  ar[1]("ar");
+  const b = [[pushS], [growS]];
+  b[0][0]("b");
+  b[1][0]("b");
+  const c = [{ f: ka.add }, { f: (s        ) => s + "c" }];
+  c[0].f("c");
+  c[1].f("c");
+  const cr = [{ f: (s        ) => s + "c" }, { f: ka.add }];
+  cr[1].f("cr");
+  const d = [(s        ) => pushP(s), (s        )         => s + "d"];
+  d[0]("d");
+  d[1]("d");
+  const dr = [(s        )         => s + "d", (s        ) => pushP(s)];
+  dr[1]("dr");
+  const e = !ok ? pushP : (s        ) => s + "e";
+  e("e");
+  const er = ok ? (s        ) => s + "e" : pushP;
+  er("er");
+  const e2 = ok ? pushP : (s        ) => s + "e";
+  e2("e2");
+  selP(ok)("f");
+  selP(!ok)("f2");
+  selPR(ok)("fr");
+  selPR(!ok)("fr2");
+  console.log(log.join(","));
+}
+
+// Where its value is used in place, `push` gives the new length: an initializer, an operand, an
+// argument, a condition, `&&`, a written result type, a function type from context.
+function counted(s        )         {
+  return log.push(s);
+}
+
+function inPlace(ok         ) {
+  log.length = 0;
+  const n = log.push("i1");
+  const t = log.push("i2") + 0.5;
+  const str = String(log.push("i3"));
+  let cond = "no";
+  if (log.push("i4") > 3) {
+    cond = "yes";
+  }
+  const both = ok && log.push("i5");
+  const typed                        = (s) => log.push(s);
+  console.log(n, t, str, cond, both, counted("i6"), typed("i7") * 2, log.join(","));
+  log.length = 0;
+}
+
 async function main() {
   const ok = process.argv.length < 99;
+  held(ok);
+  inPlace(ok);
   const k = new K();
   const r3 = await sel3(!ok, !ok)("c");
   const r3r = await sel3r(!ok, !ok)("c");
