@@ -16,6 +16,8 @@ fn finder(dir: &Path) -> Finder {
         cpu: None,
         linking: true,
         seen: Mutex::default(),
+        jit: None,
+        debug_runtime: false,
     }
 }
 
@@ -170,4 +172,68 @@ fn a_debug_build_for_arm64_linux_has_a_finder_where_x86_64_linux_has() {
     if !x86 {
         eprintln!("note: no finder for x86-64 Linux here; the comparison says little");
     }
+}
+
+/// Store a stand-in object of the module of `hook` in `finder`'s cache, its manifest listing
+/// `statics`.
+fn store_stand_in(finder: &Finder, dir: &Path, hook: usize, statics: Vec<String>) {
+    let key = finder.lookup_key(HOOKS[hook].module_entry);
+    let object_key = object_key(&key, &[]);
+    let built = dir.join("built.o");
+    std::fs::write(&built, b"object bytes").unwrap();
+    assert!(finder.cache.unwrap().put_file(KIND, &object_key, &built));
+    let manifest = Manifest {
+        object: object_key.hex(),
+        entries: vec![],
+        files: vec![],
+        tls: vec![],
+        statics,
+    };
+    write_atomically(&finder.manifest_path(&key), &manifest.render()).unwrap();
+}
+
+/// `velt dev`'s finder (`prebuilt_jit.rs`): a library the cache lacks is a miss for this check
+/// (it is linked in the background), one that can't be linked (here, not an object at all) says
+/// why, and a module that imports a process static of the program is in none. Each module is
+/// compiled in: never an error.
+#[test]
+fn a_jit_finder_misses_what_its_library_cannot_hold() {
+    let hook = prebuilt::of_symbol("velt_hook_prebuilt_probe_text").unwrap();
+    let jit = |dir: &Path| Finder {
+        target: velt_link::host_triple(),
+        linking: false,
+        jit: Some(jit::Library::new(false)),
+        ..finder(dir)
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let unlinkable = jit(tmp.path());
+    store_stand_in(&unlinkable, tmp.path(), hook, vec![]);
+    let (found, key) = unlinkable.qualifying().unwrap();
+    assert_eq!(found.len(), 1);
+    let objects: Vec<PathBuf> = found.iter().map(|(_, f)| f.object.clone()).collect();
+    let cache = unlinkable.cache.unwrap();
+    let why = jit::link(&unlinkable.target, cache, &key, &objects).unwrap_err();
+    // Windows links no library (velt_link `hook_library.rs`), and starts no link.
+    let (link, library) = match cfg!(windows) {
+        true => ("exports no runtime symbols", "Windows has no library"),
+        false => ("linker", "being linked"),
+    };
+    assert!(why.contains(link), "{why}");
+    let why = unlinkable.library().err().unwrap_or_default();
+    assert!(why.contains(library), "{why}");
+    let windows = Finder {
+        target: "x86_64-pc-windows-msvc".into(),
+        ..jit(tmp.path())
+    };
+    let why = windows.library().err().unwrap_or_default();
+    assert!(why.contains("Windows has no library"), "{why}");
+    assert!(!unlinkable.linked(hook));
+    let tmp = tempfile::tempdir().unwrap();
+    let shared = jit(tmp.path());
+    let epoch = "velt_process_str_epoch".to_string();
+    store_stand_in(&shared, tmp.path(), hook, vec![epoch]);
+    assert!(shared.cached(HOOKS[hook].module_entry).is_some());
+    let why = shared.qualifying().err().unwrap_or_default();
+    assert!(why.contains("none of their objects"), "{why}");
+    assert!(!shared.linked(hook));
 }

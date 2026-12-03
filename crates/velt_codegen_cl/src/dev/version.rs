@@ -75,6 +75,8 @@ pub(crate) fn compile(
     builder.symbol_lookup_fn(Box::new(crate::c_symbols::lookup));
     #[cfg(windows)]
     builder.symbol_lookup_fn(Box::new(crate::win_symbols::lookup));
+    // std's prebuilt hook modules, where a library of them is loaded (tried first).
+    builder.symbol_lookup_fn(Box::new(crate::hook_libraries::lookup));
     let known = |s: &str| runtime.iter().chain(imports).any(|(n, _)| n == s);
     if let Some(e) = crate::c_libraries::missing_c_functions(program, &known) {
         return Err(e);

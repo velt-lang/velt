@@ -1,0 +1,90 @@
+// check: also with VELT_THREADS=4
+// A function cancelled (a caught panic drops its state) inside a later element's `await` of an
+// inline `Promise.all`, or inside a `finally` after that element threw: what the children hold is
+// dropped once (#4224).
+import { catchPanic } from "velt/task";
+
+function boom(n: number): number {
+  const a: number[] = [];
+  return a[3 + n];
+}
+
+async function text(n: number, turns: number): Promise<string> {
+  const s = "a string long enough for the heap " + n;
+  for (let i = 0; i < turns; i++) {
+    await yieldNow();
+  }
+  if (n > 100) {
+    throw new Error("text " + n);
+  }
+  return s + "!";
+}
+
+async function bad(n: number): Promise<number> {
+  await yieldNow();
+  if (n > 0) {
+    throw new Error("bad " + n);
+  }
+  return n;
+}
+
+async function panics(turns: number): Promise<string> {
+  for (let i = 0; i < turns; i++) {
+    await yieldNow();
+  }
+  return "" + boom(0);
+}
+
+async function waiting(n: number): Promise<string> {
+  const held = "held by the waiting one, long enough " + n;
+  const r = await Promise.all([text(1, 1), text(2, 50), text((await text(3, 50)).length, 1)]);
+  return held + r.join("|");
+}
+
+async function inFinally(n: number): Promise<string> {
+  const held = "held through the finally, long enough " + n;
+  try {
+    const r = await Promise.all([text(4, 1), text(5, 50), text(await bad(6), 1)]);
+    return r.join("|");
+  } finally {
+    console.log("finally", (await text(7, 50)).length + held.length);
+  }
+}
+
+async function caught(n: number): Promise<string> {
+  const held = "held through the catch, long enough " + n;
+  try {
+    const r = await Promise.all([text(8, 1), text(9, 50), text(await bad(10), 1)]);
+    return r.join("|");
+  } catch (e) {
+    const again = await Promise.all([text(11, 1), text(await text(12, 50).then((s) => s.length), 1)]);
+    return held + again.join("|");
+  }
+}
+
+async function run(k: number): Promise<string> {
+  if (k === 1) {
+    return (await Promise.all([waiting(k), panics(5)])).join("|");
+  }
+  if (k === 2) {
+    return (await Promise.all([inFinally(k), panics(8)])).join("|");
+  }
+  if (k === 3) {
+    return (await Promise.all([caught(k), panics(8)])).join("|");
+  }
+  return (await Promise.all([text(13, 3), text(await text(14, 2).then((s) => s.length + boom(0)), 1)])).join("|");
+}
+
+async function main() {
+  for (let k = 1; k <= 4; k++) {
+    try {
+      console.log(await catchPanic(() => run(k)));
+    } catch (e) {
+      console.log("panic", k);
+    }
+  }
+  for (let i = 0; i < 60; i++) {
+    await yieldNow();
+  }
+  console.log("end");
+}
