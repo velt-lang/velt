@@ -71,8 +71,13 @@ impl FnSites {
     }
 
     /// The variables could not express what this check found: check again with their solved
-    /// sets written in (`throws::vars`).
+    /// sets written in (`throws::vars`). A check without the program's own variables has only
+    /// std/proxy's trap variables (`new`), which a check with `no_vars` keeps: the next one has
+    /// none, or it would be this check again, with the same sets, until the last round (#3041).
     pub(in crate::throws) fn fallback(&mut self) {
+        if !self.user_vars {
+            self.found.exact = true;
+        }
         self.found.no_vars = true;
         self.grew = true;
         let quiet = std::mem::take(&mut self.quiet);
@@ -110,5 +115,46 @@ impl FnSites {
     /// Will the program be checked again (the passes after throws inference can be skipped)?
     pub fn again(&self) -> bool {
         self.grew && !self.last
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use velt_common::FileId;
+
+    /// Seeds of a program that met one std/proxy trap site.
+    fn with_trap() -> FnTypeSeeds {
+        let mut s = FnTypeSeeds::default();
+        s.proxy_sites.insert(Span::new(FileId(0), 10, 20));
+        s
+    }
+
+    /// A check falling back from the program's own variables keeps the trap variables, as
+    /// before: only the program's are written in.
+    #[test]
+    fn fallback_from_program_vars_keeps_trap_vars() {
+        let mut sites = FnSites::new(with_trap(), false);
+        assert!(sites.user_vars);
+        sites.fallback();
+        let next = FnSites::new(sites.grown().expect("checked again"), false);
+        assert!(!next.user_vars);
+        assert!(next.use_vars, "the trap variables stay");
+    }
+
+    /// A check with only trap variables (the program's written in) that falls back again is
+    /// checked once more without any variable: not with its own sets, round after round, until
+    /// the limit (#3041, sigx's hydration-core).
+    #[test]
+    fn fallback_with_only_trap_vars_drops_them() {
+        let mut sites = FnSites::new(with_trap(), false);
+        sites.fallback();
+        let mut second = FnSites::new(sites.grown().expect("checked again"), false);
+        second.fallback();
+        let seeds = second.grown().expect("checked again");
+        assert_ne!(seeds, second.seeds, "the next check differs from this one");
+        let third = FnSites::new(seeds, false);
+        assert!(!third.use_vars, "no variables left");
+        // And it doesn't fall back: a check without variables never calls `fallback`.
     }
 }
