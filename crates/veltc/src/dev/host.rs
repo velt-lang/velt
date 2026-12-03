@@ -74,7 +74,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
                     .then(|| super::edits::Snapshot::of_build(&sess, &opts.input));
                 let kept = kept.take();
                 if let (true, Some(k)) = (args.build.verbose, &kept) {
-                    eprintln!("velt dev: {}", super::swap::kept_report(k));
+                    crate::style::line(format_args!("velt dev: {}", super::swap::kept_report(k)));
                 }
                 let interfaces = sess.interfaces.take();
                 let kept_own = kept.as_ref().and(own.clone());

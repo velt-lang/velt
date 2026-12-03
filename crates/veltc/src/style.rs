@@ -85,23 +85,42 @@ pub fn paint(stream: Stream, style: Style, text: &str) -> String {
     }
 }
 
-/// Print `error: <msg>` to stderr.
-pub fn error(msg: &str) {
-    eprintln!("{} {msg}", paint(Stream::Stderr, Style::Error, "error:"));
+/// Print `line` and its newline to stderr in one write. `eprintln!` writes each piece of its
+/// format separately, so another process writing to the same pipe can cut its line; a line
+/// written at once, shorter than `PIPE_BUF` (at least 512 bytes on POSIX), never is. `velt dev`'s
+/// supervisor, its host and a hook library's link share one standard error (#4387). A standard
+/// error that is gone loses the line, as nothing could show it.
+pub fn line(line: std::fmt::Arguments) {
+    use std::io::Write;
+    let mut text = line.to_string();
+    text.push('\n');
+    let _ = std::io::stderr().lock().write_all(text.as_bytes());
 }
 
-/// Print `warning: <msg>` to stderr.
+/// Print `error: <msg>` to stderr, in one write ([`line`]).
+pub fn error(msg: &str) {
+    line(format_args!(
+        "{} {msg}",
+        paint(Stream::Stderr, Style::Error, "error:")
+    ));
+}
+
+/// Print `warning: <msg>` to stderr, in one write ([`line`]).
 pub fn warning(msg: &str) {
-    eprintln!(
+    line(format_args!(
         "{} {msg}",
         paint(Stream::Stderr, Style::Warning, "warning:")
-    );
+    ));
 }
 
-/// Print a cargo-style status line to stderr: the verb right-aligned in 12 columns, then `msg`.
+/// Print a cargo-style status line to stderr, in one write ([`line`]): the verb right-aligned in
+/// 12 columns, then `msg`.
 pub fn status(verb: &str, msg: &str) {
     let verb = format!("{verb:>12}");
-    eprintln!("{} {msg}", paint(Stream::Stderr, Style::Good, &verb));
+    line(format_args!(
+        "{} {msg}",
+        paint(Stream::Stderr, Style::Good, &verb)
+    ));
 }
 
 #[cfg(windows)]
