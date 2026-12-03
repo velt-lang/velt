@@ -327,16 +327,24 @@ impl FnLower<'_, '_> {
             TyKind::Array(_) | TyKind::Tuple(_) | TyKind::Shared(_) => Entries::Unlisted,
             TyKind::Adt(d, _) if self.reflect_typed_array(d) => self.reflect_typed_entries(ty, d),
             TyKind::Adt(d, _) if matches!(self.cx.hir.def(d), hir::Def::Adt(_)) => {
+                // A std class JSON writes as `{}` lists no entries, a subclass of one its own
+                // fields only, as Node lists their own keys.
+                let first = match self.reflect_empty_base(d) {
+                    Some(b) => self.cx.adt_def(b).fields.len(),
+                    _ if self.cx.adt_def(d).opaque => return Entries::Unlisted,
+                    _ => 0,
+                };
                 let a = self.cx.adt_def(d);
-                if a.opaque {
-                    return Entries::Unlisted;
-                }
                 let names: Vec<String> = a.fields.iter().map(|f| f.name.clone()).collect();
                 let order = velt_sema::property_order::js_key_order(
-                    &names.iter().map(|n| n.as_str()).collect::<Vec<_>>(),
+                    &names[first..]
+                        .iter()
+                        .map(|n| n.as_str())
+                        .collect::<Vec<_>>(),
                 );
                 let mut out = vec![];
-                for i in order {
+                for k in order {
+                    let i = first + k;
                     let name = &names[i];
                     if velt_sema::property_order::is_hidden_key(name) {
                         continue;

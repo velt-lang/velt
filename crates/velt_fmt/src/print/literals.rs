@@ -207,7 +207,7 @@ impl<'a> Printer<'a> {
             // A numeric name (`7`, `0x10`) as written.
             raw.to_string()
         } else {
-            key.name.clone()
+            super::call::symbol_key_text(self.src, key)
         };
         text(printed)
     }

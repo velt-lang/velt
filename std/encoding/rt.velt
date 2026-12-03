@@ -2,8 +2,6 @@
 // (`velt/simd`, std/simd/*.velt, is the API; declared again here so that this module does not
 // load it). `load` and `store` do not check their range.
 
-export declare function velt_rt_str_byte_slice(s: string, start: u64, end: u64, units: u64): string;
-
 /**
  * The SIMD operations hex uses (`velt/simd`, std/simd/*.velt, is the API; declared again here
  * so that this module does not load it). `load` and `store` do not check their range.
