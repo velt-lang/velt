@@ -160,6 +160,10 @@ pub(crate) struct Frame {
     /// `const f = (…) => …`: the closure each such local holds, whose parameter defaults a
     /// call `f(…)` fills in.
     pub closure_consts: rustc_hash::FxHashMap<LocalId, DefId>,
+    /// The hidden local of a wrapper (`adapt_fn`, `callback::wrap`) holding a named function, with
+    /// its type arguments: a call through it throws what a call of that function does, not what
+    /// any function of its type may (`ThrowSrc::Indirect`, #3041).
+    pub fn_consts: rustc_hash::FxHashMap<LocalId, (DefId, Vec<crate::hir::TyId>)>,
     /// `const g: G = id`: the named generic function each such local holds, instantiated where
     /// the local is used as a function of fixed types (`expr::generic_conversions`).
     pub named_fns: rustc_hash::FxHashMap<LocalId, DefId>,
@@ -348,6 +352,7 @@ impl Frame {
             held_iters: Default::default(),
             loop_only_iters: Default::default(),
             closure_consts: Default::default(),
+            fn_consts: Default::default(),
             named_fns: Default::default(),
             callable_writes: None,
             assign_targets: vec![],
