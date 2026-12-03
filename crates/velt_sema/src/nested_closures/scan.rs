@@ -6,6 +6,30 @@ use rustc_hash::FxHashSet;
 use velt_common::Span;
 use velt_syntax::ast::{self, ExprKind as E, ItemKind as I, StmtKind as S};
 
+/// The methods of arrays, typed arrays, iterators, maps, sets and strings that call a function
+/// argument and let it go, so its identity can't be seen afterwards: a nested function only
+/// passed to these stays one function, called directly (#1582). By name, as the conversion runs
+/// before types are known: a program's own method of one of these names that keeps its argument
+/// sees one value across calls (#4367).
+const DROPS: &[&str] = &[
+    "every",
+    "filter",
+    "find",
+    "findIndex",
+    "findLast",
+    "findLastIndex",
+    "flatMap",
+    "forEach",
+    "map",
+    "reduce",
+    "reduceRight",
+    "replace",
+    "replaceAll",
+    "some",
+    "sort",
+    "toSorted",
+];
+
 /// What a piece of code refers to and binds, at any depth.
 #[derive(Default)]
 pub(crate) struct Scan {
@@ -17,14 +41,15 @@ pub(crate) struct Scan {
     /// Names of the classes declared.
     pub classes: FxHashSet<String>,
     /// Names of `values` read as a function value where its identity can be seen (`return f`,
-    /// `[f]`, `x = f`, `f === g`): in JS each evaluation of a declaration is an object of its own
-    /// (#1582). Not when it is only called or passed to a call (`xs.map(f)`).
+    /// `[f]`, `x = f`, `f === g`, `set.add(f)`, `new C(f)`): in JS each evaluation of a
+    /// declaration is an object of its own (#1582, #4367). Not when it is only called, or passed
+    /// to a method that calls it and lets it go ([`DROPS`]: `xs.map(f)`).
     pub held: FxHashSet<String>,
     /// Find `held` (only the conversion asks: [`held_in`]).
     track_held: bool,
     /// The spans of identifiers read as the object of a member.
     member_roots: FxHashSet<Span>,
-    /// The spans of identifiers called or passed to a call (`f(…)`, `g(f)`, `new C(f)`).
+    /// The spans of identifiers called or passed to a [`DROPS`] method (`f(…)`, `xs.map(f)`).
     not_held: FxHashSet<Span>,
     /// Names bound by variables and parameters (not nested function names).
     pub binds: FxHashSet<String>,
@@ -217,16 +242,14 @@ impl Scan {
                 self.member_roots.insert(object.span);
             }
             E::Call { callee, args, .. } if self.track_held => {
+                let drops = matches!(&callee.kind, E::Member { prop, .. } if DROPS.contains(&prop.name.as_str()));
+                let args = args.iter().filter(|_| drops);
                 let idents = std::iter::once(&**callee).chain(args);
                 let idents = idents.filter(|a| matches!(a.kind, E::Ident(_)));
                 self.not_held.extend(idents.map(|a| a.span));
             }
             // `new v()` of a variable (an `any` or a class value) reads it (`ctor_any.rs`).
-            E::New { class, args } => {
-                if self.track_held {
-                    let idents = args.iter().filter(|a| matches!(a.kind, E::Ident(_)));
-                    self.not_held.extend(idents.map(|a| a.span));
-                }
+            E::New { class, .. } => {
                 if let ast::TypeExprKind::Named { path, .. } = &class.kind {
                     if let Some(root) = path.first() {
                         self.refs.insert(root.name.clone());

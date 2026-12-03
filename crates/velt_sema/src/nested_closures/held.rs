@@ -1,0 +1,85 @@
+//! Declarations a block holds as values (`return inner`, `[a, b]`, `set.add(h)`): in JS each
+//! evaluation of a declaration is a new function object, so one held where the program can see
+//! its identity becomes a closure constant, which is one value per evaluation (#1582, #4367).
+//! The nested functions using it become closure constants too, as they capture it; functions
+//! calling each other then form a recursive closure group.
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use velt_syntax::ast;
+
+use super::graph::sccs;
+use super::{group_misfit, Cand};
+
+/// Mark in `conv` the candidates to convert: those already marked, the held ones (`held`), and
+/// the ones using a marked one. A held one stays a declaration when converting it would make a
+/// recursive group that doesn't fit (`group_misfit`), would convert a decorated one, or one
+/// that a nested function staying a declaration (a generic one, an overloaded one, one using
+/// `this`) uses (`pinned`: the names those use), as it couldn't see a closure constant: those
+/// are reported as not supported where they capture a local, and a held declaration that
+/// captures nothing compiles as before.
+pub(super) fn mark(
+    stmts: &[ast::Stmt],
+    cands: &[Cand],
+    held: &FxHashSet<String>,
+    pinned: &FxHashSet<String>,
+    conv: &mut Vec<bool>,
+) {
+    spread(cands, conv);
+    for (i, c) in cands.iter().enumerate() {
+        if conv[i] || !held.contains(&c.name.name) {
+            continue;
+        }
+        let mut trial = conv.clone();
+        trial[i] = true;
+        spread(cands, &mut trial);
+        let used_by_kept =
+            (0..cands.len()).any(|a| trial[a] && !conv[a] && pinned.contains(&cands[a].name.name));
+        if !used_by_kept && fits(stmts, cands, conv, &trial) {
+            *conv = trial;
+        }
+    }
+}
+
+/// Mark the candidates using a marked one, until none is left.
+fn spread(cands: &[Cand], conv: &mut [bool]) {
+    loop {
+        let names: FxHashSet<&str> = (cands.iter().zip(&*conv))
+            .filter(|(_, &v)| v)
+            .map(|(c, _)| c.name.name.as_str())
+            .collect();
+        let mut changed = false;
+        for (i, c) in cands.iter().enumerate() {
+            if !conv[i] && c.free.iter().any(|n| names.contains(n.as_str())) {
+                conv[i] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            return;
+        }
+    }
+}
+
+/// Do the candidates `trial` adds to `before` convert without a new error: none decorated, and
+/// every recursive group holding one of them fits.
+fn fits(stmts: &[ast::Stmt], cands: &[Cand], before: &[bool], trial: &[bool]) -> bool {
+    let added = |a: usize| trial[a] && !before[a];
+    if (0..cands.len()).any(|a| added(a) && cands[a].decorated.is_some()) {
+        return false;
+    }
+    let idx: Vec<usize> = (0..cands.len()).filter(|&a| trial[a]).collect();
+    let edges: FxHashMap<usize, Vec<usize>> = (idx.iter())
+        .map(|&a| {
+            let uses = (idx.iter().copied())
+                .filter(|&b| cands[a].free.contains(&cands[b].name.name))
+                .collect();
+            (a, uses)
+        })
+        .collect();
+    sccs(&idx, &edges).iter().all(|g| {
+        let cyclic = g.len() > 1 || edges[&g[0]].contains(&g[0]);
+        !cyclic
+            || !g.iter().any(|&a| added(a))
+            || g.iter().all(|&a| group_misfit(stmts, &cands[a]).is_none())
+    })
+}
