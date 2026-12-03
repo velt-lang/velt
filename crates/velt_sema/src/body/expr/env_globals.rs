@@ -262,6 +262,11 @@ impl FnCx<'_, '_> {
 
     /// `throw new ReferenceError("<name> is not defined")`, as Node reads an undeclared name.
     pub(crate) fn not_defined(&mut self, name: &str, span: Span) -> hir::Expr {
+        self.throw_reference_error(format!("{name} is not defined"), span)
+    }
+
+    /// `throw new ReferenceError(msg)`.
+    pub(crate) fn throw_reference_error(&mut self, msg: String, span: Span) -> hir::Expr {
         let error = synth(
             ast::ExprKind::New {
                 class: ast::TypeExpr {
@@ -275,7 +280,7 @@ impl FnCx<'_, '_> {
                     span,
                 },
                 args: vec![synth(
-                    ast::ExprKind::Lit(ast::Lit::Str(format!("{name} is not defined"))),
+                    ast::ExprKind::Lit(ast::Lit::Str(msg)),
                     span,
                 )],
             },

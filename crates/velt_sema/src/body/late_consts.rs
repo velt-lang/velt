@@ -8,9 +8,9 @@
 //! initializer has run. A closure that keeps the capture assigns it after the capture, so the
 //! variable lives in a shared cell (`crate::ownership::cells`), which the closure reads when it
 //! runs, as in JavaScript. A hidden flag (`<ready x>`, also captured) is set after the
-//! assignment; a closure reading the constant checks it and panics with JavaScript's message
-//! (`ReferenceError: Cannot access 'x' before initialization`) while the initializer is still
-//! running (the temporal dead zone): a value read right before it, a use in place at the start
+//! assignment; a closure reading the constant checks it and throws JavaScript's `ReferenceError`
+//! (`Cannot access 'x' before initialization`, which a `catch` takes) while the initializer is
+//! still running (the temporal dead zone): a value read right before it, a use in place at the start
 //! of its statement (of an expression-bodied arrow's body). Closures created inside such a
 //! closure capture the cells by value too (`FnCx::capture_modes`, `crate::moves`), so they all
 //! share them. Closures created once the constant is assigned capture its value as usual.
@@ -37,8 +37,8 @@ pub(crate) struct LateFrame {
     /// frame's capture of the flag.
     pub caps: FxHashMap<LocalId, Option<LocalId>>,
     /// The flags the statement being checked reads a late `const` through (checked before it),
-    /// with the constant's name.
-    pub checks: Vec<(LocalId, String)>,
+    /// with the `throw` of the `ReferenceError` for the constant.
+    pub checks: Vec<(LocalId, hir::Expr)>,
     /// The constants declared before their declaration (`forward_consts`), with their flags,
     /// by name span.
     pub forward: FxHashMap<Span, (LocalId, Option<LocalId>)>,
@@ -251,7 +251,7 @@ impl FnCx<'_, '_> {
     ) {
         if let Some(&flag) = self.f.late.caps.get(&inner) {
             if let Some(flag) = flag {
-                self.late_check(flag, name);
+                self.late_check(flag, name, span);
             }
             return;
         }
@@ -292,7 +292,7 @@ impl FnCx<'_, '_> {
         self.cx.late_consts.extend(spans);
         self.f.late.caps.insert(inner, flag);
         if let Some(flag) = flag {
-            self.late_check(flag, name);
+            self.late_check(flag, name, span);
         }
     }
 
@@ -315,23 +315,27 @@ impl FnCx<'_, '_> {
         self.mk(H::Block(block), ty, span)
     }
 
-    fn late_check(&mut self, flag: LocalId, name: &str) {
+    /// A check of `flag` for the statement being checked, which reads late `const` `name` at
+    /// `span`. The `throw` is checked here, in the frame and `try` the read is in, so the
+    /// function throws the `ReferenceError` and a `catch` around the read takes it.
+    fn late_check(&mut self, flag: LocalId, name: &str, span: Span) {
         if !self.f.late.checks.iter().any(|(f, _)| *f == flag) {
-            self.f.late.checks.push((flag, name.to_string()));
+            let msg = format!("Cannot access '{name}' before initialization");
+            let throw = self.throw_reference_error(msg, span);
+            self.f.late.checks.push((flag, throw));
         }
     }
 
     /// The checks of `checks` as statements (module docs).
     pub(crate) fn late_check_stmts(
         &self,
-        checks: Vec<(LocalId, String)>,
+        checks: Vec<(LocalId, hir::Expr)>,
         span: Span,
     ) -> Vec<hir::Stmt> {
         let bool_ = self.cx.ty.bool_;
-        let never = self.cx.ty.never;
         checks
             .into_iter()
-            .map(|(flag, name)| {
+            .map(|(flag, throw)| {
                 let r = self.mk(H::Local(flag, UseMode::Copy), bool_, span);
                 let cond = self.mk(
                     H::Unary {
@@ -341,12 +345,9 @@ impl FnCx<'_, '_> {
                     bool_,
                     span,
                 );
-                let msg = format!("ReferenceError: Cannot access '{name}' before initialization");
-                let msg = self.str_lit(&msg, span);
-                let panic = self.intrinsic(hir::Intrinsic::Panic, vec![msg], never, span);
                 let then = hir::Block {
                     stmts: vec![hir::Stmt {
-                        kind: S::Expr(panic),
+                        kind: S::Expr(throw),
                         span,
                     }],
                     value: None,

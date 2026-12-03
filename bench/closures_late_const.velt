@@ -1,0 +1,30 @@
+// Closures that read a `const` before its declaration could have run (a ready flag checked at each
+// read, `late_consts`): an effect that reads itself, and a closure written before the function it
+// calls. Each call checks the flag; a read too early throws a `ReferenceError` (#4408).
+
+interface Effect {
+  runs: number;
+  run(): number;
+}
+
+function main(): void {
+  let total = 0;
+  const effect: Effect = {
+    runs: 0,
+    run(): number {
+      effect.runs += 1;
+      return effect.runs;
+    },
+  };
+  const step = (n: number): number => twice(n) + 1;
+  // A call between the two: `step` could run before `twice` is declared, so it checks the flag.
+  console.log("start");
+  const twice = (n: number): number => n * 2;
+  for (let i = 0; i < 20000000; i++) {
+    total += effect.run() & 7;
+    total += step(i & 15);
+  }
+  console.log(total);
+}
+
+main();
