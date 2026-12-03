@@ -57,20 +57,49 @@ import {
 } from "velt/lang/string/value_bits";
 
 /**
- * `s += t`. The piece's form is read once here (rt_abi.md "Strings"): inline, its length and
- * units in its tag and its text in its own bytes; static or heap (a slice too), its address,
- * length and units in `w0` and `w1`. Only a piece that is not ASCII has its lone surrogates read.
+ * `s += t`. The common case, a piece without lone surrogates going into the unique heap buffer of
+ * `s` with room, is written here with nothing called, so the hook needs no frame of its own; the
+ * rest is `appendAny`. The piece's form is read once (rt_abi.md "Strings"): inline, its length
+ * and units in its tag and its text in its own bytes; static or heap (a slice too), its address,
+ * length and units in `w0` and `w1`.
  */
 export function append(s: Mut<string>, t: string): void {
-  const w2 = strWord2(t);
-  const inl = (w2 & INLINE) != 0;
-  const w1 = strWord1(t);
-  const n = inl ? ((w2 >> 56) & 0x1f) as usize : (w1 & 0xffffffff) as usize;
+  const tw2 = strWord2(t);
+  const tw1 = strWord1(t);
+  const inl = (tw2 & INLINE) != 0;
+  const n = inl ? ((tw2 >> 56) & 0x1f) as usize : (tw1 & 0xffffffff) as usize;
+  const units =
+    inl ? ((tw2 & INLINE_WIDE) == 0 ? n : ((tw2 >> 48) & 0xff) as usize) : (tw1 >> 32) as usize;
+  const w2 = strWord2(s);
+  // A plain heap string (`w2`, its capacity, from 1 to below the slice bit); a piece with no lone
+  // surrogate to count or join: ASCII, or inline without the flag.
+  if (w2 != 0 && w2 < SLICE && (units == n || (inl && (tw2 & INLINE_LONE) == 0))) {
+    const w1 = strWord1(s);
+    const len = (w1 & 0xffffffff) as usize;
+    const data = strWord0(s) as usize;
+    // An ASCII buffer has no header: its first other text moves it (`appendSlow`).
+    if (
+      len + n <= (w2 as usize) && (units == n || (w1 >> 32) != (w1 & 0xffffffff)) && isOnly(data)
+    ) {
+      const at = inl ? strDataAddress(t) : strWord0(t) as usize;
+      // SAFETY: the same buffer and capacity, `n` bytes and `units` units longer; then the piece
+      // copied after the text, as `appendUnique` does.
+      unsafe {
+        strStoreWords(s, data as u64, w1 + (((units as u64) << 32) | (n as u64)), w2);
+        copyBytes(data + len, at, n);
+      }
+      return;
+    }
+  }
+  appendAny(s, t, inl, n, units);
+}
+
+/** `append` for every other case: `t` is `n` bytes, `units` code units, inline when `inl`. */
+@noInline
+function appendAny(s: Mut<string>, t: string, inl: bool, n: usize, units: usize): void {
   if (n == 0) {
     return;
   }
-  const units =
-    inl ? ((w2 & INLINE_WIDE) == 0 ? n : ((w2 >> 48) & 0xff) as usize) : (w1 >> 32) as usize;
   const at = inl ? strDataAddress(t) : strWord0(t) as usize;
   if (units == n) {
     appendText(s, at, n, units, 0);
