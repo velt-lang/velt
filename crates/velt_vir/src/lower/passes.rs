@@ -41,6 +41,46 @@ pub(crate) fn lower_program_cycle_sites(
     (p, d, sites)
 }
 
+/// What a pass of [`lower_program_kept`] hands on to the next: the answers it computed from the
+/// HIR and the source map alone, which don't change between passes (the counted types and
+/// the functions built do). Each one walks every body of the program, or every source file.
+/// (`tracked` stays per pass: an answer inside a recursion depends on which function was asked
+/// first, so it is only as stable as the pass's order of asking.)
+#[derive(Default)]
+struct Handed {
+    locs: Option<srcloc::LocMap>,
+    value_params: Option<std::rc::Rc<velt_sema::value_params::ValueParams>>,
+    field_writes: Option<std::rc::Rc<super::replaceable::FieldWrites>>,
+    assigned_fields: Option<super::index_order::AssignedFields>,
+    reassigned_slots: Option<rustc_hash::FxHashSet<hir::DefId>>,
+    fn_writes: Option<super::write_effects::FnWrites>,
+}
+
+impl Handed {
+    /// Take the answers out of the pass that computed them.
+    fn take(cx: &mut Cx) -> Handed {
+        Handed {
+            locs: cx.locs.take(),
+            value_params: cx.value_params.take(),
+            field_writes: cx.field_writes.take(),
+            assigned_fields: cx.assigned_fields.take(),
+            reassigned_slots: cx.reassigned_slots.take(),
+            fn_writes: cx.fn_writes.take(),
+        }
+    }
+
+    /// Give the answers to the next pass; the source locations are returned, for the pass to
+    /// set with its other options.
+    fn give(self, cx: &mut Cx) -> Option<srcloc::LocMap> {
+        cx.value_params = self.value_params;
+        cx.field_writes = self.field_writes;
+        cx.assigned_fields = self.assigned_fields;
+        cx.reassigned_slots = self.reassigned_slots;
+        cx.fn_writes = self.fn_writes;
+        self.locs
+    }
+}
+
 /// What [`lower_program_kept`] gives: the program, its diagnostics, its counted types, and the
 /// final pass's context.
 type Kept<'h> = (
@@ -76,7 +116,8 @@ pub(super) fn lower_program_kept<'h>(
     let mut types = hir.types.clone();
     let mut counted = boxing::Boxing::initial(hir);
     let mut no_await_steps = false;
-    let mut value_params = None;
+    let mut entry_no_steps = false;
+    let mut handed = Handed::default();
     // `VELT_LOWER_WHOLE`: every pass whole, as before facts-only passes (tests compare both).
     let facts_only = std::env::var_os("VELT_LOWER_WHOLE").is_none();
     let profile = std::env::var_os("VELT_LOWER_PROFILE").is_some();
@@ -92,7 +133,7 @@ pub(super) fn lower_program_kept<'h>(
         lower_profile::start_pass();
         let pass_start = std::time::Instant::now();
         let mut cx = Cx::new(hir, types, counted.clone());
-        cx.value_params = value_params.take();
+        let locs = std::mem::take(&mut handed).give(&mut cx);
         cx.cell_checks = opts.cell_checks;
         cx.heap_hooks = opts.heap_hooks;
         cx.target = opts
@@ -101,14 +142,16 @@ pub(super) fn lower_program_kept<'h>(
         cx.cpu_checks.no_extensions = opts.no_cpu_extensions;
         cx.jit = opts.jit;
         cx.no_await_steps = no_await_steps;
+        cx.entry_no_steps = entry_no_steps;
         cx.facts_only = facts_only;
         cx.cycle_facts = opts.cycle_sites || std::env::var_os("VELT_DEBUG_COUNTED").is_some();
         cx.glue_slots.keep_all = want_seed || glue::demand_off();
         cx.shapes.wanted = shape::wanted(opts.shapes);
         cx.shapes.on = cx.shapes.wanted;
-        cx.locs = opts
-            .source_map
-            .map(|sm| srcloc::LocMap::new(sm, opts.std_root));
+        cx.locs = locs.or_else(|| {
+            opts.source_map
+                .map(|sm| srcloc::LocMap::new(sm, opts.std_root))
+        });
         cx.debug = (opts.debug_info && cx.locs.is_some()).then(Default::default);
         if let (0, Some(seed)) = (pass, opts.counted_seed) {
             seeded = !seed.is_empty();
@@ -186,6 +229,11 @@ pub(super) fn lower_program_kept<'h>(
             let seed = want_seed.then(|| cx.seed(&next));
             let types_now = cx.types.clone();
             let sched = (cx.sched_steps, !cx.sched_observers.is_empty());
+            let only_inline_all = (cx.sched_observers.iter())
+                .all(|s| *s == async_fn::await_order::INLINE_ALL)
+                && !cx.sched_observers.is_empty();
+            let entry_poll =
+                (cx.hir.entry).and_then(|d| cx.asyncs.get(&(d, vec![])).map(|i| i.poll));
             let (program, cx) = match keep {
                 true => (cx.finish_copy(), Some(cx)),
                 false => (cx.finish(), None),
@@ -197,9 +245,21 @@ pub(super) fn lower_program_kept<'h>(
                 counted_passes += 1;
                 continue;
             }
+            if !keep
+                && !no_await_steps
+                && !entry_no_steps
+                && only_inline_all
+                && async_fn::await_order::entry_takes_no_steps(&program, sched.0, entry_poll)
+            {
+                // Lower again without the entry's steps.
+                entry_no_steps = true;
+                types = types_now;
+                counted_passes += 1;
+                continue;
+            }
             return (program, diags, seed, cx);
         }
-        value_params = cx.value_params.take();
+        handed = Handed::take(&mut cx);
         types = cx.types;
         if !counted.same_but_call_keys(&next) {
             counted_passes += 1;

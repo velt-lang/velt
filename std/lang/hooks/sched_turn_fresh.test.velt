@@ -1,0 +1,59 @@
+// velt/lang/hooks (tests): the state a task is queued in again after a poll that woke promises of
+// it (sched_turn_fresh.velt `wokenAgain`, #4271 review R3, #4294 review), run by `velt test std/`.
+// A poll whose promises only input woke on its thread is a later turn's (`S_FRESH`); a wake of the
+// task itself from another thread between the poll's look and its store (`NOTIFIED`, no cause)
+// keeps it old. Hand-made task blocks put the state where the race would, which a program reaches
+// only in a window two instructions wide.
+import { describe, expect, it } from "velt/test";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as hr from "velt/lang/hooks/sched_node_handed";
+import * as t from "velt/lang/hooks/sched_task";
+import * as tf from "velt/lang/hooks/sched_turn_fresh";
+import * as tw from "velt/lang/hooks/sched_turn_work";
+
+/** Bytes of a hand-made task block: past every field these read or write. */
+const TASK: usize = 256;
+
+/** A task block in state `s`, with the poll's causes `bits` (`N_INPUT`, `N_TURN`). */
+function task(s: u32, bits: u32): usize {
+  // The program hands promises over, so the turn's work is told apart (`stdUsed`).
+  hr.used();
+  const k = m.zeroed(TASK);
+  m.st32(k + t.T_STATE, s);
+  m.st32(k + t.T_SKIPPED, bits);
+  return k;
+}
+
+/** The state task `k` is queued in after `wokenAgain`, and whether its causes were cleared. */
+function after(k: usize): [u32, bool] {
+  tf.wokenAgain(k);
+  const out: [u32, bool] = [
+    m.ld32(k + t.T_STATE),
+    (m.ld32(k + t.T_SKIPPED) & (tf.N_INPUT | tf.N_TURN)) === 0,
+  ];
+  m.release(k, TASK);
+  return out;
+}
+
+describe("the state after a poll that woke promises", () => {
+  it("is a later turn's when only input woke them and the task is still running", () => {
+    expect(after(task(t.RUNNING, tf.N_INPUT))).toEqual([t.SCHEDULED | tw.S_FRESH, true]);
+  });
+
+  it("is old when a turn woke one too, or when nothing recorded a cause", () => {
+    expect(after(task(t.RUNNING, tf.N_INPUT | tf.N_TURN))).toEqual([t.SCHEDULED, true]);
+    expect(after(task(t.RUNNING, tf.N_TURN))).toEqual([t.SCHEDULED, true]);
+    expect(after(task(t.RUNNING, 0))).toEqual([t.SCHEDULED, true]);
+  });
+
+  it("is old when another thread woke the task meanwhile, whatever woke its promises", () => {
+    expect(after(task(t.NOTIFIED, tf.N_INPUT))).toEqual([t.SCHEDULED, true]);
+  });
+
+  it("forgets an earlier poll's causes when a poll starts", () => {
+    const k = task(t.SCHEDULED, tf.N_INPUT | tw.TURN);
+    tf.pollStarts(k);
+    expect(m.ld32(k + t.T_SKIPPED)).toBe(tw.TURN);
+    m.release(k, TASK);
+  });
+});

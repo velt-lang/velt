@@ -1,0 +1,155 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// A pending promise that is an element of an inline `Promise.all` and is used again by a later
+// element: a poll at its element would adopt it, and once the later use shared it nothing would
+// drive it, so the program ended with the join pending (#4194). Node prints the same (the file
+// with `main()` called, `yieldNow` as `setImmediate`, `spawn` as the call).
+async function later(n: number): Promise<number> {
+  await yieldNow();
+  return n;
+}
+
+async function slow(n: number): Promise<number> {
+  await spawn(later(n));
+  return n;
+}
+
+async function one(p: Promise<number>): Promise<number> {
+  return (await p) + 100;
+}
+
+async function pass(n: number): Promise<number> {
+  return n;
+}
+
+async function fails(n: number): Promise<number> {
+  await yieldNow();
+  throw new Error("failed " + n);
+}
+
+async function caught(p: Promise<number, Error>): Promise<number> {
+  try {
+    return await p;
+  } catch (e) {
+    return -1;
+  }
+}
+
+function id(p: Promise<number>): Promise<number> {
+  return p;
+}
+
+async function keep(p: Promise<number>): Promise<number> {
+  return p;
+}
+
+class Box {
+  p: Promise<number> = slow(7);
+
+  get(): Promise<number> {
+    return this.p;
+  }
+}
+
+function show(name: string, r: number[]): void {
+  console.log(name, r.join(","));
+}
+
+async function locals(): Promise<void> {
+  const a = slow(1);
+  show("twice", await Promise.all([a, a]));
+  const b = slow(2);
+  show("later call", await Promise.all([b, one(b)]));
+  const c = slow(3);
+  show("two later calls", await Promise.all([c, one(c), one(c)]));
+  const d = slow(4);
+  show("call first", await Promise.all([one(d), d]));
+  const e = slow(5);
+  show("call between", await Promise.all([e, pass(1), e]));
+  const f = slow(6);
+  show("call first, then both", await Promise.all([one(f), f, one(f)]));
+  const g = slow(7);
+  show("identity", await Promise.all([id(g), one(g)]));
+  const h = slow(8);
+  show("kept", await Promise.all([keep(h), one(h)]));
+  const i = slow(9);
+  show("chosen", await Promise.all([i != null ? i : slow(0), one(i)]));
+  const j = slow(10);
+  show("resolved", await Promise.all([Promise.resolve(j), one(j)]));
+  const k = slow(11);
+  const l = slow(12);
+  show("two promises", await Promise.all([k, l, one(k), one(l)]));
+}
+
+async function combined(): Promise<void> {
+  const a = slow(1);
+  show("then", await Promise.all([a, a.then((x) => x + 1)]));
+  const b = slow(2);
+  show("race", await Promise.all([b, Promise.race([b, slow(50)])]));
+  const c = slow(3);
+  show("any", await Promise.all([c, Promise.any([c, c])]));
+  const d = slow(4);
+  show("all", await Promise.all([d, Promise.all([d, d]).then((x) => x.length)]));
+  const e = slow(5);
+  show("spawned", await Promise.all([e, one(e), spawn(pass(6))]));
+  const f = slow(6);
+  show("closure", await Promise.all([f, (async () => (await f) + 1)(), f]));
+  const g = slow(7);
+  const s = await Promise.allSettled([g, one(g)]);
+  console.log("settled", s.length, await Promise.race([g, one(g)]));
+  const h = new Promise<number>((resolve) => {
+    queueMicrotask(() => resolve(8));
+  });
+  show("new", await Promise.all([h, one(h), h.then((x) => x * 2)]));
+  const i = Promise.all([slow(1), slow(2)]).then((x) => x.length);
+  show("chain", await Promise.all([i, one(i), i]));
+}
+
+async function places(): Promise<void> {
+  const ps = [slow(1), slow(2)];
+  show("array", await Promise.all([ps[0], one(ps[0]), ps[1], one(ps[1])]));
+  const o = { p: slow(3) };
+  show("field", await Promise.all([o.p, one(o.p), o.p]));
+  const x = new Box();
+  show("method", await Promise.all([x.get(), one(x.p), x.p, one(x.get())]));
+  const y = new Box();
+  show("class field", await Promise.all([y.p, one(y.p), y.get()]));
+  let p: Promise<number> = pass(1);
+  show("assigned in its argument", await Promise.all([one((p = slow(4))), p, one(p)]));
+  let q: Promise<number> = pass(1);
+  show("assigned", await Promise.all([(q = slow(5)), q, one(q)]));
+  const m = new Map<string, Promise<number>>();
+  m.set("a", slow(6));
+  const get = async (k: string): Promise<number> => {
+    const v = m.get(k);
+    return v == null ? 0 : await v;
+  };
+  show("map", await Promise.all([get("a"), m.get("a")!, get("a")]));
+  const [r, t] = [slow(7), slow(8)];
+  show("destructured", await Promise.all([r, one(r), t, one(t), r, t]));
+}
+
+async function after(): Promise<void> {
+  const a = slow(1);
+  show("then awaited", await Promise.all([a, one(a)]));
+  console.log(await a, await a);
+  const b = slow(2);
+  const r = await Promise.all([b, pass(1)]);
+  show("joined twice", r.concat(await Promise.all([b, one(b)])));
+  const c = fails(3);
+  try {
+    show("rejected", await Promise.all([c, caught(c)]));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  const d = fails(4);
+  show("handled", await Promise.all([caught(d), caught(d)]));
+}
+
+async function main() {
+  await locals();
+  await combined();
+  await places();
+  await after();
+  console.log("end");
+}

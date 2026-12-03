@@ -1,0 +1,373 @@
+//! Prebuilt hook modules under `velt dev`'s JIT (#2196): the objects a debug build of the host
+//! would link, linked into one shared library that the JIT host loads; the program's code calls
+//! their entry points there (velt_codegen_cl `hook_libraries.rs`), so the modules are compiled
+//! into no program. The library calls the runtime inside `velt`, which exports the runtime's
+//! symbols for it (veltc `build.rs`): one allocator, one set of thread-locals.
+//!
+//! **Which modules.** Those whose object imports no process static and keeps no thread-local
+//! value (no `static` or `tls` line in its manifest): the program defines those (module docs of
+//! `prebuilt`), and the loader can't resolve a symbol defined in the JIT's memory. The others
+//! are compiled into the program, as before.
+//!
+//! **One library.** At a check's first lookup of a hook, the objects of every such module that
+//! the cache or the toolchain has make one library (velt_link `hook_library.rs`): one link per
+//! std state and one load at each start. Where the cache lacks it, it is linked in the background
+//! ([`link_in_background`]) and this check compiles the modules in, so no start waits for the
+//! linker; the next start or reload loads it. Its key is the objects' keys, which cover the
+//! compiler (`build_cache::compiler_identity`), the target, the CPU and the std files: a changed
+//! std file gives another key and another file (a loaded library is never replaced, which
+//! Windows can't do). It is stored in the build cache through a temporary file and a rename
+//! (`Cache::put_file`), so two `velt dev` at once each see a whole file, and garbage collection
+//! sweeps it as any entry.
+//!
+//! **Fallback.** No build cache, no linker, a link that fails or a library that doesn't load: every
+//! module is a miss, compiled into the program as before, and `-v` says why. Never an error.
+
+use std::sync::OnceLock;
+
+use super::*;
+
+/// The build cache's kind for hook libraries.
+const LIB_KIND: &str = "stdhooklib";
+/// The first part of a library's key.
+const LIB_HEADER: &str = "velt prebuilt hook library 1";
+
+/// The std files of the modules in the library loaded last: `velt dev` watches them (a host's
+/// reloads keep the check that took the library, and load nothing of those modules).
+static LIBRARY_FILES: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// The std files of the modules in the hook library loaded last, which the program's own files
+/// don't include: an edit of one reloads `velt dev` as an edit of a loaded std file does.
+pub(crate) fn library_files() -> Vec<PathBuf> {
+    LIBRARY_FILES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// A new directory in the temporary directory that only this user can write to, removed when
+/// dropped; named as pin directories are, so a sweep of stale pins takes one a killed build left.
+fn private_dir() -> Option<Pinned> {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!("{PIN_PREFIX}lib-{}-{n}", std::process::id());
+    let dir = std::env::temp_dir().join(name);
+    #[cfg(unix)]
+    let created =
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&dir);
+    #[cfg(not(unix))]
+    let created = std::fs::DirBuilder::new().create(&dir);
+    created.ok().map(|()| Pinned(dir))
+}
+
+/// Modules (table entries) and their objects.
+type Modules = Vec<(&'static str, Found)>;
+
+/// A JIT finder's library ([`Finder::for_jit`]).
+pub(super) struct Library {
+    /// Say under `-v` why there is none.
+    verbose: bool,
+    /// The modules whose objects the loaded library holds, once looked for.
+    modules: OnceLock<Modules>,
+}
+
+impl Library {
+    /// A library not looked for yet (`verbose`: `-v`).
+    pub(super) fn new(verbose: bool) -> Library {
+        Library {
+            verbose,
+            modules: OnceLock::new(),
+        }
+    }
+}
+
+impl Finder {
+    /// The finder of a check for `velt dev`'s JIT with `opts` (`verbose`: `-v`), `None` where it
+    /// uses no prebuilt objects: it looks up what a debug build would.
+    pub(crate) fn for_jit(opts: &BuildOptions, verbose: bool) -> Option<Finder> {
+        let mut finder = Finder::new(opts, false, true)?;
+        finder.jit = Some(Library::new(verbose));
+        Some(finder)
+    }
+
+    /// The object of module `module_entry` where `library` holds it, loading the library at the
+    /// first lookup.
+    pub(super) fn in_library(&self, library: &Library, module_entry: &str) -> Option<Found> {
+        let modules = library.modules.get_or_init(|| match self.library() {
+            Ok(modules) => modules,
+            Err(why) => {
+                if library.verbose {
+                    eprintln!("velt: std's prebuilt hook modules are compiled in: {why}");
+                }
+                vec![]
+            }
+        });
+        (modules.iter())
+            .find(|(m, _)| *m == module_entry)
+            .map(|(_, f)| f.clone())
+    }
+
+    /// Load the library of every module that qualifies (module docs) from the cache, and say
+    /// which modules it holds. One the cache lacks is linked in the background, for the checks
+    /// that follow; this one compiles the modules in.
+    pub(super) fn library(&self) -> Result<Modules, String> {
+        let cache = self.cache.ok_or("the build cache is off")?;
+        // No link to start in the background: it would fail at every start (velt_link
+        // `hook_library.rs`).
+        if velt_link::TargetOs::from_triple(&self.target) == Some(velt_link::TargetOs::Windows) {
+            return Err("Windows has no library of them: `velt.exe` exports no runtime".into());
+        }
+        let (found, key) = self.qualifying()?;
+        let Some(library) = cache.path_of(LIB_KIND, &key) else {
+            let link = Link {
+                target: self.target.clone(),
+                cache,
+                key,
+                objects: found.iter().map(|(_, f)| f.object.clone()).collect(),
+                verbose: self.jit.as_ref().is_some_and(|l| l.verbose),
+            };
+            link_in_background(link);
+            return Err("their library is being linked, for the next start or reload".into());
+        };
+        if self.jit.as_ref().is_some_and(|l| l.verbose)
+            && velt_codegen_cl::hook_library_open(&library)
+        {
+            eprintln!("velt: std's prebuilt hook library is open already");
+        }
+        let symbols: Vec<String> = (found.iter())
+            .flat_map(|(m, _)| prebuilt::of_module(m).map(|(_, h)| prebuilt::symbol(h)))
+            .collect();
+        velt_codegen_cl::load_hook_library(&library, &symbols)
+            .map_err(|e| format!("their library does not load: {e}"))?;
+        // Each module's manifest lists the std files its world loaded, most of them shared.
+        let mut files: Vec<PathBuf> = (found.iter())
+            .flat_map(|(_, f)| f.files.iter())
+            .filter_map(|entry| Some(PathBuf::from(entry.split_once('\t')?.1)))
+            .collect();
+        files.sort_unstable();
+        files.dedup();
+        *LIBRARY_FILES.lock().unwrap_or_else(|e| e.into_inner()) = files;
+        Ok(found)
+    }
+
+    /// The objects of the modules that qualify (module docs), and their library's key.
+    pub(super) fn qualifying(&self) -> Result<(Modules, Key), String> {
+        let mut modules: Vec<&'static str> = (HOOKS.iter())
+            .filter(|h| h.prebuilt)
+            .map(|h| h.module_entry)
+            .collect();
+        modules.sort_unstable();
+        modules.dedup();
+        let mut found = vec![];
+        let mut key = KeyHasher::new();
+        key.part(LIB_HEADER.as_bytes());
+        for m in modules {
+            let Some(f) = self
+                .find(m)
+                .filter(|f| f.statics.is_empty() && f.tls.is_empty())
+            else {
+                continue;
+            };
+            key.part(m.as_bytes())
+                .part(&object_key(&self.lookup_key(m), &f.files).0);
+            found.push((m, f));
+        }
+        if found.is_empty() {
+            return Err("the build cache has none of their objects".into());
+        }
+        Ok((found, key.finish()))
+    }
+}
+
+/// Link `objects` (compiled for `target`) into the library of `key` in a process of its own
+/// (`velt cache hook-library`, [`link_library`]), once per key in this host: the start that finds
+/// no library goes on with the modules compiled in, as before, and does not wait for a linker (on
+/// macOS also the first load of a new signed file). The process is detached (its own process
+/// group, no inherited streams), so a host that exits, restarts or is killed does not stop it.
+/// A thread of the host's waits for it: once it is linked, the thread opens the library, so the
+/// reload that takes it finds it open (on macOS the first open of a new file checks its
+/// signature) and does not wait for that either. It takes none of the library's entry points:
+/// only a check takes a library, its own key's, so a link of a std state the host has left since
+/// (an edit undone while it ran) never changes what a running check calls. Under `-v` the thread
+/// says how the link ended and whether the library opened, while the host runs.
+fn link_in_background(link: Link) {
+    static STARTED: std::sync::Mutex<Vec<Key>> = std::sync::Mutex::new(Vec::new());
+    let Link {
+        target,
+        cache,
+        key,
+        objects,
+        verbose,
+    } = link;
+    {
+        let mut started = STARTED.lock().unwrap_or_else(|e| e.into_inner());
+        if started.contains(&key) {
+            return;
+        }
+        started.push(key);
+    }
+    let say = move |what: &str| {
+        if verbose {
+            eprintln!("velt: std's prebuilt hook library{what}");
+        }
+    };
+    let Ok(exe) = std::env::current_exe() else {
+        return say(": no `velt` to link it with");
+    };
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args([
+        "cache",
+        "hook-library",
+        "--target",
+        &target,
+        "--key",
+        &key.hex(),
+    ])
+    .args(&objects)
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) => return say(&format!(": cannot start its link: {e}")),
+    };
+    // Reaps it, says how it ended and opens what it linked; ends with the host, which the link
+    // outlives.
+    let waited = std::thread::Builder::new()
+        .name("hook library".into())
+        .spawn(move || match child.wait() {
+            Ok(status) if status.success() => match cache.path_of(LIB_KIND, &key) {
+                Some(library) => match velt_codegen_cl::open_hook_library(&library) {
+                    Ok(()) => say(" is linked and open"),
+                    Err(e) => say(&format!(" is linked but does not open: {e}")),
+                },
+                None => say(" is linked but gone from the build cache"),
+            },
+            Ok(status) => say(&format!(": its link failed ({status})")),
+            Err(e) => say(&format!(": {e}")),
+        });
+    drop(waited);
+}
+
+/// What [`link_in_background`] links and then opens.
+struct Link {
+    target: String,
+    cache: &'static velt_build_cache::Cache,
+    key: Key,
+    objects: Vec<PathBuf>,
+    /// `-v`: say how the link ended.
+    verbose: bool,
+}
+
+/// Run the rest of this process (a link of [`link_library`]) after other work: `velt dev`'s
+/// program and builds don't wait for it on a busy machine. The library is the same either way.
+/// The niceness goes up by 10 from the host's (to at most 19), never down: lowering it would need
+/// privileges.
+fn lower_priority() {
+    #[cfg(unix)]
+    // SAFETY: changes this process's scheduling priority only; a failure leaves it as it was.
+    unsafe {
+        libc::nice(10);
+    }
+}
+
+/// `velt cache hook-library --target <target> --key <key> <objects>...`: link the library of
+/// `key` from `objects` into the build cache, unless it is there. One link per key at a time: a
+/// lock file beside the manifests, held while linking (a second process waits, then finds the
+/// library stored). Temporary directories that links killed in the middle left are removed first.
+/// The process runs at a lower priority ([`lower_priority`]): only that command calls this.
+pub(crate) fn link_library(target: &str, key: &str, objects: &[PathBuf]) -> Result<(), String> {
+    lower_priority();
+    let key = parse_key(key).ok_or_else(|| format!("not a key: `{key}`"))?;
+    let cache = crate::build_cache::cache().ok_or("the build cache is off")?;
+    let root = crate::build_cache::root().ok_or("the build cache is off")?;
+    let dir = root.join("warm").join("hooks");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let lock_path = dir.join(format!("{}.lock", key.hex()));
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)
+        .map_err(|e| format!("{}: {e}", lock_path.display()))?;
+    lock.lock()
+        .map_err(|e| format!("{}: {e}", lock_path.display()))?;
+    sweep_stale_link_dirs(&std::env::temp_dir(), std::time::SystemTime::now());
+    if cache.path_of(LIB_KIND, &key).is_none() {
+        link(target, cache, &key, objects)?;
+    }
+    drop(lock);
+    let _ = std::fs::remove_file(&lock_path);
+    Ok(())
+}
+
+/// The key whose `Key::hex` is `hex`.
+fn parse_key(hex: &str) -> Option<Key> {
+    let mut key = [0u8; 32];
+    if hex.len() != 64 {
+        return None;
+    }
+    for (i, byte) in key.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(hex.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    Some(Key(key))
+}
+
+/// How old a link's temporary directory must be to be taken as left by a link killed in the
+/// middle: far longer than any link runs.
+const STALE_LINK: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Remove the temporary directories of links ([`private_dir`]) in `temp` last changed more than
+/// [`STALE_LINK`] before `now`. One another user owns stays.
+fn sweep_stale_link_dirs(temp: &Path, now: std::time::SystemTime) {
+    let Ok(entries) = std::fs::read_dir(temp) else {
+        return;
+    };
+    let prefix = format!("{PIN_PREFIX}lib-");
+    for e in entries.flatten() {
+        if !e
+            .file_name()
+            .as_encoded_bytes()
+            .starts_with(prefix.as_bytes())
+        {
+            continue;
+        }
+        let changed = e.metadata().and_then(|m| m.modified());
+        let stale = changed.is_ok_and(|t| now.duration_since(t).is_ok_and(|age| age > STALE_LINK));
+        if stale && e.file_type().is_ok_and(|t| t.is_dir()) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
+/// Link `objects` (compiled for `target`) into the library of `key`, stored in `cache`: its path
+/// there.
+pub(super) fn link(
+    target: &str,
+    cache: &velt_build_cache::Cache,
+    key: &Key,
+    objects: &[PathBuf],
+) -> Result<PathBuf, String> {
+    let os = velt_link::TargetOs::from_triple(target)
+        .ok_or_else(|| format!("no library for `{target}`"))?;
+    let name = format!(
+        ".lib-{}-{}.{}",
+        std::process::id(),
+        key.hex(),
+        velt_link::hook_library_extension(os)
+    );
+    // In a new directory of this user's alone (removed when `dir` goes, or swept as a stale pin
+    // when a killed link leaves it): not a name others could make first.
+    let dir = private_dir().ok_or("no temporary directory of its own for the link")?;
+    let tmp = dir.0.join(name);
+    let linked = velt_link::link_hook_library(target, objects, &tmp);
+    let stored = linked.map(|()| cache.put_file(LIB_KIND, key, &tmp));
+    drop(dir);
+    match stored? {
+        true => cache.path_of(LIB_KIND, key),
+        false => None,
+    }
+    .ok_or_else(|| "their library could not be stored in the build cache".into())
+}

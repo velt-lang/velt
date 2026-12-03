@@ -1,0 +1,61 @@
+// check: also with VELT_THREADS=4
+// A function cancelled (a caught panic drops its state) while a `finally` awaits that a `return`
+// from the `try` runs: what the `return` dropped already isn't dropped again.
+import { catchPanic } from "velt/task";
+function boom(n: number): number {
+  const a: number[] = [];
+  return a[3 + n];
+}
+async function panics(turns: number): Promise<number> {
+  for (let i = 0; i < turns; i++) {
+    await yieldNow();
+  }
+  return boom(0);
+}
+async function waits(n: number): Promise<number> {
+  for (let i = 0; i < 50; i++) {
+    await yieldNow();
+  }
+  return n;
+}
+async function ret(n: number): Promise<number> {
+  try {
+    const s = ["a string long enough for the heap " + n];
+    const t = await waits(0);
+    return s.length + t;
+  } finally {
+    console.log("finally", await waits(1));
+  }
+}
+async function retLater(n: number): Promise<number> {
+  try {
+    const s = ["a string long enough for the heap " + n];
+    await yieldNow();
+    if (n > 0) {
+      return s.length;
+    }
+    console.log(s[0]);
+  } finally {
+    console.log("finally", await waits(1));
+  }
+  return 1;
+}
+async function run(k: number): Promise<number> {
+  if (k === 0) {
+    return (await Promise.all([ret(1), panics(55)])).length;
+  }
+  return (await Promise.all([retLater(1), panics(8)])).length;
+}
+async function main() {
+  for (const k of [0, 1]) {
+    try {
+      console.log(await catchPanic(() => run(k)));
+    } catch (e) {
+      console.log("panic", k);
+    }
+  }
+  for (let i = 0; i < 60; i++) {
+    await yieldNow();
+  }
+  console.log("end");
+}

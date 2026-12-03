@@ -332,8 +332,8 @@ export const imports: Imports = {
     default: "./net/http/fetch/client/dial_rt.velt",
   },
   /**
-   * velt/task's `catchPanic` catch: the runtime's (velt_rt_catch_*), or under the executor in
-   * Velt (`VELT_SCHEDULER=std`) its own, with `catchUnwind` (std/task/catch_sched.velt).
+   * velt/task's `catchPanic` catch: under the executor in Velt (`VELT_SCHEDULER=std`) its own,
+   * with `catchUnwind` (std/task/catch_sched.velt); on WebAssembly none (std/task/catch_rt.velt).
    */
   "#task-catch": { "std-scheduler": "./task/catch_sched.velt", default: "./task/catch_rt.velt" },
   /**

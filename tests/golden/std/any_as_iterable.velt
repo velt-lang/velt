@@ -1,0 +1,58 @@
+// An `any` converted to an `Iterable` iterates what it holds, as Node does (#4284): an array of
+// any element type (numbers, strings, objects, arrays, tuples, an empty one), a `Map` and a
+// `Set`; in a `for...of`, a spread, `Array.from` and as an `Iterable` argument; converted to
+// `Iterable<any>` and to `Iterable<number>`, and in a generic function at its type parameter.
+function first(c: any): any {
+  for (const x of c as Iterable<any>) {
+    return x;
+  }
+  return null;
+}
+
+function all(c: any): any[] {
+  const out: any[] = [];
+  for (const x of c as Iterable<any>) {
+    out.push(x);
+  }
+  return out;
+}
+
+function count(it: Iterable<any>): number {
+  let n = 0;
+  for (const x of it) {
+    n++;
+  }
+  return n;
+}
+
+function sum(c: any): number {
+  let t = 0;
+  for (const x of c as Iterable<number>) {
+    t += x;
+  }
+  return t;
+}
+
+function collect<T>(c: any): T[] {
+  const out: T[] = [];
+  for (const x of c as Iterable<T>) {
+    out.push(x);
+  }
+  return out;
+}
+
+function main(): void {
+  console.log(first([7, 8]));
+  const m: any = new Map([["a", 1]]);
+  console.log(first(m));
+  const s: any = new Set([3]);
+  console.log(first(s));
+  console.log(all(["x", "y"]), all([{ n: 1 }, { n: 2 }]), all([[1, 2], [3]]), all([]));
+  const pairs: [string, number][] = [["p", 1], ["q", 2]];
+  console.log(all(pairs));
+  const a: any = [4, 5, 6];
+  console.log([...(a as Iterable<any>)], Array.from(a as Iterable<any>), count(a as Iterable<any>));
+  console.log(sum(a), collect<number>(a), collect<string>(["s", "t"]));
+  console.log(all(m), all(s), count(m as Iterable<any>), [...(s as Iterable<any>)]);
+  console.log(all("hé"), first(""));
+}
