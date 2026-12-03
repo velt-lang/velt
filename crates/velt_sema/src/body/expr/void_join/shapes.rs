@@ -170,11 +170,14 @@ fn stmt_returned<'e>(s: &'e ast::Stmt, out: &mut Vec<&'e ast::Expr>) {
     }
 }
 
-/// Is `e` a `push` call (`xs.push(x)`), told by its name?
+/// Is `e` a `push` call (`xs.push(x)`), told by its name, or a `?:` with one as a branch
+/// (`ok ? xs.push(a) : xs.push(b)`)? Where its value is a function's inferred result, it gives
+/// nothing: with a branch of another type, the `?:` didn't check before `push` gave its length.
 pub(crate) fn is_push(e: &ast::Expr) -> bool {
     use ast::ExprKind as E;
     match &e.kind {
         E::Paren(x) => is_push(x),
+        E::Cond { then, els, .. } => is_push(then) || is_push(els),
         E::Call { callee, .. } => {
             matches!(&callee.kind, E::Member { prop, .. } if prop.name == "push")
         }

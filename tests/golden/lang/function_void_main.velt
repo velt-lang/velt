@@ -238,6 +238,34 @@ heldTop[1][0]("top1");
 const heldTopS = [pushS, growS];
 heldTopS[0]("top2");
 
+// A `?:` of `push`es (nested too) as a function's inferred result gives nothing as well.
+const okTop = process.argv.length < 99;
+const tP = (s: string) => (okTop ? log.push(s) : log.push("x"));
+function tN(s: string) {
+  return okTop ? log.push(s) : log.push("x");
+}
+const tPN = (s: string) => (okTop ? (!okTop ? log.push(s) : log.push("y")) : log.push("x"));
+const condTop = [tP, growS];
+condTop[0]("ct0");
+condTop[1]("ct1");
+
+function cond() {
+  const a = [tP, growS];
+  a[0]("a");
+  a[1]("a");
+  const b = [[tN], [growS]];
+  b[0][0]("b0");
+  b[1][0]("b");
+  const c = [{ f: (s: string) => (okTop ? log.push(s) : log.push("x")) }, { f: (s: string) => s + "c" }];
+  c[0].f("c0");
+  c[1].f("c");
+  const d = [tPN, growS];
+  d[0]("d");
+  const e = !okTop ? tN : (s: string) => s + "e";
+  e("e");
+  console.log(log.join(","));
+}
+
 function held(ok: boolean) {
   const a = [pushP, growS];
   a[0]("a");
@@ -294,6 +322,7 @@ function inPlace(ok: boolean) {
 async function main() {
   const ok = process.argv.length < 99;
   held(ok);
+  cond();
   inPlace(ok);
   const k = new K();
   const r3 = await sel3(!ok, !ok)("c");
