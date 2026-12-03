@@ -192,6 +192,9 @@ impl FnCx<'_, '_> {
         if let hir::ExprKind::Closure(c) = &h.kind {
             self.f.closure_consts.insert(local, *c);
         }
+        if let hir::ExprKind::FnRef(d, args) = &h.kind {
+            self.f.fn_consts.insert(local, (*d, args.clone()));
+        }
         if let hir::ExprKind::Closure(d) | hir::ExprKind::FnRef(d, _) = &h.kind {
             self.note_wraps(span, *d);
         }
