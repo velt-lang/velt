@@ -283,12 +283,15 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     // valid under `STR_EPOCH` alone (rt_abi.md "Breadcrumbs").
     ("lang_string_positions", &["std/lang/string/positions"]),
     // The executor on WebAssembly prints, translates string positions and reads the clock as the
-    // program does: the console's per-thread marks, the translation cache, WASI's clock buffer.
+    // program does: the console's per-thread marks, the translation cache, WASI's clock buffer;
+    // and the thread's record of `RwLock` readers, which the executor reads too (a pool thread
+    // gives it back at its end, sched_blocking.velt).
     (
         EXECUTOR,
         &[
             "std/lang/hooks/clock_wasi",
             "std/lang/hooks/process",
+            "std/lang/hooks/rw_self",
             "std/lang/string/positions",
         ],
     ),
