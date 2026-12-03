@@ -643,55 +643,6 @@ pub(crate) fn linked_objects(
     Ok(linked)
 }
 
-/// Define in `program` the process statics `statics` (the ones the objects it links import) that
-/// its own code doesn't reach, as a program with a `Mutex` that reads no clock: each an
-/// `Atomic<u64>` that starts at 0, as std declares them (std/lang/hooks/process_statics.velt).
-fn define_statics(program: &mut vir::Program, statics: &[String]) {
-    for symbol in statics {
-        if (program.statics.iter()).any(|s| s.symbol.as_ref() == Some(symbol)) {
-            continue;
-        }
-        let Some(i) = prebuilt::of_static_symbol(symbol) else {
-            continue;
-        };
-        // Named as lowering names it (`velt_vir` `static_atomic.rs`).
-        let name = format!("{}:{:?}", HOOKS[i].qualified(), vir::Ty::U64);
-        program.statics.push(vir::StaticData {
-            bytes: vec![0; 8],
-            align: 8,
-            mutable: Some(velt_vir::tls::stable_id(&name)),
-            symbol: Some(symbol.clone()),
-            linkage: vir::Linkage::Export,
-            ..Default::default()
-        });
-    }
-}
-
-/// Add the externs `tls` (the thread-local values of the objects `program` links) to `program`
-/// where it lacks them: the unit defining `velt_main` defines the storage of each (velt_codegen_llvm
-/// `function/tls.rs`, velt_codegen_cl `tls.rs`).
-fn define_tls(program: &mut vir::Program, tls: &[String]) {
-    for symbol in tls {
-        let Some(call) = velt_vir::tls::TlsCall::of_symbol(symbol) else {
-            continue;
-        };
-        if program.externs.iter().any(|e| &e.symbol == symbol) {
-            continue;
-        }
-        let (params, ret) = call.signature();
-        program.externs.push(vir::ExternFn {
-            symbol: symbol.clone(),
-            params,
-            ret,
-            noreturn: false,
-            host: None,
-            c_decl: None,
-            variadic: false,
-            c_abi: None,
-        });
-    }
-}
-
 /// After a check with `finder`: fill what it missed (`VELT_STD_OBJECT_FILL`), and what it found,
 /// whose std files go to the build stamp's inputs `stamp`.
 pub(in crate::driver) fn found(
@@ -807,6 +758,10 @@ pub(crate) fn warm(opts: &BuildOptions) -> Vec<(String, Result<bool, String>)> {
 }
 
 pub(crate) use jit::{library_files, link_library};
+
+#[path = "prebuilt_defines.rs"]
+mod defines;
+use defines::{define_statics, define_tls};
 
 #[path = "prebuilt_jit.rs"]
 mod jit;
