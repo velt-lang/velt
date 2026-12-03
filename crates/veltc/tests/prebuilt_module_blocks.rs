@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 mod no_window;
+mod rc_stats;
 mod runtime_support;
 mod test_dir;
 
@@ -189,10 +190,8 @@ fn the_object_s_blocks_are_freed_at_a_counted_normal_exit() {
         let served = velt(dir, "a.velt", src, &["run"], &counted);
         assert_eq!(found(&served), "object");
         let all = format!("{}{}", text(&served.stdout), text(&served.stderr));
-        let blocks = all
-            .split_whitespace()
-            .find_map(|w| w.strip_prefix("blocks="))
-            .and_then(|b| b.split_once('/'));
+        // Blocks and heap strings together (`rc_stats::balance`).
+        let blocks = rc_stats::balance(&all);
         assert!(
             text(&served.stdout).starts_with(expected) && blocks.is_some_and(|(a, f)| a == f),
             "{all}"
@@ -200,8 +199,9 @@ fn the_object_s_blocks_are_freed_at_a_counted_normal_exit() {
     }
 }
 
-/// A program without module state calls none of the hooks: it links no object, with the object
-/// in the cache.
+/// A program without module state calls none of the hooks: it links no object of the blocks'
+/// module, with the object in the cache (it may link others: every program that drops a string
+/// calls std's `strDrop`, whose object `str_core`'s is).
 #[test]
 fn a_program_without_module_state_links_no_object() {
     let tmp = test_dir::TestDir::new();
@@ -211,7 +211,7 @@ fn a_program_without_module_state_links_no_object() {
     let hello = velt(dir, "hello.velt", HELLO, &["run"], &[]);
     assert_eq!(text(&hello.stdout), "hello\n");
     assert!(
-        !text(&hello.stderr).contains("objects linked"),
+        !text(&hello.stderr).contains("lang/hooks/module_blocks: object found"),
         "{}",
         text(&hello.stderr)
     );

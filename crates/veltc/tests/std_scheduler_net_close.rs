@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use no_window::command;
 
 mod no_window;
+mod rc_stats;
 mod runtime_support;
 mod test_dir;
 
@@ -119,11 +120,9 @@ fn a_socket_program_frees_every_block_it_counted() {
             }
             return;
         };
-        let blocks = stats
-            .split_whitespace()
-            .find_map(|w| w.strip_prefix("blocks="))
-            .and_then(|b| b.split_once('/'))
-            .unwrap_or_else(|| panic!("no block counts in {stats}"));
+        // Blocks and heap strings together (`rc_stats::balance`).
+        let blocks =
+            rc_stats::balance(stats).unwrap_or_else(|| panic!("no block counts in {stats}"));
         assert_eq!(blocks.0, blocks.1, "{threads} worker(s): {stats}");
     }
 }

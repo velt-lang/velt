@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use no_window::command;
 
 mod no_window;
+mod rc_stats;
 mod runtime_support;
 mod std_copy;
 mod test_dir;
@@ -195,12 +196,9 @@ fn check(r: &Run, what: &str, want: &str, unfreed: u64) {
         }
         return;
     };
-    let blocks = stats
-        .split_whitespace()
-        .find_map(|w| w.strip_prefix("blocks="))
-        .and_then(|b| b.split_once('/'))
-        .unwrap_or_else(|| panic!("{what}: no block counts in {stats}"));
-    let (made, freed): (u64, u64) = (blocks.0.parse().unwrap(), blocks.1.parse().unwrap());
+    // Blocks and heap strings together (`rc_stats::balance`).
+    let (made, freed) =
+        rc_stats::balance(stats).unwrap_or_else(|| panic!("{what}: no block counts in {stats}"));
     assert!(
         made >= freed && made - freed <= unfreed,
         "{what}: blocks left unfreed ({stats})"

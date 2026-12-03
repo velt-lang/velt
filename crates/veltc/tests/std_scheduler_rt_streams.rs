@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use no_window::command;
 
 mod no_window;
+mod rc_stats;
 mod runtime_support;
 mod test_dir;
 
@@ -76,15 +77,12 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
     hay.windows(needle.len()).any(|w| w == needle)
 }
 
-/// The `blocks=A/F` of a run's `rc stats` line (a debug runtime's), if it has one.
+/// The `blocks=A/F` of a run's `rc stats` line (a debug runtime's) with its heap strings
+/// (`rc_stats::balance`), if it has one.
 fn blocks(o: &Output) -> Option<(u64, u64)> {
     let err = String::from_utf8_lossy(&o.stderr);
     let stats = err.lines().find(|l| l.starts_with("rc stats:"))?;
-    let b = stats
-        .split_whitespace()
-        .find_map(|w| w.strip_prefix("blocks="))?;
-    let (a, f) = b.split_once('/')?;
-    Some((a.parse().ok()?, f.parse().ok()?))
+    rc_stats::balance(stats)
 }
 
 /// The marker of a `streamPair`'s code in Velt: the symbols of std's file of the two sockets

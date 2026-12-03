@@ -8,6 +8,7 @@
 //! - An object a `WeakRef` holds stays on the heap: the weak table knows it by its address.
 
 mod no_window;
+mod rc_stats;
 mod test_dir;
 
 use std::path::{Path, PathBuf};
@@ -157,6 +158,13 @@ fn blocks(stderr: &str) -> (u64, u64) {
     (a.parse().unwrap(), f.parse().unwrap())
 }
 
+/// The blocks and heap strings of the runtime's report, allocated and freed
+/// (`rc_stats::balance`).
+fn balance(stderr: &str) -> (u64, u64) {
+    let line = rc_stats::last_report(stderr).unwrap_or_else(|| panic!("no rc stats: {stderr}"));
+    rc_stats::balance(line).unwrap_or_else(|| panic!("no block counts: {line}"))
+}
+
 #[test]
 fn views_in_a_loop_are_not_allocated_and_every_block_is_freed() {
     let want = "1217048 0\n4 too big: 7 (4)\n4 7 2 16\nbody ab\ndispose b\ndispose a\n2\n";
@@ -165,8 +173,9 @@ fn views_in_a_loop_are_not_allocated_and_every_block_is_freed() {
     assert_eq!(debug, want, "{debug_err}");
     assert_eq!(release, want, "{release_err}");
     assert!(!release_err.contains("debug-alloc"), "{release_err}");
-    let (made, freed) = blocks(&release_err);
-    assert_eq!(made, freed, "a block leaked: {release_err}");
+    let (made, _) = blocks(&release_err);
+    let (all, freed) = balance(&release_err);
+    assert_eq!(all, freed, "a block leaked: {release_err}");
     // Debug builds allocate both views of each of the 40 rounds (94 blocks); release builds
     // only the pages, the returned view and what the error paths make.
     let (debug_made, _) = blocks(&debug_err);
@@ -181,7 +190,9 @@ fn views_in_a_loop_are_not_allocated_and_every_block_is_freed() {
 fn an_object_a_weak_ref_holds_stays_on_the_heap() {
     let (out, err) = velt(WEAK, &["run", "--release"]);
     assert_eq!(out, "135\n", "{err}");
-    let (made, freed) = blocks(&err);
+    let (made, _) = blocks(&err);
     // `weakly`'s ten cells; `cyclic`'s, plain objects, were in locals before #1718.
-    assert_eq!((made, freed), (10, 10), "{err}");
+    assert_eq!(made, 10, "{err}");
+    let (all, freed) = balance(&err);
+    assert_eq!(all, freed, "{err}");
 }

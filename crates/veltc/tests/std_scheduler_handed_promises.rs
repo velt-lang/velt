@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use no_window::command;
 
 mod no_window;
+mod rc_stats;
 mod runtime_support;
 mod std_unix;
 mod test_dir;
@@ -84,12 +85,10 @@ fn run(exe: &Path, threads: &str) -> (i32, String, String) {
     )
 }
 
-/// Every block allocated was freed (`VELT_RC_STATS`'s `blocks=allocated/freed`).
+/// Every block allocated was freed (`VELT_RC_STATS`'s `blocks=allocated/freed`, with the heap
+/// strings: `rc_stats::balance`).
 fn all_freed(err: &str) -> bool {
-    err.split_whitespace()
-        .find_map(|w| w.strip_prefix("blocks="))
-        .and_then(|b| b.split_once('/'))
-        .is_some_and(|(a, f)| a == f)
+    rc_stats::balance(err).is_some_and(|(a, f)| a == f)
 }
 
 /// Runs of [`RESOLVES`]: on `main` before the fix, from 1 run in 3 (a loaded arm64 Mac) to 9 in

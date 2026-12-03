@@ -87,6 +87,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod golden_checks;
+mod rc_stats;
 use golden_checks::{
     heap_block_limit, heap_string_limit, leak_allowance, leaked_blocks, too_many_blocks,
     too_many_strings,
@@ -566,6 +567,31 @@ fn run_env(env: Option<&EnvVar>, budgeted: bool) -> EnvVar {
     let fixed = (budgeted && !own.iter().any(|(name, _)| name == "VELT_THREADS"))
         .then(|| ("VELT_THREADS".to_string(), BUDGET_THREADS.to_string()));
     fixed.into_iter().chain(own).collect()
+}
+
+/// The leak check balances blocks and heap strings together: std freeing buffers the runtime made
+/// balances (`string_copy_threads`' counts), one such buffer never freed is a leak, as is a
+/// block freed that nobody counted, and the allowance covers the sum.
+#[test]
+fn the_leak_check_balances_blocks_and_strings_together() {
+    let report = |counts: &str| format!("out\nrc stats: retain=7 release=7 {counts}\n");
+    let leak = |counts: &str, allowed| leaked_blocks(&report(counts), allowed);
+    assert_eq!(leak("alloc=9 free=0 blocks=45110/45119", 0), None);
+    assert_eq!(leak("alloc=0 free=0 blocks=12/12", 0), None);
+    assert_eq!(leak("alloc=3 free=3 blocks=12/12", 0), None);
+    // std's free of one runtime buffer skipped.
+    assert_eq!(
+        leak("alloc=9 free=0 blocks=45110/45118", 0).as_deref(),
+        Some("leak: 45119 blocks and heap strings allocated, 45118 freed")
+    );
+    // A runtime string never freed, with the blocks balanced.
+    assert!(leak("alloc=4 free=3 blocks=12/12", 0).is_some());
+    // More freed than counted.
+    assert!(leak("alloc=0 free=0 blocks=12/13", 0).is_some());
+    assert_eq!(leak("alloc=9 free=0 blocks=45110/45117", 2), None);
+    assert!(leak("alloc=9 free=0 blocks=45110/45116", 2).is_some());
+    assert!(leaked_blocks("rc stats: retain=1 release=1 blocks=1/1\n", 0).is_some());
+    assert!(leaked_blocks("no report\n", 0).is_some());
 }
 
 #[test]
