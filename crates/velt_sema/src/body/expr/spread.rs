@@ -18,9 +18,7 @@ use velt_syntax::ast;
 use super::written_order::Part;
 use crate::body::places::{is_place, set_place_mode};
 use crate::body::{FnCx, LocalKind, Want};
-use crate::hir::{
-    self, DefId, ExprKind as H, Intrinsic, StmtKind as S, TyId, TyKind, UseMode,
-};
+use crate::hir::{self, DefId, ExprKind as H, Intrinsic, StmtKind as S, TyId, TyKind, UseMode};
 
 pub(super) fn has_spread(props: &[ast::ObjectProp]) -> bool {
     props

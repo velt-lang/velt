@@ -261,7 +261,7 @@ fn follow_twins(cx: &mut Ctx, twins: &FxHashMap<DefId, (DefId, Option<Vec<TyId>>
                 }
                 let (r, s) = (twin_of(*d).unwrap_or(*d), twin_of(src).unwrap_or(src));
                 let mut o = vec![*m, s.0];
-                for p in pairs.chunks_exact(2) {
+                for p in pairs.as_chunks::<2>().0 {
                     match (index(cx, *d, p[0], r), index(cx, src, p[1], s)) {
                         (Some(k), Some(j)) => o.extend([k, j]),
                         _ => continue,

@@ -31,7 +31,12 @@ impl FnCx<'_, '_> {
     /// come in: those a spread added first follow the order of their source's keys, which
     /// lowering knows (`hir::Program::key_orders`, #1593): `[u32::MAX - 1, source, (index in
     /// `ty`, index in the source)...]` per source.
-    pub(super) fn note_spread_order(&mut self, ty: TyId, names: &[String], first: &[(String, (DefId, u32))]) {
+    pub(super) fn note_spread_order(
+        &mut self,
+        ty: TyId,
+        names: &[String],
+        first: &[(String, (DefId, u32))],
+    ) {
         let TyKind::Adt(r, _) = self.cx.ty.kind(ty) else {
             return;
         };
@@ -69,7 +74,8 @@ impl FnCx<'_, '_> {
     pub(super) fn note_optional_write(&mut self, place: &hir::Expr) {
         let mut p = place;
         // A narrowed or cast place assigns the field under it.
-        while let H::UnwrapSome(x, _) | H::UnwrapVariant { expr: x, .. } | H::Downcast(x) = &p.kind {
+        while let H::UnwrapSome(x, _) | H::UnwrapVariant { expr: x, .. } | H::Downcast(x) = &p.kind
+        {
             p = x;
         }
         let H::Field { base, index, .. } = &p.kind else {

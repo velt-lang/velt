@@ -185,7 +185,12 @@ impl FnLower<'_, '_> {
     /// `KeysInOrder`: `Object.keys(x)` of the struct or object type `d`; `names` its keys in
     /// declaration order, which this is unless the program's literals write them in another
     /// (key_order.rs).
-    pub(super) fn keys_in_order(&mut self, d: hir::DefId, x: &hir::Expr, names: &hir::Expr) -> Operand {
+    pub(super) fn keys_in_order(
+        &mut self,
+        d: hir::DefId,
+        x: &hir::Expr,
+        names: &hir::Expr,
+    ) -> Operand {
         // The type as lowering sees it: a field-only interface's object type is its twin
         // (velt_sema `readonly`), whose fields `x` holds.
         let d = match self.cx.kind(x.ty) {

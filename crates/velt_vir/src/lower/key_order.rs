@@ -82,8 +82,17 @@ const SPREAD_SOURCE: u32 = u32::MAX - 1;
 fn spread_order(n: usize, spread: &[u32], orders: &FxHashMap<DefId, Vec<u32>>) -> Option<Vec<u32>> {
     let (&source, pairs) = spread.split_first()?;
     let source_order = orders.get(&DefId(source));
-    let rank = |j: u32| source_order.map_or(j as usize, |o| o.iter().position(|&i| i == j).unwrap_or(j as usize));
-    let mut taken: Vec<(u32, u32)> = pairs.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+    let rank = |j: u32| {
+        source_order.map_or(j as usize, |o| {
+            o.iter().position(|&i| i == j).unwrap_or(j as usize)
+        })
+    };
+    let mut taken: Vec<(u32, u32)> = pairs
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|p| (p[0], p[1]))
+        .collect();
     if taken.iter().any(|&(k, _)| k as usize >= n) {
         return None;
     }
