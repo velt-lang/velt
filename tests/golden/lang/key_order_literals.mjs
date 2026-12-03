@@ -81,3 +81,21 @@ const late = { c: 4, a: 5 };
 console.log(Object.keys(late).join(","));
 late.b = 6;
 console.log(Object.keys(late).join(","), late);
+
+// An unannotated spread literal whose keys are all written keeps its own order.
+class MN {
+  m = 1;
+  n = 2;
+}
+function spreadNM() {
+  return { n: 2, m: 1 };
+}
+const e = {};
+const v = { m: 1, n: 2, ...e };
+const w = { ...new MN() };
+console.log(spreadNM().m);
+console.log(Object.keys(v).join(","), v);
+console.log(Object.keys(w).join(","), w);
+const ws = [v, w];
+console.log(ws);
+console.log(JSON.stringify(v));

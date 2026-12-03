@@ -120,6 +120,22 @@ function early(): Late {
   return { c: 1, b: 2, a: 3 };
 }
 
+// An unannotated spread literal whose keys are all written keeps its own order beside an
+// interface of its fields.
+interface Spread {
+  m: number;
+  n: number;
+}
+
+class MN {
+  m = 1;
+  n = 2;
+}
+
+function spreadNM(): Spread {
+  return { n: 2, m: 1 };
+}
+
 function main() {
   const a: A = { y: "2", x: null };
   showA(a);
@@ -159,4 +175,13 @@ function main() {
   console.log(Object.keys(late).join(","));
   late.b = 6;
   console.log(Object.keys(late).join(","), late);
+  const e = {};
+  const v = { m: 1, n: 2, ...e };
+  const w = { ...new MN() };
+  console.log(spreadNM().m);
+  console.log(Object.keys(v).join(","), v);
+  console.log(Object.keys(w).join(","), w);
+  const ws: Spread[] = [v, w];
+  console.log(ws);
+  console.log(JSON.stringify(v as any));
 }
