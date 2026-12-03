@@ -245,7 +245,7 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
                 let (piece, units) = {
                     let mut out = MaybeUninit::<VeltStr>::uninit();
                     let (from, to, n) = (pa.0 as u64, pb.0 as u64, (ub - ua) as u64);
-                    velt_rt_str_byte_slice(rs, from, to, n, out.as_mut_ptr());
+                    byte_slice(rs, from, to, n, out.as_mut_ptr());
                     let mut t = out.assume_init();
                     let got = (wtf8_decode(t.as_bytes()), t.units());
                     velt_rt_str_drop(&mut t);
