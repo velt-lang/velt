@@ -246,16 +246,19 @@ impl FnLower<'_, '_> {
             if let Some(blocks) = self.defer_versions(&symbol, params.len()) {
                 return Function {
                     blocks,
+                    inline_calls: self.inline_calls,
                     ..Function::new(symbol, params, ret, Linkage::Internal)
                 };
             }
         }
         self.place_sections();
+        let inline_calls = std::mem::take(&mut self.inline_calls);
         let (locals, blocks, locs) = self.into_parts(&symbol);
         Function {
             locals,
             blocks,
             locs,
+            inline_calls,
             ..Function::new(symbol, params, ret, Linkage::Internal)
         }
     }

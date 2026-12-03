@@ -1,0 +1,56 @@
+// An inline `Promise.all` whose calls await settled values, and a later element that throws: they
+// go on after the `catch` (their steps are microtasks), also where the literal's elements reject
+// with different errors, as in Node. The last one's rejection ends the program.
+class Failed extends Error {}
+
+async function settledThen(n: number): Promise<number> {
+  await Promise.resolve(0);
+  console.log("settled", n);
+  if (n > 9) {
+    throw new Failed("settled " + n);
+  }
+  return n;
+}
+
+async function other(n: number): Promise<number> {
+  if (n > 100) {
+    throw new RangeError("other");
+  }
+  return n;
+}
+
+function boom(n: number): number {
+  if (n > 0) {
+    throw new Error("boom " + n);
+  }
+  return n;
+}
+
+async function inFunction(): Promise<void> {
+  try {
+    console.log((await Promise.all([settledThen(1), settledThen(2), other(boom(3))])).join(","));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  await Promise.resolve(0);
+  console.log("after");
+}
+
+async function main() {
+  await inFunction();
+  await yieldNow();
+  console.log((await Promise.all([settledThen(3), other(4), settledThen(5)])).join(","));
+  try {
+    console.log((await Promise.all([settledThen(6), other(boom(7))])).join(","));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  await yieldNow();
+  try {
+    console.log((await Promise.all([settledThen(8), settledThen(10), other(boom(9))])).join(","));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  await yieldNow();
+  console.log("not reached");
+}

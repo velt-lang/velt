@@ -138,6 +138,14 @@ impl Facts {
                 let ret = op.signature().1;
                 Some(Value::of_bits(op.eval(&bits)?, ret))
             }
+            // Out of range the value is the target's (vir.rs invariant 12): left to run time.
+            Rvalue::Intrinsic(Intrinsic::TruncI64 { .. }, ops) => match ops.as_slice() {
+                [a] => match self.value(st, a)? {
+                    Value::Float(v) => Some(Value::Int(Intrinsic::trunc_i64(v)?.into())),
+                    _ => None,
+                },
+                _ => None,
+            },
             Rvalue::AddrOf(_) | Rvalue::Aggregate(..) => None,
         }
     }

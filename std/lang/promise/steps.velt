@@ -1,0 +1,49 @@
+// velt/lang/promise (internal): the steps the prelude's promise callbacks take
+// (std/prelude/promise.velt, promise_catch.velt): how a promise settled, a promise a callback
+// returns adopted, and a value a callback gives.
+
+import { anyIsPromise, holdsDynamic } from "velt/lang/intrinsics";
+
+declare async function velt_rt_microtask(): Promise<void>;
+
+/** How a promise settled (`E`: what it rejects with); the prelude's `PromiseSettledResult`. */
+export type Settled<T, E> = { status: "fulfilled"; value: T } | { status: "rejected"; reason: E };
+
+/** How `p` settled, moved out (one step of the task: no tick of its own). */
+export async function settledOf<T, E>(p: Promise<T, E>): Promise<Settled<T, E>> {
+  try {
+    return { status: "fulfilled", value: await p };
+  } catch (e) {
+    return { status: "rejected", reason: e };
+  }
+}
+
+/**
+ * A promise a callback returns is adopted like a JS thenable: one microtask before it is awaited
+ * (the job that calls its `then`) and one after it settles (that `then`'s callback), so the new
+ * promise settles when Node's would.
+ */
+export async function adopted<U, F>(q: Promise<U, F>): Promise<U> throws F {
+  await velt_rt_microtask();
+  const r = await settledOf<U, F>(q);
+  await velt_rt_microtask();
+  if (r.status == "rejected") {
+    throw r.reason;
+  }
+  return r.value;
+}
+
+/**
+ * `v`, what `Promise.resolve` or a `then` / `catch` callback settles a promise with. JavaScript
+ * adopts a promise there, which Velt does with a typed one (the `…Async` forms); one held in an
+ * `any` or `unknown` is not adopted yet (#3425), so it stops here rather than settling the new
+ * promise with the promise itself. The test is compiled only where `U` is dynamic.
+ */
+export function notAdopted<U>(v: U): U {
+  if (holdsDynamic(v)) {
+    if (anyIsPromise(v)) {
+      panic("TypeError: adopting a promise held in unknown is not supported yet (#3425)");
+    }
+  }
+  return v;
+}

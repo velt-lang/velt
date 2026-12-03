@@ -14,6 +14,7 @@
 import { toNumber, parseFloatOf } from "velt/lang/number/parse";
 import { parseIntOf } from "velt/lang/number/parse_int";
 import { unitString } from "velt/lang/string/unit_string";
+import { anyString } from "velt/lang/hooks/any_text";
 import {
   hookCall,
   inline,
@@ -161,6 +162,22 @@ extend string {
   /** [start, end); negative positions count from the end; clamped; "" if start >= end. */
   slice(start: i64 = 0, end: i64 = END): string {
     return sliceOf(this, start, end);
+  }
+
+  /**
+   * Returns a string that contains the concatenation of two or more strings: this one, then
+   * each value as JS's `String(x)` writes it (`"ab".concat("cd", 1, true)` is `"abcd1true"`).
+   */
+  concat(...values: any[]): string {
+    let s = this;
+    for (const v of values) {
+      // JS's `ToString`, which rejects a symbol (`String(x)` alone writes one).
+      if (typeof v === "symbol") {
+        panic("TypeError: Cannot convert a Symbol value to a string");
+      }
+      s += anyString(v, "");
+    }
+    return s;
   }
 
   /** Like `slice`, but negative positions are 0 and swapped bounds are reordered (JS rules). */

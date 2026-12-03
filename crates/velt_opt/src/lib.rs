@@ -30,9 +30,6 @@
 //! - `constfold`: sparse conditional constant propagation + folding, branch folding,
 //!   devirtualization of calls through constant function pointers.
 //! - `addr_forward`: places through a pointer that always holds `&a…` name `a…` directly.
-//! - `null_stores`: the null a pointer starts with goes when no read sees it.
-//! - `null_drops`: the drop entry of an environment in the frame that is only ever null is null
-//!   where the drop loads it, so that its call goes and `sroa` can split the environment.
 //! - `heap_sroa`: heap objects that never escape the function (`new` of a small class whose
 //!   methods were inlined) live in aggregate locals instead; no allocation, no free.
 //! - `enum_sroa`: splits enum locals (a throwing callee's `Result` once inlined) used only
@@ -149,12 +146,9 @@ mod locals;
 mod map_probe;
 mod module_state;
 mod noalias;
-mod null_drops;
 mod null_exits;
-mod null_stores;
 mod numrep;
 mod parallel;
-mod pointer_calls;
 mod range_versions;
 mod scc;
 mod simplify_cfg;
@@ -656,6 +650,9 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
     }
     let speed = matches!(level, OptLevel::Speed);
     t.time("heap_calls", || heap_calls::run(program, speed));
+    // The call-site hints that stand for what one call site was (`inline::hints`), once the
+    // inliner is done with the calls.
+    t.time("inline_hints", || inline::hints::check(program));
     t.time("dead_funcs", || dead_funcs::run(program));
 }
 
@@ -748,15 +745,8 @@ fn speed_round(
             vtable_loads::run(aggs, statics, allocator, func)
         });
         changed |= t.time("constfold", || constfold::run(&fold, func));
-        let pointer_calls = pointer_calls::any(func);
-        if pointer_calls {
-            changed |= t.time("null_stores", || null_stores::run(func));
-        }
         changed |= t.time("copyprop", || copyprop::run(func));
         changed |= t.time("addr_forward", || addr_forward::run(aggs, func));
-        if pointer_calls {
-            changed |= null_drops::run_cleaned(aggs, &fold, func, t);
-        }
         let sroa = t.time("heap_sroa", || heap_sroa::run(aggs, allocator, func));
         if sroa.vtables {
             vtables.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -768,13 +758,7 @@ fn speed_round(
         }
         changed |= sroa.any();
         changed |= t.time("enum_sroa", || enum_sroa::run(aggs, func));
-        let split = t.time("sroa", || sroa::run(aggs, func));
-        changed |= split;
-        if split && pointer_calls && pointer_calls::of_known_function(func) {
-            // A function value split into locals: its calls direct in this round, for the next
-            // one to inline.
-            t.time("constfold", || constfold::run(&fold, func));
-        }
+        changed |= t.time("sroa", || sroa::run(aggs, func));
         changed |= t.time("dce", || dce::run(aggs, func));
         changed |= t.time("thread_tags", || thread_tags::run(aggs, func));
         changed |= t.time("decided_tests", || decided_tests::run(func));
