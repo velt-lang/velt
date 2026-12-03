@@ -26,6 +26,7 @@ mod interrupt;
 pub(crate) mod job;
 mod listeners;
 mod native;
+pub(crate) mod process_statics;
 mod supervisor;
 mod swap;
 mod versions;
