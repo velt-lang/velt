@@ -225,6 +225,76 @@ fn a_fatal_error_on_a_worker_that_printed_nothing_writes_the_output() {
     }
 }
 
+/// `main` prints and publishes numbered lines without end; once it published 2000, a task on the
+/// other worker notes the last line `main` published (in the file `VELT_TEST_MARK` names) and
+/// fails in the runtime's Rust. On Windows `ExitProcess` ends `main`'s thread first, often while it
+/// holds stdout's lock (a publish, a write of the shared buffer).
+const FATAL_WHILE_MAIN_PRINTS: &str = r#"import { writeFileSync } from "velt/fs";
+
+const published = new Atomic<i64>(-1);
+
+async function fail(n: number, mark: string): Promise<void> {
+  while (published.load() < 2000) {}
+  writeFileSync(mark, `${published.load()}`);
+  const xs = new Array<number>(n).fill(0);
+  console.log(xs.length);
+}
+
+async function main() {
+  const zero = Math.min(Date.now(), 0);
+  const task = spawn(fail(zero + 2 ** 48 + 8, process.env.VELT_TEST_MARK ?? "mark.txt"));
+  const end = Date.now() + 20_000;
+  for (let i: i64 = 0; Date.now() < end; i++) {
+    console.log(`line ${i}`);
+    await yieldNow();
+    published.store(i);
+  }
+  await task;
+}
+"#;
+
+/// A fatal error while another thread holds stdout's lock writes what was published, once: every
+/// line up to the last one published before the error, in order, each once. On Windows the exit's
+/// flush waited two seconds for the lock the ended thread would never let go, then wrote nothing
+/// of the shared buffer (in about one exit in ten). Stdout to a file, where no write waits for a
+/// reader.
+#[test]
+fn a_fatal_error_while_another_thread_holds_the_lock_writes_what_was_published() {
+    let dir = test_dir::TestDir::new();
+    let exe = build(dir.path(), "stdout_fatal_lock", FATAL_WHILE_MAIN_PRINTS);
+    let file = dir.path().join("out.txt");
+    let mark = dir.path().join("mark.txt");
+    for run in 0..20 {
+        let _ = std::fs::remove_file(&mark);
+        let start = std::time::Instant::now();
+        let out = command(&exe)
+            .env("VELT_THREADS", "2")
+            .env("VELT_TEST_MARK", &mark)
+            .stdout(std::fs::File::create(&file).unwrap())
+            .output()
+            .unwrap();
+        let took = start.elapsed();
+        assert_eq!(out.status.code(), Some(101), "run {run}: {}", out.status);
+        assert!(took < Duration::from_secs(15), "run {run}: took {took:?}");
+        let published: usize = std::fs::read_to_string(&mark)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let text = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).replace("\r\n", "\n");
+        let mut lines = 0;
+        for (i, line) in text.lines().enumerate() {
+            assert_eq!(line, format!("line {i}"), "run {run}");
+            lines += 1;
+        }
+        assert!(text.ends_with('\n'), "run {run}: a torn last line");
+        assert!(
+            lines > published,
+            "run {run}: {lines} lines, but line {published} was published"
+        );
+    }
+}
+
 /// Eight tasks print without end while `main` prints `MARK` and exits: the exit's flush writes
 /// what was published, then `MARK`, and no other thread writes after it. Before, the workers went
 /// on writing whole blocks while `exit` ran, and the end of the process cut the last of those
@@ -282,4 +352,58 @@ fn an_exit_while_tasks_print_is_the_last_output() {
             next[id] += 1;
         }
     }
+}
+
+/// Eight tasks print to a pipe nobody reads, so one blocks in its write with the writer's lock,
+/// while the program stops in std (a variable read before it is set): the exit's flush waits a
+/// bounded time, and the report's write to stderr after it must not wait for that lock again.
+const EXIT_BESIDE_A_STUCK_WRITE: &str = r#"async function printer(): Promise<void> {
+  while (true) {
+    console.log("a line that fills the pipe ".repeat(8));
+    await yieldNow();
+  }
+}
+
+function read(): number {
+  return late;
+}
+
+for (let i = 0; i < 8; i++) {
+  void spawn(printer());
+}
+const end = performance.now() + 2000;
+while (performance.now() < end) {}
+read();
+let late = Number("1");
+"#;
+
+/// The program ends and its report is on stderr. The deadline only bounds a hang.
+#[test]
+fn a_stop_s_report_does_not_wait_for_a_stuck_write() {
+    use std::io::Read;
+    let dir = test_dir::TestDir::new();
+    let exe = build(dir.path(), "stdout_stuck", EXIT_BESIDE_A_STUCK_WRITE);
+    let child = command(&exe)
+        .env("VELT_THREADS", "4")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut child = KillOnDrop(child);
+    let start = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.0.try_wait().unwrap() {
+            break status;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "it hangs");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(status.code(), Some(1), "{status}");
+    let mut err = String::new();
+    let mut pipe = child.0.stderr.take().unwrap();
+    pipe.read_to_string(&mut err).unwrap();
+    assert!(
+        err.contains("Uncaught ReferenceError: Cannot access 'late' before initialization"),
+        "{err:?}"
+    );
 }
