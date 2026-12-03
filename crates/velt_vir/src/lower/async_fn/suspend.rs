@@ -35,8 +35,25 @@ use crate::lower::{cint, unit, FnLower, Work};
 use crate::vir::{self, BinOp, BlockId, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
-    /// `await inner` (a promise-typed expression).
+    /// `await inner` (a promise-typed expression). A promise that never gives a value
+    /// (`Promise<never>`: `await stop()`) only rejects: nothing after the `await` runs on its
+    /// value's path, as after a call of a `never` function, so a join's other arm alone gives
+    /// the value (`ok ? 3 : await stop()`, `v ?? await stop()`; #4357).
     pub(in crate::lower) fn await_expr(&mut self, inner: &hir::Expr) -> Operand {
+        let v = self.await_value(inner);
+        if self.dead() {
+            return v;
+        }
+        let pty = self.sub(inner.ty);
+        let never = matches!(self.cx.kind(pty), TyKind::Promise(t, _) if self.cx.is_never(t));
+        if never {
+            self.terminate(Terminator::Unreachable);
+            return unit();
+        }
+        v
+    }
+
+    fn await_value(&mut self, inner: &hir::Expr) -> Operand {
         if self.dead() {
             return unit();
         }
@@ -178,7 +195,7 @@ impl FnLower<'_, '_> {
     ) -> Vec<Option<Operand>> {
         let mut out = vec![];
         let later = self.later_each(args);
-        for ((a, mode), later) in args.iter().zip(modes).zip(later) {
+        for (i, ((a, mode), later)) in args.iter().zip(modes).zip(later).enumerate() {
             let later = later.or(after);
             let t = self.vty(a.ty);
             let v = match (t, mode) {
@@ -204,7 +221,8 @@ impl FnLower<'_, '_> {
                     Some(Operand::Copy(tmp))
                 }
                 (_, PassMode::Owned) => {
-                    let v = self.consume(a);
+                    let view = self.converted_early(a, &args[i + 1..]);
+                    let v = self.view_widened(view, |lw| lw.consume(a));
                     let v = self.hold_owned(v, a.ty, later);
                     let v = self.maybe_transfer(v, a.ty);
                     Some(self.pending_scalar(v, a.ty, later, pending))

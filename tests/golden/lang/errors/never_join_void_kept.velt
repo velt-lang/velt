@@ -1,0 +1,19 @@
+// A never-ending `async` function joined with an arrow giving nothing is a `(s: string) =>
+// Promise<void>` (#4357), so keeping its awaited result in a variable meets the rule that a
+// variable cannot hold `void` (#1428), as `const r = await note("x")` does. TypeScript accepts
+// it (`r` is `undefined`). Before #4357 the join was typed `Promise<never>`, which compiled this
+// and crashed (SIGILL) whenever the arrow was the one called. Drop the variable (`await f("x")`)
+// or give the arrow a result.
+async function stop(s: string): Promise<never> {
+  console.log("stop " + s);
+  process.exit(5);
+}
+
+async function main() {
+  const ok = Number("1") == 1;
+  const f = ok ? stop : async (s: string) => { console.log(s); };
+  const r = await f("x");
+  console.log(typeof r, r);
+}
+
+main();

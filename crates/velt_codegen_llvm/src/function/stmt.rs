@@ -47,7 +47,7 @@ impl Emitter<'_> {
         let name = "@llvm.memset.p0.i64";
         self.intrinsics
             .need(format!("declare void {name}(ptr, i8, i64, i1)"));
-        self.line(format!(
+        self.line(format_args!(
             "call void {name}(ptr align 1 {dst}, i8 {byte}, i64 {len}, i1 false)"
         ));
         Ok(())
@@ -77,7 +77,7 @@ impl Emitter<'_> {
                 // the verifier checks); every operation has one today.
                 let target = (self.math_target(*op)).unwrap_or_else(|| global_name(op.symbol()));
                 let ret = abi_ret(op.signature().1)?;
-                Val::Scalar(self.inst(format!("call {ret} {target}({})", args.join(", "))))
+                Val::Scalar(self.inst(format_args!("call {ret} {target}({})", args.join(", "))))
             }
             Rvalue::Intrinsic(Intrinsic::TruncI64 { f32 }, ops) => {
                 let [o] = ops.as_slice() else {
@@ -135,11 +135,13 @@ impl Emitter<'_> {
             };
             let (ptr, align) = self.address(&whole)?;
             let picks: Vec<String> = (0..32).map(|i| format!("i32 {i}")).collect();
-            let both = self.inst(format!(
+            let both = self.inst(format_args!(
                 "shufflevector <16 x i8> {lo}, <16 x i8> {hi}, <32 x i32> <{}>",
                 picks.join(", ")
             ));
-            self.line(format!("store <32 x i8> {both}, ptr {ptr}, align {align}"));
+            self.line(format_args!(
+                "store <32 x i8> {both}, ptr {ptr}, align {align}"
+            ));
             return Ok(());
         }
         for (val, (field_ty, field_offset)) in vals.into_iter().zip(fields) {
