@@ -350,7 +350,9 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
         Some((&gate, Opens::AtExit)),
     );
     #[cfg(not(unix))]
-    let (env, held): ([(&str, &str); 0], Option<(&Gate, Opens)>) = ([], None);
+    let env: [(&str, &str); 0] = [];
+    #[cfg(not(unix))]
+    let held: Option<(&Gate, Opens)> = None;
     let (out, linking) = dev(dir, &env, linked, held);
     assert_eq!(out, OUTPUT, "{linking}");
     let why = match cfg!(windows) {
