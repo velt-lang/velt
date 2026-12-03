@@ -149,7 +149,9 @@ impl FnCx<'_, '_> {
         // `for (const k in o)` is a loop over the built-in `Object.keys(o)`, whose callee the
         // parser writes with an empty span, whatever `Object` names here.
         let for_in = keys && callee.span.lo == callee.span.hi;
-        if o.name != "Object" || (!for_in && self.is_local_name("Object")) {
+        if crate::global_this::global_spelling(&o.name) != "Object"
+            || (!for_in && self.is_local_name(&o.name))
+        {
             return None;
         }
         if !keys && (!matches!(prop.name.as_str(), "values" | "entries") || is_object_lit(arg)) {

@@ -11,6 +11,7 @@ import {
 } from "velt/lang/hooks/keys";
 import { cursorCopy, MapCursor } from "velt/lang/map/cursor";
 import { IteratorShown, MapWalk } from "velt/lang/map/walk";
+import { iteratorDone } from "velt/lang/iterator/done";
 
 /**
  * A set's iterator (TS's `SetIterator<T>`): `values()`, `keys()` and `[Symbol.iterator]()` give
@@ -34,11 +35,11 @@ export class SetIterator<T> implements IterableIterator<T>, IteratorObject<T> {
   /** The next element (or `[element, element]` pair), or a `done` result past the end. */
   next(): IteratorResult<T> {
     if (this.finished) {
-      return { done: true };
+      return iteratorDone();
     }
     if (!this.walk.advance(this.at)) {
       this.finished = true;
-      return { done: true };
+      return iteratorDone();
     }
     return { value: this.walk.read(this.at), done: false };
   }

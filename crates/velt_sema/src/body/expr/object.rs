@@ -692,10 +692,10 @@ impl FnCx<'_, '_> {
         values
     }
 
-    /// `value: undefined` in a literal of a finished iterator result (`{ done: true }`, an object
-    /// type with a field `done: true` and no `value`): TypeScript's `IteratorReturnResult`
-    /// carries the value, Velt's finished result has none, so the property is left out (issue
-    /// #930). Only the `undefined` literal is left out: it has no effect.
+    /// `value: undefined` in a literal of a finished iterator result without a `value` (an object
+    /// type with a field `done: true` and no `value`, as a program may declare one): TS's
+    /// `IteratorReturnResult` carries it, so the property is left out (issue #930). Only the
+    /// `undefined` literal is left out: it has no effect.
     fn finished_result_value(
         &mut self,
         fields: &[FieldInfo],

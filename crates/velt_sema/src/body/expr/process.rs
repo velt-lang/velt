@@ -37,7 +37,7 @@ impl FnCx<'_, '_> {
         let ast::ExprKind::Ident(id) = &e.kind else {
             return false;
         };
-        id.name == "process"
+        crate::global_this::global_spelling(&id.name) == "process"
             && !self.is_local_name(&id.name)
             && self.lookup_item(&id.name, id.span).is_none()
     }
