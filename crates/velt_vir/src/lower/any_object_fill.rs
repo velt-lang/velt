@@ -5,6 +5,8 @@
 //! from the object's members, each read as through `any` and converted as `AnyTo` converts it:
 //! an optional member it lacks is absent, a required one a `TypeError` (the conversion of
 //! `undefined`). The result is a new object: a later write to one is not seen through the other.
+//! A `struct` (a value, never a view) is filled the same way in a program with proxies too:
+//! `{ key: "k", value: 1 }` reaching a `set` trap as `unknown`, then `v as Entry` (#4383).
 
 use velt_sema::hir::{self, TyId};
 
@@ -29,12 +31,17 @@ impl FnLower<'_, '_> {
             return;
         };
         let a = self.cx.adt_def(d);
-        // With proxies the object becomes a view instead (any_view.rs), and a trap's error
-        // would need a route out of the conversion.
+        // A `struct` is a value: never a proxy's target nor a view, so it is filled in a
+        // program with proxies too (#4383).
+        let value = a.kind == hir::AdtKind::Struct
+            && self.cx.value_struct(ty)
+            && !self.cx.c_struct(ty);
+        // With proxies an object of another type becomes a view instead (any_view.rs), and a
+        // trap's error would need a route out of the conversion.
         if self.cx.hir.dyn_members.is_none()
-            || self.cx.has_proxies()
+            || (self.cx.has_proxies() && !value)
             || self.record_fill >= super::any_record::FILL_DEPTH
-            || a.kind != hir::AdtKind::Anon
+            || !(a.kind == hir::AdtKind::Anon || value)
             || a.fields.is_empty()
             || (a.fields.iter().enumerate())
                 .any(|(i, f)| f.name.starts_with('#') && (i, f.name.as_str()) != (0, "#call"))
