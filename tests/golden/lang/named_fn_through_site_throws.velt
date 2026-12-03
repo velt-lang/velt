@@ -1,0 +1,42 @@
+// A named function used as a callback that calls through a function type written without
+// `throws` throws what was stored into that type (#3041): `viaH` calls `hs[0]`, which holds a
+// closure throwing `A`, so the promise `.catch(viaH)` returns rejects with `A`, and the
+// `catch` around its `await` gets `A` (its `B` went to `viaH`): reading `e.a` there needs `A` in
+// its type.
+
+class A extends Error {
+  a = 1;
+}
+
+class B extends Error {
+  b = 2;
+}
+
+type H = (e: unknown) => void;
+
+const hs: H[] = [];
+
+function viaH(e: unknown): void {
+  hs[0](e);
+}
+
+async function work(fail: boolean): Promise<number> {
+  if (fail) throw new B("b");
+  return 1;
+}
+
+async function main() {
+  hs.push((e: unknown): void => {
+    throw new A("a from " + (e instanceof B ? "B" : "other"));
+  });
+  for (const fail of [false, true]) {
+    try {
+      const v = await work(fail).catch(viaH);
+      console.log("value " + v);
+    } catch (e) {
+      console.log("caught A " + e.a + ": " + e.message);
+    }
+  }
+}
+
+main();
