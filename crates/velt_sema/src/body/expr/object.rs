@@ -200,11 +200,18 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         }
         if !self.cx.ty.has_error(ty) {
-            let hs = elems
-                .iter()
-                .zip(ts)
-                .map(|(e, t)| self.expr_coerce(e, *t, Want::Move))
-                .collect();
+            // Stored where the tuple type is written (`[Promise<A>, Promise<B>]`): an element
+            // seeds the promise sites at its own place.
+            let places = (self.cx.fn_sites.target).and_then(|r| self.cx.element_ranges(r, ty));
+            let mut hs = vec![];
+            for (i, (e, t)) in elems.iter().zip(ts).enumerate() {
+                let place = places.as_ref().and_then(|p| p[i]);
+                let outer = place.map(|p| self.set_target(Some(p)));
+                hs.push(self.expr_coerce(e, *t, Want::Move));
+                if let Some(o) = outer {
+                    self.set_target(o);
+                }
+            }
             return self.mk(H::Tuple(hs), ty, span);
         }
         // Partly known (an element type still being inferred): the unknown elements get the
@@ -213,7 +220,9 @@ impl FnCx<'_, '_> {
         let mut tys = vec![];
         for (e, &t) in elems.iter().zip(ts) {
             let h = if self.cx.ty.has_error(t) {
-                let h = self.expr(e, None, Want::Move);
+                // A nested tuple still says the element is a tuple (`[[Promise<A>, number], …]`).
+                let shape = matches!(self.cx.ty.kind(t), TyKind::Tuple(_)).then_some(t);
+                let h = self.expr(e, shape, Want::Move);
                 let w = self.cx.widened(h.ty);
                 self.coerce(h, w)
             } else {

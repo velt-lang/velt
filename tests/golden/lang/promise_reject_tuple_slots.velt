@@ -1,0 +1,30 @@
+// A rejecting promise stored into a tuple type with several `Promise` places goes to its own
+// place: a generic parameter `[Promise<A>, Promise<B>]` (also nested, and an array of such
+// tuples), an annotated variable, and a tuple of `Promise<never>`s passed on (#4362).
+function pairOf<A, B>(t: [Promise<A>, Promise<B>]): Promise<B> { return t[1]; }
+function firstOf<A, B>(t: [Promise<A>, Promise<B>]): Promise<A> { return t[0]; }
+function nest<A, B>(t: [[Promise<A>, number], Promise<B>[]]): Promise<B> { return t[1][0]; }
+function rowsOf<A, B>(rows: [Promise<A>, Promise<B>][]): Promise<B> { return rows[0][1]; }
+async function f1(): Promise<number> {
+  throw new Error("f1");
+}
+
+async function main() {
+  console.log(await pairOf([Promise.resolve(1), Promise.reject(new Error("c"))]).catch(() => "caught"));
+  console.log(await pairOf([Promise.resolve("s"), f1()]).catch(() => 7));
+  console.log(await firstOf([Promise.reject(new Error("a")), Promise.resolve(2)]).catch(() => "first"));
+  console.log(await nest([[Promise.resolve(1), 2], [Promise.reject(new Error("n"))]]).catch(() => "nested"));
+  console.log(await rowsOf([[Promise.resolve(1), Promise.reject(new Error("r"))]]).catch(() => "rows"));
+  const two: [Promise<number>, Promise<number>] = [Promise.resolve(1), Promise.reject(new Error("t"))];
+  const late = two[1].catch(() => 8);
+  console.log(await two[0], await late);
+  const nv: [Promise<never>, Promise<never>] = [
+    Promise.reject(new Error("x")),
+    Promise.reject(new Error("y")),
+  ];
+  const second = pairOf(nv).catch((x) => (x as Error).message);
+  const first = firstOf(nv).catch((x) => (x as Error).message);
+  console.log(await second, await first);
+}
+
+main();

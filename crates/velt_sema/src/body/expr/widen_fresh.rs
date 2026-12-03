@@ -440,6 +440,36 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// A tuple literal (`[a, b]`) where a tuple type of as many elements is expected: it is
+    /// fresh, so each element converts on its own, as the literal checked against that type
+    /// would (`[Promise.resolve(1), p]` as a `[Promise<number, Error>, Promise<T, Error>]`,
+    /// whose error types the parameter's other callers gave it).
+    pub(super) fn tuple_literal_to(
+        &mut self,
+        h: hir::Expr,
+        exp: TyId,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let (H::Tuple(elems), TyKind::Tuple(ts)) = (&h.kind, self.cx.ty.kind(exp).clone()) else {
+            return Err(h);
+        };
+        if h.ty == exp || elems.len() != ts.len() {
+            return Err(h);
+        }
+        for (e, &t) in elems.iter().zip(&ts) {
+            let f = e.ty;
+            if !(f == t || self.converts_to(f, t) || self.widens_promise(f, t)) {
+                return Err(h);
+            }
+        }
+        let H::Tuple(elems) = h.kind else {
+            unreachable!("ICE: a tuple literal");
+        };
+        let hs = (elems.into_iter().zip(ts))
+            .map(|(e, t)| self.coerce(e, t))
+            .collect();
+        Ok(self.mk(H::Tuple(hs), exp, h.span))
+    }
+
     fn widening_fix(&mut self, found: &hir::Expr, expected: TyId, array: bool) -> String {
         let e = self.cx.display(expected);
         let name = self.place_text(found);

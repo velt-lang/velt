@@ -84,12 +84,18 @@ impl Ctx<'_> {
         }
         let (Some(from), Some(to)) = (self.promise_part(from), self.promise_part(to)) else {
             // Promises inside the value (`Promise<T>[]`, `[Promise<T>, number]`,
-            // `Box<Promise<T>>`): each one seeds the site written there (#4362).
+            // `Box<Promise<T>>`): each one seeds the site written at its place (#4362), so
+            // `[Promise<A>, Promise<B>]` takes the second element's errors into `Promise<B>`.
             let mut pairs = vec![];
-            self.inner_promises(from, to, &mut pairs, 0);
+            self.inner_promises(from, to, &mut pairs, &mut 0, 0);
+            let places = (self.fn_sites.target).and_then(|r| self.positional_sites(r, to));
             let mut seeded = false;
-            for (f, t) in pairs {
+            for (f, t, i) in pairs {
+                let place = places.as_ref().and_then(|p| p.get(i).copied());
+                let outer = self.fn_sites.target;
+                self.fn_sites.target = place.or(outer);
                 seeded |= self.seed_promise_site(f, t);
+                self.fn_sites.target = outer;
             }
             return seeded;
         };
@@ -253,18 +259,27 @@ impl Ctx<'_> {
     }
 
     /// The promise (or generator) types at the same places of `from` and `to`, through arrays,
-    /// tuples and a generic class's arguments (`null` and `undefined` allowed), into `out`.
-    fn inner_promises(&self, from: TyId, to: TyId, out: &mut Vec<(TyId, TyId)>, depth: u32) {
+    /// tuples and a generic class's arguments (`null` and `undefined` allowed), into `out`, each
+    /// with its place: how many promises of `to` ([`Self::rejection_places`]) come before it.
+    fn inner_promises(
+        &self,
+        from: TyId,
+        to: TyId,
+        out: &mut Vec<(TyId, TyId, usize)>,
+        at: &mut usize,
+        depth: u32,
+    ) {
         let from = self.ty.core(from).unwrap_or(from);
         let to = self.ty.core(to).unwrap_or(to);
-        if depth > 8 || from == to {
-            return;
-        }
-        if self.takes_rejections(from) && self.takes_rejections(to) {
-            out.push((from, to));
+        if self.takes_rejections(to) {
+            if from != to && self.takes_rejections(from) {
+                out.push((from, to, *at));
+            }
+            *at += 1;
             return;
         }
         let pairs: Vec<(TyId, TyId)> = match (self.ty.kind(from), self.ty.kind(to)) {
+            _ if depth > 8 || from == to => vec![],
             (&TyKind::Array(a), &TyKind::Array(b)) => vec![(a, b)],
             (TyKind::Tuple(xs), TyKind::Tuple(ys)) if xs.len() == ys.len() => {
                 xs.iter().copied().zip(ys.iter().copied()).collect()
@@ -272,11 +287,77 @@ impl Ctx<'_> {
             (TyKind::Adt(d, xs), TyKind::Adt(e, ys)) if d == e && xs.len() == ys.len() => {
                 xs.iter().copied().zip(ys.iter().copied()).collect()
             }
-            _ => return,
+            _ => vec![],
         };
-        for (a, b) in pairs {
-            self.inner_promises(a, b, out, depth + 1);
+        if pairs.is_empty() {
+            *at += self.rejection_places(to, depth);
         }
+        for (a, b) in pairs {
+            self.inner_promises(a, b, out, at, depth + 1);
+        }
+    }
+
+    /// How many promise (or generator) types `t` holds where [`Self::inner_promises`] looks:
+    /// itself, or through arrays, tuples and a class's type arguments.
+    fn rejection_places(&self, t: TyId, depth: u32) -> usize {
+        let t = self.ty.core(t).unwrap_or(t);
+        if self.takes_rejections(t) {
+            return 1;
+        }
+        if depth > 8 {
+            return 0;
+        }
+        match self.ty.kind(t) {
+            &TyKind::Array(e) => self.rejection_places(e, depth + 1),
+            TyKind::Tuple(xs) | TyKind::Adt(_, xs) => xs
+                .iter()
+                .map(|&x| self.rejection_places(x, depth + 1))
+                .sum(),
+            _ => 0,
+        }
+    }
+
+    /// The sites written within `range` (the type of a value of type `to`) at the places of
+    /// `to`'s promises, in order: when there is one written site per place, not inside another
+    /// (`[Promise<A>, Promise<B>]`). None otherwise (an alias, a promise in a function type),
+    /// where a site is matched by shape ([`Self::promise_site_in`]).
+    pub(crate) fn positional_sites(&self, range: Span, to: TyId) -> Option<Vec<Span>> {
+        let ids = self.fn_sites.by_file.get(&range.file)?;
+        let mut sites: Vec<Span> = (ids.iter().map(|&i| self.fn_sites.sites[i]))
+            .filter(|(s, g)| s.lo >= range.lo && s.hi <= range.hi && self.takes_rejections(*g))
+            .map(|(s, _)| s)
+            .collect();
+        sites.sort_by_key(|s| (s.lo, std::cmp::Reverse(s.hi)));
+        sites.dedup();
+        let mut top: Vec<Span> = vec![];
+        for s in sites {
+            if top.last().is_none_or(|t| s.lo >= t.hi) {
+                top.push(s);
+            }
+        }
+        (top.len() == self.rejection_places(to, 0) && top.len() > 1).then_some(top)
+    }
+
+    /// The part of `range` (the type written for a tuple of type `tuple`) holding each
+    /// element's promise sites: what a promise stored into that element seeds. None for an
+    /// element without one, or when the sites don't line up ([`Self::positional_sites`]).
+    pub(crate) fn element_ranges(&self, range: Span, tuple: TyId) -> Option<Vec<Option<Span>>> {
+        let TyKind::Tuple(ts) = self.ty.kind(self.ty.core(tuple).unwrap_or(tuple)).clone() else {
+            return None;
+        };
+        let sites = self.positional_sites(range, tuple)?;
+        let mut at = 0;
+        let mut out = vec![];
+        for t in ts {
+            let n = self.rejection_places(t, 1);
+            out.push((n > 0).then(|| Span {
+                file: range.file,
+                lo: sites[at].lo,
+                hi: sites[at + n - 1].hi,
+            }));
+            at += n;
+        }
+        Some(out)
     }
 
     /// The promise (or generator) type `t` is or holds as its one such member (`T | Promise<T>`).
