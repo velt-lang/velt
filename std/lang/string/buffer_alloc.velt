@@ -139,11 +139,11 @@ export function setLoneField(data: usize, n: u64): void {
  * Unsafe: as `addressCopy`.
  */
 @inline("always")
+// SAFETY: an unsafe function: its doc comment's `Unsafe:` paragraph says what callers guarantee.
 export unsafe function copyBytes(dst: usize, src: usize, n: usize): void {
-  // SAFETY (each block): the caller's `n` bytes at `src` and `dst`; every read and write below
-  // is inside them (`n` at least the size read, so `n - size` is the last such start).
   if (n < 4) {
     if (n != 0) {
+      // SAFETY: the caller's `n` bytes (1 to 3) at `src` and `dst`: bytes 0, `n / 2` and `n - 1`.
       unsafe {
         const a = addressLoad<u8>(src);
         const m = addressLoad<u8>(src + (n >> 1));
@@ -154,6 +154,7 @@ export unsafe function copyBytes(dst: usize, src: usize, n: usize): void {
       }
     }
   } else if (n < 8) {
+    // SAFETY: the caller's `n` bytes (4 to 7): the halves at 0 and `n - 4` are inside them.
     unsafe {
       const a = addressLoad<u32>(src);
       const b = addressLoad<u32>(src + n - 4);
@@ -161,6 +162,7 @@ export unsafe function copyBytes(dst: usize, src: usize, n: usize): void {
       addressStore<u32>(dst + n - 4, b);
     }
   } else if (n <= 16) {
+    // SAFETY: the caller's `n` bytes (8 to 16): the words at 0 and `n - 8` are inside them.
     unsafe {
       const a = addressLoad<u64>(src);
       const b = addressLoad<u64>(src + n - 8);
@@ -168,6 +170,7 @@ export unsafe function copyBytes(dst: usize, src: usize, n: usize): void {
       addressStore<u64>(dst + n - 8, b);
     }
   } else {
+    // SAFETY: the caller's `n` bytes at `src` and `dst`, as `addressCopy` takes them.
     unsafe {
       addressCopy(dst, src, n);
     }
