@@ -570,12 +570,12 @@ impl FnCx<'_, '_> {
             .flatten()
             .and_then(|(e, h)| self.in_place_note(e, h));
         // `const r = log("x")`: `undefined`, as in TypeScript (void_local.rs).
-        let (ty, init, void_init) = match init {
+        let (ty, init) = match init {
             Some(h) if ty == self.cx.ty.unit && ann.is_none() && note.is_none() => {
                 let h = self.void_as_undefined(h);
-                (h.ty, Some(h), true)
+                (h.ty, Some(h))
             }
-            init => (ty, init, false),
+            init => (ty, init),
         };
         if ty == self.cx.ty.unit {
             let mut d = Diagnostic::error(
@@ -600,9 +600,6 @@ impl FnCx<'_, '_> {
             }
         }
         let local = self.declare_local(name, ty, kind);
-        if void_init {
-            self.f.void_lets.insert(local);
-        }
         if late {
             self.f.late_lets.insert(local);
         }

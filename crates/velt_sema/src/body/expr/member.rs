@@ -65,6 +65,9 @@ impl FnCx<'_, '_> {
             }
             _ => self.record_present_member(obj, &prop.name),
         };
+        if self.always_nothing(&obj, Some(&prop.name)) {
+            return None;
+        }
         if self.cx.ty.opt_payload(obj.ty).is_some() {
             let tn = self.cx.display(obj.ty);
             // `null` for a `T | null`, `undefined` for a `T | undefined`.

@@ -5,23 +5,104 @@
 //! result of an array method that changes the array in place (`const sorted = xs.sort()`),
 //! which returns the array in TypeScript and nothing in Velt (`stmt.rs`'s `in_place_note`).
 
+use velt_common::Diagnostic;
 use velt_syntax::ast;
 
+use super::pattern::BindCtx;
 use super::{FnCx, Want};
 use crate::hir::{self, TyId};
 
 impl FnCx<'_, '_> {
-    /// `r = log("y")` for a `let r` holding a `void` result (`void_lets`): the value run, then
-    /// `undefined`. Any other store as it is.
+    /// `r = log("y")` into a place of type `undefined` (a variable holding a `void` result, one
+    /// `undefined` by inference, also from a closure): the value run, then `undefined`. Any
+    /// other store as it is. TypeScript refuses it for a variable written `: undefined`; the
+    /// value is `undefined` there too.
     pub(crate) fn void_store(&mut self, place: &hir::Expr, v: hir::Expr) -> hir::Expr {
-        match place.kind {
-            hir::ExprKind::Local(l, _)
-                if v.ty == self.cx.ty.unit && self.f.void_lets.contains(&l) =>
-            {
-                self.void_as_undefined(v)
-            }
-            _ => v,
+        let undefined = self.cx.ty.undefined();
+        match v.ty == self.cx.ty.unit && place.ty == undefined {
+            true => self.void_as_undefined(v),
+            false => v,
         }
+    }
+
+    /// The initializer `h` (of `e`) of a module-level variable without a type: as a local's
+    /// (`stmt.rs`), a `void` result is `undefined`, and the result of an array method that
+    /// changes the array in place stays an error.
+    pub(crate) fn void_global(&mut self, e: &ast::Expr, h: hir::Expr) -> hir::Expr {
+        if h.ty != self.cx.ty.unit {
+            return h;
+        }
+        let Some(note) = self.in_place_note(e, &h) else {
+            return self.void_as_undefined(h);
+        };
+        let name = self.fn_name.rsplit("::").next().unwrap_or("").to_string();
+        let d = Diagnostic::error(format!("variable `{name}` cannot have type `void`"), e.span);
+        self.cx.error(d.with_note(note));
+        h
+    }
+
+    /// `return r` with `r` an `undefined` (a variable holding a `void` result) from a function
+    /// giving nothing (`ret` is `void`): `r` run, then the function returns, as TypeScript
+    /// allows. `None` for any other `return`.
+    pub(crate) fn undefined_returned(&mut self, e: &ast::Expr, ret: TyId) -> Option<hir::Expr> {
+        let undefined = self.cx.ty.undefined();
+        if ret != self.cx.ty.unit || self.trial_type(e) != Some(undefined) {
+            return None;
+        }
+        let h = self.expr(e, None, Want::Move);
+        let span = h.span;
+        let stmt = hir::Stmt {
+            kind: hir::StmtKind::Expr(h),
+            span,
+        };
+        let block = hir::Block {
+            stmts: vec![stmt],
+            value: None,
+            span,
+        };
+        Some(self.mk(hir::ExprKind::Block(block), ret, span))
+    }
+
+    /// Is `obj` always `null` or `undefined` (`undefined` alone: a variable holding a `void`
+    /// result)? Reported for a read of `prop` (`r.length`), or of a `?.` chain, which reads
+    /// nothing from it: TypeScript refuses both (TS2339 on `never`).
+    pub(crate) fn always_nothing(&mut self, obj: &hir::Expr, prop: Option<&str>) -> bool {
+        if self.cx.ty.opt_payload(obj.ty) != Some(self.cx.ty.never) {
+            return false;
+        }
+        let what = self.cx.ty.nothing_of(obj.ty).map_or("null", |n| n.word());
+        let msg = match prop {
+            Some(p) => format!("cannot read `{p}`: the value is always `{what}`"),
+            None => format!("`?.` on a value that is always `{what}` reads nothing"),
+        };
+        let note = "a variable holding the result of a call that gives nothing is `undefined`";
+        self.cx
+            .error(Diagnostic::error(msg, obj.span).with_note(note));
+        true
+    }
+
+    /// `const [y] = r` / `const { z } = r` with `r` always `null` or `undefined`: reported, its
+    /// bindings declared without a type so nothing else is reported for them.
+    pub(crate) fn nothing_pattern(
+        &mut self,
+        p: &ast::Pattern,
+        ty: TyId,
+        ctx: BindCtx,
+    ) -> Option<hir::Pat> {
+        if self.cx.ty.opt_payload(ty) != Some(self.cx.ty.never) {
+            return None;
+        }
+        let what = self.cx.ty.nothing_of(ty).map_or("null", |n| n.word());
+        let note = "a variable holding the result of a call that gives nothing is `undefined`";
+        self.cx.error(
+            Diagnostic::error(
+                format!("cannot destructure a value that is always `{what}`"),
+                p.span,
+            )
+            .with_note(note),
+        );
+        let error = self.cx.ty.error;
+        Some(self.pattern(p, error, ctx))
     }
 
     /// `h`, which gives nothing, run for its effects, then `undefined` (of type `undefined`).

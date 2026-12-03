@@ -43,10 +43,7 @@ impl FnCx<'_, '_> {
             }
         }
         let v = match v.ty == self.cx.ty.unit {
-            true => {
-                self.f.void_lets.insert(l);
-                self.void_as_undefined(v)
-            }
+            true => self.void_as_undefined(v),
             false => v,
         };
         if self.cx.ty.is_bottom(v.ty) {

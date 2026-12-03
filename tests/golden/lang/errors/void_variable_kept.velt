@@ -1,7 +1,9 @@
 // A variable may hold a `void` result only without a type annotation (#4400): written `: void`
 // it stays an error (#1428), a `void` result doesn't destructure, and a variable holding the
 // result of an array method that changes the array in place stays an error with the fix, also
-// when a `let` is assigned later (`sort` returns the array in TypeScript, nothing in Velt).
+// when a `let` is assigned later (`sort` returns the array in TypeScript, nothing in Velt). A
+// variable holding a `void` result is always `undefined`: reading a property, `?.` and
+// destructuring are errors that say so, without `?.` or `null` advice.
 function log(s: string): void {
   console.log(s);
 }
@@ -12,3 +14,13 @@ const xs = [3, 1, 2];
 const sorted = xs.sort();
 let s;
 s = xs.reverse();
+const rr = log("rr");
+console.log(rr.length);
+console.log(rr?.length);
+const [y] = rr;
+const { z } = rr;
+const ys = [2, 1];
+const sortedG = ys.sort();
+function useG() {
+  return sortedG;
+}

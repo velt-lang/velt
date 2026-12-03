@@ -62,9 +62,47 @@ async function more() {
   }
 }
 
+function v() {
+  const r = log("v");
+  return r;
+}
+
+const w = () => {
+  const r = log("w");
+  return r;
+};
+
+const topv = log("top");
+let topl = log("tl");
+
+async function third() {
+  console.log(topv === undefined, topv == null, topv, typeof topv);
+  topl = log("tl2");
+  console.log(topl === undefined, `${topl}`);
+  let rc = log("rc");
+  const fc = () => {
+    rc = log("rc2");
+  };
+  fc();
+  console.log(rc);
+  let q = await note("q");
+  const g = async () => {
+    q = await note("q2");
+  };
+  await g();
+  console.log(q);
+  let s;
+  s = undefined;
+  s = log("s");
+  console.log(s);
+  v();
+  w();
+}
+
 async function all() {
   await main();
   await more();
+  await third();
 }
 
 all();

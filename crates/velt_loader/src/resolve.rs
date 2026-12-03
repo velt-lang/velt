@@ -7,10 +7,11 @@
 use std::path::{Path, PathBuf};
 
 use super::case::DirNames;
+use super::is_std_path;
 use super::locate::{self, Origin, PackageResolver};
+use super::paths::FileKeys;
 use super::pick::{first_existing, on_disk_exactly};
 use super::spec::{resolve_spec, ModuleRef};
-use super::{file_key, is_std_path};
 
 /// The file that `spec`, imported by the file `importer`, names in a build for `target` (`None`:
 /// the host; it selects a `#name`'s variant); `None` when the import would fail (invalid, not
@@ -22,8 +23,22 @@ pub fn resolve_module(
     packages: Option<&dyn PackageResolver>,
     target: Option<&str>,
 ) -> Option<PathBuf> {
+    let (names, keys) = (DirNames::default(), FileKeys::default());
+    resolve_in(spec, importer, std_root, packages, target, &names, &keys)
+}
+
+/// [`resolve_module`] with a load's directory listings and file keys, which it adds to.
+pub(crate) fn resolve_in(
+    spec: &str,
+    importer: &Path,
+    std_root: Option<&Path>,
+    packages: Option<&dyn PackageResolver>,
+    target: Option<&str>,
+    names: &DirNames,
+    keys: &FileKeys,
+) -> Option<PathBuf> {
     let dir = importer.parent()?;
-    let in_std = std_root.is_some_and(|std| file_key(importer).starts_with(file_key(std)));
+    let in_std = std_root.is_some_and(|std| keys.of(importer).starts_with(keys.of(std)));
     let aliased = if vpm::imports::is_specifier(spec) {
         let std = std_root.filter(|_| in_std);
         Some(super::conditional::resolve(
@@ -52,8 +67,7 @@ pub fn resolve_module(
         _ => Origin::Root(dir.to_path_buf()),
     };
     let target = locate::target(module, importer, &origin, std_root, packages).ok()?;
-    let names = DirNames::default();
-    let (_, files) = first_existing(&target, |f| on_disk_exactly(&names, f, &target.base))?;
+    let (_, files) = first_existing(&target, |f| on_disk_exactly(names, f, &target.base))?;
     let [file] = files.as_slice() else {
         return None;
     };
@@ -67,7 +81,7 @@ pub fn resolve_module(
         return None;
     }
     if let Some(std) = std_root {
-        let inside = file_key(&file).starts_with(file_key(std));
+        let inside = keys.of(&file).starts_with(keys.of(std));
         if inside != matches!(target.origin, Origin::Std(_)) {
             return None;
         }

@@ -45,6 +45,10 @@ pub(crate) struct Frame {
     /// is a promise callback): an end never reached and no `return` give `never`, as in
     /// TypeScript. Inferred for a type argument (`xs.map((x) => { throw e; })`) it stays `void`.
     pub never_end: bool,
+    /// An arrow without a written result type whose context expects a result that never
+    /// arrives (`never`, an `async` one's `Promise<never>`): its result is inferred from its
+    /// body instead, `never` (`Promise<never>`) only when its end is never reached (#4357).
+    pub never_ctx: bool,
     /// Body of an `async` function / arrow: `await` is allowed.
     pub is_async: bool,
     /// The program's top-level statements (the root file's generated `async main`): its
@@ -156,6 +160,10 @@ pub(crate) struct Frame {
     /// `const f = (…) => …`: the closure each such local holds, whose parameter defaults a
     /// call `f(…)` fills in.
     pub closure_consts: rustc_hash::FxHashMap<LocalId, DefId>,
+    /// The hidden local of a wrapper (`adapt_fn`, `callback::wrap`) holding a named function, with
+    /// its type arguments: a call through it throws what a call of that function does, not what
+    /// any function of its type may (`ThrowSrc::Indirect`, #3041).
+    pub fn_consts: rustc_hash::FxHashMap<LocalId, (DefId, Vec<crate::hir::TyId>)>,
     /// `const g: G = id`: the named generic function each such local holds, instantiated where
     /// the local is used as a function of fixed types (`expr::generic_conversions`).
     pub named_fns: rustc_hash::FxHashMap<LocalId, DefId>,
@@ -263,9 +271,6 @@ pub(crate) struct Frame {
     /// `let x;` without a type or initializer, not assigned yet: where each is declared. The
     /// first assignment gives it its type (`untyped_let`).
     pub untyped_lets: FxHashMap<LocalId, Span>,
-    /// `let r = log("x")` (or `let r; r = log("x")`): a `let` holding a `void` result as
-    /// `undefined`, which later `void` results are assigned to the same way (void_local.rs).
-    pub void_lets: rustc_hash::FxHashSet<LocalId>,
     /// `let x: T;` without an initializer that a closure assigns (`closure_assigned`): held as
     /// a `T | undefined` that starts `undefined`, and read through a check
     /// ([`FnCx::late_let_read`]).
@@ -308,6 +313,7 @@ impl Frame {
             discards_value: false,
             asserted_ret: false,
             never_end: false,
+            never_ctx: false,
             is_async: false,
             top_level: false,
             top_level_outer: vec![],
@@ -346,6 +352,7 @@ impl Frame {
             held_iters: Default::default(),
             loop_only_iters: Default::default(),
             closure_consts: Default::default(),
+            fn_consts: Default::default(),
             named_fns: Default::default(),
             callable_writes: None,
             assign_targets: vec![],
@@ -388,7 +395,6 @@ impl Frame {
             built_locals: Default::default(),
             regex_consts: FxHashMap::default(),
             untyped_lets: FxHashMap::default(),
-            void_lets: rustc_hash::FxHashSet::default(),
             late_lets: Default::default(),
             destructured_discriminants: FxHashMap::default(),
             groups: Default::default(),

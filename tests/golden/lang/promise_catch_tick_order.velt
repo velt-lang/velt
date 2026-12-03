@@ -1,0 +1,36 @@
+// The `catch` forms of #4374 settle in Node's order against each other and against plain
+// `catch` and `then`: a handler giving another type (`then((v) => v, h)`), an `async` one
+// (`promiseCatchOtherAsync`), and a `Promise<void>`'s handler giving a value
+// (`promiseVoidCatch`, `promiseVoidCatchAsync`). The Node twin is promise_catch_tick_order.mjs.
+async function failN(): Promise<number> {
+  throw new Error("n");
+}
+
+async function okN(): Promise<number> {
+  return 1;
+}
+
+async function work(fail: boolean): Promise<void> {
+  if (fail) throw new Error("w");
+}
+
+async function main() {
+  const log: string[] = [];
+  await Promise.all([
+    failN().catch(() => "a").then((v) => { log.push("A " + v); }),
+    failN().catch(async () => "b").then((v) => { log.push("B " + v); }),
+    okN().catch(async () => "c").then((v) => { log.push("C " + v); }),
+    work(true).catch(() => 5).then((v) => { log.push("D " + v); }),
+    work(true).catch(async () => 6).then((v) => { log.push("E " + v); }),
+    work(false).catch(async () => 7).then((v) => { log.push("F " + v); }),
+    failN().catch(() => null).then((v) => { log.push("G " + v); }),
+    failN().catch(() => 9).then((v) => { log.push("H " + v); }),
+    failN().catch(() => Promise.resolve("i")).then((v) => { log.push("I " + v); }),
+    okN().then((v) => v + 1).then((v) => { log.push("J " + v); }),
+    work(true).catch(() => null).then((v) => { log.push("K " + v); }),
+    work(false).catch(() => null).then((v) => { log.push("L " + v); }),
+  ]);
+  console.log(log.join(", "));
+}
+
+main();
