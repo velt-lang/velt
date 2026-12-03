@@ -70,15 +70,21 @@ mod decorator_hooks;
 #[macro_use]
 mod drop_hooks;
 #[macro_use]
+mod prelude_hooks;
+#[macro_use]
+pub mod iter_hooks;
+#[macro_use]
 mod promise_hooks;
 #[macro_use]
 mod tls_hooks;
 #[macro_use]
 mod any_hooks;
+#[macro_use]
+mod stdout_hooks;
 pub use module_hooks::BLOCKS_MODULE_ENTRY;
 
 // The table: these rows, then each `*_hooks.rs` file's (the `with_*_hooks!` chain), to `hooks!`.
-with_any_hooks! {
+with_stdout_hooks! {
     // array.velt: array constructors.
     /// `new Array<T>(n).fill(v)` (`velt_sema` `array_ctor.rs`).
     array_filled => lang_hooks_array, "arrayFilled", sig(<A>(f64, &A) -> [A]);
@@ -238,6 +244,11 @@ with_any_hooks! {
     /// The performance counter's frequency on Windows (clock_win32.velt), which the Mutex hooks'
     /// object reads with the program: not in the runtime's table.
     clock_frequency => lang_hooks_process_statics, "CLOCK_FREQUENCY", process_static, lowered;
+    /// The environment's lock (std/process/env_posix.velt) and which of velt's variables the
+    /// program set (env_hidden.velt), which the executor's object on WebAssembly reads with the
+    /// program (its debug switches read variables): not in the runtime's table.
+    env_lock => lang_hooks_process_statics, "ENV_LOCK", process_static, lowered;
+    env_own => lang_hooks_process_statics, "ENV_OWN", process_static, lowered;
 
     // inspect_cycles.velt: `<ref *1>` and `[Circular *1]`, checked only where a live type can hold
     // itself (velt_sema `live_constructs.rs`); lowering tracks no cycle where they are unchecked.

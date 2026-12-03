@@ -118,7 +118,12 @@ impl FnCx<'_, '_> {
                 }
             }
             let et = self.cx.ty.array_elem(h.ty).expect("ICE: spread array");
-            elem.get_or_insert(et);
+            // Sources of promises join (`[...rejected, ...resolved]`, `promise_array`).
+            elem = match elem {
+                Some(cur) if exp_elem.is_none() => Some(self.join_promises(cur, et).unwrap_or(cur)),
+                Some(cur) => Some(cur),
+                None => Some(et),
+            };
             if is_place(&h) {
                 place_read = true;
             }

@@ -88,7 +88,11 @@ impl FnCx<'_, '_> {
         let both = (self.cx.ty.kind(from).clone(), self.cx.ty.kind(to).clone());
         match both {
             (TyKind::Array(a), TyKind::Array(b)) => {
-                self.converts_to(a, b) || self.widens(a, b) || self.copies_to(a, b)
+                // Promises convert one by one (`[[Promise.reject(e)], [p]]`, `promise_array`).
+                self.converts_to(a, b)
+                    || self.widens(a, b)
+                    || self.copies_to(a, b)
+                    || self.widens_promise(a, b)
             }
             (TyKind::Adt(..), TyKind::Adt(..)) => self.widened_fields(from, to).is_some(),
             _ => false,
@@ -117,7 +121,9 @@ impl FnCx<'_, '_> {
         let mut out = vec![];
         for t in tys {
             let (f, g) = (self.cx.subst(t, &xs), self.cx.subst(t, &ys));
-            if !self.converts_to(f, g) {
+            // A promise field takes the errors of the others (`[new Box(p), new Box(q)]`,
+            // `promise_array`).
+            if !(self.converts_to(f, g) || self.widens_promise(f, g)) {
                 return None;
             }
             out.push((f, g));
@@ -433,6 +439,88 @@ impl FnCx<'_, '_> {
                 Some(format!("{}.{}", self.place_text(base)?, field.name))
             }
             _ => None,
+        }
+    }
+
+    /// A tuple or array literal (`[a, b]`, also nested: `[[a, b], c]`, `[[a, b], [c, d]]`)
+    /// where another tuple or array type is expected: it is fresh, so each element converts on
+    /// its own, as the literal checked against that type would. `[Promise.resolve(1), p]` is a
+    /// `[Promise<number, Error>, Promise<T, Error>]` whose error types the parameter's other
+    /// callers gave it. The places match as [`Self::join_promises`] joins them. A conditional
+    /// whose branches are such literals (`c ? [p] : [Promise.reject(e)]`) converts branch by
+    /// branch.
+    pub(super) fn literal_to(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
+        if h.ty == exp || !self.shaped_literal(&h, exp) || !self.literal_converts(&h, exp, 0) {
+            return Err(h);
+        }
+        Ok(self.literal_converted(h, exp))
+    }
+
+    /// Is `h` a literal of `exp`'s shape (a tuple literal for a tuple type, an array literal for
+    /// an array type), or a conditional of such literals? Only those convert by their parts:
+    /// anything else is coerced as a whole, which would come back here (`[a, d]` where a union
+    /// is expected).
+    fn shaped_literal(&self, h: &hir::Expr, exp: TyId) -> bool {
+        match (&h.kind, self.cx.ty.kind(exp)) {
+            (H::Tuple(_), TyKind::Tuple(_)) | (H::ArrayLit(_), TyKind::Array(_)) => true,
+            (H::If { then, els, .. }, _) => {
+                self.shaped_literal(then, exp) && self.shaped_literal(els, exp)
+            }
+            _ => false,
+        }
+    }
+
+    /// Does literal `h` convert to `exp` element by element ([`Self::literal_to`])?
+    fn literal_converts(&mut self, h: &hir::Expr, exp: TyId, depth: u32) -> bool {
+        let f = h.ty;
+        if f == exp || self.converts_to(f, exp) || self.widens_promise(f, exp) {
+            return true;
+        }
+        if depth > 8 {
+            return false;
+        }
+        match (&h.kind, self.cx.ty.kind(exp).clone()) {
+            (H::Tuple(es), TyKind::Tuple(ts)) if es.len() == ts.len() => {
+                (es.iter().zip(ts)).all(|(e, t)| self.literal_converts(e, t, depth + 1))
+            }
+            (H::ArrayLit(es), TyKind::Array(t)) => {
+                es.iter().all(|e| self.literal_converts(e, t, depth + 1))
+            }
+            (H::If { then, els, .. }, _) => {
+                self.literal_converts(then, exp, depth + 1)
+                    && self.literal_converts(els, exp, depth + 1)
+            }
+            _ => false,
+        }
+    }
+
+    /// `h` converted to `exp`, which [`Self::literal_converts`] said it does: a literal is
+    /// rebuilt from its elements, each converted; anything else is coerced.
+    fn literal_converted(&mut self, h: hir::Expr, exp: TyId) -> hir::Expr {
+        let span = h.span;
+        match (h.kind, self.cx.ty.kind(exp).clone()) {
+            (H::Tuple(es), TyKind::Tuple(ts)) if h.ty != exp => {
+                let hs = (es.into_iter().zip(ts))
+                    .map(|(e, t)| self.literal_converted(e, t))
+                    .collect();
+                self.mk(H::Tuple(hs), exp, span)
+            }
+            (H::ArrayLit(es), TyKind::Array(t)) if h.ty != exp => {
+                let hs = es
+                    .into_iter()
+                    .map(|e| self.literal_converted(e, t))
+                    .collect();
+                self.mk(H::ArrayLit(hs), exp, span)
+            }
+            (H::If { cond, then, els }, _) if h.ty != exp => {
+                let then = Box::new(self.literal_converted(*then, exp));
+                let els = Box::new(self.literal_converted(*els, exp));
+                self.mk(H::If { cond, then, els }, exp, span)
+            }
+            (kind, _) => {
+                let h = hir::Expr { kind, ..h };
+                self.coerce(h, exp)
+            }
         }
     }
 

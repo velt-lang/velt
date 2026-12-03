@@ -57,7 +57,8 @@ struct Kit {
     obj: AggId,
     clone: ExternId,
     drop: ExternId,
-    slice: ExternId,
+    /// std's `byteSlice`, declared as a release build imports it from std's object.
+    slice: FuncId,
     /// std's `slice` of non-ASCII text in its object (`slice_entry`).
     wide: ExternId,
     hash: ExternId,
@@ -75,11 +76,14 @@ fn kit() -> Kit {
     );
     let clone = pb.ext(STR_CLONE, &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     let drop = pb.ext(STR_DROP, &[Ty::Ptr], Ty::Unit, false);
-    let slice = pb.ext(
-        STR_BYTE_SLICE,
-        &[Ty::Ptr, Ty::U64, Ty::U64, Ty::U64, Ty::Ptr],
-        Ty::Unit,
-        false,
+    let slice = pb.add(
+        FuncBuilder::new(
+            &velt_vir::mangle::mangle(BYTE_SLICE),
+            &[Ty::Ptr, Ty::U64, Ty::U64, Ty::U64, Ty::Ptr],
+            Ty::Unit,
+            velt_vir::vir::Linkage::Import,
+        )
+        .finish(),
     );
     let wide = pb.ext(
         &slice_entry(),
@@ -224,7 +228,7 @@ fn program(case: Case) -> Program {
     }
     let sliced = fb.call(
         at,
-        Callee::Extern(k.slice),
+        Callee::Func(k.slice),
         vec![
             copy_local(p_rest),
             int(1, Ty::U64),
@@ -371,7 +375,10 @@ fn views(mut p: Program) -> bool {
             .filter(|b| matches!(&b.term, Terminator::Call { callee, .. } if rt.is(callee, id)))
             .count()
     };
-    assert!(calls(rt.drop) >= 2 && calls(rt.byte_slice) >= 1 && calls(rt.clone) >= 1);
+    let slices = (f.blocks.iter())
+        .filter(|b| matches!(&b.term, Terminator::Call { callee: Callee::Func(g), .. } if rt.byte_slice_fns.contains(g)))
+        .count();
+    assert!(calls(rt.drop) >= 2 && slices >= 1 && calls(rt.clone) >= 1);
     changed
 }
 
