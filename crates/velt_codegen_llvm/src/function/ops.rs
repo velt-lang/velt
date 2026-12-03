@@ -99,10 +99,10 @@ impl Emitter<'_> {
         let (v, ty) = self.scalar(a)?;
         let t = scalar_type(ty);
         Ok(match op {
-            UnOp::Neg if ty.is_float() => self.inst(format!("fneg {t} {v}")),
-            UnOp::Neg if ty.is_int() => self.inst(format!("sub {t} 0, {v}")),
-            UnOp::Not if ty == Ty::Bool => self.inst(format!("xor i8 {v}, 1")),
-            UnOp::BitNot if ty.is_int() => self.inst(format!("xor {t} {v}, -1")),
+            UnOp::Neg if ty.is_float() => self.inst(format_args!("fneg {t} {v}")),
+            UnOp::Neg if ty.is_int() => self.inst(format_args!("sub {t} 0, {v}")),
+            UnOp::Not if ty == Ty::Bool => self.inst(format_args!("xor i8 {v}, 1")),
+            UnOp::BitNot if ty.is_int() => self.inst(format_args!("xor {t} {v}, -1")),
             _ => bail!("unary {op:?} is not defined on {ty:?}"),
         })
     }
@@ -136,7 +136,7 @@ impl Emitter<'_> {
         }
         let offset = self.int_resize(y, ty, ty.is_signed(), 64);
         // No `inbounds`: lowering may form pointers outside an object (wrapping semantics).
-        Ok(self.inst(format!("getelementptr i8, ptr {x}, i64 {offset}")))
+        Ok(self.inst(format_args!("getelementptr i8, ptr {x}, i64 {offset}")))
     }
 
     fn shift(&mut self, op: BinOp, x: &str, tx: Ty, y: &str, ty: Ty) -> CodegenResult<String> {
@@ -148,19 +148,19 @@ impl Emitter<'_> {
         let bits = int_bits(tx);
         let t = scalar_type(tx);
         let amount = self.int_resize(y, ty, false, bits);
-        let masked = self.inst(format!("and {t} {amount}, {}", bits - 1));
+        let masked = self.inst(format_args!("and {t} {amount}, {}", bits - 1));
         let instr = match op {
             BinOp::Shl => "shl",
             BinOp::Shr if tx.is_signed() => "ashr",
             _ => "lshr",
         };
-        Ok(self.inst(format!("{instr} {t} {x}, {masked}")))
+        Ok(self.inst(format_args!("{instr} {t} {x}, {masked}")))
     }
 
     fn float_binary(&mut self, op: BinOp, x: &str, y: &str, ty: Ty) -> CodegenResult<String> {
         let t = scalar_type(ty);
         if let Some(pred) = float_predicate(op) {
-            let c = self.inst(format!("fcmp {pred} {t} {x}, {y}"));
+            let c = self.inst(format_args!("fcmp {pred} {t} {x}, {y}"));
             return Ok(self.bool_from_i1(&c));
         }
         let instr = match op {
@@ -175,13 +175,15 @@ impl Emitter<'_> {
                     .need("declare double @llvm.fabs.f64(double)".to_string());
                 self.intrinsics
                     .need("declare double @llvm.copysign.f64(double, double)".to_string());
-                return Ok(self.inst(format!("call double {FREM_F64}(double {x}, double {y})")));
+                return Ok(self.inst(format_args!(
+                    "call double {FREM_F64}(double {x}, double {y})"
+                )));
             }
             // `frem` has C `fmod` semantics (LLVM lowers it to a libm call).
             BinOp::Rem => "frem",
             _ => bail!("binary {op:?} is not defined on {ty:?}"),
         };
-        Ok(self.inst(format!("{instr} {t} {x}, {y}")))
+        Ok(self.inst(format_args!("{instr} {t} {x}, {y}")))
     }
 
     fn int_binary(&mut self, op: BinOp, x: &str, y: &str, ty: Ty) -> CodegenResult<String> {
@@ -191,7 +193,7 @@ impl Emitter<'_> {
         let signed = int_ty.is_signed();
         let t = scalar_type(ty);
         if let Some(pred) = int_predicate(op, signed) {
-            let c = self.inst(format!("icmp {pred} {t} {x}, {y}"));
+            let c = self.inst(format_args!("icmp {pred} {t} {x}, {y}"));
             return Ok(self.bool_from_i1(&c));
         }
         if ty == Ty::Ptr {
@@ -213,7 +215,7 @@ impl Emitter<'_> {
             BinOp::BitXor if bitwise => "xor",
             _ => bail!("binary {op:?} is not defined on {ty:?}"),
         };
-        Ok(self.inst(format!("{instr} {t} {x}, {y}")))
+        Ok(self.inst(format_args!("{instr} {t} {x}, {y}")))
     }
 
     /// Integer arithmetic on pointers (`Ptr` behaves like `U64`).
@@ -226,39 +228,39 @@ impl Emitter<'_> {
             BinOp::Rem => "urem",
             _ => bail!("binary {op:?} is not defined on Ptr"),
         };
-        let a = self.inst(format!("ptrtoint ptr {x} to i64"));
-        let b = self.inst(format!("ptrtoint ptr {y} to i64"));
-        let r = self.inst(format!("{instr} i64 {a}, {b}"));
-        Ok(self.inst(format!("inttoptr i64 {r} to ptr")))
+        let a = self.inst(format_args!("ptrtoint ptr {x} to i64"));
+        let b = self.inst(format_args!("ptrtoint ptr {y} to i64"));
+        let r = self.inst(format_args!("{instr} i64 {a}, {b}"));
+        Ok(self.inst(format_args!("inttoptr i64 {r} to ptr")))
     }
 
     /// Wrapping semantics: `MIN / -1 == MIN`, `MIN % -1 == 0` (LLVM's `sdiv` is UB there).
     /// Divide by 1 instead when the divisor is -1 and fix the result up, branch-free; LLVM
     /// folds all of it away for constant divisors. Division by zero is guarded by lowering.
     fn signed_div_rem(&mut self, op: BinOp, x: &str, y: &str, t: &str) -> String {
-        let is_minus_one = self.inst(format!("icmp eq {t} {y}, -1"));
-        let divisor = self.inst(format!("select i1 {is_minus_one}, {t} 1, {t} {y}"));
+        let is_minus_one = self.inst(format_args!("icmp eq {t} {y}, -1"));
+        let divisor = self.inst(format_args!("select i1 {is_minus_one}, {t} 1, {t} {y}"));
         if op == BinOp::Div {
-            let quotient = self.inst(format!("sdiv {t} {x}, {divisor}"));
-            let negated = self.inst(format!("sub {t} 0, {x}"));
-            self.inst(format!(
+            let quotient = self.inst(format_args!("sdiv {t} {x}, {divisor}"));
+            let negated = self.inst(format_args!("sub {t} 0, {x}"));
+            self.inst(format_args!(
                 "select i1 {is_minus_one}, {t} {negated}, {t} {quotient}"
             ))
         } else {
-            self.inst(format!("srem {t} {x}, {divisor}"))
+            self.inst(format_args!("srem {t} {x}, {divisor}"))
         }
     }
 
     /// Widen an `i1` comparison result to a VIR `Bool` (`i8` 0/1).
     pub(super) fn bool_from_i1(&mut self, c: &str) -> String {
-        self.inst(format!("zext i1 {c} to i8"))
+        self.inst(format_args!("zext i1 {c} to i8"))
     }
 
     /// Convert an integer value of type `from` (`Ptr` allowed) to an integer of `to_bits`
     /// (truncate, or extend by `signed`).
     pub(super) fn int_resize(&mut self, v: &str, from: Ty, signed: bool, to_bits: u32) -> String {
         let v = if from == Ty::Ptr {
-            self.inst(format!("ptrtoint ptr {v} to i64"))
+            self.inst(format_args!("ptrtoint ptr {v} to i64"))
         } else {
             v.to_string()
         };
@@ -267,11 +269,11 @@ impl Emitter<'_> {
         if from_bits == to_bits {
             v
         } else if from_bits > to_bits {
-            self.inst(format!("trunc {ft} {v} to {tt}"))
+            self.inst(format_args!("trunc {ft} {v} to {tt}"))
         } else if signed {
-            self.inst(format!("sext {ft} {v} to {tt}"))
+            self.inst(format_args!("sext {ft} {v} to {tt}"))
         } else {
-            self.inst(format!("zext {ft} {v} to {tt}"))
+            self.inst(format_args!("zext {ft} {v} to {tt}"))
         }
     }
 }

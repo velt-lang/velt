@@ -36,6 +36,11 @@ pub(crate) struct AnyDefs {
     pub imp: Option<u32>,
     /// A member of an `any` is read or called somewhere (`Program::dyn_members`).
     pub members: bool,
+    /// User code puts a class instance with a text method in an `any`, and calls `concat` on a
+    /// string or an `any`: std writes the values that takes as `String(x)` does, calling the
+    /// instance's `toString()` through `any`. Both make `members` (`Ctx::note_text_use`).
+    pub held_text: bool,
+    pub concat: bool,
 }
 
 /// Which dynamic type.
@@ -85,6 +90,8 @@ pub(crate) fn add_impl(cx: &mut Ctx) {
         function,
         imp: None,
         members: false,
+        held_text: false,
+        concat: false,
     });
 }
 
@@ -572,11 +579,23 @@ impl Ctx<'_> {
             a.members = true;
         }
     }
+
+    /// User code holds a class instance with a text method in an `any` (`held`), or calls
+    /// `concat` on a string or an `any` (`!held`): both together make the member slots.
+    pub(crate) fn note_text_use(&mut self, held: bool) {
+        if let Some(a) = &mut self.any {
+            match held {
+                true => a.held_text = true,
+                false => a.concat = true,
+            }
+            a.members |= a.held_text && a.concat;
+        }
+    }
 }
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     AnyDefs {
-        any, unknown, object, function, imp, members,
+        any, unknown, object, function, imp, members, held_text, concat,
     }
 }

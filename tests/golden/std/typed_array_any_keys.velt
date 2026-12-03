@@ -1,0 +1,44 @@
+// A typed array held as `any` has its elements as own keys (#4301), as in Node: `t[i]` and
+// `t["i"]` read them (a key that is no canonical index reads `undefined`), `Object.keys`,
+// `Object.entries`, spread and `for…in` list the indices, then a subclass's own fields, whatever
+// its own `length` getter says, and `JSON.stringify` writes the same entries (or what a subclass's
+// own `toJSON` returns).
+class Tagged extends Uint8Array {
+  tag: string = "";
+}
+class Own extends Uint8Array {
+  override toJSON(): Record<string, number> {
+    return { own: 1 };
+  }
+}
+class Short extends Uint8Array {
+  get length(): number {
+    return 1;
+  }
+}
+function main(): void {
+  const t = new Tagged([4, 5]);
+  t.tag = "a";
+  const a: any = t;
+  const s: any = new Short([1, 2, 3]);
+  const u: any = new Uint8Array([1, 2]);
+  const f: any = new Float64Array([0.5, NaN]);
+  console.log(u[0], u[1], u[2], u[-1], u[0.5], u["1"], u["01"], u.length);
+  console.log(Object.keys(a), Object.keys(s), Object.keys(new Int8Array(0) as any));
+  console.log(Object.entries(f), { ...u });
+  const ks: string[] = [];
+  for (const k in a) {
+    ks.push(k);
+  }
+  console.log(ks.join(","));
+  console.log(JSON.stringify(a), JSON.stringify({ t: a, f: f }), JSON.stringify([s]));
+  console.log(a.tag, s[2], s.length);
+  const o: any = new Own([1]);
+  console.log(JSON.stringify(o), JSON.stringify({ o: o }));
+  // Typed `ArrayBufferView` (std's `BufferView`), then held as `any`: read as the object's class.
+  const views: ArrayBufferView[] = [new Uint8Array([7, 8]), new DataView(new ArrayBuffer(2))];
+  const v0: any = views[0];
+  const v1: any = views[1];
+  console.log(v0[1], v0["0"], Object.keys(v0), String(v0), v1[0], Object.keys(v1), String(v1));
+}
+main();

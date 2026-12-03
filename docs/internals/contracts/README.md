@@ -14,7 +14,7 @@ and reviewed. When one must change, propose it in an issue or in your pull reque
 | HIR | `crates/velt_sema/src/hir/mod.rs`, `hir/intrinsic.rs`, `hir/module_state.rs`, `hir/const_array.rs` (`ExprKind::ConstArray`: an array of number literals of one number type, as the `ArrayLit` of its elements) + `hir_encodings.md` + `check`, `SourceModule` (`is_std`: loaded from the std root; `is_dependency`: loaded from a package the program depends on, a library like std for the analyses that report at the program's call into one, with no privilege; drivers set both, sema never derives them from the path), `effects::may_change_memory` (can evaluating an expression run code that changes memory: a call other than an intrinsic, an intrinsic handed a place to modify or move, an assignment, `new`, `await`; IR lowering holds earlier operands and re-forms element addresses on it) | sema → IR |
 | VIR | `crates/velt_vir/src/vir.rs` + `lower`, `verify`, `fingerprint::{Canon, Mode, Fingerprint, fingerprint, attrs_hold, is_state_layout}` (function fingerprints for `velt dev` and the cached std object; `Canon::reaches_mutable_static`); values are built with `Function::new`, `LocalDecl::new` and `Program::default()` (struct update for the rest), where a new field gets its "no information" default | IR → codegen |
 | Codegen API | `crates/velt_codegen_cl/src/lib.rs` (`emit_object`, `emit_object_cached`, `emit_object_timed`, `emit_entry_object`, `host_triple`), `crates/velt_codegen_llvm/src/lib.rs` (`emit_object`, `emit_objects_timed`, `emit_objects_cached`, `emit_ir`, `required_features`, `host_triple`) | codegen → driver |
-| Link API | `crates/velt_link/src/lib.rs` (`link`, `link_bundled`, `find_runtime_lib`, `find_shared_runtime_lib`, `linker_report`, `linker_identity`), `velt_link::wasm::link` | tooling → driver |
+| Link API | `crates/velt_link/src/lib.rs` (`link`, `link_bundled`, `find_runtime_lib`, `find_shared_runtime_lib`, `linker_report`, `linker_identity`, `link_hook_library`, `hook_library_extension`), `velt_link::wasm::link` | tooling → driver |
 | Runtime ABI | `docs/internals/contracts/rt_abi.md` + `rt_abi_async.md` | runtime ↔ IR lowering |
 | CLI | `docs/internals/contracts/cli.md` | tooling ↔ golden tests |
 | Manifest, lockfile, registry | `docs/internals/contracts/manifest.md` | vpm ↔ tooling, registries |
@@ -124,6 +124,18 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   untested), and for JIT code an in-memory ELF image per version registered through the GDB JIT
   interface (Linux; macOS untested, LLDB needs `plugin.jit-loader.gdb.enable on`); on COFF no line
   tables, and internal functions become external symbols so the PDB names them.
+
+## Unsaturated truncation (additive VIR extension, #4315)
+- `vir::Intrinsic::TruncI64 { f32 }`: an `F64` (`F32` when `f32`) truncated toward zero to an
+  `I64`, unlike `Rvalue::Cast` without saturation. Exact in `i64`'s range
+  (`Intrinsic::trunc_i64`); for `NaN` and out of range the target defines the value, and both
+  backends give the same one for a target: `i64::MIN` on x86-64 (the bare `cvttsd2si`), the
+  saturated value elsewhere. It declares no extern (vir.rs invariant 12).
+- Only the hash of a number key uses it (`number_key_hash`), which needs one value within a
+  process, not one value on every target: a debug (Cranelift) and a release (LLVM) build of a
+  program on one machine run the same lowering.
+- `velt_opt` folds and interprets it only for an operand in range; out of range the constant
+  folder leaves it to run time and the reference interpreter traps (`Trap::Invalid`).
 
 ## Namespaces and call signatures (additive AST extension)
 - `ItemKind::Namespace(Namespace)` (`ast/blocks.rs`): `[declare] namespace N { … }` with its

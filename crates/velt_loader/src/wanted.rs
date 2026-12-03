@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use velt_common::Span;
 use velt_syntax::ast;
 
-use super::{file_key, resolve};
+use super::resolve;
 
 /// What importers ask of one module.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,8 +116,9 @@ impl super::Loader<'_, '_> {
                 let importer = &self.origins[index].0;
                 let std = self.opts.std_root.as_deref();
                 let target = self.opts.target.as_deref();
-                let found = resolve::resolve_module(spec, importer, std, None, target);
-                let found = found.map(|f| (file_key(&f), f));
+                let (names, keys) = (&self.dir_names, &self.keys);
+                let found = resolve::resolve_in(spec, importer, std, None, target, names, keys);
+                let found = found.map(|f| (keys.of(&f), f));
                 self.skipped.insert(memo, found.clone());
                 found
             }

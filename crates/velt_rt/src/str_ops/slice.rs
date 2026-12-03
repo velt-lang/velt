@@ -1,9 +1,11 @@
 //! Sub-strings and code units: a byte range of a string (`slice`, `substring`, `charAt` and `at`
 //! translate their positions in Velt, std/lang/string/positions.velt `sliceWide`, and cut here,
-//! #2816), and `String.fromCharCode` (`charCodeAt` past an ASCII string, `repeat`, `padStart` and
-//! `padEnd` are Velt code, std/lang/string/positions.velt and fill.velt, #2198).
+//! #2816). `charCodeAt` past an ASCII string, `repeat`, `padStart`, `padEnd` (#2198) and
+//! `String.fromCharCode` (#2196) are Velt code: std/lang/string/positions.velt, fill.velt and
+//! unit_string.velt.
 
 use super::sub_string;
+#[cfg(test)]
 use crate::str::wtf8;
 use crate::str::VeltStr;
 
@@ -106,31 +108,4 @@ unsafe fn unit_pos(s: &VeltStr, unit: usize) -> (usize, bool) {
         byte += n;
     }
     (bytes.len(), false)
-}
-
-/// One static byte per ASCII character, so `fromCharCode` of ASCII never allocates.
-static ASCII: [u8; 128] = {
-    let mut t = [0u8; 128];
-    let mut i = 0;
-    while i < 128 {
-        t[i] = i as u8;
-        i += 1;
-    }
-    t
-};
-
-/// `String.fromCharCode(code)`: `code` is reduced to a UTF-16 code unit (`ToUint16`); a
-/// surrogate is a one-unit string holding that lone surrogate, as in JS. One unit has no seam to
-/// join.
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_str_from_char_code(code: i64, out: *mut VeltStr) {
-    let unit = code as u16;
-    if unit < 0x80 {
-        out.write(VeltStr::from_static(
-            &ASCII[unit as usize..unit as usize + 1],
-        ));
-        return;
-    }
-    let mut buf = [0u8; 4];
-    out.write(VeltStr::from_bytes(wtf8::encode(unit as u32, &mut buf)));
 }

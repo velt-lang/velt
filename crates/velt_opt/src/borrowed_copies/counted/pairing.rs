@@ -36,12 +36,13 @@
 //! nothing: that reference was the field's during the window, and a call could have replaced
 //! the field and released it. Its release stays, like any of the family's own.
 
+use std::rc::Rc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_vir::vir::{BinOp, Local, Operand, Rvalue, Stmt, Terminator};
 
-use super::{is_int, local_of, Cx, Family};
-use crate::visit::successors;
+use super::{is_int, local_of, Cx, Family, Point};
 
 /// A set of a family's members.
 #[derive(Clone, PartialEq)]
@@ -64,14 +65,23 @@ impl Bits {
         }
     }
 
-    /// Adds `other`'s members; whether any was new.
-    fn union(&mut self, other: &Bits) -> bool {
-        let mut grew = false;
+    /// Whether `other` has a member these don't.
+    fn lacks(&self, other: &Bits) -> bool {
+        self.0.iter().zip(&other.0).any(|(a, b)| b & !a != 0)
+    }
+
+    /// Adds `other`'s members.
+    fn union(&mut self, other: &Bits) {
         for (a, b) in self.0.iter_mut().zip(&other.0) {
-            grew |= *b & !*a != 0;
             *a |= *b;
         }
-        grew
+    }
+
+    /// Keeps only `other`'s members.
+    fn intersect(&mut self, other: &Bits) {
+        for (a, b) in self.0.iter_mut().zip(&other.0) {
+            *a &= *b;
+        }
     }
 }
 
@@ -140,34 +150,41 @@ impl Sets {
         }
     }
 
-    /// Adds what `other` allows; whether anything changed.
-    fn join(&mut self, other: &Sets) -> bool {
-        let grew = self.may.union(&other.may) | self.late.union(&other.late);
-        let mut shrank = false;
-        for (a, b) in self.must.0.iter_mut().zip(&other.must.0) {
-            shrank |= *a & !*b != 0;
-            *a &= *b;
-        }
+    /// Whether `join(other)` would change anything.
+    fn grows(&self, other: &Sets) -> bool {
+        self.may.lacks(&other.may)
+            || self.late.lacks(&other.late)
+            || other.must.lacks(&self.must)
+            || (0..self.class.len()).any(|j| {
+                let c = self.class[j] as usize;
+                // Equal here to the first of its class, but not there.
+                other.class[j] != other.class[c]
+            })
+    }
+
+    /// Adds what `other` allows.
+    fn join(&mut self, other: &Sets) {
+        self.may.union(&other.may);
+        self.late.union(&other.late);
+        self.must.intersect(&other.must);
         // Equal here only when equal on both sides.
         let mut firsts: FxHashMap<(u32, u32), u32> = FxHashMap::default();
         for j in 0..self.class.len() {
             let both = (self.class[j], other.class[j]);
-            let first = *firsts.entry(both).or_insert(j as u32);
-            shrank |= first != self.class[j];
-            self.class[j] = first;
+            self.class[j] = *firsts.entry(both).or_insert(j as u32);
         }
-        grew || shrank
     }
 }
 
 /// What may be so at a point: the family holds the increment's reference (`held`), has given
 /// it back and released nothing of its own since (`after`), or neither (`free`). Each with the
-/// members holding the object then; `None` when no path gets there that way.
+/// members holding the object then; `None` when no path gets there that way. Blocks share the
+/// members until one of them changes something.
 #[derive(Clone, Default)]
 struct Held {
-    held: Option<Sets>,
-    after: Option<Sets>,
-    free: Option<Sets>,
+    held: Option<Rc<Sets>>,
+    after: Option<Rc<Sets>>,
+    free: Option<Rc<Sets>>,
 }
 
 impl Held {
@@ -194,6 +211,7 @@ impl Held {
         [&mut self.held, &mut self.after, &mut self.free]
             .into_iter()
             .flatten()
+            .map(Rc::make_mut)
     }
 
     /// What is left on an edge where member `m`, and with it every member holding the same
@@ -224,9 +242,16 @@ impl Held {
     }
 }
 
-fn join_sets(into: &mut Option<Sets>, from: &Sets) -> bool {
+/// Adds what `from` allows to `into`; whether anything changed.
+fn join_sets(into: &mut Option<Rc<Sets>>, from: &Rc<Sets>) -> bool {
     match into {
-        Some(have) => have.join(from),
+        Some(have) => {
+            let grows = !Rc::ptr_eq(have, from) && have.grows(from);
+            if grows {
+                Rc::make_mut(have).join(from);
+            }
+            grows
+        }
         None => {
             *into = Some(from.clone());
             true
@@ -269,27 +294,14 @@ impl Cx<'_> {
             .map(|(i, &m)| (m, i))
             .collect();
         // What each block does to the family, found once: most blocks do nothing.
-        let events: Vec<Vec<Event>> = (self.func.blocks.iter().enumerate())
-            .map(|(b, block)| self.events(fam, &index, b, &block.stmts))
-            .collect();
-        let tests: Vec<Option<Test>> = (self.func.blocks.iter().enumerate())
-            .map(|(b, block)| match &block.term {
-                Terminator::Branch { cond, then, els } => {
-                    self.null_test(fam, b, cond).map(|(ne, ms)| {
-                        let (null, set) = if ne { (els, then) } else { (then, els) };
-                        Test {
-                            null: null.0 as usize,
-                            set: set.0 as usize,
-                            members: ms.iter().map(|m| index[m]).collect(),
-                        }
-                    })
-                }
-                _ => None,
-            })
-            .collect();
+        let events = self.events(fam, &index);
+        let tests = self.null_tests(fam, &index);
         let mut states: Vec<Held> = vec![Held::default(); n];
         // On entry no member is written yet: none holds the object.
-        states[0].free = Some(Sets::empty(index.len()));
+        states[0].free = Some(Rc::new(Sets::empty(index.len())));
+        let releases: FxHashMap<usize, (Local, usize)> = (fam.releases.iter())
+            .map(|r| (r.test, (r.through, r.dec.0 as usize)))
+            .collect();
         // Per release (its test block): reached holding the reference, and reached without.
         let mut paired: FxHashSet<usize> = FxHashSet::default();
         let mut own: FxHashSet<usize> = FxHashSet::default();
@@ -301,14 +313,14 @@ impl Cx<'_> {
             queued[b] = false;
             let term = &self.func.blocks[b].term;
             // A block that does nothing to the family hands its state on as it is.
-            let passes = events[b].is_empty()
-                && fam.release_at(b).is_none()
-                && !successors(term).iter().any(|s| s.0 as usize == b);
+            let passes = !events.contains_key(&b)
+                && !releases.contains_key(&b)
+                && !self.index.successors(b).any(|s| s == b);
             let mut st = match passes {
                 true => std::mem::take(&mut states[b]),
                 false => states[b].clone(),
             };
-            for e in &events[b] {
+            for (_, e) in events.get(&b).into_iter().flatten() {
                 match *e {
                     Event::Increment => {
                         if st.held.is_some() {
@@ -321,6 +333,7 @@ impl Cx<'_> {
                         // What the members hold now is in the family at the increment, and the
                         // root, whose count was just written, holds the object.
                         if let Some(held) = &mut st.held {
+                            let held = Rc::make_mut(held);
                             held.late = Bits::empty(index.len());
                             for j in held.equals(index[&fam.root]) {
                                 held.may.put(j, true);
@@ -359,8 +372,8 @@ impl Cx<'_> {
                     work.push(s);
                 }
             };
-            if let Some(r) = fam.release_at(b) {
-                let Some(&m) = index.get(&r.through) else {
+            if let Some((through, dec)) = releases.get(&b) {
+                let Some(&m) = index.get(through) else {
                     return false;
                 };
                 if st.held.as_ref().is_some_and(|set| set.holds(m)) {
@@ -371,9 +384,9 @@ impl Cx<'_> {
                         after: st.held.take(),
                         ..Held::default()
                     };
-                    push(&mut states, r.dec.0 as usize, &after);
+                    push(&mut states, *dec, &after);
                 }
-                let holds = |set: &Option<Sets>| set.as_ref().is_some_and(|s| s.holds(m));
+                let holds = |set: &Option<Rc<Sets>>| set.as_ref().is_some_and(|s| s.holds(m));
                 if holds(&st.after) || holds(&st.free) {
                     // A member holds the object and the increment's reference is not held:
                     // this gives back another one, the family's own.
@@ -394,12 +407,11 @@ impl Cx<'_> {
                 // or one of a member that holds nothing (which does nothing).
             }
             if !st.is_empty() {
-                for s in successors(term) {
-                    let s = s.0 as usize;
+                for s in self.index.successors(b) {
                     if self.never_taken(term, s) {
                         continue;
                     }
-                    match &tests[b] {
+                    match tests.get(&b) {
                         Some(t) if (s == t.null) != (s == t.set) => {
                             let mut to = st.clone();
                             for &m in &t.members {
@@ -441,39 +453,76 @@ impl Cx<'_> {
         }
     }
 
-    /// What the statements of block `b` do to the family, in order.
+    /// What the statements of each block do to the family, in order, for the blocks that do
+    /// something.
     fn events(
         &self,
         fam: &Family,
         index: &FxHashMap<Local, usize>,
-        b: usize,
-        stmts: &[Stmt],
-    ) -> Vec<Event> {
-        let mut events = vec![];
-        for (si, s) in stmts.iter().enumerate() {
-            if (b, si) == fam.inc {
-                events.push(Event::Increment);
-                continue;
+    ) -> FxHashMap<usize, Vec<(usize, Event)>> {
+        let mut events: FxHashMap<usize, Vec<(usize, Event)>> = FxHashMap::default();
+        let mut add = |(b, si): Point, e| events.entry(b).or_default().push((si, e));
+        add(fam.inc, Event::Increment);
+        for (&m, &member) in index {
+            // A point names `m` more than once when it reads it too.
+            let mut last = None;
+            for (at, s) in self.index.stmts(self.func, m) {
+                let Stmt::Assign(d, rv) = s else { continue };
+                if d.local != m || !d.proj.is_empty() || at == fam.inc {
+                    continue;
+                }
+                if last.replace(at) == Some(at) {
+                    continue;
+                }
+                let from = match rv {
+                    Rvalue::Use(op) => local_of(op).and_then(|m| index.get(&m)).copied(),
+                    _ => None,
+                };
+                // A copy holds what its source holds; null holds nothing; anything else (the
+                // root's definition, its load repeated) may hold the object, and a pointer into
+                // a block (`p + 8` of a new one) is never null.
+                let e = Event::Write {
+                    member,
+                    from,
+                    may: !matches!(rv, Rvalue::Use(op) if is_int(op, 0)),
+                    must: matches!(rv, Rvalue::Binary(BinOp::PtrAdd, ..)),
+                };
+                add(at, e);
             }
-            let Stmt::Assign(d, rv) = s else { continue };
-            let Some(&member) = index.get(&d.local).filter(|_| d.proj.is_empty()) else {
-                continue;
-            };
-            let from = match rv {
-                Rvalue::Use(op) => local_of(op).and_then(|m| index.get(&m)).copied(),
-                _ => None,
-            };
-            // A copy holds what its source holds; null holds nothing; anything else (the
-            // root's definition, its load repeated) may hold the object, and a pointer into a
-            // block (`p + 8` of a new one) is never null.
-            events.push(Event::Write {
-                member,
-                from,
-                may: !matches!(rv, Rvalue::Use(op) if is_int(op, 0)),
-                must: matches!(rv, Rvalue::Binary(BinOp::PtrAdd, ..)),
-            });
+        }
+        for es in events.values_mut() {
+            es.sort_by_key(|&(si, _)| si);
         }
         events
+    }
+
+    /// The blocks ending with a null test of members ([`Cx::null_test`]).
+    fn null_tests(&self, fam: &Family, index: &FxHashMap<Local, usize>) -> FxHashMap<usize, Test> {
+        // The values tested: the members, and the registers the root's own load is read into.
+        let mut values: Vec<Local> = index.keys().copied().collect();
+        if let Some((_, Rvalue::Use(Operand::Copy(src)))) = self.def_of(fam.root) {
+            let loads = |rv: &Rvalue| self.repeats_root_load(fam, rv);
+            values.extend(self.index.assigned(self.func, src.local, loads));
+        }
+        let compares = |rv: &Rvalue| matches!(rv, Rvalue::Binary(BinOp::Ne | BinOp::Eq, ..));
+        let mut tests = FxHashMap::default();
+        for c in (values.into_iter()).flat_map(|v| self.index.assigned(self.func, v, compares)) {
+            for (b, term) in self.index.terms(self.func, c) {
+                let Terminator::Branch { cond, then, els } = term else {
+                    continue;
+                };
+                if let Some((ne, ms)) = self.null_test(fam, b, cond) {
+                    let (null, set) = if ne { (els, then) } else { (then, els) };
+                    let test = Test {
+                        null: null.0 as usize,
+                        set: set.0 as usize,
+                        members: ms.iter().map(|m| index[m]).collect(),
+                    };
+                    tests.insert(b, test);
+                }
+            }
+        }
+        tests
     }
 
     /// `cond`, the test block `b` ends with, as `m != null` (true) or `m == null` (false) of
@@ -521,5 +570,65 @@ impl Cx<'_> {
             })
             .collect();
         (!same.is_empty()).then_some((ne, same))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bits(n: usize, on: &[usize]) -> Bits {
+        let mut b = Bits::empty(n);
+        on.iter().for_each(|&i| b.put(i, true));
+        b
+    }
+
+    fn sets(may: &[usize], must: &[usize], late: &[usize], class: &[u32]) -> Sets {
+        let n = class.len();
+        let (may, must, late) = (bits(n, may), bits(n, must), bits(n, late));
+        let class = class.to_vec();
+        Sets {
+            may,
+            must,
+            late,
+            class,
+        }
+    }
+
+    /// Whether joining `other` into `s` changes it.
+    fn changes(s: &Sets, other: &Sets) -> bool {
+        let mut joined = s.clone();
+        joined.join(other);
+        let same = |a: &Sets, b: &Sets| {
+            (a.may == b.may && a.must == b.must && a.late == b.late) && a.class == b.class
+        };
+        !same(&joined, s)
+    }
+
+    #[test]
+    fn grows_exactly_when_a_join_changes_something() {
+        // Members 0 and 1 hold the object on every path and are copies of each other.
+        let base = sets(&[0, 1], &[0, 1], &[], &[0, 0, 2]);
+        let cases = [
+            ("the same", sets(&[0, 1], &[0, 1], &[], &[0, 0, 2])),
+            (
+                "another member may",
+                sets(&[0, 1, 2], &[0, 1], &[], &[0, 0, 2]),
+            ),
+            ("late", sets(&[0, 1], &[0, 1], &[1], &[0, 0, 2])),
+            (
+                "one no longer for certain",
+                sets(&[0, 1], &[0], &[], &[0, 0, 2]),
+            ),
+            ("the copies split", sets(&[0, 1], &[0, 1], &[], &[0, 1, 2])),
+            ("other copies", sets(&[0, 1], &[0, 1], &[], &[0, 1, 1])),
+        ];
+        for (what, other) in &cases {
+            assert_eq!(base.grows(other), changes(&base, other), "{what}");
+        }
+        let still: Vec<&str> = (cases.iter().filter(|(_, o)| !base.grows(o)))
+            .map(|(what, _)| *what)
+            .collect();
+        assert_eq!(still, ["the same"]);
     }
 }
