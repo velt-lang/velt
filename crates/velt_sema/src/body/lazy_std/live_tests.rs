@@ -20,6 +20,8 @@ thread_local! {
     static LATE_DEMAND: Cell<Option<&'static str>> = const { Cell::new(None) };
     /// The names of the functions live when the last check asked for the demand set.
     static NAMES: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
+    /// The `noteStdUse` names noted by then.
+    static NOTED: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
 }
 
 /// In [`finish`], what its tests ask of it.
@@ -38,6 +40,7 @@ pub(super) fn note_first_demand(present: ConstructSet) {
 pub(super) fn note_demanded(cx: &crate::ctx::Ctx) {
     let live = &cx.lazy.live;
     PRESENT.set((live.present, live.impls.len()));
+    NOTED.with_borrow_mut(|n| *n = live.std_noted.iter().cloned().collect());
     NAMES.with_borrow_mut(|names| {
         names.clear();
         names.extend(
@@ -420,5 +423,33 @@ fn each_intrinsic_that_starts_a_transfer_demands_the_transfer_map() {
             w.constructs & Construct::Transfer.bit() != 0,
             "{i:?} starts a transfer but the walk does not mark `Construct::Transfer`"
         );
+    }
+}
+
+/// `stdUsed("anyCollections")` is true where the program has a live `Set`, a `Map` whose keys are
+/// not strings, or a subclass of either (std's comparison of their members through `any`), and
+/// false otherwise: a program comparing other `any` values, string-keyed maps included.
+#[test]
+fn any_collections_is_noted_with_a_set_or_a_keyed_map_only() {
+    let noted = |src: &str| {
+        let names = after_check(src, || NOTED.with_borrow(Vec::clone));
+        names.iter().any(|n| n == super::ANY_COLLECTIONS)
+    };
+    let cmp = "console.log(deepEqual(a, b));\n";
+    for without in [
+        "const a: any = { x: 1 };\nconst b: any = { x: 1 };\n",
+        "const a: any = new Map<string, number>([[\"k\", 1]]);\nconst b: any = a;\n",
+        "const a: any = [1, 2];\nconst b: any = new Map<string, string[]>();\n",
+    ] {
+        assert!(!noted(&format!("{without}{cmp}")), "noted: {without}");
+    }
+    for with in [
+        "const a: any = new Set([1]);\nconst b: any = a;\n",
+        "const a: any = new Map<number, string>();\nconst b: any = a;\n",
+        "const a: any = { s: new Set<string>() };\nconst b: any = a;\n",
+        "class S extends Map<string, number> {}\nconst a: any = new S();\nconst b: any = a;\n",
+        "function box<K>(m: Map<K, number>): any {\n  return m;\n}\nconst a = box(new Map<number, number>());\nconst b: any = a;\n",
+    ] {
+        assert!(noted(&format!("{with}{cmp}")), "not noted: {with}");
     }
 }
