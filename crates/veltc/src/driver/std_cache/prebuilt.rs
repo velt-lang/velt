@@ -42,8 +42,9 @@
 //!
 //! **Which builds.** Executables built with the std cache on (`std_cache::wanted`, so not for
 //! WebAssembly, whose programs load the module as before, nor `VELT_STD_OBJECT=0`), and `velt
-//! check`, which looks the object up as a debug build would and links nothing. Not a source
-//! generator host, nor `velt dev`'s JIT, which links nothing.
+//! check`, which looks the object up as a debug build would and links nothing. `velt dev`'s JIT
+//! looks them up as a debug build would too, and calls them in a shared library it loads
+//! ([`jit`]). Not a source generator host.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -109,6 +110,11 @@ pub(crate) struct Finder {
     linking: bool,
     /// Per module (its table entry): what was found, `None` for a miss.
     seen: Mutex<HashMap<&'static str, Option<Found>>>,
+    /// `velt dev`'s JIT: it calls the objects in the library it loads ([`jit`]).
+    jit: Option<jit::Library>,
+    /// The objects are for a debug runtime (`driver::debug_runtime`: the program's, or `velt`'s for
+    /// the JIT), whose builds load std's `debug-runtime` variants: in the key and the toolchain's line.
+    debug_runtime: bool,
 }
 
 impl Finder {
@@ -116,7 +122,11 @@ impl Finder {
     pub(crate) fn for_build(opts: &BuildOptions) -> Option<Finder> {
         // An executable as the std cache serves it; anything else is `velt check` (the driver
         // asks for no other), which looks up what a debug build would.
-        let linking = opts.emit == crate::cli::Emit::Exe;
+        Finder::new(opts, opts.emit == crate::cli::Emit::Exe, false)
+    }
+
+    /// [`Finder::for_build`], `linking` (pinning) what it finds or not; `jit` for `velt dev`'s JIT.
+    fn new(opts: &BuildOptions, linking: bool, jit: bool) -> Option<Finder> {
         let wanted = match linking {
             true => super::wanted(opts) != Use::Off,
             false => {
@@ -139,8 +149,8 @@ impl Finder {
         let manifests = (crate::build_cache::root())
             .map(|root| root.join("warm").join("hooks"))
             .unwrap_or_default();
-        // The prebuilt objects are not the JIT's, so its runtime doesn't matter here.
-        let debug_runtime = crate::driver::debug_runtime(false);
+        // The JIT's runtime is `velt`'s own; a program's, the one it links.
+        let debug_runtime = crate::driver::debug_runtime(jit);
         // The toolchain's objects are for the target's default CPU, and for one kind of runtime,
         // which their manifests' compiler line says (`shipped::compiler_line`).
         let shipped = match (&cpu, std::env::current_exe()) {
@@ -168,6 +178,8 @@ impl Finder {
             cpu,
             linking,
             seen: Mutex::default(),
+            jit: None,
+            debug_runtime,
         })
     }
 
@@ -179,7 +191,10 @@ impl Finder {
         }
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         let found = seen.entry(h.module_entry).or_insert_with(|| {
-            let found = self.find(h.module_entry);
+            let found = match &self.jit {
+                Some(library) => self.in_library(library, h.module_entry),
+                None => self.find(h.module_entry),
+            };
             if super::stats() {
                 let what = match &found {
                     Some(f) if f.shipped => "object found (shipped)",
@@ -218,7 +233,7 @@ impl Finder {
     /// not pinned).
     fn shipped(&self, module_entry: &str) -> Option<Found> {
         let dir = self.shipped.as_ref()?;
-        let compiler = super::shipped::compiler_line(crate::driver::debug_runtime(false));
+        let compiler = super::shipped::compiler_line(self.debug_runtime);
         let s = super::shipped::find(dir, module_entry, &self.std_root, &compiler, &self.target)?;
         if !s.tls.is_empty() && !velt_codegen_cl::has_thread_local_data(&self.target) {
             return None;
@@ -317,7 +332,11 @@ impl Finder {
     /// `VELT_STD_OBJECT_FILL` (`velt cache warm`) or `VELT_PREBUILT_HOOKS=fill`, where clang is
     /// there: compile the objects of the modules this build looked for and missed, and store
     /// them. Each failure is said with `VELT_STD_OBJECT_STATS`; the build goes on either way.
+    /// Not for the JIT, whose misses include the modules its library leaves out ([`jit`]).
     pub(crate) fn fill(&self) {
+        if self.jit.is_some() {
+            return;
+        }
         let asked = std::env::var("VELT_PREBUILT_HOOKS").is_ok_and(|v| v == "fill");
         let clang = || velt_codegen_llvm::find_clang().is_some();
         if !(super::serve::fill() || asked && clang()) {
@@ -740,6 +759,11 @@ pub(crate) fn warm(opts: &BuildOptions) -> Vec<(String, Result<bool, String>)> {
         .map(|m| (m.to_string(), each(m)))
         .collect()
 }
+
+pub(crate) use jit::{library_files, link_library};
+
+#[path = "prebuilt_jit.rs"]
+mod jit;
 
 #[cfg(test)]
 #[path = "prebuilt_tests.rs"]

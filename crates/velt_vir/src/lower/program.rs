@@ -59,6 +59,7 @@ impl<'h> Cx<'h> {
             std_calls: FxHashMap::default(),
             reg_slot_agg: None,
             no_await_steps: false,
+            entry_no_steps: false,
             facts_only: false,
             cycle_facts: false,
             deferred: FxHashMap::default(),

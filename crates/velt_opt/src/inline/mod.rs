@@ -94,7 +94,9 @@ pub(crate) use helpers::{run_helpers, run_helpers_into, run_helpers_where, std_f
 use statics::passes_static;
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use velt_vir::vir::{Callee, FuncId, Function, Inline, Program, Rvalue, Stmt, Terminator};
+use velt_vir::vir::{
+    Callee, FuncId, Function, Inline, Intrinsic, Program, Rvalue, Stmt, Terminator,
+};
 
 use crate::callgraph::{direct_calls, CallGraph};
 use crate::scc::on_cycle;
@@ -462,7 +464,7 @@ fn decide(
 
 /// Whether `func` calls nothing but functions that never return (its checks' reports).
 ///
-/// A math operation (`Rvalue::Intrinsic`) counts as the call of its runtime function it was
+/// A math operation (`Intrinsic::Math`) counts as the call of its runtime function it was
 /// lowered from before #1981, so this decides as it did then: taken as a leaf, a function like
 /// `energy` in `bench/nbody.velt`, which divides by a `Math.sqrt`, is inlined into the caller
 /// that holds the hot loop, which then runs 1% more instructions. Whether functions doing math
@@ -475,7 +477,7 @@ fn is_leaf(program: &Program, func: &Function) -> bool {
 /// [`wants`], a call its visit inlines, of a callee that is a leaf by then.
 fn leaf_unless(program: &Program, func: &Function, goes: impl Fn(usize) -> bool) -> bool {
     let math = (func.blocks.iter().flat_map(|b| &b.stmts))
-        .any(|s| matches!(s, Stmt::Assign(_, Rvalue::Intrinsic(..))));
+        .any(|s| matches!(s, Stmt::Assign(_, Rvalue::Intrinsic(Intrinsic::Math(_), _))));
     !math
         && func.blocks.iter().enumerate().all(|(bi, b)| match &b.term {
             Terminator::Call { callee, .. } => match callee {
