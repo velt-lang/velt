@@ -553,6 +553,9 @@ with_stdout_hooks! {
 
     // proxy.velt: the operations on `any` that ask a proxy, used once a program has loaded `Proxy`
     // (std/prelude/global/proxy.velt).
+    /// `deepEqual` / `toEqual` of a pair where one side is a proxy, through its traps (#4274;
+    /// std/lang/hooks/proxy_equal.velt), from std/lang/equal/generated.velt's `equalDynamic`.
+    deep_eq_proxy => lang_hooks_proxy_equal, "deepEqProxy", sig((&any, &any, bool) -> bool);
     /// `delete o.k` / `delete o[k]` of an `any`: a proxy's `deleteProperty` trap (`proxy.rs`).
     any_delete_proxy => lang_hooks_proxy, "anyDeleteProxy", sig((&any, move any) -> bool);
     /// `delete o[KEY]` of an `any` with a symbol constant `KEY` (`velt_sema` `proxy.rs`).

@@ -82,4 +82,26 @@ impl Emitter<'_> {
         }
         Ok(r)
     }
+
+    /// `Intrinsic::TruncI64` of `v` (a `float` when `f32`, else a `double`): on x86-64 the bare
+    /// `cvttsd2si` (`cvttss2si`), `i64::MIN` for `NaN` and out of range, without the two
+    /// compares and selects of saturating; elsewhere the saturating conversion, already one
+    /// instruction. The Cranelift backend gives the same values (vir.rs invariant 12).
+    pub(super) fn trunc_i64(&mut self, v: &str, f32: bool) -> String {
+        let (ft, fname, sse) = match f32 {
+            true => ("float", "f32", "sse.cvttss2si64"),
+            false => ("double", "f64", "sse2.cvttsd2si64"),
+        };
+        if self.simd != crate::simd::Arch::Sse2 {
+            let name = format!("@llvm.fptosi.sat.i64.{fname}");
+            self.intrinsics.need(format!("declare i64 {name}({ft})"));
+            return self.inst(format!("call i64 {name}({ft} {v})"));
+        }
+        let lanes = if f32 { 4 } else { 2 };
+        let vt = format!("<{lanes} x {ft}>");
+        let name = format!("@llvm.x86.{sse}");
+        self.intrinsics.need(format!("declare i64 {name}({vt})"));
+        let vec = self.inst(format!("insertelement {vt} poison, {ft} {v}, i64 0"));
+        self.inst(format!("call i64 {name}({vt} {vec})"))
+    }
 }

@@ -1,0 +1,62 @@
+// Number keys at and past the range of a 64-bit integer (#4315): a whole key in range hashes as
+// that integer, any other key as its bits, and where the truncation leaves the range the target
+// gives the value (x86-64: the smallest integer, which `NaN` shares with -2^63). Every key
+// finds itself, and keys that share a hash stay apart.
+
+const two63 = 9223372036854775808;
+const keys: number[] = [
+  -two63, two63, -two63 * 2, two63 * 2, 1e300, -1e300, Infinity, -Infinity, NaN, 0, -0,
+  9007199254740993, -9007199254740992, 4611686018427387904, 0.5, -0.5, 1e18 + 0.5,
+];
+
+const m = new Map<number, number>();
+for (let i = 0; i < keys.length; i++) {
+  m.set(keys[i], i);
+}
+// `0` and `-0` are one key.
+console.log(m.size);
+let found = "";
+for (const k of keys) {
+  found += `${m.get(k)} `;
+}
+console.log(found);
+console.log(m.get(two63 - 1024), m.has(-two63 + 2048), m.get(Math.sqrt(-1)));
+
+// Removing -2^63 leaves `NaN`, and the other way round.
+m.delete(-two63);
+console.log(m.has(NaN), m.has(-two63), m.size);
+m.set(-two63, 100);
+m.delete(NaN);
+console.log(m.has(NaN), m.get(-two63), m.size);
+
+// Keys the compiler sees as constants, found by keys computed at run time: the constant
+// folder must give their hash only where every target agrees.
+const c = new Map<number, string>();
+c.set(9223372036854775808, "2^63");
+c.set(-9223372036854775808, "-2^63");
+c.set(1e300, "1e300");
+c.set(NaN, "nan");
+c.set(4.5, "4.5");
+let byText = "";
+for (const t of ["9223372036854775808", "-9223372036854775808", "1e300", "NaN", "4.5"]) {
+  byText += `${c.get(parseFloat(t))} `;
+}
+console.log(byText);
+console.log(c.get(-(0 / 0)), c.has(-NaN), c.get(0 * Infinity));
+
+const f = new Map<f32, number>();
+const fkeys: f32[] = [
+  -two63 as f32, two63 as f32, 1e30 as f32, -1e30 as f32, Infinity as f32, NaN as f32,
+  16777217 as f32, 0.25 as f32,
+];
+for (let i = 0; i < fkeys.length; i++) {
+  f.set(fkeys[i], i);
+}
+let ffound = "";
+for (const k of fkeys) {
+  ffound += `${f.get(k)} `;
+}
+console.log(f.size, ffound);
+
+const s = new Set<number>(keys);
+console.log(s.size, s.has(two63 * 4), s.has(-Infinity), s.has(NaN));

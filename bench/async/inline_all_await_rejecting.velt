@@ -1,0 +1,24 @@
+// 50,000 `await Promise.all([…])` whose calls can reject (they never do) and whose middle element
+// awaits: such children are heap promises (#4224).
+class Failed extends Error {}
+
+async function f(n: number): Promise<number> {
+  if (n < 0) {
+    throw new Failed("never");
+  }
+  await Promise.resolve(0);
+  return n;
+}
+
+async function g(n: number): Promise<number> {
+  return n + 1;
+}
+
+async function main() {
+  let s = 0;
+  for (let i = 0; i < 50000; i++) {
+    const r = await Promise.all([f(i), f(await g(i)), f(3)]);
+    s += r[0] + r[1] + r[2];
+  }
+  console.log(s);
+}

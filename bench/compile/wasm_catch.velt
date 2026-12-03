@@ -1,0 +1,18 @@
+// The program of bench/compile/wasm_catch_instr.sh: `catchPanic` around a body that doesn't panic,
+// in a loop (#2196 track I, WebAssembly's catch in std), on every target.
+import { catchPanic } from "velt/task";
+
+async function step(i: number): Promise<number> {
+  if (i % 7 === 0) {
+    await yieldNow();
+  }
+  return i % 3;
+}
+
+async function main() {
+  let total = 0;
+  for (let i = 0; i < 2000; i++) {
+    total += await catchPanic(() => step(i));
+  }
+  console.log(total);
+}
