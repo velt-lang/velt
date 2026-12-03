@@ -72,7 +72,7 @@ describe("a child that finished and let go of its task after it was read unfinis
 });
 
 describe("a child of a spawned task that waits with no waker", () => {
-  it("marks the join whose record it takes as its awaiter, the join's awaiter its task (`awaits`)", () => {
+  it("marks the join when the join's awaiter is the node's task (`awaits`)", () => {
     // A task that is no root (its flags are 0), whose root waker is the task itself.
     const k = m.zeroed(BLOCK);
     m.st(k, t.main() + t.E_VT);
