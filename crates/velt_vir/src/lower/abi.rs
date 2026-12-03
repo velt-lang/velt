@@ -27,6 +27,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             locals: vec![],
             blocks: vec![],
             half_locals: Default::default(),
+            inline_calls: vec![],
             block_locs: vec![],
             loc: None,
             caller_loc: None,
