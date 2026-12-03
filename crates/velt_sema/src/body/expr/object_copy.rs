@@ -367,11 +367,12 @@ impl FnCx<'_, '_> {
                 && (self.adapting || boxes_shared(self.cx, from, 0)))
             || any_converts(self.cx, from, to)
             || self.copy_plan(from, to, depth + 1).is_some()
-            // A function whose parameters are wider, or a rest parameter for fixed ones (a
-            // callable object's `(...args: unknown[]): T` as `(p1: T1): T`), converted through a
-            // wrapper as a function value is (`fn_widen`). Not one taking fewer parameters: the
-            // copy's function would drop arguments the object's own function may read (a cast
-            // `((...args) => …) as { (): T }` keeps them in Node).
+            // A function whose parameters are wider, one taking fewer parameters (#3038), or a
+            // rest parameter for fixed ones (a callable object's `(...args: unknown[]): T` as
+            // `(p1: T1): T`), converted through a wrapper as a function value is (`fn_widen`).
+            // A function reading more arguments than its type lists can't hide behind fewer
+            // parameters: the cast `((...args) => …) as { (): T }` that would make one is
+            // refused (#2787). `object_copies` refuses what could tell the copy from the object.
             || self.fn_field_widens(from, to)
     }
 }

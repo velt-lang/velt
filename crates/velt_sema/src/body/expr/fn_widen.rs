@@ -207,11 +207,18 @@ impl FnCx<'_, '_> {
     }
 
     /// Does a function field of type `from` convert to `to` for an object copy
-    /// (`object_copy`): a wrapper of the shapes [`Self::fn_widens`] takes (not one with fewer
-    /// parameters) whose conversions check, tried on a hidden local?
+    /// (`object_copy`): a wrapper of the shapes [`Self::fn_widens`] takes, one taking fewer
+    /// parameters included (the copy's function passes the first ones, as a function value's
+    /// wrapper does; #3038), whose conversions check, tried on a hidden local? Also a nullable
+    /// function (`(() => T) | null` as `((x: A) => T) | null`), which converts as such a value
+    /// does: `null` as it is, a function through the wrapper.
     pub(super) fn fn_field_widens(&mut self, from: TyId, to: TyId) -> bool {
+        let (f, t) = match (self.cx.ty.opt_payload(from), self.cx.ty.opt_payload(to)) {
+            (Some(f), Some(t)) => (f, t),
+            _ => (from, to),
+        };
         !self.frameless()
-            && self.fn_widens(from, to, false)
+            && self.fn_widens(f, t, true)
             && self.passed_converts(from, to, velt_common::Span::default())
     }
 
