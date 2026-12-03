@@ -35,8 +35,25 @@ use crate::lower::{cint, unit, FnLower, Work};
 use crate::vir::{self, BinOp, BlockId, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
-    /// `await inner` (a promise-typed expression).
+    /// `await inner` (a promise-typed expression). A promise that never gives a value
+    /// (`Promise<never>`: `await stop()`) only rejects: nothing after the `await` runs on its
+    /// value's path, as after a call of a `never` function, so a join's other arm alone gives
+    /// the value (`ok ? 3 : await stop()`, `v ?? await stop()`; #4357).
     pub(in crate::lower) fn await_expr(&mut self, inner: &hir::Expr) -> Operand {
+        let v = self.await_value(inner);
+        if self.dead() {
+            return v;
+        }
+        let pty = self.sub(inner.ty);
+        let never = matches!(self.cx.kind(pty), TyKind::Promise(t, _) if self.cx.is_never(t));
+        if never {
+            self.terminate(Terminator::Unreachable);
+            return unit();
+        }
+        v
+    }
+
+    fn await_value(&mut self, inner: &hir::Expr) -> Operand {
         if self.dead() {
             return unit();
         }

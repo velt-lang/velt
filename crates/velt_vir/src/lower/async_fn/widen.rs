@@ -30,7 +30,12 @@ impl Cx<'_> {
             return a;
         }
         let slot = self.promise_slot(to);
-        let st = self.ty(slot);
+        // A `Promise<never>` widened to a `Promise<void>` (`[note, stop]`) has no result: a
+        // placeholder byte keeps the fields where the poll and drop functions look (#4357).
+        let st = match self.ty(slot) {
+            Ty::Unit => Ty::U8,
+            st => st,
+        };
         let a = self.new_agg("promise widen".into(), &[st, Ty::Ptr, Ty::U8]);
         self.lay.widen_boxes.insert(to, a);
         a
@@ -244,9 +249,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
             if !never {
                 ice("widened promise without an error type");
             }
+            // A `Promise<void>` has no slot to fill (its placeholder byte, `widen_agg`).
             let vt = self.cx.ty(to_slot);
-            let zero = self.zero_value(vt);
-            self.assign(out.clone(), Rvalue::Use(zero));
+            if vt != Ty::Unit {
+                let zero = self.zero_value(vt);
+                self.assign(out.clone(), Rvalue::Use(zero));
+            }
             return;
         };
         let t1 = match self.cx.kind(from) {

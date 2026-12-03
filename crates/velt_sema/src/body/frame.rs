@@ -45,6 +45,10 @@ pub(crate) struct Frame {
     /// is a promise callback): an end never reached and no `return` give `never`, as in
     /// TypeScript. Inferred for a type argument (`xs.map((x) => { throw e; })`) it stays `void`.
     pub never_end: bool,
+    /// An arrow without a written result type whose context expects a result that never
+    /// arrives (`never`, an `async` one's `Promise<never>`): its result is inferred from its
+    /// body instead, `never` (`Promise<never>`) only when its end is never reached (#4357).
+    pub never_ctx: bool,
     /// Body of an `async` function / arrow: `await` is allowed.
     pub is_async: bool,
     /// The program's top-level statements (the root file's generated `async main`): its
@@ -305,6 +309,7 @@ impl Frame {
             discards_value: false,
             asserted_ret: false,
             never_end: false,
+            never_ctx: false,
             is_async: false,
             top_level: false,
             top_level_outer: vec![],
