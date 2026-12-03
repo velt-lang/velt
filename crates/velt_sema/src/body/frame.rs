@@ -263,6 +263,9 @@ pub(crate) struct Frame {
     /// `let x;` without a type or initializer, not assigned yet: where each is declared. The
     /// first assignment gives it its type (`untyped_let`).
     pub untyped_lets: FxHashMap<LocalId, Span>,
+    /// `let r = log("x")` (or `let r; r = log("x")`): a `let` holding a `void` result as
+    /// `undefined`, which later `void` results are assigned to the same way (void_local.rs).
+    pub void_lets: rustc_hash::FxHashSet<LocalId>,
     /// `let x: T;` without an initializer that a closure assigns (`closure_assigned`): held as
     /// a `T | undefined` that starts `undefined`, and read through a check
     /// ([`FnCx::late_let_read`]).
@@ -385,6 +388,7 @@ impl Frame {
             built_locals: Default::default(),
             regex_consts: FxHashMap::default(),
             untyped_lets: FxHashMap::default(),
+            void_lets: rustc_hash::FxHashSet::default(),
             late_lets: Default::default(),
             destructured_discriminants: FxHashMap::default(),
             groups: Default::default(),

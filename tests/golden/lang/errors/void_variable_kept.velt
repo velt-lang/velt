@@ -1,0 +1,14 @@
+// A variable may hold a `void` result only without a type annotation (#4400): written `: void`
+// it stays an error (#1428), a `void` result doesn't destructure, and a variable holding the
+// result of an array method that changes the array in place stays an error with the fix, also
+// when a `let` is assigned later (`sort` returns the array in TypeScript, nothing in Velt).
+function log(s: string): void {
+  console.log(s);
+}
+
+const a: void = log("a");
+const [b] = log("b");
+const xs = [3, 1, 2];
+const sorted = xs.sort();
+let s;
+s = xs.reverse();
