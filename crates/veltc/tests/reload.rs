@@ -350,6 +350,7 @@ reload_goldens! {
     console_program
     counted_change
     counted_seed
+    fatal_keeps_stdout
     fn_identity_change
     generic_edit
     graceful_stop
