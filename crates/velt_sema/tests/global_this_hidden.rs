@@ -16,6 +16,26 @@ const FORMS: [&str; 4] = [
     "const m = globalThis.G.name; return 0;",
 ];
 
+/// Static members of the globals that have them, read through `globalThis` (`Symbol.iterator`,
+/// `Number.MAX_SAFE_INTEGER`): the global's companion class, not its call signature.
+const STATICS: [(&str, &str); 15] = [
+    ("Symbol", "iterator"),
+    ("Symbol", "asyncIterator"),
+    ("Symbol", "toPrimitive"),
+    ("Symbol", "for(\"k\")"),
+    ("Number", "MAX_SAFE_INTEGER"),
+    ("Number", "EPSILON"),
+    ("Number", "isInteger(1)"),
+    ("Number", "parseFloat(\"1\")"),
+    ("String", "fromCharCode(65)"),
+    ("Math", "PI"),
+    ("Object", "keys({ a: 1 })"),
+    ("JSON", "stringify(1)"),
+    ("Date", "now()"),
+    ("Array", "isArray([])"),
+    ("Promise", "resolve(1)"),
+];
+
 /// The program: a function per global and form, whose parameter is named after the global
 /// (`hide`) or not.
 fn program(hide: bool) -> String {
@@ -24,9 +44,12 @@ fn program(hide: bool) -> String {
         if name == "globalThis" {
             continue;
         }
-        for (k, form) in FORMS.iter().enumerate() {
-            let param = if hide { name } else { "unused" };
-            let body = form.replace('G', name);
+        let param = if hide { name } else { "unused" };
+        let statics = (STATICS.iter())
+            .filter(|(of, _)| *of == name)
+            .map(|(_, m)| format!("const s = globalThis.{name}.{m}; return 0;"));
+        let forms = FORMS.iter().map(|f| f.replace('G', name)).chain(statics);
+        for (k, body) in forms.enumerate() {
             s.push_str(&format!(
                 "function f{g}_{k}({param}: number): number {{ {body} }}\n"
             ));

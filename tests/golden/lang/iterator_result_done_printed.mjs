@@ -3,6 +3,9 @@
 function* g() {
   yield 1;
 }
+async function* ag() {
+  yield 1;
+}
 function finished() {
   return { value: undefined, done: true };
 }
@@ -16,7 +19,7 @@ class Cnt {
     return { value: this.i, done: false };
   }
 }
-function main() {
+async function main() {
   const it = g();
   console.log(it.next());
   const r = it.next();
@@ -35,5 +38,16 @@ function main() {
   console.log(c.next(), c.next());
   const own = c.next();
   console.log("value" in own, JSON.stringify(own), own.value);
+  const h = new Set([1, 2]).values().map((x) => x * 2);
+  h.next();
+  h.next();
+  const hr = h.next();
+  console.log(hr, "value" in hr);
+  const s = new Set([1]).values();
+  s.next();
+  const sr = s.next();
+  console.log(sr, "value" in sr);
+  const ai = ag();
+  console.log(await ai.next(), await ai.return(), await ai.next());
 }
 main();

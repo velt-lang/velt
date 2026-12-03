@@ -1,8 +1,12 @@
 // A finished iterator's result is `{ value: undefined, done: true }`, as JS prints it, with a
-// `value` that `"value" in r` sees (#1584): generators, arrays, maps, strings and a result a
-// function returns. An iterator the program writes that returns `{ done: true }` gives a
-// result without a `value`, as in JS.
+// `value` that `"value" in r` sees (#1584): generators, async generators (also after
+// `return()`), arrays, maps, sets, strings, iterator helpers and a result a function returns.
+// An iterator the program writes that returns `{ done: true }` gives a result without a
+// `value`, as in JS.
 function* g(): Generator<number> {
+  yield 1;
+}
+async function* ag(): AsyncGenerator<number> {
   yield 1;
 }
 function finished(): IteratorResult<number> {
@@ -18,7 +22,7 @@ class Cnt {
     return { value: this.i, done: false };
   }
 }
-function main() {
+async function main() {
   const it = g();
   console.log(it.next());
   const r = it.next();
@@ -37,4 +41,15 @@ function main() {
   console.log(c.next(), c.next());
   const own = c.next();
   console.log("value" in own, JSON.stringify(own), own.value);
+  const h = new Set([1, 2]).values().map((x: number) => x * 2);
+  h.next();
+  h.next();
+  const hr = h.next();
+  console.log(hr, "value" in hr);
+  const s = new Set([1]).values();
+  s.next();
+  const sr = s.next();
+  console.log(sr, "value" in sr);
+  const ai = ag();
+  console.log(await ai.next(), await ai.return(), await ai.next());
 }

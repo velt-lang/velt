@@ -3,3 +3,7 @@ Symbol(a)
 42 5
 function object object 1
 false [3] 4
+symbol1 Symbol(Symbol.asyncIterator)
+Symbol(k) Symbol(Symbol.toPrimitive)
+9007199254740992 true
+true 3.5
