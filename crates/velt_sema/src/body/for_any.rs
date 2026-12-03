@@ -50,7 +50,12 @@ impl FnCx<'_, '_> {
         let array = self.hidden_local(syn.ident(&syn.array), init, false, &mut stmts);
         let helper = self.any_helper_local(&syn, array, dty, p.iter_span, &mut stmts);
         let walk = format!("<walk@{}>", span.lo);
-        let made = self.any_walk_call(&HOOKS[ix::any_walk], &syn.array, helper.as_deref(), p.iter_span);
+        let made = self.any_walk_call(
+            &HOOKS[ix::any_walk],
+            &syn.array,
+            helper.as_deref(),
+            p.iter_span,
+        );
         let lp = match made {
             Some(made) => {
                 self.hidden_local(syn.ident(&walk), made, false, &mut stmts);
@@ -127,10 +132,11 @@ impl FnCx<'_, '_> {
         let mut lets = vec![];
         let local = self.hidden_local(syn.ident(&name), h, false, &mut lets);
         let helper = self.any_helper_local(&syn, local, ty, span, &mut lets);
-        let value = match self.any_walk_call(&HOOKS[ix::any_walk_values], &name, helper.as_deref(), span) {
-            Some(v) => self.coerce(v, ty),
-            None => self.mk(H::Local(local, UseMode::Move), ty, span),
-        };
+        let value =
+            match self.any_walk_call(&HOOKS[ix::any_walk_values], &name, helper.as_deref(), span) {
+                Some(v) => self.coerce(v, ty),
+                None => self.mk(H::Local(local, UseMode::Move), ty, span),
+            };
         self.pop_scope();
         self.with_lets(lets, value)
     }
