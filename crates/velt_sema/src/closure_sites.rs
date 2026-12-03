@@ -1,13 +1,16 @@
-//! Where each closure of the checked program is made and which locals hold it, for the
-//! `perf/cycle-capable` lint (docs/internals/design/cycles.md "The lint"): a closure that captures
-//! a local holding closures that capture it back (two `const` arrows that call each other) closes
-//! a cycle; one that captures a parameter, or a local whose closures never reach it back, only
-//! shares a type with what it captures. Read from the checked program, only when the lint asks
-//! (velt_vir `CycleEdge::Capture`).
+//! Where each closure of the checked program is made, which locals hold it, and what the program
+//! puts into its locals' values, for the `perf/cycle-capable` lint (docs/internals/design/cycles.md
+//! "The lint"): a closure that captures a local holding closures that capture it back (two `const`
+//! arrows that call each other), or a local whose value the closure is put into (`hs.push(h)`,
+//! `o.f = () => o.n`), closes a cycle; one that captures a parameter, or a local nothing puts it
+//! back into, only shares a type with what it captures. Read from the checked program, only when
+//! the lint asks (velt_vir `CycleEdge::Capture`).
 
 use rustc_hash::FxHashMap;
 
-use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId, Program, Stmt, StmtKind as S};
+use crate::body::places::place_root;
+use crate::hir::StmtKind as S;
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, Program, Stmt};
 use crate::visit_ref::{self, Visit};
 
 /// Where a closure is made.
@@ -20,26 +23,80 @@ pub struct ClosureSite {
     pub held_by: Vec<LocalId>,
 }
 
-/// The closures of `p`, each with where it is made.
-pub fn closure_sites(p: &Program) -> FxHashMap<DefId, ClosureSite> {
+/// A value put into a local's value by a function: `x.f = v`, `x[i] = v`, a call with `x` as its
+/// receiver (`x.push(v)`), or `x`'s initializer (`const x = [v]`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Store {
+    /// The local (of the function that stores) whose value takes it.
+    pub into: LocalId,
+    pub value: Stored,
+}
+
+/// What a [`Store`] puts in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stored {
+    /// A closure made there.
+    Closure(DefId),
+    /// The value of a local of the function that stores.
+    Local(LocalId),
+}
+
+/// [`closure_sites`]' answer.
+#[derive(Clone, Debug, Default)]
+pub struct ClosureSites {
+    pub closures: FxHashMap<DefId, ClosureSite>,
+    /// Per function, the values it puts into its locals' values.
+    pub stores: FxHashMap<DefId, Vec<Store>>,
+}
+
+/// The closures of `p`, each with where it is made, and the values each function stores.
+pub fn closure_sites(p: &Program) -> ClosureSites {
     struct Walk<'a> {
         parent: DefId,
-        out: &'a mut FxHashMap<DefId, ClosureSite>,
+        out: &'a mut ClosureSites,
     }
     impl Walk<'_> {
+        fn site(&mut self, c: DefId) -> &mut ClosureSite {
+            let parent = self.parent;
+            (self.out.closures.entry(c)).or_insert_with(|| ClosureSite {
+                parent,
+                held_by: vec![],
+            })
+        }
         fn held(&mut self, l: LocalId, value: &Expr) {
-            let (parent, out) = (self.parent, &mut *self.out);
+            let mut made = vec![];
             visit_ref::exprs_in(value, &mut |e: &Expr| {
                 if let E::Closure(c) = e.kind {
-                    let site = out.entry(c).or_insert_with(|| ClosureSite {
-                        parent,
-                        held_by: vec![],
-                    });
-                    if !site.held_by.contains(&l) {
-                        site.held_by.push(l);
-                    }
+                    made.push(c);
                 }
             });
+            for c in made {
+                let site = self.site(c);
+                if !site.held_by.contains(&l) {
+                    site.held_by.push(l);
+                }
+            }
+        }
+        /// The closures made in `value` and the locals it reads as values (not those it calls),
+        /// stored into `into`.
+        fn store(&mut self, into: LocalId, value: &Expr) {
+            let (mut found, mut called) = (vec![], vec![]);
+            visit_ref::exprs_in(value, &mut |e: &Expr| match &e.kind {
+                E::Closure(c) => found.push(Stored::Closure(*c)),
+                E::Local(l, _) => found.push(Stored::Local(*l)),
+                E::Call {
+                    callee: Callee::Indirect(f),
+                    ..
+                } => called.extend(place_root(f)),
+                _ => {}
+            });
+            let stores = self.out.stores.entry(self.parent).or_default();
+            for value in found {
+                let only_called = matches!(value, Stored::Local(l) if called.contains(&l));
+                if !only_called && !stores.contains(&Store { into, value }) {
+                    stores.push(Store { into, value });
+                }
+            }
         }
     }
     impl Visit for Walk<'_> {
@@ -50,26 +107,42 @@ pub fn closure_sites(p: &Program) -> FxHashMap<DefId, ClosureSite> {
             } = &s.kind
             {
                 self.held(*local, e);
+                self.store(*local, e);
             }
         }
         fn expr(&mut self, e: &Expr) {
             match &e.kind {
                 E::Closure(c) => {
-                    self.out.entry(*c).or_insert_with(|| ClosureSite {
-                        parent: self.parent,
-                        held_by: vec![],
-                    });
+                    self.site(*c);
                 }
-                E::Assign { place, value } => {
-                    if let E::Local(l, _) = place.kind {
-                        self.held(l, value);
+                E::Assign { place, value } => match (&place.kind, place_root(place)) {
+                    (E::Local(l, _), _) => self.held(*l, value),
+                    (_, Some(x)) => self.store(x, value),
+                    _ => {}
+                },
+                E::Call { args, .. } => {
+                    let Some((receiver, rest)) = args.split_first() else {
+                        return;
+                    };
+                    // A receiver passed shared is the same value.
+                    let receiver = match &receiver.kind {
+                        E::Call {
+                            callee: Callee::Intrinsic(Intrinsic::Share),
+                            args,
+                        } if args.len() == 1 => &args[0],
+                        _ => receiver,
+                    };
+                    if let Some(x) = place_root(receiver) {
+                        for a in rest {
+                            self.store(x, a);
+                        }
                     }
                 }
                 _ => {}
             }
         }
     }
-    let mut out = FxHashMap::default();
+    let mut out = ClosureSites::default();
     for (i, d) in p.defs.iter().enumerate() {
         let Def::Fn(f) = d else { continue };
         let mut w = Walk {

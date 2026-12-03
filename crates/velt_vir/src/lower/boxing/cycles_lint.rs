@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use rustc_hash::FxHashMap;
 
 use velt_sema::back_links::{FieldKey, FieldUse};
-use velt_sema::closure_sites::ClosureSite;
+use velt_sema::closure_sites::{ClosureSites, Stored};
 use velt_sema::hir::{self, DefId, LocalId, TyId, TyKind};
 
 use super::cycles::Node;
@@ -16,8 +16,8 @@ use super::cycles_scc::cycle_through;
 use crate::lower::Cx;
 use crate::{CycleEdge, CycleSite, NoWeak};
 
-/// Per closure, where it is made (`velt_sema::closure_sites`).
-type Sites = FxHashMap<DefId, ClosureSite>;
+/// Where each closure is made and what each function stores (`velt_sema::closure_sites`).
+type Sites = ClosureSites;
 
 impl Cx<'_> {
     /// Every cycle-capable entry of the program with a shortest cycle through it, as the counted
@@ -202,6 +202,9 @@ impl Cx<'_> {
                     .cloned()
                     .collect();
                 envs.sort_by_key(|e| format!("{e:?}"));
+                // The first capture of `to`'s type that closes a cycle (`f` and `g` that call each
+                // other, beside `f`'s capture of a parameter `k` of their type), else the first.
+                let mut first = None;
                 for (_, def, targs) in envs {
                     let f = self.fn_def(def);
                     let caps: Vec<(String, TyId, &hir::Capture)> = (f.captures.iter())
@@ -212,17 +215,21 @@ impl Cx<'_> {
                     for (name, ty, cap) in caps {
                         if self.subst(ty, &targs) == target {
                             let function = self.fn_value(target);
+                            let closes = self.capture_closes(sites, def, cap, function);
                             let edge = CycleEdge::Capture {
                                 closure_span: f.span,
                                 var: name,
-                                closes: self.capture_closes(sites, def, cap, function),
+                                closes,
                                 function,
                             };
-                            return Some((edge, None));
+                            if closes {
+                                return Some((edge, None));
+                            }
+                            first.get_or_insert(edge);
                         }
                     }
                 }
-                None
+                first.map(|edge| (edge, None))
             }
             _ => None,
         }
@@ -237,38 +244,54 @@ impl Cx<'_> {
         }
     }
 
-    /// The function that declares the variable `cap` of closure `def` captures (followed out
-    /// through the closures between), the variable there, and the closures from `def` out to
-    /// the one that function makes.
+    /// The function that declares local `l` of function `f` (followed out through the captures of
+    /// the closures between), and the variable there.
+    fn declaring(&self, sites: &Sites, mut f: DefId, mut l: LocalId) -> (DefId, LocalId) {
+        // Each step goes to an enclosing function: as deep as closures nest.
+        for _ in 0..self.hir.defs.len() {
+            let Some(site) = sites.closures.get(&f) else {
+                break;
+            };
+            // A capture of a closure: the variable is one of its parent's.
+            match self.fn_def(f).captures.iter().find(|c| c.inner == l) {
+                Some(c) => (f, l) = (site.parent, c.outer),
+                None => break,
+            }
+        }
+        (f, l)
+    }
+
+    /// The function that declares the variable `cap` of closure `def` captures, the variable
+    /// there, and the closures from `def` out to the one that function makes.
     fn declared(
         &self,
         sites: &Sites,
         def: DefId,
         cap: &hir::Capture,
     ) -> Option<(DefId, LocalId, Vec<DefId>)> {
-        let (mut def, mut outer) = (def, cap.outer);
+        let parent = sites.closures.get(&def)?.parent;
+        let (p, var) = self.declaring(sites, parent, cap.outer);
         let mut chain = vec![def];
-        // Each step goes to an enclosing function: as deep as closures nest.
-        for _ in 0..self.hir.defs.len() {
-            let p = sites.get(&def)?.parent;
-            // A capture of the parent closure: the variable is one of its own parent's.
-            match self.fn_def(p).captures.iter().find(|c| c.inner == outer) {
-                Some(c) => {
-                    (def, outer) = (p, c.outer);
-                    chain.push(p);
+        while let Some(&last) = chain.last() {
+            match sites.closures.get(&last) {
+                Some(s) if s.parent != p && chain.len() <= self.hir.defs.len() => {
+                    chain.push(s.parent)
                 }
-                None => return Some((p, outer, chain)),
+                _ => break,
             }
         }
-        None
+        Some((p, var, chain))
     }
 
     /// Can `cap`, a capture of closure `def`, close a cycle in the function that declares the
-    /// variable (`CycleEdge::Capture::closes`)? Not for a parameter: its value is the caller's
-    /// (a middleware's `next`). For a local holding a function value (`function`), only when a
-    /// closure put in it captures, itself or through other locals holding closures, a local
-    /// that holds `def` (two `const` arrows that call each other): a test's `afterAll` closure
-    /// calling the `let stop` a `beforeAll` sets holds no closure that holds it back.
+    /// variable (`CycleEdge::Capture::closes`)? Not for a parameter: its value is the caller's (a
+    /// middleware's `next`). For a local holding a function value (`function`), only when a
+    /// closure put in it captures, itself or through other locals holding closures, a local that
+    /// holds `def` (two `const` arrows that call each other): a test's `afterAll` closure calling
+    /// the `let stop` a `beforeAll` sets holds no closure that holds it back. For another local
+    /// (an array, an object), only when `def`, or a local holding it, is put into its value
+    /// (`hs.push(h)`, `o.f = () => o.n`): an emitter's `emit` reading the listeners `on` adds to
+    /// is in none of them.
     fn capture_closes(
         &self,
         sites: &mut Option<Sites>,
@@ -284,18 +307,19 @@ impl Cx<'_> {
         if (var.0 as usize) < self.fn_def(p).params.len() {
             return false;
         }
-        if !function {
-            return true;
-        }
         // The locals of `p` that hold `def`, or the closure of `p` that makes it.
         let top = chain.last().copied().unwrap_or(def);
-        let holders = sites.get(&top).map_or(&[][..], |s| &s.held_by[..]);
+        let holders = (sites.closures.get(&top)).map_or(&[][..], |s| &s.held_by[..]);
+        if !function {
+            return holders.contains(&var) || self.stored_back(sites, (p, var), &chain, holders);
+        }
         let (mut seen, mut stack) = (vec![var], vec![var]);
         while let Some(x) = stack.pop() {
             if holders.contains(&x) {
                 return true;
             }
-            let held = (sites.iter()).filter(|(_, s)| s.parent == p && s.held_by.contains(&x));
+            let held =
+                (sites.closures.iter()).filter(|(_, s)| s.parent == p && s.held_by.contains(&x));
             for (&c, _) in held {
                 for c in &self.fn_def(c).captures {
                     if !seen.contains(&c.outer) {
@@ -306,5 +330,28 @@ impl Cx<'_> {
             }
         }
         false
+    }
+
+    /// Does some function put into the value of `target` (a function and its local) one of the
+    /// closures of `chain`, or a local of that function among `holders`?
+    fn stored_back(
+        &self,
+        sites: &Sites,
+        target: (DefId, LocalId),
+        chain: &[DefId],
+        holders: &[LocalId],
+    ) -> bool {
+        (sites.stores.iter()).any(|(&f, stores)| {
+            stores.iter().any(|s| {
+                self.declaring(sites, f, s.into) == target
+                    && match s.value {
+                        Stored::Closure(c) => chain.contains(&c),
+                        Stored::Local(l) => {
+                            let (q, z) = self.declaring(sites, f, l);
+                            q == target.0 && holders.contains(&z)
+                        }
+                    }
+            })
+        })
     }
 }

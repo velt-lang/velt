@@ -435,17 +435,20 @@ it is a leak, since counting alone frees no cycle. It is a lint rather than a se
   reactions, a std server and the closure that closes it, a std map holding a closure that reads
   it) is not the package's to fix, even where a closure of the package captures one of its
   values: only with `--deps`, in the dependency, as a note; never in std. A component of closures
-  alone, with no class on its cycles, is the package's when a capture of it is written there and
-  each of its captures closes a cycle where its variable is declared
-  (`CycleEdge::Capture::closes`, from `velt_sema::closure_sites`): the variable is a local `const`
-  or `let`, not a parameter, and when it holds a function value, a closure put in it captures,
-  itself or through other locals holding closures, a local that holds the capturing closure. So
-  two arrows that call each other, and an object or an array holding the closure that captures
-  it, are reported; a capture of a parameter (a middleware's `next`, `compose(fs)`'s array), or a
-  test's `afterAll(async () => { await stop(); })` of the `let stop` a `beforeAll` sets, only
-  shares a type with the closure. Its finding notes that nested `function` declarations call each
-  other without holding one another when each captured local holds a function value; otherwise
-  it keeps the `weak` advice.
+  alone, with no class on its cycles, is the package's when one of its captures written there
+  closes a cycle where its variable is declared (`CycleEdge::Capture::closes`, from
+  `velt_sema::closure_sites`), and it is placed at such a capture. A capture closes when its
+  variable is a local `const` or `let`, not a parameter, and either it holds a function value and
+  a closure put in it captures, itself or through other locals holding closures, a local that
+  holds the capturing closure; or it holds another value (an array, an object) that the capturing
+  closure, or a local holding it, is put into (its initializer, `x.f = c`, `x[i] = c`,
+  `x.push(c)`). So two arrows that call each other (also when one captures a parameter as well),
+  `hs.push(h)` with `h` reading `hs`, and `o.f = () => o.n` are reported. A capture of a parameter
+  (a middleware's `next`, `compose(fs)`'s array), a test's `afterAll(async () => { await stop();
+  })` of the `let stop` a `beforeAll` sets, or an emitter's `emit` reading the listeners `on` adds
+  to only shares a type with the closure. Its finding notes that nested `function` declarations
+  call each other without holding one another when each closing capture holds a function value;
+  otherwise it keeps the `weak` advice.
 - **Placement.** Of the reported edges of a component, the first back link (below, with or
   without its fix), else the first capture, else the first other field, else the declaration of a
   class in the component; for the package's own component, a place in the package before one in

@@ -220,3 +220,109 @@ function main() {
     let found = findings(dir.path(), src);
     assert!(found.is_empty(), "{found:#?}");
 }
+
+/// A closure that captures a local array or object holding closures, where neither it nor a local
+/// holding it is put into that value: no cycle, nothing reported (#3310). An array a closure is
+/// pushed into that the reader is not, an object a closure reads but is not stored in, and an
+/// emitter whose `emit` reads the listeners `on` adds to.
+#[test]
+fn a_closure_of_a_local_it_is_never_put_into_is_no_cycle() {
+    let dir = test_dir::TestDir::new();
+    let array = "function run(): number {
+  const hs: (() => number)[] = [];
+  hs.push((): number => 1);
+  const total = (): number => {
+    let s = 0;
+    for (const h of hs) {
+      s += h();
+    }
+    return s;
+  };
+  return total();
+}
+
+function main() {
+  console.log(run());
+}
+";
+    let object = "function run(): number {
+  const o = { n: 1, f: (): number => 0 };
+  const g = (): number => o.n + o.f();
+  return g();
+}
+
+function main() {
+  console.log(run());
+}
+";
+    let emitter = "function makeEmitter() {
+  const listeners: ((x: number) => void)[] = [];
+  const on = (f: (x: number) => void): void => {
+    listeners.push(f);
+  };
+  const emit = (x: number): void => {
+    for (const l of listeners) {
+      l(x);
+    }
+  };
+  return { on, emit };
+}
+
+function main() {
+  const e = makeEmitter();
+  e.on((x: number): void => console.log(x));
+  e.emit(3);
+}
+";
+    for src in [array, object, emitter] {
+        let found = findings(dir.path(), src);
+        assert!(found.is_empty(), "{src}\n{found:#?}");
+    }
+}
+
+/// Two `const` arrows that call each other, one of which also captures a function-typed
+/// parameter: the parameter's capture closes nothing, but the pair is a cycle of the package,
+/// reported once at a capture of the pair with the note about closures (#3310).
+#[test]
+fn a_pair_that_also_captures_a_function_parameter_is_reported() {
+    let dir = test_dir::TestDir::new();
+    let src = "function run(k: (n: number) => number): number {
+  const f = (x: number): number => (x <= 0 ? k(0) : g(x - 1) + 1);
+  const g = (n: number): number => (n <= 0 ? 0 : f(n - 1) + 1);
+  return f(5);
+}
+
+function main() {
+  console.log(run((n: number): number => n));
+}
+";
+    // The parameter of another type, which a third closure of the component calls the pair
+    // from: the component also has captures that close nothing (`k`, `h`'s `f`).
+    let other = "function run(k: () => number): number {
+  const f = (x: number): number => (x <= 0 ? k() : g(x - 1) + 1);
+  const g = (n: number): number => (n <= 0 ? 0 : f(n - 1) + 1);
+  const h = (): number => f(1);
+  return f(5) + h();
+}
+
+function main() {
+  console.log(run((): number => 0));
+}
+";
+    for src in [src, other] {
+        let found = findings(dir.path(), src);
+        assert_eq!(found.len(), 1, "{src}\n{found:#?}");
+        let d = &found[0];
+        let at = message(d);
+        assert!(
+            at.ends_with("capture of `g`") || at.ends_with("capture of `f`"),
+            "{d}"
+        );
+        // At one of the pair's own closures, not at `h` nor at a capture of `k`.
+        let line = d["location"]["line"].as_u64().unwrap();
+        assert!(line == 2 || line == 3, "{d}");
+        let notes = d["notes"].to_string();
+        assert!(notes.contains("nested `function` declarations"), "{d}");
+        assert!(no_fix(d), "{d}");
+    }
+}
