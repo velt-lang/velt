@@ -242,3 +242,43 @@ fn a_demand_that_is_no_std_module_stays_an_internal_error() {
         "{diags:?}"
     );
 }
+
+#[test]
+fn a_re_export_of_a_module_already_loaded_is_followed_though_no_name_is_asked_for() {
+    // The prelude loads `b` itself before the index that re-exports it: the index's re-export
+    // of `b` names nothing asked for, but `b` is loaded, so the import is kept (a module that
+    // only looks unloaded would be read again for its effects and its re-export left out).
+    let tmp = std_root(&[
+        (
+            "prelude/p.velt",
+            "import { b } from \"velt/lang/shelf/b\";\nimport { a } from \"velt/lang/shelf\";\nexport function p(): i64 { return a() + b(); }\n",
+        ),
+        (
+            "lang/shelf/index.velt",
+            "export { a } from \"./a\";\nexport { b } from \"./b\";\n",
+        ),
+        (
+            "lang/shelf/a.velt",
+            "export function a(): i64 { return 1; }\n",
+        ),
+        (
+            "lang/shelf/b.velt",
+            "export function b(): i64 { return 1; }\n",
+        ),
+    ]);
+    let opts = options(tmp.path(), true, "function main() {}\n");
+    let (mut sm, mut diags) = (SourceMap::default(), vec![]);
+    let root = tmp.path().join("main.velt");
+    let l = load_program(&mut sm, &root, opts, &mut diags).unwrap();
+    assert!(diags.is_empty(), "{diags:?}");
+    let index = (l.modules.iter())
+        .find(|m| m.path == "std/lang/shelf")
+        .expect("the index is loaded");
+    assert!(
+        index
+            .imports
+            .contains(&("./b".to_string(), "std/lang/shelf/b".to_string())),
+        "{:?}",
+        index.imports
+    );
+}
