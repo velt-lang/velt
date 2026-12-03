@@ -48,6 +48,7 @@ use crate::hir::{DefId, TyId, TyKind};
 /// `bigint_eq.rs`). Without it, the `any` operators carry nothing for bigints
 /// (std/lang/hooks/any_ops.velt, #4233).
 pub const ANY_BIGINT: &str = "anyBigint";
+pub use collections::ANY_COLLECTIONS;
 
 /// The live set of one check.
 #[derive(Clone, Default)]
@@ -350,6 +351,7 @@ fn walk_set(cx: &mut Ctx) {
                 seed(cx);
             }
             bigint_root(cx);
+            collections::collections_root(cx);
             assumed_live(cx);
             open(cx);
             super::hook_stubs::check_loaded_declared(cx);
@@ -771,6 +773,8 @@ fn live_impls(cx: &mut Ctx) {
 
 #[path = "live_again.rs"]
 mod again;
+#[path = "live_collections.rs"]
+mod collections;
 #[path = "live_constructs.rs"]
 mod constructs;
 pub(crate) use again::reach_again;

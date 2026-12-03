@@ -1,0 +1,89 @@
+// Map key shapes, for the key hash (#4170): `map_keys <mode> <n>`, 25M `upsert`s over n distinct
+// keys visited in a pseudo-random order (xorshift), printing the map's size.
+// mode 1: `number` keys 0..n-1 (integer-valued doubles)
+// mode 2: object keys (n class instances allocated one after another)
+// mode 3: random u64 keys
+// mode 4: `number` keys i * 0.25 (fractions)
+// mode 5: k-mers of a random 2-bit sequence, packed into an i64 (k-nucleotide's counting), n = k
+// bench/map_keys_ab.sh runs every row for two compilers.
+import { args } from "velt/process";
+
+class Node {
+  id: i64 = 0;
+}
+
+function kmers(k: usize): f64 {
+  const seq: u8[] = [];
+  let y: u64 = 88172645463325252;
+  for (let i: usize = 0; i < 25000000; i++) {
+    y ^= y << 13;
+    y ^= y >> 7;
+    y ^= y << 17;
+    seq.push(((y >> 33) & 3) as u8);
+  }
+  const mask = (1 << (2 * k as i64)) - 1;
+  let key: i64 = 0;
+  const counts = new Map<i64, i64>();
+  for (let i: usize = 0; i < seq.length; i++) {
+    key = ((key << 2) | (seq[i] as i64)) & mask;
+    if (i + 1 >= k) {
+      counts.upsert(key, 1, (c) => c + 1);
+    }
+  }
+  return counts.size as f64;
+}
+
+function main() {
+  const mode = Number(args()[0]);
+  const n = Number(args()[1]) as usize;
+  const ops: usize = 25000000;
+  let x: u64 = 88172645463325252;
+  let check: f64 = 0;
+  if (mode == 5) {
+    check = kmers(n);
+  } else if (mode == 1 || mode == 4) {
+    const m = new Map<number, number>();
+    for (let i: usize = 0; i < ops; i++) {
+      x ^= x << 13;
+      x ^= x >> 7;
+      x ^= x << 17;
+      const j = (x % (n as u64)) as f64;
+      const key = mode == 1 ? j : j * 0.25;
+      m.upsert(key, 1, (v) => v + 1);
+    }
+    check = m.size as f64;
+  } else if (mode == 2) {
+    const nodes: Node[] = [];
+    for (let i: usize = 0; i < n; i++) {
+      const o = new Node();
+      o.id = i as i64;
+      nodes.push(o);
+    }
+    const m = new Map<Node, i64>();
+    for (let i: usize = 0; i < ops; i++) {
+      x ^= x << 13;
+      x ^= x >> 7;
+      x ^= x << 17;
+      m.upsert(nodes[(x % (n as u64)) as usize], 1, (v) => v + 1);
+    }
+    check = m.size as f64;
+  } else {
+    const keys: u64[] = [];
+    let y: u64 = 1234567;
+    for (let i: usize = 0; i < n; i++) {
+      y ^= y << 13;
+      y ^= y >> 7;
+      y ^= y << 17;
+      keys.push(y);
+    }
+    const m = new Map<u64, i64>();
+    for (let i: usize = 0; i < ops; i++) {
+      x ^= x << 13;
+      x ^= x >> 7;
+      x ^= x << 17;
+      m.upsert(keys[(x % (n as u64)) as usize], 1, (v) => v + 1);
+    }
+    check = m.size as f64;
+  }
+  console.log(check);
+}

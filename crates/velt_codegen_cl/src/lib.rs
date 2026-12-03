@@ -62,7 +62,7 @@ pub use cpu::{
     X86_FEATURE_MACROS,
 };
 pub use dev::{DevSession, JitProgram, Reload};
-pub use hook_libraries::load_hook_library;
+pub use hook_libraries::{hook_library_open, load_hook_library, open_hook_library};
 pub use isa::has_thread_local_data;
 
 /// Internal result type: errors are human-readable messages.
