@@ -155,7 +155,10 @@ const LINKED: &str = "std's prebuilt hook library";
 /// counters, all balanced: the strings the objects make are the runtime's blocks the program
 /// frees. Windows links no library: the modules are compiled in there.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "#4387: on macOS the library is not loaded")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "#4387: on macOS the library is not loaded"
+)]
 fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
@@ -309,7 +312,10 @@ fn a_std_edit_reloads_and_the_next_library_replaces_the_first() {
 /// temporary directory. Windows links no library.
 #[cfg(unix)]
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "#4387: on macOS the library is not loaded")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "#4387: on macOS the library is not loaded"
+)]
 fn quick_exits_link_the_library_once_and_leave_nothing_behind() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = test_dir::TestDir::new();
