@@ -1,0 +1,6 @@
+direct_call_given_a_call_result.velt:41:24
+direct_call_given_a_call_result.velt:42:24
+direct_call_given_a_call_result.velt:45:11
+direct_call_given_a_call_result.velt:46:16
+error: this `Promise<void>` uses the locked value, and would run after `with` releases the lock
+error: this call may modify its argument, a `St` read out of a `shared` value

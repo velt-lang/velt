@@ -1,0 +1,106 @@
+// Counters stepped by one in loops whose trip counts nothing bounds (#4181): counted as integers
+// in a release build, with a double's values: past 2^53 they stay where they are.
+function words(n: number): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < n; i++) {
+    out.push(i % 3 == 0 ? "fizz" : "no");
+  }
+  return out;
+}
+
+function count(xs: string[], passes: number, start: boolean): number {
+  let hits = 0;
+  if (start) {
+    hits = 9007199254740990;
+  }
+  for (let p = 0; p < passes; p++) {
+    for (const x of xs) {
+      if (x === "fizz") {
+        hits += 1;
+      }
+    }
+  }
+  return hits;
+}
+
+function down(xs: string[], passes: number, start: boolean): number {
+  let left = 3;
+  if (start) {
+    left = -9007199254740990;
+  }
+  for (let p = 0; p < passes; p++) {
+    for (const x of xs) {
+      if (x === "fizz") {
+        left--;
+      }
+    }
+  }
+  return left;
+}
+
+// Set again in the outer loop, and read there.
+function longest(xs: string[], passes: number): number {
+  let best = 0;
+  for (let p = 0; p < passes; p++) {
+    let run = -2;
+    for (const x of xs) {
+      if (x !== "fizz") {
+        run++;
+      }
+    }
+    if (run > best) {
+      best = run;
+    }
+  }
+  return best;
+}
+
+// Moved both ways, and by two: these stay doubles.
+function both(xs: string[], passes: number): number {
+  let n = 9007199254740991;
+  for (let p = 0; p < passes; p++) {
+    for (const x of xs) {
+      if (x === "fizz") {
+        n += 1;
+      } else {
+        n -= 1;
+      }
+    }
+  }
+  return n;
+}
+
+function twos(xs: string[], passes: number): number {
+  let n = 9007199254740990;
+  for (let p = 0; p < passes; p++) {
+    for (const x of xs) {
+      if (x === "fizz") {
+        n += 2;
+      }
+    }
+  }
+  return n;
+}
+
+// Read as an index, as text and as a divisor after the loop; `1 / n` tells 0 from -0.
+function reads(xs: string[], passes: number): string {
+  let n = -4;
+  for (let p = 0; p < passes; p++) {
+    for (const x of xs) {
+      if (x === "fizz") {
+        n++;
+      }
+    }
+  }
+  return `${n} ${1 / n} ${n / 2} ${n % 3} ${n | 0} ${xs[n] ?? "none"} ${n === 0} ${Math.max(n, 1.5)}`;
+}
+
+function main() {
+  const xs = words(10);
+  for (const passes of [0, 1, 2, 5]) {
+    console.log(passes, count(xs, passes, false), count(xs, passes, true));
+    console.log(down(xs, passes, false), down(xs, passes, true), longest(xs, passes));
+    console.log(both(xs, passes), twos(xs, passes), reads(xs, passes));
+  }
+}
+main();

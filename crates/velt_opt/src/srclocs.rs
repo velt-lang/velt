@@ -6,28 +6,34 @@
 use velt_vir::vir::{BasicBlock, BlockId, Function, SrcLoc, Stmt, Terminator};
 
 /// Keep the statements of block `bi` for which `keep` holds (with their locations); returns
-/// whether any was removed.
+/// whether any was removed. In place: a block where nothing goes is not moved.
 pub(crate) fn retain_stmts(
     func: &mut Function,
     bi: usize,
     mut keep: impl FnMut(&Stmt) -> bool,
 ) -> bool {
-    let stmts = std::mem::take(&mut func.blocks[bi].stmts);
+    let stmts = &mut func.blocks[bi].stmts;
     let before = stmts.len();
-    let mut locs = take_block_locs(func, bi, before);
-    let mut kept_locs = Vec::with_capacity(locs.len());
-    for (i, s) in stmts.into_iter().enumerate() {
-        if keep(&s) {
-            func.blocks[bi].stmts.push(s);
-            kept_locs.push(locs.get(i).copied().flatten());
+    match func.locs.get_mut(bi) {
+        None => stmts.retain(|s| keep(s)),
+        Some(locs) => {
+            locs.resize(before + 1, None);
+            // `retain` visits the statements once, in order: the kept one at `i` moves to `w`.
+            let (mut i, mut w) = (0, 0);
+            stmts.retain(|s| {
+                let kept = keep(s);
+                if kept {
+                    locs[w] = locs[i];
+                    w += 1;
+                }
+                i += 1;
+                kept
+            });
+            locs[w] = locs[before];
+            locs.truncate(w + 1);
         }
     }
-    let changed = func.blocks[bi].stmts.len() != before;
-    if let Some(term) = locs.pop() {
-        kept_locs.push(term);
-        func.locs[bi] = kept_locs;
-    }
-    changed
+    stmts.len() != before
 }
 
 /// Rewrite every statement of block `bi` into zero or more statements (`rewrite` pushes them);
@@ -39,18 +45,20 @@ pub(crate) fn rewrite_stmts(
 ) {
     let stmts = std::mem::take(&mut func.blocks[bi].stmts);
     let mut locs = take_block_locs(func, bi, stmts.len());
-    let mut new_locs = Vec::with_capacity(locs.len());
-    for (i, s) in stmts.into_iter().enumerate() {
-        let out = &mut func.blocks[bi].stmts;
+    let out = &mut func.blocks[bi].stmts;
+    out.reserve(stmts.len());
+    let Some(term) = locs.pop() else {
+        stmts.into_iter().for_each(|s| rewrite(s, out));
+        return;
+    };
+    let mut new_locs = Vec::with_capacity(locs.len() + 1);
+    for (s, at) in stmts.into_iter().zip(locs) {
         let n = out.len();
         rewrite(s, out);
-        let at = locs.get(i).copied().flatten();
         new_locs.extend(std::iter::repeat_n(at, out.len() - n));
     }
-    if let Some(term) = locs.pop() {
-        new_locs.push(term);
-        func.locs[bi] = new_locs;
-    }
+    new_locs.push(term);
+    func.locs[bi] = new_locs;
 }
 
 /// Split block `bi` after its statement `si`: the statements after it and the terminator move
@@ -191,6 +199,24 @@ mod tests {
         push_stmt(&mut f, 0, Stmt::Nop, at(9));
         assert_eq!(f.locs[0], vec![None, at(1), at(1), at(9), at(3)]);
         assert_eq!(f.locs[0].len(), f.blocks[0].stmts.len() + 1);
+    }
+
+    #[test]
+    fn retain_in_place_keeps_locations_aligned() {
+        let mut f = two_stmt_fn();
+        assert!(!retain_stmts(&mut f, 0, |_| true));
+        assert_eq!(f.locs[0], vec![at(1), at(2), at(3)]);
+        // A short location list counts as unknown locations at its end.
+        f.locs[0] = vec![at(1)];
+        let mut first = true;
+        assert!(retain_stmts(&mut f, 0, |_| !std::mem::replace(
+            &mut first, false
+        )));
+        assert_eq!(f.blocks[0].stmts.len(), 1);
+        assert_eq!(f.locs[0], vec![None, None]);
+        f.locs[0] = vec![at(5), at(6)];
+        assert!(retain_stmts(&mut f, 0, |_| false));
+        assert_eq!(f.locs[0], vec![at(6)]);
     }
 
     #[test]

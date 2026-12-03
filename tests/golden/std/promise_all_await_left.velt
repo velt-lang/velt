@@ -1,0 +1,40 @@
+// An inline `Promise.all` with an `await` in an element after the first: when that `await` throws,
+// a promise of a function value's call made before it is left with nothing to handle it, so its
+// rejection is an unhandled one, as in Node (#4224).
+async function now(n: number): Promise<number> {
+  return n;
+}
+
+async function bad(n: number): Promise<number> {
+  await yieldNow();
+  if (n > 0) {
+    throw new Error("bad " + n);
+  }
+  return n;
+}
+
+async function slow(n: number): Promise<number> {
+  for (let i = 0; i < 5; i++) {
+    await yieldNow();
+  }
+  return n;
+}
+
+async function main() {
+  const left = async () => {
+    const n = await slow(1);
+    console.log("rejecting", n);
+    if (n > 0) {
+      throw new Error("left " + n);
+    }
+    return n;
+  };
+  try {
+    console.log((await Promise.all([left(), now(await bad(2))])).join(","));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  await slow(3);
+  await slow(4);
+  console.log("not reached");
+}
