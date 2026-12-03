@@ -12,13 +12,16 @@ use super::{group_misfit, Cand};
 
 /// Mark in `conv` the candidates to convert: those already marked, the held ones (`held`), and
 /// the ones using a marked one. A held one stays a declaration when converting it would make a
-/// recursive group that doesn't fit (`group_misfit`), or would convert a decorated one: those
+/// recursive group that doesn't fit (`group_misfit`), would convert a decorated one, or one
+/// that a nested function staying a declaration (a generic one, an overloaded one, one using
+/// `this`) uses (`pinned`: the names those use), as it couldn't see a closure constant: those
 /// are reported as not supported where they capture a local, and a held declaration that
 /// captures nothing compiles as before.
 pub(super) fn mark(
     stmts: &[ast::Stmt],
     cands: &[Cand],
     held: &FxHashSet<String>,
+    pinned: &FxHashSet<String>,
     conv: &mut Vec<bool>,
 ) {
     spread(cands, conv);
@@ -29,7 +32,9 @@ pub(super) fn mark(
         let mut trial = conv.clone();
         trial[i] = true;
         spread(cands, &mut trial);
-        if fits(stmts, cands, conv, &trial) {
+        let used_by_kept =
+            (0..cands.len()).any(|a| trial[a] && !conv[a] && pinned.contains(&cands[a].name.name));
+        if !used_by_kept && fits(stmts, cands, conv, &trial) {
             *conv = trial;
         }
     }

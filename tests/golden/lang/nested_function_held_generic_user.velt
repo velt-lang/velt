@@ -1,0 +1,49 @@
+// A nested function held as a value (kept by a call, or returned) that a generic nested
+// function uses: the generic one stays a declaration, so the held one stays one too, one
+// value across calls (#4367). Each form compiles and runs.
+const s = new Set<unknown>();
+
+function keptInside(): number {
+  function h(): number {
+    return 1;
+  }
+  function wrap<T>(x: T): T {
+    s.add(h);
+    return x;
+  }
+  return wrap(5) + h();
+}
+
+function keptBeside(): number {
+  function h(): number {
+    return 2;
+  }
+  function wrap<T>(x: T): T {
+    h();
+    return x;
+  }
+  s.add(h);
+  return wrap(5) + h();
+}
+
+function returned(): () => number {
+  function h(): number {
+    return 3;
+  }
+  function wrap<T>(x: T): T {
+    h();
+    return x;
+  }
+  wrap(0);
+  return h;
+}
+
+function main() {
+  console.log(keptInside(), keptInside());
+  console.log(keptBeside(), keptBeside());
+  const f = returned();
+  console.log(f(), returned()());
+  console.log(s.size > 0);
+}
+
+main();

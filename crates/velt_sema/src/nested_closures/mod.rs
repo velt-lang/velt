@@ -299,14 +299,15 @@ impl Rw {
     /// Rewrite the capturing nested functions of `stmts`; the names of those rewritten.
     fn convert(&mut self, stmts: &mut Vec<ast::Stmt>, locals: &FxHashSet<String>) -> Vec<String> {
         let mut cands: Vec<Cand> = vec![];
+        // The names the nested functions staying declarations use: a held one they use stays a
+        // declaration too, as they couldn't see a closure constant (`held::mark`).
+        let mut pinned: FxHashSet<String> = FxHashSet::default();
         for (at, s) in stmts.iter().enumerate() {
             let S::Item(item) = &s.kind else { continue };
             let I::Function(f) = &item.kind else { continue };
-            if !f.sig.generics.is_empty() || !f.overloads.is_empty() {
-                continue;
-            }
             let sc = scan_fn(f);
-            if sc.this {
+            if !f.sig.generics.is_empty() || !f.overloads.is_empty() || sc.this {
+                pinned.extend(sc.refs.into_iter().filter(|n| !sc.binds.contains(n)));
                 continue;
             }
             let encloses = sc
@@ -334,7 +335,7 @@ impl Rw {
             .map(|c| c.encloses || c.free.iter().any(|n| locals.contains(n)))
             .collect();
         // And those the block holds as values, with the ones using them (`held`).
-        held::mark(stmts, &cands, &scan::held_in(stmts), &mut conv);
+        held::mark(stmts, &cands, &scan::held_in(stmts), &pinned, &mut conv);
         let idx: Vec<usize> = (0..cands.len()).filter(|&i| conv[i]).collect();
         if idx.is_empty() {
             return vec![];
