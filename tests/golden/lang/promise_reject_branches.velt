@@ -1,0 +1,73 @@
+// The branches of a conditional that are containers of promises join place by place, as
+// array elements do: an array, a nested array and a tuple, with the rejection in either
+// branch and in each place, written as `Promise.reject(e)`, as a call of an async function
+// that throws, or as two such calls with different errors; stored first or passed directly,
+// from one function once and from another for each place (#4362).
+class E1 extends Error {}
+class E2 extends Error {}
+
+async function say<T>(p: Promise<T>): Promise<string> {
+  try {
+    return "ok " + String(await p);
+  } catch (e) {
+    return "rej " + (e as Error).message;
+  }
+}
+
+async function bad(m: string): Promise<number> {
+  throw new Error(m);
+}
+
+async function f1(): Promise<number> {
+  throw new E1("e1");
+}
+
+async function f2(): Promise<number> {
+  throw new E2("e2");
+}
+
+async function arr<A>(xs: Promise<A>[]): Promise<string> {
+  const out: string[] = [];
+  for (const p of xs) out.push(await say(p));
+  return out.join(" | ");
+}
+
+// The same, for the branches rejecting with two error classes.
+async function arrE<A>(xs: Promise<A>[]): Promise<string> {
+  const out: string[] = [];
+  for (const p of xs) out.push(await say(p));
+  return out.join(" | ");
+}
+
+async function tup<A, B>(t: [Promise<A>, Promise<B>]): Promise<string> {
+  return [await say(t[0]), await say(t[1])].join(" | ");
+}
+
+async function once(c: boolean) {
+  const v = c ? [Promise.resolve(1)] : [Promise.reject(new Error("u1"))];
+  console.log("once stored", await arr(v));
+  console.log("once passed", await arr(c ? [Promise.resolve(1)] : [bad("u2")]));
+  console.log("once tuple", await tup(c ? [Promise.resolve(1), Promise.resolve("s")] : [Promise.resolve(2), Promise.reject(new Error("u5"))]));
+}
+
+async function every(c: boolean) {
+  console.log("first branch rejects", await arr(c ? [Promise.reject(new Error("u8"))] : [Promise.resolve(2)]));
+  console.log("second branch rejects", await arr(c ? [Promise.resolve(1)] : [Promise.reject(new Error("u9"))]));
+  console.log("both call", await arrE(c ? [f1()] : [f2()]));
+  const w = c ? [[Promise.resolve(1)]] : [[Promise.reject(new Error("u4"))]];
+  console.log("nested", await arr(w[0]));
+  const n = c ? [[Promise.reject(new Error("u6"))]] : [[Promise.resolve(1)]];
+  console.log("nested first", await arr(n[0]));
+  console.log("tuple 0", await tup(c ? [Promise.reject(new Error("t0")), Promise.resolve("s")] : [Promise.resolve(2), Promise.resolve("t")]));
+  console.log("tuple 1", await tup(c ? [Promise.resolve(1), Promise.resolve(5)] : [Promise.resolve(2), bad("t1")]));
+  console.log("elements", await arr([c ? Promise.resolve(1) : bad("x"), Promise.resolve(3)]));
+}
+
+async function main() {
+  await once(true);
+  await once(false);
+  await every(true);
+  await every(false);
+}
+
+main();

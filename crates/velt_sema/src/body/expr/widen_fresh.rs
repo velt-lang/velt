@@ -446,18 +446,28 @@ impl FnCx<'_, '_> {
     /// where another tuple or array type is expected: it is fresh, so each element converts on
     /// its own, as the literal checked against that type would. `[Promise.resolve(1), p]` is a
     /// `[Promise<number, Error>, Promise<T, Error>]` whose error types the parameter's other
-    /// callers gave it. The places match as [`Self::join_promises`] joins them.
+    /// callers gave it. The places match as [`Self::join_promises`] joins them. A conditional
+    /// whose branches are such literals (`c ? [p] : [Promise.reject(e)]`) converts branch by
+    /// branch.
     pub(super) fn literal_to(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
-        // Only a literal of the expected shape: anything else is coerced as a whole, which
-        // would come back here (`[a, d]` where a union is expected).
-        let shaped = matches!(
-            (&h.kind, self.cx.ty.kind(exp)),
-            (H::Tuple(_), TyKind::Tuple(_)) | (H::ArrayLit(_), TyKind::Array(_))
-        );
-        if h.ty == exp || !shaped || !self.literal_converts(&h, exp, 0) {
+        if h.ty == exp || !self.shaped_literal(&h, exp) || !self.literal_converts(&h, exp, 0) {
             return Err(h);
         }
         Ok(self.literal_converted(h, exp))
+    }
+
+    /// Is `h` a literal of `exp`'s shape (a tuple literal for a tuple type, an array literal for
+    /// an array type), or a conditional of such literals? Only those convert by their parts:
+    /// anything else is coerced as a whole, which would come back here (`[a, d]` where a union
+    /// is expected).
+    fn shaped_literal(&self, h: &hir::Expr, exp: TyId) -> bool {
+        match (&h.kind, self.cx.ty.kind(exp)) {
+            (H::Tuple(_), TyKind::Tuple(_)) | (H::ArrayLit(_), TyKind::Array(_)) => true,
+            (H::If { then, els, .. }, _) => {
+                self.shaped_literal(then, exp) && self.shaped_literal(els, exp)
+            }
+            _ => false,
+        }
     }
 
     /// Does literal `h` convert to `exp` element by element ([`Self::literal_to`])?
@@ -475,6 +485,10 @@ impl FnCx<'_, '_> {
             }
             (H::ArrayLit(es), TyKind::Array(t)) => {
                 es.iter().all(|e| self.literal_converts(e, t, depth + 1))
+            }
+            (H::If { then, els, .. }, _) => {
+                self.literal_converts(then, exp, depth + 1)
+                    && self.literal_converts(els, exp, depth + 1)
             }
             _ => false,
         }
@@ -497,6 +511,11 @@ impl FnCx<'_, '_> {
                     .map(|e| self.literal_converted(e, t))
                     .collect();
                 self.mk(H::ArrayLit(hs), exp, span)
+            }
+            (H::If { cond, then, els }, _) if h.ty != exp => {
+                let then = Box::new(self.literal_converted(*then, exp));
+                let els = Box::new(self.literal_converted(*els, exp));
+                self.mk(H::If { cond, then, els }, exp, span)
             }
             (kind, _) => {
                 let h = hir::Expr { kind, ..h };

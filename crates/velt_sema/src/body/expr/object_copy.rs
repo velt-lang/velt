@@ -366,6 +366,9 @@ impl FnCx<'_, '_> {
                 // (an iterator's `IteratorResult<[any, any]>` as `IteratorResult<any>`).
                 && (self.adapting || boxes_shared(self.cx, from, 0)))
             || any_converts(self.cx, from, to)
+            // A promise taking the errors of the elements it joined with (`[{ p:
+            // Promise.reject(e) }, { p: q }]`, `promise_array`).
+            || self.widens_promise(from, to)
             || self.copy_plan(from, to, depth + 1).is_some()
             // A function whose parameters are wider, or a rest parameter for fixed ones (a
             // callable object's `(...args: unknown[]): T` as `(p1: T1): T`), converted through a

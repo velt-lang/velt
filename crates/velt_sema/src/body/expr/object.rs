@@ -628,6 +628,7 @@ impl FnCx<'_, '_> {
             let pat = crate::collect::self_type(self.cx, d, slots.len());
             self.cx.match_ty(pat, e, &mut slots);
         }
+        self.never_fields(&fields, &values, &mut slots);
         let names = self
             .cx
             .adt(d)

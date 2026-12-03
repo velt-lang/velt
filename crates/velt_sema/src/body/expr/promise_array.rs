@@ -12,9 +12,11 @@
 
 use velt_syntax::ast;
 
+use crate::anon::ShapeField;
 use crate::body::narrow::nothing_word;
 use crate::body::{FnCx, Want};
-use crate::hir::{self, TyId, TyKind};
+use crate::defs::FieldInfo;
+use crate::hir::{self, AdtKind, DefId, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// Element type of an array literal of promises (or containers of them,
@@ -84,7 +86,8 @@ impl FnCx<'_, '_> {
                 Some(self.cx.ty.promise_rejecting(value, err))
             }
             // The containers join place by place: an array by its elements, a tuple element by
-            // element, a generic class by its type arguments.
+            // element, a generic type by its type arguments, an anonymous object type field by
+            // field.
             (TyKind::Array(x), TyKind::Array(y)) => {
                 let j = self.join_promises(x, y)?;
                 Some(self.cx.ty.array(j))
@@ -96,6 +99,9 @@ impl FnCx<'_, '_> {
             (TyKind::Adt(d, xs), TyKind::Adt(e, ys)) if d == e && xs.len() == ys.len() => {
                 let js = self.join_each(&xs, &ys)?;
                 Some(self.cx.ty.intern(TyKind::Adt(d, js)))
+            }
+            (TyKind::Adt(d, xs), TyKind::Adt(e, ys)) if self.cx.same_anon_shape(d, e) => {
+                self.join_anon((d, &xs), (e, &ys))
             }
             _ => None,
         }
@@ -109,32 +115,143 @@ impl FnCx<'_, '_> {
     }
 
     /// Does `t` hold a promise where [`Self::join_promises`] looks: itself, or through arrays,
-    /// tuples and a generic class's type arguments (`null` and `undefined` allowed)?
+    /// tuples, a generic type's arguments and an object type's fields (`null` and `undefined`
+    /// allowed)?
     pub(super) fn promise_elems(&self, t: TyId) -> bool {
-        self.promise_leaf(t, 0, &|_, _| true)
+        self.promise_leaf(t, &[], 0, &mut vec![], &|_, _| true)
     }
 
     /// Does `t` hold a `Promise<never>` where [`Self::join_promises`] looks? Its place tells
     /// nothing about the value type of the elements next to it.
     pub(super) fn never_valued(&self, t: TyId) -> bool {
         let never = self.cx.ty.never;
-        self.promise_leaf(t, 0, &|v, _| v == never)
+        self.promise_leaf(t, &[], 0, &mut vec![], &|v, _| v == never)
+    }
+
+    /// Is `t` a container of promises (not a promise itself)? Its type is no hint for the
+    /// element or branch next to it, which joins with it once both are checked.
+    pub(super) fn promise_container(&self, t: TyId) -> bool {
+        let core = self.cx.ty.core(t).unwrap_or(t);
+        !matches!(self.cx.ty.kind(core), TyKind::Promise(..)) && self.promise_elems(t)
     }
 
     /// Does `t` hold a promise `Promise<v, e>` with `test(v, e)`, through the containers
-    /// [`Self::join_promises`] joins?
-    fn promise_leaf(&self, t: TyId, depth: u32, test: &dyn Fn(TyId, TyId) -> bool) -> bool {
+    /// [`Self::join_promises`] joins? `env`: the type arguments of the object type whose field
+    /// `t` is (a field's `T` is its argument); `seen`: the object types entered, each once.
+    fn promise_leaf(
+        &self,
+        t: TyId,
+        env: &[TyId],
+        depth: u32,
+        seen: &mut Vec<DefId>,
+        test: &dyn Fn(TyId, TyId) -> bool,
+    ) -> bool {
         let t = self.cx.ty.core(t).unwrap_or(t);
         if depth > 8 {
             return false;
         }
+        let arg = |x: TyId| match *self.cx.ty.kind(x) {
+            TyKind::Param(i) => env.get(i as usize).copied().unwrap_or(x),
+            _ => x,
+        };
         match self.cx.ty.kind(t) {
-            &TyKind::Promise(v, e) => test(v, e),
-            &TyKind::Array(x) => self.promise_leaf(x, depth + 1, test),
-            TyKind::Tuple(xs) | TyKind::Adt(_, xs) => {
-                (xs.iter()).any(|&x| self.promise_leaf(x, depth + 1, test))
+            &TyKind::Promise(v, e) => test(arg(v), e),
+            &TyKind::Param(i) => match env.get(i as usize) {
+                Some(&x) => self.promise_leaf(x, &[], depth + 1, seen, test),
+                None => false,
+            },
+            &TyKind::Array(x) => self.promise_leaf(x, env, depth + 1, seen, test),
+            TyKind::Tuple(xs) => {
+                (xs.iter()).any(|&x| self.promise_leaf(x, env, depth + 1, seen, test))
+            }
+            TyKind::Adt(d, xs) => {
+                let (d, xs) = (*d, xs.clone());
+                if (xs.iter()).any(|&x| self.promise_leaf(x, env, depth + 1, seen, test)) {
+                    return true;
+                }
+                // An object type's fields (`{ p: Promise<T> }`), with its arguments for its `T`.
+                if !self.object_type(d) || seen.contains(&d) {
+                    return false;
+                }
+                seen.push(d);
+                let args: Vec<TyId> = xs.iter().map(|&x| arg(x)).collect();
+                let fields: Vec<TyId> = self
+                    .cx
+                    .adt(d)
+                    .map_or(vec![], |a| a.fields.iter().map(|f| f.ty).collect());
+                (fields.into_iter()).any(|f| self.promise_leaf(f, &args, depth + 1, seen, test))
             }
             _ => false,
+        }
+    }
+
+    /// Is `d` an object type (an anonymous one, a field-only interface or a struct), whose
+    /// fields the promise join looks through?
+    fn object_type(&self, d: DefId) -> bool {
+        self.cx.adt(d).is_some_and(|a| a.kind != AdtKind::Class)
+    }
+
+    /// Two anonymous object types of one shape (`{ p: Promise<never, Error> }` and `{ p:
+    /// Promise<number> }`), joined field by field.
+    fn join_anon(&mut self, (d, xs): (DefId, &[TyId]), (e, ys): (DefId, &[TyId])) -> Option<TyId> {
+        let field_tys = |s: &mut Self, d: DefId, xs: &[TyId]| {
+            let fields = s.cx.adt(d).map(|a| a.fields.clone()).unwrap_or_default();
+            (fields.iter())
+                .map(|f| (f.clone(), s.cx.subst(f.declared, xs)))
+                .collect::<Vec<_>>()
+        };
+        let (fa, fb) = (field_tys(self, d, xs), field_tys(self, e, ys));
+        let mut shape = vec![];
+        for ((f, x), (_, y)) in fa.iter().zip(&fb) {
+            let ty = self.join_promises(*x, *y)?;
+            shape.push(ShapeField {
+                name: f.name.clone(),
+                ty,
+                readonly: f.readonly,
+                optional: f.optional,
+            });
+        }
+        Some(self.cx.anon_type_with(&shape, self.module))
+    }
+
+    /// The slots of an object literal's type that no field or expected type fixed, given
+    /// `never` where a field's value has `never` (`p: Promise<A>` given `Promise.reject(e)`), as
+    /// `tsc` infers it (#4362). The fields' values seeded their promise sites while the slot was
+    /// unknown, when no site matched them: they seed them again with the field types now known
+    /// (`prop_value`).
+    pub(super) fn never_fields(
+        &mut self,
+        fields: &[FieldInfo],
+        values: &[Option<hir::Expr>],
+        slots: &mut [Option<TyId>],
+    ) {
+        if slots.iter().all(Option::is_some) {
+            return;
+        }
+        let mut found = vec![];
+        for (f, h) in fields.iter().zip(values) {
+            if let Some(h) = h {
+                self.never_at(f.ty, h.ty, &mut found);
+            }
+        }
+        let mut filled = false;
+        for k in found {
+            if let Some(s @ None) = slots.get_mut(k) {
+                *s = Some(self.cx.ty.never);
+                filled = true;
+            }
+        }
+        if !filled {
+            return;
+        }
+        let error = self.cx.ty.error;
+        let args: Vec<TyId> = slots.iter().map(|s| s.unwrap_or(error)).collect();
+        for (f, h) in fields.iter().zip(values) {
+            let Some(h) = h else { continue };
+            let fty = self.cx.subst(f.ty, &args);
+            let outer = self.set_target(self.cx.decl_site(f.span, f.declared));
+            self.cx.seed_promise_site(h.ty, fty);
+            self.set_target(outer);
         }
     }
 }

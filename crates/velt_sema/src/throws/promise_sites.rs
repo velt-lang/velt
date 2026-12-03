@@ -259,10 +259,11 @@ impl Ctx<'_> {
     }
 
     /// The promise (or generator) types at the same places of `from` and `to`, through arrays,
-    /// tuples and a generic class's arguments (`null` and `undefined` allowed), into `out`, each
-    /// with its place: how many promises of `to` ([`Self::rejection_places`]) come before it.
+    /// tuples, a generic class's arguments and two object types' fields of one name (`null` and
+    /// `undefined` allowed), into `out`, each with its place: how many promises of `to`
+    /// ([`Self::rejection_places`]) come before it.
     fn inner_promises(
-        &self,
+        &mut self,
         from: TyId,
         to: TyId,
         out: &mut Vec<(TyId, TyId, usize)>,
@@ -287,6 +288,12 @@ impl Ctx<'_> {
             (TyKind::Adt(d, xs), TyKind::Adt(e, ys)) if d == e && xs.len() == ys.len() => {
                 xs.iter().copied().zip(ys.iter().copied()).collect()
             }
+            // `{ p: Promise<never, Error> }` stored as a `{ p: Promise<T> }`.
+            (TyKind::Adt(..), TyKind::Adt(..))
+                if self.is_object_type(from) && self.is_object_type(to) =>
+            {
+                self.object_field_pairs(from, to)
+            }
             _ => vec![],
         };
         if pairs.is_empty() {
@@ -295,6 +302,26 @@ impl Ctx<'_> {
         for (a, b) in pairs {
             self.inner_promises(a, b, out, at, depth + 1);
         }
+    }
+
+    /// The types of `to`'s fields, in order, each with the type of `from`'s field of that name
+    /// (all of `to`'s fields, or none when `from` lacks one).
+    fn object_field_pairs(&mut self, from: TyId, to: TyId) -> Vec<(TyId, TyId)> {
+        let (TyKind::Adt(d, xs), TyKind::Adt(e, ys)) =
+            (self.ty.kind(from).clone(), self.ty.kind(to).clone())
+        else {
+            return vec![];
+        };
+        let fields = |s: &Self, d| s.adt(d).map(|a| a.fields.clone()).unwrap_or_default();
+        let (fs, gs) = (fields(self, d), fields(self, e));
+        let mut out = vec![];
+        for g in &gs {
+            let Some(f) = fs.iter().find(|f| f.name == g.name) else {
+                return vec![];
+            };
+            out.push((self.subst(f.ty, &xs), self.subst(g.ty, &ys)));
+        }
+        out
     }
 
     /// How many promise (or generator) types `t` holds where [`Self::inner_promises`] looks:

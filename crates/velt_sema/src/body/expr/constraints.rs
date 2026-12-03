@@ -453,7 +453,7 @@ impl FnCx<'_, '_> {
     /// The slots of `p` (a parameter's type) where `a` (its argument's type) has `never`, through
     /// promises, arrays, tuples, a generic class's arguments, a function's result and an optional
     /// parameter's type.
-    fn never_at(&self, p: TyId, a: TyId, found: &mut Vec<usize>) {
+    pub(super) fn never_at(&self, p: TyId, a: TyId, found: &mut Vec<usize>) {
         if a == self.cx.ty.never {
             found.extend(self.slot_param(p));
             return;
