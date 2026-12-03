@@ -1,0 +1,87 @@
+// velt/lang/hooks (tests): a join's look at a child whose node finished on its task, on another
+// thread, after the look read it unfinished (#4414): the node let go of its task as it finished
+// (sched_node_done.velt `letGo`), so its task reads 0 while the flags and the count read before
+// still say it waits with no waker. That is what `awaits` and `check` (sched_join_dead.velt) can
+// read; it is built by hand here, with no other thread. Before, both took the task for one and
+// read its flags at address 0x14: an access violation (`handed_all` in
+// crates/veltc/tests/std_scheduler_held.rs, now and then on a busy machine).
+import { describe, expect, it } from "velt/test";
+import { fnAddress } from "velt/lang/intrinsics";
+import * as all from "velt/lang/hooks/sched_all";
+import * as jd from "velt/lang/hooks/sched_join_dead";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as nd from "velt/lang/hooks/sched_node";
+import * as aw from "velt/lang/hooks/sched_node_await";
+import * as t from "velt/lang/hooks/sched_task";
+
+/** The bytes of each hand-built block: past every field these functions read. */
+const BLOCK: usize = 512;
+
+/** A started node, unfinished, with its owner's and its task's references, of task `task`. */
+function node(task: usize): usize {
+  const n = m.zeroed(BLOCK);
+  m.st(n + nd.N_TASK, task);
+  m.st(n + nd.N_REFS, 2);
+  m.st32(n + nd.N_FLAGS, nd.STARTED);
+  m.st(n + nd.N_HEAD, fnAddress(nd.nodePoll));
+  return n;
+}
+
+/** A join with one child, its record's clones `clones`, its awaiter's waker `waker`. */
+function join(clones: usize, waker: usize): usize {
+  const j = m.zeroed(BLOCK);
+  m.st(j + all.J_N, 1);
+  m.st(j + all.J_LEFT, 1);
+  m.st(j + all.J_REFS, clones + 1);
+  m.st(j + all.J_WAKER, waker);
+  m.st(j + all.J_MAYBE, 1);
+  const c = all.kid(j, 0);
+  m.st(c, t.main() + t.E_ALL_VT);
+  m.st(c + all.C_JOIN, j);
+  return j;
+}
+
+describe("a child that finished and let go of its task after it was read unfinished", () => {
+  it("marks no join when it takes the join's record as its awaiter (`awaits`)", () => {
+    const n = node(0);
+    const j = join(1, 0);
+    m.st(j + all.J_MAYBE, 0);
+    jd.awaits(n, all.kid(j, 0));
+    expect(m.ld(j + all.J_MAYBE)).toBe(0);
+    m.release(n, BLOCK);
+    m.release(j, BLOCK);
+  });
+
+  it("is a child that may still wake the join (`check`)", () => {
+    // The join's awaiter is an outer join's record: a waker of no task, as task 0 is.
+    const outer = m.zeroed(BLOCK);
+    m.st(outer, t.main() + t.E_ALL_VT);
+    const j = join(1, outer);
+    const c = all.kid(j, 0);
+    const n = node(0);
+    m.st(c + all.C_FUT, n + nd.N_HEAD);
+    m.st(n + aw.N_AWAITER, c);
+    jd.check(j);
+    // Not listed, and the join keeps its awaiter's waker.
+    expect(m.load32(n + nd.N_FLAGS)).toBe(nd.STARTED);
+    expect(m.ld(j + all.J_WAKER)).toBe(outer);
+    m.release(n, BLOCK);
+    m.release(j, BLOCK);
+    m.release(outer, BLOCK);
+  });
+});
+
+describe("a child of a spawned task that waits with no waker", () => {
+  it("marks the join whose record it takes as its awaiter (`awaits`)", () => {
+    // A task that is no root: its flags are 0.
+    const k = m.zeroed(BLOCK);
+    const n = node(k);
+    const j = join(1, 0);
+    m.st(j + all.J_MAYBE, 0);
+    jd.awaits(n, all.kid(j, 0));
+    expect(m.ld(j + all.J_MAYBE)).toBe(1);
+    m.release(n, BLOCK);
+    m.release(j, BLOCK);
+    m.release(k, BLOCK);
+  });
+});

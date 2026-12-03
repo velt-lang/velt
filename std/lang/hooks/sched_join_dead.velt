@@ -71,11 +71,17 @@ export function quiet(j: usize): void {
 /**
  * Started node `n`, holding its owner's and its task's references only, takes `cw` as its awaiter
  * (sched_node_await.velt `awaitNode`): when that is a join's record, in a task `spawned`, the
- * join may be one nothing can wake (marked: `quiet` looks at its poll's end).
+ * join may be one nothing can wake (marked: `quiet` looks at its poll's end). The owner read the
+ * node unfinished before its count, and the node may have finished on its task since and let go
+ * of it (task 0, sched_node_done.velt `letGo`, #4414): its finish takes the record and wakes it.
  */
 @noInline
 export function awaits(n: usize, cw: usize): void {
-  if (m.ld(cw) === t.main() + t.E_ALL_VT && spawned(m.ld(n + nd.N_TASK))) {
+  if (m.ld(cw) !== t.main() + t.E_ALL_VT) {
+    return;
+  }
+  const task = m.ld(n + nd.N_TASK);
+  if (task !== 0 && spawned(task)) {
     hide(cw, n);
     m.st(m.ld(cw + all.C_JOIN) + all.J_MAYBE, MAYBE);
   }
@@ -137,12 +143,22 @@ function kidState(c: usize, f: usize): u32 {
   if (n === 0) {
     return NONE;
   }
+  return deadTask(c, n) !== 0 ? DEAD : LIVE;
+}
+
+/**
+ * The task of node `n`, child `c`'s holder (`holderOf`), when the child is dead (module docs),
+ * else 0. Read once, after the flags and the count: the join may run on another thread than the
+ * node's task, which may finish the node in between and let go of the task (task 0,
+ * sched_node_done.velt `letGo`, #4414); that finish takes the record and wakes the join.
+ */
+function deadTask(c: usize, n: usize): usize {
   const fl = m.load32(n + nd.N_FLAGS);
-  const dead =
-    (fl & (nd.STARTED | BUSY)) === nd.STARTED &&
-    m.load(n + nd.N_REFS) - held(fl) === 2 &&
-    lost.joinOf(c, m.ld(n + nd.N_TASK));
-  return dead ? DEAD : LIVE;
+  if ((fl & (nd.STARTED | BUSY)) !== nd.STARTED || m.load(n + nd.N_REFS) - held(fl) !== 2) {
+    return 0;
+  }
+  const task = m.ld(n + nd.N_TASK);
+  return task !== 0 && lost.joinOf(c, task) ? task : 0;
 }
 
 /** A child's record (sched_all.velt): the started promise it holds (`hide`), or 0. */
@@ -241,9 +257,10 @@ export function check(j: usize): void {
   }
   for (let i: usize = 0; i < n && dying !== 0; i++) {
     const c = all.kid(j, i);
-    const f = m.ld(c + all.C_FUT);
-    if (kidState(c, f) === DEAD) {
-      list(holderOf(c, f));
+    const n = holderOf(c, m.ld(c + all.C_FUT));
+    const task = n !== 0 ? deadTask(c, n) : 0;
+    if (task !== 0) {
+      list(n, task);
     }
   }
   const a = m.swap(j + all.J_WAKER, 0);
@@ -258,9 +275,8 @@ export function check(j: usize): void {
   }
 }
 
-/** Dead child `n` counts as owner-only on its task, once. */
-function list(n: usize): void {
-  const task = m.ld(n + nd.N_TASK);
+/** Dead child `n` counts as owner-only on its task `task` (`deadTask`), once. */
+function list(n: usize, task: usize): void {
   if ((m.load32(n + nd.N_FLAGS) & lt.LISTED) !== 0 || t.has(task, t.ROOT)) {
     return;
   }
