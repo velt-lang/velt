@@ -203,7 +203,7 @@ impl Ctx<'_> {
     /// its type's variable named in this check, else those an earlier check found for its span
     /// that `used_as` is a value of ([`Ctx::earlier_closure_sites`]), else the site it was
     /// stored into. None when no site is known.
-    pub(crate) fn closure_sites_for(&self, d: DefId, used_as: TyId) -> Vec<Span> {
+    pub(crate) fn closure_sites_for(&mut self, d: DefId, used_as: TyId) -> Vec<Span> {
         if let Some(&s) = self.fn_sites.closure_defs.get(&d) {
             return vec![s];
         }
@@ -220,24 +220,35 @@ impl Ctx<'_> {
     /// else the first one whose written type `used_as` is a value of. One closure stands for
     /// every site of its type: a conversion out of `any` makes one per function type
     /// (`dynamic_fn_views`), so the hooks of an interface written alike share it, and those
-    /// whose sets differ already have types of their own (#3041).
-    fn earlier_closure_sites(&self, span: Span, used_as: TyId) -> Vec<Span> {
-        let Some(earlier) = self.fn_sites.seeds.closure_targets.get(&span) else {
+    /// whose sets differ already have types of their own (#3041). Without such a site, the
+    /// first whose written type `used_as` is a value of, else the first that takes a closure of
+    /// type `used_as` as TypeScript does ([`Ctx::site_accepts`]): a closure with an `any` or
+    /// optional parameter, or a narrower result, passed where the site's type is expected
+    /// (#3040).
+    fn earlier_closure_sites(&mut self, span: Span, used_as: TyId) -> Vec<Span> {
+        let Some(earlier) = self.fn_sites.seeds.closure_targets.get(&span).cloned() else {
             return vec![];
         };
-        let type_of = |s: Span| (self.fn_sites.sites.iter()).filter(move |&&(at, _)| at == s);
+        let typed: Vec<(Span, TyId)> = (earlier.iter())
+            .flat_map(|&s| {
+                (self.fn_sites.sites.iter())
+                    .filter(move |&&(at, _)| at == s)
+                    .copied()
+            })
+            .collect();
         let same: Vec<Span> = (earlier.iter().copied())
-            .filter(|&s| type_of(s).any(|&(_, g)| g == used_as))
+            .filter(|&s| typed.contains(&(s, used_as)))
             .collect();
         if !same.is_empty() {
             return same;
         }
-        let first = earlier.iter().copied().find(|&s| {
-            type_of(s).any(|&(_, g)| {
-                self.site_matches(g, used_as, 0) || self.instance_of_site(g, used_as)
-            })
-        });
-        first.into_iter().collect()
+        let value_of = (typed.iter())
+            .find(|&&(_, g)| self.site_matches(g, used_as, 0) || self.instance_of_site(g, used_as));
+        if let Some(&(s, _)) = value_of {
+            return vec![s];
+        }
+        let taken = (typed.iter()).find(|&&(_, g)| self.site_accepts(g, used_as));
+        taken.map(|&(s, _)| s).into_iter().collect()
     }
 
     /// Is function type `t` an instance of site type `g`, written in terms of type parameters
@@ -582,7 +593,7 @@ mod tests {
     use velt_common::{FileId, Span};
 
     use crate::ctx::Ctx;
-    use crate::hir::TyKind;
+    use crate::hir::{TyId, TyKind};
 
     /// Two closures made at one span (a signature's adapters) throw into different sites; a
     /// check without variables picks, from the sites earlier checks found for that span, the one
@@ -650,5 +661,53 @@ mod tests {
         // Without a site of the type itself, the first the type is a value of, as before.
         cx.fn_sites.sites = vec![(created, grown)];
         assert_eq!(cx.earlier_closure_sites(view, plain), [created]);
+    }
+
+    /// A closure passed where a function type is written, of another type that TypeScript
+    /// accepts there (an optional parameter where the site's is required, any type where the
+    /// site has a type parameter, a result that is one member of the site's), throws into that
+    /// site, which an earlier check found it stored into: sigx's `setDefaultMount` closure and
+    /// `MountFn` (#3040). One the site's type doesn't take throws into none of them.
+    #[test]
+    fn a_closure_of_a_type_its_site_takes_throws_into_that_site() {
+        let mut cx = Ctx::new(&[], 0);
+        let ty = &mut cx.ty;
+        let (never, unit, f64_, str_, bool_) = (ty.never, ty.unit, ty.f64, ty.str_, ty.bool_);
+        let mut fn_ty = |params: Vec<TyId>, ret: TyId| {
+            ty.intern(TyKind::FnPtr {
+                params,
+                ret,
+                throws: never,
+                rest: false,
+            })
+        };
+        let unmount = fn_ty(vec![], unit);
+        let (t0, ctx) = (cx.ty.intern(TyKind::Param(0)), f64_);
+        let (maybe_unmount, maybe_ctx) = (cx.ty.option(unmount), cx.ty.option(ctx));
+        let at = |lo: u32| Span::new(FileId(0), lo, lo + 10);
+        let (closure, mount_fn) = (at(0), at(100));
+        let mut fn_ty = |params: Vec<TyId>, ret: TyId| {
+            cx.ty.intern(TyKind::FnPtr {
+                params,
+                ret,
+                throws: never,
+                rest: false,
+            })
+        };
+        // `(element: string, container: C, ctx: Ctx) => (() => void) | null`
+        let site = fn_ty(vec![str_, t0, ctx], maybe_unmount);
+        // `(el: string, container: string, ctx?: Ctx) => () => void`
+        let used = fn_ty(vec![str_, str_, maybe_ctx], unmount);
+        // `(el: boolean, …)`: the site's `string` is no boolean.
+        let other = fn_ty(vec![bool_, str_, maybe_ctx], unmount);
+        // Fewer parameters than the site's: TypeScript takes it too.
+        let fewer = fn_ty(vec![str_], unmount);
+        cx.fn_sites.sites = vec![(mount_fn, site)];
+        (cx.fn_sites.seeds.closure_targets).insert(closure, vec![mount_fn]);
+        assert_eq!(cx.earlier_closure_sites(closure, used), [mount_fn]);
+        assert_eq!(cx.earlier_closure_sites(closure, fewer), [mount_fn]);
+        assert_eq!(cx.earlier_closure_sites(closure, other), []);
+        // Only a site an earlier check found the closure stored into.
+        assert_eq!(cx.earlier_closure_sites(at(200), used), []);
     }
 }
