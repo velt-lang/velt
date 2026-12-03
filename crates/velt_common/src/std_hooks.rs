@@ -70,6 +70,8 @@ mod decorator_hooks;
 #[macro_use]
 mod drop_hooks;
 #[macro_use]
+mod prelude_hooks;
+#[macro_use]
 pub mod iter_hooks;
 #[macro_use]
 mod promise_hooks;

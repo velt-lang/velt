@@ -5,7 +5,7 @@
 //! an `any`, as Node reads it) and gap (`space`, a number or a string).
 //! `JSON.stringify(value)` alone never comes here.
 
-use velt_common::{Diagnostic, Span};
+use velt_common::{std_hook_name, Diagnostic, Span};
 use velt_syntax::ast;
 
 use crate::any::Dynamic;
@@ -64,11 +64,13 @@ impl FnCx<'_, '_> {
         let (text, keys, filter) = match self.json_replacer_fn(&args[1]) {
             // A replacer function walks the value as it is written; then only `space` lays it out.
             Ok(Replacer::Walk(f)) => {
-                let text = self.json_replaced_call(text, f, span, "jsonStringifyReplaced");
+                let text =
+                    self.json_replaced_call(text, f, span, std_hook_name!(json_stringify_replaced));
                 (text, self.str_lit("", span), false)
             }
             Ok(Replacer::This(f)) => {
-                let text = self.json_replaced_call(text, f, span, "jsonStringifyThis");
+                let text =
+                    self.json_replaced_call(text, f, span, std_hook_name!(json_stringify_this));
                 (text, self.str_lit("", span), false)
             }
             Err((keys, filter)) => (text, keys, filter),
@@ -88,7 +90,7 @@ impl FnCx<'_, '_> {
     /// `(key: string, value: JsonValue) => JsonValue | undefined`, and is returned as `Ok`; an
     /// array of keys or `null` gives `Err` with what `json_replacer` makes of it.
     fn json_replacer_fn(&mut self, a: &ast::Expr) -> Result<Replacer, (hir::Expr, bool)> {
-        let helper = self.cx.prelude_fn("jsonStringifyReplaced");
+        let helper = self.cx.prelude_fn(std_hook_name!(json_stringify_replaced));
         let pty = helper.and_then(|d| self.cx.try_fn(d)?.params.get(1).map(|p| p.ty));
         // An arrow or function expression must write its value parameter `JsonValue`
         // (`json_callbacks`); its other parameters take their types from `JsonReplacer`. One
@@ -131,7 +133,10 @@ impl FnCx<'_, '_> {
     /// the member as `this`, as Node does (#3943).
     fn json_replacer_this(&self, h: &hir::Expr) -> bool {
         matches!(self.cx.dynamic(h.ty), Some(Dynamic::Function))
-            && self.cx.prelude_fn("jsonStringifyThis").is_some()
+            && self
+                .cx
+                .prelude_fn(std_hook_name!(json_stringify_this))
+                .is_some()
     }
 
     /// The replacer function `h` when it returns `any` or `unknown` (`(k: string, v: any): any`):
@@ -150,7 +155,7 @@ impl FnCx<'_, '_> {
         if !matches!(self.cx.dynamic(ret), Some(Dynamic::Any | Dynamic::Unknown)) {
             return Err(h);
         }
-        let Some(d) = self.cx.prelude_fn("jsonReplacerOfAny") else {
+        let Some(d) = self.cx.prelude_fn(std_hook_name!(json_replacer_of_any)) else {
             return Err(h);
         };
         let Some((pty, wrapped)) = self.cx.try_fn(d).map(|f| (f.params[0].ty, f.ret)) else {

@@ -62,7 +62,10 @@ impl FnCx<'_, '_> {
         if !left && !(self.is_bigint(rt) && self.is_number_ty(lt)) {
             return Err(Box::new((l, r)));
         }
-        let Some(d) = self.cx.prelude_fn("bigIntCompareNumber") else {
+        let Some(d) = self
+            .cx
+            .prelude_fn(velt_common::std_hook_name!(big_int_compare_number))
+        else {
             return Err(Box::new((l, r)));
         };
         let f64 = self.cx.ty.f64;

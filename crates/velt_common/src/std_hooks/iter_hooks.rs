@@ -7,14 +7,14 @@
 //! call (`Ctx::demand_std`). Sema finds each through its row ([`helper`]), not by a name it
 //! builds, so a helper renamed or changed in std fails `velt_sema`'s test of the table. Kept apart
 //! from the rest of the table ([`super`]), which [`with_iter_hooks`] gives on, with these rows
-//! after it, to `with_drop_hooks!`.
+//! after it, to `with_prelude_hooks!`.
 
 use super::{hook_index as ix, Hook, HOOKS};
 
-/// `with_drop_hooks!` over the rows given, then these.
+/// `with_prelude_hooks!` over the rows given, then these.
 macro_rules! with_iter_hooks {
     ($($rows:tt)*) => {
-        with_drop_hooks! {
+        with_prelude_hooks! {
             $($rows)*
             // iterator_helpers.velt: the helpers of a source that throws nothing; the helper (or
             // the result) throws what the callback throws.

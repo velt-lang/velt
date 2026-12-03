@@ -19,7 +19,7 @@
 //! saying it is not supported through `any` yet, never a loop over the wrong values.
 
 use velt_common::std_hooks::{hook_index as ix, Hook, HOOKS};
-use velt_common::{std_module, Span};
+use velt_common::{std_module, Diagnostic, Span};
 use velt_syntax::ast::{self, ExprKind as E};
 
 use super::consume::Synth;
@@ -97,7 +97,9 @@ impl FnCx<'_, '_> {
     }
 
     /// The call `f(<array>, <helper> or false)` of walk hook `hook`, its module demanded: `None`
-    /// where it cannot be loaded.
+    /// where it cannot be loaded (a check without a loader). A loaded module without the hook is
+    /// an internal error, as an iterator helper's is (`iter_helpers.rs`), not a loop that runs
+    /// no step.
     fn any_walk_call(
         &mut self,
         hook: &'static Hook,
@@ -110,6 +112,13 @@ impl FnCx<'_, '_> {
             self.cx.demand_std(&module);
         }
         let Some(Item::Def(d)) = self.cx.std_def(&hook.qualified()) else {
+            if self.cx.loads.is_some() {
+                let msg = format!(
+                    "ICE: the walk through `any` `{}` ({module}) is not loaded",
+                    hook.item
+                );
+                self.cx.error(Diagnostic::error(msg, span));
+            }
             return None;
         };
         let syn = Synth::new(span, self.f.locals.len());

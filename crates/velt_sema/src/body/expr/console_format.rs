@@ -10,7 +10,7 @@
 //! (`lower/console_format.rs`). A format string that is not a literal is printed as it is,
 //! followed by the other arguments: Node would read its specifiers.
 
-use velt_common::Span;
+use velt_common::{std_hook, std_hook_name, Span};
 use velt_syntax::ast;
 
 use crate::any::Dynamic;
@@ -20,17 +20,17 @@ use crate::console_format::{literal_text, split, Piece, BUILTIN_CLASSES};
 use crate::hir::{self, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
 
 /// std's `%s` of an `any` (std/prelude/console_format.velt).
-const STRING_FN: &str = "consoleString";
+const STRING_FN: &str = std_hook_name!(console_string);
 /// std's `%d` of an `any`: `Number(x)`, `NaN` for a symbol.
-const NUMBER_FN: &str = "consoleNumber";
+const NUMBER_FN: &str = std_hook_name!(console_number);
 /// std's `%i` and `%f` of a number: `parseInt(String(n))`, `parseFloat(String(n))`.
-const INTEGER_FN: &str = "consoleInteger";
-const FLOAT_FN: &str = "consoleFloat";
+const INTEGER_FN: &str = std_hook_name!(console_integer);
+const FLOAT_FN: &str = std_hook_name!(console_float);
 /// std's `JSON.stringify` by its path (std/prelude/json/json.velt), loaded for a `%j`
 /// (velt_loader `globals/console_json.rs`).
-const JSON_FN: &str = "std/prelude/json/json::jsonText";
+const JSON_FN: &str = std_hook!(json_text);
 /// std's `%j` of an `any`: `undefined` for what `JSON.stringify` gives it for.
-const JSON_ANY_FN: &str = "std/prelude/json/json_any::jsonAny";
+const JSON_ANY_FN: &str = std_hook!(json_any);
 
 /// A line's arguments after the format string: each one's specifier (`None`: left over) and
 /// expression.

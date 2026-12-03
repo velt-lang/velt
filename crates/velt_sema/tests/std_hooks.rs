@@ -22,7 +22,8 @@ use velt_sema::hir::{Def, DefId, FloatTy, IntTy, Nothing, PassMode, Program, TyI
 /// velt/process/child/child_reactor, its child processes; velt/net/dns/lookup_sched, its
 /// resolver) are loaded only for a native build, and its debug cell check
 /// (velt/lang/hooks/sched_cells) only by a debug compiler's. Its `main` uses a closure as a value,
-/// as every program that calls an iterator helper does ([`ITERATION`]).
+/// as every program that calls an iterator helper does ([`ITERATION`]): without one, std's helper
+/// modules checked up front fail the exclusive-access check (#4399).
 const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/record/reflect\";\n\
     import \"velt/lang/hooks/any_record\";\nimport \"velt/lang/hooks/number_text\";\n\
     import \"velt/lang/hooks/number_float\";\nimport \"velt/host\";\n\
@@ -50,9 +51,15 @@ const ITERATION: &str = "import \"velt/lang/map/iterator_helpers\";\n\
     import \"velt/lang/map/iterator_helpers_throwing\";\nimport \"velt/lang/map/iterator_slices\";\n\
     import \"velt/lang/hooks/any_walk\";\nimport \"velt/lang/hooks/any_values\";\n";
 
-/// [`LOADS_ALL`] with [`ITERATION`]'s modules, for a check with every std body.
+/// The prelude modules the driver's loader adds for what a program uses (a `Function` replacer
+/// of `JSON.stringify`, a `BigInt`) and this test's loader does not.
+const PRELUDE_ON_USE: &str =
+    "import \"velt/prelude/json/this_walk\";\nimport \"velt/prelude/bigint/convert\";\n";
+
+/// [`LOADS_ALL`] with [`ITERATION`]'s and [`PRELUDE_ON_USE`]'s modules, for a check with every
+/// std body.
 fn loads_every_hook() -> Loaded {
-    load_src(&format!("{ITERATION}{LOADS_ALL}"))
+    load_src(&format!("{ITERATION}{PRELUDE_ON_USE}{LOADS_ALL}"))
 }
 
 /// Check `l` with every std body (`velt check --std`), requiring success.
@@ -613,4 +620,44 @@ fn a_generic_union_is_compared_with_its_type_arguments() {
     };
     assert_eq!(why, "`A` is `B` there");
     assert_eq!(show(&p, x, None), shown);
+}
+
+/// A walk through `any` whose module is loaded without its hook is an internal error, as a
+/// missing iterator helper is, not a loop that runs no step or a spread that gives the `any`
+/// back (#2197): `anyWalk` and `anyValues` renamed in std, a check with a loader.
+#[test]
+fn a_walk_through_any_missing_from_its_module_is_an_ice() {
+    let src = format!(
+        "{ITERATION}function main() {{\n  const a: any = [1, 2, 3];\n  let n = 0;\n  \
+         for (const x of a) {{\n    n += 1;\n  }}\n  const b: any[] = [...a];\n  \
+         console.log(n, b.length);\n}}\n"
+    );
+    let mut l = load_src(&src);
+    for (module, item) in [
+        ("std/lang/hooks/any_walk", "function anyWalk("),
+        ("std/lang/hooks/any_values", "function anyValues("),
+    ] {
+        edit_module(&mut l, module, |src| {
+            assert!(src.contains(item), "`{item}` moved");
+            src.replace(item, &item.replace('(', "Renamed("))
+        });
+    }
+    let none = |_: &[String]| None;
+    let kept = velt_sema::StdLoads::default();
+    let loads = velt_sema::Loads {
+        run: &none,
+        kept: &kept,
+        prebuilt: None,
+    };
+    let opts = velt_sema::CheckOptions::default();
+    let gen = Default::default();
+    let (_, d) =
+        velt_sema::check_generating(&l.modules, l.root, opts, &gen, &[], None, Some(loads));
+    let err = l.render(&d);
+    for hook in ["anyWalk", "anyValues"] {
+        assert!(
+            err.contains(&format!("ICE: the walk through `any` `{hook}`")),
+            "no internal error for the missing `{hook}`:\n{err}"
+        );
+    }
 }
