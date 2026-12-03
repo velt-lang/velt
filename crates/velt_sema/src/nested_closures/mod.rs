@@ -90,6 +90,10 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
         for i in &mut items {
             rw.item(i, &FxHashSet::default());
         }
+        // A declaration made a closure constant keeps its name (`f.name`), as its literal's.
+        let mut fn_names = m.ast.fn_names.clone();
+        fn_names.append(&mut rw.named);
+        fn_names.sort_by_key(|(s, _)| (s.lo, s.hi));
         let m = SourceModule {
             path: m.path.clone(),
             is_std: m.is_std,
@@ -99,7 +103,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
                 items,
                 span: m.ast.span,
                 jsx_import_source: m.ast.jsx_import_source.clone(),
-                fn_names: m.ast.fn_names.clone(),
+                fn_names,
             },
             imports: m.imports.clone(),
             jsx_runtime: m.jsx_runtime.clone(),
@@ -128,6 +132,8 @@ struct Rw {
     diags: Vec<Diagnostic>,
     kept: FxHashSet<Span>,
     groups: Vec<ClosureGroup>,
+    /// The literals of the declarations made closure constants, with their names.
+    named: Vec<(Span, String)>,
 }
 
 /// A nested function declaration of a block that may become a closure constant.
@@ -326,6 +332,25 @@ impl Rw {
             .iter()
             .map(|c| c.encloses || c.free.iter().any(|n| locals.contains(n)))
             .collect();
+        // A declaration the block holds as a value (`return inner`) is a new function object at
+        // each evaluation in JS: as a closure constant it is one, with an identity of its own
+        // where the program compares functions (#1582). Only one no other nested function uses
+        // and that uses no other, so the others stay as they were; one calling itself becomes a
+        // group of its own, when a group fits it (else it stays, as before).
+        let held = scan::held_in(stmts);
+        for (i, c) in cands.iter().enumerate() {
+            let me = c.name.name.as_str();
+            let alone = !cands
+                .iter()
+                .any(|o| o.name.name != me && o.free.contains(me))
+                && !cands
+                    .iter()
+                    .any(|o| o.name.name != me && c.free.contains(&o.name.name));
+            let fits = !c.free.contains(me) || group_misfit(stmts, c).is_none();
+            if !conv[i] && held.contains(me) && alone && fits && c.decorated.is_none() {
+                conv[i] = true;
+            }
+        }
         loop {
             let names: FxHashSet<&str> = cands
                 .iter()
@@ -525,6 +550,7 @@ impl Rw {
         let mut made: FxHashMap<usize, ast::Stmt> = FxHashMap::default();
         for (&at, &a) in &moved {
             let s = old[at].take().expect("ICE: statement taken twice");
+            self.named.push((item_span(&s), cands[a].name.name.clone()));
             made.insert(a, closure_const(s, group_of.contains_key(&a)));
         }
         for (j, s) in old.into_iter().enumerate() {
