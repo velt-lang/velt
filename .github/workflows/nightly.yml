@@ -699,7 +699,7 @@ jobs:
               # The timing-dependent negative controls the gate leaves out (#3495).
               cargo test -q -p veltc --test std_scheduler_bounds a_scan_without_the_fix_ends_the_program_early -- --exact --ignored > "$out/logs/$log" 2>&1
             else
-              cargo test -q -p veltc --test reload reload_goldens -- --exact > "$out/logs/$log" 2>&1
+              cargo test -q -p veltc --test reload reload_goldens:: -- --test-threads=2 > "$out/logs/$log" 2>&1
             fi && status=ok || status=failed
             if [ "$status" = ok ]; then
               rm "$out/logs/$log"

@@ -90,7 +90,11 @@ export function take(outer: u64): u64 {
     nc.releasePromise(f);
     return NONE;
   }
-  const s = node.nodeOf(f) + nc.N_SETTLE;
+  const n = node.nodeOf(f);
+  // Before the words go: the node is never given up from here on (sched_node_lost.velt
+  // `unreachable`), however its references end.
+  node.setFlags(n, nc.LENDS);
+  const s = n + nc.N_SETTLE;
   m.st(s, fnAddress(settledPoll));
   m.st(s + 8, fnAddress(settledDrop));
   return f as u64;

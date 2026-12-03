@@ -1,0 +1,23 @@
+9007199254740992n 100000000000000000000n -9007199254740992n 9007199254740992n -12n
+2n 2n 4n 4n 2n 2n
+[ 6n ]
+true false false true
+bigint number string object
+one
+two
+other 3n
+div RangeError Division by zero
+rem RangeError Division by zero
+pow RangeError undefined must be positive
+ok 3n
+divAssign RangeError 5n
+2 11111111
+36 73
+1 RangeError toString() radix argument must be between 2 and 36
+37 RangeError toString() radix argument must be between 2 and 36
+bigint string bigint
+bigint bigint number
+255 255 11111111
+RangeError toString() radix argument must be between 2 and 36
+0xff [ 1n, 3n ]
+end

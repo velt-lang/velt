@@ -532,3 +532,35 @@ fn verify_rejects_a_velt_arch_instruction_outside_its_gate() {
     // AVX2 implies SSE4.2.
     crate::verify(&call(ExtSet::of(Ext::Avx2X86))).unwrap();
 }
+
+/// A WebAssembly instruction's extern (`crate::wasm`): it names one and has its signature.
+#[test]
+fn verify_rejects_misdeclared_wasm_externs() {
+    let wasm = |symbol: &str, ret, noreturn| ExternFn {
+        symbol: symbol.into(),
+        params: vec![],
+        ret,
+        noreturn,
+        host: None,
+        c_decl: None,
+        variadic: false,
+        c_abi: None,
+    };
+    let mut p = base_program();
+    p.externs
+        .push(wasm("velt_wasm_memory_size", Ty::U32, false));
+    assert!(crate::verify(&p).is_ok());
+
+    let mut p = base_program();
+    p.externs
+        .push(wasm("velt_wasm_memory_grow", Ty::U32, false));
+    expect_err(&p, "velt_wasm_memory_grow: not a WebAssembly instruction");
+
+    let mut p = base_program();
+    p.externs
+        .push(wasm("velt_wasm_memory_size", Ty::I64, false));
+    expect_err(
+        &p,
+        "velt_wasm_memory_size: signature differs from the WebAssembly instruction's",
+    );
+}

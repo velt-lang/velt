@@ -10,7 +10,9 @@
 //!   none a standard library base class declares); a class object seen through a base class's
 //!   table is handed to its own class's glue;
 //! - a `Record<string, V>`: its `[RECORD_KEY_NAMES]()` (insertion order);
-//! - arrays, tuples and strings: their indexes as strings;
+//! - arrays, tuples and strings: their indexes as strings; a typed array (or a program's subclass
+//!   of one): its indices up to its std class's `length`, then the subclass's own fields
+//!   (any_reflect_typed.rs);
 //! - booleans, numbers, symbols, functions, promises and the standard library's classes (a
 //!   `Map`, a `Set`, an `Error`): none;
 //! - a proxy: `Proxy[PROXY_KEYS]()` (std/lang/proxy/index.velt), which runs its `ownKeys` and
@@ -198,6 +200,20 @@ impl FnLower<'_, '_> {
         let svt = self.cx.ty(sa);
         let ap = Place::local(self.copy_to_temp(v, svt));
         let arr = self.content(&ap, sa);
+        // A typed array's indices come first, as Node's own keys: up to its std class's
+        // `length` (any_reflect_typed.rs), whatever a subclass's own getter says.
+        if self.reflect_typed_array(d) {
+            let std = self.reflect_typed_std(d);
+            let n = self.reflect_typed_len(data, ty, std);
+            let k = self.temp(Ty::U64);
+            self.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
+            self.count_loop(k, n, |lw, kv| {
+                let s = lw.temp(Ty::Agg(STR_AGG));
+                hooks::uint_text(lw, Construct::Dynamic, ty::U64::arg(kv))
+                    .emit_to(lw, Place::local(s));
+                lw.push_value(&arr, str_, Operand::Copy(Place::local(s)));
+            });
+        }
         let vp = self.any_value_place(data, ty);
         for i in order {
             let (name, optional) = &fields[i];

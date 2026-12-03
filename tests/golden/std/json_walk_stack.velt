@@ -1,0 +1,141 @@
+// check: also with VELT_THREADS=4
+// The JSON walks that run the program's code at each level of a value (a replacer, `toJSON`, a
+// reviver) stop with Node's catchable `RangeError` before the thread's native stack runs out
+// (#4040), on the main thread and on a worker. Each level takes as much stack as the compiled
+// walk's frames, so a walk under the 4,096-level count could still overflow: chains at and past
+// the count, a `toJSON` that returns itself, cycles, and walks nested in a `toJSON` or a reviver
+// at the bottom of another walk (the nested walk counts its levels from 0, on top of the outer
+// one's frames). The text written of a value for the replacer, before the walk, stops there too. Where the stack or the count ends first depends on the build, so a chain that is
+// written and one cut by a `RangeError` both print `ok`. crates/veltc/tests/json_replacer_stack.rs
+// runs this program `--release` under a small stack too. The Node twin is json_walk_stack.mjs.
+import { workerCount } from "velt/task";
+
+class Link {
+  v: number = 0;
+  next: Link | null = null;
+}
+
+class Loop {
+  n: number = 1;
+  toJSON(): any {
+    return this;
+  }
+}
+
+const keep = (k: string, v: any): any => v;
+
+function anyChain(n: number): any {
+  let o: any = { end: true };
+  for (let i = 0; i < n; i++) {
+    o = { next: o };
+  }
+  return o;
+}
+
+function linkChain(n: number): Link {
+  let l = new Link();
+  for (let i = 0; i < n; i++) {
+    const m = new Link();
+    m.v = i;
+    m.next = l;
+    l = m;
+  }
+  return l;
+}
+
+// At the bottom of a chain: writing it writes another deep chain with a replacer (`"cut"` when
+// that walk throws: a `toJSON` cannot throw).
+class Nest {
+  inner: number;
+  constructor(inner: number) {
+    this.inner = inner;
+  }
+  toJSON(): any {
+    try {
+      return JSON.stringify(anyChain(this.inner), keep);
+    } catch (e) {
+      return e instanceof RangeError ? "cut" : (e as Error).name;
+    }
+  }
+}
+
+function nested(outer: number, inner: number): any {
+  let o: any = { bottom: new Nest(inner) };
+  for (let i = 0; i < outer; i++) {
+    o = { next: o };
+  }
+  return o;
+}
+
+function nestText(n: number): string {
+  return "[".repeat(n) + "1" + "]".repeat(n);
+}
+
+// A reviver that, at the innermost value, revives another deep document (`"cut"` when that walk
+// throws: a reviver's type doesn't throw).
+function reviveNested(outer: number, inner: number): string {
+  const v = JSON.parseValue(nestText(outer), { maxDepth: 10000 });
+  const r = v.revive((k: string, x: JsonValue) => {
+    if (x.isNumber()) {
+      try {
+        const d = JSON.parseValue(nestText(inner), { maxDepth: 10000 });
+        return d.revive((k2: string, y: JsonValue) => y);
+      } catch (e) {
+        return JsonValue.of(e instanceof RangeError ? "cut" : (e as Error).name);
+      }
+    }
+    return x;
+  });
+  return r.stringify();
+}
+
+// `ok` for a JSON text or the `RangeError`; anything else as it is.
+function settle(where: string, what: string, f: () => string): void {
+  try {
+    const s = f();
+    console.log(where, what, s.startsWith("{") || s.startsWith("[") ? "ok" : s);
+  } catch (e) {
+    console.log(where, what, e instanceof RangeError ? "ok" : (e as Error).name);
+  }
+}
+
+// What the walk throws, or `written`.
+function exact(where: string, what: string, f: () => string): void {
+  try {
+    f();
+    console.log(where, what, "written");
+  } catch (e) {
+    console.log(where, what, (e as Error).name);
+  }
+}
+
+function walks(where: string): void {
+  exact(where, "any chain 100", () => JSON.stringify(anyChain(100), keep));
+  for (const n of [1000, 3000, 4090]) {
+    settle(where, `any chain ${n}`, () => JSON.stringify(anyChain(n), keep));
+    settle(where, `class chain ${n}`, () => JSON.stringify(linkChain(n), keep));
+  }
+  exact(where, "any chain 5000", () => JSON.stringify(anyChain(5000), keep));
+  exact(where, "class chain 5000", () => JSON.stringify(linkChain(5000), keep));
+  exact(where, "any chain 100000", () => JSON.stringify(anyChain(100000), keep));
+  exact(where, "class chain 100000", () => JSON.stringify(linkChain(100000), keep));
+  exact(where, "toJSON loop", () => JSON.stringify({ a: new Loop() }, keep));
+  const a: any = { name: "a", b: null as any };
+  const b: any = { name: "b", a: a };
+  a.b = b;
+  exact(where, "two-object cycle", () => JSON.stringify(a, keep));
+  settle(where, "nested 4000 in 4000", () => JSON.stringify(nested(4000, 4000), keep));
+  settle(where, "nested 3000 in 1000, no replacer", () => JSON.stringify(nested(1000, 3000)));
+  settle(where, "reviver 4000 in 4000", () => reviveNested(4000, 4000));
+  exact(where, "after", () => JSON.stringify({ a: 1 }, keep));
+}
+
+async function onWorker(): Promise<number> {
+  walks("worker");
+  return 1;
+}
+
+async function main() {
+  walks("main");
+  await spawn(onWorker(), { worker: workerCount() > 1 ? 1 : 0 });
+}

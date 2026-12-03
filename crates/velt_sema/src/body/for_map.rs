@@ -2,9 +2,11 @@
 //! live, as in JS: entries added by the body are visited, deleted ones are not (#624). So does one
 //! over a `Set` (velt/collections) or its `values()`, `keys()` or `entries()`, whose class declares
 //! the same cursor methods over its map (the set itself as its `values()`: its iterator walks the
-//! same cursor, but allocates). The array those methods return is a snapshot (#3842). The loop
-//! is desugared into a cursor walk over the map's entries (std/prelude/map.velt; "Live
-//! iteration" in std/lang/map/layout.velt):
+//! same cursor, but allocates), and one over a `MapIterator` or `SetIterator` held in a place,
+//! through the iterator's own cursor (the loop moves the iterator, as a protocol loop would). Those methods return iterators that walk the map live too
+//! (`MapIterator`, `SetIterator`); the loop walks the map without one. It is desugared into a
+//! cursor walk over the map's entries (std/prelude/map.velt; "Live iteration" in
+//! std/lang/map/layout.velt):
 //!
 //! ```text
 //! {
@@ -26,7 +28,26 @@
 //! element, a getter or a call (`ms[0]`, `g.m`, `get()!`) is read once into the hidden local
 //! too, so the loop walks the live map JS iterates (#877); the body may change the map, since
 //! nothing borrows it between steps. A source with an optional chain, a spread or a function
-//! expression iterates the array `entries()`, `keys()` or `values()` returns (`loops.rs`).
+//! expression iterates the iterator `entries()`, `keys()` or `values()` returns (`loops.rs`), and
+//! so does a loop over a `Map` or `Set` value while a class in the program overrides the method
+//! the loop would call.
+//!
+//! A loop over a `const` iterator made by such a call on a map that cannot change
+//! (`const it = m.keys(); for (const k of it)`, `m` a `const` variable, `this` or a module
+//! `const`) walks that map directly too, as the call's loop does, but on the iterator's own
+//! cursor, with the iterator's `[MAP_STEP]` minding its `done` (a body's `it.next()` moves the
+//! same cursor; once done it stays done): the iterator's own walk costs two indirect calls a
+//! value.
+//!
+//! ```text
+//! {
+//!   let <cursor@N> = it.[MAP_CURSOR]();                         // the iterator's cursor
+//!   label: while (it.[MAP_STEP](m.[MAP_ADVANCE](<cursor@N>))) {
+//!     kind pattern = m.[MAP_KEY_AT](<cursor@N>);
+//!     { body }
+//!   }
+//! }
+//! ```
 
 use velt_syntax::ast;
 
@@ -44,13 +65,33 @@ impl FnCx<'_, '_> {
         p: ForOfParts<'_>,
         out: &mut Vec<hir::Stmt>,
     ) -> bool {
+        if let Some(held) = self.held_iter(iter, it) {
+            let mut names = CursorLoop::new(p.span, &held.map, iter.span);
+            names.held = held.hold;
+            // Read by nothing but the loop: the loop over the call it was made by.
+            names.step = (!self.f.loop_only_iters.contains(&iter.span)).then_some(iter);
+            self.cursor_loop(&names, &p, held.read, out);
+            return true;
+        }
         let Some((recv, read, fixed)) = self.live_map_source(iter, it, p.body) else {
             return false;
         };
         let mut names = CursorLoop::new(p.span, recv, iter.span);
         names.held = !fixed;
+        self.cursor_loop(&names, &p, read, out);
+        true
+    }
+
+    /// The loop `names` describes, reading each value with `read`.
+    fn cursor_loop(
+        &mut self,
+        names: &CursorLoop<'_>,
+        p: &ForOfParts<'_>,
+        read: &str,
+        out: &mut Vec<hir::Stmt>,
+    ) {
         let block = ast::Stmt {
-            kind: ast::StmtKind::Block(names.desugar(&p, read)),
+            kind: ast::StmtKind::Block(names.desugar(p, read)),
             span: p.span,
         };
         self.stmt(&block, out);
@@ -65,7 +106,6 @@ impl FnCx<'_, '_> {
                 }
             }
         }
-        true
     }
 
     /// The hidden local of a loop over a field (`o.inner.m`) is bound by reference to it
@@ -122,18 +162,39 @@ impl FnCx<'_, '_> {
         it: &hir::Expr,
         body: &ast::Block,
     ) -> Option<(&'e ast::Expr, &'static str, bool)> {
-        if self.is_prelude_map(it.ty) {
+        // A subclass is another type (its own methods run), and while one in the program
+        // overrides the method JS calls (`[Symbol.iterator]`, `keys`, `values`, `entries`), a
+        // `Map` or `Set` value may be one of its instances: the loop calls the method then.
+        if self.is_prelude_map(it.ty) && !self.overridden(it.ty, ast::SYMBOL_ITERATOR) {
             let fixed = self.fixed_source(it, body, false);
             return liftable(iter).then_some((iter, velt_common::std_key!(map_entry_at), fixed));
         }
         // A `Set` itself walks as its `values()` do: the same live walk as its iterator, without
-        // the iterator, its cursor and its results. A subclass is another type (its own
-        // `[Symbol.iterator]` runs), and while one in the program overrides `[Symbol.iterator]`
-        // a `Set` value may be one of its instances: the loop calls the method then.
-        if self.is_std_set(it.ty) && !self.set_iterator_overridden(it.ty) {
+        // the iterator, its cursor and its results.
+        if self.is_std_set(it.ty) && !self.overridden(it.ty, ast::SYMBOL_ITERATOR) {
             let fixed = self.fixed_source(it, body, true);
             return liftable(iter).then_some((iter, velt_common::std_key!(map_key_at), fixed));
         }
+        if let Some(found) = self.live_call_source(iter, it, body) {
+            return Some(found);
+        }
+        // A `Map`'s or a `Set`'s iterator held in a place walks the map through its own cursor,
+        // which the loop moves (std/prelude/map_iterator.velt).
+        let lasting = [ast::SYMBOL_ITERATOR, "next"];
+        if self.is_std_iterator(it.ty) && !lasting.iter().any(|m| self.overridden(it.ty, m)) {
+            let fixed = self.fixed_source(it, body, false);
+            return liftable(iter).then_some((iter, velt_common::std_key!(map_key_at), fixed));
+        }
+        None
+    }
+
+    /// [`Self::live_map_source`] of a `keys()`, `values()` or `entries()` call on a map or a set.
+    fn live_call_source<'e>(
+        &mut self,
+        iter: &'e ast::Expr,
+        it: &hir::Expr,
+        body: &ast::Block,
+    ) -> Option<(&'e ast::Expr, &'static str, bool)> {
         let ast::ExprKind::Call { callee, args, .. } = &iter.kind else {
             return None;
         };
@@ -158,18 +219,21 @@ impl FnCx<'_, '_> {
             ("entries", _) => velt_common::std_key!(map_entry_at),
             _ => return None,
         };
-        let live = args.is_empty() && liftable(object) && (set || self.is_prelude_map(recv.ty));
+        let live = args.is_empty()
+            && liftable(object)
+            && (set || self.is_prelude_map(recv.ty))
+            && !self.overridden(recv.ty, &prop.name);
         let fixed = self.fixed_source(recv, body, false);
         live.then_some((&**object, read, fixed))
     }
 
-    /// Does a class extending the class of `t` declare its own `[Symbol.iterator]`?
-    fn set_iterator_overridden(&self, t: hir::TyId) -> bool {
+    /// Does a class extending the class of `t` declare its own method `name`?
+    pub(super) fn overridden(&self, t: hir::TyId, name: &str) -> bool {
         self.class_subclasses(t).is_some_and(|subs| {
             subs.iter().any(|&s| {
                 self.cx
                     .adt(s)
-                    .and_then(|a| a.methods.get(ast::SYMBOL_ITERATOR))
+                    .and_then(|a| a.methods.get(name))
                     .is_some_and(|m| !m.is_static)
             })
         })
@@ -212,6 +276,9 @@ struct CursorLoop<'e> {
     hold: String,
     /// Whether the loop uses `hold` (otherwise the map expression itself).
     held: bool,
+    /// A held iterator the loop walks on its map (module docs): its cursor is the iterator's,
+    /// and each step goes through the iterator's `[MAP_STEP]`.
+    step: Option<&'e ast::Expr>,
     map: &'e ast::Expr,
     /// The iterated expression: where the value reads point (a diagnostic about them is one
     /// about iterating the map).
@@ -228,6 +295,7 @@ impl<'e> CursorLoop<'e> {
             // velt_vir `FnLower::map_hold` recognizes the hidden map local by this name.
             hold: format!("<map@{}>", span.lo),
             held: true,
+            step: None,
             map,
             iter,
             span,
@@ -237,11 +305,11 @@ impl<'e> CursorLoop<'e> {
 
     /// The block of the module docs; `read` is the cursor method giving each value.
     fn desugar(&self, p: &ForOfParts<'_>, read: &str) -> ast::Block {
-        let cursor = self.var(
-            ast::VarKind::Let,
-            self.ident_pat(&self.cursor),
-            self.on_map(velt_common::std_key!(map_cursor), vec![]),
-        );
+        let start = match self.step {
+            Some(it) => self.call(it.clone(), velt_common::std_key!(map_cursor), vec![]),
+            None => self.on_map(velt_common::std_key!(map_cursor), vec![]),
+        };
+        let cursor = self.var(ast::VarKind::Let, self.ident_pat(&self.cursor), start);
         let value = ast::Expr {
             span: self.iter,
             ..self.on_map(read, vec![self.name()])
@@ -251,8 +319,12 @@ impl<'e> CursorLoop<'e> {
             kind: ast::StmtKind::Block(p.body.clone()),
             span: p.body.span,
         };
+        let mut cond = self.on_map(velt_common::std_key!(map_advance), vec![self.name()]);
+        if let Some(it) = self.step {
+            cond = self.call(it.clone(), velt_common::std_key!(map_step), vec![cond]);
+        }
         let mut lp = self.stmt(ast::StmtKind::While {
-            cond: self.on_map(velt_common::std_key!(map_advance), vec![self.name()]),
+            cond,
             body: self.block(vec![bind, body]),
         });
         if let Some(l) = p.label {
@@ -276,8 +348,13 @@ impl<'e> CursorLoop<'e> {
         } else {
             self.map.clone()
         };
+        self.call(map, method, args)
+    }
+
+    /// `object.method(args)`.
+    fn call(&self, object: ast::Expr, method: &str, args: Vec<ast::Expr>) -> ast::Expr {
         let callee = self.expr(ast::ExprKind::Member {
-            object: Box::new(map),
+            object: Box::new(object),
             prop: self.ident(method),
             optional: false,
         });

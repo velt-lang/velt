@@ -1,0 +1,70 @@
+// check: no leaks
+// requires: unix
+// `await Promise.all(ps)` of an array the program holds keeps the join in the awaiting
+// function's frame (#4098), so a frame cancelled there drops it: a sibling in an inline join
+// panics while the frame waits at the held array's join, after one of its children finished,
+// and in the step after the join settled. Each value is dropped once and nothing leaks. (The
+// drops are the cleanup pads', which exist where panics unwind as Itanium exceptions: Linux
+// and macOS.)
+import { catchPanic, PanicError } from "velt/task";
+class Failed extends Error {}
+class Held {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+  [Symbol.dispose]() {
+    console.log("  freed " + this.name);
+  }
+}
+async function ok(v: string, n: number): Promise<Held> {
+  for (let i = 0; i < n; i++) await yieldNow();
+  return new Held(v);
+}
+async function maybe(v: string, n: number): Promise<Held> throws Failed {
+  for (let i = 0; i < n; i++) await yieldNow();
+  if (n < 0) throw new Failed("x");
+  return new Held(v);
+}
+async function joiner(tag: string, slow: number): Promise<number> {
+  const keep = new Held("keep " + tag);
+  const ps: Promise<Held>[] = [ok(tag + ".a", 0), ok(tag + ".b", slow)];
+  const r = await Promise.all(ps);
+  return r.length + keep.name.length;
+}
+async function rjoiner(tag: string, slow: number): Promise<number> {
+  const keep = new Held("rkeep " + tag);
+  const ps: Promise<Held, Failed>[] = [maybe(tag + ".a", 0), maybe(tag + ".b", slow)];
+  try {
+    const r = await Promise.all(ps);
+    return r.length + keep.name.length;
+  } catch (e) {
+    return -1;
+  }
+}
+async function bad(n: number): Promise<number> {
+  for (let i = 0; i < n; i++) await yieldNow();
+  panic("sibling panicked");
+}
+async function outer(tag: string, slow: number, at: number): Promise<number> {
+  const rs = await Promise.all([joiner(tag, slow), rjoiner(tag, slow), bad(at)]);
+  return rs[0] + rs[1] + rs[2];
+}
+async function attempt(what: string, run: () => Promise<number>): Promise<void> {
+  console.log(what);
+  try {
+    console.log("  result", await catchPanic(run));
+  } catch (e) {
+    console.log("  caught", e instanceof PanicError);
+  }
+  for (let i = 0; i < 12; i++) await yieldNow();
+}
+async function main(): Promise<void> {
+  await attempt("pending", () => outer("p", 6, 2));
+  await attempt("one child done", () => outer("d", 6, 1));
+  await attempt("settled, in its step", () => outer("s", 0, 1));
+  for (let k = 0; k < 6; k++) {
+    await attempt("settled, sibling after " + k, () => outer("k" + k, 0, k));
+  }
+}
+main();

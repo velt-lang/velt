@@ -8,8 +8,10 @@
 
 mod atomic;
 mod tls;
+mod wasm;
 pub(crate) use tls::tls_globals;
 mod cast;
+mod lanes;
 mod ops;
 mod place;
 mod stmt;
@@ -105,6 +107,8 @@ struct Emitter<'a> {
     half_native: crate::half::HalfNative,
     /// The CPU features the code may use without checking (`Target::cpu_features`, `--cpu`).
     cpu_features: u32,
+    /// The largest chunk of a lane slot in bytes (`Target::vector_bytes`).
+    vector_bytes: u32,
     /// The program's array header aggregate (tbaa.rs).
     array: Option<vir::AggId>,
     /// The aggregate string bytes are read through (tbaa.rs).
@@ -113,12 +117,18 @@ struct Emitter<'a> {
     objects: Vec<bool>,
     /// Per local: it only ever points into an array's data buffer (`tbaa::element_pointers`).
     element_pointers: Vec<bool>,
+    /// Per local: it only ever points at a count word whose frozen mark is read
+    /// (`tbaa::frozen_mark_reads`).
+    frozen_mark_reads: Vec<bool>,
     /// The program uses SIMD (it declares a `velt_simd_*` extern): on WebAssembly every
     /// function then asks for the SIMD instructions, the ones without vectors too, because a
     /// vector is passed differently with and without them.
     uses_simd: bool,
     /// The blocks whose call stays a call (`noinline`: `inlining::Caps`; ascending).
     kept_calls: &'a [usize],
+    /// The blocks whose call is inlined as a call-site hint (`alwaysinline`: `inlining::Caps`;
+    /// ascending).
+    hinted_calls: &'a [usize],
     /// The block being translated.
     block: usize,
     /// How a function C calls stops an unwind (stop_unwind.rs); `None` for the others.
@@ -130,11 +140,14 @@ struct Emitter<'a> {
     unwinds: bool,
     /// The pad blocks invoked so far (each gets a landing block `%lpN`), ascending.
     pads: std::collections::BTreeSet<u32>,
+    /// The float locals that live in a lane of a vector slot (`lanes`).
+    slots: lanes::Slots,
 }
 
-/// Translate `function` into a complete `define ... { ... }` text.
+/// Translate `function` into a complete `define ... { ... }` text, appended to `out`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_function(
+    out: &mut String,
     (program, static_names): (&vir::Program, &StaticNames),
     (function, index): (&vir::Function, usize),
     how: Definition,
@@ -143,7 +156,7 @@ pub(crate) fn emit_function(
     debug: Option<&mut DebugInfo>,
     target: &Target,
     program_features: Option<&str>,
-) -> CodegenResult<String> {
+) -> CodegenResult<()> {
     check_shape(function)?;
     // Start-up code (`vir::Function::baseline`) is emitted for the baseline CPU throughout: its
     // attributes, and every choice of instructions the emitter makes from the CPU.
@@ -182,15 +195,18 @@ pub(crate) fn emit_function(
         simd_caps: target.simd_caps(),
         half_native: target.half_native(),
         cpu_features: target.cpu_features,
+        vector_bytes: target.vector_bytes(),
         array,
         text: crate::tbaa::text_agg(program),
         objects: crate::tbaa::object_aggs(program),
         element_pointers: crate::tbaa::element_pointers(program, function, array),
+        frozen_mark_reads: crate::tbaa::frozen_mark_reads(function),
         uses_simd: program
             .externs
             .iter()
             .any(|e| e.symbol.starts_with("velt_simd_")),
         kept_calls: caps.kept(index),
+        hinted_calls: caps.hinted(index),
         block: 0,
         pad: stop_unwind::Pad::of(function, target),
         invokes_made: 0,
@@ -200,16 +216,39 @@ pub(crate) fn emit_function(
             == velt_vir::eh::Catching::Itanium
             && !function.stops_unwind,
         pads: Default::default(),
+        slots: Default::default(),
     };
+    let lanes = match target.lanes {
+        true => lanes::analyze(program, function, target.vector_dots()),
+        false => lanes::none(function),
+    };
+    emitter.slots = lanes.slots;
     emitter.set_location(function.first_loc());
-    emitter.entry_block()?;
+    emitter.entry_block(&lanes.poison)?;
     for (bi, block) in function.blocks.iter().enumerate() {
         emitter.label(&format!("bb{bi}"));
-        for (si, s) in block.stmts.iter().enumerate() {
+        let mut runs = lanes.runs[bi].iter().peekable();
+        let mut si = 0;
+        while si < block.stmts.len() {
+            // The runs that start here (several for a strided group), in order.
+            let mut covered = 0;
+            while let Some(run) = runs.next_if(|r| r.start == si) {
+                covered = covered.max(run.len);
+                emitter.set_location(function.loc(bi, si + covered - 1));
+                emitter
+                    .lane_run(run)
+                    .map_err(|e| format!("bb{bi} stmts {si}..{} ({run:?}): {e}", si + covered))?;
+            }
+            if covered > 0 {
+                si += covered;
+                continue;
+            }
+            let s = &block.stmts[si];
             emitter.set_location(function.loc(bi, si));
             emitter
                 .stmt(s)
                 .map_err(|e| format!("bb{bi} stmt {si} ({s:?}): {e}"))?;
+            si += 1;
         }
         emitter.set_location(function.term_loc(bi));
         emitter.block = bi;
@@ -235,8 +274,9 @@ pub(crate) fn emit_function(
         true => STOP_UNWIND_ATTRS,
         false => FN_ATTRS,
     };
-    Ok(format!(
-        "{} {}({}) {attrs}{}{}{features}{personality}{define_dbg} {{\n{}}}\n",
+    let _ = writeln!(
+        out,
+        "{} {}({}) {attrs}{}{}{features}{personality}{define_dbg} {{",
         define_prefix(function, how)?,
         global_name(&function.symbol),
         definition_params(function)?,
@@ -246,8 +286,10 @@ pub(crate) fn emit_function(
             caps.too_large(index),
             !function.stops_unwind && crate::inlining::small_with_pads(function)
         ),
-        emitter.body
-    ))
+    );
+    out.push_str(&emitter.body);
+    out.push_str("}\n");
+    Ok(())
 }
 
 /// The target features `function` gets for the CPU-extension operations of the program (#1330):
@@ -307,15 +349,17 @@ fn check_shape(function: &vir::Function) -> CodegenResult<()> {
 impl Emitter<'_> {
     /// A separate entry block holds the allocas and spills the params: VIR block 0 may be a
     /// loop header, and LLVM's entry block cannot have predecessors.
-    fn entry_block(&mut self) -> CodegenResult<()> {
+    fn entry_block(&mut self, poison: &[lanes::Run]) -> CodegenResult<()> {
         self.label("entry");
         let function = self.function;
+        self.slot_allocas();
         for (i, local) in function.locals.iter().enumerate() {
             match local.ty {
                 Ty::Unit => {}
+                _ if self.slots.of.get(i).copied().flatten().is_some() => {}
                 Ty::Agg(_) => {
                     let (size, align) = size_align(self.program, local.ty)?;
-                    self.line(format!(
+                    self.line(format_args!(
                         "%l{i} = alloca [{} x i8], align {align}",
                         size.max(1)
                     ));
@@ -323,21 +367,27 @@ impl Emitter<'_> {
                 scalar => {
                     let (_, align) = size_align(self.program, scalar)?;
                     let t = self.memory_type(scalar);
-                    self.line(format!("%l{i} = alloca {t}, align {align}"));
+                    self.line(format_args!("%l{i} = alloca {t}, align {align}"));
                 }
             }
         }
+        self.poison_stores(poison)?;
         for (i, &ty) in function.params.iter().enumerate() {
+            if self.slots.of.get(i).copied().flatten().is_some() {
+                let lane = self.place(&vir::Place::local(vir::Local(i as u32)))?;
+                self.write(lane, Val::Scalar(format!("%p{i}")))?;
+                continue;
+            }
             let (_, align) = size_align(self.program, ty)?;
             let v = self.widen_for_store(&format!("%p{i}"), ty);
             let t = self.memory_type(ty);
-            self.line(format!("store {t} {v}, ptr %l{i}, align {align}"));
+            self.line(format_args!("store {t} {v}, ptr %l{i}, align {align}"));
         }
         if self.unwinds && has_unwind_edges(function) {
             // Where a landing block keeps the exception for `velt_eh_resume`.
-            self.line("%velt.exn = alloca ptr, align 8".into());
+            self.line("%velt.exn = alloca ptr, align 8");
         }
-        self.line("br label %bb0".into());
+        self.line("br label %bb0");
         Ok(())
     }
 
@@ -351,10 +401,10 @@ impl Emitter<'_> {
         self.set_location(None);
         for pad in std::mem::take(&mut self.pads) {
             self.label(&format!("lp{pad}"));
-            let lp = self.inst("landingpad { ptr, i32 } cleanup".into());
-            let e = self.inst(format!("extractvalue {{ ptr, i32 }} {lp}, 0"));
-            self.line(format!("store ptr {e}, ptr %velt.exn, align 8"));
-            self.line(format!("br label %bb{pad}"));
+            let lp = self.inst("landingpad { ptr, i32 } cleanup");
+            let e = self.inst(format_args!("extractvalue {{ ptr, i32 }} {lp}, 0"));
+            self.line(format_args!("store ptr {e}, ptr %velt.exn, align 8"));
+            self.line(format_args!("br label %bb{pad}"));
         }
         " personality ptr @velt_eh_personality"
     }
@@ -371,7 +421,7 @@ impl Emitter<'_> {
     /// Convert a register value of type `ty` to its [`Self::memory_type`] for a store.
     fn widen_for_store(&mut self, v: &str, ty: Ty) -> String {
         if self.wide_pointer_slots && ty == Ty::Ptr {
-            self.inst(format!("ptrtoint ptr {v} to i64"))
+            self.inst(format_args!("ptrtoint ptr {v} to i64"))
         } else {
             v.to_string()
         }
@@ -380,7 +430,7 @@ impl Emitter<'_> {
     /// Convert a loaded value of [`Self::memory_type`] back to a register value of type `ty`.
     fn narrow_after_load(&mut self, v: String, ty: Ty) -> String {
         if self.wide_pointer_slots && ty == Ty::Ptr {
-            self.inst(format!("inttoptr i64 {v} to ptr"))
+            self.inst(format_args!("inttoptr i64 {v} to ptr"))
         } else {
             v
         }
@@ -398,26 +448,60 @@ impl Emitter<'_> {
         let _ = writeln!(self.body, "{name}:");
     }
 
-    /// Emit one instruction without a result.
-    fn line(&mut self, text: String) {
-        let _ = writeln!(self.body, "  {text}{}", self.dbg_suffix);
+    /// Emit one instruction without a result. `text` is written straight into the body (pass
+    /// `format_args!`, not a `format!`ed string).
+    fn line(&mut self, text: impl std::fmt::Display) {
+        self.body.push_str("  ");
+        let _ = write!(self.body, "{text}");
+        self.end_line();
     }
 
     /// Emit `%tN = <text>` and return `%tN`.
-    fn inst(&mut self, text: String) -> String {
-        let name = format!("%t{}", self.next_temp);
+    fn inst(&mut self, text: impl std::fmt::Display) -> String {
+        let name = numbered("%t", self.next_temp as u64);
         self.next_temp += 1;
-        let _ = writeln!(self.body, "  {name} = {text}{}", self.dbg_suffix);
+        self.body.push_str("  ");
+        self.body.push_str(&name);
+        self.body.push_str(" = ");
+        let _ = write!(self.body, "{text}");
+        self.end_line();
         name
+    }
+
+    /// The current location and the end of an instruction's line.
+    fn end_line(&mut self) {
+        self.body.push_str(&self.dbg_suffix);
+        self.body.push('\n');
     }
 
     fn block(&self, id: vir::BlockId) -> CodegenResult<String> {
         if (id.0 as usize) < self.function.blocks.len() {
-            Ok(format!("%bb{}", id.0))
+            Ok(numbered("%bb", u64::from(id.0)))
         } else {
             bail!("unknown block bb{}", id.0)
         }
     }
+}
+
+/// `prefix` followed by `n` in decimal (`%t12`), without the formatting machinery: every
+/// instruction and place names one.
+fn numbered(prefix: &str, n: u64) -> String {
+    let mut digits = [0u8; 20];
+    let mut at = digits.len();
+    let mut n = n;
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    let mut s = String::with_capacity(prefix.len() + digits.len() - at);
+    s.push_str(prefix);
+    // ASCII digits.
+    s.extend(digits[at..].iter().map(|&d| d as char));
+    s
 }
 
 /// Whether any call of `function` has an unwind edge (vir.rs invariant 14).
@@ -471,5 +555,17 @@ fn inline_attrs(function: &vir::Function, too_large: bool, small_with_pads: bool
         vir::Inline::Default => "",
         vir::Inline::Always => " alwaysinline",
         vir::Inline::Never => " noinline",
+    }
+}
+
+#[cfg(test)]
+mod numbered_tests {
+    #[test]
+    fn numbers_are_written_in_decimal() {
+        assert_eq!(super::numbered("%t", 0), "%t0");
+        assert_eq!(super::numbered("%l", 9), "%l9");
+        assert_eq!(super::numbered("%bb", 10), "%bb10");
+        assert_eq!(super::numbered("%t", 4096), "%t4096");
+        assert_eq!(super::numbered("", u64::MAX), u64::MAX.to_string());
     }
 }

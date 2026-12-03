@@ -5,7 +5,13 @@
 // and converts the other arguments itself (velt_sema `console_format.rs`).
 
 import { anyString } from "velt/lang/hooks/any_text";
-import { anyReflectInfo, hookCall, inspectNested, strByteAt } from "velt/lang/intrinsics";
+import {
+  anyReflectInfo,
+  hookCall,
+  inspectNested,
+  strByteAt,
+  strByteLen,
+} from "velt/lang/intrinsics";
 
 declare function velt_rt_strbuf_new(cap: u64, out: string);
 declare function velt_rt_strbuf_finish(buf: string, out: string);
@@ -76,10 +82,36 @@ function consoleNumber(v: any): number {
  * without one of its own has `Error`'s).
  */
 function ownToString(v: any): boolean {
-  const info = anyReflectInfo(v).split("|");
-  const kind = info[0];
-  if (kind == "object") {
+  // `kind|repr|name|hooks|own`, read where it is (no split: `%s` of an object asks per value).
+  const info = anyReflectInfo(v);
+  const kind = fieldEnd(info, 0);
+  if (kind == 6 && info.startsWith("object")) {
     return Object.keys(v).includes("toString") && typeof v.toString === "function";
   }
-  return (kind == "class" || kind == "struct") && info.length > 4 && info[4] == "own";
+  if (!((kind == 5 && info.startsWith("class")) || (kind == 6 && info.startsWith("struct")))) {
+    return false;
+  }
+  // Field 4 is `own`: the text after the fourth `|`, up to the next or the end.
+  const n = strByteLen(info) as u64;
+  let at = kind;
+  for (let f = 1; f < 4 && at < n; f++) {
+    at = fieldEnd(info, at + 1);
+  }
+  if (at >= n || fieldEnd(info, at + 1) != at + 4) {
+    return false;
+  }
+  // `o`, `w`, `n`.
+  return strByteAt(info, at + 1) == 111 &&
+    strByteAt(info, at + 2) == 119 &&
+    strByteAt(info, at + 3) == 110;
+}
+
+/** The byte where the field of `info` starting at byte `from` ends: its `|`, or the end. */
+function fieldEnd(info: string, from: u64): u64 {
+  const n = strByteLen(info) as u64;
+  let i = from;
+  while (i < n && strByteAt(info, i) != 124) {
+    i += 1;
+  }
+  return i;
 }

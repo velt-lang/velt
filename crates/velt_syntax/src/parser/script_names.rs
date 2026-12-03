@@ -449,9 +449,9 @@ impl Names {
                 args.iter().for_each(|e| self.expr(e));
             }
             ExprKind::New { class, args } => {
-                // `new C()` reads `C`.
+                // `new C()` reads `C`, and `new x.constructor()` reads `x`.
                 if let TypeExprKind::Named { path, .. } = &class.kind {
-                    if let [head] = path.as_slice() {
+                    if let Some(head) = path.first() {
                         self.use_name(&head.name, head.span);
                     }
                 }

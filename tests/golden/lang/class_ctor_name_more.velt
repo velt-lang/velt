@@ -1,0 +1,45 @@
+// `x.constructor.name` of more receivers (#4129), as in Node: a union of classes and an
+// interface's value by the class held, an array (`Array`), a class no class extends by a constant;
+// a receiver that is no path (`side()`, nested calls) checked once, its side effects run once;
+// an object type's own `constructor` field read as a field.
+interface Named {
+  label(): string;
+}
+class A implements Named {
+  label(): string {
+    return "a";
+  }
+}
+class B implements Named {
+  label(): string {
+    return "b";
+  }
+}
+class Leaf {}
+class Base {}
+class Mid extends Base {}
+const v: A | B = Math.random() < 2 ? new B() : new A();
+const i: Named = new A();
+const xs: number[] = [1, 2];
+const ss = ["a"];
+const items: Named[] = [new B(), new A()];
+console.log(v.constructor.name, i.constructor.name, xs.constructor.name, ss.constructor.name);
+console.log(items[0].constructor.name, [1, 2].constructor.name, new Leaf().constructor.name);
+const b: Base = new Mid();
+console.log(b.constructor.name, new Base().constructor.name, new Map<string, number>().constructor.name);
+for (const it of items) {
+  console.log(it.constructor.name, it.label());
+}
+
+let calls = 0;
+function side(): Base {
+  calls++;
+  return new Mid();
+}
+function id(x: Base, s: string): Base {
+  return s.length > 0 ? x : new Base();
+}
+console.log(side().constructor.name, calls);
+console.log(id(new Mid(), id(new Base(), id(new Mid(), "x").constructor.name).constructor.name).constructor.name);
+const plain = { constructor: { name: "own" } };
+console.log(plain.constructor.name);

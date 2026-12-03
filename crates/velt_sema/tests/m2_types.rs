@@ -366,11 +366,9 @@ fn generic_functions_infer_and_check_bounds() {
     assert!(r.contains("the type `f64` does not implement `N`"), "{r}");
     let r = err_src("function f<T>(x: T): i64 { return x.n(); } function main() {}");
     assert!(r.contains("no method named `n` found for type `T`"), "{r}");
-    let r = err_src("function mk<T>(): T[] { return []; } function main() { const x = mk(); }");
-    assert!(
-        r.contains("cannot infer type parameter `T` of function `mk`"),
-        "{r}"
-    );
+    // A type parameter only the result names is `unknown` without an expected type, as
+    // TypeScript infers it (#4013).
+    ok_src("function mk<T>(): T[] { return []; } function main() { const x = mk(); console.log(x.length); }");
     ok_src("function mk<T>(): T[] { return []; } function main() { const x: i64[] = mk(); console.log(x.length); }");
 }
 

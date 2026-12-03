@@ -1,0 +1,137 @@
+// velt/lang/map (internal): tests of the key hash `Map` scrambles (`hash`, the compiler's glue in
+// velt_vir lower/glue/hash_words.rs), run by `velt test std/`. Integers hash as themselves, a
+// float holding an integer as that integer and other floats as their bits (every NaN as one
+// integer), an object as its address over 8; and integers in a row (ids, counters,
+// integer-valued `number`s) spread over the home slots so that linear probing displaces them
+// little, which a multiplication in front of `Map`'s Fibonacci hashing undid at some sizes.
+import { describe, expect, it } from "velt/test";
+import { hash } from "velt/lang/intrinsics";
+import { FIB } from "velt/lang/map/layout";
+
+class Item {
+  id: i64 = 0;
+}
+
+/**
+ * The mean distance from its home slot of each of the hashes `hs` (scrambled as `Map` does),
+ * placed by linear probing into the `Map` index for that many keys: the smallest power of two
+ * holding them at 3/4. The total is the same in every insertion order, Robin Hood's included;
+ * each key here takes the first free slot at or after its home, wrapping past the last slot.
+ */
+function meanDisplacement(hs: u64[]): f64 {
+  let slots: usize = 8;
+  while (hs.length * 4 > slots * 3) {
+    slots *= 2;
+  }
+  let shift: u64 = 64;
+  for (let s = slots; s > 1; s = s >> 1) {
+    shift--;
+  }
+  const taken: bool[] = new Array<bool>(slots).fill(false);
+  let total: usize = 0;
+  for (const h of hs) {
+    let s = ((h * FIB) >> shift) as usize;
+    while (taken[s]) {
+      s = (s + 1) & (slots - 1);
+      total++;
+    }
+    taken[s] = true;
+  }
+  return (total as f64) / (hs.length as f64);
+}
+
+describe("hash", () => {
+  it("is an integer itself", () => {
+    expect(hash(5 as i64)).toBe(5);
+    expect(hash(0 as u8)).toBe(0);
+    expect(hash(-1 as i32)).toBe(0xffffffffffffffff);
+    expect(hash(true)).toBe(1);
+  });
+
+  it("is the integer a float holds, -0 as 0", () => {
+    expect(hash(3.0)).toBe(3);
+    expect(hash(-2.0)).toBe(hash(-2 as i64));
+    expect(hash(-0.0)).toBe(0);
+    expect(hash(0.0)).toBe(0);
+    expect(hash(7 as f32)).toBe(7);
+  });
+
+  it("is the integer an `any` holds, as a number of any width or a bool", () => {
+    const xs: any[] = [3, 3 as u8, 3.0, true];
+    expect(hash(xs[0])).toBe(3);
+    expect(hash(xs[1])).toBe(3);
+    expect(hash(xs[2])).toBe(3);
+    expect(hash(xs[3])).toBe(1);
+  });
+
+  it("is one integer for every NaN, and a fraction's or a huge float's bits", () => {
+    // The integer a NaN truncates to is the target's: 0, or the smallest i64 on x86-64.
+    const nan = hash(NaN);
+    expect(nan == 0 || nan == 0x8000000000000000).toBe(true);
+    expect(hash(0.0 / 0.0)).toBe(nan);
+    expect(hash(-NaN)).toBe(nan);
+    expect(hash(2.5)).toBe(0x4004000000000000);
+    expect(hash(-0.25)).toBe(0xbfd0000000000000);
+    // Past i64's range the truncation gives back another value: such floats are told apart by
+    // their bits.
+    expect(hash(1e19)).toBe(0x43e158e460913d00);
+    expect(hash(9223372036854775807.0) == hash(1e19)).toBe(false);
+  });
+
+  it("is an object's identity", () => {
+    const a = new Item();
+    const b = new Item();
+    expect(hash(a) == hash(a)).toBe(true);
+    expect(hash(a) == hash(b)).toBe(false);
+  });
+
+  it("spreads integers in a row", () => {
+    for (const n of [256 as usize, 1000, 30000]) {
+      const hs: u64[] = [];
+      for (let i: usize = 0; i < n; i++) {
+        hs.push(hash(i as i64));
+      }
+      expect(meanDisplacement(hs) < 0.01).toBe(true);
+    }
+  });
+
+  it("spreads integer-valued numbers in a row", () => {
+    for (const n of [256 as usize, 1000, 30000]) {
+      const hs: u64[] = [];
+      for (let i: usize = 0; i < n; i++) {
+        hs.push(hash(i as f64));
+      }
+      expect(meanDisplacement(hs) < 0.01).toBe(true);
+    }
+  });
+
+  it("spreads fractions in a row and past i64's range", () => {
+    for (const n of [256 as usize, 1000, 30000]) {
+      const [quarters, thirds, huge]: u64[][] = [[], [], []];
+      for (let i: usize = 0; i < n; i++) {
+        const x = i as f64;
+        quarters.push(hash(x * 0.25 + 0.125));
+        thirds.push(hash((x * 3.0 + 1.0) / 3.0));
+        huge.push(hash(1e19 + x * 1e5));
+      }
+      expect(meanDisplacement(quarters) < 1.0).toBe(true);
+      expect(meanDisplacement(thirds) < 1.0).toBe(true);
+      expect(meanDisplacement(huge) < 1.0).toBe(true);
+    }
+  });
+
+  // How evenly objects spread depends on where the allocator puts them (it may hand them out in
+  // either direction), so this checks the hash itself: an address over 8, so objects allocated
+  // one after another hash near each other, a progression `Map`'s Fibonacci hashing spreads.
+  it("is near for objects allocated one after another", () => {
+    const items: Item[] = [];
+    for (let i = 0; i < 100; i++) {
+      items.push(new Item());
+    }
+    for (let i: usize = 1; i < items.length; i++) {
+      const [a, b] = [hash(items[i - 1]), hash(items[i])];
+      const apart = a > b ? a - b : b - a;
+      expect(apart > 0 && apart < 0x100000000).toBe(true);
+    }
+  });
+});

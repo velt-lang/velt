@@ -15,7 +15,8 @@ pub const DELETED: &[&str] = &[
     // (std/lang/hooks/cpu.velt, std/lang/cpu).
     "velt_rt_check_cpu",
     // #2196: byte arrays made and copied (std/lang/bytes/raw.velt), which only std called;
-    // `velt_rt_bytes_zeroed` stays for `Buffer.alloc` of 1 MiB or more.
+    // `Buffer.alloc` is the `arrayZeroed` intrinsic (track K S1).
+    "velt_rt_bytes_zeroed",
     "velt_rt_bytes_uninit",
     "velt_rt_bytes_set",
     "velt_rt_bytes_copy",
@@ -24,12 +25,22 @@ pub const DELETED: &[&str] = &[
     // #2196: a byte range as a string (the `bytes_range_text` hook, std/lang/bytes/range_text.velt).
     "velt_rt_bytes_range_to_str",
     "velt_rt_bytes_range_to_str_lossy",
+    // #2196: a string's UTF-8 bytes (std/lang/bytes/encodings.velt) and bytes as a string, strictly
+    // (std/lang/bytes/utf8_text.velt), which only std called.
+    "velt_rt_bytes_from_str",
+    "velt_rt_bytes_to_str",
     // #2196: a string's well-formedness (std/lang/string/well_formed.velt), which only std called.
     "velt_rt_str_is_well_formed",
     // #2196: a string's `==` and its hash as a key (the `str_equals` and `str_hash` hooks,
     // std/lang/hooks/str_key.velt).
     "velt_rt_str_eq",
     "velt_rt_str_hash",
+    // #2196: `Number(s)` of a string held as `any` (the `str_to_number` hook,
+    // std/lang/hooks/string_number.velt), and deep equality's cycle guard (the `deep_eq_enter` and
+    // `deep_eq_leave` hooks, std/lang/hooks/deep_eq.velt).
+    "velt_rt_str_to_number",
+    "velt_rt_deep_eq_enter",
+    "velt_rt_deep_eq_leave",
     // #2196: standard input (std/process/stdin_buffer.velt over `#stdin-sys`), which only std
     // called.
     "velt_rt_stdin_read_line_sync",
@@ -192,4 +203,33 @@ pub const DELETED: &[&str] = &[
     "velt_rt_strbuf_inspect_begin",
     "velt_rt_strbuf_inspect_atom",
     "velt_rt_strbuf_len",
+    // #2196: the command-line arguments and Node's `process.argv`, std's
+    // (std/process/args_read.velt, each OS's reader in `#args-sys`), with the runtime's capture of
+    // `main`'s `argv`.
+    "velt_rt_process_args",
+    "velt_rt_process_node_argv",
+    // #2196: `toUpperCase` and `toLowerCase` of text that is not ASCII
+    // (std/lang/string/case_wide.velt over generated tables).
+    "velt_rt_str_to_upper",
+    "velt_rt_str_to_lower",
+    // #2196 track K S5a: the string of one UTF-16 code unit, always inline
+    // (std/lang/string/unit_string.velt), which only std called.
+    "velt_rt_str_from_char_code",
+    // #2196: a WebAssembly build's environment variables and working directory, std's
+    // (std/process/env_wasi.velt and cwd_wasi.velt over wasi-libc, env_js.velt over the JS host's
+    // `velt:env` and cwd_js.velt), and `process.memoryUsage()`'s figures, the linear memory's
+    // size through WebAssembly's `memory.size` (std/process/memory_wasm.velt, velt_vir `wasm`).
+    "velt_rt_env_get",
+    "velt_rt_env_set",
+    "velt_rt_env_remove",
+    "velt_rt_env_all",
+    "velt_rt_process_cwd",
+    "velt_rt_process_chdir",
+    "velt_rt_memory_rss",
+    "velt_rt_memory_heap",
+    // #2196: a `Mutex`'s waiting (std/lang/hooks/mutex_slow.velt), and the lock word's
+    // initialization, which lowering does.
+    "velt_rt_mutex_init",
+    "velt_rt_mutex_lock_slow",
+    "velt_rt_mutex_unlock_slow",
 ];

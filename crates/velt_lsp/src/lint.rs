@@ -221,6 +221,7 @@ pub fn fixes(analysis: &Analysis, lo: u32, hi: u32) -> Vec<Fix> {
                 // Matched to the client's diagnostic by range and message.
                 diagnostic: Some(Diagnostic::error(d.message.clone(), d.labels[0].span)),
                 preferred: fix.applicability == Applicability::Safe,
+                manual: fix.applicability == Applicability::Manual,
             })
         })
         .collect()

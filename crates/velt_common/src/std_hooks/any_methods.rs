@@ -175,6 +175,9 @@ macro_rules! with_any_method_hooks {
             any_str_concat => lang_hooks_any_methods, "anyStr_concat", sig((move string, &[any]) -> any), lowered, method(Str);
             // locale_compare.velt, loaded with the method `localeCompare` itself.
             any_str_locale_compare => lang_hooks_locale_compare, "anyStr_localeCompare", sig((&string, &[any]) -> any), lowered, method(Str);
+            // locale_case.velt, loaded with the methods `toLocaleUpperCase` / `toLocaleLowerCase`.
+            any_str_to_locale_upper_case => lang_hooks_locale_case, "anyStr_toLocaleUpperCase", sig((&string, &[any]) -> any), lowered, method(Str);
+            any_str_to_locale_lower_case => lang_hooks_locale_case, "anyStr_toLocaleLowerCase", sig((&string, &[any]) -> any), lowered, method(Str);
             // A number's, a boolean's and a promise's.
             any_num_to_fixed => lang_hooks_any_methods, "anyNum_toFixed", sig((f64, &[any]) -> any), lowered, method(Num);
             any_num_to_string => lang_hooks_any_methods, "anyNum_toString", sig((f64, &[any]) -> any), lowered, method(Num);

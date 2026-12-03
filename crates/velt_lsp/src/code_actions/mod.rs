@@ -35,6 +35,8 @@ pub struct Fix {
     pub diagnostic: Option<Diagnostic>,
     /// Whether this is the obvious fix (editors apply it on "auto fix").
     pub preferred: bool,
+    /// One to apply only by hand, alone (`Applicability::Manual`): never part of a fix-all.
+    pub manual: bool,
 }
 
 /// Quick fixes for the document's byte range `lo..hi`.
@@ -54,6 +56,7 @@ pub fn fixes(analysis: &Analysis, lo: u32, hi: u32) -> Vec<Fix> {
             edits,
             diagnostic: Some(d.clone()),
             preferred: true,
+            manual: false,
         }));
     }
     out.extend(promise::fixes(analysis, lo, hi));
@@ -63,9 +66,13 @@ pub fn fixes(analysis: &Analysis, lo: u32, hi: u32) -> Vec<Fix> {
 }
 
 /// For each kind of fix among `shown` (by title) that applies more than once in the document:
-/// one fix applying all of them.
+/// one fix applying all of them. A manual fix is applied only alone.
 pub fn fix_all_like(analysis: &Analysis, shown: &[Fix]) -> Vec<Fix> {
-    let everywhere = fixes(analysis, 0, analysis.text().len() as u32);
+    all_like(&fixes(analysis, 0, analysis.text().len() as u32), shown)
+}
+
+/// [`fix_all_like`] of the document's fixes `everywhere`.
+fn all_like(everywhere: &[Fix], shown: &[Fix]) -> Vec<Fix> {
     let mut seen = std::collections::HashSet::new();
     let titles = shown
         .iter()
@@ -73,12 +80,15 @@ pub fn fix_all_like(analysis: &Analysis, shown: &[Fix]) -> Vec<Fix> {
         .filter(|t| seen.insert(*t));
     titles
         .filter_map(|title| {
-            let same: Vec<&Fix> = everywhere.iter().filter(|f| f.title == title).collect();
+            let same: Vec<&Fix> = (everywhere.iter())
+                .filter(|f| f.title == title && !f.manual)
+                .collect();
             (same.len() > 1).then(|| Fix {
                 title: format!("Fix all in file: {title}"),
                 edits: merged(&same),
                 diagnostic: None,
                 preferred: false,
+                manual: false,
             })
         })
         .collect()
@@ -93,6 +103,7 @@ pub fn fix_all_preferred(analysis: &Analysis) -> Option<Fix> {
         edits: merged(&preferred),
         diagnostic: None,
         preferred: false,
+        manual: false,
     })
 }
 
@@ -116,7 +127,7 @@ fn merged(fixes: &[&Fix]) -> Vec<(Span, String)> {
 mod tests {
     use velt_common::{FileId, Span};
 
-    use super::{merged, Fix};
+    use super::{all_like, merged, Fix};
 
     fn fix(edits: &[(u32, u32, &str)]) -> Fix {
         Fix {
@@ -127,6 +138,7 @@ mod tests {
                 .collect(),
             diagnostic: None,
             preferred: true,
+            manual: false,
         }
     }
 
@@ -163,5 +175,20 @@ mod tests {
         // A fix whose second edit overlaps is left out with all its edits.
         let g = fix(&[(30, 31, "p"), (11, 12, "q")]);
         assert_eq!(spans(&merged(&[&a, &g])), [(10, 15)]);
+    }
+
+    /// "Fix all in file" never takes a fix to apply by hand (`Applicability::Manual`): two
+    /// manual fixes of one title give none, and beside two others only theirs are merged.
+    #[test]
+    fn fix_all_leaves_out_manual_fixes() {
+        let manual = |lo: u32| Fix {
+            manual: true,
+            ..fix(&[(lo, lo, "weak ")])
+        };
+        assert!(all_like(&[manual(10), manual(20)], &[manual(10)]).is_empty());
+        let (a, b) = (fix(&[(30, 30, "x")]), fix(&[(40, 40, "y")]));
+        let all = all_like(&[manual(10), a, manual(20), b], &[manual(10)]);
+        assert_eq!(all.len(), 1);
+        assert_eq!(spans(&all[0].edits), [(30, 30), (40, 40)]);
     }
 }

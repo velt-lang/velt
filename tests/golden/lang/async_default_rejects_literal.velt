@@ -1,0 +1,24 @@
+// An async override with a literal default whose body throws, reached through the base:
+// its promise rejects, as in Node (#4084).
+class A {
+  async m(x: number = 1): Promise<number> {
+    return x;
+  }
+}
+class T extends A {
+  override async m(x: number = 2): Promise<number> {
+    if (x > 100) {
+      throw new Error("big");
+    }
+    return x * 100;
+  }
+}
+async function main(): Promise<void> {
+  const t: A = new T();
+  try {
+    console.log(await t.m(200));
+  } catch (e) {
+    console.log("rejected", (e as Error).message);
+  }
+}
+main();

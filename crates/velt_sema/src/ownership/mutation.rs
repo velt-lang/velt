@@ -44,11 +44,11 @@ pub(super) fn apply(
     for p in &f.params {
         let l = p.local;
         let local = &mut f.body.locals[l.0 as usize];
-        // What a closure nested in this one changes counts too, for `modified_params`.
-        let written = ev.mutated.contains(&l)
-            || ev.weak.contains(&l)
-            || ev.reassigned.contains_key(&l)
-            || cx.frozen_reads && ev.modified.contains(&l);
+        // Not `ev.modified`, changes through a part or a method's result: what reads `mutable`
+        // (a `read` callback's check, the code a parameter gets) sees the parameter's own
+        // writes (`FnInfo::modified_params` and `modified_captures` hold the others).
+        let written =
+            ev.mutated.contains(&l) || ev.weak.contains(&l) || ev.reassigned.contains_key(&l);
         // A change for the fixpoint: callers passing this closure / function read `mutable`
         // (`super::patch`, callback rule), and so does an enclosing body's evidence.
         if written && !local.mutable {
@@ -57,7 +57,7 @@ pub(super) fn apply(
         }
     }
     changed |= captures(cx, d, f, ev);
-    if cx.frozen_reads {
+    {
         let bits = (f.captures.iter().enumerate().take(64))
             .filter(|(_, c)| ev.modified.contains(&c.inner) || ev.mutated.contains(&c.inner))
             .fold(0u64, |b, (i, _)| b | 1 << i);
@@ -75,8 +75,6 @@ pub(super) fn apply(
         info.is_async || info.is_generator,
     );
     let has_this = info.this.is_some();
-    // `modified_params` only matters to a program that reads a `shared` (`evidence`).
-    let frozen = cx.frozen_reads;
     let this_modified = has_this && ev.modified.contains(&f.params[0].local);
     if this_modified && cx.fn_info(d).modified_params & 1 == 0 {
         cx.fn_info_mut(d).modified_params |= 1;
@@ -84,7 +82,7 @@ pub(super) fn apply(
     }
     if has_this && ev.mutated.contains(&f.params[0].local) {
         let info = cx.fn_info_mut(d);
-        if frozen && info.modified_params & 1 == 0 {
+        if info.modified_params & 1 == 0 {
             info.modified_params |= 1;
             changed = true;
         }
@@ -103,7 +101,7 @@ pub(super) fn apply(
             .unwrap_or(0);
         let modified = ev.mutated.contains(&p.local) || ev.modified.contains(&p.local);
         let info = cx.fn_info_mut(d);
-        if frozen && modified && info.modified_params & bit == 0 {
+        if modified && info.modified_params & bit == 0 {
             info.modified_params |= bit;
             changed = true;
         }

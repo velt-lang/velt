@@ -1,0 +1,83 @@
+// check: no leaks
+// A closure that a `read` callback makes, stores and also calls changes the caller's array
+// (#3126). It runs in that callback, after it outside every read, and in a later `read`: each
+// call asks the thread's mode, and in read mode it knows the array is the caller's, so the
+// elements it pops or shifts out are freed. Closures taking and returning objects and strings,
+// and one that throws, are called the same ways. Node, with `read(f)` as `f(value)`, prints the
+// same.
+type Pair = { a: string; b: number[] };
+
+class Bad extends Error {}
+
+function storedAndCalled(): void {
+  const lock = new RwLock<{ items: number[] }>({ items: [1, 2, 3] });
+  const out: number[][][] = [[[1]], [[2]], [[3]], [[4]], [[5]], [[6]]];
+  const fs: (() => number)[] = [];
+  let n = 0;
+  for (let i = 0; i < 2; i++) {
+    lock.read((x) => {
+      const take = () => out.pop()!.length;
+      n += take() + x.items.length;
+      fs.push(take);
+    });
+  }
+  for (const f of fs) n += f();
+  lock.read((x) => {
+    for (const f of fs) n += f() + x.items.length;
+  });
+  console.log("stored", n, fs.length, out.length);
+}
+
+function shapes(): void {
+  const lock = new RwLock<{ items: number[] }>({ items: [1, 2, 3] });
+  const out: number[][][] = [];
+  for (let i = 0; i < 20; i++) out.push([[i], [i]]);
+  const fs: ((p: Pair, s: string) => string)[] = [];
+  const gs: ((k: number) => Pair)[] = [];
+  const hs: ((k: number) => number throws Bad)[] = [];
+  let n = 0;
+  let s = "";
+  for (let i = 0; i < 2; i++) {
+    lock.read((x) => {
+      const f = (p: Pair, t: string): string => {
+        const got = out.pop()!;
+        return `${t}${p.a}${p.b.length}${got.length}`;
+      };
+      const g = (k: number): Pair => ({ a: `g${k}`, b: out.shift()![0] });
+      const h = (k: number): number throws Bad => {
+        const got = out.pop()!;
+        if (k < 0) {
+          throw new Bad("neg");
+        }
+        return got.length + k;
+      };
+      n += f({ a: "x", b: [1, 2] }, "in").length + g(i).b.length + x.items.length;
+      fs.push(f);
+      gs.push(g);
+      hs.push(h);
+    });
+  }
+  for (const f of fs) s += f({ a: "y", b: [3] }, "out");
+  for (const g of gs) n += g(5).b.length;
+  for (const h of hs) {
+    try {
+      n += h(1) + h(-1);
+    } catch (e) {
+      n += 100;
+    }
+  }
+  lock.read((x) => {
+    for (const f of fs) s += f({ a: "z", b: [] }, "again") + x.items.length;
+    for (const h of hs) {
+      try {
+        n += h(2);
+      } catch (e) {
+        n += 1000;
+      }
+    }
+  });
+  console.log("shapes", n, s, out.length);
+}
+
+storedAndCalled();
+shapes();

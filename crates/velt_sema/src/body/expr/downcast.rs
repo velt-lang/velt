@@ -139,6 +139,58 @@ impl FnCx<'_, '_> {
         Some(self.mk(kind, target, span))
     }
 
+    /// `e as C` of a checked value `h` of an interface type that class `C` (`target`)
+    /// implements, or one of its subclasses, as TypeScript allows it (#4015): `h` is bound to a
+    /// temporary, then `tmp instanceof C ? tmp : panic`, checked at run time as
+    /// [`Self::class_downcast_cast`] checks a base class's local (`type assertion failed`). The
+    /// operand may be any expression (`f.step(1).step(2) as Counter`). `Err` with `h` for any
+    /// other assertion.
+    pub(super) fn iface_class_cast(
+        &mut self,
+        h: hir::Expr,
+        target: TyId,
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let Some((class, _)) = self.cx.class_of(target) else {
+            return Err(h);
+        };
+        if !matches!(self.cx.ty.kind(h.ty), TyKind::Dyn(..)) || self.cx.dynamic(h.ty).is_some() {
+            return Err(h);
+        }
+        match self.instance_kind(h.ty, class) {
+            Ok(Instance::Maybe(narrowed)) if narrowed == target => {}
+            _ => return Err(h),
+        }
+        let (ty, hspan) = (h.ty, h.span);
+        let tmp = self.new_local("<cast>", ty, false, hspan, crate::body::LocalKind::Temp);
+        let stmt = hir::Stmt {
+            kind: hir::StmtKind::Let {
+                local: tmp,
+                init: Some(h),
+            },
+            span: hspan,
+        };
+        let read = |s: &mut Self, mode| s.mk(hir::ExprKind::Local(tmp, mode), ty, hspan);
+        let test = read(self, hir::UseMode::Borrow);
+        let Some(cond) = self.class_test(test, class, span) else {
+            return Err(self.error_expr(span));
+        };
+        let value = read(self, hir::UseMode::Move);
+        let then = self.mk(hir::ExprKind::Downcast(Box::new(value)), target, span);
+        let name = self.cx.display(target);
+        let msg = format!("TypeError: type assertion failed: the value is not of type `{name}`");
+        let m = self.str_lit(&msg, span);
+        let never = self.cx.ty.never;
+        let els = self.intrinsic(hir::Intrinsic::Panic, vec![m], never, span);
+        let kind = hir::ExprKind::If {
+            cond: Box::new(cond),
+            then: Box::new(then),
+            els: Box::new(els),
+        };
+        let pick = self.mk(kind, target, span);
+        Ok(self.with_temps_value(vec![stmt], pick))
+    }
+
     /// `x as A | B` of a local `x` of a base class of the classes `A` and `B` (each one `x`'s
     /// type narrows to by `instanceof`), as TypeScript allows it: `x instanceof A ? x : x
     /// instanceof B ? x : panic`, each arm the value as that member of the union, checked at

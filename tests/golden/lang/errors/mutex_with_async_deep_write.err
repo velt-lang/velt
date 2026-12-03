@@ -1,0 +1,4 @@
+mutex_with_async_deep_write.velt:39:24
+mutex_with_async_deep_write.velt:40:24
+mutex_with_async_deep_write.velt:41:24
+error: this `Promise<void>` uses the locked value, and would run after `with` releases the lock

@@ -37,3 +37,11 @@ thread-local lookup a `Mutex` makes on each lock and unlock (generated code hand
 state from one lock call to the next), and its waiters back off between looks at the lock, so
 the holder keeps the lock's cache line and short callbacks run several in a row. Two runs of
 `lock_mix_tiny` at 10 tasks at once (20 busy threads on 10 cores) stay ahead too (×1.1–1.7).
+
+## A `Mutex`'s waits
+
+`lock_fair.velt`: `hogs` tasks take one `Mutex` again right after each release, holding it for
+about `hold` steps, while one task takes it 300 times; prints that task's total, median and
+longest wait (ms) and how often the hogs got it. `lock_wait_ab.sh BASE HEAD` builds both commits
+and runs it and `lock_mix_tiny.velt mutex` interleaved, with base's programs run a second time as
+the noise; wall clock, so run it on a quiet machine and again on a loaded one.

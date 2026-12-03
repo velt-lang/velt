@@ -6,11 +6,19 @@
 // runtime only uses it.
 
 /**
- * The epoch of the runtime's cache of the last position translation per thread (`velt_rt`
- * `str/recent.rs`): bumped when a string buffer the cache may remember is freed or moved, which
- * makes every remembered heap position stale.
+ * The epoch of std's cache of the last position translations per thread
+ * (std/lang/string/positions.velt): the runtime bumps it (`velt_rt` `str/recent.rs`) when it frees
+ * or moves a string buffer the cache may remember, which makes every remembered heap position
+ * stale.
  */
 export const STR_EPOCH = new Atomic<u64>(0);
+
+/**
+ * The performance counter's frequency on Windows (std/lang/hooks/clock_win32.velt), fixed at boot,
+ * once read; 0 until then. A process static so that the Mutex hooks' prebuilt object, whose
+ * `RwLock` waits read the clock, and the program keep one word (`velt_common` `std_hooks.rs`).
+ */
+export const CLOCK_FREQUENCY = new Atomic<u64>(0);
 
 /**
  * `performance.now()`'s origin on the monotonic clock, in nanoseconds; 0 until stamped

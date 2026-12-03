@@ -1,0 +1,54 @@
+// check: only with VELT_THREADS=1
+// (One worker: a claim in the same turn on another worker is sometimes reported, #4293.)
+// A moved promise whose claimer first awaits a chain of three spawned tasks, each awaiting the one
+// before it, with 30 ready tasks spawned beside each link, two hundred times (#4147 review): the
+// chain is the rejection's turn's work, as Node runs it as microtasks, so the claim at its end
+// handles the rejection and nothing is reported (sched_turn_work.velt).
+class Boom extends Error {}
+
+async function rejectsSoon(): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  throw new Boom("soon");
+}
+
+async function work(): Promise<void> {
+  await Promise.resolve(0);
+  await Promise.resolve(0);
+}
+
+async function first(): Promise<number> {
+  await Promise.resolve(0);
+  return 1;
+}
+
+async function link(prev: Promise<number>): Promise<number> {
+  return (await prev) + 1;
+}
+
+let caught = 0;
+
+async function claim(q: Promise<number>, g: Promise<number>): Promise<void> {
+  await g;
+  try {
+    await q;
+  } catch (e) {
+    caught += 1;
+  }
+}
+
+async function main(): Promise<void> {
+  for (let r = 0; r < 200; r++) {
+    const p = rejectsSoon();
+    let g = spawn(first());
+    for (let d = 0; d < 3; d++) {
+      for (let i = 0; i < 30; i++) {
+        void spawn(work());
+      }
+      g = spawn(link(g));
+    }
+    await spawn(claim(p, g));
+  }
+  console.log("done", caught);
+}
+
+await main();

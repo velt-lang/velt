@@ -109,10 +109,13 @@ fn inline_helpers_with_llvm() {
 }
 
 /// A small program with tasks is one codegen unit (velt_codegen_llvm/src/units/mod.rs
-/// `ONE_UNIT_BELOW`): the executor is std code, so such a program is about 31 000 statements of
-/// std and little else. Split, its own code sat alone in a unit and its hot loop lost a few
-/// percent (bench/async/race_select.velt was three units while the bound was 32 000 statements).
-/// If std has grown this program past the bound, raise the bound.
+/// `ONE_UNIT_BELOW`): the executor is std code, so such a program is mostly std. Split, its own
+/// code sat alone in a unit and its hot loop lost a few percent (bench/async/await_chain.velt's
+/// awaits, one instruction each). bench/async/await_chain.velt is about 49 000 statements on
+/// Linux and 51 000 on Windows, well under the bound of 64 000. (This was race_select.velt,
+/// which std's growth took to about 64 100 on Windows; a larger bound slows the builds of the
+/// programs it moves to one unit, #2943.) If std grows this program past the bound, look at what
+/// grew before the bound.
 #[test]
 fn a_small_program_with_tasks_is_one_codegen_unit() {
     if !velt_codegen_llvm::available() {
@@ -124,7 +127,7 @@ fn a_small_program_with_tasks_is_one_codegen_unit() {
     let work = work_dir::work_dir(&root, "golden-work-llvm-one-unit");
     std::fs::create_dir_all(&work).expect("work dir");
     let exe = work.join(format!(
-        "race_select{}",
+        "await_chain{}",
         if cfg!(windows) { ".exe" } else { "" }
     ));
     // The objects of the units after the first, beside the executable (`<exe>.cgu<N>.o`).
@@ -132,7 +135,7 @@ fn a_small_program_with_tasks_is_one_codegen_unit() {
         std::fs::read_dir(&work)
             .expect("work dir")
             .filter_map(|e| e.ok()?.file_name().into_string().ok())
-            .filter(|n| n.starts_with("race_select") && n.contains(".cgu"))
+            .filter(|n| n.starts_with("await_chain") && n.contains(".cgu"))
             .collect()
     };
     for name in more_units() {
@@ -140,7 +143,7 @@ fn a_small_program_with_tasks_is_one_codegen_unit() {
     }
     let o = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(["build", "--release", "--backend", "llvm"])
-        .arg(root.join("bench/async/race_select.velt"))
+        .arg(root.join("bench/async/await_chain.velt"))
         .arg("-o")
         .arg(&exe)
         .current_dir(&work)
@@ -150,10 +153,39 @@ fn a_small_program_with_tasks_is_one_codegen_unit() {
         .expect("run velt");
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let more = more_units();
-    assert!(
-        more.is_empty(),
-        "bench/async/race_select.velt was split: unit objects {more:?} beside the first"
-    );
+    if !more.is_empty() {
+        let weight = vir_weight(&root.join("bench/async/await_chain.velt"), &work);
+        panic!(
+            "bench/async/await_chain.velt was split: unit objects {more:?} beside the first \
+             (its weight: {weight} statements; the bound is velt_codegen_llvm's ONE_UNIT_BELOW)"
+        );
+    }
+}
+
+/// The planner's weight of program `f` (velt_codegen_llvm/src/units/mod.rs `weight`: each
+/// function's statements and terminators), read from its release VIR (`--emit vir`), where each
+/// statement and terminator is a line indented by four spaces inside a function's body.
+fn vir_weight(f: &Path, work: &Path) -> usize {
+    let o = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "--release", "--emit", "vir"])
+        .arg(f)
+        .current_dir(work)
+        .env("VELT_BUILD_CACHE", "off")
+        .output()
+        .expect("run velt");
+    let vir = String::from_utf8_lossy(&o.stdout);
+    let mut in_fn = false;
+    let mut weight = 0;
+    for line in vir.lines() {
+        if line.starts_with("fn#") {
+            in_fn = true;
+        } else if line.starts_with('}') {
+            in_fn = false;
+        } else if in_fn && line.starts_with("    ") {
+            weight += 1;
+        }
+    }
+    weight
 }
 
 /// Runs one golden in a release build through LLVM with `units` codegen units; returns the

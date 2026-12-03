@@ -1,0 +1,220 @@
+// velt/lang/string (internal): `toLocaleUpperCase("el")` (std/lang/string/case_locale.velt), as ICU's
+// Greek uppercasing (GreekUpper in ustrcase.cpp), which Node uses: a Greek letter loses its accents
+// and breathings with the combining ones after it (`"άλφα"` is `"ΑΛΦΑ"`), and an iota subscript
+// becomes a capital `Ι` after the letter. Three things keep what the accent said:
+//
+// - an `ι` or `υ` after a vowel that had an accent (a diphthong broken by it, `"άι"`) takes a
+//   dialytika: `"ΑΪ"`, combining (U+0308 after the capital) when the accent was;
+// - a vowel with a dialytika keeps it (`Ϊ`, `Ϋ` precomposed when the letter was);
+// - `ή` on its own (the disjunctive "or": not after a cased letter, nor before one, as for the
+//   final sigma) keeps its accent: `Ή`.
+//
+// Every other character maps as `toUpperCase` maps it.
+
+import { noInline, strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { GREEK, GREEK_LETTERS } from "velt/lang/string/case_locale_table";
+import {
+  caseKind,
+  decode,
+  pushChar as pushCharInline,
+  pushMapped,
+  width,
+} from "velt/lang/string/case_wide";
+
+declare function velt_rt_strbuf_new(cap: u64, out: string);
+declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
+declare function velt_rt_strbuf_finish(buf: string, out: string);
+
+const UNCOUNTED: u64 = 0xffffffffffffffff;
+
+// ICU's flags (case_locale_table.velt `GREEK`, then the combining marks').
+const UPPER_MASK: u32 = 0x3ff;
+const HAS_VOWEL: u32 = 0x1000;
+const HAS_YPOGEGRAMMENI: u32 = 0x2000;
+const HAS_ACCENT: u32 = 0x4000;
+const HAS_DIALYTIKA: u32 = 0x8000;
+const HAS_COMBINING_DIALYTIKA: u32 = 0x10000;
+const HAS_OTHER_GREEK_DIACRITIC: u32 = 0x20000;
+const HAS_EITHER_DIALYTIKA: u32 = HAS_DIALYTIKA | HAS_COMBINING_DIALYTIKA;
+
+// The state between characters: after a cased letter; after a vowel whose accent went, precomposed
+// with it or a combining mark after it (the dialytika it adds takes the same form).
+const AFTER_CASED: u32 = 1;
+const AFTER_VOWEL_WITH_PRECOMPOSED_ACCENT: u32 = 2;
+const AFTER_VOWEL_WITH_COMBINING_ACCENT: u32 = 4;
+
+/** The 21 bits in the three bytes of `t` at `at`. */
+function bits21(t: string, at: u64): u32 {
+  return (strByteAt(t, at) as u32) |
+    ((strByteAt(t, at + 1) as u32) << 7) |
+    ((strByteAt(t, at + 2) as u32) << 14);
+}
+
+/** ICU's data of the Greek letter `c`, or 0. */
+function letterData(c: u32): u32 {
+  if (c < 0x370 || (c > 0x3ff && c < 0x1f00) || (c > 0x1fff && c != 0x2126)) {
+    return 0;
+  }
+  let lo: u64 = 0;
+  let hi = GREEK_LETTERS;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    const at = bits21(GREEK, mid * 6);
+    if (at == c) {
+      return bits21(GREEK, mid * 6 + 3);
+    }
+    if (at < c) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return 0;
+}
+
+/** ICU's data of the combining mark `c` after a Greek letter, or 0. */
+function diacriticData(c: u32): u32 {
+  if (c == 0x300 || c == 0x301 || c == 0x342 || c == 0x302 || c == 0x303 || c == 0x311) {
+    return HAS_ACCENT;
+  }
+  if (c == 0x308) {
+    return HAS_COMBINING_DIALYTIKA;
+  }
+  if (c == 0x344) {
+    return HAS_COMBINING_DIALYTIKA | HAS_ACCENT;
+  }
+  if (c == 0x345) {
+    return HAS_YPOGEGRAMMENI;
+  }
+  if (c == 0x304 || c == 0x306 || c == 0x313 || c == 0x314 || c == 0x343) {
+    return HAS_OTHER_GREEK_DIACRITIC;
+  }
+  return 0;
+}
+
+/**
+ * Appends the bytes of character `c` to `out`, out of line: copies of it at each of the loop's four
+ * calls took the room the optimizer has for inlining from a program's own loops.
+ */
+@noInline
+function pushChar(out: u8[], c: u32): void {
+  pushCharInline(out, c);
+}
+
+/** The character of `s` at byte `i`, out of line (as `pushChar`). */
+@noInline
+function charAt(s: string, i: usize): u32 {
+  const b = strByteAt(s, i as u64) as u32;
+  return b < 0x80 ? b : decode(s, i, b);
+}
+
+/** Is a cased letter next after byte `i` of `s` (`n` bytes), past those case ignores? */
+function followedByCased(s: string, n: usize, i: usize): bool {
+  let k = i;
+  while (k < n) {
+    const c = charAt(s, k);
+    const kind = caseKind(c);
+    if (kind != 2) {
+      return kind == 1;
+    }
+    k += width(c);
+  }
+  return false;
+}
+
+/** `s` in upper case with ICU's Greek rules. */
+export function greekUpper(s: string): string {
+  const n = strByteLen(s);
+  const out: u8[] = [];
+  let state: u32 = 0;
+  let i: usize = 0;
+  while (i < n) {
+    const c = charAt(s, i);
+    const here = i;
+    i += width(c);
+    let next: u32 = 0;
+    const kind = caseKind(c);
+    if (kind == 2) {
+      next |= state & AFTER_CASED;
+    } else if (kind == 1) {
+      next |= AFTER_CASED;
+    }
+    let data = letterData(c);
+    if (data == 0) {
+      pushMapped(out, c, true, s, n, here);
+      state = next;
+      continue;
+    }
+    let upper = data & UPPER_MASK;
+    if (
+      (data & HAS_VOWEL) != 0 &&
+      (state & (AFTER_VOWEL_WITH_PRECOMPOSED_ACCENT | AFTER_VOWEL_WITH_COMBINING_ACCENT)) != 0 &&
+      (upper == 0x399 || upper == 0x3a5)
+    ) {
+      data |=
+        (state & AFTER_VOWEL_WITH_PRECOMPOSED_ACCENT) != 0
+          ? HAS_DIALYTIKA
+          : HAS_COMBINING_DIALYTIKA;
+    }
+    let ypogegrammeni: u32 = (data & HAS_YPOGEGRAMMENI) != 0 ? 1 : 0;
+    const precomposedAccent = (data & HAS_ACCENT) != 0;
+    // The combining diacritics after the letter go with it.
+    while (i < n) {
+      const d = diacriticData(charAt(s, i));
+      if (d == 0) {
+        break;
+      }
+      data |= d;
+      if ((d & HAS_YPOGEGRAMMENI) != 0) {
+        ypogegrammeni++;
+      }
+      i += 2;
+    }
+    if ((data & (HAS_VOWEL | HAS_ACCENT | HAS_DIALYTIKA)) == (HAS_VOWEL | HAS_ACCENT)) {
+      next |=
+        precomposedAccent ? AFTER_VOWEL_WITH_PRECOMPOSED_ACCENT : AFTER_VOWEL_WITH_COMBINING_ACCENT;
+    }
+    let addTonos = false;
+    if (
+      upper == 0x397 &&
+      (data & HAS_ACCENT) != 0 &&
+      ypogegrammeni == 0 &&
+      (state & AFTER_CASED) == 0 &&
+      !followedByCased(s, n, i)
+    ) {
+      // The disjunctive `ή` keeps its accent (one), precomposed when the letter had it.
+      if (precomposedAccent) {
+        upper = 0x389;
+      } else {
+        addTonos = true;
+      }
+    } else if ((data & HAS_DIALYTIKA) != 0) {
+      if (upper == 0x399) {
+        upper = 0x3aa;
+        data &= ~HAS_EITHER_DIALYTIKA;
+      } else if (upper == 0x3a5) {
+        upper = 0x3ab;
+        data &= ~HAS_EITHER_DIALYTIKA;
+      }
+    }
+    pushChar(out, upper);
+    if ((data & HAS_EITHER_DIALYTIKA) != 0) {
+      pushChar(out, 0x308);
+    }
+    if (addTonos) {
+      pushChar(out, 0x301);
+    }
+    while (ypogegrammeni > 0) {
+      pushChar(out, 0x399);
+      ypogegrammeni--;
+    }
+    state = next;
+  }
+  const len = out.length as u64;
+  let buf = "";
+  velt_rt_strbuf_new(len, buf);
+  velt_rt_strbuf_push_u8s(buf, out, len, UNCOUNTED);
+  let text = "";
+  velt_rt_strbuf_finish(buf, text);
+  return text;
+}

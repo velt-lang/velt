@@ -1,5 +1,5 @@
-//! Diagnostics and the definition tables' accessors of the checking context (moved out of
-//! `ctx/mod.rs`, unchanged).
+//! Diagnostics, the definition tables' accessors and their freezing, of the checking context
+//! (moved out of `ctx/mod.rs`, unchanged).
 
 use velt_common::{Diagnostic, Span};
 
@@ -140,5 +140,35 @@ impl<'m> Ctx<'m> {
         } else {
             format!("{}::{}", self.modules[module].path, name)
         }
+    }
+}
+
+impl Ctx<'_> {
+    /// Freeze every definition there is now: a finished unit's (`crate::units`).
+    pub(crate) fn freeze_defs(&mut self) {
+        self.defs.freeze();
+        self.info.freeze();
+        self.def_spans.freeze();
+    }
+
+    /// Is `d` a finished unit's definition (`crate::units`), which nothing writes any more?
+    pub(crate) fn is_frozen(&self, d: DefId) -> bool {
+        self.info.is_frozen(d.0 as usize)
+    }
+
+    /// The checked functions of the unit being checked (from [`Ctx::unit_base`] on): what a
+    /// pass over function bodies after the bodies' check goes through.
+    pub(crate) fn unit_fns(&self) -> Vec<DefId> {
+        (self.fn_defs.iter().copied())
+            .filter(|d| d.0 >= self.unit_base)
+            .filter(|d| self.fn_info(*d).state == crate::defs::BodyState::Done)
+            .collect()
+    }
+
+    /// Lift the freeze: the passes that still run over every unit at once.
+    pub(crate) fn thaw_defs(&mut self) {
+        self.defs.thaw();
+        self.info.thaw();
+        self.def_spans.thaw();
     }
 }

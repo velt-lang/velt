@@ -15,10 +15,23 @@ impl Emitter<'_> {
         let Some(decl) = self.function.locals.get(index) else {
             bail!("unknown local _{index}")
         };
-        let mut loc = match decl.ty {
-            Ty::Unit => Loc::Unit,
-            ty => Loc::Mem {
-                base: format!("%l{index}"),
+        let slot = self.slots.of.get(index).copied().flatten();
+        let mut loc = match (decl.ty, slot) {
+            (Ty::Unit, _) => Loc::Unit,
+            (ty, Some((s, lane))) => {
+                // A lane of a vector slot (`lanes`): its own bytes of the slot's alloca.
+                let size = ty.scalar_size().unwrap_or(8);
+                Loc::Mem {
+                    base: super::numbered("%s", u64::from(s)),
+                    offset: u64::from(lane * size),
+                    base_align: size,
+                    ty,
+                    root: Some(p.local.0),
+                    tbaa: None,
+                }
+            }
+            (ty, None) => Loc::Mem {
+                base: super::numbered("%l", index as u64),
                 offset: 0,
                 base_align: size_align(self.program, ty)?.1,
                 ty,
@@ -27,15 +40,19 @@ impl Emitter<'_> {
             },
         };
         for (i, proj) in p.proj.iter().enumerate() {
-            // A scalar read through a pointer into an array's data buffer, straight from the
-            // local that holds it (tbaa.rs).
-            let element = i == 0 && self.element_pointers[index];
-            loc = self.project(loc, proj, element)?;
+            // A scalar read through a pointer into an array's data buffer, or a frozen mark's
+            // count word, straight from the local that holds it (tbaa.rs).
+            let tag = match i == 0 {
+                true if self.element_pointers[index] => Some(Access::Element),
+                true if self.frozen_mark_reads.get(index) == Some(&true) => Some(Access::Count),
+                _ => None,
+            };
+            loc = self.project(loc, proj, tag)?;
         }
         Ok(loc)
     }
 
-    fn project(&mut self, loc: Loc, proj: &Proj, element: bool) -> CodegenResult<Loc> {
+    fn project(&mut self, loc: Loc, proj: &Proj, deref: Option<Access>) -> CodegenResult<Loc> {
         Ok(match (proj, loc) {
             (
                 Proj::Field(n),
@@ -79,7 +96,7 @@ impl Emitter<'_> {
                     base_align: align,
                     ty: *pointee,
                     root: None,
-                    tbaa: (element && pointee.is_scalar()).then_some(Access::Element),
+                    tbaa: deref.filter(|_| pointee.is_scalar()),
                 }
             }
             (
@@ -133,7 +150,7 @@ impl Emitter<'_> {
                 ..
             } => {
                 // Field offsets stay inside the aggregate object, hence `inbounds`.
-                let ptr = self.inst(format!(
+                let ptr = self.inst(format_args!(
                     "getelementptr inbounds i8, ptr {base}, i64 {offset}"
                 ));
                 Ok((ptr, offset_align(*base_align, *offset)))
@@ -150,7 +167,7 @@ impl Emitter<'_> {
                 let (ptr, align) = self.address(&loc)?;
                 let t = self.memory_type(scalar);
                 let tag = loc.tbaa().map_or("", Access::suffix);
-                let v = self.inst(format!("load {t}, ptr {ptr}, align {align}{tag}"));
+                let v = self.inst(format_args!("load {t}, ptr {ptr}, align {align}{tag}"));
                 Val::Scalar(self.narrow_after_load(v, scalar))
             }
         })
@@ -165,7 +182,7 @@ impl Emitter<'_> {
                 let x = self.widen_for_store(&x, *ty);
                 let (ptr, align) = self.address(&loc)?;
                 let tag = loc.tbaa().map_or("", Access::suffix);
-                self.line(format!("store {t} {x}, ptr {ptr}, align {align}{tag}"));
+                self.line(format_args!("store {t} {x}, ptr {ptr}, align {align}{tag}"));
             }
             (l, _) => bail!("value/place kind mismatch for a place of type {:?}", l.ty()),
         }
@@ -206,7 +223,7 @@ impl Emitter<'_> {
         let name = format!("@llvm.{kind}.p0.p0.i64");
         self.intrinsics
             .need(format!("declare void {name}(ptr, ptr, i64, i1)"));
-        self.line(format!(
+        self.line(format_args!(
             "call void {name}(ptr align {dst_align} {dst}, ptr align {src_align} {src}, i64 {size}, i1 false)"
         ));
     }

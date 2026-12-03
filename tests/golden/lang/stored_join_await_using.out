@@ -1,0 +1,7 @@
+body a
+dispose start a
+body b
+dispose start b
+dispose end a
+dispose end b
+joined

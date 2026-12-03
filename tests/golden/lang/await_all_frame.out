@@ -1,0 +1,7 @@
+settled 0,1,2
+waited 1,20,3
+fulfilled 1,2
+rejected bad -2
+kept 0,1 2
+empty 0
+tick 0 | before | tick 1 | tick 2 | after 0,1

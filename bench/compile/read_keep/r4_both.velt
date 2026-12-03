@@ -1,0 +1,22 @@
+function main() {
+  const lock = new RwLock<{ items: number[] }>({ items: [1, 2, 3] });
+  const out: number[][] = [[1], [2], [3], [4]];
+  let n = 0;
+  for (let i = 0; i < 20000; i++) {
+    lock.read((x) => {
+      const take = () => {
+        const e = out.pop()!;
+        out.unshift(e);
+        return e.length;
+      };
+      [1].forEach((k) => {
+        n += take();
+      });
+      n += take();
+      n += x.items.length;
+    });
+  }
+  console.log(n, out.length);
+}
+
+main();

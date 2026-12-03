@@ -1,0 +1,127 @@
+// More of JavaScript's bigint (#1088): `BigInt` of an integer literal past 2^53 is the double the
+// literal stands for; `++` and `--` add and take `1n`; through a type parameter `typeof` is
+// "bigint" and `===` compares the numbers, and so does a `switch`; `typeof` of a bigint in a union
+// or in a generic class's field is "bigint" too; dividing by zero and a negative exponent throw
+// RangeErrors a `catch` stops, also in a compound assignment, which leaves its target as it was;
+// so does `toString` of a radix outside 2 to 36, where an absent radix is 10. (A sum, product or
+// shift past V8's largest BigInt panics: std/bigint_errors.velt.)
+function eqT<T>(p: T, q: T): boolean {
+  return p === q;
+}
+
+function neT<T>(p: T, q: T): boolean {
+  return p !== q;
+}
+
+function tag<T>(v: T): string {
+  return typeof v;
+}
+
+function attempt(what: string, f: () => bigint): void {
+  try {
+    console.log(what, f());
+  } catch (e) {
+    console.log(what, (e as Error).name, (e as Error).message);
+  }
+}
+
+console.log(
+  BigInt(9007199254740993),
+  BigInt(99999999999999999999),
+  BigInt(-9007199254740993),
+  BigInt(9007199254740992),
+  BigInt(-12),
+);
+
+let c = BigInt(1);
+c++;
+++c;
+c--;
+console.log(c, c++, ++c, c--, --c, c);
+const xs: bigint[] = [BigInt(5)];
+xs[0]++;
+xs[0]--;
+xs[0]++;
+console.log(xs);
+
+const one = BigInt(1);
+const one2 = BigInt("1");
+console.log(eqT(one, one2), neT(one, one2), eqT(one, BigInt(2)), neT(one, BigInt(2)));
+console.log(tag(BigInt(7)), tag(1), tag("s"), tag([BigInt(1)]));
+for (const k of [one2, BigInt(2), BigInt(3)]) {
+  switch (k) {
+    case one:
+      console.log("one");
+      break;
+    case BigInt(2):
+      console.log("two");
+      break;
+    default:
+      console.log("other", k);
+  }
+}
+
+const zero = BigInt(0);
+attempt("div", () => one / zero);
+attempt("rem", () => one % zero);
+attempt("pow", () => one ** BigInt(-1));
+attempt("ok", () => BigInt(7) / BigInt(2));
+let x = BigInt(5);
+try {
+  x /= zero;
+} catch (e) {
+  console.log("divAssign", (e as Error).name, x);
+}
+for (const r of [2, 36, 1, 37]) {
+  try {
+    console.log(r, BigInt(255).toString(r));
+  } catch (e) {
+    console.log(r, (e as Error).name, (e as Error).message);
+  }
+}
+
+class Box<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+  kind(): string {
+    return typeof this.v;
+  }
+}
+
+function radix(b: bigint, r?: number): string {
+  return b.toString(r);
+}
+
+const u: bigint | string = BigInt(3);
+const w: bigint | string = "w";
+console.log(tag<bigint | string>(u), tag<bigint | string>(w), typeof u);
+console.log(
+  new Box(BigInt(1)).kind(),
+  new Box<bigint | string>(BigInt(2)).kind(),
+  new Box(1).kind(),
+);
+console.log(BigInt(255).toString(undefined), radix(BigInt(255)), radix(BigInt(255), 2));
+try {
+  console.log(radix(BigInt(255), 40));
+} catch (e) {
+  console.log((e as Error).name, (e as Error).message);
+}
+
+// A literal radix can't throw, so a `toString` that can't (a class's) may use it.
+class Hex {
+  b: bigint;
+  constructor(b: bigint) {
+    this.b = b;
+  }
+  toString(): string {
+    return `0x${this.b.toString(16)}`;
+  }
+}
+
+console.log(
+  `${new Hex(BigInt(255))}`,
+  [BigInt(3), BigInt(1)].sort((p, q) => p.toString(2).length - q.toString(2).length),
+);
+console.log("end");

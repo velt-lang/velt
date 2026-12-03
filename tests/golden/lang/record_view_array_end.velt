@@ -1,0 +1,18 @@
+// check: no leaks
+// An index past the end of an array written through a view (`xs as Record<string, any>` of an
+// `any` holding an array): Node grows the array; Velt's arrays have no holes, so the view becomes
+// a copy of the array there and takes the index (std/lang/hooks/any_record.velt), as the
+// conversion's copy did before views, never a stop. An index the array has is written to it.
+const xs: any = [1, 2];
+const r = xs as Record<string, any>;
+r["1"] = 20;
+console.log(xs[1], r["1"]);
+// The same index again once the array is shorter: past its end now.
+const ys: any = [1, 2];
+const s = ys as Record<string, any>;
+s["1"] = 3;
+ys.pop();
+s["1"] = 4;
+console.log(ys.length, s["1"]);
+r["5"] = 7;
+console.log(xs.length, r["5"], Object.keys(r).join(","));

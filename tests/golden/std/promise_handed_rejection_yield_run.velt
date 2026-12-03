@@ -1,0 +1,63 @@
+// check: also with VELT_RC_STATS=1 VELT_SCHED_HANDLE_PAUSE=listing
+// check: only with VELT_THREADS=1
+// (One worker: a later turn on another worker isn't held, so the report may come after its output, #4288.)
+// after_yield's shape, with the listing held 50 ms on a test's knob (#4147 review): the task woken
+// in the rejection's turn yields and begins its next turn on another worker before the rejection
+// is listed. That worker can't acknowledge the flip until its 1000 ms poll ends, but a run of a
+// task a yield queued is a later turn and it holds nothing queued, so it counts at once
+// (sched_turn_work.velt `inLaterTurn`), and the report comes before that poll ends, as in Node.
+import { workerCount } from "velt/task";
+
+class Boom extends Error {}
+
+function never(): Promise<number> {
+  return new Promise<number>((_res) => {});
+}
+
+async function rejectsSoon(open: () => void, go: Promise<void>): Promise<number> throws Boom {
+  await go;
+  console.log("throwing");
+  open();
+  throw new Boom("soon");
+}
+
+async function holder(q: Promise<number>): Promise<number> {
+  return await never();
+}
+
+function busy(ms: number): void {
+  const until = performance.now() + ms;
+  while (performance.now() < until) {}
+}
+
+async function nextTurn(gate: Promise<void>): Promise<void> {
+  await gate;
+  await yieldNow();
+  // timing: a long poll of the next turn, which the report must not wait for (1000 ms: a margin
+  // for a loaded machine, where a worker the OS does not schedule for a while still holds the
+  // count of its last run, late, never false).
+  busy(1000);
+  console.log("next turn");
+}
+
+async function main(): Promise<void> {
+  let open: () => void = () => {};
+  const gate = new Promise<void>((res) => {
+    open = res;
+  });
+  const go = Promise.withResolvers<void>();
+  // Off worker 0 when there is another: a report decided on another worker hands its exit to
+  // worker 0 (sched_exit.velt `handToMain`), which must not be in the next turn's long poll then.
+  const c = spawn(nextTurn(gate), { worker: workerCount() > 1 ? 1 : 0 });
+  void spawn(holder(rejectsSoon(open, go.promise)));
+  // The two tasks start (as Node runs them at once) before the rejection's turn, so nothing of
+  // theirs is queued behind the next turn's long poll when the rejection is listed.
+  await yieldNow();
+  go.resolve();
+  // timing: the report comes long before this.
+  await sleep(2000);
+  console.log("after");
+  await c;
+}
+
+await main();

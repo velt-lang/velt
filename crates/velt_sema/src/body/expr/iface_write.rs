@@ -142,6 +142,7 @@ impl FnCx<'_, '_> {
                 span: prop.span,
                 dynamic: false,
                 checkable: false,
+                view: false,
             });
         // Read for adapters (`iface_adapt`) and for values converted to `f.iface`
         // (`Ctx::writes_through_upcasts`).
@@ -161,6 +162,7 @@ impl FnCx<'_, '_> {
                 span: prop.span,
                 dynamic: false,
                 checkable: false,
+                view: false,
             });
         self.cx.mark_part_written(f.iface, f.index, prop.span)
     }
@@ -222,6 +224,13 @@ impl FnCx<'_, '_> {
         let recv = self.receiver(recv, None, PassMode::BorrowMut, false);
         let mut args = vec![recv];
         args.extend(ck.args);
+        // A setter may throw (`set v(x) { throw … }`): the write throws what the slot does.
+        self.throw_src(crate::defs::ThrowSrc::Slot {
+            iface: f.iface,
+            slot,
+            args: f.args.clone(),
+            span,
+        });
         let callee = if f.on_param {
             Callee::ParamMethod {
                 iface: f.iface,

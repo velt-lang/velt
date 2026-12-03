@@ -1,0 +1,344 @@
+// check: no leaks
+// An accessor that throws, read or written through an interface value converted by shape to
+// another interface (no `extends` between them): the converted value's getter and setter throw
+// what the original's do, as its methods do, and `catch` sees it, as on Node. Getter only, setter
+// only, both, converted twice, with the members in another order, and a class and a literal.
+interface Box {
+  readonly v: number;
+  w: number;
+  who(): string;
+}
+
+interface Wide {
+  readonly v: number;
+  who(): string;
+}
+
+function limited(limit: number): Box {
+  return {
+    who(): string {
+      return "w";
+    },
+    get v(): number {
+      if (limit < 0) {
+        throw new Error("v " + limit);
+      }
+      return limit;
+    },
+    get w(): number {
+      return 0;
+    },
+    set w(x: number) {
+      if (x > limit) {
+        throw new Error("w " + x);
+      }
+    },
+  };
+}
+
+function wide(w: Wide): number {
+  return w.v;
+}
+
+function tryWide(b: Box): void {
+  try {
+    console.log("wide", wide(b));
+  } catch (e) {
+    console.log("wide caught", (e as Error).message);
+  } finally {
+    console.log("wide done");
+  }
+}
+
+interface Both {
+  first: string;
+  v: number;
+  w: number;
+  who(): string;
+}
+
+interface Value {
+  who(): string;
+  v: number;
+  first: string;
+}
+
+class Strict implements Both {
+  first = "f";
+  n = 0;
+  w = 0;
+  who(): string {
+    return "class";
+  }
+  get v(): number {
+    if (this.n < 0) {
+      throw new Error("read " + this.n);
+    }
+    return this.n;
+  }
+  set v(x: number) {
+    if (x > 5) {
+      throw new RangeError("write " + x);
+    }
+    this.n = x;
+  }
+}
+
+function literal(): Both {
+  let n = 0;
+  return {
+    first: "g",
+    w: 1,
+    who(): string {
+      return "literal";
+    },
+    get v(): number {
+      if (n < 0) {
+        throw new Error("literal read " + n);
+      }
+      return n;
+    },
+    set v(x: number) {
+      if (x > 5) {
+        throw new RangeError("literal write " + x);
+      }
+      n = x;
+    },
+  };
+}
+
+function bump(w: Value): number {
+  w.v = w.v + 4;
+  return w.v;
+}
+
+function caught(what: string, f: () => void): void {
+  try {
+    f();
+    console.log(what, "ok");
+  } catch (e) {
+    console.log(what, e instanceof RangeError, (e as Error).message);
+  }
+}
+
+// Setter only, and getter only, beside fields that never throw.
+interface Sink {
+  tag: string;
+  level: number;
+  who(): string;
+}
+
+interface Level {
+  level: number;
+  who(): string;
+}
+
+class Gauge implements Sink {
+  tag = "gauge";
+  who(): string {
+    return "G";
+  }
+  at = 1;
+  get level(): number {
+    return this.at;
+  }
+  set level(x: number) {
+    if (x > 2) {
+      throw new Error("level " + x);
+    }
+    this.at = x;
+  }
+}
+
+class Sensor implements Sink {
+  tag = "sensor";
+  who(): string {
+    return "S";
+  }
+  reads = 0;
+  get level(): number {
+    this.reads++;
+    if (this.reads > 1) {
+      throw new TypeError("worn out");
+    }
+    return this.reads;
+  }
+  set level(x: number) {
+    this.reads = x;
+  }
+}
+
+function raise(l: Level, by: number): number {
+  l.level += by;
+  return l.level;
+}
+
+// Converted twice: `Both` to `Value` to `Only`.
+interface Only {
+  v: number;
+  who(): string;
+}
+
+function only(o: Only): number {
+  o.v = o.v - 1;
+  return o.v;
+}
+
+function through(w: Value): number {
+  return only(w);
+}
+
+// `get v()` and `set v(x)` members of an interface fill a field of the other.
+interface Members {
+  get v(): number;
+  set v(x: number);
+  extra(): string;
+  who(): string;
+}
+
+interface Field {
+  v: number;
+  who(): string;
+}
+
+interface ReadOnly {
+  readonly v: number;
+  who(): string;
+}
+
+class Accessors implements Members {
+  n = 0;
+  extra(): string {
+    return "x";
+  }
+  who(): string {
+    return "members";
+  }
+  get v(): number {
+    if (this.n === 4) {
+      throw new TypeError("four");
+    }
+    return this.n;
+  }
+  set v(x: number) {
+    if (x > 5) {
+      throw new RangeError("set " + x);
+    }
+    this.n = x;
+  }
+}
+
+function put(f: Field, x: number): void {
+  f.v = x;
+}
+
+function look(r: ReadOnly): number {
+  return r.v;
+}
+
+// Written only through the last interface of a chain.
+interface A {
+  p: number;
+  q: number;
+  r: number;
+  who(): string;
+}
+
+interface B {
+  p: number;
+  q: number;
+  who(): string;
+}
+
+interface C {
+  p: number;
+  who(): string;
+}
+
+class Deep implements A {
+  q = 0;
+  r = 0;
+  at = 0;
+  who(): string {
+    return "deep";
+  }
+  get p(): number {
+    return this.at;
+  }
+  set p(x: number) {
+    if (x < 0) {
+      throw new RangeError("negative " + x);
+    }
+    this.at = x;
+  }
+}
+
+function last(c: C, x: number): void {
+  c.p = x;
+}
+
+function middle(b: B, x: number): void {
+  last(b, x);
+}
+
+function main(): void {
+  console.log("start");
+  tryWide(limited(3));
+  tryWide(limited(-1));
+  caught("w", () => {
+    limited(1).w = 2;
+  });
+
+  const boths: Both[] = [new Strict(), literal()];
+  for (const b of boths) {
+    console.log(b.who(), bump(b));
+    caught("bump", () => {
+      bump(b);
+    });
+    console.log("after", b.v);
+    for (let i = 0; i < 4; i++) {
+      console.log("through", through(b));
+    }
+    caught("through", () => {
+      through(b);
+    });
+    caught("again", () => {
+      console.log(b.v);
+    });
+  }
+
+  const g = new Gauge();
+  const sinks: Sink[] = [g, new Sensor()];
+  for (const s of sinks) {
+    caught(s.tag, () => {
+      console.log(s.tag, raise(s, 1));
+    });
+    caught(s.tag, () => {
+      console.log(s.tag, raise(s, 1));
+    });
+  }
+  console.log(g.at);
+
+  const acc = new Accessors();
+  const m: Members = acc;
+  console.log(m.who(), look(m));
+  for (const x of [3, 9, 4]) {
+    caught("put", () => {
+      put(m, x);
+    });
+    caught("look", () => {
+      console.log(look(m));
+    });
+  }
+  console.log(acc.n);
+
+  const deep = new Deep();
+  const a: A = deep;
+  middle(a, 3);
+  caught("deep", () => {
+    middle(a, -2);
+  });
+  console.log(deep.at);
+}
+
+main();

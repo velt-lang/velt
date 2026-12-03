@@ -246,6 +246,7 @@ impl FnCx<'_, '_> {
         // A captured closure `const` is still that closure: a call through the capture fills
         // in its parameters' defaults (`FnCx::call_value`).
         let closure = self.outer[j].closure_consts.get(&prev).copied();
+        let named = self.outer[j].fn_consts.get(&prev).cloned();
         let method = self.outer[j].method_values.contains(&prev);
         // A read-only array or collection (or a number-keyed record) is one in the closures that
         // capture it too.
@@ -258,6 +259,9 @@ impl FnCx<'_, '_> {
             f.locals[prev.0 as usize].weak = weak;
             if let Some(c) = closure {
                 f.closure_consts.insert(prev, c);
+            }
+            if let Some(n) = &named {
+                f.fn_consts.insert(prev, n.clone());
             }
             if method {
                 f.method_values.insert(prev);
@@ -281,6 +285,9 @@ impl FnCx<'_, '_> {
         }
         if let Some(c) = closure {
             self.f.closure_consts.insert(inner, c);
+        }
+        if let Some(n) = named {
+            self.f.fn_consts.insert(inner, n);
         }
         if method {
             self.f.method_values.insert(inner);

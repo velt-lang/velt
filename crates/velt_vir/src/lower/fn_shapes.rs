@@ -27,7 +27,11 @@ const KINDS: [&str; 4] = [
 /// The function whose value has the code of `work`, if `work` is such code.
 fn value_def(work: &Work) -> Option<(DefId, bool)> {
     match work {
-        Work::Checked(w) | Work::Read(w) | Work::ReadOwn(w) | Work::Deferred(w) => value_def(w),
+        Work::Checked(w)
+        | Work::Read(w)
+        | Work::ReadOwn(w)
+        | Work::ByMode(w)
+        | Work::Deferred(w) => value_def(w),
         Work::Thunk(ThunkKind::Env(_), d, _) => Some((*d, true)),
         Work::Fn(d, _) | Work::Frozen(d, _, _, _, _) => Some((*d, false)),
         _ => None,
@@ -191,9 +195,9 @@ impl FnLower<'_, '_> {
     /// other key goes on in the current block.
     pub(super) fn fn_own_get(&mut self, data: vir::Local, key: vir::Local, out: &Place, ty: TyId) {
         // A class object: one closure type for every class, whose code says nothing of the
-        // class, so `name` and `length` stop as before (#924).
-        if self.class_object_tag(ty).is_some() {
-            return;
+        // class; its `name` is read from the text it prints, its `length` stops as before (#924).
+        if let Some(tag) = self.class_object_tag(ty) {
+            return self.class_object_name(data, key, out, ty, tag);
         }
         let vp = self.any_value_place(data, ty);
         let next = self.on_key(key, "length");
@@ -208,6 +212,57 @@ impl FnLower<'_, '_> {
         self.any_box_into(s, st, out);
         self.ret_status(ST_OK);
         self.switch_to(next);
+    }
+
+    /// `name` of the class object in `data` (of type `ty`, tag `tag`: `class_object_tag`), as
+    /// Node gives it: `Number` for the `Number` kind's; otherwise the capture `name` of the
+    /// closure the hook `classObject` (or `classObjectStatics`) made (std/lang/hooks/
+    /// class_object.velt), which velt_sema gives each class's name.
+    fn class_object_name(
+        &mut self,
+        data: vir::Local,
+        key: vir::Local,
+        out: &Place,
+        ty: TyId,
+        tag: TyId,
+    ) {
+        let maker = match self.cx.kind(tag) {
+            TyKind::Float(_) => None,
+            TyKind::Bool => Some(velt_common::std_hook!(class_object_statics)),
+            _ => Some(velt_common::std_hook!(class_object)),
+        };
+        let field = match maker {
+            Some(m) => match self.prelude_closure(m) {
+                Some(d) => match self.capture_field(d, "name") {
+                    Some(k) => Some((d, k)),
+                    None => return,
+                },
+                None => return,
+            },
+            None => None,
+        };
+        let next = self.on_key(key, "name");
+        let st = self.cx.str_ty();
+        let name = match field {
+            None => self.str_lit("Number"),
+            Some((def, k)) => {
+                let vp = self.any_value_place(data, ty);
+                let ea = self.cx.env_agg(def, &[]);
+                let env = proj(&vp, Proj::Field(1));
+                let name = proj(&proj(&env, Proj::Deref(Ty::Agg(ea))), Proj::Field(k));
+                Operand::Copy(name)
+            }
+        };
+        self.any_box_into(name, st, out);
+        self.ret_status(ST_OK);
+        self.switch_to(next);
+    }
+
+    /// The field of closure `def`'s environment that holds its capture `name`.
+    fn capture_field(&self, def: DefId, name: &str) -> Option<u32> {
+        let f = self.cx.fn_def(def);
+        let k = (f.captures.iter()).position(|c| f.body.locals[c.inner.0 as usize].name == name)?;
+        Some(self.cx.env_header(def) + k as u32)
     }
 
     /// The block for code `code` equal to `f`'s (the current block when it is), the other

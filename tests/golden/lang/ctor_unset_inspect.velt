@@ -1,0 +1,34 @@
+// check: no leaks
+// `console.log` of an object whose constructor let `this` escape before assigning its fields
+// (#4082): an unset field prints `undefined`, as in Node. Node's output: the TypeScript twin is
+// ctor_unset_inspect.mjs.
+class Box {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+function probe(a: A): void {
+  console.log(a);
+}
+
+class A {
+  box: Box;
+  m: Map<string, number>;
+  constructor(set: boolean) {
+    if (set) {
+      this.box = new Box(2);
+      this.m = new Map();
+    }
+    probe(this);
+    this.box = new Box(1);
+    this.m = new Map();
+  }
+}
+
+console.log("start");
+new A(true);
+console.log("set ok");
+new A(false);
+console.log("unset end");

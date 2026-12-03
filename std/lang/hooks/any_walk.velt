@@ -1,0 +1,70 @@
+// velt/lang/hooks (internal): `for...of` through `any` (`velt_sema` `for_any.rs`), out of the
+// program's code (a spread: std/lang/hooks/any_values.velt): an array is walked by index, reading its length before each step as
+// JavaScript's array iterator does, and a `Map`'s or a `Set`'s iterator (or a helper, which the
+// caller tells, as only a program that makes helpers has their class) live on its own cursor, so
+// a loop left early leaves the rest. Anything else stops the program with a `TypeError` saying it
+// is not supported through `any` yet (#924). A program with no loop through `any` does not load
+// this module.
+
+import { MAP_ADVANCE, MAP_CURSOR, MAP_STEP, MAP_VALUE_AT } from "velt/lang/hooks/keys";
+
+/** A loop's walk over the value held in an `any` (`anyWalk`). */
+export class AnyWalk {
+  // The value walked.
+  private src: any;
+  // An array (walked by index) or an iterator (walked on its cursor).
+  private array: bool;
+  // The iterator's cursor, from its `[MAP_CURSOR]()`; unused for an array.
+  private cursor: any;
+  // How many of the array's elements were visited.
+  private index: usize = 0;
+
+  /** A walk over `src`, an array when `array`, else an iterator whose cursor is `cursor`. */
+  constructor(src: any, array: bool, cursor: any) {
+    this.src = src;
+    this.array = array;
+    this.cursor = cursor;
+  }
+
+  /** Moves to the next value; false once there is none. */
+  next(): bool {
+    if (this.array) {
+      const length = this.src.length as number;
+      if (this.index >= length) {
+        return false;
+      }
+      this.index++;
+      return true;
+    }
+    return this.src[MAP_ADVANCE](this.cursor) as bool;
+  }
+
+  /** The value `next()` moved to. */
+  value(): any {
+    if (this.array) {
+      return this.src[this.index - 1];
+    }
+    return this.src[MAP_VALUE_AT](this.cursor);
+  }
+
+  /** Closes the helper walked (a loop over it was left early, as `for...of` calls `return()`). */
+  close() {
+    this.src[MAP_STEP](true);
+  }
+}
+
+/**
+ * The walk of a `for...of` over `x`: an array, a `Map`'s or a `Set`'s iterator, or a helper
+ * (`helper`, which the caller tests); else a `TypeError`.
+ */
+export function anyWalk(x: any, helper: bool): AnyWalk {
+  if (Array.isArray(x)) {
+    return new AnyWalk(x, true, undefined);
+  }
+  if (x instanceof MapIterator || x instanceof SetIterator || helper) {
+    return new AnyWalk(x, false, x[MAP_CURSOR]());
+  }
+  return panic(
+    "TypeError: `for...of` through `any` iterates arrays; this value is not one, which is not supported yet (#924)",
+  );
+}

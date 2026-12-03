@@ -1,0 +1,17 @@
+// A `Function` field that a constructor let escape unset, called through `any` (#4273): the call
+// stops with the `TypeError` Node throws there, where it exited 139. Velt stops with exit code
+// 101 where Node's uncaught error exits with 1.
+function probe(a: H): void {
+  const d = a as any;
+  d.fn();
+}
+class H {
+  fn: Function;
+  constructor() {
+    probe(this);
+    this.fn = () => 1;
+  }
+}
+console.log("start");
+new H();
+console.log("not reached");

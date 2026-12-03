@@ -1,0 +1,9 @@
+// A write to an array the program freezes, reached through a call: the frozen test reads the
+// array again, so it must be held in a variable (#3513).
+const xs: number[] = [1, 2];
+Object.freeze(xs);
+function get(): number[] {
+  return xs;
+}
+get().push(3);
+console.log(xs.length);

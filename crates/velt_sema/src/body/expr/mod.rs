@@ -13,6 +13,7 @@ mod any_text;
 mod arg_order;
 mod args;
 mod array_ctor;
+mod array_elems;
 mod arrow_defaults;
 mod asserted_rmw;
 mod assign;
@@ -20,7 +21,9 @@ mod assign_checks;
 mod assign_local;
 pub(crate) mod assign_paths;
 mod assign_pattern;
+mod async_defaults;
 mod atomic;
+mod bigint_call;
 mod bound_values;
 mod catch_any;
 mod lit_members;
@@ -58,6 +61,8 @@ mod console_format;
 mod constraints;
 mod construct;
 mod conversions;
+mod ctor_any;
+mod ctor_any_fits;
 pub(crate) mod ctor_locals;
 mod ctor_name;
 mod ctor_objects;
@@ -111,6 +116,7 @@ mod fn_union_call;
 mod fn_widen;
 mod frameless_fn;
 mod frozen;
+mod frozen_array;
 mod frozen_write;
 mod gen_closure;
 mod gen_value;
@@ -174,6 +180,7 @@ mod mixed_array;
 mod names;
 mod namespaces;
 mod narrowing_casts;
+mod never_fns;
 mod never_null;
 mod nothing_slot;
 mod num_array;
@@ -249,6 +256,7 @@ mod system_args;
 pub(crate) mod tasks;
 mod ternary;
 mod thenable_test;
+mod this_closures;
 mod this_fn_call;
 mod this_fn_expr;
 mod this_param;
@@ -280,10 +288,12 @@ use velt_syntax::ast;
 use super::{FnCx, Want};
 use crate::hir::{self, TyId};
 pub(crate) use args::deferred;
+pub(crate) use async_defaults::set_throw_srcs;
 pub(crate) use atomic::static_atomic_init;
 pub(crate) use call_apply::{is_member_read, read_root};
-pub(crate) use callables::{property_writes, PendingWrites};
+pub(crate) use callables::{callable_writes, PendingWrites};
 pub(crate) use cast_member::{is_cast_member, CastTest};
+pub(crate) use optional_chain::in_optional_chain;
 
 impl FnCx<'_, '_> {
     /// Check `e` against `exp`, converting (`WrapSome`/`Upcast`/`ToDyn`) or reporting a mismatch.
@@ -446,6 +456,9 @@ impl FnCx<'_, '_> {
                 Some(h) => h,
                 None => self.object_assign_call(type_args, args, want, span),
             },
+            A::Call { callee, args, .. } if this_type::is_this_satisfies(callee, args) => {
+                self.this_satisfies(e, want, exp, span)
+            }
             A::Call {
                 callee,
                 type_args,
@@ -465,7 +478,10 @@ impl FnCx<'_, '_> {
                 optional,
             } => match self.prototype_read(object, prop, *optional, span) {
                 Some(h) => h,
-                None => match self.ctor_name_read(object, prop, span) {
+                None => match self
+                    .ctor_name_read(object, prop, span)
+                    .or_else(|| self.ctor_value_read(object, prop, span))
+                {
                     Some(h) => h,
                     None if prop.name.starts_with("[Symbol.") => {
                         match self.symbol_record_member(object, prop, span) {
@@ -503,6 +519,13 @@ impl FnCx<'_, '_> {
             // `xs as const`: TS narrows the type to literals and `readonly`; the value is the
             // same (`readonly_arrays::as_const`).
             A::Cast { expr, ty } if member::is_as_const(ty) => self.as_const(expr, exp, want),
+            // `o as this` in a method declared `: this`: a plain cast, noted for a `const`
+            // holding it that the method returns (`this_type::asserted_return`).
+            A::Cast { expr, ty } if self.is_this_assertion(expr, ty) => {
+                let h = self.cast(expr, ty, want, span);
+                self.this_cast_spans.insert(h.span);
+                h
+            }
             A::Cast { expr, ty } => self.cast(expr, ty, want, span),
             A::InstanceOf { expr, ty } => self.instanceof(expr, ty, span),
             A::Paren(inner) => self.expr(inner, exp, want),

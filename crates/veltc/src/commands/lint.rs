@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use velt_common::{Diagnostic, FileId};
+use velt_lint::cycle_capable::{At, CycleCapable, Edge};
 use velt_lint::{evidence, Kind, Levels, Profiles};
 
 use crate::cli::{CheckArgs, FixMode};
@@ -72,16 +73,26 @@ pub(super) fn findings(
     );
     let evidence_ran = args.perf && checked;
     if evidence_ran {
-        match number_doubles(opts) {
-            Ok(items) => diags.extend(evidence::number_double(
-                &items,
-                &loaded.modules,
-                &sess.sm,
-                &analysis,
-                &package.profiles,
-                &package.levels,
-                args.deps,
-            )),
+        match evidence_records(opts) {
+            Ok((items, cycles)) => {
+                diags.extend(evidence::number_double(
+                    &items,
+                    &loaded.modules,
+                    &sess.sm,
+                    &analysis,
+                    &package.profiles,
+                    &package.levels,
+                    args.deps,
+                ));
+                diags.extend(velt_lint::cycle_capable::cycle_capable(
+                    &cycles,
+                    &loaded.modules,
+                    &sess.sm,
+                    &package.profiles,
+                    &package.levels,
+                    args.deps,
+                ));
+            }
             Err(why) => diags.push(Diagnostic {
                 severity: velt_common::Severity::Note,
                 labels: vec![],
@@ -111,10 +122,14 @@ pub(super) fn findings(
     velt_lint::finish(diags, &sess.sm, &linted, &ran)
 }
 
-/// The optimizer's `number` variables that stay doubles, from a release build of the program
-/// up to optimized VIR (no code generation), or why there is none.
-fn number_doubles(opts: &BuildOptions) -> Result<Vec<evidence::NumberDouble>, String> {
+type Records = (Vec<evidence::NumberDouble>, Vec<CycleCapable>);
+
+/// The optimizer's `number` variables that stay doubles and the cycle analysis's cycle-capable
+/// entries, from a release build of the program up to optimized VIR (no code generation), or why
+/// there are none.
+fn evidence_records(opts: &BuildOptions) -> Result<Records, String> {
     let mut sess = Session::new();
+    sess.want_cycle_sites = true;
     let mut opts = opts.clone();
     opts.release = true;
     // Line information keeps the optimized program's source locations (`-g` changes no
@@ -128,7 +143,7 @@ fn number_doubles(opts: &BuildOptions) -> Result<Vec<evidence::NumberDouble>, St
             (None, BuildError::Failed(m) | BuildError::Ice(m)) => m,
             (None, _) => "it did not build".into(),
         };
-        format!("`--perf` could not optimize the program, so the `perf/number-double` rule did not run: {why}")
+        format!("`--perf` could not optimize the program, so the `perf/number-double` and `perf/cycle-capable` rules did not run: {why}")
     })?;
     let mut out = vec![];
     for (_, vars) in velt_opt::number_report(&program) {
@@ -147,7 +162,74 @@ fn number_doubles(opts: &BuildOptions) -> Result<Vec<evidence::NumberDouble>, St
             });
         }
     }
-    Ok(out)
+    let cycles = cycle_records(&sess);
+    Ok((out, cycles))
+}
+
+/// The lowering's cycle-capable entries, their places by path and offset (the build's session
+/// numbers its files apart from the check's).
+fn cycle_records(sess: &Session) -> Vec<CycleCapable> {
+    let at = |s: velt_common::Span| At {
+        file: PathBuf::from(&sess.sm.get(s.file).path),
+        offset: s.lo,
+    };
+    let real = |s: &velt_common::Span| *s != velt_common::Span::DUMMY;
+    (sess.cycle_sites.iter())
+        .map(|c| CycleCapable {
+            entry: c.entry.clone(),
+            decl: c.decl.filter(real).map(at),
+            component: c.component,
+            cycle: c.cycle.clone(),
+            edges: (c.edges.iter())
+                .filter_map(|e| match e {
+                    velt_vir::CycleEdge::Field {
+                        class,
+                        class_span,
+                        field,
+                        weak_fix,
+                        no_fix,
+                    } => real(class_span).then(|| Edge::Field {
+                        class: at(*class_span),
+                        name: class.clone(),
+                        field: field.clone(),
+                        weak_fix: *weak_fix,
+                        no_fix: no_fix.as_ref().map(|n| no_weak(sess, class, field, n)),
+                    }),
+                    velt_vir::CycleEdge::Capture { closure_span, var } => {
+                        real(closure_span).then(|| Edge::Capture {
+                            closure: at(*closure_span),
+                            var: var.clone(),
+                        })
+                    }
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// Why the back link `field` of `class` cannot be `weak` as the program stands, for its finding.
+fn no_weak(sess: &Session, class: &str, field: &str, why: &velt_vir::NoWeak) -> String {
+    let at = |s: &velt_common::Span| {
+        let (line, col) = sess.sm.line_col(s.file, s.lo);
+        format!("{}:{line}:{col}", sess.sm.get(s.file).path.display())
+    };
+    let class = class.rsplit("::").next().unwrap_or(class);
+    match why {
+        velt_vir::NoWeak::Narrowed(s) => format!(
+            "a test narrows the read of `{field}` at {}, which it does not for a `weak` field: \
+             read the field into a `const` and test that",
+            at(s)
+        ),
+        velt_vir::NoWeak::Destructured(s) => format!(
+            "`{field}` is destructured at {}, which a `weak` field does not support yet \
+             (#3119): read it as `o.{field}`",
+            at(s)
+        ),
+        velt_vir::NoWeak::Crossed => format!(
+            "a value of `{class}` goes to another task, into a lock or into a copy, which one \
+             with a `weak` field cannot (#3119)"
+        ),
+    }
 }
 
 /// What `--fix` did.
@@ -295,6 +377,42 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "before");
         // `a` has its text now: nothing to write, nothing reported.
         assert!(restore_all(&[(a, "before")]).is_empty());
+    }
+
+    /// `--fix` never leaves a `weak` fix after which the program does not check: one the check
+    /// after it fails is undone, and named.
+    #[test]
+    fn a_weak_fix_the_program_does_not_check_with_is_undone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("main.velt");
+        let src = "class T {\n  parent: T | null = null;\n  kids: T[] = [];\n}\n";
+        std::fs::write(&path, src).unwrap();
+        let mut sess = Session::new();
+        let file = sess.sm.add(path.clone(), src);
+        let at = src.find("T | null").unwrap() as u32;
+        let span = velt_common::Span::new(file, at, at);
+        let fix = velt_common::Fix::replace(
+            "make the field `weak`",
+            span,
+            "weak ",
+            velt_common::Applicability::Review,
+        );
+        let d = Diagnostic::warning("`T` can be part of a reference cycle", span)
+            .with_code(velt_lint::cycle_capable::CYCLE_CAPABLE)
+            .with_fix(fix);
+        let seen = std::cell::RefCell::new(vec![]);
+        let recheck = || {
+            seen.borrow_mut()
+                .push(std::fs::read_to_string(&path).unwrap());
+            false
+        };
+        let fixed = apply(&sess, &[d], FixMode::Review, &recheck).unwrap();
+        assert_eq!(fixed.fixes, 0);
+        assert_eq!(fixed.undone.len(), 1, "{:?}", fixed.undone);
+        assert!(fixed.undone[0].starts_with("make the field `weak`"));
+        // It was checked with the fix, and the file has its text again.
+        assert!(seen.borrow()[0].contains("parent: weak T | null"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), src);
     }
 
     /// A write that fails after another succeeded puts the first file back.

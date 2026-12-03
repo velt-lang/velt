@@ -37,6 +37,8 @@ import {
   slotTake,
 } from "velt/lang/intrinsics";
 import * as m from "velt/lang/hooks/sched_mem";
+import { wakeAsInput } from "velt/lang/hooks/sched_task";
+import { B_WAKER, register, wakeWaiter } from "./hand_off_waker";
 import { publishOutput } from "#sync-output";
 
 const EMPTY: u32 = 0;
@@ -48,14 +50,8 @@ const ENDED: u32 = 5;
 const RETURNED: u32 = 6;
 const FILLING: u32 = 7;
 
-// The waker word's bits: a poll is storing its waker; a giver is taking it to wake it.
-const REGISTERING: u32 = 1;
-const WAKING: u32 = 2;
-
 const B_REFS: usize = 0;
 const B_STATE: usize = 8;
-const B_WAKE: usize = 12;
-const B_WAKER: usize = 16;
 const B_WAITS: usize = 24;
 const B_GONE: usize = 28;
 const B_BYTES: usize = 32;
@@ -218,6 +214,11 @@ class WaitCount<T> {
   }
 }
 
+/** Does a task wait on hand-off `h` (its park registered, no item given yet)? For a test's window. */
+export function waiting<T>(h: shared<HandOff<T>>): bool {
+  return m.load32(h.block + B_STATE) === WAITING;
+}
+
 /**
  * `h.park()`, but an item already given at its first poll ends the wait at the next one, after a
  * wake: a blocking pool's result is an I/O event, which JS handles after the reactions of the
@@ -277,43 +278,6 @@ function release(b: usize): void {
       m.wakerDrop(w);
     }
     m.release(b, m.ld(b + B_BYTES));
-  }
-}
-
-// ---- The waiter's waker: an AtomicWaker. ----
-
-/** Stores waker `w` (a poll's) as the one a give wakes; wakes it at once if a give is waking. */
-function register(b: usize, w: usize): void {
-  if (m.cas32(b + B_WAKE, 0, REGISTERING) !== 0) {
-    // A giver is waking the stored waker: this poll's runs again too.
-    m.wakeByRef(w);
-    return;
-  }
-  const old = m.ld(b + B_WAKER);
-  if (old !== w) {
-    m.st(b + B_WAKER, m.wakerClone(w));
-    if (old !== 0) {
-      m.wakerDrop(old);
-    }
-  }
-  if (m.cas32(b + B_WAKE, REGISTERING, 0) !== REGISTERING) {
-    // A giver came while this poll stored it: the wake is this poll's to do.
-    const k = m.swap(b + B_WAKER, 0);
-    m.store32(b + B_WAKE, 0);
-    if (k !== 0) {
-      m.wakeOwned(k);
-    }
-  }
-}
-
-/** Wakes the waiter of block `b`, giving its waker's count back (a registering poll does it). */
-function wakeWaiter(b: usize): void {
-  if (m.or32(b + B_WAKE, WAKING) === 0) {
-    const k = m.swap(b + B_WAKER, 0);
-    m.and32(b + B_WAKE, ~WAKING);
-    if (k !== 0) {
-      m.wakeOwned(k);
-    }
   }
 }
 
@@ -379,9 +343,10 @@ function parkPoll(f: usize, cx: usize): u32 {
   }
   // Given, ended, taken, left or returned: nothing more to wait for.
   if (m.ld(f + F_DONE) === F_FIRST) {
-    // Already so at the first poll of a deferring park: the next poll ends it, after a wake.
+    // Already so at the first poll of a deferring park: the next poll ends it, after a wake, as
+    // input (an I/O event: the run it brings is a new turn's, not the poll's turn's, #4147).
     m.st(f + F_DONE, F_WAITING);
-    m.wakeByRef(w);
+    wakeAsInput(w, false);
     return 0;
   }
   m.st(f + F_DONE, F_ENDED);

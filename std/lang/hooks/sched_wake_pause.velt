@@ -12,6 +12,14 @@
 //   (sched_node.velt `nodeDrop`).
 //   The node finishes on its task meanwhile and lets go of it (sched_node_done.velt), and the
 //   owner finds task 0 with stale flags.
+// - `VELT_SCHED_RELEASE_PAUSE=<n>` (#4108) gives the core away `n` times where a run of a started
+//   node of a task `spawned` is over and its verdict taken, before the run's reference goes
+//   (sched_join_dead.velt `release`): an owner on another task awaits it meanwhile.
+// - `VELT_SCHED_AWAIT_PAUSE=<n>` (#4108) holds an owner on another task that awaits a handed-over
+//   node, having read more than its owner's and its task's references, before it stores its waker
+//   (sched_node_await.velt `awaitNode`): until the count is down to those two, for at most `n`
+//   turns, then `AWAIT_AFTER` turns more, so the node's task gives its reference back and swaps
+//   the word (finding nothing) before the store.
 
 import { inline, noInline, strByteAt } from "velt/lang/intrinsics";
 import { processEnv } from "./process";
@@ -24,10 +32,19 @@ const PAUSE = new Atomic<u64>(0);
 /** The turns to give away before such a read of a node's task; 0: none. */
 const TASK_PAUSE = new Atomic<u64>(0);
 
+/** The turns to give away before a run's reference goes; 0: none. */
+const RELEASE_PAUSE = new Atomic<u64>(0);
+/** The turns to give away before an await of a handed-over node stores its waker; 0: none. */
+const AWAIT_PAUSE = new Atomic<u64>(0);
+/** The turns given away after the count came down, before the store (`beforeAwait`). */
+const AWAIT_AFTER: u64 = 50;
+
 /** Reads the knobs (sched_wake.velt `countWakes`, as the counters start). */
 export function read(): void {
   PAUSE.store(asked("VELT_SCHED_WAKE_PAUSE"), "relaxed");
   TASK_PAUSE.store(asked("VELT_SCHED_TASK_PAUSE"), "relaxed");
+  RELEASE_PAUSE.store(asked("VELT_SCHED_RELEASE_PAUSE"), "relaxed");
+  AWAIT_PAUSE.store(asked("VELT_SCHED_AWAIT_PAUSE"), "relaxed");
 }
 
 /** Environment variable `name`, at most 100000; 0 when unset or not a number. */
@@ -47,6 +64,51 @@ function asked(name: string): u64 {
     }
   }
   return n;
+}
+
+/**
+ * A run of handed-over node `n` is over, its verdict taken, its reference about to go
+ * (sched_join_dead.velt `release`), and nothing awaits it yet: held until its owner on another
+ * task stores a waker in the word `at`, or for `n` turns.
+ */
+@inline("always")
+export function beforeRelease(at: usize): void {
+  if (wk.counting()) {
+    holdUntilSet(at, RELEASE_PAUSE.load("relaxed"));
+  }
+}
+
+/**
+ * An owner on another task is about to store its waker in a handed-over node, whose count (the
+ * word `at`) it read above its owner's and its task's references (sched_node_await.velt
+ * `awaitNode`): held until the count is down to those two, or for `n` turns, then `AWAIT_AFTER`
+ * turns more.
+ */
+@inline("always")
+export function beforeAwait(at: usize): void {
+  if (wk.counting()) {
+    holdUntilTwo(at, AWAIT_PAUSE.load("relaxed"));
+  }
+}
+
+@noInline
+function holdUntilTwo(at: usize, n: u64): void {
+  if (n === 0) {
+    return;
+  }
+  for (let i: u64 = 0; i < n && m.load(at) !== 2; i++) {
+    pause(1);
+  }
+  if (m.load(at) === 2) {
+    pause(AWAIT_AFTER);
+  }
+}
+
+@noInline
+function holdUntilSet(at: usize, n: u64): void {
+  for (let i: u64 = 0; i < n && m.load(at) === 0; i++) {
+    pause(1);
+  }
 }
 
 /** A wake queued a task or marked it notified (sched_wake.velt `wake`, `wakeAway`). */

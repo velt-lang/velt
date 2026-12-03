@@ -1,0 +1,5 @@
+start
+A { box: Box { v: 2 }, m: Map(0) {} }
+set ok
+A { box: undefined, m: undefined }
+unset end

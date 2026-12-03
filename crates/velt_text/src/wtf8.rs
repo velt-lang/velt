@@ -351,34 +351,6 @@ pub fn encode(cp: u32, buf: &mut [u8; 4]) -> &[u8] {
     }
 }
 
-/// Map the well-formed runs of `bytes` (canonical WTF-8) with `f`, which appends each run's
-/// result to the output; the lone surrogates between the runs are copied as they are. `f` must
-/// not produce surrogates, and gives non-empty output for a non-empty run (so two lone
-/// surrogates never meet as the halves of a pair).
-pub fn map_runs(bytes: &[u8], mut f: impl FnMut(&str, &mut Vec<u8>)) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut run = 0;
-    let mut from = 0;
-    // SAFETY (both runs): text between lone surrogates of canonical WTF-8 is UTF-8.
-    while let Some(i) = memchr::memchr(0xED, &bytes[from..]) {
-        let i = from + i;
-        if bytes.get(i + 1).copied().is_some_and(is_surrogate_second) {
-            f(
-                unsafe { std::str::from_utf8_unchecked(&bytes[run..i]) },
-                &mut out,
-            );
-            out.extend_from_slice(&bytes[i..i + 3]);
-            run = i + 3;
-        }
-        from = i + 1;
-    }
-    f(
-        unsafe { std::str::from_utf8_unchecked(&bytes[run..]) },
-        &mut out,
-    );
-    out
-}
-
 /// Text that is not well-formed UTF-16: canonical WTF-8 with at least one lone surrogate, what
 /// `VeltStr::text` gives when it can't give a `&str`. Code that needs a `&str` converts it with
 /// [`Wtf8::to_utf8_lossy`]; code that can work on the bytes (search, slice, split) does so.

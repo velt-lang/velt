@@ -120,6 +120,7 @@ const CHECKED: &[&str] = &[
     "lang/hooks/clock_darwin.velt",
     "lang/hooks/clock_linux.velt",
     "lang/hooks/clock_win32.velt",
+    "lang/hooks/futex_linux.velt",
     "lang/hooks/mem_raw.velt",
     "lang/hooks/os_posix.velt",
     "lang/hooks/pid_posix.velt",
@@ -129,10 +130,13 @@ const CHECKED: &[&str] = &[
     "lang/hooks/sched_cells.velt",
     "lang/hooks/sched_io_write.velt",
     "lang/hooks/sched_node_loc.velt",
-    "lang/hooks/sched_read.velt",
     "lang/hooks/sched_wake.velt",
     "lang/hooks/sched_workers.velt",
+    "lang/hooks/thread_end_darwin.velt",
+    "lang/hooks/thread_end_linux.velt",
+    "lang/hooks/thread_end_win32.velt",
     "lang/hooks/thread_posix.velt",
+    "lang/hooks/ulock_darwin.velt",
     "lang/hooks/unwind_itanium.velt",
     "lang/random/os_darwin.velt",
     "lang/random/os_linux.velt",
@@ -156,11 +160,12 @@ const CHECKED: &[&str] = &[
     "process/child/spawn_win32.velt",
     "process/child/sync_io_win32.velt",
     "process/child/sync_pipe_win32.velt",
-    "process/cwd_posix.velt",
+    "process/cwd_libc.velt",
     "process/cwd_win32.velt",
     "process/env_darwin.velt",
     "process/env_linux.velt",
     "process/env_posix.velt",
+    "process/env_table.velt",
     "process/env_win32.velt",
     "process/full_path_win32.velt",
     "process/memory_darwin.velt",
@@ -211,7 +216,7 @@ fn runtime_exports() -> &'static HashSet<&'static str> {
 /// check skips exactly these names. Keep it short: an entry is a function std needs and the
 /// platform ships, but only in a private header.
 const NO_PUBLIC_HEADER: &[(&str, &str)] = &[
-    // macOS's futex (std/lang/hooks/reactor_kqueue.velt's park and wake): in libSystem, declared
+    // macOS's futex (std/lang/hooks/ulock_darwin.velt's wait and wake): in libSystem, declared
     // only by xnu's bsd/sys/ulock.h, which the SDK doesn't ship. libc++ and Rust's std call it
     // the same way.
     (
@@ -292,7 +297,7 @@ mod tests {
     #[test]
     fn only_the_runtime_s_exports_are_skipped() {
         let exports = runtime_exports();
-        assert!(exports.contains("velt_rt_tcp_listen"));
+        assert!(exports.contains("velt_rt_alloc"));
         assert!(exports.contains("velt_rt_latch_new"));
         assert!(!exports.contains("velt_rt_not_exported"));
         assert!(!exports.contains("strlen"));

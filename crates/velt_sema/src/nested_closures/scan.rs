@@ -205,6 +205,14 @@ impl Scan {
             E::Member { object, .. } if matches!(object.kind, E::Ident(_)) => {
                 self.member_roots.insert(object.span);
             }
+            // `new v()` of a variable (an `any` or a class value) reads it (`ctor_any.rs`).
+            E::New { class, .. } => {
+                if let ast::TypeExprKind::Named { path, .. } = &class.kind {
+                    if let Some(root) = path.first() {
+                        self.refs.insert(root.name.clone());
+                    }
+                }
+            }
             E::This => self.this = true,
             E::Cast { ty, .. } => self.ty(ty),
             E::Arrow {

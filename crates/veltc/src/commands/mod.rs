@@ -36,6 +36,7 @@ use std::process::ExitCode;
 use crate::cli::{self, Command, DevMode};
 use crate::style;
 
+pub(crate) use build::{argv_env, ARGV_VAR, SCRIPT_VAR};
 pub use build::{build_options, exit_code, failure_code, report};
 
 /// Run `cmd` and return the process exit code (`velt run` exits directly with the program's code).
@@ -61,6 +62,11 @@ pub fn execute(cmd: Command) -> ExitCode {
         Command::Clean { cache: true } => clean::clean_cache_command(),
         Command::CacheWarm { background } => warm::warm_command(background),
         Command::CacheHooks { out, target } => warm::hooks_command(&out, target.as_deref()),
+        Command::CacheHookLibrary {
+            target,
+            key,
+            objects,
+        } => crate::driver::prebuilt_link_library(&target, &key, &objects),
         Command::Target(action) => target::target_command(&action),
         Command::Toolchain => toolchain_without_launcher(),
         Command::Build(args) => return build::build_command(&args),

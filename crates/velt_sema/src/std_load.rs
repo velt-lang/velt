@@ -66,6 +66,23 @@ pub(crate) struct Batch {
     calls_throw: bool,
 }
 
+/// Is `path` (a canonical std module path) a module of the iterator helpers or of loops and
+/// spreads through `any` (docs/internals/design/iteration.md), which a check demands as a program
+/// needs it, and which a caller with std up front (`VELT_EAGER_STD`) still serves on demand, as
+/// without it?
+pub fn iteration_module(path: &str) -> bool {
+    use crate::body::{for_any, iter_helpers};
+    [
+        iter_helpers::CLASS_MODULE,
+        iter_helpers::MODULE,
+        iter_helpers::THROWING,
+        iter_helpers::SLICES,
+        for_any::MODULE,
+        for_any::VALUES,
+    ]
+    .contains(&path)
+}
+
 /// The batches served for a program, in order: they outlive every check of it. A driver that
 /// checks once may make one per check.
 pub struct StdLoads {
@@ -79,9 +96,22 @@ pub struct StdLoads {
     /// Modules the check refused after they were served (`refuse_served`): what the driver
     /// loads up front for the check again, besides the demands its loader refused.
     late: Mutex<Vec<String>>,
+    /// A loop or a spread through `any` was checked without testing for an `IteratorHelper`,
+    /// whose class was not loaded (`body/iter_helpers.rs`).
+    helperless_walks: std::sync::atomic::AtomicBool,
 }
 
 impl StdLoads {
+    /// Notes a loop or a spread through `any` checked without a test for an `IteratorHelper`.
+    pub(crate) fn note_helperless_walk(&self) {
+        (self.helperless_walks).store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Was a loop or a spread through `any` checked without a test for an `IteratorHelper`?
+    pub(crate) fn had_helperless_walk(&self) -> bool {
+        (self.helperless_walks).load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// What tells one `StdLoads` from another, also after it moves: the address of its slots.
     pub(crate) fn id(&self) -> usize {
         self.slots.as_ptr() as usize
@@ -129,6 +159,7 @@ impl Default for StdLoads {
             served: Default::default(),
             refused: Default::default(),
             late: Default::default(),
+            helperless_walks: Default::default(),
         }
     }
 }

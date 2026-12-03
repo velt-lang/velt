@@ -1,0 +1,111 @@
+// check: no leaks
+// requires: unix
+// Under `catchPanic`, a frame a sibling's panic drops while it awaits a promise that drives
+// itself: the promise runs on, as it does without the panic, and its rejection goes quietly,
+// since the `await` handled it, as in Node (#4247). Held in a local, a field, an array element,
+// and a second local awaited after a first. A promise nobody awaited is still reported (not
+// here: that ends the program). (The drops are the cleanup pads', which exist where panics unwind
+// as Itanium exceptions: Linux and macOS.)
+import { catchPanic, PanicError } from "velt/task";
+
+class Held {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+  [Symbol.dispose]() {
+    console.log("  freed " + this.name);
+  }
+}
+
+class Failed extends Error {
+  held: Held;
+  constructor(held: Held) {
+    super("no " + held.name);
+    this.held = held;
+  }
+}
+
+// Yields three times, then rejects: it drives itself past its awaiter's drop.
+async function later(tag: string): Promise<number> throws Failed {
+  for (let i = 0; i < 3; i++) {
+    await yieldNow();
+  }
+  console.log("  ran on: " + tag);
+  throw new Failed(new Held(tag));
+}
+
+async function local(tag: string): Promise<number> {
+  const p = later(tag);
+  try {
+    return await p;
+  } catch (e) {
+    return -1;
+  }
+}
+
+class Box {
+  p: Promise<number, Failed>;
+  constructor(tag: string) {
+    this.p = later(tag);
+  }
+}
+
+async function field(tag: string): Promise<number> {
+  const b = new Box(tag);
+  try {
+    return await b.p;
+  } catch (e) {
+    return -1;
+  }
+}
+
+async function element(tag: string): Promise<number> {
+  const ps: Promise<number, Failed>[] = [later(tag)];
+  try {
+    return await ps[0];
+  } catch (e) {
+    return -1;
+  }
+}
+
+async function second(tag: string): Promise<number> {
+  const p = Promise.resolve(1);
+  const first = await p;
+  const q = later(tag);
+  try {
+    return first + (await q);
+  } catch (e) {
+    return -1;
+  }
+}
+
+async function bad(): Promise<number> {
+  await yieldNow();
+  panic("sibling panicked");
+}
+
+async function run(name: string, f: (tag: string) => Promise<number>): Promise<void> {
+  console.log(name);
+  try {
+    console.log("  result", await catchPanic(async () => {
+      const rs = await Promise.all([f(name), bad()]);
+      return rs[0] + rs[1];
+    }));
+  } catch (e) {
+    console.log("  caught", e instanceof PanicError);
+  }
+  for (let i = 0; i < 6; i++) {
+    await yieldNow();
+  }
+}
+
+async function main(): Promise<void> {
+  await run("local", local);
+  await run("field", field);
+  await run("element", element);
+  await run("second", second);
+  console.log("done");
+}
+
+main();

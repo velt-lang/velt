@@ -145,6 +145,26 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return;
         }
+        // A call that may hand a callee a counted object makes this body's code depend on the
+        // read mode (`lk_needed`, leave_levels.rs `by_mode_done`): the callee may count or drop it
+        // by the mode's rules. Not the runtime's functions, a call that never returns (a panic;
+        // its cleanup's drops are calls of their own), or one given only scalars and constants:
+        // the callee asks the mode itself when it needs it. So does a call through a function
+        // value given only scalars besides its env (`() => take()`): a function value's code is
+        // always code that asks (work.rs `Work::Checked`, `Work::ByMode`).
+        if !noreturn && !matches!(callee, vir::Callee::Extern(_)) {
+            let scalar = |o: &Operand| match o {
+                Operand::Const(..) => true,
+                Operand::Copy(p) => {
+                    p.proj.is_empty()
+                        && !matches!(self.locals[p.local.0 as usize].ty, Ty::Ptr | Ty::Agg(_))
+                }
+            };
+            let skip = usize::from(matches!(callee, vir::Callee::Ptr { .. }));
+            if !args.iter().skip(skip).all(scalar) {
+                self.lk_needed = true;
+            }
+        }
         if let (vir::Callee::Extern(id), Some(d)) = (&callee, &dest) {
             let ext = &self.cx.externs[id.0 as usize];
             if let Some(op) = crate::math::MathOp::of_extern(ext) {
@@ -226,16 +246,19 @@ impl FnLower<'_, '_> {
             if let Some(blocks) = self.defer_versions(&symbol, params.len()) {
                 return Function {
                     blocks,
+                    inline_calls: self.inline_calls,
                     ..Function::new(symbol, params, ret, Linkage::Internal)
                 };
             }
         }
         self.place_sections();
+        let inline_calls = std::mem::take(&mut self.inline_calls);
         let (locals, blocks, locs) = self.into_parts(&symbol);
         Function {
             locals,
             blocks,
             locs,
+            inline_calls,
             ..Function::new(symbol, params, ret, Linkage::Internal)
         }
     }

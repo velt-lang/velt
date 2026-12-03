@@ -1,0 +1,9 @@
+// What `BigInt` and the type `bigint` reject (#1088), as TypeScript does: `BigInt()` of anything
+// but a number, a string, a boolean or a bigint (TS2345) and without an argument (TS2554); a
+// number where a `bigint` is expected (TS2322). `JSON.stringify` of a bigint, which Node throws on
+// (`TypeError: Do not know how to serialize a BigInt`), is a compile error where the type says so.
+const a = BigInt([1]);
+const b = BigInt();
+const c: bigint = 1;
+console.log(JSON.stringify({ big: BigInt(1) }));
+console.log(JSON.stringify(BigInt(2)));

@@ -1,0 +1,17 @@
+// In a program that converts a throwing function to `any`, the errors that calls through `any`
+// add are no compile error (#3916), but an error a body throws itself still is, also next to
+// a call through `any` under the same clause.
+function check(x: number): number {
+  if (x < 0) throw new RangeError("neg " + x);
+  return x;
+}
+const table: any = { check };
+
+function mixed(x: number): number throws RangeError {
+  if (x > 9) {
+    throw new TypeError("big");
+  }
+  return table.check(x) as number;
+}
+
+console.log(mixed(1));

@@ -1,0 +1,21 @@
+class B {
+  f: () => number = () => 0;
+}
+
+function main() {
+  const lock = new RwLock<{ items: number[] }>({ items: [1, 2, 3] });
+  const b = new B();
+  let n = 0;
+  for (let i = 0; i < 20000; i++) {
+    lock.read((x) => {
+      [1].forEach((k) => {
+        b.f = () => k + i;
+      });
+      n += x.items.length;
+    });
+    n += b.f();
+  }
+  console.log(n);
+}
+
+main();

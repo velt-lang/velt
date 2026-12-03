@@ -15,13 +15,34 @@ use crate::hir::{Def, DefId, TyId, TyKind};
 /// Fill `FnInfo::throws` of every checked function, then check written clauses and the error
 /// types sema committed to while checking bodies.
 pub(crate) fn infer_all(cx: &mut Ctx) {
+    let fns: Vec<DefId> = cx.unit_fns();
+    // Whether a type committed while bodies were checked counted the calls through `any` as
+    // nothing; what inference and its checks ask later counts as the result does.
+    let dead = cx.fn_sites.any_now.dead;
+    loop {
+        // A program found to convert a throwing function to `any` goes on with the flag when
+        // no committed type counted the calls through `any` as nothing (`any_calls::note`):
+        // inference and its checks run again with them, from the state before inference.
+        let saved = super::any_calls::Before::save(cx);
+        let groups = settle(cx, &fns);
+        super::checks::check_all(cx, &fns, &groups);
+        let again = super::any_calls::note(cx, dead, saved.is_some());
+        match saved {
+            Some(s) if again => s.restore(cx),
+            _ => break,
+        }
+    }
+    cx.record_recursion_hints(&fns);
+}
+
+/// The error types of `fns` as a fixpoint; the dispatch groups they were found with.
+fn settle(cx: &mut Ctx, fns: &[DefId]) -> super::groups::Groups {
     // Built again with everything checking made: the implementations of object literals'
     // interfaces and the conversions between interfaces (`groups.rs`) are made after a first
     // use while checking.
     cx.groups = None;
     let groups = cx.throw_groups().clone();
-    let fns: Vec<DefId> = cx.unit_fns();
-    for &d in &fns {
+    for &d in fns {
         let decl = cx.fn_info(d).declared_throws.map(|t| t.ty);
         let t = decl.flatten();
         cx.fn_info_mut(d).throws = cx.canon_error(t);
@@ -37,7 +58,7 @@ pub(crate) fn infer_all(cx: &mut Ctx) {
             }
         }
     }
-    let mut guarded = Guarded::new(cx, &fns);
+    let mut guarded = Guarded::new(cx, fns);
     // By units, std's functions that the program's proxy traps make throw (`std_trap_callers`).
     let with_std: Vec<DefId> = fns.iter().copied().chain(cx.std_trap_callers()).collect();
     let mut work = Worklist::new(cx, &with_std, &groups);
@@ -57,6 +78,7 @@ pub(crate) fn infer_all(cx: &mut Ctx) {
             let mut acc = None;
             for &m in &g.members {
                 let t = member_final(cx, m);
+                let t = cx.kept_errors(m, t);
                 acc = cx.join_errors(acc, t);
             }
             for &m in &g.members {
@@ -66,7 +88,7 @@ pub(crate) fn infer_all(cx: &mut Ctx) {
                 }
             }
         }
-        if super::checks::seed_stored(cx, &fns) {
+        if super::checks::seed_stored(cx, fns) {
             round = 0;
             changed = true;
         }
@@ -74,8 +96,7 @@ pub(crate) fn infer_all(cx: &mut Ctx) {
             break;
         }
     }
-    super::checks::check_all(cx, &fns, &groups);
-    cx.record_recursion_hints(&fns);
+    groups
 }
 
 /// The fixpoint's functions whose error type is inferred (no written clause, no dispatch
@@ -111,7 +132,7 @@ impl Worklist {
                         }
                     }
                     ThrowSrc::Defaults(..) | ThrowSrc::Slot { .. } => reads_more = true,
-                    ThrowSrc::Direct(..) | ThrowSrc::Indirect(..) => {}
+                    ThrowSrc::Direct(..) | ThrowSrc::Indirect(..) | ThrowSrc::AnyCall(_) => {}
                 }
             }
             if reads_more {
@@ -171,6 +192,7 @@ impl Worklist {
                 true => cx.join_errors(cx.fn_throws(d), t),
                 false => t,
             };
+            let t = cx.kept_errors(d, t);
             if set_throws(cx, d, t) | moved {
                 changed = true;
                 self.queue_callers(d);
@@ -315,7 +337,7 @@ pub(super) fn own_final(cx: &mut Ctx, d: DefId) -> Option<TyId> {
     srcs_final(cx, &srcs)
 }
 
-pub(super) fn srcs_final(cx: &mut Ctx, srcs: &[ThrowSrc]) -> Option<TyId> {
+pub(crate) fn srcs_final(cx: &mut Ctx, srcs: &[ThrowSrc]) -> Option<TyId> {
     // The union of what the sources throw, made once: many sources throw the same set.
     let mut all: Vec<TyId> = vec![];
     for s in srcs {
@@ -336,6 +358,9 @@ pub(super) fn src_final(cx: &mut Ctx, s: &ThrowSrc) -> Option<TyId> {
 /// `src_final`, where the field defaults of the classes in `visited` are already counted.
 fn src_final_in(cx: &mut Ctx, s: &ThrowSrc, visited: &mut InitsSeen) -> Option<TyId> {
     let (t, args) = match s {
+        ThrowSrc::AnyCall(_) => {
+            return cx.any_type().filter(|_| cx.any_calls_flagged());
+        }
         ThrowSrc::Direct(t, _) => match cx.trap_call_error(*t) {
             // By units, std's call of a trap throws what the program's traps throw.
             Some(e) => return e,

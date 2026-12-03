@@ -1,0 +1,9 @@
+loops 1 2 3 4
+switch 5
+switch 6
+switch throw 7
+caught k 2
+exprs 8 9 10 12
+exprs 8 9 11 12
+later true
+later after 13 true

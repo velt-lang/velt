@@ -27,6 +27,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             locals: vec![],
             blocks: vec![],
             half_locals: Default::default(),
+            inline_calls: vec![],
             block_locs: vec![],
             loc: None,
             caller_loc: None,
@@ -44,6 +45,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             frozen: FxHashSet::default(),
             frozen_args: false,
             proj_hold: None,
+            unset_use: None,
+            unset_exempt: None,
             changed: None,
             known_fns: FxHashMap::default(),
             frozen_binds: false,
@@ -56,6 +59,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             view_loops: Default::default(),
             str_datas: vec![],
             lk_mode: None,
+            lk_needed: false,
+            by_mode_branch: None,
             rw_reader: None,
             mode: LkMode::Plain,
             own_captures: false,
@@ -70,6 +75,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             scope_ends: FxHashMap::default(),
             asyncx: None,
             lazy_call: false,
+            view_widen: false,
             retain_hops: false,
             pending_borrows: vec![],
             share_binds: false,
@@ -90,14 +96,22 @@ impl<'c, 'h> FnLower<'c, 'h> {
             init_stack: vec![],
             frame_closures: FxHashSet::default(),
             direct_siblings: FxHashMap::default(),
+            called_here: FxHashSet::default(),
+            caller_bound: FxHashSet::default(),
             self_env: None,
             in_reflect: false,
             ref_loads: false,
             epoch_exempt: false,
+            entry_no_steps: false,
+            joins: vec![],
+            cancelling: false,
             proxy_routes: false,
-            finally_floor: 0,
+            any_call_routes: false,
+            slot_catch: false,
+            finally_left: vec![],
             held_targets: vec![],
             user_body: false,
+            uncaught_glue: false,
             record_fill: 0,
             pads: Default::default(),
         };
@@ -112,9 +126,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn build(cx: &'c mut Cx<'h>, work: &Work) -> Function {
         match work {
             // `Cx::build_now` builds the inner `Work` in checked mode.
-            Work::Checked(w) | Work::Read(w) | Work::ReadOwn(w) | Work::Deferred(w) => {
-                Self::build(cx, w)
-            }
+            Work::Checked(w)
+            | Work::Read(w)
+            | Work::ReadOwn(w)
+            | Work::ByMode(w)
+            | Work::Deferred(w) => Self::build(cx, w),
             Work::Fn(def, targs) => Self::lower_fn(cx, *def, targs, None, 0, &[]),
             Work::Tracked(def, targs, at) => Self::lower_fn(cx, *def, targs, Some(*at), 0, &[]),
             Work::Frozen(def, targs, mask, at, fns) => {
@@ -132,6 +148,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::Oob(signed) => Self::build_oob(cx, *signed),
             Work::ArrayGrow => Self::build_array_grow(cx),
             Work::ArrayTooLong => Self::build_array_too_long(cx),
+            Work::RcOverflow => Self::build_rc_overflow(cx),
+            Work::ArrayAppend(t) => Self::build_array_append(cx, *t),
             Work::ArrayOwnerDrop => Self::build_array_owner_drop(cx),
             Work::Main => Self::build_main(cx),
             Work::SyncMainRoot => Self::build_sync_main_root(cx),
@@ -146,6 +164,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::AllDrop(t) => Self::build_all_drop(cx, *t),
             Work::RaceBoxPoll(t) => Self::build_race_box_poll(cx, *t),
             Work::RaceBoxDrop(t) => Self::build_race_box_drop(cx, *t),
+            Work::SettledPoll => Self::build_settled_poll(cx),
             Work::WidenPoll(from, to) => Self::build_widen_poll(cx, *from, *to),
             Work::WidenDrop(from, to) => Self::build_widen_drop(cx, *from, *to),
             Work::AdoptPoll(p) => Self::build_adopt_poll(cx, *p),
@@ -232,8 +251,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut pick = |c: &hir::Expr| lw.const_cond(c);
         let scan = FlagScan::run_picking(hir_prog, &f.body, Some(&mut pick));
         lw.ref_bindings = scan.ref_bindings.iter().copied().collect();
-        (lw.frame_closures, lw.direct_siblings) = super::frame_envs::scan(hir_prog, f);
+        let found = super::frame_envs::scan(hir_prog, f);
+        (lw.frame_closures, lw.direct_siblings) = (found.frame, found.siblings);
+        lw.called_here = found.called_here;
         let (params, attrs) = lw.declare_locals(def, f);
+        // A `Work::ByMode` instance: in read mode its entry runs the closure's other instance.
+        if let Some(target) = lw.cx.by_mode_target.take() {
+            let abi = lw.cx.ret_abi(ret, lw.throws);
+            lw.by_mode_entry(target, params.len(), abi.ret);
+        }
         // Lowering the body may build other functions first: their params are not these.
         let unique = std::mem::take(&mut lw.cx.declared_unique);
         // Bit `i`: `params[i]`, whose leading entries are the captures (bound to their inner
@@ -257,6 +283,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         let abi = lw.cx.ret_abi(ret, lw.throws);
         lw.lower_body(f);
+        lw.by_mode_done();
         lw.describe_locals(f, f.params.len());
         lw.describe_dict(def, f);
         let mut symbol = lw.cx.instance_symbol(&f.name, targs);
@@ -482,14 +509,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     pub(super) fn lower_body(&mut self, f: &FnDef) {
         self.user_body = !(f.name).starts_with(velt_common::std_modules::CANONICAL_PREFIX);
-        self.proxy_routes = !f
-            .name
-            .starts_with(velt_common::std_modules::CANONICAL_PREFIX)
-            || velt_common::std_modules::PROXY_MODULES.iter().any(|m| {
+        let in_module = |ms: &[&str]| {
+            ms.iter().any(|m| {
                 f.name
                     .strip_prefix(m)
                     .is_some_and(|rest| rest.starts_with("::"))
-            });
+            })
+        };
+        self.proxy_routes = self.user_body || in_module(&velt_common::std_modules::PROXY_MODULES);
+        self.any_call_routes =
+            self.user_body || in_module(&velt_common::std_modules::ANY_CALL_MODULES);
         // Outermost scope: owned params, dropped on every return.
         self.push_scope(ScopeKind::Block);
         for p in &f.params[f.captures.len()..] {

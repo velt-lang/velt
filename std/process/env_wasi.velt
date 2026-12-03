@@ -1,0 +1,59 @@
+// velt/process (internal): the environment's variables under WASI (`#env-sys`' wasi variant,
+// std/imports.velt): std/process/env_posix.velt over wasi-libc's `getenv`, `setenv` and
+// `unsetenv` (docs/internals/design/wasi-libc.md), with the table at wasi-libc's `environ`,
+// whose entries are wasm32's 4-byte pointers. wasi-libc fills the table from WASI's
+// `environ_get` the first time it is needed (`__wasilibc_ensure_environ`), which `table` asks
+// for, as `getenv` and `setenv` do themselves.
+
+import { Ptr } from "velt/ffi/ptr";
+import { ARGV_C, hiddenVar, ownVar, SCRIPT_C, withoutHidden } from "./env_hidden";
+import * as posix from "./env_posix";
+
+/** C's `char **environ`: the table of "name=value" strings. */
+declare c("c") let environ: Ptr<void> | null;
+
+/** Fills `environ` from WASI's environment, once (wasi-libc's libc-bottom-half). */
+declare c("c") function __wasilibc_ensure_environ(): void;
+
+/** The address of the table's first entry, or 0. */
+function table(): usize {
+  // SAFETY: takes nothing; fills the table at most once, as wasi-libc's own readers do.
+  unsafe {
+    __wasilibc_ensure_environ();
+  }
+  // SAFETY: reads the variable; env_posix holds its lock while the table is in use.
+  const at = unsafe { environ };
+  return at === null ? 0 : Ptr.addressOf(at);
+}
+
+/** The variable `name`, or undefined when it isn't set or is one velt passes (env_hidden.velt). */
+export function getEnv(name: string): string | undefined {
+  return hiddenVar(name, false) ? undefined : posix.getEnv(name);
+}
+
+/** The variable `name` as it is, the hidden ones included. */
+export function getEnvRaw(name: string): string | undefined {
+  return posix.getEnv(name);
+}
+
+/** `VELT_ARGV` (`argv`) or `VELT_SCRIPT`, which velt passes (std/process/args_read.velt). */
+export function passedVar(argv: bool): string | undefined {
+  return argv ? posix.getEnvOnce(ARGV_C) : posix.getEnvOnce(SCRIPT_C);
+}
+
+/** Sets the variable `name` (velt's two, too: the program's own from then on, env_hidden.velt). */
+export function setEnv(name: string, value: string) {
+  posix.setEnv(name, value);
+  ownVar(name, false);
+}
+
+/** Removes the variable `name`, as `setEnv`. */
+export function removeEnv(name: string) {
+  posix.removeEnv(name);
+  ownVar(name, false);
+}
+
+/** Every variable as `[name, value, …]`, in the table's order. */
+export function envPairs(): string[] {
+  return withoutHidden(posix.envPairs(table, 4), false);
+}

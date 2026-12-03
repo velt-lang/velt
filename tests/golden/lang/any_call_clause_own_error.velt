@@ -1,0 +1,31 @@
+// check: no leaks
+// A function that throws an error itself and calls through `any`, called under a `throws`
+// clause that allows that error: in a program that converts a throwing function to `any`, its
+// error type is `any`, which the clause does not hold. That error still reaches the clause's
+// type when it is of a class the clause allows, as the callee's own `throw` and the error of the
+// function called through `any` are here, and a `catch` takes it, as in Node (#3916).
+// Node twin: any_call_clause_own_error.mjs.
+function check(x: number): number {
+  if (x < 0) throw new RangeError("neg " + x);
+  return x;
+}
+const table: any = { check };
+
+function both(x: number): number {
+  if (x > 9) {
+    throw new RangeError("big");
+  }
+  return table.check(x) as number;
+}
+
+function viaClause(x: number): number throws RangeError {
+  return both(x);
+}
+
+for (const x of [1, 10, -1]) {
+  try {
+    console.log(viaClause(x));
+  } catch (e) {
+    console.log("caught", (e as Error).name, (e as Error).message);
+  }
+}

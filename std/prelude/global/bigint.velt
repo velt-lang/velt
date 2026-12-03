@@ -1,0 +1,6 @@
+// Global (loaded when a module names `BigInt` or the type `bigint`, crates/velt_loader/src/globals):
+// JS's `BigInt`, velt/math's arbitrary-precision integer, which the type `bigint` names, with its
+// operators and `BigInt(x)` (https://veltlang.com/docs/std/math/).
+export { BigInt } from "velt/math/bigint";
+import "velt/math/bigint_ops";
+import "velt/prelude/bigint/convert";

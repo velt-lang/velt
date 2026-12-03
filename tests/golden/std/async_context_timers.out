@@ -1,0 +1,5 @@
+[timer] timeout
+[micro] microtask
+[interval] tick 1
+[interval] tick 2
+[-] outside

@@ -1,0 +1,9 @@
+1
+plain 2 helper 2
+base 2 sub 2
+fmt 4
+{"h":10}
+message 3
+k2
+1,2,3
+caught RangeError: neg -1

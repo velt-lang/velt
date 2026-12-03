@@ -9,7 +9,8 @@ crate::units::codec::structs! {
         impl_methods_of, methods_opened, text_types, texts_generic, impls, kinds, ifaces, gated,
         ref_atomic, opened,
         waiting, texts, dynamic_classes, finishing, present, assumed, late, demanded, int_text,
-        prints_float, prints_containers, tasks, module_state, units, units_loaded,
+        prints_float, prints_containers, tasks, module_state, std_noted, std_guarded, units,
+        units_loaded,
     }
 }
 crate::units::codec::enums! {

@@ -1,0 +1,20 @@
+in
+dispose a
+caught close a failed
+body
+dispose c
+dispose b
+dispose a
+caught close b failed
+dispose b
+dispose a
+caught SuppressedError: An error was suppressed during disposal.
+error close a failed
+suppressed body failed
+dispose early
+8
+dispose loop0
+iteration 1
+dispose loop1
+dispose loop2
+after

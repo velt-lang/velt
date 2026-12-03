@@ -1,0 +1,21 @@
+// velt/lang/intrinsics (internal): the current frame of the async context (velt/async_context,
+// hir_encodings.md "Async context"). The frame is a word of this thread that generated code sets
+// around each poll of a promise to the frame the promise captured when it was created, and gives
+// back before the poll returns, so the word never crosses threads.
+
+import { intrinsic } from "./decorators";
+
+/** Another reference to the current frame, or `null` for the empty context. */
+@intrinsic
+export declare function contextFrame<F>(): F | null;
+
+/**
+ * Makes `f` the current frame and returns the word of the one it replaces, for `contextLeave`.
+ * `f` is not counted: the caller keeps it alive until then.
+ */
+@intrinsic
+export declare function contextEnter<F>(f: F | null): u64;
+
+/** Makes the frame `prev` (a result of `contextEnter`) current again. */
+@intrinsic
+export declare function contextLeave(prev: u64): void;
