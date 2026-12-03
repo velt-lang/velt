@@ -59,11 +59,12 @@ import {
 } from "velt/lang/string/value_bits";
 
 /**
- * `s += t`. The common case, a piece going into the unique heap buffer of `s` with room and
- * joining nothing, is written here with nothing called, so the hook needs no frame of its own;
- * the rest is `appendAny`. The piece's form is read once (rt_abi.md "Strings"): inline, its
- * length and units in its tag and its text in its own bytes; static or heap (a slice too), its
- * address, length and units in `w0` and `w1`, and its lone surrogates as `loneOf` reads them.
+ * `s += t`. The common case, a piece without lone surrogates (ASCII, or inline without the flag)
+ * going into the unique heap buffer of `s` with room, is written here with nothing called, so
+ * the hook needs no frame of its own; a static or heap piece that is not ASCII goes into such a
+ * buffer through `appendWide`, and the rest is `appendAny`. The piece's form is read once
+ * (rt_abi.md "Strings"): inline, its length and units in its tag and its text in its own bytes;
+ * static or heap (a slice too), its address, length and units in `w0` and `w1`.
  */
 export function append(s: Mut<string>, t: string): void {
   const tw2 = strWord2(t);
@@ -83,18 +84,11 @@ export function append(s: Mut<string>, t: string): void {
     if (
       len + n <= (w2 as usize) && (units == n || (w1 >> 32) != (w1 & 0xffffffff)) && isOnly(data)
     ) {
-      const at = inl ? strDataAddress(t) : strWord0(t) as usize;
       if (units != n && !inl) {
-        const lone = wideLone(strWord0(t), tw2);
-        if (lone != 0) {
-          if (joinsBuffer(data, len, at, n)) {
-            appendAny(s, t, inl, n, units);
-            return;
-          }
-          // A plain store of an unknown count, as `appendUnique`.
-          setLoneField(data, lone == LONE_UNKNOWN ? lone : addLone(loneField(data), lone));
-        }
+        appendWide(s, t, n, units);
+        return;
       }
+      const at = inl ? strDataAddress(t) : strWord0(t) as usize;
       // SAFETY: the same buffer and capacity, `n` bytes and `units` units longer; then the piece
       // copied after the text, as `appendUnique` does.
       unsafe {
@@ -105,6 +99,33 @@ export function append(s: Mut<string>, t: string): void {
     }
   }
   appendAny(s, t, inl, n, units);
+}
+
+/**
+ * `append` of a static or heap piece that is not ASCII (`n` bytes, `units` code units) into the
+ * unique heap buffer of `s`, which has a header and room: its lone surrogates read from its words
+ * and the join tested with nothing else called, then counted and copied in place, or joined.
+ */
+@noInline
+function appendWide(s: Mut<string>, t: string, n: usize, units: usize): void {
+  const data = strWord0(s) as usize;
+  const len = (strWord1(s) & 0xffffffff) as usize;
+  const at = strWord0(t) as usize;
+  const lone = wideLone(strWord0(t), strWord2(t));
+  if (lone != 0) {
+    if (joinsBuffer(data, len, at, n)) {
+      appendJoined(s, at, n, units, lone);
+      return;
+    }
+    // A plain store of an unknown count, as `appendUnique`.
+    setLoneField(data, lone == LONE_UNKNOWN ? lone : addLone(loneField(data), lone));
+  }
+  // SAFETY: the same buffer and capacity, `n` bytes and `units` units longer; then the piece
+  // copied after the text, as `appendUnique` does.
+  unsafe {
+    strStoreWords(s, strWord0(s), strWord1(s) + (((units as u64) << 32) | (n as u64)), strWord2(s));
+    copyBytes(data + len, at, n);
+  }
 }
 
 /** `append` for every other case: `t` is `n` bytes, `units` code units, inline when `inl`. */
