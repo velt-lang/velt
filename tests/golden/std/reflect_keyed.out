@@ -1,0 +1,11 @@
+set set Set "" 3 ["value":3 "value":1 "value":2]
+set after delete set Set "" 4 ["value":3 "":undefined "value":2 "value":9]
+number keys map Map "keyed" 6 ["key":1 "value":"a" "key":2 "value":"b" "key":3 "value":"c"]
+after delete map Map "keyed" 6 ["key":1 "value":"a" "":undefined "":undefined "key":3 "value":"c"]
+object keys map Map "keyed" 2 ["key":{"k":1} "value":[1,2]]
+string keys map Map "" 1 ["x":1]
+empty set Set "" 0 []
+subclass set Tags "" 1 ["value":"a"]
+functions map Map "keyed" 2 ["key":1 "value":function]
+past the end "" undefined
+JSON {} {} {}
