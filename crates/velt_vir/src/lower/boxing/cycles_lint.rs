@@ -8,12 +8,16 @@ use std::collections::HashSet;
 use rustc_hash::FxHashMap;
 
 use velt_sema::back_links::{FieldKey, FieldUse};
-use velt_sema::hir::{self, DefId, TyId, TyKind};
+use velt_sema::closure_sites::ClosureSite;
+use velt_sema::hir::{self, DefId, LocalId, TyId, TyKind};
 
 use super::cycles::Node;
 use super::cycles_scc::cycle_through;
 use crate::lower::Cx;
 use crate::{CycleEdge, CycleSite, NoWeak};
+
+/// Per closure, where it is made (`velt_sema::closure_sites`).
+type Sites = FxHashMap<DefId, ClosureSite>;
 
 impl Cx<'_> {
     /// Every cycle-capable entry of the program with a shortest cycle through it, as the counted
@@ -22,8 +26,8 @@ impl Cx<'_> {
         let (g, comps, edges) = self.cycle_graph();
         // What the program does with the fields `weak` may go on: read when one may.
         let mut uses: Option<FxHashMap<FieldKey, FieldUse>> = None;
-        // Per closure, the function that creates it: read when a capture closes a cycle.
-        let mut parents: Option<FxHashMap<DefId, DefId>> = None;
+        // Where each closure is made and which locals hold it: read when a capture closes a cycle.
+        let mut sites: Option<Sites> = None;
         let mut out = vec![];
         for (c, comp) in comps.iter().enumerate() {
             let members: HashSet<usize> = comp.iter().copied().collect();
@@ -48,7 +52,7 @@ impl Cx<'_> {
                         continue;
                     }
                     if let Some((mut e, key)) =
-                        self.cycle_edge(&g.nodes[i], &g.nodes[to], &mut parents)
+                        self.cycle_edge(&g.nodes[i], &g.nodes[to], &mut sites)
                     {
                         if let (
                             CycleEdge::Field {
@@ -151,7 +155,7 @@ impl Cx<'_> {
         &mut self,
         from: &Node,
         to: &Node,
-        parents: &mut Option<FxHashMap<DefId, DefId>>,
+        sites: &mut Option<Sites>,
     ) -> Option<(CycleEdge, Option<FieldKey>)> {
         let &Node::Ty(target) = to else {
             return None;
@@ -207,11 +211,12 @@ impl Cx<'_> {
                         .collect();
                     for (name, ty, cap) in caps {
                         if self.subst(ty, &targs) == target {
+                            let function = self.fn_value(target);
                             let edge = CycleEdge::Capture {
                                 closure_span: f.span,
                                 var: name,
-                                local: self.captures_local(parents, def, cap),
-                                function: self.fn_value(target),
+                                closes: self.capture_closes(sites, def, cap, function),
+                                function,
                             };
                             return Some((edge, None));
                         }
@@ -232,29 +237,72 @@ impl Cx<'_> {
         }
     }
 
-    /// Is `cap`, a capture of closure `def`, one of a local `const` or `let` of the function
-    /// that creates the closure (followed through the closures between), not of a parameter? A
-    /// parameter's value is the caller's (a middleware's `next`): a cycle through it is not closed
-    /// by this function.
-    fn captures_local(
+    /// The function that declares the variable `cap` of closure `def` captures (followed out
+    /// through the closures between), the variable there, and the closures from `def` out to
+    /// the one that function makes.
+    fn declared(
         &self,
-        parents: &mut Option<FxHashMap<DefId, DefId>>,
+        sites: &Sites,
         def: DefId,
         cap: &hir::Capture,
+    ) -> Option<(DefId, LocalId, Vec<DefId>)> {
+        let (mut def, mut outer) = (def, cap.outer);
+        let mut chain = vec![def];
+        // Each step goes to an enclosing function: as deep as closures nest.
+        for _ in 0..self.hir.defs.len() {
+            let p = sites.get(&def)?.parent;
+            // A capture of the parent closure: the variable is one of its own parent's.
+            match self.fn_def(p).captures.iter().find(|c| c.inner == outer) {
+                Some(c) => {
+                    (def, outer) = (p, c.outer);
+                    chain.push(p);
+                }
+                None => return Some((p, outer, chain)),
+            }
+        }
+        None
+    }
+
+    /// Can `cap`, a capture of closure `def`, close a cycle in the function that declares the
+    /// variable (`CycleEdge::Capture::closes`)? Not for a parameter: its value is the caller's
+    /// (a middleware's `next`). For a local holding a function value (`function`), only when a
+    /// closure put in it captures, itself or through other locals holding closures, a local
+    /// that holds `def` (two `const` arrows that call each other): a test's `afterAll` closure
+    /// calling the `let stop` a `beforeAll` sets holds no closure that holds it back.
+    fn capture_closes(
+        &self,
+        sites: &mut Option<Sites>,
+        def: DefId,
+        cap: &hir::Capture,
+        function: bool,
     ) -> bool {
         let hir = self.hir;
-        let parents = parents.get_or_insert_with(|| velt_sema::back_links::closure_parents(hir));
-        let (mut def, mut outer) = (def, cap.outer);
-        // Each step goes to an enclosing function: as deep as closures nest.
-        for _ in 0..hir.defs.len() {
-            let Some(&p) = parents.get(&def) else {
-                return false;
-            };
-            let pf = self.fn_def(p);
-            // A capture of the parent closure: the variable is one of its own parent's.
-            match pf.captures.iter().find(|c| c.inner == outer) {
-                Some(c) => (def, outer) = (p, c.outer),
-                None => return outer.0 as usize >= pf.params.len(),
+        let sites = sites.get_or_insert_with(|| velt_sema::closure_sites::closure_sites(hir));
+        let Some((p, var, chain)) = self.declared(sites, def, cap) else {
+            return false;
+        };
+        if (var.0 as usize) < self.fn_def(p).params.len() {
+            return false;
+        }
+        if !function {
+            return true;
+        }
+        // The locals of `p` that hold `def`, or the closure of `p` that makes it.
+        let top = chain.last().copied().unwrap_or(def);
+        let holders = sites.get(&top).map_or(&[][..], |s| &s.held_by[..]);
+        let (mut seen, mut stack) = (vec![var], vec![var]);
+        while let Some(x) = stack.pop() {
+            if holders.contains(&x) {
+                return true;
+            }
+            let held = (sites.iter()).filter(|(_, s)| s.parent == p && s.held_by.contains(&x));
+            for (&c, _) in held {
+                for c in &self.fn_def(c).captures {
+                    if !seen.contains(&c.outer) {
+                        seen.push(c.outer);
+                        stack.push(c.outer);
+                    }
+                }
             }
         }
         false

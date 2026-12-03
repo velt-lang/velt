@@ -198,12 +198,12 @@ fn cycle_records(sess: &Session) -> Vec<CycleCapable> {
                     velt_vir::CycleEdge::Capture {
                         closure_span,
                         var,
-                        local,
+                        closes,
                         function,
                     } => real(closure_span).then(|| Edge::Capture {
                         closure: at(*closure_span),
                         var: var.clone(),
-                        local: *local,
+                        closes: *closes,
                         function: *function,
                     }),
                 })

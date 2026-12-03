@@ -193,3 +193,30 @@ function main() {
         assert!(no_fix(d), "{d}");
     }
 }
+
+/// A closure that captures a local holding a function, where no closure put in that local holds
+/// it back: a test's `afterAll` calling the `stop` its `beforeAll` sets, at the type level a
+/// closure holding a closure of its own type, is no cycle and is not reported (#3310).
+#[test]
+fn a_closure_of_a_local_whose_closures_never_hold_it_is_no_cycle() {
+    let dir = test_dir::TestDir::new();
+    let src = "function call(f: () => number): number {
+  return f();
+}
+
+function run(): number {
+  let stop = (): number => 0;
+  call((): number => {
+    stop = (): number => 1;
+    return 0;
+  });
+  return call((): number => stop());
+}
+
+function main() {
+  console.log(run());
+}
+";
+    let found = findings(dir.path(), src);
+    assert!(found.is_empty(), "{found:#?}");
+}

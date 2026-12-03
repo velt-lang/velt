@@ -41,8 +41,8 @@ pub enum Edge {
     Capture {
         closure: At,
         var: String,
-        /// `var` is a local `const` or `let`, not a parameter (`velt_vir::CycleEdge::Capture`).
-        local: bool,
+        /// The capture can close a cycle where `var` is declared (`velt_vir::CycleEdge::Capture`).
+        closes: bool,
         /// `var` holds a function value.
         function: bool,
     },
@@ -146,10 +146,11 @@ fn place(
     // A component with no class of the package (a dependency's signals and their reactions, a
     // std server and the closure that closes it) is not the package's to fix, even where one of
     // its closures captures a value of it: with `deps` it goes to the dependency, else nowhere.
-    // A component of closures alone is the package's when each of its captures is of a local
-    // `const` or `let` (two arrows that call each other, an object or an array that holds the
-    // closure that captures it) and one is written there: a capture of a parameter (a
-    // middleware's `next`, `compose(fs)`'s array) only shares a type with the closure.
+    // A component of closures alone is the package's when each of its captures closes a cycle
+    // where its variable is declared (two arrows that call each other, an object or an array
+    // holding the closure that captures it) and one is written there: a capture of a parameter
+    // (a middleware's `next`, `compose(fs)`'s array), or of a local whose closures never hold
+    // this one, only shares a type with the closure.
     let class_items = group
         .iter()
         .filter(|&&i| items[i].entry.starts_with("class "));
@@ -160,7 +161,7 @@ fn place(
                 .is_some_and(in_package)
         })
     } else {
-        locals_only(items, group, false)
+        closed_by_captures(items, group, false)
             && group.iter().any(|&i| {
                 written(&items[i].edges).any(|e| match e {
                     Edge::Capture { closure, .. } => resolve(closure, sm).is_some_and(in_package),
@@ -347,7 +348,7 @@ fn finding(
         }
         None => notes.extend(place.no_fix.as_ref().map(|why| format!("no fix: {why}"))),
     }
-    if locals_only(items, group, true) {
+    if closed_by_captures(items, group, true) {
         notes.push(
             "closures that call each other through the `const`s that hold them keep each other \
              alive; nested `function` declarations call each other without holding one another; \
@@ -376,11 +377,11 @@ fn finding(
     }
 }
 
-/// Is the component `group` closed by closures through local variables alone: no class among
-/// its entries nor on their cycles, and each written edge a capture of a local `const` or `let`
-/// (`Edge::Capture::local`), holding a function value with `functions` (closures that call each
+/// Is the component `group` closed by captures alone: no class among its entries nor on their
+/// cycles, and each written edge a capture that closes a cycle where its variable is declared
+/// (`Edge::Capture::closes`), of a function value with `functions` (closures that call each
 /// other)?
-fn locals_only(items: &[CycleCapable], group: &[usize], functions: bool) -> bool {
+fn closed_by_captures(items: &[CycleCapable], group: &[usize], functions: bool) -> bool {
     let mut edges = group
         .iter()
         .flat_map(|&i| written(&items[i].edges))
@@ -388,8 +389,8 @@ fn locals_only(items: &[CycleCapable], group: &[usize], functions: bool) -> bool
     edges.peek().is_some()
         && edges.all(|e| match e {
             Edge::Capture {
-                local, function, ..
-            } => *local && (*function || !functions),
+                closes, function, ..
+            } => *closes && (*function || !functions),
             Edge::Field { .. } => false,
         })
         && group.iter().all(|&i| {
@@ -515,13 +516,13 @@ mod tests {
             Edge::Capture {
                 closure: at(1),
                 var: "#adapted0".into(),
-                local: false,
+                closes: false,
                 function: false,
             },
             Edge::Capture {
                 closure: at(2),
                 var: "b".into(),
-                local: true,
+                closes: true,
                 function: true,
             },
             Edge::Field {
