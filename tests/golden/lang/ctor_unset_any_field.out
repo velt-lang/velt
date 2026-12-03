@@ -1,0 +1,12 @@
+H { v: undefined, u: undefined }
+undefined true undefined true
+{} [ 'v', 'u' ]
+H { v: 2, u: 'u2' } number string
+H { v: undefined, u: undefined }
+undefined true undefined true
+{} [ 'v', 'u' ]
+deepEqual, both unset: true false
+Holder { item: undefined }
+Holder { item: { a: 1 } }
+L { v: undefined }
+5

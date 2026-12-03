@@ -1,0 +1,29 @@
+// A loop and a spread through `any` written before the program makes its first iterator helper
+// still take one (#3842): the program is checked again with the helper's class loaded.
+function loopAny(x: any): string {
+  const out: string[] = [];
+  for (const v of x) {
+    out.push(`${v}`);
+    if (v == "B") {
+      break;
+    }
+  }
+  return out.join(",");
+}
+
+function spreadAny(x: any): string {
+  return [...x].join(",");
+}
+
+function main() {
+  const m = new Map<string, number>([
+    ["a", 1],
+    ["b", 2],
+    ["c", 3],
+  ]);
+  const h: any = m.keys().map((k) => k.toUpperCase());
+  console.log(loopAny(h), `[${spreadAny(h)}]`);
+  console.log(spreadAny(m.values().filter((v) => v > 1)), loopAny([1, 2]));
+}
+
+main();

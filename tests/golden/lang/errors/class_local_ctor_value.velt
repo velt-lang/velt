@@ -1,0 +1,93 @@
+// `x.constructor` read as a value where x may hold an instance of a class declared in a
+// function (its own class, or a subclass of its type): JavaScript makes another class each time
+// the declaration runs, which one value can't stand for, so it is an error (#926), not a stop at
+// run time. `x.constructor.name` works (class_ctor_name).
+// Also where the local class implements an interface (directly, or below a top-level
+// implementation), is a member's subclass in a union, a type parameter's class bound's subclass,
+// or is declared in a top-level block.
+class A {
+  a = 1;
+}
+function local5(): string {
+  class Loc5 {
+    z = 1;
+  }
+  const x = new Loc5();
+  return typeof x.constructor;
+}
+function local2(): string {
+  class Loc2 extends A {}
+  const x: A = new Loc2();
+  const k = x.constructor;
+  return k.name;
+}
+console.log(local5());
+console.log(local2());
+interface I {
+  m(): number;
+}
+class T implements I {
+  m(): number {
+    return 1;
+  }
+}
+function viaSub(): I {
+  class L extends T {}
+  return new L();
+}
+const i: I = viaSub();
+const ki = i.constructor;
+interface J {
+  n(): number;
+}
+function direct(): J {
+  class LJ implements J {
+    n(): number {
+      return 2;
+    }
+  }
+  return new LJ();
+}
+const j: J = direct();
+console.log(typeof j.constructor);
+class P {
+  p = 1;
+}
+class Q {
+  q = 1;
+}
+function mkU(): P | Q {
+  class LP extends P {}
+  return new LP();
+}
+const u: P | Q = mkU();
+const ku = u.constructor;
+class Base {
+  b = 1;
+}
+function g<X extends Base>(t: X): unknown {
+  return t.constructor;
+}
+function localBase(): Base {
+  class LB extends Base {}
+  return new LB();
+}
+console.log(g(localBase()));
+class Root {
+  r = 1;
+}
+{
+  class Blk extends Root {}
+  const r: Root = new Blk();
+  console.log(typeof r.constructor);
+}
+class CastBase {
+  c = 1;
+}
+function mkCast(): object {
+  class LCast extends CastBase {}
+  return new LCast();
+}
+const oc: object = mkCast();
+const kc = (oc as CastBase).constructor;
+console.log(typeof kc);

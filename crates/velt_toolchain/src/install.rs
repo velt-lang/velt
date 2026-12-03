@@ -49,11 +49,16 @@ pub fn check_download_url(url: &str) -> Result<(), String> {
 /// `https://` only (or `http://` to this machine), refusing a body over `max_body` bytes.
 /// `None` when it does not exist (HTTP 404).
 pub fn download(url: &str, max_body: usize) -> Result<Option<Vec<u8>>, String> {
-    let mut url = url.to_string();
     let limits = velt_http::Limits {
         max_body,
         ..velt_http::Limits::DEFAULT
     };
+    download_within(url, limits)
+}
+
+/// [`download`] with `limits` for each request (its body limit included).
+pub fn download_within(url: &str, limits: velt_http::Limits) -> Result<Option<Vec<u8>>, String> {
+    let mut url = url.to_string();
     for _ in 0..5 {
         check_download_url(&url)?;
         let response = velt_http::fetch_within("GET", &url, &[("User-Agent", "velt")], &[], limits)

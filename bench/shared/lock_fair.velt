@@ -1,0 +1,68 @@
+// A lock's fairness: `hogs` tasks take it again right after releasing it, holding it for about
+// `hold` steps, while one task takes it 300 times. Prints the waits' total, median and longest (ms)
+// and how often the hogs got it.
+class T {
+  n: i64 = 0;
+  stop: bool = false;
+}
+
+async function hog(m: shared<Mutex<T>>, hold: i64): Promise<i64> {
+  let got: i64 = 0;
+  while (true) {
+    const end = m.with((t) => {
+      let x = t.n;
+      for (let i: i64 = 0; i < hold; i++) {
+        x = (x * 31 + i) & 0xffff;
+      }
+      t.n = x;
+      return t.stop;
+    });
+    got++;
+    if (end) {
+      return got;
+    }
+  }
+}
+
+async function waiter(m: shared<Mutex<T>>): Promise<number[]> {
+  const out: number[] = [];
+  const start = performance.now();
+  while (performance.now() - start < 20) {}
+  for (let i = 0; i < 300; i++) {
+    const gap = performance.now();
+    while (performance.now() - gap < 0.2) {}
+    const t0 = performance.now();
+    m.with((t) => {
+      t.n += 1;
+    });
+    out.push(performance.now() - t0);
+  }
+  m.with((t) => {
+    t.stop = true;
+  });
+  return out;
+}
+
+async function main() {
+  const hogs = Number(process.argv[2] ?? "4");
+  const hold = Number(process.argv[3] ?? "2000") as i64;
+  const m = shared(new Mutex<T>(new T()));
+  const ps: Promise<i64>[] = [];
+  for (let k = 0; k < hogs; k++) {
+    ps.push(spawn(hog(m, hold)));
+  }
+
+  const w = spawn(waiter(m));
+  const waits = await w;
+  const got = await Promise.all(ps);
+  let total = 0;
+  for (const w of waits) {
+    total += w;
+  }
+  const sorted = waits.toSorted((a, b) => a - b);
+  let sum: i64 = 0;
+  for (const g of got) {
+    sum += g;
+  }
+  console.log(total.toFixed(1), sorted[150].toFixed(3), sorted[299].toFixed(3), sum);
+}

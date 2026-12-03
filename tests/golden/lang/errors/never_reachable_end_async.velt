@@ -1,0 +1,19 @@
+// An `async` function or arrow whose promise never settles (`Promise<never>`) must not reach
+// its end either (TS2534): awaited, it is taken as never settling, so the code after the
+// `await` would run where nothing follows (#4357). One that throws or exits on every path is fine.
+async function stop(s: string): Promise<never> {
+  console.log("stop " + s);
+}
+const quit: (s: string) => Promise<never> = async (s: string) => {
+  console.log(s);
+};
+async function fail(s: string): Promise<never> {
+  throw new Error(s);
+}
+const exit: (s: string) => Promise<never> = async (s) => {
+  process.exit(3);
+};
+async function main() {
+  await fail("x");
+}
+main();

@@ -1,13 +1,13 @@
-2 true false [ 'b', 'a' ] false
-true false [ 'a' ]
+2 true false [Set Iterator] { 'b', 'a' } false
+true false [Set Iterator] { 'a' }
 item a
 item b
-0 true []
-[ 1, 2, 3, 4 ] [ 3, 4, 5 ]
-union [ 1, 2, 3, 4, 5 ]
-intersection [ 3, 4 ]
-difference [ 1, 2 ] [ 5 ]
-symmetric [ 1, 2, 5 ]
+0 true [Set Iterator] {  }
+[Set Iterator] { 1, 2, 3, 4 } [Set Iterator] { 3, 4, 5 }
+union [Set Iterator] { 1, 2, 3, 4, 5 }
+intersection [Set Iterator] { 3, 4 }
+difference [Set Iterator] { 1, 2 } [Set Iterator] { 5 }
+symmetric [Set Iterator] { 1, 2, 5 }
 true true false
 false true
 sum 10

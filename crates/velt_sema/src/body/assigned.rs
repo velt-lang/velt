@@ -18,6 +18,7 @@ pub(crate) fn assigned_in_stmt<'a>(s: &'a ast::Stmt, out: &mut Assigned<'a>) {
         direct: true,
         fields: false,
         paths: None,
+        to_this: false,
     }
     .stmt(s);
 }
@@ -29,6 +30,7 @@ pub(crate) fn assigned_in_expr<'a>(e: &'a ast::Expr, out: &mut Assigned<'a>) {
         direct: true,
         fields: false,
         paths: None,
+        to_this: false,
     }
     .expr(e);
 }
@@ -42,6 +44,7 @@ pub(crate) fn written_paths<'a>(s: &'a ast::Stmt, out: &mut Vec<&'a ast::Expr>) 
         direct: true,
         fields: false,
         paths: Some(out),
+        to_this: false,
     }
     .stmt(s);
 }
@@ -58,9 +61,26 @@ pub(crate) fn assigned_by_closures<'a>(
         direct: false,
         fields: false,
         paths: None,
+        to_this: false,
     };
     stmts.iter().for_each(|s| w.stmt(s));
     exprs.into_iter().for_each(|e| w.expr(e));
+    out
+}
+
+/// Names `stmts` assign something other than `this` (`r = this` is left out outside closures;
+/// in a closure every assignment counts): a `let r = this` they don't name holds `this`
+/// (`this_type`'s `note_this_alias`).
+pub(crate) fn assigned_but_this(stmts: &[ast::Stmt]) -> Assigned<'_> {
+    let mut out = Assigned::default();
+    let mut w = Walk {
+        out: &mut out,
+        direct: true,
+        fields: false,
+        paths: None,
+        to_this: true,
+    };
+    stmts.iter().for_each(|s| w.stmt(s));
     out
 }
 
@@ -73,6 +93,7 @@ pub(crate) fn this_fields_assigned(stmts: &[ast::Stmt]) -> Assigned<'_> {
         direct: false,
         fields: true,
         paths: None,
+        to_this: false,
     };
     stmts.iter().for_each(|s| w.stmt(s));
     out
@@ -92,6 +113,8 @@ struct Walk<'a, 'o> {
     fields: bool,
     /// Also collect the member and index targets written outside closures.
     paths: Option<&'o mut Vec<&'a ast::Expr>>,
+    /// Leave out the assignments of `this` itself outside closures (`r = this`).
+    to_this: bool,
 }
 
 impl<'a> Walk<'a, '_> {
@@ -198,6 +221,13 @@ impl<'a> Walk<'a, '_> {
                     paths.push(expr);
                 }
             }
+            E::Assign {
+                op: None,
+                target,
+                value,
+            } if self.to_this
+                && matches!(target.kind, E::Ident(_))
+                && matches!(unparen(value).kind, E::This) => {}
             E::Assign { target, .. } | E::Update { target, .. } => {
                 if let (Some(paths), E::Member { .. } | E::Index { .. }) =
                     (self.paths.as_deref_mut(), &target.kind)
@@ -361,5 +391,13 @@ pub(crate) fn target_names<'a>(t: &'a ast::Expr, out: &mut Vec<&'a ast::Ident>) 
             }
         }
         _ => {}
+    }
+}
+
+/// `e` without the parentheses around it.
+fn unparen(e: &ast::Expr) -> &ast::Expr {
+    match &e.kind {
+        ast::ExprKind::Paren(x) => unparen(x),
+        _ => e,
     }
 }

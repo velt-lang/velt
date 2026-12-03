@@ -1,5 +1,6 @@
 // velt/lang/intrinsics (tests): white-box tests of `strWord0`, `strWord1`, `strWord2` and
-// `strDataAddress` (#2778), and `strBorrowedWords` (#3469), run by `velt test std/`: each form of a string value as
+// `strDataAddress` (#2778), `strBorrowedWords` (#3469), `strFromWords` and `strStoreWords` (#2196),
+// run by `velt test std/`: each form of a string value as
 // docs/internals/contracts/rt_abi.md "Strings" lays it out (inline, static, heap, a slice), and
 // the bytes read through the data address against `strByteAt`.
 import { describe, expect, it } from "velt/test";
@@ -9,7 +10,9 @@ import {
   strByteAt,
   strByteLen,
   strDataAddress,
+  strFromWords,
   strLen,
+  strStoreWords,
   strWord0,
   strWord1,
   strWord2,
@@ -118,5 +121,59 @@ describe("strBorrowedWords", () => {
     expect(strWord2(s)).toBe(0);
     expect(strWord0(s)).toBe(strWord0(lit) + 9);
     expect(s).toBe("literal that is too long to be inl");
+  });
+});
+
+describe("strFromWords and strStoreWords", () => {
+  it("make each form from its words, sharing the bytes", () => {
+    const lit = "a static literal that is too long to be inline";
+    const [l0, l1, l2] = [strWord0(lit), strWord1(lit), strWord2(lit)];
+    // SAFETY: the words of a static string, which owns nothing.
+    const s = unsafe { strFromWords(l0, l1, l2) };
+    expect(s).toBe(lit);
+    expect(strWord0(s)).toBe(strWord0(lit));
+    const k = 7;
+    const short = `short é${k}`;
+    expect(inline(short)).toBe(true);
+    const [s0, s1, s2] = [strWord0(short), strWord1(short), strWord2(short)];
+    // SAFETY: the words of an inline string, which owns nothing.
+    const i = unsafe { strFromWords(s0, s1, s2) };
+    expect(inline(i)).toBe(true);
+    expect(i).toBe("short é7");
+    expect(i.length).toBe(8);
+  });
+
+  it("move a heap string's reference from one string to another", () => {
+    let a = "ab😀".repeat(20);
+    const text = "ab😀".repeat(20);
+    const at = strWord0(a);
+    // `a`'s reference moves into `b`; `a` becomes the empty string.
+    let b = "";
+    const [a0, a1, a2] = [strWord0(a), strWord1(a), strWord2(a)];
+    // SAFETY: `a`'s words, whose reference `a` gives up next.
+    unsafe {
+      strStoreWords(b, a0, a1, a2);
+    }
+    ;
+    // SAFETY: the empty string, in place of the reference `b` now holds.
+    unsafe {
+      strStoreWords(a, 0, 0, 0);
+    }
+    ;
+    expect(a).toBe("");
+    expect(b).toBe(text);
+    expect(strWord0(b)).toBe(at);
+    // And from `b` into a new string: one reference all along, freed once.
+    const [b0, b1, b2] = [strWord0(b), strWord1(b), strWord2(b)];
+    // SAFETY: `b`'s words, whose reference `b` gives up next.
+    const c = unsafe { strFromWords(b0, b1, b2) };
+    // SAFETY: the empty string, in place of the reference `c` now holds.
+    unsafe {
+      strStoreWords(b, 0, 0, 0);
+    }
+    ;
+    expect(c).toBe(text);
+    expect(c.length).toBe(80);
+    expect(strWord0(c)).toBe(at);
   });
 });

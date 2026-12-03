@@ -1,0 +1,54 @@
+// A default parameter is filled in when the method is called through `any` (#4069): by name
+// (`c.toString()`), by `String(c)` and a template (which call `toString`), by `c + 1` (`valueOf`)
+// and `JSON.stringify` (`toJSON`), for a missing argument and an explicit `undefined`, in an async
+// method, next to a rest parameter, and in an override with defaults of its own. A default with a
+// side effect runs once, only when its argument is missing; one that reads an earlier parameter or
+// `this` is applied by the method itself. The Node twin is any_call_defaults.mjs.
+const log: string[] = [];
+function side(v: number): number {
+  log.push("side" + v);
+  return v;
+}
+class C {
+  base = 3;
+  toString(r: number = 10): string {
+    return "c" + r;
+  }
+  m(a: number, b: number = a * 2, c: string = "z" + this.base): string {
+    return `${a},${b},${c}`;
+  }
+  e(x: number = side(1), y: string = "y"): string {
+    return x + y;
+  }
+  valueOf(k: number = 7): number {
+    return 40 + k;
+  }
+  toJSON(key: string = "dflt"): string {
+    return "j" + key;
+  }
+  r(a: number = 1, ...xs: number[]): string {
+    return a + ":" + xs.join("+");
+  }
+  async am(x: number = 4): Promise<number> {
+    return x + 1;
+  }
+}
+class D extends C {
+  override toString(r: number = 20): string {
+    return "d" + r;
+  }
+}
+async function main() {
+  const c: any = new C();
+  console.log(String(c), c.toString(), `${c}`, c.toString(undefined), c.toString(5));
+  console.log(c.m(1), c.m(1, undefined, "q"), c.m(2, 3));
+  console.log(c.e(), c.e(9), c.e(undefined, "!"), log.join(","));
+  console.log(c + 1, c.valueOf(), JSON.stringify({ v: c }), c.toJSON());
+  console.log(await c.am(), await c.am(undefined), await c.am(1));
+  console.log(c.r(), c.r(5), c.r(undefined, 2, 3), c.r(6, 7));
+  const d: any = new D();
+  console.log(String(d), d.toString(), `${d}`, d.valueOf());
+  const typed = new C();
+  console.log(typed.toString(), typed.e(), log.join(","));
+}
+main();

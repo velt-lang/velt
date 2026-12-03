@@ -3,7 +3,6 @@
 //! walk over each module ([`velt_syntax::visit`]) hands them.
 //!
 //! - [`numbers`] for `int-division`, `default-sort` (with the call arguments [`args`] collects);
-//! - [`strings`] for `map-iter-as-array`;
 //! - [`globals`] for `velt-global`, `velt-member`, with the prelude's classification in
 //!   [`prelude`];
 //! - [`catch`] for `catch-unknown`.
@@ -14,7 +13,6 @@ mod globals;
 mod numbers;
 mod prelude;
 mod returns;
-mod strings;
 
 use std::collections::{HashMap, HashSet};
 
@@ -165,7 +163,6 @@ impl<'a> Walk<'a> {
     fn declared_returns(&mut self, ret: &ast::TypeExpr, values: Vec<&'a ast::Expr>) {
         let int = numbers::int_type_expr(ret);
         for e in &values {
-            strings::iter_as_array(e, &mut self.t);
             if int {
                 numbers::int_position(e, &mut self.t);
             }
@@ -195,7 +192,6 @@ impl<'a> Visit<'a> for Walk<'a> {
 
     fn var_decl(&mut self, v: &'a ast::VarDecl) {
         if let (Some(ty), Some(init)) = (&v.ty, &v.init) {
-            strings::iter_as_array(init, &mut self.t);
             if numbers::int_type_expr(ty) || numbers::int_local(&v.pattern, &self.t) {
                 numbers::int_position(init, &mut self.t);
             }
@@ -228,12 +224,10 @@ impl<'a> Visit<'a> for Walk<'a> {
                 globals::call(callee, type_args, t);
             }
             E::Member { object, prop, .. } => {
-                strings::member(object, t);
                 globals::member(e, object, prop, t);
                 catch::member(object, t);
             }
             E::Index { object, .. } => {
-                strings::index(object, t);
                 catch::member(object, t);
             }
             E::New { class, args } => args::new(class, args, t),

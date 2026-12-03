@@ -22,9 +22,17 @@ declare c("c") function velt_rt_set_throw_loc$loc(loc: Ptr<u8> | null): void;
 export const LOC: u32 = 1024;
 
 /**
+ * A node's flag: it finished with an error and no location (a rejection no user code threw, as
+ * `Promise.reject(e)`'s), so claiming or reporting it makes this thread's location none rather
+ * than leave the last `throw` on that thread, a caught one included, standing in for it (#4329).
+ * A location found later (sched_share_alias.velt `keepLoc`) is `LOC`, which wins.
+ */
+export const NOLOC: u32 = 268435456;
+
+/**
  * A node that can reject, whose flags word is at `flags`, finished on this thread with the result
  * at `slot`, an error when its tag (the first byte) is not 0: it keeps this thread's location in
- * the word at `at`.
+ * the word at `at`, or says it has none (`NOLOC`).
  */
 export function keep(flags: usize, slot: usize, at: usize): void {
   if ((m.ld32(slot) & 0xff) === 0) {
@@ -33,17 +41,45 @@ export function keep(flags: usize, slot: usize, at: usize): void {
   // SAFETY: the runtime's thread-local slot, read on this thread.
   const loc = m.addr(unsafe { velt_rt_throw_loc$loc() });
   if (loc === 0) {
+    m.or32(flags, NOLOC);
     return;
   }
   m.st(at, loc);
   m.or32(flags, LOC);
 }
 
-/** The location the node with flags `fl` keeps at `at` becomes this thread's (if it has one). */
+/**
+ * A spawned task that can reject finished on this thread with the result at `slot`: when it is
+ * an error, the word at `at` keeps this thread's location (0: none), which nothing else reads
+ * then (sched_task.velt `T_TRANSFER`, #4128).
+ */
+export function keepTask(slot: usize, at: usize): void {
+  if ((m.ld32(slot) & 0xff) !== 0) {
+    m.st(at, current());
+  }
+}
+
+/**
+ * The result at `slot` of a task `keepTask` saw end is claimed or reported on this thread: an
+ * error's location, kept at `at`, becomes this thread's, none included, so no location of an
+ * earlier throw on this thread stands in for it.
+ */
+export function claimTask(slot: usize, at: usize): void {
+  if ((m.ld32(slot) & 0xff) !== 0) {
+    restore(m.ld(at));
+  }
+}
+
+/**
+ * The location the node with flags `fl` keeps at `at` becomes this thread's, none for an error
+ * kept without one (`NOLOC`).
+ */
 @inline("always")
 export function claim(fl: u32, at: usize): void {
   if ((fl & LOC) !== 0) {
     restore(m.ld(at));
+  } else if ((fl & NOLOC) !== 0) {
+    restore(0);
   }
 }
 

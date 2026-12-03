@@ -1,0 +1,11 @@
+// velt/lang/hooks (internal): a variable of the environment, for `processEnv`
+// (std/lang/hooks/process.velt), which calls it by role (`process_env_read`): the environment's
+// module (`#env-sys`, the C library's, Win32's, wasi-libc's or the JS host's) and what it imports
+// load only where live code reads a variable, not with every program (#2196).
+
+import { getEnv } from "#env-sys";
+
+/** The value of environment variable `name`, or `undefined` if it is unset or one velt passes. */
+export function envRead(name: string): string | undefined {
+  return getEnv(name);
+}

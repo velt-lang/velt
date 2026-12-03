@@ -1,0 +1,52 @@
+// check: only with VELT_THREADS=1
+// (One worker: a later turn on another worker isn't held, so the report may come after its output, #4288.)
+// A moved promise that rejects and is never claimed, beside a task that is woken in the rejection's
+// turn and then yields, its next turn computing for 300 ms (#4147 review): Node reports the
+// rejection when its turn ends, before that next turn runs, and Velt reports it before that turn's
+// poll ends, on any worker. A yield's turn is a later one, even when it began before the listing
+// on another worker (sched_turn_work.velt), and the decision comes once the run woken in the
+// rejection's turn has ended.
+class Boom extends Error {}
+
+function never(): Promise<number> {
+  return new Promise<number>((_res) => {});
+}
+
+async function rejectsSoon(open: () => void): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  console.log("throwing");
+  open();
+  throw new Boom("soon");
+}
+
+async function holder(q: Promise<number>): Promise<number> {
+  return await never();
+}
+
+function busy(ms: number): void {
+  const until = performance.now() + ms;
+  while (performance.now() < until) {}
+}
+
+async function nextTurn(gate: Promise<void>): Promise<void> {
+  await gate;
+  await yieldNow();
+  // timing: a long poll of the next turn, which the report must not wait for.
+  busy(300);
+  console.log("next turn");
+}
+
+async function main(): Promise<void> {
+  let open: () => void = () => {};
+  const gate = new Promise<void>((res) => {
+    open = res;
+  });
+  const c = spawn(nextTurn(gate));
+  void spawn(holder(rejectsSoon(open)));
+  // timing: the report comes long before this.
+  await sleep(1000);
+  console.log("after");
+  await c;
+}
+
+await main();

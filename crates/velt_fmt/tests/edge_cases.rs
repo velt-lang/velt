@@ -463,3 +463,12 @@ fn large_arrays_of_numbers_keep_every_element_as_written() {
     );
     assert!(out.contains("1, // one\n  2,\n  3,\n"), "{out}");
 }
+
+/// A default the function applies itself (an arrow's, or one reading an earlier parameter) gets
+/// the parser's `| undefined` (zero-width): the parameter is printed as written.
+#[test]
+fn a_default_applied_in_the_function_keeps_its_written_type() {
+    let src = "const t = (hex: string, openssl: bool = false): string => hex;\nfunction f(a: i64, b: i64 = a * 2): i64 { return a + b; }\nconst g = (x: string | undefined = \"d\"): string => x;\n";
+    let out = velt_fmt::format_source(src).unwrap();
+    assert_eq!(out, "const t = (hex: string, openssl: bool = false): string => hex;\n\nfunction f(a: i64, b: i64 = a * 2): i64 {\n  return a + b;\n}\n\nconst g = (x: string | undefined = \"d\"): string => x;\n");
+}

@@ -25,13 +25,13 @@ pub(super) const OUT: u8 = 2;
 /// the lock, so a part of it may go into the value as it is, but not into the outside state.
 pub(super) const MOVED: u8 = 4;
 
-type Key = (DefId, LocalId);
+pub(super) type Key = (DefId, LocalId);
 
 /// The regions of the locals of a callback and its closures.
 pub(super) struct Regions {
     bits: FxHashMap<Key, u8>,
     /// A closure's capture local → the captured variable (in the creating body).
-    alias: FxHashMap<Key, Key>,
+    pub(super) alias: FxHashMap<Key, Key>,
     /// The callback's parameter and captures: storing into them is a store across the boundary
     /// (assigning any other local only rebinds it).
     homes: FxHashSet<Key>,
@@ -63,6 +63,11 @@ pub(super) struct Regions {
     /// Variables of a `read` callback's bodies holding a closure it made, stored into the
     /// caller's containers while still used (body, variable, store; `super::made_copied`).
     pub(super) made_stored: Vec<(DefId, LocalId, Span)>,
+    /// Closure literals a `read` callback's bodies store into the caller's containers (body,
+    /// closure, store; `super::wrapped_changers`).
+    pub(super) stored_literals: Vec<(DefId, DefId, Span)>,
+    /// Variables of the bodies declared with a closure literal → that closure.
+    pub(super) made_fns: FxHashMap<Key, DefId>,
     /// Variables declared with a new object (`const h = new Holder()`, an object literal).
     pub(super) made_locals: FxHashSet<Key>,
     /// Variables bound to a place rooted in another variable of the bodies (`const d = c`,
@@ -97,6 +102,8 @@ impl Regions {
             lock_opaque: false,
             local_tys: FxHashMap::default(),
             made_stored: vec![],
+            stored_literals: vec![],
+            made_fns: FxHashMap::default(),
             made_locals: FxHashSet::default(),
             roots: FxHashMap::default(),
             call_locals: FxHashSet::default(),

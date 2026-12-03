@@ -86,6 +86,7 @@ enums! {
         2 => Slot { iface, slot, args, span },
         3 => Defaults(a, b, c),
         4 => Indirect(a, b, c),
+        5 => AnyCall(a),
     }
     LocalKind {
         0 => Let,

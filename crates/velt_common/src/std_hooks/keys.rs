@@ -44,6 +44,9 @@ keys! {
     inspect => "INSPECT", "nodejs.util.inspect.custom", registered;
     // Typed arrays: the kind a class's elements are (a subclass may override it).
     typed_array_kind => "TYPED_ARRAY_KIND", "velt.typedArray.kind", registered;
+    // Typed arrays: element `i` as a number, which `any` reflection lists (`velt_vir`
+    // `any_reflect_typed.rs`).
+    typed_array_get => "TYPED_ARRAY_GET", "typedArrayGet";
     // Arrays: `xs[i]` that reads `undefined` past the end, as JS (`velt_sema` `indexers.rs`).
     array_get => "ARRAY_GET", "arrayGet";
     // `xs.reduce(f)` without an initial value (`velt_sema` `method_call.rs`).
@@ -63,6 +66,9 @@ keys! {
     map_value_at => "MAP_VALUE_AT", "mapValueAt";
     map_entry_at => "MAP_ENTRY_AT", "mapEntryAt";
     map_live_at => "MAP_LIVE_AT", "mapLiveAt";
+    // MapIterator, SetIterator: a step of a loop over a held iterator that walks its map
+    // directly (`velt_sema` `for_map.rs`).
+    map_step => "MAP_STEP", "mapStep";
     // ThisFn: a call with a `this` and `bind` (`velt_vir` `this_fn.rs`).
     this_fn_apply => "THIS_FN_APPLY", "thisFnApply";
     this_fn_bind => "THIS_FN_BIND", "thisFnBind";

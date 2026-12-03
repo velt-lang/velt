@@ -1,0 +1,54 @@
+// An async function that awaits `catchPanic` and then writes and reads an `RwLock`: its reads and
+// writes keep this thread's reader state in a local the function's poll sets anew each time it
+// runs. That local had a word of the caller's state that `catchPanic`'s own state also used, so
+// each poll while `catchPanic` waited overwrote that state: the body ran again for ever, or a
+// later read got a stale reader state (an ICE, or a crash).
+import { catchPanic } from "velt/task";
+
+class S {
+  n: i64 = 0;
+}
+
+async function writeOnce(st: shared<RwLock<S>>): Promise<i64> {
+  st.write((s) => {});
+  return 1;
+}
+
+async function body(st: shared<RwLock<S>>, label: string): Promise<number> {
+  await yieldNow();
+  if (st != null) {
+    console.log(label);
+  }
+  return 0;
+}
+
+// The body ran again for ever: a task that writes a new lock, then a read of another.
+async function spawned(): Promise<void> {
+  const st = shared(new RwLock<S>(new S()));
+  const other = shared(new RwLock<S>(new S()));
+  try {
+    await catchPanic(() => body(st, "spawned: body"));
+  } catch (e) {
+  }
+  const third = shared(new RwLock<S>(new S()));
+  third.write((s) => {});
+  console.log("spawned: task", await spawn(writeOnce(third)));
+  console.log("spawned: read", other.read((s) => s.n));
+}
+
+// A stale reader state: the function awaited in place, then a read of the new lock.
+async function awaited(): Promise<void> {
+  const other = shared(new RwLock<S>(new S()));
+  await catchPanic(() => body(other, "awaited: body"));
+  const third = shared(new RwLock<S>(new S()));
+  third.write((s) => {
+    s.n = 2;
+  });
+  console.log("awaited: call", await writeOnce(third));
+  console.log("awaited: read", third.read((s) => s.n));
+}
+
+async function main() {
+  await spawned();
+  await awaited();
+}

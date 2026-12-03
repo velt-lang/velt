@@ -1,0 +1,36 @@
+R dispose 1 1
+R dispose 2 1
+R dispose 3 1
+R dispose 3 2
+map 3 r3 2
+P dispose 5 1
+P dispose 5 2
+P dispose 5 3
+P dispose 9 1
+held s 24 pool 1 first 3
+W dispose 1 1
+W dispose 1 2
+W dispose 1 3
+W dispose 2 1
+W dispose 2 2
+W dispose 2 3
+W dispose 3 1
+weak s 12 pool 1 refs 5 probe 7
+W dispose 7 1
+C dispose 1 1
+C dispose 1 2
+C dispose 1 3
+C dispose 4 1
+C dispose 4 2
+C dispose 200 1
+C dispose 100 1
+lock s 112 pool 1
+W dispose 4 1
+W dispose 4 2
+W dispose 4 3
+W dispose 5 1
+W dispose 5 2
+W dispose 5 3
+W dispose 6 1
+weak s 33 pool 1 refs 5 probe 7
+W dispose 7 1

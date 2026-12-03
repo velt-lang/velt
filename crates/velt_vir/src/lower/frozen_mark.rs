@@ -4,11 +4,19 @@
 //! sema tests it before each write of the type. Such a type's release compares the count
 //! without the bit (`release_frozen`, and the weak release masks it too); every uniqueness test
 //! keeps comparing the whole word with 1, so a frozen object is never unique and is never
-//! written in place by copy-on-write. Lock sets never hold one (boxing/locks.rs).
+//! written in place by copy-on-write. Lock sets never hold one (boxing/locks.rs). An array type
+//! `Object.freeze` is given a value of (#3513) is one too (`Boxing::frozen_arrays`): counted from
+//! the next lowering pass on, its box's count word carrying the mark.
 
-use super::{cint, FnLower};
-use crate::vir::{BinOp, Operand, Rvalue, Ty};
+use super::operand::proj;
+use super::{cint, FnLower, ScopeKind};
+use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 use velt_sema::hir::{self, TyId, TyKind};
+
+/// The start of the names of std/lang/hooks/frozen.velt's functions, the errors of a write to a
+/// frozen value: a call of one from the program's code is a [`FnLower::frozen_fault`] (the
+/// hooks' own calls of each other are ordinary).
+pub(super) const FROZEN_HOOKS: &str = concat!(velt_common::std_dir!(lang_hooks), "frozen::");
 
 /// The frozen bit of a counted object's count word.
 pub(super) const FROZEN: i128 = 1 << 60;
@@ -17,6 +25,9 @@ impl super::Cx<'_> {
     /// Is `t` a freezable object type (`hir::Program::freezable`), whose count word may carry
     /// [`FROZEN`]?
     pub(in crate::lower) fn freezable(&mut self, t: TyId) -> bool {
+        if self.frozen_array(t) {
+            return true;
+        }
         if self.hir.freezable.is_empty() {
             return false;
         }
@@ -24,15 +35,32 @@ impl super::Cx<'_> {
         matches!(self.raw_kind(t), TyKind::Adt(d, _) if self.hir.freezable.contains(d))
             && self.boxed(t)
     }
+
+    /// Is `t` an array type `Object.freeze` was given a value of (`Boxing::frozen_arrays`, #3513),
+    /// counted, whose count word may carry [`FROZEN`]?
+    pub(in crate::lower) fn frozen_array(&mut self, t: TyId) -> bool {
+        if self.boxing.frozen_arrays.is_empty() {
+            return false;
+        }
+        self.boxing.frozen_arrays.contains(&self.ph_rep(t)) && self.boxed(t)
+    }
 }
 
 impl FnLower<'_, '_> {
     /// `Object.freeze(v)` of a freezable type's value (`Intrinsic::Freeze`): `v`, its mark set.
     pub(super) fn freeze_object(&mut self, a: &hir::Expr) -> Operand {
         let t = self.sub(a.ty);
-        let v = self.expr(a);
+        // An array type: counted from the next pass on, with its mark (#3513).
+        if matches!(self.cx.raw_kind(t), TyKind::Array(_)) {
+            let r = self.cx.ph_rep(t);
+            self.cx.facts.frozen_arrays.insert(r);
+        }
+        // The value is moved in and handed back owned, so a result nothing takes (the
+        // statement `Object.freeze(x);` of an `x` not used again) is dropped with the
+        // statement's temporaries.
+        let v = self.consume(a);
         if self.dead() || !self.cx.freezable(t) || !self.cx.counted(t) {
-            return v;
+            return self.own_value(v, t);
         }
         // A boxed object type's value is the pointer to its payload.
         let v = self.rvalue_temp(Ty::Ptr, Rvalue::Use(v));
@@ -47,7 +75,7 @@ impl FnLower<'_, '_> {
             ),
         );
         self.assign(c, Rvalue::Use(n));
-        v
+        self.own_value(v, t)
     }
 
     /// `Object.isFrozen(v)` of an object type's value (`Intrinsic::IsFrozen`): its mark, or
@@ -93,6 +121,38 @@ impl FnLower<'_, '_> {
         self.assign(c, Rvalue::Use(m));
         self.goto(join);
         self.switch_to(join);
+    }
+
+    /// The call `call` makes of an error of a write to a frozen value (std/lang/hooks/frozen.velt;
+    /// #3513). It is a runtime fault outside the typed throw sets, the way a call through
+    /// `any` of a value that is no function is (any_not_fn.rs, #3967). Its `TypeError` goes to
+    /// the innermost `catch` of this function when that `catch` takes one. Anywhere else it ends
+    /// the process with Node's `Uncaught TypeError: …` report: it never leaves the function.
+    pub(super) fn frozen_fault(&mut self, call: impl FnOnce(&mut Self) -> Operand) -> Operand {
+        if self.routes_type_error() {
+            return call(self);
+        }
+        self.push_scope(ScopeKind::Uncaught);
+        let outlined = std::mem::replace(&mut self.uncaught_glue, true);
+        let v = call(self);
+        self.uncaught_glue = outlined;
+        self.scopes.pop();
+        v
+    }
+
+    /// The body of `Glue::Uncaught` for an error of type `ty` at `*err`: the report
+    /// `errors.rs` `uncaught_error` makes inline, made once per error type.
+    pub(super) fn uncaught_body(&mut self, err: vir::Local, ty: TyId) {
+        let vt = self.cx.ty(ty);
+        let ep = proj(&Place::local(err), Proj::Deref(vt));
+        self.report_uncaught(&ep, ty);
+        if vt != Ty::Unit {
+            self.drop_glue(ep, ty);
+        }
+        self.exit_uncaught();
+        if !self.dead() {
+            self.terminate(vir::Terminator::Unreachable);
+        }
     }
 
     /// The frozen bit of the counted object `from`, copied onto `to` (the transfer glue's copy of

@@ -24,6 +24,8 @@
 //!   which keeps a loop's trip count computable for LLVM.
 //! - **Guarded sums** (`int32`): ToInt32 of a sum the facts cannot bound adds as integers
 //!   behind a cheap range check.
+//! - **Counters by one** (`step_counter`, after the passes of a release build): a counter in
+//!   loops nothing bounds counts in an `i64`, and its reads after them stop at 2^53.
 //! - **Arrays** (`arrays`, step 5): the elements of a `number[]` that never leaves the function
 //!   have facts too (a fixpoint over its stores); when they are whole, never NaN or `-0` and
 //!   within ±2^53, the elements are stored as `i64`, and narrowing reads them as integers.
@@ -38,6 +40,7 @@ mod flow;
 mod int32;
 mod int_compare;
 mod liveness;
+mod loop_depth;
 mod narrow;
 pub(crate) mod params;
 mod print;
@@ -46,6 +49,7 @@ mod refine;
 mod report;
 mod rewrite;
 mod simplify;
+pub(crate) mod step_counter;
 
 use velt_vir::math::MathOp;
 use velt_vir::vir::{

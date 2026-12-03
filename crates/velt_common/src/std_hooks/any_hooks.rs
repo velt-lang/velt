@@ -76,6 +76,16 @@ macro_rules! with_any_hooks {
             record_view_sync_all => lang_hooks_any_record, "recordViewSyncAll", sig((&RecordViewSource) -> Map(string, any)), lowered;
             /// A view's mirror entries for another record's keys written to its source after a spread.
             record_view_write_all => lang_hooks_any_record, "recordViewWriteAll", sig((&RecordViewSource, &Map(string, any), move Map(string, any)) -> void), lowered;
+            /// A value written to a view's source under one key (1), or, where its fixed shape can't
+            /// take it (the `i32`: what the source's own write answered), to the view's mirror
+            /// brought up to date (0: the view is to become that copy).
+            record_view_try_set_one => lang_hooks_any_record, "recordViewTrySetOne", sig((&mut RecordViewSource, &mut Map(string, any), &string, move any, i32) -> i32), lowered;
+            /// Whether a delete through a view makes the view a copy first: its source has a fixed shape.
+            record_view_delete_copies => lang_hooks_any_record, "recordViewDeleteCopies", sig((&mut RecordViewSource) -> bool), lowered;
+            /// Whether writing another record's keys to a view's source makes the view a copy first.
+            record_view_flush_copies => lang_hooks_any_record, "recordViewFlushCopies", sig((&mut RecordViewSource, move Map(string, any)) -> bool), lowered;
+            /// A key deleted from the mirror of a view made a copy.
+            record_view_copy_delete => lang_hooks_any_record, "recordViewCopyDelete", sig((&mut Map(string, any), &string) -> void), lowered;
 
             // any_ops.velt: operators on `any` values holding objects (`ToPrimitive` first).
             /// `ToPrimitive(v, hint)` of an `any` holding an object or a function.
@@ -88,6 +98,12 @@ macro_rules! with_any_hooks {
             any_prim_then => lang_hooks_any_ops, "anyPrimThen", sig((move any, &Fn(() -> any)) -> any);
             /// `ToNumber` of an object an `any` holds, for `-`, `*`, `<`, `+x` (`dynamic_arith.rs`).
             any_object_number => lang_hooks_any_ops, "anyObjectNumber", sig((&any, &string) -> f64);
+            /// `anyObjectNumber` of one operand of a binary `-`, `*`, `/`, ... beside the other, which tells a bigint's two errors apart (`dynamic_arith.rs`).
+            any_operand_number => lang_hooks_any_ops, "anyOperandNumber", sig((&any, &any, &string) -> f64);
+            /// `Number(v)` of an object or a bigint an `any` holds: `anyObjectNumber`, a bigint converted (`conversions.rs`).
+            any_number_of => lang_hooks_any_ops, "anyNumberOf", sig((&any, &string) -> f64);
+            /// The `any` operand of an arithmetic operator whose other operand is a bigint, checked to hold one (`ops.rs`).
+            any_big_operand => lang_hooks_any_ops, "anyBigOperand", sig((move any) -> any);
             /// `a + b` of dynamic values one of which holds a string or an object (`dynamic_arith.rs`).
             any_add => lang_hooks_any_ops, "anyAdd", sig((move any, move any, &string) -> any);
             /// `<`, `>`, `<=`, `>=` of dynamic values one of which holds an object (`dynamic_relational.rs`).
@@ -99,9 +115,9 @@ macro_rules! with_any_hooks {
             /// The rest element type of a class object's function type, read by `velt_vir` `glue/format.rs`.
             class_marker => lang_hooks_class_object, "ClassMarker", class, lowered;
             /// A class used as a value (`velt_sema` `ctor_objects.rs`; printed by `glue/format.rs`).
-            class_object => lang_hooks_class_object, "classObject", sig((&string, &string) -> FnRest(([ClassMarker(string)]) -> any)), lowered;
+            class_object => lang_hooks_class_object, "classObject", sig((&string, &string, &string) -> FnRest(([ClassMarker(string)]) -> any)), lowered;
             /// `class_object` of a class with static fields or accessors.
-            class_object_statics => lang_hooks_class_object, "classObjectStatics", sig((&string, &string) -> FnRest(([ClassMarker(bool)]) -> any)), lowered;
+            class_object_statics => lang_hooks_class_object, "classObjectStatics", sig((&string, &string, &string) -> FnRest(([ClassMarker(bool)]) -> any)), lowered;
             /// A call of a class object through `any`: Node's `TypeError` (`velt_vir` `any_not_fn.rs`).
             class_call_error => lang_hooks_class_object, "classCallError", sig((&any) -> void throws TypeError), lowered;
             /// `v.constructor` of an `any` holding no class instance (`velt_sema` `ctor_objects.rs`).
@@ -110,6 +126,10 @@ macro_rules! with_any_hooks {
             any_record_ctor => lang_hooks_class_object, "anyRecordCtor", sig((move any, move any) -> any);
             /// `v.constructor` of an `any` without an own `constructor`: sema writes the class dispatch.
             any_constructor => lang_hooks_class_object, "anyConstructor", sig((&any) -> any);
+            /// `new f(args)` of an `any` `f`: Node's `TypeError` for no constructor (`velt_sema` `ctor_values.rs`).
+            any_new => lang_hooks_class_object, "anyNew", sig((&any, &string) -> any throws TypeError);
+            /// `new f(args)` of an `any` holding a class it can't construct with those arguments.
+            any_new_class => lang_hooks_class_object, "anyNewClass", sig((&string) -> any throws TypeError);
             /// `v.constructor` of an instance of a class declared in a function.
             any_ctor_local => lang_hooks_class_object, "anyCtorLocal", sig((&string) -> any);
             /// `v.constructor` of an instance of a std class JavaScript doesn't name: an error.

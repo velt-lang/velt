@@ -439,6 +439,10 @@ impl FnCx<'_, '_> {
         if self.cx.ty.is_bottom(h.ty) {
             return self.error_expr(span);
         }
+        // An array: its frozen mark (`frozen_array.rs`, #3513).
+        if self.cx.ty.array_elem(h.ty).is_some() {
+            return self.freeze_array(h, span);
+        }
         let frozen = fresh
             .then(|| self.cx.frozen_type(h.ty, self.module))
             .flatten();

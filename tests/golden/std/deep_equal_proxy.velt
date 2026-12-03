@@ -1,0 +1,97 @@
+// `deepEqual` of a proxy compares through its traps, as Node's `util.isDeepStrictEqual` does
+// (#4274): a proxy with no traps equals its target and a copy of it, a `get` trap's values and
+// an `ownKeys` trap's keys are what compares, a proxy of a proxy reaches the innermost target,
+// an array target compares as an array, a target holding its proxy stops at the cycle, the
+// prototype still counts (a class instance's proxy differs from a plain object with the same
+// entries), and a proxy of a built-in with internal slots (or of a class extending one) differs
+// from the built-in.
+class Box {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+class G {
+  box: Box;
+  constructor() {
+    this.box = new Box(1);
+  }
+}
+class MyErr extends Error {}
+class Bytes extends Uint8Array {}
+class MyMap extends Map<string, number> {}
+class When extends Date {}
+
+class Other {
+  box: Box;
+  constructor() {
+    this.box = new Box(1);
+  }
+}
+
+function main() {
+  const g = new G();
+  const p = new Proxy<G>(g, {});
+  console.log("plain", deepEqual(p, g), deepEqual(g, p), deepEqual(p, new G()), deepEqual(p, p));
+  console.log("other class", deepEqual(p, new Other()));
+  const pp = new Proxy<G>(p, {});
+  console.log("proxy of proxy", deepEqual(pp, g), deepEqual(pp, p));
+
+  const o: any = { a: 1, b: [2, 3] };
+  const po: any = new Proxy(o, {});
+  console.log("object", deepEqual(po, { a: 1, b: [2, 3] }), deepEqual(po, { a: 1, b: [2, 4] }), deepEqual(po, { a: 1 }));
+
+  const doubled: any = new Proxy(o, {
+    get(t: any, k: any): any {
+      return k === "a" ? 2 : t[k];
+    },
+  });
+  console.log("get trap", deepEqual(doubled, { a: 2, b: [2, 3] }), deepEqual(doubled, o));
+
+  const hidden: any = new Proxy(o, {
+    ownKeys(t: any): any[] {
+      return ["a"];
+    },
+  });
+  console.log("ownKeys trap", deepEqual(hidden, { a: 1 }), deepEqual(hidden, o));
+
+  const xs: any = [1, 2, 3];
+  const px: any = new Proxy(xs, {});
+  console.log("array", deepEqual(px, [1, 2, 3]), deepEqual(px, [1, 2]), deepEqual(px, { 0: 1, 1: 2, 2: 3 }));
+
+  const nested: any = { inner: new Proxy({ n: 5 }, {}) };
+  console.log("nested", deepEqual(nested, { inner: { n: 5 } }), deepEqual(nested, { inner: { n: 6 } }));
+
+  // A target that holds its proxy: the comparison stops at the cycle, as for other objects.
+  const c: any = { a: 1, self: null };
+  const pc: any = new Proxy(c, {});
+  c.self = pc;
+  const d: any = { a: 1, self: null };
+  d.self = d;
+  console.log("cycle", deepEqual(pc, c), deepEqual(pc, d), deepEqual(pc, { a: 1, self: { a: 2, self: null } }));
+
+  // A built-in compared by its internal slots: its proxy is not one to Node, so it differs from
+  // the built-in; two such proxies compare as objects (no own enumerable keys).
+  const f: any = (n: number): number => n;
+  const builtins: [string, () => any][] = [
+    ["Date", () => new Date(0)],
+    ["Set", () => new Set([1])],
+    ["Map", () => new Map([["a", 1]])],
+    ["Uint8Array", () => new Uint8Array([1])],
+    ["RegExp", () => /a/],
+    ["Error", () => new Error("e")],
+    ["MyErr", () => new MyErr("m")],
+    ["ArrayBuffer", () => new ArrayBuffer(2)],
+    ["function", () => f],
+    ["Bytes", () => new Bytes([1])],
+    ["MyMap", () => new MyMap()],
+    ["When", () => new When(0)],
+    ["Buffer", () => Buffer.from([1, 2])],
+  ];
+  for (const [name, make] of builtins) {
+    const v: any = make();
+    const pv: any = new Proxy(v, {});
+    const pw: any = new Proxy(make(), {});
+    console.log(name, deepEqual(pv, v), deepEqual(v, pv), deepEqual(pv, pw));
+  }
+}

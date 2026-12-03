@@ -1,0 +1,13 @@
+any PanicError: RangeError: Maximum call stack size exceeded
+typed PanicError: RangeError: Maximum call stack size exceeded
+toJSON PanicError: RangeError: Maximum call stack size exceeded
+toJSON in any PanicError: RangeError: Maximum call stack size exceeded
+cycle PanicError: TypeError: Converting circular structure to JSON
+list of keys PanicError: RangeError: Maximum call stack size exceeded
+shallow written 1106
+{"v":1,"next":{"v":0,"next":{"v":0,"next":null}}} {"next":{"next":{"next":null}}}
+297 175
+any view RangeError Maximum call stack size exceeded
+typed view RangeError Maximum call stack size exceeded
+after written 297
+after, again written 981

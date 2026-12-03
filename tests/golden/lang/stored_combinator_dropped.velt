@@ -1,0 +1,177 @@
+// check: no leaks
+// requires: unix
+// A `Promise.all`, `allSettled`, `race` or `any` held in a variable, not awaited where it is made,
+// is a promise of its own. Under `catchPanic` its awaiter polls it directly (an adoption), and its
+// children all settled before that poll, so it waits for Node's reaction step. When a sibling in
+// an outer join panics there, the awaiter's frame drops it: nothing can run it any more, and it is
+// given up with what it holds (#4239). Fulfilled and rejected, held across a call. One held in a
+// field is awaited without an adoption, so its step runs it, and it frees itself when it is done.
+// (The drops are the cleanup pads', which exist where panics unwind as Itanium exceptions: Linux
+// and macOS.)
+import { catchPanic, PanicError } from "velt/task";
+
+class Held {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+  [Symbol.dispose]() {
+    console.log("  freed " + this.name);
+  }
+}
+
+class Failed extends Error {
+  held: Held;
+  constructor(held: Held) {
+    super("no " + held.name);
+    this.held = held;
+  }
+}
+
+async function maybe(v: string, fail: boolean): Promise<Held> throws Failed {
+  if (fail) {
+    throw new Failed(new Held(v));
+  }
+  return new Held(v);
+}
+
+function pair(tag: string, failA: boolean, failB: boolean): Promise<Held, Failed>[] {
+  return [maybe(tag + ".a", failA), maybe(tag + ".b", failB)];
+}
+
+function count(tag: string): number {
+  return tag.length;
+}
+
+async function all(tag: string, fail: boolean): Promise<number> {
+  const p = Promise.all(pair(tag, false, fail));
+  const n = count(tag);
+  try {
+    const r = await p;
+    return r.length + n;
+  } catch (e) {
+    return -1;
+  }
+}
+
+async function settled(tag: string, fail: boolean): Promise<number> {
+  const p = Promise.allSettled(pair(tag, fail, false));
+  const n = count(tag);
+  const r = await p;
+  return r.length + n;
+}
+
+async function race(tag: string, fail: boolean): Promise<number> {
+  const p = Promise.race(pair(tag, fail, false));
+  const n = count(tag);
+  try {
+    const r = await p;
+    return r.name.length + n;
+  } catch (e) {
+    return -1;
+  }
+}
+
+async function any(tag: string, fail: boolean): Promise<number> {
+  const p = Promise.any(pair(tag, true, fail));
+  const n = count(tag);
+  try {
+    const r = await p;
+    return r.name.length + n;
+  } catch (e) {
+    return -1;
+  }
+}
+
+class Joined {
+  p: Promise<Held[], Failed>;
+  constructor(tag: string, fail: boolean) {
+    this.p = Promise.all(pair(tag, false, fail));
+  }
+}
+
+class Raced {
+  p: Promise<Held, Failed>;
+  constructor(tag: string, fail: boolean) {
+    this.p = Promise.race(pair(tag, fail, false));
+  }
+}
+
+async function fieldAll(tag: string, fail: boolean): Promise<number> {
+  const b = new Joined(tag, fail);
+  try {
+    const rs = await b.p;
+    return rs.length;
+  } catch (e) {
+    return -1;
+  }
+}
+
+async function fieldRace(tag: string, fail: boolean): Promise<number> {
+  const b = new Raced(tag, fail);
+  try {
+    const r = await b.p;
+    return r.name.length;
+  } catch (e) {
+    return -1;
+  }
+}
+
+async function bad(): Promise<number> {
+  panic("sibling panicked");
+}
+
+async function attempt(what: string, run: () => Promise<number>): Promise<void> {
+  console.log(what);
+  try {
+    console.log("  result", await catchPanic(run));
+  } catch (e) {
+    console.log("  caught", e instanceof PanicError);
+  }
+  for (let i = 0; i < 4; i++) {
+    await yieldNow();
+  }
+}
+
+async function main(): Promise<void> {
+  for (const fail of [false, true]) {
+    const how = fail ? "rejected" : "fulfilled";
+    await attempt("all " + how, async () => {
+      const rs = await Promise.all([all("all", fail), bad()]);
+      return rs[0] + rs[1];
+    });
+    await attempt("allSettled " + how, async () => {
+      const rs = await Promise.all([settled("set", fail), bad()]);
+      return rs[0] + rs[1];
+    });
+    await attempt("race " + how, async () => {
+      const rs = await Promise.all([race("race", fail), bad()]);
+      return rs[0] + rs[1];
+    });
+    await attempt("any " + how, async () => {
+      const rs = await Promise.all([any("any", fail), bad()]);
+      return rs[0] + rs[1];
+    });
+  }
+  await attempt("all in a field", async () => {
+    const rs = await Promise.all([fieldAll("fall", false), bad()]);
+    return rs[0] + rs[1];
+  });
+  await attempt("race in a field", async () => {
+    const rs = await Promise.all([fieldRace("frace", false), bad()]);
+    return rs[0] + rs[1];
+  });
+  // #4247: rejected, the field's clone awaited when the panic drops it; quiet, as the `await`
+  // handled it.
+  await attempt("all in a field, rejected", async () => {
+    const rs = await Promise.all([fieldAll("rall", true), bad()]);
+    return rs[0] + rs[1];
+  });
+  await attempt("race in a field, rejected", async () => {
+    const rs = await Promise.all([fieldRace("rrace", true), bad()]);
+    return rs[0] + rs[1];
+  });
+  console.log("awaited", await catchPanic(() => all("w", false)), await catchPanic(() => any("v", true)));
+}
+
+main();

@@ -1,0 +1,52 @@
+// check: no leaks
+// check: only with VELT_THREADS=1
+// (One worker: a claim in the same turn on another worker is sometimes reported, #4293.)
+// Promises moved to tasks that claim them after a few microtask hops (0 to 8), many times over,
+// while four other tasks keep yielding: each claim is in the same turn as its rejection, as in Node,
+// so nothing is reported (#4133, #4147 review): each claimer is work of its rejection's turn
+// (sched_turn_work.velt).
+class Boom extends Error {}
+
+async function rejectsSoon(): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  throw new Boom("soon");
+}
+
+async function hopsThenClaim(q: Promise<number>, hops: number): Promise<void> {
+  for (let i = 0; i < hops; i++) {
+    await Promise.resolve(0);
+  }
+  try {
+    await q;
+  } catch (e) {
+    caught += 1;
+  }
+}
+
+let caught = 0;
+let stop = false;
+
+async function spinUntilStop(): Promise<void> {
+  while (!stop) {
+    await yieldNow();
+  }
+}
+
+async function main(): Promise<void> {
+  const s = spawn(spinUntilStop());
+  const s2 = spawn(spinUntilStop());
+  const s3 = spawn(spinUntilStop());
+  const s4 = spawn(spinUntilStop());
+  for (let i = 0; i < 20000; i++) {
+    const a = spawn(hopsThenClaim(rejectsSoon(), i % 9));
+    await a;
+  }
+  stop = true;
+  await s;
+  await s2;
+  await s3;
+  await s4;
+  console.log("done", caught);
+}
+
+await main();

@@ -1,0 +1,10 @@
+// velt/lang/hooks (internal): `#stack-bounds` where the stack's bounds are not known (WebAssembly):
+// std's deep walks stop at their depth counts alone (std/lang/hooks/stack.velt).
+
+/** Whether this platform says where a thread's stack ends. */
+export const STACK_BOUNDS: bool = false;
+
+/** The lowest address of this thread's stack; 0: not known. */
+export function stackLowest(): usize {
+  return 0;
+}

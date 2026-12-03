@@ -1,0 +1,129 @@
+// velt/lang/map (internal): `IteratorHelper<T, E>`, what the iterator helpers (`map`, `filter`,
+// `flatMap`, `take`, `drop`) of a `MapIterator`, a `SetIterator` or another helper return, and what
+// a join of such an iterator with an array is (ES2025's `%IteratorHelperPrototype%`). Not in the
+// prelude: only a program that calls a helper (std/lang/map/iterator_helpers.velt) or joins an
+// iterator loads it (`velt_sema` `iter_helpers.rs`).
+
+import {
+  INSPECT,
+  MAP_ADVANCE,
+  MAP_CURSOR,
+  MAP_KEY_AT,
+  MAP_STEP,
+  MAP_VALUE_AT,
+} from "velt/lang/hooks/keys";
+import { MapCursor } from "velt/lang/map/cursor";
+
+/**
+ * An iterator a helper makes: each step reads its source as far as the helper needs, so values
+ * are computed when they are asked for, as in JavaScript, and a step throws what the helper's
+ * callbacks throw (`E`). `pull` moves to the next value (false once there is none) and `read`
+ * gives it, once per value: a helper reading another steps it the same way, with no
+ * `IteratorResult` per value. Once it reported `done` it stays done.
+ */
+export class IteratorHelper<T, E = never> implements IterableIterator<T, E>, IteratorObject<T, E> {
+  private pull: () => bool throws E;
+  private read: () => T;
+  // Closes what it reads (its source's `return()`), as `return()` does; `null` for a join's arm
+  // over a map's iterator or an array, which has no `return()`: it stays open, as they do.
+  private close: (() => void) | null;
+  private finished: bool = false;
+
+  /** A helper stepped by `pull` and `read`, closed by `close` (std only: the helpers make these). */
+  constructor(pull: () => bool throws E, read: () => T, close: (() => void) | null) {
+    this.pull = pull;
+    this.read = read;
+    this.close = close;
+  }
+
+  /** The next value, or a `done` result past the end. */
+  next(): IteratorResult<T> throws E {
+    if (!this.step()) {
+      return { done: true };
+    }
+    return { value: this.read(), done: false };
+  }
+
+  /** Moves to the next value; false once done (and then always). */
+  private step(): bool throws E {
+    if (this.finished) {
+      return false;
+    }
+    if (!this.pull()) {
+      this.finished = true;
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Closes it, as `for...of` does when it is left early and a helper reading it does once it
+   * has its answer: it is done, and what it reads is closed too (a helper; a map's iterator has
+   * nothing to close), as in Node.
+   */
+  return(): IteratorResult<T> {
+    const close = this.close;
+    if (close != null && !this.finished) {
+      this.finished = true;
+      close();
+    }
+    return { done: true };
+  }
+
+  /** The iterator itself. */
+  [Symbol.iterator](): Iterator<T, E> {
+    return this;
+  }
+
+  /** `"[object Iterator Helper]"`, as `Object.prototype.toString` writes Node's. */
+  toString(): string {
+    return "[object Iterator Helper]";
+  }
+
+  /** How `console.log` shows it, as Node does. */
+  [INSPECT](): string {
+    return "Object [Iterator Helper] {}";
+  }
+
+  /** The values it has left, as an array, leaving it done. */
+  toArray(): T[] throws E {
+    const out: T[] = [];
+    while (this.step()) {
+      out.push(this.read());
+    }
+    return out;
+  }
+
+  // A helper reading it, and a `for...of` over it held in an `any` (`velt_sema` `for_any.rs`),
+  // step it through these; the cursor is not used.
+
+  /** A cursor for the walk (unused: the helper keeps its place). */
+  [MAP_CURSOR](): MapCursor {
+    return { pos: 0, at: 0, next: 0, renumbers: 0, off: 0, segEnd: 0 };
+  }
+
+  /** Moves to the next value for `[MAP_KEY_AT]`; false once done. */
+  [MAP_ADVANCE](c: MapCursor): bool throws E {
+    return this.step();
+  }
+
+  /**
+   * The value at `c` as an `any`, boxed here where its type is known: what a loop through `any`
+   * reads (std/lang/hooks/any_walk.velt), for values of any type.
+   */
+  [MAP_VALUE_AT](c: MapCursor): any {
+    const v: any = this[MAP_KEY_AT](c);
+    return v;
+  }
+
+  /** The value the last `[MAP_ADVANCE]` moved to (read once). */
+  [MAP_KEY_AT](c: MapCursor): T {
+    return this.read();
+  }
+
+  /** Closes it (`return()`): a loop through `any` was left early. */
+  [MAP_STEP](more: bool): bool {
+    this.return();
+    return more;
+  }
+}

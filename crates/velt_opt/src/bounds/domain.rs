@@ -181,11 +181,11 @@ pub(super) fn meet(a: &State, b: &State) -> State {
             }
         }
     }
-    let facts = a
-        .facts
+    let of_b = with_lost_copies(b, &vals);
+    let facts = with_lost_copies(a, &vals)
         .iter()
         .filter_map(|f| {
-            let g = b.facts.iter().find(|g| g.x == f.x && g.y == f.y)?;
+            let g = of_b.iter().find(|g| g.x == f.x && g.y == f.y)?;
             Some(Fact {
                 k: f.k.min(g.k),
                 ..*f
@@ -211,7 +211,40 @@ pub(super) fn meet(a: &State, b: &State) -> State {
         casts,
     };
     st.normalize();
+    st.facts.truncate(MAX_FACTS);
     st
+}
+
+/// The facts of `st` at a join that keeps the values `kept`, with those about a term whose value
+/// `b + 0` the join forgets: what is known of `b` is known of the term. So an index that is one
+/// checked value on one path and another on the other is checked on both (`ra` in `union`,
+/// `a`'s parent, or the root `findSlow` found).
+fn with_lost_copies(st: &State, kept: &FxHashMap<u32, Val>) -> Vec<Fact> {
+    let mut facts = st.facts.clone();
+    if facts.is_empty() {
+        return facts;
+    }
+    let mut add = |f: Fact| match facts.iter_mut().find(|g| g.x == f.x && g.y == f.y) {
+        Some(g) => g.k = g.k.max(f.k),
+        None => facts.push(f),
+    };
+    for (&l, v) in &st.vals {
+        let (Some(b), 0, 0) = (v.base, v.lo, v.hi) else {
+            continue;
+        };
+        if kept.contains_key(&l) {
+            continue;
+        }
+        for f in &st.facts {
+            if f.x == Some(b) && f.y != l {
+                add(Fact { x: Some(l), ..*f });
+            }
+            if f.y == b && f.x != Some(l) {
+                add(Fact { y: l, ..*f });
+            }
+        }
+    }
+    facts
 }
 
 /// `new` (a join of `old` and an arrival) with every bound that moved pushed to its limit:
@@ -223,7 +256,8 @@ pub(super) fn widen(old: &State, new: &State, func: &Function) -> State {
         if o.base != x.base {
             continue;
         }
-        let ty = func.locals[*l as usize].ty;
+        // A term past the locals (a field read, a signed local as `u64`) is a `u64`.
+        let ty = func.locals.get(*l as usize).map_or(Ty::U64, |d| d.ty);
         let lo = if x.lo < o.lo {
             if x.base.is_none() {
                 0

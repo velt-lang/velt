@@ -1,0 +1,99 @@
+// velt/lang/string (internal): the subtags of a BCP 47 tag (std/lang/string/locale_tag.velt),
+// read where they are, a byte at a time: a subtag is the span of bytes from `a` up to `b` (the `-`
+// after it, or the end), compared without regard to case. The loops' helpers stay out of line, so
+// the optimizer's room for inlining goes to a program's own loops, not to copies of them.
+
+import { noInline, strByteAt } from "velt/lang/intrinsics";
+
+const DASH: u32 = 0x2d;
+
+export function isAlpha(c: u32): bool {
+  return c >= 0x61 && c <= 0x7a;
+}
+
+export function isDigit(c: u32): bool {
+  return c >= 0x30 && c <= 0x39;
+}
+
+/** Byte `i` of `t`, a letter in lower case. */
+export function low(t: string, i: usize): u32 {
+  const c = strByteAt(t, i as u64) as u32;
+  return c >= 0x41 && c <= 0x5a ? c | 0x20 : c;
+}
+
+/** Where the subtag of `t` from `a` ends: its `-`, or `n`. */
+@noInline
+export function subEnd(t: string, a: usize, n: usize): usize {
+  let i = a;
+  while (i < n && (strByteAt(t, i as u64) as u32) != DASH) {
+    i++;
+  }
+  return i;
+}
+
+/** Is every byte of `t` from `a` to `b` a letter, or (`alnum`) a letter or digit? */
+@noInline
+export function allOf(t: string, a: usize, b: usize, alnum: bool): bool {
+  for (let i = a; i < b; i++) {
+    const c = low(t, i);
+    if (!isAlpha(c) && !(alnum && isDigit(c))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Is the subtag `a`..`b` of `t` `min` to `max` letters or digits long? */
+export function alnum(t: string, a: usize, b: usize, min: usize, max: usize): bool {
+  return b - a >= min && b - a <= max && allOf(t, a, b, true);
+}
+
+export function isLanguage(t: string, a: usize, b: usize): bool {
+  const n = b - a;
+  return ((n >= 2 && n <= 3) || (n >= 5 && n <= 8)) && allOf(t, a, b, false);
+}
+
+export function isScript(t: string, a: usize, b: usize): bool {
+  return b - a == 4 && allOf(t, a, b, false);
+}
+
+export function isRegion(t: string, a: usize, b: usize): bool {
+  return (b - a == 2 && allOf(t, a, b, false)) ||
+    (b - a == 3 && isDigit(low(t, a)) && isDigit(low(t, a + 1)) && isDigit(low(t, a + 2)));
+}
+
+export function isVariant(t: string, a: usize, b: usize): bool {
+  const n = b - a;
+  return ((n >= 5 && n <= 8) || (n == 4 && isDigit(low(t, a)))) && allOf(t, a, b, true);
+}
+
+export function isSingleton(t: string, a: usize, b: usize): bool {
+  return b - a == 1 && allOf(t, a, b, true);
+}
+
+/** Are the subtags `a`..`b` of `t` and `c`..`d` of `u` the same, without regard to case? */
+@noInline
+export function same(t: string, a: usize, b: usize, u: string, c: usize, d: usize): bool {
+  if (b - a != d - c) {
+    return false;
+  }
+  for (let i: usize = 0; i < b - a; i++) {
+    if (low(t, a + i) != low(u, c + i)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Is the subtag `a`..`b` of `t` one of the subtags from `from` up to it? */
+export function repeats(t: string, from: usize, a: usize, b: usize): bool {
+  let p = from;
+  while (p < a) {
+    const q = subEnd(t, p, a);
+    if (same(t, p, q, t, a, b)) {
+      return true;
+    }
+    p = q + 1;
+  }
+  return false;
+}

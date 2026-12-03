@@ -1,0 +1,25 @@
+// A freeze between two writes of one object (#3513, velt_opt frozen_reuse.rs): the second
+// write's test reads the mark again, so the write after the freeze throws, as in Node.
+interface P {
+  a: number;
+  b: number;
+}
+
+function set(o: P, v: number): void {
+  o.a = v;
+  o.b = v;
+}
+
+function f(o: P, fz: boolean): void {
+  o.a = 1;
+  if (fz) {
+    Object.freeze(o);
+  }
+  o.b = 2;
+  console.log("wrote b", o.b);
+}
+
+const o: P = { a: 0, b: 0 };
+set(o, 3);
+f(o, false);
+f(o, true);

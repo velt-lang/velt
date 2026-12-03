@@ -1,0 +1,31 @@
+// `process.memoryUsage()` on WebAssembly (std/process/memory_wasm.velt): both figures are the
+// linear memory's size, whole 64 KiB pages, read again at each call, so they grow when an
+// allocation grows the memory, also when the reads are in the loop that allocates.
+
+function main() {
+  const before = process.memoryUsage();
+  const big: number[] = [];
+  for (let i = 0; i < 4_000_000; i++) {
+    big.push(i);
+  }
+  const after = process.memoryUsage();
+  console.log(before.rss > 0, before.rss % 65536 == 0, before.rss == before.heapUsed);
+  console.log(
+    after.rss % 65536 == 0,
+    after.rss == after.heapUsed,
+    after.rss - before.rss >= 32_000_000,
+    big.length,
+  );
+  const chunks: number[][] = [];
+  let first = 0;
+  let last = 0;
+  for (let round = 0; round < 16; round++) {
+    chunks.push(new Array<number>(1_000_000).fill(round));
+    const rss = process.memoryUsage().rss;
+    if (round == 0) {
+      first = rss;
+    }
+    last = rss;
+  }
+  console.log(last - first >= 64_000_000, chunks.length);
+}

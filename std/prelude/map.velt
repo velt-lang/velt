@@ -41,6 +41,7 @@ import {
   mapValues,
 } from "velt/lang/map/live";
 import { MapCursor } from "velt/lang/map/cursor";
+import { entryWalk, keyWalk, valueWalk } from "velt/lang/map/walk";
 import { ReadonlySetLike } from "./set_like";
 import { COMPACT_MIN_DEAD, FIB, INITIAL_SLOTS, NULL_PROTO, POS_MASK } from "velt/lang/map/layout";
 
@@ -255,12 +256,11 @@ export class Map<K, V> implements ReadonlySetLike<K> {
   }
 
   /**
-   * Returns the keys in the map, in insertion order. JS returns an iterator; this is an array of
-   * the keys there are now. `for (const k of m.keys())` iterates live instead, as in JS: it
-   * visits keys added while it runs and skips deleted ones.
+   * An iterator over the keys, in insertion order, which walks the map live, as in JS: it visits
+   * keys added while it runs and skips deleted ones (`[...m.keys()]` makes an array of them).
    */
-  keys(): K[] {
-    return mapKeys(this);
+  keys(): MapIterator<K> {
+    return new MapIterator<K>(keyWalk(share(this)), this[MAP_CURSOR]());
   }
 
   /** Marks this map as a prototype-less record's entries (`Object.create(null)`). */
@@ -296,21 +296,17 @@ export class Map<K, V> implements ReadonlySetLike<K> {
     return mapLivePositions(this);
   }
 
-  /**
-   * Returns the values in the map, in insertion order (an array; JS returns an iterator).
-   * `for (const v of m.values())` iterates live, as `keys()` does.
-   */
-  values(): V[] {
-    return mapValues(this);
+  /** An iterator over the values, in insertion order, which walks the map live, as `keys()`. */
+  values(): MapIterator<V> {
+    return new MapIterator<V>(valueWalk(share(this)), this[MAP_CURSOR]());
   }
 
   /**
-   * Returns the `[key, value]` pairs for every entry in the map, in insertion order (an array;
-   * JS returns an iterator). `for (const [k, v] of m.entries())` and `for (const [k, v] of m)`
-   * iterate live, as `keys()` does.
+   * An iterator over the `[key, value]` pairs, in insertion order, which walks the map live, as
+   * `keys()` does; so does `for (const [k, v] of m)`.
    */
-  entries(): [K, V][] {
-    return mapEntries(this);
+  entries(): MapIterator<[K, V]> {
+    return new MapIterator<[K, V]>(entryWalk(share(this)), this[MAP_CURSOR]());
   }
 
   /**

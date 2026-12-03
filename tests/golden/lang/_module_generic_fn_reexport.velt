@@ -1,0 +1,2 @@
+// Re-exports module_generic_fn_imported.velt's functions under other names.
+export { fallback as reFallback, label as reLabel, typed as reTyped } from "./_module_generic_fn_lib";

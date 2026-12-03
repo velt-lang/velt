@@ -1,0 +1,29 @@
+// Constructors that read a field a path has not assigned (#4082), refused as tsc refuses them
+// (TS2565, TS2564): a `do` loop whose `continue` skips the assignment (also one from an inner
+// loop to an outer label), and `&&=`, which never assigns a field it reads as `undefined`.
+class Box { v: number; constructor(v: number) { this.v = v; } }
+class D {
+  box: Box; i: number;
+  constructor(n: number) {
+    this.i = 0;
+    do { this.i++; if (this.i < 2) continue; this.box = new Box(1); } while (this.i < n);
+    console.log(this.box.v);
+  }
+}
+class L {
+  box: Box; i: number;
+  constructor(n: number) {
+    this.i = 0;
+    outer: do {
+      this.i++;
+      do { if (this.i < 2) continue outer; } while (false);
+      this.box = new Box(1);
+    } while (this.i < n);
+    console.log(this.box.v);
+  }
+}
+class A {
+  box: Box | null;
+  constructor() { this.box &&= new Box(2); console.log(this.box === null); }
+}
+new D(3); new L(3); new A();

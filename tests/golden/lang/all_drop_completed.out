@@ -1,0 +1,19 @@
+fulfilled, dropped in its step
+  freed f.a
+  freed f.b
+  caught true
+rejected, dropped in its step
+  freed r.a
+  caught true
+can reject but fulfilled, dropped in its step
+  freed c.a
+  freed c.b
+  caught true
+fulfilled, awaited
+  freed g.a
+  freed g.b
+  result 2
+rejected, awaited
+  freed s.a
+  rejected no s.b
+  result -1

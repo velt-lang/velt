@@ -1,0 +1,102 @@
+// velt/lang/hooks (internal): the `Layout` `console.log`'s line breaking reads a value into
+// (inspect_layout_container.velt), kept for the next value instead of made and dropped for each
+// (#3986). A layout's arrays are blocks of their own, so a new one per value cost four
+// allocations and their frees; kept, a value that fits in what an earlier one used allocates
+// nothing. `takeLayout` gives this thread's layout, or a new one; `giveLayout` keeps it once its
+// value is written (`Layout.release` has emptied it, so it holds nothing of that value).
+//
+// The layout is kept in a block of this thread's (`SLOT`), as an owned value moved in and out
+// (`slotStore` / `slotTake`). It is this thread's: a value is laid out on one thread, with no
+// await in between, and nothing prints while one is laid out (the printer has written the value
+// before its layout starts), so at most one is taken at a time. A panic while one is taken (a
+// bug) leaves the block empty, and the next value makes a new layout.
+//
+// Not kept, so a program's blocks are all freed when it ends: with the block counters on
+// (`VELT_RC_STATS=1`, which only the debug runtime reads), as the atom stack gives its block back
+// (inspect_layout_atoms.velt); and a layout whose arrays grew past `KEEP_WORDS` for a large value,
+// which a program printing it once should not hold. Only inspect_layout_text.velt imports this
+// module (its private state when it is prebuilt).
+
+import { Layout } from "velt/lang/hooks/inspect_layout_container";
+import {
+  addressLoad,
+  addressStore,
+  noInline,
+  rawAlloc,
+  slotSize,
+  slotStore,
+  slotTake,
+} from "velt/lang/intrinsics";
+import { layoutKeepable } from "#inspect-layout-keep";
+
+/**
+ * The block holding this thread's layout (word 0 its slot, word 1 whether it holds one); 0 before
+ * this thread gave one back, `NOT_KEPT` when layouts are not kept (the block counters are on).
+ */
+const SLOT = new ThreadLocal<u64>(0);
+const NOT_KEPT: u64 = 1;
+
+/** A layout whose arrays have room for more words than this is dropped, not kept. */
+const KEEP_WORDS: u64 = 16384;
+
+/** The word at `a` of this module's block. */
+function load(a: usize): u64 {
+  // SAFETY: `a` is a word of the block `rawAlloc` gave `giveLayout`, which is never freed.
+  return unsafe { addressLoad<u64>(a) };
+}
+
+function store(a: usize, v: u64): void {
+  // SAFETY: as `load`.
+  unsafe {
+    addressStore<u64>(a, v);
+  }
+}
+
+/** This thread's layout, taken (the block is empty until `giveLayout`), or a new one. */
+export function takeLayout(): Layout {
+  const p = SLOT.get() as usize;
+  if (p > (NOT_KEPT as usize) && load(p + 8) == 1) {
+    store(p + 8, 0);
+    // SAFETY: word 1 said the layout's slot (word 0) holds a value; it is taken once, here.
+    return unsafe { slotTake<Layout>(p) };
+  }
+  return new Layout("", 0, 0, 0, [], false);
+}
+
+/** Keeps `l`, emptied, for the next value of this thread, or drops it. */
+export function giveLayout(l: Layout): void {
+  // Its arrays' room: `ent`'s is `entRoom` (it grows only by that), `node`'s about what it holds,
+  // and `pend` holds at most the entries of the open containers.
+  const words = (l.node.length + l.entRoom) as u64;
+  l.release();
+  let p = SLOT.get();
+  if (p == 0) {
+    p = firstSlot();
+  }
+  if (p == NOT_KEPT || words > KEEP_WORDS || load(p as usize + 8) == 1) {
+    return;
+  }
+  // SAFETY: the slot holds no value (word 1), and a `Layout` takes one word (`slotSize`). It is
+  // stored as it is, without `slotTransfer`: only this thread takes it back, outside any task
+  // switch, and `release` left it holding nothing another object shares.
+  unsafe {
+    slotStore<Layout>(p as usize, l);
+  }
+  store(p as usize + 8, 1);
+}
+
+/**
+ * This thread's `SLOT` the first time it gives a layout back: `NOT_KEPT` with the block counters
+ * on, else a new empty block. Out of line: once per thread.
+ */
+@noInline
+function firstSlot(): u64 {
+  let p = NOT_KEPT;
+  if (layoutKeepable() && slotSize<Layout>() <= 8) {
+    const a = rawAlloc(16);
+    store(a + 8, 0);
+    p = a as u64;
+  }
+  SLOT.set(p);
+  return p;
+}

@@ -1,0 +1,22 @@
+set true true
+map with object keys true
+map with number keys true
+set in an object true
+map with string keys true
+set differs false false false
+map differs false false
+set of objects true false false
+map of object keys true false
+after delete true true false
+empty true true false
+key types false false
+NaN true
+nested true false
+key types mixed true true false false
+subclasses true true false false
+primitives true large true
+booleans false true false
+key '' holding undefined true true false
+subclass with fields false false true
+generic subclass true true
+deleted next to live true false true true

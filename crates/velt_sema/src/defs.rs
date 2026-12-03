@@ -157,12 +157,17 @@ pub(crate) enum ThrowSrc {
     /// says (that is a [`ThrowSrc::Direct`] of its own); with the site the value is read from,
     /// when known, only what is stored into that one.
     Indirect(TyId, Option<Span>, Span),
+    /// The calls through `any` of a body (`throws::any_calls`): `any` in a program whose calls
+    /// through `any` throw, nothing in one whose don't. Which one a program is, is known while
+    /// its bodies are checked or after inference (`Ctx::any_calls_now`).
+    AnyCall(Span),
 }
 
 impl ThrowSrc {
     pub fn span(&self) -> Span {
         match self {
-            ThrowSrc::Direct(_, s)
+            ThrowSrc::AnyCall(s)
+            | ThrowSrc::Direct(_, s)
             | ThrowSrc::Call(_, _, s)
             | ThrowSrc::Defaults(_, _, s)
             | ThrowSrc::Indirect(_, _, s)
@@ -175,6 +180,7 @@ impl ThrowSrc {
     pub fn used_at(&self, span: Span, mut f: impl FnMut(TyId) -> TyId) -> ThrowSrc {
         match self {
             ThrowSrc::Direct(t, _) => ThrowSrc::Direct(f(*t), span),
+            ThrowSrc::AnyCall(_) => ThrowSrc::AnyCall(span),
             ThrowSrc::Indirect(t, site, _) => ThrowSrc::Indirect(f(*t), *site, span),
             ThrowSrc::Call(d, args, _) => {
                 ThrowSrc::Call(*d, args.iter().map(|&t| f(t)).collect(), span)
@@ -296,7 +302,7 @@ pub(crate) struct FnInfo<'m> {
     pub modified_params: u64,
     /// A closure's: bit `i`, the body changes what capture `i` holds (a captured object it
     /// writes or hands to a function that may change it), which changes the enclosing
-    /// variable's object (`ownership::evidence`, in a program that reads a `shared`).
+    /// variable's object (`ownership::evidence`).
     pub modified_captures: u64,
     /// Async closures: the captured variables the body modifies (name, first place). Allowed
     /// when the closure stays on its task, an error when it may reach a thread boundary

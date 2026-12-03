@@ -7,11 +7,113 @@ use super::args::{as_arrow, deferred, Callable};
 use super::arrow_defaults::context_sensitive;
 use super::method_value::strip_parens;
 use crate::body::FnCx;
-use crate::hir::{TyId, TyKind};
+use crate::hir::{IntTy, TyId, TyKind};
 
 impl FnCx<'_, '_> {
-    /// The indexes of `args` in the order they are checked.
-    pub(super) fn arg_order(&mut self, c: &Callable, args: &[ast::Expr]) -> Vec<usize> {
+    /// The integer literals of `args` (no suffix) checked after a function argument that gives
+    /// their type parameter an `i64` or `u64` (#4096): `computed(() => x * 2, 0)` with `x: i64`
+    /// fixes `T = i64`, and the literal is typed by it, as in `const z: i64 = 0`. Checked first,
+    /// the literal fixed `T = number`, which an `i64` doesn't convert to implicitly, so the call
+    /// was refused.
+    ///
+    /// Only where nothing else can change: the literal's parameter names a type parameter still
+    /// open in `slots`; the other argument is an arrow without parameters whose body is an
+    /// expression, for a parameter `() => T` or `() => T | null` (`T` its result, not in its
+    /// parameters or an array of it); its body is an `i64` or a `u64` (`peek_int`, read from
+    /// the types of what it names, without checking it), and the literal fits that type. Every type that converts to `number`
+    /// implicitly (`u8`, `i32`, `f32`) keeps the old order, which gives `number`.
+    fn late_literals(
+        &mut self,
+        c: &Callable,
+        args: &[ast::Expr],
+        slots: &[Option<TyId>],
+    ) -> Vec<bool> {
+        let mut out = vec![false; args.len()];
+        for i in 0..args.len() {
+            let Some((value, neg)) = int_literal(&args[i]) else {
+                continue;
+            };
+            let mut named = vec![];
+            if let Some(p) = c.params.get(i) {
+                crate::types::collect_params(&self.cx.ty, p.ty, &mut named);
+            }
+            for &k in named
+                .iter()
+                .filter(|&&k| slots.get(k as usize) == Some(&None))
+            {
+                for j in (0..args.len()).filter(|&j| j != i) {
+                    let Some(body) = result_arrow_body(&args[j]) else {
+                        continue;
+                    };
+                    if !c.params.get(j).is_some_and(|p| self.returns_param(p.ty, k)) {
+                        continue;
+                    }
+                    let fits = match self.peek_int(body) {
+                        Some(IntTy::I64) => value <= i64::MAX as u128 + neg as u128,
+                        Some(IntTy::U64) => !neg && value <= u64::MAX as u128,
+                        _ => false,
+                    };
+                    if fits {
+                        out[i] = true;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The `i64` or `u64` that expression `e` is, read without checking `e` as a whole (a trial
+    /// copies the function's whole frame, so one per call grows with the function): a variable
+    /// or a path of fields (`count.value`, `peek_ty`), and `+`, `-`, `*`, `%` and unary `-` of
+    /// those and integer literals. Anything else is `None`, and the call keeps the old order.
+    fn peek_int(&mut self, e: &ast::Expr) -> Option<IntTy> {
+        use ast::{BinaryOp as B, ExprKind as X};
+        match &strip_parens(e).kind {
+            X::Binary {
+                op: B::Add | B::Sub | B::Mul | B::Rem,
+                lhs,
+                rhs,
+            } => match (self.peek_int(lhs), self.peek_int(rhs)) {
+                (Some(a), Some(b)) if a == b => Some(a),
+                (Some(a), None) if int_literal(rhs).is_some() => Some(a),
+                (None, Some(b)) if int_literal(lhs).is_some() => Some(b),
+                _ => None,
+            },
+            X::Unary {
+                op: ast::UnaryOp::Neg,
+                expr,
+            } => self.peek_int(expr),
+            _ => {
+                let t = self.peek_ty(e)?;
+                match self.cx.ty.kind(t) {
+                    TyKind::Int(t @ (IntTy::I64 | IntTy::U64)) => Some(*t),
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    /// Is `t` `() => T` or `() => T | null` for type parameter `k`?
+    fn returns_param(&self, t: TyId, k: u32) -> bool {
+        let TyKind::FnPtr { params, ret, .. } = self.cx.ty.kind(t) else {
+            return false;
+        };
+        let ret = match self.cx.ty.kind(*ret) {
+            TyKind::Option(x, _) => *x,
+            _ => *ret,
+        };
+        params.is_empty() && matches!(self.cx.ty.kind(ret), TyKind::Param(p) if *p == k)
+    }
+
+    /// The indexes of `args` in the order they are checked, with `slots` the type arguments
+    /// fixed so far.
+    pub(super) fn arg_order(
+        &mut self,
+        c: &Callable,
+        args: &[ast::Expr],
+        slots: &[Option<TyId>],
+    ) -> Vec<usize> {
+        let literal = self.late_literals(c, args, slots);
         // A parameter of a deferred type (`t: IsString<T>`) is known only once the other
         // arguments have fixed its type parameters: its argument goes with the second round.
         // A deferred intersection (`s: Signal<T>`) is a pattern instead: its argument fixes `T`
@@ -60,8 +162,9 @@ impl FnCx<'_, '_> {
             .collect();
         let round = |i: usize| match (deferred(&args[i]) || late[i], as_arrow(&args[i]).is_some()) {
             _ if class[i] => 2,
-            _ if context_sensitive(&args[i]) => 5,
-            _ if nothing[i] => 4,
+            _ if context_sensitive(&args[i]) => 6,
+            _ if nothing[i] => 5,
+            _ if literal.get(i) == Some(&true) => 4,
             (false, _) => 0,
             (true, false) => 1,
             (true, true) => 3,
@@ -188,6 +291,38 @@ struct Parts {
 fn nothing_lit(e: &ast::Expr) -> Option<&ast::Lit> {
     match &strip_parens(e).kind {
         ast::ExprKind::Lit(l @ (ast::Lit::Undefined | ast::Lit::Null)) => Some(l),
+        _ => None,
+    }
+}
+
+/// The body of an arrow function without parameters whose body is an expression (`() => x * 2`),
+/// which gives its result.
+fn result_arrow_body(e: &ast::Expr) -> Option<&ast::Expr> {
+    match as_arrow(e).map(|a| &a.kind) {
+        Some(ast::ExprKind::Arrow {
+            params,
+            body: ast::ArrowBody::Expr(b),
+            ..
+        }) if params.is_empty() => Some(b),
+        _ => None,
+    }
+}
+
+/// An integer literal without a type suffix, or a unary `-` of one (`-1`, `-(5)`): its
+/// magnitude and whether it is negated. The context types it.
+fn int_literal(e: &ast::Expr) -> Option<(u128, bool)> {
+    match &strip_parens(e).kind {
+        ast::ExprKind::Lit(ast::Lit::Int {
+            value,
+            suffix: None,
+        }) => Some((*value, false)),
+        ast::ExprKind::Unary {
+            op: ast::UnaryOp::Neg,
+            expr,
+        } => match int_literal(expr)? {
+            (v, false) => Some((v, true)),
+            _ => None,
+        },
         _ => None,
     }
 }

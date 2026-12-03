@@ -21,6 +21,28 @@ pub(crate) const TAG_NUMBER: u128 = 3;
 /// `Intrinsic::AnyTag` of a function; it and objects convert with `ToPrimitive`.
 pub(crate) const TAG_FUNCTION: u128 = 6;
 
+/// How [`FnCx::number_of_sum`] converts an `anyAdd` result (a bigint sum among them).
+#[derive(Clone, Copy)]
+enum SumTo {
+    /// `ToNumber` ([`ToNum::Plain`]): an operand of a binary operator, or `+(a + b)`.
+    Plain,
+    /// `Number(a + b)` ([`ToNum::Convert`]).
+    Convert,
+    /// `-(a + b)`, `~(a + b)`, whose result Node gives as a bigint ([`ToNum::Beside`] itself).
+    Itself,
+}
+
+/// How [`FnCx::op_number_as`] converts a bigint an `any` operand holds.
+#[derive(Clone, Copy)]
+enum ToNum {
+    /// `ToNumber` (`+b`): Node's TypeError (`anyObjectNumber`).
+    Plain,
+    /// An operand beside `Side` in an operator Node gives a bigint for (`anyOperandNumber`).
+    Beside(Side),
+    /// `Number(b)`: its nearest number (`anyNumberOf`).
+    Convert,
+}
+
 /// One operand of a dynamic operator, bound to a temporary.
 #[derive(Clone, Copy)]
 pub(crate) enum Side {
@@ -104,6 +126,21 @@ impl FnCx<'_, '_> {
         f.emit(self, ret, span)
     }
 
+    /// The operand `s` as an `any`: the one it is, borrowed, or its number boxed.
+    fn side_as_any(&mut self, s: Side, span: Span) -> hir::Expr {
+        match s {
+            Side::Dyn(t, d) => self.side_any(t, d, span),
+            Side::Num(t) => {
+                let f64_ = self.cx.ty.f64;
+                let n = self.mk(H::Local(t, UseMode::Copy), f64_, span);
+                match self.any_ty() {
+                    Some(any) => self.coerce(n, any),
+                    None => n,
+                }
+            }
+        }
+    }
+
     /// The `any` in `t`, borrowed.
     pub(crate) fn side_any(&mut self, t: LocalId, d: TyId, span: Span) -> hir::Expr {
         self.mk(H::Local(t, UseMode::Borrow), d, span)
@@ -132,6 +169,11 @@ impl FnCx<'_, '_> {
 
     /// The operand as JavaScript's `ToNumber` converts it (`ToPrimitive` first for an object).
     pub(crate) fn op_number(&mut self, s: Side, span: Span) -> hir::Expr {
+        self.op_number_as(s, ToNum::Plain, span)
+    }
+
+    /// [`Self::op_number`] as `how` asks for a bigint the `any` may hold ([`ToNum`]).
+    fn op_number_as(&mut self, s: Side, how: ToNum, span: Span) -> hir::Expr {
         let f64_ = self.cx.ty.f64;
         let (t, d) = match s {
             Side::Num(t) => return self.mk(H::Local(t, UseMode::Copy), f64_, span),
@@ -140,7 +182,18 @@ impl FnCx<'_, '_> {
         let is_obj = self.tag_test(t, d, BinOp::GtEq, TAG_FUNCTION, span);
         let read = self.side_any(t, d, span);
         let site = self.text_site(span);
-        let call = hooks::any_object_number(ty::Any::of(read), ty::Str::of(site));
+        let call = match how {
+            ToNum::Convert => hooks::any_number_of(ty::Any::of(read), ty::Str::of(site)),
+            ToNum::Beside(o) => {
+                let any = self.side_as_any(o, span);
+                let site = ty::Str::of(site);
+                let call = hooks::any_operand_number(ty::Any::of(read), ty::Any::of(any), site);
+                let obj = self.dyn_helper_call(call, f64_, span);
+                let prim = self.op_prim_number(t, d, span);
+                return self.op_choose(is_obj, obj, prim, f64_, span);
+            }
+            ToNum::Plain => hooks::any_object_number(ty::Any::of(read), ty::Str::of(site)),
+        };
         let obj = self.dyn_helper_call(call, f64_, span);
         let prim = self.op_prim_number(t, d, span);
         self.op_choose(is_obj, obj, prim, f64_, span)
@@ -197,16 +250,16 @@ impl FnCx<'_, '_> {
             return self.dynamic_operator(super::ops::op_str(op), &l, &r, span);
         }
         // A `+` operand converts to a number anyway: its sum stays an `f64`.
-        let l = self.number_of_sum(l).unwrap_or_else(|h| h);
-        let r = self.number_of_sum(r).unwrap_or_else(|h| h);
+        let l = self.number_of_sum(l, SumTo::Plain).unwrap_or_else(|h| h);
+        let r = self.number_of_sum(r, SumTo::Plain).unwrap_or_else(|h| h);
         let mut stmts = Vec::new();
         let direct = !crate::effects::may_change_memory(&r);
         let a = self.op_side_read(l, &mut stmts, direct);
         let (Some(a), Some(b)) = (a, self.op_side_read(r, &mut stmts, true)) else {
             return self.error_expr(span);
         };
-        let x = self.op_number(a, span);
-        let y = self.op_number(b, span);
+        let x = self.op_number_as(a, ToNum::Beside(b), span);
+        let y = self.op_number_as(b, ToNum::Beside(a), span);
         let v = self.binary_checked(op, x, y, span);
         self.op_block(stmts, v, span)
     }
@@ -281,7 +334,7 @@ impl FnCx<'_, '_> {
     /// `ToNumber` of `h` when it is a dynamic `+` (`dynamic_add`'s block) feeding another
     /// arithmetic operator (`a + b - 1`): the numbers' sum stays an `f64`, and only the other
     /// path (`anyAdd`) is converted. `Err` gives `h` back otherwise.
-    fn number_of_sum(&mut self, h: hir::Expr) -> Result<hir::Expr, hir::Expr> {
+    fn number_of_sum(&mut self, h: hir::Expr, to: SumTo) -> Result<hir::Expr, hir::Expr> {
         let f64_ = self.cx.ty.f64;
         let H::Block(b) = &h.kind else { return Err(h) };
         let Some(v) = &b.value else { return Err(h) };
@@ -312,7 +365,14 @@ impl FnCx<'_, '_> {
         };
         let mut stmts = Vec::new();
         let n = match self.op_side(*els, &mut stmts) {
-            Some(side) => self.op_number(side, span),
+            Some(side) => {
+                let how = match to {
+                    SumTo::Plain => ToNum::Plain,
+                    SumTo::Convert => ToNum::Convert,
+                    SumTo::Itself => ToNum::Beside(side),
+                };
+                self.op_number_as(side, how, span)
+            }
             None => return Err(self.error_expr(span)),
         };
         let slow = self.op_block(stmts, n, span);
@@ -327,16 +387,44 @@ impl FnCx<'_, '_> {
         inner: hir::Expr,
         span: Span,
     ) -> hir::Expr {
+        self.dynamic_unary_as(op, inner, false, span)
+    }
+
+    /// `Number(x)` of an `any` `x`: `+x`, but a bigint converts (`anyNumberOf`).
+    pub(crate) fn dynamic_number(&mut self, inner: hir::Expr, span: Span) -> hir::Expr {
+        self.dynamic_unary_as(ast::UnaryOp::Plus, inner, true, span)
+    }
+
+    /// [`Self::dynamic_unary`]; `number`: `Number(x)`.
+    fn dynamic_unary_as(
+        &mut self,
+        op: ast::UnaryOp,
+        inner: hir::Expr,
+        number: bool,
+        span: Span,
+    ) -> hir::Expr {
         if self.cx.dynamic(inner.ty) == Some(Dynamic::Unknown) {
             self.unknown_use_error(span);
             return self.error_expr(span);
         }
-        let inner = self.number_of_sum(inner).unwrap_or_else(|h| h);
+        // `Number(a + b)` of a bigint sum converts it; `-(a + b)` is a bigint in Node.
+        let to = match (op, number) {
+            (_, true) => SumTo::Convert,
+            (ast::UnaryOp::Plus, _) => SumTo::Plain,
+            _ => SumTo::Itself,
+        };
+        let inner = self.number_of_sum(inner, to).unwrap_or_else(|h| h);
         let mut stmts = Vec::new();
         let Some(a) = self.op_side_read(inner, &mut stmts, true) else {
             return self.error_expr(span);
         };
-        let x = self.op_number(a, span);
+        // `+b` of a bigint is `ToNumber`'s TypeError; `-b` and `~b` give a bigint in Node.
+        let how = match (op, number) {
+            (_, true) => ToNum::Convert,
+            (ast::UnaryOp::Plus, _) => ToNum::Plain,
+            _ => ToNum::Beside(a),
+        };
+        let x = self.op_number_as(a, how, span);
         let f64_ = self.cx.ty.f64;
         let v = match op {
             ast::UnaryOp::Neg => self.mk(
@@ -374,14 +462,24 @@ impl FnCx<'_, '_> {
                 let r = if op == ast::BinaryOp::Add {
                     self.dynamic_concat(cur, v, span)
                 } else {
-                    self.dynamic_arith(op, cur, v, span)
+                    // `x -= b` of a bigint `b`: the bigint operator, as `x = x - b` is.
+                    match self.bigint_beside_any(op, cur, v) {
+                        Ok((l, r)) => {
+                            match self.binary_operator(op, (value, value), l, r, None, span) {
+                                Ok(h) => h,
+                                Err(lr) => self.dynamic_arith(op, lr.0, lr.1, span),
+                            }
+                        }
+                        Err(lr) => self.dynamic_arith(op, lr.0, lr.1, span),
+                    }
                 };
                 Some((self.coerce(r, any), None))
             }
             DynRmw::Update(op, prefix) => {
                 let side = self.op_side(cur, stmts)?;
                 let f64_ = self.cx.ty.f64;
-                let n = self.op_number(side, span);
+                // `b++` of a bigint gives a bigint in Node.
+                let n = self.op_number_as(side, ToNum::Beside(side), span);
                 let old = self.new_local("<old>", f64_, false, span, LocalKind::Temp);
                 stmts.push(hir::Stmt {
                     kind: hir::StmtKind::Let {

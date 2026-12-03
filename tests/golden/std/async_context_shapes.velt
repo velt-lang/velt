@@ -1,0 +1,42 @@
+// check: no leaks
+// velt/async_context: the other shapes of async code (#386). A generator, sync or async, runs in
+// the context of each `next()` call, not of the call that made it; an async method and an async
+// arrow keep the context of their call across an `await`. Node prints the same (this file with
+// `main()` called and the import from node:async_hooks, under `node --experimental-strip-types`).
+import { AsyncLocalStorage } from "velt/async_context";
+
+const id = new AsyncLocalStorage<string>();
+
+function* sync(): Generator<string> {
+  yield id.getStore() ?? "-";
+  yield id.getStore() ?? "-";
+}
+
+async function* agen(): AsyncGenerator<string> {
+  yield id.getStore() ?? "-";
+  await null;
+  yield id.getStore() ?? "-";
+}
+
+class Svc {
+  async read(): Promise<string> {
+    await null;
+    return id.getStore() ?? "-";
+  }
+}
+
+async function main() {
+  const g = id.run("made", () => sync());
+  console.log(`sync gen: ${g.next().value} ${id.run("next", () => g.next().value)}`);
+  const a = id.run("made", () => agen());
+  const first = await a.next();
+  const second = await id.run("next", () => a.next());
+  console.log(`async gen: ${first.value} ${second.value}`);
+  const s = new Svc();
+  console.log(`method: ${await id.run("m", () => s.read())}`);
+  const f = async (x: string): Promise<string> => {
+    await null;
+    return `${x}:${id.getStore() ?? "-"}`;
+  };
+  console.log(`arrow: ${await id.run("arrow", () => f("x"))}`);
+}

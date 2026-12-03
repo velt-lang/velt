@@ -1,0 +1,26 @@
+// A walk over a chain of object literals held as `any`, in a program that writes to none
+// (#4045): each step reads the head, whose copy used to copy the rest of the chain.
+type Link = { next: any; n: number };
+
+function chain(n: number): any {
+  let o: any = { n: 0 };
+  for (let i = 1; i <= n; i++) {
+    o = { next: o, n: i };
+  }
+  return o;
+}
+
+function walk(head: any, n: number): number {
+  let at: any = head;
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const l = at as Link;
+    sum += l.n;
+    at = l.next;
+  }
+  return sum;
+}
+
+function main() {
+  console.log(walk(chain(2000), 2000));
+}

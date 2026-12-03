@@ -111,6 +111,9 @@ pub enum Applicability {
     /// The fix may change what the program does (a value's type, sharing, overflow): offered,
     /// applied only by `velt check --fix=review` or by hand.
     Review,
+    /// Right only under a condition the compiler cannot prove (that an object outlives
+    /// another): shown (not preferred in editors), but no `velt check --fix` mode applies it.
+    Manual,
 }
 
 /// A machine-applicable change that resolves a [`Diagnostic`]: replacements of source ranges

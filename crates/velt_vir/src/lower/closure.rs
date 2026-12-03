@@ -76,6 +76,41 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, env, cint(0, Ty::Ptr)))
     }
 
+    /// `Intrinsic::FieldUnset` of field place `f`: its slot's first word is 0 (the field holds
+    /// no value yet). The place is formed, never read as a value: an unset class pointer must
+    /// not be counted. Only a value of a slot type (`unset_slot_ty`) never has 0 there once set; a
+    /// field of any other type here (a type parameter's other instances) is never unset: it
+    /// reads its zero (sema `ctor_logical`).
+    pub(super) fn field_unset(&mut self, f: &hir::Expr) -> Operand {
+        let t = self.sub(f.ty);
+        if !self.unset_slot_ty(t) {
+            return Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+        }
+        // The test itself isn't a read the slot test guards (unset_reads.rs).
+        self.unset_exempt = Some(f.span);
+        let p = self.place_expr(f);
+        let at = self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(p));
+        let Operand::Copy(at) = at else {
+            unreachable!("ICE: a temporary is a copy")
+        };
+        let word = Operand::Copy(proj(&at, Proj::Deref(Ty::U64)));
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, word, cint(0, Ty::U64)))
+    }
+
+    /// `Intrinsic::FieldLeftUnset` of field read `f`: as [`Self::field_unset`] where the field is
+    /// one a constructor may leave unset (`unset_tested`), else `false` with nothing emitted.
+    pub(super) fn field_left_unset(&mut self, f: &hir::Expr) -> Operand {
+        let no = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+        let hir::ExprKind::Field { base, index, .. } = &f.kind else {
+            return no;
+        };
+        let bty = self.sub(base.ty);
+        if !self.unset_tested(bty, *index) {
+            return no;
+        }
+        self.field_unset(f)
+    }
+
     /// `Intrinsic::ClosureSibling(def)` in a member of a recursive closure group: `{ code of
     /// def, this closure's env }`, a new reference to the env. The members' envs have one
     /// layout (sema captures the group's variables in one order in each), and a member's env
@@ -143,16 +178,22 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // in such a callback also those of the callbacks around it (leave_levels.rs). A
         // function instance counting by the counts outside read mode (`Work::Deferred`) is
         // such code for its callbacks too, at a depth of reads not known here (`own_deep`).
-        // A closure only ever called here, in such a callback (not one nested in another, whose
-        // captures' frames differ): it runs as part of that callback, so its code is a
+        // A closure only ever called while such a callback runs, nested in others or not: called
+        // here (frame_envs.rs `Found::called_here`: directly, or by another closure only called
+        // here), or borrowed by a call, which runs it during the call (in a `read` of its own
+        // too) and keeps none of it. It runs as part of that callback, so its code is a
         // `Work::ReadOwn` too, which knows the caller's containers among what it captured
-        // through the callback (leave_levels.rs `caller_capture`).
+        // through the callback and those around it (leave_levels.rs `caller_capture`).
+        // Beyond a frame closure of the callback itself, only one that takes an element out of
+        // a container it captured and drops it there, which the `Checked` code would leave
+        // counted, or keeps a closure in one (takes_out.rs): any other keeps that code, which
+        // runs it right without read mode's deferred frees.
+        let frame_own = in_frame && !borrowed && !self.own_nested();
+        let reached = self.called_here.contains(&def) || borrowed;
         let inner = !read_callback
-            && in_frame
-            && !borrowed
+            && (frame_own || reached && self.runs_own(def))
             && self.mode == LkMode::Read
             && self.own_captures
-            && !self.own_nested()
             && !self.own_deep;
         let deep = read_callback && self.mode == LkMode::Deferred && !self.own_captures;
         let own = read_callback && (self.mode == LkMode::Plain || self.own_captures || deep);
@@ -165,6 +206,19 @@ impl<'c, 'h> FnLower<'c, 'h> {
             },
             _ => LkMode::Checked,
         };
+        // A closure such a callback makes that may outlive it (not `inner`): it may be called
+        // in read mode, as part of this callback or a later one, or outside every read.
+        let escapes_own = !read_callback
+            && !inner
+            && mode == LkMode::Checked
+            && self.mode == LkMode::Read
+            && self.own_captures
+            && !self.own_deep
+            && !f.is_async
+            && !f.is_generator
+            && self.cx.has_lock_set()
+            // What the `Checked` code runs right it keeps, without asking the mode each call.
+            && self.runs_own(def);
         // A generic closure (glue/generic_slots.rs) is only called through its interface
         // value's table, which instantiates its code: the value has none of its own.
         let generic = f.generics as usize > targs.len();
@@ -190,6 +244,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
             0 if own || inner => cfunc(self.cx.func_read_own(Work::Fn(def, targs.clone()), deep)),
             // Code whose mode is asked: the thread's mode picks the callback's instance.
             0 if read_callback && self.mode == LkMode::Checked => self.read_callback_code(def),
+            // One that may run after the callback that made it (stored, `fs.push(take)`):
+            // each call asks the thread's mode, and in read mode runs as a `ReadOwn`, which knows
+            // what it captured from the callback is the caller's (`Work::ByMode`).
+            0 if escapes_own => cfunc(
+                self.cx
+                    .func(Work::ByMode(Box::new(Work::Fn(def, targs.clone())))),
+            ),
             0 => cfunc(self.cx.func_direct(Work::Fn(def, targs.clone()), mode)),
             mask => cfunc(
                 self.cx

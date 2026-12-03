@@ -346,8 +346,8 @@ const CYCLE_DEPTH: u32 = 32;
 /// live types of their own; a generic subclass met through its base is each of its live
 /// instantiations, or anything where generic code has one with its own parameters (lowering makes
 /// it per instance, which sema doesn't see). The types found closed are remembered while the live
-/// classes, what goes into an `any` and the live instantiations of generic subclasses don't
-/// change.
+/// classes, what goes into an `any`, the live instantiations of generic subclasses and the
+/// implementations of interfaces don't change.
 fn may_cycle(cx: &mut Ctx) -> bool {
     let mut types: Vec<TyId> = cx.lazy.live.types.iter().copied().collect();
     let mut insts = Insts::default();
@@ -365,10 +365,9 @@ fn may_cycle(cx: &mut Ctx) -> bool {
         }
     }
     let seen = (
-        cx.lazy.live.adts.len(),
-        cx.lazy.dyn_held.len(),
+        (cx.lazy.live.adts.len(), cx.lazy.dyn_held.len()),
         cx.lazy.dyn_generic,
-        insts.values().map(|e| e.0.len()).sum(),
+        (insts.values().map(|e| e.0.len()).sum(), cx.impls.len()),
     );
     if cx.lazy.cycle_seen != seen {
         cx.lazy.cycle_closed.clear();
@@ -388,12 +387,14 @@ fn may_cycle(cx: &mut Ctx) -> bool {
     for v in insts.values_mut() {
         v.0.sort_unstable_by_key(|t| t.0);
     }
-    let mut closed = std::mem::take(&mut cx.lazy.cycle_closed);
-    let mut path = Path::default();
+    let mut walk = CycleWalk {
+        closed: std::mem::take(&mut cx.lazy.cycle_closed),
+        ..CycleWalk::default()
+    };
     // An `any` or interface value at the top holds a value of some live type, checked as such.
-    let found = (types.into_iter())
-        .any(|t| reaches_back(cx, t, (&mut path, &insts), &mut closed, (0, 0)).0);
-    cx.lazy.cycle_closed = closed;
+    let found =
+        (types.into_iter()).any(|t| reaches_back(cx, t, (&mut walk, &insts), (0, 0)).is_none());
+    cx.lazy.cycle_closed = walk.closed;
     found
 }
 
@@ -411,51 +412,75 @@ fn printable(cx: &mut Ctx, t: TyId) -> bool {
 /// whether one has a type parameter in it.
 type Insts = rustc_hash::FxHashMap<DefId, (Vec<TyId>, bool)>;
 
-/// The walk of [`may_cycle`]: the types on the way from a live type, each with how many objects
-/// lowering tracks (class and struct instances, `Map`s and `Set`s) come before it.
-type Path = rustc_hash::FxHashMap<TyId, u32>;
+/// The walk of [`may_cycle`], which visits each type once: what a type holds is a graph, and a
+/// type reaches itself when it shares a strongly connected component with another, or holds
+/// itself (Tarjan's algorithm). Interface values hold one another, so that walking every way
+/// through them would take time exponential in their number.
+#[derive(Default)]
+struct CycleWalk {
+    /// The types on the way from a live type, each with how many objects lowering tracks (class
+    /// and struct instances, `Map`s and `Set`s) come before it.
+    path: rustc_hash::FxHashMap<TyId, u32>,
+    /// The types visited whose component isn't complete, with their positions in `stack`.
+    at: rustc_hash::FxHashMap<TyId, usize>,
+    stack: Vec<TyId>,
+    /// The types that reach no cycle with a tracked object.
+    closed: rustc_hash::FxHashSet<TyId>,
+}
 
-/// Does `t` (on the way `path`, after `tracked` tracked objects) reach a type on `path` with a
-/// tracked object on the cycle? A cycle of arrays and `any`s alone is not tracked (lowering checks
-/// no array for one). Also whether the walk from `t` met the way back to a type on `path` at all:
-/// only a type whose walk met none is closed whatever the way to it.
+/// Does `t` (after `tracked` tracked objects on the way) reach a cycle with a tracked object on
+/// it? `None` if so. A cycle of arrays and `any`s alone is not tracked (lowering checks no array
+/// for one). Otherwise the lowest position in `CycleWalk::stack` the walk from `t` met.
 fn reaches_back(
     cx: &mut Ctx,
     t: TyId,
-    (path, insts): (&mut Path, &Insts),
-    closed: &mut rustc_hash::FxHashSet<TyId>,
+    (walk, insts): (&mut CycleWalk, &Insts),
     (depth, tracked): (u32, u32),
-) -> (bool, bool) {
-    if closed.contains(&t) {
-        return (false, false);
+) -> Option<usize> {
+    if walk.closed.contains(&t) {
+        return Some(usize::MAX);
+    }
+    if walk.path.get(&t).is_some_and(|&before| tracked > before) {
+        return None;
+    }
+    if let Some(&at) = walk.at.get(&t) {
+        return Some(at);
     }
     if depth > CYCLE_DEPTH {
-        return (true, true);
+        return None;
     }
-    if let Some(&before) = path.get(&t) {
-        return (tracked > before, true);
-    }
-    path.insert(t, tracked);
+    let at = walk.stack.len();
+    walk.stack.push(t);
+    walk.at.insert(t, at);
+    walk.path.insert(t, tracked);
     let inner = tracked + is_tracked(cx, t) as u32;
-    let (mut found, mut back) = (false, false);
-    match held(cx, t, insts) {
-        Some(parts) => {
-            for p in parts {
-                let (f, b) = reaches_back(cx, p, (path, insts), closed, (depth + 1, inner));
-                back |= b;
-                if f {
-                    found = true;
-                    break;
-                }
-            }
+    let mut low = at;
+    for p in held(cx, t, insts)? {
+        low = low.min(reaches_back(cx, p, (walk, insts), (depth + 1, inner))?);
+    }
+    walk.path.remove(&t);
+    if low == at {
+        // The component of `t` is complete.
+        let component = walk.stack.split_off(at);
+        if component.len() > 1 && component.iter().any(|&c| is_tracked(cx, c)) {
+            return None;
         }
-        None => found = true,
+        for c in component {
+            walk.at.remove(&c);
+            walk.closed.insert(c);
+        }
     }
-    path.remove(&t);
-    if !found && !back {
-        closed.insert(t);
+    Some(low)
+}
+
+/// Are `a` (an implementation's type, generic) and `b` (a live type) the same kind of type: the
+/// same class or struct, or both arrays, maps, tuples, strings and so on?
+fn same_head(cx: &Ctx, a: TyId, b: TyId) -> bool {
+    match (cx.ty.kind(a), cx.ty.kind(b)) {
+        (TyKind::Adt(x, _), TyKind::Adt(y, _)) => x == y,
+        (TyKind::Param(_), _) => true,
+        (x, y) => std::mem::discriminant(x) == std::mem::discriminant(y),
     }
-    (found, back)
 }
 
 /// Does lowering track a value of type `t` for cycles (`format_once`): a class or struct
@@ -477,6 +502,17 @@ fn held(cx: &mut Ctx, t: TyId, insts: &Insts) -> Option<Vec<TyId>> {
         // parameter's value into one (its instances are not followed there). std's generic code
         // keeps the `any`s it makes to itself.
         TyKind::Dyn(..) if cx.lazy.dyn_generic => return None,
+        // An interface value holds what live code converts to one, of a type implementing it
+        // (another interface value may be any of those).
+        TyKind::Dyn(i, _) if cx.dynamic(t).is_none() => {
+            let held: Vec<TyId> = cx.lazy.dyn_held.iter().copied().collect();
+            (held.into_iter())
+                .filter(|&h| {
+                    matches!(cx.ty.kind(h), TyKind::Dyn(..))
+                        || (cx.impls.iter()).any(|x| x.iface == i && same_head(cx, x.ty, h))
+                })
+                .collect()
+        }
         TyKind::Dyn(..) => cx.lazy.dyn_held.iter().copied().collect(),
         TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) => vec![e],
         TyKind::Tuple(es) => es,
@@ -548,7 +584,10 @@ pub(super) fn demanded_for(present: ConstructSet) -> ConstructSet {
         | Construct::Transfer.bit()
         | Construct::FnProps.bit()
         | Construct::ErrorMessage.bit()
-        | Construct::CharCode.bit();
+        | Construct::CharCode.bit()
+        | Construct::DynamicNumber.bit()
+        | Construct::DeepEq.bit()
+        | Construct::RwLock.bit();
     let (text, write) = (Construct::TextFloat.bit(), Construct::WriteFloat.bit());
     let own = alone | text | write;
     let integer = match present & !own {
@@ -579,6 +618,34 @@ pub(super) fn pow_bit(ty: &crate::types::Types, e: &hir::ExprKind) -> ConstructS
         TyKind::Float(_) => Construct::PowFloat.bit(),
         _ if ty.is_int(x.ty) => Construct::PowInt.bit(),
         _ => 0,
+    }
+}
+
+/// [`Construct::DeepEq`] if `e` is `==` or `!=` on operands that may be aggregates (anything but
+/// a number, a boolean or a string; a type parameter may be one): a `Binary` that lowering
+/// compares by content, or the `Intrinsic::Same` sema makes of `==` on other types (body/expr
+/// `ops.rs`), whose parts lowering may compare by content too, under deep equality's cycle guard
+/// where a value can hold itself (velt_vir `glue/eq_cycles.rs`). Else nothing.
+pub(super) fn eq_bit(ty: &crate::types::Types, e: &hir::ExprKind) -> ConstructSet {
+    use hir::{BinOp, ExprKind as E};
+    let operand = match e {
+        E::Binary {
+            op: BinOp::Eq | BinOp::NotEq,
+            lhs,
+            ..
+        } => lhs.ty,
+        E::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::Same),
+            args,
+        } => match args.first() {
+            Some(a) => a.ty,
+            None => return 0,
+        },
+        _ => return 0,
+    };
+    match ty.kind(operand) {
+        TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str => 0,
+        _ => Construct::DeepEq.bit(),
     }
 }
 

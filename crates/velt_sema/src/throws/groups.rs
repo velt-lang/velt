@@ -4,7 +4,7 @@
 //! with the base method and every override (linked when a method is in both). A method slot of
 //! an interface whose values convert to another (`synth_ifaces` upcasts) is in the group of the
 //! other's method of that name: the target's table holds the same implementations, made only
-//! after this inference (`Ctx::upcast_tables`).
+//! after this inference (`Ctx::upcast_tables`); so are the getter and setter slots of a field.
 //!
 //! A group's error type is the interface method's (or the base method's) `throws` clause when
 //! written — the implementations may throw only what it allows — else the union of what the
@@ -288,6 +288,23 @@ fn link_interfaces(cx: &mut Ctx, uf: &mut UnionFind, bounds: &mut Vec<(Node, Gro
         for (j, m) in w.methods.iter().enumerate() {
             if let Some(s) = h.methods.iter().position(|x| x.name == m.name) {
                 uf.union(Node::Slot(want, j as u32), Node::Slot(have, s as u32));
+            }
+        }
+        // So are a field's getter and setter slots, whose accessors may throw (after the
+        // methods: the getters, then the setters, `Ctx::setter_slot`).
+        let (wn, hn) = (w.methods.len(), h.methods.len());
+        let (wf, hf) = (w.fields.len(), h.fields.len());
+        for (j, f) in w.fields.iter().enumerate() {
+            let method = |n: &str| h.methods.iter().position(|m| m.name == n);
+            // A getter (and setter) method fills a field's slots too (`upcast_impl`).
+            let (get, set) = match h.fields.iter().position(|x| x.name == f.name) {
+                Some(s) => (Some(hn + s), Some(hn + hf + s)),
+                None => (method(&f.name), method(&format!("set {}", f.name))),
+            };
+            for (wat, hat) in [(wn + j, get), (wn + wf + j, set)] {
+                if let Some(hat) = hat {
+                    uf.union(Node::Slot(want, wat as u32), Node::Slot(have, hat as u32));
+                }
             }
         }
     }

@@ -217,7 +217,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Does the check `f` pass without errors? What it added is undone either way.
-    fn attempt(&mut self, f: impl FnOnce(&mut Self)) -> bool {
+    pub(super) fn attempt(&mut self, f: impl FnOnce(&mut Self)) -> bool {
         let mark = crate::body::recheck::Mark::here(self.cx);
         let frames = self.trial_frames();
         let diags = self.cx.diags.len();

@@ -205,6 +205,7 @@ impl FnLower<'_, '_> {
         match self.cx.kind(t) {
             TyKind::Option(..) | TyKind::Dyn(..) | TyKind::Op(..) | TyKind::Param(_) => None,
             _ if self.cx.is_union(t) => None,
+            _ if self.is_bigint(t) => Some("bigint"),
             _ if self.is_enum(t) => Some(match self.enum_strings(t) {
                 Some(_) => "string",
                 None => "number",

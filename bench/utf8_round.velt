@@ -1,0 +1,27 @@
+// `TextEncoder.encode` and a strict `TextDecoder.decode` of 1 MiB of ASCII and of 1 MiB of
+// Cyrillic text, 100 times each, and of a 40-byte Cyrillic string 1M times: the strict decode of
+// std/lang/bytes/utf8_text.velt (#2196). Compare two std trees with bench/std_ab.sh.
+import { utf8Decode, utf8Encode } from "velt/encoding";
+
+function text(n: number, word: string): string {
+  let s = "";
+  while (s.length < n) {
+    s += word;
+  }
+  return s;
+}
+
+function main() {
+  const ascii = text(1048576, "hello world ");
+  const wide = text(524288, "привет ");
+  const small = "привет мир привет";
+  let total = 0;
+  for (let i = 0; i < 100; i++) {
+    total += utf8Decode(utf8Encode(ascii)).length;
+    total += utf8Decode(utf8Encode(wide)).length;
+  }
+  for (let i = 0; i < 1000000; i++) {
+    total += utf8Decode(utf8Encode(small)).length;
+  }
+  console.log(total);
+}

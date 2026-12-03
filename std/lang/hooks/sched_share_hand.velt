@@ -10,11 +10,14 @@
 // and never uses the result object this task's holders see.
 
 import { fnAddress, futDrop, futPoll } from "velt/lang/intrinsics";
+import * as al from "./sched_share_alias";
+import * as loc from "./sched_node_loc";
 import * as m from "./sched_mem";
 import * as nc from "./sched_node_catch";
 import * as nd from "./sched_node";
 import * as nw from "./sched_node_wake";
 import * as sh from "./sched_share";
+import * as sw from "./sched_share_watch";
 import * as sd from "./sched_share_drop";
 import * as ls from "./sched_share_listed";
 import * as ss from "./sched_share_settle";
@@ -112,6 +115,11 @@ function setForward(f: usize, proxy: usize): void {
  */
 function newProxy(h: usize, glue: usize): usize {
   const role = sh.newHandle(h);
+  // A view: the proxy's take of the result claims nothing. Its holder's claim there does (the
+  // proxy stands for the promise, as a converted one: sched_share_alias.velt), and one nobody
+  // claims is decided at the turn's end (sched_node_handed.velt, #4133).
+  m.st(role - sh.FRONT, 1);
+  m.st(h + sh.H_PROXIES, m.ld(h + sh.H_PROXIES) + 1);
   const size = m.ld(h + sh.H_SIZE);
   // The proxy's state: the role while it waits, the result (at offset 0) once it settled.
   const ss = ((size > 8 ? size : 8) + 15) & ~15;
@@ -127,6 +135,12 @@ function newProxy(h: usize, glue: usize): usize {
     fnAddress(nd.nodeDrop),
   );
   m.release(st, ss);
+  const of = m.ld(h + sh.H_NODE);
+  if ((m.load32(of + nd.N_FLAGS) & nd.REJECTING) !== 0) {
+    // Its share of a rejection is reported as the promise's would be (`watch`, `dropResult`).
+    nd.setFlags(nd.nodeOf(p), nd.REJECTING);
+  }
+  al.standsFor(nd.nodeOf(p), h);
   const e = t.exec();
   const task = m.ld(e + t.E_CURRENT);
   if (task !== 0) {
@@ -139,7 +153,8 @@ function newProxy(h: usize, glue: usize): usize {
     if (catching !== 0) {
       nc.catchesFrom(n, catching);
     }
-    nd.bind(task, n, m.ld(h + sh.H_RDROP), false);
+    // The promise's own drop of a result nobody claimed (it reports a rejection), not the hub's.
+    nd.bind(task, n, m.ld(of + nd.N_RESULT_DROP), false);
     nw.nodeWakeByRef(n);
     // A promise that finished already settles now, as the proxy's first run would settle it: its
     // result is the hub's, so a rejection is handled by the hand-over, before the task's check
@@ -175,6 +190,12 @@ export function proxyPoll(state: usize, cx: usize): u32 {
     return 0;
   }
   m.copy(state, role + 16, m.ld(role - sh.FRONT + 16));
+  const h = m.ld(role - 8);
+  m.st(h + sh.H_PROXIES, m.ld(h + sh.H_PROXIES) - 1);
+  m.or32(h + sh.H_FLAGS, sw.PROXIED);
+  const of = m.ld(h + sh.H_NODE);
+  // Where the promise threw, or none: the proxy's run keeps it as its own (sched_node.velt `run`).
+  loc.claim(m.load32(of + nd.N_FLAGS), of + nd.N_POLL);
   // SAFETY: as above; its result moved out.
   unsafe {
     futDrop(role);
@@ -184,6 +205,15 @@ export function proxyPoll(state: usize, cx: usize): u32 {
 
 /** A proxy's state drop (it has not settled): its role goes away. */
 export function proxyDrop(state: usize): void {
+  const h = m.ld(m.ld(state) - 8);
+  const left = m.ld(h + sh.H_PROXIES) - 1;
+  m.st(h + sh.H_PROXIES, left);
+  const task = m.ld(h + sh.H_TASK);
+  if (left === 0 && task !== 0 && m.ld(t.exec() + t.E_CURRENT) === task) {
+    // Given up after the promise settled with this proxy waiting (its holder there dropped it
+    // first): the hub's own watch, which the proxy held off, comes now (#4133).
+    sw.watch(h, m.ld(h + sh.H_NODE), task);
+  }
   // SAFETY: the role, a handle the proxy owns.
   unsafe {
     futDrop(m.ld(state));

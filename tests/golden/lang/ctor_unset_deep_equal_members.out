@@ -1,0 +1,9 @@
+getter: true
+field over getter: true
+override: true false
+generic: true false
+mixed: true false
+getter unset, unset: true unset, set: false
+override unset, unset: true unset, set: false
+generic unset, unset: true unset, set: false
+mixed unset, unset: true unset, set: false

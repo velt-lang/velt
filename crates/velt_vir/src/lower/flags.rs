@@ -30,6 +30,9 @@ pub(super) struct FlagScan<'h, 'p> {
     /// A field moved out of the local inside a conditional region.
     cond_part: Vec<bool>,
     ref_bindings: Vec<LocalId>,
+    awaits: bool,
+    /// An async generator's `yield` (`Intrinsic::Yield`) seen.
+    yields: bool,
 }
 
 /// Result of the pre-pass.
@@ -41,6 +44,9 @@ pub(super) struct Scan {
     /// statically (it has a drop flag, or a field is moved in a conditional region)? See
     /// `LInfo::zero_parts`.
     pub zero_parts: Vec<bool>,
+    /// The body has an `await` (one lowering takes): an async function without one never
+    /// suspends (async_fn/context.rs).
+    pub awaits: bool,
 }
 
 impl<'h, 'p> FlagScan<'h, 'p> {
@@ -64,6 +70,8 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             part_moved: vec![false; n],
             cond_part: vec![false; n],
             ref_bindings: vec![],
+            awaits: false,
+            yields: false,
         };
         s.block(&body.block);
         let flagged: Vec<bool> = (0..n)
@@ -74,6 +82,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             flagged,
             ref_bindings: s.ref_bindings,
             zero_parts,
+            awaits: s.awaits,
         }
     }
 
@@ -206,11 +215,44 @@ impl<'h, 'p> FlagScan<'h, 'p> {
         }
     }
 
+    /// What can suspend the function while it evaluates `e`, an expression of a body with
+    /// `locals` locals: does it hold an `await`, and does it hold a `yield` (not in a closure, a
+    /// function of its own)?
+    pub(super) fn suspends(hir: &'h hir::Program, e: &hir::Expr, locals: usize) -> (bool, bool) {
+        let mut s = FlagScan {
+            hir,
+            pick: None,
+            depth: 0,
+            decl: vec![0; locals],
+            moved: vec![false; locals],
+            uninit: vec![false; locals],
+            cond_move: vec![false; locals],
+            cond_assign: vec![false; locals],
+            part_moved: vec![false; locals],
+            cond_part: vec![false; locals],
+            ref_bindings: vec![],
+            awaits: false,
+            yields: false,
+        };
+        s.expr(e);
+        (s.awaits, s.yields)
+    }
+
     fn exprs(&mut self, es: &[hir::Expr]) {
         es.iter().for_each(|e| self.expr(e));
     }
 
     fn expr(&mut self, e: &hir::Expr) {
+        if matches!(e.kind, K::Await(_)) {
+            self.awaits = true;
+        }
+        if let K::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::Yield),
+            ..
+        } = &e.kind
+        {
+            self.yields = true;
+        }
         use hir::ExprKind as K;
         match &e.kind {
             K::Local(id, UseMode::Move) => self.move_local(*id),

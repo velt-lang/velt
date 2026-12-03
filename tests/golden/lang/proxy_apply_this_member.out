@@ -1,0 +1,10 @@
+array:3 undefined r:7 undefined
+o:3 o:3 o:3
+o:7 o:7 o:7 o:7
+o:3 o:7 o:11
+array:11 array:11
+array:2 array:4 rec:6 rec:8 rec:10
+array:12 undefined
+undefined undefined
+undefined:15
+o.nothing is not a function

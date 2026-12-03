@@ -19,7 +19,8 @@
 //!
 //! **Found** ([`find`]) by an installed `velt` only (`<prefix>/bin/velt` with `<prefix>/std` as
 //! its std root: a development build has no prefix), when the manifest's version line is this
-//! compiler's, its target the build's, and every file's hash that of the std file as it is now.
+//! compiler's (marked for a debug runtime where it is one: [`compiler_line`]), its target the
+//! build's, and every file's hash that of the std file as it is now.
 //! The last is what keeps an object from being linked against std sources that were edited: it
 //! reads and hashes each of those files. The finder then stores the object in the build cache
 //! under this install's own key (`prebuilt::Finder`), so later builds find it there by sizes
@@ -263,7 +264,7 @@ pub(crate) fn ship(hooks: &Path, target: &str) -> Vec<(String, Result<(), String
         .collect();
     modules.sort_unstable();
     modules.dedup();
-    let compiler = crate::commands::version::version_line();
+    let compiler = compiler_line(crate::driver::debug_runtime(false));
     let each = |m: &'static str| -> Result<(), String> {
         let std_root = velt_loader::std_root().ok_or("no std root")?;
         let built = super::prebuilt_object::build(m, &std_root, target, None)?;
@@ -273,6 +274,17 @@ pub(crate) fn ship(hooks: &Path, target: &str) -> Vec<(String, Result<(), String
         .into_iter()
         .map(|m| (m.to_string(), each(m)))
         .collect()
+}
+
+/// The `compiler` line of a manifest of objects made for a build that links a debug runtime or
+/// not (`driver::debug_runtime`): the version line, marked for a debug runtime, whose builds load
+/// std's `debug-runtime` variants. A build takes only objects made for its kind of runtime.
+pub(super) fn compiler_line(debug_runtime: bool) -> String {
+    let version = crate::commands::version::version_line();
+    match debug_runtime {
+        true => format!("{version} (debug-runtime)"),
+        false => version,
+    }
 }
 
 #[cfg(test)]

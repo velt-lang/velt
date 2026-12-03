@@ -1,0 +1,1 @@
+ctor_return_unassigned.velt:9:3: error: field `box` is not initialized by the constructor of `C`

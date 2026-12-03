@@ -1,0 +1,86 @@
+// check: no leaks
+// The object literal an `any` holds is shared by the copies of the `any` (#4045), with counts
+// that are not atomic: one handed to another thread is a copy of its own while other references
+// to it stay here, at any depth, and the literal itself when none do. What a task returns is
+// this thread's. The Node twin is any_literal_threads.mjs,
+// where a task is an async function.
+type Outer = { in: any; name: string };
+type Step = { in: any; step: () => number };
+
+function nested(n: number, core: string): any {
+  let o: any = core;
+  for (let i = 0; i < n; i++) {
+    o = { in: o, name: `level${i} of a nested literal` };
+  }
+  return o;
+}
+
+function walk(head: any): number {
+  let at: any = head;
+  let total = 0;
+  for (let i = 0; i < 20; i++) {
+    const o = at as Outer;
+    total += o.name.length;
+    at = o.in;
+  }
+  return total + (at as string).length;
+}
+
+async function job(v: any): Promise<number> {
+  let total = 0;
+  for (let i = 0; i < 2000; i++) {
+    const copy: any = v;
+    total += walk(copy);
+  }
+  return total;
+}
+
+async function keep(v: any): Promise<any> {
+  return { in: v, name: "kept" + walk(v) };
+}
+
+async function steps(v: any): Promise<number> {
+  const s = v as Step;
+  return s.step() + s.step();
+}
+
+async function main(): Promise<void> {
+  const shared = nested(20, "core");
+  const inner = (shared as Outer).in;
+  const jobs: Promise<number>[] = [];
+  for (let i = 0; i < 8; i++) {
+    jobs.push(spawn(job(shared)));
+  }
+  let here = 0;
+  for (let i = 0; i < 2000; i++) {
+    const copy: any = shared;
+    here += walk(copy);
+  }
+  const all = await Promise.all(jobs);
+  console.log(here, all.join(), (inner as Outer).name);
+
+  // The last reference moves.
+  console.log(await spawn(job(nested(20, "moved"))));
+
+  // Shared with a literal that stays here, and back.
+  const back = await spawn(keep(shared));
+  const b = back as Outer;
+  console.log(b.name, walk(b.in), walk(shared));
+
+  let n = 0;
+  const step: any = { in: "x", step: () => 5 };
+  for (let i = 0; i < 4; i++) {
+    n += await spawn(steps(step));
+  }
+  console.log(n, (step as Step).step());
+
+  const list: any[] = [shared, shared, inner];
+  const lens = await spawn(sum(list));
+  console.log(lens, list.length, walk(list[1]));
+}
+
+async function sum(list: any[]): Promise<number> {
+  return walk(list[0]) + walk(list[1]) + (list[2] as Outer).name.length;
+}
+
+main();

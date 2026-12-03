@@ -1,0 +1,8 @@
+dispose 1
+holder 2 m1
+inner 6
+dispose 6
+dispose 5
+nested 5 b
+try
+rethrows 3 6

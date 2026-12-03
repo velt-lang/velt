@@ -83,6 +83,46 @@ pub(crate) struct FnTypeSeeds {
     pub(super) proxy_sites: FxHashSet<Span>,
     /// Check without any variable, also for the traps (`FnSites::doubted`).
     exact: bool,
+    /// The program converts to `any` a function that throws (`throws::any_calls`): a call
+    /// through `any` in a user module throws `any`.
+    pub(crate) any_calls_throw: bool,
+    /// The comparators of a typed array's `sort` / `toSorted` that the previous check found to
+    /// throw `any` (calling what calls through `any`), by span: they sort as an `any[]`'s
+    /// comparators that may throw do (`body/expr/in_place_chain.rs`).
+    pub(crate) any_sorts: FxHashSet<Span>,
+    /// Where the checks before the program was flagged reported errors (`Ctx::any_call_report`).
+    pub(crate) base_reported: FxHashSet<Span>,
+    /// The program is checked as one that converts no throwing function to `any`, whatever it
+    /// converts (`Ctx::without_any_calls`).
+    pub(super) any_calls_off: bool,
+    /// A check that found the flag while bodies were checked, and the program converting no
+    /// throwing function after all: this one finds it after inference only (`Ctx::any_calls_now`).
+    pub(super) no_early: bool,
+}
+
+/// Where a check stands on `FnTypeSeeds::any_calls_throw` before inference ends, when its
+/// seeds don't set it (`throws::any_calls`, `Ctx::any_calls_now`).
+#[derive(Clone, Default)]
+pub(crate) struct AnyNow {
+    /// A body converted to `any` a function known to throw while bodies were checked: the
+    /// calls through `any` throw `any` from then on.
+    pub(crate) live: bool,
+    /// A type was committed while the calls through `any` threw nothing (not `live`): a
+    /// program found to convert a throwing function is checked again with the flag.
+    pub(crate) dead: bool,
+    /// The types user code converted to `any` so far, without type parameters.
+    pub(crate) held: Vec<TyId>,
+    /// How many of `held` the last look at them saw.
+    pub(crate) tried: usize,
+    /// Inference found the flag, and this check goes on with it: the inference and checks
+    /// after it run again with the calls through `any` throwing `any`.
+    pub(crate) flagged: bool,
+    /// [`Ctx::any_calls_now`] is looking at `held`: what the functions there throw counts their
+    /// calls through `any` as nothing.
+    pub(crate) deciding: bool,
+    /// With the flag `live`, the check without it reported an `any`, or found a method glue
+    /// calls throwing one: base's own, or the types committed with it (`any_calls::note`).
+    pub(crate) unclear: bool,
 }
 
 /// The sites of one check: the sets it applies and what it found.
@@ -103,6 +143,14 @@ pub(crate) struct FnSites {
     /// The function values (by type) converted in this check into a site its variable names
     /// (`seed_fn_sites`): what they throw has its destination.
     pub(super) var_values: FxHashSet<TyId>,
+    /// A user module calls through `any` (`throws::any_calls`).
+    pub(crate) any_calls: bool,
+    /// The comparators of typed arrays' `sort` / `toSorted` calls in user modules of this
+    /// check, by span, that sort as before: one found to throw `any` is added to the seeds'
+    /// `any_sorts` ([`Ctx::any_sort_found`]).
+    pub(crate) sort_cmps: FxHashSet<Span>,
+    /// Where this check stands on the flag before inference ends (`throws::any_calls`).
+    pub(crate) any_now: AnyNow,
     /// Structural matches of a converted value's errors (its type, the sites, the errors),
     /// added at the end of the check unless the value reached a site through its variable
     /// ([`Ctx::flush_structural`]).
@@ -203,71 +251,6 @@ pub(crate) struct FnSites {
     pub(crate) sets_empty: Option<bool>,
     /// The closures created for sites' types found so far (`var_known`).
     pub(crate) site_closures: super::var_known::SiteClosures,
-}
-
-impl FnSites {
-    /// The sites of a check with `seeds`; `last`: the program is not checked again whatever
-    /// this check finds.
-    pub fn new(seeds: FnTypeSeeds, last: bool) -> Self {
-        let allowed = std::env::var_os("VELT_NO_SITE_VARS").is_none_or(|v| v.is_empty());
-        let user_vars = seeds.sites.is_empty() && !seeds.no_vars && allowed;
-        let trap_vars = allowed && !seeds.exact && !seeds.proxy_sites.is_empty();
-        FnSites {
-            use_vars: user_vars || trap_vars,
-            user_vars,
-            found: seeds.clone(),
-            seeds,
-            last,
-            ..Default::default()
-        }
-    }
-
-    /// The sets to check the program with again, when this check added to them.
-    pub fn grown(&self) -> Option<FnTypeSeeds> {
-        (self.grew && !self.last).then(|| self.found.clone())
-    }
-
-    /// The variables could not express what this check found: check again with their solved
-    /// sets written in (`throws::vars`).
-    pub(super) fn fallback(&mut self) {
-        self.found.no_vars = true;
-        self.grew = true;
-        let quiet = std::mem::take(&mut self.quiet);
-        merge_seeds(&mut self.found, quiet, &self.flows);
-    }
-
-    /// The check with error-set variables reported errors (`reported`): the sets to check the
-    /// program with again without variables (as written, the sets found by checking again),
-    /// whose diagnostics are the program's (`throws::vars`). Only while some set is not empty
-    /// and the program is not checked again anyway ([`Ctx::checked_again`]).
-    fn doubted(&self, reported: bool) -> Option<FnTypeSeeds> {
-        (reported && self.shows_vars()).then(|| {
-            let mut s = self.found.clone();
-            merge_seeds(&mut s, self.quiet.clone(), &self.flows);
-            s.no_vars = true;
-            s.exact = true;
-            s
-        })
-    }
-
-    /// Does a diagnostic of this check show a variable as nothing where a check without
-    /// variables shows its set: has it variables (a check without any shows none), a set that
-    /// is not empty (or not solved), and is it not checked again anyway with the sets it found
-    /// (without the program's variables)?
-    fn shows_vars(&self) -> bool {
-        let none = self.vars.is_empty() || self.sets_empty == Some(true);
-        self.use_vars && !none && !self.again()
-    }
-
-    /// Is this the last check, whatever it finds?
-    pub fn is_last(&self) -> bool {
-        self.last
-    }
-
-    /// Will the program be checked again (the passes after throws inference can be skipped)?
-    pub fn again(&self) -> bool {
-        self.grew && !self.last
-    }
 }
 
 impl Ctx<'_> {
@@ -412,6 +395,20 @@ impl Ctx<'_> {
     /// initializer's type `t`: a function type is a site too (it may be assigned a closure that
     /// throws), as if written there.
     pub(crate) fn untyped_let_site(&mut self, t: TyId, span: Span, module: usize) -> TyId {
+        // A promise that can't reject: it rejects with what the promises assigned to it later
+        // reject with (`let p = plain(1); p = f(2)`), as a `Promise<T>` written there would.
+        if let TyKind::Promise(v, e) = *self.ty.kind(t) {
+            if e != self.ty.never {
+                return t;
+            }
+            return match self.site_error(span, module) {
+                Some(err) => self.ty.promise_rejecting(v, err),
+                None => {
+                    self.record_fn_site(span, module, t);
+                    t
+                }
+            };
+        }
         let TyKind::FnPtr {
             params,
             mut ret,

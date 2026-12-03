@@ -1,0 +1,65 @@
+//! WebAssembly's own instructions that std reaches as externs: what each `velt_wasm_*` extern
+//! means (rt_abi.md "WebAssembly's instructions").
+//!
+//! No runtime function exists behind these symbols: the LLVM backend emits each call as the
+//! instruction, and only where it builds for WebAssembly; std declares them only in its
+//! WebAssembly variants (std/process/memory_wasm.velt). A call of one may observe memory growing,
+//! so passes treat it as any other extern ([`crate::math::effects`] gives `Any`), never as
+//! arithmetic that could move across an allocation.
+
+use crate::vir::Ty;
+
+/// What a `velt_wasm_*` extern does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WasmCall {
+    /// `() -> u32`: `memory.size` of memory 0, the linear memory's size in 64 KiB pages.
+    MemorySize,
+}
+
+impl WasmCall {
+    /// Every call, for tests and tables.
+    pub const ALL: [WasmCall; 1] = [WasmCall::MemorySize];
+
+    /// The extern's symbol.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            WasmCall::MemorySize => "velt_wasm_memory_size",
+        }
+    }
+
+    /// The call a `velt_wasm_*` symbol names, if it names one.
+    pub fn of_symbol(symbol: &str) -> Option<WasmCall> {
+        WasmCall::ALL.into_iter().find(|c| c.symbol() == symbol)
+    }
+
+    /// The VIR signature the extern must have.
+    pub fn signature(self) -> (&'static [Ty], Ty) {
+        match self {
+            WasmCall::MemorySize => (&[], Ty::U32),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn symbols_round_trip() {
+        for c in WasmCall::ALL {
+            assert_eq!(WasmCall::of_symbol(c.symbol()), Some(c));
+        }
+        assert_eq!(WasmCall::of_symbol("velt_wasm_memory_grow"), None);
+        assert_eq!(WasmCall::of_symbol("memory_size"), None);
+    }
+
+    #[test]
+    fn memory_size_moves_with_nothing() {
+        // Not arithmetic: the size changes when memory grows, so no pass may treat the call as
+        // a pure value (hoisted out of a loop that allocates, or merged with an earlier one).
+        assert_eq!(
+            crate::math::effects(WasmCall::MemorySize.symbol()),
+            crate::math::Effects::Any
+        );
+    }
+}

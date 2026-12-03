@@ -81,9 +81,19 @@ impl Cx<'_> {
         self.facts.any_set = true;
     }
 
+    /// Record that a record view's source is written through its try-write slot.
+    pub(in crate::lower) fn note_any_try_set(&mut self) {
+        self.facts.any_try_set = true;
+    }
+
     /// Record that `key in x` is tested on an `any`.
     pub(in crate::lower) fn note_any_has(&mut self) {
         self.facts.any_has = true;
+    }
+
+    /// Record that an array whose buffer has an owner is made (`addressArrayOwned`).
+    pub(in crate::lower) fn note_array_owner(&mut self) {
+        self.facts.array_owners = true;
     }
 
     /// Record that a property of an `any` is deleted.
@@ -106,6 +116,18 @@ impl Cx<'_> {
         if !self.facts.any_call_keys.contains(name) {
             self.facts.any_call_keys.insert(name.to_string());
         }
+    }
+
+    /// Record that the program enters an async context, whose frame words have type `frame`
+    /// (`Frame | null`).
+    pub(in crate::lower) fn note_contexts(&mut self, frame: TyId) {
+        self.facts.contexts = Some(frame);
+    }
+
+    /// The type of a frame word when the program enters an async context (see
+    /// [`Boxing::contexts`]).
+    pub(in crate::lower) fn context_frame_ty(&self) -> Option<TyId> {
+        self.boxing.contexts
     }
 
     /// Record that an `any` is converted to a number.

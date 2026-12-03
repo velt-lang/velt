@@ -101,6 +101,7 @@ pub(super) fn build(
         // checks and counts every block: driver/heap_hooks.rs), so it keeps the runtime's
         // allocator.
         heap_hooks: false,
+        cycle_sites: false,
     };
     let mut program = velt_vir::lower_checked(&hir, &lower).map_err(|d| {
         let shown: Vec<String> = d.iter().map(|d| d.render(&sess.sm)).collect();
