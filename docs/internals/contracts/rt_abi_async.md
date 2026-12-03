@@ -341,23 +341,16 @@ catches it for all of them), combinators that poll it raise it, and its result i
 transferred or handed to `mark_handled`'s quiet drop. A catching poll also records the thread's
 runtime-level holds (the `Mutex` count and how the module lock is held, §9) and puts them back when
 it catches, releasing a module lock taken for a `with`; the program's own `Mutex` stays locked.
-WebAssembly does not unwind: there a panic always ends the program (velt_rt_wasm defines the
-functions below as no-ops).
+WebAssembly does not unwind: there a panic always ends the program, and its catch
+(std/task/catch_rt.velt) says no promise took the arming. No runtime function is involved: the
+runtime's `velt_rt_catch_*` are removed (#2196).
 
-| Function | Signature | Semantics |
-|---|---|---|
-| `velt_rt_catch_arm` | `() -> void` | WebAssembly only (velt_rt_wasm) [velt_rt's removed, #2196: native programs catch panics on the executor in Velt, std/task/catch_sched.velt]. The next promise started on this thread (`velt_rt_fut_start*`) catches panics |
-| `velt_rt_catch_take` | `() -> u64` | WebAssembly only, as `velt_rt_catch_arm`. The promise that took the arming, as a counted handle, or 0; disarms |
-| `velt_rt_catch_settled` | `(u64 h) -> VeltFut*` | WebAssembly only, as `velt_rt_catch_arm`. Future of `bool`: waits until `h` finished, without claiming its result; true when it panicked |
-| `velt_rt_catch_message` | `(u64 h, VeltStr* out) -> void` | WebAssembly only, as `velt_rt_catch_arm`. The panic message of `h` (empty if it did not panic) |
-| `velt_rt_catch_free` | `(u64 h) -> void` | WebAssembly only, as `velt_rt_catch_arm`. Releases `h` (0 is ignored) |
-
-std's `catchPanic(body)` (std/task/panic.velt, through `#task-catch`: std/task/catch_rt.velt
-over these functions, std/task/catch_sched.velt on the executor in Velt) arms, calls `body` and
-stores its promise (which starts it and takes the arming before its first poll; the first
-promise started after arming takes it), takes the handle, awaits `settled`, and throws
-`PanicError(message)` or awaits the promise. Arming and taking happen in one poll with no
-`await` between them.
+std's `catchPanic(body)` (std/task/panic.velt, through `#task-catch`: std/task/catch_sched.velt on
+the executor in Velt, std/task/catch_rt.velt on WebAssembly) arms, calls `body` and stores its
+promise (which starts it and takes the arming before its first poll; the first promise started
+after arming takes it), takes the handle, awaits `settled`, and throws `PanicError(message)` or
+awaits the promise. Arming and taking happen in one poll with no `await` between them. On
+WebAssembly `take` gives no handle, and `catchPanic` awaits the promise.
 
 ## 2. Tasks
 

@@ -1,0 +1,8 @@
+objects true false
+key order true
+arrays true false
+string maps true
+nested true false
+zero NaN false true
+undefined field false
+class vs object false
