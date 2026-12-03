@@ -1,7 +1,7 @@
 // velt/lang/hooks (internal): standard output and standard error on native targets: std's writer,
 // a prebuilt hook module (velt_common `std_hooks/stdout_hooks.rs`) that out_hooked.velt
 // (`#stdout-sys`' native variant) calls by role, whose state is in its private modules (this one,
-// stdout_buffer.velt, stdout_block.velt and `#stdout-os`'): a build that links its object neither
+// stdout_buffer.velt, stdout_shared.velt, stdout_block.velt and `#stdout-os`'): a build that links its object neither
 // loads nor compiles it. stdout is buffered (stdout_buffer.velt: per thread, then shared, then the
 // OS); stderr is not: each write goes out at once, after everything stdout holds, so the two
 // interleave as the program wrote them.
@@ -15,6 +15,7 @@
 // code stays mapped for the rest of the process.
 
 import * as buf from "./stdout_buffer";
+import * as shared from "./stdout_shared";
 import { export as cExport } from "velt/ffi";
 import { endIsExit, osWrite, registerAtExit, registerThreadEnd } from "#stdout-os";
 import { envAddress } from "velt/lang/cpu/check";
@@ -96,7 +97,10 @@ export function writeByte(stream: u32, c: u8): void {
   }
 }
 
-/** Writes the `n` bytes at `p` to stderr, after what stdout holds. */
+/**
+ * Writes the `n` bytes at `p` to stderr, after what stdout holds; on the way out (an exit's report
+ * after its flush) without an endless wait for another thread's write of stdout.
+ */
 @noInline
 function writeErr(p: usize, n: usize): void {
   buf.flush();
@@ -118,7 +122,7 @@ function writeErrByte(c: u8): void {
  * 64 KiB or more go straight to the OS from the caller's array, without a copy.
  */
 export function writeBytesAt(p: usize, n: usize): void {
-  if (n >= buf.CAP) {
+  if (n >= shared.CAP) {
     buf.writeThrough(p, n);
   } else {
     buf.append(p, n);
@@ -185,7 +189,7 @@ function flushAtExit(arg: usize): void {
   // 1: no buffer yet (Windows' slot on the main thread).
   const b = arg > 1 ? arg : 0;
   if (endIsExit()) {
-    buf.writeLast(b, true);
+    buf.writeAtProcessEnd(b);
   }
   if (b !== 0) {
     buf.endThread(b);
@@ -213,7 +217,7 @@ export function flushForExit(): void {
 function reportStats(): void {
   const head = "stdout stats: writes=";
   osWrite(2, strDataAddress(head), strByteLen(head));
-  const n = buf.WRITES.load("relaxed");
+  const n = shared.WRITES.load("relaxed");
   let p: u64 = 1;
   while (n / p >= 10) {
     p = p * 10;

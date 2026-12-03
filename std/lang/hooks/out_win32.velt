@@ -8,7 +8,7 @@
 // checks would bring number printing into every program.
 
 import { Ptr } from "velt/ffi/ptr";
-import { addressLoad, addressStore, atomicAddress, noInline } from "velt/lang/intrinsics";
+import { addressLoad, addressStore, atomicAddress, inline, noInline } from "velt/lang/intrinsics";
 import { HEADER, freeBlock, newBlock } from "./stdout_block";
 
 export { endIsExit } from "./out_exit_win32";
@@ -22,7 +22,7 @@ declare c("c") function Sleep$out(ms: u32): void;
 declare c("c") function WaitOnAddress$out(
   word: Ptr<u8> | null,
   compare: Ptr<u8> | null,
-  size: usize,
+  size: u64,
   ms: u32,
 ): i32;
 declare c("c") function WakeByAddressSingle$out(word: Ptr<u8> | null): void;
@@ -197,9 +197,42 @@ export function osWrite(fd: i32, p: usize, n: usize): void {
   if (isConsole) {
     writeConsole(h, fd === 2, p, n, cell + HEADER);
   } else {
-    writeAll(h, p, n, cell + HEADER);
+    writeAll(h, fd !== 2, p, n, cell + HEADER);
   }
   freeBlock(cell);
+}
+
+/**
+ * How far standard output's current write to the OS got (`writeReached`): 0 no call made yet
+ * (`writeStarts`), 1 in a call, 2 a call returned. `ExitProcess` ends the other threads wherever
+ * they are, one in a call when that call returns: the process's end reads this to know whether
+ * the bytes of a write a thread it ended was making went out (stdout_buffer.velt
+ * `writeAtProcessEnd`).
+ */
+const OUT_CALL = new Atomic<u32>(0);
+
+/** A write of standard output's buffer to the OS begins: no call made yet. */
+export function writeStarts(): void {
+  OUT_CALL.store(0, "release");
+}
+
+/** How far the write `writeStarts` began got: 0 no call made, 1 in one, 2 one returned. */
+export function writeReached(): u32 {
+  return OUT_CALL.load("acquire");
+}
+
+@inline("always")
+function callStarts(out: bool): void {
+  if (out) {
+    OUT_CALL.store(1, "release");
+  }
+}
+
+@inline("always")
+function callReturned(out: bool): void {
+  if (out) {
+    OUT_CALL.store(2, "release");
+  }
 }
 
 /** The u32 a call wrote at `w`. */
@@ -209,15 +242,17 @@ function wroteAt(w: usize): usize {
 }
 
 /** `WriteFile` until the `n` bytes at `p` are written or a call fails; `w` is a u32's room. */
-function writeAll(h: Ptr<void>, p: usize, n: usize, w: usize): void {
+function writeAll(h: Ptr<void>, out: bool, p: usize, n: usize, w: usize): void {
   let done: usize = 0;
   while (done < n) {
     const k = n - done < MAX_CALL ? n - done : MAX_CALL;
     let ok: i32 = 0;
+    callStarts(out);
     // SAFETY: `k` of the caller's bytes at `p + done`; `w` holds the count written.
     unsafe {
       ok = WriteFile$out(h, Ptr.orNull<u8>(p + done), k as u32, Ptr.orNull<u32>(w), null);
     }
+    callReturned(out);
     if (ok === 0 || wroteAt(w) === 0) {
       return;
     }
@@ -272,13 +307,20 @@ function writeConsole(h: Ptr<void>, err: bool, p: usize, n: usize, w: usize): vo
     CARRY.store(next, "relaxed");
   }
   if (total !== 0) {
-    writeUnits(h, at, total, units, w);
+    writeUnits(h, !err, at, total, units, w);
   }
   freeBlock(block);
 }
 
 /** The `total` bytes at `at` as UTF-16 at `units` (room for `total`), written to console `h`. */
-function writeUnits(h: Ptr<void>, at: usize, total: usize, units: usize, w: usize): void {
+function writeUnits(
+  h: Ptr<void>,
+  out: bool,
+  at: usize,
+  total: usize,
+  units: usize,
+  w: usize,
+): void {
   const n = total as i32;
   let count: i32 = 0;
   // SAFETY: `at` holds `n` bytes and `units` room for as many UTF-16 units (never more).
@@ -289,10 +331,12 @@ function writeUnits(h: Ptr<void>, at: usize, total: usize, units: usize, w: usiz
   while (done < (count as usize)) {
     const left = (count as usize - done) as u32;
     let ok: i32 = 0;
+    callStarts(out);
     // SAFETY: the units `done..count` at `units`; `w` holds the count written.
     unsafe {
       ok = WriteConsoleW$out(h, Ptr.orNull<u16>(units + done * 2), left, Ptr.orNull<u32>(w), null);
     }
+    callReturned(out);
     if (ok === 0 || wroteAt(w) === 0) {
       return;
     }

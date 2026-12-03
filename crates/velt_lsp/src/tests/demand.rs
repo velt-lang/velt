@@ -365,12 +365,12 @@ fn copy_tree(from: &Path, to: &Path) {
 
 /// The modules a program reaching nothing still runs, as lowering's `velt_main` calls them: std's
 /// start-up check of the CPU before `main` (`std_hooks` `cpu_start`), and std's writer of stdout
-/// and stderr, asked for its mode before and flushed after it (`init_output`, `flush_for_exit`;
-/// `mutex` is the lock of its shared buffer). A build that links the writer's prebuilt object
-/// loads neither of its two.
-const EVERY_PROGRAM: [&str; 3] = [
+/// and stderr, asked for its mode before and flushed after it (`init_output`, `flush_for_exit`).
+/// The writer's buffer has a lock word of its own (stdout_lock.velt), not a `Mutex`, so no
+/// program that reaches nothing demands `mutex`. A build that links the writer's prebuilt object
+/// does not load out_native.
+const EVERY_PROGRAM: [&str; 2] = [
     velt_common::std_module!(lang_hooks_cpu),
-    velt_common::std_module!(lang_hooks_mutex),
     velt_common::std_module!(lang_hooks_out_native),
 ];
 
