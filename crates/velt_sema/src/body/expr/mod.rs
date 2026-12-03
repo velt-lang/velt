@@ -367,7 +367,8 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.literal_typed(e, exp) {
             return h;
         }
-        // A `push` that is a `?:` branch, a `??`, `||` or `&&` operand, or awaited gives nothing.
+        // A `push` that is a `?:` branch, a `??`, `||`, `&&` or comma operand, or awaited gives
+        // nothing.
         let mut pushes = vec![];
         void_join::void_push_operands(e, &mut pushes);
         self.void_pushes.extend(pushes);
