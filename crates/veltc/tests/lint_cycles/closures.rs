@@ -326,3 +326,39 @@ function main() {
         assert!(no_fix(d), "{d}");
     }
 }
+
+/// A closure passed to a call that only reads the array it captures (`includes`, `indexOf`,
+/// `lastIndexOf`) or to a free function taking the array first: nothing keeps the closure in the
+/// array, so no cycle is reported (#3310).
+#[test]
+fn a_closure_passed_to_a_call_that_keeps_nothing_is_no_cycle() {
+    let dir = test_dir::TestDir::new();
+    let program = |body: &str, extra: &str| {
+        format!(
+            "{extra}function run(): number {{
+  const hs: (() => number)[] = [(): number => 1];
+  const h = (): number => hs.length;
+  {body}
+}}
+
+function main() {{
+  console.log(run());
+}}
+"
+        )
+    };
+    let free = "function call(hs: (() => number)[], h: () => number): number {
+  return hs.length + h();
+}
+
+";
+    for src in [
+        program("return hs.includes(h) ? 1 : 0;", ""),
+        program("return hs.indexOf(h);", ""),
+        program("return hs.lastIndexOf(h);", ""),
+        program("return call(hs, h);", free),
+    ] {
+        let found = findings(dir.path(), &src);
+        assert!(found.is_empty(), "{src}\n{found:#?}");
+    }
+}

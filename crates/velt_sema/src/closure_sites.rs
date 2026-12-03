@@ -23,8 +23,9 @@ pub struct ClosureSite {
     pub held_by: Vec<LocalId>,
 }
 
-/// A value put into a local's value by a function: `x.f = v`, `x[i] = v`, a call with `x` as its
-/// receiver (`x.push(v)`), or `x`'s initializer (`const x = [v]`).
+/// A value put into a local's value by a function: `x.f = v`, `x[i] = v`, a method of `x` that
+/// keeps its argument ([`STORING`]: `x.push(v)`, not `x.includes(v)`), or `x`'s initializer
+/// (`const x = [v]`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Store {
     /// The local (of the function that stores) whose value takes it.
@@ -54,6 +55,7 @@ pub fn closure_sites(p: &Program) -> ClosureSites {
     struct Walk<'a> {
         parent: DefId,
         out: &'a mut ClosureSites,
+        p: &'a Program,
     }
     impl Walk<'_> {
         fn site(&mut self, c: DefId) -> &mut ClosureSite {
@@ -120,7 +122,10 @@ pub fn closure_sites(p: &Program) -> ClosureSites {
                     (_, Some(x)) => self.store(x, value),
                     _ => {}
                 },
-                E::Call { args, .. } => {
+                E::Call { callee, args } => {
+                    if !storing(self.p, callee) {
+                        return;
+                    }
                     let Some((receiver, rest)) = args.split_first() else {
                         return;
                     };
@@ -148,8 +153,24 @@ pub fn closure_sites(p: &Program) -> ClosureSites {
         let mut w = Walk {
             parent: DefId(i as u32),
             out: &mut out,
+            p,
         };
         visit_ref::block(&f.body.block, &mut w);
     }
     out
+}
+
+/// The methods that keep an argument in their receiver (`args[0]`): an array's `push`,
+/// `unshift`, `splice` and `fill`, a map's `set`, a set's `add`. A call of any other function,
+/// a free one included, stores nothing (`includes`, `indexOf` only read).
+const STORING: [&str; 6] = ["push", "unshift", "splice", "fill", "set", "add"];
+
+/// Is a call of `callee` one of [`STORING`] on its receiver?
+fn storing(p: &Program, callee: &Callee) -> bool {
+    match callee {
+        Callee::Intrinsic(Intrinsic::ArrayPush) => true,
+        Callee::Def(d, _) => matches!(p.def(*d), Def::Fn(f)
+            if f.self_ty.is_some() && STORING.contains(&crate::hir::declared_fn_name(&f.name))),
+        _ => false,
+    }
 }
