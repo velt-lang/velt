@@ -178,7 +178,7 @@ function dropNow(n: usize, thrown: usize): void {
     // An error in it is reported where it was thrown (`thrown`, above 1, for an error a callback
     // threw: `dropResult`); this thread's own location stays.
     const fl = m.load32(n + nd.N_FLAGS);
-    const moved = (fl & loc.LOC) !== 0 || thrown > 1;
+    const moved = (fl & (loc.LOC | loc.NOLOC)) !== 0 || thrown > 1;
     const own = moved ? loc.current() : 0;
     loc.claim(fl, n + nd.N_POLL);
     if (thrown > 1) {
@@ -276,9 +276,14 @@ export function reportHanded(n: usize): void {
 
 /**
  * Reports watched shared node `n`'s rejection, which no holder claimed by its task's checkpoint
- * (sched_share_watch.velt `checked`).
+ * (sched_share_watch.velt `checked`). The slot's bytes are the hub's copy, dropped only by a
+ * report, which ends the process: a converted promise whose promise someone handled (its drop
+ * would be the quiet one) has nothing to report, and the hub keeps its result.
  */
 export function reportShared(n: usize): void {
+  if (al.handledElsewhere(n)) {
+    return;
+  }
   dropNow(n, 0);
 }
 

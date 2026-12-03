@@ -1,0 +1,7 @@
+// `s.concat(x)` of a symbol on a string held as `any` stops with Node's `TypeError` too (#4312).
+function main(): void {
+  const k: any = Symbol.iterator;
+  const h: any = "h";
+  console.log(h.concat("b", 1));
+  console.log(h.concat(k));
+}

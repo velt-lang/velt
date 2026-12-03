@@ -1,0 +1,55 @@
+// check: also with VELT_THREADS=4
+// requires: unix
+// (Windows x64 calls have no cleanup pads: the frames a caught panic unwinds are not dropped
+// there, so `waiting` is never cancelled and its children are not driven again; unwinding.md.)
+// A function cancelled (a caught panic drops its state) while a later element of an inline
+// `Promise.all` awaits lets the children started before that element go as it lets its stored
+// promises go: they run on, and a rejection nobody can take any more is reported, as in Node
+// (#4224). The promise the element awaits is the function's own: it is dropped with it.
+import { catchPanic } from "velt/task";
+
+function boom(n: number): number {
+  const a: number[] = [];
+  return a[3 + n];
+}
+
+async function late(n: number, turns: number): Promise<string> {
+  for (let i = 0; i < turns; i++) {
+    await yieldNow();
+  }
+  console.log("ran on", n);
+  if (n > 0) {
+    throw new Error("late " + n);
+  }
+  return "late " + n;
+}
+
+async function panics(turns: number): Promise<string> {
+  for (let i = 0; i < turns; i++) {
+    await yieldNow();
+  }
+  return "" + boom(0);
+}
+
+async function waiting(): Promise<string> {
+  const r = await Promise.all([late(0, 10), late(2, 20), late((await late(0, 40)).length, 1)]);
+  return r.join("|");
+}
+
+// The panic drops the join's other child, `waiting`, at its element's `await`. (A join in a
+// function that isn't async would hold `waiting` as a started promise, which runs on.)
+async function run(): Promise<string> {
+  return (await Promise.all([waiting(), panics(5)])).join("|");
+}
+
+async function main() {
+  try {
+    console.log(await catchPanic(() => run()));
+  } catch (e) {
+    console.log("panic");
+  }
+  for (let i = 0; i < 60; i++) {
+    await yieldNow();
+  }
+  console.log("not reached");
+}

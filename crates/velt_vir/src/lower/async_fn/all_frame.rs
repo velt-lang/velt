@@ -44,7 +44,7 @@ impl FnLower<'_, '_> {
                 false,
             );
         });
-        self.after_poll(k, Operand::Copy(Place::local(r)), |lw| drop_child(lw));
+        self.after_poll(k, Operand::Copy(Place::local(r)), move |lw| drop_child(lw));
         let slot_ty = self.cx.promise_slot(pty);
         let vt = self.cx.ty(slot_ty);
         // The result is at the state's start, as the wrapper's poll leaves it (a boxed array's
@@ -55,7 +55,7 @@ impl FnLower<'_, '_> {
             self.copy_to_temp(Operand::Copy(proj(&sp, Proj::Deref(vt))), vt)
         });
         // The promise settled: one step before the code after the `await` runs, as in Node.
-        self.await_step(|lw| {
+        self.await_step(move |lw| {
             if let Some(r) = res {
                 lw.drop_glue(Place::local(r), slot_ty);
             }

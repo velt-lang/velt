@@ -187,3 +187,30 @@ fn vtable_targets_survive_and_are_renumbered() {
         .collect();
     assert_eq!(targets, ["double", "triple"]);
 }
+
+/// `Intrinsic::TruncI64` interprets in `i64`'s range; out of range and for `NaN` the value is
+/// the target's (vir.rs invariant 12), which the interpreter does not stand for.
+#[test]
+fn trunc_i64_interprets_only_in_range() {
+    use common::builder::{copy_local, FuncBuilder, ProgramBuilder};
+    use velt_vir::vir::{Intrinsic, Ty};
+    let mut pb = ProgramBuilder::new();
+    let mut fb = FuncBuilder::export("trunc", &[Ty::F64], Ty::I64);
+    let r = fb.local(Ty::I64);
+    let b = fb.block();
+    let x = copy_local(fb.param(0));
+    fb.assign(
+        b,
+        r,
+        Rvalue::Intrinsic(Intrinsic::TruncI64 { f32: false }, vec![x]),
+    );
+    fb.ret(b, copy_local(r));
+    pb.add(fb.finish());
+    let p = pb.finish();
+    let run = |v: f64| execute(&p, "trunc", &[v.to_bits()]).0;
+    assert_eq!(run(-7.9), Ok(-7i64 as u64));
+    assert_eq!(run(-9_223_372_036_854_775_808.0), Ok(i64::MIN as u64));
+    for v in [9_223_372_036_854_775_808.0, -1e300, f64::NAN] {
+        assert!(matches!(run(v), Err(Trap::Invalid(_))), "{v}: {:?}", run(v));
+    }
+}
