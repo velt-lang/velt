@@ -220,6 +220,10 @@ impl FnCx<'_, '_> {
                     if let Some(h) = self.static_field(c, prop, want, span) {
                         return h;
                     }
+                    // A static method held as a value (`const pf = Number.parseFloat`).
+                    if let Some(h) = self.static_method_value(c, c, prop, exp, span) {
+                        return h;
+                    }
                 }
                 if let Some(Item::Def(d)) = item {
                     if self.cx.enum_info(d).is_some() {

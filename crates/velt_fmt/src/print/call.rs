@@ -99,14 +99,27 @@ impl<'a> Printer<'a> {
 }
 
 /// `.prop` / `?.prop`.
-pub(super) fn member_suffix(prop: &Ident, optional: bool) -> Doc {
+pub(super) fn member_suffix(src: &str, prop: &Ident, optional: bool) -> Doc {
     // A symbol key (`x[Symbol.dispose]`) is a bracketed suffix of its own.
     let dot = match (optional, prop.name.starts_with('[')) {
         (true, _) => "?.",
         (false, true) => "",
         (false, false) => ".",
     };
-    cat![dot, prop.name.clone()]
+    cat![dot, symbol_key_text(src, prop)]
+}
+
+/// A member name as printed: its name, but a symbol key written through `globalThis`
+/// (`[globalThis.Symbol.iterator]`, which the parser names `[Symbol.iterator]`) keeps it.
+pub(super) fn symbol_key_text(src: &str, key: &Ident) -> String {
+    let raw = crate::source::slice(src, key.span);
+    let written = raw.strip_prefix('[').unwrap_or("").trim_start();
+    match key.name.strip_prefix('[') {
+        Some(rest) if rest.starts_with("Symbol.") && written.starts_with("globalThis") => {
+            format!("[globalThis.{rest}")
+        }
+        _ => key.name.clone(),
+    }
 }
 
 /// Member access or indexing (a call on one is a member chain).
