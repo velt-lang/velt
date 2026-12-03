@@ -52,7 +52,10 @@ impl FnCx<'_, '_> {
         let Some((d, _)) = self.cx.class_of(t) else {
             return false;
         };
-        match self.cx.std_def("std/lang/typed_array/base::TypedArray") {
+        match self
+            .cx
+            .std_def(velt_common::std_item!(lang_typed_array_base, "TypedArray"))
+        {
             Some(Item::Def(sup)) => self.cx.class_extends(d, sup),
             _ => false,
         }

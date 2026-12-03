@@ -10,16 +10,19 @@
 //! | `OP_COUNT` | | the number of entries, or `u64::MAX` when they cannot be listed |
 //! | `OP_NAME` | `*text` = the name of entry `index` | 0 |
 //! | `OP_VALUE` | `*value` = the value of entry `index` | 0 |
-//! | `OP_HOOK` | `*value` = what the class's `toJSON(*text)` returns (`undefined` without one); for a proxy, the value its traps give (`Proxy[PROXY_JSON]`) | 0 |
+//! | `OP_HOOK` | `*value` = what the class's `toJSON(*text)` returns (`undefined` without one); for a proxy, the value its traps give (`Proxy[PROXY_JSON]`); for a `Map` or `Record` with string keys and `*text` = U+0001 `size`, its live entries' count | 0 |
 //!
 //! Entries: the fields of an object, class or struct in JavaScript's key order (ES private
 //! fields, symbol keys and functions left out; an object literal's getter is run for its
 //! value; an absent optional field is `undefined`), the elements of an array or a tuple (no
 //! names), the entry positions of a `Map` with string keys or of a `Record` with string keys
 //! (insertion order: a deleted entry has the name `""` and the value `undefined`), and the
-//! value a `shared` cell holds, and a typed array's elements, named `"0"`, `"1"`, … as Node's own
-//! keys (`any_reflect_typed.rs`). A class value is described by its own class (its class id),
-//! not the static type it was boxed as.
+//! value a `shared` cell holds, a typed array's elements, named `"0"`, `"1"`, … as Node's own
+//! keys (`any_reflect_typed.rs`), and the entry slots of a `Set` (its elements, named `"value"`)
+//! or of a `Map` with other keys (keys and values alternating, named `"key"` and `"value"`), and
+//! of a program's subclass of either without fields of its own, a deleted slot named `""` holding
+//! `undefined` (`any_reflect_keyed.rs`). A class value is described by its own class (its class
+//! id), not the static type it was boxed as.
 
 use velt_sema::hir::{self, DefId, Nothing, TyId, TyKind};
 
@@ -32,6 +35,12 @@ use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, 
 #[path = "any_reflect_typed.rs"]
 mod typed;
 
+#[path = "any_reflect_keyed.rs"]
+mod keyed;
+
+#[path = "any_reflect_info.rs"]
+mod info;
+
 pub(super) const SLOT_REFLECT: i128 = 18;
 
 pub(super) const OP_INFO: i128 = 0;
@@ -40,10 +49,16 @@ pub(super) const OP_NAME: i128 = 2;
 pub(super) const OP_VALUE: i128 = 3;
 pub(super) const OP_HOOK: i128 = 4;
 
+/// The key `OP_HOOK` answers a `Map`'s or `Record`'s live entries' count for (no `toJSON` call
+/// passes it: JSON keys are what a program writes, and this one starts with U+0001).
+const SIZE_KEY: &str = "\u{1}size";
+
 /// `OP_COUNT`'s answer for a value whose entries cannot be listed.
 const UNLISTED: i128 = -1;
 
-/// Field indexes of the prelude `Map` (glue/format_map.rs).
+/// Field indexes of the prelude `Map` (glue/format_map.rs; std/prelude/map.velt): its live
+/// entries' count, its keys, its values.
+const MAP_SIZE: u32 = 0;
 const MAP_KEYS: u32 = 1;
 const MAP_VALUES: u32 = 2;
 
@@ -67,6 +82,14 @@ enum Entries {
     /// A typed array: its class, the std typed array class it is or extends (whose `length` and
     /// elements are listed), and the class's own fields past that one's (`any_reflect_typed.rs`).
     Elements(DefId, DefId, Vec<u32>),
+    /// A std `Set` (`set`, with its `Map<T, bool>`) or a `Map` with keys that are not strings:
+    /// its slots, a set's `"value"`s or a map's `"key"` and `"value"` pairs (`any_reflect_keyed.rs`).
+    Keyed {
+        set: bool,
+        map: TyId,
+        k: TyId,
+        v: TyId,
+    },
 }
 
 impl FnLower<'_, '_> {
@@ -237,6 +260,21 @@ impl FnLower<'_, '_> {
             }
             return self.ret_u64(0);
         }
+        // Only a program that compares sets or keyed maps asks (velt_sema `ANY_COLLECTIONS`).
+        let asked = self.cx.std_used(velt_sema::ANY_COLLECTIONS);
+        if let (Entries::Map { record, map, .. }, true) = (&entries, asked) {
+            // A `Map` or `Record` with string keys asked for `SIZE_KEY`: its live entries' count,
+            // which tells a live entry of the key `""` holding `undefined` from a deleted one (both
+            // list as `""`; std/lang/equal/collections.velt).
+            let other = self.on_key(text, SIZE_KEY);
+            let (mp, map) = self.reflect_map(data, ty, *record, *map);
+            let n = Operand::Copy(self.field_place(&mp, map, MAP_SIZE));
+            let n = self.rvalue_temp(Ty::F64, Rvalue::Cast(n, Ty::F64));
+            let f64_ = self.cx.intern(TyKind::Float(hir::FloatTy::F64));
+            self.reflect_box(n, f64_, &vp, false);
+            self.ret_u64(0);
+            self.switch_to(other);
+        }
         match self.hook(ty, Hook::ToJson) {
             Some(m) => {
                 let obj = self.any_value_place(data, ty);
@@ -254,118 +292,6 @@ impl FnLower<'_, '_> {
         self.terminate(Terminator::Return(cint(v, Ty::U64)));
     }
 
-    /// `"<kind>|<repr>|<name>|<hooks>"` for a value of type `ty`, then `"|own"` for a class
-    /// with a text of its own (`%s`, console_format.rs).
-    fn reflect_info(&mut self, ty: TyId) -> String {
-        let mut repr = String::new();
-        let kind = match self.cx.kind(ty) {
-            TyKind::Unit => "undefined",
-            TyKind::Option(_, n) if n.has_null() => "null",
-            TyKind::Option(..) => "undefined",
-            TyKind::Bool => "boolean",
-            TyKind::Int(it) => {
-                repr = velt_sema::generated::spell::int_name(it).to_string();
-                "number"
-            }
-            TyKind::Float(ft) => {
-                repr = velt_sema::generated::spell::float_name(ft).to_string();
-                "number"
-            }
-            TyKind::Str => "string",
-            TyKind::Symbol => "symbol",
-            TyKind::FnPtr { .. } | TyKind::Closure(_) => "function",
-            TyKind::Array(_) => "array",
-            TyKind::Tuple(_) => "tuple",
-            TyKind::Shared(_) => "shared",
-            TyKind::Dyn(..) => "interface",
-            TyKind::Adt(..) if self.is_proxy(ty) => "proxy",
-            TyKind::Adt(..) if self.fn_props(ty) => "function",
-            TyKind::Adt(..) if self.prelude_map(ty).is_some() => "map",
-            TyKind::Adt(..) if self.prelude_record(ty).is_some() => "record",
-            TyKind::Adt(..) if self.std_set(ty).is_some() => "set",
-            TyKind::Adt(d, _) => match self.cx.hir.def(d) {
-                hir::Def::Adt(a) => match a.kind {
-                    hir::AdtKind::Class => "class",
-                    hir::AdtKind::Struct => "struct",
-                    hir::AdtKind::Anon => "object",
-                },
-                hir::Def::Enum(_) => "enum",
-                _ => "opaque",
-            },
-            _ => "opaque",
-        };
-        let mut hooks: Vec<&str> = vec![];
-        let [to_json, to_string, inspect] = velt_sema::HOOK_NAMES;
-        // A typed array's own `toJSON` from std is its stand-in for Node's own keys, which its
-        // entries are here (`any_reflect_typed.rs`), a subclass's own fields included: JSON of one
-        // held as `any` writes them, as Node. A program's subclass that declares a `toJSON` keeps it.
-        let typed = matches!(self.cx.kind(ty), TyKind::Adt(d, _) if self.reflect_typed_array(d));
-        let std_to_json = typed
-            && self.hook(ty, Hook::ToJson).is_some_and(|m| {
-                (self.cx.fn_def(m).name).starts_with(velt_common::std_modules::CANONICAL_PREFIX)
-            });
-        for (h, name) in [
-            (Hook::ToJson, to_json),
-            (Hook::ToString, to_string),
-            (Hook::Inspect, inspect),
-        ] {
-            if self.hook(ty, h).is_some() && !(std_to_json && matches!(h, Hook::ToJson)) {
-                hooks.push(name);
-            }
-        }
-        // An object type (and an object literal with accessors) has no name of its own.
-        let mut kind = kind;
-        let name = match kind {
-            "null" | "undefined" => kind.to_string(),
-            _ => match self.cx.type_name(ty) {
-                n if kind == "object"
-                    || (n.contains(['{', '}']) && matches!(kind, "struct" | "class")) =>
-                {
-                    kind = "object";
-                    "Object".to_string()
-                }
-                n => n,
-            },
-        };
-        // A `toString` or `[Symbol.toPrimitive]` no JavaScript built-in declares, which `%s` of an
-        // `any` writes by `String(x)` (std's `consoleString`): a fifth field, `own`, which
-        // velt/reflect's `typeOf` does not read.
-        let own = self.own_to_string(ty) || self.own_to_primitive(ty);
-        let own = if own { "|own" } else { "" };
-        format!("{kind}|{repr}|{name}|{}{own}", hooks.join(","))
-    }
-
-    /// Can an entry of type `t` be boxed into an `any` (`any_into`)?
-    fn reflect_boxable(&self, t: TyId) -> bool {
-        self.cx.is_dynamic(t)
-            || self.cx.any_boxable(t)
-            || self.union_like(t)
-            || self.is_enum(t)
-            || matches!(self.cx.kind(t), TyKind::Shared(_) | TyKind::Never)
-            || matches!(self.cx.kind(t), TyKind::Option(e, _) if matches!(self.cx.kind(e), TyKind::Never))
-            || matches!(self.cx.kind(t), TyKind::Option(e, _) if self.is_enum(e) || matches!(self.cx.kind(e), TyKind::Shared(_)))
-    }
-
-    /// Is the member of type `t` (`optional`: declared `?:`) one that holds no value: a `never`
-    /// member of an object converted from `any` (#3121), or an optional one (`n?: never`), which
-    /// entries leave out as printing does? An option of `never` that isn't optional is the type
-    /// `null`, and holds it.
-    fn reflect_never(&self, t: TyId, optional: bool) -> bool {
-        match self.cx.kind(t) {
-            TyKind::Option(e, _) => optional && self.cx.is_never(e),
-            _ => self.cx.is_never(t),
-        }
-    }
-
-    /// Is `t` (or the payload of an option of it) a function, which entries leave out?
-    fn reflect_function(&self, t: TyId) -> bool {
-        let p = match self.cx.kind(t) {
-            TyKind::Option(e, _) => e,
-            _ => t,
-        };
-        matches!(self.cx.kind(p), TyKind::FnPtr { .. } | TyKind::Closure(_)) || self.fn_props(p)
-    }
-
     fn reflect_entries(&mut self, ty: TyId) -> Entries {
         if self.is_proxy(ty) || self.fn_props(ty) {
             return Entries::Unlisted;
@@ -381,8 +307,11 @@ impl FnLower<'_, '_> {
                 v,
             };
         }
-        if let Some((k, v)) = self.prelude_map(ty) {
-            if !matches!(self.cx.kind(k), TyKind::Str) || !self.reflect_boxable(v) {
+        if let Some(keyed) = self.reflect_keyed_entries(ty) {
+            return keyed;
+        }
+        if let Some((_, v)) = self.prelude_map(ty) {
+            if !self.reflect_boxable(v) {
                 return Entries::Unlisted;
             }
             return Entries::Map {
@@ -390,9 +319,6 @@ impl FnLower<'_, '_> {
                 map: ty,
                 v,
             };
-        }
-        if self.std_set(ty).is_some() {
-            return Entries::Unlisted;
         }
         match self.cx.kind(ty) {
             TyKind::Array(e) if self.reflect_boxable(e) => Entries::Array(e),
@@ -461,6 +387,7 @@ impl FnLower<'_, '_> {
             Entries::Elements(_, std, fields) => {
                 self.reflect_typed_count(data, ty, *std, fields.len())
             }
+            Entries::Keyed { set, map, .. } => self.reflect_keyed_count(data, ty, (*set, *map)),
             Entries::Array(_) => {
                 let vp = self.any_value_place(data, ty);
                 let arr = self.content(&vp, ty);
@@ -632,6 +559,10 @@ impl FnLower<'_, '_> {
             }
             Entries::Elements(d, std, fields) => {
                 self.reflect_typed_entry((data, index), ty, (*d, *std, fields), text, value)
+            }
+            Entries::Keyed { set, map, k, v } => {
+                let at = (data, index);
+                self.reflect_keyed_entry(at, ty, (*set, *map, *k, *v), text, value)
             }
             Entries::None | Entries::Unlisted => self.reflect_nothing(text, value),
         }

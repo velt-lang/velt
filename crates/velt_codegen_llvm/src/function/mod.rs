@@ -126,6 +126,9 @@ struct Emitter<'a> {
     uses_simd: bool,
     /// The blocks whose call stays a call (`noinline`: `inlining::Caps`; ascending).
     kept_calls: &'a [usize],
+    /// The blocks whose call is inlined as a call-site hint (`alwaysinline`: `inlining::Caps`;
+    /// ascending).
+    hinted_calls: &'a [usize],
     /// The block being translated.
     block: usize,
     /// How a function C calls stops an unwind (stop_unwind.rs); `None` for the others.
@@ -203,6 +206,7 @@ pub(crate) fn emit_function(
             .iter()
             .any(|e| e.symbol.starts_with("velt_simd_")),
         kept_calls: caps.kept(index),
+        hinted_calls: caps.hinted(index),
         block: 0,
         pad: stop_unwind::Pad::of(function, target),
         invokes_made: 0,
