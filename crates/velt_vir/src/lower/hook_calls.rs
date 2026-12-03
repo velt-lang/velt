@@ -241,11 +241,22 @@ impl<R> Val<R> {
     }
 }
 
-/// The prebuilt hook whose qualified name is `name` (`std/lang/hooks/module_blocks::moduleState`).
+/// The prebuilt hook whose qualified name is `name` (`std/lang/hooks/module_blocks::moduleState`):
+/// one map of the table's prebuilt hooks, built on the first call, not a scan of the table at
+/// every string copy and drop.
 fn prebuilt_named(name: &str) -> Option<&'static velt_common::std_hooks::Hook> {
-    let (module, item) = name.rsplit_once("::")?;
-    (velt_common::std_hooks::HOOKS.iter())
-        .find(|h| h.prebuilt && h.item == item && h.module() == module)
+    type Named = rustc_hash::FxHashMap<String, &'static velt_common::std_hooks::Hook>;
+    static NAMED: std::sync::OnceLock<Named> = std::sync::OnceLock::new();
+    let named = NAMED.get_or_init(|| {
+        let mut named = Named::default();
+        for h in velt_common::std_hooks::HOOKS.iter().filter(|h| h.prebuilt) {
+            named
+                .entry(format!("{}::{}", h.module(), h.item))
+                .or_insert(h);
+        }
+        named
+    });
+    named.get(name).copied()
 }
 
 impl Cx<'_> {

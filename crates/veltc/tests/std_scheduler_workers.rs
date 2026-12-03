@@ -13,6 +13,7 @@ use sched_workers_support::{
 };
 
 mod no_window;
+mod rc_stats;
 mod runtime_support;
 mod sched_workers_support;
 mod std_unix;
@@ -172,10 +173,8 @@ fn module_state_is_freed_at_a_counted_normal_exit() {
     let dir = test_dir::TestDir::new();
     let counted = [("VELT_RT_DEBUG_ALLOC", "1"), ("VELT_RC_STATS", "1")];
     let (code, out) = build_and_run_with(dir.path(), "module_freed", MODULE_FREED, "4", &counted);
-    let blocks = out
-        .split_whitespace()
-        .find_map(|w| w.strip_prefix("blocks="))
-        .and_then(|b| b.split_once('/'));
+    // Blocks and heap strings together (`rc_stats::balance`).
+    let blocks = rc_stats::balance(&out);
     assert!(
         code == 0
             && out.starts_with("counter 400, 400 names, lane 145\n")
@@ -897,10 +896,8 @@ fn an_uncaught_rejection_on_another_worker_gives_back_mains_root() {
     let counted = [("VELT_RT_DEBUG_ALLOC", "1"), ("VELT_RC_STATS", "1")];
     for run in 0..3 {
         let (code, out) = build_and_run_with(dir.path(), "far", FAR_REJECTION, "4", &counted);
-        let blocks = out
-            .split_whitespace()
-            .find_map(|w| w.strip_prefix("blocks="))
-            .and_then(|b| b.split_once('/'));
+        // Blocks and heap strings together (`rc_stats::balance`).
+        let blocks = rc_stats::balance(&out);
         assert!(
             code == 1
                 && out.starts_with("dropping the handle\n")

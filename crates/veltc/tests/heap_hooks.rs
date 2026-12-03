@@ -18,6 +18,7 @@ use std::path::Path;
 use std::process::Output;
 
 mod no_window;
+mod rc_stats;
 mod test_dir;
 
 const PROBE: &str = r#"
@@ -519,19 +520,19 @@ fn a_release_build_on_a_debug_runtime_runs_with_its_checks_and_counts() {
     }
     let stderr = String::from_utf8_lossy(&ran.stderr);
     assert!(!stderr.contains("debug-alloc"), "{stderr}");
-    let blocks = stderr
-        .lines()
-        .rev()
-        .find(|l| l.starts_with("rc stats:"))
+    let report = rc_stats::last_report(&stderr);
+    let blocks = report
         .and_then(|l| l.split_whitespace().find_map(|w| w.strip_prefix("blocks=")))
         .and_then(|b| b.split_once('/'))
-        .and_then(|(a, f)| Some((a.parse::<u64>().ok()?, f.parse::<u64>().ok()?)));
-    let Some((allocated, freed)) = blocks else {
+        .and_then(|(a, _)| a.parse::<u64>().ok());
+    let (Some(allocated), Some((made, freed))) = (blocks, report.and_then(rc_stats::balance))
+    else {
         panic!("no `rc stats` blocks report: {stderr}");
     };
-    // At least one block per Point, closure and array made in the loop, each freed.
+    // At least one block per Point, closure and array made in the loop, each freed (with the
+    // heap strings, `rc_stats::balance`).
     assert!(allocated >= 3000, "{stderr}");
-    assert_eq!(allocated, freed, "{stderr}");
+    assert_eq!(made, freed, "{stderr}");
 }
 
 /// `Buffer.alloc` (std's `arrayZeroed`) takes mimalloc's zeroed allocation in a build with the

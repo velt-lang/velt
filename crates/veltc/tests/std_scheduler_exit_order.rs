@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use sched_workers_support::{build_and_run_with, has_threads, manifest};
 
 mod no_window;
+mod rc_stats;
 mod runtime_support;
 mod sched_workers_support;
 mod test_dir;
@@ -27,10 +28,8 @@ fn reports_after_mains_lines(name: &str, src: &str) {
     for run in 0..3 {
         let env: &[(&str, &str)] = if run == 0 { &[] } else { &counted };
         let (code, out) = build_and_run_with(dir.path(), name, src, "4", env);
-        let blocks = out
-            .split_whitespace()
-            .find_map(|w| w.strip_prefix("blocks="))
-            .and_then(|b| b.split_once('/'));
+        // Blocks and heap strings together (`rc_stats::balance`).
+        let blocks = rc_stats::balance(&out);
         assert!(
             code == 1
                 && out.starts_with("main line\nmain after busy\n")

@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 mod no_window;
+mod rc_stats;
 mod runtime_support;
 mod test_dir;
 
@@ -189,10 +190,8 @@ fn the_object_s_blocks_are_freed_at_a_counted_normal_exit() {
         let served = velt(dir, "a.velt", src, &["run"], &counted);
         assert_eq!(found(&served), "object");
         let all = format!("{}{}", text(&served.stdout), text(&served.stderr));
-        let blocks = all
-            .split_whitespace()
-            .find_map(|w| w.strip_prefix("blocks="))
-            .and_then(|b| b.split_once('/'));
+        // Blocks and heap strings together (`rc_stats::balance`).
+        let blocks = rc_stats::balance(&all);
         assert!(
             text(&served.stdout).starts_with(expected) && blocks.is_some_and(|(a, f)| a == f),
             "{all}"

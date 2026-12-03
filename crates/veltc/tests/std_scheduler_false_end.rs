@@ -14,6 +14,7 @@ use std::process::Stdio;
 use no_window::command;
 
 mod no_window;
+mod rc_stats;
 mod runtime_support;
 mod test_dir;
 
@@ -91,10 +92,8 @@ fn a_pending_read_line_keeps_the_program_alive() {
             "{threads} workers: exit {:?}, stdout {out:?}, stderr {err}",
             o.status.code()
         );
-        let freed = err
-            .split_whitespace()
-            .find_map(|w| w.strip_prefix("blocks="))
-            .and_then(|b| b.split_once('/'));
+        // Blocks and heap strings together (`rc_stats::balance`).
+        let freed = rc_stats::balance(&err);
         assert!(
             freed.is_some_and(|(a, f)| a == f),
             "{threads} workers: {err}"
