@@ -100,4 +100,15 @@ describe("a child of a spawned task that waits with no waker", () => {
     m.release(j, BLOCK);
     m.release(outer, BLOCK);
   });
+
+  it("reads nothing of it either before the join has an awaiter (`awaits`, #4420)", () => {
+    // `joinOf` compares the task with the one this thread runs instead.
+    const n = node(8);
+    const j = join(1, 0);
+    m.st(j + all.J_MAYBE, 0);
+    jd.awaits(n, all.kid(j, 0));
+    expect(m.ld(j + all.J_MAYBE)).toBe(0);
+    m.release(n, BLOCK);
+    m.release(j, BLOCK);
+  });
 });

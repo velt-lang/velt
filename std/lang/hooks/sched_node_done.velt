@@ -42,12 +42,25 @@ import * as wp from "./sched_wake_pause";
  */
 @noInline
 export function letGo(task: usize, n: usize, refs: usize): void {
+  if (wk.counting()) {
+    // Out of line, so the pause costs every finish no saved registers.
+    return letGoPaused(task, n, refs);
+  }
   const fl = m.load32(n + nd.N_FLAGS);
   if (m.load(n + nd.N_REFS) === refs && (fl & nd.DETACHED) === 0 && settledWell(n, fl)) {
-    if (wk.counting()) {
-      // Held open in tests (sched_wake_pause.velt `VELT_SCHED_DROP_PAUSE`).
-      wp.beforeLetGo(n, n + nd.N_FLAGS, nd.DETACHED);
-    }
+    m.st(n + nd.N_TASK, 0);
+    // Never the last: the executor holds the task while this thread polls it.
+    m.dec(task + t.T_REFS);
+  }
+}
+
+/** `letGo` with the counters on: a test may hold it before its store of task 0. */
+@noInline
+function letGoPaused(task: usize, n: usize, refs: usize): void {
+  const fl = m.load32(n + nd.N_FLAGS);
+  if (m.load(n + nd.N_REFS) === refs && (fl & nd.DETACHED) === 0 && settledWell(n, fl)) {
+    // Held open in tests (sched_wake_pause.velt `VELT_SCHED_DROP_PAUSE`).
+    wp.beforeLetGo(n, n + nd.N_FLAGS, nd.DETACHED);
     m.st(n + nd.N_TASK, 0);
     // Never the last: the executor holds the task while this thread polls it.
     m.dec(task + t.T_REFS);
