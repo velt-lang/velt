@@ -337,6 +337,13 @@ pub enum CycleEdge {
     Capture {
         closure_span: velt_common::Span,
         var: String,
+        /// The captured variable is a local `const` or `let` of the function that creates the
+        /// closure (through the closures between, for a capture of a capture), not a parameter:
+        /// a value the function made, which can hold the closure back.
+        local: bool,
+        /// The captured variable holds a function value (`T | null` of one too): two closures
+        /// held by such locals hold each other.
+        function: bool,
     },
 }
 

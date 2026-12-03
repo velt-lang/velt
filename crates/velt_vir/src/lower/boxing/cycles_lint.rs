@@ -22,6 +22,8 @@ impl Cx<'_> {
         let (g, comps, edges) = self.cycle_graph();
         // What the program does with the fields `weak` may go on: read when one may.
         let mut uses: Option<FxHashMap<FieldKey, FieldUse>> = None;
+        // Per closure, the function that creates it: read when a capture closes a cycle.
+        let mut parents: Option<FxHashMap<DefId, DefId>> = None;
         let mut out = vec![];
         for (c, comp) in comps.iter().enumerate() {
             let members: HashSet<usize> = comp.iter().copied().collect();
@@ -45,7 +47,7 @@ impl Cx<'_> {
                     if !members.contains(&to) {
                         continue;
                     }
-                    if let Some((mut e, key)) = self.cycle_edge(&g.nodes[i], &g.nodes[to]) {
+                    if let Some((mut e, key)) = self.cycle_edge(&g.nodes[i], &g.nodes[to], &mut parents) {
                         if let (
                             CycleEdge::Field {
                                 weak_fix, no_fix, ..
@@ -143,7 +145,12 @@ impl Cx<'_> {
     /// if it is one: a class's own field of `to`'s type (reported at the class that declares
     /// it), or a closure's capture of `to`'s type. Other edges (an array's elements, a subclass,
     /// an interface value's implementations) are not written as such.
-    fn cycle_edge(&mut self, from: &Node, to: &Node) -> Option<(CycleEdge, Option<FieldKey>)> {
+    fn cycle_edge(
+        &mut self,
+        from: &Node,
+        to: &Node,
+        parents: &mut Option<FxHashMap<DefId, DefId>>,
+    ) -> Option<(CycleEdge, Option<FieldKey>)> {
         let &Node::Ty(target) = to else {
             return None;
         };
@@ -191,16 +198,18 @@ impl Cx<'_> {
                 envs.sort_by_key(|e| format!("{e:?}"));
                 for (_, def, targs) in envs {
                     let f = self.fn_def(def);
-                    let caps: Vec<(String, TyId)> = (f.captures.iter())
-                        .map(|c| &f.body.locals[c.inner.0 as usize])
-                        .filter(|l| !l.weak)
-                        .map(|l| (l.name.clone(), l.ty))
+                    let caps: Vec<(String, TyId, &hir::Capture)> = (f.captures.iter())
+                        .map(|c| (&f.body.locals[c.inner.0 as usize], c))
+                        .filter(|(l, _)| !l.weak)
+                        .map(|(l, c)| (l.name.clone(), l.ty, c))
                         .collect();
-                    for (name, ty) in caps {
+                    for (name, ty, cap) in caps {
                         if self.subst(ty, &targs) == target {
                             let edge = CycleEdge::Capture {
                                 closure_span: f.span,
                                 var: name,
+                                local: self.captures_local(parents, def, cap),
+                                function: self.fn_value(target),
                             };
                             return Some((edge, None));
                         }
@@ -210,5 +219,43 @@ impl Cx<'_> {
             }
             _ => None,
         }
+    }
+
+    /// Does a value of type `t` hold a function value (`T | null` of one too)?
+    fn fn_value(&mut self, t: TyId) -> bool {
+        match self.kind(t) {
+            TyKind::Option(x, _) => self.fn_value(x),
+            TyKind::FnPtr { .. } | TyKind::Closure(_) => true,
+            _ => false,
+        }
+    }
+
+    /// Is `cap`, a capture of closure `def`, one of a local `const` or `let` of the function
+    /// that creates the closure (followed through the closures between), not of a parameter? A
+    /// parameter's value is the caller's (a middleware's `next`): a cycle through it is not closed
+    /// by this function.
+    fn captures_local(
+        &self,
+        parents: &mut Option<FxHashMap<DefId, DefId>>,
+        def: DefId,
+        cap: &hir::Capture,
+    ) -> bool {
+        let hir = self.hir;
+        let parents =
+            parents.get_or_insert_with(|| velt_sema::back_links::closure_parents(hir));
+        let (mut def, mut outer) = (def, cap.outer);
+        // Each step goes to an enclosing function: as deep as closures nest.
+        for _ in 0..hir.defs.len() {
+            let Some(&p) = parents.get(&def) else {
+                return false;
+            };
+            let pf = self.fn_def(p);
+            // A capture of the parent closure: the variable is one of its own parent's.
+            match pf.captures.iter().find(|c| c.inner == outer) {
+                Some(c) => (def, outer) = (p, c.outer),
+                None => return outer.0 as usize >= pf.params.len(),
+            }
+        }
+        false
     }
 }

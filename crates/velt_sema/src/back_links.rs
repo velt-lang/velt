@@ -99,6 +99,21 @@ pub fn field_uses(p: &Program) -> FxHashMap<FieldKey, FieldUse> {
     out
 }
 
+/// Per closure of `p`: the function that creates it. The lint tells a closure's capture of a
+/// local binding from one of a parameter with it (velt_vir `CycleEdge::Capture`).
+pub fn closure_parents(p: &Program) -> FxHashMap<DefId, DefId> {
+    let mut out = FxHashMap::default();
+    for (i, d) in p.defs.iter().enumerate() {
+        let Def::Fn(f) = d else { continue };
+        crate::visit::exprs(&f.body.block, &mut |e: &Expr| {
+            if let E::Closure(c) = e.kind {
+                out.insert(c, DefId(i as u32));
+            }
+        });
+    }
+    out
+}
+
 struct Walk<'a> {
     p: &'a Program,
     uses: &'a mut FxHashMap<FieldKey, FieldUse>,
