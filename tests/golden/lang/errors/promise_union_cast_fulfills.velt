@@ -1,0 +1,15 @@
+// A cast to `Promise<never>` of a union element narrows only when the union holds one promise
+// type that never fulfills (#4374): with a promise member that fulfills, the cast stays
+// refused, rather than stopping at run time when the element is that member.
+async function f(fail: boolean): Promise<number> {
+  if (fail) throw new Error("f");
+  return 2;
+}
+
+async function main() {
+  const xs = [Promise.reject(new Error("e")), f(false)];
+  const p = xs[1] as Promise<never>;
+  console.log(typeof p);
+}
+
+main();
