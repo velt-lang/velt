@@ -13,6 +13,7 @@
 import {
   addressCopy,
   addressLoad,
+  addressStore,
   noInline,
   rawAlloc,
   rawFree,
@@ -55,14 +56,26 @@ import {
   SLICE,
 } from "velt/lang/string/value_bits";
 
-/** `s += t`. */
+/**
+ * `s += t`. The piece's form is read once here (rt_abi.md "Strings"): inline, its length and
+ * units in its tag and its text in its own bytes; static or heap (a slice too), its address,
+ * length and units in `w0` and `w1`. Only a piece that is not ASCII has its lone surrogates read.
+ */
 export function append(s: Mut<string>, t: string): void {
-  const n = strByteLen(t);
+  const w2 = strWord2(t);
+  const inl = (w2 & INLINE) != 0;
+  const w1 = strWord1(t);
+  const n = inl ? ((w2 >> 56) & 0x1f) as usize : (w1 & 0xffffffff) as usize;
   if (n == 0) {
     return;
   }
-  const at = strDataAddress(t);
-  const units = strLen(t);
+  const units =
+    inl ? ((w2 & INLINE_WIDE) == 0 ? n : ((w2 >> 48) & 0xff) as usize) : (w1 >> 32) as usize;
+  const at = inl ? strDataAddress(t) : strWord0(t) as usize;
+  if (units == n) {
+    appendText(s, at, n, units, 0);
+    return;
+  }
   const lone = loneOf(t);
   if (lone != 0 && startsWithLow(at, n) && joinsEnd(s)) {
     appendJoined(s, at, n, units, lone);
@@ -256,10 +269,56 @@ function moveInto(s: Mut<string>, r: string): void {
 /**
  * Appends the `n` bytes at `at`, which start with a low surrogate joining the high one that ends
  * `s`: the pair takes one byte more than the high half and the low half one byte less, so the
- * text is 2 bytes shorter, the units add as without a join and two lone surrogates go.
+ * text is 2 bytes shorter, the units add as without a join and two lone surrogates go. A unique
+ * heap buffer joins in place, grown first when full, so a loop appending the halves one at a
+ * time stays linear; anything else becomes a new string.
  */
 @noInline
 function appendJoined(s: Mut<string>, at: usize, n: usize, units: usize, lone: u64): void {
+  const w2 = strWord2(s);
+  // A heap string ending with a surrogate is not ASCII, so its buffer has a header.
+  if (w2 != 0 && w2 < SLICE && isOnly(strWord0(s) as usize)) {
+    let data = strWord0(s) as usize;
+    const cap = w2 as usize;
+    const len = (strWord1(s) & 0xffffffff) as usize;
+    const need = len + n - 2;
+    if (need > cap) {
+      if (at >= data && at < data + cap) {
+        // The piece lies in the buffer that is about to grow: copy it out first.
+        const copy = rawAlloc(n);
+        // SAFETY: a fresh block of `n` bytes, apart from the piece; freed once below.
+        unsafe {
+          addressCopy(copy, at, n);
+        }
+        appendJoined(s, copy, n, units, lone);
+        // SAFETY: the block of `rawAlloc(n)` above, no longer read.
+        unsafe {
+          rawFree(copy, n);
+        }
+        return;
+      }
+      const newCap = grown(cap, need);
+      data = growBuffer(data, cap, newCap, true);
+      // SAFETY: the buffer's only reference, moved: same text, new address and capacity.
+      unsafe {
+        strStoreWords(s, data as u64, strWord1(s), newCap as u64);
+      }
+    }
+    // The pair's bytes, read before anything is written: the piece may be `s`'s own text.
+    const pair = joinedPair(data + len - 3, at);
+    setLoneField(data, addLone(loneLessOne(loneField(data)), loneLessOne(lone)));
+    // The pair's last byte is the low half's last byte, so the piece goes on from its third
+    // byte, after the high half's 3 bytes, which become the pair's first 3.
+    appendUnique(s, data, len, at + 2, n - 2, units, 0);
+    // SAFETY: the high half's 3 bytes, in the caller's only reference, after the piece (which
+    // may have been read from them) is copied.
+    unsafe {
+      addressStore<u8>(data + len - 3, (pair & 0xff) as u8);
+      addressStore<u8>(data + len - 2, ((pair >> 8) & 0xff) as u8);
+      addressStore<u8>(data + len - 1, ((pair >> 16) & 0xff) as u8);
+    }
+    return;
+  }
   // SAFETY: `s`'s own words: its reference moves here, given up after the copy below.
   const old = unsafe { strFromWords(strWord0(s), strWord1(s), strWord2(s)) };
   moveInto(s, joined(old, at, n, units, lone, true));

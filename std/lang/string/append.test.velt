@@ -192,6 +192,37 @@ describe("s += t", () => {
     i += lo;
     expect(i).toBe("x😀");
   });
+
+  it("joins a pair in the unique buffer, from its own text, with room and when full", () => {
+    const hi = String.fromCharCode(0xd83d);
+    const lo = String.fromCharCode(0xde00);
+    let s = built("a", 30);
+    s += hi;
+    const data = strWord0(s);
+    s += lo;
+    expect(strWord0(s)).toBe(data);
+    expect(loneField(strWord0(s) as usize)).toBe(0);
+    expect(s).toBe("a".repeat(30) + "😀");
+    // 24 bytes in a buffer of 48: `r += r` joins in place, reading its own text.
+    let r = lo;
+    for (let k = 0; k < 18; k++) {
+      r += "a";
+    }
+    r += hi;
+    expect(strWord2(r)).toBe(48);
+    const at = strWord0(r);
+    expect(loneField(at as usize)).toBe(2);
+    r += r;
+    expect(strWord0(r)).toBe(at);
+    expect(loneField(at as usize)).toBe(2);
+    expect(r).toBe(lo + "a".repeat(18) + "😀" + "a".repeat(18) + hi);
+    // Full: the piece is copied out and the buffer grows, still joining.
+    r += r;
+    expect(strWord2(r)).toBe(96);
+    expect(loneField(strWord0(r) as usize)).toBe(2);
+    expect(r.length).toBe(80);
+    expect(r.codePointAt(39)).toBe(0x1f600);
+  });
 });
 
 describe("a + b", () => {
