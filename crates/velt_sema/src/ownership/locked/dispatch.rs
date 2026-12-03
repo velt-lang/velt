@@ -2,53 +2,134 @@
 //! (`super::super::local_async::targets`), for the summaries and the promise checks of `with`
 //! callbacks (#4363): such a call follows the summaries of the methods it may run, as a call by
 //! name follows its callee's. When they are not known completely (an `any` converted to the
-//! interface, an object literal storing another value), the call has no targets and stays what
-//! an unknown callee is.
+//! interface, an object literal storing another value), it may run every method of its name and
+//! every function object literals store under that name (`targets_by_name`), and it also does
+//! what an unknown callee may.
+//!
+//! Only the bodies whose summaries the checks may read are resolved ([`Dispatch::reach`]): the
+//! functions asked about, what they call by name and what their dispatched calls may run, to a
+//! fixed point, so a program's other dispatched calls cost nothing.
 
-use rustc_hash::FxHashMap;
+use std::cell::OnceCell;
+
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::Span;
 
-use super::super::local_async::targets::{targets_for, Literals, Target};
+use super::super::local_async::targets::{
+    method_name, targets_by_name, targets_for, Literals, Target,
+};
 use crate::ctx::Ctx;
-use crate::hir::{Callee, Def, ExprKind as E, TyId};
+use crate::hir::{Callee, Def, DefId, ExprKind as E};
 
-/// The targets of each dispatched call of the program's bodies, by the call's span.
+/// The targets of each dispatched call of the bodies resolved, by the call's span, and the
+/// closures among them (an object literal's functions), which are summarized as functions are.
 #[derive(Default)]
-pub(super) struct Dispatch(FxHashMap<Span, Vec<Target>>);
+pub(super) struct Dispatch {
+    calls: FxHashMap<Span, Vec<Target>>,
+    /// The closures among the targets, with how many captured variables come first among their
+    /// parameters (no argument of the call is given to those) and the method they are
+    /// (`Firer.fire`), which a message names.
+    closures: FxHashMap<DefId, (usize, Option<String>)>,
+}
 
 impl Dispatch {
-    /// The dispatched calls of every body (before any is taken out of `cx.defs`).
-    pub(super) fn scan(cx: &Ctx) -> Dispatch {
-        // The receiver's type is what the targets depend on.
-        let mut calls: Vec<(Span, Callee, Option<TyId>)> = vec![];
-        for d in cx.defs.iter().flatten() {
-            let Def::Fn(f) = d else { continue };
-            crate::visit_ref::exprs(&f.body.block, &mut |e| {
-                if let E::Call { callee, args } = &e.kind {
-                    if dispatched(callee) {
-                        calls.push((e.span, callee.clone(), args.first().map(|a| a.ty)));
-                    }
+    /// `from` (every function when `None`), every function those call by name and every
+    /// function their dispatched calls may run, directly or through others; and the targets of
+    /// the dispatched calls in those bodies. Before any body is taken out of `cx.defs`.
+    pub(super) fn reach(
+        cx: &Ctx,
+        from: Option<FxHashSet<DefId>>,
+    ) -> (Option<FxHashSet<DefId>>, Dispatch) {
+        let lits: OnceCell<Literals> = OnceCell::new();
+        let mut out = Dispatch::default();
+        let Some(from) = from else {
+            for d in cx.fn_defs.iter().copied() {
+                out.resolve(cx, &lits, d, &mut |_| {});
+            }
+            return (None, out);
+        };
+        let mut todo: Vec<DefId> = from.iter().copied().collect();
+        let mut seen = from;
+        while let Some(d) = todo.pop() {
+            out.resolve(cx, &lits, d, &mut |g| {
+                if seen.insert(g) {
+                    todo.push(g);
                 }
             });
         }
-        if calls.is_empty() {
-            return Dispatch::default();
-        }
-        let lits = Literals::scan(cx);
-        let mut out = FxHashMap::default();
-        for (span, callee, recv) in calls {
-            if let Some(t) = targets_for(cx, &lits, &callee, recv) {
-                out.insert(span, t);
+        (Some(seen), out)
+    }
+
+    /// Records the targets of body `d`'s dispatched calls, and gives `found` each function it
+    /// calls by name or may run through such a call.
+    fn resolve(
+        &mut self,
+        cx: &Ctx,
+        lits: &OnceCell<Literals>,
+        d: DefId,
+        found: &mut dyn FnMut(DefId),
+    ) {
+        let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
+            return;
+        };
+        crate::visit_ref::exprs(&f.body.block, &mut |e| {
+            let E::Call { callee, args } = &e.kind else {
+                return;
+            };
+            if let Callee::Def(g, _) = callee {
+                found(*g);
+                return;
             }
-        }
-        Dispatch(out)
+            if !dispatched(callee) || self.calls.contains_key(&e.span) {
+                return;
+            }
+            let lits = lits.get_or_init(|| Literals::scan(cx));
+            // Not known completely: what the call may run by its method's name.
+            let recv = args.first().map(|a| a.ty);
+            let t = targets_for(cx, lits, callee, recv);
+            let Some(t) = t.or_else(|| targets_by_name(cx, lits, callee, recv)) else {
+                return;
+            };
+            for &(g, _) in &t {
+                if cx.fn_info(g).kind == crate::defs::FnKind::Closure {
+                    let caps = match cx.defs.get(g.0 as usize) {
+                        Some(Some(Def::Fn(f))) => f.captures.len(),
+                        _ => 0,
+                    };
+                    let shown = method_name(cx, callee, recv).map(|(o, m)| format!("{o}.{m}"));
+                    self.closures.insert(g, (caps, shown));
+                }
+                found(g);
+            }
+            self.calls.insert(e.span, t);
+        });
     }
 
     /// The methods the dispatched call at `span` may run, with how many of its arguments each
     /// does not take first; empty when they are not known.
     pub(super) fn targets(&self, span: Span) -> &[Target] {
-        self.0.get(&span).map_or(&[], |t| t.as_slice())
+        self.calls.get(&span).map_or(&[], |t| t.as_slice())
+    }
+
+    /// The method closure `d` is called as (`Sparker.spark`), for a message: an object literal's
+    /// function has no name of its own.
+    pub(super) fn shown(&self, d: DefId) -> Option<&str> {
+        self.closures.get(&d)?.1.as_deref()
+    }
+
+    /// Is closure `d` a method a dispatched call may run (an object literal's function), which
+    /// has a summary of its own?
+    pub(super) fn runs_closure(&self, d: DefId) -> bool {
+        self.closures.contains_key(&d)
+    }
+
+    /// The argument of a dispatched call that target `t`'s parameter `p` receives: the target skips
+    /// the call's first `t.1` arguments (an object literal's function, the receiver), and a
+    /// closure's captured variables, its first parameters, receive none.
+    pub(super) fn arg_of(&self, (g, skip): Target, p: usize) -> Option<usize> {
+        let caps = self.closures.get(&g).map_or(0, |c| c.0);
+        p.checked_sub(caps).map(|q| q + skip)
     }
 }
 

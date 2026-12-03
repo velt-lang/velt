@@ -1,0 +1,137 @@
+// More shapes of a `with` callback whose interface or virtual call may start a promise with the
+// locked value (#4363): the call inside a function the callback calls, methods calling each other
+// through two interfaces, an object literal's functions (one capturing a variable, so its own
+// parameters come after the capture), a method that stores the value into another argument the
+// callback then makes a promise from, and an `any` converted to the interface, whose call may run
+// any method of its name. Quiet implementations are allowed.
+class Item {
+  n: i64 = 0;
+}
+
+class Box {
+  item: Item | null = null;
+}
+
+async function bump(o: Item): Promise<i64> {
+  await yieldNow();
+  o.n += 1;
+  return o.n;
+}
+
+interface Firer {
+  fire(o: Item): void;
+}
+
+class F implements Firer {
+  fire(o: Item) {
+    const p = bump(o);
+  }
+}
+
+function call(f: Firer, o: Item) {
+  f.fire(o);
+}
+
+interface Ping {
+  ping(o: Item, n: i64): void;
+}
+
+interface Pong {
+  pong(o: Item, n: i64): void;
+}
+
+class A implements Ping {
+  other: Pong | null = null;
+  ping(o: Item, n: i64) {
+    if (n > 0 && this.other != null) {
+      this.other.pong(o, n - 1);
+    }
+  }
+}
+
+class B implements Pong {
+  other: Ping | null = null;
+  pong(o: Item, n: i64) {
+    if (n == 0) {
+      const p = bump(o);
+    } else if (this.other != null) {
+      this.other.ping(o, n - 1);
+    }
+  }
+}
+
+interface Sparker {
+  spark(o: Item): void;
+}
+
+interface Keeper {
+  keep(o: Item, b: Box): void;
+}
+
+class K implements Keeper {
+  keep(o: Item, b: Box) {
+    b.item = o;
+  }
+}
+
+class KB {
+  keep(o: Item, b: Box) {}
+}
+
+class K2 extends KB {
+  override keep(o: Item, b: Box) {
+    b.item = o;
+  }
+}
+
+interface Toucher {
+  touch(o: Item): void;
+}
+
+class T implements Toucher {
+  touch(o: Item) {
+    o.n += 1;
+  }
+}
+
+function main() {
+  const m = shared(new Mutex<Item>(new Item()));
+  const f: Firer = new F();
+  m.with((v) => call(f, v));
+  const a = new A();
+  const b = new B();
+  a.other = b;
+  b.other = a;
+  const p: Ping = a;
+  m.with((v) => p.ping(v, 3));
+  const tag = new Item();
+  const g: Sparker = {
+    spark: (o: Item) => {
+      tag.n += 1;
+      const q = bump(o);
+    },
+  };
+  m.with((v) => g.spark(v));
+  const k: Keeper = new K();
+  m.with((v) => {
+    const box = new Box();
+    k.keep(v, box);
+    if (box.item != null) {
+      const q = bump(box.item);
+    }
+  });
+  const kb: KB = new K2();
+  m.with((v) => {
+    const box = new Box();
+    kb.keep(v, box);
+    if (box.item != null) {
+      const q = bump(box.item);
+    }
+  });
+  const held: any = new F();
+  const h: Firer = held as Firer;
+  m.with((v) => h.fire(v));
+  const t: Toucher = new T();
+  m.with((v) => t.touch(v));
+  console.log(m.with((v) => v.n));
+}

@@ -20,8 +20,8 @@ use velt_common::Span;
 use super::dispatch::dispatched;
 use super::regions::{Regions, IN, MOVED};
 use super::stores::wrap;
-use super::summary::outer_mode;
 use super::summary::Summaries;
+use super::summary::{outer_mode, passed_fns};
 use crate::body::places::is_place;
 use crate::ctx::Ctx;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, TyId, UseMode};
@@ -123,32 +123,37 @@ impl Promises<'_, '_, '_, '_> {
             _ if dispatched(callee) => self.s.dispatch.targets(e.span).to_vec(),
             _ => return,
         };
-        for (g, skip) in targets {
-            let promises = self.s.get(g).map_or(0, |s| s.promises);
-            let uses = (0..args.len().saturating_sub(skip).min(64))
-                .filter(|i| promises & (1 << i) != 0)
-                .any(|i| self.reaches_value(&args[i + skip]));
+        for t in targets {
+            let (g, promises) = (t.0, self.s.get(t.0).map_or(0, |s| s.promises));
+            let uses = (0..64)
+                .filter(|p| promises & (1 << p) != 0)
+                .filter_map(|p| self.s.dispatch.arg_of(t, p).filter(|&a| a < args.len()))
+                .any(|a| self.reaches_value(&args[a]));
             if uses {
-                let name = self.cx.fn_info(g).name.clone();
+                let name = match self.s.dispatch.shown(g) {
+                    Some(m) => m.to_string(),
+                    None => self.cx.fn_info(g).name.clone(),
+                };
                 self.found.push(Made::ByCall(e.span, name));
             }
         }
     }
 
-    /// A named function passed to a call as a value is given what the other arguments reach, as
-    /// a closure passed there is (`super::stores`): one that makes a promise from an argument
-    /// and leaves it running, passed beside the locked value (`twice(v, fire)`), makes it with
-    /// the value.
+    /// A named function passed to a call as a value, or inside one (`all(v, [fire])`, `{ cb: fire }`,
+    /// `k ? fire : quiet`), is given what the other arguments reach, as a closure passed there is
+    /// (`super::stores`): one that makes a promise from an argument and leaves it running, passed
+    /// beside the locked value (`twice(v, fire)`), makes it with the value.
     fn passed_functions(&mut self, args: &[Expr]) {
         for (i, a) in args.iter().enumerate() {
-            let E::FnRef(g, _) = a.kind else { continue };
-            if self.s.get(g).is_none_or(|s| s.promises == 0) {
-                continue;
-            }
-            let others = args.iter().enumerate().filter(|&(j, _)| j != i);
-            if others.into_iter().any(|(_, o)| self.reaches_value(o)) {
-                let name = self.cx.fn_info(g).name.clone();
-                self.found.push(Made::ByCall(a.span, name));
+            for g in passed_fns(a) {
+                if self.s.get(g).is_none_or(|s| s.promises == 0) {
+                    continue;
+                }
+                let others = args.iter().enumerate().filter(|&(j, _)| j != i);
+                if others.into_iter().any(|(_, o)| self.reaches_value(o)) {
+                    let name = self.cx.fn_info(g).name.clone();
+                    self.found.push(Made::ByCall(a.span, name));
+                }
             }
         }
     }

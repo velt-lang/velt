@@ -567,3 +567,65 @@ crate::units::codec::enums! {
         2 => FromAny,
     }
 }
+
+/// For a dispatched call whose targets are not known completely ([`targets_for`] gives `None`:
+/// an `any` converted to the interface, a literal storing a value that is not a function): what
+/// it may run by its method's name, the program's methods of that name and the functions its
+/// object literals store in a field of that name. `None` when the name is not known either.
+pub(in crate::ownership) fn targets_by_name(
+    cx: &Ctx,
+    lits: &Literals,
+    callee: &Callee,
+    recv: Option<TyId>,
+) -> Option<Vec<Target>> {
+    let (_, name) = method_name(cx, callee, recv)?;
+    let mut out: Vec<Target> = vec![];
+    for &d in &cx.fn_defs {
+        let info = cx.fn_info(d);
+        let named = info.name.rsplit_once('.').is_some_and(|(_, m)| m == name);
+        if info.this.is_some() && named && !cx.scopes[info.module].is_std {
+            out.push((d, 0));
+        }
+    }
+    for (&(d, k), fns) in &lits.fields {
+        let field = cx.adt(d).and_then(|a| a.fields.get(k as usize));
+        if let (Some(f), Some(fns)) = (field, fns) {
+            if f.name == name {
+                out.extend(fns.iter().map(|&g| (g, 1)));
+            }
+        }
+    }
+    out.sort_by_key(|t| t.0 .0);
+    out.dedup();
+    (!out.is_empty()).then_some(out)
+}
+
+/// The name of the method a dispatched call runs, with the name of the interface or class it
+/// belongs to: `("Firer", "fire")`. `None` when the receiver's type does not say.
+pub(in crate::ownership) fn method_name(
+    cx: &Ctx,
+    callee: &Callee,
+    recv: Option<TyId>,
+) -> Option<(String, String)> {
+    let receiver = || recv.map(|t| cx.ty.kind(t).clone());
+    let iface_method = |iface: DefId, slot: u32| {
+        let i = cx.iface(iface)?;
+        Some((i.name.clone(), i.methods.get(slot as usize)?.name.clone()))
+    };
+    match callee {
+        Callee::ParamMethod { iface, slot, .. } => iface_method(*iface, *slot),
+        Callee::Dyn { slot, .. } => match receiver() {
+            Some(TyKind::Dyn(iface, _)) => iface_method(iface, *slot),
+            _ => None,
+        },
+        Callee::Virtual { slot } => match receiver() {
+            Some(TyKind::Adt(class, _)) => {
+                let m = *cx.vtable_of(class)?.get(*slot as usize)?;
+                let (owner, name) = cx.fn_info(m).name.rsplit_once('.')?;
+                Some((owner.to_string(), name.to_string()))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}

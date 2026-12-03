@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Instructions (cachegrind, one thread) two compilers execute checking, and lowering to VIR
 # (`build --emit=vir`: no backend, no linker), hello, a generated 10,000-line application
-# (scale/app.py) and a program whose `with` callbacks call 200 interface and virtual methods, which
-# the lock checks follow to their implementations (#4363). Linux only (valgrind).
+# (scale/app.py), a program whose `with` callbacks call 200 interface and virtual methods, which
+# the lock checks follow to their implementations (#4363), and one with 3,000 interface calls in
+# plain functions beside one trivial `with` callback, which the checks need not resolve. Linux
+# only (valgrind).
 #
 #   bench/compile/locked_dispatch_instr.sh BASE_TREE BASE_VELT HEAD_TREE HEAD_VELT [WORK]
 #
@@ -46,6 +48,24 @@ for i in range(n):
 src.append("  console.log(m.with((v) => v.n));\n}\n")
 open(sys.argv[1], "w").write("".join(src))
 EOF
+python3 - "$work/outside.velt" <<'EOF'
+import sys
+n = 300
+src = ["class Item {\n  n: i64 = 0;\n}\n"]
+for i in range(n):
+    src.append(f"interface I{i} {{\n  touch(o: Item): void;\n}}\n")
+    for k in range(3):
+        src.append(f"class A{i}_{k} implements I{i} {{\n  touch(o: Item) {{\n    o.n += {k};\n  }}\n}}\n")
+    src.append(f"function use{i}(x: I{i}, o: Item) {{\n")
+    src.extend("  x.touch(o);\n" for _ in range(10))
+    src.append("}\n")
+src.append("function main() {\n  const o = new Item();\n")
+for i in range(n):
+    src.append(f"  use{i}(new A{i}_{i % 3}(), o);\n")
+src.append("  const m = shared(new Mutex<Item>(new Item()));\n")
+src.append("  console.log(m.with((v) => v.n), o.n);\n}\n")
+open(sys.argv[1], "w").write("".join(src))
+EOF
 ir() { # <tree> <velt> <dir> <check|vir> <file>
   local cmd=(check "$5")
   [ "$4" = vir ] && cmd=(build --emit=vir "$5")
@@ -54,7 +74,8 @@ ir() { # <tree> <velt> <dir> <check|vir> <file>
     sed -n 's/.*I *refs: *//p' | tr -d ,)
 }
 for spec in hello::hello.velt:check hello::hello.velt:vir app10k:app10k:main.velt:check \
-            app10k:app10k:main.velt:vir locked::locked.velt:check locked::locked.velt:vir; do
+            app10k:app10k:main.velt:vir locked::locked.velt:check locked::locked.velt:vir \
+            outside::outside.velt:check outside::outside.velt:vir; do
   IFS=: read -r name dir file mode <<< "$spec"
   b=$(ir "$base" "$bvelt" "$work/$dir" "$mode" "$file")
   h=$(ir "$head" "$hvelt" "$work/$dir" "$mode" "$file")

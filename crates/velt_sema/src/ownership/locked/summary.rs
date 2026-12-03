@@ -180,9 +180,13 @@ impl Summaries {
         match callee {
             Callee::Def(g, _) => self.get(*g).map_or(0, |s| s.promises),
             _ if dispatched(callee) => {
-                let targets = self.dispatch.targets(span).iter();
-                let sums = targets.filter_map(|&(g, skip)| Some((self.get(g)?, skip)));
-                sums.fold(0, |b, (s, skip)| b | (s.promises << skip.min(63)))
+                let mut out = 0;
+                for &t in self.dispatch.targets(span) {
+                    let Some(s) = self.get(t.0) else { continue };
+                    let args = bits_of(s.promises).filter_map(|p| self.dispatch.arg_of(t, p));
+                    out |= args.fold(0, |b, a| b | bit(a));
+                }
+                out
             }
             _ => 0,
         }
@@ -426,8 +430,8 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
 
 /// The flows of the call at `span`: `(argument, destination)` pairs, the destination an argument
 /// index or `None` for the function value called. A known callee follows its summary; any other
-/// may store any argument into any argument it modifies, or keep it in the function value, and a
-/// dispatched call also does what the methods it may run do.
+/// may store any argument into any argument it modifies, or keep it in the function value; a
+/// dispatched call also does what the methods it may run do (`dispatched_flows`).
 pub(super) fn call_flows(
     s: &Summaries,
     callee: &Callee,
@@ -444,6 +448,12 @@ pub(super) fn call_flows(
                 .collect();
         }
     }
+    dispatched_flows(s, callee, span, args).unwrap_or_else(|| unknown_flows(callee, args))
+}
+
+/// The flows of a call whose callee is not known: any argument into any argument it may modify,
+/// and into a function value it calls.
+fn unknown_flows(callee: &Callee, args: &[Expr]) -> Vec<(usize, Option<usize>)> {
     let mut out = vec![];
     for (b, d) in args.iter().enumerate() {
         if is_place(d) && outer_mode(d) == Some(UseMode::BorrowMut) {
@@ -453,18 +463,35 @@ pub(super) fn call_flows(
     if matches!(callee, Callee::Indirect(_)) {
         out.extend((0..args.len()).map(|a| (a, None)));
     }
-    if dispatched(callee) {
-        for &(g, skip) in s.dispatch.targets(span) {
-            let Some(sum) = s.get(g) else { continue };
-            let shifted = sum.flows.iter().map(|&(a, b)| (a + skip, b + skip));
-            out.extend(
-                shifted
-                    .filter(|&(a, b)| a < args.len() && b < args.len())
-                    .map(|(a, b)| (a, Some(b))),
-            );
+    out
+}
+
+/// The flows of a dispatched call whose targets are summarized: what the methods it may run
+/// store (an argument into another the method does not modify in place, as `b.item = o`), and
+/// what an unknown callee may do. `None` for a call with no targets, or one not summarized.
+fn dispatched_flows(
+    s: &Summaries,
+    callee: &Callee,
+    span: Span,
+    args: &[Expr],
+) -> Option<Vec<(usize, Option<usize>)>> {
+    let targets = s.dispatch.targets(span);
+    if !dispatched(callee) || targets.is_empty() {
+        return None;
+    }
+    let mut out = vec![];
+    for &t in targets {
+        for &(a, b) in &s.get(t.0)?.flows {
+            let arg = |p| s.dispatch.arg_of(t, p).filter(|&x| x < args.len());
+            if let (Some(a), Some(b)) = (arg(a), arg(b)) {
+                out.push((a, Some(b)));
+            }
         }
     }
-    out
+    // What any callee may do as well: a target may be one found by name, and a known one's
+    // flows are among these where it stores into a place it modifies.
+    out.extend(unknown_flows(callee, args));
+    Some(out)
 }
 
 /// The use mode of a place's outermost node.
