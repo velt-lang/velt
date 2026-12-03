@@ -449,6 +449,7 @@ pub(crate) const TS_MEMBERS: &[(&str, &[&str])] = &[
             "charAt",
             "charCodeAt",
             "codePointAt",
+            "concat",
             "endsWith",
             "includes",
             "indexOf",

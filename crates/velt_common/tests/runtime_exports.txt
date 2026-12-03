@@ -69,11 +69,6 @@ velt_rt_wasm velt_rt_all_with_drop
 velt_rt_wasm velt_rt_await_ready
 velt_rt_wasm velt_rt_await_tick
 velt_rt_wasm velt_rt_block_on
-velt_rt_wasm velt_rt_catch_arm
-velt_rt_wasm velt_rt_catch_free
-velt_rt_wasm velt_rt_catch_message
-velt_rt_wasm velt_rt_catch_settled
-velt_rt_wasm velt_rt_catch_take
 velt_rt_wasm velt_rt_cell_copy
 velt_rt_wasm velt_rt_cell_free
 velt_rt_wasm velt_rt_cell_give
