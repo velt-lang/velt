@@ -352,6 +352,7 @@ const EXECUTOR_MODULES: &[&str] = &[
     "lang_hooks_program_thread",
     "lang_hooks_sched_all",
     "lang_hooks_sched_cells",
+    "lang_hooks_sched_node_report",
     "lang_hooks_sched_node_transfer",
     "lang_hooks_sched_race",
     "lang_hooks_sched_share",
