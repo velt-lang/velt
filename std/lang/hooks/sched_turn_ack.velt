@@ -355,8 +355,8 @@ export function decided(g: usize, now: usize): usize {
  * nothing queued? Then it holds no old work, as `inLaterTurn` finds once the run is under way: a
  * flip that came after its acknowledgement does not hold the decision for that run's length.
  */
-function startsLaterTurn(w: usize): bool {
-  return tw.freshRun(m.ld(w + t.E_TURN)) && idle(w) && m.load(w + t.E_AGAIN) === 0;
+export function startsLaterTurn(w: usize): bool {
+  return (w !== 0 && tw.freshRun(m.ld(w + t.E_TURN)) && idle(w) && m.load(w + t.E_AGAIN) === 0);
 }
 
 /** Worker `i` of the executor whose block is `g` (sched_task.velt `worker`). */

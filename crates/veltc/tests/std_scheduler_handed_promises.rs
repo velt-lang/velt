@@ -799,6 +799,11 @@ async function main() {
 /// beside the rejecting turn at any worker count. Before the classing by cause
 /// (std/lang/hooks/sched_turn_fresh.velt) the claimer, queued at the flip, counted as the turn's
 /// work and took the rejection: `late claim took it`, `after`, exit 0.
+///
+/// `landing` holds each move of the monitor's (a rescue of worker 0, stalled in the computation:
+/// the claimer is pinned, so its rescue sends it back) for 50 ms after its tasks are queued again.
+/// The claimer's run, a later turn's, then starts while the decision waits for the move only; it
+/// ran and its claim counted, though the turn's work was all done (#4429).
 #[test]
 fn input_queued_during_the_rejecting_turn_is_a_later_turn() {
     if !cfg!(unix) || !has_threads() {
@@ -808,12 +813,15 @@ fn input_queued_during_the_rejecting_turn_is_a_later_turn() {
     let dir = test_dir::TestDir::new();
     let exe = build_std(dir.path(), "input_queued", INPUT_QUEUED);
     let mut bad = Vec::new();
-    for threads in ["1", "4", "8"] {
+    for (window, threads) in ["give", "landing"]
+        .into_iter()
+        .flat_map(|w| ["1", "4", "8"].map(|t| (w, t)))
+    {
         for i in 0..5 {
             let o = command(&exe)
                 .env("VELT_THREADS", threads)
                 .env("VELT_RC_STATS", "1")
-                .env("VELT_SCHED_HANDLE_PAUSE", "give")
+                .env("VELT_SCHED_HANDLE_PAUSE", window)
                 .env_remove("VELT_RESCUE")
                 .env_remove("VELT_SCHEDULER")
                 .output()
@@ -827,7 +835,7 @@ fn input_queued_during_the_rejecting_turn_is_a_later_turn() {
                 || !err.contains("Uncaught Boom [Error]: late")
             {
                 bad.push(format!(
-                    "{threads} workers, run {i}: exit {:?}, stdout {out:?}, stderr {err}",
+                    "{window}, {threads} workers, run {i}: exit {:?}, stdout {out:?}, stderr {err}",
                     o.status.code()
                 ));
             }
