@@ -151,6 +151,7 @@ table! {
     lang_hooks_sched_node_transfer => "lang/hooks/sched_node_transfer",
     lang_hooks_sched_race => "lang/hooks/sched_race",
     lang_hooks_sched_share => "lang/hooks/sched_share",
+    lang_hooks_share_off => "lang/hooks/share_off",
     lang_hooks_sched_share_alias => "lang/hooks/sched_share_alias",
     lang_hooks_sched_spawn => "lang/hooks/sched_spawn",
     lang_hooks_sched_yield => "lang/hooks/sched_yield",
