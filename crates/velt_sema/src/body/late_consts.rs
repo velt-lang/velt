@@ -7,11 +7,14 @@
 //! type a trial check of the initializer gives), left unassigned, and assigned once the
 //! initializer has run. A closure that keeps the capture assigns it after the capture, so the
 //! variable lives in a shared cell (`crate::ownership::cells`), which the closure reads when it
-//! runs, as in JavaScript. A hidden flag (`<ready x>`, also captured) is set after the
-//! assignment; a closure reading the constant checks it and throws JavaScript's `ReferenceError`
-//! (`Cannot access 'x' before initialization`, which a `catch` takes) while the initializer is
-//! still running (the temporal dead zone): a value read right before it, a use in place at the start
-//! of its statement (of an expression-bodied arrow's body). Closures created inside such a
+//! runs, as in JavaScript. When the initializer may run code (a call: `make(() => x)`), a hidden
+//! flag (`<ready x>`, also captured) is set after the assignment; a closure reading the constant
+//! checks it and throws JavaScript's `ReferenceError` (`Cannot access 'x' before
+//! initialization`, which a `catch` takes) while the initializer is still running (the temporal
+//! dead zone): a value read right before it, a use in place at the start of its statement (of an
+//! expression-bodied arrow's body). An initializer that only creates values (the closure itself,
+//! an object literal: `forward_consts::inert`) runs none of them early, and has no flag, so the
+//! closures throw nothing for it. Closures created inside such a
 //! closure capture the cells by value too (`FnCx::capture_modes`, `crate::moves`), so they all
 //! share them. Closures created once the constant is assigned capture its value as usual.
 //!
@@ -107,7 +110,10 @@ impl FnCx<'_, '_> {
             Some(t) => t,
             None => self.late_trial_ty(name, e),
         };
-        let (local, flag) = self.declare_late(name, ty, (span, LocalKind::Const), true, out);
+        // An initializer that only creates values (`() => … self …`, an object literal) runs no
+        // closure before the assignment: no flag, and no check at the reads.
+        let flagged = !super::forward_consts::inert(e);
+        let (local, flag) = self.declare_late(name, ty, (span, LocalKind::Const), flagged, out);
         let h = self.expr_coerce(e, ty, Want::Move);
         self.f.late.pending.remove(&local);
         self.assign_late(local, flag, ty, h, name.span, span, out);

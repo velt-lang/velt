@@ -124,7 +124,7 @@ fn inert_between(stmts: &[ast::Stmt], first: usize, decl: usize) -> bool {
 }
 
 /// Does evaluating `e` only create a value (no call, no getter, no iteration)?
-fn inert(e: &ast::Expr) -> bool {
+pub(super) fn inert(e: &ast::Expr) -> bool {
     match &e.kind {
         E::Arrow { .. } | E::Function(_) | E::Lit(_) | E::Ident(_) => true,
         E::Paren(x) | E::Cast { expr: x, .. } | E::NonNull(x) => inert(x),
