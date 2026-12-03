@@ -571,7 +571,8 @@ crate::units::codec::enums! {
 /// For a dispatched call whose targets are not known completely ([`targets_for`] gives `None`:
 /// an `any` converted to the interface, a literal storing a value that is not a function): what
 /// it may run by its method's name, the program's methods of that name and the functions its
-/// object literals store in a field of that name. `None` when the name is not known either.
+/// object literals store in a field of that name, and when one stores another value there (a
+/// parameter), every function value the program makes. `None` when the name is not known either.
 pub(in crate::ownership) fn targets_by_name(
     cx: &Ctx,
     lits: &Literals,
@@ -587,13 +588,24 @@ pub(in crate::ownership) fn targets_by_name(
             out.push((d, 0));
         }
     }
+    let mut unknown = false;
     for (&(d, k), fns) in &lits.fields {
         let field = cx.adt(d).and_then(|a| a.fields.get(k as usize));
-        if let (Some(f), Some(fns)) = (field, fns) {
-            if f.name == name {
-                out.extend(fns.iter().map(|&g| (g, 1)));
-            }
+        match (field, fns) {
+            (Some(f), Some(fns)) if f.name == name => out.extend(fns.iter().map(|&g| (g, 1))),
+            (Some(f), None) if f.name == name => unknown = true,
+            _ => {}
         }
+    }
+    // A literal that stores another value there (a parameter: `{ fire: c }`) may hold any
+    // function value the program makes.
+    if unknown {
+        let values = lits.values().iter().copied();
+        out.extend(
+            values
+                .filter(|&g| !cx.scopes[cx.fn_info(g).module].is_std)
+                .map(|g| (g, 1)),
+        );
     }
     out.sort_by_key(|t| t.0 .0);
     out.dedup();

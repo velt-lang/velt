@@ -1,0 +1,115 @@
+// `with` callbacks that start a promise with the locked value through a constructor (one calling
+// a named function, one making an interface call, one calling its own method, one inside a
+// function the callback calls), through a literal that stores a function given to a parameter,
+// and through a literal's function whose value parameter comes after a fresh one: its receiver,
+// made by a call inside the callback, does not reach the value, so only the parameter given the
+// value does; one that starts its promise with the fresh object is allowed (#4363).
+class Item {
+  n: i64 = 0;
+}
+
+async function bump(o: Item): Promise<i64> {
+  await yieldNow();
+  o.n += 1;
+  return o.n;
+}
+
+function asyncCaller(o: Item) {
+  const p = bump(o);
+}
+
+interface Firer {
+  fire(o: Item): void;
+}
+class F implements Firer {
+  fire(o: Item) {
+    const p = bump(o);
+  }
+}
+class Quiet implements Firer {
+  fire(o: Item) {
+    o.n += 1;
+  }
+}
+
+class Named {
+  constructor(o: Item) {
+    asyncCaller(o);
+  }
+}
+
+class Dispatching {
+  constructor(f: Firer, o: Item) {
+    f.fire(o);
+  }
+}
+
+class Running {
+  constructor(f: Firer, o: Item) {
+    this.run(f, o);
+  }
+  run(f: Firer, o: Item) {
+    f.fire(o);
+  }
+}
+
+interface Sender {
+  send(o: Item): void;
+}
+
+// No class has a method `send`: only the function given to `mk` can run.
+function mk(c: (o: Item) => void): Sender {
+  return { send: c };
+}
+
+// A `new` inside a function the callback calls.
+function build(o: Item) {
+  const w = new Named(o);
+}
+
+// A literal's function that skips the receiver: the value goes to its second parameter.
+interface Pair {
+  run(fresh: Item, o: Item): void;
+}
+
+function mkPair(): Pair {
+  return {
+    run: (fresh: Item, o: Item) => {
+      fresh.n += 1;
+      asyncCaller(o);
+    },
+  };
+}
+
+// The same shape starting its promise with the fresh object only.
+interface FreshPair {
+  run(fresh: Item, o: Item): void;
+}
+
+function mkFreshPair(): FreshPair {
+  return {
+    run: (fresh: Item, o: Item) => {
+      asyncCaller(fresh);
+      o.n += 1;
+    },
+  };
+}
+
+function main() {
+  const m = shared(new Mutex<Item>(new Item()));
+  const f: Firer = new F();
+  m.with((v) => {
+    const a = new Named(v);
+  });
+  m.with((v) => {
+    const b = new Dispatching(f, v);
+  });
+  m.with((v) => {
+    const c = new Running(f, v);
+  });
+  const g = mk(asyncCaller);
+  m.with((v) => g.send(v));
+  m.with((v) => build(v));
+  m.with((v) => mkPair().run(new Item(), v));
+  m.with((v) => mkFreshPair().run(new Item(), v));
+}

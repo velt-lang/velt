@@ -415,6 +415,34 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
         }
     }
 
+    /// `new C(args)` at `span`: what `C`'s constructor stores of one argument into another and
+    /// the promises it makes with them, as for a call by name (its `this` is the new object,
+    /// which reaches nothing yet).
+    fn construct(&mut self, span: Span, args: &[Expr]) {
+        let Some((c, this)) = self.s.dispatch.ctor(span) else {
+            return;
+        };
+        let bits: Vec<u64> = args.iter().map(|a| self.mentions(a)).collect();
+        self.callees.insert(c);
+        let Some(sum) = self.s.get(c) else {
+            return;
+        };
+        let arg = |p: usize| p.checked_sub(this).filter(|&a| a < args.len());
+        for &(a, b) in &sum.flows {
+            if let (Some(a), Some(b)) = (arg(a), arg(b)) {
+                if self.facts.holds_shared(args[b].ty) {
+                    self.store(&args[b], bits[a]);
+                }
+            }
+        }
+        if !self.spawned.contains(&span) {
+            let used = bits_of(sum.promises)
+                .filter_map(arg)
+                .fold(0, |b, a| b | bits[a]);
+            self.promise(used);
+        }
+    }
+
     /// A function value reaching `dest` given a value reaching `b`: it may keep it in what it
     /// captured.
     fn store_into_fn(&mut self, dest: u64, b: u64) {
@@ -467,8 +495,8 @@ fn unknown_flows(callee: &Callee, args: &[Expr]) -> Vec<(usize, Option<usize>)> 
 }
 
 /// The flows of a dispatched call whose targets are summarized: what the methods it may run
-/// store (an argument into another the method does not modify in place, as `b.item = o`), and
-/// what an unknown callee may do. `None` for a call with no targets, or one not summarized.
+/// store (an argument into another, as `b.item = o`), and for targets found by name, what an
+/// unknown callee may do. `None` for a call with no targets, or one not summarized.
 fn dispatched_flows(
     s: &Summaries,
     callee: &Callee,
@@ -488,9 +516,11 @@ fn dispatched_flows(
             }
         }
     }
-    // What any callee may do as well: a target may be one found by name, and a known one's
-    // flows are among these where it stores into a place it modifies.
-    out.extend(unknown_flows(callee, args));
+    // Targets found by name may not be all the call runs: it may do what any callee may as well.
+    // Known targets do only what their summaries say, as a call by name does.
+    if s.dispatch.by_name(span) {
+        out.extend(unknown_flows(callee, args));
+    }
     Some(out)
 }
 
@@ -540,6 +570,7 @@ impl<F: Facts + ?Sized> Visit for Walk<'_, '_, F> {
                 }
             }
             E::Call { callee, args } => self.call(e.ty, e.span, callee, args),
+            E::New { args, .. } => self.construct(e.span, args),
             E::Match { scrutinee, arms } => {
                 let b = self.mentions(scrutinee);
                 for a in arms {

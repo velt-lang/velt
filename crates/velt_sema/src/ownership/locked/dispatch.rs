@@ -4,7 +4,8 @@
 //! name follows its callee's. When they are not known completely (an `any` converted to the
 //! interface, an object literal storing another value), it may run every method of its name and
 //! every function object literals store under that name (`targets_by_name`), and it also does
-//! what an unknown callee may.
+//! what an unknown callee may (known targets do only what their summaries say). A `new` runs its
+//! class's constructor, followed as a call by name is.
 //!
 //! Only the bodies whose summaries the checks may read are resolved ([`Dispatch::reach`]): the
 //! functions asked about, what they call by name and what their dispatched calls may run, to a
@@ -27,10 +28,18 @@ use crate::hir::{Callee, Def, DefId, ExprKind as E};
 #[derive(Default)]
 pub(super) struct Dispatch {
     calls: FxHashMap<Span, Vec<Target>>,
+    /// The calls among those whose targets were found by name (`targets_by_name`): not known
+    /// completely, they also do what an unknown callee may.
+    by_name: FxHashSet<Span>,
+    /// The constructor each `new` of the bodies resolved runs, with whether its first
+    /// parameter is `this` (which no argument of the `new` gives).
+    ctors: FxHashMap<Span, (DefId, usize)>,
     /// The closures among the targets, with how many captured variables come first among their
-    /// parameters (no argument of the call is given to those) and the method they are
-    /// (`Firer.fire`), which a message names.
-    closures: FxHashMap<DefId, (usize, Option<String>)>,
+    /// parameters (no argument of the call is given to those).
+    closures: FxHashMap<DefId, usize>,
+    /// The method each call with closures among its targets runs (`Firer.fire`), which a
+    /// message names: an object literal's function has no name of its own.
+    shown: FxHashMap<Span, String>,
 }
 
 impl Dispatch {
@@ -74,6 +83,18 @@ impl Dispatch {
             return;
         };
         crate::visit_ref::exprs(&f.body.block, &mut |e| {
+            if let E::New { def, .. } = &e.kind {
+                // `new C(…)` runs `C`'s constructor, followed as a call by name is.
+                if let Some(c) = cx.adt(*def).and_then(|a| a.ctor) {
+                    let this = match cx.defs.get(c.0 as usize) {
+                        Some(Some(Def::Fn(g))) => usize::from(g.self_ty.is_some()),
+                        _ => return,
+                    };
+                    self.ctors.insert(e.span, (c, this));
+                    found(c);
+                }
+                return;
+            }
             let E::Call { callee, args } = &e.kind else {
                 return;
             };
@@ -87,9 +108,15 @@ impl Dispatch {
             let lits = lits.get_or_init(|| Literals::scan(cx));
             // Not known completely: what the call may run by its method's name.
             let recv = args.first().map(|a| a.ty);
-            let t = targets_for(cx, lits, callee, recv);
-            let Some(t) = t.or_else(|| targets_by_name(cx, lits, callee, recv)) else {
-                return;
+            let t = match targets_for(cx, lits, callee, recv) {
+                Some(t) => t,
+                None => {
+                    let Some(t) = targets_by_name(cx, lits, callee, recv) else {
+                        return;
+                    };
+                    self.by_name.insert(e.span);
+                    t
+                }
             };
             for &(g, _) in &t {
                 if cx.fn_info(g).kind == crate::defs::FnKind::Closure {
@@ -97,8 +124,10 @@ impl Dispatch {
                         Some(Some(Def::Fn(f))) => f.captures.len(),
                         _ => 0,
                     };
-                    let shown = method_name(cx, callee, recv).map(|(o, m)| format!("{o}.{m}"));
-                    self.closures.insert(g, (caps, shown));
+                    self.closures.insert(g, caps);
+                    if let Some((o, m)) = method_name(cx, callee, recv) {
+                        self.shown.insert(e.span, format!("{o}.{m}"));
+                    }
                 }
                 found(g);
             }
@@ -112,10 +141,24 @@ impl Dispatch {
         self.calls.get(&span).map_or(&[], |t| t.as_slice())
     }
 
-    /// The method closure `d` is called as (`Sparker.spark`), for a message: an object literal's
-    /// function has no name of its own.
-    pub(super) fn shown(&self, d: DefId) -> Option<&str> {
-        self.closures.get(&d)?.1.as_deref()
+    /// Were the targets of the dispatched call at `span` found by name, so not known completely?
+    pub(super) fn by_name(&self, span: Span) -> bool {
+        self.by_name.contains(&span)
+    }
+
+    /// The constructor the `new` at `span` runs, with how many of its parameters come before
+    /// the `new`'s arguments (`this`).
+    pub(super) fn ctor(&self, span: Span) -> Option<(DefId, usize)> {
+        self.ctors.get(&span).copied()
+    }
+
+    /// The method closure `d` runs as when the call at `span` runs it (`Sparker.spark`), for a
+    /// message: an object literal's function has no name of its own.
+    pub(super) fn shown(&self, d: DefId, span: Span) -> Option<&str> {
+        if !self.closures.contains_key(&d) {
+            return None;
+        }
+        self.shown.get(&span).map(String::as_str)
     }
 
     /// Is closure `d` a method a dispatched call may run (an object literal's function), which
@@ -128,7 +171,7 @@ impl Dispatch {
     /// the call's first `t.1` arguments (an object literal's function, the receiver), and a
     /// closure's captured variables, its first parameters, receive none.
     pub(super) fn arg_of(&self, (g, skip): Target, p: usize) -> Option<usize> {
-        let caps = self.closures.get(&g).map_or(0, |c| c.0);
+        let caps = self.closures.get(&g).copied().unwrap_or(0);
         p.checked_sub(caps).map(|q| q + skip)
     }
 }

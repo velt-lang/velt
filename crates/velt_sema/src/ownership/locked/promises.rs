@@ -130,12 +130,32 @@ impl Promises<'_, '_, '_, '_> {
                 .filter_map(|p| self.s.dispatch.arg_of(t, p).filter(|&a| a < args.len()))
                 .any(|a| self.reaches_value(&args[a]));
             if uses {
-                let name = match self.s.dispatch.shown(g) {
+                let name = match self.s.dispatch.shown(g, e.span) {
                     Some(m) => m.to_string(),
                     None => self.cx.fn_info(g).name.clone(),
                 };
                 self.found.push(Made::ByCall(e.span, name));
             }
+        }
+    }
+
+    /// `new C(args)` (`e`'s span and type): `C`'s constructor is followed as a call by name is,
+    /// its parameters after `this` given the arguments.
+    fn construct(&mut self, e: &Expr, args: &[Expr]) {
+        if self.spawned.contains(&e.span) {
+            return;
+        }
+        let Some((c, this)) = self.s.dispatch.ctor(e.span) else {
+            return;
+        };
+        let promises = self.s.get(c).map_or(0, |s| s.promises);
+        let uses = (0..64)
+            .filter(|p| promises & (1 << p) != 0)
+            .filter_map(|p: usize| p.checked_sub(this).filter(|&a| a < args.len()))
+            .any(|a| self.reaches_value(&args[a]));
+        if uses {
+            let name = self.cx.fn_info(c).name.clone();
+            self.found.push(Made::ByCall(e.span, name));
         }
     }
 
@@ -253,6 +273,9 @@ impl VisitMut for Promises<'_, '_, '_, '_> {
                     _ => return,
                 };
                 self.call(&probe, &callee, &mut args);
+                if matches!(e.kind, E::New { .. }) {
+                    self.construct(&probe, &args);
+                }
                 if let E::Call { args: a, .. } | E::New { args: a, .. } = &mut e.kind {
                     *a = args;
                 }
