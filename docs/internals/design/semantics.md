@@ -110,7 +110,7 @@ match JavaScript.
   observe (the promise was dropped unawaited) is reported when it happens, like an unhandled
   rejection (`Uncaught X: msg`, exit code 1).
 - `new Promise((resolve, reject) => …)` compiles to the prelude's `promiseNew`: a settle-once
-  slot in `shared<Mutex<…>>` plus a runtime latch; `resolve` and `reject` are heap closures over
+  slot in `shared<Mutex<…>>` plus a latch; `resolve` and `reject` are heap closures over
   it, which sema lets a literal executor keep (`FnInfo::keeps_fn_params`). A promise abandoned
   unsettled never settles, and a direct `await` of it is reported with the `new Promise` site
   (`Intrinsic::SourceLocation`). `Promise.withResolvers<T, E>()` is the prelude's
