@@ -21,7 +21,8 @@ use velt_sema::hir::{Def, DefId, FloatTy, IntTy, Nothing, PassMode, Program, TyI
 /// executor in Velt) and what std calls of it by role (velt/lang/hooks/sched_blocking, its pool;
 /// velt/process/child/child_reactor, its child processes; velt/net/dns/lookup_sched, its
 /// resolver) are loaded only for a native build, and its debug cell check
-/// (velt/lang/hooks/sched_cells) only by a debug compiler's.
+/// (velt/lang/hooks/sched_cells) only by a debug compiler's. Its `main` uses a closure as a value,
+/// as every program that calls an iterator helper does ([`ITERATION`]).
 const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/record/reflect\";\n\
     import \"velt/lang/hooks/any_record\";\nimport \"velt/lang/hooks/number_text\";\n\
     import \"velt/lang/hooks/number_float\";\nimport \"velt/host\";\n\
@@ -39,7 +40,20 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/recor
     import \"velt/lang/hooks/json_replace\";\n\
     function main() {\n  const p = new Proxy({}, {});\n  const s = new Set<number>();\n  \
     const b = new Uint8Array(1);\n  const r = new RegExp(\"a\");\n  \
-    const j = JSON.parse<i64>(\"1\");\n  const v: JsonValue = JsonValue.of(1);\n}\n";
+    const j = JSON.parse<i64>(\"1\");\n  const v: JsonValue = JsonValue.of(1);\n  \
+    const f = (x: number) => x;\n}\n";
+
+/// The modules of the iterator helpers and of loops and spreads through `any`, which a check
+/// serves on demand (`velt_sema::iteration_module`) and this test's loader does not: imported
+/// for the checks with every std body, which compare their rows.
+const ITERATION: &str = "import \"velt/lang/map/iterator_helpers\";\n\
+    import \"velt/lang/map/iterator_helpers_throwing\";\nimport \"velt/lang/map/iterator_slices\";\n\
+    import \"velt/lang/hooks/any_walk\";\nimport \"velt/lang/hooks/any_values\";\n";
+
+/// [`LOADS_ALL`] with [`ITERATION`]'s modules, for a check with every std body.
+fn loads_every_hook() -> Loaded {
+    load_src(&format!("{ITERATION}{LOADS_ALL}"))
+}
 
 /// Check `l` with every std body (`velt check --std`), requiring success.
 fn check_eager(l: &Loaded) -> Program {
@@ -390,7 +404,7 @@ fn wrong_hooks(p: &Program) -> Vec<String> {
 
 #[test]
 fn every_hook_resolves_with_its_signature() {
-    let wrong = wrong_hooks(&check_eager(&load_src(LOADS_ALL)));
+    let wrong = wrong_hooks(&check_eager(&loads_every_hook()));
     assert!(
         wrong.is_empty(),
         "velt_common std_hooks.rs:\n{}",
@@ -492,7 +506,7 @@ fn a_weak_collection_has_lazy_std_check_the_weak_core() {
 /// and a `throws` there (inferred from its body) differs from its entry.
 #[test]
 fn a_throws_on_a_hook_no_code_reaches_differs() {
-    let mut l = load_src(LOADS_ALL);
+    let mut l = loads_every_hook();
     edit_module(&mut l, "std/lang/hooks/process", |src| {
         let old = "s: string): bool {\n";
         assert!(src.contains(old), "processWrite's signature moved");

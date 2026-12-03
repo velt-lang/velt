@@ -56,6 +56,7 @@ pub mod ty {
     // The std classes in the hooks' signatures.
     markers!(
         AbortSignal,
+        AnyWalk,
         ArrayView,
         RecordViewSource,
         TupleElements,
@@ -68,14 +69,18 @@ pub mod ty {
         HostSettled,
         IoResult,
         IoStatus,
+        Iterable,
+        IteratorHelper,
         Map,
+        MapIterator,
         ObjectPrototype,
         Ptr,
         RawOutput,
         Record,
         RegExp,
         RegExpMatch,
-        Set
+        Set,
+        SetIterator
     );
     pub struct Array<E>(PhantomData<E>);
     pub struct OrNull<E>(PhantomData<E>);
@@ -382,6 +387,9 @@ macro_rules! builders {
     };
     (@emit $name:ident [sig(<$g0:ident, $g1:ident> $($sig:tt)*)]) => {
         builders!(@sig $name [targs: E::TyArgs<2>,] [E::ty_args(targs)] $($sig)*);
+    };
+    (@emit $name:ident [sig(<$g0:ident, $g1:ident, $g2:ident> $($sig:tt)*)]) => {
+        builders!(@sig $name [targs: E::TyArgs<3>,] [E::ty_args(targs)] $($sig)*);
     };
     (@emit $name:ident [sig($($sig:tt)*)]) => {
         builders!(@sig $name [] [Default::default()] $($sig)*);
