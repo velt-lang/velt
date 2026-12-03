@@ -169,6 +169,7 @@ impl FnLower<'_, '_> {
 
     pub(super) fn index_expr(&mut self, base: &hir::Expr, index: &hir::Expr) -> Operand {
         let bty = self.sub(base.ty);
+        self.note_index_use(base, index, false);
         let mut pre_i = None;
         // A table's header is the inline value, also where arrays of its type are boxes.
         let arr = match self.table_read(base) {
@@ -412,21 +413,20 @@ impl FnLower<'_, '_> {
             K::Field { base, index, .. } => {
                 let bty = self.sub(base.ty);
                 self.cx.note_tuple_write(bty);
-                if self.unset_tested_base(base) {
-                    let member = self.unset_field_name(bty, *index);
-                    self.note_unset_use(base, super::unset_reads::UnsetUse::Member(member));
-                }
+                // A read the place is formed through (a store's target isn't one): whether it
+                // is tested, and its message, before the base's own use is recorded over it.
+                let target = self.unset_exempt.take_if(|s| *s == e.span).is_some();
+                let test = (!target && self.unset_read_tested(base, bty, *index))
+                    .then(|| self.unset_message(base, bty, *index));
+                self.note_member_use(base, bty, *index, target);
                 let bp = self.place_expr_with(base, pre);
                 if !self.captured_root(base) {
                     self.target_barrier(&bp, bty);
                 }
                 let fp = self.field_place(&bp, bty, *index);
-                // A read the place is formed through (a store's target isn't one).
-                if self.unset_exempt.take_if(|s| *s == e.span).is_none()
-                    && self.unset_tested(bty, *index)
-                {
-                    let msg = self.unset_message(base, bty, *index);
-                    self.test_unset(fp.clone(), &msg);
+                if let Some(msg) = test {
+                    let fty = self.cx.member_ty(bty, *index);
+                    self.test_unset(fp.clone(), fty, &msg);
                 }
                 self.weak_on_the_way(fp, bty, *index)
             }
@@ -473,6 +473,7 @@ impl FnLower<'_, '_> {
 
     /// `place = value`: evaluate the target's indices, then the new value; drop the old, store.
     pub(super) fn assign_expr(&mut self, place: &hir::Expr, value: &hir::Expr) -> Operand {
+        self.note_unset_pass(value);
         if let Some((d, c)) = self.c_global_of(place) {
             return self.c_global_assign(d, &c, value);
         }

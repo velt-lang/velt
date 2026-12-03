@@ -372,6 +372,11 @@ impl FnCx<'_, '_> {
         let mutated = mutated_captures(&frame);
         let through = self.mutated_through(&frame);
         let captures = self.capture_modes(&frame, span);
+        // A closure that captures no `this` (local 0) lets none escape a constructor (#4298).
+        match captures.iter().any(|c| c.outer == LocalId(0)) {
+            true => self.cx.this_free_closures.remove(&def),
+            false => self.cx.this_free_closures.insert(def),
+        };
         let clause = throws.as_ref().map_or(span, |t| t.span);
         if declared_err.is_none() {
             self.provisional_slot(span, &frame.uncaught);

@@ -70,6 +70,7 @@ impl FnLower<'_, '_> {
     /// must be ([`index_holds`](Self::index_holds)): the store then goes into the array the
     /// base held then, as in JavaScript (`rows[0][swap()] = v` writes into the old `rows[0]`).
     pub(super) fn target_base(&mut self, base: &hir::Expr, index: &hir::Expr) -> Option<Operand> {
+        self.note_index_use(base, index, true);
         if self.dead() || self.frozen_root(base) || !self.index_holds(base, index) {
             return None;
         }
@@ -108,6 +109,7 @@ impl FnLower<'_, '_> {
                 && !self.index_holds(base, index)
                 && self.index_holds(base, value)
             {
+                self.note_index_use(base, index, true);
                 let h = self.hold_base(base);
                 (self.held_targets).push((base.as_ref() as *const hir::Expr as usize, h));
                 let i = self.expr(index);
@@ -129,6 +131,7 @@ impl FnLower<'_, '_> {
         index: &hir::Expr,
         pre: &mut std::collections::VecDeque<Operand>,
     ) -> crate::vir::Place {
+        self.note_index_use(base, index, true);
         let key = base as *const hir::Expr as usize;
         let held = (self.held_targets.iter())
             .rfind(|(k, _)| *k == key)

@@ -839,8 +839,13 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   closure made there, a method called on it, `this` handed on) before assigning them, or is a
   base constructor that does so while a subclass's own fields are unassigned. Only fields of a
   class instance, `Map`, function, interface value whose data pointer is never 0 once set (an
-  interface, `object` or `Function`; #4273), `any` or `unknown` (#4285) or type parameter; each
-  subclass's entry is listed too.
+  interface, `object` or `Function`; #4273), `any` or `unknown` (#4285), array, tuple,
+  promise, `symbol` or shared cell (#4298) or type parameter; each subclass's entry is listed
+  too. Lowering tests an array, tuple or object type's slot only where the value is a pointer
+  there: a boxed array, tuple or object type by its box pointer; an inline tuple or object type
+  by its first part (at any position or depth) of a type tested so; elsewhere its zero is a
+  value and the field reads it. A closure a constructor makes lets `this` escape only when it
+  captures it.
   Lowering tests the slot (its first word is zero, as `Intrinsic::FieldUnset` does; for an
   `any` or `unknown` its descriptor word, as its first word may hold a primitive) at every
   read of such a field, each place formed through it and each destructuring of it, but not at

@@ -89,6 +89,9 @@ impl FnLower<'_, '_> {
     }
 
     fn let_stmt(&mut self, local: LocalId, init: Option<&hir::Expr>) {
+        if let Some(e) = init {
+            self.note_let_pass(local, e);
+        }
         // In a `read` callback, a variable bound to what the caller's captured variable holds
         // (`const old = out`) and never given another value holds an object the caller made:
         // dropped by the counts outside read mode, as the variable's own old value is when it is
@@ -204,6 +207,9 @@ impl FnLower<'_, '_> {
 
     fn return_stmt(&mut self, e: Option<&hir::Expr>) {
         self.push_scope(ScopeKind::Temps);
+        if let Some(e) = e {
+            self.note_unset_pass(e);
+        }
         let v = e
             .map(|e| self.consume(e))
             .filter(|v| !matches!(v, Operand::Const(Const::Unit, _)));

@@ -590,6 +590,18 @@ impl FnLower<'_, '_> {
     /// Evaluate `e` and append its `console.log` text to the builder at `buf` (`implicit`: a
     /// `TemplateToString`, where a symbol throws).
     pub(super) fn push_formatted(&mut self, buf: &Operand, e: &hir::Expr, implicit: bool) {
+        // A field a constructor may leave unset, read in place: `undefined` where its slot holds
+        // nothing (unset_reads.rs).
+        if self.unset_soft_read(e) && self.narrowed_path_name(e).is_some() {
+            let t = self.sub(e.ty);
+            self.note_unset_pass(e);
+            let p = self.place_expr(e);
+            let after = self.when_slot_empty(&p, t, |lw| lw.push_text(buf, "undefined"));
+            if !self.push_js_object(buf, &p, t) {
+                self.push_js_string(buf, &p, t);
+            }
+            return self.unset_join(Some(after));
+        }
         let v = match self.formatted_input(e) {
             Some(copy) => copy,
             None => self.expr(e),

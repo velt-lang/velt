@@ -158,13 +158,19 @@ fn holds_no_value(cx: &Ctx, class: DefId, f: u32) -> bool {
     };
     use crate::hir::TyKind as T;
     match cx.ty.kind(fl.ty) {
-        T::Adt(..) => cx.class_of(fl.ty).is_some(),
+        // A class instance; an object type too, tested where it holds a slot type (velt_vir
+        // `slot_part`, #4298). Not an enum.
+        T::Adt(d, _) => cx.adt(*d).is_some(),
         // A type parameter: tested where it is one of those (velt_vir `field_unset`).
         T::Map(..) | T::FnPtr { .. } | T::Closure(_) | T::Param(_) => true,
         // An `any` or `unknown` too (#4285), whose zero isn't a value (its descriptor is null):
         // lowering gives it `undefined` where the object is allocated (velt_vir
         // `unset_dynamic_fields`).
         T::Dyn(..) => true,
+        // An array, a tuple, a promise, a symbol or a shared cell: lowering tests the slot
+        // where the value is a pointer there (a boxed array, a tuple holding one; velt_vir
+        // `unset_slot_ty`), else the field reads its zero as before.
+        T::Array(_) | T::Tuple(_) | T::Promise(..) | T::Symbol | T::Shared(_) => true,
         _ => false,
     }
 }
