@@ -77,17 +77,17 @@ impl Emitter<'_> {
         }
         self.intrinsics
             .need("declare ptr @llvm.threadlocal.address.p0(ptr)".into());
-        let at = self.inst(format!(
+        let at = self.inst(format_args!(
             "call ptr @llvm.threadlocal.address.p0(ptr @{})",
             call.data_symbol()
         ));
         let (bits, align) = (call.bits(), call.bits() / 8);
         Ok(match call {
             TlsCall::Get { .. } => {
-                Some(self.inst(format!("load i{bits}, ptr {at}, align {align}")))
+                Some(self.inst(format_args!("load i{bits}, ptr {at}, align {align}")))
             }
             TlsCall::Set { .. } => {
-                self.line(format!(
+                self.line(format_args!(
                     "store i{bits} {}, ptr {at}, align {align}",
                     args[0]
                 ));

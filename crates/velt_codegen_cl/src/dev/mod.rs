@@ -67,7 +67,8 @@ pub struct DevSession {
     tls_keys: FxHashMap<u64, &'static std::sync::atomic::AtomicU64>,
     /// The word of each static atomic, by its id (`vir::StaticData::mutable`): one per constant
     /// for the whole session, starting as the first version's value, which every version
-    /// imports. Never freed: leaked.
+    /// imports. Never freed: leaked, or the host's word where the symbol table defines its
+    /// symbol (std's process statics: `static_atomic_words`).
     static_atomics: FxHashMap<u64, &'static std::sync::atomic::AtomicU64>,
     /// The address of the running version's module state descriptor, which the runtime keys
     /// its block by: a version whose module state has the same key imports it, so its code
@@ -112,6 +113,16 @@ fn leaked(value: u64) -> &'static std::sync::atomic::AtomicU64 {
     Box::leak(Box::new(std::sync::atomic::AtomicU64::new(value)))
 }
 
+/// The host's word at `address` (a static atomic of the host's, in the symbol table
+/// [`DevSession::new`] takes), set to `value`.
+fn hosted(address: usize, value: u64) -> &'static std::sync::atomic::AtomicU64 {
+    // SAFETY: the host's symbol table names a process static's word by the address of an
+    // `AtomicU64` of the host's (veltc `dev/process_statics.rs`), which lives for the process.
+    let word = unsafe { &*(address as *const std::sync::atomic::AtomicU64) };
+    word.store(value, std::sync::atomic::Ordering::Relaxed);
+    word
+}
+
 /// A program loaded by [`DevSession::load`]: its code runs for the rest of the process, also
 /// after its session is dropped.
 #[derive(Clone, Copy, Debug)]
@@ -132,7 +143,9 @@ pub enum Reload {
 }
 
 impl DevSession {
-    /// A session resolving `symbols` (name → address) for the generated code.
+    /// A session resolving `symbols` (name → address) for the generated code. A static atomic
+    /// named by one of them (std's process statics, `velt_process_*`) is that `AtomicU64` of the
+    /// host's, which must live for the process.
     pub fn new(symbols: &[(&str, *const u8)]) -> Self {
         DevSession {
             runtime: symbols
@@ -374,18 +387,29 @@ impl DevSession {
         out
     }
 
-    /// The session's word of each static atomic the program uses, made on first sight.
+    /// The session's word of each static atomic the program uses, made on first sight. A named
+    /// one the host's symbol table defines (std's process statics, `velt_process_*`: the host's
+    /// words, which std's hook libraries import too) is the host's word, set to the program's
+    /// starting value on first sight.
     fn static_atomic_words(&mut self, program: &vir::Program) -> Vec<(String, usize)> {
         let mut out = vec![];
         for s in &program.statics {
             let Some(id) = s.mutable else {
                 continue;
             };
+            let runtime = &self.runtime;
             let word = *self.static_atomics.entry(id).or_insert_with(|| {
                 let mut start = [0u8; 8];
                 let n = s.bytes.len().min(8);
                 start[..n].copy_from_slice(&s.bytes[..n]);
-                leaked(u64::from_le_bytes(start))
+                let start = u64::from_le_bytes(start);
+                let host = (s.symbol.as_deref())
+                    .and_then(|sym| runtime.iter().find(|(n, _)| n == sym))
+                    .map(|(_, address)| *address);
+                match host {
+                    Some(address) => hosted(address, start),
+                    None => leaked(start),
+                }
             });
             let address = word as *const std::sync::atomic::AtomicU64 as usize;
             out.push((velt_vir::atomic::static_symbol(id), address));

@@ -90,6 +90,13 @@ impl Translator<'_, '_> {
                 }
                 Val::Scalar(self.math_value(*op, &values))
             }
+            Rvalue::Intrinsic(Intrinsic::TruncI64 { f32 }, ops) => {
+                let [o] = ops.as_slice() else {
+                    bail!("trunc_i64 takes one operand, got {}", ops.len())
+                };
+                let v = self.scalar(o)?.0;
+                Val::Scalar(self.trunc_i64(v, *f32))
+            }
         };
         let loc = self.place(place)?;
         self.write(loc, val)
