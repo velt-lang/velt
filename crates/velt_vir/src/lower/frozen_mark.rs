@@ -123,11 +123,26 @@ impl FnLower<'_, '_> {
         self.switch_to(join);
     }
 
+    /// Is a call of the function named `callee` from this body a [`Self::frozen_fault`]: one of
+    /// [`FROZEN_HOOKS`] from the program's code, or one of `ToString`'s (velt_common
+    /// `std_hooks::text_faults`, #4376) from any function that is none of them?
+    pub(super) fn fault_call(&self, callee: &str) -> bool {
+        use velt_common::std_hooks::is_text_fault;
+        if callee.starts_with(FROZEN_HOOKS) {
+            return self.user_body;
+        }
+        is_text_fault(callee)
+            && !(self.cx.cur_def).is_some_and(
+                |d| matches!(self.cx.hir.def(d), hir::Def::Fn(f) if is_text_fault(&f.name)),
+            )
+    }
+
     /// The call `call` makes of an error of a write to a frozen value (std/lang/hooks/frozen.velt;
-    /// #3513). It is a runtime fault outside the typed throw sets, the way a call through
-    /// `any` of a value that is no function is (any_not_fn.rs, #3967). Its `TypeError` goes to
-    /// the innermost `catch` of this function when that `catch` takes one. Anywhere else it ends
-    /// the process with Node's `Uncaught TypeError: …` report: it never leaves the function.
+    /// #3513), or of `ToString`'s (#4376). It is a runtime fault outside the typed throw sets,
+    /// the way a call through `any` of a value that is no function is (any_not_fn.rs, #3967).
+    /// Its `TypeError` goes to the innermost `catch` of this function when that `catch` takes
+    /// one. Anywhere else it ends the process with Node's `Uncaught TypeError: …` report: it
+    /// never leaves the function.
     pub(super) fn frozen_fault(&mut self, call: impl FnOnce(&mut Self) -> Operand) -> Operand {
         if self.routes_type_error() {
             return call(self);

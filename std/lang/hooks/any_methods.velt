@@ -10,7 +10,7 @@
 // function here is a `TypeError` naming #924. Arrays' and maps' are in any_array_methods.velt.
 
 import { hookCall } from "velt/lang/intrinsics";
-import { anyString, anyText } from "./any_text";
+import { anyConcatPlain, anyString, anyText } from "./any_text";
 
 /** Argument `k` of `args`, `undefined` when it was left out. */
 export function anyArg(args: any[], k: i64): any {
@@ -196,9 +196,10 @@ export function anyStr_padEnd(s: string, args: any[]): any {
 export function anyStr_concat(s: string, args: any[]): any {
   let out = s;
   for (let k: i64 = 0; k < (args.length as i64); k++) {
-    // JS's `ToString`, which rejects a symbol (as `string.concat` does).
+    // JS's `ToString`, which rejects a symbol (as `string.concat` does): `anyConcatPlain`'s
+    // `TypeError`, a fault this glue-called method doesn't throw on (velt_common `text_faults`).
     if (typeof args[k] === "symbol") {
-      panic("TypeError: Cannot convert a Symbol value to a string");
+      anyConcatPlain(args[k], "");
     }
     out += anyStrArg(args, k);
   }

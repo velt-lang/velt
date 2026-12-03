@@ -21,7 +21,7 @@
 //! A builder finds the definition, applies the passing modes (an owned parameter is given a
 //! moved value or a share of a borrowed one: [`Own`]) and returns a [`Call`], which emits the call
 //! the way the site needs it ([`Call::emit`], [`Call::emit_to`], [`Call::emit_std`],
-//! [`Call::emit_owned`]). A hook lowering cannot do without is an ICE when std lacks it; a
+//! [`Call::emit_fault`]). A hook lowering cannot do without is an ICE when std lacks it; a
 //! `fallback` hook's builder returns `None` when the program doesn't load its module or sema left
 //! it unchecked (its module loaded without it is an ICE: std_defs.rs), and the caller writes the
 //! value another way (another hook, or lowering's own glue), never with a runtime extern the hook
@@ -262,7 +262,7 @@ impl Cx<'_> {
 
 /// The function a hook call goes to: one instance per shape with its dictionary when the hook is
 /// shared in this pass (shape/), else the instance of these type arguments. [`Call::emit_std`]
-/// and [`Call::emit_owned`] always call the latter, so a hook they emit stays per type.
+/// and [`Call::emit_fault`] always call the latter, so a hook they emit stays per type.
 /// A prebuilt hook's declared function (`Call::declared`) is called as an extern.
 enum Target {
     Func(FuncId, Option<StaticId>),
@@ -551,13 +551,17 @@ impl<R> Call<R> {
         lw.call_std_hook(self.def, self.targs, self.argv)
     }
 
-    /// The call as a user call (`finish_call`): its owned result, registered for drop.
-    #[inline]
-    pub(super) fn emit_owned(self, lw: &mut FnLower<'_, '_>) -> Operand {
+    /// The call of a hook that throws `ToString`'s `TypeError` (velt_common
+    /// `std_hooks::text_faults`), as a user call: its owned result; the error goes where
+    /// `frozen_fault` sends it.
+    pub(super) fn emit_fault(self, lw: &mut FnLower<'_, '_>) -> Operand {
         self.not_declared(lw);
-        let (ret, _) = self.ret(lw);
+        let (ret, throws) = lw.cx.call_sig(lw.cx.fn_def(self.def));
+        let ret = lw.cx.subst(ret, &self.targs);
+        let throws = throws.map(|t| lw.cx.subst(t, &self.targs));
         let f = lw.cx.func_for(self.def, self.targs);
-        lw.finish_call(Callee::Func(f), self.argv, ret, None)
+        let argv = self.argv;
+        lw.frozen_fault(|lw| lw.finish_call(Callee::Func(f), argv, ret, throws))
     }
 }
 

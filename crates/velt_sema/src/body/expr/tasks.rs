@@ -364,6 +364,15 @@ impl FnCx<'_, '_> {
             // A generator's errors come out of `next()`, not out of the call creating it.
             return;
         }
+        if self.cx.scopes[f.module].is_std
+            && velt_common::std_hooks::is_text_fault(&f.name)
+            && !velt_common::std_hooks::is_text_fault(&self.fn_name)
+        {
+            // `ToString`'s `TypeError`, a runtime fault (velt_common `std_hooks::text_faults`):
+            // its `catch` is typed as for a call through `any` (catch_any.rs).
+            self.note_any_call();
+            return;
+        }
         if !self.rejects_through_promise(d) {
             self.throw_src(ThrowSrc::Call(d, targs.to_vec(), span));
             return;

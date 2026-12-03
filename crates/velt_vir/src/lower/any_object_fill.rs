@@ -33,9 +33,8 @@ impl FnLower<'_, '_> {
         let a = self.cx.adt_def(d);
         // A `struct` is a value: never a proxy's target nor a view, so it is filled in a
         // program with proxies too (#4383).
-        let value = a.kind == hir::AdtKind::Struct
-            && self.cx.value_struct(ty)
-            && !self.cx.c_struct(ty);
+        let value =
+            a.kind == hir::AdtKind::Struct && self.cx.value_struct(ty) && !self.cx.c_struct(ty);
         // With proxies an object of another type becomes a view instead (any_view.rs), and a
         // trap's error would need a route out of the conversion.
         if self.cx.hir.dyn_members.is_none()

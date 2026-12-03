@@ -130,7 +130,7 @@ export function anyPrimitivePlain(v: any, hint: string, at: string): any {
     if (hint === "string" && anyOwnFn(v, "valueOf")) {
       return anyPrimKeep(v.valueOf(), at);
     }
-    panic(`TypeError: Cannot convert object to primitive value at ${at}`);
+    throw new TypeError("Cannot convert object to primitive value");
   }
   return anyText(v, at);
 }
@@ -138,7 +138,7 @@ export function anyPrimitivePlain(v: any, hint: string, at: string): any {
 /** What a `valueOf()`, `toString()` or `[Symbol.toPrimitive]` returned, which must be a primitive. */
 export function anyPrimKeep(r: any, at: string): any {
   if (anyHoldsObject(r)) {
-    panic(`TypeError: Cannot convert object to primitive value at ${at}`);
+    throw new TypeError("Cannot convert object to primitive value");
   }
   return r;
 }
