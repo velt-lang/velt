@@ -1,3 +1,4 @@
+// check: no leaks
 // Every form a piece of a string takes (std's `byteSlice`, #2196 track K S5b), each released by
 // the runtime: the golden harness runs this with the debug allocator and checks that every block
 // and every string buffer is freed once (no leak, no double free).

@@ -196,11 +196,6 @@ export class DataView extends BufferView {
     return "[object DataView]";
   }
 
-  /** `JSON.stringify` writes a `DataView` as `{}`, as in JS. */
-  toJSON(): Record<string, number> {
-    return {};
-  }
-
   /** How `console.log` shows the view, like Node (its length, offset and buffer). */
   [INSPECT](): NativeInspect {
     const buf = inspectBuffer(this.buf.bytes, 2);

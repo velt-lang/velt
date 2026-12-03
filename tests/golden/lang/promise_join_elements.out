@@ -1,0 +1,18 @@
+arr bad arr
+var bad x
+mix bad a
+tuple bad tp
+f1 arr bad f1
+f1 tuple bad f1
+f1 box bad f1
+f1 rest bad f1
+rejected,fulfilled
+rejected,fulfilled,fulfilled
+fulfilled,fulfilled,rejected
+0 1
+7
+rejected,fulfilled
+11
+rejected,fulfilled fulfilled,rejected
+21
+22

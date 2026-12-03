@@ -134,14 +134,29 @@ pub fn parse_file(file: FileId, src: &str) -> (ast::Module, Diagnostics) {
 /// packed into an [`ast::ExprKind::NumArray`]: for tools that print each element (`velt fmt`).
 pub fn parse_file_unpacked(file: FileId, src: &str) -> (ast::Module, Diagnostics) {
     let (module, diags) = on_parser_thread(|| {
-        let mut parser = parser::Parser::new(file, src);
-        parser.pack_numbers = false;
-        let module = parser.parse_module();
-        let (mut diags, _) = parser.finish();
-        diags.sort_by_key(|d| d.labels.first().map_or(0, |l| l.span.lo));
-        (module, diags)
+        parse_global_this(|keys| {
+            let mut parser = parser::Parser::new(file, src);
+            parser.pack_numbers = false;
+            parser.global_this_keys = keys;
+            let module = parser.parse_module();
+            let again = parser.global_this_declared(&module);
+            let (mut diags, _) = parser.finish();
+            diags.sort_by_key(|d| d.labels.first().map_or(0, |l| l.span.lo));
+            ((module, diags), again)
+        })
     });
     (module, diags)
+}
+
+/// Runs `parse` with `[globalThis.Symbol.<name>]` read as the well-known symbol's key, and again
+/// with it read as the expression when the first parse read one so in a module that declares
+/// `globalThis` (`parse`'s second value; `Parser::global_this_declared`). Only such modules,
+/// which are rare, are parsed twice (#4384).
+fn parse_global_this<R>(parse: impl Fn(bool) -> (R, bool)) -> R {
+    match parse(true) {
+        (_, true) => parse(false).0,
+        (r, false) => r,
+    }
 }
 
 /// [`parse_file`] for a plain TypeScript file (`.ts`): there `<T>x` is TypeScript's type
@@ -196,22 +211,27 @@ pub struct Parsed {
 pub fn parse_with(file: FileId, src: &str, opts: &ParseOptions) -> Parsed {
     let parse = |define_at: &FxHashMap<u32, ast::Lit>| {
         on_parser_thread(|| {
-            let mut parser = parser::Parser::new(file, src);
-            parser.plain_ts = opts.plain_ts;
-            parser.typescript = opts.plain_ts || opts.tsx;
-            parser.define_at = Some(define_at);
-            parser.ambient = Some(vec![]);
-            let module = parser.parse_module();
-            let ambient = parser.ambient.take().unwrap_or_default();
-            let is_module = parser.saw_module_syntax;
-            let (mut diags, _) = parser.finish();
-            diags.sort_by_key(|d| d.labels.first().map_or(0, |l| l.span.lo));
-            Parsed {
-                module,
-                diags,
-                ambient,
-                is_module,
-            }
+            parse_global_this(|keys| {
+                let mut parser = parser::Parser::new(file, src);
+                parser.plain_ts = opts.plain_ts;
+                parser.typescript = opts.plain_ts || opts.tsx;
+                parser.define_at = Some(define_at);
+                parser.ambient = Some(vec![]);
+                parser.global_this_keys = keys;
+                let module = parser.parse_module();
+                let again = parser.global_this_declared(&module);
+                let ambient = parser.ambient.take().unwrap_or_default();
+                let is_module = parser.saw_module_syntax;
+                let (mut diags, _) = parser.finish();
+                diags.sort_by_key(|d| d.labels.first().map_or(0, |l| l.span.lo));
+                let parsed = Parsed {
+                    module,
+                    diags,
+                    ambient,
+                    is_module,
+                };
+                (parsed, again)
+            })
         })
     };
     let none = FxHashMap::default();
@@ -303,14 +323,19 @@ fn parse_source(
     src: &str,
     plain_ts: bool,
 ) -> (ast::Module, Diagnostics, Vec<std::ops::Range<u32>>) {
-    let mut parser = parser::Parser::new(file, src);
-    parser.plain_ts = plain_ts;
-    parser.typescript = plain_ts;
-    let module = parser.parse_module();
-    let (mut diags, comments) = parser.finish();
-    // Lexer and parser diagnostics interleave by position (stable sort keeps same-offset order).
-    diags.sort_by_key(|d| d.labels.first().map_or(0, |l| l.span.lo));
-    (module, diags, comments)
+    parse_global_this(|keys| {
+        let mut parser = parser::Parser::new(file, src);
+        parser.plain_ts = plain_ts;
+        parser.typescript = plain_ts;
+        parser.global_this_keys = keys;
+        let module = parser.parse_module();
+        let again = parser.global_this_declared(&module);
+        let (mut diags, comments) = parser.finish();
+        // Lexer and parser diagnostics interleave by position (stable sort keeps same-offset
+        // order).
+        diags.sort_by_key(|d| d.labels.first().map_or(0, |l| l.span.lo));
+        ((module, diags, comments), again)
+    })
 }
 
 /// Byte ranges of the comments in `src`, in source order, exactly as the lexer sees them: `//`
