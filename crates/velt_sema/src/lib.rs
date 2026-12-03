@@ -54,6 +54,7 @@ mod c_memory;
 mod call_sigs;
 mod callables;
 mod check_work;
+pub mod closure_sites;
 mod collect;
 mod copy_flow;
 mod copy_types;

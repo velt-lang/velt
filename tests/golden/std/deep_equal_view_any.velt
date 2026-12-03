@@ -1,0 +1,66 @@
+// `deepEqual` of values held as `any` whose entries leave out what they hold: a `DataView` and an
+// `ArrayBuffer` with different bytes, two weak collections, and subclasses of a `DataView`, a
+// `Set` and a `Map` with equal own fields but different bytes, elements or entries are not
+// equal, as in Node; the same value is. Their entries are only the subclass's own fields
+// (JSON.stringify writes those, #4340), so they are not compared by them. The Node twin is
+// deep_equal_view_any.mjs.
+
+class Bag extends Set<number> {
+  s = 1;
+}
+
+class Gen extends Map<string, number> {
+  f = 1;
+}
+
+class Tagged extends DataView {
+  tag = "t";
+  constructor(b: ArrayBuffer) {
+    super(b);
+  }
+}
+
+class Held extends WeakMap<object, number> {
+  w = "w";
+}
+
+function main(): void {
+  const b1 = new ArrayBuffer(2);
+  const b2 = new ArrayBuffer(2);
+  new DataView(b2).setUint8(0, 1);
+  const d1: any = new DataView(b1);
+  const d2: any = new DataView(b2);
+  const a1: any = b1;
+  const a2: any = b2;
+  const w1: any = new WeakMap<object, number>();
+  const w2: any = new WeakMap<object, number>();
+  const s1: any = new WeakSet<object>();
+  const s2: any = new WeakSet<object>();
+  const t1: any = new Tagged(b1);
+  const t2: any = new Tagged(b2);
+  const g1 = new Gen();
+  const g2 = new Gen();
+  g2.set("a", 1);
+  const q1 = new Bag();
+  const q2 = new Bag();
+  q2.add(3);
+  const ga: any = g1;
+  const gb: any = g2;
+  const qa: any = q1;
+  const qb: any = q2;
+  const h1: any = new Held();
+  const h2: any = new Held();
+  console.log(deepEqual(d1, d2), deepEqual(a1, a2), deepEqual(w1, w2), deepEqual(s1, s2));
+  console.log(deepEqual(t1, t2), deepEqual(qa, qb), deepEqual(ga, gb), deepEqual(h1, h2));
+  console.log(deepEqual(d1, d1), deepEqual(t1, t1), deepEqual(qa, qa), deepEqual(h1, h1));
+  console.log(deepEqual([t1], [t2]), deepEqual({ v: d1 }, { v: d2 }), deepEqual([t1], [t1]));
+  // One level down inside an `any`: an array and an object holding the views.
+  const arr1: any = [new DataView(b1)];
+  const arr2: any = [new DataView(b2)];
+  const obj1: any = { v: new DataView(b1), q: q1 };
+  const obj2: any = { v: new DataView(b2), q: q1 };
+  const obj3: any = { v: new DataView(b1), q: q2 };
+  console.log(deepEqual(arr1, arr2), deepEqual(obj1, obj2), deepEqual(obj1, obj3), deepEqual(arr1, arr1));
+}
+
+main();

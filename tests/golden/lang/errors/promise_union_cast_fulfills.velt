@@ -7,9 +7,14 @@ async function f(fail: boolean): Promise<number> {
 }
 
 async function main() {
-  const xs = [Promise.reject(new Error("e")), f(false)];
+  const xs: (Promise<never> | Promise<number>)[] = [Promise.reject(new Error("e")), f(false)];
   const p = xs[1] as Promise<never>;
   console.log(typeof p);
+  // Unannotated, the rejected promise joins the other element's type (`Promise<number>[]`, as
+  // TS reduces it): the element fulfills, so the cast is refused too.
+  const ys = [Promise.reject(new Error("e")), f(false)];
+  const q = ys[1] as Promise<never>;
+  console.log(typeof q);
 }
 
 main();
