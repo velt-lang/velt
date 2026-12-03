@@ -38,7 +38,8 @@ pub(super) struct Summary {
     pub(super) promises: u64,
 }
 
-/// The summaries of the program's functions (not of closures, which are called as values).
+/// The summaries of the program's functions (not of closures, which are called as values, but
+/// for an object literal's functions a dispatched call may run).
 pub(super) struct Summaries {
     sums: FxHashMap<DefId, Summary>,
     /// The variables each closure of the program captures (in the body making it).
@@ -48,17 +49,27 @@ pub(super) struct Summaries {
     pub(super) assigned: FxHashSet<DefId>,
     /// The methods each dispatched call may run (`super::dispatch`).
     pub(super) dispatch: Dispatch,
+    /// The functions summarized when restricted (`compute`'s `asked` and their callees).
+    wanted: Option<FxHashSet<DefId>>,
 }
 
 impl Summaries {
-    pub(super) fn compute(cx: &mut Ctx) -> Self {
+    /// `asked`: the functions whose summaries the checks may read, or `None` for all of them.
+    /// Only those, the functions they call by name and those their dispatched calls may run
+    /// (`Dispatch::reach`), directly or not, are summarized: a
+    /// summary depends only on its callees' (`Walk::callees`), and the passes visit them in the
+    /// same order as among all functions, so each comes out as it would among all of them.
+    pub(super) fn compute(cx: &mut Ctx, asked: Option<FxHashSet<DefId>>) -> Self {
+        let (wanted, dispatch) = Dispatch::reach(cx, asked);
         let fns: Vec<DefId> = cx
             .fn_defs
             .iter()
             .copied()
+            .filter(|d| wanted.as_ref().is_none_or(|w| w.contains(d)))
             .filter(|d| {
                 let info = cx.fn_info(*d);
-                info.state == BodyState::Done && info.kind != FnKind::Closure
+                info.state == BodyState::Done
+                    && (info.kind != FnKind::Closure || dispatch.runs_closure(*d))
             })
             .collect();
         let captures = (0..cx.defs.len())
@@ -74,7 +85,8 @@ impl Summaries {
             sums: FxHashMap::default(),
             captures,
             assigned: crate::assigned_fields::assigned_objects(cx),
-            dispatch: Dispatch::scan(cx),
+            dispatch,
+            wanted,
         };
         // A body's summary depends only on the summaries of the functions it calls by name
         // (`Walk::callees`). A pass summarizes a function again only when one of those changed
@@ -153,6 +165,11 @@ impl Summaries {
     }
 
     pub(super) fn get(&self, d: DefId) -> Option<&Summary> {
+        // A summary read outside the restricted set would read `None` and lose its errors.
+        debug_assert!(
+            self.wanted.as_ref().is_none_or(|w| w.contains(&d)),
+            "ICE: the `with` checks read a summary they did not ask for"
+        );
         self.sums.get(&d)
     }
 
@@ -175,6 +192,18 @@ impl Summaries {
     pub(super) fn captured(&self, n: DefId) -> Vec<LocalId> {
         self.captures.get(&n).cloned().unwrap_or_default()
     }
+}
+
+/// The named functions argument `a` passes as values: itself (`f`), or held inside it (`[f]`,
+/// `{ cb: f }`, `k ? f : g`). A function a closure there calls is the closure's, not passed.
+pub(super) fn passed_fns(a: &Expr) -> Vec<DefId> {
+    let mut out = vec![];
+    visit::exprs_in(a, &mut |e| {
+        if let E::FnRef(g, _) = &e.kind {
+            out.push(*g);
+        }
+    });
+    out
 }
 
 /// The parameter bit of the parameter at `i` (parameters past 63 share the last bit).
@@ -368,14 +397,15 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
             let p = self.s.promised(callee, span);
             let used = bits_of(p).filter_map(|a| bits.get(a)).fold(0, |b, x| b | x);
             self.promise(used);
-            // A named function passed as a value is given what the other arguments reach
-            // (`super::promises`).
+            // A named function passed as a value, or inside one (`[f]`, `{ cb: f }`), is given
+            // what the other arguments reach (`super::promises`).
             for (i, a) in args.iter().enumerate() {
-                let E::FnRef(g, _) = a.kind else { continue };
-                if self.s.get(g).is_some_and(|s| s.promises != 0) {
-                    self.callees.insert(g);
-                    let others = bits.iter().enumerate().filter(|&(j, _)| j != i);
-                    self.promise(others.fold(0, |b, (_, x)| b | x));
+                for g in passed_fns(a) {
+                    if self.s.get(g).is_some_and(|s| s.promises != 0) {
+                        self.callees.insert(g);
+                        let others = bits.iter().enumerate().filter(|&(j, _)| j != i);
+                        self.promise(others.fold(0, |b, (_, x)| b | x));
+                    }
                 }
             }
         }
@@ -492,4 +522,31 @@ impl<F: Facts + ?Sized> Visit for Walk<'_, '_, F> {
             _ => {}
         }
     }
+}
+
+/// The functions whose summaries the checks of `found`'s callbacks may read: those called by
+/// name in the bodies `take_bodies` gathers (the callback and closures, which a function value
+/// may resolve to wherever they are made) and the named functions those values resolve to
+/// (each named somewhere as a value, `ExprKind::FnRef`). Not the candidates of an opaque callback
+/// (`candidates.rs`): every named function with the callback's parameter types, even one only
+/// ever called directly, so a program with one summarizes every function (`check_locked`).
+pub(super) fn asked(cx: &Ctx, found: &super::callbacks::Found) -> FxHashSet<DefId> {
+    // Each callback is also a closure or a function named as a value, found below; these two
+    // only keep the set right should that stop holding.
+    let mut out: FxHashSet<DefId> = found.callbacks.iter().map(|c| c.0).collect();
+    out.extend(found.named.iter().map(|n| n.0));
+    for &d in &cx.fn_defs {
+        let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
+            continue;
+        };
+        if cx.fn_info(d).kind == crate::defs::FnKind::Closure {
+            out.insert(d);
+        }
+        crate::visit_ref::exprs(&f.body.block, &mut |e| {
+            if let E::FnRef(g, _) = &e.kind {
+                out.insert(*g);
+            }
+        });
+    }
+    out
 }
