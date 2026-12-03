@@ -113,9 +113,9 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/weak",
             "std/lang/hooks/weak_graph",
             "std/lang/hooks/weak_maps",
-            "std/lang/hooks/weak_mem",
-            "std/lang/hooks/weak_os_posix",
-            "std/lang/hooks/weak_os_win32",
+            // Not weak_mem.velt nor its C calls (`#weak-os`): they keep no state (the lock they
+            // take is at an address the core passes), and function properties (fn_props_*.velt)
+            // read words with them too.
             "std/lang/hooks/weak_records",
             "std/lang/hooks/weak_refs",
             "std/lang/hooks/weak_trial",
