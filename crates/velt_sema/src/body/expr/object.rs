@@ -101,8 +101,18 @@ impl FnCx<'_, '_> {
                 }
                 self.cx.union_of(&tys, false, span)
             }
+            // Promises join first, a class holding them too (`[new Box(p), new Box(q)]`); a
+            // class's elements that don't join find their common base.
+            None if self.promise_elems(elem) => {
+                match self.common_rejection(elems, &mut out, elem, tuple_shape) {
+                    Some(j) => j,
+                    None if self.cx.class_of(elem).is_some() => {
+                        self.common_base(elems, &mut out, elem)
+                    }
+                    None => elem,
+                }
+            }
             None if self.cx.class_of(elem).is_some() => self.common_base(elems, &mut out, elem),
-            None if self.promise_elems(elem) => self.common_rejection(elems, &mut out, elem),
             _ => elem,
         };
         if exp_elem.is_none() && !self.is_fn_elem(elem) {
@@ -144,11 +154,12 @@ impl FnCx<'_, '_> {
         out: &mut [Option<hir::Expr>],
         first: TyId,
     ) -> TyId {
-        // A `Promise<never>` (`Promise.reject(e)`) types no other element (`common_rejection`).
-        let never_promise = self.never_valued(first);
+        // Promises, and containers of them, join their elements' errors and nullability place
+        // by place (`common_rejection`); checked against the first one's type here, a later
+        // `[ok, Promise.reject(e)]` row would no longer be a tuple.
+        let promises = self.promise_elems(first);
         let t = &self.cx.ty;
-        if t.opt_payload(first).is_some() || t.is_bottom(first) || never_promise || elems.len() < 2
-        {
+        if t.opt_payload(first).is_some() || t.is_bottom(first) || promises || elems.len() < 2 {
             return first;
         }
         for (i, e) in elems.iter().enumerate() {

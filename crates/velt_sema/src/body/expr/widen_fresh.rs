@@ -121,7 +121,9 @@ impl FnCx<'_, '_> {
         let mut out = vec![];
         for t in tys {
             let (f, g) = (self.cx.subst(t, &xs), self.cx.subst(t, &ys));
-            if !self.converts_to(f, g) {
+            // A promise field takes the errors of the others (`[new Box(p), new Box(q)]`,
+            // `promise_array`).
+            if !(self.converts_to(f, g) || self.widens_promise(f, g)) {
                 return None;
             }
             out.push((f, g));
@@ -440,34 +442,67 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// A tuple literal (`[a, b]`) where a tuple type of as many elements is expected: it is
-    /// fresh, so each element converts on its own, as the literal checked against that type
-    /// would (`[Promise.resolve(1), p]` as a `[Promise<number, Error>, Promise<T, Error>]`,
-    /// whose error types the parameter's other callers gave it).
-    pub(super) fn tuple_literal_to(
-        &mut self,
-        h: hir::Expr,
-        exp: TyId,
-    ) -> Result<hir::Expr, hir::Expr> {
-        let (H::Tuple(elems), TyKind::Tuple(ts)) = (&h.kind, self.cx.ty.kind(exp).clone()) else {
-            return Err(h);
-        };
-        if h.ty == exp || elems.len() != ts.len() {
+    /// A tuple or array literal (`[a, b]`, also nested: `[[a, b], c]`, `[[a, b], [c, d]]`)
+    /// where another tuple or array type is expected: it is fresh, so each element converts on
+    /// its own, as the literal checked against that type would. `[Promise.resolve(1), p]` is a
+    /// `[Promise<number, Error>, Promise<T, Error>]` whose error types the parameter's other
+    /// callers gave it. The places match as [`Self::join_promises`] joins them.
+    pub(super) fn literal_to(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
+        // Only a literal of the expected shape: anything else is coerced as a whole, which
+        // would come back here (`[a, d]` where a union is expected).
+        let shaped = matches!(
+            (&h.kind, self.cx.ty.kind(exp)),
+            (H::Tuple(_), TyKind::Tuple(_)) | (H::ArrayLit(_), TyKind::Array(_))
+        );
+        if h.ty == exp || !shaped || !self.literal_converts(&h, exp, 0) {
             return Err(h);
         }
-        for (e, &t) in elems.iter().zip(&ts) {
-            let f = e.ty;
-            if !(f == t || self.converts_to(f, t) || self.widens_promise(f, t)) {
-                return Err(h);
+        Ok(self.literal_converted(h, exp))
+    }
+
+    /// Does literal `h` convert to `exp` element by element ([`Self::literal_to`])?
+    fn literal_converts(&mut self, h: &hir::Expr, exp: TyId, depth: u32) -> bool {
+        let f = h.ty;
+        if f == exp || self.converts_to(f, exp) || self.widens_promise(f, exp) {
+            return true;
+        }
+        if depth > 8 {
+            return false;
+        }
+        match (&h.kind, self.cx.ty.kind(exp).clone()) {
+            (H::Tuple(es), TyKind::Tuple(ts)) if es.len() == ts.len() => {
+                (es.iter().zip(ts)).all(|(e, t)| self.literal_converts(e, t, depth + 1))
+            }
+            (H::ArrayLit(es), TyKind::Array(t)) => {
+                es.iter().all(|e| self.literal_converts(e, t, depth + 1))
+            }
+            _ => false,
+        }
+    }
+
+    /// `h` converted to `exp`, which [`Self::literal_converts`] said it does: a literal is
+    /// rebuilt from its elements, each converted; anything else is coerced.
+    fn literal_converted(&mut self, h: hir::Expr, exp: TyId) -> hir::Expr {
+        let span = h.span;
+        match (h.kind, self.cx.ty.kind(exp).clone()) {
+            (H::Tuple(es), TyKind::Tuple(ts)) if h.ty != exp => {
+                let hs = (es.into_iter().zip(ts))
+                    .map(|(e, t)| self.literal_converted(e, t))
+                    .collect();
+                self.mk(H::Tuple(hs), exp, span)
+            }
+            (H::ArrayLit(es), TyKind::Array(t)) if h.ty != exp => {
+                let hs = es
+                    .into_iter()
+                    .map(|e| self.literal_converted(e, t))
+                    .collect();
+                self.mk(H::ArrayLit(hs), exp, span)
+            }
+            (kind, _) => {
+                let h = hir::Expr { kind, ..h };
+                self.coerce(h, exp)
             }
         }
-        let H::Tuple(elems) = h.kind else {
-            unreachable!("ICE: a tuple literal");
-        };
-        let hs = (elems.into_iter().zip(ts))
-            .map(|(e, t)| self.coerce(e, t))
-            .collect();
-        Ok(self.mk(H::Tuple(hs), exp, h.span))
     }
 
     fn widening_fix(&mut self, found: &hir::Expr, expected: TyId, array: bool) -> String {

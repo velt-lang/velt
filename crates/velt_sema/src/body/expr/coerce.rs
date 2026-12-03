@@ -32,7 +32,7 @@ impl FnCx<'_, '_> {
     pub fn try_coerce(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
         match self
             .try_coerce_as_is(h, exp)
-            .or_else(|h| self.tuple_literal_to(h, exp))
+            .or_else(|h| self.literal_to(h, exp))
         {
             Ok(h) => Ok(h),
             // An integer literal type, or a union of them, is a `number` too (#3747).

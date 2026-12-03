@@ -17,18 +17,26 @@ use crate::body::{FnCx, Want};
 use crate::hir::{self, TyId, TyKind};
 
 impl FnCx<'_, '_> {
-    /// Element type of an array literal of promises (or arrays of them, [`Self::promise_elems`])
-    /// whose first element is of type `first`: the elements' types joined, or `first` when one
-    /// doesn't join (`coerce` reports it). Checks the elements into `out`; a `null` or
-    /// `undefined` element is left to the caller (`first` allows it).
+    /// Element type of an array literal of promises (or containers of them,
+    /// [`Self::promise_elems`]) whose first element is of type `first`: the elements' types
+    /// joined, or `None` when one doesn't join (the caller types the rest). Checks the elements
+    /// into `out`; a `null` or `undefined` element is left to the caller (`first` allows it).
+    /// `shape`: the tuple type the elements are expected to be, still being inferred
+    /// (`[Promise<A>, Promise<B>][]`): each element is checked against it on its own, so the
+    /// rows join place by place.
     pub(super) fn common_rejection(
         &mut self,
         elems: &[ast::Expr],
         out: &mut [Option<hir::Expr>],
         first: TyId,
-    ) -> TyId {
-        // A first `Promise<never>` says nothing about the other elements' value.
-        let hint = (!self.never_valued(first)).then_some(first);
+        shape: Option<TyId>,
+    ) -> Option<TyId> {
+        // A first `Promise<never>` says nothing about the other elements' value. A container's
+        // type isn't a hint either: a nested literal checked against `Promise<number>[]` could
+        // no longer hold a `Promise.reject(e)`; typed on its own, it joins.
+        let core = self.cx.ty.core(first).unwrap_or(first);
+        let promise = matches!(self.cx.ty.kind(core), TyKind::Promise(..));
+        let hint = shape.or((promise && !self.never_valued(first)).then_some(first));
         let mut elem = first;
         for (i, e) in elems.iter().enumerate() {
             if out[i].is_none() {
@@ -38,12 +46,9 @@ impl FnCx<'_, '_> {
                 out[i] = Some(self.expr(e, hint, Want::Move));
             }
             let t = out[i].as_ref().map_or(first, |h| h.ty);
-            match self.join_promises(elem, t) {
-                Some(j) => elem = j,
-                None => return first,
-            }
+            elem = self.join_promises(elem, t)?;
         }
-        elem
+        Some(elem)
     }
 
     /// The one type of promises (or arrays of them) of types `a` and `b` (module docs): the same
@@ -78,31 +83,57 @@ impl FnCx<'_, '_> {
                 let err = self.cx.error_union(&errors).unwrap_or(never);
                 Some(self.cx.ty.promise_rejecting(value, err))
             }
+            // The containers join place by place: an array by its elements, a tuple element by
+            // element, a generic class by its type arguments.
             (TyKind::Array(x), TyKind::Array(y)) => {
                 let j = self.join_promises(x, y)?;
                 Some(self.cx.ty.array(j))
+            }
+            (TyKind::Tuple(xs), TyKind::Tuple(ys)) if xs.len() == ys.len() => {
+                let js = self.join_each(&xs, &ys)?;
+                Some(self.cx.ty.intern(TyKind::Tuple(js)))
+            }
+            (TyKind::Adt(d, xs), TyKind::Adt(e, ys)) if d == e && xs.len() == ys.len() => {
+                let js = self.join_each(&xs, &ys)?;
+                Some(self.cx.ty.intern(TyKind::Adt(d, js)))
             }
             _ => None,
         }
     }
 
-    /// Is `t` a promise, or an array of them (`null` and `undefined` allowed)?
-    pub(super) fn promise_elems(&self, t: TyId) -> bool {
-        let t = self.cx.ty.core(t).unwrap_or(t);
-        match self.cx.ty.kind(t) {
-            TyKind::Promise(..) => true,
-            TyKind::Array(x) => self.promise_elems(*x),
-            _ => false,
-        }
+    /// [`Self::join_promises`] of each pair of `xs` and `ys` (the same type also joins).
+    fn join_each(&mut self, xs: &[TyId], ys: &[TyId]) -> Option<Vec<TyId>> {
+        (xs.iter().zip(ys))
+            .map(|(&x, &y)| self.join_promises(x, y))
+            .collect()
     }
 
-    /// Is `t` a `Promise<never>`, or an array of them? It tells nothing about the value type of
-    /// the elements next to it.
+    /// Does `t` hold a promise where [`Self::join_promises`] looks: itself, or through arrays,
+    /// tuples and a generic class's type arguments (`null` and `undefined` allowed)?
+    pub(super) fn promise_elems(&self, t: TyId) -> bool {
+        self.promise_leaf(t, 0, &|_, _| true)
+    }
+
+    /// Does `t` hold a `Promise<never>` where [`Self::join_promises`] looks? Its place tells
+    /// nothing about the value type of the elements next to it.
     pub(super) fn never_valued(&self, t: TyId) -> bool {
+        let never = self.cx.ty.never;
+        self.promise_leaf(t, 0, &|v, _| v == never)
+    }
+
+    /// Does `t` hold a promise `Promise<v, e>` with `test(v, e)`, through the containers
+    /// [`Self::join_promises`] joins?
+    fn promise_leaf(&self, t: TyId, depth: u32, test: &dyn Fn(TyId, TyId) -> bool) -> bool {
         let t = self.cx.ty.core(t).unwrap_or(t);
+        if depth > 8 {
+            return false;
+        }
         match self.cx.ty.kind(t) {
-            TyKind::Promise(v, _) => *v == self.cx.ty.never,
-            TyKind::Array(x) => self.never_valued(*x),
+            &TyKind::Promise(v, e) => test(v, e),
+            &TyKind::Array(x) => self.promise_leaf(x, depth + 1, test),
+            TyKind::Tuple(xs) | TyKind::Adt(_, xs) => {
+                (xs.iter()).any(|&x| self.promise_leaf(x, depth + 1, test))
+            }
             _ => false,
         }
     }
