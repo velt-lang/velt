@@ -88,13 +88,14 @@ impl FnCx<'_, '_> {
 
     /// Is the new length the `push` call at `span` gives dropped: an expression statement, where
     /// `void` is expected (`exp`; `void | undefined` too, a declared function's inferred result
-    /// checked again), or a function's inferred result (`inferred_pushes`)?
+    /// checked again), a function's inferred result or an operand that is not in place
+    /// (`void_pushes`)?
     pub(super) fn push_dropped(&self, exp: Option<TyId>, span: Span) -> bool {
         let unit = self.cx.ty.unit;
         let nothing = exp.is_some_and(|t| {
             t == unit || matches!(self.cx.ty.kind(t), TyKind::Option(inner, _) if *inner == unit)
         });
-        self.discard_at == Some(span) || nothing || self.inferred_pushes.contains(&span)
+        self.discard_at == Some(span) || nothing || self.void_pushes.contains(&span)
     }
 
     /// `e` is a function's inferred result: an inferred result never comes from `push`, so the
@@ -103,7 +104,7 @@ impl FnCx<'_, '_> {
     pub(crate) fn inferred_result(&mut self, e: &ast::Expr) {
         let mut calls = vec![];
         super::void_join::push_calls(e, &mut calls);
-        self.inferred_pushes.extend(calls);
+        self.void_pushes.extend(calls);
     }
 
     /// A plain item, converted to the element type; bound to a temporary unless it is a

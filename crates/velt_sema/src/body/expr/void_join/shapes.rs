@@ -114,7 +114,9 @@ pub(super) fn may_give_nothing(b: &ast::ArrowBody) -> bool {
 fn expr_may_give_nothing(e: &ast::Expr) -> bool {
     match &e.kind {
         ast::ExprKind::Paren(x) | ast::ExprKind::Await(x) => expr_may_give_nothing(x),
-        ast::ExprKind::Cond { then, .. } => expr_may_give_nothing(then),
+        ast::ExprKind::Cond { then, els, .. } => {
+            expr_may_give_nothing(then) || expr_may_give_nothing(els)
+        }
         ast::ExprKind::Unary { op, .. } => *op == ast::UnaryOp::Void,
         ast::ExprKind::Call { .. } => true,
         _ => false,
@@ -176,22 +178,41 @@ fn stmt_returned<'e>(s: &'e ast::Stmt, out: &mut Vec<&'e ast::Expr>) {
     }
 }
 
-/// The `push` calls (`xs.push(x)`, told by their name) whose value is `e`'s: `e` itself, or a
-/// branch of a `?:` (`ok ? xs.push(a) : undefined`), through parentheses. Where `e` is a
-/// function's inferred result, they give nothing, and the other branches keep their types.
+/// The `push` call (`xs.push(x)`, told by its name) that is `e`, through parentheses only. It
+/// gives its length only there, in place; where `e` is a function's inferred result, a branch of
+/// a `?:`, an operand of `??`, `||` or `&&`, or awaited, it gives nothing, as before `push` gave
+/// its length.
 pub(crate) fn push_calls(e: &ast::Expr, out: &mut Vec<Span>) {
     use ast::ExprKind as E;
     match &e.kind {
         E::Paren(x) => push_calls(x, out),
-        E::Cond { then, els, .. } => {
-            push_calls(then, out);
-            push_calls(els, out);
-        }
         E::Call { callee, .. } => {
             if matches!(&callee.kind, E::Member { prop, .. } if prop.name == "push") {
                 out.push(e.span);
             }
         }
+        _ => {}
+    }
+}
+
+/// The operands of `e` where a `push` call gives nothing (`push_calls`): the branches of a `?:`,
+/// both sides of `??`, `||` and `&&`, and what is awaited.
+pub(crate) fn void_push_operands(e: &ast::Expr, out: &mut Vec<Span>) {
+    use ast::{BinaryOp as B, ExprKind as E};
+    match &e.kind {
+        E::Cond { then, els, .. } => {
+            push_calls(then, out);
+            push_calls(els, out);
+        }
+        E::Binary {
+            op: B::Nullish | B::Or | B::And,
+            lhs,
+            rhs,
+        } => {
+            push_calls(lhs, out);
+            push_calls(rhs, out);
+        }
+        E::Await(x) => push_calls(x, out),
         _ => {}
     }
 }

@@ -509,9 +509,10 @@ pub(crate) struct FnCx<'a, 'm> {
     pub this_defaulted: rustc_hash::FxHashSet<Span>,
     /// The expression statement being checked, whose value is discarded (`expr_stmt`).
     pub discard_at: Option<Span>,
-    /// `push` calls whose value is a function's inferred result (through `?:` branches): they give
-    /// nothing, as before `push` gave its length (`void_join::push_calls`).
-    pub inferred_pushes: rustc_hash::FxHashSet<Span>,
+    /// `push` calls that give nothing, as before `push` gave its length: a function's inferred
+    /// result, a branch of a `?:`, an operand of `??`, `||` or `&&`, an awaited one
+    /// (`void_join::push_calls`).
+    pub void_pushes: rustc_hash::FxHashSet<Span>,
     /// The functions that drop their result, joined with one that gives nothing
     /// (`expr/void_join.rs`), and the arrows of them checked as giving `void`.
     pub dropped_results: rustc_hash::FxHashSet<Span>,
@@ -631,7 +632,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             this_casts: Default::default(),
             this_defaulted: Default::default(),
             discard_at: None,
-            inferred_pushes: Default::default(),
+            void_pushes: Default::default(),
             dropped_results: Default::default(),
             void_arrows: Default::default(),
             never_hints: Default::default(),

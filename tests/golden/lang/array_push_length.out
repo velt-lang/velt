@@ -11,7 +11,7 @@ ten 11
 3 5 2
 4 0 [ 1, 2, 3, 9 ]
 2 [ 0, 1 ]
-2 undefined 3 5 -1
+2 undefined 3 5 undefined
 1 undefined Map(1) { 'k' => [ 'v' ] }
 1 2 { list: [ 7, 8 ] }
 2 3 [ 'a', 'b', 'c' ]

@@ -359,10 +359,62 @@ function inPlace(ok         ) {
   if (log.push("i4") > 3) {
     cond = "yes";
   }
-  const both = ok && log.push("i5");
+  const neg = -log.push("i5");
   const typed                        = (s) => log.push(s);
-  console.log(n, t, str, cond, both, counted("i6"), typed("i7") * 2, log.join(","));
+  console.log(n, t, str, cond, neg, counted("i6"), typed("i7") * 2, log.join(","));
   log.length = 0;
+}
+
+// A `push` that is a `?:` branch beside `null`, an operand of `??` or awaited gives nothing, as
+// before `push` gave its length: written inline in a join, at module level and in a function.
+const qlog           = [];
+const qok = process.argv.length < 99;
+function noteQ(s        ) {
+  qlog.push("n" + s);
+}
+function growQ(s        ) {
+  return s + "?";
+}
+function nlQ(s        ) {
+  return qlog.push(s) ?? 0;
+}
+const qa = [[(s        ) => (!qok ? null : qlog.push(s))], [noteQ]];
+qa[0][0]("A");
+qa[1][0]("B");
+const qf                      = qok ? (s        ) => (!qok ? null : qlog.push(s)) : growQ;
+qf("C");
+const qg                      = qok ? (s        ) => (qok ? qlog.push(s) : null) : growQ;
+qg("D");
+const qn = [(s        ) => qlog.push(s) ?? 0, growQ];
+qn[0]("E");
+const qw = [noteQ, async (s        ) => await qlog.push(s)];
+qw[1]("F");
+console.log(qlog.join(","));
+
+async function nullJoins(ok         ) {
+  qlog.length = 0;
+  const a = [[(s        ) => (!ok ? null : qlog.push(s))], [noteQ]];
+  a[0][0]("a");
+  a[1][0]("b");
+  const f                      = ok ? (s        ) => (!ok ? null : qlog.push(s)) : growQ;
+  f("c");
+  const g                      = ok ? (s        ) => (ok ? qlog.push(s) : null) : growQ;
+  g("d");
+  const o = [{ f: (s        ) => (ok ? qlog.push(s) : null) }, { f: noteQ }];
+  o[0].f("e");
+  const n = [(s        ) => qlog.push(s) ?? 0, growQ];
+  n[0]("f");
+  const u = [(s        ) => qlog.push(s) ?? undefined, growQ];
+  u[0]("g");
+  const named = [nlQ, growQ];
+  named[0]("h");
+  const w = [noteQ, async (s        ) => await qlog.push(s)];
+  await w[1]("i");
+  const wb = [noteQ, async (s        ) => {
+    return await qlog.push(s);
+  }];
+  await wb[1]("j");
+  console.log(qlog.join(","));
 }
 
 async function main() {
@@ -371,6 +423,7 @@ async function main() {
   cond();
   await undefBranches();
   inPlace(ok);
+  await nullJoins(ok);
   const k = new K();
   const r3 = await sel3(!ok, !ok)("c");
   const r3r = await sel3r(!ok, !ok)("c");

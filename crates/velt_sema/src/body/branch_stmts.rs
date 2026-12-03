@@ -70,6 +70,11 @@ impl FnCx<'_, '_> {
             Branch::Block(b) => self.block_narrowed_ending(b, &narrow),
             Branch::Stmt(s) => self.stmt_as_block_ending(s, &narrow),
             Branch::Expr(e, void) => self.narrowed_ending(e.span, &narrow, |s, out| {
+                // `c ? null : f()`: a `null` dropped there does nothing (it has no type of its
+                // own to check it as).
+                if super::narrow::nothing_word(e) == Some("null") {
+                    return;
+                }
                 let h = s.dropped(e, void);
                 Self::push(out, S::Expr(h), e.span);
             }),

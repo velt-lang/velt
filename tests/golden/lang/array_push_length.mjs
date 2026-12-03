@@ -63,7 +63,9 @@ function main() {
   const root       = { name: "root", children: [] };
   console.log(add(root, "a"), add(root, "b"), add(root.children[0], "c"));
   const keep = root.children.length > 1;
-  console.log(keep && root.children.push({ name: "d", children: [] }));
+  if (keep) {
+    console.log(root.children.push({ name: "d", children: [] }));
+  }
   const grid             = [[], [1]];
   console.log(grid[1].push(2), grid.push([3]), grid[grid.push([]) - 1].push(9), grid);
   inferred(b, "q");
@@ -87,7 +89,7 @@ function main() {
   // Optional chains.
   const maybe                       = a.length > 0 ? [1] : undefined;
   const none                       = a.length > 100 ? [1] : undefined;
-  console.log(maybe?.push(2), none?.push(2), maybe .push(3), maybe?.push(4, 5) ?? -1, none?.push(...a) ?? -1);
+  console.log(maybe?.push(2), none?.push(2), maybe .push(3), maybe?.push(4, 5), none?.push(...a));
   const m = new Map                  ([["k", []]]);
   console.log(m.get("k")?.push("v"), m.get("z")?.push("v"), m);
   const o                      = {};

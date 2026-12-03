@@ -7,7 +7,7 @@
 
 mod shapes;
 
-pub(crate) use shapes::push_calls;
+pub(crate) use shapes::{push_calls, void_push_operands};
 
 use std::borrow::Cow;
 
