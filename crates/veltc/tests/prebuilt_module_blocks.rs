@@ -199,8 +199,9 @@ fn the_object_s_blocks_are_freed_at_a_counted_normal_exit() {
     }
 }
 
-/// A program without module state calls none of the hooks: it links no object, with the object
-/// in the cache.
+/// A program without module state calls none of the hooks: it links no object of the blocks'
+/// module, with the object in the cache (it may link others: every program that drops a string
+/// calls std's `strDrop`, whose object `str_core`'s is).
 #[test]
 fn a_program_without_module_state_links_no_object() {
     let tmp = test_dir::TestDir::new();
@@ -210,7 +211,7 @@ fn a_program_without_module_state_links_no_object() {
     let hello = velt(dir, "hello.velt", HELLO, &["run"], &[]);
     assert_eq!(text(&hello.stdout), "hello\n");
     assert!(
-        !text(&hello.stderr).contains("objects linked"),
+        !text(&hello.stderr).contains("lang/hooks/module_blocks: object found"),
         "{}",
         text(&hello.stderr)
     );

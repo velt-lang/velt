@@ -432,7 +432,8 @@ const NO_ESCAPE: &str = "interface Shape {\n  area(): number;\n}\n\n\
 
 /// mimalloc's functions carry the runtime's `allockind` and `alloc-family` (#4104): LLVM deletes
 /// the allocation and free of an object that doesn't escape, as it did with the runtime's
-/// functions, so the release object of [`NO_ESCAPE`] calls no allocator at all.
+/// functions, so the release object of [`NO_ESCAPE`] allocates nothing. (It may name `mi_free`:
+/// std's `strDrop`, compiled in without the build cache, frees a string buffer with it, #2196.)
 #[test]
 fn an_object_that_does_not_escape_is_not_allocated() {
     let dir = test_dir::TestDir::new();
@@ -452,12 +453,7 @@ fn an_object_that_does_not_escape_is_not_allocated() {
     assert!(out.status.success(), "{}", text("build", &out));
     let bytes = std::fs::read(&obj).unwrap();
     let names = |s: &[u8]| bytes.windows(s.len()).any(|w| w == s);
-    for name in [
-        &b"mi_malloc"[..],
-        b"mi_free",
-        b"velt_rt_alloc",
-        b"velt_rt_free",
-    ] {
+    for name in [&b"mi_malloc"[..], b"velt_rt_alloc", b"velt_rt_free"] {
         let shown = String::from_utf8_lossy(name);
         assert!(!names(name), "the object still calls {shown}");
     }
