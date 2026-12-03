@@ -100,6 +100,32 @@ function main(): void {
   ];
   ns[nextIndex()] = { ...ns[nextIndex()], value: w };
   show(ns);
+
+  // Two fields replaced, one kept: both writes land.
+  const ts3: Triple[] = [{ key: "e", value: 1, extra: "x" }];
+  const kk = "kk";
+  const nine: i64 = 9;
+  ts3[0] = { ...ts3[0], key: kk, value: nine };
+  console.log(ts3[0].key, ts3[0].value, ts3[0].extra);
+
+  // A later spread overrides the given field: the value stays.
+  ts3[0] = { value: w, ...ts3[0] };
+  console.log(ts3[0].key, ts3[0].value, ts3[0].extra);
+
+  // The same element spread twice, then one field.
+  ts3[0] = { ...ts3[0], ...ts3[0], value: w };
+  console.log(ts3[0].key, ts3[0].value, ts3[0].extra);
+
+  // A field given as the element's own: two given, the other kept.
+  const two: i64 = 2;
+  ts3[0] = { ...ts3[0], key: ts3[0].key, value: two };
+  console.log(ts3[0].key, ts3[0].value, ts3[0].extra);
+}
+
+struct Triple {
+  key: string;
+  value: i64;
+  extra: string;
 }
 
 let counter: usize = 0;

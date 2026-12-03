@@ -1,0 +1,46 @@
+// `xs[i] = { ...xs[i], f: v }` on object types that are not `struct`s makes a new object, as in
+// JavaScript: a reference held to the old element keeps the old values, and the store goes
+// through a Proxy element's own `set` only when the program assigns to it (#4337: the store of
+// the one field is for declared structs only).
+
+type Alias = { key: string; value: number };
+
+interface Iface {
+  key: string;
+  value: number;
+}
+
+const v = 5;
+
+const as: Alias[] = [{ key: "alias", value: 1 }];
+const heldA = as[0];
+as[0] = { ...as[0], value: v };
+heldA.key = "held";
+console.log(heldA.key, heldA.value, as[0].key, as[0].value, heldA === as[0]);
+
+const is: Iface[] = [{ key: "iface", value: 1 }];
+const heldI = is[0];
+is[0] = { ...is[0], value: v };
+heldI.key = "held";
+console.log(heldI.key, heldI.value, is[0].key, is[0].value, heldI === is[0]);
+
+const os: { key: string; value: number }[] = [{ key: "inline", value: 1 }];
+const heldO = os[0];
+os[0] = { ...os[0], value: v };
+heldO.key = "held";
+console.log(heldO.key, heldO.value, os[0].key, os[0].value, heldO === os[0]);
+
+const log: string[] = [];
+const w = 7;
+const target: Alias = { key: "proxied", value: 0 };
+const ps: Alias[] = [{ key: "plain", value: 0 }];
+ps.push(
+  new Proxy(target, {
+    set(t: Alias, k: string | symbol, x: unknown): boolean {
+      log.push(`set ${String(k)}`);
+      return Reflect.set(t, k, x);
+    },
+  }),
+);
+ps[1] = { ...ps[1], value: w };
+console.log(ps[1].key, ps[1].value, target.value, log.join(","));

@@ -8,6 +8,10 @@
 //! - `p` is an element or a field path (`a[i]`, `this.entries[e]`, `s.inner`), not a variable
 //!   (a local's spread already moves its fields), and the literal reads the same place
 //!   (`append::same_place`: the same variables, fields and constant or variable indices);
+//! - `p`'s type is declared with `struct` (not a C struct): a value whose fields are readonly,
+//!   so nothing else holds or watches it. Any other object type (a `type` alias, an interface,
+//!   an inline object type, a class) may be boxed and shared, or be a `Proxy` with a `set`
+//!   trap, and its spread makes a new object that a held reference must not see;
 //! - the literal is a struct of `p`'s own type, with no statements around it (a property
 //!   evaluated into a temporary, an optional field set afterwards), each field but one read
 //!   from the same field of `p`;
@@ -30,7 +34,11 @@ impl FnLower<'_, '_> {
         place: &hir::Expr,
         value: &'v hir::Expr,
     ) -> Option<(hir::Expr, &'v hir::Expr)> {
-        if !matches!(place.kind, K::Index { .. } | K::Field { .. }) || value.ty != place.ty {
+        if !matches!(place.kind, K::Index { .. } | K::Field { .. })
+            || value.ty != place.ty
+            || !self.cx.value_struct(place.ty)
+            || self.cx.c_struct(place.ty)
+        {
             return None;
         }
         let K::AdtLit {
