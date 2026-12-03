@@ -17,3 +17,7 @@ record blank vs deleted false
 record blank, deleted vs blank true
 object blank vs {} false
 object blank vs blank true
+record vs object true
+object vs record true
+record vs other object false
+empty record vs {} true

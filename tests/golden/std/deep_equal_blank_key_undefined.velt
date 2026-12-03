@@ -1,6 +1,6 @@
 // `deepEqual` of a `Map` or a `Record` held as `any` with a live entry of the key `""` holding
 // `undefined`: a live entry, not a deleted one (#4346), next to deleted entries, in large maps
-// (compared through an index) and in an object.
+// (compared through an index) and in an object; a `Record` against an object literal.
 
 function mapOf(entries: [string, any][]): any {
   return new Map<string, any>(entries) as any;
@@ -59,3 +59,11 @@ console.log("record blank, deleted vs blank", deepEqual(r2 as any, r as any));
 const o: any = { "": undefined };
 console.log("object blank vs {}", deepEqual(o, {} as any));
 console.log("object blank vs blank", deepEqual(o, { "": undefined } as any));
+
+// A `Record` and an object literal are both plain objects: compared by their keys.
+const rec: Record<string, any> = { a: 1 };
+console.log("record vs object", deepEqual(rec as any, { a: 1 } as any));
+console.log("object vs record", deepEqual({ a: 1 } as any, rec as any));
+console.log("record vs other object", deepEqual(rec as any, { a: 2 } as any));
+const recEmpty: Record<string, any> = {};
+console.log("empty record vs {}", deepEqual(recEmpty as any, {} as any));
