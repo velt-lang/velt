@@ -1,0 +1,48 @@
+// The build cost of the iterator helpers and of loops and spreads through `any` (#2197: sema
+// finds them by their rows of the hook table): every helper on a map's and a set's iterator, the
+// forms for a helper that throws, a join's arms and an `any` walked and spread. A row of
+// bench/compile/hooks_ab.sh.
+function risky(n: number): number throws RangeError {
+  if (n > 1000) {
+    throw new RangeError("too big");
+  }
+  return n * 2;
+}
+
+function main() {
+  const m = new Map<string, number>();
+  const s = new Set<number>();
+  for (let i = 0; i < 50; i++) {
+    m.set(`k${i}`, i);
+    s.add(i * 3);
+  }
+  const doubled = [...m.values().map((v) => v * 2).filter((v) => v % 4 == 0)];
+  const flat = [...s.values().flatMap((v) => [v, v + 1]).take(10)];
+  const rest = [...m.keys().drop(45)];
+  const sum = s.values().reduce((a, v) => a + v, 0);
+  const first = m.values().reduce((a, v) => a + v);
+  const some = m.values().some((v) => v > 40);
+  const every = s.values().every((v) => v % 3 == 0);
+  const found = m.keys().find((k) => k.endsWith("7"));
+  let seen = 0;
+  m.values().forEach((v) => {
+    seen += v;
+  });
+  try {
+    const thrown = m.values().map((v) => risky(v));
+    const kept = [...thrown.filter((v) => v > 10).take(5)];
+    const total = thrown.reduce((a, v) => a + v, 0);
+    console.log(kept.length, total, thrown.some((v) => v > 1), thrown.find((v) => v > 2));
+  } catch (e) {
+    console.log("caught", e);
+  }
+  const which = (sum > 10 ? m.values() : [1, 2, 3]).map((v) => v + 1);
+  const any1: any = [...m.values()];
+  let walked = 0;
+  for (const v of any1) {
+    walked += v as number;
+  }
+  const spread: any = [...(m.keys() as any)];
+  console.log(doubled.length, flat, rest, sum, first, some, every, found, seen);
+  console.log([...which].length, walked, spread.length);
+}
