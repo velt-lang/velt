@@ -198,6 +198,107 @@ fn an_async_wasm_program_calls_the_executor_s_object() {
     }
 }
 
+const JS_HOST: &str = "wasm32-unknown-unknown";
+
+/// `velt run --target wasm32-unknown-unknown -v <args> a.velt` in `dir` (the module run by the
+/// JS glue under node), `src` written to `a.velt`, with the same std, build cache and stats as
+/// [`velt`]. Its stdout is the program's, its stderr the build's.
+fn js_host(dir: &Path, src: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
+    std::fs::write(dir.join("a.velt"), src).unwrap();
+    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    cmd.args(["run", "--target", JS_HOST, "-v"])
+        .args(args)
+        .arg("a.velt")
+        .current_dir(dir)
+        .env("VELT_STD", repo().join("std"))
+        .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .env("VELT_STD_OBJECT_STATS", "1")
+        .env("VELT_BUILD_STAMP", "off")
+        .env_remove("VELT_STD_OBJECT_FILL")
+        .env_remove("VELT_PREBUILT_HOOKS");
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let o = cmd.output().unwrap();
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    o
+}
+
+/// Under a JS host too the program calls the executor's object once the cache holds it, and loads
+/// none of the executor; the module still exports the entry points the glue calls between turns
+/// (`velt_turn`, `velt_settle`), which the object defines. Same output as without it, in debug
+/// and release builds.
+#[test]
+fn a_js_host_program_calls_the_executor_s_object() {
+    if let Some(missing) = wasm_tools::missing_tools(JS_HOST, "node") {
+        eprintln!("note: {missing} not available; skipping the executor's object on {JS_HOST}");
+        return;
+    }
+    wasm_tools::build_runtime(&repo(), JS_HOST);
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let off = js_host(dir, TASKS, &[], &[OFF]);
+    assert_eq!(text(&off.stdout), TASKS_OUT);
+    let filled = js_host(dir, TASKS, &[], &[FILL]);
+    assert_eq!(text(&filled.stdout), TASKS_OUT);
+    assert!(!linked(&filled), "{}", text(&filled.stderr));
+    for mode in [&[][..], &["--release"]] {
+        let served = js_host(dir, TASKS, mode, &[]);
+        assert_eq!(text(&served.stdout), TASKS_OUT, "{mode:?}");
+        assert!(linked(&served), "{mode:?}\n{}", text(&served.stderr));
+        assert!(
+            std_lines(&served) + 15_000 < std_lines(&off),
+            "{mode:?}: {} std lines with the object, {} without",
+            std_lines(&served),
+            std_lines(&off)
+        );
+        let exports = exports(&std::fs::read(dir.join("target/velt/a.wasm")).unwrap());
+        for name in ["velt_turn", "velt_settle"] {
+            assert!(
+                exports.iter().any(|e| e == name),
+                "{mode:?}: no {name} export in {exports:?}"
+            );
+        }
+    }
+}
+
+/// An unsigned LEB128 number at `at`, which moves past it.
+fn leb(wasm: &[u8], at: &mut usize) -> usize {
+    let (mut n, mut shift) = (0, 0);
+    loop {
+        let b = wasm[*at];
+        *at += 1;
+        n |= ((b & 0x7f) as usize) << shift;
+        if b & 0x80 == 0 {
+            return n;
+        }
+        shift += 7;
+    }
+}
+
+/// The names in a module's export section (section 7), not its name section's.
+fn exports(wasm: &[u8]) -> Vec<String> {
+    let mut at = 8;
+    while at < wasm.len() {
+        let id = wasm[at];
+        at += 1;
+        let size = leb(wasm, &mut at);
+        if id != 7 {
+            at += size;
+            continue;
+        }
+        let mut names = vec![];
+        for _ in 0..leb(wasm, &mut at) {
+            let len = leb(wasm, &mut at);
+            names.push(text(&wasm[at..at + len]));
+            at += len + 1;
+            leb(wasm, &mut at);
+        }
+        return names;
+    }
+    vec![]
+}
+
 /// A program that loads `AbortSignal`'s module, which imports the executor's internals, loads
 /// the executor with them and links no object of it, with the object in the cache.
 #[test]
