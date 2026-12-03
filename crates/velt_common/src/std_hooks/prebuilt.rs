@@ -126,6 +126,23 @@ const PRIVATE: &[(&str, &[&str])] = &[
     ),
     // The command-line arguments, read once and kept (#2196): `argList` reaches them by role.
     ("lang_hooks_process_argv", &["std/lang/hooks/process_argv"]),
+    // std's writer of stdout and stderr (#2196): its buffers, its lock and its counts, which the
+    // program reaches through its entries alone (std/lang/hooks/out_hooked.velt).
+    (
+        "lang_hooks_out_native",
+        &[
+            "std/lang/hooks/out_native",
+            "std/lang/hooks/stdout_buffer",
+            "std/lang/hooks/stdout_block",
+            "std/lang/hooks/stdout_lock",
+            "std/lang/hooks/out_atexit",
+            "std/lang/hooks/out_posix",
+            "std/lang/hooks/out_darwin",
+            "std/lang/hooks/out_linux",
+            "std/lang/hooks/out_win32",
+            "std/lang/hooks/out_exit_win32",
+        ],
+    ),
     // A `Mutex`'s waiting: the parked threads' table, and on Windows the constant words a sleep
     // compares with; an `RwLock`'s reads, writes and read mode, whose writers' lock parks there
     // too, with every thread's reader slots and the key or index whose call gives a thread's back
