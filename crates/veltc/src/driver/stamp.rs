@@ -416,6 +416,46 @@ pub(crate) fn unknown_entry(what: &Path) -> String {
     format!("unknown\t{}", what.display())
 }
 
+/// A stamp of what a build that produced no executable read (a generator host the JIT runs,
+/// `velt __generate-host`): the files of `sm` but the virtual root, what `seen` noted, and the
+/// entries of the generators it ran (`generator_inputs`). [`generator_inputs_of`] reads it.
+pub(crate) fn inputs_text(
+    sm: &SourceMap,
+    seen: &Seen,
+    virtual_root: &Path,
+    generator_inputs: &[String],
+) -> String {
+    let built = Built {
+        seen,
+        virtual_root: Some(virtual_root),
+        objects: 0,
+        link_inputs: &[],
+        std_objects: &[],
+        outside: "-",
+        generator_inputs,
+        c_libs: &[],
+    };
+    render(&Key::of(&[b"generator host inputs"]), sm, &built)
+}
+
+/// The entries of stamp `text` that say what a generator host's build read (`file`, `dir`,
+/// `probe` and `real`): what the program's stamp and the caches built on the generators' output
+/// check. A stamp whose entries aren't known (none, or a path with a line break) can't say what
+/// the generators read: one entry that never matches (naming `what`) stands for them. An empty
+/// list would say "nothing".
+pub(crate) fn generator_inputs_of(text: &str, what: &Path) -> Vec<String> {
+    match entry_lines(text) {
+        Some(lines) => (lines.into_iter())
+            .filter(|l| {
+                ["file ", "dir ", "probe ", "real "]
+                    .iter()
+                    .any(|k| l.starts_with(k))
+            })
+            .collect(),
+        None => vec![unknown_entry(what)],
+    }
+}
+
 /// The entry of a directory listed with names hashing to `hash` ([`vpm::probe::Seen::listed`]).
 pub(crate) fn dir_entry(dir: &Path, hash: &str) -> String {
     format!("dir {hash}\t{}", dir.display())
