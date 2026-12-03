@@ -4,7 +4,7 @@
 // Shared with velt_opt's tests; only part of the builder is used here.
 #[allow(dead_code)]
 #[path = "../../../velt_opt/tests/common/builder.rs"]
-mod builder;
+pub(crate) mod builder;
 
 use builder::*;
 use velt_vir::vir::Ty::*;
@@ -490,6 +490,7 @@ mod str_hook;
 mod target_features;
 mod tbaa;
 mod to_int32;
+mod trunc_i64;
 mod units;
 mod variadic;
 mod wasm;

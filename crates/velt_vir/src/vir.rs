@@ -59,7 +59,8 @@
 //!     `verify`), which no runtime defines: every backend emits the operation inline. It reads
 //!     only its operands and never touches memory, panics or unwinds. A math operation is never
 //!     a direct call of its extern (checked by `verify`), and std never takes its address (no
-//!     object defines the symbol).
+//!     object defines the symbol). `Intrinsic::TruncI64` (no extern) is target-defined for `NaN`
+//!     and out of range, never folded or interpreted there (contracts README, #4315).
 //! 13. Static symbols (additive, #2189): `StaticData::symbol` is `None` (the static is private
 //!     to the program's objects) unless `linkage` is `Export` (defined here, visible to the
 //!     link's other objects under the symbol) or `Import` (defined by another object of the link

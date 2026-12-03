@@ -132,11 +132,15 @@ impl Promises<'_, '_, '_, '_> {
         let Callee::Def(g, _) = callee else {
             return false;
         };
+        // What the body changes of a parameter: the parameter itself (`mutable`), or through a
+        // part or what a method of it returns (`FnInfo::modified_params`).
+        let changes = self.cx.fn_info(*g).modified_params;
         let modified = match &self.cx.defs[g.0 as usize] {
             Some(Def::Fn(f)) => used.iter().any(|&i| {
-                f.params
-                    .get(i)
-                    .is_none_or(|p| f.body.locals[p.local.0 as usize].mutable)
+                let through = (i.checked_sub(f.captures.len()))
+                    .is_none_or(|k| k >= 64 || changes & (1 << k) != 0);
+                (f.params.get(i))
+                    .is_none_or(|p| through || f.body.locals[p.local.0 as usize].mutable)
             }),
             _ => true,
         };

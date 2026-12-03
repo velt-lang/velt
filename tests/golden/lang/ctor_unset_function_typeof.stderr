@@ -1,0 +1,1 @@
+TypeError: x.fn is read before the constructor assigns it

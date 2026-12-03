@@ -1,0 +1,17 @@
+// `typeof` of a function field that a constructor let escape unset (#4273): the read is
+// tested as a class field's is, and stops with the `TypeError` Velt gives every typed read of an
+// unset field (#4111, the owner's q115), where it folded to the type's answer as if the field
+// were set. Node reads `undefined` there and goes on. Velt stops with exit code 101.
+function peek(x: H): void {
+  console.log(typeof x.fn);
+}
+class H {
+  fn: () => number;
+  constructor() {
+    peek(this);
+    this.fn = () => 2;
+  }
+}
+console.log("start");
+new H();
+console.log("not reached");

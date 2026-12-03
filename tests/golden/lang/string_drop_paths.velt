@@ -1,0 +1,184 @@
+// A string local dropped where it dies, and read on every other path (#4099): velt_opt's
+// `dropped_zeros` leaves out the zeroing of a drop no path reads after. Inline (up to 23 bytes),
+// static and heap strings, made and dropped in loops, around `break`, `continue` and early
+// returns, in `try`/`catch`/`finally` with a throw in the body and with a throw that unwinds
+// out of a function, captured by closures that read them after the loop, assigned again in the
+// same iteration or after a conditional drop, moved out of the loop, and kept across `await`s.
+// Expected output from node 22 (the twin, .mjs, is the same program without types).
+
+class Fail extends Error {}
+
+/** A string of `n` units built at run time: inline below 24 bytes, on the heap from there. */
+function made(n: number, c: string): string {
+  let s = "";
+  for (let i = 0; i < n; i++) {
+    s += c;
+  }
+  return s;
+}
+
+/** Short-lived strings of every form in a loop; only their lengths and first units leave it. */
+function shortLived(): number {
+  let total = 0;
+  for (let i = 0; i < 40; i++) {
+    const s = `${i * 7919}`;
+    const t = i % 3 == 0 ? "static literal" : made(i, i % 2 == 0 ? "é" : "ab");
+    total += s.length * 3 + t.length + (t.length > 0 ? t.charCodeAt(0) : 0);
+  }
+  return total;
+}
+
+/** `break` and `continue` with a string local alive, then a read of the last one kept. */
+function exits(): string {
+  let kept = "none";
+  for (let i = 0; i < 50; i++) {
+    const s = made(i % 30, "x") + `${i}`;
+    if (i % 4 == 1) {
+      continue;
+    }
+    if (s.length > 25) {
+      kept = s;
+      break;
+    }
+    kept = s.slice(0, 3);
+  }
+  return kept;
+}
+
+/** An early return of a string made in the loop, and of one made before it. */
+function early(n: number): string {
+  const before = made(n, "q");
+  for (let i = 0; i < 10; i++) {
+    const s = `${before}-${i}`;
+    if (i == n) {
+      return s;
+    }
+  }
+  return before;
+}
+
+/** A throw in the loop body with string locals alive; `finally` and `catch` read them. */
+function guarded(n: number): string {
+  let log = "";
+  for (let i = 0; i < n; i++) {
+    let s = made(i * 5, "é");
+    try {
+      if (i % 3 == 2) {
+        throw new Fail(`at ${i}`);
+      }
+      s = `${s.length}:ok`;
+    } catch (e) {
+      log += `[${(e as Fail).message}]`;
+    } finally {
+      log += `${s.length},`;
+    }
+  }
+  return log;
+}
+
+/** Closures that capture a loop's string and read it after the loop. */
+function captured(): string {
+  const readers: (() => string)[] = [];
+  for (let i = 0; i < 6; i++) {
+    const s = made(i * 6, i % 2 == 0 ? "ab" : "日");
+    readers.push(() => `${s.length}/${s.slice(0, 2)}`);
+  }
+  let shared = "start";
+  const peek = () => shared;
+  for (let i = 0; i < 4; i++) {
+    shared = made(i * 9, "z");
+  }
+  return readers.map((r) => r()).join(" ") + ` | ${peek().length}`;
+}
+
+/** A string dropped on one branch and reassigned on the next iteration, read in between. */
+function conditional(): string {
+  let s = "first";
+  let out = "";
+  for (let i = 0; i < 12; i++) {
+    if (i % 3 == 0) {
+      s = made(i * 3, "w");
+    }
+    out += `${s.length}.`;
+    if (i % 5 == 4) {
+      s = "";
+    }
+  }
+  return out;
+}
+
+/** A string moved out of the loop into an array, then read. */
+function moved(): string {
+  const kept: string[] = [];
+  for (let i = 0; i < 8; i++) {
+    const s = made(i * 4, "m") + `${i}`;
+    if (i % 2 == 0) {
+      kept.push(s);
+    }
+  }
+  return kept.map((k) => k.length).join(",");
+}
+
+/** A throw that leaves the function with string locals alive; the caller reads its own. */
+function thrower(n: number): string {
+  const mine = made(n, "t");
+  for (let i = 0; i < n; i++) {
+    const s = `${mine}${i}`;
+    if (i == 3) {
+      throw new Fail(s);
+    }
+  }
+  return mine;
+}
+
+function unwinds(): string {
+  let out = "";
+  for (let n = 1; n < 7; n++) {
+    const before = made(n * 5, "u");
+    try {
+      out += thrower(n).length;
+    } catch (e) {
+      out += `!${(e as Fail).message.length}`;
+    }
+    out += `/${before.length} `;
+  }
+  return out;
+}
+
+/** A string dropped and assigned again in the same iteration, then read. */
+function reinit(): string {
+  let out = "";
+  for (let i = 0; i < 6; i++) {
+    let s = made(i * 7, "r");
+    out += s.length;
+    s = made(i * 3 + 1, "é");
+    out += `:${s.length},`;
+  }
+  return out;
+}
+
+/** Strings kept across `await`s in an async function's loop. */
+async function across(n: number): Promise<string> {
+  let out = "";
+  for (let i = 0; i < n; i++) {
+    const s = made(i * 8, "a");
+    await Promise.resolve(0);
+    const t = `${i}`;
+    await Promise.resolve(0);
+    out += `${s.length}-${t} `;
+  }
+  return out;
+}
+
+async function main(): Promise<void> {
+  console.log(shortLived());
+  console.log(exits());
+  console.log(early(3), early(20).length);
+  console.log(guarded(8));
+  console.log(captured());
+  console.log(conditional());
+  console.log(moved());
+  console.log(unwinds());
+  console.log(reinit());
+  console.log(await across(5));
+}

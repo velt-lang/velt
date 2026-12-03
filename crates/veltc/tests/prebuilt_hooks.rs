@@ -649,6 +649,27 @@ fn slice_calls_the_positions_object() {
     }
 }
 
+/// An async function loads std/lang/string/positions after `codePointAt` declared its prebuilt
+/// hook (`charCodeAtWide`): lowering then calls the module's function, which sema checks (#4215:
+/// `charCodeAtWide was left unchecked`). Node prints 233.
+#[test]
+fn a_module_loaded_after_its_hook_was_declared_is_checked() {
+    let src = "async function work(): Promise<void> {}
+function main(): void {
+  console.log(\"é\".repeat(5).codePointAt(2));
+}
+main();
+";
+    for mode in [&["run", "--release"][..], &["run"]] {
+        let tmp = test_dir::TestDir::new();
+        let dir = tmp.path();
+        let filled = velt(dir, "p.velt", src, mode, &[FILL]);
+        assert_eq!(text(&filled.stdout), "233\n", "{mode:?}");
+        let served = velt(dir, "p.velt", src, mode, &[]);
+        assert_eq!(text(&served.stdout), "233\n", "{mode:?}");
+    }
+}
+
 /// WebAssembly links no objects: the build loads the module, whatever the cache holds.
 #[test]
 fn webassembly_loads_the_module() {

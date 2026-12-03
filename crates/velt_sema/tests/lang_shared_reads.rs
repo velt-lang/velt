@@ -5,7 +5,7 @@
 mod common;
 
 use common::hir_walk::{calls, func};
-use common::programs::{err_src, ok_src};
+use common::programs::{err_src, load_src, ok_src};
 use velt_sema::hir::{Callee, Intrinsic};
 
 fn shared_reads(src: &str, f: &str) -> usize {
@@ -300,6 +300,44 @@ fn rwlock_read_callbacks_cannot_modify_the_value() {
         r.contains("the function passed to `read` cannot be async"),
         "{r}"
     );
+}
+
+/// Whether a program reads a `shared` somewhere says nothing about its `read` callbacks, in its
+/// own code or in std's (a promise's): a write through what a method returned is found when it
+/// runs, one through the parameter itself here.
+#[test]
+fn a_shared_read_elsewhere_changes_no_read_callback() {
+    let classes = "class Item { nums: i64[] = []; } class St { m: Map<string, Item> = new Map<string, Item>(); one: Item = new Item(); }";
+    let shared_read = "class Cfg { n: i64 = 1; } function cfg(): i64 { const c = shared(new Cfg()); return c.n; }";
+    let promise = "async function cfg(): Promise<i64> { return await new Promise<i64>((resolve) => { resolve(1); }); }";
+    let rest = [
+        "",
+        shared_read,
+        promise,
+        "class Cfg { n: i64 = 1; } function cfg(c: shared<Cfg>): i64 { const f = () => c.n; return f(); }",
+    ];
+    let reads = [
+        "s.m.get(\"a\")!.nums.push(1);",
+        "const i = s.m.get(\"a\")!; i.nums.push(1);",
+        "for (const [k, i] of s.m) { i.nums.push(1); }",
+        "s.m.forEach((i) => { i.nums.push(1); });",
+        "const g = () => { s.m.get(\"a\")!.nums.push(1); }; g();",
+    ];
+    for read in reads {
+        let program = |other: &str| {
+            let l = load_src(&format!("{classes} function main() {{ const rw = shared(new RwLock<St>(new St())); rw.read((s) => {{ {read} }}); }} {other}"));
+            l.render(&l.check().1)
+        };
+        let alone = program("");
+        for other in rest {
+            assert_eq!(program(other), alone, "{other}: {read}");
+        }
+    }
+    for other in rest {
+        let r = err_src(&format!("{classes} {other} function main() {{ const rw = shared(new RwLock<St>(new St())); rw.read((s) => {{ s.one.nums.push(1); }}); }}"));
+        assert!(r.contains("modifies the locked value"), "{other}: {r}");
+        ok_src(&format!("{classes} {other} function main() {{ const rw = shared(new RwLock<St>(new St())); rw.read((s) => {{ s.m.get(\"a\")!.nums.push(1); }}); }}"));
+    }
 }
 
 #[test]

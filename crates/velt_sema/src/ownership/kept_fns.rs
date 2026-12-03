@@ -226,6 +226,36 @@ pub(super) fn any_kept(cx: &mut Ctx, fns: &[DefId]) -> bool {
     false
 }
 
+/// The functions of `fns` whose bodies the rules of [`KeptFns::on`] may visit differently:
+/// those creating a closure (a closure literal argument may now escape, `super::patch`) and
+/// those with a function-typed parameter or capture (which the body may keep or pass on,
+/// [`force_roots`], and whose copies may now be shares, [`sharable`]). The others read nothing
+/// the rules change: they are visited again only when what they read changes (a callee's
+/// modes, a parameter forced to be owned), as the fixpoint's work list sees.
+///
+/// A closure that a body escapes in the first run is visited once there, before its creator
+/// (callees first), and a run seeded with these functions does not visit it again unless it is
+/// one of them or something it reads changes. That is sound: the escape changes what the
+/// creator does with the closure, not anything the closure's own body reads, so visiting it
+/// again would give the same answers.
+pub(super) fn ruled(cx: &Ctx, fns: &[DefId]) -> FxHashSet<DefId> {
+    (fns.iter().copied())
+        .filter(|d| {
+            if !cx.kept_fns.closure_free.contains(d) {
+                return true;
+            }
+            let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+                return false;
+            };
+            let kinds = &cx.fn_info(*d).local_kinds;
+            (f.body.locals.iter().enumerate()).any(|(i, l)| {
+                matches!(kinds.get(i), Some(LocalKind::Param | LocalKind::Capture))
+                    && super::fn_values::is_fn(cx, l.ty)
+            })
+        })
+        .collect()
+}
+
 /// With [`KeptFns::on`]: the parameters of functions with inferred modes that `f` (body of
 /// `d`) keeps or passes to a callee with fixed modes, newly forced to be owned.
 pub(super) fn force_roots(cx: &mut Ctx, d: DefId, f: &mut FnDef) -> Vec<DefId> {
