@@ -55,22 +55,35 @@ impl Liveness {
         let mut cells: usize = live_in.iter().map(Vec::len).sum();
         let mut queued = vec![true; n];
         let mut work: Vec<usize> = (0..n).collect();
+        // `seen[slot] == stamp`: the slot is live at the start of the visited block already, or
+        // assigned there (so not live through it), or already added.
+        let mut seen = vec![0u32; facts.tracked()];
+        let mut stamp = 0;
+        let (mut added, mut merged) = (vec![], vec![]);
         while let Some(b) = work.pop() {
             queued[b] = false;
-            let mut out: Vec<usize> = vec![];
-            for &s in &succs[b] {
-                out = union(&out, &live_in[s]);
+            stamp += 1;
+            for &x in live_in[b].iter().chain(&defs[b]) {
+                seen[x] = stamp;
             }
-            let new = union(&exposed[b], &difference(&out, &defs[b]));
-            if new.len() == live_in[b].len() {
-                // `new` ⊇ the old set (sets only grow), so equal size means no change.
+            added.clear();
+            for &s in &succs[b] {
+                for &x in &live_in[s] {
+                    if std::mem::replace(&mut seen[x], stamp) != stamp {
+                        added.push(x);
+                    }
+                }
+            }
+            if added.is_empty() {
                 continue;
             }
-            cells += new.len() - live_in[b].len();
+            cells += added.len();
             if cells > max_cells {
                 return None;
             }
-            live_in[b] = new;
+            added.sort_unstable();
+            union_into(&live_in[b], &added, &mut merged);
+            std::mem::swap(&mut live_in[b], &mut merged);
             for &p in &preds[b] {
                 if !std::mem::replace(&mut queued[p], true) {
                     work.push(p);
@@ -131,9 +144,11 @@ impl BlockScan<'_> {
     }
 }
 
-/// Union of two sorted sets.
-fn union(a: &[usize], b: &[usize]) -> Vec<usize> {
-    let mut out = Vec::with_capacity(a.len() + b.len());
+/// `out` = the union of the sorted sets `a` and `b` (disjoint here, but equal elements are
+/// kept once).
+fn union_into(a: &[usize], b: &[usize], out: &mut Vec<usize>) {
+    out.clear();
+    out.reserve(a.len() + b.len());
     let (mut i, mut j) = (0, 0);
     while i < a.len() && j < b.len() {
         match a[i].cmp(&b[j]) {
@@ -154,24 +169,53 @@ fn union(a: &[usize], b: &[usize]) -> Vec<usize> {
     }
     out.extend_from_slice(&a[i..]);
     out.extend_from_slice(&b[j..]);
-    out
-}
-
-/// `a` minus `b`, both sorted.
-fn difference(a: &[usize], b: &[usize]) -> Vec<usize> {
-    a.iter()
-        .copied()
-        .filter(|x| b.binary_search(x).is_err())
-        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::builder::*;
+    use velt_vir::vir::{BinOp, Rvalue, Ty};
 
     #[test]
-    fn sorted_set_operations() {
-        assert_eq!(union(&[1, 3, 5], &[2, 3, 6]), [1, 2, 3, 5, 6]);
-        assert_eq!(difference(&[1, 2, 3, 5], &[2, 5]), [1, 3]);
+    fn sorted_union() {
+        let mut out = vec![9];
+        union_into(&[1, 3, 5], &[2, 3, 6], &mut out);
+        assert_eq!(out, [1, 2, 3, 5, 6]);
+    }
+
+    /// `bb0: x = 1; y = 2 -> bb1; bb1: if (c) bb2 else bb3; bb2: z = x + 1; x = z -> bb1;
+    /// bb3: return y`: what crosses the loop's back edge is live at its head.
+    #[test]
+    fn live_ins_of_a_loop() {
+        let mut fb = FuncBuilder::export("f", &[Ty::Bool], Ty::I64);
+        let c = fb.param(0);
+        let [b0, b1, b2, b3] = [(); 4].map(|_| fb.block());
+        let [x, y, z] = [Ty::I64; 3].map(|t| fb.local(t));
+        fb.assign(b0, x, Rvalue::Use(int(1, Ty::I64)));
+        fb.assign(b0, y, Rvalue::Use(int(2, Ty::I64)));
+        fb.goto(b0, b1);
+        fb.branch(b1, c, b2, b3);
+        fb.assign(b2, z, bin(BinOp::Add, copy_local(x), int(1, Ty::I64)));
+        fb.assign(b2, x, Rvalue::Use(copy_local(z)));
+        fb.goto(b2, b1);
+        fb.ret(b3, copy_local(y));
+        let func = fb.finish();
+        let facts = Facts::of(&func);
+        let slot = |l| facts.slot(&velt_vir::vir::Place::local(l)).unwrap();
+        let set = |ls: &[velt_vir::vir::Local]| {
+            let mut s: Vec<usize> = ls.iter().map(|&l| slot(l)).collect();
+            s.sort_unstable();
+            s
+        };
+        let live = Liveness::of(&func, &facts, usize::MAX).unwrap();
+        assert_eq!(live.live_in[0], set(&[c]));
+        assert_eq!(live.live_in[1], set(&[c, x, y]));
+        assert_eq!(live.live_in[2], set(&[c, x, y]));
+        assert_eq!(live.live_in[3], set(&[y]));
+        assert_eq!(live.defs[2], set(&[x, z]));
+        // Eight cells in all: a limit of seven gives up.
+        assert!(Liveness::of(&func, &facts, 8).is_some());
+        assert!(Liveness::of(&func, &facts, 7).is_none());
     }
 }

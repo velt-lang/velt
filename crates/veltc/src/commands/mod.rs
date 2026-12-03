@@ -62,6 +62,11 @@ pub fn execute(cmd: Command) -> ExitCode {
         Command::Clean { cache: true } => clean::clean_cache_command(),
         Command::CacheWarm { background } => warm::warm_command(background),
         Command::CacheHooks { out, target } => warm::hooks_command(&out, target.as_deref()),
+        Command::CacheHookLibrary {
+            target,
+            key,
+            objects,
+        } => crate::driver::prebuilt_link_library(&target, &key, &objects),
         Command::Target(action) => target::target_command(&action),
         Command::Toolchain => toolchain_without_launcher(),
         Command::Build(args) => return build::build_command(&args),

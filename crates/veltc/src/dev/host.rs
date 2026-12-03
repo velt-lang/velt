@@ -64,6 +64,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     if let Some(socket) = std::env::var_os(crate::dev::SOCKET_ENV) {
         let mut files: Vec<_> = sess.sm.files().map(|(_, f)| f.path.clone()).collect();
         files.extend(super::native::source_files(opts.packages.as_ref()));
+        files.extend(driver::prebuilt_library_files());
         let ready = crate::dev::handover::report_build(socket.as_ref(), loaded.is_ok(), &files);
         match ready {
             Ok(Some(channel)) => {

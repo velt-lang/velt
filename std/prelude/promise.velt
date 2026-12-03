@@ -4,7 +4,7 @@
 import { anyIsPromise, firstFulfilled, holdsDynamic } from "velt/lang/intrinsics";
 import { ERROR_NAME } from "velt/lang/hooks/error";
 import {
-  PromiseSlot,
+  newBlock,
   raceTakesStep,
   runExecutor,
   settledAtCall,
@@ -104,9 +104,9 @@ export async function promiseAny<T, E>(ps: Promise<T, E>[]): Promise<T> throws A
 export function promiseNew<T, E>(
   executor: (resolve: (value: T) => void, reject: (reason: E) => void) => void throws E,
 ): Promise<T, E> {
-  const slot = shared(new Mutex<PromiseSlot<T, E>>(new PromiseSlot<T, E>()));
-  runExecutor<T, E>(executor, slot.clone());
-  return settlement<T, E>(slot);
+  const b = newBlock<T, E>(1);
+  runExecutor<T, E>(executor, b);
+  return settlement<T, E>(b);
 }
 
 /** `new Promise<T>((resolve) => ...)`: an executor that only resolves. */
@@ -133,9 +133,9 @@ export type PromiseWithResolvers<T, E> = {
  * promise whose `resolve` and `reject` are all dropped without settling never settles.
  */
 export function promiseWithResolvers<T, E>(): PromiseWithResolvers<T, E> {
-  const slot = shared(new Mutex<PromiseSlot<T, E>>(new PromiseSlot<T, E>()));
-  const s = settlers<T, E>(slot.clone());
-  return { promise: settlement<T, E>(slot), resolve: s.resolve, reject: s.reject };
+  const b = newBlock<T, E>(2);
+  const s = settlers<T, E>(b);
+  return { promise: settlement<T, E>(b), resolve: s.resolve, reject: s.reject };
 }
 
 /**

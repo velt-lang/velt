@@ -22,6 +22,7 @@ import {
   toAny,
 } from "velt/lang/intrinsics";
 import { recordEntriesOf } from "velt/lang/hooks/record";
+import { strHash } from "velt/lang/hooks/str_key";
 
 /**
  * Deep equality as `deepEqual` and `assertEq` compare (Node's `util.isDeepStrictEqual`): arrays,
@@ -235,8 +236,11 @@ function equalByName(a: any, b: any, deep: bool): bool {
     return false;
   }
   // `b`'s entry of each name: tried at the same index first, so entries in one order cost one
-  // read each; else found by a scan of a small `b`, or in an index of a large one, made once.
-  let index: Map<string, i64> | null = null;
+  // read each; else found by a scan of a small `b`, or in a hash index of a large one, made once
+  // (`namesOf`: an array of slots, not a `Map<string, i64>`, whose code costs every program that
+  // compares an `any` to build).
+  let names: string[] | null = null;
+  let index: i64[] | null = null;
   let live: i64 = 0;
   for (let i: i64 = 0; i < n; i++) {
     const name = anyReflectName(a, i);
@@ -256,10 +260,12 @@ function equalByName(a: any, b: any, deep: bool): bool {
         }
       }
     } else {
-      if (index == null) {
-        index = namesOf(b, m);
+      if (index == null || names == null) {
+        const ns: string[] = [];
+        index = namesOf(b, m, ns);
+        names = ns;
       }
-      j = index.get(name) ?? -1;
+      j = findName(index, names, name);
     }
     if (j < 0 || !equalDynamic(value, anyReflectValue(b, j), deep)) {
       return false;
@@ -277,16 +283,48 @@ function equalByName(a: any, b: any, deep: bool): bool {
 /** Up to how many entries `equalByName` scans for a name out of place, past which it indexes. */
 const NAME_SCAN: i64 = 32;
 
-/** The index of each name of `v`'s `m` entries, deleted ones left out. */
-function namesOf(v: any, m: i64): Map<string, i64> {
-  const out = new Map<string, i64>();
+/**
+ * A hash index of the names of the live entries among `v`'s `m` (its entry count, deleted ones
+ * included and left out of the index): open addressing (linear probing) in a power of two of
+ * slots, at least twice `m`, each 0 or an entry's position plus 1. Each entry's name goes to
+ * `names`, which `findName` compares with.
+ */
+function namesOf(v: any, m: i64, names: string[]): i64[] {
+  let size: i64 = 64;
+  while (size < 2 * m) {
+    size *= 2;
+  }
+  const slots: i64[] = [];
+  for (let k: i64 = 0; k < size; k++) {
+    slots.push(0);
+  }
+  const mask = size - 1;
   for (let j: i64 = 0; j < m; j++) {
     const name = anyReflectName(v, j);
+    names.push(name);
     if (!deleted(name, anyReflectValue(v, j))) {
-      out.set(name, j);
+      let h = (strHash(name) & (mask as u64)) as i64;
+      while (slots[h] != 0) {
+        h = (h + 1) & mask;
+      }
+      slots[h] = j + 1;
     }
   }
-  return out;
+  return slots;
+}
+
+/** The position of the live entry named `name` in an index of `namesOf`, or -1. */
+function findName(slots: i64[], names: string[], name: string): i64 {
+  const mask = (slots.length as i64) - 1;
+  let h = (strHash(name) & (mask as u64)) as i64;
+  while (slots[h] != 0) {
+    const at = slots[h] - 1;
+    if (names[at] == name) {
+      return at;
+    }
+    h = (h + 1) & mask;
+  }
+  return -1;
 }
 
 /** Is entry `k` of `v` a live entry named `name` (a deleted one lists as `""` too)? */

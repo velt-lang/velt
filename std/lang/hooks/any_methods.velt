@@ -196,6 +196,10 @@ export function anyStr_padEnd(s: string, args: any[]): any {
 export function anyStr_concat(s: string, args: any[]): any {
   let out = s;
   for (let k: i64 = 0; k < (args.length as i64); k++) {
+    // JS's `ToString`, which rejects a symbol (as `string.concat` does).
+    if (typeof args[k] === "symbol") {
+      panic("TypeError: Cannot convert a Symbol value to a string");
+    }
     out += anyStrArg(args, k);
   }
   return out;

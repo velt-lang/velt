@@ -1,0 +1,183 @@
+//! An inline `Promise.all` (all.rs) while a later element awaits: the children started so far run
+//! on at each resume, and one that ends with an error, which a later element's throw may leave
+//! too, is a promise nothing handles yet, as in Node (#4224).
+
+use velt_sema::hir::{self, TyId};
+
+use super::all::Child;
+use crate::lower::cleanup::Awaited;
+use crate::lower::rt::Rt;
+use crate::lower::{cfunc, cint, FnLower, Work};
+use crate::vir::{self, Local, Operand, Place, Rvalue, Ty};
+
+/// What an element's promise is.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Elem {
+    /// An async function's call's, widened or not: this join's alone, lazy until it is polled.
+    Fresh,
+    /// Another call's, lazy until it is polled or running already, and others may hold it.
+    Call,
+    /// One that runs already: read from a place, a task's handle, or what a function that isn't
+    /// async returns.
+    Held,
+    /// `Promise.race` or `any` of an array: the runtime's future, not a promise it can start.
+    Race,
+    /// Another builtin's (`sleep`), with no rejection of its own.
+    Builtin,
+}
+
+/// What a poll does with a child it ends with an `Err` (a `Result` slot of type `rv`).
+#[derive(Clone)]
+pub(super) struct OnErr {
+    pub(super) rv: Ty,
+    /// Where to keep the location of its throw.
+    pub(super) loc: Option<Local>,
+    /// The array isn't built yet, so nothing handles the rejection: the promise type, and the
+    /// flag set once the child is a started promise that rejected (`reject_early`).
+    pub(super) early: Option<(TyId, Local)>,
+}
+
+/// The children an inline `Promise.all` has started while its later elements, some of which
+/// await, are evaluated: each with its done flag.
+#[derive(Clone, Default)]
+pub(in crate::lower) struct Started(pub(super) Vec<(Child, Local, Option<OnErr>)>);
+
+impl Started {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl FnLower<'_, '_> {
+    /// Suspension `k`, if it is inside an element of an inline `Promise.all` (`joins`): its
+    /// resume first polls the children started so far, as Node runs them on while the function
+    /// awaits, each in its turn (a child's step waits for its own ticket). `drop_child` drops
+    /// what the suspension waits for, for the pads of these polls, which cancel the children.
+    pub(super) fn poll_started_first(&mut self, k: i128, drop_child: Awaited) {
+        let started: Vec<_> = (self.joins.iter().flat_map(|j| j.0.clone()))
+            .filter(|c| self.owes_run(c.1))
+            .collect();
+        if started.is_empty() {
+            return;
+        }
+        let Some(at) = self.actx().cases.iter().position(|c| c.0 == k) else {
+            return;
+        };
+        let saved = self.cur;
+        let first = self.new_block();
+        self.live[first.0 as usize] = true;
+        self.switch_to(first);
+        let outer = std::mem::replace(&mut self.cancelling, true);
+        let cx = self.child_cx();
+        for (c, d, on_err) in started {
+            // One that rejected already waits for the join (or for the report).
+            let next = self.new_block();
+            if let Some((_, turned)) = on_err.as_ref().and_then(|o| o.early) {
+                let poll = self.new_block();
+                self.branch(Operand::Copy(Place::local(turned)), next, poll);
+                self.switch_to(poll);
+            }
+            self.poll_unless_done(&c, d, &cx, &drop_child, on_err);
+            self.goto(next);
+            self.switch_to(next);
+        }
+        self.cancelling = outer;
+        let resume = std::mem::replace(&mut self.actx().cases[at].1, first);
+        self.goto(resume);
+        self.switch_to(saved);
+    }
+
+    /// Is `e` a call of an async function, not widened?
+    pub(super) fn is_async_call(&self, e: &hir::Expr) -> bool {
+        match &e.kind {
+            hir::ExprKind::Call {
+                callee: hir::Callee::Def(d, _),
+                ..
+            } => self.cx.is_async_fn(*d),
+            _ => false,
+        }
+    }
+
+    /// What element `e`'s promise is ([`Elem`]).
+    pub(super) fn elem_kind(&self, e: &hir::Expr) -> Elem {
+        use hir::Intrinsic as I;
+        match &e.kind {
+            hir::ExprKind::Call { callee, args } => match callee {
+                // The wrapper of a call is a lazy promise of its own.
+                hir::Callee::Intrinsic(I::PromiseWiden) if !args.is_empty() => {
+                    match self.elem_kind(&args[0]) {
+                        Elem::Held => Elem::Held,
+                        Elem::Fresh => Elem::Fresh,
+                        _ => Elem::Call,
+                    }
+                }
+                hir::Callee::Intrinsic(I::Share | I::Spawn | I::SpawnHandled) => Elem::Held,
+                hir::Callee::Intrinsic(I::PromiseAll) => Elem::Call,
+                hir::Callee::Intrinsic(I::PromiseRace | I::PromiseAny) => Elem::Race,
+                hir::Callee::Intrinsic(_) => Elem::Builtin,
+                _ if self.is_async_call(e) => Elem::Fresh,
+                // A function that isn't async started the promise it returns, or got it.
+                hir::Callee::Def(d, _)
+                    if !self.cx.is_async_fn(*d) && !self.cx.is_async_host(*d) =>
+                {
+                    Elem::Held
+                }
+                _ => Elem::Call,
+            },
+            _ => Elem::Held,
+        }
+    }
+
+    /// Heap child `f` just ended with an `Err` (in its slot, of type `rv`) before the array is
+    /// built: it becomes a started promise of type `pty` that rejected with it, which the runtime
+    /// watches as any stored one: reported at the next microtask checkpoint unless the join has
+    /// taken it by then. `turned` says so; its `done` flag is clear again.
+    pub(super) fn reject_early(
+        &mut self,
+        f: Local,
+        rv: Ty,
+        done: Local,
+        (pty, turned): (TyId, Local),
+    ) {
+        let res = self.child_result(&Child::Heap(f), rv);
+        let own = self.copy_to_temp(Operand::Copy(res), rv);
+        self.fut_drop_call(vec![Operand::Copy(Place::local(f))]);
+        let (size, align) = self.cx.size_align(rv);
+        let poll = cfunc(self.cx.func(Work::SettledPoll));
+        let drop = self.unclaimed_drop_fn(pty);
+        let a = self.addr(Place::local(own));
+        let args = vec![
+            poll,
+            drop.clone(),
+            a,
+            cint(size as i128, Ty::U64),
+            cint(align as i128, Ty::U64),
+        ];
+        self.call_rt(Rt::FutBox, args, Some(Place::local(f)));
+        self.assign(Place::local(done), Rvalue::Use(Self::cbool(false)));
+        self.assign(Place::local(turned), Rvalue::Use(Self::cbool(true)));
+        let fp = Operand::Copy(Place::local(f));
+        self.call_rt(Rt::FutStartRejecting, vec![fp, drop], None);
+    }
+
+    /// `(state, cx) -> u32` of a boxed promise made settled: READY, the result is in place.
+    pub(in crate::lower) fn build_settled_poll(cx: &mut crate::lower::Cx<'_>) -> vir::Function {
+        let mut lw = FnLower::bare(cx, vec![]);
+        lw.new_local(Ty::Ptr, Some("state".into()));
+        lw.new_local(Ty::Ptr, Some("cx".into()));
+        lw.terminate(vir::Terminator::Return(cint(1, Ty::U32)));
+        lw.finish("_Gsettled_poll".into(), vec![Ty::Ptr, Ty::Ptr], Ty::U32)
+    }
+
+    /// What a poll does when it ends a child with an `Err`, if there is anything to do.
+    pub(super) fn on_err(
+        &mut self,
+        loc: Option<Local>,
+        elem: TyId,
+        err: Option<TyId>,
+        early: Option<(TyId, Local)>,
+    ) -> Option<OnErr> {
+        let rv = self.result_of(elem, err?);
+        (loc.is_some() || early.is_some()).then_some(OnErr { rv, loc, early })
+    }
+}

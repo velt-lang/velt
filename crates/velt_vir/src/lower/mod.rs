@@ -340,6 +340,10 @@ struct Cx<'h> {
     /// Lower no `await` steps (async_fn/await_order.rs): the program was lowered once and
     /// nothing in it can make a task's await word non-0.
     no_await_steps: bool,
+    /// Lower no `await` steps in the entry's poll function (await_order.rs
+    /// `entry_takes_no_steps`): only an inline `Promise.all` can raise the word, and the entry
+    /// is only ever its task's root.
+    entry_no_steps: bool,
     /// This pass only finds the counted types (`lower_program`): functions leave out the work
     /// that finds none, the versions of their view loops (view_unswitch.rs).
     facts_only: bool,
@@ -717,6 +721,13 @@ struct FnLower<'c, 'h> {
     /// (epoch_sections.rs), unless it is one of `velt/sync/epoch`'s own (`epoch_exempt`).
     ref_loads: bool,
     epoch_exempt: bool,
+    /// The entry's poll function, lowered without `await` steps (`Cx::entry_no_steps`).
+    entry_no_steps: bool,
+    /// The inline `Promise.all`s whose elements are being evaluated, outermost first.
+    joins: Vec<async_fn::all_early::Started>,
+    /// The drops being emitted are those of a pad of `poll_started_first`'s polls, which cancel
+    /// the started children (`DropEntry::Run`).
+    cancelling: bool,
     /// Lowering a method of the prelude's `Reflect`, where a proxy's reads reach their target:
     /// a read `any` cannot do yet names #823 (any_member.rs `any_get_str`).
     in_reflect: bool,

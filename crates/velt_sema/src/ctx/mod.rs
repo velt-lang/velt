@@ -310,7 +310,7 @@ pub(crate) struct Ctx<'m> {
     /// loop's bindings are not bound into its source, `ownership::evidence`).
     pub loop_roots: FxHashMap<Span, LocalId>,
     /// Some body reads a `shared` like its `T` (`Intrinsic::SharedRead`): only then does the
-    /// ownership pass track `FnInfo::modified_params`.
+    /// ownership pass check what bodies change of values read out of one.
     pub frozen_reads: bool,
     /// Gated functions found so far (`body::gated`), for `hir::Program::cpu_targets`.
     pub cpu_targets: FxHashMap<DefId, crate::hir::CpuTargets>,
