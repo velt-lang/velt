@@ -63,7 +63,7 @@ class KeyWalk<K, V> implements MapWalk<K> {
   rest(c: MapCursor): K[] {
     if (c.pos == 0) {
       // Not started: every live entry, read in one pass.
-      c.pos = this.map.entryValues.length;
+      c.pos = this.map.pairs.length;
       return mapKeys(this.map);
     }
     const out: K[] = [];
@@ -95,7 +95,7 @@ class ValueWalk<K, V> implements MapWalk<V> {
 
   rest(c: MapCursor): V[] {
     if (c.pos == 0) {
-      c.pos = this.map.entryValues.length;
+      c.pos = this.map.pairs.length;
       return mapValues(this.map);
     }
     const out: V[] = [];
@@ -127,7 +127,7 @@ class EntryWalk<K, V> implements MapWalk<[K, V]> {
 
   rest(c: MapCursor): [K, V][] {
     if (c.pos == 0) {
-      c.pos = this.map.entryValues.length;
+      c.pos = this.map.pairs.length;
       return mapEntries(this.map);
     }
     const out: [K, V][] = [];

@@ -73,7 +73,7 @@ export function mapResize<K, V>(m: Map<K, V>, capacity: usize) {
  */
 export function mapCompact<K, V>(m: Map<K, V>) {
   const next = mapNextSeq(m);
-  const moved: u64[] = arrayWithCapacity(m.entryKeys.length);
+  const moved: u64[] = arrayWithCapacity(m.pairs.length);
   if (holdsNull(nullAs<V>())) {
     mapMarkLive(m, moved);
   }
@@ -86,17 +86,16 @@ export function mapCompact<K, V>(m: Map<K, V>) {
   let nextBp = oldPos.length > 0 ? oldPos[0] : MAX_ENTRIES;
   let shifted = false;
   let w: usize = 0;
-  for (let r: usize = 0; r < m.entryKeys.length; r++) {
+  for (let r: usize = 0; r < m.pairs.length; r++) {
     if (r == nextBp) {
       off = oldOff[k];
       k++;
       nextBp = k < oldPos.length ? oldPos[k] : MAX_ENTRIES;
       shifted = true;
     }
-    if (m.entryValues[r] != null || (holdsNull(nullAs<V>()) && moved[r] != 0)) {
+    if (m.pairs[r].value != null || (holdsNull(nullAs<V>()) && moved[r] != 0)) {
       if (w != r) {
-        arraySwap(m.entryKeys, w, r);
-        arraySwap(m.entryValues, w, r);
+        arraySwap(m.pairs, w, r);
       }
       if (shifted) {
         // The first breakpoint is at position 0: the entries before m one kept their
@@ -122,8 +121,7 @@ export function mapCompact<K, V>(m: Map<K, V>) {
       shifted = true;
     }
   }
-  arrayTruncate(m.entryKeys, w);
-  arrayTruncate(m.entryValues, w);
+  arrayTruncate(m.pairs, w);
   mapSeqTail(m, w, next);
   m.renumbers++;
   m.dead = 0;
@@ -140,7 +138,7 @@ export function mapCompact<K, V>(m: Map<K, V>) {
  * the entry (it is live), else 0.
  */
 export function mapMarkLive<K, V>(m: Map<K, V>, moved: u64[]) {
-  for (let e: usize = 0; e < m.entryKeys.length; e++) {
+  for (let e: usize = 0; e < m.pairs.length; e++) {
     moved.push(0);
   }
   for (let s: usize = 0; s < m.slots.length; s++) {
@@ -153,8 +151,7 @@ export function mapMarkLive<K, V>(m: Map<K, V>, moved: u64[]) {
 
 export function mapDropEntries<K, V>(m: Map<K, V>) {
   const next = mapNextSeq(m);
-  arrayTruncate(m.entryKeys, 0);
-  arrayTruncate(m.entryValues, 0);
+  arrayTruncate(m.pairs, 0);
   m._size = 0;
   m.dead = 0;
   mapSeqTail(m, 0, next);
@@ -168,16 +165,15 @@ export function mapAppend<K, V>(m: Map<K, V>, key: K, value: V, p: u64, s: i64) 
     mapResize(m, m.slots.length == 0 ? INITIAL_SLOTS : m.slots.length * 2);
     s = m.lookup(key, p);
   }
-  if (m.entryKeys.length >= MAX_ENTRIES) {
+  if (m.pairs.length >= MAX_ENTRIES) {
     panic("Map: too many entries");
   }
-  const word = (p & ~POS_MASK) | (m.entryKeys.length as u64 + 1);
+  const word = (p & ~POS_MASK) | (m.pairs.length as u64 + 1);
   // JS stores a `-0` key as `0` (`keyEq` finds it either way). Computed first: with a call as
-  // `push`'s argument, `m.entryKeys` would be copied before the call, one more copy of a record's
+  // `push`'s argument, `m.pairs` would be copied before the call, one more copy of a record's
   // entries a spread shares.
   const k = keyOf(key);
-  m.entryKeys.push(k);
-  m.entryValues.push(value);
+  m.pairs.push({ key: k, value: value });
   shiftIn(m.slots, (-s - 1) as usize, word);
   m._size++;
 }
@@ -190,22 +186,20 @@ export function mapAppend<K, V>(m: Map<K, V>, key: K, value: V, p: u64, s: i64) 
  * tombstones (the caller then sets the entries one by one).
  */
 export function mapCopyFrom<K, V>(dst: Map<K, V>, src: Map<K, V>): bool {
-  if (
-    src.dead != 0 || dst.entryKeys.length != 0 || dst.slots.length != 0 || dst.seqPos.length != 0
-  ) {
+  if (src.dead != 0 || dst.pairs.length != 0 || dst.slots.length != 0 || dst.seqPos.length != 0) {
     return false;
   }
-  const n = src.entryKeys.length;
+  const n = src.pairs.length;
   if (n == 0) {
     return true;
   }
   // Room for one more key, as a record spread is often followed by a write.
   const room = n < 4 ? 4 : n + 1;
-  arrayReserve(dst.entryKeys, room);
-  arrayReserve(dst.entryValues, room);
+  arrayReserve(dst.pairs, room);
   for (let e: usize = 0; e < n; e++) {
-    dst.entryKeys.push(share(src.entryKeys[e]));
-    dst.entryValues.push(share(src.entryValues[e]));
+    const key = share(src.pairs[e].key);
+    const value = share(src.pairs[e].value);
+    dst.pairs.push({ key: key, value: value });
   }
   arrayReserve(dst.slots, src.slots.length);
   for (let s: usize = 0; s < src.slots.length; s++) {

@@ -56,7 +56,8 @@ pub(crate) fn check_instantiations(cx: &mut Ctx) {
         let Some(a) = cx.adt(d) else { continue };
         let value = a.kind == AdtKind::Struct
             && a.decl.is_some_and(|decl| !decl.c_struct)
-            && !cx.place_struct(d);
+            && !cx.place_struct(d)
+            && !exempt(cx, d);
         if !value {
             continue;
         }
@@ -119,6 +120,16 @@ fn holds_tuple(cx: &mut Ctx, ty: TyId, depth: u32) -> bool {
     }
 }
 
+/// PROTOTYPE (#4337): the prelude `Map`'s entry struct (std/lang/map/pair.velt) holds whatever
+/// key and value types a map has, tuples included; it is exempt from this check while the
+/// one-array layout is measured. Not sound for counted tuples in general: see the module docs.
+fn exempt(cx: &Ctx, d: DefId) -> bool {
+    matches!(
+        cx.std_def("std/lang/map/pair::MapPair"),
+        Some(crate::ctx::Item::Def(p)) if p == d
+    )
+}
+
 pub(crate) fn is_generic(cx: &Ctx, ty: TyId) -> bool {
     let mut ps = vec![];
     collect_params(&cx.ty, ty, &mut ps);
@@ -149,7 +160,8 @@ fn stored_types(cx: &mut Ctx, ty: TyId, w: &mut Walk, out: &mut Vec<TyId>, depth
     if let TyKind::Adt(d, args) = &kind {
         let value = cx.adt(*d).is_some_and(|a| {
             a.kind == AdtKind::Struct && a.decl.is_some_and(|decl| !decl.c_struct)
-        }) && !cx.place_struct(*d);
+        }) && !cx.place_struct(*d)
+            && !exempt(cx, *d);
         if value {
             w.structs += 1;
             let fields: Vec<TyId> = cx

@@ -1,0 +1,12 @@
+// Peak memory of a 1M-entry Map<i64, i64> (value as large as the key).
+function main(): void {
+  const m = new Map<i64, i64>();
+  for (let i: i64 = 0; i < 1000000; i++) {
+    m.set(i * 7919, i);
+  }
+  let s: i64 = 0;
+  for (const [k, v] of m) {
+    s += k ^ v;
+  }
+  console.log(m.size, s);
+}

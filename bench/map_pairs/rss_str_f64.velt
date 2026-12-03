@@ -1,0 +1,12 @@
+// Peak memory of a 1M-entry Map<string, f64> (a string key, a number value).
+function main(): void {
+  const m = new Map<string, number>();
+  for (let i = 0; i < 1000000; i++) {
+    m.set(`key-${i}`, i * 0.5);
+  }
+  let s = 0;
+  for (const [k, v] of m) {
+    s += v + k.length;
+  }
+  console.log(m.size, s);
+}

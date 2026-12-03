@@ -3,11 +3,14 @@
 // how the map is laid out:
 //
 // Layout (like CPython's dict / indexmap):
-// - Entries live in two dense parallel arrays (`entryKeys`, `entryValues`) in insertion order,
-//   so iteration is a linear scan and order matches JS. A deleted entry's value is dropped at
-//   once (set to null); its key stays as a tombstone until the next compaction. (One array of
-//   `{ key, value }` entries measured ~20% slower on k-nucleotide: probing reads only keys, and
-//   they pack densest on their own. Values stay `V | null` so a delete drops the value at once.)
+// - Entries live in one dense array (`pairs`) of `{ key, value }` pairs (`MapPair`, pair.velt) in
+//   insertion order, so iteration is a linear scan and order matches JS. A deleted entry's value
+//   is dropped at once (set to null); its key stays as a tombstone until the next compaction.
+//   One array of `{ key, value }` pairs (#4337): a hit reads and writes one entry, and the probe
+//   loop keeps one array's pointer and length live instead of two. Values stay `V | null` so a
+//   delete drops the value at once; one field of a pair is replaced as
+//   `pairs[e] = { ...pairs[e], value: v }` with `v` a local or a literal, which the compiler
+//   stores as that field alone.
 // - A null value marks a deleted entry only where `V` excludes null. When `V` includes null
 //   (`Map<string, number | null>`, a `Record<string, T | null>`), `V | null` is `V` and a live
 //   entry may hold null too: such an entry is live when the map has no tombstones (`dead == 0`,

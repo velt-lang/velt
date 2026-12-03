@@ -15,7 +15,7 @@ import { FIB, POS_MASK } from "velt/lang/map/layout";
  * since it was set is found too.
  */
 export function mapLiveBits<K, V>(m: Map<K, V>): u64[] {
-  const words = (m.entryKeys.length + 63) / 64;
+  const words = (m.pairs.length + 63) / 64;
   const bits: u64[] = arrayWithCapacity(words);
   for (let i: usize = 0; i < words; i++) {
     bits.push(0);
@@ -38,8 +38,8 @@ export function mapLiveBits<K, V>(m: Map<K, V>): u64[] {
 export function mapLivePositionsBits<K, V>(m: Map<K, V>): usize[] {
   const live = mapLiveBits(m);
   const out: usize[] = arrayWithCapacity(m._size);
-  for (let e: usize = 0; e < m.entryKeys.length; e++) {
-    if (m.entryValues[e] != null || bitAt(live, e)) {
+  for (let e: usize = 0; e < m.pairs.length; e++) {
+    if (m.pairs[e].value != null || bitAt(live, e)) {
       out.push(e);
     }
   }
@@ -49,9 +49,9 @@ export function mapLivePositionsBits<K, V>(m: Map<K, V>): usize[] {
 export function mapLiveKeys<K, V>(m: Map<K, V>): K[] {
   const live = mapLiveBits(m);
   const out: K[] = arrayWithCapacity(m._size);
-  for (let e: usize = 0; e < m.entryKeys.length; e++) {
-    if (m.entryValues[e] != null || bitAt(live, e)) {
-      out.push(share(m.entryKeys[e]));
+  for (let e: usize = 0; e < m.pairs.length; e++) {
+    if (m.pairs[e].value != null || bitAt(live, e)) {
+      out.push(share(m.pairs[e].key));
     }
   }
   return out;
@@ -60,9 +60,9 @@ export function mapLiveKeys<K, V>(m: Map<K, V>): K[] {
 export function mapLiveValues<K, V>(m: Map<K, V>): V[] {
   const live = mapLiveBits(m);
   const out: V[] = arrayWithCapacity(m._size);
-  for (let e: usize = 0; e < m.entryValues.length; e++) {
-    if (m.entryValues[e] != null) {
-      pushShared(out, m.entryValues[e]);
+  for (let e: usize = 0; e < m.pairs.length; e++) {
+    if (m.pairs[e].value != null) {
+      pushShared(out, m.pairs[e].value);
     } else if (bitAt(live, e)) {
       out.push(nullAs<V>());
     }
@@ -73,11 +73,11 @@ export function mapLiveValues<K, V>(m: Map<K, V>): V[] {
 export function mapLiveEntries<K, V>(m: Map<K, V>): [K, V][] {
   const live = mapLiveBits(m);
   const out: [K, V][] = arrayWithCapacity(m._size);
-  for (let e: usize = 0; e < m.entryKeys.length; e++) {
-    if (m.entryValues[e] != null) {
-      pushEntry(out, m.entryKeys[e], m.entryValues[e]);
+  for (let e: usize = 0; e < m.pairs.length; e++) {
+    if (m.pairs[e].value != null) {
+      pushEntry(out, m.pairs[e].key, m.pairs[e].value);
     } else if (bitAt(live, e)) {
-      pushNullEntry(out, m.entryKeys[e]);
+      pushNullEntry(out, m.pairs[e].key);
     }
   }
   return out;
@@ -85,13 +85,13 @@ export function mapLiveEntries<K, V>(m: Map<K, V>): [K, V][] {
 
 export function mapLiveDeepEquals<K, V>(m: Map<K, V>, other: Map<K, V>, deep: bool): bool {
   const live = mapLiveBits(m);
-  for (let e: usize = 0; e < m.entryKeys.length; e++) {
-    if (m.entryValues[e] != null || bitAt(live, e)) {
-      const o = other.lookup(m.entryKeys[e], hash(m.entryKeys[e]) * FIB);
+  for (let e: usize = 0; e < m.pairs.length; e++) {
+    if (m.pairs[e].value != null || bitAt(live, e)) {
+      const o = other.lookup(m.pairs[e].key, hash(m.pairs[e].key) * FIB);
       if (o < 0) {
         return mapDeepEqualsByContent(m, other, deep);
       }
-      if (!valuesEqual<V>(m.entryValues[e], other.entryValues[o as usize], deep)) {
+      if (!valuesEqual<V>(m.pairs[e].value, other.pairs[o as usize].value, deep)) {
         return false;
       }
     }
@@ -113,7 +113,7 @@ export function mapLiveNull<K, V>(m: Map<K, V>, e: usize): bool {
   }
   const mask = m.slots.length - 1;
   const want = e as u64 + 1;
-  const p = hash(m.entryKeys[e]) * FIB;
+  const p = hash(m.pairs[e].key) * FIB;
   let s = (p >> m.shift) as usize;
   let dist: usize = 0;
   while (true) {
@@ -138,17 +138,17 @@ export function mapLiveNull<K, V>(m: Map<K, V>, e: usize): bool {
  * entry of `other` whose key and value are deeply equal.
  */
 export function mapDeepEqualsByContent<K, V>(m: Map<K, V>, other: Map<K, V>, deep: bool): bool {
-  const used: bool[] = arrayWithCapacity(other.entryKeys.length);
-  for (let o: usize = 0; o < other.entryKeys.length; o++) {
+  const used: bool[] = arrayWithCapacity(other.pairs.length);
+  for (let o: usize = 0; o < other.pairs.length; o++) {
     used.push(false);
   }
   const misses: usize[] = [];
-  for (let e: usize = 0; e < m.entryKeys.length; e++) {
+  for (let e: usize = 0; e < m.pairs.length; e++) {
     if (m[MAP_LIVE_AT](e)) {
-      const o = other.lookup(m.entryKeys[e], hash(m.entryKeys[e]) * FIB);
+      const o = other.lookup(m.pairs[e].key, hash(m.pairs[e].key) * FIB);
       if (o < 0) {
         misses.push(e);
-      } else if (valuesEqual<V>(m.entryValues[e], other.entryValues[o as usize], deep)) {
+      } else if (valuesEqual<V>(m.pairs[e].value, other.pairs[o as usize].value, deep)) {
         used[o as usize] = true;
       } else {
         return false;
@@ -157,12 +157,12 @@ export function mapDeepEqualsByContent<K, V>(m: Map<K, V>, other: Map<K, V>, dee
   }
   for (const e of misses) {
     let found = false;
-    for (let o: usize = 0; o < other.entryKeys.length && !found; o++) {
+    for (let o: usize = 0; o < other.pairs.length && !found; o++) {
       if (
         !used[o] &&
         other[MAP_LIVE_AT](o) &&
-        entriesEqual(m.entryKeys[e], other.entryKeys[o], deep) &&
-        valuesEqual<V>(m.entryValues[e], other.entryValues[o], deep)
+        entriesEqual(m.pairs[e].key, other.pairs[o].key, deep) &&
+        valuesEqual<V>(m.pairs[e].value, other.pairs[o].value, deep)
       ) {
         used[o] = true;
         found = true;
@@ -183,14 +183,14 @@ export function mapKeys<K, V>(m: Map<K, V>): K[] {
   const out: K[] = arrayWithCapacity(m._size);
   if (m.dead == 0) {
     // No deleted entry: every key is live, and no value needs reading.
-    for (let e: usize = 0; e < m.entryKeys.length; e++) {
-      out.push(share(m.entryKeys[e]));
+    for (let e: usize = 0; e < m.pairs.length; e++) {
+      out.push(share(m.pairs[e].key));
     }
     return out;
   }
-  for (let e: usize = 0; e < m.entryKeys.length; e++) {
-    if (holdsNull(nullAs<V>()) || m.entryValues[e] != null) {
-      out.push(share(m.entryKeys[e]));
+  for (let e: usize = 0; e < m.pairs.length; e++) {
+    if (holdsNull(nullAs<V>()) || m.pairs[e].value != null) {
+      out.push(share(m.pairs[e].key));
     }
   }
   return out;
@@ -205,16 +205,16 @@ export function mapKeyNames<K, V>(m: Map<K, V>): string[] {
   const out: string[] = arrayWithCapacity(m._size);
   if (holdsNull(nullAs<V>()) && m.dead > 0) {
     const live = mapLiveBits(m);
-    for (let e: usize = 0; e < m.entryKeys.length; e++) {
-      if (m.entryValues[e] != null || bitAt(live, e)) {
-        out.push(`${m.entryKeys[e]}`);
+    for (let e: usize = 0; e < m.pairs.length; e++) {
+      if (m.pairs[e].value != null || bitAt(live, e)) {
+        out.push(`${m.pairs[e].key}`);
       }
     }
     return out;
   }
-  for (let e: usize = 0; e < m.entryKeys.length; e++) {
-    if (holdsNull(nullAs<V>()) || m.entryValues[e] != null) {
-      out.push(`${m.entryKeys[e]}`);
+  for (let e: usize = 0; e < m.pairs.length; e++) {
+    if (holdsNull(nullAs<V>()) || m.pairs[e].value != null) {
+      out.push(`${m.pairs[e].key}`);
     }
   }
   return out;
@@ -226,11 +226,11 @@ export function mapValues<K, V>(m: Map<K, V>): V[] {
     return mapLiveValues(m);
   }
   const out: V[] = arrayWithCapacity(m._size);
-  for (let e: usize = 0; e < m.entryValues.length; e++) {
-    if (holdsNull(nullAs<V>()) && m.entryValues[e] == null) {
+  for (let e: usize = 0; e < m.pairs.length; e++) {
+    if (holdsNull(nullAs<V>()) && m.pairs[e].value == null) {
       out.push(nullAs<V>());
     } else {
-      pushShared(out, m.entryValues[e]);
+      pushShared(out, m.pairs[e].value);
     }
   }
   return out;
@@ -242,11 +242,11 @@ export function mapEntries<K, V>(m: Map<K, V>): [K, V][] {
     return mapLiveEntries(m);
   }
   const out: [K, V][] = arrayWithCapacity(m._size);
-  for (let e: usize = 0; e < m.entryKeys.length; e++) {
-    if (holdsNull(nullAs<V>()) && m.entryValues[e] == null) {
-      pushNullEntry(out, m.entryKeys[e]);
+  for (let e: usize = 0; e < m.pairs.length; e++) {
+    if (holdsNull(nullAs<V>()) && m.pairs[e].value == null) {
+      pushNullEntry(out, m.pairs[e].key);
     } else {
-      pushEntry(out, m.entryKeys[e], m.entryValues[e]);
+      pushEntry(out, m.pairs[e].key, m.pairs[e].value);
     }
   }
   return out;
@@ -258,8 +258,8 @@ export function mapLivePositions<K, V>(m: Map<K, V>): usize[] {
     return mapLivePositionsBits(m);
   }
   const out: usize[] = arrayWithCapacity(m._size);
-  for (let e: usize = 0; e < m.entryKeys.length; e++) {
-    if (holdsNull(nullAs<V>()) || m.entryValues[e] != null) {
+  for (let e: usize = 0; e < m.pairs.length; e++) {
+    if (holdsNull(nullAs<V>()) || m.pairs[e].value != null) {
       out.push(e);
     }
   }
@@ -274,14 +274,14 @@ export function mapDeepEquals<K, V>(m: Map<K, V>, other: Map<K, V>, deep: bool):
   if (holdsNull(nullAs<V>()) && m.dead > 0) {
     return mapLiveDeepEquals(m, other, deep);
   }
-  for (let e: usize = 0; e < m.entryKeys.length; e++) {
-    if (holdsNull(nullAs<V>()) || m.entryValues[e] != null) {
-      const p = hash(m.entryKeys[e]) * FIB;
-      const o = other.lookup(m.entryKeys[e], p);
+  for (let e: usize = 0; e < m.pairs.length; e++) {
+    if (holdsNull(nullAs<V>()) || m.pairs[e].value != null) {
+      const p = hash(m.pairs[e].key) * FIB;
+      const o = other.lookup(m.pairs[e].key, p);
       if (o < 0) {
         return mapDeepEqualsByContent(m, other, deep);
       }
-      if (!valuesEqual<V>(m.entryValues[e], other.entryValues[o as usize], deep)) {
+      if (!valuesEqual<V>(m.pairs[e].value, other.pairs[o as usize].value, deep)) {
         return false;
       }
     }

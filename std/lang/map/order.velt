@@ -7,7 +7,7 @@ import { MAX_ENTRIES } from "velt/lang/map/layout";
 /** The sequence number the next appended entry gets. */
 export function mapNextSeq<K, V>(m: Map<K, V>): usize {
   const n = m.seqOff.length;
-  return m.entryKeys.length + (n == 0 ? 0 : m.seqOff[n - 1]);
+  return m.pairs.length + (n == 0 ? 0 : m.seqOff[n - 1]);
 }
 
 /**

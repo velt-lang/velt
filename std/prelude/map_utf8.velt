@@ -24,7 +24,7 @@ extend<V> Map<string, V> {
     if (e < 0) {
       return undefined;
     }
-    return sharedValue(this.entryValues[e as usize]);
+    return sharedValue(this.pairs[e as usize].value);
   }
 
   /** `has` of the key whose UTF-8 bytes are `key`. */
@@ -40,7 +40,8 @@ extend<V> Map<string, V> {
     if (utf8Valid(key)) {
       const e = lookupUtf8(this, key, utf8KeyHash(key) * FIB);
       if (e >= 0) {
-        this.entryValues[e as usize] = value;
+        const i = e as usize;
+        this.pairs[i] = { ...this.pairs[i], value: value };
         return;
       }
     }
@@ -64,7 +65,7 @@ function lookupUtf8<V>(m: Map<string, V>, key: u8[], p: u64): i64 {
     }
     if (((w ^ p) >> 32) == 0) {
       const e = ((w & POS_MASK) - 1) as usize;
-      if (utf8KeyEquals(m.entryKeys[e], key)) {
+      if (utf8KeyEquals(m.pairs[e].key, key)) {
         return e as i64;
       }
     }

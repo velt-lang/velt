@@ -1,0 +1,6 @@
+// velt/lang/map (internal): one entry of the prelude's `Map`: its key, and its value or null for a deleted entry (layout.velt).
+
+export struct MapPair<K, V> {
+  key: K;
+  value: V | null;
+}
