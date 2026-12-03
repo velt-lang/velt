@@ -262,9 +262,11 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// `(v) => v` for a promise of `t`: the fulfilled callback of a `catch` whose handler gives
-    /// another type, which runs as `then` with both callbacks (#4374).
-    fn passing_callback(&mut self, t: TyId, span: Span) -> hir::Expr {
+    /// `(v) => v` for a promise of `t`, giving `v` (the join of `t` and the handler's type): the
+    /// fulfilled callback of a `catch` whose handler gives another type, which runs as `then`
+    /// with both callbacks (#4374). Typed as giving the join, it converts the value itself, as
+    /// `then((x): T | U => x, handler)` does, rather than through an adapter.
+    fn passing_callback(&mut self, t: TyId, v: TyId, span: Span) -> hir::Expr {
         let name = ast::Ident {
             name: "#fulfilled".into(),
             span,
@@ -292,7 +294,7 @@ impl FnCx<'_, '_> {
         let never = self.cx.ty.never;
         let exp = self.cx.ty.intern(TyKind::FnPtr {
             params: vec![t],
-            ret: t,
+            ret: v,
             throws: never,
             rest: false,
         });
@@ -386,13 +388,15 @@ impl FnCx<'_, '_> {
                     t
                 }
                 // `() => null` where the value isn't nullable: a `T | null`, which joins with the
-                // value (TypeScript's `Promise<T | null>`).
+                // value (TypeScript's `Promise<T | null>`); `null` alone for a `Promise<void>`,
+                // which gives `null | undefined` (`Promise<void | null>`).
                 ("catch", Some(arrow))
-                    if nothing_body(arrow) == Some(true)
-                        && !self.cx.ty.is_bottom(t)
-                        && t != self.cx.ty.unit =>
+                    if nothing_body(arrow) == Some(true) && !self.cx.ty.is_bottom(t) =>
                 {
-                    self.cx.ty.option(t)
+                    match t == self.cx.ty.unit {
+                        true => self.cx.ty.null_alone(),
+                        false => self.cx.ty.option(t),
+                    }
                 }
                 _ => error,
             };
@@ -610,9 +614,12 @@ impl FnCx<'_, '_> {
                     }
                     ("promiseCatchOtherAsync", vec![t, e, v, g], recv.ty, t, g)
                 } else if join {
-                    let pass = self.passing_callback(t, span);
+                    // The join `then_else_types` makes, so the identity callback gives it.
+                    let (wt, wu) = (self.cx.widened(t), self.cx.widened(*u));
+                    let joined = self.cx.union_of(&[wt, wu], false, span);
+                    let pass = self.passing_callback(t, joined, span);
                     callbacks.insert(0, (pass, false));
-                    let parts = ((t, None), (*u, *xg));
+                    let parts = ((joined, None), (*u, *xg));
                     let Some((v, f)) =
                         self.then_else_types(&mut callbacks, parts.0, parts.1, false, span)
                     else {

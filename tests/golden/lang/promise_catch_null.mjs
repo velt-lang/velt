@@ -1,4 +1,8 @@
 // The Node twin of tests/golden/lang/promise_catch_null.velt; its .out is what Node 22 prints.
+async function work(fail) {
+  if (fail) throw new Error("w");
+}
+
 async function main() {
   const bad = Promise.reject(new Error("bad"));
   const d = await bad.catch(() => null);
@@ -15,6 +19,7 @@ async function main() {
   console.log(b == null ? "none" : b.length);
   const ns = Promise.reject(new Error("ns"));
   console.log(await ns.catch(() => null));
+  console.log(await work(true).catch(() => null), await work(false).catch(() => null));
 }
 
 main();

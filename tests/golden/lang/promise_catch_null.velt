@@ -1,6 +1,11 @@
 // `catch(() => null)` on a promise whose value isn't nullable gives a `T | null`, as TypeScript's
-// `Promise<T | null>` (#4374): numbers, arrays and unions, rejected or not. It used to fail with
-// "cannot infer the type of `null`". The Node twin is promise_catch_null.mjs.
+// `Promise<T | null>` (#4374): numbers, arrays and unions, rejected or not; on a `Promise<void>`,
+// a `null | undefined`. It used to fail with "cannot infer the type of `null`". The Node twin is
+// promise_catch_null.mjs.
+async function work(fail: boolean): Promise<void> {
+  if (fail) throw new Error("w");
+}
+
 async function main() {
   const bad: Promise<number> = Promise.reject(new Error("bad"));
   const d = await bad.catch(() => null);
@@ -17,6 +22,7 @@ async function main() {
   console.log(b == null ? "none" : b.length);
   const ns: Promise<number | string> = Promise.reject(new Error("ns"));
   console.log(await ns.catch(() => null));
+  console.log(await work(true).catch(() => null), await work(false).catch(() => null));
 }
 
 main();
