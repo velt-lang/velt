@@ -142,6 +142,7 @@ table! {
     lang_hooks_process_env => "lang/hooks/process_env",
     lang_hooks_process_statics => "lang/hooks/process_statics",
     lang_hooks_program_thread => "lang/hooks/program_thread",
+    lang_hooks_stdout => "lang/hooks/stdout",
     lang_hooks_cpu => "lang/hooks/cpu",
     lang_hooks_frozen => "lang/hooks/frozen",
     lang_hooks_proxy => "lang/hooks/proxy",
