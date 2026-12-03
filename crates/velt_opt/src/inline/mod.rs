@@ -576,6 +576,13 @@ fn inline_into(
         }
         let resume = splice::resume_extern(&program.externs);
         splice::inline_call(&program.aggs, &mut program.funcs[fi], here, &body, resume);
+        // The callee's call-site hints come with its calls (`hints.rs`).
+        let hints = &mut program.funcs[fi].inline_calls;
+        for g in &body.inline_calls {
+            if !hints.contains(g) {
+                hints.push(*g);
+            }
+        }
         let grown = program.funcs[fi].blocks.len();
         in_loop.resize(grown, in_loop[here]);
         scan.resize(grown, in_loop[here]);

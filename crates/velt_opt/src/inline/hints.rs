@@ -5,7 +5,9 @@
 //! it, and one call site of an internal function is inlined (here up to `ONCE_COST`, by LLVM
 //! almost whatever its size). A hint stands for that one site, so it is kept only where the
 //! callee is what one site was:
-//! - every direct call of it is in one function, which hints it;
+//! - every direct call of it is in a function that hints it: the one lowering hinted, or a
+//!   function that one was inlined into, which takes the inlined body's hints with its calls
+//!   (`inline_into`): the calls are still the join's, only in another function;
 //! - nothing takes its address (a vtable entry, a function value) and it is internal, so the
 //!   calls here are all of its uses;
 //! - it may be inlined (not `@noInline`) and is within `ONCE_COST`, the size a single call site
@@ -53,8 +55,12 @@ pub(crate) fn check(program: &mut Program) {
         let Some(f) = program.funcs.get(g) else {
             return false;
         };
+        // Every function calling it hints it (one, or the ones the hinting function was
+        // inlined into, which took its hints with its calls), and none is the callee itself.
+        let hints = |c: usize| c != g && program.funcs[c].inline_calls.contains(&callee);
         g != caller
-            && callers[g] == [caller]
+            && callers[g].contains(&caller)
+            && callers[g].iter().all(|&c| hints(c))
             && !taken[g]
             && f.linkage == Linkage::Internal
             && f.inline != Inline::Never
@@ -163,6 +169,30 @@ mod tests {
         let parent = pb.add(caller("parent", child, true));
         let mut p = pb.finish();
         assert!(hints_after_check(&mut p)[parent.0 as usize].is_empty());
+    }
+
+    /// The hinting poll inlined into its own caller (#4381): both call the child and both hint
+    /// it, so both keep the hint; a third caller that doesn't hint it still drops it for all.
+    #[test]
+    fn callers_that_all_hint_the_callee_keep_the_hint() {
+        let mut pb = ProgramBuilder::new();
+        let child = pb.add(adder("child", 500));
+        let parent = pb.add(caller("parent", child, true));
+        let outer = pb.add(caller("outer", child, true));
+        let mut p = pb.finish();
+        let hints = hints_after_check(&mut p);
+        assert_eq!(hints[parent.0 as usize], [child]);
+        assert_eq!(hints[outer.0 as usize], [child]);
+
+        let mut pb = ProgramBuilder::new();
+        let child = pb.add(adder("child", 500));
+        let parent = pb.add(caller("parent", child, true));
+        let outer = pb.add(caller("outer", child, true));
+        pb.add(caller("other", child, false));
+        let mut p = pb.finish();
+        let hints = hints_after_check(&mut p);
+        assert!(hints[parent.0 as usize].is_empty());
+        assert!(hints[outer.0 as usize].is_empty());
     }
 
     /// A function hinting itself (a recursive poll) loses the hint.
