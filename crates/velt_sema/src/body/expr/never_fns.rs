@@ -1,0 +1,96 @@
+//! Functions whose result never arrives (`never`, or an `async` one's `Promise<never>`: `async
+//! function stop(s: string): Promise<never> { …; process.exit(5); }`) joined with other
+//! functions, as TypeScript joins them: such a function converts to the same function giving
+//! any result, so the join is the other function's type (#4357). Used by `return` joins
+//! (`returns::converts`), array literals (`array_elems`) and type parameters fixed by several
+//! arguments; `?:` joins by converting one arm to the other (`ternary::unify_branches`).
+
+use crate::body::FnCx;
+use crate::hir::{self, TyId, TyKind};
+
+impl FnCx<'_, '_> {
+    /// Is `t` a function type whose result never arrives: `never`, or a promise that never
+    /// gives a value (`Promise<never>`)?
+    pub(in crate::body) fn never_result_fn(&self, t: TyId) -> bool {
+        let TyKind::FnPtr { ret, .. } = self.cx.ty.kind(t) else {
+            return false;
+        };
+        let ret = *ret;
+        self.cx.ty.is_bottom(ret)
+            || matches!(self.cx.ty.kind(ret), &TyKind::Promise(v, _) if self.cx.ty.is_bottom(v))
+    }
+
+    /// Is `t` function type `to` but for a result that never arrives, where `to` gives one
+    /// (`never`, or a `Promise<never>` where `to` gives another promise its errors fit)? Such a
+    /// function converts as `coerce` converts it in a `?:` (`if (c) return grow; return stop;`
+    /// is a function giving `grow`'s promise, not a union of the two).
+    pub(in crate::body) fn never_fn_converts(&mut self, t: TyId, to: TyId) -> bool {
+        let (
+            TyKind::FnPtr {
+                params: tp,
+                ret: tr,
+                throws: tt,
+                rest: tx,
+            },
+            TyKind::FnPtr {
+                params: op,
+                ret: or,
+                throws: ot,
+                rest: ox,
+            },
+        ) = (self.cx.ty.kind(t), self.cx.ty.kind(to))
+        else {
+            return false;
+        };
+        if tp != op || tx != ox || !(tt == ot || *tt == self.cx.ty.never) {
+            return false;
+        }
+        let (tr, or) = (*tr, *or);
+        if self.cx.ty.is_bottom(tr) {
+            return true;
+        }
+        match (self.cx.ty.kind(tr), self.cx.ty.kind(or)) {
+            (&TyKind::Promise(v, e), &TyKind::Promise(_, f)) => {
+                self.cx.ty.is_bottom(v)
+                    && (e == f || self.cx.error_outside(Some(f), Some(e)).is_none())
+            }
+            _ => false,
+        }
+    }
+
+    /// A slot an earlier argument fixed to a function whose result never arrives (`stop`) takes
+    /// the type of a later argument that function converts to: `either(ok, stop, async (s:
+    /// string) => { … })` is a `(s: string) => Promise<void>`. The arguments are converted to
+    /// the slot's final type (`check_call`).
+    pub(super) fn never_fn_slot(&mut self, pat: TyId, actual: TyId, slots: &mut [Option<TyId>]) {
+        let TyKind::Param(k) = *self.cx.ty.kind(pat) else {
+            return;
+        };
+        let Some(Some(fixed)) = slots.get(k as usize).copied() else {
+            return;
+        };
+        if fixed != actual && self.never_fn_converts(fixed, actual) {
+            slots[k as usize] = Some(actual);
+        }
+    }
+
+    /// The note for a variable that would hold the `void` result of an awaited call through a
+    /// function value (`const r = await f("x")`, `f` the join of a never-ending function and
+    /// one giving nothing): what to write instead (`stmt.rs`'s "cannot have type `void`").
+    pub(crate) fn void_await_note(&self, h: &hir::Expr) -> Option<String> {
+        let hir::ExprKind::Await(inner) = &h.kind else {
+            return None;
+        };
+        let hir::ExprKind::Call {
+            callee: hir::Callee::Indirect(_),
+            ..
+        } = &inner.kind
+        else {
+            return None;
+        };
+        Some(
+            "the awaited call gives no value: drop the variable (`await f(…);`), or make every function the call may reach give a value"
+                .to_string(),
+        )
+    }
+}
