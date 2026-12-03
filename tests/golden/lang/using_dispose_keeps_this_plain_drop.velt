@@ -1,0 +1,96 @@
+// check: no leaks
+// The last plain drop of an object never `using`'d, whose class's hook keeps `this` on some paths:
+// the drop runs the hook once (velt's drop-time hook, which Node does not have: no `.mjs` twin),
+// with a reference of its own, so the object the hook keeps lives on and its own last drop frees
+// it without the hook; then `using`s of the same class, as in JavaScript (velt_vir
+// glue/dispose_keeps.rs `kept_obj_drop_body`, #4085 item 3).
+class K {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {
+    console.log(`K dispose ${this.id}`);
+    if (this.id == 2) {
+      ks.push(this);
+    }
+  }
+}
+
+let ks: K[] = [];
+
+// A hook that borrows `this` to call a method of it that keeps nothing: the drop gives the hook
+// no reference of its own, so the object is freed (it once leaked: the drop counted a reference
+// the hook never let go); also as another object's field.
+class Q {
+  id: number;
+  closed: number = 0;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {
+    this.close();
+  }
+  close() {
+    this.closed++;
+    qs.push(this.id);
+    console.log(`Q close ${this.id}`);
+  }
+}
+
+let qs: number[] = [];
+
+class QHolder {
+  q: Q;
+  constructor(id: number) {
+    this.q = new Q(id);
+  }
+}
+
+function plainQ(id: number): void {
+  const q = new Q(id);
+  console.log(`plainQ ${q.id}`);
+  const h = new QHolder(id + 10);
+  console.log(`holder ${h.q.id}`);
+}
+
+function plain(id: number): void {
+  const k = new K(id);
+  console.log(`plain ${k.id}`);
+}
+
+function inArray(): void {
+  const all = [new K(1), new K(2), new K(2), new K(4)];
+  console.log(`array ${all.length}`);
+}
+
+function main() {
+  plain(1);
+  plain(2);
+  console.log(`ks ${ks.length} ${ks[0].id}`);
+  ks = [];
+  console.log("cleared");
+  inArray();
+  console.log(`ks ${ks.length}`);
+  ks = [];
+  {
+    using k = new K(3);
+  }
+  {
+    using k = new K(2);
+  }
+  console.log(`ks ${ks.length}`);
+  ks = [];
+  plainQ(2);
+  plainQ(3);
+  console.log(`qs ${qs.length} ${qs[0]} ${qs[3]}`);
+  qs = [];
+  for (let i = 0; i < 2; i++) {
+    using q = new Q(i + 20);
+  }
+  console.log(`qs ${qs.length}`);
+  qs = [];
+  console.log("end");
+}
+
+main();

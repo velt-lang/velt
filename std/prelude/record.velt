@@ -34,7 +34,7 @@ import {
   recordViewSet,
   recordViewSync,
 } from "velt/lang/intrinsics";
-import { mapKeyNames } from "velt/lang/map/live";
+import { mapEntries, mapKeyNames, mapKeys, mapValues } from "velt/lang/map/live";
 import { mapCopyFrom } from "velt/lang/map/table";
 import {
   RECORD_AT,
@@ -172,7 +172,7 @@ export class Record<K, V> {
     if (!this.unordered) {
       return [];
     }
-    const keys = this.entries.keys();
+    const keys = mapKeys(this.entries);
     const rank: i64[] = [];
     let sorted = true;
     let last: i64 = -1;
@@ -255,11 +255,14 @@ export class Record<K, V> {
   [RECORD_EXTEND](other: Record<K, V>) {
     recordViewSync(this);
     recordViewSync(other);
-    if (mapCopyFrom(this.entries, other.entries)) {
+    // Copied into the entries at once: a view's mirror, whose new keys go to its source after.
+    const copied = mapCopyFrom(this.entries, other.entries);
+    if (copied) {
       // Into a record that never held a key: the same entries in the same order, so the same
       // keys are array indices.
       this.unordered = this.unordered || other.unordered;
     } else {
+      // One by one: through a view, each to its source already (the mirror is not written).
       for (const [k, v] of other[RECORD_ENTRIES]()) {
         this[RECORD_SET](k, v);
       }
@@ -271,7 +274,9 @@ export class Record<K, V> {
         this[RECORD_PUT_SYM](s, v);
       }
     }
-    recordViewFlush(this, other);
+    if (copied) {
+      recordViewFlush(this, other);
+    }
   }
 
   /** `{ ...other }` of a record that may be `null` or `undefined`: nothing when it is. */
@@ -333,7 +338,7 @@ export class Record<K, V> {
     if (at.length == 0) {
       return mapKeyNames(this.entries);
     }
-    const keys = this.entries.keys();
+    const keys = mapKeys(this.entries);
     const out: string[] = [];
     for (const i of at) {
       out.push(`${keys[i]}`);
@@ -344,7 +349,7 @@ export class Record<K, V> {
   /** `Object.values(r)` (the compiler calls it). */
   [RECORD_VALUES](): V[] {
     recordViewSync(this);
-    const values = this.entries.values();
+    const values = mapValues(this.entries);
     if (!this.unordered) {
       return values;
     }
@@ -362,7 +367,7 @@ export class Record<K, V> {
   /** `Object.entries(r)` (the compiler calls it). */
   [RECORD_ENTRIES](): [K, V][] {
     recordViewSync(this);
-    const entries = this.entries.entries();
+    const entries = mapEntries(this.entries);
     if (!this.unordered) {
       return entries;
     }

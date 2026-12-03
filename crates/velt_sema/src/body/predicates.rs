@@ -447,6 +447,8 @@ impl crate::ctx::Ctx<'_> {
             | TyKind::Literal(_)
             | TyKind::Symbol
             | TyKind::Never => true,
+            // `bigint`, velt/math's `BigInt` (#1088), is a primitive in JavaScript.
+            _ if self.is_bigint_ty(t) => true,
             // A brand is its base (a primitive, or a record viewed with named members).
             _ => self.brand_base(t).is_some_and(|b| self.primitive_only(b)),
         }

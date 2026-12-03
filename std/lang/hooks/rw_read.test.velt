@@ -1,0 +1,384 @@
+// velt/lang/hooks (tests): `RwLock`'s reads and writes in Velt (rw_read.velt, rw_write.velt), the
+// reader slots (rw_reader.velt) and read mode (read_mode.velt), run by `velt test std/`: the words
+// and slots each read and write leave, nested reads, a writer revoking the bias while readers
+// hold it, threads that contend, and read mode's counts.
+import { describe, expect, it } from "velt/test";
+import { Ptr, export as cExport } from "velt/ffi";
+import { addressAtomicLoad, addressAtomicStore, exportedAddress } from "velt/lang/intrinsics";
+import { nameBiased, rwRead, rwReadUnlock, MUTEX, W_STATE, WORDS } from "velt/lang/hooks/rw_read";
+import { ONE_READER, WRITER } from "velt/lang/hooks/rw_lock";
+import { rwWrite, rwWriteUnlock } from "velt/lang/hooks/rw_write";
+import * as h from "velt/lang/hooks/rw_reader";
+import * as rm from "velt/lang/hooks/read_mode";
+import * as mr from "velt/lang/hooks/mem_raw";
+import { workerCount } from "velt/task";
+
+/**
+ * A new `RwLock`'s words (zero: unlocked, biased), then two counts a writer keeps equal. From the
+ * C library, as the tests' other words: they live to the end of the run, outside the block counts.
+ */
+function lock(): usize {
+  return mr.lastingZeroed(WORDS * 8 + 16);
+}
+
+function ld(p: usize): u64 {
+  // SAFETY: a word of the test's, changed only atomically.
+  return unsafe { addressAtomicLoad<u64>(p, "acquire") };
+}
+
+function st(p: usize, v: u64): void {
+  // SAFETY: as `ld`.
+  unsafe {
+    addressAtomicStore<u64>(p, v, "release");
+  }
+}
+
+describe("a read", () => {
+  it("names a biased lock in its slot and nothing else", () => {
+    const p = lock();
+    const how = rwRead(p, 0);
+    expect(how & 7).toBe(0);
+    expect(h.depth(how & ~(7 as usize))).toBe(1);
+    expect(h.named(p)).toBe(true);
+    expect(ld(p)).toBe(0);
+    rwReadUnlock(p, how);
+    expect(h.named(p)).toBe(false);
+    expect(h.depth(h.reader())).toBe(0);
+  });
+
+  it("takes the lock shared once a write revoked the bias", () => {
+    const p = lock();
+    const w = rwWrite(p, 0);
+    expect(ld(p + W_STATE)).toBe(MUTEX);
+    rwWriteUnlock(p, w);
+    const how = rwRead(p, 0);
+    expect(how & 7).toBe(1);
+    expect(ld(p)).toBe(16);
+    expect(h.named(p)).toBe(false);
+    rwReadUnlock(p, how);
+    expect(ld(p)).toBe(0);
+  });
+
+  it("nested in a read of the same lock takes nothing, of another lock its own slot", () => {
+    const p = lock();
+    const q = lock();
+    const outer = rwRead(p, 0);
+    const same = rwRead(p, outer & ~(7 as usize));
+    expect(same & 7).toBe(2);
+    const other = rwRead(q, 0);
+    expect(other & 7).toBe(0);
+    expect(h.named(q)).toBe(true);
+    expect(h.depth(h.reader())).toBe(3);
+    rwReadUnlock(q, other);
+    expect(h.named(q)).toBe(false);
+    rwReadUnlock(p, same);
+    rwReadUnlock(p, outer);
+    expect(h.named(p)).toBe(false);
+    expect(h.depth(h.reader())).toBe(0);
+  });
+
+  it("that a writer revoked after its first look clears its slot and does not go ahead", () => {
+    const p = lock();
+    const s = h.slot(h.reader(), 0);
+    // The first look saw `state` 0, then a writer revoked: the second look sees it.
+    st(p + W_STATE, MUTEX);
+    expect(nameBiased(s, p)).toBe(false);
+    expect(h.named(p)).toBe(false);
+    st(p + W_STATE, 0);
+    expect(nameBiased(s, p)).toBe(true);
+    expect(h.named(p)).toBe(true);
+    h.nameRel(s, 0);
+  });
+
+  it("nested in a read of another lock goes past a writer waiting for the readers", () => {
+    // Revoked, held shared by another task, and a writer waiting for that reader.
+    const p = lock();
+    st(p + W_STATE, MUTEX);
+    st(p, WRITER | ONE_READER);
+    const q = lock();
+    const outer = rwRead(q, 0);
+    const inner = rwRead(p, outer & ~(7 as usize));
+    expect(inner & 7).toBe(1);
+    expect(ld(p)).toBe(WRITER | (2 * ONE_READER));
+    rwReadUnlock(p, inner);
+    expect(ld(p)).toBe(WRITER | ONE_READER);
+    rwReadUnlock(q, outer);
+    expect(h.depth(h.reader())).toBe(0);
+  });
+
+  it("biases a revoked lock again after its revocation, on a read that looks", () => {
+    const p = lock();
+    rwWriteUnlock(p, rwWrite(p, 0));
+    expect(ld(p + W_STATE)).toBe(MUTEX);
+    // Past `until` (at most `MAX_INHIBIT`, 10 ms).
+    const start = performance.now();
+    while (performance.now() - start < 30) {}
+    // Every 1024th read holding the lock looks at the bias.
+    const r = h.reader();
+    mr.st32(r + h.R_TOOK, 0);
+    let first: i64 = -1;
+    for (let i: i64 = 0; i < 1100; i++) {
+      const how = rwRead(p, 0);
+      if ((how & 7) === 0 && first < 0) {
+        first = i;
+      }
+      rwReadUnlock(p, how);
+    }
+    expect(ld(p + W_STATE)).toBe(0);
+    expect(first).toBe(1024);
+  });
+});
+
+/** `rounds` writes, each holding the lock for `pauses` steps: the torn pairs it saw. */
+async function writer(p: usize, rounds: i64, pauses: i64): Promise<i64> {
+  const a = p + WORDS * 8;
+  let torn: i64 = 0;
+  for (let i: i64 = 0; i < rounds; i++) {
+    const w = rwWrite(p, 0);
+    const n = ld(a);
+    if (n !== ld(a + 8)) {
+      torn++;
+    }
+    st(a, n + 1);
+    let x: i64 = 0;
+    for (let k: i64 = 0; k < pauses; k++) {
+      x = (x * 31 + k) & 0xffff;
+    }
+    st(a + 8, n + 1 + ((x === -1 ? 1 : 0) as u64));
+    rwWriteUnlock(p, w);
+  }
+  return torn;
+}
+
+/** `rounds` reads (a nested one every 7th), each holding the lock for `pauses` steps. */
+async function reader(p: usize, rounds: i64, pauses: i64): Promise<i64> {
+  const a = p + WORDS * 8;
+  let torn: i64 = 0;
+  for (let i: i64 = 0; i < rounds; i++) {
+    const how = rwRead(p, 0);
+    if (i % 7 === 0) {
+      rwReadUnlock(p, rwRead(p, how & ~(7 as usize)));
+    }
+    const n = ld(a);
+    let x: i64 = 0;
+    for (let k: i64 = 0; k < pauses; k++) {
+      x = (x * 31 + k) & 0xffff;
+    }
+    if (n !== ld(a + 8) || x === -1) {
+      torn++;
+    }
+    rwReadUnlock(p, how);
+  }
+  return torn;
+}
+
+/** Holds a read of `p` (`held` 1 once it does) until `done` is 1 (or 15 s). */
+async function holder(p: usize, held: usize, done: usize): Promise<i64> {
+  const how = rwRead(p, 0);
+  st(held, 1);
+  const start = performance.now();
+  while (ld(done) === 0 && performance.now() - start < 15000) {}
+  rwReadUnlock(p, how);
+  return 0;
+}
+
+/** 2 writers and 6 readers: the torn pairs they saw, the writes made, the lock word left. */
+async function contend(rounds: i64, pauses: i64): Promise<string> {
+  const p = lock();
+  const tasks: Promise<i64>[] = [];
+  for (let t: i64 = 0; t < 8; t++) {
+    tasks.push(spawn(t < 2 ? writer(p, rounds, pauses) : reader(p, rounds * 4, pauses)));
+  }
+  let torn: i64 = 0;
+  for (const n of await Promise.all(tasks)) {
+    torn += n;
+  }
+  return `${torn} ${ld(p + WORDS * 8)} ${ld(p)}`;
+}
+
+describe("threads that contend", () => {
+  it("read whole writes and write one at a time", async () => {
+    expect(await contend(5000, 0)).toBe("0 10000 0");
+  });
+
+  it("all get the lock while others hold it for long", async () => {
+    expect(await contend(100, 20000)).toBe("0 200 0");
+  });
+
+  it("let a writer revoke the bias once a biased reader is done", async () => {
+    // A task of its own holds the read (no task starts inside a `read`), the writer another.
+    if (workerCount() < 3) {
+      return;
+    }
+    const p = lock();
+    const held = word(0);
+    const done = word(0);
+    const r = spawn(holder(p, held, done));
+    const start = performance.now();
+    while (ld(held) === 0 && performance.now() - start < 5000) {}
+    const w = spawn(writer(p, 1, 0));
+    // Until the writer revokes (or 5 s): it then waits for the holder's slot.
+    while (ld(p + W_STATE) === 0 && performance.now() - start < 10000) {}
+    const until = performance.now();
+    while (performance.now() - until < 20) {}
+    expect(ld(p + WORDS * 8)).toBe(0);
+    st(done, 1);
+    expect(await r).toBe(0);
+    expect(await w).toBe(0);
+    expect(ld(p + WORDS * 8)).toBe(1);
+  });
+});
+
+/** Drop glue for the read-mode tests: the "object" is a counter, which it adds one to. */
+@cExport("std_test_rw_count_drop")
+function countDrop(slot: Ptr<u8> | null): void {
+  const c = mr.ld(mr.addr(slot));
+  mr.st(c, mr.ld(c) + 1);
+}
+
+/** `countDrop`'s C address, as lowering hands drop glue to read mode. */
+function dropGlue(): usize {
+  // SAFETY: an `@export` function's address, called only as drop glue on a slot.
+  return unsafe { exportedAddress(countDrop) };
+}
+
+/** `[drops, depth, wrong]`: what `nestedDrop` counts. */
+const NESTED = new Atomic<usize>(0);
+
+/**
+ * Drop glue that frees another object outside every read from inside itself (`freeAfterReads`),
+ * `depth` times in all, then checks its slot still names its own object: the scratch word of
+ * each depth is its own (read_mode.velt `dropWith`).
+ */
+@cExport("std_test_rw_nested_drop")
+function nestedDrop(slot: Ptr<u8> | null): void {
+  const at = mr.addr(slot);
+  const c = mr.ld(at);
+  const n = NESTED.load("relaxed");
+  mr.st(n, mr.ld(n) + 1);
+  if (mr.ld(n) < mr.ld(n + 8)) {
+    // SAFETY: as `dropGlue`.
+    rm.freeAfterReads(word(0), unsafe { exportedAddress(nestedDrop) });
+  }
+  if (mr.ld(at) !== c) {
+    mr.st(n + 16, mr.ld(n + 16) + 1);
+  }
+  // `c` is the test's word: `word` made it from the C library, and nothing else holds it.
+  mr.lastingRelease(c);
+}
+
+function word(v: u64): usize {
+  const p = mr.lastingZeroed(8);
+  st(p, v);
+  return p;
+}
+
+describe("read mode", () => {
+  it("follows read callbacks and counts what leaves them", () => {
+    const glue = dropGlue();
+    const drops = word(0);
+    const r = h.reader();
+    expect(rm.lkMode()).toBe(0);
+    rm.refuseInRead("with");
+    h.push(r);
+    expect(rm.lkMode()).toBe(1);
+    const mine = word(2 | rm.LOCAL);
+    rm.lkWrite(mine);
+    // Nested: still the reader's own after the inner callback; outermost: no longer.
+    h.push(r);
+    rm.lkLeave(mine, drops, glue, 0);
+    expect(ld(mine)).toBe(2 | rm.LOCAL);
+    // Referenced only where it goes, it is no longer the reader's own.
+    const was = rm.lkLeaveTo(2);
+    const alone = word(1 | rm.LOCAL);
+    rm.lkLeave(alone, drops, glue, 0);
+    expect(ld(alone)).toBe(1);
+    // Still referenced by the readers, stored two callbacks out outside every read: the
+    // reader's own until the outermost read ends, with one more reference meanwhile.
+    rm.lkLeave(mine, drops, glue, 0);
+    expect(ld(mine)).toBe(3 | rm.LOCAL);
+    expect(rm.lkLeaveTo(was)).toBe(2);
+    // Moved on again at the outermost read: still the reader's own, its count kept.
+    h.pop(r);
+    rm.lkKeepMade(mine);
+    rm.lkLeave(mine, drops, glue, 0);
+    expect(ld(mine)).toBe(3 | rm.LOCAL);
+    const other = word(1 | rm.LOCAL);
+    rm.lkLeave(other, drops, glue, 0);
+    expect(ld(other)).toBe(1);
+    h.pop(r);
+    // As `rwReadUnlock` ends the outermost read.
+    mr.st32(r + h.R_DEPTH, 0);
+    rm.freeWaiting(r);
+    expect(ld(mine)).toBe(3);
+    expect(ld(drops)).toBe(1);
+    expect(rm.lkMode()).toBe(0);
+    rm.lkWrite(word(1));
+  });
+
+  it("keeps a shared store's counts until the reads end", () => {
+    const glue = dropGlue();
+    const drops = word(0);
+    const r = h.reader();
+    h.push(r);
+    // Stored outside every read while the reader holds it twice: the caller's, with one more
+    // reference until the reads end.
+    const made = word(2 | rm.LOCAL);
+    rm.lkShareMade(made, drops, glue);
+    expect(ld(made)).toBe(3 | rm.LOCAL | rm.STORED);
+    // Going to an outer reader's variable (a nested read whose result stays the reader's).
+    h.push(r);
+    const kept = word(2 | rm.LOCAL);
+    rm.lkShareMade(kept, drops, glue);
+    expect(ld(kept)).toBe(2 | rm.LOCAL);
+    h.pop(r);
+    // The reader drops its two references (read mode counts its own objects).
+    st(made, ld(made) - 2);
+    h.pop(r);
+    mr.st32(r + h.R_DEPTH, 0);
+    rm.freeWaiting(r);
+    expect(ld(made)).toBe(1);
+    expect(ld(drops)).toBe(1);
+  });
+
+  it("frees an object whose drop frees others, nested past the record's scratch words", () => {
+    const n = mr.zeroed(24);
+    mr.st(n + 8, 20);
+    NESTED.store(n, "relaxed");
+    const r = h.reader();
+    // SAFETY: as `dropGlue`.
+    rm.freeAfterReads(word(0), unsafe { exportedAddress(nestedDrop) });
+    expect(mr.ld(n)).toBe(20);
+    expect(mr.ld(n + 16)).toBe(0);
+    expect(mr.ld(r + h.R_DROPS)).toBe(0);
+    // The drops deeper than the record's words took words of their own: the record after its
+    // scratch words (unused, zero) is untouched.
+    for (let i: usize = 0; i < 7; i++) {
+      expect(mr.ld(r + h.R_SCRATCH + h.R_SCRATCH_WORDS * 8 + i * 8)).toBe(0);
+    }
+    mr.release(n, 24);
+  });
+
+  it("frees 100,000 objects outside every read", () => {
+    const glue = dropGlue();
+    const drops = word(0);
+    for (let i = 0; i < 100000; i++) {
+      rm.freeAfterReads(drops, glue);
+    }
+    expect(ld(drops)).toBe(100000);
+  });
+
+  it("frees what waited when the outermost read ends", () => {
+    const glue = dropGlue();
+    const drops = word(0);
+    const p = lock();
+    const how = rwRead(p, 0);
+    rm.freeAfterReads(drops, glue);
+    rm.freeAfterReads(drops, glue);
+    expect(ld(drops)).toBe(0);
+    rwReadUnlock(p, how);
+    expect(ld(drops)).toBe(2);
+    rm.freeAfterReads(drops, glue);
+    expect(ld(drops)).toBe(3);
+  });
+});

@@ -124,8 +124,25 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   cwd outside one), never overwriting, and takes no other option.
 - Backends: debug builds use `cranelift`; `--release` uses `llvm` when clang is found, else
   `cranelift` (with a one-line stderr note saying why). `--emit llvm` prints LLVM IR (no clang
-  needed). The search (`velt_codegen_llvm::clang_search`; `velt doctor` says which clang and why):
-  `$VELT_CLANG` first and final. On macOS, every `clang` and `clang-NN` in an absolute PATH entry
+  needed). The clang that compiles native IR is of one LLVM version on every OS, the pinned zig's
+  (zig 0.17.1: clang and LLVM 22.1.8, `velt_toolchain::zig::LLVM_VERSION`;
+  `velt_codegen_llvm::clang_zig`): a system clang that reports exactly that version (LLVM's, not
+  Apple's, not a snapshot; among the search's candidates below, absolute `PATH` entries only, in
+  its order, and compiling for the host), else the pinned zig's clang (`zig clang`, the same flags
+  as a system clang), downloaded on first use as for C headers (`$VELT_ZIG` names one).
+  `$VELT_CLANG` is first and final: neither is tried. When zig can't be had (offline on the first
+  build, a failed download, a `$VELT_ZIG` of another version) or its clang doesn't answer or
+  doesn't compile a small IR function for the host, the system search below is used, with a
+  one-line stderr warning naming why and the clang it chose. The download waits 5 s to connect and
+  10 s for silence (10 minutes in all while it arrives); a failure is kept as a stamp with its time
+  in `$VELT_HOME/cache/zig/<version>/download-failed`, and for 10 minutes the builds after it don't
+  try again. `velt doctor` downloads nothing: it names an installed zig, or says the first release
+  build downloads it, takes back a failure stamp (the next release build tries again), and doesn't
+  repeat the warning.
+  The object keys and `velt doctor` name the clang used and its version (for zig's, zig's version
+  with it). A zig bump is an LLVM upgrade. The search
+  (`velt_codegen_llvm::clang_search`; `velt doctor` says which clang and why): `$VELT_CLANG`
+  first and final. On macOS, every `clang` and `clang-NN` in an absolute PATH entry
   (an empty or relative one means the current directory, whose files this search must not run),
   Homebrew's `llvm` and `/usr/local/bin/clang`, ranked: any clang from LLVM above Apple's, then by
   version, the earlier on a tie; `/usr/bin/clang` last, not started when one from LLVM will do.
@@ -331,9 +348,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   package) is an error diagnostic with `location: null`. `-v` prints stage timings to stderr.
   Every JSON diagnostic also has `"code"` (the lint rule, such as `perf/<rule>` or
   `ts-compat/<rule>`; `null` for the check's own diagnostics), `"fixes"` (each `{"title",
-  "applicability": "safe"|"review", "edits": [{"location", "replacement"}]}`; empty for none) and
-  `"fix"` (the first fix when it is one edit, as `{"location", "replacement", "title"}`, else
-  `null`).
+  "applicability": "safe"|"review"|"manual", "edits": [{"location", "replacement"}]}`; empty for
+  none; a `manual` one no `--fix` mode applies) and `"fix"` (the first fix that is not `manual`,
+  when it is one edit, as `{"location", "replacement", "title"}`, else `null`).
   `--target <triple>` checks for that target (the `#name` variants it selects, the C functions it
   has; default the host). `--no-generators` runs no source generator; code that needs one is an
   error (also for `build`, `run` and `dev`).
@@ -466,9 +483,10 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   marker (the root too when it is then empty); layout `v5/<kind>/` (keys are BLAKE3 hashes)
   with kinds `cl` (Cranelift compiled functions, Cranelift's incremental-cache key with the
   Cranelift version), `stdfn` (the std cache below: objects of single std functions, file
-  entries), `stdhook` (prebuilt hook modules, below), `llvm`
-  (unit objects, keyed by clang's path, size, time, reported version and arguments, the host
-  triple and the IR),
+  entries), `stdhook` (prebuilt hook modules, below), `stdhooklib` (their library for `velt
+  dev`, below), `llvm`
+  (unit objects, keyed by clang's path, size, time, reported version (for zig's clang, zig's
+  version with it) and arguments, whether it is zig's, the host triple and the IR),
   `std-ast` (std files' parses, `velt_syntax::encode_module`, keyed by the compiler identity,
   `AST_FORMAT`, plain TypeScript or not and the source's length, CRC-32 and 64-bit hash; only
   parses without diagnostics of files read from disk, never an editor's unsaved buffer; every
@@ -607,6 +625,30 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   prebuilt hooks: <module>: no object` (`<module>` its specifier, `velt/lang/hooks/…`), a fill
   that failed as ``velt: prebuilt hooks: no object of `<entry>`: <why>``, and after optimization
   `velt: prebuilt hooks: <n> objects linked` when the program still calls into any.
+  `velt dev`'s JIT looks objects up as a debug build does (`std_cache/prebuilt_jit.rs`), and fills
+  none. At its check's first lookup it opens the shared library of the objects of every module
+  whose manifest has no `static` and no `tls` line (`RTLD_NOW`, its symbols local), stored in the
+  build cache (kind `stdhooklib`) under BLAKE3 over `velt prebuilt hook library 1` and each such
+  module's table entry and object key; a found module is one the library holds, and the program
+  calls `velt_hook_<entry>` there. A library the cache lacks is linked by a detached process (its
+  own process group, no inherited streams; started once per key per host), the internal
+  `velt cache hook-library --target <t> --key <hex> <object>...`, while that check compiles the
+  modules in. On Unix its niceness is the host's plus 10, at most 19 (`nice`). It holds the
+  lock file `<cache>/warm/hooks/<hex>.lock` while it links (a second
+  one waits, then finds the library stored), removes link directories older than ten minutes
+  (`$TMPDIR/velt-hook-lib-*`), links in a new private one (velt_link `link_hook_library`: the
+  bundled lld on Linux, else the system's `cc` with `-nostartfiles`; `-undefined dynamic_lookup`
+  on macOS) and stores the library. A host that exits, restarts or is killed doesn't stop it.
+  When it ends, a thread of the host's opens the library, so the reload that takes it opens no
+  file. While the host runs, `-v` prints
+  `velt: std's prebuilt hook library is linked and open` (or why not), and a reload that finds
+  it open prints `velt: std's prebuilt hook library is open already`. The next start opens it.
+  The library calls the runtime inside `velt`,
+  which exports the `velt_rt_*` symbols dynamically (veltc `build.rs`). The std files of the
+  library's modules are watched as the program's are, so an edit of one reloads. No build cache,
+  no library yet, a link that fails or a library that doesn't open: every module is a miss, and
+  `-v` prints ``velt: std's prebuilt hook modules are compiled in: <why>``. Windows links no
+  library (`velt.exe` exports nothing; #4281).
 - The launcher (crates/velt_launcher, binary `velt-launcher`, installed as
   `<root>/bin/velt[.exe]`; `<root>` is the launcher's grandparent directory, else it exits 1).
   A first argument `+<toolchain>` is removed and selects that toolchain (reason `+<toolchain>`);

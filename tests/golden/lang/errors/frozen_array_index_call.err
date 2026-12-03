@@ -1,0 +1,1 @@
+frozen_array_index_call.velt:8:4: error: an element write of a `f64[]` with an index that calls or assigns, in a program that freezes `f64[]` values, is not supported yet

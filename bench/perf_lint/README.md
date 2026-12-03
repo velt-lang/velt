@@ -12,6 +12,13 @@ runtime, Linux x86-64, 2026-11-03, commit e6cbade0e:
 | `perf/foreach-capture` | 111,321,936 | 33,186,825 |
 | `perf/number-double` | 1,101,048,035 | 621,048,026 |
 
+`perf/cycle-capable` is about memory, not speed: `cycle_capable_ts.velt` builds 10,000 trees of 11
+nodes whose children refer to their parent and lets each go; in this build (no cycle collector
+yet, #3119) none is freed. Counted by the debug runtime (`VELT_RT_DEBUG_ALLOC=1 VELT_RC_STATS=1 velt run …`, its `blocks=allocated/freed`,
+2026-11-30): 120,000 blocks allocated, 0 freed; with the parent `weak` (`cycle_capable_velt.velt`),
+120,000 freed. The Velt form is still reported, at `children`: a node may be put among its own
+children, which no static type rules out (docs/internals/design/cycles.md "`weak T`").
+
 To measure one (a release `velt`, or `VELT_RT_LIB` pointing at a release `libvelt_rt.a`):
 
 ```sh

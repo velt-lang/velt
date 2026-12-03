@@ -1,0 +1,70 @@
+// An override of an async method whose body may throw, with a default parameter, where the base
+// method's body can't (#4238): a call that leaves the argument out goes through the class's
+// default-filling entry, which returns the promise the call gives, with what the method group
+// rejects with (it was the base's `Promise<T>`, and the check called it a recursive call). Typed
+// on the class and on the base, an error caught, and the class through `any` with the argument
+// given; a synchronous override that throws, for comparison. The Node twin is
+// async_override_default_throws.mjs.
+class Base {
+  async m(x: number = 1): Promise<number> {
+    return x;
+  }
+  async n(x: number = 2, y: string = "b"): Promise<string> {
+    return y + x;
+  }
+}
+class Sub extends Base {
+  override async m(x: number = 7): Promise<number> {
+    if (x > 8) {
+      throw new Error("sub " + x);
+    }
+    return x + 100;
+  }
+  override async n(x: number = 3, y: string = "s"): Promise<string> {
+    if (x < 0) {
+      throw new Error("neg");
+    }
+    return y + x;
+  }
+}
+class SBase {
+  q(x: number = 1): number {
+    return x;
+  }
+}
+class SSub extends SBase {
+  override q(x: number = 7): number {
+    if (x > 8) {
+      throw new Error("ssub " + x);
+    }
+    return x + 100;
+  }
+}
+async function main() {
+  const b = new Sub();
+  console.log(await b.m(), await b.m(2));
+  const c: Base = b;
+  console.log(await c.m(), await c.n(), await c.n(5));
+  try {
+    await c.m(9);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  try {
+    await c.n(-1);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  const a: any = new Sub();
+  console.log(await a.m(4), await a.n(1, "z"));
+  const base = new Base();
+  console.log(await base.m(), await base.n());
+  const sb: SBase = new SSub();
+  console.log(sb.q(), sb.q(2));
+  try {
+    sb.q(9);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}
+main();

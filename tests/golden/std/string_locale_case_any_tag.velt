@@ -1,0 +1,7 @@
+// `toLocaleUpperCase` called through `any` with a tag that isn't well-formed: Node's RangeError,
+// which a method called through `any` reports as a panic (std/lang/hooks/locale_case.velt, #4083).
+function main() {
+  const s: any = "title";
+  console.log(s.toLocaleUpperCase("tr-u-co-co-12"));
+  console.log(s.toLocaleUpperCase("tr-u-a1"));
+}

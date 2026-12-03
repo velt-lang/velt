@@ -1,0 +1,112 @@
+// A default parameter is filled in when a function is called through a value (#4069): a named
+// function held as `any`, in an `any[]` or as a typed `(x?: T) => R`, a generic one, an arrow and
+// a closure whose default reads a capture, for a missing argument and an explicit `undefined`. The
+// value is the same function wherever it is taken (`f === plain`). A default with a side effect
+// runs once, only when its argument is missing; one that reads an earlier parameter is applied by
+// the function itself; one that throws is caught around a call through a typed value or `any`.
+// A rest parameter after a default stays as it is. An object literal's method gets its default
+// through `any` too, and an arrow's default may read a class declared in the function around it.
+// The Node twin is any_call_defaults_values.mjs.
+function plain(x: number = 5, s: string = "s"): string {
+  return x * 2 + s;
+}
+const f: any = plain;
+console.log(f(), f(undefined, "t"), f(3), f === plain);
+const p = plain;
+const q: any = p;
+console.log(q(), q === f, plain(), plain(1));
+
+function gen<T>(x: T, n: number = 2): string {
+  return `${x}:${n}`;
+}
+const h: (s: string, n?: number) => string = gen;
+const a: any = gen;
+console.log(h("a"), h("b", 5), a("c"), a("d", undefined), a("e", 1));
+
+function early(a: number, b: number = a + 1): number {
+  return a * 10 + b;
+}
+const e: any = early;
+console.log(e(1), e(1, undefined), e(1, 3));
+
+let calls = 0;
+function side(): number {
+  calls++;
+  return 7;
+}
+function eff(x: number = side()): number {
+  return x;
+}
+const ef: any = eff;
+console.log(ef(), ef(2), ef(undefined), calls);
+const fs: any[] = [eff, early];
+console.log(fs[0](), fs[1](4), calls);
+
+function rec(n: number = 3): number {
+  const self: any = rec;
+  return n <= 0 ? 0 : n + self(n - 1);
+}
+console.log(rec());
+
+const arrow = (x: number = 8, y: number = x - 6): string => `${x} ${y}`;
+const ar: any = arrow;
+console.log(ar(), ar(undefined, 3), arrow(), arrow(1));
+function holder(): (m?: number) => number {
+  const k = 4;
+  return (m: number = k * 2): number => m + k;
+}
+const cl: any = holder();
+console.log(cl(), cl(1));
+function none(): () => number {
+  const k = 3;
+  return (m: number = k * 2): number => m + k;
+}
+console.log(none()());
+
+function boomer(): number {
+  throw new Error("boom");
+}
+function thrower(x: number = boomer()): number {
+  return x;
+}
+function rest(a: number = 1, ...xs: number[]): string {
+  return `${a}:${xs.length}`;
+}
+const th = thrower;
+try {
+  console.log(th(3));
+  th();
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+const ra: any = rest;
+const rt = rest;
+console.log(ra(), ra(5), ra(undefined, 2, 3), rt(), rt(6, 7));
+function viaAny(): void {
+  const ta: any = thrower;
+  try {
+    ta();
+  } catch (e) {
+    console.log("caught any", (e as Error).message);
+  }
+  console.log(ta(5));
+}
+viaAny();
+
+const counter = {
+  n: 2,
+  add(by: number = 3): number {
+    return this.n + by;
+  },
+};
+const oc: any = counter;
+console.log(counter.add(), oc.add(), oc.add(undefined), oc.add(1));
+function localDefault(): boolean {
+  class L {
+    v = 1;
+  }
+  const f = (K: new () => L = L): boolean => K === L;
+  const fa: any = f;
+  return f() && fa();
+}
+console.log(localDefault());

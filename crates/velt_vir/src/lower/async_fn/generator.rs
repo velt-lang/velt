@@ -136,9 +136,9 @@ impl FnLower<'_, '_> {
                 Operand::Copy(p) => Some(p.clone()),
                 _ => None,
             };
-            self.await_step(|lw| {
-                if let Some(p) = held {
-                    lw.drop_glue(p, ty);
+            self.await_step(move |lw| {
+                if let Some(p) = &held {
+                    lw.drop_glue(p.clone(), ty);
                 }
             });
         }

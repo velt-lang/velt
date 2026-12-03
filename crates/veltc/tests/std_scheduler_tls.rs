@@ -302,6 +302,7 @@ import { TEST_CERT, TEST_KEY } from "./_tls";
 async function serve(conn: TcpStream): Promise<string> {
   try {
     await conn.read();
+    await conn.write("y");
     await conn.read();
     conn.close();
     return "read";
@@ -340,6 +341,10 @@ async function main() {
   const tcp = await connect(`127.0.0.1:${l.port}`);
   const s = await startTls(tcp, { serverName: "localhost", verify: false });
   await s.write("x");
+  // The answer comes after the server's NewSessionTicket, so nothing is left unread, nor to come:
+  // on Windows either resets the connection of a socket that closes, and the server then reads
+  // ECONNRESET (as Node's does) in place of the end.
+  console.log(`${await s.read()}`);
   s.close();
   for (const line of await server) {
     console.log(line);
@@ -347,7 +352,7 @@ async function main() {
   l.close();
 }
 "#,
-        "21,3,3,0,2,2,50\nclient refused\n\
+        "21,3,3,0,2,2,50\nclient refused\n121\n\
          EILSEQ TLS: not a TLS record (no TLS version in its header)\n\
          EOF TLS: the connection closed during the handshake\n\
          EILSEQ TLS: the client sent the alert unknown_ca (48)\n\

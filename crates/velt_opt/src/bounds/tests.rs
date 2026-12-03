@@ -207,7 +207,12 @@ fn an_element_check_follows_from_a_range_check() {
 fn a_frozen_length_read_twice_is_one_value() {
     use velt_vir::vir::{ParamAttrs, Place, Proj};
     let mut pb = ProgramBuilder::new();
-    let arr = pb.agg("array", 24, 8, &[(Ty::Ptr, 0), (Ty::U64, 8), (Ty::U64, 16)]);
+    let arr = pb.agg(
+        velt_vir::ARRAY_AGG_NAME,
+        24,
+        8,
+        &[(Ty::Ptr, 0), (Ty::U64, 8), (Ty::U64, 16)],
+    );
     let mut fb = FuncBuilder::export("node", &[Ty::Ptr, Ty::U64], Ty::U64);
     let (p, b) = (fb.param(0), fb.param(1));
     let len = || {
@@ -252,7 +257,8 @@ fn a_frozen_length_read_twice_is_one_value() {
     let aggs = prog.aggs.clone();
     assert!(run(&aggs, &mut prog.funcs[0]));
     assert_eq!(decided(&prog.funcs[0], b2), Some(true));
-    // Without `frozen` the reads are different values: nothing is decided.
+    // Without `frozen` the reads are one value only while nothing writes memory between them:
+    // a store into the header's capacity (not an element's store) may be one into its length.
     let mut plain = prog.clone();
     plain.funcs[0].blocks[b2.0 as usize].term = Terminator::Branch {
         cond: copy_local(t3),
@@ -260,6 +266,16 @@ fn a_frozen_length_read_twice_is_one_value() {
         els: fail,
     };
     plain.funcs[0].param_attrs = vec![];
+    let mut unwritten = plain.clone();
+    assert!(run(&aggs, &mut unwritten.funcs[0]));
+    assert_eq!(decided(&unwritten.funcs[0], b2), Some(true));
+    let cap = Place {
+        local: Local(0),
+        proj: vec![Proj::Deref(Ty::Agg(arr)), Proj::Field(2)],
+    };
+    plain.funcs[0].blocks[b2.0 as usize]
+        .stmts
+        .insert(0, Stmt::Assign(cap, Rvalue::Use(int(0, Ty::U64))));
     assert!(!run(&aggs, &mut plain.funcs[0]));
 }
 

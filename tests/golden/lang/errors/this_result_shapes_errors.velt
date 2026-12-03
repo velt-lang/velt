@@ -1,0 +1,56 @@
+// Values that are not `this` stay refused as the result of a method declared `: this`
+// (TypeScript's TS2322, which tsc reports where the value is made `this`'s, Velt at the
+// `return`): a `let` of `this` assigned another instance, an array of `this` the method fills
+// with another one, an arrow returning another instance or its parameter, an arrow's own
+// `const` hiding the method's alias, a nested function assigning the `let`, and an object
+// literal's property holding another instance.
+class Box {
+  n = 0;
+  reassigned(o: Box): this {
+    let r = this;
+    r = o;
+    return r;
+  }
+  filled(o: Box): this {
+    const xs = [this];
+    xs.push(o);
+    const [r] = xs;
+    return r;
+  }
+  arrowOther(o: Box): this {
+    const f = () => o;
+    return f();
+  }
+  arrowParam(): this {
+    const f = (r: Box) => r;
+    return f(this);
+  }
+  arrowHides(o: Box): this {
+    const r = this;
+    const f = () => {
+      if (o.n > 0) {
+        const r = o;
+        return r;
+      }
+      return r;
+    };
+    return f();
+  }
+  assignedInFunction(o: Box): this {
+    let r = this;
+    function g() {
+      r = o;
+    }
+    g();
+    return r;
+  }
+  objectOther(o: Box): this {
+    const { r } = { r: o, s: this };
+    return r;
+  }
+}
+
+function main() {
+  const b = new Box();
+  console.log(b.reassigned(b).n);
+}

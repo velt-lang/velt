@@ -13,6 +13,7 @@
 //! | KeySame   | `(a: ptr, b: ptr) -> bool`         | Same with floats compared by SameValueZero: `Map` keys (same.rs) |
 //! | Hash      | `(p: ptr) -> u64`                  | FxHash-style combine                     |
 //! | ObjDrop   | `(obj: ptr)`                       | drop a class object's fields and free it |
+//! | ObjDropDisposed | `(obj: ptr)`                 | the same without its `[Symbol.dispose]()` hook, which ran already (`using`) |
 //! | QueuedDrop | `(b: ptr)`                        | drop the value in heap box `b` and free it, or the boxed value `b` (drop_depth.rs) |
 //! | ObjClone  | `(obj: ptr) -> ptr`                | deep copy of a class object              |
 //! | ObjFormat | `(buf: ptr, obj: ptr, depth: u32)` | append `Name { field: value, … }`        |
@@ -38,6 +39,7 @@
 
 mod clone;
 mod demand;
+mod dispose_keeps;
 mod drop;
 mod drop_chain;
 mod drop_depth;
@@ -47,12 +49,15 @@ mod eq_numbers;
 mod format;
 mod format_array;
 mod format_inspect;
+mod format_iterator;
 mod format_map;
 mod format_object;
 mod format_promise;
 mod generic_slots;
+mod hash_words;
 mod literals;
 mod many;
+mod rc;
 mod slot_uses;
 mod thunk;
 mod trace;
@@ -60,6 +65,7 @@ mod trace_dyn;
 mod trace_env;
 mod transfer;
 mod transfer_env;
+pub(in crate::lower) use transfer_env::callers_captures;
 mod transfer_settle;
 pub(in crate::lower) mod vtable;
 
@@ -107,6 +113,8 @@ pub(crate) enum Glue {
     /// `(p) -> u64`: a `struct` value's hash, agreeing with `BitsEq`.
     BitsHash,
     ObjDrop,
+    /// `(obj)`: `ObjDrop` without the dispose hook, which a `using` cleanup called (drop.rs).
+    ObjDropDisposed,
     QueuedDrop,
     ObjClone,
     ObjFormat,
@@ -141,6 +149,13 @@ pub(crate) enum Glue {
     AnyApplyThis,
     AnySet,
     AnySetIndex,
+    /// `(data, key: *string, v: *any) -> u8`: `AnySet` of a value the member takes as it is, or
+    /// a status with `*v` left to the caller (any_set.rs `any_try_set_body`).
+    AnyTrySet,
+    /// `(record, source, key: *string, v: *any, status: i32)`: the rest of a write through a
+    /// view of the record type, where the source's own write didn't take it (record_view.rs
+    /// `view_set_slow_body`), out of line so the write itself stays small.
+    ViewSetSlow,
     AnyHas,
     AnyDelete,
     /// A promise held as `any`: the promise that awaits it (any_await.rs).
@@ -161,6 +176,10 @@ pub(crate) enum Glue {
     /// `(desc)`, never returning: the `TypeError` of a value that is not a number, for
     /// `AnyNumericOrError` (any_number.rs).
     AnyNumberError,
+    /// `(err: ptr)`, never returning: Node's uncaught report of the owned error of type `ty` at
+    /// `err`, then the process's end with 1: one copy per error type for the frozen writes
+    /// outside a `catch` that takes their error (frozen_mark.rs `frozen_fault`).
+    Uncaught,
     /// `(data, desc, out)`: as `AnyNumericOrError`, for a write through `any`: a number the
     /// integer type can't hold stops too (any_number.rs).
     AnyNumericExact,
@@ -207,6 +226,7 @@ impl Glue {
             Glue::BitsEq => "bitseq",
             Glue::BitsHash => "bitshash",
             Glue::ObjDrop => "objdrop",
+            Glue::ObjDropDisposed => "objdropdisposed",
             Glue::QueuedDrop => "queueddrop",
             Glue::ObjClone => "objclone",
             Glue::ObjFormat => "objformat",
@@ -237,6 +257,8 @@ impl Glue {
             Glue::AnyApplyThis => "anyapplythis",
             Glue::AnySet => "anyset",
             Glue::AnySetIndex => "anysetindex",
+            Glue::AnyTrySet => "anytryset",
+            Glue::ViewSetSlow => "viewsetslow",
             Glue::AnyHas => "anyhas",
             Glue::AnyDelete => "anydelete",
             Glue::AnyAwait => "anyawait",
@@ -251,6 +273,7 @@ impl Glue {
             Glue::AnyNumeric => "anynumeric",
             Glue::AnyNumericOrError => "anynumericorerror",
             Glue::AnyNumberError => "anynumbererror",
+            Glue::Uncaught => "uncaught",
             Glue::AnyNumericExact => "anynumericexact",
             Glue::AnyUnbox => "anyunbox",
             Glue::JsText => "jstext",
@@ -268,6 +291,7 @@ impl Glue {
         match self {
             Glue::Drop
             | Glue::ObjDrop
+            | Glue::ObjDropDisposed
             | Glue::QueuedDrop
             | Glue::DynDrop
             | Glue::Transfer
@@ -302,7 +326,8 @@ impl Glue {
             Glue::AnyCall => (vec![Ptr, Ptr, Ptr, U64, Ptr], U8),
             Glue::AnyApply => (vec![Ptr, Ptr, U64, Ptr], U8),
             Glue::AnyApplyThis => (vec![Ptr, Ptr, Ptr, Ptr, U64, Ptr], U8),
-            Glue::AnySet => (vec![Ptr, Ptr, Ptr], U8),
+            Glue::AnySet | Glue::AnyTrySet => (vec![Ptr, Ptr, Ptr], U8),
+            Glue::ViewSetSlow => (vec![Ptr, Ptr, Ptr, Ptr, I32], Unit),
             Glue::AnySetIndex => (vec![Ptr, F64, Ptr], U8),
             Glue::AnyHas | Glue::AnyDelete | Glue::AnyKeys | Glue::AnyAwait => (vec![Ptr, Ptr], U8),
             Glue::AnyReflect => (vec![Ptr, U64, U64, Ptr, Ptr], U64),
@@ -314,7 +339,7 @@ impl Glue {
             Glue::AnyNumericOrError | Glue::AnyNumericExact | Glue::AnyUnbox => {
                 (vec![Ptr, Ptr, Ptr], Unit)
             }
-            Glue::AnyNumberError => (vec![Ptr], Unit),
+            Glue::AnyNumberError | Glue::Uncaught => (vec![Ptr], Unit),
             Glue::JsText => (vec![Ptr, Ptr], Unit),
         }
     }
@@ -342,6 +367,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::BitsEq => lw.bits_eq_body(args[0], args[1], ty),
             Glue::BitsHash => lw.bits_hash_body(args[0], ty),
             Glue::ObjDrop => lw.obj_drop_body(args[0], ty),
+            Glue::ObjDropDisposed => lw.obj_drop_disposed_body(args[0], ty),
             Glue::QueuedDrop => lw.queued_drop_body(args[0], ty),
             Glue::ObjClone => lw.obj_clone_body(args[0], ty),
             Glue::ObjFormat => lw.obj_format_body(a(0), args[1], a(2), ty),
@@ -376,7 +402,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.any_apply_this_body(&args, ty);
                 lw.scopes.pop();
             }
-            Glue::AnySet | Glue::AnySetIndex => lw.any_set_glue(g, &args, ty),
+            Glue::AnySet | Glue::AnySetIndex | Glue::AnyTrySet => lw.any_set_glue(g, &args, ty),
+            Glue::ViewSetSlow => lw.view_set_slow_body(&args, ty),
             Glue::AnyHas => lw.any_has_glue(args[0], args[1], ty),
             Glue::AnyDelete => lw.any_delete_glue(args[0], args[1], ty),
             Glue::AnyAwait => lw.any_await_glue(args[0], args[1], ty),
@@ -396,6 +423,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::Exact)
             }
             Glue::AnyNumberError => lw.any_type_error(a(0), ty),
+            Glue::Uncaught => lw.uncaught_body(args[0], ty),
             Glue::AnyUnbox => lw.any_unbox_body(args[0], args[1], args[2], ty),
             Glue::JsText => lw.js_text_body(args[0], a(1), ty),
             Glue::ViewDrop => lw.view_drop_body(args[0], ty),

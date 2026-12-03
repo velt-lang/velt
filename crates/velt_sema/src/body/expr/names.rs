@@ -614,6 +614,23 @@ impl FnCx<'_, '_> {
         self.fn_ref_slots(d, &id.name, slots, exp, span)
     }
 
+    /// The function named function `d` is as a value, with its result and whether it is async:
+    /// `d`'s entry that fills in its defaults (`any_defaults::value_entry`), or `d`. An async
+    /// function's entry returns the promise its call does, and is no async function itself.
+    pub(crate) fn fn_value_def(&mut self, d: DefId, span: Span) -> (DefId, TyId, bool) {
+        let ret = crate::body::returns::ret_of(self.cx, d, span);
+        let is_async = self.cx.fn_info(d).is_async;
+        let promise = match is_async {
+            true => self.async_call_ret(d, ret),
+            false => ret,
+        };
+        let entry = crate::any_defaults::value_entry(self.cx, d, promise);
+        match entry == d {
+            true => (d, ret, is_async),
+            false => (entry, promise, false),
+        }
+    }
+
     /// Function `d` (named `name` in messages) used as a value: the type arguments in `slots`,
     /// the others from `exp`.
     pub(crate) fn fn_ref_slots(
@@ -625,13 +642,12 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         self.reject_unsafe_value(d, name, span);
-        let f = self.cx.fn_info(d);
-        let (params, is_async) = (
-            f.params.iter().map(|p| p.ty).collect::<Vec<_>>(),
-            f.is_async,
-        );
-        let ret = crate::body::returns::ret_of(self.cx, d, span);
-        let fn_ty = self.fn_value_type(d, params, ret, is_async);
+        let (entry, ret, is_async) = self.fn_value_def(d, span);
+        let params = (self.cx.fn_info(entry).params.iter())
+            .map(|p| p.ty)
+            .collect::<Vec<_>>();
+        // What the value throws: the function's errors and its defaults' (the entry's).
+        let fn_ty = self.fn_value_type(entry, params, ret, is_async);
         if let Some(e) = self.hint(exp) {
             self.cx.match_ty(fn_ty, e, &mut slots);
             // Called through an `any`, each call passes `any`s: the type parameters are `any`.
@@ -654,8 +670,8 @@ impl FnCx<'_, '_> {
         }
         let ty = self.cx.subst(fn_ty, &args);
         let ty = self.fn_value_errors(d, &args, ty, exp, span);
-        self.cx.fn_values.push((d, args.clone(), span));
-        self.mk(H::FnRef(d, args), ty, span)
+        self.cx.fn_values.push((entry, args.clone(), span));
+        self.mk(H::FnRef(entry, args), ty, span)
     }
 
     /// The function type of named function `d` used as a value, with what it is known to throw

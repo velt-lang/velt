@@ -1,0 +1,69 @@
+made
+map 1@0
+filter 10@0
+next 10
+map 2@1
+filter 20@1
+map 3@2
+filter 30@2
+next 30
+chained
+late 2@0
+late 3@1
+rest 2,3
+flatMap a,a0,b,b1,c,c2,d,d3
+each 1@0
+each 2@1
+each 3@2
+each 4@3
+[object Iterator Helper] [object Iterator Helper] [object Iterator Helper]
+some true 2
+every false 3
+find 4 4 undefined
+filter 1,3,5 1@0 2@1 3@2 4@3 5@4
+true 3,4,5
+some true []
+find 2 []
+every false []
+break []
+take 1 []
+filter 2 3,4
+2.7: take [1,2] drop [3,4]
+1.5: take [1] drop [2,3,4]
+-0.5: take [] drop [1,2,3,4]
+0: take [] drop [1,2,3,4]
+Infinity: take [1,2,3,4] drop []
+9: take [1,2,3,4] drop []
+made
+got 1
+caught negative
+caught below zero
+chained 2
+caught in a chain
+each 1
+caught in forEach
+6
+16
+a:b@1:c@2
+start:a@0:b@1:c@2
+7
+2,4,6
+b,c
+a,b,c
+0,2,4,6,2,3
+1,2
+stored a,b,c,z
+resumed 1 2,3,26
+deleted a,c,z
+array arm x,y
+b,c,d
+10 none
+0 none
+map caught boom []
+some caught boom []
+every caught boom []
+find caught boom []
+forEach caught boom []
+reduce caught boom []
+filter caught boom []
+flatMap caught boom []

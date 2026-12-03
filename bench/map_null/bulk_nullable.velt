@@ -13,9 +13,9 @@ function main() {
   }
   let total = 0;
   for (let round = 0; round < 5; round++) {
-    total += m.keys().length;
-    total += m.values().length;
-    total += m.entries().length;
+    total += [...m.keys()].length;
+    total += [...m.values()].length;
+    total += [...m.entries()].length;
   }
   console.log(m.size, total);
 }

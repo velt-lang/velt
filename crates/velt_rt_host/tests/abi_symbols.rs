@@ -69,9 +69,10 @@ fn table_covers_the_documented_abi() {
         .flat_map(|d| documented(d))
         .filter(|n| n != "velt_rt_wasm" && !not_ours.contains(n))
         .collect();
-    // That the tables were read at all: the native ABI shrinks as std takes it over (99 with this
-    // change and the process lifetime's, #2196).
-    assert!(documented.len() > 60, "found only {documented:?}");
+    // That the tables were read at all, not how big the native ABI is: it shrinks as std takes
+    // it over (#2196; 60 rows with the stdout writer, the latch and the shared-promise hub in
+    // std).
+    assert!(documented.len() > 30, "found only {documented:?}");
     let missing: Vec<&String> = documented
         .iter()
         .filter(|n| !table.contains(n.as_str()))

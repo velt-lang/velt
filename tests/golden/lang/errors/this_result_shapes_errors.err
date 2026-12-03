@@ -1,0 +1,7 @@
+this_result_shapes_errors.velt:49:12: error: type `Box` is not assignable to type `this`
+this_result_shapes_errors.velt:12:12: error: type `Box` is not assignable to type `this`
+this_result_shapes_errors.velt:18:12: error: type `Box` is not assignable to type `this`
+this_result_shapes_errors.velt:22:12: error: type `Box` is not assignable to type `this`
+this_result_shapes_errors.velt:26:12: error: type `Box` is not assignable to type `this`
+this_result_shapes_errors.velt:37:12: error: type `Box` is not assignable to type `this`
+this_result_shapes_errors.velt:45:12: error: type `Box` is not assignable to type `this`

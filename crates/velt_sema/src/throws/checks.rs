@@ -189,6 +189,15 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
     if from_hook_in_generated(cx, d, m) {
         return;
     }
+    // A typed array's comparator that throws `any`: checked again sorting as an `any[]`'s.
+    let (kind, span) = (cx.fn_info(d).kind, cx.fn_info(d).span);
+    if kind == FnKind::Closure && cx.any_sort_found(span, m) {
+        return;
+    }
+    // The `any` calls through `any` add (`any_calls::any_call_report`).
+    if kind != FnKind::Closure && cx.any_call_report(span, m, allowed) {
+        return;
+    }
     let at = site_of(cx, d, m);
     let mn = cx.display(m);
     let f = cx.fn_info(d);
@@ -211,6 +220,10 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
             if cx.error_outside(seeded, own).is_none() {
                 return;
             }
+        }
+        // A report the next check drops (the function type's set grew) records nothing.
+        if !matched && cx.any_call_report(span, m, allowed) {
+            return;
         }
         let inferred = cx.ty.inferred_fns.contains(&used_as);
         // As written: error-set variables (`vars`) allow nothing.
@@ -257,7 +270,7 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
             at,
         )
         .with_label(clause, "declared here")
-        .with_note(format!("add `{mn}` to the `throws` clause, or catch it"))
+        .with_note(crate::body::using::clause_note(cx, m, &mn))
     };
     cx.error(d);
 }
@@ -326,6 +339,10 @@ fn closure_too_early(cx: &mut Ctx, d: DefId, m: TyId) {
 }
 
 fn bound_violation(cx: &mut Ctx, d: DefId, m: TyId, b: &super::groups::GroupBound) {
+    let allowed = super::groups::member_bound(cx, b, d);
+    if cx.any_call_report(cx.fn_info(d).span, m, allowed) {
+        return;
+    }
     let at = site_of(cx, d, m);
     let mn = cx.display(m);
     let name = short_name(&cx.fn_info(d).name);
@@ -405,6 +422,11 @@ fn observed(cx: &mut Ctx, c: &ThrowCheck, late: &mut LateWalks) {
         || slots_found_late(cx, &c.srcs, &mut late.slots)
         || cx.recursion_found_late(&c.srcs, &mut late.recursion)
     {
+        return;
+    }
+    // A named function as a typed array's comparator that throws `any` (`any_sort_found`).
+    let outside = cx.error_outside(obs, fin);
+    if !c.exact && outside.is_some_and(|m| cx.any_sort_found(c.span, m)) {
         return;
     }
     let fs = fin.map_or("nothing".to_string(), |t| {

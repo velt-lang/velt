@@ -1,0 +1,82 @@
+// A `Map`'s or a `Set`'s iterator held in an `any` is iterated by `for...of` and spread there,
+// as Node iterates it (#3842): through `any` both take the values the iterator has left.
+import { Set } from "velt/collections";
+
+interface Shape {
+  area(): number;
+}
+class Sq implements Shape {
+  side: number;
+  constructor(s: number) {
+    this.side = s;
+  }
+  area(): number {
+    return this.side * this.side;
+  }
+}
+
+function viaAny(x: any): string {
+  const out: string[] = [];
+  for (const v of x) {
+    out.push(`${v}`);
+  }
+  return out.join(",");
+}
+
+function spreadAny(x: any): string {
+  return JSON.stringify([...x]);
+}
+
+const m = new Map<string, number>([
+  ["a", 1],
+  ["b", 2],
+]);
+const s = new Set<number>([7, 8]);
+console.log(viaAny(m.keys()), viaAny(m.values()), viaAny(s.values()));
+console.log(spreadAny(m.values()), spreadAny(m.entries()), spreadAny(s.entries()));
+const it: any = m.keys();
+it.next();
+for (const x of it) {
+  console.log("held", x);
+}
+console.log(spreadAny(it), viaAny([3, 4]));
+
+// Values of every type: an interface (read through its method), a union, `any`, an object, an
+// array and a function, and a `Set` of an interface; a loop left early leaves the rest.
+const unions: any = new Map<number, string | number>([[0, 1], [1, "x"]]).values();
+for (const x of unions) {
+  console.log("union", typeof x, x);
+}
+const shapes: any = new Map<string, Shape>([["a", new Sq(2)], ["b", new Sq(3)]]).values();
+for (const v of shapes) {
+  console.log("interface", v.area());
+}
+const anys: any = new Map<number, any>([[0, 1], [1, "y"], [2, true]]).values();
+for (const v of anys) {
+  console.log("any", typeof v, v);
+}
+const objs: any = new Map<number, object>([[0, { a: 1 }]]).values();
+for (const v of objs) {
+  console.log("object", typeof v);
+}
+const arrs: any = new Map<number, number[]>([[0, [1, 2]], [1, [3]]]).values();
+for (const v of arrs) {
+  console.log("array", v.length);
+}
+const fns: any = new Map<number, () => number>([[0, () => 7]]).values();
+for (const f of fns) {
+  console.log("function", typeof f);
+}
+const shapeSet: any = new Set<Shape>([new Sq(4)]).values();
+for (const v of shapeSet) {
+  console.log("set interface", v.area());
+}
+const shapeMap = new Map<string, Shape>([["a", new Sq(1)], ["b", new Sq(5)], ["c", new Sq(6)]]);
+const left: any = shapeMap.values();
+for (const v of left) {
+  console.log("left first", v.area());
+  break;
+}
+for (const v of left) {
+  console.log("left rest", v.area());
+}

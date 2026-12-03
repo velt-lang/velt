@@ -196,6 +196,13 @@ export function and32(a: usize, v: u32): u32 {
   return unsafe { addressAtomicRmw<u32>(a, "and", v, "seqcst") };
 }
 
+/** Makes the `u32` at `a` `v`; the word before. */
+@inline("always")
+export function swap32(a: usize, v: u32): u32 {
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicRmw<u32>(a, "exchange", v, "seqcst") };
+}
+
 /** Makes the word at `a` `v`; the word before. */
 @inline("always")
 export function swap(a: usize, v: usize): usize {

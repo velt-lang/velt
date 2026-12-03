@@ -241,6 +241,7 @@ pub(super) fn pure_intrinsic(i: hir::Intrinsic) -> bool {
             | I::ExportedAddress
             | I::StrAsciiWords
             | I::StrBorrowedWords
+            | I::StrFromWords
             | I::StrLoadU8x16
             | I::StrLoadPartialU8x16
             | I::Sqrt

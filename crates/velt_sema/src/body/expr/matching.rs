@@ -684,6 +684,12 @@ impl FnCx<'_, '_> {
         if let Some(ty) = joined {
             return (v, d, ty);
         }
+        let iterator = self.is_iterator_value(v.ty);
+        let (v, d) = self.iterator_join(v, d);
+        let payload = match iterator && v.ty != payload {
+            true => v.ty,
+            false => payload,
+        };
         // Each conversion is tried on a copy: a failed one may give back a changed value (a
         // literal no longer written as one), which then no longer converts to `exp` (#3370).
         let d = match self.try_coerce(d.clone(), payload) {

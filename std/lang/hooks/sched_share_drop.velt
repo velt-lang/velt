@@ -9,6 +9,7 @@ import { fnAddress, inline, noInline, stateDrop } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
 import * as sh from "./sched_share";
+import * as sw from "./sched_share_watch";
 import * as t from "./sched_task";
 import * as away from "./sched_share_away";
 import * as lf from "./sched_share_leaf";
@@ -29,6 +30,40 @@ export function dropped(h: usize, f: usize): void {
   }
 }
 
+/**
+ * A combinator handles promise `f` (sched.velt `schedHandled`): when it is a holder of a shared
+ * promise, the promise is claimed (the hub's `CLAIMED`), so a rejection nobody takes is dropped
+ * quietly as its last role goes (`release`, `free`), as for a node the combinator handles; a
+ * shared join handle's own result too (sched_share_leaf.velt `handled`). What
+ * is left to handle as a node or a join handle: `f` when it is no holder, the proxy a holder
+ * handed to this task forwards to (a node of this task), or 0.
+ */
+export function handledHolder(f: usize, qdrop: usize): usize {
+  let g = f;
+  if (lf.isLeaf(g)) {
+    // A shared leaf's holder: it forwards to its driver's original holder.
+    g = lf.roleOf(g);
+  }
+  while (m.ld(g) === fnAddress(sh.holderPoll)) {
+    const fwd = sh.forwardOf(g);
+    if (fwd === 0) {
+      const h = m.ld(g - 8);
+      // A view's take claims nothing (sched_share_alias.velt), nor does its handling.
+      if (sh.isOrig(h, g) || m.ld(g - sh.FRONT) === 0) {
+        m.or32(h + sh.H_FLAGS, sh.CLAIMED);
+      }
+      const rec = m.ld(h + sh.H_LEAF);
+      if (rec !== 0) {
+        // A shared leaf's driver: a join handle's own result, if the driver never took it.
+        lf.handled(rec, qdrop);
+      }
+      return 0;
+    }
+    g = fwd;
+  }
+  return g;
+}
+
 /** Holder `f` of the promise of hub `h` gives up its role (dropped, or handed over). */
 export function release(h: usize, f: usize): void {
   const cur = m.ld(t.exec() + t.E_CURRENT);
@@ -40,6 +75,11 @@ export function release(h: usize, f: usize): void {
   }
   const i = wt.waiterIndex(h, f);
   if (i < m.ld(h + sh.H_WLEN)) {
+    // Dropped while it awaits the promise (#4247): that await handled it, as a combinator's
+    // handling does (`handledHolder`), so a rejection nobody takes now goes quietly.
+    if (sh.isOrig(h, f) || m.ld(f - sh.FRONT) === 0) {
+      m.or32(h + sh.H_FLAGS, sh.CLAIMED);
+    }
     wt.removeWaiter(h, i);
     if (i === 0 && (m.load32(h + sh.H_FLAGS) & (sh.AWAY | sh.DONE)) === sh.AWAY) {
       // The next waiter is woken by the node's finish now.
@@ -54,7 +94,8 @@ export function release(h: usize, f: usize): void {
     const rdrop = m.ld(h + sh.H_RDROP);
     const n = m.ld(h + sh.H_NODE);
     if (
-      (m.load32(h + sh.H_FLAGS) & sh.CLAIMED) === 0 && (m.load32(n + nd.N_FLAGS) & nd.STARTED) !== 0
+      (m.load32(h + sh.H_FLAGS) & (sh.CLAIMED | sw.PROXIED)) === 0 &&
+      (m.load32(n + nd.N_FLAGS) & nd.STARTED) !== 0
     ) {
       // Nobody took it: back into the node, whose own drop reports a rejection nobody handled.
       m.copy(n + nd.N_HEAD + 16, r, m.ld(h + sh.H_SIZE));

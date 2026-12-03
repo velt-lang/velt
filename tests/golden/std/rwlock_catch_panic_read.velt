@@ -1,0 +1,48 @@
+// `catchPanic` of a panic inside an `RwLock`'s `read` callback (#4086): the thread's read state
+// goes back to outside every read, so the same task can then write the lock, read it again and
+// start tasks (it used to stop with "deadlock: `write` ... inside its own `read` callback").
+import { catchPanic, PanicError } from "velt/task";
+
+class S {
+  n: i64 = 0;
+}
+
+async function readPanics(st: shared<RwLock<S>>): Promise<number> {
+  await yieldNow();
+  st.read((s) => {
+    if (s.n >= 0) {
+      panic("in read");
+    }
+    return s.n;
+  });
+  return 0;
+}
+
+async function caught(run: () => Promise<number>): Promise<string> {
+  try {
+    await catchPanic(run);
+    return "no panic";
+  } catch (e) {
+    return e instanceof PanicError ? "PanicError" : "other";
+  }
+}
+
+async function bump(st: shared<RwLock<S>>): Promise<i64> {
+  await yieldNow();
+  st.write((s) => {
+    s.n += 10;
+  });
+  return st.read((s) => s.n);
+}
+
+async function main() {
+  const st = shared(new RwLock<S>(new S()));
+  console.log("read", await caught(() => readPanics(st)));
+  st.write((s) => {
+    s.n += 1;
+  });
+  console.log("n", st.read((s) => s.n));
+  console.log("task", await spawn(bump(st)));
+  console.log("again", await caught(() => readPanics(st)));
+  console.log("n", st.read((s) => s.n));
+}

@@ -1,0 +1,56 @@
+// A `push` onto an array that is never frozen, in a program that freezes another array of its
+// type (so the push is tested for the mark), whose `catch` doesn't check with a `TypeError`
+// (#4124's review): the program compiles and runs as on main and in Node; the catch is never
+// reached.
+const g: number[] = [1];
+Object.freeze(g);
+const h: number[] = [];
+
+function range(x: number): string {
+  try {
+    h.push(x);
+    return "ok";
+  } catch (e) {
+    if (e instanceof RangeError) return "range";
+    return "other";
+  }
+}
+
+function text(x: number): string {
+  try {
+    h.push(x);
+    return "ok";
+  } catch (e) {
+    if (typeof e === "string") return e;
+    return "other";
+  }
+}
+
+class Log {
+  lines: number[] = [];
+}
+
+function code(log: Log, x: number): number {
+  try {
+    log.lines.push(x);
+    return log.lines.length;
+  } catch (err) {
+    const c: number = (err as { code: number }).code;
+    return c;
+  }
+}
+
+function field(x: number): number {
+  try {
+    h.push(x);
+  } catch (e) {
+    console.log("caught", e.code);
+  }
+  return h.length;
+}
+
+const frozenLog = new Log();
+Object.freeze(frozenLog.lines);
+console.log(range(1), text(2), h.length, g.length);
+console.log(code(new Log(), 3), frozenLog.lines.length);
+console.log(field(4));

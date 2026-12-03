@@ -29,6 +29,15 @@
 //!   `catch` and `finally` blocks for every `catch` (`moves::tries`).
 //!
 //! Anything else keeps `never`, and the call stops the program as before.
+//!
+//! A write to a frozen value (#2623, #3513) raises Node's `TypeError` the same way (owner
+//! decision q105): its error hook's call (`hook_calls::Call::emit_fault`) adds nothing to the
+//! typed throw sets, velt_vir throws it to the innermost `catch` of the same function that takes
+//! a `TypeError` and ends the process with Node's `Uncaught TypeError: …` report (exit code 1)
+//! anywhere else, a caller's `catch` included, and a `try` around one is typed by the rules
+//! above. For [`plain_try`], the guard of such a write leaves the facts as they were: the hook's
+//! `never` call, and the store into a field or an element after it (the variable holding the
+//! object is not assigned). Catching it in a caller, as Node does, is #3955's.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -65,6 +74,29 @@ impl FnCx<'_, '_> {
         if !self.cx.scopes[self.module].is_std {
             self.f.any_calls += 1;
         }
+    }
+
+    /// A write of a frozen value's type was made here (`hook_calls::Call::emit_fault`): counted
+    /// in user modules only, as a call through `any` is.
+    pub(crate) fn note_frozen_fault(&mut self) {
+        if !self.cx.scopes[self.module].is_std {
+            self.f.frozen_faults += 1;
+        }
+    }
+
+    /// The errors of a write to a frozen value (std/lang/hooks/frozen.velt) the program has.
+    pub(crate) fn frozen_fault_defs(&self) -> Vec<hir::DefId> {
+        [
+            velt_common::std_hook!(frozen_write_error),
+            velt_common::std_hook!(frozen_define_error),
+            velt_common::std_hook!(frozen_add_error),
+            velt_common::std_hook!(frozen_define_add_error),
+            velt_common::std_hook!(frozen_array_write),
+            velt_common::std_hook!(frozen_array_fail),
+        ]
+        .into_iter()
+        .filter_map(|n| self.cx.prelude_fn(n))
+        .collect()
     }
 
     /// The type of a `catch`'s variable: `ety` from what its `try` throws (`srcs`), or
@@ -309,13 +341,25 @@ fn root(e: &hir::Expr) -> Option<hir::LocalId> {
 /// after the `try` is checked against as it was before it: no assignment to, or move of, a
 /// variable declared outside it, no closure (which may assign one), and no `return`, `throw`,
 /// `break`, `continue` or expression of type `never` (it always reaches its end)?
-pub(crate) fn plain_try(b: &hir::Block, outer: usize, never: TyId) -> bool {
-    struct Plain {
+///
+/// `faults`: the frozen writes' errors (`hook_calls::Call::emit_fault`), when they are what made
+/// the `try` one whose `catch` may take a `TypeError` (no call through `any` in it): the error of
+/// a write that fails is raised before the store, after its value is in a temporary, so neither
+/// the store into a field or element of an outer variable nor the error's call (of type `never`)
+/// changes what the code after the `try` is checked against.
+pub(crate) fn plain_try(
+    b: &hir::Block,
+    outer: usize,
+    never: TyId,
+    faults: Option<&[hir::DefId]>,
+) -> bool {
+    struct Plain<'f> {
         outer: usize,
         never: TyId,
         ok: bool,
+        faults: Option<&'f [hir::DefId]>,
     }
-    impl VisitMut for Plain {
+    impl VisitMut for Plain<'_> {
         fn stmt(&mut self, s: &mut hir::Stmt) {
             use hir::StmtKind as S;
             if matches!(s.kind, S::Return(_) | S::Break(_) | S::Continue(_)) {
@@ -325,12 +369,15 @@ pub(crate) fn plain_try(b: &hir::Block, outer: usize, never: TyId) -> bool {
         fn expr(&mut self, e: &mut hir::Expr) {
             use hir::ExprKind as H;
             let outer = |l: hir::LocalId| (l.0 as usize) < self.outer;
-            if e.ty == self.never {
+            let fault = |e: &hir::Expr| self.faults.is_some_and(|f| fault_call(e, f));
+            if e.ty == self.never && !fault(e) {
                 self.ok = false;
             }
             match &e.kind {
                 H::Assign { place, .. } | H::CompoundAssign { place, .. } => {
-                    if root(place).is_none_or(outer) {
+                    // A field or element of an outer variable, written after a frozen test.
+                    let projected = self.faults.is_some() && !matches!(place.kind, H::Local(..));
+                    if root(place).is_none_or(outer) && !projected {
                         self.ok = false;
                     }
                 }
@@ -344,9 +391,34 @@ pub(crate) fn plain_try(b: &hir::Block, outer: usize, never: TyId) -> bool {
         outer,
         never,
         ok: true,
+        faults,
     };
     crate::visit::block(&mut b.clone(), &mut v);
     v.ok
+}
+
+/// Is `e` a call of a frozen write's error hook (`faults`), or a block (the guard's `let`s of
+/// its operands) that ends in one?
+fn fault_call(e: &hir::Expr, faults: &[hir::DefId]) -> bool {
+    use hir::ExprKind as H;
+    match &e.kind {
+        H::Call {
+            callee: hir::Callee::Def(d, _),
+            ..
+        } => faults.contains(d),
+        H::Block(b) => match (&b.value, b.stmts.last()) {
+            (Some(v), _) => fault_call(v, faults),
+            (
+                None,
+                Some(hir::Stmt {
+                    kind: hir::StmtKind::Expr(v),
+                    ..
+                }),
+            ) => fault_call(v, faults),
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// Does the name `name` occur in `blk` (nested functions included)?

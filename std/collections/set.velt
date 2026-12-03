@@ -22,7 +22,8 @@ import {
   setSymmetricDifference,
   setUnion,
 } from "./set_algebra";
-import { SetIterator } from "./set_iterator";
+import { keyWalk } from "velt/lang/map/walk";
+import { SetPairWalk } from "./set_pair_walk";
 
 /** An insertion-ordered set of unique values. */
 export class Set<T> implements Iterable<T>, ReadonlySetLike<T> {
@@ -80,41 +81,33 @@ export class Set<T> implements Iterable<T>, ReadonlySetLike<T> {
   }
 
   /**
-   * The elements in insertion order, objects shared as in JS (an array; JS returns an
-   * iterator). `for (const x of s.values())` iterates live instead, as in JS: it visits elements
-   * added while it runs and skips deleted ones (#3842 tracks the iterator itself).
+   * An iterator over the elements in insertion order, objects shared as in JS, which walks the
+   * set live: it visits elements added while it runs and skips deleted ones (`[...s.values()]`
+   * makes an array of them).
    */
-  values(): T[] {
-    return this.items.keys();
+  values(): SetIterator<T> {
+    return new SetIterator<T>(keyWalk(this.items), this.items[MAP_CURSOR]());
+  }
+
+  /** The same iterator as `values()` (JS gives sets `keys` for `Map`'s sake). */
+  keys(): SetIterator<T> {
+    return new SetIterator<T>(keyWalk(this.items), this.items[MAP_CURSOR]());
   }
 
   /**
-   * The elements in insertion order, as `values()` (JS gives sets `keys` for `Map`'s sake);
-   * `for (const x of s.keys())` iterates live, as `values()` does.
+   * An iterator over `[value, value]` for each element in insertion order (JS's `entries`,
+   * shaped as `Map`'s), walking the set live as `values()` does.
    */
-  keys(): T[] {
-    return this.items.keys();
+  entries(): SetIterator<[T, T]> {
+    return new SetIterator<[T, T]>(new SetPairWalk<T>(this.items), this.items[MAP_CURSOR]());
   }
 
   /**
-   * `[value, value]` for each element in insertion order (JS's `entries`, shaped as `Map`'s);
-   * `for (const [x, y] of s.entries())` iterates live, as `values()` does.
-   */
-  entries(): [T, T][] {
-    const out: [T, T][] = [];
-    for (const x of this.items.keys()) {
-      out.push([share(x), share(x)]);
-    }
-    return out;
-  }
-
-  /**
-   * An iterator over the elements in insertion order, which walks the set live, as JS does: an
-   * element added during a `for...of` is visited, one deleted before it is reached is not. It
-   * reads the set itself, never a subclass's `values`, as in JS.
+   * An iterator over the elements in insertion order, as `values()`. It reads the set itself,
+   * never a subclass's `values`, as in JS.
    */
   [Symbol.iterator](): Iterator<T> {
-    return new SetIterator<T>(this.items);
+    return new SetIterator<T>(keyWalk(this.items), this.items[MAP_CURSOR]());
   }
 
   // A `for...of` over `s.values()`, `s.keys()` or `s.entries()` walks the set's map live through
@@ -243,13 +236,11 @@ function unknownSetIn(v: unknown): Set<unknown> {
   if (!(v instanceof Set)) {
     adaptMismatch(v, "a Set<unknown>");
   }
-  const a = v as any;
-  const vs = a.values();
-  const n = vs.length as number;
   const out = new Set<unknown>();
-  for (let i = 0; i < n; i++) {
-    out.add(vs[i]);
-  }
+  const a = v as any;
+  a.forEach((x: any) => {
+    out.add(x);
+  });
   return out;
 }
 

@@ -1,8 +1,9 @@
-// BigInt's errors carry Node's messages: division by zero, a negative exponent, a radix out of
-// range, a number that is not an integer and a result past V8's largest BigInt are RangeErrors
-// (panics, caught here with `catchPanic`); a string that is not a number throws `BigIntError`
-// with SyntaxError's message. Mixing a BigInt with a number is a compile error
-// (lang/errors/operator_bigint.velt), as Node's TypeError.
+// BigInt's errors carry Node's messages: division by zero, a negative exponent, a number that is
+// not an integer, a bit count or radix out of range and a power past V8's largest BigInt throw
+// RangeErrors; a sum, product or shift that large is an allocation limit, like a string that is
+// too long, and panics with Node's message (printed with "(panic)", caught with `catchPanic`); a
+// string that is not a number throws `BigIntError` with SyntaxError's message. Mixing a BigInt
+// with a number is a compile error (lang/errors/operator_bigint.velt), as Node's TypeError.
 import { BigInt } from "velt/math";
 import { catchPanic, PanicError } from "velt/task";
 
@@ -11,9 +12,9 @@ async function report(name: string, body: () => Promise<string, Error>) {
     console.log(name, await catchPanic(body));
   } catch (e) {
     if (e instanceof PanicError) {
-      console.log(name, e.message.split(" at ")[0]);
+      console.log(name, "(panic)", e.message.split(" at ")[0]);
     } else {
-      console.log(name, "other error:", (e as Error).message);
+      console.log(name, `${(e as Error).name}: ${(e as Error).message}`);
     }
   }
 }
@@ -32,6 +33,8 @@ async function main() {
   await report("pow", async () => seven.pow(-1).toString());
   await report("radix 1", async () => seven.toString(1));
   await report("radix 37", async () => seven.toString(37));
+  const r: i64 = 40;
+  await report("radix i64 40", async () => seven.toString(r));
   await report("fromNumber 1.5", async () => BigInt.fromNumber(1.5).toString());
   await report("fromNumber NaN", async () => BigInt.fromNumber(NaN).toString());
   await report("fromNumber -Infinity", async () => BigInt.fromNumber(-Infinity).toString());
@@ -39,7 +42,7 @@ async function main() {
   await report("asUintN", async () => BigInt.asUintN(9007199254740991, new BigInt(-1)).toString());
   await report("asIntN", async () => BigInt.asIntN(-1, seven).toString());
   // V8's largest BigInt has 2^24 limbs (2^30 bits), and each operation sizes its result before
-  // computing it. These throw without allocating it; `one.shl((1 << 30) - 1)` fits (Node
+  // computing it. These fail without allocating it; `one.shl((1 << 30) - 1)` fits (Node
   // accepts `1n << (2n ** 30n - 1n)`), but it takes 128 MiB, so it is not run here.
   const one = new BigInt(1);
   const size = (x: BigInt) => `${x.toString(16).length * 4} bits`;

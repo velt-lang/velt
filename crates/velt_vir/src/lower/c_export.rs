@@ -42,6 +42,12 @@ const HOST_LEAF_EXPORTS: &[&str] = &["std_sched_host_poll", "std_sched_host_drop
 /// module exports of a JS host's program that runs on the executor in Velt, and nowhere else.
 const HOST_TURN_EXPORTS: &[&str] = &["velt_turn", "velt_settle"];
 
+/// std's exports that only std's own code hands to C, by their address (`exportedAddress`, which
+/// builds them): a thread's end call giving its `RwLock` record back (rw_end.velt `threadEnd`,
+/// which a thread's first read asks for). Not seeded, so a program loaded with std up front,
+/// where rw_end.velt is loaded whatever it calls, builds the same functions as on demand.
+const ADDRESS_EXPORTS: &[&str] = &["std_rw_thread_end"];
+
 impl Cx<'_> {
     /// Queues the C function of every `@export` of the program (on WebAssembly, reports each).
     pub(super) fn seed_c_exports(&mut self) {
@@ -77,7 +83,10 @@ impl Cx<'_> {
         // (`Cx::drain`): one that doesn't leaves them out, as when std is loaded on demand.
         for i in 0..self.hir.c_exports.len() {
             let name = self.hir.c_exports[i].name.as_str();
-            if !name.starts_with(SCHED_EXPORTS) && !HOST_TURN_EXPORTS.contains(&name) {
+            if !name.starts_with(SCHED_EXPORTS)
+                && !HOST_TURN_EXPORTS.contains(&name)
+                && !ADDRESS_EXPORTS.contains(&name)
+            {
                 self.func(Work::CExport(i as u32));
             }
         }

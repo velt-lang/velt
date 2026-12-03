@@ -400,6 +400,21 @@ pub(crate) fn check(cx: &mut Ctx, recorded: crate::ownership::WeakCrossings) {
     } {
         instantiations(cx, &own, &mut concrete, &mut sources);
     }
+    // What the crossing values may hold (`hir::Program::weak_crossed`), also behind an interface
+    // or base-class value: every type converted to one that crosses.
+    for &(_, t, ..) in &concrete {
+        cx.note_crossing(t);
+    }
+    loop {
+        let more: Vec<TyId> = (sources.iter())
+            .filter(|(d, t)| cx.weak_crossed.contains(d) && !cx.crossing_seen.contains(t))
+            .map(|&(_, t)| t)
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        more.into_iter().for_each(|t| cx.note_crossing(t));
+    }
     // The interfaces and classes whose values may hold a weak collection, and a class that
     // makes each one.
     let mut hiding: FxHashSet<DefId> = FxHashSet::default();

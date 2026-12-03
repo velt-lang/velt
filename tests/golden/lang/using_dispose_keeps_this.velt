@@ -1,0 +1,93 @@
+// check: no leaks
+// A `[Symbol.dispose]()` hook that keeps `this` (stores it, or only on some paths): `using` runs it
+// once, while the object still has its reference, and the object lives on where the hook put it.
+// Its last drop later frees it without running the hook again, as Node runs it once per `using`
+// (velt_vir glue/dispose_keeps.rs, #4085 item 3).
+let held: Res | null = null;
+let calls = 0;
+class Res {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {
+    calls++;
+    console.log(`dispose ${this.id} call ${calls}`);
+    held = this;
+  }
+}
+
+function once(): void {
+  using r = new Res(1);
+  console.log("body");
+}
+
+const odd: Conn[] = [];
+class Conn {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {
+    console.log(`dispose ${this.id}`);
+    if (this.id % 2 == 1) odd.push(this);
+  }
+}
+
+function work(i: number): void {
+  using c = new Conn(i);
+  console.log(`work ${c.id}`);
+}
+
+const kept: Base[] = [];
+let runs = 0;
+class Base {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {
+    runs++;
+    if (this.id % 3 == 0) kept.push(this);
+  }
+}
+class Sub extends Base {
+  tag: string;
+  constructor(id: number, tag: string) {
+    super(id);
+    this.tag = tag;
+  }
+  describe(): string {
+    return `${this.tag}${this.id}`;
+  }
+}
+
+function use(i: number): void {
+  using b = i % 2 == 0 ? new Sub(i, "s") : new Base(i);
+  console.log(`use ${b.id}`);
+}
+
+function main() {
+  once();
+  console.log(`held ${held!.id}`);
+  held = null;
+  console.log(`calls ${calls}`);
+
+  for (let i = 1; i <= 4; i++) work(i);
+  console.log(`odd ${odd.map((k) => k.id).join(",")}`);
+  odd.length = 0;
+
+  for (let i = 1; i <= 6; i++) use(i);
+  console.log(`kept ${kept.map((k) => k.id).join(",")} runs ${runs}`);
+  for (const k of kept) console.log(k instanceof Sub ? (k as Sub).describe() : `base${k.id}`);
+  kept.length = 0;
+  let n = 0;
+  for (let i = 0; i < 1000; i++) {
+    using b = new Base(i * 2 + 1);
+    n += b.id;
+  }
+  console.log(n, runs, kept.length);
+  kept.length = 0;
+  console.log(`runs ${runs}`);
+}
+main();

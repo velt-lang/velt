@@ -43,6 +43,14 @@ pub(crate) fn reads_constructor(module: &velt_syntax::ast::Module) -> bool {
             if matches!(&e.kind, E::Member { prop, .. } if prop.name == "constructor") {
                 self.0 = true;
             }
+            // `new x.constructor(…)`, whose `x.constructor` is written as a type's path.
+            if let E::New { class, .. } = &e.kind {
+                if matches!(&class.kind, ast::TypeExprKind::Named { path, .. }
+                    if path.len() > 1 && path.last().is_some_and(|p| p.name == "constructor"))
+                {
+                    self.0 = true;
+                }
+            }
         }
     }
     let mut f = Find(false);

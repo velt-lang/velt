@@ -15,9 +15,6 @@ use crate::body::{FnCx, Want};
 use crate::defs::{Bound, ParamSig};
 use crate::hir::{self, ExprKind as H, PassMode, TyId, TyKind};
 
-/// The temporary holding an argument tested for `undefined` (no source name can be this).
-const ARG: &str = "<arg>";
-
 /// A callable signature; `Param(i)` in its types are the callee's type parameters ("slots").
 #[derive(Clone)]
 pub(crate) struct Callable {
@@ -52,6 +49,8 @@ pub(crate) struct Checked {
     pub args: Vec<hir::Expr>,
     pub ret: TyId,
     pub type_args: Vec<TyId>,
+    /// Where defaults that may throw are placed for an async callee (`async_defaults.rs`).
+    pub guard: Option<super::async_defaults::Guard>,
 }
 
 pub(crate) fn want_of(mode: PassMode) -> Want {
@@ -95,6 +94,7 @@ impl FnCx<'_, '_> {
         let collect = std::mem::take(&mut self.collect_iterable_args);
         let weak_key = std::mem::take(&mut self.weak_key_args);
         let system = std::mem::take(&mut self.system_args);
+        let guarded = std::mem::take(&mut self.guard_async_defaults) && self.throwing_default(c);
         let explicit = std::mem::take(&mut self.explicit_type_spans)
             .filter(|(at, _)| *at == span)
             .map_or_else(Vec::new, |(_, s)| s);
@@ -196,7 +196,10 @@ impl FnCx<'_, '_> {
         let type_args = self.solve_slots(c, &slots, quiet, span, &sites);
         let before = self.cx.diags.len();
         let mut hargs = vec![];
+        let mut pre = guarded.then(|| self.f.tries.push(vec![])).map(|()| vec![]);
         for (h, p) in checked.into_iter().zip(&c.params) {
+            let defaulted = pre.is_some() && self.defaulted_arg(&h, p);
+            let h = self.hoist_arg(h, p, (true, defaulted), &mut pre);
             let outer = self.cx.type_level.use_site.replace(h.span);
             let target = self.cx.subst(p.ty, &type_args);
             let target = match args.get(hargs.len()) {
@@ -255,6 +258,7 @@ impl FnCx<'_, '_> {
             if p.mode == PassMode::BorrowMut {
                 self.use_mutably(&mut h, "modify");
             }
+            let h = self.hoist_arg(h, p, (false, defaulted), &mut pre);
             hargs.push(h);
         }
         for p in &c.params[args.len()..] {
@@ -272,62 +276,13 @@ impl FnCx<'_, '_> {
         let ret = self.cx.subst(c.ret, &type_args);
         self.cx.type_level.use_site = outer;
         self.instance_context(c, before, &type_args, span);
+        let guard = pre.map(|pre| self.default_guard(pre));
         Checked {
             args: hargs,
             ret,
             type_args,
+            guard,
         }
-    }
-
-    /// JavaScript applies a parameter's default to a passed `undefined` too. A function with a
-    /// body does that itself for a parameter of a dynamic type (`defaults::in_callee`); for one
-    /// that does not (an interface method's own default, a generator's), an argument that may
-    /// hold `undefined` (`h`, of type `arg_ty` before its conversion) is tested where it is
-    /// passed: `{ const <arg> = h; typeof <arg> === "undefined" ? <default> : <arg> }`. Other
-    /// parameters whose type allows `undefined` take no default but `undefined` itself
-    /// (`defaults.rs`).
-    fn default_on_undefined(
-        &mut self,
-        h: hir::Expr,
-        arg_ty: TyId,
-        default: &hir::Expr,
-        type_args: &[TyId],
-    ) -> hir::Expr {
-        let may_be_undefined = self.cx.dynamic(arg_ty).is_some()
-            || self
-                .cx
-                .ty
-                .nothing_of(arg_ty)
-                .is_some_and(|n| n.has_undefined());
-        if self.cx.dynamic(h.ty).is_none() || !may_be_undefined || self.is_undefined_lit(default) {
-            return h;
-        }
-        let (ty, span) = (h.ty, h.span);
-        let mut stmts = vec![];
-        self.push_scope();
-        let arg = self.bind_temp(ARG, h, &mut stmts);
-        let name = |span| {
-            super::setters::synth(
-                ast::ExprKind::Ident(ast::Ident {
-                    name: ARG.into(),
-                    span,
-                }),
-                span,
-            )
-        };
-        let test = crate::body::defaults::undefined_test(name(span), span);
-        let cond = self.cond(&test);
-        let d = self.placed_default(default, type_args, span);
-        let els = self.read_temp(arg, ty, span);
-        let pick = H::If {
-            cond: Box::new(cond),
-            then: Box::new(d),
-            els: Box::new(els),
-        };
-        let pick = self.mk(pick, ty, span);
-        self.pop_scope();
-        let b = super::accessor_rmw::block(stmts, Some(pick), span);
-        self.mk(H::Block(b), ty, span)
     }
 
     /// Is `h` the dynamic `undefined` (`dynamic_nothing`)? The default of an optional dynamic
@@ -352,6 +307,7 @@ impl FnCx<'_, '_> {
             args: vec![],
             ret,
             type_args,
+            guard: None,
         }
     }
 
@@ -459,7 +415,7 @@ impl FnCx<'_, '_> {
         args: &[ast::Expr],
         (collect, system): (bool, bool),
     ) -> Vec<hir::Expr> {
-        let order = self.arg_order(c, args);
+        let order = self.arg_order(c, args, slots);
         // Slots fixed before any argument (explicit type arguments, the receiver's).
         let given: Vec<bool> = slots.iter().map(Option::is_some).collect();
         // A type argument fixed already, or one with a bound, which an argument narrowed from
@@ -593,6 +549,10 @@ impl FnCx<'_, '_> {
             self.cx.match_ty(p.ty, candidate, slots);
             self.infer_from_generic(p.ty, h.ty, slots);
             self.never_element(p.ty, h.ty, slots);
+            let explicit = |k: u32| given.get(k as usize).copied().unwrap_or(true);
+            if !matches!(self.cx.ty.kind(p.ty), TyKind::Param(k) if explicit(*k)) {
+                self.never_fn_slot(p.ty, h.ty, slots);
+            }
             out[i] = Some(h);
         }
         out.into_iter()

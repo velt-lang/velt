@@ -55,7 +55,7 @@ impl Emitter<'_> {
         if self.simd == Arch::Sse2
             && matches!(order, Order::Acquire | Order::AcqRel | Order::SeqCst)
         {
-            self.line(r#"call void asm sideeffect "nop\0Anop", ""() nounwind"#.into());
+            self.line(r#"call void asm sideeffect "nop\0Anop", ""() nounwind"#);
         }
     }
 
@@ -86,13 +86,13 @@ impl Emitter<'_> {
         let bits = call.bits();
         let (t, align) = (format!("i{bits}"), bits / 8);
         Ok(match call {
-            AtomicCall::Load { order, .. } => Some(self.inst(format!(
+            AtomicCall::Load { order, .. } => Some(self.inst(format_args!(
                 "load atomic {t}, ptr {} {}, align {align}",
                 args[0],
                 ordering(order)
             ))),
             AtomicCall::Store { order, .. } => {
-                self.line(format!(
+                self.line(format_args!(
                     "store atomic {t} {}, ptr {} {}, align {align}",
                     args[1],
                     args[0],
@@ -101,7 +101,7 @@ impl Emitter<'_> {
                 None
             }
             AtomicCall::Rmw { op, order, .. } => {
-                let old = self.inst(format!(
+                let old = self.inst(format_args!(
                     "atomicrmw {} ptr {}, {t} {} {}, align {align}",
                     rmw_op(op),
                     args[0],
@@ -117,7 +117,7 @@ impl Emitter<'_> {
                 weak,
                 ..
             } => {
-                let pair = self.inst(format!(
+                let pair = self.inst(format_args!(
                     "cmpxchg{} ptr {}, {t} {}, {t} {} {} {}, align {align}",
                     if weak { " weak" } else { "" },
                     args[0],
@@ -128,14 +128,14 @@ impl Emitter<'_> {
                 ));
                 self.after_acquiring_rmw(order);
                 Some(if weak {
-                    let ok = self.inst(format!("extractvalue {{ {t}, i1 }} {pair}, 1"));
-                    self.inst(format!("zext i1 {ok} to i8"))
+                    let ok = self.inst(format_args!("extractvalue {{ {t}, i1 }} {pair}, 1"));
+                    self.inst(format_args!("zext i1 {ok} to i8"))
                 } else {
-                    self.inst(format!("extractvalue {{ {t}, i1 }} {pair}, 0"))
+                    self.inst(format_args!("extractvalue {{ {t}, i1 }} {pair}, 0"))
                 })
             }
             AtomicCall::Fence(order) => {
-                self.line(format!("fence {}", ordering(order)));
+                self.line(format_args!("fence {}", ordering(order)));
                 None
             }
             AtomicCall::SpinHint => {
@@ -145,12 +145,12 @@ impl Emitter<'_> {
                     Arch::Neon => {
                         self.intrinsics
                             .need("declare void @llvm.aarch64.isb(i32)".into());
-                        self.line("call void @llvm.aarch64.isb(i32 15)".into());
+                        self.line("call void @llvm.aarch64.isb(i32 15)");
                     }
                     Arch::Sse2 => {
                         self.intrinsics
                             .need("declare void @llvm.x86.sse2.pause()".into());
-                        self.line("call void @llvm.x86.sse2.pause()".into());
+                        self.line("call void @llvm.x86.sse2.pause()");
                     }
                     Arch::Wasm => {}
                 }

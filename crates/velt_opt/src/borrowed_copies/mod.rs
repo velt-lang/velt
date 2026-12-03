@@ -194,6 +194,25 @@ impl Runtime {
         }
     }
 
+    /// Does a call of `callee` keep none of its arguments once it returns: write no address it
+    /// was handed anywhere and return none (`returns`: the call has a result)? The string drop,
+    /// clone and byte slice (they write a string's words, not an address, through their
+    /// out-pointers), a runtime function that writes no memory compiled code reads, or a Velt
+    /// function that writes nothing its callers can see and returns nothing or no address
+    /// (`dropped_zeros`). A result that is a pointer is the caller's to check.
+    pub(crate) fn keeps_no_argument(&self, callee: &Callee, returns: bool) -> bool {
+        match callee {
+            Callee::Extern(e) => {
+                let known = [self.drop, self.clone, self.byte_slice];
+                self.read_only.contains(e) || known.contains(&Some(*e))
+            }
+            Callee::Func(f) => {
+                self.read_only_fns.contains(f) && (!returns || self.returns_no_address(callee))
+            }
+            Callee::Ptr { .. } => false,
+        }
+    }
+
     /// Does a call of `callee` return no address of its arguments as an integer: a runtime
     /// function's result (counts, positions, code units, hashes), or a position or code unit of
     /// the translation (`code_units`)?

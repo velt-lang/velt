@@ -1,0 +1,1 @@
+frozen_array_any.velt:5:16: error: a `f64[]` converted to `any`, in a program that freezes `f64[]` values, is not supported yet

@@ -1,0 +1,6 @@
++OK -empty +OK +OK
+-ERR log full GET,SET,DEL
+caught ERR negative
+setMax true Cannot assign to read only property 'max' of object '#<Object>'
+reserved true Cannot add property 1, object is not extensible
+2 7 QUIT true

@@ -1,11 +1,12 @@
 //! The string methods' rows of the hook table (std/lang/string/, #2198), and a byte range as a
-//! string and a number stored into an integer array (#2196, #3182): the searches, `trim`,
-//! `repeat`, `padStart` / `padEnd`, `split`, `replace` / `replaceAll` and the case mapping, which
-//! the prelude's methods call by role (`hookCall`), so a program loads a method's module only
-//! when live code calls it; `replace` with a function, which sema calls; and `Date`'s zone name,
-//! a string the prelude's `toTimeString` gets by role the same way. Those that take and return only strings and numbers are `prebuilt`. Kept
-//! apart from the rest of the table ([`super`]), which [`with_string_hooks`] gives to
-//! `with_inspect_layout_hooks!` with these rows after it.
+//! string, the command-line arguments and a number stored into an integer array (#2196, #3182):
+//! the searches, `trim`, `repeat`, `padStart` / `padEnd`, `split`, `replace` / `replaceAll` and
+//! the case mapping, which the prelude's methods call by role (`hookCall`), so a program loads a
+//! method's module only when live code calls it; `replace` with a function, which sema calls; and
+//! `Date`'s zone name, a string the prelude's `toTimeString` gets by role the same way. Those that
+//! take and return only strings and numbers are `prebuilt`. Kept apart from the rest of the table
+//! ([`super`]), which [`with_string_hooks`] gives to `with_inspect_layout_hooks!` with these rows
+//! after it.
 
 /// `with_inspect_layout_hooks!` over the rows given, then the string methods'.
 macro_rules! with_string_hooks {
@@ -54,12 +55,12 @@ macro_rules! with_string_hooks {
             string_replace_all => lang_string_replace, "replaceAll",
                 sig((&string, &string, &string) -> string),
                 replaces("velt_rt_str_replace_all"), bench("string_methods"), prebuilt;
-            /// `s.toUpperCase()`: ASCII text in Velt, other text through the runtime's Unicode mapping.
+            /// `s.toUpperCase()`: full Unicode default case mapping.
             string_to_upper => lang_string_case, "toUpperCase", sig((&string) -> string),
-                bench("string_methods"), prebuilt;
+                replaces("velt_rt_str_to_upper"), bench("string_methods"), prebuilt;
             /// `s.toLowerCase()`, as `string_to_upper`.
             string_to_lower => lang_string_case, "toLowerCase", sig((&string) -> string),
-                bench("string_methods"), prebuilt;
+                replaces("velt_rt_str_to_lower"), bench("string_methods"), prebuilt;
 
             // velt/lang/string/positions: a code unit of a string that is not ASCII, which lowering
             // calls past `strCharCodeAt`'s inline ASCII read (#2816). Prebuilt: the translation's
@@ -68,6 +69,12 @@ macro_rules! with_string_hooks {
             /// `s.charCodeAt(i)` of a string that is not ASCII: the code unit, or -1 out of range.
             string_char_code_at => lang_string_positions, "charCodeAtWide", sig((&string, i64) -> i64),
                 lowered, constructs(CharCode), replaces("velt_rt_str_char_code_at"),
+                bench("string_methods"), prebuilt;
+            /// `s.charCodeAt(i)` stepping from the unit `at` read at position `p` before:
+            /// `unit << 32 | position`, or all ones out of range. velt_opt's `char_cursor` calls it
+            /// in place of `string_char_code_at` in a loop, which keeps `at` and `p` (#4099).
+            string_char_code_at_from => lang_string_positions, "charCodeAtFrom",
+                sig((&string, i64, i64, u64) -> u64), lowered, constructs(CharCode),
                 bench("string_methods"), prebuilt;
             /// `s.slice(start, end)` of a string that is not ASCII (the prelude's `sliceOf` and
             /// `charAt` past their inline ASCII paths; `substring` and `at` through them).
@@ -90,6 +97,23 @@ macro_rules! with_string_hooks {
             /// `b.utf8Slice(start, end)` with its positions clamped (`from <= to <= b.length`).
             bytes_range_text => lang_bytes_range_text, "rangeText", sig((&[u8], usize, usize) -> string),
                 replaces("velt_rt_bytes_range_to_str_lossy"), bench("bytes_utf8");
+
+            // velt/lang/hooks/process_argv: the command-line arguments (#2196), which `argList`
+            // (`process.argv`, velt/process's `argv`) reads by role, one at a time, so a program
+            // loads the readers only when live code reads them, and calls their prebuilt object
+            // where the build cache holds it.
+            /// The number of arguments: of `process.argv`'s `[runtime, script, ...args]` (1), else
+            /// of `argv()`'s list (0).
+            process_arg_count => lang_hooks_process_argv, "argCount", sig((u32) -> u64), prebuilt;
+            /// Argument `i` of the list `process_arg_count` counts; "" past the last.
+            process_arg_at => lang_hooks_process_argv, "argAt", sig((u32, u64) -> string), prebuilt;
+            /// Around a change of the environment by std (`step`; not under a JS host): before a
+            /// change of any other variable no first read of the arguments runs (0) until after
+            /// it (1); before a change of one of velt's two variables (4, with bit 1 for
+            /// `VELT_ARGV` set, 2 for `VELT_SCRIPT`) their values, the strings, kept for the
+            /// first read, which takes them in place of the environment's. None reads them.
+            process_args_change => lang_hooks_process_argv, "argsChange",
+                sig((u32, &string, &string) -> void), prebuilt;
 
             // velt/lang/hooks/int_store: a `number` stored into an element of an integer array,
             // converted as a typed array stores it (#3182; `velt_sema` `element_store.rs` calls

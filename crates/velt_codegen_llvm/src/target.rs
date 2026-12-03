@@ -39,6 +39,10 @@ pub(crate) struct Target {
     /// check knows nothing of them, so a program built for them stops with an illegal
     /// instruction on a CPU without them.
     pub half_ops: crate::clang::HalfOps,
+    /// Float locals that the same operation is done on lane by lane share a vector slot
+    /// (`function::lanes`). Off on WebAssembly, whose functions have no vector instructions
+    /// unless the program uses `velt/simd`; tests turn it off to compare.
+    pub lanes: bool,
 }
 
 /// Validate `target` (empty / `native` / `host` = the host triple).
@@ -56,6 +60,7 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
             cpu: None,
             cpu_features: 0,
             half_ops: crate::clang::HalfOps::default(),
+            lanes: false,
         });
     }
     let mut parts = triple.split('-');
@@ -79,6 +84,7 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
         Some(os) if arch_ok && msvc_ok && !rest.is_empty() => Ok(Target {
             cpu_features: velt_codegen_cl::required_features(&triple, None)?,
             half_ops: default_half_ops(os, arch),
+            lanes: true,
             triple,
             os,
             cpu: None,
@@ -240,6 +246,36 @@ impl Target {
         let apple_default =
             self.os == Os::Darwin && matches!(self.cpu.as_deref(), None | Some("baseline"));
         self.has_neon() && (apple_default || self.cpu_features & DOTPROD != 0)
+    }
+
+    /// The bytes of the widest float vector register every CPU the code runs on has, the
+    /// largest chunk of a lane slot (`function::lanes`): 32 on x86-64 with AVX (`--cpu`
+    /// x86-64-v3 and later), else 16 (SSE2's xmm, arm64's NEON). A wider chunk is several
+    /// registers that LLVM moves as a whole: x86-64's 16 xmm registers ran out on an F64x8.
+    pub(crate) fn vector_bytes(&self) -> u32 {
+        if self.has_avx() {
+            32
+        } else {
+            16
+        }
+    }
+
+    /// Whether the code is for x86-64 CPUs that all have AVX (`--cpu` x86-64-v3 and later).
+    fn has_avx(&self) -> bool {
+        let avx = velt_codegen_cl::X86_FEATURES
+            .iter()
+            .position(|(name, _)| *name == "AVX")
+            .map_or(0, |bit| 1u32 << bit);
+        self.triple.starts_with("x86_64") && avx != 0 && self.cpu_features & avx != 0
+    }
+
+    /// Whether a dot product is one vector multiply (`function::lanes`): where instructions
+    /// leave their operands as they were (arm64, x86-64 with AVX). SSE2's overwrite the first
+    /// one, so taking the lanes of the products out again costs register copies the scalar
+    /// multiplies don't need, and LLVM's SLP vectorizer pairs those across dot products
+    /// (`bench/nbody`'s hot loop: 354 instructions instead of 343).
+    pub(crate) fn vector_dots(&self) -> bool {
+        self.has_neon() || self.has_avx()
     }
 
     /// What the SIMD helpers may use of the CPUs code for this target runs on.

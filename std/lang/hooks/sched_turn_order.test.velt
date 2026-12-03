@@ -1,0 +1,126 @@
+// velt/lang/hooks (tests): the turn's work first (sched_turn_order.velt `oldFirst`, #4244), run by
+// `velt test std/`. While a decision waits with an unclaimed rejection listed, a worker's pop takes
+// a task marked as the turn's work (`TURN`) ahead of the tasks no turn queued: from the slot, then
+// the input queue, then the second, each looked at `SCAN` (64) deep. Hand-made blocks pin the
+// order down exactly, which a program can't: there it depends on when the OS runs each thread.
+import { describe, expect, it } from "velt/test";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as t from "velt/lang/hooks/sched_task";
+import * as tw from "velt/lang/hooks/sched_turn_work";
+import { oldFirst } from "velt/lang/hooks/sched_turn_order";
+
+/** Bytes of a hand-made task block: past every field `oldFirst` reads or writes. */
+const TASK: usize = 256;
+
+/** A task block, marked as the turn's work when `turn`. */
+function task(turn: bool): usize {
+  const k = m.zeroed(TASK);
+  if (turn) {
+    m.st32(k + t.T_SKIPPED, tw.TURN);
+  }
+  return k;
+}
+
+/** Appends task `k` to worker `e`'s queue at `head` and `tail` (its count at `len`). */
+function append(e: usize, head: usize, tail: usize, len: usize, k: usize): void {
+  m.st(k + t.T_NEXT, 0);
+  const last = m.ld(e + tail);
+  if (last === 0) {
+    m.st(e + head, k);
+  } else {
+    m.st(last + t.T_NEXT, k);
+  }
+  m.st(e + tail, k);
+  m.st(e + len, m.ld(e + len) + 1);
+}
+
+/** The positions in `ks` of the tasks in worker `e`'s queue at `head`, in order (-1: not in `ks`). */
+function order(e: usize, head: usize, ks: usize[]): i64[] {
+  const out: i64[] = [];
+  let k = m.ld(e + head);
+  while (k !== 0) {
+    out.push(ks.indexOf(k) as i64);
+    k = m.ld(k + t.T_NEXT);
+  }
+  return out;
+}
+
+/**
+ * A worker block whose input queue holds `input` tasks and whose second queue holds `rest`, the
+ * tasks at the positions in `marked` (counted over both, input first) the turn's work. The tasks,
+ * input first.
+ */
+function worker(input: i64, rest: i64, marked: i64[]): [usize, usize[]] {
+  const e = m.zeroed(t.E_SIZE);
+  const ks: usize[] = [];
+  for (let i: i64 = 0; i < input + rest; i++) {
+    const k = task(marked.includes(i));
+    ks.push(k);
+    if (i < input) {
+      append(e, t.E_IHEAD, t.E_ITAIL, t.E_ILEN, k);
+    } else {
+      append(e, t.E_HEAD, t.E_TAIL, t.E_RLEN, k);
+    }
+  }
+  return [e, ks];
+}
+
+function free(e: usize, ks: usize[]): void {
+  for (const k of ks) {
+    m.release(k, TASK);
+  }
+  m.release(e, t.E_SIZE);
+}
+
+describe("the turn's work first", () => {
+  it("takes the turn's work from behind tasks no turn queued, in the input queue", () => {
+    const [e, ks] = worker(4, 0, [2]);
+    expect(oldFirst(e, 1) === ks[2]).toBe(true);
+    expect(order(e, t.E_IHEAD, ks)).toEqual([0, 1, 3]);
+    expect(m.ld(e + t.E_ILEN)).toBe(3);
+    expect(m.ld(e + t.E_ITAIL) === ks[3]).toBe(true);
+    free(e, ks);
+  });
+
+  it("keeps the queue's tail when it takes the last task", () => {
+    const [e, ks] = worker(3, 0, [2]);
+    expect(oldFirst(e, 1) === ks[2]).toBe(true);
+    expect(m.ld(e + t.E_ITAIL) === ks[1]).toBe(true);
+    expect(order(e, t.E_IHEAD, ks)).toEqual([0, 1]);
+    free(e, ks);
+  });
+
+  it(
+    "looks in the second queue once the input queue holds none, and counts it with other workers",
+    () => {
+      const [e, ks] = worker(2, 3, [3]);
+      expect(oldFirst(e, 1) === ks[3]).toBe(true);
+      expect(order(e, t.E_HEAD, ks)).toEqual([2, 4]);
+      expect(m.ld(e + t.E_RLEN)).toBe(2);
+      expect(m.ld(e + t.E_ILEN)).toBe(2);
+      free(e, ks);
+    },
+  );
+
+  it("takes the slot's task first when it is the turn's work", () => {
+    const [e, ks] = worker(2, 0, [1]);
+    const s = task(true);
+    m.st(e + t.E_NEXT, s);
+    expect(oldFirst(e, 1) === s).toBe(true);
+    expect(m.ld(e + t.E_NEXT)).toBe(0);
+    expect(oldFirst(e, 1) === ks[1]).toBe(true);
+    m.release(s, TASK);
+    free(e, ks);
+  });
+
+  it("finds none when nothing is the turn's work, or when it is deeper than it looks", () => {
+    const [e, ks] = worker(3, 2, []);
+    expect(oldFirst(e, 1)).toBe(0);
+    expect(order(e, t.E_IHEAD, ks)).toEqual([0, 1, 2]);
+    free(e, ks);
+    const [d, ds] = worker(70, 0, [69]);
+    expect(oldFirst(d, 1)).toBe(0);
+    expect(m.ld(d + t.E_ILEN)).toBe(70);
+    free(d, ds);
+  });
+});

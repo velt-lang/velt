@@ -211,3 +211,21 @@ fn moves_out(e: &hir::Expr) -> bool {
         _ => false,
     }
 }
+
+/// Is `e` (the object of a member read) inside an optional chain: does a link of it, before any
+/// parentheses, have a `?.`? The read is then the chain's (`x?.a.b`), checked as one.
+pub(crate) fn in_optional_chain(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Member {
+            object, optional, ..
+        }
+        | ast::ExprKind::Index {
+            object, optional, ..
+        } => *optional || in_optional_chain(object),
+        ast::ExprKind::Call {
+            callee, optional, ..
+        } => *optional || in_optional_chain(callee),
+        ast::ExprKind::NonNull(inner) => in_optional_chain(inner),
+        _ => false,
+    }
+}

@@ -85,6 +85,23 @@ export function busy(b: usize, h: usize): bool {
   return k !== 0 && k !== m.ld(b + P_CUR) && busyTask(b, k);
 }
 
+/**
+ * Marks task `k`'s poll as one a look passed over (`SK_SKIPPED`), unless its end has begun
+ * (`SK_ENDING`): whether it did, or found it marked already. The word's other bits (a turn's mark,
+ * sched_turn_work.velt) stay as they are.
+ */
+function skip(k: usize): bool {
+  let v = m.load32(k + t.T_SKIPPED);
+  while ((v & (t.SK_SKIPPED | t.SK_ENDING)) === 0) {
+    const was = m.cas32(k + t.T_SKIPPED, v, v | t.SK_SKIPPED);
+    if (was === v) {
+      return true;
+    }
+    v = was;
+  }
+  return (v & t.SK_ENDING) === 0;
+}
+
 /** `busy` for a timer of task `k`, not the one whose step looks. */
 @noInline
 function busyTask(b: usize, k: usize): bool {
@@ -102,7 +119,7 @@ function busyTask(b: usize, k: usize): bool {
   if (s !== t.RUNNING && s !== t.NOTIFIED && s !== t.YIELDED) {
     return false;
   }
-  if ((m.cas32(k + t.T_SKIPPED, 0, t.SK_SKIPPED) & t.SK_ENDING) !== 0) {
+  if (!skip(k)) {
     return false;
   }
   if (n < l.BUSY_MAX) {

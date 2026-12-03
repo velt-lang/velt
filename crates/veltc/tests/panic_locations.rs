@@ -17,6 +17,17 @@ fn root() -> PathBuf {
         .expect("repo root")
 }
 
+/// The goldens whose task throws on another worker than the one that reports it: they run on four
+/// workers, so that they do on a runner with one core, or with `VELT_THREADS=1` set (#4128).
+const ON_FOUR_WORKERS: &[&str] = &[
+    "panic_uncaught_spawned_elsewhere",
+    "panic_uncaught_spawned_dropped_elsewhere",
+    "panic_uncaught_all_child",
+    "panic_uncaught_spawned_closure_elsewhere",
+    "panic_uncaught_spawned_closure_dropped_elsewhere",
+    "panic_uncaught_spawned_fn_value_elsewhere",
+];
+
 /// (golden, expected exit code, expected stderr line).
 const CASES: &[(&str, i32, &str)] = &[
     (
@@ -53,6 +64,41 @@ const CASES: &[(&str, i32, &str)] = &[
         "panic_uncaught_spawned",
         1,
         "Uncaught Overheated [Error]: over 150 at tests/golden/lang/panic_uncaught_spawned.velt:8:5",
+    ),
+    (
+        "panic_uncaught_spawned_elsewhere",
+        1,
+        "Uncaught Overheated [Error]: over 150 at tests/golden/lang/panic_uncaught_spawned_elsewhere.velt:10:5",
+    ),
+    (
+        "panic_uncaught_spawned_dropped_elsewhere",
+        1,
+        "Uncaught Overheated [Error]: over 150 at tests/golden/lang/panic_uncaught_spawned_dropped_elsewhere.velt:10:5",
+    ),
+    (
+        "panic_uncaught_all_child",
+        1,
+        "Uncaught Overheated [Error]: over 150 at tests/golden/lang/panic_uncaught_all_child.velt:10:5",
+    ),
+    (
+        "panic_uncaught_all_first_run",
+        1,
+        "Uncaught Overheated [Error]: over 150 at tests/golden/lang/panic_uncaught_all_first_run.velt:7:5",
+    ),
+    (
+        "panic_uncaught_spawned_closure_elsewhere",
+        1,
+        "Uncaught Overheated [Error]: over 150 at tests/golden/lang/panic_uncaught_spawned_closure_elsewhere.velt:12:7",
+    ),
+    (
+        "panic_uncaught_spawned_closure_dropped_elsewhere",
+        1,
+        "Uncaught Overheated [Error]: over 150 at tests/golden/lang/panic_uncaught_spawned_closure_dropped_elsewhere.velt:16:7",
+    ),
+    (
+        "panic_uncaught_spawned_fn_value_elsewhere",
+        1,
+        "Uncaught Overheated [Error]: over 150 at tests/golden/lang/panic_uncaught_spawned_fn_value_elsewhere.velt:10:5",
     ),
     (
         "panic_uncaught_finally_await",
@@ -132,9 +178,11 @@ fn panics_report_their_source_location() {
             } else {
                 out.join(name)
             };
-            let r = crate::no_window::command(&exe)
-                .output()
-                .expect("run program");
+            let mut run = crate::no_window::command(&exe);
+            if ON_FOUR_WORKERS.contains(name) {
+                run.env("VELT_THREADS", "4");
+            }
+            let r = run.output().expect("run program");
             let mut stderr = String::from_utf8_lossy(&r.stderr).replace("\r\n", "\n");
             if cfg!(windows) {
                 // Node's fs errors name a path resolved on Windows (`lstat 'C:\work\x'`): the

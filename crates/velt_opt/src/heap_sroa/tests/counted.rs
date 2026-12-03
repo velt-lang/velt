@@ -219,6 +219,87 @@ fn a_counted_object_copied_in_a_loop_it_is_not_made_in_keeps_the_heap() {
     check(env.pb.finish(), &[0, 3], false);
 }
 
+/// `w = new(1, 2)`, joined to a pointer that escapes by a copy nothing reads, and named again
+/// (`q = w`) in a loop; with `other`, the loop also names another object by `q`. Returns the
+/// loop's sum of `q.0`.
+fn named_in_a_loop(other: bool) -> Program {
+    named_in_a_loop_of(other, true)
+}
+
+/// [`named_in_a_loop`]; without `escapes`, there is no escaping pointer and no copy into it.
+fn named_in_a_loop_of(other: bool, escapes: bool) -> Program {
+    let mut env = env();
+    let mut fb = FuncBuilder::export("main", &[I64], I64);
+    let n = fb.param(0);
+    let (w, v, a, q) = (fb.local(Ptr), fb.local(Ptr), fb.local(Ptr), fb.local(Ptr));
+    let (i, s, c, x) = (fb.local(I64), fb.local(I64), fb.local(Bool), fb.local(I64));
+    let b = fb.block();
+    fb.assign(b, i, Rvalue::Use(int(0, I64)));
+    fb.assign(b, s, Rvalue::Use(int(0, I64)));
+    fb.assign(b, c, bin(BinOp::Eq, copy_local(n), int(0, I64)));
+    let (escaping, makes) = (fb.block(), fb.block());
+    fb.branch(b, c, escaping, makes);
+    match escapes {
+        true => {
+            let after = fb.call(escaping, Callee::Extern(env.make), vec![], Some(a));
+            let args = vec![copy_local(a), int(0, I64)];
+            let after = fb.call(after, Callee::Extern(env.keep), args, None);
+            fb.ret(after, int(0, I64));
+        }
+        false => fb.ret(escaping, int(0, I64)),
+    }
+    let b = env.new_counted(&mut fb, makes, w, int(1, I64), int(2, I64));
+    let b = match other {
+        true => env.new_counted(&mut fb, b, v, int(3, I64), int(4, I64)),
+        false => b,
+    };
+    if escapes {
+        fb.assign(b, a, Rvalue::Use(copy_local(w)));
+    }
+    let (head, body, exit) = (fb.block(), fb.block(), fb.block());
+    fb.goto(b, head);
+    fb.assign(head, c, bin(BinOp::Lt, copy_local(i), copy_local(n)));
+    fb.branch(head, c, body, exit);
+    let mut end = body;
+    for named in if other { vec![w, v] } else { vec![w] } {
+        // Read in another block, so that the copy is not simply propagated.
+        fb.assign(end, q, Rvalue::Use(copy_local(named)));
+        let reads = fb.block();
+        fb.goto(end, reads);
+        fb.assign(reads, x, Rvalue::Use(copy_place(env.field(q, 0))));
+        fb.assign(reads, s, bin(BinOp::Add, copy_local(s), copy_local(x)));
+        end = reads;
+    }
+    fb.assign(end, i, bin(BinOp::Add, copy_local(i), int(1, I64)));
+    fb.goto(end, head);
+    let b = env.release(&mut fb, exit, w, 24);
+    let b = match other {
+        true => env.release(&mut fb, b, v, 24),
+        false => b,
+    };
+    fb.ret(b, copy_local(s));
+    env.pb.add(fb.finish());
+    env.pb.finish()
+}
+
+#[test]
+fn a_counted_object_named_again_in_a_loop_is_replaced_late() {
+    check(named_in_a_loop(false), &[0, 1, 5], false);
+    check_pass(named_in_a_loop(false), &[0, 1, 5], true, run_late);
+}
+
+/// Without a copy that joins it to anything: only its names keep it on the heap.
+#[test]
+fn a_counted_object_only_named_again_in_a_loop_is_replaced_late() {
+    check(named_in_a_loop_of(false, false), &[0, 1, 5], false);
+    check_pass(named_in_a_loop_of(false, false), &[0, 1, 5], true, run_late);
+}
+
+#[test]
+fn a_counted_object_one_of_two_in_a_loop_keeps_the_heap_late() {
+    check_pass(named_in_a_loop(true), &[0, 1, 5], false, run_late);
+}
+
 /// The weak-capable release of `w` (lowering's `release_weak`): `c as i64 > 1` decrements,
 /// `c == 1` frees, anything else (a weakly held object, `RC_WEAK` in the sign bit, or one the
 /// cycle collector buffered) calls `hook(w as u64)`, which answers whether this was the last

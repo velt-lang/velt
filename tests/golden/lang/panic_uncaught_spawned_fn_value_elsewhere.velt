@@ -1,0 +1,22 @@
+// check: also with VELT_THREADS=4
+// An error the promise of a call through a function value threw, spawned as a task on another
+// worker than its joiner's, rethrown by `await` and escaping `main`, reports where the function
+// threw it, not the `await` (#4128). `main` keeps its worker busy until the task is done.
+class Overheated extends Error {}
+
+async function measure(limit: number): Promise<number> {
+  await yieldNow();
+  if (limit > 100) {
+    throw new Overheated(`over ${limit}`);
+  }
+  return limit;
+}
+
+async function main() {
+  const f: (n: number) => Promise<number> = measure;
+  const hot = spawn(f(150));
+  const start = performance.now();
+  while (performance.now() - start < 200) {}
+  console.log("awaiting");
+  console.log(await hot);
+}

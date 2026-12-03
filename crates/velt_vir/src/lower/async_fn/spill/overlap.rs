@@ -47,6 +47,13 @@ impl Interference {
             _ => false,
         }
     }
+
+    /// Spilled local `a` interferes with every other spilled local.
+    pub(super) fn conflict_all(&mut self, a: usize) {
+        if let Some(i) = self.u.index(a) {
+            (0..self.sets.len()).for_each(|j| self.sets[i].set(j));
+        }
+    }
 }
 
 pub(super) fn interference(f: &Function, pts: &[Set], spilled: &Bits, s: &Susp) -> Interference {

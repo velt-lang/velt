@@ -47,10 +47,3 @@ pub fn exit(code: i32) -> ! {
     #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
     std::process::exit(code)
 }
-
-/// The program's command-line arguments (argv[0] included; empty in the browser).
-pub fn args() -> Vec<String> {
-    std::env::args_os()
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect()
-}

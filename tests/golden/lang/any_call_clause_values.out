@@ -1,0 +1,9 @@
+1 1 1 1 1 1 1
+string big 11
+number 42
+object 5
+array 2
+union RangeError: big
+union str
+bound big 11
+function type big 11

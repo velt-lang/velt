@@ -1,21 +1,7 @@
-//! Primitives behind `shared<T>` (rt_abi_async.md §9): reference counts, atomic integers and
-//! the `Mutex<T>` lock word. The WebAssembly runtime runs one thread, so these are plain memory
-//! operations; a lock word is 1 while held, and locking a held lock is a deadlock (reported).
-
-/// `shared.clone()`: increment the refcount at `p`.
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_rc_inc(p: *mut u64) {
-    *p = (*p)
-        .checked_add(1)
-        .unwrap_or_else(|| crate::panic::fatal("reference count overflow"));
-}
-
-/// Drop one reference: 1 if it was the last one (the caller drops and frees), else 0.
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_rc_dec(p: *mut u64) -> u8 {
-    *p -= 1;
-    u8::from(*p == 0)
-}
+//! Primitives behind `shared<T>` (rt_abi_async.md §9): atomic integers and the `Mutex<T>` lock
+//! word; reference counts are instructions (velt_vir `glue/rc.rs`). The WebAssembly runtime runs
+//! one thread, so these are plain memory operations; a lock word is 1 while held, and locking a
+//! held lock is a deadlock (reported).
 
 /// `velt_rt_thread_yield`: one thread, nothing to yield to.
 #[no_mangle]
@@ -34,12 +20,6 @@ pub unsafe extern "C" fn velt_rt_statics(t: *const crate::statics::Statics) {
     if !epoch.is_null() {
         crate::str::use_epoch(epoch);
     }
-}
-
-/// Initialize the 8-byte lock word at `p` (unlocked).
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_mutex_init(p: *mut u64) {
-    *p = 0;
 }
 
 /// Lock. With one thread a held lock can never be released while we wait.
@@ -113,22 +93,21 @@ pub unsafe extern "C" fn velt_rt_rwlock_write_unlock(p: *mut u64, _how: u64) {
     *p = 0;
 }
 
-// Read mode (velt_rt `read_mode`): the compiled code counts by its rules inline; here only the
+// Read mode (std's read_mode.velt): the compiled code counts by its rules inline; here only the
 // mode itself (one thread: a depth) and the checks.
 static mut READ_DEPTH: u32 = 0;
 const LOCAL: u64 = 1 << 62;
-/// velt_rt `read_mode::STORED`.
+/// std's `STORED` (read_mode.velt).
 const STORED: u64 = 1 << 61;
 
 /// A drop glue function: releases the reference at the pointer it is given.
 type DropGlue = unsafe extern "C" fn(*mut *mut u8);
-
-/// Objects whose last reference went in read mode, freed when the reads end (velt_rt
-/// `read_mode::velt_rt_free_after_reads`).
+/// Objects whose last reference went in read mode, freed when the reads end (std's
+/// `freeAfterReads`, read_mode.velt).
 static mut WAITING: Vec<(*mut u8, DropGlue)> = Vec::new();
 
 /// Free the lock-set object `p` (count 1) with its drop glue now, or once the reads end
-/// (velt_rt `read_mode::velt_rt_free_after_reads`).
+/// (std's `freeAfterReads`, read_mode.velt).
 #[no_mangle]
 pub unsafe extern "C" fn velt_rt_free_after_reads(p: *mut u8, drop: DropGlue) {
     if !in_read() {
@@ -156,7 +135,7 @@ unsafe fn in_read() -> bool {
     READ_DEPTH != 0
 }
 
-/// A `with` or `write` (`method`) in read mode stops the program (velt_rt `read_mode`).
+/// A `with` or `write` (`method`) in read mode stops the program (std's read_mode.velt).
 unsafe fn refuse_in_read(method: &str) {
     if in_read() {
         crate::panic::fatal(&format!(
@@ -170,7 +149,7 @@ pub extern "C" fn velt_rt_lk_mode() -> u8 {
     u8::from(unsafe { in_read() })
 }
 
-/// velt_rt `read_mode::velt_rt_lk_leave`: in a nested read, the bit goes when the reads end.
+/// std's `lkLeave` (read_mode.velt): in a nested read, the bit goes when the reads end.
 #[no_mangle]
 pub unsafe extern "C" fn velt_rt_lk_leave(p: *mut u64, obj: *mut u8, drop: DropGlue, keeps: u8) {
     if READ_DEPTH as u64 > LEAVE_TO || leaving(p) {
@@ -185,7 +164,7 @@ pub unsafe extern "C" fn velt_rt_lk_leave(p: *mut u64, obj: *mut u8, drop: DropG
     (*std::ptr::addr_of_mut!(LEAVING)).push((p, obj, drop));
 }
 
-/// velt_rt `read_mode::velt_rt_lk_keep_made`.
+/// std's `lkKeepMade` (read_mode.velt).
 #[no_mangle]
 pub unsafe extern "C" fn velt_rt_lk_keep_made(p: *mut u64) {
     if READ_DEPTH as u64 > LEAVE_TO && !leaving(p) {
@@ -193,13 +172,13 @@ pub unsafe extern "C" fn velt_rt_lk_keep_made(p: *mut u64) {
     }
 }
 
-/// velt_rt `read_mode::KEPT_UNDER` (one thread).
+/// std's `M_KEPT_UNDER` (read_mode.velt) (one thread).
 static mut KEPT_UNDER: u32 = 0;
 
-/// velt_rt `read_mode::KEPT` (one thread).
+/// std's kept set (read_mode.velt) (one thread).
 static mut KEPT: Vec<usize> = Vec::new();
 
-/// velt_rt `read_mode::velt_rt_xfer_keep_shared`.
+/// std's `xferKeepShared` (read_mode.velt).
 #[no_mangle]
 pub unsafe extern "C" fn velt_rt_xfer_keep_shared(enter: u8) {
     let k = &mut *std::ptr::addr_of_mut!(KEPT_UNDER);
@@ -209,13 +188,13 @@ pub unsafe extern "C" fn velt_rt_xfer_keep_shared(enter: u8) {
     }
 }
 
-/// velt_rt `read_mode::velt_rt_lk_kept_before`.
+/// std's `lkKeptBefore` (read_mode.velt).
 #[no_mangle]
 pub unsafe extern "C" fn velt_rt_lk_kept_before(obj: *mut u8) -> u8 {
     u8::from((*std::ptr::addr_of!(KEPT)).contains(&(obj as usize)))
 }
 
-/// velt_rt `read_mode::velt_rt_lk_kept_again`.
+/// std's `lkKeptAgain` (read_mode.velt).
 #[no_mangle]
 pub unsafe extern "C" fn velt_rt_lk_kept_again(obj: *mut u8) -> u8 {
     let k = &mut *std::ptr::addr_of_mut!(KEPT);
@@ -226,7 +205,7 @@ pub unsafe extern "C" fn velt_rt_lk_kept_again(obj: *mut u8) -> u8 {
     0
 }
 
-/// velt_rt `read_mode::velt_rt_lk_share_made`.
+/// std's read_mode.velt.
 #[no_mangle]
 pub unsafe extern "C" fn velt_rt_lk_share_made(p: *mut u64, obj: *mut u8, drop: DropGlue) {
     if READ_DEPTH as u64 > LEAVE_TO || leaving(p) {
@@ -236,20 +215,20 @@ pub unsafe extern "C" fn velt_rt_lk_share_made(p: *mut u64, obj: *mut u8, drop: 
     (*std::ptr::addr_of_mut!(LEAVING)).push((p, obj, drop));
 }
 
-/// velt_rt `read_mode::leaving`.
+/// std's read_mode.velt.
 unsafe fn leaving(p: *mut u64) -> bool {
     (*std::ptr::addr_of!(LEAVING))
         .iter()
         .any(|&(c, _, _)| c == p)
 }
 
-/// Objects a nested read stored outside every read (velt_rt `read_mode::LEAVING`).
+/// Objects a nested read stored outside every read (std's read_mode.velt).
 static mut LEAVING: Vec<(*mut u64, *mut u8, DropGlue)> = Vec::new();
 
-/// velt_rt `read_mode::velt_rt_lk_leave_to` (one thread).
+/// std's read_mode.velt (one thread).
 static mut LEAVE_TO: u64 = 1;
 
-/// velt_rt `read_mode::velt_rt_lk_leave_to`.
+/// std's read_mode.velt.
 #[no_mangle]
 pub extern "C" fn velt_rt_lk_leave_to(levels: u64) -> u64 {
     // SAFETY: one thread.
@@ -273,14 +252,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn counts_atomics_and_locks() {
-        let mut rc = 1u64;
-        let mut lock = 7u64;
+    fn locks() {
+        let mut lock = 0u64;
         unsafe {
-            velt_rt_rc_inc(&mut rc);
-            assert_eq!(velt_rt_rc_dec(&mut rc), 0);
-            assert_eq!(velt_rt_rc_dec(&mut rc), 1);
-            velt_rt_mutex_init(&mut lock);
             velt_rt_mutex_lock(&mut lock);
             assert_eq!(lock, 1);
             velt_rt_mutex_unlock(&mut lock);

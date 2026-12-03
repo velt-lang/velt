@@ -1,0 +1,38 @@
+// 10M getStore() reads inside one AsyncLocalStorage run (velt/async_context), and fanout_all's
+// 1000 rounds of Promise.all over 1000 small async tasks with each task reading the store: what a
+// read costs, and what a promise that captures and polls in a context costs.
+import { AsyncLocalStorage } from "velt/async_context";
+
+const store = new AsyncLocalStorage<i64>();
+
+async function task(round: i64, i: i64): Promise<i64> {
+  return (round * 1000 + i + (store.getStore() ?? 0)) % 7919;
+}
+
+function reads(n: i64): i64 {
+  let total: i64 = 0;
+  for (let i: i64 = 0; i < n; i++) {
+    total += store.getStore() ?? 0;
+  }
+  return total;
+}
+
+async function fanout(): Promise<i64> {
+  let total: i64 = 0;
+  for (let round: i64 = 0; round < 1000; round++) {
+    const ps: Promise<i64>[] = [];
+    for (let i: i64 = 0; i < 1000; i++) {
+      ps.push(task(round, i));
+    }
+    const rs = await Promise.all(ps);
+    for (const r of rs) {
+      total += r;
+    }
+  }
+  return total;
+}
+
+async function main() {
+  console.log(store.run(3, () => reads(10_000_000)));
+  console.log(await store.run(3, () => fanout()));
+}

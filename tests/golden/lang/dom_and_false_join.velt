@@ -1,0 +1,29 @@
+// The false branch of `&&` narrows `lib.dom` interfaces as `||`'s true branch does (#4000,
+// `dom_instanceof_join`): after `if (!(e instanceof HTMLInputElement) && !(e instanceof
+// HTMLTextAreaElement)) return;`, `e` is one of the two, so `value` is on it, as under `tsc`. On a
+// server the test throws `ReferenceError` as on Node, so nothing after it runs.
+function setValue(e: Element, v: string): string {
+  if (!(e instanceof HTMLInputElement) && !(e instanceof HTMLTextAreaElement)) return "skipped";
+  e.value = v;
+  return e.tagName + " " + e.value;
+}
+
+function focusOrSkip(el: Element | null): string {
+  if (el === null || (!(el instanceof HTMLElement) && !(el instanceof SVGElement))) {
+    return "not focusable";
+  }
+  el.focus();
+  return el.tagName;
+}
+
+function report(f: () => string): void {
+  try {
+    console.log(f());
+  } catch (e) {
+    console.log((e as Error).name + ": " + (e as Error).message);
+  }
+}
+
+report(() => focusOrSkip(null));
+report(() => setValue(document.createElement("input"), "x"));
+report(() => focusOrSkip(document.createElement("div")));

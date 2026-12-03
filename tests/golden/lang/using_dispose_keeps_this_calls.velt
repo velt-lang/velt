@@ -1,0 +1,164 @@
+// check: no leaks
+// A `[Symbol.dispose]()` hook that keeps `this` through a call it makes: an overridden method
+// (`this.enroll()`), an interface's method, a function value (`keeper(this)`), another object's
+// overridden method (`sink.take(this)`), or through a closure it makes over `this`, also one
+// that only a nested closure uses (`() => { const g = () => pool2.push(this); … }`). `using` runs
+// the hook once, the callee keeps the object, and the object's last drop frees it without the
+// hook, as in Node (velt_vir type_kinds.rs `keeping_roots`: a hook using `this` other than
+// through a field, #4085 item 3).
+const kept: Base[] = [];
+class Base {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+  enroll() {
+    kept.push(this);
+  }
+  [Symbol.dispose]() {
+    console.log(`dispose ${this.id}`);
+    this.enroll();
+  }
+}
+class Sub extends Base {
+  override enroll() {
+    console.log(`sub enroll ${this.id}`);
+    kept.push(this);
+  }
+}
+function take(): number {
+  const r = kept.pop()!;
+  return r.id;
+}
+
+interface E {
+  enroll(): void;
+}
+const ekept: R[] = [];
+class R implements E {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+  enroll() {
+    ekept.push(this);
+  }
+  [Symbol.dispose]() {
+    console.log(`R dispose ${this.id}`);
+    this.enroll();
+  }
+}
+
+const fkept: F[] = [];
+let keeper: (x: F) => void = (x) => {
+  fkept.push(x);
+};
+class F {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {
+    console.log(`F dispose ${this.id}`);
+    keeper(this);
+  }
+}
+
+class Sink {
+  take(x: S): void {
+    console.log(`sink ${x.id}`);
+  }
+}
+class LoudSink extends Sink {
+  items: S[] = [];
+  override take(x: S): void {
+    console.log(`loud ${x.id}`);
+    this.items.push(x);
+  }
+}
+const loud = new LoudSink();
+const sink: Sink = loud;
+class S {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {
+    console.log(`S dispose ${this.id}`);
+    sink.take(this);
+  }
+}
+
+const closures: (() => number)[] = [];
+class C {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {
+    console.log(`C dispose ${this.id}`);
+    closures.push(() => this.id * 10);
+  }
+}
+
+const pool2: N[] = [];
+class N {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {
+    console.log(`N dispose ${this.id}`);
+    const f = () => {
+      const g = () => {
+        pool2.push(this);
+      };
+      g();
+    };
+    f();
+  }
+}
+
+function main() {
+  {
+    using a = new Base(0);
+  }
+  {
+    using b = new Sub(1);
+  }
+  console.log(`kept ${kept.length}`);
+  console.log(`took ${take()}`);
+  console.log(`took ${take()}`);
+  console.log(`kept ${kept.length}`);
+  for (let i = 0; i < 3; i++) {
+    using r = new R(i);
+  }
+  console.log(`ekept ${ekept.length}`);
+  ekept.length = 0;
+  for (let i = 0; i < 2; i++) {
+    using f = new F(i);
+  }
+  console.log(`fkept ${fkept.length}`);
+  fkept.length = 0;
+  for (let i = 0; i < 2; i++) {
+    using s = new S(i);
+  }
+  console.log(`items ${loud.items.length}`);
+  loud.items = [];
+  for (let i = 1; i < 3; i++) {
+    using c = new C(i);
+  }
+  let t = 0;
+  for (const f of closures) {
+    t += f();
+  }
+  console.log(`closures ${closures.length} ${t}`);
+  closures.length = 0;
+  for (let i = 0; i < 3; i++) {
+    using nn = new N(i);
+  }
+  console.log(`pool2 ${pool2.length}`);
+  pool2.length = 0;
+  console.log("end");
+}
+main();

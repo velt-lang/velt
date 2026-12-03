@@ -1,0 +1,98 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// check: also with VELT_THREADS=1 VELT_RESCUE=1
+// A program that hands a promise over and then makes the executor move tasks between workers in
+// every way it does: offers taken (steals) and borrowed input while a burst of tasks keeps the
+// workers unevenly busy, the monitor's rescue of a stalled worker's queue to a spare, the
+// retired spare's hand-on and the gather of tasks back to worker 0 once the load is gone. With
+// the block counters on (the leak check), every task taken from a worker for another is in
+// transit until sched_turn_ack.velt `carried` queues it, and a run of one still in transit is an
+// ICE (sched_turn_transit.velt, #4147): a move site that skips `carried` fails here.
+async function holdOne(q: Promise<number>): Promise<number> {
+  return await q;
+}
+
+async function oneValue(): Promise<number> {
+  return 1;
+}
+
+function busy(ms: number): void {
+  const until = performance.now() + ms;
+  while (performance.now() < until) {}
+}
+
+/** A task that computes a little between yields: the queues stay long while it runs. */
+async function worker(i: number, rounds: number): Promise<number> {
+  let sum = 0;
+  for (let r = 0; r < rounds; r++) {
+    // timing: work, not a wait: the queues behind it are what is tested.
+    busy(0.2);
+    sum += i + r;
+    await yieldNow();
+  }
+  return sum;
+}
+
+async function burst(n: number, rounds: number): Promise<number> {
+  const all: Promise<number>[] = [];
+  for (let i = 0; i < n; i++) {
+    all.push(spawn(worker(i, rounds)));
+  }
+  let total = 0;
+  for (const p of all) {
+    total += await p;
+  }
+  return total;
+}
+
+/** Tasks that each sleep once (their worker becomes their home) and then answer small calls. */
+async function answers(n: number): Promise<number> {
+  const all: Promise<number>[] = [];
+  for (let i = 0; i < n; i++) {
+    all.push(
+      spawn(
+        (async (): Promise<number> => {
+          // timing: a sleep makes the task's worker its home; its length decides nothing.
+          await sleep(1);
+          let s = 0;
+          for (let r = 0; r < 20; r++) {
+            s += r;
+            await yieldNow();
+          }
+          return s;
+        })(),
+      ),
+    );
+  }
+  let total = 0;
+  for (const p of all) {
+    total += await p;
+  }
+  return total;
+}
+
+async function main(): Promise<void> {
+  const handed: number = await spawn(holdOne(oneValue()));
+  console.log(`handed ${handed}`);
+  // Uneven load: offers, steals and borrows.
+  console.log(`burst ${await burst(64, 40)}`);
+  // A stalled worker with tasks queued behind it: the monitor's rescue (a spare with one worker).
+  const queued: Promise<number>[] = [];
+  for (let i = 0; i < 16; i++) {
+    queued.push(spawn(worker(i, 4)));
+  }
+  // timing: a stall long enough for the monitor's rescue; the result does not depend on it.
+  busy(60);
+  let total = 0;
+  for (const p of queued) {
+    total += await p;
+  }
+  console.log(`stalled ${total}`);
+  // The load gone: tasks come back to worker 0, and spares retire and hand on what they hold.
+  console.log(`answers ${await answers(32)}`);
+  // timing: room for the spares to retire before the end; the output does not depend on it.
+  await sleep(300);
+  console.log(`burst ${await burst(16, 10)}`);
+}
+
+await main();

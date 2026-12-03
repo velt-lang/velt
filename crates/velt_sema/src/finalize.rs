@@ -118,6 +118,14 @@ fn iface_def(cx: &mut Ctx, d: DefId) -> InterfaceDef {
     // (`iface_method_writes`).
     let method_setters = cx.methods_written(d);
     let placeholders = method_setters && setters.is_empty();
+    // A field's getter and setter slots throw what their implementations' accessors throw, as
+    // a method's slot does (`get v() { throw … }`, `set v(x) { throw … }`): a write or read
+    // through the interface then takes the error (#4000).
+    let nf = cx.iface(d).map_or(0, |i| i.fields.len());
+    let accessor_throws: Vec<Option<hir::TyId>> = (n..n + nf + setters.len())
+        .map(|s| slot_throws(cx, d, s as u32))
+        .collect();
+    let (getter_throws, setter_throws) = accessor_throws.split_at(nf);
     let i = cx.iface(d).expect("ICE: interface info");
     InterfaceDef {
         name: i.qual_name.clone(),
@@ -148,18 +156,28 @@ fn iface_def(cx: &mut Ctx, d: DefId) -> InterfaceDef {
                 promise,
                 throws,
             })
-            .chain(i.fields.iter().map(|f| InterfaceMethodDef {
-                name: format!("<{}>", f.name),
-                default: None,
-                promise: false,
-                throws: None,
-            }))
-            .chain(setters.iter().map(|&k| InterfaceMethodDef {
-                name: format!("<set {}>", i.fields[k].name),
-                default: None,
-                promise: false,
-                throws: None,
-            }))
+            .chain(
+                i.fields
+                    .iter()
+                    .zip(getter_throws)
+                    .map(|(f, t)| InterfaceMethodDef {
+                        name: format!("<{}>", f.name),
+                        default: None,
+                        promise: false,
+                        throws: *t,
+                    }),
+            )
+            .chain(
+                setters
+                    .iter()
+                    .zip(setter_throws)
+                    .map(|(&k, t)| InterfaceMethodDef {
+                        name: format!("<set {}>", i.fields[k].name),
+                        default: None,
+                        promise: false,
+                        throws: *t,
+                    }),
+            )
             .chain(
                 (i.fields.iter().filter(|_| placeholders)).map(|f| InterfaceMethodDef {
                     name: format!("<unset {}>", f.name),
@@ -294,6 +312,7 @@ fn adt_def(cx: &mut Ctx, d: DefId, memo: &mut FxHashMap<DefId, Vec<Option<hir::E
         .collect();
     let declared_struct = a.kind == AdtKind::Struct && a.decl.is_some() && !cx.place_struct(d);
     let c_struct = a.decl.is_some_and(|t| t.c_struct);
+    let c_type = a.decl.is_some_and(|t| t.c_type);
     let (name, kind, base, ctor, vtable, span) = (
         a.qual_name.clone(),
         a.kind,
@@ -319,6 +338,7 @@ fn adt_def(cx: &mut Ctx, d: DefId, memo: &mut FxHashMap<DefId, Vec<Option<hir::E
         is_copy: cx.is_copy(st),
         declared_struct,
         c_struct,
+        c_type,
         private_fields,
         opaque,
         base,

@@ -1,0 +1,8 @@
+999000 1000
+2 then Cannot assign to read only property '2' of object '[object Array]'
+3 then Cannot assign to read only property '3' of object '[object Array]'
+3
+table Cannot assign to read only property '0' of object '[object Array]'
+5000
+grow Cannot add property 3, object is not extensible
+[1,2,3] true

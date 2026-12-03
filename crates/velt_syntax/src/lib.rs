@@ -74,14 +74,32 @@ use velt_common::{Diagnostics, FileId};
 /// Is `import` one the parser adds, not one written in the source? For `import.meta` (its class,
 /// [`ast::IMPORT_META_CLASS`]) its specifier's span is empty, which a written string literal's
 /// never is: the same import written by hand is the user's, and the loader checks it as such.
+/// So for `SuppressedError` in a module with a `using` declaration
+/// ([`is_suppressed_error_import`]).
 /// For an `import("m")` type it binds a name no written import can.
 /// Tools that list or place imports skip it.
 pub fn is_synthesized_import(import: &ast::Import) -> bool {
-    let meta = import.from_span.lo == import.from_span.hi
-        && import.from == ast::IMPORT_META_MODULE
+    let meta = hidden_import(import, ast::IMPORT_META_MODULE, ast::IMPORT_META_CLASS);
+    meta || is_suppressed_error_import(import)
+        || (import.namespace.as_ref()).is_some_and(|n| n.name.starts_with("import("))
+}
+
+/// Is `import` the one of [`ast::SUPPRESSED_ERROR_CLASS`] the parser adds to a module with a
+/// `using` or `await using` declaration (which the loader leaves out of std's modules)?
+pub fn is_suppressed_error_import(import: &ast::Import) -> bool {
+    hidden_import(
+        import,
+        ast::SUPPRESSED_ERROR_MODULE,
+        ast::SUPPRESSED_ERROR_CLASS,
+    )
+}
+
+/// Is `import` the parser's of `alias` from `from`: an empty specifier span, one name, that alias?
+fn hidden_import(import: &ast::Import, from: &str, alias: &str) -> bool {
+    import.from_span.lo == import.from_span.hi
+        && import.from == from
         && matches!(import.names.as_slice(), [n]
-            if n.alias.as_ref().is_some_and(|a| a.name == ast::IMPORT_META_CLASS));
-    meta || (import.namespace.as_ref()).is_some_and(|n| n.name.starts_with("import("))
+            if n.alias.as_ref().is_some_and(|a| a.name == alias))
 }
 
 /// Whether export list `import` stands for an `export default` the source has (#1916): a

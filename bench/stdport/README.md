@@ -70,6 +70,9 @@ Velt against the runtime's Rust, the same compiler and runtime with only the std
   unrolled twice, with one widening `mul` and an `adc` chain per limb and no bounds check.
 - `bigint_mul`, `bigint_div` and `bigint_text`: `velt/math`'s `BigInt` (Velt code on 64-bit limbs)
   against `dashu-int`: products, quotients, and decimal and hex text at 3, 25, 248 and 991 limbs.
+- `bigint_keys`: a `Map<bigint, number>` keyed by bigints past 2^53 and past 2^1024, also ones
+  that differ only above their lowest limb (no Rust port): a row that catches a key hash that
+  can't tell such bigints apart (#1088).
 - `prng` (`Math.random()`'s wyrand generator, Velt code): 820M instructions against the Rust
   port's 1,300M built with `rustc -C opt-level=3`, 0.63 (release, Linux, cachegrind, 2026-11-08,
   commit 74125fdf6).
@@ -302,6 +305,18 @@ records carved from per-thread chunks); they were the runtime's `velt_rt_symbol_
 compiler and runtime with only std swapped, cachegrind, 2026-11-20: 278M instructions before,
 254M after (−8.7%); wall clock, best of 7 interleaved, 28.1 → 24.6 ms. The Rust port (a leaked
 record sharing an `Rc<str>`, `format!` for the text) executes 984M.
+
+## Deep equality
+
+`deep_equal`: `deepEqual` of lists of 64 nodes whose nodes all point back at the list's head
+(every node compared under the cycle guard, each `head` met again as the pair being compared),
+equal and differing at the end, and rings of 1 to 8 nodes against rings of the same length,
+3,000 rounds. The guard is Velt code (std/lang/hooks/deep_eq.velt: the pairs in a block of
+words in a thread-local, scanned from the innermost out); it was the runtime's
+`deep_eq.rs`. x86-64 Linux, release, cachegrind, 2026-11-28: 207M instructions before, 213M
+after (+2.5%; a scan by index kept a count beside the address and cost +11.6%, the scan that
+counts its offset down to 0, as Rust's loop does, is the one above). The Rust port (the pairs
+in a `Vec`, the graphs in an arena) executes the same comparisons.
 
 ## The transfer map
 

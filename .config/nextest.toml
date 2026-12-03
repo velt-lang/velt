@@ -38,6 +38,10 @@ path = "junit.xml"
 # Tests that build and run many programs on a worker pool of their own, or wait on timeouts
 # (`velt dev` reloads, the debug adapter): two at a time, so they don't starve each other.
 end-to-end = { max-threads = 2 }
+# The `velt dev` reload cases (one test each): a few at a time, each a compile after every edit
+# with a client that keeps connecting, and waits of 60 and 120 seconds that a machine they
+# saturate would run out.
+reload = { max-threads = 4 }
 
 # The wasm32-wasip1 goldens are eight shards of two threads each, outside that group: they run
 # alongside everything else, each counts as the two test threads it keeps busy, and they start
@@ -45,6 +49,14 @@ end-to-end = { max-threads = 2 }
 [[profile.default.overrides]]
 filter = "binary(wasm_goldens) & test(/^goldens_under_wasmtime_shard_/)"
 test-group = "@global"
+threads-required = 2
+priority = 50
+
+# (Each runs `velt dev` and the program: two threads. Well under a minute, so not among the
+# slowest below.)
+[[profile.default.overrides]]
+filter = "binary(reload) & test(/^reload_goldens::/)"
+test-group = "reload"
 threads-required = 2
 priority = 50
 

@@ -1,0 +1,15 @@
+// As async_default_uncaught_awaited, where the call that places the throwing default is itself
+// another function's default (#4084).
+function boom(): number {
+  throw new Error("boom");
+}
+async function f(x: number = boom()): Promise<number> {
+  return x;
+}
+async function g(p: Promise<number> = f()): Promise<number> {
+  return await p;
+}
+async function main(): Promise<void> {
+  await g();
+}
+main();

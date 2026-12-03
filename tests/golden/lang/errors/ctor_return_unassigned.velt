@@ -1,0 +1,16 @@
+// A constructor that returns before assigning a field (#4082): the object it gives has no
+// value for the field. Refused as tsc refuses it (TS2564); it used to count the later
+// assignment for every path.
+class Box {
+  v: number[] = [1];
+}
+class C {
+  box: Box;
+  constructor(f: boolean) {
+    if (f) {
+      return;
+    }
+    this.box = new Box();
+  }
+}
+console.log(new C(true).box.v.length);

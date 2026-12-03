@@ -119,3 +119,46 @@ fn other_c_calls_are_refused_on_wasip1() {
     let e = lower_for(&other, "wasm32-wasip1").unwrap_err();
     assert!(e.contains("`z` has no library on wasm32-wasip1"), "{e}");
 }
+
+/// What a program reads and changes of its process: the environment (std checks each name against
+/// velt's two variables, std/process/env_hidden.velt), its arguments and `process.exit` (which
+/// reads `VELT_RC_STATS`).
+const PROCESS: &str = "import { envAll, removeEnv, setEnv } from \"velt/process\";\n\
+    function main() {\n  \
+    console.log(process.env.HOME ?? \"none\", process.argv.length);\n  \
+    setEnv(\"VELT_SCRIPT\", \"x\");\n  \
+    removeEnv(\"VELT_ARGV\");\n  \
+    console.log(Object.keys(envAll()).length >= 0);\n  \
+    setTimeout(() => process.exit(3), 1);\n}\n";
+
+#[test]
+fn the_process_lowers_for_the_js_host_without_the_c_library() {
+    // A C function would be an error here ("... is not available on wasm32-unknown-unknown").
+    lower_for(PROCESS, "wasm32-unknown-unknown").unwrap_or_else(|e| panic!("{e}"));
+    lower_for(PROCESS, "wasm32-wasip1").unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// A `Mutex` and an `RwLock`, whose std hooks (mutex_slow.velt, which imports read mode) bring in
+/// a thread's reader record. Its call at a thread's end is an `@export` on native targets only
+/// (`#rw-end`): WebAssembly, with no C callers, loads no export.
+const LOCKS: &str = "class R {\n  hits = 1;\n}\n\
+    function main() {\n  const m = shared(new Mutex<number>(1));\n  \
+    const rw = shared(new RwLock<R>(new R()));\n  \
+    rw.write((r) => { r.hits = r.hits + 1; });\n  \
+    console.log(m.with((v) => v + 1), rw.read((r) => r.hits));\n}\n";
+
+#[test]
+fn the_locks_lower_for_webassembly_without_a_c_export() {
+    for target in ["wasm32-wasip1", "wasm32-unknown-unknown"] {
+        let v = lower_for(LOCKS, target).unwrap_or_else(|e| panic!("{target}: {e}"));
+        if let Err(errs) = crate::verify(&v) {
+            panic!("{target}: verify failed:\n{}", errs.join("\n"));
+        }
+    }
+    // A native target exports the call.
+    let v = lower_for(LOCKS, "x86_64-unknown-linux-gnu").unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        v.funcs.iter().any(|f| f.symbol == "std_rw_thread_end"),
+        "no std_rw_thread_end on Linux"
+    );
+}

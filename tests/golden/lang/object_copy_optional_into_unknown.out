@@ -1,0 +1,8 @@
+{"inner":{"deep":"x"}} true object
+{"deep":"changed"} true
+{} false undefined
+{} true undefined inner,n
+{"inner":{"deep":"late"}}
+2 [{"inner":{"deep":"changed"}},{}]
+{"a":{"b":{"c":"deepest"}}}
+{"s":"s","xs":["z"]}

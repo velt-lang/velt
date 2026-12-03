@@ -1,0 +1,350 @@
+// velt/lang/string (internal): `toUpperCase` and `toLowerCase` of text that is not ASCII
+// (std/lang/string/case.velt): full Unicode default case mapping, as Node's, from the tables
+// scripts/gen-case-tables.js generates (#2196).
+//
+// The WTF-8 is mapped into a byte array, which a string builder takes in one append, its UTF-16
+// length counted on the way. A character's class is read in two steps (the block of its page of
+// 64, its class in the block) and says what is added to it; the few that become several
+// characters (`ß` to `SS`), or whose difference has no class, are looked up in a short sorted
+// list. ASCII between other text is mapped sixteen bytes at a time. A lone surrogate has no case
+// and stays: its three bytes are copied like any character's, and the builder counts such text.
+//
+// `Σ` becomes `ς` at the end of a word and `σ` elsewhere (Unicode's Final_Sigma): after a cased
+// character and before none, skipping the characters case ignores (`'`, accents) on both sides.
+
+import {
+  addressStore,
+  arrayDataAddress,
+  arraySetLen,
+  arrayWithCapacity,
+  noInline,
+  strByteAt,
+  strByteLen,
+  strLoadU8x16,
+} from "velt/lang/intrinsics";
+import {
+  CASE_KIND_RUNS,
+  CASE_KINDS,
+  LOWER_BLOCKS,
+  LOWER_DELTAS,
+  LOWER_END,
+  LOWER_PAGES,
+  LOWER_SPECIAL,
+  LOWER_SPECIALS,
+} from "velt/lang/string/case_lower_table";
+import {
+  UPPER_BLOCKS,
+  UPPER_DELTAS,
+  UPPER_END,
+  UPPER_PAGES,
+  UPPER_SPECIAL,
+  UPPER_SPECIALS,
+} from "velt/lang/string/case_upper_table";
+import { codePoint3, codePoint4 } from "velt/lang/string/code_units";
+
+declare function velt_rt_strbuf_new(cap: u64, out: string);
+declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
+declare function velt_rt_strbuf_finish(buf: string, out: string);
+declare function velt_simd_u8x16_splat(x: u8): u8x16;
+declare function velt_simd_u8x16_store(v: u8x16, to: u8[], at: u64);
+declare function velt_simd_u8x16_sub(a: u8x16, b: u8x16): u8x16;
+declare function velt_simd_u8x16_xor(a: u8x16, b: u8x16): u8x16;
+declare function velt_simd_u8x16_lt(a: u8x16, b: u8x16): mask8x16;
+declare function velt_simd_u8x16_ge(a: u8x16, b: u8x16): mask8x16;
+declare function velt_simd_u8x16_select(m: mask8x16, a: u8x16, b: u8x16): u8x16;
+declare function velt_simd_mask8x16_any(m: mask8x16): bool;
+
+/** A table byte's value 0 (scripts/gen-case-tables.js). */
+const FIRST: u32 = 0x23;
+/** The class of a character in a direction's `SPECIAL`. */
+export const SPECIAL: u32 = 1;
+/** The most bytes one step writes: a block of ASCII (three characters are at most 12). */
+export const STEP: usize = 16;
+/** Text whose UTF-16 length the builder counts: it holds a lone surrogate. */
+export const UNCOUNTED: u64 = 0xffffffffffffffff;
+/** `Σ`. */
+export const SIGMA: u32 = 0x3a3;
+/** `ς`. */
+export const FINAL_SIGMA: u32 = 0x3c2;
+
+/** The class of `c` in the tables whose pages end at `end`: 0 for no mapping. */
+function classIn(c: u32, end: u32, pages: string, blocks: string): u32 {
+  if (c >= end) {
+    return 0;
+  }
+  const block = (strByteAt(pages, (c >> 6) as u64) as u32) - FIRST;
+  return (strByteAt(blocks, ((block << 6) | (c & 63)) as u64) as u32) - FIRST;
+}
+
+/** The 21 bits in the three bytes of `t` at `at`. */
+export function bits21(t: string, at: u64): u32 {
+  return (strByteAt(t, at) as u32) |
+    ((strByteAt(t, at + 1) as u32) << 7) |
+    ((strByteAt(t, at + 2) as u32) << 14);
+}
+
+/** Where what `c` becomes is in `table`, which has a record for it (`count` in all). */
+@noInline
+export function special(c: u32, table: string, count: u64): u64 {
+  let lo: u64 = 0;
+  let hi = count;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (bits21(table, mid * 12) <= c) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo * 12 + 3;
+}
+
+/** The character of `s` whose sequence, not ASCII, starts with `lead` at `i`. */
+export function decode(s: string, i: usize, lead: u32): u32 {
+  if (lead < 0xe0) {
+    return ((lead & 0x1f) << 6) | ((strByteAt(s, (i + 1) as u64) & 0x3f) as u32);
+  }
+  return lead < 0xf0 ? codePoint3(s, i) : codePoint4(s, i);
+}
+
+/** How many bytes the character `c` takes. */
+export function width(c: u32): usize {
+  if (c < 0x80) {
+    return 1;
+  }
+  if (c < 0x800) {
+    return 2;
+  }
+  return c < 0x10000 ? 3 : 4;
+}
+
+/** The bytes of `c`, the first one lowest. */
+export function encoded(c: u32): u32 {
+  if (c < 0x80) {
+    return c;
+  }
+  if (c < 0x800) {
+    return 0x80c0 | (c >> 6) | ((c & 0x3f) << 8);
+  }
+  if (c < 0x10000) {
+    return 0x8080e0 | (c >> 12) | (((c >> 6) & 0x3f) << 8) | ((c & 0x3f) << 16);
+  }
+  return 0x808080f0 |
+    (c >> 18) |
+    (((c >> 12) & 0x3f) << 8) |
+    (((c >> 6) & 0x3f) << 16) |
+    ((c & 0x3f) << 24);
+}
+
+/** 2 for the ASCII characters case ignores (`'`, `.`, `:`, `^` and a backquote), else 0. */
+function asciiIgnored(c: u32): u32 {
+  return c == 0x27 || c == 0x2e || c == 0x3a || c == 0x5e || c == 0x60 ? 2 : 0;
+}
+
+/** The kind of `c` (`CASE_KINDS`): 1 for cased, 2 for ignored by case, 0 for neither. */
+export function caseKind(c: u32): u32 {
+  if (c < 0x80) {
+    const letter = c | 0x20;
+    return letter >= 0x61 && letter <= 0x7a ? 1 : asciiIgnored(c);
+  }
+  const key = (c << 2) | 3;
+  let lo: u64 = 0;
+  let hi = CASE_KIND_RUNS;
+  let found: u32 = 0;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    const run = bits21(CASE_KINDS, mid * 4) | ((strByteAt(CASE_KINDS, mid * 4 + 3) as u32) << 21);
+    if (run <= key) {
+      lo = mid;
+      found = run;
+    } else {
+      hi = mid;
+    }
+  }
+  return found & 3;
+}
+
+/** Is the `Σ` of `s` (`n` bytes) at `i` the last letter of its word? */
+@noInline
+export function isFinalSigma(s: string, n: usize, i: usize): bool {
+  let k = i;
+  let kind: u32 = 2;
+  while (kind == 2) {
+    if (k == 0) {
+      return false;
+    }
+    k--;
+    while ((strByteAt(s, k as u64) & 0xc0) == 0x80) {
+      k--;
+    }
+    const b = strByteAt(s, k as u64) as u32;
+    kind = caseKind(b < 0x80 ? b : decode(s, k, b));
+  }
+  if (kind != 1) {
+    return false;
+  }
+  k = i + 2;
+  while (k < n) {
+    const b = strByteAt(s, k as u64) as u32;
+    const c = b < 0x80 ? b : decode(s, k, b);
+    kind = caseKind(c);
+    if (kind != 2) {
+      return kind != 1;
+    }
+    k += width(c);
+  }
+  return true;
+}
+
+/** The class of `c` in the direction `upper` or the other one. */
+export function classOf(c: u32, upper: bool): u32 {
+  return upper
+    ? classIn(c, UPPER_END, UPPER_PAGES, UPPER_BLOCKS)
+    : classIn(c, LOWER_END, LOWER_PAGES, LOWER_BLOCKS);
+}
+
+/** What class `k` adds to a character, as two's complement. */
+export function delta(k: u32, upper: bool): u32 {
+  return (upper ? UPPER_DELTAS[k as usize] : LOWER_DELTAS[k as usize]) as u32;
+}
+
+/**
+ * `s`, which is not ASCII, with its characters in upper case or in lower case; `first` is the
+ * first of the 26 ASCII letters that change.
+ */
+function mapWide(s: string, upper: bool, first: u8): string {
+  const n = strByteLen(s);
+  let room = n + (n >> 3) + STEP * 2;
+  const bytes: u8[] = arrayWithCapacity(room);
+  arraySetLen(bytes, room);
+  let at: usize = 0;
+  let units: usize = 0;
+  let lone = false;
+  // Is the ASCII here worth reading as a block? Not again before text that is not ASCII.
+  let blocks = true;
+  let i: usize = 0;
+  while (i < n) {
+    if (at + STEP > room) {
+      room = room * 2;
+      arraySetLen(bytes, room);
+    }
+    const lead = strByteAt(s, i as u64) as u32;
+    if (lead < 0x80) {
+      if (blocks && i + 16 <= n) {
+        const v = strLoadU8x16(s, i as u64);
+        if (!velt_simd_mask8x16_any(velt_simd_u8x16_ge(v, velt_simd_u8x16_splat(0x80)))) {
+          const change = velt_simd_u8x16_lt(
+            velt_simd_u8x16_sub(v, velt_simd_u8x16_splat(first)),
+            velt_simd_u8x16_splat(26),
+          );
+          const other = velt_simd_u8x16_xor(v, velt_simd_u8x16_splat(0x20));
+          velt_simd_u8x16_store(velt_simd_u8x16_select(change, other, v), bytes, at as u64);
+          at += 16;
+          units += 16;
+          i += 16;
+          continue;
+        }
+        blocks = false;
+      }
+      const letter = lead >= (first as u32) && lead < (first as u32) + 26;
+      bytes[at] = (letter ? lead ^ 0x20 : lead) as u8;
+      at++;
+      units++;
+      i++;
+      continue;
+    }
+    blocks = true;
+    let c = decode(s, i, lead);
+    const here = i;
+    i += width(c);
+    const k = classOf(c, upper);
+    if (k == SPECIAL) {
+      const table = upper ? UPPER_SPECIAL : LOWER_SPECIAL;
+      const from = special(c, table, upper ? UPPER_SPECIALS : LOWER_SPECIALS);
+      for (let k: u64 = 0; k < 9; k += 3) {
+        c = bits21(table, from + k);
+        if (c == 0) {
+          break;
+        }
+        // SAFETY: `bytes[at..at + STEP)` was inside `bytes` before the first of the (at most
+        // three) characters, 12 bytes.
+        unsafe {
+          addressStore<u32>(arrayDataAddress(bytes) + at, encoded(c));
+        }
+        at += width(c);
+        units += c < 0x10000 ? 1 : 2;
+      }
+      continue;
+    }
+    if (k != 0) {
+      c = !upper && c == SIGMA && isFinalSigma(s, n, here) ? FINAL_SIGMA : c + delta(k, upper);
+    } else if ((c & 0x1ff800) == 0xd800) {
+      lone = true;
+    }
+    // SAFETY: `bytes[at..at + STEP)` is inside `bytes`.
+    unsafe {
+      addressStore<u32>(arrayDataAddress(bytes) + at, encoded(c));
+    }
+    at += width(c);
+    units += c < 0x10000 ? 1 : 2;
+  }
+  const len = at as u64;
+  const counted = lone ? UNCOUNTED : units as u64;
+  let buf = "";
+  velt_rt_strbuf_new(len, buf);
+  velt_rt_strbuf_push_u8s(buf, bytes, len, counted);
+  let out = "";
+  velt_rt_strbuf_finish(buf, out);
+  return out;
+}
+
+/** Appends the bytes of character `c` to `out`. */
+export function pushChar(out: u8[], c: u32): void {
+  const bytes = encoded(c);
+  const w = width(c);
+  for (let k: usize = 0; k < w; k++) {
+    out.push(((bytes >> ((8 * k) as u32)) & 0xff) as u8);
+  }
+}
+
+/**
+ * Appends to `out` the character `c` of `s` (`n` bytes), at byte `here`, as `toUpperCase` (`upper`)
+ * or `toLowerCase` maps it: the language-sensitive mappings' (std/lang/string/case_locale.velt) way
+ * to the others, one character at a time.
+ */
+export function pushMapped(out: u8[], c: u32, upper: bool, s: string, n: usize, here: usize): void {
+  if (c < 0x80) {
+    const first: u32 = upper ? 0x61 : 0x41;
+    pushChar(out, c >= first && c < first + 26 ? c ^ 0x20 : c);
+    return;
+  }
+  const k = classOf(c, upper);
+  if (k == SPECIAL) {
+    const table = upper ? UPPER_SPECIAL : LOWER_SPECIAL;
+    const from = special(c, table, upper ? UPPER_SPECIALS : LOWER_SPECIALS);
+    for (let j: u64 = 0; j < 9; j += 3) {
+      const to = bits21(table, from + j);
+      if (to == 0) {
+        break;
+      }
+      pushChar(out, to);
+    }
+  } else if (k != 0) {
+    pushChar(
+      out,
+      !upper && c == SIGMA && isFinalSigma(s, n, here) ? FINAL_SIGMA : c + delta(k, upper),
+    );
+  } else {
+    pushChar(out, c);
+  }
+}
+
+/** `s.toUpperCase()` for an `s` that is not ASCII. */
+export function upperWide(s: string): string {
+  return mapWide(s, true, 0x61);
+}
+
+/** `s.toLowerCase()` for an `s` that is not ASCII. */
+export function lowerWide(s: string): string {
+  return mapWide(s, false, 0x41);
+}

@@ -91,10 +91,10 @@ function check(m: Map<i64, i64>, r: RefMap): i64 {
   if (m.size != r.size()) {
     bad++;
   }
-  if (!sameArrays(m.keys(), r.liveKeys())) {
+  if (!sameArrays([...m.keys()], r.liveKeys())) {
     bad++;
   }
-  if (!sameArrays(m.values(), r.liveVals())) {
+  if (!sameArrays([...m.values()], r.liveVals())) {
     bad++;
   }
   const seen: i64[] = [];
@@ -174,5 +174,5 @@ function main() {
   m.delete(98);
   m.set(0, 7);
   m.set(98, 1);
-  console.log(m.size, m.get(0) ?? -1, m.get(99) ?? -1, m.keys().slice(96));
+  console.log(m.size, m.get(0) ?? -1, m.get(99) ?? -1, [...m.keys()].slice(96));
 }

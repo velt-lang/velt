@@ -1,0 +1,35 @@
+// `Buffer.alloc(n)` around 1 MiB (std/lang/bytes/raw.velt `bytesZeroed`, `arrayZeroed`): above
+// 1 MiB, mimalloc's zeroed allocation in a release build with std's heap hooks (lowering's
+// choice, velt_vir lower/array/zeroed.rs), an allocation and a memset otherwise and at 1 MiB.
+// Each buffer is all zeros and as long as asked, at 1 MiB exactly, one byte more, and a size
+// known only when the program runs (`zero` comes from the clock); written, it reads back, and it
+// is freed as an array of the allocator it came from. As in Node.
+function zeros(b: u8[]): number {
+  let nonzero = 0;
+  for (let i = 0; i < b.length; i++) {
+    if (b[i] != 0) {
+      nonzero++;
+    }
+  }
+  return nonzero;
+}
+
+function main() {
+  const zero = Math.min(Date.now(), 0);
+  const sizes = [1048576, 1048577, 3 * 1048576 + 5 + zero, 1048575];
+  for (const n of sizes) {
+    const b = Buffer.alloc(n);
+    console.log(n, b.length, zeros(b));
+    b[0] = 7;
+    b[b.length - 1] = 9;
+    console.log(b[0], b[b.length - 1], b[b.length >> 1]);
+  }
+  // Many in turn: each freed before the next, so a block comes back from the allocator.
+  let total = 0;
+  for (let i = 0; i < 40; i++) {
+    const b = Buffer.alloc(2 * 1048576 + zero);
+    total += b[i * 1000] + b.length;
+    b[i] = 1;
+  }
+  console.log(total);
+}

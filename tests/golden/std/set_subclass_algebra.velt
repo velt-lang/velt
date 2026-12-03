@@ -12,17 +12,17 @@ class L extends Set<number> {
   override get size(): usize {
     log.push(`${this.tag}.size`);
     // Velt reaches the base only as `super.method(...)`, not `super.size` as the twin does.
-    return super.values().length as usize;
+    return [...super.values()].length as usize;
   }
   override has(x: number): bool {
     log.push(`${this.tag}.has(${x})`);
     return super.has(x);
   }
-  override keys(): number[] {
+  override keys(): SetIterator<number> {
     log.push(`${this.tag}.keys`);
     return super.keys();
   }
-  override values(): number[] {
+  override values(): SetIterator<number> {
     log.push(`${this.tag}.values`);
     return super.values();
   }

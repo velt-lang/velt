@@ -32,18 +32,28 @@ pub(super) struct Resolved {
 /// The conditions of a build for `target` (`None`: this machine) and, with `--host`, its host
 /// package's condition `host`.
 /// A native build compiled with the executor in Velt (`VELT_SCHEDULER=std`) also has
-/// [`imports::STD_SCHEDULER`], which only std's map names.
-pub(super) fn build_conditions(target: Option<&str>, host: Option<&str>) -> Vec<String> {
+/// [`imports::STD_SCHEDULER`], which only std's map names, and a build that links a debug runtime
+/// ([`LoadOptions::debug_runtime`](super::LoadOptions)) has [`imports::DEBUG_RUNTIME`].
+pub(super) fn build_conditions(
+    target: Option<&str>,
+    host: Option<&str>,
+    debug_runtime: bool,
+) -> Vec<String> {
     let base = match target {
         Some(triple) => imports::conditions(triple, host),
         None => imports::conditions(&velt_toolchain::release::host_triple(), host),
     };
-    imports::with_std_scheduler(base, velt_common::std_hooks::std_scheduler())
+    let base = imports::with_std_scheduler(base, velt_common::std_hooks::std_scheduler());
+    imports::with_debug_runtime(base, debug_runtime)
 }
 
 /// The conditions of the build `opts` loads for.
 pub(super) fn load_conditions(opts: &super::LoadOptions) -> Vec<String> {
-    build_conditions(opts.target.as_deref(), opts.host_condition.as_deref())
+    build_conditions(
+        opts.target.as_deref(),
+        opts.host_condition.as_deref(),
+        opts.debug_runtime,
+    )
 }
 
 /// Where the `#name`s of a module resolve.
@@ -234,7 +244,7 @@ fn select(
                 .iter()
                 .map(String::as_str)
                 // std's own condition: no other map names it.
-                .filter(|c| *c != DEFAULT && *c != imports::STD_SCHEDULER)
+                .filter(|c| *c != DEFAULT && !imports::STD_ONLY.contains(c))
                 .collect();
             let written: Vec<&str> = variants.iter().map(|v| v.condition.as_str()).collect();
             Err((
@@ -288,5 +298,11 @@ pub(super) fn resolve(
         }
     };
     let variants = scope.map.get(spec)?;
-    select(spec, variants, &build_conditions(target, None), &scope).ok()
+    select(
+        spec,
+        variants,
+        &build_conditions(target, None, false),
+        &scope,
+    )
+    .ok()
 }
