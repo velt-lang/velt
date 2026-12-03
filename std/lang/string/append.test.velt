@@ -17,7 +17,7 @@ import {
   strWord1,
   strWord2,
 } from "velt/lang/intrinsics";
-import { copyBytes, loneField } from "velt/lang/string/buffer_alloc";
+import { copyBytes, LONE_UNKNOWN, loneField } from "velt/lang/string/buffer_alloc";
 import { COUNT } from "velt/lang/string/prefix";
 import { INLINE, INLINE_LONE, INLINE_WIDE } from "velt/lang/string/value_bits";
 
@@ -191,6 +191,26 @@ describe("s += t", () => {
     expect((strWord2(i) & INLINE_LONE) != 0).toBe(true);
     i += lo;
     expect(i).toBe("x😀");
+  });
+
+  it("counts a heap or static piece's lone surrogates in place", () => {
+    const hi = String.fromCharCode(0xd83d);
+    // 24 bytes in a buffer of 48, none of them lone (from an inline `é`: a static literal's lone
+    // surrogates are unknown), and a heap piece of 24 bytes with one lone surrogate.
+    let s = built(String.fromCharCode(0xe9), 12);
+    expect(strWord2(s)).toBe(48);
+    const data = strWord0(s);
+    expect(loneField(data as usize)).toBe(0);
+    const piece = built("b", 21) + hi;
+    expect((strWord2(piece) & INLINE) == 0).toBe(true);
+    s += piece;
+    expect(strWord0(s)).toBe(data);
+    expect(loneField(data as usize)).toBe(1);
+    expect(s).toBe("é".repeat(12) + "b".repeat(21) + hi);
+    // A static piece that is not ASCII: its lone surrogates are unknown.
+    let u = built("é", 12);
+    u += "日本";
+    expect(loneField(strWord0(u) as usize)).toBe(LONE_UNKNOWN);
   });
 
   it("joins a pair in the unique buffer, from its own text, with room and when full", () => {
