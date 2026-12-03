@@ -87,17 +87,15 @@ impl Emitter<'_> {
         self.label(PAD);
         match pad {
             Pad::Landing | Pad::LandingMusl => {
-                self.line("%velt.lp = landingpad { ptr, i32 } cleanup".into());
-                self.line("call void @abort() noreturn nounwind".into());
+                self.line("%velt.lp = landingpad { ptr, i32 } cleanup");
+                self.line("call void @abort() noreturn nounwind");
             }
             Pad::Cleanup => {
-                self.line("%velt.cp = cleanuppad within none []".into());
-                self.line(
-                    "call void @abort() noreturn nounwind [ \"funclet\"(token %velt.cp) ]".into(),
-                );
+                self.line("%velt.cp = cleanuppad within none []");
+                self.line("call void @abort() noreturn nounwind [ \"funclet\"(token %velt.cp) ]");
             }
         }
-        self.line("unreachable".into());
+        self.line("unreachable");
         format!(" personality ptr {p}")
     }
 }

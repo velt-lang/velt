@@ -34,8 +34,10 @@
 //!   `// requires: unix` is skipped on Windows (POSIX C functions, `velt/fs`'s fd API), and
 //!   `// requires: windows` everywhere else (Windows-only functions).
 //! - A golden whose first lines contain `// check: no leaks` must free every block it allocates
-//!   and every heap string buffer (`VELT_RC_STATS=1` with the debug runtime: `blocks=A/F` with
-//!   A = F, and `alloc=` equal to `free=`) in its debug run and in its release run (the
+//!   and every heap string buffer (`VELT_RC_STATS=1` with the debug runtime: of the report's
+//!   `blocks=A/F alloc=S free=T`, A + S equal to F + T; the pairs don't balance alone, since std
+//!   frees buffers the runtime made, `golden_checks::leaked_blocks`) in its debug run and in its
+//!   release run (the
 //!   optimizer removes count changes, #2455; that build allocates through the runtime, not
 //!   std's heap hooks, so its blocks are counted). Tasks
 //!   still running when `main` returns are waited for (up to a minute) while blocks are unfreed;

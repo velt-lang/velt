@@ -633,13 +633,17 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   calls `velt_hook_<entry>` there. A library the cache lacks is linked by a detached process (its
   own process group, no inherited streams; started once per key per host), the internal
   `velt cache hook-library --target <t> --key <hex> <object>...`, while that check compiles the
-  modules in. It holds the lock file `<cache>/warm/hooks/<hex>.lock` while it links (a second
+  modules in. On Unix its niceness is the host's plus 10, at most 19 (`nice`). It holds the
+  lock file `<cache>/warm/hooks/<hex>.lock` while it links (a second
   one waits, then finds the library stored), removes link directories older than ten minutes
   (`$TMPDIR/velt-hook-lib-*`), links in a new private one (velt_link `link_hook_library`: the
   bundled lld on Linux, else the system's `cc` with `-nostartfiles`; `-undefined dynamic_lookup`
   on macOS) and stores the library. A host that exits, restarts or is killed doesn't stop it.
-  While the host runs, `-v` prints `velt: std's prebuilt hook library is linked` (or why not);
-  the next start or reload opens it. The library calls the runtime inside `velt`,
+  When it ends, a thread of the host's opens the library, so the reload that takes it opens no
+  file. While the host runs, `-v` prints
+  `velt: std's prebuilt hook library is linked and open` (or why not), and a reload that finds
+  it open prints `velt: std's prebuilt hook library is open already`. The next start opens it.
+  The library calls the runtime inside `velt`,
   which exports the `velt_rt_*` symbols dynamically (veltc `build.rs`). The std files of the
   library's modules are watched as the program's are, so an edit of one reloads. No build cache,
   no library yet, a link that fails or a library that doesn't open: every module is a miss, and

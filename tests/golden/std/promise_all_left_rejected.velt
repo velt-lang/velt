@@ -1,6 +1,9 @@
 // check: also with VELT_THREADS=4
 // What a function that isn't async returns is a promise already settled or running: left by a
-// later element's throw, its rejection is nobody's and is reported, as in Node (#4159).
+// later element's throw, its rejection is nobody's and is reported, as in Node (#4159). No `throw`
+// of the program made it (`Promise.reject`) and no `await` raised it, so it is reported without a
+// location; the `throw` caught before is not where it came from (#4329). Node prints the stack
+// where `new Failed` was made, which Velt does not record.
 class Failed extends Error {}
 
 async function slow(n: number): Promise<number> {

@@ -54,6 +54,7 @@ mod format_map;
 mod format_object;
 mod format_promise;
 mod generic_slots;
+mod hash_words;
 mod literals;
 mod many;
 mod rc;

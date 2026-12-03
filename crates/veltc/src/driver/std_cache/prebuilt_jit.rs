@@ -4,10 +4,12 @@
 //! into no program. The library calls the runtime inside `velt`, which exports the runtime's
 //! symbols for it (veltc `build.rs`): one allocator, one set of thread-locals.
 //!
-//! **Which modules.** Those whose object imports no process static and keeps no thread-local
-//! value (no `static` or `tls` line in its manifest): the program defines those (module docs of
-//! `prebuilt`), and the loader can't resolve a symbol defined in the JIT's memory. The others
-//! are compiled into the program, as before.
+//! **Which modules.** Those whose object keeps no thread-local value (no `tls` line in its
+//! manifest): the program defines those (module docs of `prebuilt`), and the loader can't resolve
+//! a symbol defined in the JIT's memory. The others are compiled into the program, as before. The
+//! process statics an object imports (its `static` lines) are the exception: `velt` defines and
+//! exports their words (src/dev/process_statics.rs), which the JIT session takes for the
+//! program's, so the program and every library loaded in the process use the same words.
 //!
 //! **One library.** At a check's first lookup of a hook, the objects of every such module that
 //! the cache or the toolchain has make one library (velt_link `hook_library.rs`): one link per
@@ -119,11 +121,21 @@ impl Finder {
         }
         let (found, key) = self.qualifying()?;
         let Some(library) = cache.path_of(LIB_KIND, &key) else {
-            let objects = found.iter().map(|(_, f)| f.object.clone()).collect();
-            let verbose = self.jit.as_ref().is_some_and(|l| l.verbose);
-            link_in_background(&self.target, key, objects, verbose);
+            let link = Link {
+                target: self.target.clone(),
+                cache,
+                key,
+                objects: found.iter().map(|(_, f)| f.object.clone()).collect(),
+                verbose: self.jit.as_ref().is_some_and(|l| l.verbose),
+            };
+            link_in_background(link);
             return Err("their library is being linked, for the next start or reload".into());
         };
+        if self.jit.as_ref().is_some_and(|l| l.verbose)
+            && velt_codegen_cl::hook_library_open(&library)
+        {
+            eprintln!("velt: std's prebuilt hook library is open already");
+        }
         let symbols: Vec<String> = (found.iter())
             .flat_map(|(m, _)| prebuilt::of_module(m).map(|(_, h)| prebuilt::symbol(h)))
             .collect();
@@ -152,10 +164,11 @@ impl Finder {
         let mut key = KeyHasher::new();
         key.part(LIB_HEADER.as_bytes());
         for m in modules {
-            let Some(f) = self
-                .find(m)
-                .filter(|f| f.statics.is_empty() && f.tls.is_empty())
-            else {
+            let hosted = |f: &Found| {
+                let defined = |s: &String| crate::dev::process_statics::defines(s);
+                f.tls.is_empty() && f.statics.iter().all(defined)
+            };
+            let Some(f) = self.find(m).filter(hosted) else {
                 continue;
             };
             key.part(m.as_bytes())
@@ -174,10 +187,21 @@ impl Finder {
 /// no library goes on with the modules compiled in, as before, and does not wait for a linker (on
 /// macOS also the first load of a new signed file). The process is detached (its own process
 /// group, no inherited streams), so a host that exits, restarts or is killed does not stop it.
-/// Under `-v` (`verbose`) a thread of the host's says when it is done, or why not, while the host
-/// runs.
-fn link_in_background(target: &str, key: Key, objects: Vec<PathBuf>, verbose: bool) {
+/// A thread of the host's waits for it: once it is linked, the thread opens the library, so the
+/// reload that takes it finds it open (on macOS the first open of a new file checks its
+/// signature) and does not wait for that either. It takes none of the library's entry points:
+/// only a check takes a library, its own key's, so a link of a std state the host has left since
+/// (an edit undone while it ran) never changes what a running check calls. Under `-v` the thread
+/// says how the link ended and whether the library opened, while the host runs.
+fn link_in_background(link: Link) {
     static STARTED: std::sync::Mutex<Vec<Key>> = std::sync::Mutex::new(Vec::new());
+    let Link {
+        target,
+        cache,
+        key,
+        objects,
+        verbose,
+    } = link;
     {
         let mut started = STARTED.lock().unwrap_or_else(|e| e.into_inner());
         if started.contains(&key) {
@@ -198,7 +222,7 @@ fn link_in_background(target: &str, key: Key, objects: Vec<PathBuf>, verbose: bo
         "cache",
         "hook-library",
         "--target",
-        target,
+        &target,
         "--key",
         &key.hex(),
     ])
@@ -212,22 +236,53 @@ fn link_in_background(target: &str, key: Key, objects: Vec<PathBuf>, verbose: bo
         Ok(child) => child,
         Err(e) => return say(&format!(": cannot start its link: {e}")),
     };
-    // Reaps it, and says how it ended; ends with the host, which the link outlives.
+    // Reaps it, says how it ended and opens what it linked; ends with the host, which the link
+    // outlives.
     let waited = std::thread::Builder::new()
         .name("hook library".into())
         .spawn(move || match child.wait() {
-            Ok(status) if status.success() => say(" is linked"),
+            Ok(status) if status.success() => match cache.path_of(LIB_KIND, &key) {
+                Some(library) => match velt_codegen_cl::open_hook_library(&library) {
+                    Ok(()) => say(" is linked and open"),
+                    Err(e) => say(&format!(" is linked but does not open: {e}")),
+                },
+                None => say(" is linked but gone from the build cache"),
+            },
             Ok(status) => say(&format!(": its link failed ({status})")),
             Err(e) => say(&format!(": {e}")),
         });
     drop(waited);
 }
 
+/// What [`link_in_background`] links and then opens.
+struct Link {
+    target: String,
+    cache: &'static velt_build_cache::Cache,
+    key: Key,
+    objects: Vec<PathBuf>,
+    /// `-v`: say how the link ended.
+    verbose: bool,
+}
+
+/// Run the rest of this process (a link of [`link_library`]) after other work: `velt dev`'s
+/// program and builds don't wait for it on a busy machine. The library is the same either way.
+/// The niceness goes up by 10 from the host's (to at most 19), never down: lowering it would need
+/// privileges.
+fn lower_priority() {
+    #[cfg(unix)]
+    // SAFETY: changes this process's scheduling priority only; a failure leaves it as it was.
+    unsafe {
+        libc::nice(10);
+    }
+}
+
 /// `velt cache hook-library --target <target> --key <key> <objects>...`: link the library of
 /// `key` from `objects` into the build cache, unless it is there. One link per key at a time: a
 /// lock file beside the manifests, held while linking (a second process waits, then finds the
 /// library stored). Temporary directories that links killed in the middle left are removed first.
+/// The process runs at a lower priority ([`lower_priority`]): only that command calls this.
 pub(crate) fn link_library(target: &str, key: &str, objects: &[PathBuf]) -> Result<(), String> {
+    lower_priority();
     let key = parse_key(key).ok_or_else(|| format!("not a key: `{key}`"))?;
     let cache = crate::build_cache::cache().ok_or("the build cache is off")?;
     let root = crate::build_cache::root().ok_or("the build cache is off")?;

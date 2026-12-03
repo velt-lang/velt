@@ -1,4 +1,5 @@
-//! Members of an `any` value (body/expr/dynamic_member.rs): the source text a failed call names.
+//! Members of an `any` value (body/expr/dynamic_member.rs): the source text a failed call names,
+//! and the member slots std's `concat` of a held class instance needs.
 
 mod common;
 
@@ -36,4 +37,32 @@ fn a_failed_call_names_a_number_key_as_js_prints_it() {
         ));
         assert!(lits.iter().any(|s| s.contains(text)), "{key}: {lits:?}");
     }
+}
+
+/// A class with a `toString()` whose instance user code holds in an `any`, then `tail`.
+fn held_text(tail: &str) -> String {
+    format!(
+        "class Named {{\n  toString(): string {{\n    return \"named\";\n  }}\n}}\n\
+         function main() {{\n  const held: any = new Named();\n  console.log(typeof held);\n{tail}}}\n"
+    )
+}
+
+#[test]
+fn a_held_text_class_makes_the_member_slots_only_where_concat_is_called() {
+    // std's `concat` writes its values as `String(x)` does, calling a held instance's
+    // `toString()` through `any`: that needs the member slots, which cost every build that has
+    // them (#4312). Without a `concat` call nothing calls it.
+    let p = ok_src(&held_text(""));
+    assert!(p.dyn_members.is_none());
+    let p = ok_src(&held_text("  console.log(\"a\".concat(held));\n"));
+    assert!(p.dyn_members.is_some());
+    // Strings, numbers and booleans alone are checked as `s + a + b`: no `any` there.
+    let s = "  const s: string = \"a\";\n  console.log(s.concat(\"b\", 1, true));\n";
+    let p = ok_src(&held_text(s));
+    assert!(p.dyn_members.is_none());
+    let s = "  const o: any = 2;\n  console.log(\"a\".concat(\"b\", o));\n";
+    let p = ok_src(&held_text(s));
+    assert!(p.dyn_members.is_some());
+    let p = ok_src(&held_text("  console.log([1].concat([2]));\n"));
+    assert!(p.dyn_members.is_none());
 }

@@ -1,8 +1,10 @@
+// check: no leaks
 // Copies of heap strings crossing threads (#2196 track K, S4): std's `strClone` and `strDrop`
 // count a buffer atomically, so tasks on other threads copying and dropping the same string while
 // the main task does the same never free it early or twice, and a buffer with a header (text that
 // is not ASCII, whose positions a task remembers) frees its tables with the last reference,
-// wherever that is (the debug run checks every allocation).
+// wherever that is (the debug allocator checks every free, and the leak check that each buffer is
+// freed).
 
 async function copies(s: string, rounds: number): Promise<number> {
   let n = 0;

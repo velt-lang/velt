@@ -6,6 +6,7 @@ use crate::testkit::builder::*;
 use crate::testkit::validate::assert_valid;
 use velt_vir::vir::{AggId, BasicBlock, ExternId, FuncId};
 
+mod cut;
 mod owned;
 mod rules;
 

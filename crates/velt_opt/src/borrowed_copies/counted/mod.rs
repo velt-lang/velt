@@ -56,6 +56,7 @@
 //! the freeing path is no longer reached and `simplify_cfg` removes it.
 
 mod glue;
+mod index;
 #[cfg(test)]
 mod tests;
 
@@ -225,28 +226,44 @@ pub(crate) fn run(program: &mut Program) -> Vec<bool> {
 
 /// Borrow every family of `func` that allows it; returns whether anything changed.
 fn borrow_all(frees: &Frees, func: &mut Function) -> bool {
+    let writes_count = |s: &Stmt| matches!(s, Stmt::Assign(d, _) if count_word(d).is_some());
+    if !(func.blocks.iter().flat_map(|b| &b.stmts)).any(writes_count) {
+        return false;
+    }
     let usage = Usage::of(func);
     let defs = single_defs(func, &usage);
-    let cx = Cx {
+    let index = index::Index::of(func);
+    let mut cx = Cx {
         frees,
         func,
         usage: &usage,
         defs: &defs,
+        index: &index,
+        counted: FxHashSet::default(),
     };
-    let mut claimed: FxHashSet<Local> = FxHashSet::default();
-    let mut found: Vec<(Family, FxHashSet<Point>)> = vec![];
+    let mut increments: Vec<(Local, Point)> = vec![];
     for (bi, block) in cx.func.blocks.iter().enumerate() {
         for (si, s) in block.stmts.iter().enumerate() {
-            let Some(mut family) = cx.increment_root(s).and_then(|r| cx.family(r, (bi, si))) else {
-                continue;
-            };
-            if family.members.iter().any(|m| claimed.contains(m)) {
-                continue;
-            }
-            if let Some(uses) = cx.paired(&mut family) {
-                claimed.extend(family.members.iter().copied());
-                found.push((family, uses));
-            }
+            increments.extend(cx.increment_root(s).map(|r| (r, (bi, si))));
+        }
+    }
+    cx.counted = increments.iter().map(|&(r, _)| r).collect();
+    let mut claimed: FxHashSet<Local> = FxHashSet::default();
+    let mut found: Vec<(Family, FxHashSet<Point>)> = vec![];
+    for (r, at) in increments {
+        // A root of a family found is in no other (its members are claimed).
+        if claimed.contains(&r) {
+            continue;
+        }
+        let Some(mut family) = cx.family(r, at) else {
+            continue;
+        };
+        if family.members.iter().any(|m| claimed.contains(m)) {
+            continue;
+        }
+        if let Some(uses) = cx.paired(&mut family) {
+            claimed.extend(family.members.iter().copied());
+            found.push((family, uses));
         }
     }
     // A family's freeing path may run inside another's live range (the same array shared by a
@@ -255,8 +272,9 @@ fn borrow_all(frees: &Frees, func: &mut Function) -> bool {
     loop {
         let cut = analysis::cut_of(found.iter().map(|(f, _)| f));
         let reach = cx.reachable(&cut);
+        let preds = cx.preds(&cut, &reach);
         let before = found.len();
-        found.retain(|(f, uses)| f.owned || cx.unfreed(f, &cut, &reach, uses));
+        found.retain(|(f, uses)| f.owned || cx.unfreed(f, &cut, &reach, &preds, uses));
         if found.len() == before {
             break;
         }
@@ -375,6 +393,9 @@ struct Cx<'a> {
     func: &'a Function,
     usage: &'a Usage,
     defs: &'a FxHashMap<Local, Point>,
+    index: &'a index::Index,
+    /// The roots of every increment of the function.
+    counted: FxHashSet<Local>,
 }
 
 /// `(*q as u64)`: the count word behind count pointer `q`.
