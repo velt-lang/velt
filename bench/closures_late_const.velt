@@ -1,6 +1,7 @@
-// Closures that read a `const` before its declaration could have run (a ready flag checked at each
-// read, `late_consts`): an effect that reads itself, and a closure written before the function it
-// calls. Each call checks the flag; a read too early throws a `ReferenceError` (#4408).
+// Closures that read a `const` declared after them, which nothing can run before the declaration:
+// an effect that reads itself (its initializer only creates values), and a closure written
+// before the function it calls with only an unrelated call in between. They check no ready flag
+// (#4408; bench/closures_late_const_called.velt has the shape that checks).
 
 interface Effect {
   runs: number;
@@ -17,7 +18,7 @@ function main(): void {
     },
   };
   const step = (n: number): number => twice(n) + 1;
-  // A call between the two: `step` could run before `twice` is declared, so it checks the flag.
+  // A call between the two that cannot reach `step`.
   console.log("start");
   const twice = (n: number): number => n * 2;
   for (let i = 0; i < 20000000; i++) {

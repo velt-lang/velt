@@ -40,7 +40,7 @@ pub(crate) struct LateFrame {
     /// frame's capture of the flag.
     pub caps: FxHashMap<LocalId, Option<LocalId>>,
     /// The flags the statement being checked reads a late `const` through (checked before it),
-    /// with the `throw` of the `ReferenceError` for the constant.
+    /// with what a read before the assignment does: throw the `ReferenceError`, or stop with it.
     pub checks: Vec<(LocalId, hir::Expr)>,
     /// The constants declared before their declaration (`forward_consts`), with their flags,
     /// by name span.
@@ -323,13 +323,35 @@ impl FnCx<'_, '_> {
 
     /// A check of `flag` for the statement being checked, which reads late `const` `name` at
     /// `span`. The `throw` is checked here, in the frame and `try` the read is in, so the
-    /// function throws the `ReferenceError` and a `catch` around the read takes it.
+    /// function throws the `ReferenceError` and a `catch` around the read takes it. In a closure
+    /// whose function type allows no `ReferenceError`, outside a `catch` of its own, the error
+    /// could only be uncaught: the check stops the program with it there.
     fn late_check(&mut self, flag: LocalId, name: &str, span: Span) {
-        if !self.f.late.checks.iter().any(|(f, _)| *f == flag) {
-            let msg = format!("Cannot access '{name}' before initialization");
-            let throw = self.throw_reference_error(msg, span);
-            self.f.late.checks.push((flag, throw));
+        if self.f.late.checks.iter().any(|(f, _)| *f == flag) {
+            return;
         }
+        let msg = format!("Cannot access '{name}' before initialization");
+        let stop = if self.f.tdz_kept && self.f.catch_depth == 0 {
+            let msg = self.str_lit(&format!("ReferenceError: {msg}"), span);
+            let never = self.cx.ty.never;
+            self.intrinsic(hir::Intrinsic::Panic, vec![msg], never, span)
+        } else {
+            self.throw_reference_error(msg, span)
+        };
+        self.f.late.checks.push((flag, stop));
+    }
+
+    /// Does error type `t` (a closure's function type's) leave out a `ReferenceError`? Not when
+    /// it is inferred from what is stored into it.
+    pub(crate) fn allows_no_reference_error(&mut self, t: TyId) -> bool {
+        if self.cx.mentions_err_var(t) {
+            return false;
+        }
+        let Some(d) = self.cx.prelude_adt("ReferenceError") else {
+            return false;
+        };
+        let re = self.cx.ty.intern(hir::TyKind::Adt(d, vec![]));
+        self.cx.error_outside(Some(t), Some(re)).is_some()
     }
 
     /// The checks of `checks` as statements (module docs).

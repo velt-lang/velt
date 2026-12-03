@@ -10,18 +10,19 @@
 //! it to its own declaration: it is declared (with its annotated type, or the type a trial
 //! check of the statements in between and its initializer gives, once per declaration) and left
 //! unassigned at that first statement, and assigned at its declaration. Closures created in
-//! between capture the variable (a shared cell). When something in between may run code (a
-//! call, a getter), a ready flag is captured too and a read before the assignment throws
-//! JavaScript's `ReferenceError`, as for a closure in the constant's own initializer; when
-//! everything in between only creates values, no closure can run before the assignment, and
-//! there is no flag.
+//! between capture the variable (a shared cell). When something in between may run such a
+//! closure (it reaches one: `call(f)`, `queueMicrotask(() => stop())`), a ready flag is captured
+//! too and a read before the assignment throws JavaScript's `ReferenceError`, as for a closure
+//! in the constant's own initializer; when nothing in between reaches one (only values are
+//! created, or calls name none of them: `console.log("start")`), no closure can run before the
+//! assignment, and there is no flag.
 //!
 //! A use counts when it is in a closure (an arrow, a function expression, an object-literal
 //! method) of the statement and no scope between the use and the block binds the name. A
 //! destructuring declaration or a `let` without an initializer used so is an error (not
 //! supported yet).
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast::{self, ExprKind as E, ItemKind as I, StmtKind as S};
@@ -93,7 +94,7 @@ pub(super) fn find(stmts: &[ast::Stmt]) -> Vec<Forward> {
         .into_iter()
         .map(|(name, first)| {
             let (decl, kind, at) = later[name];
-            let flag = kind == Kind::Other || !inert_between(stmts, first, decl);
+            let flag = kind == Kind::Other || may_run_between(stmts, first, decl, name);
             Forward {
                 first,
                 decl,
@@ -109,18 +110,34 @@ pub(super) fn find(stmts: &[ast::Stmt]) -> Vec<Forward> {
     out
 }
 
-/// May nothing from statement `first` to the assignment of the declaration at `decl` run code
-/// (only closures, literals and names are evaluated there)?
-fn inert_between(stmts: &[ast::Stmt], first: usize, decl: usize) -> bool {
-    stmts[first..=decl].iter().all(|s| match &s.kind {
-        S::Var(v) => {
-            matches!(v.pattern.kind, ast::PatternKind::Ident(_))
-                && v.init.as_ref().is_none_or(inert)
+/// May code from statement `first` to the assignment of the declaration at `decl` run a
+/// closure that reads `name`? Only code that reaches one can, and the closures live in local
+/// variables: a statement that makes one and does more than bind it to a variable
+/// (`queueMicrotask(() => stop())`), or one that names such a variable, or a variable bound to a
+/// value naming one (`call(f)`, `const h = () => f(); h();`), at any depth. A call naming none
+/// of them (`console.log("start")`) cannot run one. A nested function that uses one is such a
+/// variable too: it is a closure constant placed before the first statement calling it
+/// (`nested_closures`), and the nested functions that stay functions capture nothing.
+fn may_run_between(stmts: &[ast::Stmt], first: usize, decl: usize, name: &str) -> bool {
+    use crate::nested_closures::scan::scan_stmt;
+    let mut held: FxHashSet<String> = FxHashSet::default();
+    held.insert(name.to_string());
+    for s in &stmts[first..=decl] {
+        let reaches = scan_stmt(s).refs.iter().any(|r| held.contains(r));
+        if !reaches {
+            continue;
         }
-        S::Item(item) => matches!(item.kind, I::Function(_)),
-        S::Empty => true,
-        _ => false,
-    })
+        match &s.kind {
+            S::Var(v) if v.init.as_ref().is_none_or(inert) => match &v.pattern.kind {
+                ast::PatternKind::Ident(n) => {
+                    held.insert(n.name.clone());
+                }
+                _ => return true,
+            },
+            _ => return true,
+        }
+    }
+    false
 }
 
 /// Does evaluating `e` only create a value (no call, no getter, no iteration)?
