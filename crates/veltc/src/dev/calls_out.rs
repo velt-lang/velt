@@ -12,8 +12,10 @@
 //! pointers, so a forward takes and passes the same arguments.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
-use velt_codegen_cl::DevSession;
+use velt_codegen_cl::{DevSession, JitProgram, Reload};
+use velt_vir::vir;
 
 /// `writeStr(stream, text)`'s entry in the running program; 0 before the first load.
 static WRITE_STR: AtomicUsize = AtomicUsize::new(0);
@@ -32,9 +34,30 @@ const HOOKS: [(&str, &AtomicUsize); 3] = [
     ),
 ];
 
+/// `session.load_timed(program, timings)` (the host's load), then the forwards point at the
+/// loaded version's hooks, before its `velt_main` runs.
+pub(crate) fn load(
+    session: &mut DevSession,
+    program: &vir::Program,
+    timings: &mut Vec<(&'static str, Duration)>,
+) -> Result<JitProgram, String> {
+    let loaded = session.load_timed(program, timings)?;
+    point_at(session);
+    Ok(loaded)
+}
+
+/// After a reload of `session` that ended in `outcome`: a swapped-in version's hooks. A hook is
+/// swappable, so its entry is its trampoline, which a swap keeps, and this changes no word today;
+/// it keeps the forwards right should a hook's entry ever move.
+pub(crate) fn reloaded(session: &DevSession, outcome: &Result<Reload, String>) {
+    if let Ok(Reload::Swapped { .. }) = outcome {
+        point_at(session);
+    }
+}
+
 /// Take the running version's entries of the hooks (after a load or a swap of `session`). A hook
 /// the version doesn't compile keeps its last entry.
-pub(crate) fn point_at(session: &DevSession) {
+fn point_at(session: &DevSession) {
     for (symbol, word) in HOOKS {
         if let Some(entry) = session.entry(symbol) {
             word.store(entry, Ordering::Release);
@@ -93,5 +116,94 @@ mod tests {
         std.sort_unstable();
         host.sort_unstable();
         assert_eq!(host, std);
+    }
+
+    /// The byte the first version's `writeByte` was called with (`velt_test_seen_1`).
+    static SEEN_1: AtomicUsize = AtomicUsize::new(0);
+    /// The byte the swapped-in version's was called with (`velt_test_seen_2`).
+    static SEEN_2: AtomicUsize = AtomicUsize::new(0);
+
+    extern "C" fn seen_1(byte: u8) {
+        SEEN_1.store(byte as usize, Ordering::SeqCst);
+    }
+
+    extern "C" fn seen_2(byte: u8) {
+        SEEN_2.store(byte as usize, Ordering::SeqCst);
+    }
+
+    /// A program whose `writeByte` hands its byte to `velt_test_seen_<version>`, and a
+    /// `velt_main` that returns 0.
+    fn program(version: u32) -> vir::Program {
+        use vir::{BasicBlock, BlockId, Callee, Const, ExternId, Linkage, Operand, Place, Ty};
+        let block = |term| BasicBlock {
+            stmts: vec![],
+            term,
+        };
+        let mut write = vir::Function::new(
+            HOOKS[1].0.into(),
+            vec![Ty::U32, Ty::U8],
+            Ty::Unit,
+            Linkage::Internal,
+        );
+        let byte = Operand::Copy(Place::local(vir::Local(1)));
+        write.blocks = vec![
+            block(vir::Terminator::Call {
+                callee: Callee::Extern(ExternId(version - 1)),
+                args: vec![byte],
+                dest: None,
+                next: BlockId(1),
+                unwind: None,
+            }),
+            block(vir::Terminator::Return(Operand::Const(
+                Const::Unit,
+                Ty::Unit,
+            ))),
+        ];
+        let mut main = vir::Function::new("velt_main".into(), vec![], Ty::I32, Linkage::Export);
+        main.blocks = vec![block(vir::Terminator::Return(Operand::Const(
+            Const::Int(0),
+            Ty::I32,
+        )))];
+        let seen = |symbol: &str| vir::ExternFn {
+            symbol: symbol.into(),
+            params: vec![Ty::U8],
+            ret: Ty::Unit,
+            noreturn: false,
+            host: None,
+            c_decl: None,
+            variadic: false,
+            c_abi: None,
+        };
+        vir::Program {
+            aggs: vec![vir::AggLayout {
+                name: "string".into(),
+                size: 24,
+                align: 8,
+                fields: vec![(Ty::U64, 0), (Ty::U64, 8), (Ty::U64, 16)],
+            }],
+            externs: vec![seen("velt_test_seen_1"), seen("velt_test_seen_2")],
+            funcs: vec![write, main],
+            ..Default::default()
+        }
+    }
+
+    /// The forward of `writeByte` calls the loaded program's `writeByte` (the host's load points
+    /// it there), and after a swap the swapped-in one.
+    #[test]
+    fn a_forward_calls_the_loaded_version_and_then_the_swapped_one() {
+        let symbols = [
+            ("velt_test_seen_1", seen_1 as *const u8),
+            ("velt_test_seen_2", seen_2 as *const u8),
+        ];
+        let mut session = DevSession::new(&symbols);
+        load(&mut session, &program(1), &mut vec![]).expect("load");
+        write_byte(1, b'a');
+        assert_eq!(SEEN_1.load(Ordering::SeqCst), b'a' as usize);
+        let outcome = session.reload(&program(2));
+        assert!(matches!(outcome, Ok(Reload::Swapped { .. })), "{outcome:?}");
+        reloaded(&session, &outcome);
+        write_byte(1, b'b');
+        assert_eq!(SEEN_2.load(Ordering::SeqCst), b'b' as usize);
+        assert_eq!(SEEN_1.load(Ordering::SeqCst), b'a' as usize);
     }
 }
