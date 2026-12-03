@@ -68,6 +68,12 @@ impl FnCx<'_, '_> {
             };
             return self.negated(e, !is_eq, span);
         }
+        // A `void` result (a field `{ k: log() }.k`, an element `[log()][0]`) is `undefined`
+        // at run time, as in JavaScript: `=== undefined` and `== null` hold, `=== null` doesn't.
+        if s.ty == self.cx.ty.unit {
+            let holds = !(strict && word == "null");
+            return self.constant_test(s, holds == is_eq, span);
+        }
         if self.never_nullish(s.ty) {
             if self.may_hold_nothing(s.ty) {
                 let b = self.cx.ty.bool_;

@@ -127,11 +127,48 @@ async function fourth() {
   console.log(a[0] === undefined, a[1] === undefined, a.length);
 }
 
+// A `void` result written in an object or array literal stays a `void` there, as on its own:
+// stored, compared, passed and pushed as one. Compared with `undefined` or `null` it is
+// `undefined`, as in JavaScript.
+function takesVoidField(o) {
+  return 1;
+}
+function takesVoidFields(os) {
+  return os.length;
+}
+
+function fifth() {
+  const arr = [log("c")];
+  arr.push(log("e"));
+  arr.unshift(log("b"));
+  console.log(arr.length, arr.indexOf(log("x")));
+  const b2 = arr.concat([log("d")]);
+  const b3 = [...arr, log("f")];
+  console.log(b2.length, b3.length);
+  const objs = [{ v: log("v1") }, { v: log("v2") }];
+  console.log(objs.length, objs[1].v === undefined, objs[0].v === null);
+  let o = { k: log("a") };
+  o = { k: log("b") };
+  console.log(o.k === undefined, o.k == null, o.k !== undefined, o.k != null);
+  const a = [log("a")];
+  const vs = a;
+  console.log(vs.length, a[0] === undefined);
+  console.log(takesVoidField({ k: log("t") }));
+  const o2 = { k: log("o2") };
+  console.log(takesVoidField(o2));
+  const os = [{ k: log("os") }];
+  console.log(takesVoidFields(os));
+  const m = new Map();
+  m.set("k", o2.k);
+  console.log(m.size, m.has("k"));
+}
+
 async function all() {
   await main();
   await more();
   await third();
   await fourth();
+  fifth();
 }
 
 all();

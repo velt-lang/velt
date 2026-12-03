@@ -44,22 +44,10 @@ impl FnCx<'_, '_> {
         let mut hs = vec![];
         let mut tys = vec![];
         let mut mixed = false;
-        // `[log("a")]`: an element giving nothing is `undefined`, as for a variable
-        // (`void_local.rs`), so `a[0] === undefined`.
-        let unit = self.cx.ty.unit;
-        let hint = elem;
-        let elem = match elem == unit {
-            true => self.cx.ty.undefined(),
-            false => elem,
-        };
         for (i, e) in elems.iter().enumerate() {
             let h = match out[i].take() {
                 Some(h) => h,
-                None => self.mixed_elem(e, hint),
-            };
-            let h = match h.ty == unit {
-                true => self.void_as_undefined(h),
-                false => h,
+                None => self.mixed_elem(e, elem),
             };
             tys.push(self.cx.widened(h.ty));
             match self.try_coerce(h, elem) {
