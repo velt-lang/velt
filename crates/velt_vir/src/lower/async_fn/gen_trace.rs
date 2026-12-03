@@ -154,7 +154,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             DropEntry::HalfBuilt(..)
             | DropEntry::Disposing(..)
             | DropEntry::Rest(..)
-            | DropEntry::ConsumedArray { .. } => {}
+            | DropEntry::ConsumedArray { .. }
+            | DropEntry::Run(..) => {}
         }
     }
 

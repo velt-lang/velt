@@ -194,6 +194,15 @@ jobs:
         if: inputs.zig
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+      # The goldens link std's prebuilt hook objects, filled by the first build that misses one,
+      # as an installed toolchain's builds do (crates/veltc/tests/golden.rs `hook_objects`, #4182).
+      # Linux's shards but the first compile the modules into every program instead, as a
+      # checkout's builds do, so that path is checked too; the first links the objects, as the
+      # other OSes' shards do, so a program that differs with them fails on Linux as well.
+      - name: Linux's shards but the first compile the prebuilt hook modules in
+        if: runner.os == 'Linux' && !startsWith(matrix.shard, '1/')
+        shell: bash
+        run: echo "VELT_PREBUILT_HOOKS=0" >> "$GITHUB_ENV"
       - name: cargo xtask check --full --part golden --archive golden.tar
         shell: bash
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
