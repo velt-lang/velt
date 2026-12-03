@@ -31,12 +31,13 @@
 //!
 //! A widened value known to be one closure (an arrow, or a `const` holding one) takes the
 //! parameters its type lists unless that closure is one hidden into its type: it is no other
-//! function, whatever else the program makes of its type.
+//! function, whatever else the program makes of its type. So does a `let` local every write of
+//! which stores an arrow or a declared function (`local_closures`): it holds one of those.
 
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
-use crate::hir::{DefId, TyId, TyKind};
+use crate::hir::{DefId, LocalId, TyId, TyKind};
 
 mod instances;
 
@@ -56,14 +57,25 @@ pub(crate) enum Event {
         /// it mentions type parameters (`instances`).
         within: Option<DefId>,
     },
-    /// A value of function type `from` converted to `to`, which takes more parameters: `exact`,
-    /// when the value is known to be that closure (module docs).
+    /// A value of function type `from` converted to `to`, which takes more parameters, with
+    /// what the value is known to be (module docs).
     Widen {
         from: TyId,
         to: TyId,
         span: Span,
-        exact: Option<DefId>,
+        exact: Origin,
     },
+}
+
+/// What a widened function value is known to be (`Event::Widen`).
+#[derive(Clone, Copy)]
+pub(crate) enum Origin {
+    Unknown,
+    /// That closure or declared function.
+    Closure(DefId),
+    /// The value of a local of the body of `.0` (not a closure's): what the body writes to it
+    /// (`local_closures`).
+    Local(DefId, LocalId),
 }
 
 impl Ctx<'_> {
@@ -102,8 +114,8 @@ impl Ctx<'_> {
     }
 
     /// A value of function type `from` widened to `to`, taking more parameters, at `span`:
-    /// `exact`, the closure it is known to be.
-    pub(crate) fn note_fn_widen(&mut self, from: TyId, to: TyId, span: Span, exact: Option<DefId>) {
+    /// `exact`, what it is known to be.
+    pub(crate) fn note_fn_widen(&mut self, from: TyId, to: TyId, span: Span, exact: Origin) {
         if fixed_params(self, from).is_some_and(|f| fixed_params(self, to).is_some_and(|t| f < t)) {
             (self.fn_hiding).push(Event::Widen {
                 from,
@@ -173,10 +185,14 @@ pub(crate) fn check(cx: &mut Ctx) {
             continue;
         }
         let void_only = adds_only_void(cx, from, to);
-        let found = match exact {
-            Some(c) => hides
-                .iter()
-                .find(|h| h.closure == Some(c) && (h.rest || !void_only)),
+        let closures = match exact {
+            Origin::Closure(c) => Some(vec![c]),
+            Origin::Local(d, l) => local_closures(cx, d, l),
+            Origin::Unknown => None,
+        };
+        let found = match closures {
+            Some(cs) => (hides.iter())
+                .find(|h| h.closure.is_some_and(|c| cs.contains(&c)) && (h.rest || !void_only)),
             None => hides.iter().enumerate().find_map(|(k, h)| {
                 if !(h.rest || !void_only) || !may_be_same(cx, h.ty, from, 0) {
                     return None;
@@ -205,6 +221,86 @@ pub(crate) fn check(cx: &mut Ctx) {
             report(cx, from, to, span, (h.ty, h.span));
         }
     }
+}
+
+/// The closures and declared functions local `l` of `d`'s body may hold: `None` unless every
+/// value the body writes to it is one (a `let` and assignments; a local a closure captures may be
+/// written there, and isn't followed).
+fn local_closures(cx: &Ctx, d: DefId, l: LocalId) -> Option<Vec<DefId>> {
+    struct Writes {
+        l: LocalId,
+        lets: usize,
+        /// Written another way: a compound assignment, or bound by a pattern or a `catch`.
+        other: bool,
+        values: Vec<Option<DefId>>,
+        /// The closures the body makes (a nested one reaches the local through one of them).
+        closures: Vec<DefId>,
+    }
+    fn exact(e: &crate::hir::Expr) -> Option<DefId> {
+        match &e.kind {
+            crate::hir::ExprKind::Closure(d) | crate::hir::ExprKind::FnRef(d, _) => Some(*d),
+            _ => None,
+        }
+    }
+    impl crate::visit_ref::Visit for Writes {
+        fn stmt(&mut self, s: &crate::hir::Stmt) {
+            match &s.kind {
+                crate::hir::StmtKind::Let { local, init } if *local == self.l => {
+                    self.lets += 1;
+                    if let Some(e) = init {
+                        self.values.push(exact(e));
+                    }
+                }
+                crate::hir::StmtKind::Try {
+                    catch: Some((Some(c), _)),
+                    ..
+                } if *c == self.l => self.other = true,
+                _ => {}
+            }
+        }
+        fn pat(&mut self, p: &crate::hir::Pat) {
+            use crate::hir::PatKind as P;
+            match &p.kind {
+                P::Binding(x, _) | P::Array { rest: Some(x), .. } if *x == self.l => {
+                    self.other = true
+                }
+                _ => {}
+            }
+        }
+        fn expr(&mut self, e: &crate::hir::Expr) {
+            use crate::hir::ExprKind as E;
+            let l = self.l;
+            let is_l = |p: &crate::hir::Expr| matches!(p.kind, E::Local(x, _) if x == l);
+            match &e.kind {
+                E::Assign { place, value } if is_l(place) => self.values.push(exact(value)),
+                E::CompoundAssign { place, .. } if is_l(place) => self.other = true,
+                E::Closure(c) => self.closures.push(*c),
+                _ => {}
+            }
+        }
+    }
+    let Some(Some(crate::hir::Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
+        return None;
+    };
+    let mut w = Writes {
+        l,
+        lets: 0,
+        other: false,
+        values: vec![],
+        closures: vec![],
+    };
+    crate::visit_ref::block(&f.body.block, &mut w);
+    // Declared by one `let` (not a parameter), written only by assignments.
+    if w.other || w.lets != 1 {
+        return None;
+    }
+    let captured = w.closures.iter().any(|c| {
+        matches!(cx.defs.get(c.0 as usize), Some(Some(crate::hir::Def::Fn(c))) if c.captures.iter().any(|x| x.outer == l))
+    });
+    if captured {
+        return None;
+    }
+    w.values.into_iter().collect()
 }
 
 /// A hide (`Event::Hide`) as the pass reads it.

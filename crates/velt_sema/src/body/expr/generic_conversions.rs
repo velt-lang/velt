@@ -468,7 +468,8 @@ impl FnCx<'_, '_> {
             if takes > n {
                 self.cx.note_hide(exp, h.span, true);
             }
-            self.cx.note_fn_widen(h.ty, exp, h.span, None);
+            self.cx
+                .note_fn_widen(h.ty, exp, h.span, crate::fn_hiding::Origin::Unknown);
         }
         let rest = rest && takes >= n;
         let n = n.min(takes);

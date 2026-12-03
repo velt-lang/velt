@@ -194,7 +194,7 @@ impl FnCx<'_, '_> {
             self.cx.note_hide(expected, arg.span, own.rest);
         }
         if let Callee::Value(v, closure) = &callee {
-            let exact = closure.or_else(|| self.exact_fn(v));
+            let exact = closure.map_or_else(|| self.exact_fn(v), crate::fn_hiding::Origin::Closure);
             self.cx.note_fn_widen(v.ty, expected, arg.span, exact);
         }
         Some(self.wrap(callee, want, &args, wrap, Some(exp)))

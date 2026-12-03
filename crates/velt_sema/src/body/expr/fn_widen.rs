@@ -17,6 +17,7 @@ use super::callback::Wrap;
 use super::callback_wrap::{Arg, Plan, Shape};
 use crate::body::recheck::Mark;
 use crate::body::{FnCx, LocalKind};
+use crate::fn_hiding::Origin;
 use crate::hir::{self, ExprKind as H, LocalId, TyId, TyKind, UseMode};
 
 impl FnCx<'_, '_> {
@@ -217,13 +218,18 @@ impl FnCx<'_, '_> {
         ok
     }
 
-    /// The function `h` is known to be (`crate::fn_hiding`): an arrow, a `const` holding one,
-    /// or a declared function, whose type lists all its parameters.
-    pub(super) fn exact_fn(&self, h: &hir::Expr) -> Option<hir::DefId> {
+    /// What `h` is known to be (`crate::fn_hiding`): an arrow, a `const` holding one, or a
+    /// declared function, whose type lists all its parameters; or a local of the body being
+    /// checked (not a closure's), which the pass reads the writes of.
+    pub(super) fn exact_fn(&self, h: &hir::Expr) -> Origin {
         match &h.kind {
-            H::Closure(d) | H::FnRef(d, _) => Some(*d),
-            H::Local(l, _) => self.f.closure_consts.get(l).copied(),
-            _ => None,
+            H::Closure(d) | H::FnRef(d, _) => Origin::Closure(*d),
+            H::Local(l, _) => match (self.f.closure_consts.get(l), self.cx.checking.last()) {
+                (Some(c), _) => Origin::Closure(*c),
+                (None, Some(d)) if self.outer.is_empty() => Origin::Local(*d, *l),
+                _ => Origin::Unknown,
+            },
+            _ => Origin::Unknown,
         }
     }
 
