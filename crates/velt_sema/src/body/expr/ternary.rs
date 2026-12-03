@@ -262,7 +262,8 @@ impl FnCx<'_, '_> {
             }
             return exp;
         }
-        if self.cx.ty.is_bottom(first.ty) {
+        // A `Promise<never>` says nothing about the other branch's value (`promise_array`).
+        if self.cx.ty.is_bottom(first.ty) || self.never_valued(first.ty) {
             return exp;
         }
         if let Some(n) = written_nothings(second) {
@@ -325,6 +326,12 @@ impl FnCx<'_, '_> {
             let t = self.coerce(t, e);
             let f = self.coerce(f, e);
             return (t, f, e);
+        }
+        // Promises join (`c ? Promise.reject(e) : Promise.resolve(1)`, `promise_array`).
+        if let Some(j) = self.join_promises(tt, ft) {
+            let t = self.coerce(t, j);
+            let f = self.coerce(f, j);
+            return (t, f, j);
         }
         let unit = self.cx.ty.unit;
         if tt == unit || ft == unit {

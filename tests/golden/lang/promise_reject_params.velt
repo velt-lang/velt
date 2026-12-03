@@ -1,0 +1,71 @@
+// `Promise.reject(e)` and a throwing async function where a generic parameter holds a `Promise<T>`:
+// in an array, a rest parameter, a tuple, a generic class, an optional parameter and a
+// callback's result; and arrays of promises with a rejection and `null`, or spread (#4362).
+class Box<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+}
+
+function allOf<T>(xs: Promise<T>[]): Promise<T[]> { return Promise.all(xs); }
+function restAll<T>(...qs: Promise<T>[]): Promise<T[]> { return Promise.all(qs); }
+function pairFirst<T>(t: [Promise<T>, number]): Promise<T> { return t[0]; }
+function unbox<T>(b: Box<Promise<T>>): Promise<T> { return b.v; }
+async function maybe<T>(q?: Promise<T>): Promise<string> {
+  try {
+    await q;
+    return "ok";
+  } catch (x) {
+    return "bad";
+  }
+}
+async function run<T>(f: () => Promise<T>): Promise<string> {
+  try {
+    await f();
+    return "ok";
+  } catch (x) {
+    return "bad";
+  }
+}
+
+async function show(label: string, p: Promise<unknown>): Promise<void> {
+  try {
+    await p;
+    console.log(label, "ok");
+  } catch (x) {
+    console.log(label, "bad", (x as Error).message);
+  }
+}
+
+async function main() {
+  const e = new Error("e1");
+  await show("allOf1", allOf([Promise.reject(e)]));
+  await show("allOf2", allOf([Promise.reject(e), Promise.resolve(4)]));
+  await show("rest", restAll(Promise.resolve(5), Promise.reject(e)));
+  await show("pair", pairFirst([Promise.reject(e), 2]));
+  await show("unbox", unbox(new Box(Promise.reject(e))));
+  console.log(await maybe(Promise.reject(e)));
+  console.log(await run(() => Promise.reject(e)));
+  const nul = [Promise.reject(e), Promise.resolve(1), null];
+  let n = 0;
+  for (const y of nul) {
+    if (y !== null) {
+      await y.catch(() => 0);
+      n++;
+    }
+  }
+  const nul2 = [Promise.resolve(1), Promise.reject(e), null];
+  for (const y of nul2) {
+    if (y !== null) {
+      await y.catch(() => 0);
+      n++;
+    }
+  }
+  console.log(n);
+  const ps = [Promise.resolve(1), Promise.resolve(2)];
+  const sp = [...ps, Promise.reject(e)];
+  const sp2 = [Promise.reject(e), ...ps];
+  console.log((await Promise.allSettled(sp)).map((r) => r.status).join(","));
+  console.log((await Promise.allSettled(sp2)).map((r) => r.status).join(","));
+}

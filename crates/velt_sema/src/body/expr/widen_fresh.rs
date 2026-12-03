@@ -88,7 +88,11 @@ impl FnCx<'_, '_> {
         let both = (self.cx.ty.kind(from).clone(), self.cx.ty.kind(to).clone());
         match both {
             (TyKind::Array(a), TyKind::Array(b)) => {
-                self.converts_to(a, b) || self.widens(a, b) || self.copies_to(a, b)
+                // Promises convert one by one (`[[Promise.reject(e)], [p]]`, `promise_array`).
+                self.converts_to(a, b)
+                    || self.widens(a, b)
+                    || self.copies_to(a, b)
+                    || self.widens_promise(a, b)
             }
             (TyKind::Adt(..), TyKind::Adt(..)) => self.widened_fields(from, to).is_some(),
             _ => false,

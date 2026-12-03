@@ -1,0 +1,10 @@
+allOf1 bad e1
+allOf2 bad e1
+rest bad e1
+pair bad e1
+unbox bad e1
+bad
+bad
+4
+fulfilled,fulfilled,rejected
+rejected,fulfilled,fulfilled

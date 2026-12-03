@@ -102,9 +102,7 @@ impl FnCx<'_, '_> {
                 self.cx.union_of(&tys, false, span)
             }
             None if self.cx.class_of(elem).is_some() => self.common_base(elems, &mut out, elem),
-            None if self.cx.ty.promise_payload(elem).is_some() => {
-                self.common_rejection(elems, &mut out, elem)
-            }
+            None if self.promise_elems(elem) => self.common_rejection(elems, &mut out, elem),
             _ => elem,
         };
         if exp_elem.is_none() && !self.is_fn_elem(elem) {
@@ -146,9 +144,9 @@ impl FnCx<'_, '_> {
         out: &mut [Option<hir::Expr>],
         first: TyId,
     ) -> TyId {
-        let t = &self.cx.ty;
         // A `Promise<never>` (`Promise.reject(e)`) types no other element (`common_rejection`).
-        let never_promise = t.promise_payload(first) == Some(t.never);
+        let never_promise = self.never_valued(first);
+        let t = &self.cx.ty;
         if t.opt_payload(first).is_some() || t.is_bottom(first) || never_promise || elems.len() < 2
         {
             return first;

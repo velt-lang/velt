@@ -83,7 +83,15 @@ impl Ctx<'_> {
             return false;
         }
         let (Some(from), Some(to)) = (self.promise_part(from), self.promise_part(to)) else {
-            return false;
+            // Promises inside the value (`Promise<T>[]`, `[Promise<T>, number]`,
+            // `Box<Promise<T>>`): each one seeds the site written there (#4362).
+            let mut pairs = vec![];
+            self.inner_promises(from, to, &mut pairs, 0);
+            let mut seeded = false;
+            for (f, t) in pairs {
+                seeded |= self.seed_promise_site(f, t);
+            }
+            return seeded;
         };
         let (Some(e), Some(f)) = (self.rejection_error(from), self.rejection_error(to)) else {
             return false;
@@ -242,6 +250,33 @@ impl Ctx<'_> {
             }
         }
         t
+    }
+
+    /// The promise (or generator) types at the same places of `from` and `to`, through arrays,
+    /// tuples and a generic class's arguments (`null` and `undefined` allowed), into `out`.
+    fn inner_promises(&self, from: TyId, to: TyId, out: &mut Vec<(TyId, TyId)>, depth: u32) {
+        let from = self.ty.core(from).unwrap_or(from);
+        let to = self.ty.core(to).unwrap_or(to);
+        if depth > 8 || from == to {
+            return;
+        }
+        if self.takes_rejections(from) && self.takes_rejections(to) {
+            out.push((from, to));
+            return;
+        }
+        let pairs: Vec<(TyId, TyId)> = match (self.ty.kind(from), self.ty.kind(to)) {
+            (&TyKind::Array(a), &TyKind::Array(b)) => vec![(a, b)],
+            (TyKind::Tuple(xs), TyKind::Tuple(ys)) if xs.len() == ys.len() => {
+                xs.iter().copied().zip(ys.iter().copied()).collect()
+            }
+            (TyKind::Adt(d, xs), TyKind::Adt(e, ys)) if d == e && xs.len() == ys.len() => {
+                xs.iter().copied().zip(ys.iter().copied()).collect()
+            }
+            _ => return,
+        };
+        for (a, b) in pairs {
+            self.inner_promises(a, b, out, depth + 1);
+        }
     }
 
     /// The promise (or generator) type `t` is or holds as its one such member (`T | Promise<T>`).
