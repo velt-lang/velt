@@ -16,6 +16,7 @@ import * as hr from "velt/lang/hooks/sched_node_handed";
 import * as t from "velt/lang/hooks/sched_task";
 import * as tf from "velt/lang/hooks/sched_turn_fresh";
 import * as tw from "velt/lang/hooks/sched_turn_work";
+import * as sw from "velt/lang/hooks/sched_wake";
 
 /** Bytes of a hand-made task block: past every field these read or write. */
 const TASK: usize = 256;
@@ -102,6 +103,23 @@ describe("the state after a poll the task was woken during (#4429)", () => {
     expect(tf.notifiedCause()).toBe(0);
   });
 
+  it("is what a wake of a running task stores: a later turn's from off the workers", () => {
+    const k = task(t.RUNNING, 0);
+    const out = m.zeroed(16);
+    m.storeRelease(out + 8, k);
+    // SAFETY: an `@export`ed `void* f(void*)`, what the thread runs.
+    expect(th.startDetached(unsafe { exportedAddress(wakeOffWorkers) }, out)).toBe(true);
+    const start = performance.now();
+    while (loadWord(out) === 0 && performance.now() - start < 10000) {}
+    expect(loadWord(out)).toBe(1);
+    expect(m.ld32(k + t.T_STATE)).toBe(t.NOTIFIED | tw.S_FRESH);
+    // From this test's run, a task's: no cause.
+    m.st32(k + t.T_STATE, t.RUNNING);
+    sw.wake(k);
+    expect(m.ld32(k + t.T_STATE)).toBe(t.NOTIFIED);
+    m.release(k, TASK);
+  });
+
   it("is old once a turn's wake joins the input's", () => {
     const k = task(t.NOTIFIED | tw.S_FRESH, 0);
     expect(tf.merged(k, t.NOTIFIED | tw.S_FRESH)).toBe(t.NOTIFIED);
@@ -121,6 +139,21 @@ function causeOffWorkers(out: Ptr<u8> | null): Ptr<u8> | null {
   // SAFETY: `out` is the test's word, which it reads until this is there.
   unsafe {
     addressAtomicStore<usize>(mr.addr(out), v, "release");
+  }
+  return null;
+}
+
+/**
+ * A thread the C library runs, as `causeOffWorkers`: wakes the running task whose block is the
+ * word at `out + 8` (sched_wake.velt `wake`), then stores 1 at `out`.
+ */
+@cExport("std_test_turn_fresh_wake_off_workers")
+function wakeOffWorkers(out: Ptr<u8> | null): Ptr<u8> | null {
+  const a = mr.addr(out);
+  sw.wake(loadWord(a + 8));
+  // SAFETY: `out` is the test's word, which it reads until this is there.
+  unsafe {
+    addressAtomicStore<usize>(a, 1, "release");
   }
   return null;
 }
