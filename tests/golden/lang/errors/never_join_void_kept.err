@@ -1,0 +1,1 @@
+never_join_void_kept.velt:15:9: error: variable `r` cannot have type `void`
