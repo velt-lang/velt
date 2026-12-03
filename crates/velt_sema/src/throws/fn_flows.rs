@@ -702,11 +702,14 @@ mod tests {
         let other = fn_ty(vec![bool_, str_, maybe_ctx], unmount);
         // Fewer parameters than the site's: TypeScript takes it too.
         let fewer = fn_ty(vec![str_], unmount);
+        // More parameters than the site's: a call through the site would leave one out.
+        let more = fn_ty(vec![str_, str_, maybe_ctx, f64_], unmount);
         cx.fn_sites.sites = vec![(mount_fn, site)];
         (cx.fn_sites.seeds.closure_targets).insert(closure, vec![mount_fn]);
         assert_eq!(cx.earlier_closure_sites(closure, used), [mount_fn]);
         assert_eq!(cx.earlier_closure_sites(closure, fewer), [mount_fn]);
         assert_eq!(cx.earlier_closure_sites(closure, other), []);
+        assert_eq!(cx.earlier_closure_sites(closure, more), []);
         // Only a site an earlier check found the closure stored into.
         assert_eq!(cx.earlier_closure_sites(at(200), used), []);
     }
