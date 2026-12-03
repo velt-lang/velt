@@ -126,6 +126,7 @@ pub(super) fn build(
     }
     shares_nothing(&program, &own, &own_tls)?;
     calls_nothing_else(&program, &calls)?;
+    calls_out_are_externs(&program, &calls)?;
     holds_no_module_state(&program, prebuilt::private(module_entry))?;
     let tls = thread_locals(&program);
     let statics = process_statics(&program);
@@ -240,13 +241,20 @@ fn entry_points(program: &mut vir::Program, hooks: &[usize]) -> Result<Vec<Strin
 /// Make each hook of `prebuilt::calls_out` that the world lowered a declaration (`Import`) under
 /// its own symbol, so that the object calls the program's (`prebuilt.rs` "Calls out") and its
 /// state stays there: their symbols. Before the optimizer, which then inlines none of it.
+///
+/// Each call of one is a call of an extern of the same symbol and signature, which a backend
+/// declares with default visibility, where it declares an imported function `hidden` (one
+/// executable): a shared library of the objects (`velt dev`'s, `prebuilt_jit.rs`) leaves the
+/// symbol to the loader, which finds `velt`'s forward to the running program (src/dev/
+/// calls_out.rs). A program's link resolves it to the program's exported definition as before.
 pub(super) fn declare_calls_out(program: &mut vir::Program) -> Result<Vec<String>, String> {
     let mut calls = vec![];
     for h in prebuilt::calls_out() {
         let symbol = velt_vir::mangle::mangle(&h.qualified());
-        let Some(f) = (program.funcs.iter_mut()).find(|f| f.symbol == symbol) else {
+        let Some(at) = (program.funcs.iter()).position(|f| f.symbol == symbol) else {
             continue;
         };
+        let f = &mut program.funcs[at];
         let Sig::Fn(sig) = &h.sig else {
             return Err(format!("`{}` is no function", h.name));
         };
@@ -261,9 +269,38 @@ pub(super) fn declare_calls_out(program: &mut vir::Program) -> Result<Vec<String
         f.locals.truncate(f.params.len());
         f.linkage = Linkage::Import;
         unknown_callers(f);
+        let extern_fn = vir::ExternFn {
+            symbol: symbol.clone(),
+            params: f.params.clone(),
+            ret: f.ret,
+            noreturn: false,
+            host: None,
+            c_decl: None,
+            variadic: false,
+            c_abi: None,
+        };
+        let id = vir::ExternId(program.externs.len() as u32);
+        program.externs.push(extern_fn);
+        let hook = vir::FuncId(at as u32);
+        for b in program.funcs.iter_mut().flat_map(|f| f.blocks.iter_mut()) {
+            if let Terminator::Call { callee, .. } = &mut b.term {
+                if matches!(callee, Callee::Func(id) if *id == hook) {
+                    *callee = Callee::Extern(id);
+                }
+            }
+        }
         calls.push(symbol);
     }
     Ok(calls)
+}
+
+/// `Err` where a hook of `calls` ([`declare_calls_out`]) is still a function of the optimized
+/// `program`: something but a call reaches it, which only a hidden declaration could serve.
+fn calls_out_are_externs(program: &vir::Program, calls: &[String]) -> Result<(), String> {
+    match (program.funcs.iter()).find(|f| calls.contains(&f.symbol)) {
+        Some(f) => Err(format!("`{}` is reached other than by a call", f.symbol)),
+        None => Ok(()),
+    }
 }
 
 /// No facts about `f`'s pointers from its callers or its body: the other side of the call is
