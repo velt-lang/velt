@@ -29,13 +29,39 @@
 //! called on a subclass's value (sema names the base's method). `VELT_LIVE_ALL_METHODS=1`
 //! makes every method of a live class live, the rule before #3580.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::{loaded_for, mark, methods};
+use super::{loaded_for, mark};
 use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FnKind};
 use crate::hir::{DefId, TyId, TyKind};
 use crate::hooks;
+
+/// The methods and constructors of every class and struct, by owner.
+fn methods<'a>(cx: &'a mut Ctx) -> &'a FxHashMap<DefId, Vec<DefId>> {
+    if cx.lazy.live.methods.is_none() {
+        let mut by = FxHashMap::default();
+        add_methods(cx, &mut by, 0);
+        cx.lazy.live.methods = Some(by);
+    }
+    cx.lazy
+        .live
+        .methods
+        .as_ref()
+        .expect("ICE: methods by owner")
+}
+
+/// Add the methods and constructors of the definitions from `from` on to `by`, by owner, in
+/// definition order.
+fn add_methods(cx: &Ctx, by: &mut FxHashMap<DefId, Vec<DefId>>, from: usize) {
+    for i in from..cx.info.len() {
+        if let DefInfo::Fn(f) = &cx.info[i] {
+            if let Some(o) = f.owner {
+                by.entry(o).or_default().push(DefId(i as u32));
+            }
+        }
+    }
+}
 
 /// The plain names lowering's glue or sema's desugarings call on a class value by name: the
 /// `toJSON` hook, the clone glue's `clone`, `valueOf` (`any_prim.rs`), the iteration protocol

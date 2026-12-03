@@ -6,6 +6,7 @@ import { fnAddress } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as node from "./sched_node";
 import * as sh from "./sched_share";
+import * as sp from "./sched_share_peek";
 import * as lf from "./sched_share_leaf";
 
 /**
@@ -21,7 +22,7 @@ export function peek(f: usize): u32 {
     return node.peek(f) ? 1 : 0;
   }
   if (m.ld(f) === fnAddress(sh.holderPoll)) {
-    return sh.peek(f) ? 1 : 0;
+    return sp.peek(f) ? 1 : 0;
   }
   if (lf.isLeaf(f)) {
     // A shared leaf's holder (sched_share_leaf.velt): what its role shows, copied to its slot.
