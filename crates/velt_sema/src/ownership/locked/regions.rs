@@ -443,7 +443,7 @@ impl Facts for TypeFacts {
 /// class's subclasses with the fields they add, and the types in a function type's signature,
 /// count too. Returns whether one of them may hide a value of any type (an interface or `any`,
 /// a type parameter, a closure's own type, a `shared` value, a generic subclass): then any type
-/// may be a part of the value (`stores::read_part`).
+/// may be a part of the value (`read_parts::read_part`).
 pub(super) fn lock_types(cx: &mut Ctx, t: TyId, out: &mut FxHashSet<TyId>) -> bool {
     if out.contains(&t) {
         return false;

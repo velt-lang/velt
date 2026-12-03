@@ -3,7 +3,10 @@
 // function the callback calls), through a literal that stores a function given to a parameter,
 // and through a literal's function whose value parameter comes after a fresh one: its receiver,
 // made by a call inside the callback, does not reach the value, so only the parameter given the
-// value does; one that starts its promise with the fresh object is allowed (#4363).
+// value does; one that starts its promise with the fresh object is allowed. And a `new` written
+// in the callback, or in a function it calls, whose constructor stores the value into another
+// argument, directly or through an interface call, that the callback then starts a promise
+// with (#4363).
 class Item {
   n: i64 = 0;
 }
@@ -95,9 +98,44 @@ function mkFreshPair(): FreshPair {
   };
 }
 
+class Box {
+  item: Item | null = null;
+}
+
+interface Keeper {
+  keep(o: Item, b: Box): void;
+}
+
+class K implements Keeper {
+  keep(o: Item, b: Box) {
+    b.item = o;
+  }
+}
+
+class Boxing {
+  constructor(o: Item, b: Box) {
+    b.item = o;
+  }
+}
+
+class KeptBoxing {
+  constructor(k: Keeper, o: Item, b: Box) {
+    k.keep(o, b);
+  }
+}
+
+function boxed(o: Item) {
+  const b = new Box();
+  const x = new Boxing(o, b);
+  if (b.item != null) {
+    asyncCaller(b.item);
+  }
+}
+
 function main() {
   const m = shared(new Mutex<Item>(new Item()));
   const f: Firer = new F();
+  const k: Keeper = new K();
   m.with((v) => {
     const a = new Named(v);
   });
@@ -112,4 +150,19 @@ function main() {
   m.with((v) => build(v));
   m.with((v) => mkPair().run(new Item(), v));
   m.with((v) => mkFreshPair().run(new Item(), v));
+  m.with((v) => {
+    const b = new Box();
+    const x = new Boxing(v, b);
+    if (b.item != null) {
+      asyncCaller(b.item);
+    }
+  });
+  m.with((v) => {
+    const b = new Box();
+    const x = new KeptBoxing(k, v, b);
+    if (b.item != null) {
+      const p = bump(b.item);
+    }
+  });
+  m.with((v) => boxed(v));
 }

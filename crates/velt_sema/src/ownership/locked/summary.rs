@@ -415,34 +415,6 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
         }
     }
 
-    /// `new C(args)` at `span`: what `C`'s constructor stores of one argument into another and
-    /// the promises it makes with them, as for a call by name (its `this` is the new object,
-    /// which reaches nothing yet).
-    fn construct(&mut self, span: Span, args: &[Expr]) {
-        let Some((c, this)) = self.s.dispatch.ctor(span) else {
-            return;
-        };
-        let bits: Vec<u64> = args.iter().map(|a| self.mentions(a)).collect();
-        self.callees.insert(c);
-        let Some(sum) = self.s.get(c) else {
-            return;
-        };
-        let arg = |p: usize| p.checked_sub(this).filter(|&a| a < args.len());
-        for &(a, b) in &sum.flows {
-            if let (Some(a), Some(b)) = (arg(a), arg(b)) {
-                if self.facts.holds_shared(args[b].ty) {
-                    self.store(&args[b], bits[a]);
-                }
-            }
-        }
-        if !self.spawned.contains(&span) {
-            let used = bits_of(sum.promises)
-                .filter_map(arg)
-                .fold(0, |b, a| b | bits[a]);
-            self.promise(used);
-        }
-    }
-
     /// A function value reaching `dest` given a value reaching `b`: it may keep it in what it
     /// captured.
     fn store_into_fn(&mut self, dest: u64, b: u64) {
@@ -570,7 +542,15 @@ impl<F: Facts + ?Sized> Visit for Walk<'_, '_, F> {
                 }
             }
             E::Call { callee, args } => self.call(e.ty, e.span, callee, args),
-            E::New { args, .. } => self.construct(e.span, args),
+            // A `new` is the call by name of its constructor (`Dispatch::as_ctor_call`).
+            E::New { args, .. } => {
+                let unit = self.s.dispatch.unit();
+                if let (Ok((callee, all)), Some(unit)) =
+                    (self.s.dispatch.as_ctor_call(e.span, args.clone()), unit)
+                {
+                    self.call(unit, e.span, &callee, &all);
+                }
+            }
             E::Match { scrutinee, arms } => {
                 let b = self.mentions(scrutinee);
                 for a in arms {

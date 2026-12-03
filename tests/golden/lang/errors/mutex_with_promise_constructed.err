@@ -1,12 +1,17 @@
-mutex_with_promise_constructed.velt:102:15
-mutex_with_promise_constructed.velt:105:15
-mutex_with_promise_constructed.velt:108:15
-mutex_with_promise_constructed.velt:111:17
-mutex_with_promise_constructed.velt:112:17
-mutex_with_promise_constructed.velt:113:17
+mutex_with_promise_constructed.velt:140:15
+mutex_with_promise_constructed.velt:143:15
+mutex_with_promise_constructed.velt:146:15
+mutex_with_promise_constructed.velt:149:17
+mutex_with_promise_constructed.velt:150:17
+mutex_with_promise_constructed.velt:151:17
+mutex_with_promise_constructed.velt:157:7
+mutex_with_promise_constructed.velt:164:17
+mutex_with_promise_constructed.velt:167:17
 error: `Named.constructor` starts a promise with the locked value, which would run after `with` releases the lock
 error: `Dispatching.constructor` starts a promise with the locked value, which would run after `with` releases the lock
 error: `Running.constructor` starts a promise with the locked value, which would run after `with` releases the lock
 error: `asyncCaller` starts a promise with the locked value, which would run after `with` releases the lock
 error: `build` starts a promise with the locked value, which would run after `with` releases the lock
 error: `Pair.run` starts a promise with the locked value, which would run after `with` releases the lock
+error: `boxed` starts a promise with the locked value, which would run after `with` releases the lock
+error: this `Promise<i64>` uses the locked value, and would run after `with` releases the lock

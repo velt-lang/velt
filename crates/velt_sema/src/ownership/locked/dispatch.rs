@@ -21,7 +21,7 @@ use super::super::local_async::targets::{
     method_name, targets_by_name, targets_for, Literals, Target,
 };
 use crate::ctx::Ctx;
-use crate::hir::{Callee, Def, DefId, ExprKind as E};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Lit, TyId};
 
 /// The targets of each dispatched call of the bodies resolved, by the call's span, and the
 /// closures among them (an object literal's functions), which are summarized as functions are.
@@ -34,6 +34,8 @@ pub(super) struct Dispatch {
     /// The constructor each `new` of the bodies resolved runs, with whether its first
     /// parameter is `this` (which no argument of the `new` gives).
     ctors: FxHashMap<Span, (DefId, usize)>,
+    /// The unit type: the type of the fresh value a constructor call is given for `this`.
+    unit: Option<TyId>,
     /// The closures among the targets, with how many captured variables come first among their
     /// parameters (no argument of the call is given to those).
     closures: FxHashMap<DefId, usize>,
@@ -51,7 +53,10 @@ impl Dispatch {
         from: Option<FxHashSet<DefId>>,
     ) -> (Option<FxHashSet<DefId>>, Dispatch) {
         let lits: OnceCell<Literals> = OnceCell::new();
-        let mut out = Dispatch::default();
+        let mut out = Dispatch {
+            unit: Some(cx.ty.unit),
+            ..Dispatch::default()
+        };
         let Some(from) = from else {
             for d in cx.fn_defs.iter().copied() {
                 out.resolve(cx, &lits, d, &mut |_| {});
@@ -146,10 +151,52 @@ impl Dispatch {
         self.by_name.contains(&span)
     }
 
-    /// The constructor the `new` at `span` runs, with how many of its parameters come before
-    /// the `new`'s arguments (`this`).
-    pub(super) fn ctor(&self, span: Span) -> Option<(DefId, usize)> {
-        self.ctors.get(&span).copied()
+    /// `new C(args)` at `span` as the call by name of `C`'s constructor that it is, which every
+    /// check follows as it follows any call by name: the callee, and `args` with a fresh value
+    /// for `this` in front when the constructor takes one (it reaches nothing yet). `Err` gives
+    /// `args` back when no constructor runs.
+    pub(super) fn as_ctor_call(
+        &self,
+        span: Span,
+        args: Vec<Expr>,
+    ) -> Result<(Callee, Vec<Expr>), Vec<Expr>> {
+        let (Some(&(c, this)), Some(unit)) = (self.ctors.get(&span), self.unit) else {
+            return Err(args);
+        };
+        let fresh = Expr {
+            kind: E::Lit(Lit::Unit),
+            ty: unit,
+            span,
+        };
+        let out: Vec<Expr> = std::iter::repeat_n(fresh, this).chain(args).collect();
+        Ok((Callee::Def(c, vec![]), out))
+    }
+
+    /// The type of the fresh value [`Dispatch::as_ctor_call`] gives for `this`: a call of that
+    /// type makes no promise.
+    pub(super) fn unit(&self) -> Option<TyId> {
+        self.unit
+    }
+
+    /// Gives `f` the `new` at `span` with arguments `args` as [`Dispatch::as_ctor_call`]'s call,
+    /// and puts back what `f` leaves in the arguments (the copies a check wraps them in).
+    /// Nothing when no constructor runs.
+    pub(super) fn with_ctor_call(
+        &self,
+        span: Span,
+        args: &mut Vec<Expr>,
+        f: impl FnOnce(&Callee, &mut Vec<Expr>),
+    ) {
+        let taken = std::mem::take(args);
+        *args = match self.as_ctor_call(span, taken) {
+            Ok((callee, mut all)) => {
+                f(&callee, &mut all);
+                let this = self.ctors.get(&span).map_or(0, |c| c.1);
+                all.drain(..this.min(all.len()));
+                all
+            }
+            Err(back) => back,
+        };
     }
 
     /// The method closure `d` runs as when the call at `span` runs it (`Sparker.spark`), for a

@@ -1,7 +1,9 @@
 // `with` callbacks whose interface, generic or constructor calls start promises only with fresh
 // values, not the locked one, compile and run (#4363): a captured interface receiver given a
 // fresh object, also after copying a number from the value, a generic function doing the same,
-// and a constructor that only modifies the value or starts a promise with a fresh object.
+// and a constructor that only modifies the value or starts a promise with a fresh object. A
+// literal storing a parameter's function under `send` may hold only functions of `send`'s type:
+// `twoP`, of another, does not run through `snd.send(v)`.
 
 // An item can hold another, so a call could store one argument into another.
 class Item {
@@ -50,6 +52,28 @@ class Starter {
   }
 }
 
+interface Sender {
+  send(o: Item): void;
+}
+
+class QuietSender implements Sender {
+  send(o: Item) {
+    o.n += 1;
+  }
+}
+
+function mkSender(c: (o: Item) => void): Sender {
+  return { send: c };
+}
+
+function quietFn(o: Item) {
+  o.n += 1;
+}
+
+function twoP(o: Item, k: i64) {
+  const p = bump(o);
+}
+
 async function main() {
   const m = shared(new Mutex<Item>(new Item()));
   const f: Firer = new F();
@@ -73,6 +97,11 @@ async function main() {
     v.n += 1;
     go(f);
   });
+  const z = mkSender(quietFn);
+  const t2 = twoP;
+  t2(new Item(), 1);
+  const snd: Sender = new QuietSender();
+  m.with((v) => snd.send(v));
   m.with((v) => {
     const t = new Touch(v);
     const s = new Starter(f, new Item());

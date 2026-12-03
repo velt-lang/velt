@@ -13,6 +13,7 @@ use rustc_hash::FxHashSet;
 use velt_common::Span;
 
 use super::handles::is_handle;
+use super::read_parts::read_part;
 use super::regions::{crosses, holds_shared, pat_locals, Regions, IN, OUT};
 use super::summary::{call_flows, outer_mode, Summaries};
 use crate::body::places::{is_place, place_root};
@@ -494,144 +495,6 @@ impl Stores<'_, '_, '_, '_> {
     }
 }
 
-/// Does storing `e` (reaching `bits`) into a place reaching `dest`, in an `RwLock`'s `read`
-/// callback, put a part of the value it reads outside the callback? JavaScript would share that
-/// part, while Velt copies it, so changes on either side would not show on the other: an error,
-/// unless the value is an explicit copy (`structuredClone(…)`, `.clone()`) or a new object that
-/// holds nothing that can be shared (`s.items.slice()` of a `number[]`).
-pub(super) fn read_part(
-    cx: &mut Ctx,
-    r: &Regions,
-    d: DefId,
-    e: &Expr,
-    (dest, bits): (u8, u8),
-) -> bool {
-    r.read.is_some()
-        && dest & OUT != 0
-        && bits & IN != 0
-        && may_hold_lock_type(cx, r, e)
-        && holds_part(cx, r, d, e)
-}
-
-/// Can `e` be, or hold, a part of the value a `read` callback reads? Only through a type the
-/// value can hold (`Regions::lock_tys`), a class one of whose subclasses it holds, or a type
-/// that may hide one (a type parameter, an interface, a function, `any`), in `e`'s type or the
-/// type of what it widens (`Upcast`, `WrapSome`). Any type can when the value holds such a type
-/// itself (`Regions::lock_opaque`). A fresh `{ status: number, body: string }` a function
-/// returns cannot.
-fn may_hold_lock_type(cx: &mut Ctx, r: &Regions, e: &Expr) -> bool {
-    if r.lock_opaque {
-        return true;
-    }
-    let mut x = e;
-    loop {
-        let mut seen = FxHashSet::default();
-        if reaches_lock(cx, r, x.ty, &mut seen) {
-            return true;
-        }
-        match &x.kind {
-            E::Upcast(inner) | E::WrapSome(inner) => x = unshared(inner),
-            _ => return false,
-        }
-    }
-}
-
-fn reaches_lock(
-    cx: &mut Ctx,
-    r: &Regions,
-    t: crate::hir::TyId,
-    seen: &mut FxHashSet<crate::hir::TyId>,
-) -> bool {
-    if cx.is_copy(t) || cx.is_string_value(t) || !seen.insert(t) {
-        return false;
-    }
-    if seen.len() > 256 || r.lock_tys.contains(&t) {
-        return true;
-    }
-    if let Some(ms) = cx.union_members(t) {
-        return ms.into_iter().any(|m| reaches_lock(cx, r, m, seen));
-    }
-    match cx.ty.kind(t).clone() {
-        TyKind::Array(e) | TyKind::Option(e, _) => reaches_lock(cx, r, e, seen),
-        TyKind::Tuple(ts) => ts.into_iter().any(|x| reaches_lock(cx, r, x, seen)),
-        TyKind::Adt(d, args) => {
-            let Some(a) = cx.adt(d) else {
-                return true;
-            };
-            let fields: Vec<crate::hir::TyId> = a.fields.iter().map(|f| f.ty).collect();
-            let mut parts: Vec<crate::hir::TyId> =
-                fields.into_iter().map(|f| cx.subst(f, &args)).collect();
-            parts.extend(args.iter().copied());
-            // A value of a class may be one of its subclasses.
-            if cx.class_of(t).is_some() {
-                let lock_classes: Vec<DefId> = r
-                    .lock_tys
-                    .iter()
-                    .filter_map(|&l| match cx.ty.kind(l) {
-                        TyKind::Adt(ld, _) => Some(*ld),
-                        _ => None,
-                    })
-                    .collect();
-                for s in super::regions::subclasses(cx, d) {
-                    if lock_classes.contains(&s) {
-                        return true;
-                    }
-                    if let Some(sa) = cx.adt(s) {
-                        parts.extend(sa.fields[sa.own_fields_start..].iter().map(|f| f.ty));
-                    }
-                }
-            }
-            parts.into_iter().any(|p| reaches_lock(cx, r, p, seen))
-        }
-        // Type parameters, interfaces, functions, `any`: they may hide anything.
-        _ => true,
-    }
-}
-
-/// May `e` (in body `d`) be, or hold, a part of the value the callback reads (`read_part`)?
-fn holds_part(cx: &mut Ctx, r: &Regions, d: DefId, e: &Expr) -> bool {
-    if !cx.is_shared_value(e.ty) || cx.is_string_value(e.ty) || r.mentions(cx, d, e) & IN == 0 {
-        return false;
-    }
-    let mut x = unshared(e);
-    while let E::Upcast(inner) | E::WrapSome(inner) = &x.kind {
-        x = unshared(inner);
-    }
-    match &x.kind {
-        E::Call {
-            callee: Callee::Intrinsic(Intrinsic::Clone),
-            ..
-        } => false,
-        // Transferred by the check of a `read` nested in this one (what it does not report).
-        E::Call {
-            callee: Callee::Intrinsic(Intrinsic::Transfer),
-            args,
-        } if args.len() == 1 => holds_part(cx, r, d, &args[0]),
-        E::Call {
-            callee: Callee::Def(g, _),
-            ..
-        } if Some(*g) == cx.prelude_fn("structuredClone") => false,
-        // A standard collection made from another (`new Map(s.m)`) holds its elements, which
-        // can be parts only when its type arguments can.
-        E::New { def, args, .. } if std_def(cx, *def) => {
-            let elems = match cx.ty.kind(x.ty).clone() {
-                TyKind::Adt(_, targs) => targs,
-                _ => vec![],
-            };
-            let shared = elems
-                .into_iter()
-                .any(|t| cx.is_shared_value(t) && !cx.is_string_value(t));
-            shared && args.iter().any(|y| holds_part(cx, r, d, y))
-        }
-        // A new array or object holds what it is made of.
-        E::ArrayLit(xs) | E::Tuple(xs) | E::New { args: xs, .. } | E::AdtLit { fields: xs, .. } => {
-            xs.iter().any(|y| holds_part(cx, r, d, y))
-        }
-        E::ConstArray(c) => c.elem_exprs(x.span.file).any(|y| holds_part(cx, r, d, &y)),
-        _ => !(crate::fresh_returns::fresh_value(cx, x) && !holds_shared(cx, x.ty)),
-    }
-}
-
 /// Is `x` an explicit copy (`x.clone()`, `structuredClone(x)`)?
 fn is_copy(cx: &Ctx, x: &Expr) -> bool {
     match &x.kind {
@@ -660,7 +523,7 @@ fn is_call_result(x: &Expr) -> bool {
 }
 
 /// Is the object type `d` the standard library's?
-fn std_def(cx: &Ctx, d: DefId) -> bool {
+pub(super) fn std_def(cx: &Ctx, d: DefId) -> bool {
     let module = match cx.info.get(d.0 as usize) {
         Some(crate::defs::DefInfo::Adt(a)) => a.module,
         _ => return false,
@@ -669,7 +532,7 @@ fn std_def(cx: &Ctx, d: DefId) -> bool {
 }
 
 /// `e` without the shares around it.
-fn unshared(mut e: &Expr) -> &Expr {
+pub(super) fn unshared(mut e: &Expr) -> &Expr {
     while let E::Call {
         callee: Callee::Intrinsic(Intrinsic::Share),
         args,
@@ -735,6 +598,7 @@ impl VisitMut for Stores<'_, '_, '_, '_> {
     }
 
     fn expr(&mut self, e: &mut Expr) {
+        let span = e.span;
         match &mut e.kind {
             E::Assign { place, value } => {
                 let place = (**place).clone();
@@ -751,7 +615,12 @@ impl VisitMut for Stores<'_, '_, '_, '_> {
                     let kind = Cross::CaughtPart;
                     self.unfixable.push(Unfixable { span: e.span, kind });
                 }
-                self.call(e.span, &callee, args);
+                self.call(span, &callee, args);
+            }
+            // A `new` is the call by name of its constructor (`Dispatch::as_ctor_call`).
+            E::New { args, .. } => {
+                let d = &self.s.dispatch;
+                d.with_ctor_call(span, args, |c, all| self.call(span, c, all));
             }
             E::Match { scrutinee, arms } if !self.rewrite => {
                 let b = self.mentions(scrutinee);

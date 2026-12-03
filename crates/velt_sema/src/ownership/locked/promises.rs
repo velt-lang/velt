@@ -139,26 +139,6 @@ impl Promises<'_, '_, '_, '_> {
         }
     }
 
-    /// `new C(args)` (`e`'s span and type): `C`'s constructor is followed as a call by name is,
-    /// its parameters after `this` given the arguments.
-    fn construct(&mut self, e: &Expr, args: &[Expr]) {
-        if self.spawned.contains(&e.span) {
-            return;
-        }
-        let Some((c, this)) = self.s.dispatch.ctor(e.span) else {
-            return;
-        };
-        let promises = self.s.get(c).map_or(0, |s| s.promises);
-        let uses = (0..64)
-            .filter(|p| promises & (1 << p) != 0)
-            .filter_map(|p: usize| p.checked_sub(this).filter(|&a| a < args.len()))
-            .any(|a| self.reaches_value(&args[a]));
-        if uses {
-            let name = self.cx.fn_info(c).name.clone();
-            self.found.push(Made::ByCall(e.span, name));
-        }
-    }
-
     /// A named function passed to a call as a value, or inside one (`all(v, [fire])`, `{ cb: fire }`,
     /// `k ? fire : quiet`), is given what the other arguments reach, as a closure passed there is
     /// (`super::stores`): one that makes a promise from an argument and leaves it running, passed
@@ -273,8 +253,12 @@ impl VisitMut for Promises<'_, '_, '_, '_> {
                     _ => return,
                 };
                 self.call(&probe, &callee, &mut args);
-                if matches!(e.kind, E::New { .. }) {
-                    self.construct(&probe, &args);
+                // A `new` is also the call by name of its constructor (`Dispatch::as_ctor_call`),
+                // a call that makes no promise of its own.
+                if let (E::New { .. }, Some(unit)) = (&e.kind, self.s.dispatch.unit()) {
+                    let probe = Expr { ty: unit, ..probe };
+                    let d = &self.s.dispatch;
+                    d.with_ctor_call(e.span, &mut args, |c, all| self.call(&probe, c, all));
                 }
                 if let E::Call { args: a, .. } | E::New { args: a, .. } = &mut e.kind {
                     *a = args;

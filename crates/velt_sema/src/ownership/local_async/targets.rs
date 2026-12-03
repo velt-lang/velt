@@ -572,7 +572,9 @@ crate::units::codec::enums! {
 /// an `any` converted to the interface, a literal storing a value that is not a function): what
 /// it may run by its method's name, the program's methods of that name and the functions its
 /// object literals store in a field of that name, and when one stores another value there (a
-/// parameter), every function value the program makes. `None` when the name is not known either.
+/// parameter), every function value the program makes that fits the field's function type
+/// (every one when the field is not of a function type). `None` when the name is not known
+/// either.
 pub(in crate::ownership) fn targets_by_name(
     cx: &Ctx,
     lits: &Literals,
@@ -588,24 +590,33 @@ pub(in crate::ownership) fn targets_by_name(
             out.push((d, 0));
         }
     }
-    let mut unknown = false;
+    // The function types of the fields whose literals store another value (a parameter:
+    // `{ fire: c }`): such a field may hold any function value of the program that fits it.
+    let mut unknown: Vec<Vec<TyId>> = vec![];
+    let mut any_shape = false;
     for (&(d, k), fns) in &lits.fields {
         let field = cx.adt(d).and_then(|a| a.fields.get(k as usize));
         match (field, fns) {
             (Some(f), Some(fns)) if f.name == name => out.extend(fns.iter().map(|&g| (g, 1))),
-            (Some(f), None) if f.name == name => unknown = true,
+            (Some(f), None) if f.name == name => match cx.ty.kind(f.ty) {
+                TyKind::FnPtr { params, .. } => unknown.push(params.clone()),
+                // Not a function type (an `any`): a function of any shape.
+                _ => any_shape = true,
+            },
             _ => {}
         }
     }
-    // A literal that stores another value there (a parameter: `{ fire: c }`) may hold any
-    // function value the program makes.
-    if unknown {
+    if any_shape {
         let values = lits.values().iter().copied();
-        out.extend(
-            values
-                .filter(|&g| !cx.scopes[cx.fn_info(g).module].is_std)
-                .map(|g| (g, 1)),
-        );
+        let ours = values.filter(|&g| !cx.scopes[cx.fn_info(g).module].is_std);
+        out.extend(ours.map(|g| (g, 1)));
+    }
+    for want in &unknown {
+        let fit = find_values(cx, lits, want, &[], Read::Untyped).unwrap_or_default();
+        let ours = fit
+            .into_iter()
+            .filter(|&(g, _)| !cx.scopes[cx.fn_info(g).module].is_std);
+        out.extend(ours.map(|(g, _)| (g, 1)));
     }
     out.sort_by_key(|t| t.0 .0);
     out.dedup();
