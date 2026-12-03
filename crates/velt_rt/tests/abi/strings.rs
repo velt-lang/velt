@@ -57,14 +57,14 @@ fn code_unit_positions() {
     }
     // `slice(1, 3)` as std cuts it: bytes 1..4, two units (no count of the piece).
     let mut t = MaybeUninit::<VeltStr>::uninit();
-    unsafe { velt_rt_str_byte_slice(&s, 1, 4, 2, t.as_mut_ptr()) };
+    unsafe { byte_slice(&s, 1, 4, 2, t.as_mut_ptr()) };
     let t = unsafe { t.assume_init() };
     assert!(t.is_static());
     assert_eq!((unsafe { t.as_bytes() }, t.units()), ("él".as_bytes(), 2));
     let h = heap("héllo, wörld");
     for units in [UNCOUNTED, 3] {
         let mut t = MaybeUninit::<VeltStr>::uninit();
-        unsafe { velt_rt_str_byte_slice(&*h, 1, 5, units, t.as_mut_ptr()) };
+        unsafe { byte_slice(&*h, 1, 5, units, t.as_mut_ptr()) };
         let mut t = unsafe { t.assume_init() };
         assert_eq!((unsafe { t.as_bytes() }, t.units()), ("éll".as_bytes(), 3));
         unsafe { velt_rt_str_drop(&mut t) };
@@ -94,13 +94,13 @@ fn static_inputs_give_borrowed_results() {
     let s = lit("  hello world  ");
     let mut t = MaybeUninit::<VeltStr>::uninit();
     // The piece std's `trim` cuts (std/lang/string/trim.velt): bytes 2..13.
-    unsafe { velt_rt_str_byte_slice(&s, 2, 13, UNCOUNTED, t.as_mut_ptr()) };
+    unsafe { byte_slice(&s, 2, 13, UNCOUNTED, t.as_mut_ptr()) };
     let t = unsafe { t.assume_init() };
     let at = |x: &VeltStr| unsafe { x.as_bytes() }.as_ptr();
     assert!(t.is_static() && at(&t) == unsafe { at(&s).add(2) });
     let h = heap("  hello  ");
     let mut t = MaybeUninit::<VeltStr>::uninit();
-    unsafe { velt_rt_str_byte_slice(&*h, 2, 7, UNCOUNTED, t.as_mut_ptr()) };
+    unsafe { byte_slice(&*h, 2, 7, UNCOUNTED, t.as_mut_ptr()) };
     let mut t = unsafe { t.assume_init() };
     assert!(!t.is_static() && at(&t) != unsafe { at(&h).add(2) });
     drop(h);
