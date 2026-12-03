@@ -13,34 +13,31 @@ use crate::lexer::Tok;
 impl<'a> Parser<'a> {
     /// The number of tokens naming the global `Symbol` starting `n` tokens after the cursor:
     /// `Symbol` (1) or `globalThis.Symbol` (3), which names it past a local `Symbol` too; or 0.
-    /// `globalThis` names the global object only in a file where no declaration binds the name
-    /// ([`Self::global_this_free`]); elsewhere the key is the expression it reads.
+    /// `globalThis` names the global object only in a module that declares no value of that
+    /// name: one that does is parsed again with [`Self::global_this_keys`] off
+    /// ([`Self::global_this_declared`]), where the key is the expression it reads.
     pub(super) fn symbol_word_len(&mut self, n: usize) -> usize {
         if self.nth_word(n, "Symbol") {
             1
-        } else if self.nth_word(n, "globalThis")
+        } else if self.global_this_keys
+            && self.nth_word(n, "globalThis")
             && self.nth(n + 1) == Tok::Dot
             && self.nth_word(n + 2, "Symbol")
-            && self.global_this_free()
         {
+            self.spelled_global_this = true;
             3
         } else {
             0
         }
     }
 
-    /// Is every `globalThis` of the source's code followed by `.`, so no declaration binds the
-    /// name (a parameter `globalThis: T`, `const globalThis = …`, a destructured
-    /// `{ globalThis }`) and each one reads a member of the global object? The parser doesn't
-    /// know scopes: a file that mentions the name any other way keeps the expression
-    /// `globalThis.Symbol.<name>` as a computed key, as before (#4384).
-    fn global_this_free(&mut self) -> bool {
-        if let Some(free) = self.global_this_free {
-            return free;
-        }
-        let free = super::global_this_scan::global_this_free(self.src);
-        self.global_this_free = Some(free);
-        free
+    /// Did this parse read a key `[globalThis.Symbol.<name>]` as the well-known symbol in
+    /// `module`, which declares a value named `globalThis` (a parameter, a local, a destructured
+    /// `{ globalThis }`, an import)? Then the module is parsed again with the keys off, so each
+    /// one reads the expression, as it does where the name is bound (#4384). The parser doesn't
+    /// know scopes, so this asks [`crate::scope`], which resolves names as JavaScript does.
+    pub(crate) fn global_this_declared(&self, module: &Module) -> bool {
+        self.spelled_global_this && crate::scope::declares(module, "globalThis")
     }
 
     /// The number of tokens of `[Symbol.<name>]` (or `[globalThis.Symbol.<name>]`) starting `n`
