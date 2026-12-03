@@ -19,7 +19,7 @@ use super::written_order::Part;
 use crate::body::places::{is_place, set_place_mode};
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{
-    self, AdtKind, DefId, ExprKind as H, Intrinsic, StmtKind as S, TyId, TyKind, UseMode,
+    self, DefId, ExprKind as H, Intrinsic, StmtKind as S, TyId, TyKind, UseMode,
 };
 
 pub(super) fn has_spread(props: &[ast::ObjectProp]) -> bool {
@@ -471,62 +471,6 @@ impl FnCx<'_, '_> {
         self.apply_posts(lit, posts, span, lets)
     }
 
-    /// The struct or object type field `h` reads (a spread's read of its source), as
-    /// `(type, field index)`.
-    fn source_field(&self, h: &hir::Expr) -> Option<(DefId, u32)> {
-        let h = match &h.kind {
-            // A borrowed field is shared (`field_read`).
-            H::Call {
-                callee: hir::Callee::Intrinsic(Intrinsic::Share),
-                args,
-            } if args.len() == 1 => &args[0],
-            _ => h,
-        };
-        let H::Field { base, index, .. } = &h.kind else {
-            return None;
-        };
-        let TyKind::Adt(d, _) = self.cx.ty.kind(base.ty) else {
-            return None;
-        };
-        let a = self.cx.adt(*d)?;
-        (a.kind != AdtKind::Class).then_some((*d, *index))
-    }
-
-    /// The order the keys of `{ ...a, ... }` (of type `ty`, keys `names` in the order written)
-    /// come in: those a spread added first follow the order of their source's keys, which
-    /// lowering knows (`hir::Program::key_orders`, #1593): `[u32::MAX - 1, source, (index in
-    /// `ty`, index in the source)...]` per source.
-    fn note_spread_order(&mut self, ty: TyId, names: &[String], first: &[(String, (DefId, u32))]) {
-        let TyKind::Adt(r, _) = self.cx.ty.kind(ty) else {
-            return;
-        };
-        let r = *r;
-        let Some(fields) = self.cx.adt(r).map(|a| a.fields.clone()) else {
-            return;
-        };
-        if fields.len() < 2 || first.is_empty() {
-            return;
-        }
-        let mut by_source: Vec<(DefId, Vec<u32>)> = vec![];
-        for name in names {
-            let Some((_, (d, j))) = first.iter().find(|(n, _)| n == name) else {
-                continue;
-            };
-            let Some(k) = fields.iter().position(|f| f.name == *name) else {
-                continue;
-            };
-            match by_source.iter_mut().find(|(s, _)| s == d) {
-                Some((_, pairs)) => pairs.extend([k as u32, *j]),
-                None => by_source.push((*d, vec![k as u32, *j])),
-            }
-        }
-        for (d, pairs) in by_source {
-            let mut order = vec![u32::MAX - 1, d.0];
-            order.extend(pairs);
-            self.cx.key_orders.push((r, order));
-        }
-    }
-
     fn spread_struct(
         &mut self,
         d: DefId,
@@ -609,105 +553,6 @@ impl FnCx<'_, '_> {
         }
         let lit = self.finish_struct(d, slots, values, exp, span);
         self.apply_posts(lit, posts, span, lets)
-    }
-
-    /// `lit`, with the fields in `posts` set afterwards from their sources in order: an explicit
-    /// property or a field every source has always, an optional source field only when it is
-    /// present (a presence flag, or not `null`). The literal goes to a temporary in `lets`.
-    fn apply_posts(
-        &mut self,
-        lit: hir::Expr,
-        posts: Vec<(u32, Value)>,
-        span: Span,
-        lets: &mut Vec<hir::Stmt>,
-    ) -> hir::Expr {
-        if posts.is_empty() {
-            return lit;
-        }
-        let ty = lit.ty;
-        let field_tys: Vec<TyId> = match self.cx.ty.kind(ty).clone() {
-            TyKind::Adt(d, args) => {
-                let tys: Vec<TyId> = self
-                    .cx
-                    .adt(d)
-                    .map(|a| a.fields.iter().map(|f| f.ty).collect())
-                    .unwrap_or_default();
-                tys.into_iter().map(|t| self.cx.subst(t, &args)).collect()
-            }
-            _ => return lit,
-        };
-        let l = self.new_local("<spread>", ty, true, span, LocalKind::Temp);
-        lets.push(hir::Stmt {
-            kind: S::Let {
-                local: l,
-                init: Some(lit),
-            },
-            span,
-        });
-        for (i, v) in posts {
-            let fty = field_tys[i as usize];
-            for part in chain(v) {
-                let stmt = self.post_assign(l, ty, i, fty, part, span);
-                lets.push(stmt);
-            }
-        }
-        self.mk(H::Local(l, UseMode::Move), ty, span)
-    }
-
-    /// `tmp.f = value` for one part of a field's spread chain, guarded when the part may be
-    /// absent.
-    fn post_assign(
-        &mut self,
-        l: hir::LocalId,
-        ty: TyId,
-        index: u32,
-        fty: TyId,
-        part: Value,
-        span: Span,
-    ) -> hir::Stmt {
-        let (value, guard) = match part {
-            Value::Prop(k, value) => (self.prop_value(&k, value, Some(fty)), None),
-            Value::Held(.., h) => (self.coerce(h, fty), None),
-            Value::Read(h, src) | Value::Over(h, src, _) => {
-                let guard = self.source_guard(&src, span);
-                (self.coerce(h, fty), guard)
-            }
-        };
-        let base = self.mk(H::Local(l, UseMode::Borrow), ty, span);
-        let place = H::Field {
-            base: Box::new(base),
-            index,
-            mode: UseMode::Borrow,
-        };
-        let place = self.mk(place, fty, span);
-        let unit = self.cx.ty.unit;
-        let assign = H::Assign {
-            place: Box::new(place),
-            value: Box::new(value),
-        };
-        let assign = self.mk(assign, unit, span);
-        let Some(cond) = guard else {
-            return hir::Stmt {
-                kind: S::Expr(assign),
-                span,
-            };
-        };
-        let then = hir::Block {
-            stmts: vec![hir::Stmt {
-                kind: S::Expr(assign),
-                span,
-            }],
-            value: None,
-            span,
-        };
-        hir::Stmt {
-            kind: S::If {
-                cond,
-                then,
-                els: None,
-            },
-            span,
-        }
     }
 
     /// When a spread field is there, if that depends on the value: its source is present, and so
@@ -845,7 +690,7 @@ impl FnCx<'_, '_> {
 
 /// The parts of a field's spread value, earliest first (an `Over` unfolds into what it is
 /// over, then itself).
-fn chain(v: Value) -> Vec<Value> {
+pub(super) fn chain(v: Value) -> Vec<Value> {
     match v {
         Value::Over(h, src, prev) => {
             let mut out = chain(*prev);

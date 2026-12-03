@@ -9,12 +9,13 @@
 //! - its literals disagree (one writes `a, b`, another `b, a`): the order depends on the object;
 //! - a literal spreads into it: the keys a spread adds come in its source's order;
 //! - code assigns one of its optional fields (`b.p = 2`, a `delete`): an absent key that becomes
-//!   present goes last, so the order depends on what ran.
+//!   present goes last, so the order depends on what ran (sema notes each such assignment the
+//!   program writes as a `[u32::MAX]` entry, as it does a spread into the type).
 //!
 //! Those are left for a per-object order (#1593's second part).
 
-use rustc_hash::{FxHashMap, FxHashSet};
-use velt_sema::hir::{self, DefId, TyKind};
+use rustc_hash::FxHashMap;
+use velt_sema::hir::{self, DefId};
 
 /// The types whose keys are listed in an order other than their declaration's: the field
 /// indices in that order.
@@ -44,20 +45,14 @@ pub(super) fn key_orders(hir: &hir::Program) -> KeyOrders {
     if sites.is_empty() && spreads.is_empty() {
         return KeyOrders::default();
     }
-    let wanted: FxHashSet<DefId> = (sites.keys().copied())
-        .chain(spreads.iter().map(|(r, _)| *r))
-        .collect();
-    let assigned = optional_writes(hir, &wanted);
     let fields = |d: DefId| match hir.def(d) {
         hir::Def::Adt(a) => a.fields.len(),
         _ => 0,
     };
     let mut orders = FxHashMap::default();
     for (d, written) in &sites {
-        if !assigned.contains(d) {
-            if let Some(order) = merged(fields(*d), written) {
-                orders.insert(*d, order);
-            }
+        if let Some(order) = merged(fields(*d), written) {
+            orders.insert(*d, order);
         }
     }
     // A spread's result lists the keys it took from a source in the source's order.
@@ -68,9 +63,6 @@ pub(super) fn key_orders(hir: &hir::Program) -> KeyOrders {
         }
     }
     for (r, orders_of_r) in derived {
-        if assigned.contains(&r) {
-            continue;
-        }
         let mut written: Vec<&[u32]> = orders_of_r.iter().map(Vec::as_slice).collect();
         written.extend(sites.get(&r).into_iter().flatten().copied());
         match merged(fields(r), &written) {
@@ -103,45 +95,6 @@ fn spread_order(n: usize, spread: &[u32], orders: &FxHashMap<DefId, Vec<u32>>) -
         order[slot as usize] = k;
     }
     Some(order)
-}
-
-/// The types among `wanted` whose optional fields some code assigns.
-fn optional_writes(
-    hir: &hir::Program,
-    wanted: &FxHashSet<DefId>,
-) -> FxHashSet<DefId> {
-    let mut out = FxHashSet::default();
-    super::module_state::walk_writes(hir, &mut |_, e| {
-        let (hir::ExprKind::Assign { place, .. } | hir::ExprKind::CompoundAssign { place, .. }) =
-            &e.kind
-        else {
-            return;
-        };
-        let mut p = place.as_ref();
-        // A narrowed or cast place assigns the field under it.
-        while let hir::ExprKind::UnwrapSome(x, _)
-        | hir::ExprKind::UnwrapVariant { expr: x, .. }
-        | hir::ExprKind::Downcast(x) = &p.kind
-        {
-            p = x;
-        }
-        let hir::ExprKind::Field { base, index, .. } = &p.kind else {
-            return;
-        };
-        let TyKind::Adt(d, _) = hir.types.kind(base.ty) else {
-            return;
-        };
-        if !wanted.contains(d) {
-            return;
-        }
-        let hir::Def::Adt(a) = hir.def(*d) else {
-            return;
-        };
-        if (a.fields.get(*index as usize)).is_some_and(|f| f.optional || f.presence) {
-            out.insert(*d);
-        }
-    });
-    out
 }
 
 /// The order of `n` fields that every one of `written` (field indices in a literal's order)
