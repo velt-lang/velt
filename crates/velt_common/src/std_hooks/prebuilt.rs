@@ -53,6 +53,12 @@
 //! reaching one keeps no copy: it imports the program's word under [`static_symbol`], and its
 //! manifest lists each (`static` lines), which a program linking it defines where its own code
 //! reaches none (veltc `std_cache/prebuilt.rs`).
+//!
+//! **Calls out.** State that belongs to the program, such as the buffers of stdout and stderr,
+//! stays in the program: an object reaches it only through the hooks of [`calls_out`], which its
+//! world declares instead of compiling (`veltc` `prebuilt_object.rs`), so the object holds a
+//! call of the hook's symbol and the program that links it defines that function, exported. An
+//! object may call nothing else outside itself but the runtime.
 
 use super::{Hook, BLOCKS_MODULE_ENTRY, HOOKS};
 use crate::hook_sig::{Mode, Sig, T};
@@ -113,9 +119,9 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/weak",
             "std/lang/hooks/weak_graph",
             "std/lang/hooks/weak_maps",
-            "std/lang/hooks/weak_mem",
-            "std/lang/hooks/weak_os_posix",
-            "std/lang/hooks/weak_os_win32",
+            // Not weak_mem.velt nor its C calls (`#weak-os`): they keep no state (the lock they
+            // take is at an address the core passes), and function properties (fn_props_*.velt)
+            // read words with them too.
             "std/lang/hooks/weak_records",
             "std/lang/hooks/weak_refs",
             "std/lang/hooks/weak_trial",
@@ -285,12 +291,15 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     // valid under `STR_EPOCH` alone (rt_abi.md "Breadcrumbs").
     ("lang_string_positions", &["std/lang/string/positions"]),
     // The executor on WebAssembly prints, translates string positions and reads the clock as the
-    // program does: the console's per-thread marks, the translation cache, WASI's clock buffer.
+    // program does: the console's per-thread marks, the translation cache, WASI's clock buffer;
+    // and the thread's record of `RwLock` readers, which the executor reads too (a pool thread
+    // gives it back at its end, sched_blocking.velt).
     (
         EXECUTOR,
         &[
             "std/lang/hooks/clock_wasi",
             "std/lang/hooks/process",
+            "std/lang/hooks/rw_self",
             "std/lang/string/positions",
         ],
     ),
@@ -332,6 +341,19 @@ pub fn thread_shared(module_entry: &str) -> &'static [&'static str] {
     (THREAD_SHARED.iter())
         .find(|(m, _)| *m == module_entry)
         .map_or(&[], |(_, list)| list)
+}
+
+/// The hooks an object may call in the program that links it (module docs, "Calls out"): the
+/// writer of stdout and stderr (#2196), whose buffers are the program's state, which the number
+/// writers, the allocator's and the panics' reports reach. Each is a lowered hook no construct
+/// lists, of a module every program loads, so every program defines it.
+const CALLS_OUT: &[&str] = &["write_str", "write_byte", "flush_for_exit"];
+
+/// The hooks of [`CALLS_OUT`]: in an object's world each is a declaration, called under the
+/// hook's own symbol (`velt_vir` `mangle` of [`Hook::qualified`]), which every program that links
+/// an object defines and exports.
+pub fn calls_out() -> impl Iterator<Item = &'static Hook> {
+    HOOKS.iter().filter(|h| CALLS_OUT.contains(&h.name))
 }
 
 /// The private modules of prebuilt module `module_entry` (module docs, "State"): none for a module
@@ -590,6 +612,28 @@ mod tests {
             );
         }
         assert_eq!(of_symbol("velt_hook_f64_to_string"), None);
+    }
+
+    /// Each hook an object may call out to crosses as a prebuilt hook's entry does, is no
+    /// prebuilt hook itself, and is live in every program that loads its module: lowered, listed
+    /// by no construct (`velt_sema` `live_roots.rs` `seed_hooks`).
+    #[test]
+    fn calls_out_are_always_live_hooks_that_cross() {
+        assert_eq!(calls_out().count(), CALLS_OUT.len(), "{CALLS_OUT:?}");
+        for h in calls_out() {
+            assert!(scalar(&h.sig), "{}", h.name);
+            assert!(
+                !h.prebuilt && h.lowered && h.constructs.is_empty(),
+                "{}",
+                h.name
+            );
+            assert!(
+                !super::super::ON_DEMAND_MODULES.contains(&h.module().as_str()),
+                "{}: {} is loaded on demand",
+                h.name,
+                h.module()
+            );
+        }
     }
 
     /// On WebAssembly one object serves the executor's modules and module_blocks.velt; natively

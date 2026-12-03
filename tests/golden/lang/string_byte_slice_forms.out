@@ -1,0 +1,12 @@
+ascii 104 99 20 5 bcdef
+ascii 91 30 18 2
+wide 84 79 16 5 日本語😀
+wide 71 30 14 2
+static 59 54 11 5  stat
+static 46 30 9 2
+lone 98 93 19 5 lone 
+lone 85 30 17 2
+55357 55357
+60 88 piece 36
+307
+37 tenone padded text with é

@@ -312,12 +312,10 @@ impl Finder {
         if restated {
             let _ = write_atomically(&self.manifest_path(&key), &manifest.render());
         }
-        let object_key = object_key(&key, &manifest.files);
-        if object_key.hex() != manifest.object {
-            return None;
-        }
-        let tls = shares_thread_locals(&self.target);
-        if !manifest.tls.is_empty() && !tls {
+        // The fill recorded the object's key (`object_key`), of this lookup key and the hashes
+        // and paths of the files just found unchanged: not hashed again in every build.
+        let object_key = key_of_hex(&manifest.object)?;
+        if !manifest.tls.is_empty() && !shares_thread_locals(&self.target) {
             return None;
         }
         let cached = cache.path_of(KIND, &object_key)?;
@@ -499,6 +497,24 @@ fn object_key(lookup: &Key, files: &[String]) -> Key {
     h.finish()
 }
 
+/// The key whose lowercase hex is `text` (`Key::hex`); `None` for anything else.
+fn key_of_hex(text: &str) -> Option<Key> {
+    let digits = text.as_bytes();
+    if digits.len() != 64 {
+        return None;
+    }
+    let nibble = |c: u8| match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        _ => None,
+    };
+    let mut key = [0u8; 32];
+    for (i, b) in key.iter_mut().enumerate() {
+        *b = (nibble(digits[2 * i])? << 4) | nibble(digits[2 * i + 1])?;
+    }
+    Some(Key(key))
+}
+
 /// Is the file of stamp `file` entry `entry` as it records: `Some(None)` with the same size and
 /// time, `Some(Some(entry))` (its entry now) with only the same hash, `None` when it changed.
 fn unchanged(entry: &str) -> Option<Option<String>> {
@@ -647,55 +663,6 @@ pub(crate) fn linked_objects(
     Ok(linked)
 }
 
-/// Define in `program` the process statics `statics` (the ones the objects it links import) that
-/// its own code doesn't reach, as a program with a `Mutex` that reads no clock: each an
-/// `Atomic<u64>` that starts at 0, as std declares them (std/lang/hooks/process_statics.velt).
-fn define_statics(program: &mut vir::Program, statics: &[String]) {
-    for symbol in statics {
-        if (program.statics.iter()).any(|s| s.symbol.as_ref() == Some(symbol)) {
-            continue;
-        }
-        let Some(i) = prebuilt::of_static_symbol(symbol) else {
-            continue;
-        };
-        // Named as lowering names it (`velt_vir` `static_atomic.rs`).
-        let name = format!("{}:{:?}", HOOKS[i].qualified(), vir::Ty::U64);
-        program.statics.push(vir::StaticData {
-            bytes: vec![0; 8],
-            align: 8,
-            mutable: Some(velt_vir::tls::stable_id(&name)),
-            symbol: Some(symbol.clone()),
-            linkage: vir::Linkage::Export,
-            ..Default::default()
-        });
-    }
-}
-
-/// Add the externs `tls` (the thread-local values of the objects `program` links) to `program`
-/// where it lacks them: the unit defining `velt_main` defines the storage of each (velt_codegen_llvm
-/// `function/tls.rs`, velt_codegen_cl `tls.rs`).
-fn define_tls(program: &mut vir::Program, tls: &[String]) {
-    for symbol in tls {
-        let Some(call) = velt_vir::tls::TlsCall::of_symbol(symbol) else {
-            continue;
-        };
-        if program.externs.iter().any(|e| &e.symbol == symbol) {
-            continue;
-        }
-        let (params, ret) = call.signature();
-        program.externs.push(vir::ExternFn {
-            symbol: symbol.clone(),
-            params,
-            ret,
-            noreturn: false,
-            host: None,
-            c_decl: None,
-            variadic: false,
-            c_abi: None,
-        });
-    }
-}
-
 /// After a check with `finder`: fill what it missed (`VELT_STD_OBJECT_FILL`), and what it found,
 /// whose std files go to the build stamp's inputs `stamp`.
 pub(in crate::driver) fn found(
@@ -708,6 +675,25 @@ pub(in crate::driver) fn found(
         stamp.extend(f.files.iter().cloned());
     }
     found
+}
+
+/// After lowering a program that may link prebuilt objects (`sess.prebuilt`, what the check
+/// found): the hooks objects call out to (`prebuilt::calls_out`) exported under their own
+/// symbols, with no facts about their pointers from the program's calls, before the optimizer,
+/// which then keeps each whole (it may still inline it into the program's own callers).
+pub(in crate::driver) fn export_calls_out(sess: &Session, program: &mut vir::Program) {
+    if sess.prebuilt.is_empty() {
+        return;
+    }
+    for h in prebuilt::calls_out() {
+        let symbol = velt_vir::mangle::mangle(&h.qualified());
+        let defined =
+            (program.funcs.iter_mut()).find(|f| f.symbol == symbol && !f.blocks.is_empty());
+        if let Some(f) = defined {
+            f.linkage = vir::Linkage::Export;
+            super::prebuilt_object::unknown_callers(f);
+        }
+    }
 }
 
 /// After `program` (for `target`) is optimized: the objects of the prebuilt modules it calls
@@ -728,6 +714,16 @@ pub(in crate::driver) fn link(
     let objects = linked.objects;
     if objects.is_empty() {
         return Ok(());
+    }
+    if let Some(missing) = (prebuilt::calls_out())
+        .map(|h| velt_vir::mangle::mangle(&h.qualified()))
+        .find(|s| {
+            !(program.funcs.iter()).any(|f| &f.symbol == s && f.linkage != vir::Linkage::Internal)
+        })
+    {
+        return Err(BuildError::Ice(format!(
+            "ICE: the prebuilt objects call `{missing}`, which the program does not export"
+        )));
     }
     define_statics(program, &linked.statics);
     define_tls(program, &linked.tls);
@@ -785,6 +781,10 @@ pub(crate) fn warm(opts: &BuildOptions) -> Vec<(String, Result<bool, String>)> {
 }
 
 pub(crate) use jit::{library_files, link_library};
+
+#[path = "prebuilt_defines.rs"]
+mod defines;
+use defines::{define_statics, define_tls};
 
 #[path = "prebuilt_jit.rs"]
 mod jit;
