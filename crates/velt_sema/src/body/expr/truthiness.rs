@@ -414,6 +414,12 @@ impl FnCx<'_, '_> {
             return self.logic_op(is_and, l, r, span);
         }
         let l = renullable_object(self, l);
+        if !is_and && self.cx.ty.opt_payload(l.ty) == Some(self.cx.ty.never) {
+            // `r || x` with `r` always `null` / `undefined` (a variable holding a `void`
+            // result): `x`, after `r`. (`r && x` is `r`'s nothing, below.)
+            let r = self.scoped(&facts, |s| s.expr(rhs, exp, Want::Move));
+            return self.after_effects(l, r);
+        }
         let test = self.test_of(l.ty);
         if let Test::Option(p) = test {
             if self.test_of(p) == Test::Object {

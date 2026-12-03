@@ -3,7 +3,8 @@
 // result of an array method that changes the array in place stays an error with the fix, also
 // when a `let` is assigned later (`sort` returns the array in TypeScript, nothing in Velt). A
 // variable holding a `void` result is always `undefined`: reading a property, `?.` and
-// destructuring are errors that say so, without `?.` or `null` advice.
+// destructuring are errors that say so, without `?.` or `null` advice, and so is a method call
+// through `?.` (`rr?.toString()`), which used to crash.
 function log(s: string): void {
   console.log(s);
 }
@@ -24,3 +25,9 @@ const sortedG = ys.sort();
 function useG() {
   return sortedG;
 }
+console.log(rr.toString());
+console.log(rr?.toString());
+console.log(rr?.toFixed(2));
+const holder = { a: rr };
+console.log(holder.a?.toString());
+console.log(rr?.length.toFixed(1));

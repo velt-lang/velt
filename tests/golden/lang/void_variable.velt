@@ -103,10 +103,39 @@ async function third() {
   w();
 }
 
+// A name bound to a value that is always `undefined` or `null` (a loop variable, a tuple
+// element, a parameter) reads nothing from it: no error, as in TypeScript. `r || x` is `x`,
+// after `r`. A `void` result written in an object or array literal is `undefined`.
+function first([a]: [undefined]) {
+  return a;
+}
+
+async function fourth() {
+  const us: undefined[] = [undefined];
+  for (const u of us) console.log(u);
+  const ns: null[] = [null];
+  for (const n of ns) console.log(n);
+  const m = new Map<string, undefined>();
+  m.set("k", undefined);
+  for (const [k, mv] of m) console.log(k, mv);
+  console.log(first([undefined]));
+  const r = log("r4");
+  for (const x of [r, r]) console.log(x);
+  for (const [i, x] of [r].entries()) console.log(i, x);
+  console.log(r || 5);
+  const t = r || "o";
+  console.log(t, r && "a", r ?? "d");
+  const o = { k: log("k"), w: await note("w") };
+  console.log(o.k === undefined, o.k == null, o.w === undefined);
+  const a = [log("a0"), await note("a1")];
+  console.log(a[0] === undefined, a[1] === undefined, a.length);
+}
+
 async function all() {
   await main();
   await more();
   await third();
+  await fourth();
 }
 
 all();

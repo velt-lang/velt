@@ -22,8 +22,10 @@ pub(crate) enum BindCtx {
 
 impl FnCx<'_, '_> {
     pub fn pattern(&mut self, p: &ast::Pattern, ty: TyId, ctx: BindCtx) -> hir::Pat {
-        if let Some(h) = self.nothing_pattern(p, ty, ctx) {
-            return h;
+        if matches_payload(p) {
+            if let Some(h) = self.nothing_pattern(p, ty, ctx) {
+                return h;
+            }
         }
         if let Some(inner) = self.cx.ty.opt_payload(ty).filter(|_| matches_payload(p)) {
             // A `T | null` value may be `null`, which JS can't destructure (a TypeError), so

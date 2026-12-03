@@ -86,6 +86,12 @@ impl FnCx<'_, '_> {
             Some(v) => self.expr(v, exp, Want::Move),
             None => self.ident_expr(name, exp, Want::Move),
         };
+        // `{ k: log("k") }` with no type expected: a value giving nothing is `undefined`, as
+        // for a variable (`void_local.rs`), so `t.k === undefined`.
+        let h = match exp.is_none() && h.ty == self.cx.ty.unit {
+            true => self.void_as_undefined(h),
+            false => h,
+        };
         // A function not written here, stored as the property (`literal_this.rs`).
         self.stored_value(name, value, &h);
         // A promise that rejects, stored into a field or record value whose `Promise<T>` is

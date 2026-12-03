@@ -75,14 +75,15 @@ impl FnCx<'_, '_> {
             Some(p) => format!("cannot read `{p}`: the value is always `{what}`"),
             None => format!("`?.` on a value that is always `{what}` reads nothing"),
         };
-        let note = "a variable holding the result of a call that gives nothing is `undefined`";
         self.cx
-            .error(Diagnostic::error(msg, obj.span).with_note(note));
+            .error(with_void_note(Diagnostic::error(msg, obj.span), what));
         true
     }
 
-    /// `const [y] = r` / `const { z } = r` with `r` always `null` or `undefined`: reported, its
-    /// bindings declared without a type so nothing else is reported for them.
+    /// `const [y] = r` / `const { z } = r` (an array or object pattern, `p`) with `r` always
+    /// `null` or `undefined`: reported, its bindings declared without a type so nothing else is
+    /// reported for them. A name bound to such a value (`for (const x of xs)` with `xs:
+    /// undefined[]`) reads nothing from it and is not one.
     pub(crate) fn nothing_pattern(
         &mut self,
         p: &ast::Pattern,
@@ -93,14 +94,9 @@ impl FnCx<'_, '_> {
             return None;
         }
         let what = self.cx.ty.nothing_of(ty).map_or("null", |n| n.word());
-        let note = "a variable holding the result of a call that gives nothing is `undefined`";
-        self.cx.error(
-            Diagnostic::error(
-                format!("cannot destructure a value that is always `{what}`"),
-                p.span,
-            )
-            .with_note(note),
-        );
+        let msg = format!("cannot destructure a value that is always `{what}`");
+        self.cx
+            .error(with_void_note(Diagnostic::error(msg, p.span), what));
         let error = self.cx.ty.error;
         Some(self.pattern(p, error, ctx))
     }
@@ -125,5 +121,14 @@ impl FnCx<'_, '_> {
             span,
         };
         self.mk(hir::ExprKind::Block(block), ty, span)
+    }
+}
+
+/// `d` (a read of a value that is always `what`), with where such an `undefined` often comes
+/// from: the result of a call that gives nothing.
+fn with_void_note(d: Diagnostic, what: &str) -> Diagnostic {
+    match what {
+        "undefined" => d.with_note("the result of a call that gives nothing is `undefined`"),
+        _ => d,
     }
 }

@@ -1,12 +1,18 @@
-void_variable_kept.velt:11:7: error: variable `a` cannot have type `void`
-void_variable_kept.velt:12:7: error: cannot destructure a value of type `void` with `[...]`
-void_variable_kept.velt:14:7: error: variable `sorted` cannot have type `void`
+void_variable_kept.velt:12:7: error: variable `a` cannot have type `void`
+void_variable_kept.velt:13:7: error: cannot destructure a value of type `void` with `[...]`
+void_variable_kept.velt:15:7: error: variable `sorted` cannot have type `void`
 `sort` changes the array in place and returns nothing in Velt
-void_variable_kept.velt:16:5: error: variable `s` cannot have type `void`
+void_variable_kept.velt:17:5: error: variable `s` cannot have type `void`
 `reverse` changes the array in place and returns nothing in Velt
-void_variable_kept.velt:18:13: error: cannot read `length`: the value is always `undefined`
-void_variable_kept.velt:19:13: error: `?.` on a value that is always `undefined` reads nothing
-void_variable_kept.velt:20:7: error: cannot destructure a value that is always `undefined`
+void_variable_kept.velt:19:13: error: cannot read `length`: the value is always `undefined`
+void_variable_kept.velt:20:13: error: `?.` on a value that is always `undefined` reads nothing
 void_variable_kept.velt:21:7: error: cannot destructure a value that is always `undefined`
-a variable holding the result of a call that gives nothing is `undefined`
-void_variable_kept.velt:23:17: error: variable `sortedG` cannot have type `void`
+void_variable_kept.velt:22:7: error: cannot destructure a value that is always `undefined`
+the result of a call that gives nothing is `undefined`
+void_variable_kept.velt:24:17: error: variable `sortedG` cannot have type `void`
+void_variable_kept.velt:28:16: error: no method named `toString` found for type `undefined`
+= note: the value is always `undefined`
+void_variable_kept.velt:29:13: error: `?.` on a value that is always `undefined` reads nothing
+void_variable_kept.velt:30:13: error: `?.` on a value that is always `undefined` reads nothing
+void_variable_kept.velt:32:13: error: `?.` on a value that is always `undefined` reads nothing
+void_variable_kept.velt:33:13: error: `?.` on a value that is always `undefined` reads nothing
