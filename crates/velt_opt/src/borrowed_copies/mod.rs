@@ -56,7 +56,7 @@ use velt_vir::vir::{
 
 use crate::locals::Usage;
 use crate::srclocs::push_stmt;
-use crate::visit::{stmt_operands, term_operands};
+use crate::visit::{stmt_operands, successors, term_operands};
 
 /// `velt_rt_str_clone(src, out)`: a new reference to the string at `src` in `*out`.
 const STR_CLONE: &str = "velt_rt_str_clone";
@@ -64,16 +64,26 @@ const STR_CLONE: &str = "velt_rt_str_clone";
 const STR_DROP: &str = "velt_rt_str_drop";
 /// `velt_rt_alloc(size, align)`: fresh memory, nothing else written.
 const ALLOC: &str = "velt_rt_alloc";
-/// `velt_rt_str_byte_slice(s, start, end, units, out)`: bytes of the string at `s` in `*out`,
-/// the cut of an ASCII string's `slice` (std's `sliceOf`, inline) and of std's others (`views.rs`).
-const STR_BYTE_SLICE: &str = "velt_rt_str_byte_slice";
+/// std's `byteSlice(s, start, end, units, out)` (std/lang/string/byte_slice.velt, `@noInline`):
+/// bytes of the string at `s` in `*out`, the cut of an ASCII string's `slice` (std's `sliceOf`,
+/// inline) and of std's others (`views.rs`). It allocates or shares, and frees nothing.
+pub(crate) const BYTE_SLICE: &str = "std/lang/string/byte_slice::byteSlice";
+
+/// Is `symbol` std's `byteSlice` ([`BYTE_SLICE`]) or an instance of it?
+pub(crate) fn byte_slices(symbol: &str) -> bool {
+    let name = velt_vir::mangle::mangle(BYTE_SLICE);
+    symbol
+        .strip_prefix(name.as_str())
+        .is_some_and(|tail| tail.is_empty() || tail.starts_with("_L"))
+}
 
 /// The runtime functions this pass knows, by id in one program.
 pub(crate) struct Runtime {
     clone: Option<ExternId>,
     drop: Option<ExternId>,
     alloc: Option<ExternId>,
-    byte_slice: Option<ExternId>,
+    /// std's `byteSlice` and its instances ([`byte_slices`]).
+    byte_slice_fns: FxHashSet<FuncId>,
     /// `slice` of a string that is not ASCII, `sliceWide(s, start, end, out)`: the `string_slice`
     /// hook (std/lang/string/positions.velt, #2816), its instances or the entry point of its
     /// object (`views.rs`).
@@ -156,7 +166,10 @@ impl Runtime {
             clone: ext(STR_CLONE),
             drop: ext(STR_DROP),
             alloc: ext(ALLOC),
-            byte_slice: ext(STR_BYTE_SLICE),
+            byte_slice_fns: (program.funcs.iter().enumerate())
+                .filter(|(_, f)| byte_slices(&f.symbol))
+                .map(|(i, _)| FuncId(i as u32))
+                .collect(),
             slice_fns,
             slice_entry: ext(&slice_entry()),
             read_only_fns,
@@ -173,8 +186,8 @@ impl Runtime {
     /// the string and its positions (numbers).
     fn slice_out(&self, callee: &Callee, args: &[Operand]) -> Option<usize> {
         let is = match callee {
-            Callee::Extern(e) if Some(*e) == self.byte_slice => args.len() == 5,
             Callee::Extern(e) => Some(*e) == self.slice_entry && args.len() == 4,
+            Callee::Func(f) if self.byte_slice_fns.contains(f) => args.len() == 5,
             Callee::Func(f) => self.slice_fns.contains(f) && args.len() == 4,
             Callee::Ptr { .. } => false,
         };
@@ -183,7 +196,7 @@ impl Runtime {
 
     /// Does the program have a slice to call?
     fn has_slices(&self) -> bool {
-        self.byte_slice.is_some() || self.slice_entry.is_some() || !self.slice_fns.is_empty()
+        !self.byte_slice_fns.is_empty() || self.slice_entry.is_some() || !self.slice_fns.is_empty()
     }
 
     fn reads_only(&self, callee: &Callee) -> bool {
@@ -203,9 +216,10 @@ impl Runtime {
     pub(crate) fn keeps_no_argument(&self, callee: &Callee, returns: bool) -> bool {
         match callee {
             Callee::Extern(e) => {
-                let known = [self.drop, self.clone, self.byte_slice];
+                let known = [self.drop, self.clone];
                 self.read_only.contains(e) || known.contains(&Some(*e))
             }
+            Callee::Func(f) if self.byte_slice_fns.contains(f) => true,
             Callee::Func(f) => {
                 self.read_only_fns.contains(f) && (!returns || self.returns_no_address(callee))
             }
@@ -352,6 +366,8 @@ struct Family {
     addr_of: FxHashMap<Local, Local>,
     /// The locals holding the source pointers of the family's clones.
     sources: Vec<Local>,
+    /// The blocks whose call drops a member (both modes).
+    drops: Vec<usize>,
     edits: Vec<Edit>,
     /// Something the pass cannot account for.
     bail: bool,
@@ -439,6 +455,7 @@ impl Cx<'_> {
             f.bail = false;
             f.edits.clear();
             f.sources.clear();
+            f.drops.clear();
             for (bi, block) in self.func.blocks.iter().enumerate() {
                 for s in &block.stmts {
                     self.stmt(&mut f, s);
@@ -452,7 +469,55 @@ impl Cx<'_> {
         if !f.bail {
             self.check_member_defs(&mut f);
         }
+        if !f.bail {
+            f.bail = !self.clones_released(&f);
+        }
         f
+    }
+
+    /// Whether every clone's reference ends in a drop of the family: no path from a clone reaches
+    /// a return, or a clone again, without passing a member's drop. A reference that ends any
+    /// other way went where the pass cannot see it (std's `strStoreWords` moving it into new
+    /// words, which copy propagation then writes elsewhere, the member's own words dead), and a
+    /// borrow in the clone's place would lose it.
+    fn clones_released(&self, f: &Family) -> bool {
+        let clones: Vec<usize> = (f.edits.iter())
+            .filter_map(|e| match e {
+                Edit::Copy { block, .. } | Edit::Demote { block, .. } => Some(*block),
+                Edit::Zero { .. } => None,
+            })
+            .collect();
+        let next = |b: usize| {
+            successors(&self.func.blocks[b].term)
+                .into_iter()
+                .map(|s| s.0 as usize)
+        };
+        // A drop, or the zero lowering's drop leaves where the string held no reference (its
+        // test of the form, which this walk does not follow, chose that arm).
+        let releases = |b: usize| {
+            f.drops.contains(&b)
+                || self.func.blocks[b].stmts.iter().any(|s| {
+                    matches!(s, Stmt::Assign(dst, Rvalue::Use(Operand::Const(c, _)))
+                        if *c == velt_vir::vir::Const::Int(0)
+                            && matches!(dst.proj[..], [Proj::Field(_)])
+                            && f.members.contains(&dst.local))
+                })
+        };
+        for &c in &clones {
+            let mut seen = vec![false; self.func.blocks.len()];
+            let mut work: Vec<usize> = next(c).collect();
+            while let Some(b) = work.pop() {
+                if std::mem::replace(&mut seen[b], true) || releases(b) {
+                    continue;
+                }
+                let returns = matches!(self.func.blocks[b].term, Terminator::Return(_));
+                if returns || clones.contains(&b) {
+                    return false;
+                }
+                work.extend(next(b));
+            }
+        }
+        true
     }
 
     /// Whether operand `op` carries a family value (data word or pointer); a whole member is
@@ -641,10 +706,13 @@ impl Cx<'_> {
                 }
                 if self.rt.is(callee, self.rt.drop) && args.len() == 1 {
                     if marked[0] {
-                        match self
+                        let dropped = self
                             .addr_of_local(&args[0])
-                            .filter(|m| f.members.contains(m))
-                        {
+                            .filter(|m| f.members.contains(m));
+                        if dropped.is_some() {
+                            f.drops.push(bi);
+                        }
+                        match dropped {
                             // A member's drop stays in views mode: it may hold an owned string.
                             Some(m) if !self.views => f.edits.push(Edit::Zero { block: bi, m }),
                             Some(_) => {}

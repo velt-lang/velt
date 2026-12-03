@@ -225,9 +225,9 @@ const WATCHED: &str = r#"function main() {
 
 /// What makes `trim` keep the leading blanks, in std/lang/string/trim.velt.
 #[cfg(not(windows))]
-const TRIM_BODY: &str = "return velt_rt_str_byte_slice(s, start as u64, trailing(s, start, n)";
+const TRIM_BODY: &str = "return byteSlice(s, start as u64, trailing(s, start, n)";
 #[cfg(not(windows))]
-const TRIM_EDITED: &str = "return velt_rt_str_byte_slice(s, 0, trailing(s, start, n)";
+const TRIM_EDITED: &str = "return byteSlice(s, 0, trailing(s, start, n)";
 
 /// `velt build main.velt` in `dir`, storing the hook objects it misses (std from `std`).
 #[cfg(not(windows))]

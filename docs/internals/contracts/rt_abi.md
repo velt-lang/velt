@@ -87,8 +87,10 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
 
   For every heap string the buffer's first byte is `ptr - ((w2 >> 31) & (2^30 - 1))` (0 for a
   plain one, whose capacity is below 2^31), and its count is the 8 bytes before that.
-- **Which pieces share.** Exactly one runtime function returns a slice of a heap string:
-  `velt_rt_str_byte_slice`, with which std cuts the results of `slice`, `substring`, `charAt`,
+- **Which pieces share.** Exactly one function returns a slice of a heap string: std's
+  `byteSlice` (std/lang/string/byte_slice.velt, which writes the slice's words with its copy of
+  the bits above, std/lang/string/value_bits.velt; the runtime reads them to release one), with
+  which std cuts the results of `slice`, `substring`, `charAt`,
   `at` and `s[i]` (std/prelude/string.velt, std/lang/string/positions.velt, #2816), of `trim`,
   `trimStart`, `trimEnd`, and of `split` when its separator is not empty and cannot match half of
   a surrogate pair (std/lang/string/). It returns a slice when the piece is too

@@ -219,9 +219,6 @@ mod tests {
     fn only_the_expected_signatures_take_a_fast_path() {
         assert!(fast_path("velt_rt_str_drop", &[Ty::Ptr], Ty::Unit).is_some());
         assert!(fast_path("velt_rt_str_drop", &[Ty::Ptr, Ty::Ptr], Ty::Unit).is_none());
-        // std's `slice` makes one unit of an ASCII string itself (std/prelude/string.velt, #2198).
-        let slice = [Ty::Ptr, Ty::U64, Ty::U64, Ty::U64, Ty::Ptr];
-        assert!(fast_path("velt_rt_str_byte_slice", &slice, Ty::Unit).is_none());
         assert!(fast_path("velt_rt_str_concat", &[Ty::Ptr, Ty::Ptr, Ty::Ptr], Ty::Unit).is_none());
         // std's `==` and hash, by their mangled names, with their signatures only.
         let (eq, hash) = hook_symbols();
