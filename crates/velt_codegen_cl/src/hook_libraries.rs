@@ -18,16 +18,28 @@ static LOADED: Mutex<Loaded> = Mutex::new(Loaded {
     entries: Vec::new(),
 });
 
+/// Libraries [`open_hook_library`] opened ahead of their load, by file, with their handles.
+static OPENED: Mutex<Vec<(std::path::PathBuf, usize)>> = Mutex::new(Vec::new());
+
+/// The handle of `file` when [`open_hook_library`] opened it.
+fn opened(file: &std::path::Path) -> Option<usize> {
+    let opened = OPENED.lock().unwrap_or_else(|e| e.into_inner());
+    (opened.iter()).find(|(f, _)| f == file).map(|(_, h)| *h)
+}
+
 /// Open the hook library `file` and take the addresses of its entry points `symbols` for the
 /// code compiled after it, in place of an earlier library's (a library of another std state
-/// is another file). Again for the same file, nothing. `Err` (and nothing taken) when it doesn't
-/// open, or lacks one of them.
+/// is another file). Again for the same file, nothing. A file [`open_hook_library`] opened is not
+/// opened again. `Err` (and nothing taken) when it doesn't open, or lacks one of them.
 pub fn load_hook_library(file: &std::path::Path, symbols: &[String]) -> Result<(), String> {
     let mut loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
     if loaded.file.as_deref() == Some(file) {
         return Ok(());
     }
-    let handle = platform::open(file)?;
+    let handle = match opened(file) {
+        Some(handle) => handle,
+        None => platform::open(file)?,
+    };
     let mut found = Vec::with_capacity(symbols.len());
     for s in symbols {
         let address = platform::symbol(handle, s)
@@ -37,6 +49,31 @@ pub fn load_hook_library(file: &std::path::Path, symbols: &[String]) -> Result<(
     loaded.entries = found;
     loaded.file = Some(file.to_path_buf());
     Ok(())
+}
+
+/// Open the hook library `file` ahead of its load (on macOS the first open of a new file checks
+/// its signature), taking none of its entry points: the code compiled meanwhile keeps calling the
+/// library [`load_hook_library`] took, and a later load of `file` takes the open handle. It holds
+/// no lock while the loader runs, so a compile resolving entry points doesn't wait for it.
+pub fn open_hook_library(file: &std::path::Path) -> Result<(), String> {
+    if hook_library_open(file) {
+        return Ok(());
+    }
+    let handle = platform::open(file)?;
+    let mut opened = OPENED.lock().unwrap_or_else(|e| e.into_inner());
+    // Another thread may have opened it meanwhile: the loader counts opens, so the handle is
+    // the same either way.
+    if !opened.iter().any(|(f, _)| f == file) {
+        opened.push((file.to_path_buf(), handle));
+    }
+    Ok(())
+}
+
+/// Whether `file` is open already: the library [`load_hook_library`] took last, or one
+/// [`open_hook_library`] opened.
+pub fn hook_library_open(file: &std::path::Path) -> bool {
+    let loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+    loaded.file.as_deref() == Some(file) || opened(file).is_some()
 }
 
 /// The address of hook entry point `name` in an opened hook library.

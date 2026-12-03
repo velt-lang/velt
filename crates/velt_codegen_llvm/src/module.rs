@@ -178,7 +178,9 @@ pub(crate) fn emit_unit_capped(
             .funcs
             .get(i)
             .ok_or_else(|| format!("ICE: unit defines unknown function #{i}"))?;
-        let text = emit_function(
+        bodies.push('\n');
+        emit_function(
+            &mut bodies,
             (program, &names),
             (func, i),
             how,
@@ -189,8 +191,6 @@ pub(crate) fn emit_unit_capped(
             program_features.as_deref(),
         )
         .map_err(|e| format!("codegen: in function `{}`: {e}", func.symbol))?;
-        bodies.push('\n');
-        bodies.push_str(&text);
     }
     // A C function the program declares (`declare c`) may be one a helper declares too
     // (`memcmp`): one declaration of it.

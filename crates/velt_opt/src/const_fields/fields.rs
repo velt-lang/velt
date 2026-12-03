@@ -15,6 +15,8 @@
 //! reads along a field path (`o.1.0`, `(*p).1.0`) and pointers to a field (`p = &o.1`, the
 //! narrowed payload of `f: F | null`) see the inner aggregate's constants.
 
+use std::cell::OnceCell;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_vir::vir::{
@@ -76,9 +78,9 @@ pub(crate) struct Facts {
 }
 
 /// A whole assignment of an aggregate local.
-enum Def {
+enum Def<'a> {
     /// `a = agg { ops }`.
-    Aggregate(Vec<Operand>),
+    Aggregate(&'a [Operand]),
     /// `a = b` from another aggregate local.
     Copy(Local),
     /// Anything else (call result, copy from memory, …).
@@ -87,9 +89,9 @@ enum Def {
 
 /// Per-aggregate-local observations gathered in one scan.
 #[derive(Default)]
-struct Observed {
+struct Observed<'a> {
     /// Every whole assignment.
-    defs: Vec<Def>,
+    defs: Vec<Def<'a>>,
     /// Fields written partially (`None` in the set: something unknown was written).
     dirty: Vec<Option<u32>>,
     /// Pointer locals assigned `&a` or `&a.f.g…` (with that field path); `None` for any
@@ -97,13 +99,33 @@ struct Observed {
     pointers: Vec<Option<(Local, Vec<u32>)>>,
 }
 
+impl Observed<'_> {
+    /// Whether fields may be known: every write is of a whole value or of a named field, and
+    /// every whole value is an aggregate rvalue or a copy.
+    fn may_know(&self) -> bool {
+        !self.defs.is_empty()
+            && !self.dirty.contains(&None)
+            && !self.defs.iter().any(|d| matches!(d, Def::Unknown))
+    }
+
+    /// Whether some field is written with a constant.
+    fn has_constant(&self) -> bool {
+        self.defs.iter().any(|d| {
+            matches!(d, Def::Aggregate(ops) if ops.iter().any(|o| matches!(o, Operand::Const(..))))
+        })
+    }
+}
+
 /// Analyze `func`.
 pub(crate) fn analyze(aggs: &[AggLayout], func: &Function, ro: &ReadOnly) -> Facts {
-    let mut seen: FxHashMap<Local, Observed> = FxHashMap::default();
+    let mut seen: FxHashMap<Local, Observed<'_>> = FxHashMap::default();
     for (i, l) in func.locals.iter().enumerate().skip(func.params.len()) {
         if matches!(l.ty, Ty::Agg(_)) {
             seen.insert(Local(i as u32), Observed::default());
         }
+    }
+    if seen.is_empty() {
+        return Facts::default();
     }
     for block in &func.blocks {
         for s in &block.stmts {
@@ -113,20 +135,26 @@ pub(crate) fn analyze(aggs: &[AggLayout], func: &Function, ro: &ReadOnly) -> Fac
             observe_write(d, None, &mut seen);
         }
     }
-    let usage = Usage::of(func);
+    // Locals whose fields are rewritten wholesale are unknown, and without a constant to start
+    // from so is everything (most functions: the usage scans below are not made for them).
+    seen.retain(|_, obs| obs.may_know());
+    if !seen.values().any(|obs| obs.has_constant()) {
+        return Facts::default();
+    }
+    let usage = OnceCell::new();
+    let usage = || usage.get_or_init(|| Usage::of(func));
     let read_only = read_only_pointers(func, ro, &seen);
-    // Locals whose address escapes (or whose fields are rewritten wholesale) are unknown.
+    // So are those whose address escapes.
     let mut pointers: FxHashMap<Local, Vec<(Local, Vec<u32>)>> = FxHashMap::default();
-    seen.retain(|&a, obs| {
-        let keep = !obs.dirty.contains(&None) && !obs.defs.is_empty();
-        match safe_pointers(func, &usage, &read_only, obs) {
-            Some(ps) if keep => {
+    seen.retain(
+        |&a, obs| match safe_pointers(func, usage, &read_only, obs) {
+            Some(ps) => {
                 pointers.insert(a, ps);
                 true
             }
-            _ => false,
-        }
-    });
+            None => false,
+        },
+    );
     let known = solve(aggs, func, &seen);
     let mut facts = Facts::default();
     for (a, k) in known {
@@ -198,7 +226,7 @@ fn solve(
         .collect()
 }
 
-fn observe_stmt(s: &Stmt, seen: &mut FxHashMap<Local, Observed>) {
+fn observe_stmt<'a>(s: &'a Stmt, seen: &mut FxHashMap<Local, Observed<'a>>) {
     let Stmt::Assign(dst, rv) = s else { return };
     if let Rvalue::AddrOf(q) = rv {
         if let Some(obs) = seen.get_mut(&q.local) {
@@ -220,7 +248,11 @@ fn observe_stmt(s: &Stmt, seen: &mut FxHashMap<Local, Observed>) {
 }
 
 /// Record a write of `dst` (with `rv` for assignments, `None` for call results).
-fn observe_write(dst: &Place, rv: Option<&Rvalue>, seen: &mut FxHashMap<Local, Observed>) {
+fn observe_write<'a>(
+    dst: &Place,
+    rv: Option<&'a Rvalue>,
+    seen: &mut FxHashMap<Local, Observed<'a>>,
+) {
     let Some(obs) = seen.get_mut(&dst.local) else {
         return;
     };
@@ -229,7 +261,7 @@ fn observe_write(dst: &Place, rv: Option<&Rvalue>, seen: &mut FxHashMap<Local, O
         return;
     }
     match (dst.proj.first(), rv) {
-        (None, Some(Rvalue::Aggregate(_, ops))) => obs.defs.push(Def::Aggregate(ops.clone())),
+        (None, Some(Rvalue::Aggregate(_, ops))) => obs.defs.push(Def::Aggregate(ops)),
         (None, Some(Rvalue::Use(Operand::Copy(src)))) if src.proj.is_empty() => {
             obs.defs.push(Def::Copy(src.local))
         }
@@ -251,6 +283,9 @@ fn read_only_pointers(
         .collect::<FxHashSet<_>>()
         .into_iter()
         .collect();
+    if candidates.is_empty() {
+        return FxHashSet::default();
+    }
     let verdicts = ro.read_only_locals(func, &candidates, true);
     candidates
         .into_iter()
@@ -260,16 +295,16 @@ fn read_only_pointers(
 }
 
 /// The pointer locals holding the aggregate's address, if every one of them is safe.
-fn safe_pointers(
+fn safe_pointers<'u>(
     func: &Function,
-    usage: &Usage,
+    usage: impl Fn() -> &'u Usage,
     read_only: &FxHashSet<Local>,
     obs: &Observed,
 ) -> Option<Vec<(Local, Vec<u32>)>> {
     let mut out = Vec::with_capacity(obs.pointers.len());
     for p in &obs.pointers {
         let (p, path) = p.clone()?;
-        let single = usage.is_register(p) && usage.get(p).defs == 1;
+        let single = usage().is_register(p) && usage().get(p).defs == 1;
         let is_param = (p.0 as usize) < func.params.len();
         if !single || is_param || !read_only.contains(&p) {
             return None;

@@ -112,6 +112,19 @@ pub(crate) fn static_data(
             data.align.max(1)
         ));
     }
+    // Another object's static atomic (std's process statics, which prebuilt hook objects import:
+    // velt_common `std_hooks/prebuilt.rs` "State"): reached through the GOT, with default
+    // visibility, as C reaches an `extern` variable, so that the object also links into a shared
+    // library whose word the loader finds in `velt` (veltc `std_cache/prebuilt_jit.rs`). A
+    // static link relaxes the GOT load back to the word's address.
+    if data.mutable.is_some() && data.linkage == vir::Linkage::Import {
+        return Ok(format!(
+            "{} = external global [{} x i8], align {}\n",
+            names[index],
+            data.bytes.len().max(1),
+            data.align.max(1)
+        ));
+    }
     // A named static (vir invariant 13) is the link's one copy: another object refers to it
     // (`Export`) or defines it (`Import`, whose contents are here for reading only).
     let how = match data.linkage {

@@ -685,6 +685,24 @@ pub fn compile_for_jit(
     on_pipeline_thread(|| compile_to_vir_linking(sess, opts, VirFor::Jit))
 }
 
+/// [`compile_for_jit`] with what module resolution looked at, as a stamped build notes it: the
+/// inputs of a generator host the JIT runs (`velt __generate-host`), for the program's stamp.
+pub fn compile_for_jit_noted(
+    sess: &mut Session,
+    opts: &BuildOptions,
+) -> (Result<vir::Program, BuildError>, vpm::probe::Seen) {
+    let mut seen = vpm::probe::Seen::default();
+    let program = on_pipeline_thread(|| {
+        let (program, noted) = vpm::probe::record(|| {
+            stamp::note_project(opts);
+            compile_to_vir_linking(sess, opts, VirFor::Jit)
+        });
+        seen = noted;
+        program
+    });
+    (program, seen)
+}
+
 /// Parse + sema only (`velt check`), on a large-stack thread: every diagnostic the front end
 /// reports, no lowering, codegen or link. The root need not define `main` (a library module).
 pub fn check(sess: &mut Session, opts: &BuildOptions) -> Result<(), BuildError> {
