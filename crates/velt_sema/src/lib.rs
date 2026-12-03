@@ -193,7 +193,7 @@ mod written_types;
 
 use velt_common::{Diagnostic, Diagnostics, Span};
 
-pub use body::lazy_std::ANY_BIGINT;
+pub use body::lazy_std::{ANY_BIGINT, ANY_COLLECTIONS};
 
 /// The names of Node's globals `globalThis.<name>` reads (for tests).
 #[doc(hidden)]

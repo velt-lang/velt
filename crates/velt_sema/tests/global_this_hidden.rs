@@ -20,7 +20,7 @@ const FORMS: [&str; 4] = [
 /// static method called, a static value, a static method held as a value, and a well-known
 /// symbol as a computed key (`@` is `globalThis.<global>`). Where one compiles without the
 /// local, it compiles with it (the members are the global's own, which no local hides).
-const MEMBERS: [(&str, &str); 49] = [
+const MEMBERS: [(&str, &str); 55] = [
     ("Symbol", "const s = @.iterator;"),
     ("Symbol", "const s = @.asyncIterator;"),
     ("Symbol", "const s = @.toPrimitive;"),
@@ -77,6 +77,16 @@ const MEMBERS: [(&str, &str); 49] = [
     ("Date", "const s = @.now();"),
     ("Array", "const s = @.isArray([]);"),
     ("Array", "const s = @.from([1]);"),
+    (
+        "Array",
+        "const s = Object.getPrototypeOf([1]) === @.prototype;",
+    ),
+    ("Array", "const s = @.isArray.call(null, [1]);"),
+    ("Math", "const s = @.max.apply(null, [1, 2]);"),
+    (
+        "Object",
+        "const s = @.prototype.hasOwnProperty.call({ a: 1 }, \"a\");",
+    ),
     ("Promise", "const s = @.resolve(1);"),
     (
         "Promise",
@@ -84,6 +94,11 @@ const MEMBERS: [(&str, &str); 49] = [
     ),
     ("Promise", "const s = @.all([@.resolve(1)]);"),
     ("Promise", "const s = @.withResolvers<number>();"),
+    (
+        "Promise",
+        "const s = Object.getPrototypeOf(@.resolve(1)) === @.prototype;",
+    ),
+    ("String", "const s = @.fromCharCode.apply(null, [65, 66]);"),
     ("Reflect", "const s = @.ownKeys({ a: 1 });"),
 ];
 

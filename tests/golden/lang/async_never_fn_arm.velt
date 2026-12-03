@@ -1,0 +1,39 @@
+// A named `async` function that never ends (`Promise<never>`) joined with an `async` arrow giving
+// nothing, in `?:` and as the arguments of one type parameter, both orders, the function kept
+// and called: a `(s: string) => Promise<void>`, as in TypeScript. The arrow took the other arm's
+// `Promise<never>` as its own and fell off its end, so the code after its `await` ran into a
+// trap (SIGILL); an `async` function or arrow declared `Promise<never>` must not reach its end,
+// as a `never` one must not (#4357).
+// Plain TypeScript: Node prints the same and exits with 5.
+async function stop(s: string): Promise<never> { console.log("stop " + s); process.exit(5); }
+async function grow(s: string) { return s + "?"; }
+
+function either<T>(c: boolean, a: T, b: T): T {
+  return c ? a : b;
+}
+
+async function main() {
+  const ok = Number("1") == 1;
+  const f = !ok ? stop : async (s: string) => { console.log("arm " + s); };
+  await f("f");
+  const g = ok ? async (s: string) => { console.log("arm " + s); } : stop;
+  await g("g");
+  const h = either(!ok, stop, async (s: string) => { console.log("either " + s); });
+  await h("h");
+  const k = either(ok, async (s: string) => { console.log("either " + s); }, stop);
+  await k("k");
+  const m = either(!ok, stop, grow);
+  console.log(await m("m"));
+  // Typed by its context, a body that never ends keeps `Promise<never>`.
+  const n: (s: string) => Promise<never> = async (s) => { throw new Error("n " + s); };
+  try {
+    await n("thrown");
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  const last = ok ? stop : async (s: string) => { console.log("arm " + s); };
+  await last("end");
+  console.log("not reached");
+}
+
+main();

@@ -1,0 +1,31 @@
+pass 2
+caught late 1
+-- 1
+pass 2
+pass 2
+caught soon 1
+-- 2
+pass 2
+pass 2
+caught now 1
+-- 3
+pass 2
+pass 2
+pass 4
+caught bad 3
+-- 4
+pass 2
+caught late 5
+-- 5
+caught bad 2
+-- 6
+pass 2
+rejected,fulfilled,rejected
+-- 7
+pass 2
+2
+-- 8
+pass 2
+2
+-- 9
+end

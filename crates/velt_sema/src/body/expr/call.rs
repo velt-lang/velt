@@ -379,7 +379,10 @@ impl FnCx<'_, '_> {
         let ck = self.check_call(&c, slots, args, exp, span);
         self.void_task = None;
         self.task_callback = None;
-        if name == "structuredClone" && Some(d) == self.cx.prelude_fn(name) {
+        // `globalThis.structuredClone` past a local of that name too (its name is the hidden
+        // global's).
+        let global = crate::global_this::global_spelling(name);
+        if global == "structuredClone" && Some(d) == self.cx.prelude_fn(global) {
             if let Some(a) = ck.args.first() {
                 self.check_structured_clone(a.ty, a.span);
             }
@@ -561,8 +564,20 @@ impl FnCx<'_, '_> {
             let f = self.cx.fn_info(*c);
             !f.is_async && !f.is_generator
         });
+        // A wrapper's hidden local holding a named function (`FnCx::fn_consts`): the call is a
+        // call of that function, whose own errors are known.
+        let named = match &f.kind {
+            H::Local(l, _) => self.f.fn_consts.get(l).cloned(),
+            _ => None,
+        };
+        let named = named.filter(|(d, _)| {
+            let f = self.cx.fn_info(*d);
+            !f.is_async && !f.is_generator
+        });
         if let Some(c) = sync {
             self.throw_src(crate::defs::ThrowSrc::Call(c, vec![], span));
+        } else if let Some((d, args)) = named {
+            self.throw_src(crate::defs::ThrowSrc::Call(d, args, span));
         } else if !self.cx.scopes[self.module].is_std && !self.std_fn_value(&f) {
             let site = self.site_of_value(&f);
             self.throw_src(crate::defs::ThrowSrc::Indirect(f.ty, site, span));
@@ -602,6 +617,11 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.array_fill_new(object, prop, args, exp, span) {
             return h;
         }
+        if prop.name == "concat" && !optional {
+            if let Some(h) = self.concat_as_plus(object, args, exp, span) {
+                return h;
+            }
+        }
         if optional {
             return self.chain_with(exp, object, span, |s, recv| {
                 if s.record_internal_call(&recv, prop) {
@@ -629,6 +649,9 @@ impl FnCx<'_, '_> {
             }
         };
         let recv = self.record_present_member(recv, &prop.name);
+        if prop.name == "concat" {
+            self.note_concat(recv.ty);
+        }
         if self.record_internal_call(&recv, prop) {
             self.check_args_loose(args);
             return self.error_expr(span);

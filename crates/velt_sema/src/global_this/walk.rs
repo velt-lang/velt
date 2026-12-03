@@ -90,8 +90,12 @@ impl<'a> Walk<'a> {
                 I::Function(f) => names.push(f.sig.name.name.clone()),
                 I::Class(t) | I::Struct(t) => names.push(t.name.name.clone()),
                 I::Enum(e) => names.push(e.name.name.clone()),
+                // A namespace import (`import * as Math from "./m"`) binds its name too.
                 I::Import(imp) => names.extend(
-                    (imp.names.iter()).map(|n| n.alias.as_ref().unwrap_or(&n.name).name.clone()),
+                    (imp.names.iter())
+                        .map(|n| n.alias.as_ref().unwrap_or(&n.name))
+                        .chain(&imp.namespace)
+                        .map(|n| n.name.clone()),
                 ),
                 _ => {}
             }
@@ -311,6 +315,14 @@ impl<'a> Walk<'a> {
         // The scope's declarations are block-scoped: a closure or function walked before one
         // sees it (`const g = () => h[K]; const K = "b";`), so they are known first.
         for s in stmts.iter() {
+            // A function, class or enum declared in the block hides the global of its name in
+            // all of the block, before its declaration too (`globalThis.String(1)` beside a
+            // `function String`).
+            if let S::Item(item) = &s.kind {
+                if let Some(name) = super::keys::item_value_name(item) {
+                    self.shadow(vec![name]);
+                }
+            }
             if let S::Var(v) = &s.kind {
                 if self.alias_of(v).is_none() {
                     let mut names = vec![];

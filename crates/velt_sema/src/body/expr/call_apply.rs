@@ -234,7 +234,7 @@ impl FnCx<'_, '_> {
             Some(Item::Def(d)) => self.cx.adt(d).is_some(),
             Some(_) => false,
             None => matches!(
-                id.name.as_str(),
+                crate::global_this::global_spelling(&id.name),
                 "String" | "Number" | "Math" | "JSON" | "Array" | "Promise" | "Date" | "console"
             ),
         }
