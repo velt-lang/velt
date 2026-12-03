@@ -7,7 +7,6 @@ use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
 use super::foreign::ForeignBuf;
 use super::operand::proj;
-use super::sequence::Later;
 use super::stabilize::ArgReach;
 use super::view_unswitch_plain::FLOAT_INDEX;
 use super::{ice, unit, FnLower, LkMode, Work};
@@ -480,7 +479,8 @@ impl FnLower<'_, '_> {
                     argv.push(self.addr(Place::local(tmp)));
                 }
                 (_, PassMode::Owned) => {
-                    let v = self.owned_arg(a);
+                    let view = self.converted_early(a, &args[i + 1..]);
+                    let v = self.view_widened(view, |lw| lw.owned_arg(a));
                     let v = self.hold_owned(v, a.ty, later);
                     argv.push(self.pending_scalar(v, a.ty, later, &mut pending));
                 }
@@ -542,43 +542,6 @@ impl FnLower<'_, '_> {
         argv
     }
 
-    /// The owned argument at `p` (of type `ty`), when an argument after it (`later`) may throw:
-    /// registered for dropping until the call takes it, so an error a later argument throws
-    /// frees it (`f(x, g())` where `g` throws), as it does a temporary. Unregistered (`take_temp`)
-    /// once every argument is evaluated.
-    pub(super) fn pending_owned(
-        &mut self,
-        p: Place,
-        ty: TyId,
-        later: Later,
-        pending: &mut Vec<Place>,
-    ) {
-        if !later.memory || self.dead() || !self.needs_drop(ty) {
-            return;
-        }
-        let ty = self.sub(ty);
-        self.own_place(p.clone(), ty);
-        pending.push(p);
-    }
-
-    /// [`pending_owned`](Self::pending_owned) for an owned scalar argument `v` (a pointer to
-    /// its object), first copied to a temporary of its own when it needs to be.
-    pub(super) fn pending_scalar(
-        &mut self,
-        v: Operand,
-        ty: TyId,
-        later: Later,
-        pending: &mut Vec<Place>,
-    ) -> Operand {
-        if !later.memory || self.dead() || !self.needs_drop(ty) {
-            return v;
-        }
-        let vt = self.vty(ty);
-        let tmp = self.copy_to_temp(v, vt);
-        self.pending_owned(Place::local(tmp), ty, later, pending);
-        Operand::Copy(Place::local(tmp))
-    }
-
     /// Borrow-ABI arguments: every aggregate by pointer, the caller keeps ownership (a value
     /// moved into the call is dropped by the caller after it). `modes` (when the callee's param
     /// modes are known): Copy aggregates read out of a place are copied first when another
@@ -606,6 +569,7 @@ impl FnLower<'_, '_> {
                 (Some(PassMode::Borrow), false) if self.inline_table(a) => self.table_read(a),
                 _ => None,
             };
+            self.view_widen = self.converted_early(a, &args[i + 1..]);
             let v = if let Some(p) = table {
                 Operand::Copy(p)
             } else if self.moved_arg(a) {
@@ -639,6 +603,7 @@ impl FnLower<'_, '_> {
                     _ => self.hold(v, a.ty, later),
                 }
             };
+            self.view_widen = false;
             let v = match transfer {
                 true => self.transfer_copy(v, a.ty),
                 false => v,

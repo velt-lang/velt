@@ -1,0 +1,34 @@
+// An `async` `catch` callback giving another type than the promise's value gives the union of
+// both, as TypeScript's `Promise<T | U>` (#4374), whether the promise rejects or not, also for a
+// `Promise<void>` (`U | undefined`). It used to fail with "the callback of `catch` must give the
+// promise's value type". The Node twin is promise_catch_other_async.mjs.
+async function work(fail: boolean): Promise<void> {
+  if (fail) throw new Error("w");
+}
+
+async function main() {
+  const bad: Promise<number> = Promise.reject(new Error("bad"));
+  const good: Promise<number> = Promise.resolve(7);
+  const a = await bad.catch(async () => "s");
+  console.log(typeof a, a);
+  const b = await good.catch(async () => "s");
+  console.log(typeof b, b);
+  const c = await bad.catch(async (e) => {
+    await null;
+    return (e as Error).message.length > 1;
+  });
+  console.log(typeof c, c);
+  const d = await bad.catch(async () => [1, 2]).then((v) => (typeof v == "number" ? v : v.length));
+  console.log(d);
+  const w = await work(true).catch(async () => 3);
+  bad.catch(async () => "dropped");
+  work(true).catch(async () => 1);
+  console.log(typeof w, w);
+  const r: Promise<string> = Promise.reject(new Error("r"));
+  const f = await r.catch(async (e) => {
+    throw new Error("inner " + (e as Error).message);
+  }).catch(async (e) => (e as Error).message.length);
+  console.log(f);
+}
+
+main();
