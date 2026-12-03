@@ -9,6 +9,7 @@ import { BodyStream } from "velt/net/http/fetch/body_stream";
 import { Request } from "velt/net/http/fetch/request";
 import { Extra } from "velt/net/http/fetch/request_extra";
 import { RequestSource } from "velt/net/http/fetch/source";
+import { iteratorDone } from "velt/lang/iterator/done";
 
 /** A body read from `chunks`. */
 export function streamed(chunks: AsyncIterator<u8[], IoError | AbortError>): BodyParts {
@@ -123,7 +124,7 @@ class RequestChunks implements AsyncIterator<u8[], IoError | AbortError> {
       await opened.return();
       this.e.drained = true;
     }
-    return { done: true };
+    return iteratorDone();
   }
 }
 

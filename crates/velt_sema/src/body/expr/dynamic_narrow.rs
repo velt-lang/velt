@@ -35,7 +35,10 @@ impl FnCx<'_, '_> {
         let (ast::ExprKind::Ident(ns), [arg]) = (&object.kind, args) else {
             return None;
         };
-        if ns.name != "Array" || prop.name != "isArray" || self.is_local_name("Array") {
+        if crate::global_this::global_spelling(&ns.name) != "Array"
+            || prop.name != "isArray"
+            || self.is_local_name(&ns.name)
+        {
             return None;
         }
         if self
@@ -211,8 +214,8 @@ impl FnCx<'_, '_> {
             return None;
         };
         let tests = ["isFinite", "isNaN", "isInteger", "isSafeInteger"];
-        if ns.name != "Number"
-            || self.is_local_name("Number")
+        if crate::global_this::global_spelling(&ns.name) != "Number"
+            || self.is_local_name(&ns.name)
             || !tests.contains(&prop.name.as_str())
         {
             return None;

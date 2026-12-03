@@ -254,7 +254,7 @@ impl FnCx<'_, '_> {
                 }
                 let Some(d) = self.class_of_name(object) else {
                     // `Promise.resolve` makes its value with its `this`, a constructor.
-                    let promise = matches!(&object.kind, ast::ExprKind::Ident(n) if n.name == "Promise");
+                    let promise = matches!(&object.kind, ast::ExprKind::Ident(n) if crate::global_this::global_spelling(&n.name) == "Promise");
                     return promise.then_some("`Promise`'s static methods make their value with `this`, which must be `Promise`");
                 };
                 match self.find_static(d, &prop.name) {

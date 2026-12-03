@@ -146,10 +146,16 @@ fn literal_text(e: &ast::Expr) -> Option<String> {
 }
 
 impl Ctx<'_> {
-    /// Does `Symbol` in `module` name the global `Symbol` (std/lang/symbol/index.velt), not a binding of
-    /// the module's own? A std module may import it (`import { Symbol } from "velt/lang/symbol"`):
-    /// its symbol keys are then known in programs that never name `Symbol` themselves.
-    pub(crate) fn names_global_symbol(&self, module: usize) -> bool {
+    /// Does the identifier `name` in `module` name the global `Symbol`
+    /// (std/lang/symbol/index.velt), not a binding of the module's own? A std module may import
+    /// it (`import { Symbol } from "velt/lang/symbol"`): its symbol keys are then known in
+    /// programs that never name `Symbol` themselves. `globalThis.Symbol` where a local `Symbol`
+    /// is visible (`global_this::GLOBAL_READ`) is the global whatever the module declares.
+    pub(crate) fn names_global_symbol(&self, module: usize, name: &str) -> bool {
+        if name != "Symbol" {
+            return crate::global_this::global_spelling(name) == "Symbol"
+                && self.prelude.contains_key("Symbol");
+        }
         match self.scopes[module].items.get("Symbol") {
             None => self.prelude.contains_key("Symbol"),
             Some(it) => {
@@ -175,20 +181,19 @@ impl Ctx<'_> {
                 _ => None,
             };
         }
-        if !self.names_global_symbol(g.module) {
-            return None;
-        }
         let ast::ExprKind::Call { callee, args, .. } = &init.kind else {
             return None;
         };
         match (&callee.kind, args.as_slice()) {
-            (ast::ExprKind::Ident(f), []) if f.name == "Symbol" => Some(KnownSymbol::Own(d, None)),
-            (ast::ExprKind::Ident(f), [a]) if f.name == "Symbol" => {
+            (ast::ExprKind::Ident(f), []) if self.names_global_symbol(g.module, &f.name) => {
+                Some(KnownSymbol::Own(d, None))
+            }
+            (ast::ExprKind::Ident(f), [a]) if self.names_global_symbol(g.module, &f.name) => {
                 Some(KnownSymbol::Own(d, Some(self.description(g.module, a)?)))
             }
             (ast::ExprKind::Member { object, prop, .. }, [a]) if prop.name == "for" => {
                 match &object.kind {
-                    ast::ExprKind::Ident(s) if s.name == "Symbol" => {
+                    ast::ExprKind::Ident(s) if self.names_global_symbol(g.module, &s.name) => {
                         Some(KnownSymbol::Registered(literal_text(a)?))
                     }
                     _ => None,

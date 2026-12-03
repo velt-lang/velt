@@ -125,8 +125,7 @@ impl FnCx<'_, '_> {
             .filter(|t| self.cx.ctor_sig(*t).is_some());
         let Some(target) = target else {
             // `globalThis.Map` where a local `Map` hides it shows `Map` (`GLOBAL_READ`).
-            let shown = id.name.strip_prefix(crate::global_this::GLOBAL_READ);
-            let shown = shown.unwrap_or(&id.name);
+            let shown = crate::global_this::global_spelling(&id.name);
             self.cx.error(
                 Diagnostic::error(
                     format!("class `{shown}` used as a value needs a construct signature type"),

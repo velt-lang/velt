@@ -20,7 +20,7 @@ pub(crate) fn calls_object_create_null(module: &velt_syntax::ast::Module) -> boo
                 arg = inner;
             }
             if prop.name == "create"
-                && matches!(&object.kind, E::Ident(o) if o.name == "Object")
+                && matches!(&object.kind, E::Ident(o) if crate::global_this::global_spelling(&o.name) == "Object")
                 && matches!(arg.kind, E::Lit(ast::Lit::Null))
             {
                 self.0 = true;

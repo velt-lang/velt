@@ -186,11 +186,14 @@ impl FnCx<'_, '_> {
         let ast::ExprKind::Ident(o) = &object.kind else {
             return None;
         };
-        if prop.name != "stringify" || o.name != "JSON" || !type_args.is_empty() {
+        if prop.name != "stringify"
+            || crate::global_this::global_spelling(&o.name) != "JSON"
+            || !type_args.is_empty()
+        {
             return None;
         }
         let first = args.first()?;
-        if matches!(first.kind, ast::ExprKind::Cast { .. }) || self.is_local_name("JSON") {
+        if matches!(first.kind, ast::ExprKind::Cast { .. }) || self.is_local_name(&o.name) {
             return None;
         }
         let t = self.trial_type(first)?;

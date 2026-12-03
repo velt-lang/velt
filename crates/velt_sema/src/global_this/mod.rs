@@ -50,6 +50,14 @@ pub(crate) const PREFIX: &str = "globalThis.";
 /// the prelude's item, which no local or module item hides (`Ctx::lookup_item`).
 pub(crate) const GLOBAL_READ: &str = "globalThis:";
 
+/// The global an identifier spells: `name` itself, or `X` for the name a global read through
+/// `globalThis` gets where a local `X` is visible (`GLOBAL_READ`). Every check that knows a
+/// global by its name compares this, so `globalThis.X` past a local works wherever `X` does.
+/// A check that `X` isn't shadowed keeps asking about `name` itself, which no local has.
+pub(crate) fn global_spelling(name: &str) -> &str {
+    name.strip_prefix(GLOBAL_READ).unwrap_or(name)
+}
+
 /// One place a program uses a property of `globalThis`.
 #[derive(Clone, Debug)]
 pub(crate) struct Site {

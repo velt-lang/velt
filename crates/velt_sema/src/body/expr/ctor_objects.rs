@@ -181,7 +181,8 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         want: Want,
     ) -> Option<hir::Expr> {
-        if id.name != "Number" || self.is_local_name(&id.name) {
+        if crate::global_this::global_spelling(&id.name) != "Number" || self.is_local_name(&id.name)
+        {
             return None;
         }
         let exp = exp?;

@@ -43,13 +43,13 @@ impl FnCx<'_, '_> {
             "max" => "max2",
             _ => return None,
         };
-        if m.name != "Math"
+        if crate::global_this::global_spelling(&m.name) != "Math"
             || args.len() < 2
             || args.len() > MAX_TREE_ARGS
             || args
                 .iter()
                 .any(|a| matches!(a.kind, ast::ExprKind::Spread(_)))
-            || self.is_local_name("Math")
+            || self.is_local_name(&m.name)
         {
             return None;
         }

@@ -7,3 +7,9 @@ symbol1 Symbol(Symbol.asyncIterator)
 Symbol(k) Symbol(Symbol.toPrimitive)
 9007199254740992 true
 true 3.5
+true false true
+3 true
+11 k
+true 5
+3 2
+[ 4 ] 7

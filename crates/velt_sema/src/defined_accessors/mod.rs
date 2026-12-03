@@ -53,7 +53,9 @@ fn accessor_call(e: &ast::Expr) -> Option<(&ast::Expr, &ast::Expr, &[ast::Object
     let E::Member { object, prop, .. } = &callee.kind else {
         return None;
     };
-    if !matches!(&object.kind, E::Ident(o) if o.name == "Object") || prop.name != "defineProperty" {
+    if !matches!(&object.kind, E::Ident(o) if crate::global_this::global_spelling(&o.name) == "Object")
+        || prop.name != "defineProperty"
+    {
         return None;
     }
     let [o, key, desc] = args.as_slice() else {
@@ -79,7 +81,9 @@ fn hidden_data_call(e: &ast::Expr) -> bool {
     let E::Member { object, prop, .. } = &callee.kind else {
         return false;
     };
-    if !matches!(&object.kind, E::Ident(o) if o.name == "Object") || prop.name != "defineProperty" {
+    if !matches!(&object.kind, E::Ident(o) if crate::global_this::global_spelling(&o.name) == "Object")
+        || prop.name != "defineProperty"
+    {
         return false;
     }
     let [_, _, desc] = args.as_slice() else {

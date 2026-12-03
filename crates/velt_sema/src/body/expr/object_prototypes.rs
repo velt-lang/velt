@@ -447,7 +447,9 @@ impl FnCx<'_, '_> {
         }
         let what = format!("{}.prototype.{}", id.name, prop.name);
         let mut d = Diagnostic::error(format!("`{what}` as a value is not supported yet"), span);
-        if id.name == "Object" && matches!(prop.name.as_str(), "hasOwnProperty" | "toString") {
+        if crate::global_this::global_spelling(&id.name) == "Object"
+            && matches!(prop.name.as_str(), "hasOwnProperty" | "toString")
+        {
             d = d.with_note(format!("call it directly: `{what}.call(o, ...)`"));
         }
         self.cx.error(d);

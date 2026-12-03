@@ -234,7 +234,8 @@ fn registry_symbol(e: &ast::Expr) -> Option<String> {
     let E::Member { object, prop, .. } = &callee.kind else {
         return None;
     };
-    let named_symbol = matches!(&object.kind, E::Ident(i) if i.name == "Symbol");
+    let named_symbol =
+        matches!(&object.kind, E::Ident(i) if super::global_spelling(&i.name) == "Symbol");
     match args.as_slice() {
         [k] if named_symbol && prop.name == "for" => string_lit(k),
         _ => None,

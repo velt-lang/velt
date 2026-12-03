@@ -17,13 +17,14 @@ import {
 } from "velt/lang/intrinsics";
 import { MAP_CURSOR } from "velt/lang/hooks/keys";
 import { entryWalk } from "velt/lang/map/walk";
+import { iteratorDone } from "velt/lang/iterator/done";
 
 /**
  * One step of an iterator: `{ value, done: false }` for the next value, `{ done: true }` once it
  * is finished. Its `value` is optional, as an object literal decides: JS's own iterators and
- * generators (and std's) give `{ value: undefined, done: true }`, which prints the `value` and
- * `"value" in r` sees, and an iterator returning `{ done: true }` gives a result without one,
- * as in JS (#1584).
+ * generators give `{ value: undefined, done: true }` (std's through `iteratorDone`), which
+ * prints the `value` and `"value" in r` sees, and an iterator returning `{ done: true }` gives a
+ * result without one, as in JS (#1584).
  */
 export type IteratorResult<T> = { value: T; done: false } | { value?: undefined; done: true };
 
@@ -40,7 +41,7 @@ export interface Iterator<T, E = never> {
    * Returns a finished result, as in TS (`for...of` ignores it).
    */
   return(): IteratorResult<T> {
-    return { value: undefined, done: true };
+    return iteratorDone();
   }
 }
 
@@ -63,7 +64,7 @@ export interface AsyncIterator<T, E = never> {
    * Returns a finished result, as in TS (`for await` ignores it).
    */
   async return(): Promise<IteratorResult<T>> {
-    return { value: undefined, done: true };
+    return iteratorDone();
   }
 }
 
@@ -168,7 +169,7 @@ export class Generator<T, E = never, N = never> implements Iterator<T, E>, Itera
     if (generatorResume(this)) {
       return { value: generatorValue(this), done: false };
     }
-    return { value: undefined, done: true };
+    return iteratorDone();
   }
 
   // `next(value)` in a `Generator<T, E, N>` (the compiler calls this for it): like `next()`,
@@ -177,7 +178,7 @@ export class Generator<T, E = never, N = never> implements Iterator<T, E>, Itera
     if (generatorResumeWith(this, value)) {
       return { value: generatorValue(this), done: false };
     }
-    return { value: undefined, done: true };
+    return iteratorDone();
   }
 
   /**
@@ -192,7 +193,7 @@ export class Generator<T, E = never, N = never> implements Iterator<T, E>, Itera
       return { value: generatorValue(this), done: false };
     }
     if (r == 0) {
-      return { value: undefined, done: true };
+      return iteratorDone();
     }
     throw e;
   }
@@ -203,7 +204,7 @@ export class Generator<T, E = never, N = never> implements Iterator<T, E>, Itera
    */
   return(): IteratorResult<T> {
     generatorReturn(this);
-    return { value: undefined, done: true };
+    return iteratorDone();
   }
 
   /** A generator is its own iterator. */

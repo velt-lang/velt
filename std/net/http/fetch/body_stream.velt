@@ -3,6 +3,7 @@
 import { IoError } from "velt/io/error";
 import { AbortError } from "velt/task";
 import { INSPECT } from "velt/lang/hooks/keys";
+import { iteratorDone } from "velt/lang/iterator/done";
 
 /**
  * A body as a stream of byte chunks, read with `for await` (JS: a `ReadableStream` of
@@ -64,7 +65,7 @@ class Relay<E> implements AsyncIterator<u8[], IoError | AbortError> {
     try {
       const r = await this.source.next();
       if (r.done) {
-        return { done: true };
+        return iteratorDone();
       }
       // A copy: the program may still hold the chunk, and a chunk may become an `ArrayBuffer`'s
       // bytes (see `bodyParts`).
@@ -76,7 +77,7 @@ class Relay<E> implements AsyncIterator<u8[], IoError | AbortError> {
 
   async return(): Promise<IteratorResult<u8[]>> {
     await this.source.return();
-    return { done: true };
+    return iteratorDone();
   }
 }
 

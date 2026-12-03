@@ -660,10 +660,10 @@ pub(crate) fn symbol_init(e: &ast::Expr) -> bool {
         return false;
     };
     match &callee.kind {
-        ast::ExprKind::Ident(i) => i.name == "Symbol",
+        ast::ExprKind::Ident(i) => crate::global_this::global_spelling(&i.name) == "Symbol",
         ast::ExprKind::Member { object, prop, .. } => {
             prop.name == "for"
-                && matches!(&object.kind, ast::ExprKind::Ident(i) if i.name == "Symbol")
+                && matches!(&object.kind, ast::ExprKind::Ident(i) if crate::global_this::global_spelling(&i.name) == "Symbol")
         }
         _ => false,
     }
