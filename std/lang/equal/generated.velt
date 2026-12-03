@@ -160,8 +160,8 @@ function equalProxied(a: any, b: any, deep: bool): bool {
  * `deepEqual`, Node's `util.isDeepStrictEqual`). Numbers compare with `Object.is`.
  */
 export function equalDynamic(a: any, b: any, deep: bool): bool {
-  // `kind|repr|name|hooks` (velt/reflect `typeOf`), then `|own` for some classes: one runtime
-  // type when the first three fields match.
+  // `kind|repr|name|hooks` (velt/reflect `typeOf`), then `|own` and `|state` for some classes:
+  // one runtime type when the first three fields match.
   const ta = anyReflectInfo(a);
   const tb = anyReflectInfo(b);
   // A proxy compares through its traps, as Node compares it (#4274): only in a program that
@@ -199,6 +199,12 @@ export function equalDynamic(a: any, b: any, deep: bool): bool {
       return guardedCollections(a, b, true, deep);
     }
     return deep ? false : sameValueZeroAny(a, b);
+  }
+  if (ta.endsWith("|state")) {
+    // A `DataView`, an `ArrayBuffer`, a weak collection, or a subclass of one of them or of a
+    // `Map` or a `Set`: what it holds is no entry, so two of them are not compared by their
+    // entries (velt_vir `any_reflect_info.rs` `reflect_info`), only the same value is equal.
+    return false;
   }
   const n = anyReflectCount(a);
   if (n < 0 && a instanceof Date && b instanceof Date) {

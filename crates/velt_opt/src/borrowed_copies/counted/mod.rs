@@ -80,7 +80,8 @@ const NO_FREE: [&str; 16] = [
     "velt_rt_str_clone",
     "velt_rt_str_drop",
     "velt_rt_str_concat",
-    "velt_rt_str_byte_slice",
+    // A string's own copy (std's `byteSlice` of a long ASCII piece): allocates or shares only.
+    "velt_rt_str_own",
     "velt_rt_set_throw_loc",
     "velt_rt_throw_loc",
     "velt_rt_strbuf_new",
@@ -191,8 +192,11 @@ pub(crate) fn run(program: &mut Program) -> Vec<bool> {
             }
         }
         // Least fixed point over the component: optimistic, then whatever calls a freer frees.
+        // One imported from another unit may free, except std's `byteSlice` (its body is in std's
+        // object in a release build), which allocates or shares and frees nothing.
         for &f in &scc {
-            frees.funcs[f.0 as usize] = program.funcs[f.0 as usize].blocks.is_empty();
+            let func = &program.funcs[f.0 as usize];
+            frees.funcs[f.0 as usize] = func.blocks.is_empty() && !super::byte_slices(&func.symbol);
         }
         loop {
             let mut grew = false;

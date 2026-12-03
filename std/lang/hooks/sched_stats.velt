@@ -21,10 +21,10 @@
 // for `relaxCount`.
 
 import { processEnv } from "./process";
+import { writeStrCold } from "./stdout";
 
 // The runtime's write to a stream: process.velt's `processWrite` may throw (for standard
 // output, which this never writes to), and `schedFinish`, which reports, throws nothing.
-declare function velt_rt_write_str(stream: u32, s: string);
 
 const RESCUES = new Atomic<u64>(0);
 const SPARES = new Atomic<u64>(0);
@@ -102,5 +102,5 @@ export function report(): void {
   const counts = `rescues=${RESCUES.load()} spares=${SPARES.load()} locks-on=${LOCKS_ON.load()}`;
   const carrying = `asked-carrying=${ASKED_CARRYING.load()}`;
   const relax = `relaxes=${RELAXES.load()} idle-stalled=${IDLE_STALLED.load()}`;
-  velt_rt_write_str(2, `rescue stats: ${counts} ${carrying} ${relax}\n`);
+  writeStrCold(2, `rescue stats: ${counts} ${carrying} ${relax}\n`);
 }
