@@ -1,0 +1,65 @@
+// Dot products of structs of floats (#4167): the sums go in the source's order, and what a
+// product or a sum is used for afterwards sees the source's value. Expected output from node.
+struct Vec3 {
+  x: f64;
+  y: f64;
+  z: f64;
+}
+
+struct Vec4 {
+  x: f64;
+  y: f64;
+  z: f64;
+  w: f64;
+}
+
+function dot(a: Vec3, b: Vec3): f64 {
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+function dot4(a: Vec4, b: Vec4): f64 {
+  return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+}
+
+// The products come from the right: the sums' order is another one.
+function fromTheRight(a: Vec3, b: Vec3): f64 {
+  return a.x * b.x + (a.y * b.y + a.z * b.z);
+}
+
+// The sum is used again.
+function used(x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, k: f64): f64 {
+  const d = x0 * y0 + x1 * y1 + x2 * y2;
+  return d + d * k;
+}
+
+// A product multiplies the sum before it.
+function chained(a: Vec3, b: Vec3): f64 {
+  const p = a.x * b.x;
+  const q = p * b.y;
+  return p + q + (p + q) * b.z;
+}
+
+function main() {
+  const xs: f64[] = [1e16, 1.0, -1e16, 0.5, -0.25];
+  // Called through these, so the calls stay calls.
+  const dots = [dot, dot];
+  const dot4s = [dot4, dot4];
+  const rights = [fromTheRight, fromTheRight];
+  const useds = [used, used];
+  const chains = [chained, chained];
+  const i = xs.length % 2;
+
+  // Rounding shows the order: (1e16 + 1) - 1e16 is 0, 1e16 - 1e16 + 1 is 1.
+  const a: Vec3 = { x: xs[0], y: xs[1], z: xs[2] };
+  const b: Vec3 = { x: xs[0], y: xs[2], z: xs[1] };
+  const ones: Vec3 = { x: 1.0, y: 1.0, z: 1.0 };
+  console.log(dots[i](a, ones), dots[i](b, ones), rights[i](a, ones), rights[i](b, ones));
+  const c: Vec4 = { x: xs[0], y: xs[1], z: xs[2], w: xs[1] };
+  const ones4: Vec4 = { x: 1.0, y: 1.0, z: 1.0, w: 1.0 };
+  console.log(dot4s[i](c, ones4));
+  console.log(dots[i]({ x: 0.5, y: -2.0, z: 4.0 }, { x: 1.5, y: 3.0, z: 0.25 }));
+
+  console.log(useds[i](1.5, 2.5, 3.5, 4.5, 5.5, 2.0, xs[3]));
+  console.log(useds[i](NaN, 2.5, 3.5, 4.5, 5.5, 2.0, xs[3]), useds[i](1.0, -0.0, 0.0, 1.0, -0.0, 1.0, 2.0));
+  console.log(chains[i]({ x: 2.0, y: 1.0, z: 1.0 }, { x: 3.0, y: 0.5, z: 0.25 }));
+}

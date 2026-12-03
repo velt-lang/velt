@@ -1,0 +1,3 @@
+mutex_with_opaque_candidate.velt:26:10
+mutex_with_opaque_candidate.velt:15:10
+error: the function passed to `with` comes from an object's field, and may be `fire`, which makes a promise from the locked `Item` that would run after the lock is released

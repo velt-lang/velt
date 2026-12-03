@@ -78,7 +78,7 @@ pub(crate) use helpers::{run_helpers, run_helpers_into, run_helpers_where, std_f
 
 use rustc_hash::FxHashMap;
 use velt_vir::vir::{
-    Callee, Const, FuncId, Function, Inline, Operand, Program, Rvalue, Stmt, Terminator,
+    Callee, Const, FuncId, Function, Inline, Intrinsic, Operand, Program, Rvalue, Stmt, Terminator,
 };
 
 use crate::callgraph::{direct_calls, CallGraph};
@@ -127,10 +127,10 @@ pub(crate) fn cost(func: &Function) -> u64 {
     (stmts + func.blocks.len()) as u64
 }
 
-/// [`cost`] without `func`'s cleanup pads (vir.rs invariant 14: the blocks only an unwind edge
-/// reaches, which run only while a panic unwinds through the frame); a function without unwind
-/// edges (every function of a program that doesn't catch) has its [`cost`].
-pub(crate) fn hot_cost(func: &Function) -> u64 {
+/// `func`'s cleanup pads (vir.rs invariant 14): per block, whether only an unwind edge reaches it
+/// and so it runs only while a panic unwinds through the frame. `None` without unwind edges (every
+/// function of a program that doesn't catch).
+pub(crate) fn pad_blocks(func: &Function) -> Option<Vec<bool>> {
     let unwind = |t: &Terminator| match t {
         Terminator::Call {
             unwind: Some(u), ..
@@ -139,7 +139,7 @@ pub(crate) fn hot_cost(func: &Function) -> u64 {
     };
     let pads: Vec<usize> = func.blocks.iter().filter_map(|b| unwind(&b.term)).collect();
     if pads.is_empty() {
-        return cost(func);
+        return None;
     }
     // The blocks the entry reaches through normal edges; then, from the pads, those it doesn't.
     let n = func.blocks.len();
@@ -167,6 +167,15 @@ pub(crate) fn hot_cost(func: &Function) -> u64 {
             );
         }
     }
+    Some(pad)
+}
+
+/// [`cost`] without `func`'s cleanup pads ([`pad_blocks`]); a function without unwind edges has
+/// its [`cost`].
+pub(crate) fn hot_cost(func: &Function) -> u64 {
+    let Some(pad) = pad_blocks(func) else {
+        return cost(func);
+    };
     let hot = (func.blocks.iter().zip(&pad)).filter(|(_, p)| !**p);
     let stmts: usize = (hot.clone())
         .map(|(b, _)| b.stmts.iter().filter(|s| !matches!(s, Stmt::Nop)).count())
@@ -423,7 +432,7 @@ fn decide(
 
 /// Whether `func` calls nothing but functions that never return (its checks' reports).
 ///
-/// A math operation (`Rvalue::Intrinsic`) counts as the call of its runtime function it was
+/// A math operation (`Intrinsic::Math`) counts as the call of its runtime function it was
 /// lowered from before #1981, so this decides as it did then: taken as a leaf, a function like
 /// `energy` in `bench/nbody.velt`, which divides by a `Math.sqrt`, is inlined into the caller
 /// that holds the hot loop, which then runs 1% more instructions. Whether functions doing math
@@ -436,7 +445,7 @@ fn is_leaf(program: &Program, func: &Function) -> bool {
 /// [`wants`], a call its visit inlines, of a callee that is a leaf by then.
 fn leaf_unless(program: &Program, func: &Function, goes: impl Fn(usize) -> bool) -> bool {
     let math = (func.blocks.iter().flat_map(|b| &b.stmts))
-        .any(|s| matches!(s, Stmt::Assign(_, Rvalue::Intrinsic(..))));
+        .any(|s| matches!(s, Stmt::Assign(_, Rvalue::Intrinsic(Intrinsic::Math(_), _))));
     !math
         && func.blocks.iter().enumerate().all(|(bi, b)| match &b.term {
             Terminator::Call { callee, .. } => match callee {
