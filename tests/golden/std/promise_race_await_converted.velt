@@ -1,0 +1,70 @@
+// check: also with VELT_THREADS=4
+// A `Promise.race` literal: an element converted to the race's error type rejects while a later
+// element awaits, before the race exists: reported, as in Node (#4313).
+class Failed extends Error {}
+
+async function slow(n: number): Promise<number> {
+  for (let i = 0; i < 5; i++) {
+    await yieldNow();
+  }
+  return n;
+}
+
+async function fails(n: number): Promise<number> {
+  await slow(n);
+  console.log("rejecting", n);
+  if (n > 0) {
+    throw new Failed("left " + n);
+  }
+  return n;
+}
+
+async function early(n: number): Promise<number> {
+  console.log("early", n);
+  if (n > 0) {
+    throw new Failed("early " + n);
+  }
+  return n;
+}
+
+async function other(n: number): Promise<number> {
+  if (n > 100) {
+    throw new RangeError("other " + n);
+  }
+  return n;
+}
+
+function rejected(): Promise<number, Failed> {
+  return Promise.reject(new Failed("rej"));
+}
+
+function boom(n: number): number {
+  if (n > 0) {
+    throw new Error("boom " + n);
+  }
+  return n;
+}
+
+class K {
+  async m(n: number): Promise<number> {
+    console.log("method", n);
+    if (n > 0) {
+      throw new Failed("method " + n);
+    }
+    return n;
+  }
+}
+
+function msg(e: unknown): string {
+  return (e as Error).message;
+}
+
+async function main() {
+  try {
+    await Promise.race([early(4), other(await slow(5))]);
+  } catch (e) {
+    console.log("caught", msg(e));
+  }
+  await slow(20);
+  console.log("end");
+}

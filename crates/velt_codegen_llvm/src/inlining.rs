@@ -126,6 +126,9 @@ pub(crate) struct Caps {
     pub grown: Vec<u64>,
     /// Per function: the blocks whose call stays a call (ascending).
     pub kept: Vec<Vec<usize>>,
+    /// Per function: the blocks whose call is a call-site hint of `vir::Function::inline_calls`
+    /// that fits under the limit, which LLVM gets as `alwaysinline` (ascending).
+    pub hinted: Vec<Vec<usize>>,
     /// A function left out of the module: one whose every call is replaced by a helper of the
     /// backend's (std's `strEquals`, strings.rs `hook_fast_path`), internal, and whose address
     /// nothing takes. Its Velt body is for the other backends.
@@ -170,6 +173,7 @@ impl Caps {
         let mut caps = Caps {
             grown: vec![0; n],
             kept: vec![Vec::new(); n],
+            hinted: vec![Vec::new(); n],
             left_out: crate::strings::replaced_hook(program).filter(|&f| !taken[f]),
         };
         // Whether LLVM may inline a function at all (its own attributes, function/mod.rs).
@@ -195,9 +199,18 @@ impl Caps {
                     continue;
                 }
                 let size = caps.grown[g];
+                // A call-site hint stands for the one call site the callee had (velt_opt's
+                // `inline::hints`): taken like one, under the limit, unless another unit calls it.
+                let hinted = func.inline_calls.contains(&vir::FuncId(g as u32))
+                    && !shared.get(g).copied().unwrap_or(false);
+                if hinted && total.saturating_add(size) <= CALLER_LIMIT {
+                    total = total.saturating_add(size);
+                    caps.hinted[f].push(b);
+                    continue;
+                }
                 if always || size <= SMALL {
                     total = total.saturating_add(size);
-                } else if !once[g] {
+                } else if !once[g] && !hinted {
                     // LLVM leaves it a call: no room taken, no cap needed.
                 } else if total.saturating_add(size) <= CALLER_LIMIT {
                     total = total.saturating_add(size);
@@ -218,6 +231,11 @@ impl Caps {
     /// The blocks of function `f` whose call stays a call.
     pub(crate) fn kept(&self, f: usize) -> &[usize] {
         self.kept.get(f).map_or(&[], Vec::as_slice)
+    }
+
+    /// The blocks of function `f` whose call LLVM gets as `alwaysinline` (`Caps::hinted`).
+    pub(crate) fn hinted(&self, f: usize) -> &[usize] {
+        self.hinted.get(f).map_or(&[], Vec::as_slice)
     }
 }
 
