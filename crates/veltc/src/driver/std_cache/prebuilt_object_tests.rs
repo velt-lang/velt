@@ -379,14 +379,39 @@ fn the_writer_is_called_out_to() {
     let declared = &p.funcs[0];
     assert!(declared.blocks.is_empty() && declared.linkage == Linkage::Import);
     assert!(!declared.param_attrs[1].readonly);
+    // The call is a call of an extern of the writer's symbol and signature, which a backend
+    // declares with default visibility, so a shared library of objects can leave it to the
+    // loader (`velt dev`); the hidden declaration is left for the optimizer to drop.
+    let Terminator::Call {
+        callee: Callee::Extern(e),
+        ..
+    } = &p.funcs[1].blocks[0].term
+    else {
+        panic!(
+            "the writer is called as a function: {:?}",
+            p.funcs[1].blocks[0].term
+        );
+    };
+    let e = &p.externs[e.0 as usize];
+    assert_eq!(
+        (e.symbol.as_str(), &e.params[..], e.ret),
+        (write.as_str(), &[Ty::U32, Ty::Ptr][..], Ty::Unit)
+    );
+    assert!(!e.noreturn && e.host.is_none() && e.c_abi.is_none() && !e.variadic);
+    let err = calls_out_are_externs(&p, &calls).unwrap_err();
+    assert!(err.contains(&write), "{err}");
+    p.funcs[0].symbol = "_V3stdN1dropped".into();
+    assert_eq!(calls_out_are_externs(&p, &calls), Ok(()));
+    p.funcs[0].symbol = write.clone();
     assert_eq!(shares_nothing(&p, &HashSet::new(), &HashSet::new()), Ok(()));
     assert_eq!(calls_nothing_else(&p, &calls), Ok(()));
-    // Not called out to: refused.
+    // A call of the declaration itself, not called out to: refused.
+    p.funcs.push(caller(0));
     let err = calls_nothing_else(&p, &[]).unwrap_err();
     assert!(err.contains(&write), "{err}");
     let other = vir::Function::new("_V3stdN1g".into(), vec![], Ty::Unit, Linkage::Import);
     p.funcs.push(other);
-    p.funcs.push(caller(2));
+    p.funcs.push(caller(3));
     let err = calls_nothing_else(&p, &calls).unwrap_err();
     assert!(err.contains("_V3stdN1g"), "{err}");
 }
