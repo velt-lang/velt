@@ -136,6 +136,10 @@ fn compile_and_load(
         .map_err(|e| BuildError::Failed(format!("code generation failed: {e}")));
     sess.timings.push(("jit", start.elapsed()));
     sess.record_details("jit", &steps);
+    if loaded.is_ok() {
+        // The hook library's calls out reach this version (`calls_out.rs`).
+        super::calls_out::point_at(session);
+    }
     // What the reload loop's first splice changes (`swap::Carried::dev_program`).
     if loaded.is_ok() && sess.kept_lowering.is_some() {
         sess.dev_program = Some(program);

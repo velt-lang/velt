@@ -33,6 +33,34 @@ fn export_runtime() {
     }
 }
 
+/// Export, besides the runtime's symbols, `velt`'s forwards of the stdout writer's hooks that
+/// std's prebuilt objects call out to (src/dev/calls_out.rs): the hook library `velt dev` loads
+/// calls them for the program's (`_V3stdP4langP5hooksP6stdoutN*`, the hooks' symbols). A list
+/// of its own, which the linker takes with the runtime's.
+fn export_calls_out() {
+    let Some(out) = std::env::var_os("OUT_DIR") else {
+        return;
+    };
+    let out = std::path::Path::new(&out);
+    let (file, text, flag) = match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("linux") => (
+            "calls_out.dynlist",
+            "{\n  _V3stdP4langP5hooksP6stdoutN*;\n};\n",
+            "--dynamic-list=",
+        ),
+        Ok("macos") => (
+            "calls_out.exports",
+            "__V3stdP4langP5hooksP6stdoutN*\n",
+            "-exported_symbols_list,",
+        ),
+        _ => return,
+    };
+    let path = out.join(file);
+    if std::fs::write(&path, text).is_ok() {
+        println!("cargo:rustc-link-arg-bins=-Wl,{flag}{}", path.display());
+    }
+}
+
 fn git(args: &[&str]) -> Option<String> {
     let out = Command::new("git").args(args).output().ok()?;
     let text = String::from_utf8(out.stdout).ok()?;
@@ -42,6 +70,7 @@ fn git(args: &[&str]) -> Option<String> {
 
 fn main() {
     export_runtime();
+    export_calls_out();
     let hash = git(&["rev-parse", "--short", "HEAD"]).unwrap_or_default();
     println!("cargo:rustc-env=VELT_GIT_HASH={hash}");
     let tag = format!(

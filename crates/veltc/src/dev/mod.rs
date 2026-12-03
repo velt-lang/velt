@@ -12,6 +12,7 @@
 //! - `interrupt`: Ctrl-C, SIGTERM and friends let the supervisor stop the program and wait for
 //!   it before exiting; on Windows `job` also ties programs to the supervisor.
 
+mod calls_out;
 mod child;
 mod edits;
 #[cfg(all(windows, target_arch = "x86_64"))]
