@@ -13,17 +13,34 @@ use crate::lexer::Tok;
 impl<'a> Parser<'a> {
     /// The number of tokens naming the global `Symbol` starting `n` tokens after the cursor:
     /// `Symbol` (1) or `globalThis.Symbol` (3), which names it past a local `Symbol` too; or 0.
+    /// `globalThis` names the global object only in a file where no declaration binds the name
+    /// ([`Self::global_this_free`]); elsewhere the key is the expression it reads.
     pub(super) fn symbol_word_len(&mut self, n: usize) -> usize {
         if self.nth_word(n, "Symbol") {
             1
         } else if self.nth_word(n, "globalThis")
             && self.nth(n + 1) == Tok::Dot
             && self.nth_word(n + 2, "Symbol")
+            && self.global_this_free()
         {
             3
         } else {
             0
         }
+    }
+
+    /// Is every `globalThis` of the source's code followed by `.`, so no declaration binds the
+    /// name (a parameter `globalThis: T`, `const globalThis = …`, a destructured
+    /// `{ globalThis }`) and each one reads a member of the global object? The parser doesn't
+    /// know scopes: a file that mentions the name any other way keeps the expression
+    /// `globalThis.Symbol.<name>` as a computed key, as before (#4384).
+    fn global_this_free(&mut self) -> bool {
+        if let Some(free) = self.global_this_free {
+            return free;
+        }
+        let free = super::global_this_scan::global_this_free(self.src);
+        self.global_this_free = Some(free);
+        free
     }
 
     /// The number of tokens of `[Symbol.<name>]` (or `[globalThis.Symbol.<name>]`) starting `n`

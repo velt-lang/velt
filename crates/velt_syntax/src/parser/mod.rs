@@ -19,6 +19,7 @@ mod expr;
 mod field_types;
 mod fn_exprs;
 mod for_loop;
+mod global_this_scan;
 mod import_meta;
 mod import_types;
 mod imports;
@@ -124,6 +125,9 @@ pub(crate) struct Parser<'a> {
     /// The names computed keys `[NAME]` mention (`parse_symbol_key`): a script keeps a top-level
     /// `const` of such a name at module level, where sema can resolve the key (`kept_vars`).
     computed_keys: BTreeSet<String>,
+    /// Does every `globalThis` of the source name the global object (`symbol_keys.rs`
+    /// `global_this_free`)? Found on first use.
+    global_this_free: Option<bool>,
     /// In the head of a `for` loop before its first `;`, outside the places `allow_in` covers:
     /// `in` there is the loop's (`for (k in o)`), not the operator (`"k" in o`), as in
     /// JavaScript's grammar (`[~In]`).
@@ -213,6 +217,7 @@ impl<'a> Parser<'a> {
             stmt_start: 0,
             depth_scan: asi::DepthScan::default(),
             computed_keys: BTreeSet::new(),
+            global_this_free: None,
             no_in: false,
             ambient: None,
             define_at: None,
