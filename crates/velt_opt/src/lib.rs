@@ -42,6 +42,9 @@
 //!   an inlined callee's `Result`) goes to the test's target directly when the jumping block
 //!   stored a constant there, so each return of an inlined throwing callee continues on its own
 //!   path.
+//! - `decided_tests`: a case block of a switch that jumps to a test of the switched value goes
+//!   where the test would (with a copy of the joining block's few statements), so the cases of an
+//!   inlined `switch` on a tag skip the caller's test of the same tag.
 //! - `simplify_cfg`: jump threading, unreachable-block removal, block merging, renumbering.
 //! - `dead_funcs`: drops internal functions unreachable from exported ones.
 //! - `append_versions`: once the rounds are done, a loop around a write that may append (an
@@ -124,6 +127,7 @@ mod copyprop;
 mod dce;
 mod dead_fills;
 mod dead_funcs;
+mod decided_tests;
 mod divisions;
 mod dropped_zeros;
 mod enum_sroa;
@@ -505,6 +509,19 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                     false
                 });
             }
+            // The objects whose appends are calls until here, and those only dead copies tie to an
+            // escaping pointer (#4172).
+            let allocator = heap_sroa::Allocator::find(program);
+            let aggs = &program.aggs;
+            each_function(served.bodies(&mut program.funcs), t, |t, func| {
+                if t.time("heap_sroa", || heap_sroa::run_late(aggs, allocator, func)) {
+                    t.time("sroa", || sroa::run(aggs, func));
+                    t.time("copyprop", || copyprop::run(func));
+                    t.time("dce", || dce::run(aggs, func));
+                    t.time("simplify_cfg", || simplify_cfg::run(func));
+                }
+                false
+            });
             let paired = t.time("fits_pair", || fits_pair::run(program));
             for f in paired {
                 let func = &mut program.funcs[f];
@@ -559,6 +576,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 if t.time("numrep", || numrep::run(&env, func)) {
                     numrep_cleanup(aggs, func, t);
                 }
+                t.time("numrep", || numrep::step_counter::run(func));
                 t.time("divisions", || divisions::run(func));
                 t.time("dead_fills", || dead_fills::run(aggs, allocator, func));
                 if t.time("dropped_zeros", || dropped_zeros::run(&runtime, func)) {
@@ -754,6 +772,7 @@ fn speed_round(
         changed |= t.time("sroa", || sroa::run(aggs, func));
         changed |= t.time("dce", || dce::run(aggs, func));
         changed |= t.time("thread_tags", || thread_tags::run(aggs, func));
+        changed |= t.time("decided_tests", || decided_tests::run(func));
         changed |= t.time("simplify_cfg", || simplify_cfg::run(func));
         changed
     });

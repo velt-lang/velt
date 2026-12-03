@@ -362,3 +362,34 @@ fn object_types_are_not_copy() {
          function main() { const a = ({ x: 1 } as S); const b = a; console.log(a.x, b.x); }",
     );
 }
+
+/// A union passed as `any` is matched, and the arm's binding becomes a move after `moved_roots`
+/// ran (`Flip`, which also moves the matched param): only the next visit of the body sees the
+/// param moved and makes it owned, so a visit that flipped a binding is followed by another
+/// (#4182; std's `anyHasOwnProxy` has this shape).
+#[test]
+fn a_param_moved_through_a_flipped_binding_is_owned() {
+    let p = ok_src(
+        "function keepAny(s: any): any { return s; }
+         function take(o: any, k: string | symbol): any {
+           if (o instanceof Map) { return keepAny(k); }
+           return keepAny(k);
+         }
+         function main() { console.log(take(1, `x${1}`)); }",
+    );
+    assert_eq!(func(&p, "take").params[1].mode, PassMode::Owned);
+}
+
+/// A body that calls itself reads its own modes: once a visit makes `s` owned, the next visit
+/// patches the recursive call to move it too (#4182).
+#[test]
+fn a_recursive_call_moves_to_the_param_its_own_visit_made_owned() {
+    let p = ok_src(
+        "function keep(s: string): string { return s; }
+         function r(s: string, n: i64): string { if (n == 0) { return keep(s); } return r(s, n - 1); }
+         function main() { console.log(r(`x${1}`, 3)); }",
+    );
+    let r = func(&p, "r");
+    assert_eq!(r.params[0].mode, PassMode::Owned);
+    assert_eq!(uses_of(r, "s"), vec![UseMode::Move, UseMode::Move]);
+}
