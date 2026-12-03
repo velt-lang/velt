@@ -8,6 +8,7 @@ import {
   addressCopy,
   addressLoad,
   addressStore,
+  inline,
   strByteLen,
   strDataAddress,
   strFromWords,
@@ -87,6 +88,46 @@ export function loneOf(s: string): u64 {
   }
   const buffer = (strWord0(s) - ((w2 >> OFFSET_SHIFT) & FIELD)) as usize;
   return loneField(buffer) == 0 ? 0 : LONE_UNKNOWN;
+}
+
+/**
+ * The lone surrogates of a static or heap string that is not ASCII, from its words `w0` and `w2`,
+ * as `loneOf` reads them but with nothing called (an append's own path): unknown for a static
+ * string, the header's count for a plain heap one, and for a slice none when its buffer has none,
+ * else unknown.
+ */
+@inline("always")
+export function wideLone(w0: u64, w2: u64): u64 {
+  if (w2 == 0) {
+    return LONE_UNKNOWN;
+  }
+  if (w2 < SLICE) {
+    return loneField(w0 as usize);
+  }
+  return loneField((w0 - ((w2 >> OFFSET_SHIFT) & FIELD)) as usize) == 0 ? 0 : LONE_UNKNOWN;
+}
+
+/**
+ * Do the `n` bytes at `at` start with a low surrogate that joins a high one ending the `len`
+ * bytes of text of the heap buffer `data`, which has a header? `startsWithLow` and `joinsEnd`
+ * with nothing called.
+ */
+@inline("always")
+export function joinsBuffer(data: usize, len: usize, at: usize, n: usize): bool {
+  if (n < 3 || len < 3 || loneField(data) == 0) {
+    return false;
+  }
+  // SAFETY: the first two of the caller's `n` bytes at `at`, and the third and second bytes from
+  // the end of the buffer's `len` bytes of text.
+  unsafe {
+    return (
+      addressLoad<u8>(at) == 0xed &&
+      addressLoad<u8>(at + 1) >= 0xb0 &&
+      addressLoad<u8>(data + len - 3) == 0xed &&
+      addressLoad<u8>(data + len - 2) >= 0xa0 &&
+      addressLoad<u8>(data + len - 2) < 0xb0
+    );
+  }
 }
 
 /** Do the `n` bytes at `at` start with a low surrogate (`ED B0..BF`)? */

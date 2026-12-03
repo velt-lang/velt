@@ -1,0 +1,56 @@
+// velt/lang/string (internal): `a + b` (#2196 track K, S4 step 2), the `str_concat` hook's work
+// (std/lang/hooks/str_core.velt): one new string of exactly its size, or an operand when the
+// other is empty; and the text of a string with a piece joining it across a surrogate pair, which
+// a concatenation and an append that cannot join in place (append.velt) both make. A high
+// surrogate ending the text and a low one starting the piece join into the pair's code point
+// (canonical WTF-8), so the result counts two lone surrogates less.
+
+import { share, strByteLen, strDataAddress, strLen } from "velt/lang/intrinsics";
+import { addLone, grown, loneLessOne } from "velt/lang/string/buffer_alloc";
+import {
+  joinedPair,
+  joinedText,
+  joinsEnd,
+  loneOf,
+  startsWithLow,
+} from "velt/lang/string/text_parts";
+
+/**
+ * The text of `a` with the `n` bytes at `at` after it, which start with a low surrogate that
+ * joins the high one ending `a`. Room to grow when `spare` (an append), else exactly its size.
+ */
+export function joined(
+  a: string,
+  at: usize,
+  n: usize,
+  units: usize,
+  lone: u64,
+  spare: bool,
+): string {
+  const len = strByteLen(a);
+  const from = strDataAddress(a);
+  const pair = joinedPair(from + len - 3, at);
+  const size = len + n - 2;
+  const l = addLone(loneLessOne(loneOf(a)), loneLessOne(lone));
+  const cap = spare ? grown(size, size) : size;
+  return joinedText(from, len - 3, pair, 4, at + 3, n - 3, strLen(a) + units, l, cap);
+}
+
+/** `a + b`: an empty operand gives the other one (another reference), else one new string. */
+export function concat(a: string, b: string): string {
+  const nb = strByteLen(b);
+  if (nb == 0) {
+    return share(a);
+  }
+  const na = strByteLen(a);
+  if (na == 0) {
+    return share(b);
+  }
+  const at = strDataAddress(b);
+  const lone = loneOf(b);
+  if (startsWithLow(at, nb) && joinsEnd(a)) {
+    return joined(a, at, nb, strLen(b), lone, false);
+  }
+  const units = strLen(a) + strLen(b);
+  return joinedText(strDataAddress(a), na, 0, 0, at, nb, units, addLone(loneOf(a), lone), na + nb);
+}

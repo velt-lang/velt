@@ -1,10 +1,10 @@
-// velt/lang/string (internal): `s += t` and `a + b` (#2196 track K, S4 step 2), the `str_append`
-// and `str_concat` hooks' work (std/lang/hooks/str_core.velt): an append writes in place when `s`
-// is inline with room or holds the only reference to a heap buffer of its kind with room, grows
-// that buffer geometrically when it is full (moving an ASCII buffer behind a header for its first
-// other text), and otherwise makes `s` a new string; a concatenation makes one string of exactly
-// its size. A high surrogate ending the text and a low one starting the piece join into the pair's
-// code point (canonical WTF-8), so the result counts two lone surrogates less.
+// velt/lang/string (internal): `s += t` (#2196 track K, S4 step 2), the `str_append` hook's work
+// (std/lang/hooks/str_core.velt): an append writes in place when `s` is inline with room or holds
+// the only reference to a heap buffer of its kind with room, grows that buffer geometrically when
+// it is full (moving an ASCII buffer behind a header for its first other text), and otherwise
+// makes `s` a new string (`a + b` is concat.velt). A high surrogate ending the text and a low one
+// starting the piece join into the pair's code point (canonical WTF-8), so the result counts two
+// lone surrogates less.
 //
 // The piece is read where it is, so it may be `s` itself (`s += s`) or lie in `s`'s buffer: an
 // in-place write goes past `s`'s text, which is all a piece of the unique buffer can be, and a
@@ -17,7 +17,6 @@ import {
   noInline,
   rawAlloc,
   rawFree,
-  share,
   strByteLen,
   strDataAddress,
   strFromWords,
@@ -40,12 +39,15 @@ import {
   loneLessOne,
   setLoneField,
 } from "velt/lang/string/buffer_alloc";
+import { joined } from "velt/lang/string/concat";
 import {
   joinedPair,
   joinedText,
+  joinsBuffer,
   joinsEnd,
   loneOf,
   startsWithLow,
+  wideLone,
 } from "velt/lang/string/text_parts";
 import {
   INLINE,
@@ -83,9 +85,9 @@ export function append(s: Mut<string>, t: string): void {
     ) {
       const at = inl ? strDataAddress(t) : strWord0(t) as usize;
       if (units != n && !inl) {
-        const lone = loneOf(t);
+        const lone = wideLone(strWord0(t), tw2);
         if (lone != 0) {
-          if (startsWithLow(at, n) && joinsEnd(s)) {
+          if (joinsBuffer(data, len, at, n)) {
             appendAny(s, t, inl, n, units);
             return;
           }
@@ -362,44 +364,4 @@ function appendJoined(s: Mut<string>, at: usize, n: usize, units: usize, lone: u
   // SAFETY: `s`'s own words: its reference moves here, given up after the copy below.
   const old = unsafe { strFromWords(strWord0(s), strWord1(s), strWord2(s)) };
   moveInto(s, joined(old, at, n, units, lone, true));
-}
-
-/**
- * The text of `a` with the `n` bytes at `at` after it, which start with a low surrogate that
- * joins the high one ending `a`. Room to grow when `spare` (an append), else exactly its size.
- */
-export function joined(
-  a: string,
-  at: usize,
-  n: usize,
-  units: usize,
-  lone: u64,
-  spare: bool,
-): string {
-  const len = strByteLen(a);
-  const from = strDataAddress(a);
-  const pair = joinedPair(from + len - 3, at);
-  const size = len + n - 2;
-  const l = addLone(loneLessOne(loneOf(a)), loneLessOne(lone));
-  const cap = spare ? grown(size, size) : size;
-  return joinedText(from, len - 3, pair, 4, at + 3, n - 3, strLen(a) + units, l, cap);
-}
-
-/** `a + b`: an empty operand gives the other one (another reference), else one new string. */
-export function concat(a: string, b: string): string {
-  const nb = strByteLen(b);
-  if (nb == 0) {
-    return share(a);
-  }
-  const na = strByteLen(a);
-  if (na == 0) {
-    return share(b);
-  }
-  const at = strDataAddress(b);
-  const lone = loneOf(b);
-  if (startsWithLow(at, nb) && joinsEnd(a)) {
-    return joined(a, at, nb, strLen(b), lone, false);
-  }
-  const units = strLen(a) + strLen(b);
-  return joinedText(strDataAddress(a), na, 0, 0, at, nb, units, addLone(loneOf(a), lone), na + nb);
 }
