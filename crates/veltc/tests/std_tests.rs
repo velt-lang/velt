@@ -147,9 +147,15 @@ fn run_tests(dir: &Path, files: &[PathBuf], release: bool, work: &Work) -> Optio
     ))
 }
 
-/// Test files known to leave blocks unfreed under the executor in Velt since #2649's switch, with
-/// the issue that tracks it: their leak is reported, but doesn't fail the run.
+/// Test files known to leave blocks unfreed, with the issue that tracks it or why: their leak is
+/// reported, but doesn't fail the run. Most since the executor in Velt (#2649's switch); the
+/// symbol records' test keeps its symbols' heap descriptions, which a record holds for the
+/// process (std/lang/symbol/record.velt), counted since the leak check adds the heap strings.
 const KNOWN_LEAKS: &[(&str, &str)] = &[
+    (
+        "std/lang/symbol/record.test.velt",
+        "kept: a symbol's record keeps its description",
+    ),
     ("tests/std/fetch/h2.test.velt", "#2842"),
     ("tests/std/fetch/wire.test.velt", "#2842"),
     ("tests/std/websocket/client.test.velt", "#2842"),
