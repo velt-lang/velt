@@ -1,0 +1,7 @@
+40000 128512 128512 true
+40000 true
+20000 true
+56 128512 56832 55357
+40 128512 "aa😀aa" "\ude00aaaaaaaaaaaaaaaaaa😀aaaaaaaaaaaaaaaaaa\ud83d"
+"abcdefghijklmnopqrstuvwxyz😀\ud83d"
+"abcdefghijklmnopqrstuvwxyz😀😀" 30
