@@ -23,6 +23,7 @@
 //! intrinsics are in tasks.rs, shared-state intrinsics in sync.rs.
 
 mod all;
+mod all_child;
 pub(in crate::lower) mod all_early;
 mod all_frame;
 mod all_settle;

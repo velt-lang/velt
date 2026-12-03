@@ -1,0 +1,185 @@
+//! The call-site hints of `vir::Function::inline_calls` (#4304), checked once inlining is done.
+//!
+//! Lowering hints the child polls of an inline `Promise.all`: the parent's poll calls each one
+//! twice, at its element and at the join, where it called it once before the element started
+//! it, and one call site of an internal function is inlined (here up to `ONCE_COST`, by LLVM
+//! almost whatever its size). A hint stands for that one site, so it is kept only where the
+//! callee is what one site was:
+//! - every direct call of it is in one function, which hints it;
+//! - nothing takes its address (a vtable entry, a function value) and it is internal, so the
+//!   calls here are all of its uses;
+//! - it may be inlined (not `@noInline`) and is within `ONCE_COST`, the size a single call site
+//!   is inlined at;
+//! - it is not the caller itself.
+//!
+//! Otherwise the hint goes, and the calls are left to the backend's own choice as before. Backends
+//! read what is left: LLVM's `alwaysinline` call-site attribute (velt_codegen_llvm), which its
+//! always-inliner takes where the callee isn't recursive.
+
+use velt_vir::vir::{FuncId, Inline, Linkage, Program};
+
+use crate::callgraph::{address_refs, direct_calls, static_refs};
+
+/// Drop the hints whose callee is not what a single call site was (module docs).
+pub(crate) fn check(program: &mut Program) {
+    let n = program.funcs.len();
+    if program.funcs.iter().all(|f| f.inline_calls.is_empty()) {
+        return;
+    }
+    // Per function: the functions calling it directly, and whether its address is taken.
+    let mut callers: Vec<Vec<usize>> = vec![vec![]; n];
+    let mut taken = vec![false; n];
+    for (i, f) in program.funcs.iter().enumerate() {
+        for id in direct_calls(f) {
+            if let Some(c) = callers.get_mut(id.0 as usize) {
+                if !c.contains(&i) {
+                    c.push(i);
+                }
+            }
+        }
+        for id in address_refs(f) {
+            if let Some(t) = taken.get_mut(id.0 as usize) {
+                *t = true;
+            }
+        }
+    }
+    for id in static_refs(program) {
+        if let Some(t) = taken.get_mut(id.0 as usize) {
+            *t = true;
+        }
+    }
+    let keep = |caller: usize, callee: FuncId| {
+        let g = callee.0 as usize;
+        let Some(f) = program.funcs.get(g) else {
+            return false;
+        };
+        g != caller
+            && callers[g] == [caller]
+            && !taken[g]
+            && f.linkage == Linkage::Internal
+            && f.inline != Inline::Never
+            && super::cost(f) <= super::ONCE_COST
+    };
+    let kept: Vec<Vec<FuncId>> = (program.funcs.iter().enumerate())
+        .map(|(i, f)| {
+            f.inline_calls
+                .iter()
+                .copied()
+                .filter(|&g| keep(i, g))
+                .collect()
+        })
+        .collect();
+    for (f, k) in program.funcs.iter_mut().zip(kept) {
+        f.inline_calls = k;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::builder::*;
+    use velt_vir::vir::{BinOp, Callee, Const, Function, Operand, Rvalue, Ty};
+
+    /// `name(x) = x + 1 + 1 + …` with `adds` statements.
+    fn adder(name: &str, adds: usize) -> Function {
+        let mut fb = FuncBuilder::new(name, &[Ty::I64], Ty::I64, Linkage::Internal);
+        let x = fb.param(0);
+        let b = fb.block();
+        for _ in 0..adds {
+            fb.assign(b, x, bin(BinOp::Add, copy_local(x), int(1, Ty::I64)));
+        }
+        fb.ret(b, copy_local(x));
+        fb.finish()
+    }
+
+    /// Exported `name` calling `callee` twice (an element's first poll and the join's), hinting
+    /// it when `hint`.
+    fn caller(name: &str, callee: FuncId, hint: bool) -> Function {
+        let mut fb = FuncBuilder::export(name, &[], Ty::I64);
+        let acc = fb.local(Ty::I64);
+        let mut b = fb.block();
+        fb.assign(b, acc, Rvalue::Use(int(0, Ty::I64)));
+        for _ in 0..2 {
+            b = fb.call(b, Callee::Func(callee), vec![copy_local(acc)], Some(acc));
+        }
+        fb.ret(b, copy_local(acc));
+        let mut f = fb.finish();
+        if hint {
+            f.inline_calls = vec![callee];
+        }
+        f
+    }
+
+    fn hints_after_check(p: &mut Program) -> Vec<Vec<FuncId>> {
+        check(p);
+        p.funcs.iter().map(|f| f.inline_calls.clone()).collect()
+    }
+
+    /// The child poll of an inline join: two calls from its parent, nothing else: kept.
+    #[test]
+    fn a_callee_only_its_hinting_caller_calls_keeps_the_hint() {
+        let mut pb = ProgramBuilder::new();
+        let child = pb.add(adder("child", 500));
+        let parent = pb.add(caller("parent", child, true));
+        let mut p = pb.finish();
+        assert_eq!(hints_after_check(&mut p)[parent.0 as usize], [child]);
+    }
+
+    /// A second caller, a taken address, `@noInline` or a size past `ONCE_COST`: what one call
+    /// site of it would not have been inlined at, so the hint goes.
+    #[test]
+    fn a_callee_one_site_would_not_take_loses_the_hint() {
+        // Called from another function too.
+        let mut pb = ProgramBuilder::new();
+        let child = pb.add(adder("child", 500));
+        let parent = pb.add(caller("parent", child, true));
+        pb.add(caller("other", child, false));
+        let mut p = pb.finish();
+        assert!(hints_after_check(&mut p)[parent.0 as usize].is_empty());
+
+        // Its address taken (a heap future's vtable, a function value).
+        let mut pb = ProgramBuilder::new();
+        let child = pb.add(adder("child", 500));
+        let parent = pb.add(caller("parent", child, true));
+        let mut fb = FuncBuilder::export("taker", &[], Ty::Ptr);
+        let b = fb.block();
+        fb.ret(b, Operand::Const(Const::Func(child), Ty::Ptr));
+        pb.add(fb.finish());
+        let mut p = pb.finish();
+        assert!(hints_after_check(&mut p)[parent.0 as usize].is_empty());
+
+        // `@noInline`.
+        let mut pb = ProgramBuilder::new();
+        let mut f = adder("child", 500);
+        f.inline = Inline::Never;
+        let child = pb.add(f);
+        let parent = pb.add(caller("parent", child, true));
+        let mut p = pb.finish();
+        assert!(hints_after_check(&mut p)[parent.0 as usize].is_empty());
+
+        // Larger than a single call site is inlined at.
+        let mut pb = ProgramBuilder::new();
+        let child = pb.add(adder("child", super::super::ONCE_COST as usize + 1));
+        let parent = pb.add(caller("parent", child, true));
+        let mut p = pb.finish();
+        assert!(hints_after_check(&mut p)[parent.0 as usize].is_empty());
+    }
+
+    /// A function hinting itself (a recursive poll) loses the hint.
+    #[test]
+    fn a_self_hint_goes() {
+        let mut pb = ProgramBuilder::new();
+        let me = pb.reserve();
+        let mut f = caller("me", me, true);
+        f.linkage = Linkage::Internal;
+        pb.set(me, f);
+        let mut fb = FuncBuilder::export("main", &[], Ty::I64);
+        let r = fb.local(Ty::I64);
+        let b = fb.block();
+        let b = fb.call(b, Callee::Func(me), vec![], Some(r));
+        fb.ret(b, copy_local(r));
+        pb.add(fb.finish());
+        let mut p = pb.finish();
+        assert!(hints_after_check(&mut p)[me.0 as usize].is_empty());
+    }
+}

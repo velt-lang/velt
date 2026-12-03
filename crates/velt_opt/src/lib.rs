@@ -650,6 +650,9 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
     }
     let speed = matches!(level, OptLevel::Speed);
     t.time("heap_calls", || heap_calls::run(program, speed));
+    // The call-site hints that stand for what one call site was (`inline::hints`), once the
+    // inliner is done with the calls.
+    t.time("inline_hints", || inline::hints::check(program));
     t.time("dead_funcs", || dead_funcs::run(program));
 }
 
