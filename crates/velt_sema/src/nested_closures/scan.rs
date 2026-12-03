@@ -304,6 +304,21 @@ pub(super) fn held_in(stmts: &[ast::Stmt]) -> FxHashSet<String> {
     s.held
 }
 
+/// Does declaration statement `decl` read one of `names` as a value in its body (`return
+/// inner`, `[ev, od]`)? A recursive group made only for identity captures nothing, so a member
+/// has no env of its own: a member it reads is a new value at each read, never the one called,
+/// so a held declaration reading itself or its group stays a declaration, one value as before.
+pub(super) fn body_holds(decl: &ast::Stmt, names: &[&str]) -> bool {
+    let S::Item(item) = &decl.kind else {
+        return false;
+    };
+    let I::Function(f) = &item.kind else {
+        return false;
+    };
+    let held = held_in(&f.body.stmts);
+    names.iter().any(|n| held.contains(*n))
+}
+
 pub(crate) fn scan_stmt(st: &ast::Stmt) -> Scan {
     let mut s = Scan::default();
     s.stmt(st);

@@ -346,7 +346,8 @@ impl Rw {
                 && !cands
                     .iter()
                     .any(|o| o.name.name != me && c.free.contains(&o.name.name));
-            let fits = !c.free.contains(me) || group_misfit(stmts, c).is_none();
+            let fits = !c.free.contains(me)
+                || group_misfit(stmts, c).is_none() && !scan::body_holds(&stmts[c.at], &[me]);
             if !conv[i] && held.contains(me) && alone && fits && c.decorated.is_none() {
                 conv[i] = true;
             }
