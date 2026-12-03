@@ -266,6 +266,52 @@ function cond() {
   console.log(log.join(","));
 }
 
+// Only the `push` branches give nothing: the others keep their types (`void | undefined`).
+const fU = (s        ) => (okTop ? log.push(s) : undefined);
+function gU(s        ) {
+  return okTop ? log.push(s) : undefined;
+}
+const hN = (s        ) => (okTop ? log.push(s) : null);
+const rU = (s        ) => (!okTop ? undefined : log.push(s));
+const bU = (s        ) => {
+  return okTop ? log.push(s) : undefined;
+};
+const aU = async (s        ) => (okTop ? log.push(s) : undefined);
+class Items {
+  items           = [];
+  put(s        ) {
+    return okTop ? this.items.push(s) : undefined;
+  }
+}
+fU("u1");
+gU("u2");
+const top3 = hN("u3") === null;
+
+// A block-body `push` arrow returned beside a value function, its call's result kept.
+function pickB(c         ) {
+  if (c) {
+    return (s        ) => {
+      return log.push(s);
+    };
+  }
+  return growS;
+}
+
+async function undefBranches() {
+  console.log(top3, hN("u4") === null);
+  rU("u5");
+  bU("u6");
+  await aU("u7");
+  const it = new Items();
+  it.put("i");
+  ["m1", "m2"].map((s) => (okTop ? log.push(s) : undefined));
+  const objs = [{ f: gU }, { f: noteS }];
+  objs[0].f("o1");
+  const kept = pickB(true)("b1");
+  pickB(false)("b2");
+  console.log(it.items.join(","), log.join(","));
+}
+
 function held(ok         ) {
   const a = [pushP, growS];
   a[0]("a");
@@ -323,6 +369,7 @@ async function main() {
   const ok = process.argv.length < 99;
   held(ok);
   cond();
+  await undefBranches();
   inPlace(ok);
   const k = new K();
   const r3 = await sel3(!ok, !ok)("c");

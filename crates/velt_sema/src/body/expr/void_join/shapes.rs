@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 
+use velt_common::Span;
 use velt_syntax::ast;
 
 use crate::body::expr::callback::synth;
@@ -97,10 +98,15 @@ pub(super) fn may_be_fn(e: &ast::Expr) -> bool {
         )
 }
 
-/// May the arrow body `b` give nothing (told without its types)?
+/// May the arrow body `b` give nothing (told without its types)? A block that returns only
+/// calls (`{ return log.push(s); }`) may, as an expression body that is a call may.
 pub(super) fn may_give_nothing(b: &ast::ArrowBody) -> bool {
     match b {
-        ast::ArrowBody::Block(b) => !crate::nested_closures::scan::returns_value(b),
+        ast::ArrowBody::Block(b) => {
+            let mut vs = vec![];
+            returned_values(b, &mut vs);
+            vs.into_iter().all(expr_may_give_nothing)
+        }
         ast::ArrowBody::Expr(e) => expr_may_give_nothing(e),
     }
 }
@@ -170,17 +176,22 @@ fn stmt_returned<'e>(s: &'e ast::Stmt, out: &mut Vec<&'e ast::Expr>) {
     }
 }
 
-/// Is `e` a `push` call (`xs.push(x)`), told by its name, or a `?:` with one as a branch
-/// (`ok ? xs.push(a) : xs.push(b)`)? Where its value is a function's inferred result, it gives
-/// nothing: with a branch of another type, the `?:` didn't check before `push` gave its length.
-pub(crate) fn is_push(e: &ast::Expr) -> bool {
+/// The `push` calls (`xs.push(x)`, told by their name) whose value is `e`'s: `e` itself, or a
+/// branch of a `?:` (`ok ? xs.push(a) : undefined`), through parentheses. Where `e` is a
+/// function's inferred result, they give nothing, and the other branches keep their types.
+pub(crate) fn push_calls(e: &ast::Expr, out: &mut Vec<Span>) {
     use ast::ExprKind as E;
     match &e.kind {
-        E::Paren(x) => is_push(x),
-        E::Cond { then, els, .. } => is_push(then) || is_push(els),
-        E::Call { callee, .. } => {
-            matches!(&callee.kind, E::Member { prop, .. } if prop.name == "push")
+        E::Paren(x) => push_calls(x, out),
+        E::Cond { then, els, .. } => {
+            push_calls(then, out);
+            push_calls(els, out);
         }
-        _ => false,
+        E::Call { callee, .. } => {
+            if matches!(&callee.kind, E::Member { prop, .. } if prop.name == "push") {
+                out.push(e.span);
+            }
+        }
+        _ => {}
     }
 }

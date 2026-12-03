@@ -506,10 +506,10 @@ impl FnCx<'_, '_> {
                     Some(r) => self.returned(e, r),
                     // `() => a` of a constant of widening literals: so is a call's result.
                     None => {
-                        // An inferred result never comes from `push`: `(s) => log.push(s)` gives
-                        // nothing, so joins of it type as they did before `push` gave its length.
-                        let push = super::void_join::is_push(e).then_some(self.cx.ty.unit);
-                        let h = self.expr(e, push, Want::Move);
+                        // `(s) => log.push(s)` gives nothing, so joins of it type as they did
+                        // before `push` gave its length.
+                        self.inferred_result(e);
+                        let h = self.expr(e, None, Want::Move);
                         self.f.widening_result = self.fresh_depth(e);
                         h
                     }

@@ -7,7 +7,7 @@
 
 mod shapes;
 
-pub(crate) use shapes::is_push;
+pub(crate) use shapes::push_calls;
 
 use std::borrow::Cow;
 
@@ -351,6 +351,8 @@ impl FnCx<'_, '_> {
                         Gives::Value
                     })
                 }
+                // It returns calls (`{ return log.push(s); }`): told by its type below.
+                ast::ArrowBody::Block(b) if crate::nested_closures::scan::returns_value(b) => {}
                 // Each statement completes: the end is reached.
                 ast::ArrowBody::Block(b) if !may_not_complete(&b.stmts) => {
                     return Some(match is_async {
@@ -381,10 +383,14 @@ impl FnCx<'_, '_> {
         };
         let ty = &self.cx.ty;
         let is_async = matches!(&e.kind, ast::ExprKind::Arrow { is_async: true, .. });
+        // `void | undefined` (`ok ? xs.push(s) : undefined`) says nothing too.
+        let nothing = |t: TyId| {
+            t == ty.unit || matches!(ty.kind(t), TyKind::Option(inner, _) if *inner == ty.unit)
+        };
         let gives = match ty.promise_payload(ret) {
-            _ if ret == ty.unit => Gives::Nothing,
+            _ if nothing(ret) => Gives::Nothing,
             _ if ret == ty.never => return Some(Gives::Never),
-            Some(v) if v == ty.unit => Gives::PromiseOfNothing,
+            Some(v) if nothing(v) => Gives::PromiseOfNothing,
             Some(_) if is_async => Gives::AsyncValue,
             Some(_) => Gives::PromiseValue,
             None => Gives::Value,

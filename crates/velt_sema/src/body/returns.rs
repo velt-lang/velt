@@ -422,12 +422,8 @@ impl FnCx<'_, '_> {
                     .find(|t| *t != never)
             })
             .flatten();
-        // An inferred result never comes from `push` (`return log.push(s)` gives nothing), so a
-        // function's type is the one it had before `push` gave its length.
-        let hint = match super::expr::is_push(e) {
-            true => Some(self.cx.ty.unit),
-            false => hint,
-        };
+        // `return log.push(s)` gives nothing here.
+        self.inferred_result(e);
         let outer = std::mem::replace(&mut self.cx.rec.in_return, true);
         let h = self.expr(e, hint, Want::Move);
         self.cx.rec.in_return = outer;

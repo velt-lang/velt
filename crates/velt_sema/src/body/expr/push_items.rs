@@ -23,7 +23,7 @@ use velt_syntax::ast;
 use crate::body::places::{is_path, is_place, place_root, set_place_mode};
 use crate::body::LocalKind;
 use crate::body::{FnCx, Want};
-use crate::hir::{self, BinOp, ExprKind as H, Intrinsic, StmtKind as S, TyId, UseMode};
+use crate::hir::{self, BinOp, ExprKind as H, Intrinsic, StmtKind as S, TyId, TyKind, UseMode};
 
 /// One argument of `push`, evaluated.
 enum Item {
@@ -86,10 +86,24 @@ impl FnCx<'_, '_> {
         self.mk(H::Block(block), ty, span)
     }
 
-    /// Is the new length the `push` call at `span` gives dropped: an expression statement, or
-    /// where `void` is expected (`exp`: a function's inferred result too, `is_push`)?
+    /// Is the new length the `push` call at `span` gives dropped: an expression statement, where
+    /// `void` is expected (`exp`; `void | undefined` too, a declared function's inferred result
+    /// checked again), or a function's inferred result (`inferred_pushes`)?
     pub(super) fn push_dropped(&self, exp: Option<TyId>, span: Span) -> bool {
-        self.discard_at == Some(span) || exp == Some(self.cx.ty.unit)
+        let unit = self.cx.ty.unit;
+        let nothing = exp.is_some_and(|t| {
+            t == unit || matches!(self.cx.ty.kind(t), TyKind::Option(inner, _) if *inner == unit)
+        });
+        self.discard_at == Some(span) || nothing || self.inferred_pushes.contains(&span)
+    }
+
+    /// `e` is a function's inferred result: an inferred result never comes from `push`, so the
+    /// `push` calls that give `e`'s value (`super::void_join::push_calls`) give nothing, and a
+    /// function's type is the one it had before `push` gave its length.
+    pub(crate) fn inferred_result(&mut self, e: &ast::Expr) {
+        let mut calls = vec![];
+        super::void_join::push_calls(e, &mut calls);
+        self.inferred_pushes.extend(calls);
     }
 
     /// A plain item, converted to the element type; bound to a temporary unless it is a

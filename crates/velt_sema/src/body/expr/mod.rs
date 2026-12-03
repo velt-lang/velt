@@ -99,7 +99,6 @@ mod static_call;
 mod storage_floats;
 pub(crate) use env_globals::NODE_GLOBALS;
 pub(crate) use primitive_statics::primitive_this;
-pub(crate) use void_join::is_push;
 mod array_view_cast;
 pub(crate) mod await_value;
 mod checked_key;
