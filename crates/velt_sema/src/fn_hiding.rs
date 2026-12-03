@@ -24,9 +24,10 @@
 //! optional parameter or one with a default can't tell from no argument: it matches only a hide
 //! that may leave out a rest parameter (whose array would be one longer in Node).
 //!
-//! Types are matched by their parameter and result types, error sets left out. A type mentioning
-//! a type parameter matches any of its arity: a generic body is checked once, and its
-//! instantiations may be any of them.
+//! Types are matched by their parameter and result types, error sets left out. A hide in a
+//! generic body whose type mentions its type parameters is one at each type its instantiations
+//! make (`instances`); a type that still mentions one (a widening in a generic body, or a hide
+//! whose instantiations can't all be followed) matches any of its arity.
 //!
 //! A widened value known to be one closure (an arrow, or a `const` holding one) takes the
 //! parameters its type lists unless that closure is one hidden into its type: it is no other
@@ -36,6 +37,8 @@ use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
+
+mod instances;
 
 /// What checking the bodies found (module docs), in order (`Ctx::fn_hiding`).
 #[derive(Clone, Copy)]
@@ -49,6 +52,9 @@ pub(crate) enum Event {
         dynamic: bool,
         /// The function may take a rest parameter.
         rest: bool,
+        /// The body it is in (`Ctx::checking`), whose instantiations its type is made at when
+        /// it mentions type parameters (`instances`).
+        within: Option<DefId>,
     },
     /// A value of function type `from` converted to `to`, which takes more parameters: `exact`,
     /// when the value is known to be that closure (module docs).
@@ -76,6 +82,7 @@ impl Ctx<'_> {
                 closure,
                 dynamic: false,
                 rest,
+                within: self.checking.last().copied(),
             });
         }
     }
@@ -89,6 +96,7 @@ impl Ctx<'_> {
                 closure: None,
                 dynamic: true,
                 rest: true,
+                within: self.checking.last().copied(),
             });
         }
     }
@@ -133,17 +141,20 @@ pub(crate) fn check(cx: &mut Ctx) {
                 closure,
                 dynamic,
                 rest,
+                within,
             } => Some(Hidden {
                 ty,
                 span,
                 closure,
                 dynamic,
                 rest,
+                within,
             }),
             Event::Widen { .. } => None,
         })
         .collect();
     let mut boxed: Option<Vec<TyId>> = None;
+    let mut insts: Option<Vec<Option<Vec<TyId>>>> = None;
     if hides.is_empty() {
         return;
     }
@@ -166,13 +177,28 @@ pub(crate) fn check(cx: &mut Ctx) {
             Some(c) => hides
                 .iter()
                 .find(|h| h.closure == Some(c) && (h.rest || !void_only)),
-            None => hides.iter().find(|h| {
-                (h.rest || !void_only)
-                    && may_be_same(cx, h.ty, from, 0)
-                    && (!h.dynamic || {
-                        let fns = boxed.get_or_insert_with(|| boxed_fns(cx));
-                        (fns.clone().into_iter()).any(|f| may_hide(cx, f, h.ty, void_only))
+            None => hides.iter().enumerate().find_map(|(k, h)| {
+                if !(h.rest || !void_only) || !may_be_same(cx, h.ty, from, 0) {
+                    return None;
+                }
+                // A hide in a generic body: the types its instantiations make (`instances`).
+                let tys = match instances::has_param(cx, h.ty) {
+                    true => {
+                        let items: Vec<_> = hides.iter().map(|h| (h.ty, h.within)).collect();
+                        insts.get_or_insert_with(|| instances::of(cx, &items))[k].clone()
+                    }
+                    false => None,
+                };
+                let tys = tys.unwrap_or_else(|| vec![h.ty]);
+                tys.into_iter()
+                    .any(|t| {
+                        may_be_same(cx, t, from, 0)
+                            && (!h.dynamic || {
+                                let fns = boxed.get_or_insert_with(|| boxed_fns(cx));
+                                (fns.clone().into_iter()).any(|f| may_hide(cx, f, t, void_only))
+                            })
                     })
+                    .then_some(h)
             }),
         };
         if let Some(h) = found {
@@ -188,6 +214,7 @@ struct Hidden {
     closure: Option<DefId>,
     dynamic: bool,
     rest: bool,
+    within: Option<DefId>,
 }
 
 /// Are the parameters `to` adds to `from`'s all `void` (or `undefined`): a call passes
@@ -207,20 +234,35 @@ fn adds_only_void(cx: &Ctx, from: TyId, to: TyId) -> bool {
 }
 
 /// The function types of the values the program converts to a dynamic type (`ToDyn`), std's
-/// included.
-fn boxed_fns(cx: &Ctx) -> Vec<TyId> {
-    let mut out = rustc_hash::FxHashSet::default();
-    for d in cx.defs.iter().flatten() {
-        let crate::hir::Def::Fn(f) = d else {
+/// included: one in a generic body at each type its instantiations make (`instances`).
+fn boxed_fns(cx: &mut Ctx) -> Vec<TyId> {
+    let mut found = rustc_hash::FxHashSet::default();
+    for (i, d) in cx.defs.iter().enumerate() {
+        let Some(crate::hir::Def::Fn(f)) = d else {
             continue;
         };
         crate::visit_ref::exprs(&f.body.block, &mut |e: &crate::hir::Expr| {
             if let crate::hir::ExprKind::ToDyn { expr, .. } = &e.kind {
                 if arity(cx, expr.ty).is_some() {
-                    out.insert(expr.ty);
+                    found.insert((expr.ty, Some(DefId(i as u32))));
                 }
             }
         });
+    }
+    let items: Vec<(TyId, Option<DefId>)> = found.into_iter().collect();
+    let open = items.iter().any(|(t, _)| instances::has_param(cx, *t));
+    let insts = match open {
+        true => instances::of(cx, &items),
+        false => vec![None; items.len()],
+    };
+    let mut out = rustc_hash::FxHashSet::default();
+    for ((t, _), i) in items.into_iter().zip(insts) {
+        match i {
+            Some(ts) if instances::has_param(cx, t) => out.extend(ts),
+            _ => {
+                out.insert(t);
+            }
+        }
     }
     out.into_iter().collect()
 }
