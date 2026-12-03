@@ -434,7 +434,14 @@ it is a leak, since counting alone frees no cycle. It is a lint rather than a se
   (and in its dependencies with `--deps`). One without (a dependency's signals and their
   reactions, a std server and the closure that closes it, a std map holding a closure that reads
   it) is not the package's to fix, even where a closure of the package captures one of its
-  values: only with `--deps`, in the dependency, as a note; never in std.
+  values: only with `--deps`, in the dependency, as a note; never in std. A component of closures
+  alone, with no class on its cycles, is the package's when a capture of it is written there and
+  each of its captures is of a local `const` or `let` of the function that makes the closure, not
+  a parameter (`CycleEdge::Capture::local`): two arrows that call each other, an object or an
+  array holding the closure that captures it. A capture of a parameter (a middleware's `next`,
+  `compose(fs)`'s array) only shares a type with the closure. Its finding notes that nested
+  `function` declarations call each other without holding one another when each captured local
+  holds a function value; otherwise it keeps the `weak` advice.
 - **Placement.** Of the reported edges of a component, the first back link (below, with or
   without its fix), else the first capture, else the first other field, else the declaration of a
   class in the component; for the package's own component, a place in the package before one in
