@@ -199,26 +199,45 @@ impl Ctx<'_> {
         }
     }
 
-    /// The site closure `d`, used as a value of function type `used_as`, throws into: the one
-    /// its type's variable named in this check, else the one an earlier check found for its
-    /// span that `used_as` is an instance of, else the site it was stored into.
-    pub(crate) fn closure_site_for(&self, d: DefId, used_as: TyId) -> Option<Span> {
+    /// The sites closure `d`, used as a value of function type `used_as`, throws into: the one
+    /// its type's variable named in this check, else those an earlier check found for its span
+    /// that `used_as` is a value of ([`Ctx::earlier_closure_sites`]), else the site it was
+    /// stored into. None when no site is known.
+    pub(crate) fn closure_sites_for(&self, d: DefId, used_as: TyId) -> Vec<Span> {
         if let Some(&s) = self.fn_sites.closure_defs.get(&d) {
-            return Some(s);
+            return vec![s];
         }
         let span = self.fn_info(d).span;
-        (self.earlier_closure_site(span, used_as)).or_else(|| self.closure_site(d))
+        let earlier = self.earlier_closure_sites(span, used_as);
+        match earlier.is_empty() {
+            true => self.closure_site(d).into_iter().collect(),
+            false => earlier,
+        }
     }
 
     /// Of the sites earlier checks found for the closures made at `span`
-    /// (`FnTypeSeeds::closure_targets`), the one whose written type `used_as` is a value of.
-    fn earlier_closure_site(&self, span: Span, used_as: TyId) -> Option<Span> {
-        let earlier = self.fn_sites.seeds.closure_targets.get(&span)?;
-        earlier.iter().copied().find(|&s| {
-            (self.fn_sites.sites.iter()).any(|&(at, g)| {
-                at == s && (self.site_matches(g, used_as, 0) || self.instance_of_site(g, used_as))
+    /// (`FnTypeSeeds::closure_targets`), those whose type in this check is `used_as` itself,
+    /// else the first one whose written type `used_as` is a value of. One closure stands for
+    /// every site of its type: a conversion out of `any` makes one per function type
+    /// (`dynamic_fn_views`), so the hooks of an interface written alike share it, and those
+    /// whose sets differ already have types of their own (#3041).
+    fn earlier_closure_sites(&self, span: Span, used_as: TyId) -> Vec<Span> {
+        let Some(earlier) = self.fn_sites.seeds.closure_targets.get(&span) else {
+            return vec![];
+        };
+        let type_of = |s: Span| (self.fn_sites.sites.iter()).filter(move |&&(at, _)| at == s);
+        let same: Vec<Span> = (earlier.iter().copied())
+            .filter(|&s| type_of(s).any(|&(_, g)| g == used_as))
+            .collect();
+        if !same.is_empty() {
+            return same;
+        }
+        let first = earlier.iter().copied().find(|&s| {
+            type_of(s).any(|&(_, g)| {
+                self.site_matches(g, used_as, 0) || self.instance_of_site(g, used_as)
             })
-        })
+        });
+        first.into_iter().collect()
     }
 
     /// Is function type `t` an instance of site type `g`, written in terms of type parameters
@@ -598,10 +617,38 @@ mod tests {
         let (closures, setup, factory) = (at(0), at(100), at(200));
         cx.fn_sites.sites = vec![(setup, setup_site), (factory, rest_site)];
         (cx.fn_sites.seeds.closure_targets).insert(closures, vec![setup, factory]);
-        assert_eq!(cx.earlier_closure_site(closures, used), Some(factory));
+        assert_eq!(cx.earlier_closure_sites(closures, used), [factory]);
         // No earlier site for the span, or none the type is a value of: none.
-        assert_eq!(cx.earlier_closure_site(at(300), used), None);
+        assert_eq!(cx.earlier_closure_sites(at(300), used), []);
         (cx.fn_sites.seeds.closure_targets).insert(closures, vec![setup]);
-        assert_eq!(cx.earlier_closure_site(closures, used), None);
+        assert_eq!(cx.earlier_closure_sites(closures, used), []);
+    }
+
+    /// One closure made at a span (a conversion out of `any` to a function type) stands for
+    /// every site of that type: of the hooks written alike, the one whose set already grew has a
+    /// type of its own, and the closure throws into the others, not into the first hook that
+    /// matches by shape (#3041).
+    #[test]
+    fn a_closure_shared_by_sites_of_its_type_throws_into_each_of_them() {
+        let mut cx = Ctx::new(&[], 0);
+        let ty = &mut cx.ty;
+        let (never, f64_, unit, grown_err) = (ty.never, ty.f64, ty.unit, ty.str_);
+        let mut hook = |throws| {
+            ty.intern(TyKind::FnPtr {
+                params: vec![f64_],
+                ret: unit,
+                throws,
+                rest: false,
+            })
+        };
+        let (plain, grown) = (hook(never), hook(grown_err));
+        let at = |lo: u32| Span::new(FileId(0), lo, lo + 10);
+        let (view, created, mounted, updated) = (at(0), at(100), at(200), at(300));
+        cx.fn_sites.sites = vec![(created, grown), (mounted, plain), (updated, plain)];
+        (cx.fn_sites.seeds.closure_targets).insert(view, vec![created, mounted, updated]);
+        assert_eq!(cx.earlier_closure_sites(view, plain), [mounted, updated]);
+        // Without a site of the type itself, the first the type is a value of, as before.
+        cx.fn_sites.sites = vec![(created, grown)];
+        assert_eq!(cx.earlier_closure_sites(view, plain), [created]);
     }
 }

@@ -70,7 +70,7 @@ pub(crate) struct FnTypeSeeds {
     /// The sites closures were created for, by the closures' spans, found through the
     /// variable of the function type each was checked against: a check without variables
     /// knows them only from here. Closures made at one span (a signature's adapters) each pick
-    /// the one their type is an instance of (`Ctx::closure_site_for`, #3033; unit-tested in
+    /// the one their type is an instance of (`Ctx::closure_sites_for`, #3033; unit-tested in
     /// `fn_flows`, an end-to-end golden waits on #3038: #3042).
     pub(super) closure_targets: FxHashMap<Span, Vec<Span>>,
     /// The names of interface methods the program writes as properties (`crate::iface_method_writes`):
