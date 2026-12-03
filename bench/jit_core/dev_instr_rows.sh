@@ -9,6 +9,7 @@
 #   dev_instr_rows.sh BASE_VELT HEAD_VELT STD WORK [N=3]
 #
 # Programs: hello, one calling std's string hooks, and app10k (bench/compile/scale/app.py 10000).
+# PROGS (names, space-separated) narrows them.
 # STD is the std both sides read (VELT_STD); WORK is a scratch directory. Prints
 # `<prog> <side> start=<Ir> reload=<Ir>`, each the least of N runs: the host that started, and
 # the host that ran the edited version.
@@ -80,7 +81,7 @@ one() {
   grep '^summary:' "$f" | awk '{print $2}'
 }
 min() { sort -n | head -1; }
-for prog in hello strs app10k; do
+for prog in ${PROGS:-hello strs app10k}; do
   case $prog in
     app10k) dir=$W/progs/app10k file=main.velt ;;
     *) dir=$W/progs file=$prog.velt ;;
