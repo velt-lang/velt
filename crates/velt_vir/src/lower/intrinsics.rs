@@ -46,6 +46,7 @@ impl FnLower<'_, '_> {
             (I::AddressArrayOwned, [a, n, o]) => {
                 // `{ data: address, len, cap: owner | OWNER }`: a buffer the array does not own,
                 // whose owner's function is called when the array is dropped (lower/array).
+                self.cx.note_array_owner();
                 let addr = self.expr(a);
                 let data = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(addr, Ty::Ptr));
                 let (len, lt) = (self.expr(n), self.vty(n.ty));
@@ -74,6 +75,7 @@ impl FnLower<'_, '_> {
             }
             (I::FnAddress, [f]) => self.fn_address(f, ty),
             (I::SlotSize, []) => self.slot_size(ty),
+            (I::FrameAddress, []) => self.frame_address(ty),
             (I::SlotPut, [at, v]) => self.slot_put(at, v),
             (I::SlotTransfer, [v]) => self.slot_transfer(v),
             (I::SlotStore, [at, v]) => self.slot_store(at, v),
@@ -82,6 +84,9 @@ impl FnLower<'_, '_> {
             (I::RawAlloc, [n]) => self.raw_alloc(n, ty),
             (I::RawFree, [p, n]) => self.raw_free(p, n),
             (I::ThreadLocalGet | I::ThreadLocalSet, _) => self.thread_local_intrinsic(i, args),
+            (I::ContextFrame | I::ContextEnter | I::ContextLeave, _) => {
+                self.context_intrinsic(i, args, ty)
+            }
             (I::GeneratorResumeWith, [g, v]) => self.gen_resume_with(g, v),
             (I::GeneratorThrow, [g, e]) => self.gen_throw(g, e),
             (I::YieldDelegate, [g]) => self.yield_delegate(g),
@@ -275,6 +280,19 @@ impl FnLower<'_, '_> {
                 let (ptr, w1) = (self.expr(ptr), self.expr(w1));
                 self.str_borrowed_words(ptr, w1, ty)
             }
+            (I::StrFromWords, [w0, w1, w2]) => {
+                let words = [self.expr(w0), self.expr(w1), self.expr(w2)];
+                self.str_from_words(words, ty)
+            }
+            (I::StrStoreWords, [s, w0, w1, w2]) => {
+                // The words first: `s`'s place is taken last, so nothing runs between taking it
+                // and the stores.
+                let words = [self.expr(w0), self.expr(w1), self.expr(w2)];
+                let v = self.projection_base(s, BoxHold::No);
+                let p = self.operand_place(v, Ty::Agg(STR_AGG));
+                self.str_store_words(&p, words);
+                unit()
+            }
             (I::StrbufPushAsciiWord, [buf, w, len]) => {
                 let w = self.expr(w);
                 let len = self.expr_as_u64(len);
@@ -327,6 +345,7 @@ impl FnLower<'_, '_> {
             }
             (
                 I::ArrayWithCapacity
+                | I::ArrayZeroed
                 | I::ArrayLen
                 | I::ArrayPush
                 | I::ArrayPop
@@ -388,6 +407,16 @@ impl FnLower<'_, '_> {
                 Operand::Const(crate::vir::Const::Bool(self.needs_drop(a.ty)), Ty::Bool)
             }
             (I::IsUnique, [a]) => self.is_unique(a),
+            (I::DropDisposed, [a]) => {
+                let p = self.place_expr(a);
+                if !self.dead() {
+                    let t = self.sub(a.ty);
+                    self.drop_disposed(&p, t);
+                    // Left null, so the local's own drop at the end of its scope finds nothing.
+                    self.assign(p, Rvalue::Use(super::cint(0, crate::vir::Ty::Ptr)));
+                }
+                super::unit()
+            }
             (I::Freeze, [a]) => self.freeze_object(a),
             (I::IsFrozen, [a]) => self.is_frozen(a),
             (I::MayAlias, [a]) => {
@@ -411,6 +440,8 @@ impl FnLower<'_, '_> {
                 self.zero_value(vt)
             }
             (I::FnCapturesNothing, [f]) => self.fn_captures_nothing(f),
+            (I::FieldUnset, [f]) => self.field_unset(f),
+            (I::FieldLeftUnset, [f]) => self.field_left_unset(f),
             (I::FnLength, [f]) => self.fn_length(f),
             (I::FnName, [f]) => self.fn_name(f),
             (I::SimdShuffle(simd, mask), [a, b]) => self.simd_shuffle(simd, &mask, a, b),

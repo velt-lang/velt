@@ -109,11 +109,27 @@ pub enum Construct {
     /// `codePointAt`): past its inline ASCII read, lowering calls std's translation of the
     /// position (std/lang/string/positions.velt, #2816), which only a program that reads one loads.
     CharCode,
+    /// A value held as `any` (as [`Construct::Dynamic`]) that may be a string converted to a
+    /// number: the `ToNumber` slot of a string's `any` table (`==` with a number, an operator on
+    /// `any`, a numeric key `in` an array held as `any`), which calls std's `Number(s)`
+    /// (std/lang/hooks/string_number.velt, #2196). Demanded on its own, so that a program that
+    /// prints an integer and holds nothing as `any` loads none of number parsing.
+    DynamicNumber,
+    /// `==` or `!=` on operands that may be aggregates (a struct, a tuple, an object value, an
+    /// array, a type parameter's value): lowering compares them by content, under deep
+    /// equality's cycle guard (std/lang/hooks/deep_eq.velt) where a value can hold itself.
+    /// `deepEqual` and `toEqual` reach the guard through std's generated code (`hookCall`).
+    DeepEq,
+    /// `new RwLock(x)` or an `RwLock`'s `read` (#2196 C3): lowering locks and unlocks it with
+    /// std's code (std/lang/hooks/rw_read.velt, rw_write.velt) on a native target, and the
+    /// functions that count or write the types a value in it reaches ask std's read mode
+    /// (read_mode.velt). A program without one has no such types and loads none of it.
+    RwLock,
 }
 
 impl Construct {
     /// Every construct, in bit order ([`ConstructSet`]).
-    pub const ALL: [Construct; 18] = [
+    pub const ALL: [Construct; 21] = [
         Construct::TextInt,
         Construct::TextUint,
         Construct::Format,
@@ -132,6 +148,9 @@ impl Construct {
         Construct::FnProps,
         Construct::ErrorMessage,
         Construct::CharCode,
+        Construct::DynamicNumber,
+        Construct::DeepEq,
+        Construct::RwLock,
     ];
 
     /// The construct as the ICE names it.
@@ -157,6 +176,9 @@ impl Construct {
             Construct::FnProps => "FnProps (a write through any: function properties)",
             Construct::ErrorMessage => "ErrorMessage (a get message() on a class extending Error)",
             Construct::CharCode => "CharCode (strCharCodeAt: a code unit of a string)",
+            Construct::DynamicNumber => "DynamicNumber (Number(s) of a string held as any)",
+            Construct::DeepEq => "DeepEq (== on operands that may be aggregates)",
+            Construct::RwLock => "RwLock (new RwLock or an RwLock's read)",
         }
     }
 

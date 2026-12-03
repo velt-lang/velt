@@ -1,0 +1,8 @@
+// As async_default_uncaught_awaited, with the call's promise spawned (#4084).
+function boom(): number {
+  throw new Error("boom");
+}
+async function f(x: number = boom()): Promise<number> {
+  return x;
+}
+spawn(f());

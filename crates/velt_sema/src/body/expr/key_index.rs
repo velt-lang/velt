@@ -131,6 +131,7 @@ impl FnCx<'_, '_> {
             span,
             dynamic: false,
             checkable: false,
+            view: false,
         };
         self.cx.object_copies.writes.push(write);
         let t = obj.ty;

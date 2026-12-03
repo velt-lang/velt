@@ -1,0 +1,46 @@
+// What a `catch` does with an error whose type was inferred from the `try`, with a call through
+// `any` in the `try` too, in a program that converts a throwing function to `any`: it compiles as it
+// did before the call could throw, also where an `any` would not (#3916).
+// Node twin: any_call_catch_uses.mjs.
+function check(x: number): number {
+  if (x < 0) throw new RangeError("neg " + x);
+  return x;
+}
+const table: any = { check, show: (): string => "shown" };
+function helper(x: number): number {
+  return table.check(x) as number;
+}
+class MyErr extends Error {
+  items: number[] = [1, 2, 3];
+  kind: "a" | "b" = "b";
+  constructor(m: string) {
+    super(m);
+  }
+}
+function both(x: number): number {
+  if (x > 10) throw new MyErr("my");
+  return helper(x);
+}
+try {
+  console.log(both(1));
+  both(11);
+} catch (e) {
+  console.log(e.items.map((i) => i * 2).join());
+}
+try {
+  both(11);
+} catch (e) {
+  switch (e.kind) {
+    case "a":
+      console.log("A");
+      break;
+    case "b":
+      console.log("B");
+      break;
+  }
+}
+try {
+  both(11);
+} catch (e) {
+  console.log(e.message.split("").map((c) => c + "!").join(""));
+}

@@ -70,7 +70,7 @@ on:
         default: true
       shard-timeout:
         description: >-
-          A golden shard's time limit in minutes; 0 for the queue's (55, 65 on macOS). The
+          A golden shard's time limit in minutes; 0 for the queue's (80, 90 on macOS). The
           after-merge gate (main-gate.yml) gives its shards more room for a slow runner.
         type: number
         default: 0
@@ -167,9 +167,17 @@ jobs:
     # touched the code that ran all of it, so the queue runs the sample only, and the nightly all
     # of it on Linux. Windows has a 4th shard since its goldens alone reached 31 to 33 minutes per
     # shard (crates/xtask/src/os.rs).
+    # macOS gets 90: its passing shards took 48 to 63 minutes on 2026-11-29 and 30 (the goldens
+    # alone 43 to 57 of them, a golden's builds and runs about 65% slower than on 11-20), and two
+    # trains' shards hit the 65 minutes. A third macOS shard would hold a fourth of the 5 macOS
+    # runners per train and not shorten one: the `check` jobs, 69 to 89 minutes, end it later.
+    # Linux and Windows get 80, about 1.6 times a slow shard: passing ones took (median / 95th
+    # percentile / most, trains on 2026-11-30 and 12-01) Linux 39 / 53 / 55, Windows 33 / 42 / 46
+    # minutes, and a Linux one was cancelled at 55, its runner 1.8 times slower than another
+    # shard's of the same train, in the VIR identity with every golden passed.
     timeout-minutes: >-
       ${{ inputs.shard-timeout > 0 && inputs.shard-timeout
-      || (startsWith(inputs.os, 'macos') && 65 || 55) }}
+      || (startsWith(inputs.os, 'macos') && 90 || 80) }}
     permissions:
       contents: read
       actions: write
@@ -186,6 +194,15 @@ jobs:
         if: inputs.zig
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+      # The goldens link std's prebuilt hook objects, filled by the first build that misses one,
+      # as an installed toolchain's builds do (crates/veltc/tests/golden.rs `hook_objects`, #4182).
+      # Linux's shards but the first compile the modules into every program instead, as a
+      # checkout's builds do, so that path is checked too; the first links the objects, as the
+      # other OSes' shards do, so a program that differs with them fails on Linux as well.
+      - name: Linux's shards but the first compile the prebuilt hook modules in
+        if: runner.os == 'Linux' && !startsWith(matrix.shard, '1/')
+        shell: bash
+        run: echo "VELT_PREBUILT_HOOKS=0" >> "$GITHUB_ENV"
       - name: cargo xtask check --full --part golden --archive golden.tar
         shell: bash
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}

@@ -1,0 +1,38 @@
+// Trees whose children are kept in arrays (the shape of a DOM or a syntax tree), built,
+// summed and dropped over and over: every node is released through its parent's array.
+// trees.velt with `i64` values, as in the Rust program: trees.velt's `number` makes `% 7` a
+// float remainder call per node, which this variant leaves out.
+class TreeNode {
+  value: i64;
+  children: TreeNode[] = [];
+  constructor(value: i64) {
+    this.value = value;
+  }
+}
+
+function build(depth: i64, width: i64, seed: i64): TreeNode {
+  const node = new TreeNode(seed);
+  if (depth > 0) {
+    for (let i = 0; i < width; i++) {
+      node.children.push(build(depth - 1, width, seed * width + i));
+    }
+  }
+  return node;
+}
+
+function sum(node: TreeNode): i64 {
+  let s = node.value % 7;
+  for (const c of node.children) {
+    s += sum(c);
+  }
+  return s;
+}
+
+function main() {
+  let total: i64 = 0;
+  for (let round = 0; round < 60; round++) {
+    const tree = build(7, 4, round);
+    total += sum(tree);
+  }
+  console.log(total);
+}

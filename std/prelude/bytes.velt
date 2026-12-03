@@ -10,7 +10,7 @@
 // negative ones count from the end.
 
 import { hookCall, inline, noInline, strByteLen } from "velt/lang/intrinsics";
-import { indexOfByte, lastIndexOfByte, xorMaskRange } from "velt/lang/bytes/search";
+import { includesByte, indexOfByte, lastIndexOfByte, xorMaskRange } from "velt/lang/bytes/search";
 import { received, textEquals } from "velt/lang/bytes/text";
 import { copyOutOfRange, copyPosition } from "velt/lang/bytes/copy_args";
 import { byteLengthIn, textBytes, utf8Bytes } from "velt/lang/bytes/encodings";
@@ -220,7 +220,7 @@ extend Array<u8> {
    * @param from - The position to start the search at (negative: from the end).
    */
   includes(byte: number, from: i64 = 0): bool {
-    return isByte(byte) && indexOfByte(this, byte as u8, relative(from, this.length)) >= 0;
+    return isByte(byte) && includesByte(this, byte as u8, relative(from, this.length));
   }
 
   /**

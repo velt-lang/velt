@@ -60,9 +60,12 @@ impl Check {
 pub fn doctor_command() -> ExitCode {
     velt_codegen_llvm::ask_every_clang();
     let mut all = checks::environment();
-    let clang_found = all
-        .iter()
-        .any(|c| c.name == checks::CLANG && c.status == Status::Ok);
+    // A clang that can compile now: zig's, when the first release build hasn't downloaded it yet,
+    // is described but not here.
+    let clang_found = velt_codegen_llvm::available()
+        && all
+            .iter()
+            .any(|c| c.name == checks::CLANG && c.status == Status::Ok);
     all.extend(smoke::run(clang_found));
     print!("{}", render(&all));
     if all.iter().any(|c| c.status == Status::Fail) {

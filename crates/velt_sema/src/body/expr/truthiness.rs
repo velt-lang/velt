@@ -8,11 +8,10 @@
 //! turns into the test of each instantiation's type. `void` values are not conditions.
 //!
 //! `&&` / `||` are logical (a `bool`) when a `bool` is expected or both sides are `bool`s.
-//! Otherwise they return an operand like JS: `a || b` is `a` when `a` is truthy, else `b`;
-//! `a && b` is `b` when `a` is truthy, else `a`. The type is TypeScript's: the left side's
-//! (without `null` for `||`) joined with the right side's, a union when they differ. On a
-//! nullable object `a || b` is `a ?? b`, and `a && b` is `b` (as `B | null`) when `a` is not
-//! null, else `null`.
+//! Otherwise they return an operand like JS: `a || b` is `a` when `a` is truthy, else `b`; `a &&
+//! b` is `b` when `a` is truthy, else `a`. The type is TypeScript's: the left side's (without
+//! `null` for `||`) joined with the right side's, a union when they differ. On a nullable object
+//! `a || b` is `a ?? b`, and `a && b` is `b` (as `B | null`) when `a` is not null, else `null`.
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -120,6 +119,8 @@ impl FnCx<'_, '_> {
         }
         let t = self.cx.brand_base(t).unwrap_or(t);
         match self.cx.ty.kind(t) {
+            // `0n` is falsy: tested by lowering (velt_vir truthy.rs), as a type parameter is.
+            TyKind::Adt(..) if self.cx.is_bigint_ty(t) => Test::Generic,
             TyKind::Int(_) => Test::Int,
             TyKind::Float(_) => Test::Float,
             TyKind::Str => Test::Str,
@@ -317,7 +318,7 @@ impl FnCx<'_, '_> {
 
     /// `{ h; value }`; just `value` when evaluating `h` has no effect.
     fn after_effects(&mut self, h: hir::Expr, value: hir::Expr) -> hir::Expr {
-        if crate::body::places::is_place(&h) || matches!(h.kind, H::Lit(_)) {
+        if crate::ctor_reads::folds_away(self.cx, &h) || matches!(h.kind, H::Lit(_)) {
             return value;
         }
         let span = h.span;
@@ -599,7 +600,6 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> (hir::Expr, hir::Expr, TyId) {
-        let error = self.cx.ty.error;
         if t.ty == f.ty || self.cx.ty.is_bottom(f.ty) {
             let ty = t.ty;
             return (t, f, ty);
@@ -612,6 +612,7 @@ impl FnCx<'_, '_> {
         if let Some(ty) = joined {
             return (t, f, ty);
         }
+        let (t, f) = self.iterator_join(t, f);
         // Each conversion is tried on a copy: a failed one may give back a changed operand (a
         // literal no longer written as one), which then no longer converts to `exp` (#3370).
         let tt = t.ty;
@@ -624,7 +625,7 @@ impl FnCx<'_, '_> {
             Ok(t) => return (t, f, ft),
             Err(_) => t,
         };
-        if let Some(e) = exp.filter(|e| *e != error) {
+        if let Some(e) = exp.filter(|e| *e != self.cx.ty.error) {
             let t = self.coerce(t, e);
             let f = self.coerce(f, e);
             return (t, f, e);

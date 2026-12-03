@@ -31,7 +31,7 @@ export function test_tags() {
   assertEq(s.get(2).tags, ["work", "urgent"]);
   const counts = s.tagCounts();
   assertEq(counts.get("home"), 2);
-  assertEq(counts.keys(), ["home", "shop", "work", "urgent"]);
+  assertEq([...counts.keys()], ["home", "shop", "work", "urgent"]);
 }
 
 export function test_remove_and_missing_ids() {

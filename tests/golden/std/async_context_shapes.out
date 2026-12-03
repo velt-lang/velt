@@ -1,0 +1,4 @@
+sync gen: - next
+async gen: - next
+method: m
+arrow: x:arrow

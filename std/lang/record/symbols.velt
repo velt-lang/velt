@@ -104,11 +104,12 @@ extend<K, V> Record<K, V> {
    * `source as Record<symbol, V>` of a dynamic value (sema `symbol_record_cast`): the record,
    * converted from `source`. It is `source` itself when `source` holds a record of this type;
    * another object converts to a new record, whose symbol keys that object would never see:
-   * not supported yet.
+   * not supported yet. So does a view of another object (`any as Record<string, unknown>`,
+   * velt_vir lower/record_view.rs), which is `===` to it but keeps symbol keys in its own table.
    */
   [RECORD_SYMBOL_BAG](source: unknown): Record<K, V> {
     const self: unknown = this;
-    if (self !== source) {
+    if (self !== source || recordViewIs(this)) {
       panic(
         "TypeError: a `Record<symbol, ...>` cast of a value that is not a record is not supported yet (#923): Velt keeps symbol keys in a record's own table",
       );

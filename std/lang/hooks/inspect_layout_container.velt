@@ -7,7 +7,7 @@
 // columns. inspect_layout_render.velt writes what is decided here.
 
 import { BREAK_LENGTH, planColumnsIn } from "velt/lang/hooks/inspect_layout_columns";
-import { arrayMove, arraySetLen } from "velt/lang/intrinsics";
+import { arrayMove, arraySetLen, arrayTruncate } from "velt/lang/intrinsics";
 
 /** A container stays on one line, has one entry per line, or its entries in columns. */
 export const ONE_LINE: u64 = 0;
@@ -118,6 +118,52 @@ export class Layout {
     this.ent.reserve(2 * n + 16);
     this.entRoom = 2 * n + 16;
     this.pend.reserve(n + 16);
+  }
+
+  /**
+   * This layout, emptied after an earlier value (`release`), made ready for the value at bytes
+   * `start..end` of `src` as the constructor makes a new one. Its arrays keep their buffers, so a
+   * value that fits in what an earlier one used allocates nothing (inspect_layout_cache.velt).
+   */
+  reuse(src: string, data: usize, start: u64, end: u64, atoms: u64[], exact: bool): void {
+    this.src = src;
+    this.data = data;
+    this.topStart = start;
+    this.topEnd = end;
+    this.end = end;
+    this.atoms = atoms;
+    this.i = start;
+    this.exact = exact;
+    // What the scanner and the writer read of an earlier value is written before it is read: the
+    // last entry (`eStart` and the rest) where each entry ends, `nodeBreaks` where each container
+    // closes, the writer's places where `renderLayout` starts. These two are only ever set.
+    this.changed = false;
+    this.unplain = false;
+    // `ent` is empty and its buffer holds at least `entRoom` words: the constructor's room is
+    // asked for only beyond that.
+    const n = (end - start < 2048 ? end - start : 2048) as usize;
+    if (2 * n + 16 > this.entRoom) {
+      this.ent.reserve(2 * n + 16);
+      this.entRoom = 2 * n + 16;
+    }
+    this.node.reserve(n + 32);
+    this.pend.reserve(n + 16);
+  }
+
+  /**
+   * Empties this layout once its value is written, keeping its arrays' buffers. What it held of
+   * the value goes: the text (the line's builder, shared), the custom inspect pieces and the
+   * split strings, so the builder is the printer's alone again.
+   */
+  release(): void {
+    this.src = "";
+    this.data = 0;
+    this.atoms = [];
+    arrayTruncate(this.node, 0);
+    arrayTruncate(this.ent, 0);
+    arrayTruncate(this.pend, 0);
+    arrayTruncate(this.splitAt, 0);
+    arrayTruncate(this.splitText, 0);
   }
 }
 

@@ -1,0 +1,48 @@
+// check: also with VELT_THREADS=1
+// A converted promise dropped unawaited reports its rejection, as Node does, at the microtask
+// checkpoint after it settles, not as it settles (`main` goes on awaiting, so after "end"): here
+// converted twice (`Promise<i64, Other>` to `Failed | Other`, then to `Failed | Other | Third`),
+// each wrapper dropped without being polled gives its promise back, so the report comes from it
+// (#4158). The Node twin is promise_converted_dropped_report.mjs.
+class Failed extends Error {}
+class Other extends Error {}
+
+async function c(name: string, x: i64, hops: i64): Promise<i64> throws Failed {
+  for (let i = 0; i < hops; i++) {
+    await Promise.resolve(0);
+  }
+  if (x < 0) {
+    throw new Failed(name);
+  }
+  return x;
+}
+
+async function o(name: string, x: i64, hops: i64): Promise<i64> throws Other {
+  for (let i = 0; i < hops; i++) {
+    await Promise.resolve(0);
+  }
+  if (x < 0) {
+    throw new Other(name);
+  }
+  return x;
+}
+
+class Third extends Error {}
+
+function keep(w: Promise<i64, Failed | Other | Third>): i64 {
+  return 1;
+}
+
+function widen(w: Promise<i64, Failed | Other>): i64 {
+  return keep(w);
+}
+
+async function main() {
+  console.log(widen(o("b", -1, 2)));
+  for (let i = 0; i < 8; i++) {
+    await Promise.resolve(0);
+  }
+  console.log("end");
+}
+
+main();

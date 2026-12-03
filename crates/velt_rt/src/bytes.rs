@@ -3,9 +3,6 @@
 //! Heap buffers (`cap > 0`) are Rust `Vec<u8>` buffers from the global allocator (the layout of a
 //! `u8[]`), so the runtime can hand network/file data to generated code without copying.
 
-use crate::result::{invalid_utf8, IoResult, VeltErr};
-use crate::str::VeltStr;
-
 /// `{ uint8_t* ptr; uint64_t len; uint64_t cap; }` — size 24, align 8. `cap == 0` ⇒ static/borrowed.
 #[repr(C)]
 #[derive(Debug)]
@@ -109,89 +106,15 @@ impl VeltBytes {
     }
 }
 
-/// Copy a string's UTF-8 into a new owned byte buffer (one U+FFFD per lone surrogate, as
-/// `TextEncoder` does).
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_bytes_from_str(s: *const VeltStr, out: *mut VeltBytes) {
-    out.write(VeltBytes::from_vec((*s).to_string_lossy().into_bytes()));
-}
-
-/// Copy bytes into a new owned string, validating UTF-8 (`INVALID_DATA` on failure; the
-/// encoding of a surrogate, `ED A0..BF xx`, is invalid UTF-8 too).
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_bytes_to_str(b: *const VeltBytes, out: *mut IoResult<VeltStr>) {
-    let r = match std::str::from_utf8((*b).as_bytes()) {
-        Ok(s) => IoResult::ok(VeltStr::from_bytes(s.as_bytes())),
-        Err(_) => IoResult::err(VeltErr::from_io(&invalid_utf8("byte buffer"))),
-    };
-    r.write_to(out);
-}
-
-/// A zeroed array of `n` bytes (`Buffer.alloc(n)` of a large `n`, std/lang/bytes/raw.velt):
-/// calloc, so memory fresh from the system costs no memset. Past the array length limit it is
-/// the limit's `RangeError`; a size the target cannot allocate (on wasm32, any past 2^31 - 1,
-/// never truncated) stops the program as `velt_rt_alloc` does.
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_bytes_zeroed(n: u64, out: *mut VeltBytes) {
-    if n > MAX_ARRAY_LEN {
-        array_too_long();
-    }
-    let len = crate::mem::block_size(n, 1);
-    if len == 0 {
-        out.write(VeltBytes::from_vec(Vec::new()));
-        return;
-    }
-    let p = match std::alloc::Layout::array::<u8>(len) {
-        Ok(layout) => std::alloc::alloc_zeroed(layout),
-        Err(_) => std::ptr::null_mut(),
-    };
-    if p.is_null() {
-        crate::mem::out_of_memory(n, 1);
-    }
-    // SAFETY: `p` is a zeroed block of `len` bytes from the global allocator.
-    out.write(VeltBytes::from_vec(Vec::from_raw_parts(p, len, len)));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::mem::MaybeUninit;
-
-    #[test]
-    fn roundtrip_and_invalid_utf8() {
-        let s = VeltStr::from_static("héllo".as_bytes());
-        let mut b = MaybeUninit::<VeltBytes>::uninit();
-        unsafe { velt_rt_bytes_from_str(&s, b.as_mut_ptr()) };
-        let mut b = unsafe { b.assume_init() };
-        assert_eq!(b.len, 6);
-        let mut r = MaybeUninit::<IoResult<VeltStr>>::uninit();
-        unsafe { velt_rt_bytes_to_str(&b, r.as_mut_ptr()) };
-        let r = unsafe { r.assume_init() };
-        assert_eq!(r.err.code, 0);
-        let mut v = unsafe { r.value.assume_init() };
-        assert_eq!(unsafe { v.as_bytes() }, "héllo".as_bytes());
-        unsafe { crate::str::velt_rt_str_drop(&mut v) };
-        drop(unsafe { b.take_vec() });
-        assert_eq!((b.len, b.cap), (0, 0));
-
-        let bad = VeltBytes::from_vec(vec![0xff, 0xfe]);
-        let mut r = MaybeUninit::<IoResult<VeltStr>>::uninit();
-        unsafe { velt_rt_bytes_to_str(&bad, r.as_mut_ptr()) };
-        let mut r = unsafe { r.assume_init() };
-        assert_eq!(r.err.code, crate::result::code::INVALID_DATA);
-        unsafe { crate::str::velt_rt_str_drop(&mut r.err.message) };
-        let mut bad = bad;
-        drop(unsafe { bad.take_vec() });
-    }
 
     /// An empty array's data pointer is even: bit 0 marks an array view's header (#1963).
     #[test]
     fn empty_arrays_have_an_even_data_pointer() {
         let b = VeltBytes::from_vec(Vec::new());
         assert_eq!((b.len, b.cap, b.ptr as usize & 1), (0, 0, 0));
-        let mut z = MaybeUninit::<VeltBytes>::uninit();
-        unsafe { velt_rt_bytes_zeroed(0, z.as_mut_ptr()) };
-        assert_eq!(unsafe { z.assume_init() }.ptr as usize & 1, 0);
         assert_eq!(empty_data::<u8>() as usize & 1, 0);
         assert_eq!(empty_data::<u64>() as usize % 8, 0);
     }

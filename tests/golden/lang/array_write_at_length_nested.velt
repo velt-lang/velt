@@ -1,0 +1,26 @@
+// Writes at an array's length in an inner loop, with the outer loop reading the array's length
+// and last element (#4110): the length the outer loop read in front of it is read again after
+// each append of the inner loop. `fs[0]` keeps `fill` a call, so `e` and `keys` are arrays the
+// function is given.
+function fill(e: i64[], keys: i64[], n: i64): i64 {
+  let s: i64 = 0;
+  let pos: i64 = (e.length as i64) >> 1;
+  for (let r: i64 = 0; r < n; r++) {
+    for (let d: i64 = 0; d <= 2; d++) {
+      for (let j: i64 = 0; j <= d; j++) {
+        e[2 * (pos + j)] = keys[(r + j) & 3];
+        e[2 * (pos + j) + 1] = keys[j];
+      }
+      pos = pos + d + 1;
+    }
+    s = s + e[e.length - 1] + e.length;
+  }
+  return s;
+}
+
+function main(): void {
+  const fs = [fill];
+  const e: i64[] = [1, 2];
+  const keys: i64[] = [3, 4, 5, 6];
+  console.log(fs[0](e, keys, 50), e.length);
+}

@@ -1,0 +1,37 @@
+// A drop-heavy loop without `using` (#3902's rows): a million objects of a class with a
+// `[Symbol.dispose]()` hook, and of a class with subclasses, dropped at the end of each call.
+let closed = 0;
+class Res {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {
+    closed += this.id;
+  }
+}
+class Base {
+  [Symbol.dispose]() {
+    closed += 1;
+  }
+}
+class Sub extends Base {
+  override [Symbol.dispose]() {
+    closed += 2;
+  }
+}
+function one(i: number): number {
+  const r = new Res(i);
+  return r.id;
+}
+function two(i: number): number {
+  const b: Base = i % 2 == 0 ? new Sub() : new Base();
+  return i;
+}
+function main() {
+  let sum = 0;
+  for (let i = 0; i < 1000000; i++) {
+    sum += one(i) + two(i);
+  }
+  console.log(sum, closed);
+}

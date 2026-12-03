@@ -1,0 +1,52 @@
+// Hooks that call a method of `this` that keeps nothing (`this.close()`): the class is not
+// marked, so its objects stay off the heap (#4115).
+let closed = 0;
+
+class Res {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+  close(): void {
+    closed += this.id;
+  }
+  [Symbol.dispose]() {
+    this.close();
+  }
+}
+
+class Base {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+  close(): void {
+    closed += this.id;
+  }
+  [Symbol.dispose]() {
+    this.close();
+  }
+}
+
+class Sub extends Base {
+  override close(): void {
+    closed += 2 * this.id;
+  }
+}
+
+function main() {
+  for (let i = 0; i < 1000000; i++) {
+    using r = new Res(i % 7);
+  }
+  for (let i = 0; i < 1000000; i++) {
+    const r = new Res(i % 5);
+    const b: Base = i % 2 == 0 ? new Sub(i % 3) : new Base(i % 3);
+    closed += r.id + b.id;
+  }
+  for (let i = 0; i < 1000000; i++) {
+    using b: Base = i % 2 == 0 ? new Sub(1) : new Base(1);
+  }
+  console.log(closed);
+}
+
+main();

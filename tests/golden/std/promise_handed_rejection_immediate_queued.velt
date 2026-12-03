@@ -1,0 +1,31 @@
+// check: only with VELT_THREADS=1
+// (One worker: a timer's turn another worker grants while `main` runs isn't held, so the immediate may print before the report, #4288.)
+// A promise handed to a task that holds it without claiming it rejects while a `setImmediate`
+// callback is queued. Node reports the rejection once the microtasks are drained, before any
+// immediate runs. Here the callback runs as a promise of `main`, woken at the end of `main`'s own
+// poll when its turn is granted: such a wake is a later turn's (sched_turn_fresh.velt
+// `nodeWokenHere`), so it waits for the decision, which reports first (#4271 review R3).
+class Boom extends Error {}
+
+async function rejectsSoon(): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  console.log("throwing");
+  throw new Boom("held");
+}
+
+async function holder(q: Promise<number>): Promise<void> {
+  await sleep(50);
+}
+
+async function main(): Promise<void> {
+  setImmediate(async () => {
+    console.log("immediate");
+  });
+  const h = spawn(holder(rejectsSoon()));
+  await sleep(5);
+  console.log("after");
+  await h;
+}
+
+await main();
+// timing: the sleeps keep the holder from claiming and order the report against the lines after it.

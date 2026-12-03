@@ -1,0 +1,31 @@
+// A program that converts a throwing function to `any` but calls nothing through `any` in its
+// own code (#3980): its calls through `any` throw nothing, so the sorts of an `any[]` whose
+// comparators call something compile as in a program without the conversion.
+class Neg extends Error {}
+function check(x: number): number {
+  if (x < 0) {
+    throw new Neg("neg");
+  }
+  return x;
+}
+function id(x: number): number {
+  return x * 2;
+}
+function main(): void {
+  const f: any = check;
+  console.log(typeof f);
+  const arr: any[] = [3, 1, 2];
+  arr.sort((a, b) => id(a) - id(b));
+  console.log(arr.join(","));
+  const t = arr.toSorted((a, b) => id(b) - id(a));
+  console.log(t.join(","));
+  const nums: number[] = [5, 4, 6];
+  nums.sort((a, b) => id(a) - id(b));
+  console.log(nums.join(","));
+  try {
+    console.log(check(-1));
+  } catch (e) {
+    console.log("caught", e instanceof Neg);
+  }
+}
+main();

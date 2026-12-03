@@ -128,11 +128,15 @@ impl Parser<'_> {
     /// (its body starts at the first `next()`). What can't be applied in the function yet is
     /// reported ([`Unmovable`]). A call-site default would also run before the defaults inside
     /// an earlier destructured parameter (`({ x = f() }: P, y = g())`, which run in the body),
-    /// where JS runs `f()` first, so after such a pattern a default must be a constant.
+    /// where JS runs `f()` first, so after such a pattern a default must be a constant. An
+    /// arrow (`in_function`) runs every default it can in the function: it is only ever called
+    /// through its value, which a call through `any` may call with a missing argument as
+    /// `undefined` (#4069), and its callers pay the same for it either way.
     pub(super) fn check_param_defaults(
         &mut self,
         params: &[ParamDefault<'_>],
         generator: bool,
+        in_function: bool,
     ) -> Vec<usize> {
         let mut bound: Vec<&str> = vec![];
         let mut plain: Vec<&str> = vec![];
@@ -164,7 +168,8 @@ impl Parser<'_> {
                     self.diags.push(earlier_param_error(used, why));
                 } else if let (true, Some(why)) = (in_order, blocker) {
                     self.diags.push(out_of_order_error(d, why));
-                } else if blocker.is_none() && (uses_plain.is_some() || in_order || runs_in_body(d))
+                } else if blocker.is_none()
+                    && (in_function || uses_plain.is_some() || in_order || runs_in_body(d))
                 {
                     in_callee.push(i);
                 }

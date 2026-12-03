@@ -1,0 +1,309 @@
+// `charCodeAt` in loops over text that is not ASCII (#4099): velt_opt's `char_cursor` has each
+// read in such a loop step one character from the one before. Every shape here reads what Node
+// reads: forward, two reads a step and one ahead past the end, `continue`, `break` and an early
+// return, steps of 2 and back, jumps, the same index read on two steps, a loop that starts past
+// the start, inner loops started over by an outer one (on the same string and on the next one),
+// the string reassigned in the loop (a parameter's, the function's own, by a closure the loop
+// calls) or appended to, another array element each step, a field's string, and `charCodeAt`
+// mixed with `codePointAt`, `[i]` and `at`. Strings: BMP, astral, lone surrogates, short
+// (inline), long (with breadcrumbs), a literal and slices. Expected output from node 22; the
+// twin (.mjs) maps Velt's -1 back to NaN's.
+
+class Doc {
+  text: string;
+  constructor(text: string) {
+    this.text = text;
+  }
+
+  /** The code units of the field, read in a loop. */
+  sum(): number {
+    let h = 3;
+    for (let i = 0; i < this.text.length; i++) {
+      h = (h * 31 + this.text.charCodeAt(i)) % 1000000007;
+    }
+    return h;
+  }
+}
+
+/** Every code unit, forward. */
+function forward(s: string): number {
+  let h = 7;
+  for (let i = 0; i < s.length; i++) {
+    h = (h * 31 + s.charCodeAt(i) + 2) % 1000000007;
+  }
+  return h;
+}
+
+/** Two reads a step: the unit and the one after it (out of range at the end). */
+function pairs(s: string): number {
+  let h = 11;
+  for (let i = 0; i < s.length; i++) {
+    h = (h * 31 + s.charCodeAt(i) * 3 + s.charCodeAt(i + 1) + 2) % 1000000007;
+  }
+  return h;
+}
+
+/** Skips the units above 0x7f with `continue`; stops at the first `;`. */
+function skipsAndStops(s: string): number {
+  let h = 13;
+  let i = 0;
+  while (i < s.length) {
+    const c = s.charCodeAt(i);
+    i++;
+    if (c > 0x7f) {
+      continue;
+    }
+    if (c == 59) {
+      break;
+    }
+    h = (h * 31 + c) % 1000000007;
+  }
+  return h * 1000 + i;
+}
+
+/** The index of the first high surrogate, or -1: an early return from the loop. */
+function firstHigh(s: string, from: number): number {
+  for (let i = from; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c < 0xdc00) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/** Steps of 2, then back from the end. */
+function strides(s: string): number {
+  let h = 17;
+  for (let i = 0; i < s.length; i += 2) {
+    h = (h * 31 + s.charCodeAt(i)) % 1000000007;
+  }
+  for (let i = s.length - 1; i >= -1; i--) {
+    h = (h * 31 + s.charCodeAt(i) + 1) % 1000000007;
+  }
+  return h;
+}
+
+/** A step of one most of the time and a jump now and then. */
+function jumps(s: string): number {
+  let h = 19;
+  let i = 0;
+  for (let k = 0; k < s.length; k++) {
+    h = (h * 31 + s.charCodeAt(i) + 1) % 1000000007;
+    i = k % 7 == 6 ? (i * 5 + 3) % (s.length + 2) : i + 1;
+  }
+  return h;
+}
+
+/** An inner loop over each line, started over by the outer loop at the line's start. */
+function lines(s: string): string {
+  const out: number[] = [];
+  let at = 0;
+  while (at < s.length) {
+    let j = at;
+    let h = 0;
+    while (j < s.length && s.charCodeAt(j) != 10) {
+      h = (h * 31 + s.charCodeAt(j)) % 1000003;
+      j++;
+    }
+    out.push(h);
+    at = j + 1;
+  }
+  return out.join(" ");
+}
+
+/** The string reassigned in the loop: from the next round on, the loop reads the other one. */
+function reassigned(a: string, b: string): number {
+  let s = a;
+  let h = 23;
+  for (let i = 0; i < 40; i++) {
+    h = (h * 31 + s.charCodeAt(i) + 1) % 1000000007;
+    if (i == 9) {
+      s = b;
+    }
+    if (i == 19) {
+      s = a.slice(1);
+    }
+  }
+  return h;
+}
+
+/** The string reassigned by a closure the loop calls: its next reads are of the other one. */
+function viaClosure(wide: string, other: string): string {
+  let s = wide;
+  let out = "";
+  const swap = () => {
+    s = other;
+  };
+  for (let k = 0; k < 12; k++) {
+    const i = 6 + (k >> 1);
+    out += s.charCodeAt(i) + ",";
+    if (k == 4) {
+      swap();
+    }
+  }
+  return out;
+}
+
+/** The string reassigned by a nested function the loop calls. */
+function viaNested(wide: string, other: string): string {
+  let s = wide;
+  let out = "";
+  function swap(): void {
+    s = other;
+  }
+  for (let k = 0; k < 12; k++) {
+    const i = 6 + (k >> 1);
+    out += s.charCodeAt(i) + ",";
+    if (k == 4) {
+      swap();
+    }
+  }
+  return out;
+}
+
+/** The string reassigned by a `forEach` callback inside the loop. */
+function viaCallback(wide: string, other: string): string {
+  let s = wide;
+  let out = "";
+  for (let k = 0; k < 12; k++) {
+    const i = 6 + (k >> 1);
+    out += s.charCodeAt(i) + ",";
+    if (k == 4) {
+      [1].forEach(() => {
+        s = other;
+      });
+    }
+  }
+  return out;
+}
+
+/** A closure that prepends to the string: the units the loop reads move. */
+function viaPrepend(wide: string, other: string): string {
+  let s = wide;
+  let out = "";
+  const grow = () => {
+    s = other + s;
+  };
+  for (let k = 0; k < 12; k++) {
+    const i = 6 + (k >> 1);
+    out += s.charCodeAt(i) + ",";
+    if (k == 4) {
+      grow();
+    }
+  }
+  return out;
+}
+
+/** The string appended to in the loop, as it is read. */
+function appended(start: string, pieces: string[]): number {
+  let s = start;
+  let h = 29;
+  for (let i = 0; i < 60; i++) {
+    h = (h * 31 + s.charCodeAt(i) + 1) % 1000000007;
+    s += pieces[i % pieces.length];
+  }
+  return h * 1000 + s.length;
+}
+
+/** Each word from its second unit: a loop entered again over another string starts over. */
+function fromOne(words: string[]): number {
+  let h = 37;
+  for (const w of words) {
+    for (let i = 1; i < w.length; i++) {
+      h = (h * 31 + w.charCodeAt(i)) % 1000000007;
+    }
+  }
+  return h;
+}
+
+/** A string of the function's own, reassigned in the loop to one of other widths. */
+function ownReassigned(n: number): number {
+  let s = "日".repeat(n);
+  let h = 41;
+  for (let i = 0; i < 2 * n; i++) {
+    h = (h * 31 + s.charCodeAt(i) + 1) % 1000000007;
+    if (i == 2) {
+      s = "abcdefghijklmnopqrstuvwxyz".slice(0, 2 * n);
+    }
+    if (i == n) {
+      s = "😀".repeat(n);
+    }
+  }
+  return h;
+}
+
+/** Another word each step, read at the step's index: the loop's string changes every time. */
+function rotating(words: string[]): number {
+  let h = 43;
+  for (let k = 0; k < 12; k++) {
+    const w = words[k % words.length];
+    h = (h * 31 + w.charCodeAt(k) + 1) % 1000000007;
+  }
+  return h;
+}
+
+/** The index moves every other step: a read of the unit it read the step before. */
+function stutter(s: string): number {
+  let h = 47;
+  let i = 0;
+  for (let k = 0; k < 2 * s.length + 2; k++) {
+    h = (h * 31 + s.charCodeAt(i) + 1) % 1000000007;
+    i += k % 2;
+  }
+  return h;
+}
+
+/** `charCodeAt` mixed with `codePointAt`, `[i]` and `at` in one loop. */
+function mixed(s: string): number {
+  let h = 31;
+  for (let i = 0; i < s.length; i++) {
+    const p = s.codePointAt(i) ?? -1;
+    const piece = s[i];
+    const last = s.at(-1 - (i % 3)) ?? "";
+    h = (h * 31 + s.charCodeAt(i) + p + piece.length * 7 + last.charCodeAt(0)) % 1000000007;
+  }
+  return h;
+}
+
+function main() {
+  const hi = String.fromCharCode(0xd83d);
+  const lo = String.fromCharCode(0xde00);
+  const pieces = ["é", "日本", "😀", "a", hi + "x", "y" + lo, lo + hi, "𝄞z", ";", "\n"];
+  let heap = "";
+  for (let i = 0; i < 300; i++) {
+    heap += pieces[(i * 7) % pieces.length];
+  }
+  const literal = "naïve café — 日本語のテキスト 😀🎉 𝄞; and ASCII past the stride\nof breadcrumbs: naïve café 😀🎉 𝄞";
+  const short = "é😀" + hi;
+  const strings = [heap, literal, short, heap.slice(3), heap.slice(5, 200), literal.slice(1), lo, ""];
+  for (const s of strings) {
+    console.log(
+      s.length,
+      forward(s),
+      pairs(s),
+      skipsAndStops(s),
+      firstHigh(s, 0),
+      firstHigh(s, 7),
+      strides(s),
+      jumps(s),
+      stutter(s),
+      mixed(s),
+    );
+    console.log(lines(s));
+    console.log(new Doc(s).sum(), reassigned(s, literal), appended(s, pieces));
+  }
+  const words = ["ab", "日本語", "x", "😀😀", "é", "abc", "日日日", "z"];
+  console.log(fromOne(words), ownReassigned(6), ownReassigned(9));
+  console.log(viaClosure("é".repeat(40), "日本"), viaClosure("ab😀cdé😀日本語テキスト", "😀é😀é😀é😀é😀é"));
+  const swaps = [
+    ["é".repeat(40), "日本"],
+    ["ab😀cdé😀日本語テキスト", "😀é😀é😀é😀é😀é"],
+    ["日本語".repeat(9), "é中"],
+  ];
+  for (const [a, b] of swaps) {
+    console.log(viaNested(a, b), viaCallback(a, b), viaPrepend(a, b));
+  }
+  const wide = ["日本語".repeat(5), "abcdefghij".repeat(2), "😀é".repeat(6), "é".repeat(15)];
+  console.log(rotating(wide), rotating([wide[1], wide[0]]), rotating([wide[2], wide[3], wide[1]]));
+}

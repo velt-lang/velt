@@ -35,12 +35,19 @@ export function classCallError(msg: any): void {
 }
 
 /**
- * The object of a class (or a kind of values) that prints as `printed`, stopping with `msg`
- * when called. One closure for every class, so one type and one descriptor: velt_vir's
- * `format.rs` reads `printed`, its first capture.
+ * The object of a class (or a kind of values) that prints as `printed`, whose `name` is `name`
+ * (Node's: `B`, `Map`, `""` for an anonymous class), stopping with `msg` when called. One closure
+ * for every class, so one type and one descriptor: velt_vir reads its captures, in this order,
+ * `printed` (`format.rs`), `msg` and `name` (`fn_shapes.rs`).
  */
-export function classObject(printed: string, msg: string): (...m: ClassMarker<string>[]) => any {
-  return (...m: ClassMarker<string>[]): any => classCall(printed.length < 0 ? printed : msg);
+export function classObject(
+  printed: string,
+  msg: string,
+  name: string,
+): (...m: ClassMarker<string>[]) => any {
+  return (...m: ClassMarker<string>[]): any => classCall(
+    printed.length < 0 ? printed : msg.length < 0 || name.length < 0 ? name : msg,
+  );
 }
 
 /**
@@ -50,8 +57,29 @@ export function classObject(printed: string, msg: string): (...m: ClassMarker<st
 export function classObjectStatics(
   printed: string,
   msg: string,
+  name: string,
 ): (...m: ClassMarker<boolean>[]) => any {
-  return (...m: ClassMarker<boolean>[]): any => classCall(printed.length < 0 ? printed : msg);
+  return (...m: ClassMarker<boolean>[]): any => classCall(
+    printed.length < 0 ? printed : msg.length < 0 || name.length < 0 ? name : msg,
+  );
+}
+
+/**
+ * `new f(args)` of an `any` `f` (velt_sema `ctor_any.rs`), once `f` and the arguments are
+ * evaluated, when `f` holds none of the program's classes: Node's `TypeError` (`text` is how the
+ * program wrote `f`).
+ */
+export function anyNew(f: any, text: string): any {
+  throw new TypeError(`${text} is not a constructor`);
+}
+
+/**
+ * `new f(args)` of an `any` `f` holding class `name`, which those arguments can't construct.
+ */
+export function anyNewClass(name: string): any {
+  throw new TypeError(
+    `\`new\` of class \`${name}\` held as \`any\` with these arguments is not supported yet (#4041)`,
+  );
 }
 
 /**

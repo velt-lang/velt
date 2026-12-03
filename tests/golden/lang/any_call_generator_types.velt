@@ -1,0 +1,29 @@
+// Generators that call through `any`, held as `Iterator`, `Iterable`, in an array and as a class's
+// iterator method, in a program that converts a throwing function to `any`: they compile as before
+// the calls could throw (#3916).
+// Node twin: any_call_generator_types.mjs.
+function check(x: number): number {
+  if (x < 0) throw new RangeError("neg " + x);
+  return x;
+}
+const table: any = { check, show: (): string => "shown" };
+function helper(x: number): number {
+  return table.check(x) as number;
+}
+function* g(x: number): Generator<number> {
+  yield helper(x);
+  yield* [helper(x + 1)];
+}
+const it: Iterator<number> = g(1);
+console.log(it.next().value);
+const ite: Iterable<number> = g(3);
+console.log([...ite].join());
+const gens: Generator<number>[] = [g(1), g(2)];
+console.log(gens.map((q) => [...q].join()).join(";"));
+class It implements Iterable<number> {
+  *[Symbol.iterator](): Iterator<number> {
+    yield helper(1);
+    yield helper(2);
+  }
+}
+console.log([...new It()].join());

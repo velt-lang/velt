@@ -1,0 +1,63 @@
+// check: no leaks
+// A constructor that declares a `using` before it assigns its fields (#3902): the rest of its
+// body runs in the cleanup's `try`, whose `catch` always rethrows, so those assignments count
+// for the fields, as do ones in a `try` whose `catch` rethrows or in a `try...finally`.
+class Res {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {
+    console.log(`dispose ${this.id}`);
+  }
+}
+
+class Holder {
+  n: number;
+  readonly m: string;
+  constructor(k: number) {
+    using r = new Res(k);
+    this.n = r.id + 1;
+    this.m = `m${k}`;
+  }
+}
+
+class Nested {
+  a: number;
+  b: string;
+  constructor(k: number) {
+    using outer = new Res(k);
+    {
+      using inner = new Res(k + 1);
+      console.log(`inner ${inner.id}`);
+    }
+    this.a = outer.id;
+    this.b = "b";
+  }
+}
+
+class Rethrows {
+  x: number;
+  y: number;
+  constructor(k: number) {
+    try {
+      this.x = k;
+    } catch (e) {
+      throw e;
+    }
+    try {
+      console.log("try");
+    } finally {
+      this.y = k * 2;
+    }
+  }
+}
+
+function main() {
+  const h = new Holder(1);
+  console.log(`holder ${h.n} ${h.m}`);
+  const n = new Nested(5);
+  console.log(`nested ${n.a} ${n.b}`);
+  const r = new Rethrows(3);
+  console.log(`rethrows ${r.x} ${r.y}`);
+}

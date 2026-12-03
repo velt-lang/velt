@@ -7,9 +7,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use crate::dev::handover::reload::{reply_reload, wait_reload, Reloaded};
+use crate::dev::handover::Stream;
 use velt_codegen_cl::{DevSession, Reload};
-use velt_rt_host::dev::handover::reload::{reply_reload, wait_reload, Reloaded};
-use velt_rt_host::dev::handover::Stream;
 
 use super::native::{source_files, Fingerprint};
 use crate::cli::BuildArgs;
@@ -174,6 +174,7 @@ fn reload_with(
     let verbose = flags.verbose;
     let mut sess = Session::new();
     sess.show_details = flags.details;
+    sess.verbose = verbose;
     // The running version's counted types are what live values were made with: they stay the
     // baseline until a version is taken in (swapped in, or restarted into). A version that fails
     // after lowering never ran, so its seed must not become the next comparison's baseline.
@@ -232,6 +233,7 @@ fn reload_with(
                 let details = sess.show_details;
                 sess = Session::new();
                 sess.show_details = details;
+                sess.verbose = verbose;
                 sess.counted_seed = Some(running.clone());
                 sess.keep_check = true;
                 sess.keep_lowering = true;
@@ -279,6 +281,7 @@ fn reload_with(
     }
     let mut files: Vec<_> = sess.sm.files().map(|(_, f)| f.path.clone()).collect();
     files.extend(source_files(opts.packages.as_ref()));
+    files.extend(crate::driver::prebuilt_library_files());
     let program = program.and_then(|p| {
         step(Step::Loading);
         load(&sess).map_err(crate::driver::BuildError::Failed)?;
@@ -328,6 +331,8 @@ fn reload_with(
     }
 }
 
+#[cfg(test)]
+mod std_use_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

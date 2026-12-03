@@ -41,6 +41,8 @@ use record_conversions::holds_string_record;
 
 pub(crate) use hook_stubs::{declared as declared_hook, stub as hook_stub};
 
+pub use live::{ANY_BIGINT, ANY_COLLECTIONS};
+
 pub(crate) use live::{
     assume, demanded as hooks_demanded, finish as finish_live, live_defs, prepare_walk,
     reach_again, too_late, walks, Assumed,
@@ -153,6 +155,10 @@ pub(crate) const RECORD_HOOKS: &[&str] = &[
     velt_common::std_hook!(record_view_set_one),
     velt_common::std_hook!(record_view_delete_one),
     velt_common::std_hook!(record_view_write_all),
+    velt_common::std_hook!(record_view_try_set_one),
+    velt_common::std_hook!(record_view_delete_copies),
+    velt_common::std_hook!(record_view_flush_copies),
+    velt_common::std_hook!(record_view_copy_delete),
 ];
 
 /// Which free functions of a module lowering looks up by name.
@@ -216,10 +222,10 @@ pub(crate) struct Lazy {
     dyn_held: FxHashSet<TyId>,
     dyn_generic: bool,
     /// Live types found unable to reach themselves (`live_constructs.rs` `may_cycle`), while
-    /// the live classes, `dyn_held`, `dyn_generic` and the live instantiations of generic
-    /// subclasses are `cycle_seen`; and whether one can, so the cycle hooks are reached.
+    /// the live classes, `dyn_held`, `dyn_generic`, the live instantiations of generic
+    /// subclasses and the implementations of interfaces are `cycle_seen`; and whether one can, so the cycle hooks are reached.
     cycle_closed: FxHashSet<TyId>,
-    cycle_seen: (usize, usize, bool, usize),
+    cycle_seen: ((usize, usize), bool, (usize, usize)),
     cycles: bool,
     /// Per live type `may_cycle` asked about: whether `console.log` takes it (`printable`).
     printable: FxHashMap<TyId, bool>,
@@ -260,7 +266,7 @@ impl Lazy {
             dyn_held: FxHashSet::default(),
             dyn_generic: false,
             cycle_closed: FxHashSet::default(),
-            cycle_seen: (0, 0, false, 0),
+            cycle_seen: ((0, 0), false, (0, 0)),
             cycles: false,
             printable: FxHashMap::default(),
             live: live::Live::new(),
@@ -494,6 +500,7 @@ pub(crate) const SCHED_HOOKS: &[&str] = &[
     velt_common::std_hook!(sched_timer_free),
     velt_common::std_hook!(sched_uncaught_now),
     velt_common::std_hook!(sched_exit),
+    velt_common::std_hook!(sched_quiet),
     velt_common::std_hook!(sched_module_state),
     velt_common::std_hook!(sched_module_block),
     velt_common::std_hook!(sched_module_ready),

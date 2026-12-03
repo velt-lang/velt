@@ -1,0 +1,66 @@
+// check: no leaks
+// A shared promise (copies by `clone`) that rejects while no holder waits is watched on its task
+// (sched_share_watch.velt, #4126), and a claim later in the same turn, before the microtasks are
+// drained, still handles it, as in Node: by `await` of a copy or of the original, `catch`,
+// `then` with a handler for the rejection, `Promise.all` or `Promise.race` over a copy, or
+// `finally` under a `try`. Nothing is reported.
+class Boom extends Error {}
+
+async function rejectsSoon(tag: string): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  throw new Boom(tag);
+}
+
+async function hops(): Promise<void> {
+  await Promise.resolve(0);
+  await Promise.resolve(0);
+  await Promise.resolve(0);
+}
+
+async function main(): Promise<void> {
+  {
+    const p = rejectsSoon("copy");
+    const q = p.clone();
+    await hops();
+    try { await q; } catch (e) { console.log("awaited copy", (e as Error).message); }
+  }
+  {
+    const p = rejectsSoon("original");
+    const q = p.clone();
+    await hops();
+    try { await p; } catch (e) { console.log("awaited original", (e as Error).message); }
+  }
+  {
+    const p = rejectsSoon("catch");
+    const q = p.clone();
+    await hops();
+    await q.catch((e) => { console.log("catch", (e as Error).message); return 0; });
+  }
+  {
+    const p = rejectsSoon("then");
+    const q = p.clone();
+    await hops();
+    await q.then((v) => v, (e) => { console.log("then", (e as Error).message); return 0; });
+  }
+  {
+    const p = rejectsSoon("all");
+    const q = p.clone();
+    await hops();
+    try { await Promise.all([q.clone()]); } catch (e) { console.log("all", (e as Error).message); }
+  }
+  {
+    const p = rejectsSoon("race");
+    const q = p.clone();
+    await hops();
+    try { await Promise.race([q.clone()]); } catch (e) { console.log("race", (e as Error).message); }
+  }
+  {
+    const p = rejectsSoon("finally");
+    const q = p.clone();
+    await hops();
+    try { await q.finally(() => { console.log("fin"); }); } catch (e) { console.log("finally", (e as Error).message); }
+  }
+  console.log("end");
+}
+
+await main();

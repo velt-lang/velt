@@ -1,0 +1,77 @@
+// check: only with VELT_THREADS=1
+// (One worker: a later turn on another worker isn't held, so the late claim may count, #4288.)
+// A promise moved to a task that claims it after a file read: the read's result is an I/O event,
+// a later turn than the rejection's, so the rejection is reported first, as in Node, even when a
+// warm blocking thread finishes the read before the poll that started it ends (#4147 review).
+// Another task keeps a blocking thread busy with reads, so the pool is warm. The file is missing,
+// so the reads fail on the blocking thread and the report leaves no file behind.
+import { readFile } from "velt/fs";
+import { tmpdir } from "velt/os";
+import { uuidv4 } from "velt/random/uuid";
+
+class Boom extends Error {}
+
+const STOP = new Atomic<u32>(0);
+
+async function rejects(n: number): Promise<number> throws Boom {
+  await Promise.resolve(0);
+  throw new Boom("r" + n.toString());
+}
+
+async function claimSame(q: Promise<number>, hops: number): Promise<void> {
+  for (let i = 0; i < hops; i++) {
+    await Promise.resolve(0);
+  }
+  try {
+    await q;
+  } catch (e) {}
+}
+
+async function read(f: string): Promise<string> {
+  try {
+    return await readFile(f);
+  } catch (e) {
+    return "failed";
+  }
+}
+
+async function claimAfterRead(f: string, q: Promise<number>): Promise<void> {
+  // Nothing printed: with other workers, the read's continuation may run before the report (a
+  // later turn on another worker is not held, std/lang/hooks/sched_turn_order.velt), so only what
+  // holds at any thread count is checked.
+  await read(f);
+  try {
+    await q;
+  } catch (e) {
+    console.log("late claim took it");
+  }
+}
+
+async function reader(f: string): Promise<void> {
+  while (STOP.load() === 0) {
+    if ((await read(f)) !== "failed") {
+      console.log("read something");
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  const f = `${tmpdir()}/velt-handed-read-${uuidv4()}.txt`;
+  const r = spawn(reader(f));
+  for (let n = 0; n < 300; n++) {
+    void spawn(claimSame(rejects(n), n % 7));
+    if (n % 10 === 0) {
+      await sleep(0);
+    }
+  }
+  await sleep(20);
+  console.log("claims done");
+  void spawn(claimAfterRead(f, rejects(999)));
+  await sleep(1000);
+  console.log("after");
+  STOP.store(1);
+  await r;
+}
+
+await main();
+// timing: the sleeps give the same-turn claims time to finish and the late claim's read time to come back; the order checked follows from the turns, not from the sleeps.

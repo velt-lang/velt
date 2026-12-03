@@ -1,0 +1,2 @@
+using_dispose_undeclared.velt:11:3: error: `declared` throws `Bad`, which its `throws` clause does not allow
+  = note: add `Bad` to the `throws` clause, or catch it

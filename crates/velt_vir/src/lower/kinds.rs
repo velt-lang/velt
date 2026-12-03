@@ -35,7 +35,7 @@ pub(crate) enum LkMode {
     Checked,
     /// Plain's counts, in code that changes the caller's containers inside a `read` callback
     /// (`Work::Deferred`): an object of the lock set whose last reference goes is freed once the
-    /// thread's reads end (velt_rt `velt_rt_free_after_reads`), since a reader may still point
+    /// thread's reads end (`velt_rt_free_after_reads`), since a reader may still point
     /// at it without counting it (read mode cannot tell it from the store's).
     Deferred,
 }

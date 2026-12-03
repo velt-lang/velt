@@ -64,6 +64,43 @@ fn report_names_the_doubles_and_why() {
     }
 }
 
+/// `hits` is counted up under a condition in loops nothing bounds below 2^53 and read after them;
+/// `seen` is also read in them.
+const BY_ONE: &str = "
+import { args } from \"velt/process\";
+function main() {
+  const xs = args();
+  let hits = 0;
+  let seen = 0;
+  let twice = 0.5;
+  for (let pass = 0; pass < 40; pass++) {
+    for (const x of xs) {
+      if (x === \"hit\") {
+        hits += 1;
+      }
+      if (x === \"seen\") {
+        seen += 1;
+      }
+      twice = twice / 2 + seen;
+    }
+  }
+  console.log(hits, seen, twice);
+}
+";
+
+#[test]
+fn a_counter_by_one_is_an_integer_in_release_builds() {
+    let (_, stderr) = build(
+        BY_ONE,
+        &["--emit", "vir", "--release", "--report", "numbers"],
+    );
+    assert!(!stderr.contains("`hits`"), "{stderr}");
+    assert!(
+        stderr.contains("`seen`: it may reach"),
+        "a counter read in its loop: {stderr}"
+    );
+}
+
 #[test]
 fn debug_builds_keep_bounded_number_counters_in_integers() {
     let (vir, _) = build(LOOPS, &["--emit", "vir"]);

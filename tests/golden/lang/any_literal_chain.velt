@@ -1,0 +1,81 @@
+// A read of an `any` that holds an object literal adds a reference to the literal (#4045), also in
+// a program that neither writes to an object nor reads a member through `any`: it used to copy
+// the literal and every literal in it, so these walks were quadratic and overflowed the stack.
+// The chains are read and dropped at any depth. The Node twin is any_literal_chain.mjs.
+type Link = { next: any; n: number };
+type Step = { next: any; step: () => number };
+
+interface Deep {
+  depth(): number;
+}
+
+function chain(n: number): any {
+  let o: any = { n: 0 };
+  for (let i = 1; i <= n; i++) {
+    o = { next: o, n: i };
+  }
+  return o;
+}
+
+function steps(n: number): any {
+  let o: any = "end";
+  for (let i = 1; i <= n; i++) {
+    o = { next: o, step: () => i };
+  }
+  return o;
+}
+
+function deeps(n: number): Deep {
+  let l: Deep = { depth: () => 0 };
+  for (let i = 1; i <= n; i++) {
+    const inner = l;
+    l = { depth: () => (i > 3 ? i : inner.depth() + 1) };
+  }
+  return l;
+}
+
+function walk(head: any, n: number): number {
+  let at: any = head;
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const l = at as Link;
+    sum += l.n;
+    at = l.next;
+  }
+  return sum;
+}
+
+// Every link kept at once, each a reference of its own.
+function held(head: any, n: number): number {
+  const all: any[] = [];
+  let at: any = head;
+  for (let i = 0; i < n; i++) {
+    all.push(at);
+    at = (at as Link).next;
+  }
+  return all.length;
+}
+
+async function later(head: any, n: number): Promise<number> {
+  await null;
+  return walk(head, n);
+}
+
+const N = 100000;
+
+async function main() {
+  const c = chain(N);
+  console.log(walk(c, N), held(c, N), walk(c, N));
+  console.log(await later(c, N));
+  let s = steps(N);
+  let k = 0;
+  for (let i = 0; i < N; i++) {
+    const p = s as Step;
+    k += p.step();
+    s = p.next;
+  }
+  console.log(k, s as string);
+  console.log(deeps(3).depth(), deeps(N).depth());
+}
+
+main();

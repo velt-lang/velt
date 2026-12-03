@@ -1,0 +1,20 @@
+// A closure the constructor creates and calls reads a field before it is assigned (#4082): the
+// read stops the program with Node's `TypeError`, as a method's does.
+class Box {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+class C {
+  box: Box;
+  constructor() {
+    const f = () => this.box.v;
+    console.log("before");
+    console.log(f());
+    this.box = new Box(3);
+  }
+}
+
+new C();

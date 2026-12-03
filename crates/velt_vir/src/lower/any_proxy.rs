@@ -120,6 +120,44 @@ impl FnLower<'_, '_> {
         true
     }
 
+    /// [`proxy_invoke`](Self::proxy_invoke) in a call slot (or `AnyApplyThis`'s glue): in a
+    /// program whose calls through `any` throw, an error the method throws leaves the slot with
+    /// `ST_THREW` (any_threw.rs `call_catching`). The owned `after` are dropped after the call, on
+    /// both ways out.
+    pub(super) fn slot_invoke(
+        &mut self,
+        name: &str,
+        (data, ty): (vir::Local, TyId),
+        args: Vec<(Place, TyId)>,
+        out: &Place,
+        after: Vec<(Place, TyId)>,
+    ) -> i128 {
+        let m = self.plain_adt(ty).and_then(|(d, _)| {
+            (self.dyn_members_of(d).into_iter())
+                .find(|m| m.name == name && m.kind == DynMemberKind::Method)
+        });
+        let Some(r) = m.and_then(|m| self.ready_with(ty, &m, true)) else {
+            for (p, t) in args.into_iter().chain(after) {
+                self.drop_glue(p, t);
+            }
+            return ST_UNSUPPORTED;
+        };
+        let this = self.any_this(data, ty);
+        match self.slot_catches(r.throws) {
+            Some(e) => {
+                let v = self.call_catching(e, out, after, |s| s.invoke_ready(&r, this, args));
+                self.any_box_result(v, &r, out);
+            }
+            None => {
+                self.any_invoke(&r, this, args, out);
+                for (p, t) in after {
+                    self.drop_glue(p, t);
+                }
+            }
+        }
+        ST_OK
+    }
+
     /// The method `name` of the `Proxy` class without arguments on the proxy `data`: its result,
     /// owned and not boxed (`None`: the program has no such method).
     pub(super) fn proxy_invoke_typed(
@@ -260,16 +298,8 @@ impl FnLower<'_, '_> {
         let r = self.proxy_receiver(data, ty);
         let outp = self.any_out(out);
         let args = vec![(f.clone(), any), (arr, arr_ty), (r, any)];
-        let st = match self.proxy_invoke(
-            velt_common::std_key!(proxy_array_call),
-            data,
-            ty,
-            args,
-            &outp,
-        ) {
-            true => ST_OK,
-            false => ST_UNSUPPORTED,
-        };
+        let key = velt_common::std_key!(proxy_array_call);
+        let st = self.slot_invoke(key, (data, ty), args, &outp, vec![]);
         self.ret_status(st);
         self.switch_to(no);
     }

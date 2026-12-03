@@ -1,0 +1,10 @@
+rwlock_read_kept_wrapper_stores_lockable.velt:22:15: error: this gives the caller's containers a closure that calls `take`, which the `read` callback made and still calls afterwards, and `take` changes `mine`
+rwlock_read_kept_wrapper_stores_lockable.velt:41:15: error: this gives the caller's containers a closure that calls `take`, which the `read` callback made and still calls afterwards, and `take` changes `mine`
+rwlock_read_kept_wrapper_stores_lockable.velt:59:15: error: this gives the caller's containers a closure that calls `take`, which the `read` callback made and still calls afterwards, and `take` changes `mine`
+rwlock_read_kept_wrapper_stores_lockable.velt:77:15: error: this gives the caller's containers a closure that calls `take`, which the `read` callback made and still calls afterwards, and `take` changes `mine`
+rwlock_read_kept_wrapper_stores_lockable.velt:95:15: error: this gives the caller's containers a closure that calls `take`, which the `read` callback made and still calls afterwards, and `take` changes `mine`
+rwlock_read_kept_wrapper_stores_lockable.velt:113:15: error: this gives the caller's containers a closure that calls `take`, which the `read` callback made and still calls afterwards, and `take` changes `mine`
+rwlock_read_kept_wrapper_stores_lockable.velt:131:15: error: this gives the caller's containers a closure that calls `take`, which the `read` callback made and still calls afterwards, and `take` changes `mine`
+rwlock_read_kept_wrapper_stores_lockable.velt:150:15: error: this gives the caller's containers a closure that calls `take`, which the `read` callback made and still calls afterwards, and `take` changes `mine`
+rwlock_read_kept_wrapper_stores_lockable.velt:168:15: error: this gives the caller's containers a closure that calls `take`, which the `read` callback made and still calls afterwards, and `take` changes `mine`
+rwlock_read_kept_wrapper_stores_lockable.velt:186:15: error: this gives the caller's containers a closure that calls `take`, which the `read` callback made and still calls afterwards, and `take` changes `mine`

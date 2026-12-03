@@ -1,0 +1,132 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// An inline `Promise.all` with an `await` in an element after the first, beside promises others
+// hold: stored ones, shares of them, and what functions, methods and closures return. Their
+// rejections stay their holders' (#4224). Node prints the same (the file with `main()` called,
+// `yieldNow` as `setImmediate`).
+async function late(l: string): Promise<number> {
+  await yieldNow();
+  throw new Error("late " + l);
+}
+
+async function early(l: string, n: number): Promise<number> {
+  if (n >= 0) {
+    throw new Error("early " + l);
+  }
+  return n;
+}
+
+async function steps(l: string, n: number): Promise<number> {
+  for (let i = 0; i < n; i++) {
+    await yieldNow();
+    console.log(l, i);
+  }
+  return n;
+}
+
+async function now(n: number): Promise<number> {
+  console.log("now", n);
+  return n;
+}
+
+function id(p: Promise<number>): Promise<number> {
+  return p;
+}
+
+interface Source {
+  get(): Promise<number>;
+}
+
+class Stored implements Source {
+  p: Promise<number>;
+  constructor(p: Promise<number>) {
+    this.p = p;
+  }
+  get(): Promise<number> {
+    return this.p;
+  }
+}
+
+class Fresh implements Source {
+  async get(): Promise<number> {
+    return await steps("fresh", 3);
+  }
+}
+
+class Failing implements Source {
+  async get(): Promise<number> {
+    await yieldNow();
+    await yieldNow();
+    await yieldNow();
+    throw new Error("failing");
+  }
+}
+
+function msg(e: Error): string {
+  return e.message;
+}
+
+async function shared(k: number): Promise<void> {
+  const p = early("b", 5);
+  p.catch((e) => 0);
+  const s: Source = new Stored(p);
+  const f = () => p;
+  try {
+    if (k === 1) {
+      console.log((await Promise.all([p, now(await steps("s", 2))])).join(","));
+    } else if (k === 2) {
+      console.log((await Promise.all([p, now(await late("l"))])).join(","));
+    } else if (k === 3) {
+      console.log((await Promise.all([id(p), now(await steps("s", 2))])).join(","));
+    } else if (k === 4) {
+      console.log((await Promise.all([s.get(), now(await steps("s", 2))])).join(","));
+    } else if (k === 5) {
+      console.log((await Promise.all([f(), now(await steps("s", 2))])).join(","));
+    } else if (k === 6) {
+      console.log((await Promise.all([s.get(), f(), id(p), now(await late("l"))])).join(","));
+    } else if (k === 7) {
+      console.log((await Promise.all([id(steps("i", 3)), now(await steps("s", 2))])).join(","));
+    } else if (k === 8) {
+      const t: Source = new Fresh();
+      console.log((await Promise.all([t.get(), now(await steps("s", 2))])).join(","));
+    } else if (k === 9) {
+      const t: Source = new Failing();
+      console.log((await Promise.all([t.get(), now(await steps("s", 2))])).join(","));
+    } else if (k === 10) {
+      const g = async () => await steps("g", 2);
+      console.log((await Promise.all([g(), now(await late("l"))])).join(","));
+    } else if (k === 11) {
+      const q = Promise.allSettled([p, now(1)]);
+      const r = [q.then((x) => x.length), now(await steps("s", 1))];
+      console.log((await Promise.all(r)).join(","));
+    } else if (k === 12) {
+      const inner = Promise.all([steps("x", 2), steps("y", 1)]).then((v) => v.length);
+      console.log((await Promise.all([inner, now(await steps("s", 3))])).join(","));
+    }
+  } catch (e) {
+    console.log("caught", msg(e as Error));
+  }
+  try {
+    console.log("again", await p);
+  } catch (e) {
+    console.log("again", msg(e as Error));
+  }
+}
+
+// A yield of the element's own takes its turns beside the children's.
+async function turns(): Promise<void> {
+  console.log((await Promise.all([steps("a", 4), now(await steps("s", 2))])).join(","));
+  console.log(
+    (await Promise.all([steps("a", 3), steps("b", await steps("s", 1)), now(await steps("t", 2))]))
+      .join(","),
+  );
+}
+
+async function main() {
+  await turns();
+  for (let k = 1; k <= 12; k++) {
+    console.log("--", k);
+    await shared(k);
+  }
+  console.log("end");
+}

@@ -588,8 +588,8 @@ fn a_value_that_cannot_hold_a_float_does_not_check_the_float_printer() {
 
 /// A std body first checked inside a try that is undone (an arrow tried against each member of
 /// a union of function types) numbers its closures as a check up front does: `classObject`'s
-/// one closure is `{closure#0}`, with its two captures, and so is the arrow's (#1838). Lowering
-/// finds that closure by its name to print a class object.
+/// one closure is `{closure#0}`, with its three captures (`printed`, `msg`, `name`), and so is
+/// the arrow's (#1838). Lowering finds that closure by its name to print a class object.
 #[test]
 fn closures_made_in_an_undone_try_keep_their_numbers() {
     let p = ok_src(
@@ -618,7 +618,7 @@ fn closures_made_in_an_undone_try_keep_their_numbers() {
     let hook = "std/lang/hooks/class_object::classObject";
     assert_eq!(
         closures(hook),
-        vec![(format!("{hook}::{{closure#0}}"), 2, false)]
+        vec![(format!("{hook}::{{closure#0}}"), 3, false)]
     );
     let main = closures("main");
     assert_eq!(main.len(), 1, "{main:?}");

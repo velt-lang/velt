@@ -1,0 +1,132 @@
+// check: no leaks
+// Hooks that keep `this` in a hierarchy where a hook is overridden, or comes from an interface
+// (whose `this` sema borrows whatever the body does): a subclass's hook keeping `this` under a
+// base hook that does not, used through either type; a base hook keeping `this` beside an
+// override that does not, and one that does; an interface's hook. `using` runs the hook once and
+// the object lives on where the hook put it; its last drop frees it without the hook, as in Node
+// (velt_vir type_kinds.rs `keeping_roots`, glue/dispose_keeps.rs, #4085 item 3).
+class Base {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {
+    console.log(`Base dispose ${this.id}`);
+  }
+}
+class Keeper extends Base {
+  override [Symbol.dispose]() {
+    console.log(`Keeper dispose ${this.id}`);
+    kept.push(this);
+  }
+}
+let kept: Base[] = [];
+
+class KBase {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {
+    console.log(`KBase dispose ${this.id}`);
+    kkept.push(this);
+  }
+}
+class Plain extends KBase {
+  override [Symbol.dispose]() {
+    console.log(`Plain dispose ${this.id}`);
+  }
+}
+class Both extends KBase {
+  override [Symbol.dispose]() {
+    console.log(`Both dispose ${this.id}`);
+    kkept.push(this);
+  }
+}
+let kkept: KBase[] = [];
+
+interface Closable {
+  [Symbol.dispose](): void;
+}
+class R implements Closable {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {
+    console.log(`R dispose ${this.id}`);
+    rs.push(this);
+  }
+}
+let rs: R[] = [];
+
+// A pool of a class and its subclass, each `using`'d again out of it: an object kept the second
+// time keeps the table that runs no hook (a `Disposed` table links to itself), so clearing the
+// pool runs no hook.
+const pool: PB[] = [];
+let pn = 0;
+class PB {
+  id: number = 0;
+  [Symbol.dispose](): void {
+    pn += 1;
+    console.log(`PB dispose ${this.id}`);
+    pool.push(this);
+  }
+}
+class PD extends PB {
+  override [Symbol.dispose](): void {
+    pn += 2;
+    console.log(`PD dispose ${this.id}`);
+    pool.push(this);
+  }
+}
+function get(i: number): PB {
+  const p = pool.pop();
+  if (p != undefined) {
+    return p;
+  }
+  const o = i % 2 == 0 ? new PD() : new PB();
+  o.id = i;
+  return o;
+}
+function pooled(): void {
+  for (let i = 0; i < 4; i++) {
+    using p = get(i);
+  }
+  console.log(`n ${pn} pool ${pool.length}`);
+  pool.length = 0;
+  console.log("cleared");
+}
+
+function main() {
+  {
+    using k = new Keeper(5);
+  }
+  {
+    using b: Base = new Keeper(6);
+  }
+  {
+    using c = new Base(7);
+  }
+  console.log(`kept ${kept.length}`);
+  kept = [];
+  {
+    using a = new KBase(1);
+  }
+  {
+    using p = new Plain(2);
+  }
+  {
+    using b = new Both(3);
+  }
+  console.log(`kkept ${kkept.length}`);
+  kkept = [];
+  for (let i = 0; i < 2; i++) {
+    using r = new R(i);
+  }
+  console.log(`rs ${rs.length}`);
+  rs = [];
+  pooled();
+  console.log("end");
+}
+main();

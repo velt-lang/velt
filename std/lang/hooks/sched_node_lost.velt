@@ -9,6 +9,7 @@
 // is given up the same way once all its promises are like that (sched_task_lost.velt).
 
 import { fnAddress, inline, noInline, stateDrop } from "velt/lang/intrinsics";
+import * as all from "./sched_all";
 import * as m from "./sched_mem";
 import * as mod from "./sched_module";
 import * as nd from "./sched_node";
@@ -16,6 +17,10 @@ import * as hand from "./sched_share_hand";
 import * as aw from "./sched_node_await";
 import * as lk from "./sched_lock";
 import * as nc from "./sched_node_catch";
+import * as tr from "./sched_node_transfer";
+import * as dr from "./sched_share_drive";
+import * as jd from "./sched_join_dead";
+import * as sh from "./sched_share";
 import * as nw from "./sched_node_wake";
 import * as t from "./sched_task";
 import * as lt from "./sched_task_lost";
@@ -36,9 +41,10 @@ export function dropPending(n: usize): void {
   if (w !== 0) {
     m.wakerDrop(w);
   }
-  if (isProxy(n) && !polledHere(n)) {
-    // With one thread at the executor, a proxy its handed holder dropped in that task's poll:
-    // given to its own task, as off its thread (`droppedAway`), whose poll gives it up.
+  if ((isProxy(n) || (m.load32(n + nd.N_FLAGS) & tr.HANDED_OVER) !== 0) && !polledHere(n)) {
+    // With one thread at the executor, a proxy its handed holder dropped in that task's poll, or
+    // a promise handed to another task that dropped it there (#4108): given to its own task, as
+    // off its thread (`droppedAway`), whose poll gives it up.
     handBack(m.ld(n + nd.N_TASK), n);
     return;
   }
@@ -191,10 +197,12 @@ export function taskRef(task: usize): void {
 /** `taskRef` off the task's thread: with one thread at the executor, as on it. */
 @noInline
 function taskRefAway(task: usize): void {
-  if (lk.mode() !== lk.LK_ON) {
+  if (lk.mode() !== lk.LK_ON && t.here() === 0) {
+    // A thread that is no worker, with one at the executor: no poll of the task to wake.
     wk.release(task);
     return;
   }
+  // Another task's poll, maybe on this thread (one worker): the task looks again (`parks`).
   lt.releaseAway(task);
 }
 
@@ -217,6 +225,25 @@ export function ownerOnly(task: usize, n: usize, was: u32): u32 {
     lt.list(task, n);
   }
   return 0;
+}
+
+/**
+ * Is waker `w` a child record of a join (sched_all.velt, sched_race.velt) that task `task`
+ * awaits: its join's awaiter's waker is one of `task`'s (sched_wake.velt `taskOf`), or, before
+ * the join has an awaiter (its first pass, when it is made), `task` is the task this thread runs?
+ * A started promise of `task` the join waits on, which nothing else can wake, is then dead with
+ * the join (sched_all.velt `deadKids`).
+ */
+export function joinOf(w: usize, task: usize): bool {
+  if (m.ld(w) !== t.main() + t.E_ALL_VT) {
+    return false;
+  }
+  const a = m.load(m.ld(w + all.C_JOIN) + all.J_WAKER);
+  if (a !== 0) {
+    return wk.taskOf(a) === task;
+  }
+  const e = t.here();
+  return e !== 0 && m.ld(e + t.E_CURRENT) === task;
 }
 
 /**
@@ -269,14 +296,17 @@ function leftNested(e: usize, task: usize, n: usize, fl: u32): void {
  * clone is a reference), so nothing can wake it. A promise nobody settles ends up here
  * (std/lang/promise/settle.velt: `new Promise` whose `resolve` and `reject` were dropped,
  * waiting on a race over nothing), as the loser of a race against a timer that was cleared
- * does. Not a catching node (its drop glue's word is lent, `N_DROP`). A shared node is not
- * detached while a holder has it (sched_share_drop.velt `free` drops it as its owner would).
+ * does. A catching node too (#4239): one its owner adopted last (`ADOPTED`) waits for that
+ * owner's poll, which its leaves wake, and the owner is gone. Never `catchPanic`'s guarded
+ * promise once it lent its drop glue's word (`N_DROP`) to `settled` (sched_node_catch.velt
+ * `LENDS`): its state's drop glue is gone. A shared node is not detached while a holder has it
+ * (sched_share_drop.velt `free` drops it as its owner would).
  */
 @inline("always")
 function unreachable(n: usize, refs: usize): bool {
   const fl = m.load32(n + nd.N_FLAGS);
   const idle = nd.STARTED | nd.DETACHED;
-  const busy = nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.CATCHES | nd.PANICKED | nd.ADOPTED;
+  const busy = nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.PANICKED | nc.LENDS;
   return (fl & (idle | busy)) === idle && m.load(n + nd.N_REFS) === refs;
 }
 
@@ -322,11 +352,149 @@ function giveUp(task: usize, n: usize): void {
     // Finished: off its task's list of promises only their owner can run.
     lt.unlist(task, n, was);
   }
-  // SAFETY: the state's own drop glue (a non-catching node keeps it, `N_DROP`) on a state that
-  // is suspended, not being polled, and never polled again.
+  // SAFETY: the state's own drop glue (`N_DROP`: a node that lent it, `nc.LENDS`, is neither
+  // `unreachable` nor an `idleProxy`, which excludes `CATCHES`) on a state that is suspended, not
+  // being polled, and never polled again.
   unsafe {
     stateDrop(m.ld(n + nd.N_DROP), n + nd.N_HEAD + 16);
   }
   m.st(task + t.T_LOCALS, m.ld(task + t.T_LOCALS) - 1);
   nd.release(n);
+}
+
+/**
+ * A run of started node `n` of task `task` left it suspended with its owner's and its task's
+ * references only, and nobody awaits it (#4068): no leaf holds its waker and no awaiter's poll runs
+ * it, so only its owner's own poll of it (an adoption, sched_node.velt `pollNode`) can run it again,
+ * as `ownerOnly` leaves one. Its task lists it, so a task that waits for good on something else
+ * while it holds such a promise can be found parked for ever (sched_task_lost.velt). Not a shared
+ * one (its hub lists it: sched_share_listed.velt) nor one handed to another task.
+ */
+@noInline
+export function lone(task: usize, n: usize): void {
+  const busy =
+    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nd.CATCHES | nd.PANICKED | nd.DETACHED;
+  const out = nd.ADOPTED | lt.LISTED | sh.HUB_HERE | tr.HANDED_OVER;
+  if (
+    (m.load32(n + nd.N_FLAGS) & (nd.STARTED | busy | out)) !== nd.STARTED ||
+    m.load(n + nd.N_REFS) !== 2 ||
+    m.load(n + aw.N_AWAITER) !== 0 ||
+    t.has(task, t.ROOT)
+  ) {
+    return;
+  }
+  nd.setFlags(n, lt.LISTED);
+  lt.list(task, n);
+}
+
+/**
+ * The first run of started node `n` of task `task` is over (sched_node.velt `start`): `lone`? Not
+ * in `main`'s root task, which is never found parked: there it costs a test of the task's flags.
+ */
+@inline("always")
+export function started(task: usize, n: usize): void {
+  if (!t.has(task, t.ROOT)) {
+    const refs = m.load(n + nd.N_REFS);
+    if (refs === 2) {
+      lone(task, n);
+    } else if (refs === 3 && (m.load32(n + nd.N_FLAGS) & dr.DRIVES) !== 0) {
+      // It may drive a lazy shared promise its first run left with nothing to wake it.
+      jd.startedDriving(n);
+    }
+  }
+}
+
+/**
+ * Started node `n` of task `task`, its owner gone, lost a waker it held no other way (a promise
+ * below it gave it back: `chained`, sched_join_dead.velt `after`): given up when its task's is its
+ * only reference, as a run that leaves it so gives it up (`parked`, which holds the run's too).
+ */
+@noInline
+export function dropped(task: usize, n: usize): void {
+  if (unreachable(n, 1)) {
+    giveUp(task, n);
+  }
+}
+
+/**
+ * `lone`'s case for started node `n` of task `task` whose awaiter is another promise `w` of the
+ * task (#4068): an adoption polls one level only (sched_node.velt `pollNode`), so in a chain of
+ * promises each awaiting the next, the one below an adopted one keeps the adopter's waker as its
+ * awaiter. With no waker of its own, only its owner's poll can run it, as `ownerOnly` leaves one:
+ * it is listed and gives the awaiter's waker back, which may have been `w`'s last but its owner's
+ * and its task's (the caller looks at `w` next). Its owner's next poll of it, if one ever comes,
+ * keeps a waker again. `w` if so, else 0.
+ */
+@noInline
+export function chained(task: usize, n: usize): usize {
+  const busy =
+    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nd.CATCHES | nd.PANICKED | nd.DETACHED;
+  const out = nd.ADOPTED | lt.LISTED | sh.HUB_HERE | tr.HANDED_OVER;
+  const w = m.load(n + aw.N_AWAITER);
+  if (
+    (m.load32(n + nd.N_FLAGS) & (nd.STARTED | busy | out)) !== nd.STARTED ||
+    m.load(n + nd.N_REFS) !== 2 ||
+    !nd.ownNode(task, w) ||
+    t.has(task, t.ROOT)
+  ) {
+    return 0;
+  }
+  aw.takePlain(n);
+  nd.setFlags(n, lt.LISTED);
+  lt.list(task, n);
+  // Not the last: `w`'s owner holds one.
+  m.wakerDrop(w);
+  return w;
+}
+
+/**
+ * Listed node `n` (flags `fl`, listed by `lone` or `chained`, never handed over before) is handed
+ * to another task by its owner, on its task's thread (sched_node_transfer.velt `transfer`): it
+ * leaves its task's list, as the other task may drop it on its own thread, where the list is not
+ * its to touch (`droppedAway`). Its task's poll gives it up from there, as for any promise whose
+ * owner is on another task.
+ */
+@noInline
+export function leaveOnHandOver(n: usize, fl: u32): void {
+  const task = m.ld(n + nd.N_TASK);
+  const e = t.here();
+  if (e === 0 || m.ld(e + t.E_CURRENT) !== task) {
+    return;
+  }
+  m.and32(n + nd.N_FLAGS, ~(lt.LISTED | lt.NLINKED));
+  lt.unlist(task, n, fl);
+}
+
+/**
+ * Started node `n` of task `task`, handed to another task whose root awaits it (#4108), was left
+ * by a run with its owner's and its task's references only: no waker of it exists, so it never
+ * settles, and the waker of the other task in its awaiter word never wakes it. That word is taken
+ * with a swap (the owner, on its own thread, may swap it too, as it drops the promise: one of the
+ * two gets the waker, and only that one gives it back) and the waker's reference goes back to its
+ * task with a wake (sched_task_lost.velt `releaseAway`). With nothing else to wake it, that task
+ * is found parked for ever, and its root's drop drops `n` on its thread, which hands the node back
+ * to this task to give up (`droppedAway`).
+ */
+@noInline
+export function awayIdle(task: usize, n: usize): void {
+  const busy =
+    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nd.CATCHES | nd.PANICKED | nd.DETACHED;
+  const fl = m.load32(n + nd.N_FLAGS);
+  if (
+    (fl & (nd.STARTED | busy | lt.LISTED | tr.HANDED_OVER)) !== (nd.STARTED | tr.HANDED_OVER) ||
+    m.load(n + nd.N_REFS) !== 2
+  ) {
+    return;
+  }
+  const w = m.swap(n + aw.N_AWAITER, 0);
+  if (w === 0) {
+    return;
+  }
+  if (m.ld(w) === t.main() + t.E_VT && w !== task) {
+    lt.releaseAway(w);
+  } else {
+    // Its own task's root waker (it took the promise back: nothing could wake the promise
+    // anyway), or one that came by another way: given back as it is.
+    m.wakeOwned(w);
+  }
 }

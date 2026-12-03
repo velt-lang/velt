@@ -208,7 +208,7 @@ impl<'a> Parser<'a> {
         self.expect(Tok::RParen)?;
         self.this_param = this_param;
         let checked: Vec<_> = params.iter().map(ParamDefault::of_arrow_param).collect();
-        for i in self.check_param_defaults(&checked, false) {
+        for i in self.check_param_defaults(&checked, false, true) {
             let ty = params[i].ty.take();
             params[i].ty = ty.map(super::param_patterns::applied_in_callee);
         }

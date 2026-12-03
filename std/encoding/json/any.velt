@@ -6,12 +6,15 @@
 // As in Node, `undefined`, a function and a symbol are left out as an object member and written
 // as `null` as an array element; `JSON.stringify` of one itself is a `TypeError` (Velt's
 // returns a string). An object, an array, a tuple or a `shared` cell seen again while it is
-// being written is Node's `TypeError: Converting circular structure to JSON`.
+// being written is Node's `TypeError: Converting circular structure to JSON`, one nested deeper
+// than the stack has room for its `RangeError: Maximum call stack size exceeded`, and a bigint
+// its `TypeError: Do not know how to serialize a BigInt`, which stops the program.
 
 import { StringBuilder } from "velt/text/string_builder";
 import { appendJsonNumber, appendJsonString, appendJsonUint } from "velt/encoding/json/append";
+import { jsonWriteDepth, jsonWritersEnd } from "velt/encoding/json/deep";
 import { JsonValue } from "velt/prelude/json/json_value";
-import { anyIsPromise } from "velt/lang/intrinsics";
+import { anyIsPromise, stdUsed } from "velt/lang/intrinsics";
 import {
   beginVisit,
   callToJSON,
@@ -43,7 +46,14 @@ export function unsupported(): never {
 }
 
 function circular(): never {
+  jsonWritersEnd();
   panic("TypeError: Converting circular structure to JSON");
+}
+
+/** A bigint has no JSON form (#1088): Node's `TypeError`, a stop as `circular()`'s is. */
+function bigintValue(): never {
+  jsonWritersEnd();
+  panic("TypeError: Do not know how to serialize a BigInt");
 }
 
 /**
@@ -54,6 +64,9 @@ export function writeJsonAny(w: StringBuilder, v: any, key: string): void {
   if (!jsonPresent(v)) {
     w.append("null");
     return;
+  }
+  if (stdUsed("anyBigint") && typeof v === "bigint") {
+    bigintValue();
   }
   const t = typeOf(v);
   const kind = t.kind;
@@ -106,8 +119,9 @@ export function holdsJsonValue(v: any): bool {
   return v instanceof JsonValue;
 }
 
-/** Starts writing `v`, which is a cycle when it is being written already. */
+/** Starts writing `v`, which is a cycle when it is being written already (or too deep to write). */
 export function enter(v: any): void {
+  jsonWriteDepth();
   if (!beginVisit(identity(v))) {
     circular();
   }

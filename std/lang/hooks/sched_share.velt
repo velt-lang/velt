@@ -50,6 +50,8 @@ import * as hand from "./sched_share_hand";
 import * as sd from "./sched_share_drop";
 import * as ss from "./sched_share_settle";
 import * as wt from "./sched_share_wait";
+import * as dr from "./sched_share_drive";
+import * as dn from "./sched_node_done";
 import * as al from "./sched_share_alias";
 import * as ls from "./sched_share_listed";
 import * as lf from "./sched_share_leaf";
@@ -85,7 +87,14 @@ export const H_TASK: usize = 96;
  * is freed (sched_share_drop.velt `free`).
  */
 export const H_LEAF: usize = 104;
-export const H_BYTES: usize = 112;
+/**
+ * Proxies of holders handed to other tasks that still wait for the promise (sched_share_hand.velt):
+ * while there are any, a rejection is theirs to decide, not the hub's watch
+ * (sched_share_watch.velt). Changed by plain stores, on the hub's task only: a proxy is bound to
+ * it, and makes, settles and gives up its role there.
+ */
+export const H_PROXIES: usize = 112;
+export const H_BYTES: usize = 120;
 
 /** It settled: its result is in `H_RESULT`, or its node panicked (no result). */
 export const DONE: u32 = 1;
@@ -415,8 +424,10 @@ function pollHolder(h: usize, f: usize, cx: usize): u32 {
       const r = unsafe { statePoll(m.ld(n + nd.N_POLL), n + nd.N_HEAD + 16, cx) };
       if (r !== 1) {
         wt.wait(h, f, cx);
+        dr.drove(task, h, m.ld(cx + 8));
         return 0;
       }
+      dr.done(task, m.ld(cx + 8));
       tr.finished(n, m.ld(n + nd.N_TASK));
       nd.setFlags(n, nd.FINISHED);
     }
@@ -435,6 +446,7 @@ function pollHolder(h: usize, f: usize, cx: usize): u32 {
   }
   if (isOrig(h, f) || m.ld(f - FRONT) === 0) {
     m.or32(h + H_FLAGS, CLAIMED);
+    dn.claimed(n);
   }
   const fl = m.load32(n + nd.N_FLAGS);
   if ((fl & nd.PANICKED) !== 0) {

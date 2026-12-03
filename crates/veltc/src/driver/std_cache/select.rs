@@ -144,6 +144,12 @@ pub(super) const NEVER_SERVED: &[&str] = &[
     // a constant at most call sites (`toFixed(2)`): the power of ten and the point's place fold.
     // Served, `bench/stdport/to_fixed` ran 3.1 % more instructions.
     "std/lang/number/fixed::fixedText",
+    // `charCodeAt` stepping from a unit it read before (std/lang/string/positions): velt_opt's
+    // `char_cursor` calls it in loops and has the backend inline it there (#4099). Served, the
+    // calls stay calls of an object compiled for the one caller it had before that pass, which
+    // passes "nothing to step from": `bench/strings_utf16/char_code_at` ran 2.15 times the
+    // instructions.
+    "std/lang/string/positions::charCodeAtFrom",
 ];
 
 /// Whether `program` has a std function marked `@noInline` that [`Rule::NoInline`] may serve,

@@ -27,6 +27,7 @@ import {
   readerSkipLookahead,
   readerSkipUnknown,
 } from "velt/encoding/json/reader_ops";
+import { JSON_DEPTH, jsonViewDeep, jsonWriteDepth, jsonWritersEnd } from "velt/encoding/json/deep";
 import { jsonValueFromReader } from "velt/encoding/json/value_ops";
 import { JsonFail, jsonFailed } from "velt/encoding/json/fail";
 import { JSON_FROM_READER } from "velt/lang/hooks/keys";
@@ -81,15 +82,15 @@ export declare generated("velt/encoding/json/generate/read") function readJson<T
 
 /** A recursive object type's value seen again while it is being written. */
 function jsonCircular(): never {
+  jsonWritersEnd();
   panic("JSON.stringify: converting circular structure to JSON (an object contains itself)");
 }
 
 /**
- * How many values that can contain themselves the typed writers are inside. The cycle check
- * (velt/reflect's visits) starts past `JSON_SHALLOW` of them: a cycle repeats, so it is still found,
- * a few levels deeper, and a value nested less deep, as most data is, pays for the count only.
+ * The cycle check (velt/reflect's visits) starts past `JSON_SHALLOW` values that can contain
+ * themselves (`JSON_DEPTH`): a cycle repeats, so it is still found, a few levels deeper, and a
+ * value nested less deep, as most data is, pays for the count only.
  */
-const JSON_DEPTH = new ThreadLocal<u64>(0);
 const JSON_SHALLOW: u64 = 16;
 
 /**
@@ -99,8 +100,11 @@ const JSON_SHALLOW: u64 = 16;
 export function jsonEnter(id: u64): void {
   const d = JSON_DEPTH.get();
   JSON_DEPTH.set(d + 1);
-  if (d >= JSON_SHALLOW && id != 0 && !beginVisit(id)) {
-    jsonCircular();
+  if (d >= JSON_SHALLOW) {
+    jsonWriteDepth();
+    if (id != 0 && !beginVisit(id)) {
+      jsonCircular();
+    }
   }
 }
 
@@ -118,11 +122,11 @@ export function jsonLeave(id: u64): void {
 
 /**
  * Starts writing, as a replacer sees it, a value that can contain itself, whose identity is `id`:
- * false when it is being written already (it is then cut as `null`). A value without an identity
- * (0) is not checked.
+ * false when it is being written already, or the stack is nearly out (it is then cut as `null`).
+ * A value without an identity (0) is not looked for.
  */
 export function jsonViewEnter(id: u64): bool {
-  return id == 0 || beginVisit(id);
+  return !jsonViewDeep() && (id == 0 || beginVisit(id));
 }
 
 /** Ends what `jsonViewEnter(id)` started. */

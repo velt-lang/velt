@@ -1,0 +1,95 @@
+// Struct float math (#4167) that looks like one vector operation and is not, or not as it
+// stands: lanes read from two objects, a local in two lanes, parameters as lanes, lanes in
+// another order. Release builds must compute what the source says. Expected output from node.
+struct Vec3 {
+  x: f64;
+  y: f64;
+  z: f64;
+}
+
+struct Vec4 {
+  x: f64;
+  y: f64;
+  z: f64;
+  w: f64;
+}
+
+type Body = { v: Vec3; mass: f64 };
+type Two = { a: Vec3; b: Vec3 };
+
+function show(v: Vec3): string {
+  return `${v.x} ${v.y} ${v.z}`;
+}
+
+function show4(v: Vec4): string {
+  return `${v.x} ${v.y} ${v.z} ${v.w}`;
+}
+
+// The middle lane is the other object's.
+function mixedObjects(p: Body, q: Body, k: f64): Vec3 {
+  return { x: p.v.x * k, y: q.v.y * k, z: p.v.z * k };
+}
+
+// The middle lane is another struct of the same object.
+function mixedFields(t: Two, k: f64): Vec3 {
+  return { x: t.a.x * k, y: t.b.y * k, z: t.a.z * k };
+}
+
+// `a` is in two lanes of one operand.
+function repeated(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64): Vec4 {
+  return { x: a * d, y: a * e, z: b * f, w: c * g };
+}
+
+// The parameters are the lanes.
+function parameters(a: f64, b: f64, c: f64, d: f64, k: f64): Vec4 {
+  return { x: a * k, y: b * k, z: c * k, w: d * k };
+}
+
+// The same four values, then in another order.
+function reordered(a: f64, b: f64, c: f64, d: f64, k: f64): Vec4 {
+  const s: Vec4 = { x: a * k, y: b * k, z: c * k, w: d * k };
+  return { x: b + s.y, y: a + s.x, z: d + s.w, w: c + s.z };
+}
+
+// One operation that takes them in two orders.
+function twoOrders(a: f64, b: f64, c: f64, d: f64): Vec4 {
+  return { x: a * b, y: b * a, z: c * d, w: d * c };
+}
+
+// `q` is the first object's own struct: the write to lane 0 is read by a later lane.
+function shiftThrough(p: Two, q: Two, k: f64) {
+  p.a = { x: q.b.x + k, y: p.a.x + k, z: q.a.y + k };
+}
+
+function main() {
+  const n = [1.5, 2.0, 4.0, -0.5].length;
+  const ks: f64[] = [0.5, 2.0, -3.0, 0.25];
+  // Called through these, so the calls stay calls.
+  const objects = [mixedObjects, mixedObjects];
+  const fields = [mixedFields, mixedFields];
+  const repeats = [repeated, repeated];
+  const params = [parameters, parameters];
+  const orders = [reordered, reordered];
+  const twos = [twoOrders, twoOrders];
+  const shifts = [shiftThrough, shiftThrough];
+  const i = n % 2;
+
+  const p: Body = { v: { x: 1.5, y: 2.5, z: 3.5 }, mass: 1.0 };
+  const q: Body = { v: { x: 4.5, y: 5.5, z: 6.5 }, mass: 2.0 };
+  console.log(show(objects[i](p, q, ks[0])), show(objects[i](q, p, ks[2])));
+  console.log(show(objects[i](p, p, ks[3])));
+
+  const t: Two = { a: { x: 1.0, y: 2.0, z: 3.0 }, b: { x: 10.0, y: 20.0, z: 30.0 } };
+  console.log(show(fields[i](t, ks[1])));
+
+  console.log(show4(repeats[i](1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 0.5)));
+  console.log(show4(repeats[i](-1.0, 0.25, 8.0, 3.0, 5.0, 7.0, 9.0)));
+
+  console.log(show4(params[i](1.0, 2.0, 3.0, 4.0, ks[1])));
+  console.log(show4(params[i](NaN, -0.0, Infinity, 4.0, ks[0])));
+  console.log(show4(orders[i](1.0, 2.0, 3.0, 4.0, ks[2])));
+  console.log(show4(twos[i](1.0, 3.0, 5.0, 7.0)));
+
+  shifts[i](t, t, ks[0]);
+  console.log(show(t.a), show(t.b));
+}

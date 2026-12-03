@@ -1,0 +1,7 @@
+// `toLocaleLowerCase` called through `any` with `null` locales: Node's TypeError, which a method
+// called through `any` reports as a panic (std/lang/hooks/locale_case.velt, #4083).
+function main() {
+  const s: any = "TITLE";
+  console.log(s.toLocaleLowerCase("tr"));
+  console.log(s.toLocaleLowerCase(null));
+}

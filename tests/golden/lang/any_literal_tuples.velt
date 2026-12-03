@@ -1,0 +1,74 @@
+// check: no leaks
+// A tuple made inside an object literal an `any` holds, with no other name: the copies of the
+// `any` (a variable, an array element, a parameter, a closure's capture, an async function's)
+// share the literal (#4045), so a write in place to the tuple through one copy is seen through the
+// others, and a tuple taken out of the literal is the same tuple. The Node twin is
+// any_literal_tuples.mjs.
+interface Pair {
+  pair: [number, string];
+  name: string;
+}
+
+function make(n: number): any {
+  return { pair: [n, "p"] as [number, string], name: "h" + n };
+}
+
+function direct() {
+  const h: any = make(1);
+  const h2: any = h;
+  (h as Pair).pair[0] = 5;
+  console.log((h2 as Pair).pair[0], (h as Pair).pair[0]);
+  (h2 as Pair).pair[0] += 2;
+  console.log((h as Pair).pair[0], JSON.stringify([h, h2]));
+}
+
+function inArray() {
+  const h: any = make(2);
+  const list: any[] = [h, h];
+  (list[1] as Pair).pair[0] = 8;
+  console.log((list[0] as Pair).pair[0], (h as Pair).pair[0]);
+}
+
+function viaParam(v: any) {
+  (v as Pair).pair[0] = 30;
+}
+
+function param() {
+  const h: any = make(3);
+  viaParam(h);
+  console.log((h as Pair).pair[0]);
+}
+
+function closure() {
+  const h: any = make(4);
+  const set = (n: number) => {
+    (h as Pair).pair[0] = n;
+  };
+  const h2: any = h;
+  set(40);
+  console.log((h2 as Pair).pair[0]);
+}
+
+function taken() {
+  const h: any = make(6);
+  const h2: any = h;
+  const p = (h as Pair).pair;
+  p[0] = 60;
+  console.log((h2 as Pair).pair[0], p[0]);
+}
+
+async function later() {
+  const h: any = make(5);
+  const h2: any = h;
+  await (async () => {
+    (h2 as Pair).pair[0] = 50;
+  })();
+  console.log((h as Pair).pair[0]);
+}
+
+direct();
+inArray();
+param();
+closure();
+taken();
+later();

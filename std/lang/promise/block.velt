@@ -1,0 +1,212 @@
+// velt/lang/promise (internal): the block a `Promise` made with `new Promise` or
+// `Promise.withResolvers` settles through (settle.velt): its settlers write the outcome there, the
+// promise reads it. Raw memory, freed with the last reference: the settlers hold one together
+// (dropped when the last of them is), the promise holds one.
+//
+// The word at `B_STATE` says what the slot holds. The first settler to claim it (PENDING to
+// FILLING) writes the slot and then the state, so nothing needs a lock; an outcome nobody took is
+// dropped with the block.
+
+import {
+  addressAtomicCas,
+  addressAtomicLoad,
+  addressAtomicRmw,
+  addressAtomicStore,
+  addressLoad,
+  addressStore,
+  rawAlloc,
+  rawFree,
+  slotSize,
+  slotStore,
+  slotTake,
+} from "velt/lang/intrinsics";
+
+declare function velt_rt_latch_new(): u64;
+
+declare function velt_rt_latch_free(latch: u64);
+
+declare function velt_rt_latch_open(latch: u64);
+
+const PENDING: u32 = 0;
+/** A settler is writing the slot. */
+const FILLING: u32 = 1;
+/** The slot holds the value. */
+export const FULFILLED: u32 = 2;
+/** The slot holds the reason. */
+export const REJECTED: u32 = 3;
+/** Every settler was dropped without settling. */
+export const ABANDONED: u32 = 4;
+/** The promise took the outcome. */
+const TAKEN: u32 = 5;
+
+const B_REFS: usize = 0;
+const B_STATE: usize = 8;
+const B_LATCH: usize = 16;
+const B_BYTES: usize = 24;
+const B_SLOT: usize = 32;
+
+/** A pending block with `refs` references: 1, the settlers', or 2, the promise's too. */
+export function newBlock<T, E>(refs: u32): usize {
+  const t = slotSize<T>();
+  const e = slotSize<E>();
+  const bytes = B_SLOT + (t > e ? t : e);
+  const b = rawAlloc(bytes);
+  // SAFETY: the block just made, which nothing else knows yet.
+  unsafe {
+    addressStore<u32>(b + B_REFS, refs);
+    addressStore<u32>(b + B_STATE, PENDING);
+    addressStore<u64>(b + B_LATCH, velt_rt_latch_new());
+    addressStore<usize>(b + B_BYTES, bytes);
+  }
+  return b;
+}
+
+/** The latch the promise waits on. */
+export function latchOf(b: usize): u64 {
+  // SAFETY: written before the block was shared, never after; the caller holds a reference.
+  return unsafe { addressLoad<u64>(b + B_LATCH) };
+}
+
+/** Opens `latch`, what a settlement returned (0: nothing to open). */
+export function openLatch(latch: u64): void {
+  if (latch != 0) {
+    velt_rt_latch_open(latch);
+  }
+}
+
+/** Claims the slot of block `b` for writing: false when it is settled already. */
+function claim(b: usize): bool {
+  // Relaxed: PENDING was written before the block was shared, so it publishes nothing.
+  // SAFETY: the state word of a live block (the caller holds a reference).
+  return unsafe { addressAtomicCas<u32>(b + B_STATE, PENDING, FILLING, "relaxed", "relaxed") } ==
+    PENDING;
+}
+
+/** Block `b`, claimed, is settled as `state`: the latch to open. */
+function settle(b: usize, state: u32): u64 {
+  // Release: whoever reads this state (`stateOf`'s acquire) reads the slot written before it. The
+  // latch and the count order the promise's own reads too.
+  // SAFETY: as in `claim`; the slot is written.
+  unsafe {
+    addressAtomicStore<u32>(b + B_STATE, state, "release");
+  }
+  return latchOf(b);
+}
+
+/**
+ * Fulfills block `b` with `value`, which is the awaiter's already (its own task's, or
+ * transferred). The first settlement wins, as in JS: later ones are ignored. Returns the latch to
+ * open (0: it was settled already).
+ */
+export function fulfill<T>(b: usize, value: T): u64 {
+  if (!claim(b)) {
+    return 0;
+  }
+  // SAFETY: claimed: nobody else writes or takes the slot until the state says so.
+  unsafe {
+    slotStore<T>(b + B_SLOT, value);
+  }
+  return settle(b, FULFILLED);
+}
+
+/** `fulfill` for a rejection. */
+export function rejectWith<E>(b: usize, reason: E): u64 {
+  if (!claim(b)) {
+    return 0;
+  }
+  // SAFETY: as in `fulfill`.
+  unsafe {
+    slotStore<E>(b + B_SLOT, reason);
+  }
+  return settle(b, REJECTED);
+}
+
+/**
+ * How block `b`, whose latch is open, settled; the outcome in the slot is the caller's to take now
+ * (`taken`, once).
+ *
+ * Only one thread can be here, so no claim is needed: the promise, which holds its reference until
+ * it has taken the outcome, or whoever dropped the last reference (`last`'s acquire then sees what
+ * the promise wrote before it dropped its own).
+ */
+export function takeState(b: usize): u32 {
+  const s = stateOf(b);
+  if (s == FULFILLED || s == REJECTED) {
+    // SAFETY: as in `claim`.
+    unsafe {
+      addressAtomicStore<u32>(b + B_STATE, TAKEN, "relaxed");
+    }
+  }
+  return s;
+}
+
+/** The outcome in the slot of block `b`, a `V`, moved out. */
+export function taken<V>(b: usize): V {
+  // SAFETY: `takeState` said the slot holds a `V` and gave it to the caller alone.
+  return unsafe { slotTake<V>(b + B_SLOT) };
+}
+
+/** Takes the promise's reference to block `b`, while the caller keeps the settlers' alive. */
+export function retain(b: usize): void {
+  // SAFETY: the count of a live block.
+  unsafe {
+    addressAtomicRmw<u32>(b + B_REFS, "add", 1, "relaxed");
+  }
+}
+
+/** Gives one reference to block `b` back: whether it was the last. */
+function last(b: usize): bool {
+  // The only reference left is this one: nothing else can take another (`retain`'s caller holds
+  // one), so no atomic change.
+  // Acquire, here and in the decrement: the last drop sees all the other side did before it gave
+  // its reference back (the decrement's release): a settlement's slot and state, or TAKEN. A
+  // weaker order could read a settled block as PENDING and lose its outcome, or drop one the
+  // promise has taken.
+  // SAFETY: the count of a live block, one reference of it given back once.
+  return unsafe { addressAtomicLoad<u32>(b + B_REFS, "acquire") == 1 ||
+    addressAtomicRmw<u32>(b + B_REFS, "sub", 1, "acqrel") == 1 };
+}
+
+/** The state of block `b`. */
+function stateOf(b: usize): u32 {
+  // SAFETY: the state word of a live block (the caller holds a reference).
+  return unsafe { addressAtomicLoad<u32>(b + B_STATE, "acquire") };
+}
+
+/**
+ * A reference to block `b`: the settlers' (`settles`, shared by `resolve` and `reject`), whose
+ * drop settles a pending block as abandoned instead of leaving its promise waiting; or the
+ * promise's. The last one dropped drops an outcome nobody took and frees the block.
+ */
+export class BlockRef<T, E> {
+  readonly b: usize;
+  private readonly settles: bool;
+
+  constructor(b: usize, settles: bool) {
+    this.b = b;
+    this.settles = settles;
+  }
+
+  [Symbol.dispose]() {
+    const b = this.b;
+    // Loaded first: nearly every block is settled by now, and the claim's compare-and-swap costs
+    // a full atomic operation to find that out.
+    if (this.settles && stateOf(b) == PENDING && claim(b)) {
+      openLatch(settle(b, ABANDONED));
+    }
+    if (!last(b)) {
+      return;
+    }
+    const s = takeState(b);
+    if (s == FULFILLED) {
+      const left = taken<T>(b);
+    } else if (s == REJECTED) {
+      const left = taken<E>(b);
+    }
+    velt_rt_latch_free(latchOf(b));
+    // SAFETY: the last reference; the size it was made with.
+    unsafe {
+      rawFree(b, addressLoad<usize>(b + B_BYTES));
+    }
+  }
+}

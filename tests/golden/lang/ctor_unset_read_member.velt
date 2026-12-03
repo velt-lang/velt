@@ -1,0 +1,25 @@
+// The constructor calls a method on `this` that reads a field it hasn't assigned yet (#4082,
+// the owner's decision): the program compiles, as tsc accepts it, and the read stops it with
+// the `TypeError` Node throws there. Only the fields such a method reads before the constructor
+// assigns them are tested, and only where the field's type has no empty value. Velt stops with
+// exit code 101 where Node's uncaught error exits with 1.
+// Here a member of a class field, read through two methods.
+class Box {
+  v: number[] = [1];
+}
+class C {
+  box: Box;
+  constructor() {
+    this.a();
+    this.box = new Box();
+  }
+  a(): void {
+    this.b();
+  }
+  b(): void {
+    console.log(this.box.v.length);
+  }
+}
+console.log("start");
+new C();
+console.log("not reached");

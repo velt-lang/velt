@@ -4,6 +4,7 @@
 // this writes what any.velt writes, without calling any `toJSON`: a class instance with one is
 // written as its members (a `Date` as its text: its `toJSON` is std's). A value met again inside
 // itself is cut there as `null`: the walk reports the cycle when it reaches it (any_replace.velt).
+// So is one the stack has no room to write (`jsonViewDeep`): the walk throws when it takes the view.
 // `writeJsonAnyReads` also keeps what it read for that walk (reads.velt).
 
 import { StringBuilder } from "velt/text/string_builder";
@@ -16,6 +17,7 @@ import {
   writeJsonAny,
 } from "velt/encoding/json/any";
 import { JsonReads } from "velt/encoding/json/reads";
+import { jsonViewDeep } from "velt/encoding/json/deep";
 import { RuntimeType } from "velt/reflect/runtime_type";
 import {
   beginVisit,
@@ -124,9 +126,12 @@ function writeRaw(
   return walked;
 }
 
-/** Starts writing `v`: false, after writing `null` for it, when it is being written or walked already. */
+/**
+ * Starts writing `v`: false, after writing `null` for it, when it is being written or walked
+ * already, or the stack is nearly out.
+ */
 function begin(w: StringBuilder, v: any): bool {
-  if (beginVisit(identity(v))) {
+  if (!jsonViewDeep() && beginVisit(identity(v))) {
     return true;
   }
   w.append("null");

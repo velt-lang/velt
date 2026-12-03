@@ -1,0 +1,45 @@
+// check: no leaks
+// The program of #3771: a class method declared `: this` implements an interface method that
+// returns the interface, and an interface method may itself return `this`. (The issue reads
+// the result back with `as Counter`, a cast from an interface value to a class, which is
+// #4015's; `instanceof` reads it here.)
+interface Fluent {
+  step(n: number): Fluent;
+}
+
+interface Self {
+  bump(): this;
+  count(): number;
+}
+
+class Counter implements Fluent, Self {
+  n = 0;
+  step(n: number): this {
+    this.n += n;
+    return this;
+  }
+  bump(): this {
+    this.n += 100;
+    return this;
+  }
+  count(): number {
+    return this.n;
+  }
+}
+
+function twice<T extends Self>(t: T): T {
+  return t.bump().bump();
+}
+
+function main() {
+  const f: Fluent = new Counter();
+  const r = f.step(1).step(2);
+  if (r instanceof Counter) {
+    console.log(r.n);
+  }
+  console.log(r === f);
+  const s: Self = new Counter();
+  console.log(s.bump().bump().count(), s.bump() === s);
+  const c = twice(new Counter());
+  console.log(c.step(5).n, c.count());
+}

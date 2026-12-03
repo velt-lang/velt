@@ -1,0 +1,86 @@
+// check: no leaks
+// The hook a `using` declaration calls is the object's own: a subclass's override through a
+// value typed as its base (#3902), each throwing its own error type. A `null` value is skipped.
+// `await using` whose `[Symbol.asyncDispose]()` rejects while the block's error is leaving
+// gives a `SuppressedError` holding both.
+class Inner {
+  [Symbol.dispose]() {
+    // Dropped with its owner, also when the owner's hook threw.
+  }
+}
+
+class Base {
+  name: string;
+  inner: Inner = new Inner();
+  constructor(name: string) {
+    this.name = name;
+  }
+  [Symbol.dispose]() {
+    console.log(`base dispose ${this.name}`);
+    throw new RangeError(`base ${this.name}`);
+  }
+}
+
+class Derived extends Base {
+  // A field of the subclass's own: dropped too when the object is disposed as a `Base`.
+  extra: string;
+  constructor(name: string) {
+    super(name);
+    this.extra = `${name}-extra`;
+  }
+  override [Symbol.dispose]() {
+    console.log(`derived dispose ${this.name} ${this.extra}`);
+    throw new TypeError(`derived ${this.name}`);
+  }
+}
+
+function make(derived: boolean): Base {
+  return derived ? new Derived("d") : new Base("b");
+}
+
+function viaBase(derived: boolean) {
+  using r = make(derived);
+  console.log(`using ${r.name}`);
+}
+
+function maybe(have: boolean) {
+  using r: Base | null = have ? new Base("n") : null;
+  console.log(`have ${have}`);
+}
+
+class AsyncRes {
+  async [Symbol.asyncDispose]() {
+    console.log("async dispose");
+    throw new Error("async close failed");
+  }
+}
+
+async function asyncBody() {
+  await using r = new AsyncRes();
+  throw new Error("async body failed");
+}
+
+async function main() {
+  for (const d of [false, true]) {
+    try {
+      viaBase(d);
+    } catch (e) {
+      console.log(`caught ${(e as Error).name}: ${(e as Error).message}`);
+    }
+  }
+  for (const h of [true, false]) {
+    try {
+      maybe(h);
+    } catch (e) {
+      console.log(`caught ${(e as Error).message}`);
+    }
+  }
+  try {
+    await asyncBody();
+  } catch (e) {
+    const s: any = e;
+    console.log(`caught ${s.message}`);
+    console.log(`error ${(s.error as Error).message}`);
+    console.log(`suppressed ${(s.suppressed as Error).message}`);
+  }
+}

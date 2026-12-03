@@ -199,6 +199,23 @@ impl Dev {
             .map_err(|log| format!("no `{line}` on stdout:\n{log}"))
     }
 
+    /// Wait for a stdout line starting with `prefix`; the rest of the latest such line.
+    #[allow(dead_code)]
+    pub fn stdout_after(&self, prefix: &str) -> Result<String, String> {
+        let mut rest = None;
+        self.wait(|log| {
+            rest = log
+                .stdout
+                .iter()
+                .rev()
+                .find_map(|(_, l)| l.strip_prefix(prefix))
+                .map(str::to_string);
+            rest.is_some()
+        })
+        .map_err(|log| format!("the program printed no `{prefix}…`:\n{log}"))?;
+        Ok(rest.unwrap_or_default())
+    }
+
     /// The port from the program's latest `listening on ...<port>` line.
     pub fn port(&self) -> Result<u16, String> {
         let mut port = None;

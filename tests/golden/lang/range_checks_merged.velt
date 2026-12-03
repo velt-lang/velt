@@ -1,0 +1,107 @@
+// An index that is one of two checked ones needs no check of its own while the array keeps its
+// length (`union`'s `big` and `small`); once the array may have become shorter in between, the
+// check stays, so the last access panics, in debug and in release.
+
+class Sets {
+  p: i32[] = [];
+
+  constructor(n: i32) {
+    for (let i = 0; i < n; i++) {
+      this.p.push(-1);
+    }
+  }
+
+  find(x: i32): i32 {
+    const p = this.p;
+    let r = x;
+    while (p[r] >= 0) {
+      r = p[r];
+    }
+    while (p[x] >= 0) {
+      const next = p[x];
+      p[x] = r;
+      x = next;
+    }
+    return r;
+  }
+
+  union(a: i32, b: i32): boolean {
+    const p = this.p;
+    const pa = p[a];
+    const pb = p[b];
+    let ra = pa < 0 ? a : pa;
+    let rb = pb < 0 ? b : pb;
+    let sa = p[ra];
+    let sb = p[rb];
+    if (sa >= 0) {
+      ra = this.find(a);
+      sa = p[ra];
+    }
+    if (sb >= 0) {
+      rb = this.find(b);
+      sb = p[rb];
+    }
+    if (ra == rb) {
+      return false;
+    }
+    const big = sa <= sb ? ra : rb;
+    const small = sa <= sb ? rb : ra;
+    p[big] = sa + sb;
+    p[small] = big;
+    return true;
+  }
+}
+
+class Row {
+  xs: i32[] = [1, 2, 3, 4];
+
+  drop(n: i32) {
+    for (let i = 0; i < n; i++) {
+      this.xs.pop();
+    }
+  }
+
+  // Reads both, drops `n` elements, reads one of the two again.
+  pick(a: i32, b: i32, first: boolean, n: i32): i32 {
+    const sum = this.xs[a] + this.xs[b];
+    this.drop(n);
+    const one = first ? a : b;
+    return sum * 100 + this.xs[one];
+  }
+
+  // `x` is `a` or `d`; only `a` is checked when `d` is not read.
+  other(a: i32, d: i32, take: boolean): i32 {
+    let x = a;
+    let sum = this.xs[a];
+    if (take) {
+      x = d;
+      sum += this.xs[x];
+    }
+    return sum * 100 + this.xs[x];
+  }
+}
+
+function main() {
+  const s = new Sets(16);
+  let seed: i32 = 7;
+  let joined = 0;
+  for (let i = 0; i < 40; i++) {
+    seed = (seed * 13 + 5) % 251;
+    const a = seed % 16;
+    seed = (seed * 13 + 5) % 251;
+    if (s.union(a, seed % 16)) {
+      joined++;
+    }
+  }
+  let roots = 0;
+  for (let i: i32 = 0; i < 16; i++) {
+    if (s.find(i) == i) {
+      roots++;
+    }
+  }
+  console.log(joined, roots, joined + roots);
+  const r = new Row();
+  console.log(r.other(0, 3, true), r.other(0, 9, false));
+  console.log(r.pick(3, 0, true, 0), r.pick(3, 0, false, 2), r.pick(1, 0, true, 0));
+  console.log(r.pick(0, 1, false, 1));
+}

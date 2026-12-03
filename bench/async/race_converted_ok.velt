@@ -1,0 +1,27 @@
+// 300000 rounds of `Promise.race` over promises of two error types, converted into the race's one
+// type: nothing rejects, and the losers are dropped before anyone polls them (#4158).
+class Failed extends Error {}
+class Other extends Error {}
+
+async function a(round: i64): Promise<i64> throws Failed {
+  if (round < 0) {
+    throw new Failed("a");
+  }
+  return round;
+}
+
+async function b(round: i64): Promise<i64> throws Other {
+  await Promise.resolve(0);
+  if (round < 0) {
+    throw new Other("b");
+  }
+  return round;
+}
+
+async function main() {
+  let total: i64 = 0;
+  for (let round: i64 = 0; round < 300000; round++) {
+    total += await Promise.race([a(round), b(round), b(round)]);
+  }
+  console.log(total);
+}

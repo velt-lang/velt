@@ -1,0 +1,74 @@
+// A method returning `this` whose body throws, called through `any` (#4113): its error goes to a
+// `catch` of the calling function, or stops the program as Node's uncaught error does, as for
+// any other method called through `any`. It used to stop the compiler ("ICE: error thrown outside
+// a throwing function"). Also chained, on a subclass that overrides it, async, and through an
+// interface and a base class. The Node twin is any_call_fluent_throws.mjs.
+function boom(x: number): number {
+  if (x > 1) {
+    throw new Error(`boom ${x}`);
+  }
+  return x;
+}
+
+interface Settable {
+  setX(x: number): this;
+}
+
+class A implements Settable {
+  v = 0;
+  setX(x: number): this {
+    this.v = boom(x);
+    return this;
+  }
+  async later(x: number): Promise<this> {
+    this.v = boom(x);
+    return this;
+  }
+}
+
+class B extends A {
+  override setX(x: number): this {
+    this.v = boom(x + 1);
+    return this;
+  }
+}
+
+async function main() {
+  const a: any = new A();
+  console.log(a.setX(1).v, a.setX(0).setX(1).v);
+  try {
+    a.setX(1).setX(2);
+    console.log("not reached");
+  } catch (e) {
+    console.log("caught", (e as Error).message, a.v);
+  }
+  try {
+    a.setX(3);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  const b: any = new B();
+  try {
+    b.setX(0).setX(1);
+  } catch (e) {
+    console.log("caught B", (e as Error).message, b.v);
+  }
+  try {
+    await a.later(7);
+  } catch (e) {
+    console.log("caught async", (e as Error).message);
+  }
+  const s: Settable = new B();
+  try {
+    s.setX(1);
+  } catch (e) {
+    console.log("caught iface", (e as Error).message);
+  }
+  const base: A = new B();
+  try {
+    base.setX(1).setX(0);
+  } catch (e) {
+    console.log("caught virtual", (e as Error).message);
+  }
+  a.setX(8);
+}

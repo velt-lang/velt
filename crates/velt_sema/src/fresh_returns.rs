@@ -62,7 +62,10 @@ pub(crate) fn fresh_value(cx: &Ctx, h: &Expr) -> bool {
 
 /// Builtins whose result is a new value.
 fn fresh_intrinsic(i: Intrinsic) -> bool {
-    matches!(i, Intrinsic::ArrayWithCapacity | Intrinsic::Clone)
+    matches!(
+        i,
+        Intrinsic::ArrayWithCapacity | Intrinsic::ArrayZeroed | Intrinsic::Clone
+    )
 }
 
 /// Report the widened call results whose callees may return a value something else references.

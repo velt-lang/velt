@@ -119,6 +119,9 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     // Every implementation exists now: those of interfaces whose methods are written get their
     // method setters (`iface_method_writes`).
     cx.finish_method_setters();
+    // The setters of an interface written through one its values convert to are made too, before the
+    // errors they throw are inferred (`throws::groups`).
+    cx.upcast_writes();
     timings::pass("iface_method_values::check", || {
         crate::iface_method_values::check(cx)
     });
@@ -127,6 +130,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
         cx.check_adapted_array_reads()
     });
     timings::pass("absent_fields::check", || absent_fields::check(cx));
+    timings::pass("ctor_reads::check", || crate::ctor_reads::check(cx));
     timings::pass("fresh_returns::check", || fresh_returns::check(cx));
     timings::pass("generic_override_sites::check", || {
         generic_override_sites::check(cx)

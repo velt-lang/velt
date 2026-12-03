@@ -70,19 +70,39 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
 
 /**
  * Windows of a race held open for tests: with the block counters on (`VELT_RC_STATS=1`) and
- * `VELT_SCHED_HANDLE_PAUSE` set to `drop`, `count` or `wake`, `handlePause(window)` holds the
- * calling thread for 50 ms there:
+ * `VELT_SCHED_HANDLE_PAUSE` set to `drop`, `count`, `wake`, `adopt`, `end`, `spare`, `moving`,
+ * `listing` or `give`, `handlePause(window)` holds the calling thread for 50 ms there (`adopt` for
+ * 200 ms, computing):
  * - `drop` (1): sched_join.velt `dropRunning`, after the slot's unlock (a join handle's drop
  *   races its task's last park, #3438);
  * - `count` (2): sched_task_lost.velt `counts`, between its loads of the slot's word and the count;
  * - `wake` (3): sched_park.velt `park`, a shared worker 0 just woken, before it can relax (the
- *   monitor's take-back of its request to relax, #3134).
+ *   monitor's take-back of its request to relax, #3134);
+ * - `adopt` (4): sched_loop.velt `adopt`, worker 0 taking on the shared mode a rescue gave it,
+ *   once its queue is unlocked with its tasks in it: held computing, so the monitor takes it for
+ *   stalled and moves those tasks to a spare meanwhile (what it printed while lazy comes out
+ *   first all the same, #4184);
+ * - `end` (5): worker 0's look whether the program can end, between its read of the keep-alive
+ *   references and the workers (sched_end.velt `busy`), and another worker's park, its word up and
+ *   worker 0 not yet told (sched_park.velt `parkable`, #4237);
+ * - `spare` (6): sched_workers.velt `workerMain`, a spare's thread before its first turn (the
+ *   tasks rescued to it wait meanwhile, #4147);
+ * - `moving` (7): sched_monitor_lazy.velt `lazyRescue`, the tasks taken from worker 0 and in no
+ *   queue yet (#4147);
+ * - `listing` (8): sched_node_handed.velt `list`, a handed-over rejection not listed yet (what its
+ *   turn woke runs on other workers meanwhile, #4147);
+ * - `give` (9): sched_blocking.velt `run`, a blocking pool's job done and its result not given
+ *   yet, from when its waiter has parked (at most a second): its waiter's turns run on meanwhile,
+ *   and the result comes in while the waiter is idle (#4147).
  *
  * Without the counters it is never on; each window then costs one relaxed load.
- * crates/veltc/tests/std_scheduler_handle_drop.rs and std_scheduler_rescue.rs run the programs
- * that failed through them.
+ * crates/veltc/tests/std_scheduler_handle_drop.rs, std_scheduler_rescue.rs and
+ * std_scheduler_false_end.rs run the programs that failed through them.
  */
 export const HANDLE_PAUSE = new Atomic<u64>(0);
+
+/** The window `end`. */
+export const END_WINDOW: u64 = 5;
 
 /** Turns the handle pause on when the environment asks for it (counted runs only). */
 export function handlePauseSetup(): void {
@@ -93,6 +113,18 @@ export function handlePauseSetup(): void {
     HANDLE_PAUSE.store(2, "relaxed");
   } else if (v === "wake") {
     HANDLE_PAUSE.store(3, "relaxed");
+  } else if (v === "adopt") {
+    HANDLE_PAUSE.store(4, "relaxed");
+  } else if (v === "end") {
+    HANDLE_PAUSE.store(END_WINDOW, "relaxed");
+  } else if (v === "spare") {
+    HANDLE_PAUSE.store(6, "relaxed");
+  } else if (v === "moving") {
+    HANDLE_PAUSE.store(7, "relaxed");
+  } else if (v === "listing") {
+    HANDLE_PAUSE.store(8, "relaxed");
+  } else if (v === "give") {
+    HANDLE_PAUSE.store(9, "relaxed");
   }
 }
 
@@ -107,10 +139,51 @@ export function handlePause(which: u64): void {
   }
 }
 
-/** `handlePause`'s 50 ms. */
+/** Is the handle pause on for window `which` (a window that waits for more than time first)? */
+@inline("always")
+export function handleHeld(which: u64): bool {
+  return HANDLE_PAUSE.load("relaxed") === which;
+}
+
+/**
+ * Another worker than worker 0 (`g`) held in its park for the window `end`, as `handlePause`,
+ * while a blocking job is counted (`E_BLOCKING`). The pause reads the clock, which makes and frees
+ * a block each time, so the program's end must wait for it, as for the job (sched.velt
+ * `schedFinish`), or the block counts are read between the two; the same addition says whether a
+ * job is counted, so the end has not looked yet. The look whether the program can end doesn't
+ * read that count.
+ */
+@inline("always")
+export function holdPark(g: usize): void {
+  if (HANDLE_PAUSE.load("relaxed") === END_WINDOW) {
+    if (m.inc(g + t.E_BLOCKING) !== 0) {
+      handlePaused();
+    }
+    m.dec(g + t.E_BLOCKING);
+  }
+}
+
+/** A pool job held back for 150 ms, past the other halves of the window `end`: as `handlePause`. */
+@inline("always")
+export function holdJob(): void {
+  if (HANDLE_PAUSE.load("relaxed") === END_WINDOW) {
+    handlePaused();
+    handlePaused();
+    handlePaused();
+  }
+}
+
+/**
+ * `handlePause`'s 50 ms; `adopt`'s 200 ms, computing (the monitor rescues a stalled worker only
+ * when its thread ran, sched_monitor.velt `computing`).
+ */
 @noInline
 function handlePaused(): void {
   const t0 = sl();
+  if (HANDLE_PAUSE.load("relaxed") === 4) {
+    while (sl() - t0 < 200000000) {}
+    return;
+  }
   while (sl() - t0 < 50000000) {
     m.yieldCore();
   }

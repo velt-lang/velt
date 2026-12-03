@@ -1,0 +1,253 @@
+// check: no leaks
+// A closure a `read` callback's code keeps in the caller's containers, over the caller's record
+// or tuple holding an object of a counted class outside the lock set (also a generic one's, or
+// in an optional field): each such object is the caller's own, counted once, as when captured on
+// its own. Also an adapter (`G<unknown>`) over an object of a lock-set class (one the lock holds,
+// or a fresh one), and an interface that only non-generic classes implement, one of them in the
+// lock set (velt_vir callers_own.rs, takes_out.rs `never_lock_set`, #3126).
+interface Src {
+  get(): number[];
+}
+
+class Arr implements Src {
+  a: number[];
+  constructor(a: number[]) {
+    this.a = a;
+  }
+  get(): number[] {
+    return this.a;
+  }
+}
+
+class Held implements Src {
+  h: number[] = [7];
+  get(): number[] {
+    return this.h;
+  }
+}
+
+class Gen<T> {
+  a: number[];
+  t: T;
+  constructor(a: number[], t: T) {
+    this.a = a;
+    this.t = t;
+  }
+  get(): number[] {
+    return this.a;
+  }
+}
+
+function newLock(held: Held): RwLock<{ items: number[]; held: Held }> {
+  return new RwLock<{ items: number[]; held: Held }>({ items: [1], held: held });
+}
+
+function inRecord(r: { g: Gen<number> }, fs: (() => number)[]): number {
+  const lock = newLock(new Held());
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const take = () => r.g.get()[0] + k;
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function inOptional(r: { g?: Gen<number> }, fs: (() => number)[]): number {
+  const lock = newLock(new Held());
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const take = () => (r.g !== undefined ? r.g.get()[0] : 0) + k;
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function inOptionalArr(r: { a?: Arr }, fs: (() => number)[]): number {
+  const lock = newLock(new Held());
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const take = () => (r.a !== undefined ? r.a.get()[0] : 0) + k;
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function inTuple(t: [Arr, number], fs: (() => number)[]): number {
+  const lock = newLock(new Held());
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const take = () => t[0].get()[0] + t[1] + k;
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+// With an interface value beside it, the closure is kept by the transfer, which leaves the
+// record's object to the caller.
+function inRecordMixed(r: { g: Gen<number> }, s: Src, fs: (() => number)[]): number {
+  const lock = newLock(new Held());
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const take = () => r.g.get()[0] + s.get()[0] + k;
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+interface G<T> {
+  get(): T;
+}
+
+class GA implements G<number[]> {
+  a: number[];
+  constructor(a: number[]) {
+    this.a = a;
+  }
+  get(): number[] {
+    return this.a;
+  }
+}
+
+class GH implements G<number[]> {
+  h: number[] = [6];
+  get(): number[] {
+    return this.h;
+  }
+}
+
+function adapted(
+  lock: RwLock<{ items: number[]; held: GH }>,
+  s: G<unknown>,
+  fs: (() => number)[],
+): number {
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const take = () => (s.get() as number[])[0] + k;
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function adaptedAny(
+  lock: RwLock<{ items: number[]; held: GH }>,
+  s: G<any>,
+  fs: (() => number)[],
+): number {
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const take = () => (s.get() as number[])[0] + k;
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+// Only `Box` and `Kept` implement `Only`, and `Kept` is in the lock set.
+interface Only {
+  get(): number[];
+}
+
+class Box implements Only {
+  a: number[];
+  constructor(a: number[]) {
+    this.a = a;
+  }
+  get(): number[] {
+    return this.a;
+  }
+}
+
+class Kept implements Only {
+  k: number[] = [5];
+  get(): number[] {
+    return this.k;
+  }
+}
+
+function onlyClasses(
+  lock: RwLock<{ items: number[]; held: Kept }>,
+  s: Only,
+  fs: (() => number)[],
+): number {
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const take = () => s.get()[0] + k;
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function sum(fs: (() => number)[]): number {
+  let t = 0;
+  for (const f of fs) {
+    t += f();
+  }
+  return t;
+}
+
+function main() {
+  const fs: (() => number)[] = [];
+  let n = 0;
+  for (let i = 0; i < 3; i++) {
+    n += inRecord({ g: new Gen<number>([2], 1) }, fs);
+    n += inOptional({ g: new Gen<number>([3], 1) }, fs) + inOptional({}, fs);
+    n += inOptionalArr({ a: new Arr([4]) }, fs) + inOptionalArr({}, fs);
+    n += inTuple([new Arr([5]), 10], fs);
+    n += inRecordMixed({ g: new Gen<number>([6], 1) }, new Held(), fs);
+    n += inRecordMixed({ g: new Gen<number>([6], 1) }, new Arr([2]), fs);
+  }
+  console.log(`parts ${n} ${fs.length} ${sum(fs)}`);
+  fs.length = 0;
+
+  const gh = new GH();
+  const glock = new RwLock<{ items: number[]; held: GH }>({ items: [1], held: gh });
+  const ga: G<number[]> = new GA([3]);
+  const fresh: G<number[]> = new GH();
+  const own: G<number[]> = gh;
+  n = adapted(glock, ga, fs) + adapted(glock, fresh, fs) + adapted(glock, own, fs);
+  const ownAny: G<unknown> = own;
+  n += adaptedAny(glock, ownAny, fs);
+  console.log(`adapters ${n} ${fs.length} ${sum(fs)}`);
+  fs.length = 0;
+
+  const kept = new Kept();
+  const klock = new RwLock<{ items: number[]; held: Kept }>({ items: [1], held: kept });
+  n = onlyClasses(klock, new Box([8]), fs) + onlyClasses(klock, kept, fs);
+  n += onlyClasses(klock, new Kept(), fs);
+  console.log(`only ${n} ${fs.length} ${sum(fs)}`);
+  fs.length = 0;
+  console.log("end");
+}
+
+main();

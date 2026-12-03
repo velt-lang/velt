@@ -1,0 +1,84 @@
+// check: no leaks
+// More values TypeScript types `this` that a method declared `: this` may return (#3805): a
+// `let` of `this` assigned nothing else, a conditional of two, `this satisfies I`, the call of
+// an arrow returning `this`, a property of an object literal taken apart, and an element of an
+// array of `this` that the method only takes apart. Each call gives back the receiver, also a
+// subclass's, so chains keep its methods.
+interface Named {
+  label(): string;
+}
+
+class Box implements Named {
+  n = 0;
+  label(): string {
+    return "box " + this.n;
+  }
+  viaLet(): this {
+    let r = this;
+    r.n++;
+    return r;
+  }
+  viaLetReset(k: number): this {
+    let r = this;
+    for (let i = 0; i < k; i++) {
+      r.n += 10;
+      r = this;
+    }
+    return r;
+  }
+  viaCond(): this {
+    const r = this.n > 5 ? this : this;
+    return r;
+  }
+  viaSatisfies(): this {
+    this.n += 100;
+    return this satisfies Named;
+  }
+  viaArrow(): this {
+    const r = this;
+    const f = () => r;
+    return f();
+  }
+  viaArrowBlock(): this {
+    const f = () => {
+      const r = this;
+      r.n += 1000;
+      return r;
+    };
+    return f();
+  }
+  viaArrowChain(): this {
+    const f = () => this;
+    const g = () => (this.n > 0 ? f() : this);
+    const r = g();
+    return r;
+  }
+  viaObject(): this {
+    const { r, k } = { k: 2, r: this };
+    r.n += k;
+    return r;
+  }
+  viaArray(): this {
+    const xs = [this, this];
+    const [r, s] = xs;
+    s.n += 3;
+    return r;
+  }
+}
+
+class Big extends Box {
+  shout(): string {
+    return this.label().toUpperCase();
+  }
+}
+
+function main() {
+  const b = new Big();
+  console.log(b.viaLet().viaLetReset(2).viaCond().shout());
+  console.log(b.viaSatisfies().viaArrow().viaArrowBlock().shout());
+  console.log(b.viaArrowChain().viaObject().viaArray().shout());
+  const kept = b.viaArray();
+  console.log(kept === b, kept.viaLet() === b, b.n);
+  const plain = new Box();
+  console.log(plain.viaObject().viaArray().label());
+}

@@ -1,0 +1,80 @@
+// More defaults filled in through `any` (#4069): a default that may throw (the method builds and
+// runs with the argument given, and the error of the missing argument is caught), a closure
+// default next to another default, a `T | null` parameter (`null` passed stays `null`, a missing
+// argument or `undefined` gets the default), and a method returning `this` (a fluent setter,
+// chained), and an async method whose body may throw (its call's promise type, with what it
+// rejects with, is the entry's). The typed calls print the same. The Node twin is
+// any_call_defaults_shapes.mjs.
+function boom(): number {
+  throw new Error("boom");
+}
+class T1 {
+  b(x: number = boom()): number {
+    return x;
+  }
+  async a(x: number = boom()): Promise<number> {
+    return x + 1;
+  }
+}
+class K {
+  nul(x: number | null = 5): string {
+    return String(x);
+  }
+  ns(s: string | null = "d"): string {
+    return `${s}`;
+  }
+}
+class W {
+  b(x: number = 2, f: () => number = () => 7): number {
+    return x + f();
+  }
+  async c(x: number = 2, f: () => number = () => x * 3): Promise<number> {
+    return x + f();
+  }
+}
+class A {
+  v = 1;
+  set1(x: number = 3): this {
+    this.v = x;
+    return this;
+  }
+  named(s: string = "n"): this {
+    return this;
+  }
+}
+class T2 {
+  async a2(x: number = 1): Promise<number> {
+    if (x > 5) {
+      throw new Error("big");
+    }
+    return x + 1;
+  }
+}
+async function main() {
+  const t: any = new T1();
+  console.log(t.b(2), await t.a(3));
+  try {
+    t.b();
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  const w: any = new W();
+  console.log(w.b(3, () => 1), w.b(3), w.b(), await w.c(), await w.c(1, () => 5));
+  const k: any = new K();
+  console.log(k.nul(), k.nul(undefined), k.nul(null), k.nul(2));
+  console.log(k.ns(), k.ns(undefined), k.ns(null), k.ns("e"));
+  const kt = new K();
+  console.log(kt.nul(), kt.nul(undefined), kt.nul(null), kt.ns());
+  const a: any = new A();
+  console.log(a.set1().v, a.set1(9).v, a.set1().set1(8).v, a.named() === a);
+  const at = new A();
+  console.log(at.set1().v, at.set1(4).set1().v, at.named() === at);
+  const t2: any = new T2();
+  console.log(await t2.a2(), await t2.a2(3));
+  try {
+    await t2.a2(9);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}
+main();

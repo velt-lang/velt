@@ -1,6 +1,6 @@
-// A function value with a required parameter at the position of a rest form (`tsc`: TS2322), with a
-// wrong element type there (TS2322), or with a default there, which `tsc` accepts and Velt refuses:
-// the function value doesn't carry its default.
+// A function value with a required parameter at the position of a rest form (`tsc`: TS2322), or
+// with a wrong element type there (TS2322). One with a default there (`dflt`) is accepted, as by
+// `tsc`: its value fills the default in (#4069).
 type M = <N extends "a" | "b">(n: N, ...r: N extends "a" ? [number] : []) => void;
 function req(name: string, x: number): void {}
 const a: M = req;

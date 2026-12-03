@@ -103,7 +103,8 @@ served, generic, caller-tracking and frozen instances included, except:
 - **never served**: in a release build, the functions `select::NEVER_SERVED` names. It is a
   tool for std's authors, beside `@noInline`: a `@noInline` function whose callers, inlined into
   the program, pass it constants LLVM specializes it for (`fixedText`, which `toFixed(2)` calls
-  with a constant `digits`). Each entry says why, and a test fails on a name std no longer
+  with a constant `digits`), or one the optimizer calls in the program's loops and has the
+  backend inline there (`charCodeAtFrom`, velt_opt's `char_cursor`). Each entry says why, and a test fails on a name std no longer
   defines. Constants std itself passes are better fixed in std, with an `@inline` body under
   `@noInline` entry points.
 
@@ -232,6 +233,14 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   of std has (its debug cell checks are lowered in the program and still run, through the
   object's hooks). `performance.now()`'s origin is a process static there only
   (`prebuilt::shares_static`): natively it stays the program's internal static.
+- **Under `velt dev`** (`prebuilt_jit.rs`): the JIT looks the objects up as a debug build does and
+  links those of the modules that keep no state of the program's (no `static` or `tls` line) into
+  one shared library per std state, stored in the build cache, which the host opens and the
+  program calls into; the library calls the runtime inside `velt`, which exports `velt_rt_*`.
+  A start that finds no library links it in the background and compiles the modules in, so no
+  start waits for a linker; the next start or reload opens it. Their std files are watched.
+  Anything that fails compiles the modules in (`-v` says why); Windows always does for now
+  (#4281).
 - **Carried by the toolchain.** A cached object's key names the machine (the compiler
   executable's size and time, the absolute std root, each file's size and time), so it cannot be
   handed to another one, and a build before the warm-up, without clang, in CI or with the cache
