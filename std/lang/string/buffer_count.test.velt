@@ -1,10 +1,21 @@
 // velt/lang/string (internal): white-box tests of buffer_count.velt and std/lang/hooks/str_core.velt
 // (#2196 track K, S4), run by `velt test std/`: the count of a buffer as copies and drops of its
-// strings change it, a slice's reference counted on the buffer it cuts, and the free of a buffer
-// with a header bumping the epoch only with its last reference.
+// strings change it, a slice's reference counted on the buffer it cuts, `strDrop` of the last
+// reference freeing the buffer (ASCII, with a header, cut by a slice: seen under the checking
+// allocator, which keeps a freed block poisoned), and the free of a buffer with a header bumping
+// the epoch only with its last reference.
 import { describe, expect, it } from "velt/test";
-import { addressLoad, addressStore, rawAlloc, strWord0, strWord2 } from "velt/lang/intrinsics";
+import {
+  addressLoad,
+  addressStore,
+  rawAlloc,
+  strStoreWords,
+  strWord0,
+  strWord2,
+} from "velt/lang/intrinsics";
+import type { Mut } from "velt/lang/intrinsics/modes";
 import { STR_EPOCH } from "velt/lang/hooks/process_statics";
+import { strDrop } from "velt/lang/hooks/str_core";
 import { release, retain } from "velt/lang/string/buffer_count";
 import { COUNT, HEADER, REMEMBERED } from "velt/lang/string/prefix";
 import { FIELD, OFFSET_SHIFT, SLICE } from "velt/lang/string/value_bits";
@@ -83,6 +94,65 @@ describe("a string buffer's count", () => {
     expect(countWithSlice(s)).toBe(2);
     expect(countAt(dataOf(s))).toBe(1);
     expect(s.slice(10, 12)).toBe("ef");
+  });
+});
+
+/**
+ * Does the checking allocator run (`VELT_RT_DEBUG_ALLOC=1`, as `velt test std/`'s debug run)? It
+ * keeps a freed block, filled with its poison word, where a read may look.
+ */
+function checking(): bool {
+  return process.env.VELT_RT_DEBUG_ALLOC == "1";
+}
+
+/**
+ * Gives up `s`'s reference through `strDrop`, as lowering's drop of the last copy does, and leaves
+ * the empty string in its place; true when the count word of the buffer whose text was at `data`
+ * no longer reads 1, the count of the reference given up: the block was freed and poisoned (with
+ * the checking allocator; without it, nothing is read and the answer is true).
+ */
+function dropFrees(s: Mut<string>, data: usize): bool {
+  strDrop(s);
+  // SAFETY: the empty string, in place of the reference `strDrop` gave up.
+  unsafe {
+    strStoreWords(s, 0, 0, 0);
+  }
+  if (!checking()) {
+    return true;
+  }
+  // SAFETY: the checking allocator keeps the freed block, poisoned, in its quarantine.
+  return unsafe { addressLoad<u64>(data - COUNT) } != 1;
+}
+
+describe("strDrop of the last reference", () => {
+  it("frees a buffer without a header (ASCII text)", () => {
+    let s = built("ab", 50);
+    const data = dataOf(s);
+    expect(countAt(data)).toBe(1);
+    expect(dropFrees(s, data)).toBe(true);
+    expect(s).toBe("");
+  });
+
+  it("frees a buffer with a header (other text)", () => {
+    let s = built("é", 50);
+    const data = dataOf(s);
+    expect(countAt(data)).toBe(1);
+    expect(dropFrees(s, data)).toBe(true);
+  });
+
+  it("frees the buffer a slice cut, with the slice's reference the last", () => {
+    let s = built("gh", 50);
+    let t = s.slice(10, 90);
+    expect((strWord2(t) & SLICE) != 0).toBe(true);
+    const data = dataOf(s);
+    expect(countAt(data)).toBe(2);
+    strDrop(s);
+    // SAFETY: the empty string, in place of the reference `strDrop` gave up.
+    unsafe {
+      strStoreWords(s, 0, 0, 0);
+    }
+    expect(countAt(data)).toBe(1);
+    expect(dropFrees(t, data)).toBe(true);
   });
 });
 
