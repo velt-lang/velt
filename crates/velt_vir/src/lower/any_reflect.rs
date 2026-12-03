@@ -327,15 +327,20 @@ impl FnLower<'_, '_> {
             TyKind::Array(_) | TyKind::Tuple(_) | TyKind::Shared(_) => Entries::Unlisted,
             TyKind::Adt(d, _) if self.reflect_typed_array(d) => self.reflect_typed_entries(ty, d),
             TyKind::Adt(d, _) if matches!(self.cx.hir.def(d), hir::Def::Adt(_)) => {
+                // A std class JSON writes as `{}` lists no entries, a subclass of one its own
+                // fields only, as Node lists their own keys.
+                let first = match self.reflect_empty_base(d) {
+                    Some(b) => self.cx.adt_def(b).fields.len(),
+                    _ if self.cx.adt_def(d).opaque => return Entries::Unlisted,
+                    _ => 0,
+                };
                 let a = self.cx.adt_def(d);
-                if a.opaque {
-                    return Entries::Unlisted;
-                }
                 let names: Vec<String> = a.fields.iter().map(|f| f.name.clone()).collect();
                 // In the order the program's literals add the keys in (key_order.rs).
+                // A subclass of a std class lists its own fields in declaration order.
                 let added: Vec<usize> = match self.cx.key_order(d) {
-                    Some(o) => o.iter().map(|&i| i as usize).collect(),
-                    None => (0..names.len()).collect(),
+                    Some(o) if first == 0 => o.iter().map(|&i| i as usize).collect(),
+                    _ => (first..names.len()).collect(),
                 };
                 let order = velt_sema::property_order::js_key_order(
                     &added.iter().map(|&i| names[i].as_str()).collect::<Vec<_>>(),

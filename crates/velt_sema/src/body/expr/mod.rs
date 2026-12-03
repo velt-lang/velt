@@ -215,6 +215,7 @@ mod param_member;
 mod per_use;
 mod primitive_statics;
 mod process;
+mod promise_array;
 mod promise_new;
 mod promise_same;
 mod promise_then;
