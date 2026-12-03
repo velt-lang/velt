@@ -101,6 +101,49 @@ function f(r: R) { const it = r[Symbol.iterator](); }",
 }
 
 #[test]
+fn well_known_keys_through_global_this() {
+    // The parser names `[globalThis.Symbol.iterator]` `[Symbol.iterator]`: printed as written,
+    // in a declaration, an object literal and a member read (#4384).
+    let src = "class R { [ globalThis . Symbol.iterator ](): Iterator<i64> { return new I(); } [globalThis.Symbol.for(\"k\")]() {} [Symbol.for(\"globalThis\")]() {} }
+const o = { *[globalThis.Symbol.iterator](): Generator<i64> { yield 1; } };
+function f(r: R) { const it = r[globalThis.Symbol.iterator](); }";
+    holds(src);
+    let out = velt_fmt::format_source(src).expect("formats");
+    for written in [
+        "[globalThis.Symbol.iterator](): Iterator<i64>",
+        "[globalThis.Symbol.for(\"k\")]()",
+        "  [Symbol.for(\"globalThis\")]()",
+        "*[globalThis.Symbol.iterator](): Generator<i64>",
+        "r[globalThis.Symbol.iterator]()",
+    ] {
+        assert!(out.contains(written), "`{written}` not kept:\n{out}");
+    }
+}
+
+#[test]
+fn well_known_keys_through_global_this_after_comments() {
+    // A comment before `globalThis` in the brackets: the spelling stays, so a local `Symbol`
+    // keeps meaning what it meant (the comment moves into the parameters, as for `Symbol.`).
+    let src = "const Symbol = \"shadow\";
+class R { [ /* lead */ globalThis.Symbol.iterator ]() { return [1][globalThis.Symbol.iterator](); } }
+class S { [ // line
+  globalThis.Symbol.asyncIterator ]() {} }";
+    let out = velt_fmt::format_source(src).expect("formats");
+    for written in [
+        "[globalThis.Symbol.iterator](",
+        "[globalThis.Symbol.asyncIterator](",
+    ] {
+        assert!(out.contains(written), "`{written}` not kept:\n{out}");
+    }
+    assert!(
+        !out.contains("[Symbol."),
+        "the spelling was dropped:\n{out}"
+    );
+    let again = velt_fmt::format_source(&out).expect("formats again");
+    assert_eq!(again, out, "not idempotent");
+}
+
+#[test]
 fn statements() {
     holds(
         "function f() {

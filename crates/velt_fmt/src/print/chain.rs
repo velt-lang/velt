@@ -124,7 +124,7 @@ impl<'a> Printer<'a> {
     fn link(&mut self, link: Link) -> Doc {
         match link {
             Link::Member(e) => match &e.kind {
-                ExprKind::Member { prop, optional, .. } => member_suffix(prop, *optional),
+                ExprKind::Member { prop, optional, .. } => member_suffix(self.src, prop, *optional),
                 _ => nil(),
             },
             Link::Call(e) => match &e.kind {
