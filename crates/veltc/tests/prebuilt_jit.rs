@@ -62,19 +62,13 @@ fn run(dir: &Path, env: &[(&str, &str)]) -> Output {
     out
 }
 
-/// A started `velt dev`, stopped with its process group (its host and program) when dropped,
-/// also when the test fails.
+/// A started `velt dev`, stopped with its host and program when dropped, also when the test
+/// fails (`reload_support::stop`).
 struct Stopped(std::process::Child);
 
 impl Drop for Stopped {
     fn drop(&mut self) {
-        #[cfg(unix)]
-        if let Ok(pid) = i32::try_from(self.0.id()) {
-            // SAFETY: a signal to the process group this test started (`process_group(0)`).
-            unsafe { libc::kill(-pid, libc::SIGKILL) };
-        }
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        reload_support::stop(&mut self.0);
     }
 }
 
@@ -119,15 +113,16 @@ fn untangle_cuts_the_other_lines_out_of_the_counters() {
 
 /// What `velt dev -v a.velt` in `dir` prints until the program exits, under the debug allocator
 /// with the runtime's counters: its first line of output and its messages up to the counters, and
-/// up to a line holding `until` as well when given (one a background thread prints). `gate`, when
-/// given, is created once `velt dev` says the program exited (see [`gated_linker`]).
+/// up to a line holding `until` as well when given (one a background thread prints). With a
+/// [`gated_linker`]'s `gate`, `velt dev` and the processes it starts hold it ([`Gate::hold`]),
+/// and with [`Opens::AtExit`] it opens once `velt dev` says the program exited.
 fn dev(
     dir: &Path,
     env: &[(&str, &str)],
     until: Option<&'static str>,
-    gate: Option<&Path>,
+    gate: Option<(&Gate, Opens)>,
 ) -> (String, String) {
-    let gate = gate.map(Path::to_path_buf);
+    let opens = gate.and_then(|(g, o)| (o == Opens::AtExit).then(|| g.path.clone()));
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(["dev", "-v", "a.velt"])
         .current_dir(dir)
@@ -142,9 +137,9 @@ fn dev(
     for (k, v) in env {
         cmd.env(k, v);
     }
-    // Its own process group: the host and the program go with it, also when this test fails.
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    if let Some((g, _)) = gate {
+        g.hold(&mut cmd);
+    }
     let mut child = Stopped(cmd.spawn().unwrap());
     let out = child.0.stdout.take().unwrap();
     let err = child.0.stderr.take().unwrap();
@@ -175,7 +170,7 @@ fn dev(
                 .any(|l| l.starts_with("rc stats:") && l.ends_with('\n'));
             let seen = until.is_none_or(|u| said.contains(u));
             if others.iter().any(|l| l.contains("program exited")) {
-                if let Some(g) = &gate {
+                if let Some(g) = &opens {
                     std::fs::write(g, "").unwrap();
                 }
             }
@@ -227,39 +222,96 @@ const LINKED: &str = "std's prebuilt hook library";
 /// A linker in `dir` (`cc`, the system's driver) that starts linking only once a gate file is
 /// there, and counts its runs in a file: the linker's path, the gate's, and the count's. A
 /// condition, not a time: the links it runs end after what the test makes happen first. A linker
-/// still waiting when `dir` is removed (a failed test) gives up.
+/// still waiting when `dir` is removed, or when this test process is gone (a failed or killed
+/// test), gives up.
 #[cfg(unix)]
 fn gated_linker(dir: &Path) -> (String, Gate, std::path::PathBuf) {
     use std::os::unix::fs::PermissionsExt;
     let (gate, runs, linker) = (dir.join("gate"), dir.join("links"), dir.join("gated-cc"));
     let script = format!(
         "#!/bin/sh\necho link >> '{}'\nwhile [ ! -f '{}' ]; do\n  [ -d '{}' ] || exit 1\n  \
-         sleep 0.05\ndone\nexec cc \"$@\"\n",
+         kill -0 {} 2>/dev/null || exit 1\n  sleep 0.05\ndone\nexec cc \"$@\"\n",
         runs.display(),
         gate.display(),
-        dir.display()
+        dir.display(),
+        std::process::id()
     );
     std::fs::write(&linker, script).unwrap();
     std::fs::set_permissions(&linker, std::fs::Permissions::from_mode(0o755)).unwrap();
-    (linker.display().to_string(), Gate(gate), runs)
+    let (ended, held) = std::io::pipe().unwrap();
+    let gate = Gate {
+        path: gate,
+        ended: Some(ended),
+        held: Some(held),
+    };
+    (linker.display().to_string(), gate, runs)
 }
 
-/// The gate of a [`gated_linker`], opened when dropped: a test that fails before it opens it ends
-/// the links waiting for it.
-#[cfg(unix)]
-struct Gate(std::path::PathBuf);
+/// When [`dev`] opens a [`Gate`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(unix), allow(dead_code))]
+enum Opens {
+    /// Once `velt dev` says the program exited.
+    AtExit,
+    /// Not: the test opens it ([`Gate::open`]).
+    Later,
+}
 
-#[cfg(unix)]
+/// The gate of a [`gated_linker`]. The `velt dev`s started with it hold it ([`Gate::hold`]), and
+/// so do the processes they start: the hosts, the links, their linker. Dropped, also when a test
+/// fails, it opens and waits until all of them have exited, so a link that waited for the gate
+/// or for another link's lock doesn't write into the test's directory after it is removed.
+#[cfg_attr(not(unix), allow(dead_code))]
+struct Gate {
+    path: std::path::PathBuf,
+    /// The pipe's read end: it ends once every process holding the write end has exited.
+    ended: Option<std::io::PipeReader>,
+    /// The write end, which the processes started with [`Gate::hold`] inherit.
+    held: Option<std::io::PipeWriter>,
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
 impl Gate {
     fn open(&self) {
-        std::fs::write(&self.0, "").unwrap();
+        std::fs::write(&self.path, "").unwrap();
+    }
+
+    /// `cmd`'s process, and those it starts, inherit the write end of the gate's pipe (which this
+    /// process opened not to be inherited).
+    fn hold(&self, cmd: &mut std::process::Command) {
+        #[cfg(unix)]
+        if let Some(held) = &self.held {
+            use std::os::fd::AsRawFd;
+            use std::os::unix::process::CommandExt;
+            let fd = held.as_raw_fd();
+            // SAFETY: runs in the child between fork and exec; `fcntl` is async-signal-safe and
+            // changes only the child's descriptor flags.
+            unsafe {
+                cmd.pre_exec(move || match libc::fcntl(fd, libc::F_SETFD, 0) {
+                    -1 => Err(std::io::Error::last_os_error()),
+                    _ => Ok(()),
+                });
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = cmd;
     }
 }
 
-#[cfg(unix)]
 impl Drop for Gate {
     fn drop(&mut self) {
-        let _ = std::fs::write(&self.0, "");
+        let _ = std::fs::write(&self.path, "");
+        drop(self.held.take());
+        let Some(mut ended) = self.ended.take() else {
+            return;
+        };
+        let (done, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = std::io::Read::read_to_end(&mut ended, &mut vec![]);
+            let _ = done.send(());
+        });
+        // timing: a limit on links that never end, which only a broken link reaches.
+        let _ = wait.recv_timeout(std::time::Duration::from_secs(300));
     }
 }
 
@@ -293,10 +345,13 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
     #[cfg(unix)]
     let (linker, gate, _) = gated_linker(dir);
     #[cfg(unix)]
-    let (env, gate) = ([("VELT_LINKER", linker.as_str())], Some(gate.0.as_path()));
+    let (env, held) = (
+        [("VELT_LINKER", linker.as_str())],
+        Some((&gate, Opens::AtExit)),
+    );
     #[cfg(not(unix))]
-    let (env, gate): ([(&str, &str); 0], Option<&Path>) = ([], None);
-    let (out, linking) = dev(dir, &env, linked, gate);
+    let (env, held): ([(&str, &str); 0], Option<(&Gate, Opens)>) = ([], None);
+    let (out, linking) = dev(dir, &env, linked, held);
     assert_eq!(out, OUTPUT, "{linking}");
     let why = match cfg!(windows) {
         true => "Windows has no library",
@@ -534,7 +589,7 @@ fn quick_exits_link_the_library_once_and_leave_nothing_behind() {
     ];
     let found = "std/lang/string/trim: object found";
     for i in 0..10 {
-        let (out, said) = dev(dir, &env, None, None);
+        let (out, said) = dev(dir, &env, None, Some((&gate, Opens::Later)));
         assert_eq!(out, OUTPUT, "{said}");
         assert!(!said.contains(found), "start {i} found the library\n{said}");
         assert!(said.contains("is being linked"), "start {i}\n{said}");
