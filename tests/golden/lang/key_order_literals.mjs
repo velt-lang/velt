@@ -40,3 +40,44 @@ console.log(s);
 const t = { ...a, w: 1 };
 console.log(Object.keys(t).join(","));
 console.log(t);
+
+// A value held as `any` lists the literal's order too.
+const h = a;
+console.log(JSON.stringify(h));
+console.log(Object.keys(h).join(","), h);
+
+// An unannotated literal keeps its own order beside literals of an interface of its fields.
+function pair() {
+  return { b: 2, a: 1 };
+}
+function duo() {
+  return { d: 2, c: 1 };
+}
+function early() {
+  return { c: 1, b: 2, a: 3 };
+}
+console.log(pair().a + duo().c + early().a);
+const y = { a: 1, b: 2 };
+console.log(Object.keys(y).join(","), y);
+console.log(Object.keys(y).join(","));
+function asPair() {
+  const y = { a: 5, b: 6 };
+  return y;
+}
+console.log(Object.keys(asPair()).join(","));
+const ys = [];
+ys.push(y);
+console.log(Object.keys(ys[0]).join(","));
+const ya = y;
+console.log(Object.keys(ya).join(","), ya);
+console.log(Object.keys(y).join(","));
+const yt = y;
+console.log(Object.keys(yt).join(","));
+const z = { c: 1, d: 2 };
+console.log(Object.keys(z).join(","), z);
+
+// An optional key assigned after creation goes last.
+const late = { c: 4, a: 5 };
+console.log(Object.keys(late).join(","));
+late.b = 6;
+console.log(Object.keys(late).join(","), late);

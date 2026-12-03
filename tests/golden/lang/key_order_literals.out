@@ -20,3 +20,16 @@ y,x
 { y: '2', x: null }
 y,x,w
 { y: '2', x: null, w: 1 }
+{"y":"2","x":null}
+y,x { y: '2', x: null }
+5
+a,b { a: 1, b: 2 }
+a,b
+a,b
+a,b
+a,b { a: 1, b: 2 }
+a,b
+a,b
+c,d { c: 1, d: 2 }
+c,a
+c,a,b { c: 4, a: 5, b: 6 }

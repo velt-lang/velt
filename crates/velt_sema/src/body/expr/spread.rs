@@ -184,6 +184,12 @@ impl FnCx<'_, '_> {
                 let names: Vec<String> = entries.iter().map(|(n, _)| n.clone()).collect();
                 let lit = self.spread_anon(entries, span, &mut lets);
                 self.note_spread_order(lit.ty, &names, &first);
+                // Keys written, none a spread's first: its own order, the declaration's, as
+                // in `object_lit`.
+                if let (true, TyKind::Adt(d, _)) = (first.is_empty(), self.cx.ty.kind(lit.ty)) {
+                    let d = *d;
+                    self.note_literal_order(d, names.len(), (0..names.len() as u32).collect());
+                }
                 lit
             }
         };

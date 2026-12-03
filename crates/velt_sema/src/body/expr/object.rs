@@ -316,6 +316,9 @@ impl FnCx<'_, '_> {
         let (def, type_args) = self.anon_def(&fields);
         self.cx.note_method_field_sites(def, ms);
         self.note_anon_written(def, ps.iter().map(|(_, v)| *v));
+        // Its own order, the declaration's: a field-only interface of these fields shares this
+        // type after erasure, and its literals' orders must not decide this one's (#1593).
+        self.note_literal_order(def, fields.len(), (0..fields.len() as u32).collect());
         let ty = self.cx.ty.intern(TyKind::Adt(def, type_args.clone()));
         let kind = H::AdtLit {
             def,
