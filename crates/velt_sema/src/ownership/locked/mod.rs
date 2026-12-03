@@ -21,7 +21,7 @@
 //! The callbacks are found by [`callbacks`]; one whose body is not found ([`opaque`]) is
 //! accepted when no function it may be crosses the lock ([`candidates`]). The standard
 //! library's own callbacks keep identity through stores: they move values out of the lock
-//! deliberately (std/prelude/promise.velt `takeSettlement`).
+//! deliberately.
 
 mod callbacks;
 mod candidates;
@@ -59,7 +59,10 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
     if found.callbacks.is_empty() && found.named.is_empty() && found.opaque.is_empty() {
         return vec![];
     }
-    let summaries = summary::Summaries::compute(cx);
+    // An opaque callback's candidates may ask about any function: any named function with its
+    // parameter types, even one never used as a value (`mutex_with_opaque_candidate`).
+    let asked = found.opaque.is_empty().then(|| summary::asked(cx, &found));
+    let summaries = summary::Summaries::compute(cx, asked);
     // Before the callbacks are rewritten: a candidate is checked as written. Only programs with
     // an opaque callback pay for the candidates.
     if !found.opaque.is_empty() {

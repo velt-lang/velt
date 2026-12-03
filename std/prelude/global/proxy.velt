@@ -5,3 +5,4 @@
 // for a proxy.
 export { PropertyDescriptor, Proxy, ProxyHandler, Reflect } from "velt/lang/proxy";
 import "velt/lang/hooks/proxy";
+import "velt/lang/hooks/proxy_equal";

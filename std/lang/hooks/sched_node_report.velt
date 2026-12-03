@@ -178,7 +178,7 @@ function dropNow(n: usize, thrown: usize): void {
     // An error in it is reported where it was thrown (`thrown`, above 1, for an error a callback
     // threw: `dropResult`); this thread's own location stays.
     const fl = m.load32(n + nd.N_FLAGS);
-    const moved = (fl & loc.LOC) !== 0 || thrown > 1;
+    const moved = (fl & (loc.LOC | loc.NOLOC)) !== 0 || thrown > 1;
     const own = moved ? loc.current() : 0;
     loc.claim(fl, n + nd.N_POLL);
     if (thrown > 1) {

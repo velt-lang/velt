@@ -587,14 +587,17 @@ fn follow(
             continue;
         };
         // A package's function (a value from its code in a route table) is judged as a direct
-        // call of it is: by whether it changes that parameter. A function used as a value never
-        // has a `BorrowMut` parameter, so the parameter's own flag says it.
+        // call of it is: by whether it changes that parameter, itself (as a value it has no
+        // `BorrowMut` one: its flag says it) or through a part (`FnInfo::modified_params`).
         if in_library(cx, g) {
             let Some(Def::Fn(f)) = &cx.defs[g.0 as usize] else {
                 continue;
             };
+            let through = k >= 64 || cx.fn_info(g).modified_params & (1 << k) != 0;
             let changed = (f.params.get(f.captures.len() + k)).is_some_and(|p| {
-                p.mode == PassMode::BorrowMut || f.body.locals[p.local.0 as usize].mutable
+                let own =
+                    p.mode == PassMode::BorrowMut || f.body.locals[p.local.0 as usize].mutable;
+                through || own
             });
             if changed && direct {
                 return Some((base.to_string(), via));

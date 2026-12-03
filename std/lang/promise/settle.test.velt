@@ -1,0 +1,146 @@
+// velt/lang/promise (internal): tests of settling on a thread that polls no task (settle.velt: the
+// id `velt_rt_task_id` gives there is 0): the awaiter gets a value of its own, whatever the
+// thread does with it afterwards. And an executor that panics, caught: its process's leak check
+// sees nothing of its promise left (where calls have no cleanup pads, Windows, the frames the
+// panic unwound keep what they own, and the check says so: std/test/plan.velt `leakedBlocks`).
+import { describe, expect, it } from "velt/test";
+import { Ptr, export as cExport } from "velt/ffi";
+import {
+  addressAtomicLoad,
+  addressAtomicStore,
+  exportedAddress,
+  rawAlloc,
+  rawFree,
+  slotStore,
+  slotTake,
+} from "velt/lang/intrinsics";
+import * as th from "#sched-thread";
+import { enterForeignCall, leaveForeignCall, taskId } from "velt/lang/hooks/sched_id";
+import * as m from "velt/lang/hooks/sched_mem";
+import { catchPanic } from "velt/task";
+import { canCatchPanics } from "velt/task/unwind";
+
+class Val {
+  n: i64;
+  items: string[];
+
+  constructor(n: i64) {
+    this.n = n;
+    this.items = [`item ${n}`];
+  }
+}
+
+type Settler = (v: Val) => void;
+
+// A block of the settler (`SETTLER`, two words) and the thread's done word.
+const SETTLER: usize = 0;
+const DONE: usize = 16;
+const BYTES: usize = 24;
+
+// Settles with a value it keeps and changes, while it has no task id, and says it's done.
+@cExport("std_test_settle_no_task")
+function settleThread(arg: Ptr<u8> | null): Ptr<u8> | null {
+  const at = m.addr(arg);
+  settleWithoutTask(at);
+  // SAFETY: the block is live until the test has read this word.
+  unsafe {
+    addressAtomicStore<u64>(at + DONE, 1, "release");
+  }
+  return null;
+}
+
+function settleWithoutTask(at: usize): void {
+  // SAFETY: the test stored the settler there and leaves it to this thread.
+  const settler = unsafe { slotTake<Settler>(at + SETTLER) };
+  leaveForeignCall();
+  const v = new Val(1);
+  settler(v);
+  v.n += 100;
+  v.items.push(`task ${taskId()}`);
+  enterForeignCall();
+}
+
+// Runs `settleThread` with `settler` and waits until it returns.
+async function settleOnThread(settler: Settler): Promise<void> {
+  const at = rawAlloc(BYTES);
+  // SAFETY: the block just allocated.
+  unsafe {
+    slotStore<Settler>(at + SETTLER, settler);
+    addressAtomicStore<u64>(at + DONE, 0, "relaxed");
+  }
+  // SAFETY: `settleThread` has the C signature of a thread's start routine.
+  expect(th.startDetached(unsafe { exportedAddress(settleThread) }, at)).toBe(true);
+  let done: u64 = 0;
+  for (let i = 0; i < 400 && done === 0; i++) {
+    // timing: a bound on a wait for another thread's work, not a delay the test relies on.
+    await sleep(5);
+    // SAFETY: the block is live until freed below.
+    done = unsafe { addressAtomicLoad<u64>(at + DONE, "acquire") };
+  }
+  expect(done).toBe(1);
+  // SAFETY: the thread took the settler and is done with the block.
+  unsafe {
+    rawFree(at, BYTES);
+  }
+}
+
+// Handles the rejection, from before it happens.
+async function reasonOf(p: Promise<Val, Val>): Promise<Val> {
+  try {
+    return await p;
+  } catch (e) {
+    return e;
+  }
+}
+
+describe("settling on a thread that polls no task", () => {
+  it("resolves with a value of the awaiter's own", async () => {
+    if (!th.SUPPORTED) {
+      return;
+    }
+    const p = Promise.withResolvers<Val, Val>();
+    await settleOnThread(p.resolve);
+    const got = await p.promise;
+    expect(got.n).toBe(1);
+    expect(got.items.join()).toBe("item 1");
+  });
+
+  it("rejects with a reason of the awaiter's own", async () => {
+    if (!th.SUPPORTED) {
+      return;
+    }
+    const p = Promise.withResolvers<Val, Val>();
+    const caught = reasonOf(p.promise);
+    await settleOnThread(p.reject);
+    const got = await caught;
+    expect(got.n).toBe(1);
+    expect(got.items.join()).toBe("item 1");
+  });
+});
+
+async function attempt(settles: bool): Promise<string> {
+  const p = new Promise<string>((resolve) => {
+    if (settles) {
+      resolve("settled first");
+    }
+    panic("boom");
+  });
+  return await p;
+}
+
+describe("an executor that panics", () => {
+  it("leaves no block or latch of its promise, settled or not", async () => {
+    if (!canCatchPanics()) {
+      return;
+    }
+    let caught = 0;
+    for (let i = 0; i < 6; i++) {
+      try {
+        await catchPanic(async () => await attempt(i % 2 == 1));
+      } catch (e) {
+        caught++;
+      }
+    }
+    expect(caught).toBe(6);
+  });
+});

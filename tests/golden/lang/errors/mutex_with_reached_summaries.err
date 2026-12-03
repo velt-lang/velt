@@ -1,0 +1,6 @@
+mutex_with_reached_summaries.velt:40:17
+mutex_with_reached_summaries.velt:42:5
+mutex_with_reached_summaries.velt:50:3
+error: `fireVia` starts a promise with the locked value, which would run after `with` releases the lock
+error: `fireLater` starts a promise with the locked value, which would run after `with` releases the lock
+error: `extra` is still used after `with` stored it in the locked value, which got a copy

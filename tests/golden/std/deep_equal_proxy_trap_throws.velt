@@ -1,0 +1,12 @@
+// A proxy whose `get` trap throws, compared by `deepEqual` (#4274): the program compiles, and the
+// trap's error ends it, as in Node when nothing catches it (`deepEqual` declares no error, so in
+// Velt a `catch` around it doesn't get it either yet, #4302).
+function main() {
+  const throws: any = new Proxy({ a: 1 }, {
+    get(t: any, k: any, r: any): any {
+      throw new Error("trap threw");
+    },
+  });
+  console.log("before");
+  console.log("throwing", deepEqual(throws, { a: 1 }));
+}
