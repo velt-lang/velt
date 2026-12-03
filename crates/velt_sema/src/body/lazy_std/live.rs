@@ -352,6 +352,7 @@ fn walk_set(cx: &mut Ctx) {
             bigint_root(cx);
             assumed_live(cx);
             open(cx);
+            super::hook_stubs::check_loaded_declared(cx);
             if cx.lazy.live.todo.is_empty() {
                 break;
             }
@@ -730,18 +731,25 @@ fn defaults(cx: &mut Ctx, d: DefId) {
 /// them through a bound or a table). An interface is live where live code holds a value of it or
 /// calls its methods on a type parameter's value; every one is once live code holds an `any`,
 /// whose tables reach them. A type parameter's implementation (`impl<T> any for T`) is for every
-/// type.
+/// type. An interface adapter's (`iface_adapt`) is once live code holds an `any` and the
+/// interface: lowering wraps what an `any` converted to the interface holds in one, a type no
+/// code names (#4216: `x as Iterable<any>` in std code).
 fn live_impls(cx: &mut Ctx) {
     let mut marked = vec![];
     let live = &cx.lazy.live;
+    let adapters: FxHashSet<usize> = (cx.iface_adapters.values())
+        .map(|a| a.impl_index as usize)
+        .collect();
     for (k, imp) in cx.impls.iter().enumerate() {
         if live.impls.contains(&k)
             || !(live.kinds & DYNAMIC != 0 || live.ifaces.contains(&imp.iface))
         {
             continue;
         }
+        let adapted =
+            adapters.contains(&k) && live.kinds & DYNAMIC != 0 && live.ifaces.contains(&imp.iface);
         let (for_live_type, owner) = match cx.ty.kind(imp.ty) {
-            TyKind::Adt(d, _) => (live.adts.contains(d), Some(*d)),
+            TyKind::Adt(d, _) => (adapted || live.adts.contains(d), Some(*d)),
             k => match kind_bit(k) {
                 0 => (true, None),
                 bit => (live.kinds & bit != 0, None),

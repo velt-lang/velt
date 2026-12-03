@@ -1,0 +1,18 @@
+// 50,000 `await Promise.all([…])` of a function value's call and an element that awaits: the call
+// is taken as a stored promise (#4224).
+async function f(n: number): Promise<number> {
+  return n;
+}
+
+async function main() {
+  const g = async (n: number) => {
+    await yieldNow();
+    return n;
+  };
+  let t = 0;
+  for (let i = 0; i < 50000; i++) {
+    const r = await Promise.all([g(i), f(await f(i))]);
+    t += r[0] + r[1];
+  }
+  console.log(t);
+}

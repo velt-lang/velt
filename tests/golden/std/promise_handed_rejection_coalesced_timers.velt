@@ -1,4 +1,5 @@
-// check: also with VELT_THREADS=1
+// check: only with VELT_THREADS=1
+// (One worker: the second timer may run on another worker before the decision, #4288.)
 // Two timers of a promise and of the task it was moved to are both due at one look (`main`
 // computes past both deadlines), so one expiry wakes both: the rejection's and the claim's.
 // Node runs each timer as its own macrotask, and the claim's is a later turn than the

@@ -1,0 +1,69 @@
+// An inline `Promise.all` with combinators as elements (`Promise.race`, `any`, `all`, no `then`),
+// left by a later element's throw: they run on, and a rejection of one is an unhandled rejection,
+// as in Node.
+class Failed extends Error {}
+
+async function fails(n: number): Promise<number> {
+  await yieldNow();
+  await yieldNow();
+  console.log("rejecting", n);
+  if (n > 9) {
+    throw new Failed("left " + n);
+  }
+  return n;
+}
+
+async function other(n: number): Promise<number> {
+  if (n > 100) {
+    throw new RangeError("other");
+  }
+  return n;
+}
+
+async function turns(n: number): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    await yieldNow();
+  }
+}
+
+function boom(n: number): number {
+  if (n > 0) {
+    throw new Error("boom " + n);
+  }
+  return n;
+}
+
+async function same(n: number): Promise<number> {
+  return n;
+}
+
+async function main() {
+  try {
+    console.log((await Promise.all([Promise.race([fails(1), fails(2)]), other(boom(3))])).join(","));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  await turns(5);
+  try {
+    console.log(
+      (await Promise.all([Promise.any([fails(3), fails(10)]), other(4), same(boom(4))])).join(","),
+    );
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  await turns(5);
+  try {
+    const r = await Promise.all([Promise.all([fails(5), fails(6)]), Promise.all([same(boom(7))])]);
+    console.log(r.length);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  await turns(5);
+  try {
+    console.log((await Promise.all([Promise.race([fails(11)]), same(boom(8))])).join(","));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  await turns(5);
+  console.log("not reached");
+}

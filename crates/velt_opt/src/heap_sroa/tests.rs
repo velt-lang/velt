@@ -31,7 +31,8 @@ impl crate::interp::Host for HeapHost {
                 Ok(0)
             }
             other => {
-                self.calls.push(format!("{other}{:?}", &args[1..]));
+                self.calls
+                    .push(format!("{other}{:?}", args.get(1..).unwrap_or_default()));
                 Ok(0)
             }
         }
@@ -144,11 +145,22 @@ impl Env {
 /// Run the pass on `main` (the last function); check validity, behaviour on `inputs`, and
 /// whether it replaced anything (then no allocation may remain).
 fn check(original: Program, inputs: &[u64], expect_replaced: bool) -> Program {
+    let pass = |aggs: &[AggLayout], a, f: &mut Function| run(aggs, a, f).replaced;
+    check_pass(original, inputs, expect_replaced, pass)
+}
+
+/// The same for `pass` (`run`'s replaced, or `run_late`).
+fn check_pass(
+    original: Program,
+    inputs: &[u64],
+    expect_replaced: bool,
+    pass: impl FnOnce(&[AggLayout], Option<Allocator>, &mut Function) -> bool,
+) -> Program {
     let mut p = original.clone();
     let aggs = p.aggs.clone();
     let allocator = Allocator::find(&p);
     let last = p.funcs.len() - 1;
-    let changed = run(&aggs, allocator, &mut p.funcs[last]).replaced;
+    let changed = pass(&aggs, allocator, &mut p.funcs[last]);
     assert_eq!(changed, expect_replaced, "{p}");
     assert_valid(&p);
     for &n in inputs {
@@ -606,3 +618,52 @@ fn a_name_that_holds_the_object_on_loop_entry_only_keeps_the_heap() {
 }
 
 mod counted;
+
+/// `w = new(1, n)`; where `n == 0`, `a` is a pointer another call made and escapes; elsewhere
+/// `a = w`, and `read` says whether that copy escapes too. Returns `w.0 + w.1`.
+fn joined_by_a_copy(read: bool) -> Program {
+    let mut env = env();
+    let mut fb = FuncBuilder::export("main", &[I64], I64);
+    let n = fb.param(0);
+    let (w, a, c) = (fb.local(Ptr), fb.local(Ptr), fb.local(Bool));
+    let b = fb.block();
+    let b = env.new_obj(&mut fb, b, w, int(1, I64), copy_local(n));
+    fb.assign(b, c, bin(BinOp::Eq, copy_local(n), int(0, I64)));
+    let (other, same, join) = (fb.block(), fb.block(), fb.block());
+    fb.branch(b, c, other, same);
+    let after = fb.call(other, Callee::Extern(env.make), vec![], Some(a));
+    let after = fb.call(
+        after,
+        Callee::Extern(env.keep),
+        vec![copy_local(a), int(0, I64)],
+        None,
+    );
+    fb.goto(after, join);
+    fb.assign(same, a, Rvalue::Use(copy_local(w)));
+    let same = match read {
+        true => fb.call(
+            same,
+            Callee::Extern(env.keep),
+            vec![copy_local(a), int(0, I64)],
+            None,
+        ),
+        false => same,
+    };
+    fb.goto(same, join);
+    let r = env.sum(&mut fb, join, w);
+    let end = env.drop_obj(&mut fb, join, w);
+    fb.ret(end, copy_local(r));
+    env.pb.add(fb.finish());
+    env.pb.finish()
+}
+
+#[test]
+fn a_dead_copy_into_an_escaping_local_does_not_keep_the_object() {
+    check(joined_by_a_copy(false), &[0, 1, 7], false);
+    check_pass(joined_by_a_copy(false), &[0, 1, 7], true, run_late);
+}
+
+#[test]
+fn a_live_copy_into_an_escaping_local_keeps_the_object() {
+    check_pass(joined_by_a_copy(true), &[0, 1, 7], false, run_late);
+}
