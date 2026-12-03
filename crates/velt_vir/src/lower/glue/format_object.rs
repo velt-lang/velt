@@ -143,6 +143,12 @@ impl FnLower<'_, '_> {
             .filter(|(_, ((_, _, hidden), _))| !hidden)
             .map(|(i, ((n, private, _), t))| (i as u32, n, t, private))
             .collect();
+        // In the order the program's literals add the keys in (key_order.rs).
+        let mut all = all;
+        if let Some(order) = self.cx.key_order(d) {
+            let at: Vec<usize> = order.iter().map(|&i| i as usize).collect();
+            all.sort_by_key(|(i, ..)| at.iter().position(|&k| k == *i as usize));
+        }
         // An object literal's accessor fields show as the property each stands for.
         let shown: Vec<(u32, String, TyId)> = all
             .into_iter()

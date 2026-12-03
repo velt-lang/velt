@@ -1,0 +1,99 @@
+// `Object.keys`, `for...in` and `console.log` list a struct or object type's keys in the order
+// the program's object literals write them, as JavaScript lists an object's keys in the order
+// they were added, when every literal of the type agrees on that order (#1593); a key no literal
+// writes keeps its declaration position among the others. A spread lists the keys it takes from
+// its source in the source's order.
+// Node twin: key_order_literals.mjs.
+interface A {
+  x?: number | null;
+  y: string;
+}
+
+interface Item {
+  id: number;
+  name: string;
+  tags: string[];
+}
+
+interface Opt {
+  a: number;
+  note?: string;
+  b: number;
+}
+
+interface Numbered {
+  "2": string;
+  z: number;
+  "10": string;
+}
+
+function show(keys: string[], walked: string[]): void {
+  console.log(keys.join(","));
+  console.log(walked.join(","));
+}
+
+function showA(o: A): void {
+  const ks: string[] = [];
+  for (const k in o) {
+    ks.push(k);
+  }
+  show(Object.keys(o), ks);
+  console.log(o);
+}
+
+function showItem(o: Item): void {
+  const ks: string[] = [];
+  for (const k in o) {
+    ks.push(k);
+  }
+  show(Object.keys(o), ks);
+  console.log(o);
+}
+
+function showOpt(o: Opt): void {
+  const ks: string[] = [];
+  for (const k in o) {
+    ks.push(k);
+  }
+  show(Object.keys(o), ks);
+  console.log(o);
+}
+
+function showNumbered(o: Numbered): void {
+  const ks: string[] = [];
+  for (const k in o) {
+    ks.push(k);
+  }
+  show(Object.keys(o), ks);
+  console.log(o);
+}
+
+function make(n: number): Item {
+  return { name: "p" + n, id: n, tags: ["t"] };
+}
+
+function makeShort(n: number): Item {
+  return { name: "q" + n, id: n, tags: [] };
+}
+
+function opt(withNote: boolean): Opt {
+  return withNote ? { b: 1, a: 2, note: "n" } : { b: 3, a: 4 };
+}
+
+function main() {
+  const a: A = { y: "2", x: null };
+  showA(a);
+  showItem(make(1));
+  showItem(makeShort(2));
+  showOpt(opt(true));
+  showOpt(opt(false));
+  const n: Numbered = { z: 1, "10": "ten", "2": "two" };
+  showNumbered(n);
+  // A spread lists the keys it takes in its source's order.
+  const s = { ...a };
+  console.log(Object.keys(s).join(","));
+  console.log(s);
+  const t = { ...a, w: 1 };
+  console.log(Object.keys(t).join(","));
+  console.log(t);
+}

@@ -164,6 +164,7 @@ impl<'m> Ctx<'m> {
             nested_locals: FxHashMap::default(),
             decorator_uses: FxHashMap::default(),
             c_exports: vec![],
+            key_orders: vec![],
             enclosing_class: FxHashMap::default(),
             static_this: FxHashMap::default(),
             static_copies: FxHashMap::default(),

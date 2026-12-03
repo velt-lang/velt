@@ -132,6 +132,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         generated,
         decorators,
         c_exports,
+        key_orders,
         fn_wrappers,
     } = p;
     let n = types.len() as u32;
@@ -179,6 +180,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("generated", set(generated)),
         ("decorators", set(decorators)),
         ("c_exports", one(c_exports)),
+        ("key_orders", one(key_orders)),
         ("fn_wrappers", set(fn_wrappers)),
     ]
 }
@@ -280,6 +282,12 @@ fn build(
         generated: generated.into_iter().collect(),
         decorators: std::mem::take(&mut cx.decorator_uses).into_iter().collect(),
         c_exports: std::mem::take(&mut cx.c_exports),
+        key_orders: {
+            let mut k = std::mem::take(&mut cx.key_orders);
+            k.sort_unstable();
+            k.dedup();
+            k
+        },
     };
     (program, diags)
 }

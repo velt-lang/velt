@@ -720,6 +720,7 @@ impl FnCx<'_, '_> {
     ) -> Vec<Option<hir::Expr>> {
         let ps = self.props(props);
         let mut values: Vec<Option<hir::Expr>> = fields.iter().map(|_| None).collect();
+        let mut written: Vec<u32> = vec![];
         for (pname, value) in &ps {
             let Some(i) = fields.iter().position(|f| f.name == pname.name) else {
                 if self.finished_result_value(fields, &pname.name, *value) {
@@ -770,6 +771,12 @@ impl FnCx<'_, '_> {
             });
             self.cx.match_ty(fields[i].ty, h.ty, slots);
             values[i] = Some(h);
+            written.push(i as u32);
+        }
+        // The order JavaScript adds these keys in (#1593): lowering lists the type's keys in the
+        // order its literals agree on.
+        if fields.len() > 1 {
+            self.cx.key_orders.push((d, written));
         }
         values
     }

@@ -56,6 +56,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         generated,              // "generated instances"
         decorators,             // "decorators"
         c_exports,              // "decorators"
+        key_orders,             // "type tables"
         fn_wrappers: _,         // Per function.
     } = h.p;
     let declarations = (defs.iter()).filter_map(|d| h.declaration(d)).collect();
@@ -137,7 +138,12 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         .collect();
     let mut ops: Vec<_> = type_ops.iter().map(|(a, b)| (h.ty(*a), h.ty(*b))).collect();
     ops.sort_unstable();
-    let type_tables = finish((unordered(anon), unordered(unions), ops));
+    // The orders the literals write keys in, by type name: how lowering lists the keys.
+    let mut keys: Vec<_> = (key_orders.iter())
+        .map(|(d, order)| (h.name(*d).to_string(), order))
+        .collect();
+    keys.sort_unstable();
+    let type_tables = finish((unordered(anon), unordered(unions), ops, keys));
 
     let mut counted = h.tys(counted_objects);
     counted.sort_unstable();

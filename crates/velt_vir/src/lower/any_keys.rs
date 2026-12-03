@@ -167,8 +167,7 @@ impl FnLower<'_, '_> {
     /// The keys of a struct, class or object value (module docs), written to `out`.
     fn any_keys_fields(&mut self, data: vir::Local, out: &Place, ty: TyId, d: hir::DefId) {
         let a = self.cx.adt_def(d);
-        let (class, std, all) = (
-            a.kind == hir::AdtKind::Class,
+        let (std, all) = (
             a.name
                 .starts_with(velt_common::std_modules::CANONICAL_PREFIX)
                 && a.kind != hir::AdtKind::Anon,
@@ -177,7 +176,31 @@ impl FnLower<'_, '_> {
         // Fields a standard library base class declares (an `Error`'s) are not the object's
         // own enumerable ones; a standard library class has none.
         let std_prefix = if std { all } else { self.std_base_fields(d) };
+        let vp = self.any_value_place(data, ty);
+        let ap = self.field_keys(&vp, ty, d, std_prefix);
+        self.store(out.clone(), Operand::Copy(ap));
+        self.ret_status(ST_OK);
+    }
+
+    /// `KeysInOrder`: `Object.keys(x)` of the struct or object type `d`; `names` its keys in
+    /// declaration order, which this is unless the program's literals write them in another
+    /// (key_order.rs).
+    pub(super) fn keys_in_order(&mut self, d: hir::DefId, x: &hir::Expr, names: &hir::Expr) -> Operand {
+        if self.cx.key_order(d).is_none() {
+            return self.expr(names);
+        }
+        let xp = self.place_expr(x);
+        if self.dead() {
+            return super::unit();
+        }
+        Operand::Move(self.field_keys(&xp, x.ty, d, 0))
+    }
+
+    /// The keys of the value at `vp` of type `ty` (def `d`) from field `from` on, in the order
+    /// they are listed (module docs; key_order.rs): a new `string[]`.
+    fn field_keys(&mut self, vp: &Place, ty: TyId, d: hir::DefId, std_prefix: usize) -> Place {
         let a = self.cx.adt_def(d);
+        let class = a.kind == hir::AdtKind::Class;
         let fields: Vec<(String, bool)> = a.fields[std_prefix..]
             .iter()
             .map(|f| (f.name.clone(), (f.optional || f.cell) && !class))
@@ -190,7 +213,12 @@ impl FnLower<'_, '_> {
                 None => (format!("#{n}"), o),
             })
             .collect();
-        let names: Vec<&str> = fields.iter().map(|(n, _)| n.as_str()).collect();
+        // The order the program's literals add the keys in, when it is not the declaration's.
+        let added: Vec<usize> = match self.cx.key_order(d) {
+            Some(o) if std_prefix == 0 => o.iter().map(|&i| i as usize).collect(),
+            _ => (0..fields.len()).collect(),
+        };
+        let names: Vec<&str> = added.iter().map(|&i| fields[i].0.as_str()).collect();
         let order = velt_sema::property_order::js_key_order(&names);
         let str_ = self.cx.str_ty();
         let sa = self.cx.intern(TyKind::Array(str_));
@@ -198,15 +226,14 @@ impl FnLower<'_, '_> {
         let svt = self.cx.ty(sa);
         let ap = Place::local(self.copy_to_temp(v, svt));
         let arr = self.content(&ap, sa);
-        let vp = self.any_value_place(data, ty);
-        for i in order {
+        for i in order.into_iter().map(|k| added[k]) {
             let (name, optional) = &fields[i];
             if velt_sema::property_order::is_hidden_key(name) {
                 continue;
             }
             let index = (std_prefix + i) as u32;
             let skip = optional.then(|| {
-                let fp = self.field_place(&vp, ty, index);
+                let fp = self.field_place(vp, ty, index);
                 let present = match self.cx.presence_slot(ty, index) {
                     Some(slot) => {
                         let mut f = fp.clone();
@@ -237,8 +264,7 @@ impl FnLower<'_, '_> {
                 self.switch_to(no);
             }
         }
-        self.store(out.clone(), Operand::Copy(ap));
-        self.ret_status(ST_OK);
+        ap
     }
 
     /// The number of fields of class `d` that its nearest standard library base class
