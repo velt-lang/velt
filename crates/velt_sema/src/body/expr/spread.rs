@@ -18,7 +18,9 @@ use velt_syntax::ast;
 use super::written_order::Part;
 use crate::body::places::{is_place, set_place_mode};
 use crate::body::{FnCx, LocalKind, Want};
-use crate::hir::{self, DefId, ExprKind as H, Intrinsic, StmtKind as S, TyId, TyKind, UseMode};
+use crate::hir::{
+    self, AdtKind, DefId, ExprKind as H, Intrinsic, StmtKind as S, TyId, TyKind, UseMode,
+};
 
 pub(super) fn has_spread(props: &[ast::ObjectProp]) -> bool {
     props
@@ -472,6 +474,14 @@ impl FnCx<'_, '_> {
     /// The struct or object type field `h` reads (a spread's read of its source), as
     /// `(type, field index)`.
     fn source_field(&self, h: &hir::Expr) -> Option<(DefId, u32)> {
+        let h = match &h.kind {
+            // A borrowed field is shared (`field_read`).
+            H::Call {
+                callee: hir::Callee::Intrinsic(Intrinsic::Share),
+                args,
+            } if args.len() == 1 => &args[0],
+            _ => h,
+        };
         let H::Field { base, index, .. } = &h.kind else {
             return None;
         };

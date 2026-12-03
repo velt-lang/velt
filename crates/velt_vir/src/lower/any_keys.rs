@@ -186,6 +186,12 @@ impl FnLower<'_, '_> {
     /// declaration order, which this is unless the program's literals write them in another
     /// (key_order.rs).
     pub(super) fn keys_in_order(&mut self, d: hir::DefId, x: &hir::Expr, names: &hir::Expr) -> Operand {
+        // The type as lowering sees it: a field-only interface's object type is its twin
+        // (velt_sema `readonly`), whose fields `x` holds.
+        let d = match self.cx.kind(x.ty) {
+            TyKind::Adt(t, _) => t,
+            _ => d,
+        };
         if self.cx.key_order(d).is_none() {
             return self.expr(names);
         }
@@ -193,7 +199,7 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return super::unit();
         }
-        Operand::Move(self.field_keys(&xp, x.ty, d, 0))
+        Operand::Copy(self.field_keys(&xp, x.ty, d, 0))
     }
 
     /// The keys of the value at `vp` of type `ty` (def `d`) from field `from` on, in the order

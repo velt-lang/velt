@@ -398,11 +398,16 @@ impl FnLower<'_, '_> {
                     return Entries::Unlisted;
                 }
                 let names: Vec<String> = a.fields.iter().map(|f| f.name.clone()).collect();
+                // In the order the program's literals add the keys in (key_order.rs).
+                let added: Vec<usize> = match self.cx.key_order(d) {
+                    Some(o) => o.iter().map(|&i| i as usize).collect(),
+                    None => (0..names.len()).collect(),
+                };
                 let order = velt_sema::property_order::js_key_order(
-                    &names.iter().map(|n| n.as_str()).collect::<Vec<_>>(),
+                    &added.iter().map(|&i| names[i].as_str()).collect::<Vec<_>>(),
                 );
                 let mut out = vec![];
-                for i in order {
+                for i in order.into_iter().map(|k| added[k]) {
                     let name = &names[i];
                     if velt_sema::property_order::is_hidden_key(name) {
                         continue;
