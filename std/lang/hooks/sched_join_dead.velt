@@ -70,10 +70,13 @@ export function quiet(j: usize): void {
 
 /**
  * Started node `n`, holding its owner's and its task's references only, takes `cw` as its awaiter
- * (sched_node_await.velt `awaitNode`): when that is a join's record, in a task `spawned`, the
- * join may be one nothing can wake (marked: `quiet` looks at its poll's end). The owner read the
- * node unfinished before its count, and the node may have finished on its task since and let go
- * of it (task 0, sched_node_done.velt `letGo`, #4414): its finish takes the record and wakes it.
+ * (sched_node_await.velt `awaitNode`): when that is a join's record and `n` a promise of the task
+ * the join's awaiter is (`joinOf`, as a dead child is), in a task `spawned`, the join may be one
+ * nothing can wake (marked: `quiet` looks at its poll's end). The owner read the node unfinished
+ * before its count, and the node may have finished on its task since and let go of it (task 0,
+ * sched_node_done.velt `letGo`, #4414): its finish takes the record and wakes it. Another task,
+ * which the node may let go of, end and free meanwhile (#4420), is only compared, never read: the
+ * awaiter's task is the one polling the join here.
  */
 @noInline
 export function awaits(n: usize, cw: usize): void {
@@ -81,7 +84,7 @@ export function awaits(n: usize, cw: usize): void {
     return;
   }
   const task = m.ld(n + nd.N_TASK);
-  if (task !== 0 && spawned(task)) {
+  if (task !== 0 && lost.joinOf(cw, task) && spawned(task)) {
     hide(cw, n);
     m.st(m.ld(cw + all.C_JOIN) + all.J_MAYBE, MAYBE);
   }
