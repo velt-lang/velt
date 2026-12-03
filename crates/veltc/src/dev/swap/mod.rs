@@ -314,6 +314,8 @@ fn reload_with(
         Some(changed) => session.reload_changed(&program, &changed, &mut steps),
         None => session.reload_timed(&program, &mut steps),
     };
+    // The hook library's calls out reach the swapped-in version (`calls_out.rs`).
+    crate::dev::calls_out::reloaded(session, &outcome);
     // The version taken in is what the next splice changes.
     if let (Ok(Reload::Swapped { .. }), true) = (&outcome, carried.kept_lowering.is_some()) {
         carried.dev_program = sess.debug_kept.take().map(|kept| (program, kept));

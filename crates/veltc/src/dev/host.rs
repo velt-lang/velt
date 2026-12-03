@@ -131,8 +131,8 @@ fn compile_and_load(
     super::native::load_c_libraries(opts, &sess.c_libs).map_err(BuildError::Failed)?;
     let start = Instant::now();
     let mut steps = vec![];
-    let loaded = session
-        .load_timed(&program, &mut steps)
+    // The hook library's calls out reach this version (`calls_out.rs`).
+    let loaded = super::calls_out::load(session, &program, &mut steps)
         .map_err(|e| BuildError::Failed(format!("code generation failed: {e}")));
     sess.timings.push(("jit", start.elapsed()));
     sess.record_details("jit", &steps);
