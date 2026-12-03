@@ -6,11 +6,13 @@ import {
   arraySwap,
   arrayTruncate,
   arrayWithCapacity,
+  arrayZeroed,
   holdsNull,
   keyOf,
   nullAs,
   share,
 } from "velt/lang/intrinsics";
+import { cold } from "velt/lang/intrinsics/decorators";
 import { place, shiftIn } from "velt/lang/map/slots";
 import { mapNextSeq, mapSeqTail } from "velt/lang/map/order";
 import { INITIAL_SLOTS, MAX_ENTRIES, POS_MASK } from "velt/lang/map/layout";
@@ -37,14 +39,14 @@ export function mapRemoveSlot<K, V>(m: Map<K, V>, hole: usize) {
  * The old slot words are re-placed as they are: their tags hold the homes, so no key is
  * rehashed.
  */
+@cold
 export function mapResize<K, V>(m: Map<K, V>, capacity: usize) {
   if (m.dead > 0) {
     mapCompact(m);
   }
-  const slots: u64[] = arrayWithCapacity(capacity);
-  for (let s: usize = 0; s < capacity; s++) {
-    slots.push(0);
-  }
+  // Zeroed in one step (`arrayZeroed`): where generated code allocates with mimalloc directly,
+  // a large index's pages stay untouched until a word lands there; else a memset.
+  const slots: u64[] = arrayZeroed(capacity);
   let bits: u64 = 0;
   let c = capacity;
   while (c > 1) {
