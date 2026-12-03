@@ -3,7 +3,9 @@
 //! to a frozen object's field, so such a type keeps a mark on each object (`RC_FROZEN` in its
 //! count word, rt_abi.md "Counted objects"): `Intrinsic::Freeze` sets it, `Intrinsic::IsFrozen`
 //! reads it, and every field write of the type tests it first and calls std's
-//! `frozenWriteError`, an ordinary throw (`try` catches it, throws inference sees it).
+//! `frozenWriteError`, whose `TypeError` is a runtime fault outside the typed throw sets: a
+//! `catch` of the same function catches it, and it ends the program anywhere else
+//! (`body::expr::catch_any`, owner decision q105).
 //!
 //! Which types need the mark is known once every body is checked (`object_copies::check`
 //! gathers the writes and the `Object.freeze` sites), so a program that finds such types is
@@ -12,6 +14,8 @@
 //! [`Ctx::frozen_checked`] makes each write of one tested and `Object.freeze` sets the mark. The
 //! set is closed over the types sharing a value's storage (`object_copies::related`), so a
 //! write through a view type is tested too (`hir::Program::freezable`).
+//!
+//! Arrays (#3513) are keyed by their element type (`frozen_array.rs`); lowering finds their types.
 //!
 //! A type is freezable when it is an object type without type parameters (not a class, nor an
 //! interface with methods, whose objects' own writes aren't followed, nor a generic object

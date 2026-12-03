@@ -44,31 +44,28 @@ const END_CLOSE: i64 = 2;
 const END_FAIL: i64 = -1;
 
 /**
- * Reads bytes `start..end` of `src` and lays it out, keeping each of `atoms` (pairs of byte offsets
- * in `src`, custom inspect text) as plain text; null if the text does not have the printer's shape
- * (it is then printed as it is).
+ * Reads bytes `start..end` of `src` into `l`, an empty layout (new, or after `release`), and lays
+ * it out, keeping each of `atoms` (pairs of byte offsets in `src`, custom inspect text) as plain
+ * text; false if the text does not have the printer's shape (it is then printed as it is).
  */
-export function parseLayout(src: string, start: u64, end: u64, atoms: u64[]): Layout | null {
+export function parseLayout(l: Layout, src: string, start: u64, end: u64, atoms: u64[]): bool {
   // The scanner reads the bytes through one address: `src`, this function's parameter, keeps
   // them there, unchanged, while it runs.
   const data = strDataAddress(src);
   if (end <= start) {
-    return null;
+    return false;
   }
-  let l: Layout | null = new Layout(share(src), data, start, end, atoms, false);
-  if (entry(l!, -1, 0) != END_EOF) {
-    return null;
+  l.reuse(share(src), data, start, end, atoms, false);
+  if (entry(l, -1, 0) != END_EOF) {
+    return false;
   }
-  if (!l!.unplain) {
-    return l;
+  if (!l.unplain) {
+    return true;
   }
-  // Read again, measured exactly; the first reading is given back first.
-  l = null;
-  const exact = new Layout(share(src), data, start, end, atoms, true);
-  if (entry(exact, -1, 0) != END_EOF) {
-    return null;
-  }
-  return exact;
+  // Read again, measured exactly, into the same layout emptied.
+  l.release();
+  l.reuse(share(src), data, start, end, atoms, true);
+  return entry(l, -1, 0) == END_EOF;
 }
 
 /**

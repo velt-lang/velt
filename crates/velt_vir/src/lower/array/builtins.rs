@@ -6,6 +6,7 @@ use crate::lower::operand::proj;
 use crate::lower::rt::Rt;
 use crate::lower::{cint, unit, Cx, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, Function, Operand, Place, Proj, Rvalue, Ty};
+use velt_sema::hir::TyId;
 
 impl<'c, 'h> FnLower<'c, 'h> {
     /// `(arr: ptr, stride: u64, align: u64)`: double the capacity (4 when empty). One call of the
@@ -58,6 +59,39 @@ impl<'c, 'h> FnLower<'c, 'h> {
             vec![Ty::Ptr, Ty::U64, Ty::U64],
             Ty::Unit,
         )
+    }
+
+    /// `(arr: ptr, v: elem)`: `v` pushed onto the array of type `arr_ty` at `arr`, the write
+    /// at an array's length (`Work::ArrayAppend`). `rare`, so backends lay its calls out of the
+    /// hot code, and `@noInline` to the inliner: the store that may append keeps one call on
+    /// that path, which velt_opt's `append_versions` finds, then inlines itself.
+    pub(in crate::lower) fn build_array_append(cx: &'c mut Cx<'h>, arr_ty: TyId) -> Function {
+        let mut lw = FnLower::bare(cx, vec![]);
+        let elem = lw.elem_ty(arr_ty);
+        let vt = lw.cx.ty(elem);
+        let a = lw.cx.array_agg();
+        let arr_p = lw.new_local(Ty::Ptr, Some("arr".into()));
+        // A scalar element by value, an aggregate through a pointer to it (VIR params are
+        // scalars), moved from there.
+        let by_ptr = matches!(vt, Ty::Agg(_));
+        let pt = if by_ptr { Ty::Ptr } else { vt };
+        let v = lw.new_local(pt, Some("v".into()));
+        let value = match by_ptr {
+            true => proj(&Place::local(v), Proj::Deref(vt)),
+            false => Place::local(v),
+        };
+        let arr = proj(&Place::local(arr_p), Proj::Deref(Ty::Agg(a)));
+        lw.push_value(&arr, elem, Operand::Copy(value));
+        lw.terminate(vir::Terminator::Return(unit()));
+        let sym = format!(
+            "{}{}",
+            crate::ARRAY_APPEND_PREFIX,
+            lw.cx.type_symbol(arr_ty)
+        );
+        let mut f = lw.finish(sym, vec![Ty::Ptr, pt], Ty::Unit);
+        f.rare = true;
+        f.inline = vir::Inline::Never;
+        f
     }
 
     /// `()`: `panic(ARRAY_LEN_MESSAGE)`, for an array past `MAX_ARRAY_LEN` (elements, or bytes

@@ -1,0 +1,2 @@
+literal_setter_only_required.velt:11:16: error: missing field `v` of `S` in object literal
+  = note: `v` has only a setter here, so reading it gives `undefined`, which the field's type does not hold: add a getter, or declare the field optional (`v?:`)

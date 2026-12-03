@@ -1,0 +1,58 @@
+// check: no leaks
+// A class an `RwLock`'s value holds (lock-set: read mode counts it its own way) whose hook keeps
+// `this` through a field (`this.owner.items.push(this)`): `using`s in a `write` keep each object
+// in the lock's holder, a `read` sees them, a `write` lets them go and their last drop frees them
+// without the hook. An object a `read` callback makes and drops plainly (velt's drop-time hook)
+// is kept by its hook in a holder the callback made, and freed when the holder lets it go (velt_vir
+// glue/dispose_keeps.rs `kept_or_free_released`, `kept_obj_drop_body`, #4085 item 3).
+class Holder {
+  items: Item[] = [];
+}
+class Item {
+  id: number;
+  owner: Holder;
+  constructor(id: number, owner: Holder) {
+    this.id = id;
+    this.owner = owner;
+  }
+  [Symbol.dispose]() {
+    console.log(`Item dispose ${this.id}`);
+    const o = this.owner;
+    o.items.push(this);
+  }
+}
+class Box {
+  h: Holder = new Holder();
+}
+
+function made(id: number, h: Holder): void {
+  const it = new Item(id, h);
+  console.log(`made ${it.id}`);
+}
+
+async function main() {
+  const lk = shared(new RwLock<Box>(new Box()));
+  lk.write((b) => {
+    for (let i = 0; i < 3; i++) {
+      using it = new Item(i, b.h);
+    }
+    console.log(`items ${b.h.items.length}`);
+  });
+  lk.read((b) => {
+    let s = 0;
+    for (const i of b.h.items) {
+      s += i.id;
+    }
+    console.log(`sum ${s}`);
+    const mine = new Holder();
+    made(10, mine);
+    made(11, mine);
+    console.log(`mine ${mine.items.length} ${mine.items[1].id}`);
+    mine.items = [];
+  });
+  lk.write((b) => {
+    b.h.items = [];
+  });
+  console.log("end");
+}
+main();

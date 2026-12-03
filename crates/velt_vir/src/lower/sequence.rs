@@ -602,7 +602,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Is `h` a function of the standard library?
-    fn std_fn(&self, h: hir::DefId) -> bool {
+    pub(super) fn std_fn(&self, h: hir::DefId) -> bool {
         match (self.cx.hir.def(h), self.cx.locs.as_ref()) {
             (hir::Def::Fn(f), Some(m)) => m.is_std(f.span),
             _ => false,

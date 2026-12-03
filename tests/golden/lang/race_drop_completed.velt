@@ -1,0 +1,102 @@
+// check: no leaks
+// requires: unix
+// A `Promise.race` or `Promise.any` whose winner settled before its first poll completes at that
+// poll and waits for Node's reaction step. Dropped there (a sibling in an outer join panics), it
+// drops the result in its slot: the winner's value, or `Promise.any`'s last rejection when every
+// input rejected (#4229). Over a held array and over a literal; awaited to the end, the winner is
+// the awaiter's and is dropped once. (The drops are the cleanup pads', which exist where panics
+// unwind as Itanium exceptions: Linux and macOS.)
+import { catchPanic, PanicError } from "velt/task";
+
+class Failed extends Error {
+  held: Held;
+  constructor(held: Held) {
+    super("no " + held.name);
+    this.held = held;
+  }
+}
+
+class Held {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+  [Symbol.dispose]() {
+    console.log("  freed " + this.name);
+  }
+}
+
+async function ok(v: string): Promise<Held> {
+  return new Held(v);
+}
+
+async function maybe(v: string, fail: boolean): Promise<Held> throws Failed {
+  if (fail) {
+    throw new Failed(new Held(v));
+  }
+  return new Held(v);
+}
+
+async function heldRace(tag: string): Promise<number> {
+  const ps: Promise<Held>[] = [ok(tag + ".a"), ok(tag + ".b")];
+  const r = await Promise.race(ps);
+  return r.name.length;
+}
+
+async function literalRace(tag: string): Promise<number> {
+  const r = await Promise.race([ok(tag + ".a"), ok(tag + ".b")]);
+  return r.name.length;
+}
+
+async function heldAny(tag: string, allFail: boolean): Promise<number> {
+  const ps: Promise<Held, Failed>[] = [maybe(tag + ".a", true), maybe(tag + ".b", allFail)];
+  try {
+    const r = await Promise.any(ps);
+    return r.name.length;
+  } catch (e) {
+    console.log("  any rejected");
+    return -1;
+  }
+}
+
+async function bad(n: number): Promise<number> {
+  for (let i = 0; i < n; i++) {
+    await yieldNow();
+  }
+  panic("sibling panicked");
+}
+
+async function attempt(what: string, run: () => Promise<number>): Promise<void> {
+  console.log(what);
+  try {
+    console.log("  result", await catchPanic(run));
+  } catch (e) {
+    console.log("  caught", e instanceof PanicError);
+  }
+  for (let i = 0; i < 12; i++) {
+    await yieldNow();
+  }
+}
+
+async function main(): Promise<void> {
+  await attempt("held race, dropped in its step", async () => {
+    const rs = await Promise.all([heldRace("h"), bad(0)]);
+    return rs[0] + rs[1];
+  });
+  await attempt("literal race, dropped in its step", async () => {
+    const rs = await Promise.all([literalRace("l"), bad(0)]);
+    return rs[0] + rs[1];
+  });
+  await attempt("any, second wins, dropped in its step", async () => {
+    const rs = await Promise.all([heldAny("y", false), bad(0)]);
+    return rs[0] + rs[1];
+  });
+  await attempt("any, all reject, dropped in its step", async () => {
+    const rs = await Promise.all([heldAny("z", true), bad(0)]);
+    return rs[0] + rs[1];
+  });
+  await attempt("held race, awaited", () => heldRace("g"));
+  await attempt("any, awaited", () => heldAny("w", false));
+}
+
+main();

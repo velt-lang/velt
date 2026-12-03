@@ -100,3 +100,26 @@ describe("a finished promise's task reference", () => {
     free(n, k);
   });
 });
+
+describe("a claimed rejection's task reference (`claimedOn`, #4112)", () => {
+  it("goes back when its hub's reference is its only one", () => {
+    const k = task(5);
+    const n = node(k, 1, nd.REJECTING);
+    m.st32(n + nd.N_HEAD + 16, 1);
+    dn.claimedOn(k, n);
+    expect(m.ld(n + nd.N_TASK)).toBe(0);
+    expect(m.ld(k + t.T_REFS)).toBe(4);
+    free(n, k);
+  });
+
+  it("stays while a waker of it is out", () => {
+    const k = task(5);
+    // Its hub's and a waker's, as for a timer it raced and lost.
+    const n = node(k, 2, nd.REJECTING);
+    m.st32(n + nd.N_HEAD + 16, 1);
+    dn.claimedOn(k, n);
+    expect(m.ld(n + nd.N_TASK)).toBe(k);
+    expect(m.ld(k + t.T_REFS)).toBe(5);
+    free(n, k);
+  });
+});

@@ -1,0 +1,302 @@
+// check: no leaks
+// A closure a `read` callback's code keeps in the caller's containers, over an element of the
+// caller's array a `forEach` or `map` callback or a `for…of` loop takes, or `ss[0]` (an object of
+// a counted class outside the lock set, also nullable, an interface value holding one or a
+// lock-set object, a record holding one), and over the caller's nested records and tuples: what
+// is outside the lock set is shared as any object, what the lock set holds gets the caller's
+// reference (velt_vir glue/transfer_env.rs, callers_own.rs, keep_pretest.rs, takes_out.rs
+// `never_lock_set`, #3126).
+interface Src {
+  get(): number[];
+}
+
+class Arr implements Src {
+  a: number[];
+  constructor(a: number[]) {
+    this.a = a;
+  }
+  get(): number[] {
+    return this.a;
+  }
+}
+
+class Held implements Src {
+  h: number[] = [7];
+  get(): number[] {
+    return this.h;
+  }
+}
+
+class Gen<T> {
+  a: number[];
+  t: T;
+  constructor(a: number[], t: T) {
+    this.a = a;
+    this.t = t;
+  }
+  get(): number[] {
+    return this.a;
+  }
+}
+
+class ArrSub extends Arr {
+  constructor(a: number[]) {
+    super(a);
+  }
+}
+
+type L = RwLock<{ items: number[]; held: Held }>;
+
+function eachOptional(lock: L, ss: (Arr | null)[], fs: (() => number)[]): number {
+  let n = 0;
+  lock.read((x) => {
+    ss.forEach((s) => {
+      fs.push(() => (s !== null ? s.get()[0] : 0) + 5);
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function eachUndefined(lock: L, ss: (Arr | undefined)[], fs: (() => number)[]): number {
+  let n = 0;
+  lock.read((x) => {
+    ss.forEach((s) => {
+      const take = () => (s !== undefined ? s.get()[0] : 0);
+      fs.push(() => take() + 6);
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function forOf(lock: L, ss: Src[], fs: (() => number)[]): number {
+  let n = 0;
+  lock.read((x) => {
+    for (const s of ss) {
+      fs.push(() => s.get()[0] + 2);
+    }
+    n += x.items.length;
+  });
+  return n;
+}
+
+function first(lock: L, ss: Src[], fs: (() => number)[]): number {
+  let n = 0;
+  lock.read((x) => {
+    const s = ss[0];
+    fs.push(() => s.get()[0] + 1);
+    n += x.items.length;
+  });
+  return n;
+}
+
+function eachArr(lock: L, ss: Arr[], fs: (() => number)[]): number {
+  let n = 0;
+  lock.read((x) => {
+    ss.forEach((s) => {
+      fs.push(() => s.get()[0] + 1);
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function eachSrc(lock: L, ss: Src[], fs: (() => number)[]): number {
+  let n = 0;
+  lock.read((x) => {
+    ss.forEach((s) => {
+      const take = () => s.get()[0];
+      fs.push(() => take() + 1);
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function eachRecord(lock: L, rs: { s: Src }[], fs: (() => number)[]): number {
+  let n = 0;
+  lock.read((x) => {
+    rs.forEach((r) => {
+      fs.push(() => r.s.get()[0] + 2);
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function eachGen(lock: L, gs: Gen<number>[], fs: (() => number)[]): number {
+  let n = 0;
+  lock.read((x) => {
+    gs.forEach((g) => {
+      fs.push(() => g.get()[0] + 3);
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function mapSrc(lock: L, ss: Src[], fs: (() => number)[]): number {
+  let n = 0;
+  lock.read((x) => {
+    const m = ss.map((s) => {
+      fs.push(() => s.get()[0] + 4);
+      return 1;
+    });
+    n += x.items.length + m.length;
+  });
+  return n;
+}
+
+function nestedGen(lock: L, r: { o: { g: Gen<number> } }, fs: (() => number)[]): number {
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const take = () => r.o.g.get()[0] + k;
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function nestedOptional(lock: L, r: { o?: { a?: Arr } }, fs: (() => number)[]): number {
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const take = () => {
+        const o = r.o;
+        if (o === undefined) {
+          return k;
+        }
+        return (o.a !== undefined ? o.a.get()[0] : 0) + k;
+      };
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function tupleOfRecord(lock: L, t: [{ a: Arr }, number], fs: (() => number)[]): number {
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const take = () => t[0].a.get()[0] + t[1] + k;
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function recordOfTuple(lock: L, r: { t: [Arr, Gen<string>] }, fs: (() => number)[]): number {
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const take = () => r.t[0].get()[0] + r.t[1].get()[0] + k;
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function recordOfSrc(lock: L, r: { s: Src }, fs: (() => number)[]): number {
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const take = () => r.s.get()[0] + k;
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function recordMixed(
+  lock: L,
+  r: { a: Arr; s?: Src; h: Held | null },
+  fs: (() => number)[],
+): number {
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const take = () => {
+        const s = r.s !== undefined ? r.s.get()[0] : 0;
+        const h = r.h !== null ? r.h.get()[0] : 0;
+        return r.a.get()[0] + s + h + k;
+      };
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function genOfHeld(lock: L, r: { g: Gen<Held> }, fs: (() => number)[]): number {
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const take = () => r.g.get()[0] + r.g.t.get()[0] + k;
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function sum(fs: (() => number)[]): number {
+  let t = 0;
+  for (const f of fs) {
+    t += f();
+  }
+  return t;
+}
+
+function main() {
+  const held = new Held();
+  const lock: L = new RwLock<{ items: number[]; held: Held }>({ items: [1], held: held });
+  const fs: (() => number)[] = [];
+  let n = 0;
+  for (let i = 0; i < 2; i++) {
+    n += eachArr(lock, [new Arr([2])], fs);
+    n += eachSrc(lock, [new Arr([3]), held, new Held(), new Arr([4])], fs);
+    n += eachRecord(lock, [{ s: new Arr([5]) }, { s: held }, { s: new Held() }], fs);
+    n += eachGen(lock, [new Gen<number>([6], 1)], fs);
+    n += mapSrc(lock, [new Arr([7]), held], fs);
+    n += eachOptional(lock, [new Arr([2]), null, new ArrSub([3])], fs);
+    n += eachUndefined(lock, [new Arr([4]), undefined, new ArrSub([5])], fs);
+    n += forOf(lock, [new Arr([6]), held, new Held()], fs);
+    n += first(lock, [new Arr([7])], fs) + first(lock, [held], fs) + first(lock, [new Held()], fs);
+  }
+  console.log(`elements ${n} ${fs.length} ${sum(fs)}`);
+  fs.length = 0;
+  n = 0;
+  for (let i = 0; i < 2; i++) {
+    n += nestedGen(lock, { o: { g: new Gen<number>([2], 1) } }, fs);
+    n += nestedOptional(lock, { o: { a: new Arr([3]) } }, fs);
+    n += nestedOptional(lock, { o: {} }, fs) + nestedOptional(lock, {}, fs);
+    n += tupleOfRecord(lock, [{ a: new Arr([4]) }, 10], fs);
+    n += recordOfTuple(lock, { t: [new Arr([5]), new Gen<string>([6], "x")] }, fs);
+    n += recordOfSrc(lock, { s: new Arr([7]) }, fs) + recordOfSrc(lock, { s: held }, fs);
+    n += recordOfSrc(lock, { s: new Held() }, fs);
+    n += recordMixed(lock, { a: new Arr([8]), s: new Arr([1]), h: held }, fs);
+    n += recordMixed(lock, { a: new Arr([8]), h: new Held() }, fs);
+    n += recordMixed(lock, { a: new Arr([8]), s: held, h: null }, fs);
+    n += genOfHeld(lock, { g: new Gen<Held>([9], held) }, fs);
+    n += genOfHeld(lock, { g: new Gen<Held>([9], new Held()) }, fs);
+  }
+  console.log(`nested ${n} ${fs.length} ${sum(fs)}`);
+  fs.length = 0;
+  console.log("end");
+}
+
+main();

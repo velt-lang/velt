@@ -90,7 +90,7 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         };
         let h = self.coerce(h, any);
-        self.dynamic_unary(ast::UnaryOp::Plus, h, span)
+        self.dynamic_number(h, span)
     }
 
     /// `Boolean(x)`: whether `x` is truthy (`Boolean()` is `false`).

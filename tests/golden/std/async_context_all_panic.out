@@ -1,0 +1,4 @@
+round 0: panic caught, store outer
+round 1: panic caught, store outer
+round 2: panic caught, store outer
+outside, store -

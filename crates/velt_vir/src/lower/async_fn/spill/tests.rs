@@ -35,6 +35,7 @@ fn func(locals: usize, blocks: Vec<BasicBlock>) -> Function {
         target: crate::simd::ExtSet::NONE,
         baseline: false,
         inline: crate::vir::Inline::Default,
+        inline_calls: vec![],
         stops_unwind: false,
     }
 }
@@ -520,4 +521,124 @@ fn the_lowest_free_offset_is_the_one_searching_again_after_each_bump_finds() {
             "base {base} align {align} size {size} busy {busy:?}"
         );
     }
+}
+
+/// A local the dispatch block assigns at every poll (a cached lookup, as sync.rs `rw_reader`'s)
+/// and that later code reads and writes again before a second suspension: on the semantic CFG it
+/// is not written yet at the first suspension, so a field of its own could share bytes with a
+/// local held there (an awaited child's state), which the dispatch block's write at the resume
+/// would overwrite. It needs no field: every poll sets it before any use.
+#[test]
+fn a_local_the_dispatch_block_sets_gets_no_field() {
+    // Locals: 0 state, 1 cx, 2 set at every poll, 3 held across the first suspension, 4 scratch.
+    let blocks = vec![
+        block(
+            vec![Stmt::Assign(local(2), Rvalue::Use(int(0, Ty::I64)))],
+            Terminator::Switch {
+                value: Operand::Copy(tag()),
+                cases: vec![(0, BlockId(1)), (1, BlockId(3)), (2, BlockId(5))],
+                default: BlockId(7),
+            },
+        ),
+        block(
+            vec![Stmt::Assign(local(3), Rvalue::Use(int(7, Ty::I64)))],
+            Terminator::Goto(BlockId(2)),
+        ),
+        block(
+            vec![Stmt::Assign(tag(), Rvalue::Use(int(1, Ty::U32)))],
+            Terminator::Return(int(0, Ty::U32)),
+        ),
+        // After the first resume: the held local is used, and the cached one read and set.
+        block(
+            vec![
+                Stmt::Assign(local(4), Rvalue::Use(copy(3))),
+                Stmt::Assign(local(2), Rvalue::Use(copy(2))),
+            ],
+            Terminator::Goto(BlockId(4)),
+        ),
+        block(
+            vec![Stmt::Assign(tag(), Rvalue::Use(int(2, Ty::U32)))],
+            Terminator::Return(int(0, Ty::U32)),
+        ),
+        block(
+            vec![],
+            Terminator::Call {
+                callee: Callee::Func(FuncId(0)),
+                args: vec![copy(2)],
+                dest: None,
+                next: BlockId(6),
+                unwind: None,
+            },
+        ),
+        block(
+            vec![Stmt::Assign(tag(), Rvalue::Use(int(DONE, Ty::U32)))],
+            Terminator::Return(int(0, Ty::U32)),
+        ),
+        block(vec![], Terminator::Unreachable),
+    ];
+    let f = func(5, blocks);
+    let (spilled, _) = super::analyse(&f, &[]);
+    assert!(spilled.get(3), "the held local is spilled");
+    assert!(!spilled.get(2), "the local set at every poll is not");
+}
+
+/// A pointer to a dispatch-block local held across a suspension keeps the local spilled, and it
+/// then shares bytes with no other spilled local (here one written after the first resume and
+/// held across the second, which would otherwise reuse its bytes).
+#[test]
+fn a_pointer_kept_to_a_fresh_local_keeps_its_bytes_apart() {
+    let deref3 = Place {
+        local: Local(3),
+        proj: vec![Proj::Deref(Ty::I64)],
+    };
+    let blocks = vec![
+        block(
+            vec![Stmt::Assign(local(2), Rvalue::Use(int(0, Ty::I64)))],
+            Terminator::Switch {
+                value: Operand::Copy(tag()),
+                cases: vec![(0, BlockId(1)), (1, BlockId(2)), (2, BlockId(3))],
+                default: BlockId(4),
+            },
+        ),
+        // The start: a pointer to the fresh local, then the first suspension.
+        block(
+            vec![
+                Stmt::Assign(local(3), Rvalue::AddrOf(local(2))),
+                Stmt::Assign(tag(), Rvalue::Use(int(1, Ty::U32))),
+            ],
+            Terminator::Return(int(0, Ty::U32)),
+        ),
+        // The first resume reads through it, then holds local 4 across the second suspension.
+        block(
+            vec![
+                Stmt::Assign(local(5), Rvalue::Use(Operand::Copy(deref3.clone()))),
+                Stmt::Assign(local(4), Rvalue::Use(int(9, Ty::I64))),
+                Stmt::Assign(tag(), Rvalue::Use(int(2, Ty::U32))),
+            ],
+            Terminator::Return(int(0, Ty::U32)),
+        ),
+        // The second resume uses local 4.
+        block(
+            vec![
+                Stmt::Assign(local(6), Rvalue::Use(copy(4))),
+                Stmt::Assign(tag(), Rvalue::Use(int(DONE, Ty::U32))),
+            ],
+            Terminator::Return(int(0, Ty::U32)),
+        ),
+        block(vec![], Terminator::Unreachable),
+    ];
+    let f = func(7, blocks);
+    let (spilled, interf) = super::analyse(&f, &[]);
+    assert!(spilled.get(3), "the pointer is spilled");
+    assert!(
+        spilled.get(2),
+        "its pointee, set at every poll, is spilled too"
+    );
+    assert!(spilled.get(4), "the later held local is spilled");
+    assert!(
+        interf.conflict(2, 4),
+        "the fresh local shares bytes with no other"
+    );
+    assert!(interf.conflict(4, 2));
+    assert!(interf.conflict(2, 3));
 }

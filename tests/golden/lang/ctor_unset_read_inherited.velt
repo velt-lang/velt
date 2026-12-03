@@ -1,0 +1,13 @@
+// A constructor's read of a field the method it calls reads through a method its class
+// inherits (#4082): the stop gives the member's name, as Node does.
+console.log("start");
+class Base { v: number; constructor(v: number) { this.v = v; } len(): number { return this.v; } }
+class Box extends Base { constructor(v: number) { super(v); } }
+class Sub extends Base { constructor() { super(2); } override len(): number { return 7; } }
+class C {
+  box: Box;
+  constructor() { this.show(); this.box = new Box(1); }
+  show(): void { console.log(this.box.len()); }
+}
+new Sub();
+new C();

@@ -1,0 +1,78 @@
+// velt/lang/hooks (internal): a shared promise of the executor in Velt that rejects on its own
+// task while no holder waits (sched_share_settle.velt `settled`) is watched there as an unshared
+// one its owner holds is (sched_node_report.velt `watch`): Node reports a rejection nobody handled
+// once the microtasks are drained, whoever still holds the promise, and a handler attached later
+// (an `await` after a sleep) does not undo that. Until then a holder's claim handles it
+// (sched_share.velt `pollHolder` sets `CLAIMED`). Before this the report came only at the last
+// holder's drop, after a sleep's turn or never, for a task that waits for good: a rejecting node
+// keeps its task for that report (sched_node_done.velt `letGo`), so the task is never found parked
+// (#4126).
+//
+// The watch holds a role of the hub, so the hub is there at the checkpoint (`checked`), which
+// gives the role back.
+
+import { noInline } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as nd from "./sched_node";
+import * as rp from "./sched_node_report";
+import * as sh from "./sched_share";
+import * as sd from "./sched_share_drop";
+import * as t from "./sched_task";
+
+/**
+ * A hub's flag (`H_FLAGS`): a proxy of a holder handed to another task took a share of the result (sched_share_hand.velt
+ * `proxyPoll`): a rejection nobody here claimed is the proxies' to report (sched_node_handed.velt),
+ * not the last role's drop's.
+ */
+export const PROXIED: u32 = 64;
+
+/** A node's flag: on its task's list of rejections as a shared one (`watch`). */
+export const HUB_WATCHED: u32 = 16777216;
+
+/**
+ * Hub `h` of node `n` settled on task `task` with no holder waiting: a rejection in it (no panic,
+ * not handled or claimed, no handed holder waiting) goes on the task's list, holding a reference to the node and a role of
+ * the hub. Once only until its checkpoint (`HUB_WATCHED`, which `checked` clears): a second watch
+ * would link the node twice and take a second role.
+ */
+@noInline
+export function watch(h: usize, n: usize, task: usize): void {
+  const fl = m.load32(n + nd.N_FLAGS);
+  const not = nd.PANICKED | rp.HANDLED | rp.WATCHED | HUB_WATCHED;
+  if ((fl & (nd.REJECTING | not)) !== nd.REJECTING) {
+    return;
+  }
+  if ((m.load32(h + sh.H_FLAGS) & (sh.DONE | sh.CLAIMED | PROXIED)) !== sh.DONE) {
+    return;
+  }
+  if (m.ld(h + sh.H_PROXIES) !== 0) {
+    // A holder handed to another task still waits there: its proxy's share is decided at the
+    // turn's end (sched_node_handed.velt), as that task may claim it later in the turn.
+    return;
+  }
+  // The hub's copy of the result: the tag byte of the `Result`, 0 for a value.
+  if ((m.ld32(m.ld(h + sh.H_RESULT)) & 0xff) === 0) {
+    return;
+  }
+  m.inc(h + sh.H_ROLES);
+  m.or32(n + nd.N_FLAGS, HUB_WATCHED);
+  m.inc(n + nd.N_REFS);
+  m.st(n + nd.N_UNHANDLED_NEXT, m.ld(task + t.T_UNHANDLED));
+  m.st(task + t.T_UNHANDLED, n);
+}
+
+/**
+ * Watched node `n` at its task's checkpoint (sched_node_report.velt `report`): unless a holder
+ * claimed it, its rejection is reported now, from the node's slot, which still holds the bytes the
+ * hub copied (the report ends the process). Else the watch's role of the hub goes. The caller
+ * gives back the reference to the node.
+ */
+@noInline
+export function checked(n: usize): void {
+  m.and32(n + nd.N_FLAGS, ~HUB_WATCHED);
+  const h = m.ld(n + sh.N_HUB);
+  if ((m.load32(h + sh.H_FLAGS) & sh.CLAIMED) === 0) {
+    rp.reportShared(n);
+  }
+  sd.release(h, 0);
+}

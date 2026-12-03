@@ -61,6 +61,12 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/prebuilt_probe",
     "std/lang/hooks/number_digits",
     "std/lang/hooks/number_parse",
+    // `Number(s)` of a string held as `any` (#2196), demanded by the glue of an `any`
+    // (`Construct::DynamicNumber`).
+    "std/lang/hooks/string_number",
+    // Deep equality's cycle guard (#2196): `==` on what may be an aggregate
+    // (`Construct::DeepEq`), and `deepEqual` / `toEqual` through std's generated code by role.
+    "std/lang/hooks/deep_eq",
     // A `number` stored into an integer array's element (#3182), demanded where sema finds one.
     "std/lang/hooks/int_store",
     "std/lang/hooks/number_shortest",
@@ -73,6 +79,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/fn_props",
     // The inline `Mutex` lock (#2196), demanded by a `Mutex`'s `with` (`Construct::Mutex`).
     "std/lang/hooks/mutex",
+    // Its waiting, which mutex.velt calls by role, and its checked lock.
+    "std/lang/hooks/mutex_slow",
     // The errors of a write to a frozen object (#2623), demanded by sema's test of the mark.
     "std/lang/hooks/frozen",
     // The transfer map (#3584), demanded by a construct that can start a transfer
@@ -81,6 +89,10 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The count of held `Mutex`es (#3467), demanded by a `with` in a `velt dev` build
     // (`Construct::MutexHeld`); the executor's module lock imports it too.
     "std/lang/hooks/mutex_held",
+    // `process.argv` and the arguments' readers under it (#2196), demanded where it is read.
+    "std/lang/hooks/process_argv",
+    // The environment's variables (`#env-sys`, #2196), demanded where `processEnv` is live.
+    "std/lang/hooks/process_env",
     // The string searches, which the prelude's methods call by role (`hookCall`, #2198).
     "std/lang/string/search",
     // The other string methods in Velt, called by role too (#2198).

@@ -98,8 +98,7 @@ pub struct LoadOptions<'a> {
     /// the root's own relative imports. A module loaded for an extra root whose module path is
     /// taken or reserved gets a fallback path no import can name ([`Loader::fallback_name`]):
     /// those paths differ from the ones `velt build` and `velt test` give the module, so a clash
-    /// here is not one there. An extra root that cannot be read is reported in the diagnostics,
-    /// located in that file.
+    /// here is not one there. An unreadable extra root is a diagnostic located in that file.
     pub extra_roots: &'a [PathBuf],
     /// The build cache std's parsed modules are kept in across builds ([`std_ast`]; `None`:
     /// every std file is parsed).
@@ -123,6 +122,7 @@ pub struct LoadOptions<'a> {
     pub target: Option<String>,
     /// `--host`'s host package's condition (`vpm::host`), added to the target's for `#name`s.
     pub host_condition: Option<String>,
+    pub debug_runtime: bool, // A debug runtime is linked: std's `debug-runtime` condition holds.
     /// Check that the variants of each `#name` import the program resolves export the same API
     /// ([`variants`]): `velt check`, `velt test` and the language server ask for it.
     pub check_variants: bool,
@@ -207,7 +207,7 @@ pub fn load_program(
     };
     let dir = root.parent().unwrap_or(Path::new("")).to_path_buf();
     let origin = Origin::Root(dir);
-    let key = file_key(root);
+    let key = loader.keys.of(root);
     let std_origin = match (&opts.std_root, &loader.std_key) {
         (Some(std), Some(std_key)) if opts.std_root_as_std && key.starts_with(std_key) => {
             Some(Origin::Std(std.clone()))
@@ -268,8 +268,9 @@ struct Loader<'a, 'o> {
     std_key: Option<PathBuf>,
     /// Loading extra roots: a taken or reserved module path gets a fallback instead of an error.
     extra_phase: bool,
-    /// Directory listings, to match file names in case ([`case`]).
+    /// Directory listings and probes ([`case`]), and the [`file_key`]s found so far.
     dir_names: case::DirNames,
+    keys: paths::FileKeys,
     /// The globals loaded on demand ([`globals`]) not loaded yet.
     globals: Vec<globals::Global>,
     said: globals::Said,
@@ -325,7 +326,7 @@ impl Loader<'_, '_> {
         if self.overlay.is_empty() {
             return vpm::probe::read_to_string(path);
         }
-        match self.overlay.get(&file_key(path)) {
+        match self.overlay.get(&self.keys.of(path)) {
             Some(src) => Ok(src.clone()),
             None => vpm::probe::read_to_string(path),
         }
@@ -337,7 +338,7 @@ impl Loader<'_, '_> {
             Ok(src) => {
                 let origin = Origin::Std(std.to_path_buf());
                 let canonical = origin.canonical(file);
-                Some(self.add(file, file_key(file), src, canonical, origin))
+                Some(self.add(file, self.keys.of(file), src, canonical, origin))
             }
             Err(e) => {
                 self.diags.push(Diagnostic::error(
@@ -418,6 +419,9 @@ impl Loader<'_, '_> {
             parsed.module
         };
         import_meta::fill(&mut ast, path, canonical == "main");
+        if is_std {
+            import_meta::no_suppressed_error(&mut ast);
+        }
         let index = self.modules.len();
         self.by_file.insert(key, index);
         let is_dependency = matches!(origin, Origin::Package { .. });
@@ -469,7 +473,7 @@ impl Loader<'_, '_> {
 
     /// Load `file` as an extra root with `origin` (the root's), unless it is already loaded.
     fn add_extra_root(&mut self, file: &Path, origin: &Origin, queue: &mut VecDeque<usize>) {
-        let key = file_key(file);
+        let key = self.keys.of(file);
         if self.by_file.contains_key(&key) {
             return;
         }
@@ -703,7 +707,7 @@ impl Loader<'_, '_> {
             relative: aliased || spec.starts_with('.'),
         };
         let file = self.pick_file(spec, span, &target, &shown)?;
-        let key = file_key(&file);
+        let key = self.keys.of(&file);
         let harness = self.harness == Some(index);
         let target = self.std_test_origin(target, &file, &key, harness);
         if written {

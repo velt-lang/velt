@@ -1,0 +1,21 @@
+// A type parameter only the function's result names, with no expected type or type argument to
+// fix it, is inferred as TypeScript infers it (#4013): its default, else its constraint, else
+// `unknown`. An expected type still decides it. The Node twin is generic_result_only.mjs.
+function u<T>(): T[] {
+  return [];
+}
+function h<T extends string>(): T[] {
+  return [];
+}
+function d<T = number>(): T[] {
+  return [];
+}
+console.log(u().length, h().length, d().length);
+const xs: number[] = u();
+xs.push(1);
+console.log(xs.length);
+function make<T>(): Map<string, T> {
+  return new Map();
+}
+const m = make();
+console.log(m.size);

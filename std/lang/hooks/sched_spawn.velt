@@ -12,6 +12,7 @@ import * as mk from "./sched_make";
 import * as m from "./sched_mem";
 import * as nc from "./sched_node_catch";
 import * as t from "./sched_task";
+import * as tw from "./sched_turn_work";
 import * as wk from "./sched_wake";
 import * as workers from "./sched_workers";
 
@@ -24,7 +25,8 @@ function exec(): usize {
 /**
  * `spawn(f(...))`: a task from the initial state at `state` (`size` bytes aligned to `align`, which
  * the task's copy of it is too; moved in), scheduled now; its join handle, a heap future whose slot gets `rsize` bytes. A
- * result the handle never claims is dropped with `rdrop` (0: nothing to drop).
+ * result the handle never claims is dropped with `rdrop` (0: nothing to drop). `rejects`: the
+ * result is a `Result` (sched_task.velt `J_REJECTS`).
  */
 export function schedSpawn(
   poll: usize,
@@ -35,13 +37,14 @@ export function schedSpawn(
   rsize: u64,
   rdrop: usize,
   transfer: usize,
+  rejects: bool,
 ): usize {
   // This thread's worker block (0 off the workers), read once (the queueing).
   const w = t.here();
   if (w === 0) {
-    return spawnFirst(poll, drop, state, size, align, rsize, rdrop, transfer);
+    return spawnFirst(poll, drop, state, size, align, rsize, rdrop, transfer, rejects);
   }
-  return spawnOn(w, w, poll, drop, state, size, align, rsize, rdrop, transfer);
+  return spawnOn(w, w, poll, drop, state, size, align, rsize, rdrop, transfer, rejects);
 }
 
 /**
@@ -59,12 +62,13 @@ function spawnFirst(
   rsize: u64,
   rdrop: usize,
   transfer: usize,
+  rejects: bool,
 ): usize {
   if (!pt.isProgramThread()) {
-    return fg.spawn(poll, drop, state, size, align, rsize, rdrop, transfer);
+    return fg.spawn(poll, drop, state, size, align, rsize, rdrop, transfer, rejects);
   }
   const e = exec();
-  return spawnOn(e, t.here(), poll, drop, state, size, align, rsize, rdrop, transfer);
+  return spawnOn(e, t.here(), poll, drop, state, size, align, rsize, rdrop, transfer, rejects);
 }
 
 /** `schedSpawn`'s task, from worker block `e` (`w`: this thread's). */
@@ -80,15 +84,18 @@ function spawnOn(
   rsize: u64,
   rdrop: usize,
   transfer: usize,
+  rejects: bool,
 ): usize {
   // The executor's reference and the handle's.
   const k = mk.task(e, poll, drop, rsize, rdrop, size, 2, align);
   m.st(k + t.T_TRANSFER, transfer);
   m.copy(m.ld(k + t.T_ROOT), state, size as usize);
-  m.st(k + t.T_JOIN_STATE, t.J_HANDLE as usize);
+  m.st(k + t.T_JOIN_STATE, (rejects ? t.J_HANDLE | t.J_REJECTS : t.J_HANDLE) as usize);
   nc.spawned(e, k);
   mk.home(e, k);
   mk.liveUp(m.ld(e + t.E_MAIN), e);
+  // Work of the spawning poll's turn (sched_turn_work.velt).
+  tw.spawned(w, k);
   wk.scheduleNew(w, k);
   return k + t.T_JOIN;
 }
@@ -96,15 +103,16 @@ function spawnOn(
 /**
  * `spawn(p)` of heap future `f` (a stored promise, a join handle, a leaf): a task polling it,
  * scheduled now; its join handle, whose slot gets `rsize` bytes (dropped with `rdrop` when
- * nobody claims them). The task's state is `f` and `rsize`, then the root's result.
+ * nobody claims them). The task's state is `f` and `rsize`, then the root's result. `rejects`:
+ * the result is a `Result` (sched_task.velt `J_REJECTS`).
  */
-export function schedSpawnFut(f: usize, rsize: u64, rdrop: usize): usize {
+export function schedSpawnFut(f: usize, rsize: u64, rdrop: usize, rejects: bool): usize {
   // This thread's worker block (0 off the workers), read once (`exec`, and the queueing).
   let w = t.here();
   let e = w;
   if (w === 0) {
     if (!pt.isProgramThread()) {
-      return fg.spawnFut(f, rsize, rdrop);
+      return fg.spawnFut(f, rsize, rdrop, rejects);
     }
     e = exec();
     w = t.here();
@@ -114,11 +122,13 @@ export function schedSpawnFut(f: usize, rsize: u64, rdrop: usize): usize {
   m.st(at, f);
   m.st(at + 8, rsize as usize);
   m.st(k + t.T_ROOT, at + 16);
-  m.st(k + t.T_JOIN_STATE, t.J_HANDLE as usize);
+  m.st(k + t.T_JOIN_STATE, (rejects ? t.J_HANDLE | t.J_REJECTS : t.J_HANDLE) as usize);
   m.st(k + t.T_TRANSFER, 0);
   nc.spawned(e, k);
   mk.home(e, k);
   mk.liveUp(m.ld(e + t.E_MAIN), e);
+  // Work of the spawning poll's turn (sched_turn_work.velt).
+  tw.spawned(w, k);
   wk.scheduleNew(w, k);
   return k + t.T_JOIN;
 }

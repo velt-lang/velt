@@ -1,0 +1,18 @@
+// check: also with VELT_THREADS=4
+// An error a `Promise.all` child threw, rejecting the joined promise and escaping `main`, reports
+// where the child threw it, as an awaited promise's does, not the `await` of `Promise.all`
+// (#4150): a spawned task's on another worker, and a promise's on this one.
+class Overheated extends Error {}
+
+async function measure(limit: i64): Promise<i64> {
+  await yieldNow();
+  if (limit > 100) {
+    throw new Overheated(`over ${limit}`);
+  }
+  return limit;
+}
+
+async function main() {
+  console.log(await Promise.all([measure(1), spawn(measure(2))]));
+  console.log(await Promise.all([spawn(measure(3)), measure(150)]));
+}

@@ -1,0 +1,169 @@
+// check: no leaks
+// A closure a `read` callback's code makes over the caller's interface value and keeps in the
+// caller's containers, made in a `forEach` callback or in the `read` callback itself, called
+// again there or not, also through a record or a sub-interface: the keep decides by the value's
+// class at run time. A counted class outside the lock set (also any instance of a generic one,
+// also wrapped in an adapter) is the caller's own, counted once, though a lock-set class (`Held`)
+// and an object literal implement the interface too; so is null in a nullable capture; a
+// lock-set object held through it gets the caller's reference (velt_vir callers_own.rs
+// `keep_callers_capture`, #3126).
+interface Src {
+  get(): number[];
+}
+class Arr implements Src {
+  a: number[];
+  constructor(a: number[]) {
+    this.a = a;
+  }
+  get(): number[] {
+    return this.a;
+  }
+}
+
+class Held implements Src {
+  h: number[] = [7];
+  get(): number[] {
+    return this.h;
+  }
+}
+
+interface Named extends Src {
+  name(): string;
+}
+class Both implements Named {
+  b: number[] = [8, 9];
+  get(): number[] {
+    return this.b;
+  }
+  name(): string {
+    return "both";
+  }
+}
+
+class Gen<T> implements Src {
+  a: number[];
+  t: T;
+  constructor(a: number[], t: T) {
+    this.a = a;
+    this.t = t;
+  }
+  get(): number[] {
+    return this.a;
+  }
+}
+
+interface G<T> {
+  get(): T;
+}
+class GA implements G<number[]> {
+  a: number[];
+  constructor(a: number[]) {
+    this.a = a;
+  }
+  get(): number[] {
+    return this.a;
+  }
+}
+
+function literal(arr: number[]): Src {
+  const lit: Src = { get: () => arr };
+  return lit;
+}
+
+function inForEach(s: Src, fs: (() => number)[], again: boolean): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const take = () => s.get()[0] + k;
+      fs.push(() => take());
+      if (again) {
+        n += take();
+      }
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function inRead(s: Src, fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[] }>({ items: [1] });
+  let n = 0;
+  lock.read((x) => {
+    const take = () => s.get()[1] + 1;
+    fs.push(() => take() * 2);
+    n += take() + x.items.length;
+  });
+  return n;
+}
+
+function inRecord(s: Src, fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[]; held: Held; both: Both }>({
+    items: [1],
+    held: new Held(),
+    both: new Both(),
+  });
+  const r = { s: s };
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const take = () => r.s.get()[1] + k;
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.held.get()[0] + x.both.name().length;
+  });
+  return n;
+}
+
+function adapted(s: G<unknown>, fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[]; held: Held }>({ items: [1], held: new Held() });
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const take = () => (s.get() as number[])[0] + k;
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function nullable(s: Src | null, u: Src | undefined, r: { s?: Src }, fs: (() => number)[]): number {
+  const lock = new RwLock<{ items: number[]; held: Held }>({ items: [1], held: new Held() });
+  let n = 0;
+  lock.read((x) => {
+    [1].forEach((k) => {
+      const take = () => {
+        const a = s != null ? s.get()[0] : 0;
+        const b = u !== undefined ? u.get()[0] : 0;
+        const c = r.s !== undefined ? r.s.get()[0] : 0;
+        return a + b + c + k;
+      };
+      fs.push(() => take());
+      n += take();
+    });
+    n += x.items.length;
+  });
+  return n;
+}
+
+function main() {
+  for (let i = 0; i < 2; i++) {
+    const fs: (() => number)[] = [];
+    const s = new Arr([4, 5]);
+    let n = inForEach(s, fs, true) + inForEach(s, fs, false) + inRead(s, fs) + inRecord(s, fs);
+    n += inForEach(new Held(), fs, true) + inForEach(literal([3]), fs, true);
+    n += inForEach(new Gen<number>([4], 1), fs, true) + inForEach(new Gen<string>([5], "x"), fs, true);
+    const g: G<number[]> = new GA([6, 7]);
+    n += adapted(g, fs);
+    n += nullable(s, s, { s: s }, fs) + nullable(null, undefined, {}, fs);
+    n += nullable(new Held(), new Held(), { s: new Held() }, fs);
+    for (const f of fs) {
+      n += f();
+    }
+    console.log(n, fs.length);
+  }
+}
+main();

@@ -1,0 +1,45 @@
+// `toEqual` of values held as `any` compares what their dynamic type lists (std's `equalDynamic`),
+// as Vitest's `toEqual` does: plain objects with their keys in any order, arrays, a `Map` with
+// string keys in any order, numbers with `Object.is`. Before, it compared an `any` by identity.
+// Each line matches `equals(a, b, [iterableEquality])` of @vitest/expect but the last two, which
+// follow Velt's own `toEqual` rules for typed values too: a field set to `undefined` differs from
+// one left out, and objects of two classes (or a class and an object literal) differ (#1897).
+import { expect } from "velt/test";
+
+class P {
+  a: number = 1;
+}
+
+function eq(a: any, b: any): bool {
+  try {
+    expect(a).toEqual(b);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function main(): void {
+  console.log("objects", eq({ a: 1, b: [1, 2] }, { a: 1, b: [1, 2] }), eq({ a: 1 }, { a: 2 }));
+  console.log("key order", eq({ a: 1, b: 2 }, { b: 2, a: 1 }));
+  console.log("arrays", eq([1, { x: 2 }] as any, [1, { x: 2 }] as any), eq([1, 2], [1, 2, 3]));
+  const t1 = new Map<string, number>([
+    ["a", 1],
+    ["b", 2],
+  ]);
+  const t2 = new Map<string, number>([
+    ["b", 2],
+    ["a", 1],
+  ]);
+  console.log("string maps", eq(t1, t2));
+  console.log(
+    "nested",
+    eq({ v: { a: [1] } }, { v: { a: [1] } }),
+    eq({ v: { a: [1] } }, { v: { a: [2] } }),
+  );
+  console.log("zero NaN", eq(0, -0), eq(NaN, NaN));
+  console.log("undefined field", eq({ a: 1, b: undefined }, { a: 1 }));
+  console.log("class vs object", eq(new P(), { a: 1 }));
+}
+
+main();

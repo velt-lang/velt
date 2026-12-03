@@ -32,7 +32,8 @@
 //!
 //! A counted block is cycle-capable when it lies on a cycle of that graph (cycles_scc.rs).
 //! Classes are decided per hierarchy, by root class, as counting is. Nothing in code generation
-//! uses the set yet: it is computed on demand, for `VELT_DEBUG_COUNTED=1`.
+//! uses the set yet: it is computed on demand, for `VELT_DEBUG_COUNTED=1` and for the
+//! `perf/cycle-capable` lint (cycles_lint.rs).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -44,7 +45,7 @@ use crate::lower::{ice, Cx};
 
 /// A node of the ownership graph.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Node {
+pub(super) enum Node {
     Ty(TyId),
     /// The environments of the closures made at a function type of this key (`None`: the
     /// generic closures, whose own type is not a function type of fixed types).
@@ -73,9 +74,9 @@ pub(in crate::lower) struct CycleCapable {
 
 /// The ownership graph, numbered as the walk reaches its nodes.
 #[derive(Default)]
-struct Graph {
-    nodes: Vec<Node>,
-    index: FxHashMap<Node, usize>,
+pub(super) struct Graph {
+    pub(super) nodes: Vec<Node>,
+    pub(super) index: FxHashMap<Node, usize>,
     /// The ephemeron edges of the program's weak maps, `K -> V`, from every type a key may be.
     ephemerons: FxHashMap<TyId, Vec<TyId>>,
     /// What the generator objects of each generator class type hold: their functions' states.
@@ -108,35 +109,7 @@ impl Cx<'_> {
         &mut self,
         witness: bool,
     ) -> (CycleCapable, Vec<String>) {
-        let impls = self.iface_impl_types();
-        let upcast_from = self.iface_upcasts();
-        let mut g = Graph {
-            ephemerons: self.ephemeron_edges(&impls, &upcast_from),
-            frames: self.gen_frame_types(),
-            envs: self.env_captures(),
-            impls,
-            upcast_from,
-            ..Graph::default()
-        };
-        // Every counted block: objects of counted types, and the blocks counted whatever their
-        // type, which the other nodes stand for.
-        let mut starts: Vec<Node> = (self.table_types().into_iter())
-            .filter(|&t| self.counted(t))
-            .map(Node::Ty)
-            .collect();
-        let mut keys: Vec<Option<CycleKey>> = g.envs.keys().cloned().collect();
-        keys.sort_by_key(|k| format!("{k:?}"));
-        starts.extend(keys.into_iter().map(Node::Closures));
-        let mut ifaces: Vec<TyId> = g.impls.keys().copied().collect();
-        ifaces.sort_by_key(|t| t.0);
-        starts.extend(ifaces.into_iter().map(Node::Iface));
-        starts.push(Node::Dynamics);
-        let starts: Vec<usize> = starts.into_iter().map(|n| g.id(n)).collect();
-        let (comps, edges) = cyclic_components(&starts, &mut |v| {
-            let n = g.nodes[v].clone();
-            let owned = self.owned(&g, n);
-            owned.into_iter().map(|n| g.id(n)).collect()
-        });
+        let (g, comps, edges) = self.cycle_graph();
         let mut witnesses = vec![];
         for comp in comps.iter().filter(|_| witness) {
             let members: std::collections::HashSet<usize> = comp.iter().copied().collect();
@@ -180,8 +153,43 @@ impl Cx<'_> {
         (out, witnesses)
     }
 
+    /// The ownership graph of the program, its cyclic components (node indices) and its edges
+    /// (by node index), as the counted types and this pass's facts stand.
+    pub(super) fn cycle_graph(&mut self) -> (Graph, Vec<Vec<usize>>, Vec<Vec<usize>>) {
+        let impls = self.iface_impl_types();
+        let upcast_from = self.iface_upcasts();
+        let mut g = Graph {
+            ephemerons: self.ephemeron_edges(&impls, &upcast_from),
+            frames: self.gen_frame_types(),
+            envs: self.env_captures(),
+            impls,
+            upcast_from,
+            ..Graph::default()
+        };
+        // Every counted block: objects of counted types, and the blocks counted whatever their
+        // type, which the other nodes stand for.
+        let mut starts: Vec<Node> = (self.table_types().into_iter())
+            .filter(|&t| self.counted(t))
+            .map(Node::Ty)
+            .collect();
+        let mut keys: Vec<Option<CycleKey>> = g.envs.keys().cloned().collect();
+        keys.sort_by_key(|k| format!("{k:?}"));
+        starts.extend(keys.into_iter().map(Node::Closures));
+        let mut ifaces: Vec<TyId> = g.impls.keys().copied().collect();
+        ifaces.sort_by_key(|t| t.0);
+        starts.extend(ifaces.into_iter().map(Node::Iface));
+        starts.push(Node::Dynamics);
+        let starts: Vec<usize> = starts.into_iter().map(|n| g.id(n)).collect();
+        let (comps, edges) = cyclic_components(&starts, &mut |v| {
+            let n = g.nodes[v].clone();
+            let owned = self.owned(&g, n);
+            owned.into_iter().map(|n| g.id(n)).collect()
+        });
+        (g, comps, edges)
+    }
+
     /// How a node of the ownership graph is named in a witness cycle.
-    fn node_name(&mut self, n: &Node) -> String {
+    pub(super) fn node_name(&mut self, n: &Node) -> String {
         match n {
             Node::Ty(t) => match self.kind(*t) {
                 TyKind::Adt(d, _) if self.is_class(*t) => self.class_name(d),

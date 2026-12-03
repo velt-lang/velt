@@ -16,7 +16,7 @@ import { pad, offsetString, isoString, httpString } from "velt/time/format";
 import { parseIso, parseHttp } from "velt/time/parse";
 import { INSPECT } from "velt/lang/hooks/keys";
 import { dateNow } from "velt/lang/hooks/clock";
-import { hookCall } from "velt/lang/intrinsics";
+import { hookCall, noteStdUse } from "velt/lang/intrinsics";
 import { localOffset, localToUtc } from "velt/time/local";
 import { fromFields, fullYear, isLocalForm, timeClip } from "velt/time/date_value";
 
@@ -51,6 +51,9 @@ export class Date implements Comparable<Date> {
     seconds: number = 0,
     ms: number = 0,
   ) {
+    // A program that makes no `Date` can hold none in an `any`: `anyPrimitive` tests for one only
+    // where this is compiled (`stdUsed("Date")`), so the zone names stay out of other programs.
+    noteStdUse("Date");
     if (month != null) {
       const y = typeof value === "number" ? value : 0.0 / 0.0;
       this.t = fromFields(false, [fullYear(y), month, day, hours, minutes, seconds, ms]);

@@ -12,7 +12,7 @@ import {
   strByteLen,
 } from "velt/lang/intrinsics";
 import { MAX_LIMBS } from "velt/math/bigint_signed";
-import { validToString } from "velt/encoding/utf8";
+import { asciiText } from "velt/lang/bytes/utf8_text";
 import { natAddWordInto, natAssign, natOfWord, natUnfilled } from "velt/math/nat_add";
 import { natDivRem, natDivWordInto } from "velt/math/nat_div";
 import { natMulWordInto, natSquare } from "velt/math/nat_mul";
@@ -148,7 +148,7 @@ function powerOfTwoDigits(a: u64[], bits: u64, shift: u64): string {
       }
       end -= k;
     }
-    return validToString(buf);
+    return asciiText(buf);
   }
   for (let d: usize = 0; d < count; d++) {
     const p = (d as u64) * shift;
@@ -170,12 +170,12 @@ function digitChar(v: u64): u8 {
 // `buf[start..end]` as a string.
 function digitsText(buf: u8[], start: usize, end: usize): string {
   if (start == 0 && end == buf.length) {
-    return validToString(buf);
+    return asciiText(buf);
   }
   const out: u8[] = arrayWithCapacity(end - start);
   arraySetLen(out, end - start);
   arrayMove(out, 0, buf, start, end - start);
-  return validToString(out);
+  return asciiText(out);
 }
 
 // The value of the digit `c` (an ASCII byte), or 99 for a byte that is no digit.

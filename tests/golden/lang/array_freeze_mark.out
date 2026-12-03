@@ -1,0 +1,55 @@
+a[0] = 9 true Cannot assign to read only property '0' of object '[object Array]' [1,2,3]
+a[5] = 9 true Cannot add property 5, object is not extensible [1,2,3]
+a[0] += 1 true Cannot assign to read only property '0' of object '[object Array]' [1,2,3]
+a[1]++ true Cannot assign to read only property '1' of object '[object Array]' [1,2,3]
+a.length = 0 true Cannot assign to read only property 'length' of object '[object Array]' [1,2,3]
+push(4) true Cannot add property 3, object is not extensible [1,2,3]
+push() true Cannot assign to read only property 'length' of object '[object Array]' [1,2,3]
+pop() true Cannot delete property '2' of [object Array] [1,2,3]
+pop() of [] true Cannot assign to read only property 'length' of object '[object Array]' []
+shift() true Cannot assign to read only property '0' of object '[object Array]' [1,2,3]
+shift() of [5] true Cannot delete property '0' of [object Array] [5]
+unshift(0) true Cannot add property 3, object is not extensible [1,2,3]
+unshift() true Cannot assign to read only property 'length' of object '[object Array]' [1,2]
+unshift(1, 2) of [] true Cannot add property 0, object is not extensible []
+splice(0, 1) true Cannot assign to read only property '0' of object '[object Array]' [1,2,3]
+splice(0, 0) true Cannot assign to read only property 'length' of object '[object Array]' [1,2,3]
+splice(1, 0, 9) true Cannot add property 2, object is not extensible [1,2]
+splice(2, 0, 9) true Cannot add property 2, object is not extensible [1,2]
+splice(2, 1) true Cannot delete property '2' of [object Array] [1,2,3]
+splice(0, 1, 9) true Cannot assign to read only property '0' of object '[object Array]' [1,2,3]
+splice(0, 2, 9) true Cannot assign to read only property '1' of object '[object Array]' [1,2,3]
+splice(1, 1, 8, 9) true Cannot add property 3, object is not extensible [1,2,3]
+splice(1) true Cannot delete property '2' of [object Array] [1,2,3]
+splice(-1, 1) true Cannot delete property '2' of [object Array] [1,2,3]
+sort() true Cannot assign to read only property '0' of object '[object Array]' [3,1,2]
+sort() of [5] writes nothing [5]
+reverse() true Cannot assign to read only property '0' of object '[object Array]' [1,2]
+reverse() of [5] writes nothing [5]
+fill(0) true Cannot assign to read only property '0' of object '[object Array]' [1,2,3]
+fill(0, 1) true Cannot assign to read only property '1' of object '[object Array]' [1,2]
+fill(0, 2) writes nothing [1,2]
+fill(0, -1) true Cannot assign to read only property '2' of object '[object Array]' [1,2,3]
+copyWithin(0, 1) true Cannot assign to read only property '0' of object '[object Array]' [1,2,3]
+copyWithin(0, 2) writes nothing [1,2]
+copyWithin(1, 0) true Cannot assign to read only property '2' of object '[object Array]' [1,2,3]
+copyWithin(2, 0, 1) true Cannot assign to read only property '2' of object '[object Array]' [1,2,3,4]
+[4,3,2] false false true
+true true false
+true 2 20
+evaluated key
+evaluated value
+Cannot assign to read only property '0' of object '[object Array]'
+evaluated start
+evaluated count
+evaluated item
+Cannot assign to read only property '0' of object '[object Array]'
+true Cannot assign to read only property '0' of object '[object Array]'
+chained Cannot assign to read only property '0' of object '[object Array]'
+[3,1,2] true true 1 3
+field Cannot add property 2, object is not extensible
+parameter Cannot assign to read only property '0' of object '[object Array]'
+generic Cannot assign to read only property '0' of object '[object Array]'
+["a","b"] [5,2]
+rows Cannot delete property '1' of [object Array]
+[[1,5],[2]] [{"k":10}] false true

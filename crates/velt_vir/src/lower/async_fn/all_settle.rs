@@ -9,13 +9,12 @@
 use velt_sema::hir::{TyId, TyKind};
 
 use crate::lower::operand::proj;
-use crate::lower::rt::Rt;
-use crate::lower::{cfunc, cint, ice, unit, Cx, FnLower, ScopeKind, Work};
+use crate::lower::{cint, ice, unit, Cx, FnLower, ScopeKind};
 use crate::vir::{AggId, BinOp, Function, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 impl Cx<'_> {
     /// Wrapper state for children results of type `slot` (`Result<T, E>`).
-    fn settle_agg(&mut self, slot: TyId) -> AggId {
+    pub(super) fn settle_agg(&mut self, slot: TyId) -> AggId {
         if let Some(&a) = self.lay.settle_wraps.get(&slot) {
             return a;
         }
@@ -38,15 +37,14 @@ impl Cx<'_> {
 }
 
 impl<'c, 'h> FnLower<'c, 'h> {
-    /// Box the settling wrapper around `inner` (the `velt_rt_all` future) and its results
-    /// buffer `(buf, n)`; `ty` is the joined promise type.
-    pub(super) fn settling_all(
+    /// The settling wrapper's state around `inner` (the `velt_rt_all` future) and its results
+    /// buffer `(buf, n)`, a local (`all_join`).
+    pub(super) fn settling_state(
         &mut self,
         slot: TyId,
         inner: Operand,
         (buf, n): (Operand, Operand),
-        ty: TyId,
-    ) -> Operand {
+    ) -> crate::vir::Local {
         let wa = self.cx.settle_agg(slot);
         let w = self.temp(Ty::Agg(wa));
         let arr_agg = self.cx.array_agg();
@@ -54,21 +52,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.assign(proj(&wp, Proj::Field(1)), Rvalue::Use(inner));
         let results = Rvalue::Aggregate(arr_agg, vec![buf, n.clone(), n]);
         self.assign(proj(&wp, Proj::Field(2)), results);
-        let (size, align) = self.cx.size_align(Ty::Agg(wa));
-        let poll = cfunc(self.cx.func(Work::AllPoll(slot)));
-        let drop = cfunc(self.cx.func(Work::AllDrop(slot)));
-        let a = self.addr(wp);
-        let args = vec![
-            poll,
-            drop,
-            a,
-            cint(size as i128, Ty::U64),
-            cint(align as i128, Ty::U64),
-        ];
-        let d = self.temp(Ty::Ptr);
-        self.call_rt(Rt::FutBox, args, Some(Place::local(d)));
-        let ty = self.sub(ty);
-        self.owned_result(Some(d), ty)
+        w
     }
 
     /// `(state, cx) -> u32`: poll the inner future; when it is done, settle the buffer.

@@ -11,6 +11,7 @@ import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
 import * as mk from "./sched_make";
 import * as nc from "./sched_node_catch";
+import * as loc from "./sched_node_loc";
 import * as lf from "./sched_share_leaf";
 import * as t from "./sched_task";
 import * as lt from "./sched_task_lost";
@@ -62,6 +63,10 @@ function dropWith(k: usize, rdrop: usize): void {
   if (e !== 0) {
     was = m.ld(e + t.E_DROPPING);
     m.st(e + t.E_DROPPING, k);
+  }
+  if ((m.load32(k + t.T_JOIN_STATE) & t.J_REJECTS) !== 0) {
+    // The glue reports an error nobody claimed, maybe on another thread than the root's end.
+    loc.claimTask(k + t.T_SLOT, k + t.T_TRANSFER);
   }
   // SAFETY: the slot holds the result, which `rdrop` is the drop glue of.
   unsafe {
@@ -133,7 +138,11 @@ export function joinDropForeign(f: usize): void {
 
 /** Is `f` a spawned task's join handle (its header a task's `T_JOIN`)? */
 export function isJoin(f: usize): bool {
-  const poll = m.ld(f);
+  return isJoinPoll(m.ld(f));
+}
+
+/** Is `poll` a join handle's poll (`isJoin`)? */
+export function isJoinPoll(poll: usize): bool {
   // SAFETY: an `@export`ed function (only its address is read).
   const polls = unsafe { exportedAddress(joinPoll) };
   // SAFETY: as above.
@@ -202,6 +211,10 @@ function joinPollAs(f: usize, cx: usize, kind: u32): u32 {
       uncaught();
     }
     mk.unlockJoin(k, s | t.J_CLAIMED, kind);
+    if ((s & t.J_REJECTS) !== 0) {
+      // An error is reported, or caught, on this thread: where the task's root threw it (#4128).
+      loc.claimTask(k + t.T_SLOT, k + t.T_TRANSFER);
+    }
     return 1;
   }
   const old = m.ld(k + t.T_JOINER);

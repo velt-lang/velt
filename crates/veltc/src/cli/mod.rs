@@ -212,6 +212,14 @@ pub enum Command {
         out: PathBuf,
         target: Option<String>,
     },
+    /// `velt cache hook-library --target <t> --key <hex> <object>...` (internal, not in the
+    /// help): link `velt dev`'s library of prebuilt hook objects and store it in the build cache,
+    /// started detached by the host that found none (veltc `std_cache/prebuilt_jit.rs`).
+    CacheHookLibrary {
+        target: String,
+        key: String,
+        objects: Vec<PathBuf>,
+    },
     /// `velt completions <shell>`.
     Completions(Shell),
     /// `velt add <name>[@<req>] [--path <dir>]`.
@@ -439,6 +447,17 @@ fn parse_cache(rest: Vec<OsString>) -> Result<Command, String> {
             let out = out.ok_or("`velt cache hooks` needs `--out <dir>`")?;
             Ok(Command::CacheHooks { out, target })
         }
+        // Internal: started by `velt dev`'s host with arguments it made (`CacheHookLibrary`).
+        Some((action, rest)) if action == "hook-library" => match rest {
+            [t, target, k, key, objects @ ..] if t == "--target" && k == "--key" => {
+                Ok(Command::CacheHookLibrary {
+                    target: target.clone(),
+                    key: key.clone(),
+                    objects: objects.iter().map(PathBuf::from).collect(),
+                })
+            }
+            _ => Err("usage: velt cache hook-library --target <t> --key <hex> <object>...".into()),
+        },
         Some((other, _)) => Err(format!(
             "unknown action `{other}`: `velt cache warm` (`velt clean --cache` removes the cache)"
         )),
@@ -585,9 +604,29 @@ mod tests {
             &["cache", "hooks", "--out", "d", "--target"],
             &["cache", "hooks", "--out", "d", "x"],
             &["cache", "hooks", "--out", "d", "--cpu", "native"],
+            &["cache", "hook-library", "--key", "k", "--target", "t"],
+            &["cache", "hook-library", "--target", "t"],
         ] {
             assert!(p(bad).is_err(), "{bad:?}");
         }
+        assert_eq!(
+            p(&[
+                "cache",
+                "hook-library",
+                "--target",
+                "t",
+                "--key",
+                "k",
+                "a.o",
+                "b.o"
+            ])
+            .unwrap(),
+            Command::CacheHookLibrary {
+                target: "t".into(),
+                key: "k".into(),
+                objects: vec![PathBuf::from("a.o"), PathBuf::from("b.o")],
+            }
+        );
         assert!(p(&["doctor", "-x"])
             .unwrap_err()
             .contains("unexpected argument"));

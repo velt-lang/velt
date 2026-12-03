@@ -140,6 +140,18 @@ export function hubFreed(r: usize): void {
   unref(r);
 }
 
+/**
+ * A combinator handles the promise of record `r`'s leaf (sched_share_drop.velt `handledHolder`):
+ * a join handle's result nobody claims is dropped with `qdrop`, quietly, as a join handle's
+ * that isn't shared (sched_join.velt `joinHandled`). Its header is the leaf holder's: its own
+ * poll, in the record, says what it is.
+ */
+export function handled(r: usize, qdrop: usize): void {
+  if (jn.isJoinPoll(m.ld(r + R_POLL))) {
+    m.st(m.ld(r + R_LEAF) - t.T_JOIN + t.T_RESULT_DROP, qdrop);
+  }
+}
+
 /** Is `f` a shared leaf's holder (its header's poll is `leafPoll`)? */
 export function isLeaf(f: usize): bool {
   return m.ld(f) === fnAddress(leafPoll);

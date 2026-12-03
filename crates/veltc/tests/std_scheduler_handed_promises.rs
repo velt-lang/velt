@@ -12,6 +12,7 @@ use no_window::command;
 
 mod no_window;
 mod runtime_support;
+mod std_unix;
 mod test_dir;
 
 fn manifest() -> &'static Path {
@@ -21,6 +22,23 @@ fn manifest() -> &'static Path {
 /// Workers only start where `#sched-thread` has threads (macOS, Linux and Windows).
 fn has_threads() -> bool {
     cfg!(any(target_os = "macos", target_os = "linux", windows))
+}
+
+/// The turn's work of handed-over rejections, white-box
+/// (std_unix/lang/hooks/sched_turn_moves.test.velt, #4147): on worker blocks and tasks built by
+/// hand, every move of tasks between workers (borrow, steal, the monitor's hand-over, a retired
+/// spare's hand-on, a gather) leaves no task in transit and marks what it took from a worker that
+/// had not acknowledged the flip; a run begun as a new turn at an earlier flip is old; a push
+/// after a missed flip flips again; a wake of a task running, queued or yielded marks it. It
+/// imports the scheduler's modules, which only link on macOS and Linux.
+#[cfg(unix)]
+#[test]
+fn the_turns_work_white_box_tests_pass() {
+    runtime_support::build_native_runtime(manifest());
+    std_unix::velt_test_in_std_copy(
+        "lang/hooks/sched_turn_moves.test.velt",
+        include_str!("std_unix/lang/hooks/sched_turn_moves.test.velt"),
+    );
 }
 
 /// `src` built with `VELT_SCHEDULER=std` in `dir`: the executable.
@@ -769,4 +787,99 @@ async function main() {
   }
   console.log(`done ${sum}`);
 }
+"#;
+
+/// Input that comes in while the rejection's turn runs (#4147 review): a promise moved to a task
+/// that claims it after a file read, whose result the blocking pool gives during the rejecting
+/// turn's 200 ms computation (`VELT_SCHED_HANDLE_PAUSE=give` holds the give 50 ms, so it comes in
+/// then however fast the read is). Node runs an I/O callback as a later macrotask, so the
+/// rejection is reported first: no output, `Uncaught Boom [Error]: late`, exit 1 (the Node twin
+/// is the same program with `spawn(x, opts)` as `x`, reading `process.execPath`, which is slow
+/// enough to end during the computation). Both tasks are pinned to worker 0, so nothing runs
+/// beside the rejecting turn at any worker count. Before the classing by cause
+/// (std/lang/hooks/sched_turn_fresh.velt) the claimer, queued at the flip, counted as the turn's
+/// work and took the rejection: `late claim took it`, `after`, exit 0.
+#[test]
+fn input_queued_during_the_rejecting_turn_is_a_later_turn() {
+    if !cfg!(unix) || !has_threads() {
+        return;
+    }
+    runtime_support::build_native_runtime(manifest());
+    let dir = test_dir::TestDir::new();
+    let exe = build_std(dir.path(), "input_queued", INPUT_QUEUED);
+    let mut bad = Vec::new();
+    for threads in ["1", "4", "8"] {
+        for i in 0..5 {
+            let o = command(&exe)
+                .env("VELT_THREADS", threads)
+                .env("VELT_RC_STATS", "1")
+                .env("VELT_SCHED_HANDLE_PAUSE", "give")
+                .env_remove("VELT_RESCUE")
+                .env_remove("VELT_SCHEDULER")
+                .output()
+                .unwrap();
+            let (out, err) = (
+                String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n"),
+                String::from_utf8_lossy(&o.stderr).into_owned(),
+            );
+            if o.status.code() != Some(1)
+                || !out.is_empty()
+                || !err.contains("Uncaught Boom [Error]: late")
+            {
+                bad.push(format!(
+                    "{threads} workers, run {i}: exit {:?}, stdout {out:?}, stderr {err}",
+                    o.status.code()
+                ));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// The program of [`input_queued_during_the_rejecting_turn_is_a_later_turn`].
+const INPUT_QUEUED: &str = r#"import { readFile } from "velt/fs";
+import { tmpdir } from "velt/os";
+import { uuidv4 } from "velt/random/uuid";
+
+class Boom extends Error {}
+
+function spin(ms: number): void {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {}
+}
+
+async function rejectsAfterInput(go: Promise<void>): Promise<number> throws Boom {
+  await go;
+  // The claimer's read ends meanwhile: its result comes in while this turn runs.
+  spin(200);
+  throw new Boom("late");
+}
+
+async function claimAfterRead(f: string, q: Promise<number>): Promise<void> {
+  try {
+    await readFile(f);
+  } catch (e) {}
+  try {
+    await q;
+  } catch (e) {
+    console.log("late claim took it");
+  }
+}
+
+async function run(f: string): Promise<void> {
+  const go = Promise.withResolvers<void>();
+  const q = rejectsAfterInput(go.promise);
+  void spawn(claimAfterRead(f, q), { worker: 0 });
+  // The claimer starts its read; then the rejection's turn.
+  await yieldNow();
+  go.resolve();
+}
+
+async function main(): Promise<void> {
+  void spawn(run(`${tmpdir()}/velt-missing-${uuidv4()}`), { worker: 0 });
+  await sleep(300);
+  console.log("after");
+}
+
+await main();
 "#;

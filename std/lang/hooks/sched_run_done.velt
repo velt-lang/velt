@@ -11,6 +11,7 @@ import * as mk from "./sched_make";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
 import * as node from "./sched_node";
+import * as loc from "./sched_node_loc";
 import * as ol from "./sched_order_list";
 import * as wn from "./sched_node_woken";
 import * as t from "./sched_task";
@@ -38,6 +39,10 @@ export function rootDone(e: usize, k: usize): void {
   if (t.has(k, t.ROOT)) {
     me.mainDone(e, k);
     return;
+  }
+  if ((m.load32(k + t.T_JOIN_STATE) & t.J_REJECTS) !== 0) {
+    // Where its error was thrown, for the join on another thread (the transfer glue's word).
+    loc.keepTask(k + t.T_SLOT, k + t.T_TRANSFER);
   }
   t.flags(k, t.ROOT_DONE, 0);
   // The join handle may be polled or dropped on another thread meanwhile: the slot's lock (no

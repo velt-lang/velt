@@ -37,6 +37,7 @@ import { inline, noInline, stateDrop, statePoll } from "velt/lang/intrinsics";
 import * as bd from "./sched_budget";
 import * as dn from "./sched_node_done";
 import * as dr from "./sched_node_drop";
+import * as hr from "./sched_node_handed";
 import * as m from "./sched_mem";
 import * as loc from "./sched_node_loc";
 import * as lost from "./sched_node_lost";
@@ -46,6 +47,7 @@ import * as aw from "./sched_node_await";
 import * as al from "./sched_share_alias";
 import * as nc from "./sched_node_catch";
 import * as rp from "./sched_node_report";
+import * as sd from "./sched_share_sweep";
 import * as ss from "./sched_share_settle";
 import * as t from "./sched_task";
 import * as tr from "./sched_node_transfer";
@@ -174,7 +176,7 @@ function pollNode(f: usize, cx: usize, claim: bool): u32 {
     // SAFETY: a lazy node's state, polled by its owner with its own cx.
     const r = unsafe { statePoll(m.ld(n + N_POLL), f + 16, cx) };
     if (r === 1) {
-      tr.finish(n, 0, FINISHED);
+      al.lazyDone(n, claim);
     }
     return r;
   }
@@ -185,8 +187,9 @@ function pollNode(f: usize, cx: usize, claim: bool): u32 {
     if ((fl & PANICKED) !== 0) {
       nc.again(m.ld(n + N_POLL));
     }
-    setFlags(n, DELIVERED);
-    al.claimed(n);
+    if (!hr.deliver(n, fl)) {
+      return 0;
+    }
     loc.claim(fl, n + N_POLL);
     return 1;
   }
@@ -307,6 +310,7 @@ export function start(
   m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) + 1);
   runIn(task, n, false, 0);
   m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) - 1);
+  lost.started(task, n);
 }
 
 /**
@@ -333,6 +337,7 @@ export function firstRun(task: usize, n: usize): void {
   m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) + 1);
   run(task, n, false, 0);
   m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) - 1);
+  lost.started(task, n);
 }
 
 /**
@@ -391,8 +396,9 @@ function runIn(task: usize, n: usize, taken: bool, lent: usize): void {
     const r = unsafe { statePoll(m.ld(n + N_POLL), n + N_HEAD + 16, n + N_CX) };
     m.and32(n + N_FLAGS, ~RUNNING);
     if (r !== 1) {
-      if ((m.load32(n + N_FLAGS) & DETACHED) !== 0 && lost.mayPark(n)) {
-        lost.parked(task, n);
+      const now = m.load32(n + N_FLAGS);
+      if ((now & (DETACHED | sd.SWEEP)) !== 0) {
+        sd.ended(task, n, now);
       }
       return;
     }

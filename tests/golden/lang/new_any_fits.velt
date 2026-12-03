@@ -1,0 +1,107 @@
+// check: no leaks
+// `new` of an `any` holding a class whose constructor takes a union, a class, an array or a
+// literal union (#4071): each argument is tested to fit its parameter when the program runs,
+// then converted, so these classes are constructed as Node constructs them. Subclasses of `Set`,
+// `Date` and `RegExp`; a class and an optional class; `number[]`; `"a" | "b"`; `number | null`;
+// a spread with a class element and a rest of strings; a generic class's `T[]`; each nothing
+// where its type allows it. An `any` part way along a typed path
+// (`holder.inner.k.constructor`, a field `k: any`) is read through, at the top level and in a
+// function. The Node twin is new_any_fits.mjs.
+class MySet extends Set<string> {
+  tag = "set";
+}
+class MyDate extends Date {
+  tag = "date";
+}
+class MyRe extends RegExp {
+  tag = "re";
+}
+class Pt {
+  constructor(
+    public x: number,
+    public y: number,
+  ) {}
+}
+class Named {
+  constructor(
+    public n: string,
+    public p?: Pt,
+  ) {}
+}
+class Arr {
+  constructor(public xs: number[]) {}
+}
+class Uni {
+  constructor(public k: "a" | "b") {}
+}
+class Maybe {
+  constructor(public v: number | null) {}
+}
+class Unset {
+  constructor(public v: number | undefined) {}
+}
+class OrDate {
+  constructor(public d: Date | null) {}
+}
+// A generic class taking `T[]`: every spread `new` of an `any` tries it too.
+class Gen<T> {
+  constructor(public vs: T[]) {}
+}
+class Rest {
+  xs: string[];
+  constructor(
+    public p: Pt,
+    ...xs: string[]
+  ) {
+    this.xs = xs;
+  }
+}
+function make(C: any, label: string, f: (C: any) => string): void {
+  try {
+    console.log(label, f(C));
+  } catch (e) {
+    console.log(label, "caught", e instanceof TypeError);
+  }
+}
+make(MySet, "set", (C) => {
+  const s = new C(["a", "b", "a"]);
+  return s.tag + ":" + s.size;
+});
+make(MyDate, "date", (C) => {
+  const d = new C(0);
+  return d.tag + ":" + d.getTime();
+});
+make(MyRe, "re", (C) => {
+  const r = new C("a+");
+  return r.tag + ":" + r.test("caa");
+});
+make(Named, "named", (C) => {
+  const n = new C("n", new Pt(1, 2));
+  return n.n + n.p.y;
+});
+make(Named, "named without", (C) => {
+  const n = new C("m");
+  return n.n + String(n.p);
+});
+make(Arr, "array", (C) => String(new C([1, 2, 3]).xs.length));
+make(Arr, "empty array", (C) => String(new C([]).xs.length));
+make(Uni, "literal union", (C) => new C("b").k);
+make(Maybe, "nullable", (C) => String(new C(null).v) + String(new C(4).v));
+make(Unset, "undefined", (C) => String(new C(undefined).v) + String(new C(5).v));
+make(OrDate, "date or null", (C) => String(new C(null).d));
+make(Named, "optional left out", (C) => String(new C("o", undefined).p));
+make(Gen, "generic", (C) => String(new C(...[[1, 2]]).vs.length));
+make(Rest, "spread", (C) => {
+  const r = new C(...[new Pt(5, 6), "x", "y"]);
+  return r.p.x + r.xs.join("");
+});
+make(Rest, "rest", (C) => {
+  const r = new C(new Pt(7, 8), "z");
+  return r.p.y + r.xs.join("");
+});
+const holder = { inner: { k: new Pt(9, 10) as any } };
+console.log("path", new holder.inner.k.constructor(11, 12).y);
+function fromPath(): number {
+  return new holder.inner.k.constructor(13, 14).x;
+}
+console.log("path in a function", fromPath());

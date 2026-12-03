@@ -10,6 +10,7 @@
 
 mod cycles;
 mod cycles_keys;
+mod cycles_lint;
 mod cycles_scc;
 mod cycles_sites;
 mod kinds;
@@ -66,6 +67,9 @@ pub(super) struct Boxing {
     /// The program writes a member through `any` (`AnySet` / `AnySetIndex`): the `any` tables
     /// have the write slots (any_set.rs).
     pub(super) any_writes: bool,
+    /// A write through a record view tries its source's own write first (`AnyTrySet`,
+    /// record_view.rs): the `any` tables have the try-write slot (any_set.rs).
+    pub(super) any_try_writes: bool,
     /// Code built in a program sema gave no member slots (`hir::Program::dyn_members`) reads or
     /// calls a member through `any`: a std hook a generic body reaches at a dynamic type
     /// argument (`a == b` with `T = unknown`, #2578). The `any` tables have the member slots,
@@ -86,6 +90,10 @@ pub(super) struct Boxing {
     /// The prelude deletes a property of an `any` that is not a proxy (`AnyDelete`): the `any`
     /// tables have the delete slot (any_delete.rs).
     pub(super) any_delete: bool,
+    /// The program makes an array whose buffer has an owner (`addressArrayOwned`): an array's
+    /// drop tests for one (lower/array `free_buffer`). Without, a drop frees a buffer of
+    /// nonzero capacity, and nothing else (#4107).
+    pub(in crate::lower) array_owners: bool,
     /// The program lists the keys of an `any` (`AnyKeys`): the `any` tables have the keys slot
     /// (any_keys.rs).
     pub(super) any_keys: bool,
@@ -96,6 +104,10 @@ pub(super) struct Boxing {
     /// `any`): every `any` table has the `ToNumber` slot, not only those of primitives
     /// (any_number.rs).
     pub(super) any_number: bool,
+    /// The program enters an async context (`Intrinsic::ContextEnter`, velt/async_context):
+    /// every async function's state captures the current frame and polls in it
+    /// (async_context.rs). The type of a frame word (`Frame | null`).
+    pub(super) contexts: Option<TyId>,
     /// The program calls a value held as `any` (`SLOT_APPLY`, any_member.rs `any_slot`): only then
     /// does a function's apply slot call one that returns a promise, whose table, glue and
     /// executor a program that never calls it would carry for nothing (any_glue.rs).
@@ -159,6 +171,10 @@ pub(super) struct Boxing {
     /// Record views (#379, record_view.rs): the record types whose values may be views of an
     /// object an `any` held. Empty in a program that converts no `any` to such a record type.
     pub(super) record_views: FxHashSet<TyId>,
+    /// Frozen arrays (#3513, frozen_mark.rs): the array types `Object.freeze` is given a value
+    /// of, counted, whose count word may carry the frozen mark. Empty in a program that freezes
+    /// no array.
+    pub(super) frozen_arrays: FxHashSet<TyId>,
     /// The value types of the program's `RwLock`s, the lock set they reach (class hierarchies
     /// by root, other counted types), and those whose `read` is exclusive (locks.rs).
     pub(super) lock_values: FxHashSet<TyId>,
@@ -172,7 +188,7 @@ pub(super) struct Boxing {
 
 impl Boxing {
     /// The sets of types (not of class hierarchies) the counted types are made of (shape/).
-    pub(super) fn ty_sets(&self) -> [&FxHashSet<TyId>; 12] {
+    pub(super) fn ty_sets(&self) -> [&FxHashSet<TyId>; 13] {
         [
             &self.boxes,
             &self.interior,
@@ -183,6 +199,7 @@ impl Boxing {
             &self.proxy_types,
             &self.array_views,
             &self.record_views,
+            &self.frozen_arrays,
             &self.lock_values,
             &self.lock_boxes,
             &self.lock_exclusive,
@@ -211,13 +228,28 @@ impl Boxing {
                 }
             }
         }
+        // A class whose dispose hook may keep `this` is counted: its drop gives the hook a
+        // reference of its own (glue/dispose_keeps.rs).
+        let roots = super::type_kinds::keeping_roots(hir);
         Boxing {
             any_call_keys: hir.any_call_names.iter().cloned().collect(),
             recursive,
             boxes: hir.counted_objects.iter().copied().collect(),
+            roots,
             ..Boxing::default()
         }
     }
+}
+
+/// The root of class `d`'s hierarchy (`Cx::class_root` without a `Cx`).
+pub(super) fn hir_class_root(hir: &hir::Program, mut d: DefId) -> DefId {
+    while let hir::Def::Adt(a) = hir.def(d) {
+        match a.base.map(|b| hir.types.kind(b)) {
+            Some(TyKind::Adt(b, _)) => d = *b,
+            _ => break,
+        }
+    }
+    d
 }
 
 /// Object types (anonymous ones, which field-only interfaces are by now) that reach themselves
@@ -317,6 +349,8 @@ pub(super) struct Facts {
     pub(super) generic_any: bool,
     /// A member is written through `any`.
     any_set: bool,
+    /// A record view's source is written through its try-write slot (`Boxing::any_try_writes`).
+    any_try_set: bool,
     /// A member slot is called in a program without them (`Boxing::any_members`).
     any_member_call: bool,
     /// `key in x` is tested on an `any`.
@@ -327,12 +361,16 @@ pub(super) struct Facts {
     shared_fns: bool,
     /// A property of an `any` is deleted.
     any_delete: bool,
+    /// An array with an owner is made (`Boxing::array_owners`).
+    array_owners: bool,
     /// `Object.keys` of an `any` is listed.
     any_keys: bool,
     /// An `any` is reflected on.
     any_reflect: bool,
     /// An `any` is converted to a number.
     any_number: bool,
+    /// An async context is entered.
+    contexts: Option<TyId>,
     /// A value held as `any` is called.
     any_applies: bool,
     /// Method names called through `any`.
@@ -386,6 +424,8 @@ pub(super) struct Facts {
     /// Generator objects made, `(generator class type, generator function, type arguments)`:
     /// the object holds the function's state after its fields (cycles.rs).
     pub(super) gen_frames: FxHashSet<(TyId, DefId, Vec<TyId>)>,
+    /// The array types `Intrinsic::Freeze` was given (`Boxing::frozen_arrays`).
+    pub(super) frozen_arrays: FxHashSet<TyId>,
 }
 
 impl Cx<'_> {
@@ -405,18 +445,22 @@ impl Cx<'_> {
         next.generic_any |= self.facts.generic_any;
         next.any_identity |= self.facts.any_identity;
         next.any_writes |= self.facts.any_set;
+        next.any_try_writes |= self.facts.any_try_set;
         next.any_members |= self.facts.any_member_call;
         next.any_has |= self.facts.any_has;
         next.shared_fns |= self.facts.shared_fns;
         next.any_delete |= self.facts.any_delete;
+        next.array_owners |= self.facts.array_owners;
         next.any_keys |= self.facts.any_keys;
         next.any_reflect |= self.facts.any_reflect;
         next.any_number |= self.facts.any_number;
+        next.contexts = next.contexts.or(self.facts.contexts);
         next.any_applies |= self.facts.any_applies;
         next.any_promise_types |= (self.facts.dyn_types.iter())
             .filter(|t| matches!(self.kind(**t), TyKind::Promise(..)))
             .nth(1)
             .is_some();
+        self.note_any_bigint();
         next.any_call_keys
             .extend(self.facts.any_call_keys.iter().cloned());
         next.dyn_to_any
@@ -446,6 +490,10 @@ impl Cx<'_> {
         self.close_array_views(&mut next);
         self.close_record_views(&mut next);
         let mut work: Vec<TyId> = self.facts.shares.iter().copied().collect();
+        // A frozen array keeps its mark in its count word (frozen_mark.rs): it is counted.
+        next.frozen_arrays
+            .extend(self.facts.frozen_arrays.iter().copied());
+        work.extend(self.facts.frozen_arrays.iter().copied());
         // A weak key of type `object` (issue #926) is any dynamic value's object: each type
         // dynamic values hold is counted, so its data pointer is the object itself.
         next.weak_object |= self.facts.weak_object;
@@ -579,13 +627,16 @@ impl Boxing {
             fn_wrappers,
             generic_any,
             any_writes,
+            any_try_writes,
             any_members,
             fn_props,
             any_has,
             any_delete,
+            array_owners,
             any_keys,
             any_reflect,
             any_number,
+            contexts,
             any_applies,
             any_promise_types,
             any_call_keys,
@@ -602,6 +653,7 @@ impl Boxing {
             proxy_traced,
             array_views,
             record_views,
+            frozen_arrays,
             lock_values,
             lock_roots,
             lock_boxes,

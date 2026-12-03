@@ -1,0 +1,27 @@
+// As any_call_clause_values.velt, with an enum's value.
+// Node twin: any_call_clause_enum.mjs.
+function check(x: number): number {
+  if (x < 0) throw new RangeError("neg " + x);
+  return x;
+}
+const table: any = { check, show: (): string => "shown" };
+function helper(x: number): number {
+  return table.check(x) as number;
+}
+enum Code {
+  A,
+  B,
+}
+function both(x: number): number {
+  if (x > 10) throw Code.B;
+  return helper(x);
+}
+function via(x: number): number throws Code {
+  return both(x);
+}
+try {
+  console.log(via(1));
+  via(11);
+} catch (e) {
+  console.log("caught", e);
+}

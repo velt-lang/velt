@@ -151,15 +151,12 @@ fn reading_a_member_of_an_any_changes_the_dynamic_tables() {
     let before = format!("function f(x: any) {{ console.log(x); }}\n{main}");
     let after = format!("function f(x: any) {{ console.log(x.a); }}\n{main}");
     // The `any` tables' member slots call every live class's methods by name, so std methods
-    // only a call reached before are checked now (lazy_std `live_methods.rs`, #3580).
+    // only a call reached before are checked now (lazy_std `live_methods.rs`, #3580). None of
+    // them makes a type the program didn't have: `Date`, whose texts do, isn't live in a program
+    // that makes none (#4204).
     assert_eq!(
         changes(&before, &after),
-        vec![
-            Change::Fact("declarations"),
-            Change::Fact("type tables"),
-            Change::Fact("reached std"),
-            Change::Fact("dynamic members"),
-        ]
+        vec![Change::Fact("reached std"), Change::Fact("dynamic members")]
     );
 }
 

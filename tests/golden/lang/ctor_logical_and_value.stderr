@@ -1,0 +1,2 @@
+TypeError: this.box is read before the constructor assigns it at
+ctor_logical_and_value.velt:18:16

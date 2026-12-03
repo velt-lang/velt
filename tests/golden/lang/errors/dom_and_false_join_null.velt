@@ -1,0 +1,10 @@
+// The false branch of `e !== null && !(e instanceof HTMLInputElement)` holds when `e` is null
+// or an `HTMLInputElement` (#4000): `e` may still be null after the early return, so reading
+// `value` stays refused, as tsc refuses it (TS18047).
+function setValue(e: Element | null, v: string): string {
+  if (e !== null && !(e instanceof HTMLInputElement)) return "skipped";
+  e.value = v;
+  return v;
+}
+
+console.log(setValue(null, "x"));

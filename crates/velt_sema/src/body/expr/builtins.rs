@@ -99,6 +99,115 @@ impl FnCx<'_, '_> {
         self.intrinsic(i, ck.args, ck.ret, span)
     }
 
+    /// The error type of the promises of `args`, one array literal of promises with no spread
+    /// (`never` when none rejects); `None` for anything else, left to inference.
+    fn literal_promise_errors(&mut self, args: &[ast::Expr], span: Span) -> Option<TyId> {
+        let [ast::Expr {
+            kind: ast::ExprKind::Array(items),
+            ..
+        }] = args
+        else {
+            return None;
+        };
+        let never = self.cx.ty.never;
+        let mut errors = vec![];
+        for e in items {
+            if matches!(e.kind, ast::ExprKind::Spread(_)) {
+                return None;
+            }
+            let p = self.trial_type(e)?;
+            let e = self.cx.ty.promise_error(p)?;
+            if e != never && !errors.contains(&e) {
+                errors.push(e);
+            }
+        }
+        Some(match errors.as_slice() {
+            [] => never,
+            [e] => *e,
+            _ => self.cx.union_of(&errors, false, span),
+        })
+    }
+
+    /// `Promise.all<T>(ps)` / `Promise.race<T>(ps)` (or `<T, E>`) with `T` written, where `T` was
+    /// left to be inferred and lost: each promise is checked as a `Promise<T>`. One that would be
+    /// converted to it (a `Promise<number>` in `Promise.all<number | string>([…])`) is refused:
+    /// a converted promise settles a step after its own (#4011 item 1), so another promise could
+    /// settle or reject first where Node has this one first (`refuse_converted`).
+    pub(super) fn promise_combinator_typed(
+        &mut self,
+        prop: &ast::Ident,
+        type_args: &[ast::TypeExpr],
+        args: &[ast::Expr],
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
+        let (i, what) = match prop.name.as_str() {
+            "all" => (Intrinsic::PromiseAll, "`Promise.all`"),
+            _ => (Intrinsic::PromiseRace, "`Promise.race`"),
+        };
+        let mut c = self.intrinsic_sig(i, span);
+        c.what = what.to_string();
+        let mut slots = vec![None; c.slot_names.len()];
+        for (slot, t) in slots.iter_mut().zip(type_args) {
+            *slot = Some(self.resolve(t));
+        }
+        // `E` left out: the error type of the promises of an array literal, so that its elements
+        // are checked as promises of one type (else they are an array of a union of them).
+        if slots[1].is_none() {
+            slots[1] = self.literal_promise_errors(args, span);
+        }
+        if let Some(t) = slots[0] {
+            let e = slots[1].unwrap_or(self.cx.ty.never);
+            if self.refuse_converted(what, args, t, e) {
+                return self.error_expr(span);
+            }
+        }
+        let ck = self.check_call(&c, slots, args, exp, span);
+        self.intrinsic(i, ck.args, ck.ret, span)
+    }
+
+    /// Reports each promise of the array literal `args` that is no `Promise<t>` and would be
+    /// converted to one (`promise_combinator_typed`); whether there was one. The elements are
+    /// checked then, each as a promise of `t`.
+    fn refuse_converted(&mut self, what: &str, args: &[ast::Expr], t: TyId, e: TyId) -> bool {
+        let [ast::Expr {
+            kind: ast::ExprKind::Array(items),
+            ..
+        }] = args
+        else {
+            return false;
+        };
+        let pt = self.cx.ty.promise_rejecting(t, e);
+        let mut refused = false;
+        for item in items {
+            let Some(p) = self.trial_with(|lw| lw.expr(item, Some(pt), Want::Move).ty) else {
+                continue;
+            };
+            let Some(v) = self.cx.ty.promise_payload(p) else {
+                continue;
+            };
+            if v == t || self.cx.ty.is_bottom(v) {
+                continue;
+            }
+            let (shown, want) = (self.cx.display(p), self.cx.display(pt));
+            self.cx.error(
+                Diagnostic::error(
+                    format!("{what} with its type argument would convert this `{shown}` to a `{want}`, which is not supported yet"),
+                    item.span,
+                )
+                .with_note("a converted promise settles a step after its own, so another promise could settle or reject first where Node has this one first (#4011)")
+                .with_note("make the promise with that type (`async function f(): Promise<A | B>`), or leave out the type argument when the promises have one type"),
+            );
+            refused = true;
+        }
+        if refused {
+            for item in items {
+                self.expr(item, Some(pt), Want::Move);
+            }
+        }
+        refused
+    }
+
     /// The prelude's [`PROCESS_EXIT`] when this code is a program's own (not std's) and the
     /// prelude has it.
     fn exit_through_prelude(&self) -> Option<DefId> {
@@ -140,6 +249,13 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> Option<hir::Expr> {
+        // `Promise.all(ps)` and the others take any iterable, as in TypeScript: a `Map`'s or a
+        // `Set`'s iterator (or a generator) is collected into the array they take.
+        if ns.name == "Promise"
+            && matches!(prop.name.as_str(), "all" | "race" | "allSettled" | "any")
+        {
+            self.collect_iterable_args = true;
+        }
         let simple = match (ns.name.as_str(), prop.name.as_str()) {
             // A program's own exit goes through the prelude, which tells the leak counters'
             // report that live frames keep what they hold (std/prelude/process.velt

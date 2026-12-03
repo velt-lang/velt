@@ -10,6 +10,8 @@
 
 import { fnAddress, inline, noInline, stateDrop } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
+import * as lost from "./sched_node_lost";
+import * as hr from "./sched_node_handed";
 import * as nd from "./sched_node";
 import * as rc from "./sched_race";
 import * as x from "./sched_node_ext";
@@ -65,9 +67,15 @@ export function transfer(f: usize, glue: usize, hdrPoll: usize): bool {
     return false;
   }
   const n = nd.nodeOf(f);
-  if ((m.load32(n + nd.N_FLAGS) & ls.WAITS) !== 0) {
+  hr.used();
+  const fl = m.load32(n + nd.N_FLAGS);
+  if ((fl & ls.WAITS) !== 0) {
     // Listed while it waits in a hub: it leaves the list before it leaves the task.
     ls.leaveWaiting(n);
+  } else if ((fl & (lt.LISTED | nd.FINISHED)) === lt.LISTED) {
+    // Listed as one only its owner can run (sched_node_lost.velt `lone`, `chained`): it leaves
+    // the list too, as the other task may drop it on its own thread.
+    lost.leaveOnHandOver(n, fl);
   }
   if ((m.or32(n + nd.N_FLAGS, HANDED_OVER) & HANDED_OVER) === 0) {
     // The first hand-over: its glue is the node's from now on (the word is read only with the

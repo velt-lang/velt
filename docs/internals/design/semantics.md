@@ -201,7 +201,7 @@ passes, so type ids stay valid). A program without shares lowers once. `ShareKin
 | object literal type that is assigned somewhere (`Program::assigned_objects`), has `[Symbol.dispose]` or holds a `Mutex` | count + 1 | boxed like arrays (a pointer to the fields) |
 | other object literal types, `T \| null`, unions, tuples | part-wise share (`Glue::Share`) | parts as needed; an object type compared by identity is boxed instead |
 | function value | environment count + 1 (heap environments are always counted; a frame environment is copied to the heap) | — |
-| interface value | the data's share entry in the vtable (`SLOT_SHARE`) | — |
+| interface value | the data's share entry in the vtable (`SLOT_SHARE`): count + 1 of a counted object, or of the heap box holding a primitive or a value that is never changed in place (`lower/any_borrowed.rs`) | — |
 | `shared<T>` | its own atomic count | — |
 
 Hashing an object type or an array as a `Map` key counts it, so its pointer is the object

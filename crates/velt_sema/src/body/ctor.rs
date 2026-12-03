@@ -14,11 +14,22 @@ use velt_syntax::ast;
 use super::stmt::is_super_call;
 use super::FnCx;
 use crate::defs::FnInfo;
-use crate::hir::{self, DefId, ExprKind as H, LocalId, StmtKind as S, TyId};
+use crate::hir::{self, DefId, LocalId, TyId};
 
 impl FnCx<'_, '_> {
     /// Sets up the `super(...)` rules before a constructor body is checked.
     pub(super) fn ctor_begin(&mut self, f: &FnInfo, decl: &ast::FnDecl) {
+        if let Some(a) = f.owner.and_then(|o| self.cx.adt(o)) {
+            let own: Vec<String> = a.fields[a.own_fields_start..]
+                .iter()
+                .filter(|fl| !fl.has_default)
+                .map(|fl| fl.name.clone())
+                .collect();
+            let all: Vec<String> = a.fields.iter().map(|fl| fl.name.clone()).collect();
+            let (first, logical) = super::ctor_first_write::first_writes(&decl.body, &own, &all);
+            self.f.first_writes = first;
+            self.f.logical_targets = logical;
+        }
         if f.owner.is_none() || self.this_base().is_none() {
             return;
         }
@@ -93,14 +104,17 @@ impl FnCx<'_, '_> {
     /// Constructor rules once the body is checked: `super(...)` called in a derived class,
     /// every own field without a default assigned on every path. Records what the field
     /// initializers the constructor runs itself may throw.
-    pub(super) fn check_ctor(&mut self, f: &FnInfo, block: &hir::Block) {
+    pub(super) fn check_ctor(&mut self, def: DefId, f: &FnInfo, block: &hir::Block) {
         let Some(owner) = f.owner else { return };
         let base_ctor = self.base_ctor(f);
         let a = self.cx.adt(owner).expect("ICE: ctor owner");
         let needed: Vec<(u32, String)> = a.fields[a.own_fields_start..]
             .iter()
             .enumerate()
-            .filter(|(_, fl)| !fl.has_default)
+            // A field whose type takes `undefined` (`box: Box | undefined`) holds it until it
+            // is assigned, as in JavaScript: tsc requires neither an assignment nor one before a
+            // read.
+            .filter(|(_, fl)| !fl.has_default && !takes_undefined(&self.cx.ty, fl.ty))
             .map(|(i, fl)| ((a.own_fields_start + i) as u32, fl.name.clone()))
             .collect();
         let class = a.name.clone();
@@ -116,7 +130,7 @@ impl FnCx<'_, '_> {
         if let Some(base) = base.filter(|_| !self.f.super_called) {
             self.missing_super(f, &class, base);
         }
-        let assigned = assigned_fields(block, LocalId(0));
+        let assigned = self.reads_before_assignment(owner, def, base_ctor, block, &needed);
         for (idx, name) in needed {
             if !assigned.contains(&idx) {
                 self.cx.error(
@@ -130,6 +144,178 @@ impl FnCx<'_, '_> {
                 );
             }
         }
+    }
+
+    /// TS2565: a read of an own field without a default (`needed`) on a path where the
+    /// constructor has not assigned it yet, such as through a `catch` that skipped the `try`'s
+    /// assignment (#4082). The slot holds no value there, where JavaScript reads `undefined`.
+    /// Returns the fields assigned on every path that leaves the constructor (its end and each
+    /// `return`): a `try`'s assignments count only when its `catch` makes them too or doesn't
+    /// complete.
+    fn reads_before_assignment(
+        &mut self,
+        class: DefId,
+        def: DefId,
+        base_ctor: Option<DefId>,
+        block: &hir::Block,
+        needed: &[(u32, String)],
+    ) -> Vec<u32> {
+        let mut flow =
+            crate::ctor_reads::ReadFlow::new(LocalId(0), needed.iter().map(|(i, _)| *i).collect());
+        flow.logical = self.logical_reads();
+        flow.super_ctor = base_ctor;
+        let end = flow.block(block, Some(vec![]));
+        // `this` escaped before these fields were assigned: every read of them is tested
+        // (`ctor_reads`, `hir::Program::unset_fields`).
+        if !self.cx.scopes[self.module].is_std {
+            self.cx.ctor_this_calls.push(crate::ctor_reads::ThisCall {
+                class,
+                target: crate::ctor_reads::Target::Ctor(def),
+                unassigned: std::mem::take(&mut flow.escaped),
+                escapes: flow.escapes,
+            });
+        }
+        let exits = flow.exits.take();
+        for (idx, span) in flow.reported {
+            let name = needed
+                .iter()
+                .find(|(i, _)| *i == idx)
+                .map_or("", |(_, n)| n);
+            self.cx.error(
+                Diagnostic::error(
+                    format!("field `this.{name}` is read before the constructor assigns it"),
+                    span,
+                )
+                .with_note(format!(
+                    "on a path to this read, `this.{name}` is not assigned yet (a `catch` or `finally` runs without the `try`'s assignments, a loop's without its body's), where JavaScript reads `undefined`"
+                ))
+                .with_note(format!(
+                    "assign `this.{name}` on every path before reading it, or give the field a default"
+                )),
+            );
+        }
+        // No path leaves the constructor normally (it always throws): every field counts.
+        crate::ctor_reads::meet(end, exits)
+            .unwrap_or_else(|| needed.iter().map(|(i, _)| *i).collect())
+    }
+
+    /// The targets of the constructor's `this.f ??= v` / `||=`: their read of `f` is no read
+    /// before its assignment, as tsc counts it (TS2565 doesn't apply). The slot holds what it
+    /// gives: a class instance, `Map` or function field is tested (`ctor_logical`), any other
+    /// reads its zero, as the classes docs describe (the first of them in the body is an
+    /// assignment instead, `ctor_first_write`).
+    fn logical_reads(&self) -> Vec<velt_common::Span> {
+        (self.f.logical_targets.iter())
+            .filter(|(_, _, and)| !and)
+            .map(|(s, ..)| *s)
+            .collect()
+    }
+
+    /// A constructor's `this.f ??= v` / `this.f ||= v` (`ctor_first_write`): the first write of
+    /// `f` is `this.f = v`; on a class instance, `Map` or function field, any other one is
+    /// `if (FieldUnset(this.f)) this.f = v`, which is JavaScript's on the `undefined` such a slot
+    /// holds before it is assigned (a value of these types is never `null`, `0` or `false`).
+    pub(super) fn ctor_logical(
+        &mut self,
+        op: Option<ast::BinaryOp>,
+        target: &ast::Expr,
+        value: &ast::Expr,
+        as_value: bool,
+        span: velt_common::Span,
+    ) -> Option<(hir::Expr, bool)> {
+        use crate::hir::{ExprKind as E, TyKind as T};
+        let and = match op {
+            Some(ast::BinaryOp::Or | ast::BinaryOp::Nullish) => false,
+            Some(ast::BinaryOp::And) => true,
+            _ => return None,
+        };
+        if self.f.logical_plain == Some(target.span) {
+            return None;
+        }
+        if !and && self.f.first_writes.contains(&target.span) {
+            return Some(self.assign_as(None, target, value, as_value, span));
+        }
+        // Also one in a closure the constructor creates (its frame is an outer one there).
+        let name = std::iter::once(&self.f)
+            .chain(self.outer.iter())
+            .flat_map(|f| f.logical_targets.iter())
+            .find(|(s, _, a)| *s == target.span && *a == and)
+            .map(|(_, f, _)| f.clone())?;
+        // The field's type as the target reads here (also in a closure, through its `this`).
+        let mut place = self.expr(target, None, crate::body::Want::Borrow);
+        let fty = place.ty;
+        let slot = match self.cx.ty.kind(fty) {
+            T::Adt(..) => self.cx.class_of(fty).is_some(),
+            // A type parameter: tested where it is one of those (velt_vir `field_unset`).
+            T::Map(..) | T::FnPtr { .. } | T::Closure(_) | T::Param(_) => true,
+            T::Dyn(..) => crate::ctor_reads::dyn_slot(self.cx, fty),
+            _ => false,
+        };
+        if !slot {
+            return None;
+        }
+        if let E::Field { mode, .. } = &mut place.kind {
+            *mode = hir::UseMode::Borrow;
+        }
+        let (bool_, unit) = (self.cx.ty.bool_, self.cx.ty.unit);
+        let unset = E::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::FieldUnset),
+            args: vec![place],
+        };
+        let cond = self.mk(unset, bool_, target.span);
+        let (write, _) = self.assign_as(None, target, value, false, span);
+        // A set class, `Map` or function value is truthy and not nullish: `??=` / `||=` leave
+        // it, `&&=` assigns. A type parameter may be another type (velt_vir `field_unset` is
+        // false there), so a set field takes the assignment as written (`0 ||= 5` assigns).
+        let set = if matches!(self.cx.ty.kind(fty), T::Param(_)) {
+            let diags = self.cx.diags.len();
+            self.f.logical_plain = Some(target.span);
+            let (h, _) = self.assign_as(op, target, value, false, span);
+            self.f.logical_plain = None;
+            // The value was checked once already (`write`).
+            self.cx.diags.truncate(diags);
+            Some(h)
+        } else {
+            None
+        };
+        let block = |stmts: Vec<hir::Expr>| hir::Block {
+            stmts: stmts
+                .into_iter()
+                .map(|e| hir::Stmt {
+                    kind: hir::StmtKind::Expr(e),
+                    span,
+                })
+                .collect(),
+            value: None,
+            span,
+        };
+        // `??=` / `||=` assign an unset field. `&&=` skips it as a statement, as Node does (the
+        // field is `undefined` there); as a value it stops with the read guard's message, since
+        // the field has no `undefined` to give (the assignment's reader reads it after this).
+        let stop = if and && as_value {
+            let (never, str_) = (self.cx.ty.never, self.cx.ty.str_);
+            let msg = format!("TypeError: this.{name} is read before the constructor assigns it");
+            let msg = self.mk(E::Lit(hir::Lit::Str(msg)), str_, target.span);
+            let stop = E::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::Panic),
+                args: vec![msg],
+            };
+            vec![self.mk(stop, never, target.span)]
+        } else {
+            vec![]
+        };
+        let (then, els) = match (and, set) {
+            (false, set) => (vec![write], set.into_iter().collect()),
+            (true, Some(set)) => (stop, vec![set]),
+            (true, None) => (stop, vec![write]),
+        };
+        let (then, els) = (block(then), block(els));
+        let kind = E::If {
+            cond: Box::new(cond),
+            then: Box::new(self.mk(E::Block(then), unit, span)),
+            els: Box::new(self.mk(E::Block(els), unit, span)),
+        };
+        Some((self.mk(kind, unit, span), false))
     }
 
     /// TS2377: a derived constructor without `super(...)`, also when no base class has a
@@ -210,33 +396,11 @@ fn super_sites(s: &ast::Stmt, out: &mut Vec<velt_common::Span>) {
     }
 }
 
-/// Fields of `this` assigned on every path through `b` (conservative).
-fn assigned_fields(b: &hir::Block, this: LocalId) -> Vec<u32> {
-    let mut out = vec![];
-    for s in &b.stmts {
-        match &s.kind {
-            S::Expr(e) => field_assign(e, this, &mut out),
-            S::Block(inner) => out.extend(assigned_fields(inner, this)),
-            S::If {
-                then,
-                els: Some(els),
-                ..
-            } => {
-                let (t, e) = (assigned_fields(then, this), assigned_fields(els, this));
-                out.extend(t.into_iter().filter(|x| e.contains(x)));
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
-fn field_assign(e: &hir::Expr, this: LocalId, out: &mut Vec<u32>) {
-    if let H::Assign { place, .. } = &e.kind {
-        if let H::Field { base, index, .. } = &place.kind {
-            if matches!(base.kind, H::Local(l, _) if l == this) {
-                out.push(*index);
-            }
-        }
-    }
+/// Is `undefined` a value of type `t` (`T | undefined`, `T | null | undefined`)?
+fn takes_undefined(ty: &crate::types::Types, t: TyId) -> bool {
+    use crate::hir::{Nothing, TyKind};
+    matches!(
+        ty.kind(t),
+        TyKind::Option(_, Nothing::Undefined | Nothing::Both)
+    )
 }

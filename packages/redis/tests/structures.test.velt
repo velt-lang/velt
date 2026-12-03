@@ -21,7 +21,7 @@ export async function test_hashes() {
   assertEq(await c.hget(h, "missing"), null);
   assertEq(await c.hincrBy(h, "visits", 4), 5);
   const all = await c.hgetall(h);
-  const names = all.keys();
+  const names = [...all.keys()];
   names.sort();
   const lines: string[] = [];
   for (const k of names) {

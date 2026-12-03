@@ -27,7 +27,11 @@ export const X_QUIET: usize = 16;
 export const X_HUB: usize = 24;
 /** The hub a promise listed while it waits there keeps its waker in (sched_share_listed.velt). */
 export const X_WAITS: usize = 32;
-const X_BYTES: usize = 40;
+/** The hub of a lazy shared promise the node drives (sched_share_drive.velt). */
+export const X_DRIVES: usize = 40;
+/** The number of a handed-over rejection on the executor's list (sched_node_handed.velt). */
+export const X_HR_SEQ: usize = 48;
+const X_BYTES: usize = 56;
 
 /** Node `n`'s side block, or 0 when it has none. */
 @inline("always")

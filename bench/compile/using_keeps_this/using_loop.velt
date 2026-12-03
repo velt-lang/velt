@@ -1,0 +1,43 @@
+let closed = 0;
+
+class Res {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+  [Symbol.dispose]() {
+    closed += this.id;
+  }
+}
+
+class Base {
+  [Symbol.dispose]() {
+    closed += 1;
+  }
+}
+
+class Sub extends Base {
+  override [Symbol.dispose]() {
+    closed += 2;
+  }
+}
+
+function one(i: number): number {
+  using r = new Res(i);
+  return r.id;
+}
+
+function two(i: number): number {
+  using b: Base = i % 2 == 0 ? new Sub() : new Base();
+  return i;
+}
+
+function main() {
+  let sum = 0;
+  for (let i = 0; i < 1000000; i++) {
+    sum += one(i) + two(i);
+  }
+  console.log(sum, closed);
+}
+
+main();

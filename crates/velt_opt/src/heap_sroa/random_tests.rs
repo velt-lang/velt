@@ -528,7 +528,7 @@ fn random_program(seed: u64, escapes: bool, counted: bool, vtable: bool) -> Prog
     pb.finish()
 }
 
-/// Run `random_program` for 1500 seeds, alone and through the speed pipeline; returns how many
+/// Run `random_program` for 1500 seeds, alone, as the late look and through the speed pipeline; returns how many
 /// had objects replaced by the pass alone, and how many of those with a vtable (a third of the
 /// counted ones) allocated fewer objects after the pipeline than after it with `devirt` off.
 fn check_random_programs(counted: bool) -> (usize, usize) {
@@ -541,12 +541,17 @@ fn check_random_programs(counted: bool) -> (usize, usize) {
         let allocator = Allocator::find(&alone);
         replaced += usize::from(run(&aggs, allocator, &mut alone.funcs[0]).replaced);
         assert_valid(&alone);
+        let mut late = original.clone();
+        let changed = run_late(&aggs, allocator, &mut late.funcs[0]);
+        assert_valid(&late);
+        let same = late.to_string() == original.to_string();
+        assert!(changed || same, "seed {seed}: changed\n{late}");
         let mut pipeline = original.clone();
         crate::optimize(&mut pipeline, crate::OptLevel::Speed);
         assert_valid(&pipeline);
         for n in [0, 1, 2, 5] {
             let (want, _, kept) = execute(&original, n);
-            for p in [&alone, &pipeline] {
+            for p in [&alone, &late, &pipeline] {
                 let (got, _, got_kept) = execute(p, n);
                 assert_eq!((want, &kept), (got, &got_kept), "seed {seed}, n = {n}\n{p}");
             }

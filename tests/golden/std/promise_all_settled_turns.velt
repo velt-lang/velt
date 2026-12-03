@@ -1,0 +1,26 @@
+// check: no leaks
+// A child of an inline `Promise.all` that awaits a settled promise takes its turn there: the
+// later elements are evaluated and started first, also in a loop and after one, as Node runs
+// them (#4159, #3689). Node prints the same (the file with `main()` called, `i64` as `number`).
+function log(s: string): i64 {
+  console.log(s);
+  return 1;
+}
+
+async function f(name: string, x: i64): Promise<i64> {
+  console.log("start " + name);
+  await Promise.resolve(0);
+  console.log("end " + name);
+  return x;
+}
+
+async function main() {
+  const a = await Promise.all([f("a", log("arg a")), f("b", log("arg b"))]);
+  console.log(a.length);
+  for (let i = 0; i < 2; i++) {
+    const b = await Promise.all([f("loop" + i, 0), f("loop" + i + "b", 0)]);
+    console.log(b.length);
+  }
+  const c = await Promise.all([f("top", 0), f("top2", 0)]);
+  console.log(c.length);
+}

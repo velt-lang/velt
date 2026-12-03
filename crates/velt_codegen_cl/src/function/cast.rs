@@ -1,7 +1,7 @@
 //! Numeric casts with Rust `as` semantics: int↔int truncate/extend by *source* signedness,
 //! int→float, float→int saturating (NaN → 0), f32↔f64, Bool→int, int↔Ptr.
 
-use cranelift_codegen::ir::condcodes::IntCC;
+use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{self, types, InstBuilder};
 use velt_vir::vir::Ty;
 
@@ -105,5 +105,32 @@ impl Translator<'_, '_> {
             self.builder.ins().umin(w, max)
         };
         Ok(self.builder.ins().ireduce(to_type, wide))
+    }
+
+    /// `Intrinsic::TruncI64` of `v` (an `F32` when `f32`, else an `F64`), the values the LLVM
+    /// backend gives (vir.rs invariant 12): on x86-64 `i64::MIN` for `NaN` and out of range
+    /// (`cvttsd2si`), elsewhere the saturated value.
+    pub(super) fn trunc_i64(&mut self, v: ir::Value, f32: bool) -> ir::Value {
+        let sat = self.builder.ins().fcvt_to_sint_sat(types::I64, v);
+        let x86 = matches!(
+            self.module.isa().triple().architecture,
+            target_lexicon::Architecture::X86_64 | target_lexicon::Architecture::X86_64h
+        );
+        if !x86 {
+            return sat;
+        }
+        // In range: -2^63 <= v < 2^63, false for `NaN`.
+        let (lo, hi) = if f32 {
+            let lo = self.builder.ins().f32const(i64::MIN as f32);
+            (lo, self.builder.ins().f32const(-(i64::MIN as f32)))
+        } else {
+            let lo = self.builder.ins().f64const(i64::MIN as f64);
+            (lo, self.builder.ins().f64const(-(i64::MIN as f64)))
+        };
+        let ge = self.builder.ins().fcmp(FloatCC::GreaterThanOrEqual, v, lo);
+        let lt = self.builder.ins().fcmp(FloatCC::LessThan, v, hi);
+        let in_range = self.builder.ins().band(ge, lt);
+        let min = self.iconst(types::I64, i64::MIN as i128);
+        self.builder.ins().select(in_range, sat, min)
     }
 }

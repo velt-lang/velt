@@ -42,6 +42,8 @@ import * as st from "./sched_stats";
 import * as tq from "./sched_take";
 import * as t from "./sched_task";
 import * as wk from "./sched_wake";
+import * as ta from "./sched_turn_ack";
+import * as tt from "./sched_turn_transit";
 
 /**
  * Ticks the spares stay idle, worker 0 not stalled in a poll, before the monitor takes the rescue
@@ -68,8 +70,10 @@ export function relaxDuties(g: usize, now: usize): bool {
   if (relax === t.RELAX_DOING) {
     return true;
   }
+  // The task worker 0 polls (0: none), read once for this tick's look and its count.
+  const cur = m.load(g + t.E_CURRENT);
   if (relax === t.RELAX_ASKED) {
-    if (!stuck(g, now)) {
+    if (!stuck(g, now, cur)) {
       return true;
     }
     // Stalled in a poll before it relaxed: the request is taken back, and the spares come back
@@ -78,11 +82,12 @@ export function relaxDuties(g: usize, now: usize): bool {
       return true;
     }
     st.tookBack(sl.clock());
+    st.tookForStalled(cur);
     unretireAll(g);
     m.st(g + t.E_CALM, 0);
     return false;
   }
-  if (!calm(g, n, now)) {
+  if (!calm(g, n, now, cur)) {
     unretireAll(g);
     m.st(g + t.E_CALM, 0);
     return false;
@@ -112,9 +117,12 @@ export function relaxDuties(g: usize, now: usize): bool {
  * to run its thread: one woken from its park (by a carried sleep, or its own timer) and not run
  * yet was taken for stalled two ticks after the wake, and the request was taken back just before
  * it relaxed. Worker 0 then ran on shared, and the spares were woken over and over (#3134).
+ * `cur`: the task it polls (`E_CURRENT`, 0: none). Each request taken back for it is counted
+ * with `cur` (sched_stats.velt `tookForStalled`): one taken from a worker 0 in no poll is this
+ * mistake, which std_scheduler_rescue.rs checks for.
  */
-function stuck(g: usize, now: usize): bool {
-  return mon.stalled(g, now) && m.load(g + t.E_CURRENT) !== 0;
+function stuck(g: usize, now: usize, cur: usize): bool {
+  return mon.stalled(g, now) && cur !== 0;
 }
 
 /** Asks the spares (of `n` started workers) that have not answered yet to retire. */
@@ -173,17 +181,21 @@ export function idleDuties(g: usize): bool {
 }
 
 /**
- * Nothing for a spare to do, and worker 0 (`g`) not stalled in a poll at tick `now` (`stuck`):
- * every spare (`n` started workers) asleep with nothing queued, no task between two workers,
- * nothing offered.
+ * Nothing for a spare to do, and worker 0 (`g`, polling `cur`) not stalled in a poll at tick
+ * `now` (`stuck`): every spare (`n` started workers) asleep with nothing queued, no task between
+ * two workers, nothing offered.
  * A spare asked to retire, or retired, and in no poll counts as asleep while awake: the ask's
  * own wake (`ask`) gets it up to answer (`retiredLook`), and a retired one hands on what reaches
  * it. Taken for busy, the request was taken back before the answer whenever the OS was slow to
  * run the spare's thread (a tick, on a loaded machine), the ask came again `CALM_TICKS` later, and
  * worker 0 stayed shared, its workers woken over and over (#3500).
  */
-function calm(g: usize, n: usize, now: usize): bool {
-  if (stuck(g, now) || m.load(g + t.E_MOVING) !== 0) {
+function calm(g: usize, n: usize, now: usize, cur: usize): bool {
+  if (m.load(g + t.E_MOVING) !== 0) {
+    return false;
+  }
+  if (stuck(g, now, cur)) {
+    st.tookForStalled(cur);
     return false;
   }
   for (let i: usize = 1; i < n; i++) {
@@ -299,23 +311,27 @@ function keeps(e: usize): bool {
  * Retired spare `e` hands what reached it (its inbox, offers, queue) to worker 0 (`g`), their home
  * from now on, in the order they came.
  */
-function handOn(e: usize, g: usize): void {
+export function handOn(e: usize, g: usize): void {
+  // The turn's work (sched_turn_ack.velt).
+  const moving = ta.leaving();
   const mode = m.ld32(e + t.E_MODE);
   q.lock(e, mode);
   let k = tq.takeAll(e);
   q.unlock(e, mode);
   k = q.reverse(k);
-  k = chain(q.reverse(m.takeStack(e + t.E_OFFER)), k);
-  k = chain(q.reverse(m.takeStack(e + t.E_INBOX)), k);
+  k = chain(q.reverse(tt.takeAway(e, t.E_OFFER)), k);
+  k = chain(q.reverse(tt.takeAway(e, t.E_INBOX)), k);
   if (k === 0) {
     return;
   }
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
     m.st(k + t.T_HOME, g);
+    ta.carried(moving, k, g);
     m.pushStack(g + t.E_INBOX, k, t.T_NEXT);
     k = next;
   }
+  ta.landed(moving);
   wk.unpark(g);
 }
 
@@ -376,6 +392,7 @@ export function relax(g: usize): bool {
   pr.setLazyWorker(g + t.E_PANY);
   q.unlock(g, mode);
   m.and32(g + t.E_RELAX, ex.EXIT_DUE);
+  st.relaxed();
   return true;
 }
 

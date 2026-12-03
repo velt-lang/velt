@@ -1,0 +1,29 @@
+// Stringify of text that is not ASCII: `JSON.stringify` of 50k objects whose strings are
+// accented, CJK and emoji text (some with characters to escape), 8 times, and the length and
+// well-formedness of each result read back (the result's UTF-16 count and lone-surrogate count).
+struct Item {
+  id: i64;
+  name: string;
+  city: string;
+  note: string;
+  tags: string[];
+}
+
+function main() {
+  const names = ["Zoë", "Ångström", "José", "Łukasz", "Ἀθηνᾶ", "山田太郎", "Ольга", "Søren"];
+  const cities = ["Malmö", "São Paulo", "Zürich", "東京", "Kraków", "Αθήνα", "Москва", "Reykjavík"];
+  const items: Item[] = [];
+  for (let i: i64 = 0; i < 50000; i++) {
+    const k = (i % 8) as usize;
+    const note = `“${names[k]}” from ${cities[k]} 😀 #${i}\t"quoted"`;
+    const tags = [`étiquette ${i % 7}`, "日本語"];
+    items.push({ id: i, name: names[k], city: cities[k], note: note, tags: tags });
+  }
+  let total: i64 = 0;
+  for (let round = 0; round < 8; round++) {
+    const text = JSON.stringify(items);
+    total += text.length as i64;
+    total += text.endsWith("]") ? 1 : 0;
+  }
+  console.log(total);
+}

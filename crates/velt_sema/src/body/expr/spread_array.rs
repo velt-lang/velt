@@ -89,6 +89,7 @@ impl FnCx<'_, '_> {
             // `[...x]` of an `any`: an array, converted as `x as any[]` is (what `for...of`
             // through `any` iterates). Another value is a `TypeError` (#924).
             if self.cx.dynamic(h.ty) == Some(crate::any::Dynamic::Any) {
+                h = self.any_iterator_values(h);
                 let elems = self.cx.ty.array(h.ty);
                 h = match self.try_coerce(h, elems) {
                     Ok(h) | Err(h) => h,
@@ -303,6 +304,13 @@ impl FnCx<'_, '_> {
     /// A spread source that is not an array: an iterable (`[...gen()]`), else an error.
     fn spread_iterable(&mut self, h: hir::Expr, inner: &ast::Expr) -> Option<Consumable> {
         let h = self.unbrand(h);
+        let h = match self.drained(h) {
+            Ok(values) => {
+                let elem = self.cx.ty.array_elem(values.ty)?;
+                return Some(Consumable::fresh(values, elem));
+            }
+            Err(h) => h,
+        };
         let ty = h.ty;
         if self.is_consumable(ty) {
             return self.consumable(h);

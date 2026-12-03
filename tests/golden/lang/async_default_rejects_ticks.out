@@ -1,0 +1,11 @@
+tick A
+caught default boom
+tick B
+caught body body
+p.catch boom
+inner rejected inner
+ok 5
+p rejected boom
+1
+rej boom
+g3() rejected boom

@@ -45,7 +45,7 @@ start; the machine is noisy, so compare ratios.
 | json | 139 | 105 | 282 | yes |
 | sort | 104 | 81 | 349 | yes |
 
-- `char_code_at` indexes code units: on non-ASCII text it calls the runtime, which steps from the
-  thread's last position in the same string (`crates/velt_rt/src/str/recent.rs`).
+- `char_code_at` indexes code units: on non-ASCII text std steps from the thread's last position
+  in the same string (std/lang/string/positions.velt).
 - `sort` compares by code units; `append` and `csv` pay for code-unit `charCodeAt`, `slice` and
   `split` translations on non-ASCII text.

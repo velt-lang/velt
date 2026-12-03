@@ -175,6 +175,7 @@ export async function loadVelt(source, host = {}) {
     "velt:fetch": fetchHost(undefined, contexts),
     "velt:random": randomHost(),
     "velt:clock": clockHost(),
+    "velt:env": envHost(),
     "velt:turns": turns,
     ...host.imports,
   };
@@ -536,6 +537,39 @@ export function clockHost() {
     },
     date() {
       return Date.now();
+    },
+  };
+}
+
+/**
+ * The `velt:env` host module: the program's environment variables (std/process/env_js.velt).
+ * A JS host passes none, so it starts empty and holds what the program set, in the order first
+ * set, as `process.env` keeps them; each instance has its own.
+ */
+export function envHost() {
+  const vars = new Map();
+  let taken = [];
+  return {
+    has(name) {
+      return vars.has(name);
+    },
+    get(name) {
+      return vars.get(name) ?? "";
+    },
+    set(name, value) {
+      vars.set(name, value);
+    },
+    remove(name) {
+      vars.delete(name);
+    },
+    /** A copy of every variable as `[name, value, …]` for `entry`; its length. */
+    snapshot() {
+      taken = [...vars].flat();
+      return taken.length;
+    },
+    /** String `i` of the last `snapshot`. */
+    entry(i) {
+      return taken[i] ?? "";
     },
   };
 }

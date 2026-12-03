@@ -1,0 +1,43 @@
+// `deepEqual` and `assertEq` of cycles where an object of one side is met again further in with
+// another partner: `a = {kids: [a, a]}` against `b = {kids: [b2, b]}`, `b2 = {kids: [b, b2]}`.
+// Node 22's `util.isDeepStrictEqual` never ends here: its `handleCycles` takes both objects of a
+// compared pair out of its set, also one an outer pair put there, so that object is new again and
+// the comparison starts over until Node overflows its stack (`RangeError: Maximum call stack size
+// exceeded`). Velt follows Node's rule except that a pair takes out only the objects it added
+// (std/lang/hooks/deep_eq.velt), so it ends: every node is `{v: 1}` with two kids, the unfolded
+// trees are equal, and the answer is `true`. Expected output: Node 22's on the lines where a value
+// differs (`false`); Velt's where Node overflows its stack.
+type T = { v: number; kids: T[] };
+
+function node(v: number): T {
+  return { v: v, kids: [] };
+}
+
+function pair(v: number): T[] {
+  const b = node(1);
+  const b2 = node(v);
+  b.kids.push(b2);
+  b.kids.push(b);
+  b2.kids.push(b);
+  b2.kids.push(b2);
+  return [b, b2];
+}
+
+function main() {
+  console.log("start");
+  const a = node(1);
+  a.kids.push(a);
+  a.kids.push(a);
+  const [b, b2] = pair(1);
+  console.log("a b", deepEqual(a, b), deepEqual(b, a));
+  console.log("a b2", deepEqual(a, b2), deepEqual(b2, a));
+  console.log("again", deepEqual(a, b));
+  const [c, c2] = pair(2);
+  console.log("value differs", deepEqual(a, c), deepEqual(c, a), deepEqual(a, c2));
+  assertEq(a, b);
+  assertEq(b2, a);
+  console.log("assertEq passed");
+  console.log("in an array", deepEqual([a, b], [b, a]), deepEqual([a], [c]));
+}
+
+main();

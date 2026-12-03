@@ -166,6 +166,7 @@ fn canonical(mut p: Box<velt_sema::hir::Program>) -> String {
         generated,
         decorators,
         assigned_objects,
+        unset_fields,
         changes_held,
         glue_bodies
     );

@@ -150,11 +150,17 @@ impl FnCx<'_, '_> {
         if sig.required > n && !want.rest && undefined_args == 0 {
             return None;
         }
+        // A function whose value fills in its defaults (`any_defaults::value_entry`) takes
+        // `undefined` for them as it is: the value itself, the same function wherever it is taken.
+        let entry_fills = |s: &mut Self| match s.named_plain_fn(arg) {
+            Some(hir::FnWrapped::Fn(e, _)) => crate::any_defaults::value_target(s.cx, e) != e,
+            _ => false,
+        };
         if sig.shape() == want
             && !drops_result
             && !widens_result
             && !becomes_task
-            && !self.defaults_take_undefined(&sig, &want_tys)
+            && (!self.defaults_take_undefined(&sig, &want_tys) || entry_fills(self))
         {
             return None;
         }
@@ -261,6 +267,9 @@ impl FnCx<'_, '_> {
             if let Some(c) = closure {
                 self.f.closure_consts.insert(local, c);
             }
+            if let H::FnRef(d, args) = &v.kind {
+                self.f.fn_consts.insert(local, (*d, args.clone()));
+            }
             (local, v)
         });
         let named_call = call.clone();
@@ -353,7 +362,15 @@ impl FnCx<'_, '_> {
             return None;
         };
         let discard = ret == self.cx.ty.unit;
-        let promise = if discard {
+        // `any` or `unknown` where no frame holds the hidden local that converting the
+        // closure's function type would need (a module constant, #4021): the wrapper calls the
+        // arrow in place, and the arrow's promise converts to the expected result.
+        let top = self.frameless()
+            && matches!(
+                self.cx.dynamic(ret),
+                Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
+            );
+        let promise = if discard || top {
             self.cx.ty.promise(ret)
         } else {
             self.promise_member(ret)?
@@ -366,8 +383,9 @@ impl FnCx<'_, '_> {
             throws,
             rest,
         });
-        // A `void` callback's promise rejects with what the arrow throws.
-        let async_ty = if discard {
+        // A `void` callback's promise rejects with what the arrow throws, and so does one
+        // held as `any`.
+        let async_ty = if discard || top {
             self.cx.ty.without_error_types(async_ty)
         } else {
             async_ty
@@ -396,8 +414,10 @@ impl FnCx<'_, '_> {
     }
 
     /// An arrow that is not `async` whose declared result type is a member of the union the
-    /// function type returns (`(req): Response => …` for `(req) => Response | Promise<Response>`):
-    /// checked as a function returning that member, then wrapped so its result converts.
+    /// function type returns (`(req): Response => …` for `(req) => Response | Promise<Response>`),
+    /// or any other type where the function type returns `any` or `unknown` and no frame holds
+    /// a hidden local: checked as a function returning that type, then wrapped so its result
+    /// converts.
     pub(super) fn declared_member_callback(
         &mut self,
         e: &ast::Expr,
@@ -422,11 +442,22 @@ impl FnCx<'_, '_> {
             return None;
         };
         let inner = self.cx.ty.core(want).unwrap_or(want);
-        if inner == want && self.cx.union_def(inner).is_none() {
+        // Or another type where no frame holds a hidden local and `any` or `unknown` is expected
+        // (`(x): Promise<number> => …` or `(x): number => …` in a module constant, #4021).
+        let top = self.frameless()
+            && matches!(
+                self.cx.dynamic(want),
+                Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
+            );
+        if inner == want && self.cx.union_def(inner).is_none() && !top {
             return None;
         }
         let declared = self.resolve_quiet(ret)?;
-        if !self.result_widens(declared, want) {
+        let widens = match top {
+            true => declared != want,
+            false => self.result_widens(declared, want),
+        };
+        if !widens {
             return None;
         }
         let shape = Shape::of(ptys.len(), rest);

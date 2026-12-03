@@ -1,0 +1,98 @@
+// Errors that are no class's objects (a string, a number, an object literal, an array, a union with
+// one), thrown next to a call through `any` and leaving through a written clause, an interface
+// method's bound and a function type's `throws`, in a program that converts a throwing function to
+// `any`: they reach the `catch`, as before the program's calls through `any` could throw (#3916).
+// Node twin: any_call_clause_values.mjs.
+function check(x: number): number {
+  if (x < 0) throw new RangeError("neg " + x);
+  return x;
+}
+const table: any = { check, show: (): string => "shown" };
+function helper(x: number): number {
+  return table.check(x) as number;
+}
+function str(x: number): number {
+  if (x > 10) throw "big " + x;
+  return helper(x);
+}
+function viaStr(x: number): number throws string {
+  return str(x);
+}
+function num(x: number): number {
+  if (x > 10) throw 42;
+  return helper(x);
+}
+function viaNum(x: number): number throws number {
+  return num(x);
+}
+function obj(x: number): number {
+  if (x > 10) throw { code: 5 };
+  return helper(x);
+}
+function viaObj(x: number): number throws { code: number } {
+  return obj(x);
+}
+function arr(x: number): number {
+  if (x > 10) throw [1, 2];
+  return helper(x);
+}
+function viaArr(x: number): number throws number[] {
+  return arr(x);
+}
+function both(x: number): number {
+  if (x > 20) throw "str";
+  if (x > 10) throw new RangeError("big");
+  return helper(x);
+}
+function viaBoth(x: number): number throws string | RangeError {
+  return both(x);
+}
+interface Src {
+  get(x: number): number throws string;
+}
+class S implements Src {
+  get(x: number): number {
+    return str(x);
+  }
+}
+const s: Src = new S();
+const f: (x: number) => number throws string = (x) => str(x);
+
+console.log(viaStr(1), viaNum(1), viaObj(1), viaArr(1), viaBoth(1), s.get(1), f(1));
+try {
+  viaStr(11);
+} catch (e) {
+  console.log("string", e);
+}
+try {
+  viaNum(11);
+} catch (e) {
+  console.log("number", e);
+}
+try {
+  viaObj(11);
+} catch (e) {
+  console.log("object", e.code);
+}
+try {
+  viaArr(11);
+} catch (e) {
+  console.log("array", e.length);
+}
+for (const x of [11, 21]) {
+  try {
+    viaBoth(x);
+  } catch (e) {
+    console.log("union", `${e}`);
+  }
+}
+try {
+  s.get(11);
+} catch (e) {
+  console.log("bound", e);
+}
+try {
+  f(11);
+} catch (e) {
+  console.log("function type", e);
+}

@@ -20,6 +20,7 @@ mod parallel;
 mod rounding;
 mod static_atomic;
 mod tls;
+mod trunc_i64;
 mod variadic;
 mod wide;
 mod winx64_unwind;

@@ -97,12 +97,13 @@ impl FnCx<'_, '_> {
             None => self.number_branches(t, f, then, els),
             Some(_) => (t, f),
         };
-        let (t, f, ty) = match kept {
-            true if t.ty != f.ty => {
+        let (t, f, ty) = match (kept, self.any_arms(t, f, (then, els))) {
+            (_, (t, f, Some(any))) => (t, f, any),
+            (true, (t, f, None)) if t.ty != f.ty => {
                 let u = self.cx.union_of(&[t.ty, f.ty], false, span);
                 (self.coerce(t, u), self.coerce(f, u), u)
             }
-            _ => self.unify_branches(t, f, exp),
+            (_, (t, f, None)) => self.unify_branches(t, f, exp),
         };
         let kind = H::If {
             cond: Box::new(c),
@@ -110,6 +111,52 @@ impl FnCx<'_, '_> {
             els: Box::new(f),
         };
         self.mk(kind, ty, span)
+    }
+
+    /// A conditional with an `any` arm is an `any`, as TypeScript types it (`string | any`),
+    /// whatever its context expects: `c ? "u" : o.name`, `s += c ? "q" : a.v`, `id(c ? 0 : a.v)`.
+    /// An arm checked against the expected type comes back converted (`AnyTo`) and is taken as
+    /// the `any` it converts; the other arm is boxed. The context then takes the `any` as it
+    /// takes one written alone, so a value of another type (`undefined`, a number for a string)
+    /// is what `+=`, `+` or a type parameter make of it rather than a stop. The arms, and the
+    /// `any` when there is such an arm (`None`: the arms as they came).
+    fn any_arms(
+        &mut self,
+        t: hir::Expr,
+        f: hir::Expr,
+        (then, els): (&ast::Expr, &ast::Expr),
+    ) -> (hir::Expr, hir::Expr, Option<TyId>) {
+        let (t, f) = (self.unconverted_any(t, then), self.unconverted_any(f, els));
+        let any = match (self.is_any(t.ty), self.is_any(f.ty)) {
+            (true, _) => t.ty,
+            (_, true) => f.ty,
+            _ => return (t, f, None),
+        };
+        if t.ty == f.ty {
+            return (t, f, Some(any));
+        }
+        let (t, f) = (self.coerce(t, any), self.coerce(f, any));
+        (t, f, Some(any))
+    }
+
+    /// The `any` an arm `h` converts to the expected type (`AnyTo(x)` with `x` an `any`), unless
+    /// the arm is written as a conversion (`a.v as string`); else `h` itself.
+    fn unconverted_any(&self, h: hir::Expr, e: &ast::Expr) -> hir::Expr {
+        if matches!(
+            super::object_builtins::strip_parens(e).kind,
+            ast::ExprKind::Cast { .. }
+        ) {
+            return h;
+        }
+        match h.kind {
+            H::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::AnyTo),
+                mut args,
+            } if args.len() == 1 && self.is_any(args[0].ty) => args
+                .pop()
+                .unwrap_or_else(|| unreachable!("ICE: AnyTo of one operand without it")),
+            kind => hir::Expr { kind, ..h },
+        }
     }
 
     /// `const kind = c ? ("a" as const) : ("b" as const)` (or, for a `const`, `c ? "a" : "b"`):
@@ -261,6 +308,7 @@ impl FnCx<'_, '_> {
         if let Some(ty) = joined {
             return (t, f, ty);
         }
+        let (t, f) = self.iterator_join(t, f);
         // A failed conversion may give back a changed branch (a literal no longer written as
         // one), so each is tried on a copy: the branch as checked still converts to `exp` (#3370).
         let tt = t.ty;

@@ -70,7 +70,8 @@ export declare function noteStdUse(name: string): void;
 /**
  * A constant, and an `if` lowers only the branch it takes: is a `noteStdUse(name)` reachable, with
  * `name` a string literal? So code that only matters after some other code has run isn't compiled
- * without it.
+ * without it. The `then` block of an `if (stdUsed(name) …)` is not live either until a
+ * `noteStdUse(name)` is (docs/internals/design/lazy-std.md "Live code"): declare no local in it.
  */
 @intrinsic
 export declare function stdUsed(name: string): bool;

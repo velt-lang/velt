@@ -116,13 +116,14 @@ impl VeltStr {
         }
     }
 
-    /// Before a slice's position is first remembered (`recent.rs`): mark its buffer, so freeing
-    /// it bumps the epoch that expires the entry. Nothing for other strings.
+    /// Mark the buffer of a slice as std does before it first remembers a position in it, so
+    /// freeing it bumps the epoch that expires the entry; for the runtime's tests. Nothing for
+    /// other strings.
     ///
     /// # Safety
     /// `self` must be valid and not ASCII (a non-ASCII slice's buffer has a header).
-    #[inline]
-    pub(super) unsafe fn mark_remembered(&self) {
+    #[cfg(test)]
+    pub(crate) unsafe fn mark_remembered(&self) {
         if self.is_slice() {
             heap::mark_remembered(self.buffer());
         }

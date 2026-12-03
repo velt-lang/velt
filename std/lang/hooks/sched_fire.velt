@@ -6,6 +6,7 @@
 // (#3241).
 
 import { inline, noInline } from "velt/lang/intrinsics";
+import * as jd from "./sched_join_dead";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
 import * as node from "./sched_node";
@@ -166,7 +167,11 @@ function resume(
   }
   if (own) {
     node.run(k, w, false, 1);
-    node.release(w);
+    if (jd.spawned(k) && jd.lone(w)) {
+      jd.release(w);
+    } else {
+      node.release(w);
+    }
   } else {
     m.wakeOwned(w);
   }
@@ -213,7 +218,12 @@ function runWoken(e: usize, k: usize): void {
   while (n !== 0) {
     const nx = wn.nextWoken(n);
     node.run(k, n, true, 1);
-    node.release(n);
+    // As sched_run.velt `runWoken` (sched_join_dead.velt).
+    if (jd.spawned(k) && jd.lone(n)) {
+      jd.release(n);
+    } else {
+      node.release(n);
+    }
     run.drain(e, k);
     n = nx;
   }

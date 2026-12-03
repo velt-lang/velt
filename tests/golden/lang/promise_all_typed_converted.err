@@ -1,0 +1,3 @@
+promise_all_typed_converted.velt:13:50: error: `Promise.race` with its type argument would convert this `Promise<f64>` to a `Promise<string | f64>`, which is not supported yet
+promise_all_typed_converted.velt:14:47: error: `Promise.all` with its type argument would convert this `Promise<f64>` to a `Promise<f64 | null>`, which is not supported yet
+promise_all_typed_converted.velt:16:49: error: `Promise.all` with its type argument would convert this `Promise<f64, Error>` to a `Promise<string | f64, Error>`, which is not supported yet

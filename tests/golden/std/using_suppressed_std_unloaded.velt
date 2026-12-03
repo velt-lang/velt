@@ -1,0 +1,42 @@
+// A program whose only `using` declarations are std's (`taskScope`'s children) doesn't load
+// `SuppressedError` either (#3902): std's hooks don't throw. Its `any` fields would make dropping
+// any `Error` count as running any class's hooks, and the `Error` made under `with` here would
+// then reach `Asks.toJSON`, which calls a function value.
+import { TaskScope, taskScope } from "velt/task";
+
+let calls = 0;
+
+class Asks {
+  f: () => number;
+  constructor(f: () => number) {
+    this.f = f;
+  }
+  toJSON(): number {
+    return this.f();
+  }
+}
+
+class CodeError extends Error {
+  code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+async function child(n: number): Promise<number> {
+  return n * 2;
+}
+
+async function main() {
+  const book: shared<Mutex<number>> = shared(new Mutex(7));
+  const e = book.with((n) => new CodeError(`E${n}`, "failed"));
+  console.log(e.code, e.message);
+  console.log(JSON.stringify(new Asks(() => ++calls)));
+  const sum = await taskScope(async (scope: TaskScope<never>): Promise<number> => {
+    const a = scope.spawn(child(1));
+    const b = scope.spawn(child(2));
+    return (await a) + (await b);
+  });
+  console.log(`scope ${sum}`);
+}

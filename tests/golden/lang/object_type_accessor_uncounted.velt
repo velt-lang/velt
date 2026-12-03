@@ -1,0 +1,45 @@
+// check: no leaks
+// An object type with accessors converted to its plain object type in a program that never
+// counts that type (it never shares one of its values): the value the interface value holds,
+// not its box's address (#3126).
+type L = { get v(): number; set v(x: number); label: string };
+type P = { v: number; label: string };
+
+function take(x: P): number {
+  return x.v;
+}
+
+function once(i: number): number {
+  const l: L = { v: i, label: "item " + i + " with a label longer than an inline string" };
+  return take(l);
+}
+
+function made(i: number): L {
+  return { v: i, label: "made " + i + " with a label longer than an inline string" };
+}
+
+const lit: L = { v: 3, label: "a" };
+const p: P = lit;
+console.log(p.v, p.label);
+
+function inner(x: L): number {
+  const q: P = x;
+  return q.v;
+}
+console.log(inner({ v: 4, label: "b" }));
+
+const cast: L = { v: 5, label: "c" };
+console.log((cast as P).v);
+const listed: L = { v: 6, label: "d" };
+const ps: P[] = [listed];
+console.log(ps[0].label);
+const split: L = { v: 7, label: "e" };
+const { v, label } = split as P;
+console.log(v, label);
+const held: L = { v: 8, label: "f" };
+const o = { p: held as P };
+console.log(o.p.v, o.p.label);
+
+let n = 0;
+for (let i = 0; i < 5; i++) n += once(i) + take(made(i * 10));
+console.log(n);

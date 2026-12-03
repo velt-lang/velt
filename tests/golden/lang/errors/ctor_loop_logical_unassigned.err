@@ -1,0 +1,5 @@
+ctor_loop_logical_unassigned.velt:10:17: error: field `this.box` is read before the constructor assigns it
+ctor_loop_logical_unassigned.velt:7:3: error: field `box` is not initialized by the constructor of `D`
+ctor_loop_logical_unassigned.velt:22:17: error: field `this.box` is read before the constructor assigns it
+ctor_loop_logical_unassigned.velt:15:3: error: field `box` is not initialized by the constructor of `L`
+ctor_loop_logical_unassigned.velt:27:19: error: field `this.box` is read before the constructor assigns it

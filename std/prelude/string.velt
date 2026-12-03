@@ -13,6 +13,8 @@
 // `Number(s)` and `parseFloat(s)` are Velt code (#1658).
 import { toNumber, parseFloatOf } from "velt/lang/number/parse";
 import { parseIntOf } from "velt/lang/number/parse_int";
+import { unitString } from "velt/lang/string/unit_string";
+import { anyString } from "velt/lang/hooks/any_text";
 import {
   hookCall,
   inline,
@@ -28,7 +30,6 @@ import {
 } from "velt/lang/intrinsics";
 
 declare function velt_rt_str_byte_slice(s: string, start: u64, end: u64, units: u64): string;
-declare function velt_rt_str_from_char_code(code: i64): string;
 
 /**
  * The byte length of `s` when it is ASCII (its units are its bytes), else 0, from its words
@@ -116,16 +117,6 @@ function relativePos(i: i64, n: u64): u64 {
   return (i as u64) < n ? i as u64 : n;
 }
 
-/**
- * The one-unit string of the UTF-16 code unit `code & 0xffff`: an ASCII one is its inline
- * string, with no call; another (a lone surrogate among them) is the runtime's.
- */
-@inline("always")
-function unitText(code: i64): string {
-  const unit = code & 0xffff;
-  return unit < 0x80 ? strAsciiWords(unit as u64, 0, 0, 1) : velt_rt_str_from_char_code(unit);
-}
-
 // `split` without a limit: the largest `ToUint32`.
 const NO_LIMIT: number = 4294967295;
 
@@ -171,6 +162,22 @@ extend string {
   /** [start, end); negative positions count from the end; clamped; "" if start >= end. */
   slice(start: i64 = 0, end: i64 = END): string {
     return sliceOf(this, start, end);
+  }
+
+  /**
+   * Returns a string that contains the concatenation of two or more strings: this one, then
+   * each value as JS's `String(x)` writes it (`"ab".concat("cd", 1, true)` is `"abcd1true"`).
+   */
+  concat(...values: any[]): string {
+    let s = this;
+    for (const v of values) {
+      // JS's `ToString`, which rejects a symbol (`String(x)` alone writes one).
+      if (typeof v === "symbol") {
+        panic("TypeError: Cannot convert a Symbol value to a string");
+      }
+      s += anyString(v, "");
+    }
+    return s;
   }
 
   /** Like `slice`, but negative positions are 0 and swapped bounds are reordered (JS rules). */
@@ -390,11 +397,11 @@ export class String {
    */
   static fromCharCode(...codes: f64[]): string {
     if (codes.length == 1) {
-      return unitText((codes[0] % 65536) as i64);
+      return unitString((codes[0] % 65536) as i64);
     }
     let s = "";
     for (const code of codes) {
-      s += unitText((code % 65536) as i64);
+      s += unitString((code % 65536) as i64);
     }
     return s;
   }
@@ -412,11 +419,11 @@ export class String {
       }
       const c = cp as i64;
       if (c < 0x10000) {
-        s += unitText(c);
+        s += unitString(c);
       } else {
         // The pair's halves join into one character.
-        s += velt_rt_str_from_char_code(0xd800 + ((c - 0x10000) >> 10));
-        s += velt_rt_str_from_char_code(0xdc00 + ((c - 0x10000) & 0x3ff));
+        s += unitString(0xd800 + ((c - 0x10000) >> 10));
+        s += unitString(0xdc00 + ((c - 0x10000) & 0x3ff));
       }
     }
     return s;

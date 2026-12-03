@@ -1,0 +1,41 @@
+// Row (#3842): what programs do with a `Map`'s and a `Set`'s `keys()`, `values()` and
+// `entries()`: loops over the calls (the compiler's cursor walk), spreads and `Array.from` of
+// them, a loop over a held iterator, `new Set(m.keys())`, and `Object.fromEntries`. Count
+// instructions (cachegrind) at base and head.
+import { Set } from "velt/collections";
+
+const m = new Map<number, string>();
+const words = new Map<string, number>();
+const s = new Set<number>();
+for (let i = 0; i < 4000; i++) {
+  m.set(i * 7, `v${i}`);
+  words.set(`w${i}`, i);
+  s.add(i * 3);
+}
+
+let check = 0;
+for (let round = 0; round < 60; round++) {
+  for (const k of m.keys()) {
+    check += k;
+  }
+  for (const v of words.values()) {
+    check += v;
+  }
+  for (const [k, v] of words.entries()) {
+    check += k.length + v;
+  }
+  for (const x of s.values()) {
+    check += x;
+  }
+  check += ([...m.keys()].length as number) + [...words.values()][7];
+  check += (Array.from(s.values()).length + Array.from(m.entries()).length) as number;
+  const held = words.keys();
+  for (const k of held) {
+    check += k.length;
+  }
+  check += new Set<number>(m.keys()).size as number;
+  if (round % 10 == 0) {
+    check += Object.keys(Object.fromEntries(words.entries())).length as number;
+  }
+}
+console.log(check);

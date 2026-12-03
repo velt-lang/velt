@@ -1,0 +1,45 @@
+// A throw from a proxy's apply trap reaches the caller's `catch` for every member-call shape
+// (`o[k](x)`, `arr[0](x)`, `o["t"](x)` in a function, `(o["t"])(x)`, `o.t(x)`, `o?.[k]?.(x)`), with the
+// object as the trap's `thisArg`, in a program without functions taking `this` (#3999).
+const add = (a: number, b: number) => a + b;
+const traced: any = new Proxy(add, {
+  apply(t: any, th: any, args: any[]): any {
+    throw new Error(`boom ${th === undefined ? "u" : th.name}`);
+  },
+});
+
+function inner(o: any): void {
+  try {
+    o["t"](1, 2);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}
+
+function viaRec(r: Record<string, any> | undefined): void {
+  try {
+    r?.t?.(1, 2);
+    console.log("no call");
+  } catch (e) {
+    console.log("nullable record", (e as Error).message);
+  }
+}
+
+function main(): void {
+  viaRec({ name: "r", t: traced });
+  viaRec(undefined);
+  const o: any = { name: "o", t: traced };
+  const k = "t";
+  const arr: any[] = [traced];
+  try { traced(1, 2); } catch (e) { console.log("plain", (e as Error).message); }
+  try { o[k](1, 2); } catch (e) { console.log("index", (e as Error).message); }
+  try { arr[0](1, 2); } catch (e) { console.log("elem", (e as Error).message); }
+  inner(o);
+  try { (o["t"])(1, 2); } catch (e) { console.log("paren", (e as Error).message); }
+  try { o.t(1, 2); } catch (e) { console.log("member", (e as Error).message); }
+  try { o?.[k]?.(1, 2); } catch (e) { console.log("optional", (e as Error).message); }
+  const rec: Record<string, any> = { name: "rec", t: traced };
+  try { arr?.[0]?.(1, 2); } catch (e) { console.log("typed elem", (e as Error).message); }
+  try { rec?.t?.(1, 2); } catch (e) { console.log("record", (e as Error).message); }
+  console.log("end");
+}
