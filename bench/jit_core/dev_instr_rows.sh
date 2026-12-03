@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Instructions (cachegrind) of the `velt dev` JIT host, base against head: a start, and a start
-# plus one in-place edit of the program (the reload is the difference). Each run takes a copy of
+# plus one in-place edit of the program: the host of the edited version. Each run takes a copy of
 # a build cache that a `velt build` stored the hook objects in (VELT_PREBUILT_HOOKS=fill) and a
 # first `velt dev` linked the hook library in, so the host loads the library (as a warm start
 # does). The host is ended with SIGTERM once it waits for changes; its cachegrind file is the
@@ -10,7 +10,8 @@
 #
 # Programs: hello, one calling std's string hooks, and app10k (bench/compile/scale/app.py 10000).
 # STD is the std both sides read (VELT_STD); WORK is a scratch directory. Prints
-# `<prog> <side> start=<Ir> start+reload=<Ir> reload=<difference>`, each the least of N runs.
+# `<prog> <side> start=<Ir> reload=<Ir>`, each the least of N runs: the host that started, and
+# the host that ran the edited version.
 set -euo pipefail
 BASE=$1
 HEAD=$2
@@ -48,7 +49,7 @@ children() {
 }
 # One host run of velt `$1` with cache `$2` on dir `$3` file `$4`; `$5` = 1 edits once. Prints Ir.
 one() {
-  local velt=$1 cache=$2 dir=$3 file=$4 reload=$5 out log pid kids k f
+  local velt=$1 cache=$2 dir=$3 file=$4 reload=$5 out log pid kids k f hosts
   out=$(mktemp -d "$W/cg.XXXXXX")
   log=$out/log
   cp "$dir/$file" "$dir/$file.orig"
@@ -70,14 +71,13 @@ one() {
   kill -TERM "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   mv "$dir/$file.orig" "$dir/$file"
-  for f in "$out"/cg.*; do
-    if grep -q '^cmd:.*--host' "$f"; then
-      grep '^summary:' "$f" | awk '{print $2}'
-      return
-    fi
-  done
-  echo "no host file in $out" >&2
-  return 1
+  # The hosts' files by process id: the first host's start, and with an edit the host that ran
+  # the edited version (the programs exit, so the edit starts a host of its own).
+  hosts=$(grep -l '^cmd:.*--host' "$out"/cg.* | sort -t. -k2 -n)
+  f=$(echo "$hosts" | head -1)
+  [ "$reload" = 1 ] && f=$(echo "$hosts" | tail -1)
+  [ "$(echo "$hosts" | wc -l)" -gt "$reload" ] || { echo "no host file in $out" >&2; return 1; }
+  grep '^summary:' "$f" | awk '{print $2}'
 }
 min() { sort -n | head -1; }
 for prog in hello strs app10k; do
@@ -121,6 +121,6 @@ for prog in hello strs app10k; do
     col() { awk -v s="$side" -v c="$1" '$1 == s { print $c }' "$W/$prog.instr" | min; }
     s=$(col 2)
     r=$(col 3)
-    echo "$prog $side start=$s start+reload=$r reload=$((r - s)) (Ir, least of $N)"
+    echo "$prog $side start=$s reload=$r (Ir, least of $N)"
   done
 done

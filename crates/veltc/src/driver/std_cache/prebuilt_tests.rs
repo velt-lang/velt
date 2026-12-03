@@ -176,7 +176,12 @@ fn a_debug_build_for_arm64_linux_has_a_finder_where_x86_64_linux_has() {
 
 /// Store a stand-in object of the module of `hook` in `finder`'s cache, its manifest listing
 /// `statics`.
-fn store_stand_in(finder: &Finder, dir: &Path, hook: usize, statics: Vec<String>) {
+fn store_stand_in(
+    finder: &Finder,
+    dir: &Path,
+    hook: usize,
+    (tls, statics): (Vec<String>, Vec<String>),
+) {
     let key = finder.lookup_key(HOOKS[hook].module_entry);
     let object_key = object_key(&key, &[]);
     let built = dir.join("built.o");
@@ -186,7 +191,7 @@ fn store_stand_in(finder: &Finder, dir: &Path, hook: usize, statics: Vec<String>
         object: object_key.hex(),
         entries: vec![],
         files: vec![],
-        tls: vec![],
+        tls,
         statics,
     };
     write_atomically(&finder.manifest_path(&key), &manifest.render()).unwrap();
@@ -194,8 +199,9 @@ fn store_stand_in(finder: &Finder, dir: &Path, hook: usize, statics: Vec<String>
 
 /// `velt dev`'s finder (`prebuilt_jit.rs`): a library the cache lacks is a miss for this check
 /// (it is linked in the background), one that can't be linked (here, not an object at all) says
-/// why, and a module that imports a process static of the program is in none. Each module is
-/// compiled in: never an error.
+/// why, and a module that keeps thread-local values of the program's is in none; one that imports
+/// a process static is in it (`velt` defines the word: `dev/process_statics.rs`). Each module
+/// left out is compiled in: never an error.
 #[test]
 fn a_jit_finder_misses_what_its_library_cannot_hold() {
     let hook = prebuilt::of_symbol("velt_hook_prebuilt_probe_text").unwrap();
@@ -207,7 +213,7 @@ fn a_jit_finder_misses_what_its_library_cannot_hold() {
     };
     let tmp = tempfile::tempdir().unwrap();
     let unlinkable = jit(tmp.path());
-    store_stand_in(&unlinkable, tmp.path(), hook, vec![]);
+    store_stand_in(&unlinkable, tmp.path(), hook, (vec![], vec![]));
     let (found, key) = unlinkable.qualifying().unwrap();
     assert_eq!(found.len(), 1);
     let objects: Vec<PathBuf> = found.iter().map(|(_, f)| f.object.clone()).collect();
@@ -230,10 +236,16 @@ fn a_jit_finder_misses_what_its_library_cannot_hold() {
     assert!(!unlinkable.linked(hook));
     let tmp = tempfile::tempdir().unwrap();
     let shared = jit(tmp.path());
-    let epoch = "velt_process_str_epoch".to_string();
-    store_stand_in(&shared, tmp.path(), hook, vec![epoch]);
+    let tls = "velt_tls_get_11522480141130477179_64_0".to_string();
+    store_stand_in(&shared, tmp.path(), hook, (vec![tls], vec![]));
     assert!(shared.cached(HOOKS[hook].module_entry).is_some());
     let why = shared.qualifying().err().unwrap_or_default();
     assert!(why.contains("none of their objects"), "{why}");
     assert!(!shared.linked(hook));
+    let tmp = tempfile::tempdir().unwrap();
+    let hosted = jit(tmp.path());
+    let epoch = "velt_process_str_epoch".to_string();
+    store_stand_in(&hosted, tmp.path(), hook, (vec![], vec![epoch]));
+    let (found, _) = hosted.qualifying().unwrap();
+    assert_eq!(found.len(), 1);
 }
