@@ -27,3 +27,16 @@ export const CLOCK_FREQUENCY = new Atomic<u64>(0);
  * "State").
  */
 export const CLOCK_ORIGIN = new Atomic<u64>(0);
+
+/**
+ * The environment's lock (std/process/env_posix.velt): 0 free, 1 held. A process static so that
+ * the executor's object on WebAssembly, whose debug switches read variables (`processEnv`), and
+ * the program take one lock (velt_common `std_hooks/prebuilt.rs`, "State").
+ */
+export const ENV_LOCK = new Atomic<u32>(0);
+
+/**
+ * Which of velt's two variables the program has set or removed itself (std/process/env_hidden.velt
+ * `ownVar`): bit 1 `VELT_SCRIPT`, 2 `VELT_ARGV`. A process static for the reason `ENV_LOCK` is.
+ */
+export const ENV_OWN = new Atomic<u32>(0);

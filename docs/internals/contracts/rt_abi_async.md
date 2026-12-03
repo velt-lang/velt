@@ -974,11 +974,12 @@ passed as the value given in Notes.
 The searches, `split`, `trim` / `trimStart` / `trimEnd`, `replace` / `replaceAll`, `repeat`,
 `padStart` / `padEnd`, the code points of `for (const c of s)` and the case mapping (which keeps
 lone surrogates, #2196) are Velt code (std/lang/string/, std/lang/hooks/string.velt; #2198), with
-these rules; the runtime keeps the functions below.
+these rules, and so is the cut of a byte range they return pieces with (`byteSlice`,
+std/lang/string/byte_slice.velt, #2196; rt_abi.md "Which pieces share"); the runtime keeps the
+functions below.
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| `velt_rt_str_byte_slice` | `(const VeltStr* s, u64 start, u64 end, u64 units, VeltStr* out)` | **[non-additive, #2816]** bytes `start..end` of the WTF-8 (velt/encoding `utf8Substring`, `trim`, `split`, and `slice` / `substring` / `charAt` / `at`, whose positions std translates); `units` is the piece's UTF-16 length, or `u64::MAX` when the caller doesn't know it (the runtime counts); the caller checks `start <= end <= len` and code point boundaries (`slice` itself is std's, the runtime's JS slice is gone) |
 | `velt_rt_str_join` | `(const VeltStrArray* parts, const VeltStr* sep, VeltStr* out)` | `parts.join(sep)`: sums the pieces' lengths and unit counts, then writes the result once (inline, or a heap buffer of exactly its size) |
 
 ### 12.3 JSON pull reader (`JSON.parse<T>`)
@@ -1143,7 +1144,7 @@ localtime_win32.velt over `TZ` when it names UTC or a fixed offset, else Win32's
 ([the regular expression engine](../design/regex-engine.md), `std/text/regex/`): a pattern is
 parsed, compiled and matched in Velt, on the subject's own bytes. The twelve `velt_rt_regex_*`
 functions and the `VeltRegex` handle no longer exist in either runtime. std's `replace` builds its
-result with the string builder (§12.1) and `velt_rt_str_byte_slice`.
+result with the string builder (§12.1) and std's `byteSlice`.
 
 ### 14.3 Child processes (`velt/process/child`)
 

@@ -85,7 +85,10 @@ export const imports: Imports = {
     js: "./lang/hooks/os_js.velt",
     default: "./lang/hooks/os_posix.velt",
   },
+  /** Blocks as long-lived as a thread: the C library's, or the runtime's on a JS host. */
   "#mem-lasting": { js: "./lang/hooks/lasting_js.velt", default: "./lang/hooks/lasting_c.velt" },
+  /** stdout and stderr's writer: the runtime's on every target for now. */
+  "#stdout-sys": { default: "./lang/hooks/out_rt.velt" },
   /**
    * The memory of the symbol records made at run time: `Symbol.for`'s one at a time
    * (std/lang/symbol/registry.velt) and `Symbol()`'s in 4 KiB chunks (record.velt). The C
@@ -208,8 +211,6 @@ export const imports: Imports = {
     default: "./net/sys_none.velt",
   },
   /**
-   * velt/sync's hand-offs (std/sync/output.velt): what the thread printed, published through the
-   * runtime's latch; nothing to publish on WebAssembly's one thread.
    * velt/lang/bytes's raw moves and zeroing (std/lang/bytes/raw.velt): the C library's `memmove`
    * and `memset`, or a Velt loop on the JS host, which has no C library.
    */
