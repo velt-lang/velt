@@ -10,6 +10,8 @@
 //! all address-holding locals of an aggregate), so large functions with many candidates stay
 //! linear (checking each candidate with its own scan was quadratic in `main`-sized bodies).
 
+use rustc_hash::FxHashMap;
+
 use velt_vir::vir::{
     Callee, Function, Local, Operand, Place, Program, Proj, Rvalue, Stmt, Terminator, Ty,
 };
@@ -36,14 +38,12 @@ impl ReadOnly {
                 })
                 .collect(),
         };
-        // A function's verdicts only depend on its callees' params, so after a change only its
-        // callers are checked again (a worklist rather than rounds over the whole program).
-        let callers = callers(program);
-        let mut queued = vec![true; program.funcs.len()];
-        let mut work: Vec<usize> = (0..program.funcs.len()).rev().collect();
-        while let Some(fi) = work.pop() {
-            queued[fi] = false;
-            let func = &program.funcs[fi];
+        // Each body is scanned once. A param the body itself uses otherwise is not read-only,
+        // and neither is one handed to a param that is not: from each, to the params handed on
+        // to it.
+        let mut handed: FxHashMap<(usize, usize), Vec<(usize, usize)>> = FxHashMap::default();
+        let mut work: Vec<(usize, usize)> = vec![];
+        for (fi, func) in program.funcs.iter().enumerate() {
             let candidates: Vec<Local> = (0..func.params.len())
                 .filter(|&pi| ro.params[fi][pi])
                 .map(|pi| Local(pi as u32))
@@ -51,19 +51,28 @@ impl ReadOnly {
             if candidates.is_empty() {
                 continue;
             }
-            let verdicts = ro.read_only_locals(func, &candidates, false);
-            let mut changed = false;
-            for (p, ok) in candidates.iter().zip(verdicts) {
+            let mut to: Vec<((usize, usize), Local)> = vec![];
+            let ok = scan(func, &candidates, false, |callee, i, p| match callee {
+                Callee::Func(id) if ro.get(id.0 as usize, i) => {
+                    to.push(((id.0 as usize, i), p));
+                    true
+                }
+                _ => false,
+            });
+            for (p, ok) in candidates.iter().zip(ok) {
                 if !ok {
                     ro.params[fi][p.0 as usize] = false;
-                    changed = true;
+                    work.push((fi, p.0 as usize));
                 }
             }
-            if changed {
-                for &c in &callers[fi] {
-                    if !std::mem::replace(&mut queued[c], true) {
-                        work.push(c);
-                    }
+            for (param, p) in to {
+                handed.entry(param).or_default().push((fi, p.0 as usize));
+            }
+        }
+        while let Some(param) = work.pop() {
+            for (fi, pi) in handed.remove(&param).into_iter().flatten() {
+                if std::mem::replace(&mut ro.params[fi][pi], false) {
+                    work.push((fi, pi));
                 }
             }
         }
@@ -93,32 +102,52 @@ impl ReadOnly {
         candidates: &[Local],
         own_def: bool,
     ) -> Vec<bool> {
-        let mut scan = Scan::new(func.locals.len(), candidates);
-        for b in &func.blocks {
-            for s in &b.stmts {
-                scan.stmt(s, own_def);
-            }
-            scan.term(self, &b.term);
-        }
-        candidates.iter().map(|&p| !scan.failed(p)).collect()
+        scan(func, candidates, own_def, |callee, i, _| {
+            self.arg_is_read_only(callee, i)
+        })
     }
+}
+
+/// `read_only_locals`, with `handed` deciding whether a candidate given as an argument (the
+/// callee, the argument's index, the candidate) stays read-only.
+fn scan(
+    func: &Function,
+    candidates: &[Local],
+    own_def: bool,
+    mut handed: impl FnMut(&Callee, usize, Local) -> bool,
+) -> Vec<bool> {
+    let mut scan = Scan::new(func.locals.len(), candidates);
+    for b in &func.blocks {
+        if scan.left == 0 {
+            break;
+        }
+        for s in &b.stmts {
+            scan.stmt(s, own_def);
+        }
+        scan.term(&mut handed, &b.term);
+    }
+    candidates.iter().map(|&p| !scan.failed(p)).collect()
 }
 
 /// One pass over a body, recording which candidate locals were used in a non-read-only way.
 struct Scan {
     /// Per local: `Some(false)` for a candidate still read-only, `Some(true)` once it fails.
     state: Vec<Option<bool>>,
+    /// How many candidates have not failed.
+    left: usize,
 }
 
 impl Scan {
     fn new(locals: usize, candidates: &[Local]) -> Scan {
         let mut state = vec![None; locals];
+        let mut left = 0;
         for p in candidates {
             if let Some(s) = state.get_mut(p.0 as usize) {
+                left += usize::from(s.is_none());
                 *s = Some(false);
             }
         }
-        Scan { state }
+        Scan { state, left }
     }
 
     fn is_candidate(&self, l: Local) -> bool {
@@ -126,8 +155,9 @@ impl Scan {
     }
 
     fn fail(&mut self, l: Local) {
-        if let Some(s @ Some(_)) = self.state.get_mut(l.0 as usize) {
+        if let Some(s @ Some(false)) = self.state.get_mut(l.0 as usize) {
             *s = Some(true);
+            self.left -= 1;
         }
     }
 
@@ -165,7 +195,7 @@ impl Scan {
         }
     }
 
-    fn term(&mut self, ro: &ReadOnly, t: &Terminator) {
+    fn term(&mut self, handed: &mut impl FnMut(&Callee, usize, Local) -> bool, t: &Terminator) {
         let Terminator::Call {
             callee, args, dest, ..
         } = t
@@ -178,8 +208,9 @@ impl Scan {
         }
         for (i, a) in args.iter().enumerate() {
             if let Operand::Copy(place) = a {
-                if place.proj.is_empty() && !ro.arg_is_read_only(callee, i) {
-                    self.fail(place.local);
+                let l = place.local;
+                if place.proj.is_empty() && self.is_candidate(l) && !handed(callee, i, l) {
+                    self.fail(l);
                 }
             }
         }
@@ -187,25 +218,6 @@ impl Scan {
             self.read(target);
         }
     }
-}
-
-/// Per function: the functions that call it directly (with duplicates).
-fn callers(program: &Program) -> Vec<Vec<usize>> {
-    let mut out = vec![vec![]; program.funcs.len()];
-    for (fi, func) in program.funcs.iter().enumerate() {
-        for b in &func.blocks {
-            if let Terminator::Call {
-                callee: Callee::Func(id),
-                ..
-            } = &b.term
-            {
-                if let Some(list) = out.get_mut(id.0 as usize) {
-                    list.push(fi);
-                }
-            }
-        }
-    }
-    out
 }
 
 /// `op` is exactly the value of local `p`.
