@@ -187,6 +187,16 @@ impl FnCx<'_, '_> {
             Wrap::Call
         };
         let callee = self.callback_callee(arg);
+        // `crate::fn_hiding`: parameters the wrapper passes nothing, or a value's type passed
+        // more arguments than it lists (a declared function's own parameters are its type's).
+        let own = sig.shape();
+        if !want.rest && (own.rest || own.fixed > want.fixed) {
+            self.cx.note_hide(expected, arg.span, own.rest);
+        }
+        if let Callee::Value(v, closure) = &callee {
+            let exact = closure.or_else(|| self.exact_fn(v));
+            self.cx.note_fn_widen(v.ty, expected, arg.span, exact);
+        }
         Some(self.wrap(callee, want, &args, wrap, Some(exp)))
     }
 

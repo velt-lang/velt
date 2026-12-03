@@ -522,6 +522,10 @@ impl FnCx<'_, '_> {
         };
         let n = g.method.params.len();
         let passed = n.min(takes);
+        // Parameters past the type's are never passed (`crate::fn_hiding`).
+        if takes > n && !g.rest {
+            self.cx.note_hide(exp, id.span, takes == usize::MAX);
+        }
         let at = id.span;
         let mk = |kind| ast::Expr {
             id: ast::NodeId(u32::MAX),

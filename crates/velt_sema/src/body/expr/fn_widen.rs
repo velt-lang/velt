@@ -83,8 +83,19 @@ impl FnCx<'_, '_> {
         let frames = self.trial_frames();
         let diags = self.cx.diags.len();
         let keep = h.clone();
+        let (from, span, exact) = (h.ty, h.span, self.exact_fn(&h));
         match self.adapt_fn(h, exp) {
-            Ok(w) if self.cx.diags.len() == diags && w.ty == exp => Ok(w),
+            Ok(w) if self.cx.diags.len() == diags && w.ty == exp => {
+                // A rest parameter taking only `exp`'s arguments hides the others; a function
+                // taking fewer parameters is widened (`crate::fn_hiding`).
+                if matches!(self.cx.ty.kind(from), TyKind::FnPtr { rest: true, .. })
+                    && matches!(self.cx.ty.kind(exp), TyKind::FnPtr { rest: false, .. })
+                {
+                    self.cx.note_hide(exp, span, true);
+                }
+                self.cx.note_fn_widen(from, exp, span, exact);
+                Ok(w)
+            }
             _ => {
                 mark.rollback(self.cx);
                 self.restore_trial_frames(frames);
@@ -204,6 +215,16 @@ impl FnCx<'_, '_> {
         mark.rollback(self.cx);
         self.restore_trial_frames(frames);
         ok
+    }
+
+    /// The function `h` is known to be (`crate::fn_hiding`): an arrow, a `const` holding one,
+    /// or a declared function, whose type lists all its parameters.
+    pub(super) fn exact_fn(&self, h: &hir::Expr) -> Option<hir::DefId> {
+        match &h.kind {
+            H::Closure(d) | H::FnRef(d, _) => Some(*d),
+            H::Local(l, _) => self.f.closure_consts.get(l).copied(),
+            _ => None,
+        }
     }
 
     /// Does a function field of type `from` convert to `to` for an object copy

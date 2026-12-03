@@ -63,6 +63,8 @@ impl FnCx<'_, '_> {
         let diags = self.cx.diags.len();
         let g = self.exact_or_forwarding(h.clone(), exp, n);
         if self.cx.diags.len() == diags {
+            // It may hold a function taking more parameters (`crate::fn_hiding`).
+            self.cx.note_dynamic_fn(exp, h.span);
             return Ok(g);
         }
         self.cx.diags.truncate(diags);
@@ -461,6 +463,13 @@ impl FnCx<'_, '_> {
             .cx
             .generic_sig(h.ty)
             .map_or(n, |g| g.method.params.len());
+        // A generic function taking more parameters than `exp` lists, or fewer (`fn_hiding`).
+        if self.cx.generic_sig(h.ty).is_some() {
+            if takes > n {
+                self.cx.note_hide(exp, h.span, true);
+            }
+            self.cx.note_fn_widen(h.ty, exp, h.span, None);
+        }
         let rest = rest && takes >= n;
         let n = n.min(takes);
         let span = h.span;

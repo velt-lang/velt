@@ -300,6 +300,11 @@ impl FnCx<'_, '_> {
                 });
                 continue;
             }
+            // A class has one value per construct signature type (#1444): no copy of it whose
+            // constructor takes more parameters than its own (#3038).
+            if crate::fn_types::is_ctor_field(&g.name) && fewer_params(self.cx, fty, gty) {
+                return None;
+            }
             if !self.field_converts(fty, gty, g.optional && !f.optional, depth) {
                 return None;
             }
@@ -374,6 +379,14 @@ impl FnCx<'_, '_> {
             // parameters: the cast `((...args) => …) as { (): T }` that would make one is
             // refused (#2787). `object_copies` refuses what could tell the copy from the object.
             || self.fn_field_widens(from, to)
+    }
+}
+
+/// Are `from` and `to` function types, `from` taking fewer parameters?
+fn fewer_params(cx: &crate::ctx::Ctx, from: TyId, to: TyId) -> bool {
+    match (cx.ty.kind(from), cx.ty.kind(to)) {
+        (TyKind::FnPtr { params: f, .. }, TyKind::FnPtr { params: t, .. }) => f.len() < t.len(),
+        _ => false,
     }
 }
 

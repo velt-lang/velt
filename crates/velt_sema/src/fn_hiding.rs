@@ -1,0 +1,328 @@
+//! Function values whose type lists fewer parameters than the function takes (#3038).
+//!
+//! TypeScript lets a function taking more parameters, optional or with defaults or a rest one,
+//! be a value of a type listing fewer (`const f: () => number = (x?: number) => …`), and a
+//! value of a type taking fewer parameters be one of a type taking more (`const g: (x: number)
+//! => number = f`). Node passes `g(5)`'s argument on to the function itself. Velt calls a
+//! function through its type: `f` is a wrapper or closure taking none, so `g`'s wrapper, which
+//! passes the first parameters `f`'s type lists, would drop the `5` (`fn_widen`).
+//!
+//! So checking a body records both conversions, and this pass refuses a widening of a value
+//! whose type a function was **hidden** into: one made from a function taking parameters the
+//! type doesn't list.
+//! - **Hidden**: an arrow whose defaulted parameters go past the expected type's (`closure`), a
+//!   function value adapted to a type passing fewer arguments than it takes, a rest parameter
+//!   among them (`callback_adapter`, `widened_params`' rest shapes, method values, generic
+//!   functions), and a conversion of a dynamic value to a function type. A dynamic value holds
+//!   a function the program converted to a dynamic type, so such a conversion to `T` hides
+//!   parameters only when the program converts to one a function that may be a `T` taking
+//!   more (`boxed_fns`).
+//! - **Widened**: a function value converted to a type taking more parameters
+//!   (`widened_params`, a field of an object copy, a callback passed more arguments).
+//!
+//! A widening that adds only `void` parameters passes `undefined` for them, which a hidden
+//! optional parameter or one with a default can't tell from no argument: it matches only a hide
+//! that may leave out a rest parameter (whose array would be one longer in Node).
+//!
+//! Types are matched by their parameter and result types, error sets left out. A type mentioning
+//! a type parameter matches any of its arity: a generic body is checked once, and its
+//! instantiations may be any of them.
+//!
+//! A widened value known to be one closure (an arrow, or a `const` holding one) takes the
+//! parameters its type lists unless that closure is one hidden into its type: it is no other
+//! function, whatever else the program makes of its type.
+
+use velt_common::{Diagnostic, Span};
+
+use crate::ctx::Ctx;
+use crate::hir::{DefId, TyId, TyKind};
+
+/// What checking the bodies found (module docs), in order (`Ctx::fn_hiding`).
+#[derive(Clone, Copy)]
+pub(crate) enum Event {
+    /// A value of function type `ty` made from a function taking parameters it doesn't list:
+    /// `closure`, when it is one closure (an arrow whose defaulted parameters it leaves out).
+    Hide {
+        ty: TyId,
+        span: Span,
+        closure: Option<DefId>,
+        dynamic: bool,
+        /// The function may take a rest parameter.
+        rest: bool,
+    },
+    /// A value of function type `from` converted to `to`, which takes more parameters: `exact`,
+    /// when the value is known to be that closure (module docs).
+    Widen {
+        from: TyId,
+        to: TyId,
+        span: Span,
+        exact: Option<DefId>,
+    },
+}
+
+impl Ctx<'_> {
+    /// A function hidden into function type `ty` at `span` (module docs).
+    /// `rest`: the function may take a rest parameter.
+    pub(crate) fn note_hide(&mut self, ty: TyId, span: Span, rest: bool) {
+        self.note_hidden(ty, span, None, rest);
+    }
+
+    /// A function hidden into function type `ty` at `span`, the value `closure` when it is one.
+    pub(crate) fn note_hidden(&mut self, ty: TyId, span: Span, closure: Option<DefId>, rest: bool) {
+        if arity(self, ty).is_some() {
+            (self.fn_hiding).push(Event::Hide {
+                ty,
+                span,
+                closure,
+                dynamic: false,
+                rest,
+            });
+        }
+    }
+
+    /// A dynamic value converted to function type `ty` at `span` (module docs).
+    pub(crate) fn note_dynamic_fn(&mut self, ty: TyId, span: Span) {
+        if arity(self, ty).is_some() {
+            (self.fn_hiding).push(Event::Hide {
+                ty,
+                span,
+                closure: None,
+                dynamic: true,
+                rest: true,
+            });
+        }
+    }
+
+    /// A value of function type `from` widened to `to`, taking more parameters, at `span`:
+    /// `exact`, the closure it is known to be.
+    pub(crate) fn note_fn_widen(&mut self, from: TyId, to: TyId, span: Span, exact: Option<DefId>) {
+        if fixed_params(self, from).is_some_and(|f| fixed_params(self, to).is_some_and(|t| f < t)) {
+            (self.fn_hiding).push(Event::Widen {
+                from,
+                to,
+                span,
+                exact,
+            });
+        }
+    }
+}
+
+/// The parameter count of function type `t` (a generic function's too, `crate::generic_fns`)
+/// and whether its last one is a rest one; `None` for any other type.
+fn arity(cx: &Ctx, t: TyId) -> Option<(usize, bool)> {
+    match cx.ty.kind(t) {
+        TyKind::FnPtr { params, rest, .. } => Some((params.len(), *rest)),
+        _ => cx.generic_sig(t).map(|g| (g.method.params.len(), false)),
+    }
+}
+
+/// The number of fixed parameters of function type `t`, or `None` when it has a rest one (a
+/// value of it takes every argument) or is no function type.
+fn fixed_params(cx: &Ctx, t: TyId) -> Option<usize> {
+    arity(cx, t).filter(|(_, rest)| !rest).map(|(n, _)| n)
+}
+
+/// Report the widenings of a type a function was hidden into.
+pub(crate) fn check(cx: &mut Ctx) {
+    let events = std::mem::take(&mut cx.fn_hiding);
+    let hides: Vec<Hidden> = (events.iter())
+        .filter_map(|e| match *e {
+            Event::Hide {
+                ty,
+                span,
+                closure,
+                dynamic,
+                rest,
+            } => Some(Hidden {
+                ty,
+                span,
+                closure,
+                dynamic,
+                rest,
+            }),
+            Event::Widen { .. } => None,
+        })
+        .collect();
+    let mut boxed: Option<Vec<TyId>> = None;
+    if hides.is_empty() {
+        return;
+    }
+    let mut reported = rustc_hash::FxHashSet::default();
+    for e in &events {
+        let Event::Widen {
+            from,
+            to,
+            span,
+            exact,
+        } = *e
+        else {
+            continue;
+        };
+        if !reported.insert(span) {
+            continue;
+        }
+        let void_only = adds_only_void(cx, from, to);
+        let found = match exact {
+            Some(c) => hides
+                .iter()
+                .find(|h| h.closure == Some(c) && (h.rest || !void_only)),
+            None => hides.iter().find(|h| {
+                (h.rest || !void_only)
+                    && may_be_same(cx, h.ty, from, 0)
+                    && (!h.dynamic || {
+                        let fns = boxed.get_or_insert_with(|| boxed_fns(cx));
+                        (fns.clone().into_iter()).any(|f| may_hide(cx, f, h.ty, void_only))
+                    })
+            }),
+        };
+        if let Some(h) = found {
+            report(cx, from, to, span, (h.ty, h.span));
+        }
+    }
+}
+
+/// A hide (`Event::Hide`) as the pass reads it.
+struct Hidden {
+    ty: TyId,
+    span: Span,
+    closure: Option<DefId>,
+    dynamic: bool,
+    rest: bool,
+}
+
+/// Are the parameters `to` adds to `from`'s all `void` (or `undefined`): a call passes
+/// `undefined` for each?
+fn adds_only_void(cx: &Ctx, from: TyId, to: TyId) -> bool {
+    let (TyKind::FnPtr { params: f, .. }, TyKind::FnPtr { params: t, .. }) =
+        (cx.ty.kind(from), cx.ty.kind(to))
+    else {
+        return false;
+    };
+    let undefined = |p: TyId| {
+        matches!(cx.ty.kind(p), TyKind::Unit)
+            || (cx.ty.nothing_of(p).is_some_and(|n| n.has_undefined())
+                && cx.ty.opt_payload(p).is_none())
+    };
+    t.iter().skip(f.len()).all(|p| undefined(*p))
+}
+
+/// The function types of the values the program converts to a dynamic type (`ToDyn`), std's
+/// included.
+fn boxed_fns(cx: &Ctx) -> Vec<TyId> {
+    let mut out = rustc_hash::FxHashSet::default();
+    for d in cx.defs.iter().flatten() {
+        let crate::hir::Def::Fn(f) = d else {
+            continue;
+        };
+        crate::visit_ref::exprs(&f.body.block, &mut |e: &crate::hir::Expr| {
+            if let crate::hir::ExprKind::ToDyn { expr, .. } = &e.kind {
+                if arity(cx, expr.ty).is_some() {
+                    out.insert(expr.ty);
+                }
+            }
+        });
+    }
+    out.into_iter().collect()
+}
+
+/// May a function of type `f` be a `t` taking more parameters: a rest one or more of them, the
+/// first ones and the result possibly `t`'s? `rest_only`: a rest one (`adds_only_void`).
+fn may_hide(cx: &mut Ctx, f: TyId, t: TyId, rest_only: bool) -> bool {
+    let (Some((nf, rf)), Some((nt, rt))) = (arity(cx, f), arity(cx, t)) else {
+        return false;
+    };
+    if rt || (!rf && (rest_only || nf <= nt)) {
+        return false;
+    }
+    match (cx.ty.kind(f).clone(), cx.ty.kind(t).clone()) {
+        (
+            TyKind::FnPtr {
+                params: pf,
+                ret: ff,
+                ..
+            },
+            TyKind::FnPtr {
+                params: pt,
+                ret: ft,
+                ..
+            },
+        ) => {
+            pt.iter().zip(&pf).all(|(a, b)| may_be_same(cx, *a, *b, 1))
+                && may_be_same(cx, ff, ft, 1)
+        }
+        // A generic function: any of its instantiations.
+        _ => true,
+    }
+}
+
+/// May function types `a` and `b` be one type: the same parameter and result types, error sets
+/// left out, a type parameter standing for any type (module docs)?
+fn may_be_same(cx: &mut Ctx, a: TyId, b: TyId, depth: u32) -> bool {
+    if a == b || depth > 8 || cx.canon(a) == cx.canon(b) {
+        return true;
+    }
+    match (cx.ty.kind(a).clone(), cx.ty.kind(b).clone()) {
+        // A type parameter (or a type made of one) inside a function type stands for any type;
+        // two function types still need the same parameter count to be one.
+        (TyKind::Param(_) | TyKind::Op(..), _) | (_, TyKind::Param(_) | TyKind::Op(..)) => true,
+        (
+            TyKind::FnPtr {
+                params: pa,
+                ret: ra,
+                rest: xa,
+                ..
+            },
+            TyKind::FnPtr {
+                params: pb,
+                ret: rb,
+                rest: xb,
+                ..
+            },
+        ) => {
+            pa.len() == pb.len()
+                && xa == xb
+                && pa
+                    .iter()
+                    .zip(&pb)
+                    .all(|(p, q)| may_be_same(cx, *p, *q, depth + 1))
+                && may_be_same(cx, ra, rb, depth + 1)
+        }
+        // A generic function type stands for every instantiation: one of the same arity may be
+        // one of them.
+        _ if cx.generic_sig(a).is_some() || cx.generic_sig(b).is_some() => {
+            arity(cx, a).is_some() && arity(cx, a) == arity(cx, b)
+        }
+        // Other types mentioning a type parameter (`T[]`, `Promise<T>`) may be any of theirs.
+        _ => depth > 0 && (open(cx, a) || open(cx, b)),
+    }
+}
+
+/// Does `t` mention a type parameter (or a type computed from one)?
+fn open(cx: &Ctx, t: TyId) -> bool {
+    let mut found = false;
+    cx.ty.visit(t, &mut |k| {
+        found |= matches!(k, TyKind::Param(_) | TyKind::Op(..))
+    });
+    found
+}
+
+fn report(cx: &mut Ctx, from: TyId, to: TyId, span: Span, (hidden, at): (TyId, Span)) {
+    let (f, t, h) = (cx.display(from), cx.display(to), cx.display(hidden));
+    let d = Diagnostic::error(
+        format!(
+            "a `{f}` converts to `{t}` by passing it only the first arguments, and this program makes a `{f}` from a function taking parameters `{f}` doesn't list"
+        ),
+        span,
+    )
+    .with_label(
+        at,
+        format!("a function taking more parameters becomes a `{h}` here"),
+    )
+    .with_note(format!(
+        "TypeScript allows both and Node passes a call's arguments on to the function itself; Velt calls a `{f}` with the arguments its type lists, so the function made one here would not get the ones a `{t}` call adds"
+    ))
+    .with_note(format!(
+        "declare the parameters the function reads in `{f}` (optional ones as `x?: T`), or convert the function itself to `{t}`"
+    ));
+    cx.error(d);
+}

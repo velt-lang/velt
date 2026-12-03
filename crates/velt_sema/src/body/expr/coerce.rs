@@ -478,6 +478,7 @@ impl FnCx<'_, '_> {
             // `(value: void) => void` where `() => void` is expected (a `Promise<void>`'s
             // `resolve` stored in a `() => void`): TypeScript lets a trailing `void`
             // parameter be left out, so a wrapper calls it without the argument.
+            self.cx.note_hide(exp, h.span, false);
             return self.adapt_fn(h, exp);
         }
         let h = match self.deferred_convert(h, exp) {
