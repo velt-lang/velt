@@ -396,10 +396,10 @@ stored (§13.5).
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| `velt_rt_latch_new` | `() -> u64` | a closed latch |
-| `velt_rt_latch_free` | `(u64 latch)` | releases the handle (a pending wait keeps the latch alive) |
-| `velt_rt_latch_open` | `(u64 latch)` | opens it and resumes every waiter; a no-op when open. A waiter of the task being polled (its root or one of its started promises) is queued in that task's microtask queue now, as Node queues a promise's reactions inside `resolve`; that entry is the waiter's `await` step. Under the executor in Velt, a latch's one waiter that is a started promise of that task, at rest, is not queued but run on at once: the function of a `new Promise` takes its settlement and finishes, so the promise is settled when `velt_rt_latch_open` returns, as in Node, the reactions of those who await it are queued then in the order they started waiting, and whoever awaits it later finds it settled; a function awaiting the promise as its owner stops at its `await`'s step, queued at the back in the entry's place (sched_latch.velt `settleNow`, #3775). Other waiters are woken. |
-| `velt_rt_latch_wait` | `(u64 latch) -> VeltFut*` | completes (unit result) once the latch is open, and for a waiter queued by `velt_rt_latch_open`, once its queue reached that entry |
+| `velt_rt_latch_new` | `() -> u64` | WebAssembly only (velt_rt_wasm) [velt_rt's removed, #2196: a native program's latches are std's, std/lang/hooks/sched_latch.velt]. A closed latch |
+| `velt_rt_latch_free` | `(u64 latch)` | WebAssembly only (velt_rt_wasm) [velt_rt's removed, #2196: a native program's latches are std's, std/lang/hooks/sched_latch.velt]. Releases the handle (a pending wait keeps the latch alive) |
+| `velt_rt_latch_open` | `(u64 latch)` | WebAssembly only (velt_rt_wasm) [velt_rt's removed, #2196: a native program's latches are std's, std/lang/hooks/sched_latch.velt]. Opens it and resumes every waiter; a no-op when open. A waiter of the task being polled (its root or one of its started promises) is queued in that task's microtask queue now, as Node queues a promise's reactions inside `resolve`; that entry is the waiter's `await` step. Other waiters are woken. |
+| `velt_rt_latch_wait` | `(u64 latch) -> VeltFut*` | WebAssembly only (velt_rt_wasm) [velt_rt's removed, #2196: a native program's latches are std's, std/lang/hooks/sched_latch.velt]. Completes (unit result) once the latch is open, and for a waiter queued by `velt_rt_latch_open`, once its queue reached that entry |
 | `velt_rt_task_id` | `() -> u64` | WebAssembly only (velt_rt_wasm) [velt_rt's export removed, #2196: native code and std get the id from the executor in Velt, std/lang/hooks/sched_id.velt]. a unique id of the task being polled, never reused and kept by its local promises when they outlive it (0 outside a task; natively, a C library's thread has one for each outermost exported function's call, #2907; always 1 on single-threaded wasm): `resolve` copies a value settled from another task |
 
 ### 2.2 Channels (`velt/sync`)
@@ -583,7 +583,7 @@ and returns the same `u64`, in argument lists, results and result slots alike.
   (code 16, "handle is closed"), sync accessors return their documented empty value (port 0, pid 0,
   exit code -1, empty address), and releasing again is a no-op; a stale handle never reaches a newer
   object. In-flight operations hold their own `Arc`, so the object lives until they finish.
-- The others are the object's address (`velt_rt::handle::Handle<T>`, `repr(transparent)`): an
+- The others are the object's address (velt_rt_wasm's `handle::Handle<T>`, `repr(transparent)`): an
   `Arc` (JSON nodes) owned by a class whose `dispose()` releases it exactly once. std
   keeps every handle in a `private` field (the standard library may use the private members of
   its own types), so user code can neither build nor read one.
