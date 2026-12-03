@@ -1,0 +1,37 @@
+// velt/lang/string (internal): the UTF-16 length of a byte range of a string's WTF-8, which the
+// position translation (positions.velt) and the cut of a piece (byte_slice.velt) count.
+
+import { strByteAt, strLoadU8x16 } from "velt/lang/intrinsics";
+
+declare function velt_simd_u8x16_splat(x: u8): u8x16;
+declare function velt_simd_u8x16_and(a: u8x16, b: u8x16): u8x16;
+declare function velt_simd_u8x16_eq(a: u8x16, b: u8x16): mask8x16;
+declare function velt_simd_u8x16_lt(a: u8x16, b: u8x16): mask8x16;
+declare function velt_simd_mask8x16_bitmask(m: mask8x16): u64;
+
+/** Units of `s`'s bytes `from..to` (code point boundaries): one per lead byte, two for four.
+ * Sixteen bytes at a time: those that are no continuation byte, plus the four-byte leads. */
+export function countUnits(s: string, from: usize, to: usize): usize {
+  let n: usize = 0;
+  let i = from;
+  if (to - from >= 16) {
+    const top = velt_simd_u8x16_splat(0xc0);
+    const cont = velt_simd_u8x16_splat(0x80);
+    const three = velt_simd_u8x16_splat(0xef);
+    while (i + 16 <= to) {
+      const v = strLoadU8x16(s, i as u64);
+      const tails = velt_simd_u8x16_eq(velt_simd_u8x16_and(v, top), cont);
+      const fours = velt_simd_u8x16_lt(three, v);
+      n += 16 - (velt_simd_mask8x16_bitmask(tails).countOnes() as usize);
+      n += velt_simd_mask8x16_bitmask(fours).countOnes() as usize;
+      i += 16;
+    }
+  }
+  for (; i < to; i++) {
+    const b = strByteAt(s, i as u64);
+    if ((b & 0xc0) != 0x80) {
+      n += b >= 0xf0 ? 2 : 1;
+    }
+  }
+  return n;
+}

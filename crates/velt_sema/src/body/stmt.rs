@@ -571,7 +571,9 @@ impl FnCx<'_, '_> {
                 name.span,
             );
             let note = v.init.as_ref().zip(init.as_ref());
-            if let Some(note) = note.and_then(|(e, h)| self.in_place_note(e, h)) {
+            let note = note
+                .and_then(|(e, h)| self.in_place_note(e, h).or_else(|| self.void_await_note(h)));
+            if let Some(note) = note {
                 d = d.with_note(note);
             }
             self.cx.error(d);

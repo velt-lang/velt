@@ -561,8 +561,20 @@ impl FnCx<'_, '_> {
             let f = self.cx.fn_info(*c);
             !f.is_async && !f.is_generator
         });
+        // A wrapper's hidden local holding a named function (`FnCx::fn_consts`): the call is a
+        // call of that function, whose own errors are known.
+        let named = match &f.kind {
+            H::Local(l, _) => self.f.fn_consts.get(l).cloned(),
+            _ => None,
+        };
+        let named = named.filter(|(d, _)| {
+            let f = self.cx.fn_info(*d);
+            !f.is_async && !f.is_generator
+        });
         if let Some(c) = sync {
             self.throw_src(crate::defs::ThrowSrc::Call(c, vec![], span));
+        } else if let Some((d, args)) = named {
+            self.throw_src(crate::defs::ThrowSrc::Call(d, args, span));
         } else if !self.cx.scopes[self.module].is_std && !self.std_fn_value(&f) {
             let site = self.site_of_value(&f);
             self.throw_src(crate::defs::ThrowSrc::Indirect(f.ty, site, span));

@@ -6,6 +6,7 @@ use velt_sema::hir::{self, TyId};
 
 use super::all::Child;
 use crate::lower::cleanup::Awaited;
+use crate::lower::flags::FlagScan;
 use crate::lower::rt::Rt;
 use crate::lower::{cfunc, cint, FnLower, Work};
 use crate::vir::{self, Local, Operand, Place, Rvalue, Ty};
@@ -87,6 +88,48 @@ impl FnLower<'_, '_> {
         self.switch_to(saved);
     }
 
+    /// What leaving the scope before every element is evaluated (a later element throws, or
+    /// unwinds) does with child `c`, started already: an embedded state is cancelled, or its
+    /// result dropped (embedded only when no later element can throw: `throws_after`). A heap
+    /// child's result is dropped, or, pending, it keeps running on the task. The array was never
+    /// built, so nothing handles its rejection: unlike a rejected join's other children
+    /// (`release_sibling`) it is let go of as a promise kept in a variable is, which reports it
+    /// (`pty` is its type if it can reject).
+    pub(super) fn abandon_child(
+        &mut self,
+        (c, done): (&Child, Local),
+        (elem, slot): (TyId, TyId),
+        pty: Option<TyId>,
+        kind: Elem,
+    ) {
+        let Child::Heap(f) = c else {
+            return self.cancel_children(std::slice::from_ref(c), &[done], elem, slot);
+        };
+        let Some(pty) = pty.filter(|_| kind != Elem::Builtin) else {
+            return self.release_sibling(c, done, elem, slot);
+        };
+        let fp = Operand::Copy(Place::local(*f));
+        let (fin, pend, next) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(Operand::Copy(Place::local(done)), fin, pend);
+        self.switch_to(fin);
+        self.drop_child_result(c, elem, slot);
+        self.fut_drop_call(vec![fp.clone()]);
+        self.goto(next);
+        self.switch_to(pend);
+        let left = match kind {
+            Elem::Race => Operand::Copy(Place::local(self.box_race_future(fp, pty))),
+            _ => fp,
+        };
+        if kind != Elem::Held {
+            // Lazy, polled once: a started promise of the task from now on.
+            let drop = self.unclaimed_drop_fn(pty);
+            self.call_rt(Rt::FutStartRejecting, vec![left.clone(), drop], None);
+        }
+        self.fut_drop_call(vec![left]);
+        self.goto(next);
+        self.switch_to(next);
+    }
+
     /// Is `e` a call of an async function, not widened?
     pub(super) fn is_async_call(&self, e: &hir::Expr) -> bool {
         match &e.kind {
@@ -96,6 +139,48 @@ impl FnLower<'_, '_> {
             } => self.cx.is_async_fn(*d),
             _ => false,
         }
+    }
+
+    /// Is `e`, an operand of a literal or a call before later ones (`rest`), a promise converted
+    /// to a wider type that can reject, with a later operand that awaits? Its converter's wrapper
+    /// stays lazy until the literal or the call takes it, and the promise is nobody's until then,
+    /// as in Node (`Promise.race([p, f(await g())])`, #4313): a rejection nobody claims by the
+    /// checkpoint is reported. So the wrapper awaits a view of the promise, shared, whose take
+    /// claims nothing (async_fn/widen.rs): the promise is reported as any shared one nobody
+    /// claimed, and claimed only by whoever takes the wrapper.
+    pub(in crate::lower) fn converted_early(&mut self, e: &hir::Expr, rest: &[hir::Expr]) -> bool {
+        if self.dead() || self.in_std() || !self.is_widened(e) {
+            return false;
+        }
+        let pty = self.sub(e.ty);
+        if self.cx.promise_error(pty).is_none() {
+            return false;
+        }
+        let (hir, locals) = (self.cx.hir, self.info.len());
+        rest.iter().any(|r| FlagScan::suspends(hir, r, locals).0)
+    }
+
+    /// `lower` run with the next promise conversion awaiting a view (`view_widen`) when `on`.
+    pub(in crate::lower) fn view_widened<T>(
+        &mut self,
+        on: bool,
+        lower: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        self.view_widen = on;
+        let v = lower(self);
+        self.view_widen = false;
+        v
+    }
+
+    /// Is `e` a promise converted to a wider type (the wrapper `PromiseWiden` makes)?
+    pub(in crate::lower) fn is_widened(&self, e: &hir::Expr) -> bool {
+        matches!(
+            &e.kind,
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::PromiseWiden),
+                args,
+            } if !args.is_empty()
+        )
     }
 
     /// What element `e`'s promise is ([`Elem`]).

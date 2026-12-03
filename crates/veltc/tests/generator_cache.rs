@@ -67,6 +67,41 @@ fn a_changed_generator_is_run_again() {
     assert_eq!(run(&dir, &cache), "goodbye User\n");
 }
 
+/// Without the build cache the generator host is JIT-compiled in a process of its own: the files
+/// it read still reach the program's build stamp, so a changed generator rebuilds the program
+/// instead of running the executable of before (#4321).
+#[test]
+fn a_changed_generator_is_run_again_without_the_build_cache() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let dir = tmp.path().join("prog");
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(
+        dir.join("main.velt"),
+        "declare generated(\"./gen\") function hello<T>(): string;\n\
+         class User {}\n\
+         function main() { console.log(hello<User>()); }\n",
+    )
+    .expect("main");
+    std::fs::write(dir.join("gen.velt"), generator("hello")).expect("gen");
+    let off = Path::new("off");
+    assert_eq!(run(&dir, off), "hello User\n");
+    // The stamp sits beside the executable, named after it (`main.exe` on Windows).
+    let exe = format!("main{}", std::env::consts::EXE_SUFFIX);
+    let stamp =
+        std::fs::read_to_string(dir.join(format!("target/velt/{exe}.build-stamp"))).expect("stamp");
+    let lists = |l: &str| {
+        l.starts_with("file ")
+            && l.rsplit('\t').next().map(|p| Path::new(p).file_name())
+                == Some(Some("gen.velt".as_ref()))
+    };
+    assert!(
+        stamp.lines().any(lists),
+        "the stamp lists the generator:\n{stamp}"
+    );
+    std::fs::write(dir.join("gen.velt"), generator("goodbye")).expect("gen");
+    assert_eq!(run(&dir, off), "goodbye User\n");
+}
+
 /// Programs run by the same relative path (`velt run main.velt`) from their own directories are
 /// different programs to the caches: each gets its own generators' output, and a generator that
 /// reads the clock is rejected as when run by its full path.
