@@ -173,7 +173,11 @@ impl FnLower<'_, '_> {
             let stored = awaits_later && !self.is_async_call(e) && kind != Elem::Fresh;
             let kind = if stored { Elem::Held } else { kind };
             let call = kind != Elem::Held;
-            let c = self.all_child(e, embed, stored);
+            // A converted promise there is a wrapper of this join's, lazy until it is polled: it
+            // awaits a view of the promise (all_early.rs `converted_early`), so a rejection nobody
+            // claims while the later element waits is reported, as in Node.
+            let view = stored && child_ty.is_some() && self.is_widened(e);
+            let c = self.view_widened(view, |lw| lw.all_child(e, embed, stored));
             if self.dead() {
                 break;
             }
@@ -527,48 +531,6 @@ impl FnLower<'_, '_> {
             self.assign(Place::local(l), Rvalue::Use(fut));
         }
         Child::Heap(l)
-    }
-
-    /// What leaving the scope before every element is evaluated (a later element throws, or
-    /// unwinds) does with child `c`, started already: an embedded state is cancelled, or its
-    /// result dropped (embedded only when no later element can throw: `throws_after`). A heap
-    /// child's result is dropped, or, pending, it keeps running on the task. The array was never
-    /// built, so nothing handles its rejection: unlike a rejected join's other children
-    /// (`release_sibling`) it is let go of as a promise kept in a variable is, which reports it
-    /// (`pty` is its type if it can reject).
-    fn abandon_child(
-        &mut self,
-        (c, done): (&Child, Local),
-        (elem, slot): (TyId, TyId),
-        pty: Option<TyId>,
-        kind: Elem,
-    ) {
-        let Child::Heap(f) = c else {
-            return self.cancel_children(std::slice::from_ref(c), &[done], elem, slot);
-        };
-        let Some(pty) = pty.filter(|_| kind != Elem::Builtin) else {
-            return self.release_sibling(c, done, elem, slot);
-        };
-        let fp = Operand::Copy(Place::local(*f));
-        let (fin, pend, next) = (self.new_block(), self.new_block(), self.new_block());
-        self.branch(Operand::Copy(Place::local(done)), fin, pend);
-        self.switch_to(fin);
-        self.drop_child_result(c, elem, slot);
-        self.fut_drop_call(vec![fp.clone()]);
-        self.goto(next);
-        self.switch_to(pend);
-        let left = match kind {
-            Elem::Race => Operand::Copy(Place::local(self.box_race_future(fp, pty))),
-            _ => fp,
-        };
-        if kind != Elem::Held {
-            // Lazy, polled once: a started promise of the task from now on.
-            let drop = self.unclaimed_drop_fn(pty);
-            self.call_rt(Rt::FutStartRejecting, vec![left.clone(), drop], None);
-        }
-        self.fut_drop_call(vec![left]);
-        self.goto(next);
-        self.switch_to(next);
     }
 
     /// For each element, whether one after it may throw while it is evaluated.

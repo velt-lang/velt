@@ -74,6 +74,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             scope_ends: FxHashMap::default(),
             asyncx: None,
             lazy_call: false,
+            view_widen: false,
             retain_hops: false,
             pending_borrows: vec![],
             share_binds: false,
