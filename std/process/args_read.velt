@@ -16,10 +16,9 @@
 // variables without the environment's lock: they run once, never during std's changes of the
 // environment, and before a change of velt's two (std/process/env_posix.velt `beforeChange`).
 
+import { byteSlice } from "velt/lang/string/byte_slice";
 import { executablePath, osArgs } from "#args-sys";
 import { noInline, strByteAt, strByteLen } from "velt/lang/intrinsics";
-
-declare function velt_rt_str_byte_slice(s: string, start: u64, end: u64, units: u64): string;
 
 /**
  * Every command-line argument, starting with the program path (like C's `argv`): as velt passed
@@ -89,7 +88,7 @@ export function decodeArgv(text: string): string[] | undefined {
     if (end < len && (strByteAt(text, end) & 0xc0) === 0x80) {
       return undefined;
     }
-    out.push(velt_rt_str_byte_slice(text, i + 1, end, utf16Units(text, i + 1, end)));
+    out.push(byteSlice(text, i + 1, end, utf16Units(text, i + 1, end)));
     i = end;
   }
   return out;
