@@ -62,10 +62,67 @@ fn run(dir: &Path, env: &[(&str, &str)]) -> Output {
     out
 }
 
+/// A started `velt dev`, stopped with its host and program when dropped, also when the test
+/// fails (`reload_support::stop`).
+struct Stopped(std::process::Child);
+
+impl Drop for Stopped {
+    fn drop(&mut self) {
+        reload_support::stop(&mut self.0);
+    }
+}
+
+/// The lines of `velt dev`'s supervisor (`velt dev: …`) and of a hook library's link
+/// (`velt: std's prebuilt hook library…`) cut out of `raw`, what three processes wrote to one
+/// standard error: the rest, the host's lines and the runtime's counters, and those lines. Each
+/// of those lines is one write (`style::line`), which no other process cuts, but it may cut the
+/// runtime's counters line, which is written in pieces (`rc stats: retain=velt dev: started in
+/// 5 ms` and `204 release=…` on the next line). A line not yet complete stays where it is.
+fn untangle(raw: &str) -> (String, Vec<String>) {
+    const OTHERS: [&str; 2] = ["velt dev: ", "velt: std's prebuilt hook library"];
+    let (mut rest, mut others) = (String::new(), vec![]);
+    let mut text = raw;
+    loop {
+        let next = (OTHERS.iter())
+            .filter_map(|m| text.find(m))
+            .min()
+            .and_then(|at| Some((at, at + text[at..].find('\n')?)));
+        let Some((at, end)) = next else {
+            rest.push_str(text);
+            return (rest, others);
+        };
+        rest.push_str(&text[..at]);
+        others.push(text[at..=end].to_string());
+        text = &text[end + 1..];
+    }
+}
+
+/// The counters line cut by the supervisor's line, and a link's line not yet complete.
+#[test]
+fn untangle_cuts_the_other_lines_out_of_the_counters() {
+    let raw = "prebuilt hooks: std/lang/string/trim: no object\nrc stats: retain=velt dev: \
+               program exited (0)\n204 release=204\nvelt: std's prebuilt hook lib";
+    let (host, others) = untangle(raw);
+    assert_eq!(
+        host,
+        "prebuilt hooks: std/lang/string/trim: no object\nrc stats: retain=204 release=204\n\
+         velt: std's prebuilt hook lib"
+    );
+    assert_eq!(others, ["velt dev: program exited (0)\n"]);
+}
+
 /// What `velt dev -v a.velt` in `dir` prints until the program exits, under the debug allocator
 /// with the runtime's counters: its first line of output and its messages up to the counters, and
-/// up to a line holding `until` as well when given (one a background thread prints).
-fn dev(dir: &Path, env: &[(&str, &str)], until: Option<&'static str>) -> (String, String) {
+/// up to a line holding `until` as well when given (one a background thread prints). With a
+/// [`gated_linker`]'s `gate`, `velt dev` and the processes it starts hold it ([`Gate::hold`]),
+/// and with [`Opens::AtExit`] it opens once `velt dev` says the program exited.
+fn dev(
+    dir: &Path,
+    env: &[(&str, &str)],
+    until: Option<&'static str>,
+    gate: Option<(&Gate, Opens)>,
+) -> (String, String) {
+    let opens = gate.and_then(|(g, o)| (o == Opens::AtExit).then(|| g.path.clone()));
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(["dev", "-v", "a.velt"])
         .current_dir(dir)
@@ -80,9 +137,12 @@ fn dev(dir: &Path, env: &[(&str, &str)], until: Option<&'static str>) -> (String
     for (k, v) in env {
         cmd.env(k, v);
     }
-    let mut child = cmd.spawn().unwrap();
-    let out = child.stdout.take().unwrap();
-    let err = child.stderr.take().unwrap();
+    if let Some((g, _)) = gate {
+        g.hold(&mut cmd);
+    }
+    let mut child = Stopped(cmd.spawn().unwrap());
+    let out = child.0.stdout.take().unwrap();
+    let err = child.0.stderr.take().unwrap();
     let (sent, got) = std::sync::mpsc::channel();
     let sent_err = sent.clone();
     std::thread::spawn(move || {
@@ -93,16 +153,27 @@ fn dev(dir: &Path, env: &[(&str, &str)], until: Option<&'static str>) -> (String
     let so_far = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
     let kept = so_far.clone();
     std::thread::spawn(move || {
-        let mut said = String::new();
-        let (mut counted, mut seen) = (false, until.is_none());
-        for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
-            said.push_str(&line);
-            said.push('\n');
+        let mut err = std::io::BufReader::new(err);
+        let (mut raw, mut said) = (String::new(), String::new());
+        loop {
+            match err.read_line(&mut raw) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            // The supervisor's and the link's lines, cut out of the host's (`untangle`).
+            let (host, others) = untangle(&raw);
+            said = format!("{host}{}", others.concat());
             kept.lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .clone_from(&said);
-            counted |= line.starts_with("rc stats:");
-            seen |= until.is_some_and(|u| line.contains(u));
+            let counted = (host.split_inclusive('\n'))
+                .any(|l| l.starts_with("rc stats:") && l.ends_with('\n'));
+            let seen = until.is_none_or(|u| said.contains(u));
+            if others.iter().any(|l| l.contains("program exited")) {
+                if let Some(g) = &opens {
+                    std::fs::write(g, "").unwrap();
+                }
+            }
             if counted && seen {
                 break;
             }
@@ -120,8 +191,7 @@ fn dev(dir: &Path, env: &[(&str, &str)], until: Option<&'static str>) -> (String
             Err(_) => break,
         }
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    drop(child);
     let said = said.unwrap_or_else(|| {
         let so_far = so_far.lock().unwrap_or_else(|e| e.into_inner());
         panic!(
@@ -146,44 +216,151 @@ fn counter<'a>(line: &'a str, name: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no `{name}` in {line}"))
 }
 
-/// What the thread that links the library says when it is done (`prebuilt_jit.rs`).
+/// What the link of the library says under `-v` when it is done (`prebuilt_jit.rs`).
 const LINKED: &str = "std's prebuilt hook library";
+
+/// A linker in `dir` (`cc`, the system's driver) that starts linking only once a gate file is
+/// there, and counts its runs in a file: the linker's path, the gate's, and the count's. A
+/// condition, not a time: the links it runs end after what the test makes happen first. A linker
+/// still waiting when `dir` is removed, or when this test process is gone (a failed or killed
+/// test), gives up.
+#[cfg(unix)]
+fn gated_linker(dir: &Path) -> (String, Gate, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let (gate, runs, linker) = (dir.join("gate"), dir.join("links"), dir.join("gated-cc"));
+    let script = format!(
+        "#!/bin/sh\necho link >> '{}'\nwhile [ ! -f '{}' ]; do\n  [ -d '{}' ] || exit 1\n  \
+         kill -0 {} 2>/dev/null || exit 1\n  sleep 0.05\ndone\nexec cc \"$@\"\n",
+        runs.display(),
+        gate.display(),
+        dir.display(),
+        std::process::id()
+    );
+    std::fs::write(&linker, script).unwrap();
+    std::fs::set_permissions(&linker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (ended, held) = std::io::pipe().unwrap();
+    let gate = Gate {
+        path: gate,
+        ended: Some(ended),
+        held: Some(held),
+    };
+    (linker.display().to_string(), gate, runs)
+}
+
+/// When [`dev`] opens a [`Gate`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(unix), allow(dead_code))]
+enum Opens {
+    /// Once `velt dev` says the program exited.
+    AtExit,
+    /// Not: the test opens it ([`Gate::open`]).
+    Later,
+}
+
+/// The gate of a [`gated_linker`]. The `velt dev`s started with it hold it ([`Gate::hold`]), and
+/// so do the processes they start: the hosts, the links, their linker. Dropped, also when a test
+/// fails, it opens and waits until all of them have exited, so a link that waited for the gate
+/// or for another link's lock doesn't write into the test's directory after it is removed.
+#[cfg_attr(not(unix), allow(dead_code))]
+struct Gate {
+    path: std::path::PathBuf,
+    /// The pipe's read end: it ends once every process holding the write end has exited.
+    ended: Option<std::io::PipeReader>,
+    /// The write end, which the processes started with [`Gate::hold`] inherit.
+    held: Option<std::io::PipeWriter>,
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+impl Gate {
+    fn open(&self) {
+        std::fs::write(&self.path, "").unwrap();
+    }
+
+    /// `cmd`'s process, and those it starts, inherit the write end of the gate's pipe (which this
+    /// process opened not to be inherited).
+    fn hold(&self, cmd: &mut std::process::Command) {
+        #[cfg(unix)]
+        if let Some(held) = &self.held {
+            use std::os::fd::AsRawFd;
+            use std::os::unix::process::CommandExt;
+            let fd = held.as_raw_fd();
+            // SAFETY: runs in the child between fork and exec; `fcntl` is async-signal-safe and
+            // changes only the child's descriptor flags.
+            unsafe {
+                cmd.pre_exec(move || match libc::fcntl(fd, libc::F_SETFD, 0) {
+                    -1 => Err(std::io::Error::last_os_error()),
+                    _ => Ok(()),
+                });
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = cmd;
+    }
+}
+
+impl Drop for Gate {
+    fn drop(&mut self) {
+        let _ = std::fs::write(&self.path, "");
+        drop(self.held.take());
+        let Some(mut ended) = self.ended.take() else {
+            return;
+        };
+        let (done, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = std::io::Read::read_to_end(&mut ended, &mut vec![]);
+            let _ = done.send(());
+        });
+        // timing: a limit on links that never end, which only a broken link reaches.
+        let _ = wait.recv_timeout(std::time::Duration::from_secs(300));
+    }
+}
 
 /// Without a library, the modules are compiled in and `-v` says why: the start that finds none
 /// links it in the background (here first with no linker, which fails), and the next one loads
 /// it and calls the objects in it. The same output, and under the debug allocator the same
 /// counters, all balanced: the strings the objects make are the runtime's blocks the program
-/// frees. Windows links no library: the modules are compiled in there.
+/// frees. The link that succeeds ends after the program exited, which ends the host that
+/// started it: the link says itself that it is done (#4387). Windows links no library: the
+/// modules are compiled in there.
 #[test]
-#[cfg_attr(
-    target_os = "macos",
-    ignore = "#4387: on macOS the library is not loaded"
-)]
 fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     std::fs::write(dir.join("a.velt"), PROGRAM).unwrap();
     // The objects, as `velt cache warm` stores them.
     run(dir, &[("VELT_PREBUILT_HOOKS", "fill")]);
-    let (out, compiled) = dev(dir, &[("VELT_PREBUILT_HOOKS", "0")], None);
+    let (out, compiled) = dev(dir, &[("VELT_PREBUILT_HOOKS", "0")], None, None);
     assert_eq!(out, OUTPUT, "{compiled}");
     // Windows starts no link, so nothing says how one ended.
     let linked = (!cfg!(windows)).then_some(LINKED);
     let unlinkable = [("VELT_LINKER", "velt-no-such-linker")];
-    let (out, unlinked) = dev(dir, &unlinkable, linked);
+    let (out, unlinked) = dev(dir, &unlinkable, linked, None);
     assert_eq!(out, OUTPUT, "{unlinked}");
     assert!(
         unlinked.contains("std's prebuilt hook modules are compiled in"),
         "{unlinked}"
     );
-    let (out, linking) = dev(dir, &[], linked);
+    #[cfg(unix)]
+    assert!(unlinked.contains("its link failed"), "{unlinked}");
+    #[cfg(unix)]
+    let (linker, gate, _) = gated_linker(dir);
+    #[cfg(unix)]
+    let (env, held) = (
+        [("VELT_LINKER", linker.as_str())],
+        Some((&gate, Opens::AtExit)),
+    );
+    #[cfg(not(unix))]
+    let env: [(&str, &str); 0] = [];
+    #[cfg(not(unix))]
+    let held: Option<(&Gate, Opens)> = None;
+    let (out, linking) = dev(dir, &env, linked, held);
     assert_eq!(out, OUTPUT, "{linking}");
     let why = match cfg!(windows) {
         true => "Windows has no library",
-        false => "hook library is linked and open",
+        false => "hook library is linked",
     };
     assert!(linking.contains(why), "{linking}");
-    let (out, loaded) = dev(dir, &[], None);
+    let (out, loaded) = dev(dir, &[], None, None);
     assert_eq!(out, OUTPUT, "{loaded}");
     let found = if cfg!(windows) {
         "no object"
@@ -393,57 +570,70 @@ fn a_stale_link_ending_during_a_check_changes_nothing_it_calls() {
 }
 
 /// A program that exits at once ends its host before a slow link is done: the link runs in a
-/// process of its own (`velt cache hook-library`), which outlives the host. Twenty such starts
-/// link once (a lock per key), store one library, which the later starts load, and leave no
-/// temporary directory. Windows links no library.
+/// process of its own (`velt cache hook-library`), which outlives the host. Ten such starts while
+/// the first link waits (a gated linker: no start finds the library, and their own links wait for
+/// its lock), then ten after it is stored: one link, one library, which every later start loads,
+/// and no temporary directory left. Windows links no library.
 #[cfg(unix)]
 #[test]
-#[cfg_attr(
-    target_os = "macos",
-    ignore = "#4387: on macOS the library is not loaded"
-)]
 fn quick_exits_link_the_library_once_and_leave_nothing_behind() {
-    use std::os::unix::fs::PermissionsExt;
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     std::fs::write(dir.join("a.velt"), PROGRAM).unwrap();
     run(dir, &[("VELT_PREBUILT_HOOKS", "fill")]);
-    // A linker that takes 2 s, longer than a start, and counts its runs: later starts find the
-    // first link still running (their own links wait for its lock, then find the library).
-    let (temp, runs, linker) = (dir.join("tmp"), dir.join("links"), dir.join("slow-cc"));
+    let temp = dir.join("tmp");
     std::fs::create_dir_all(&temp).unwrap();
-    let script = format!(
-        "#!/bin/sh\necho link >> '{}'\nsleep 2\nexec cc \"$@\"\n",
-        runs.display()
-    );
-    std::fs::write(&linker, script).unwrap();
-    std::fs::set_permissions(&linker, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let (temp_s, linker_s) = (temp.display().to_string(), linker.display().to_string());
+    let (linker, gate, runs) = gated_linker(dir);
+    let temp_s = temp.display().to_string();
     let env = [
         ("TMPDIR", temp_s.as_str()),
-        ("VELT_LINKER", linker_s.as_str()),
+        ("VELT_LINKER", linker.as_str()),
     ];
     let found = "std/lang/string/trim: object found";
-    let mut loaded = 0;
-    for _ in 0..20 {
-        let (out, said) = dev(dir, &env, None);
+    for i in 0..10 {
+        let (out, said) = dev(dir, &env, None, Some((&gate, Opens::Later)));
         assert_eq!(out, OUTPUT, "{said}");
-        loaded += usize::from(said.contains(found));
+        assert!(!said.contains(found), "start {i} found the library\n{said}");
+        assert!(said.contains("is being linked"), "start {i}\n{said}");
+    }
+    let libraries = dir.join("cache/v5/stdhooklib/files");
+    let stored = || -> Vec<std::path::PathBuf> {
+        (std::fs::read_dir(&libraries)
+            .into_iter()
+            .flatten()
+            .flatten())
+        .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
+        .map(|f| f.path())
+        .filter(|p| p.extension().is_none())
+        .collect()
+    };
+    // The links' directories (`velt-hook-lib-*`), not the sockets of the `velt dev` killed here.
+    let left = || -> Vec<std::path::PathBuf> {
+        (std::fs::read_dir(&temp).unwrap().flatten())
+            .map(|e| e.path())
+            .filter(|p| (p.file_name().unwrap().to_string_lossy()).starts_with("velt-hook-"))
+            .collect()
+    };
+    // The gate opens: the first link ends, storing the library and removing its directory.
+    gate.open();
+    // timing: a limit on waiting for that, which only a broken link reaches.
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(300);
+    while (stored().is_empty() || !left().is_empty()) && std::time::Instant::now() < limit {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    for i in 0..10 {
+        let (out, said) = dev(dir, &env, None, None);
+        assert_eq!(out, OUTPUT, "{said}");
+        assert!(
+            said.contains(found),
+            "start {} after the link\n{said}",
+            i + 10
+        );
     }
     let links = std::fs::read_to_string(&runs).unwrap_or_default();
     assert_eq!(links.lines().count(), 1, "links run: {links:?}");
-    assert!(loaded >= 10, "{loaded} of 20 starts loaded the library");
-    let libraries = dir.join("cache/v5/stdhooklib/files");
-    let stored: Vec<_> = (std::fs::read_dir(&libraries).unwrap().flatten())
-        .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
-        .filter(|f| f.path().extension().is_none())
-        .collect();
-    assert_eq!(stored.len(), 1, "{stored:?}");
-    // The links' directories (`velt-hook-lib-*`), not the sockets of the `velt dev` killed here.
-    let left: Vec<_> = (std::fs::read_dir(&temp).unwrap().flatten())
-        .filter(|e| e.file_name().to_string_lossy().starts_with("velt-hook-"))
-        .collect();
-    assert!(left.is_empty(), "left in TMPDIR: {left:?}");
+    assert_eq!(stored().len(), 1, "{:?}", stored());
+    assert!(left().is_empty(), "left in TMPDIR: {:?}", left());
 }
 
 /// The link runs after other work (`velt cache hook-library` lowers its own priority): its linker,
