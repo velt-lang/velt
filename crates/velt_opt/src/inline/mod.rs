@@ -71,6 +71,7 @@
 //! travelling by pointer.
 
 mod helpers;
+pub(crate) mod hints;
 mod splice;
 
 use helpers::GENERATED_STD;

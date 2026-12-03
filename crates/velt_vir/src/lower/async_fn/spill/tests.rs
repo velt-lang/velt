@@ -35,6 +35,7 @@ fn func(locals: usize, blocks: Vec<BasicBlock>) -> Function {
         target: crate::simd::ExtSet::NONE,
         baseline: false,
         inline: crate::vir::Inline::Default,
+        inline_calls: vec![],
         stops_unwind: false,
     }
 }

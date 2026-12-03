@@ -30,6 +30,7 @@ mod fut_header;
 mod goldens;
 mod hook_demand;
 mod hybrid;
+mod inline_hint;
 mod interp;
 mod is_unique;
 mod keeps_walk;

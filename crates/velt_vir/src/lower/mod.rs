@@ -535,6 +535,8 @@ struct FnLower<'c, 'h> {
     /// The locals that hold an `f16`/`bf16` value (its bits), recorded in debug builds of the
     /// compiler for the check that no arithmetic, comparison or switch reads them (`half.rs`).
     half_locals: rustc_hash::FxHashSet<u32>,
+    /// The callees this function's calls should inline (`vir::Function::inline_calls`).
+    inline_calls: Vec<vir::FuncId>,
     /// Source locations parallel to `blocks`: per statement, and of the terminator.
     block_locs: Vec<(Vec<Option<SrcLoc>>, Option<SrcLoc>)>,
     /// Location recorded for statements emitted now (srcloc.rs).
