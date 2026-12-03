@@ -252,7 +252,7 @@ fn later_parts(rest: &[Part]) -> Later {
 }
 
 /// Is `read` (a string read, possibly shared) the same variable or field path as `place`?
-fn same_place(read: &hir::Expr, place: &hir::Expr) -> bool {
+pub(super) fn same_place(read: &hir::Expr, place: &hir::Expr) -> bool {
     use hir::ExprKind as K;
     match (&read.kind, &place.kind) {
         (

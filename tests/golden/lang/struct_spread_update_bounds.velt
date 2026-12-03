@@ -1,0 +1,20 @@
+// A struct stored back over an element past the end (`es[i] = { ...es[i], f: v }`, #4337):
+// the program stops at the read of `es[i]` in the literal, as it did before the update became a
+// store of the field.
+
+struct Entry {
+  key: string;
+  value: i64;
+}
+
+function bump(es: Entry[], i: usize, v: i64): void {
+  es[i] = { ...es[i], value: v };
+}
+
+function main(): void {
+  const es: Entry[] = [{ key: "k", value: 1 }];
+  bump(es, 0, 2);
+  console.log(es[0].key, es[0].value);
+  bump(es, 1, 5);
+  console.log("not reached");
+}
