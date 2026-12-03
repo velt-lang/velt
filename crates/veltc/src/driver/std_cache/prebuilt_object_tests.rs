@@ -239,6 +239,10 @@ const BOOL: Param = Param {
     mode: Mode::Value,
     ty: T::Bool,
 };
+const TEXT_MUT: Param = Param {
+    mode: Mode::BorrowMut,
+    ty: T::Str,
+};
 
 fn sig(params: &'static [Param], ret: T) -> FnSig {
     FnSig {
@@ -265,6 +269,10 @@ fn an_entry_point_lowered_otherwise_is_refused() {
     assert!(crosses(&flag, &[Ty::Bool, Ty::U64], Ty::Bool));
     assert!(!crosses(&flag, &[Ty::U8, Ty::U64], Ty::Bool));
     assert!(!crosses(&flag, &[Ty::Bool, Ty::U64], Ty::U8));
+    // A `&mut string` crosses as the caller's address (`str_append`), and only as that.
+    let append = sig(&[TEXT_MUT, TEXT], T::Void);
+    assert!(crosses(&append, &[Ty::Ptr, Ty::Ptr], Ty::Unit));
+    assert!(!crosses(&append, &[Ty::I64, Ty::Ptr], Ty::Unit));
     // A `&string` as a scalar.
     assert!(!crosses(&value, &[Ty::I64, Ty::U64], Ty::F64));
     // A number as a pointer, a `bool` or an aggregate; a `bool` result.
