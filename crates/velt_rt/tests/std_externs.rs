@@ -330,14 +330,17 @@ fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> V
 /// std/task/signal_rt.velt
 /// (`#task-signal`'s default variant: native builds keep abort signals in std),
 /// std/host/rt.velt (`#host-rt`'s default variant: a native program has no JS host,
-/// std/host/rt_native.velt), and std/task/rt.velt (the workers of `#task-workers`' and
+/// std/host/rt_native.velt), std/task/rt.velt (the workers of `#task-workers`' and
 /// `#net-tcp`'s default variants: native builds ask the executor in Velt,
-/// worker_index_sched.velt and std/net/tcp_sched.velt) (#2196).
+/// worker_index_sched.velt and std/net/tcp_sched.velt) and std/lang/hooks/out_rt.velt
+/// (`#stdout-sys`' default variant: native builds write stdout and stderr from std,
+/// out_native.velt) (#2196).
 const WASM_ONLY_BINDINGS: &[&str] = &[
     "std/fs/rt.velt",
     "std/host/rt.velt",
     "std/task/rt.velt",
     "std/task/signal_rt.velt",
+    "std/lang/hooks/out_rt.velt",
     "std/process/tty_wasm.velt",
 ];
 

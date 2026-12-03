@@ -357,6 +357,7 @@ reload_goldens! {
     hello_server
     imported_module
     in_flight
+    logging_server
     module_state_kept
     mutex_module_state
     new_function
@@ -425,6 +426,30 @@ fn sigterm_stops_the_program() {
         Some(128 + libc::SIGTERM)
     );
     assert!(get(port, "/").is_err(), "the program outlived velt dev");
+}
+
+/// A server's log line reaches stdout while the server waits for the next request (a worker going
+/// idle writes stdout out), before an interrupt stops the program (#2196): the dev JIT registers
+/// no exit flush, so this is what keeps a server's log complete should the program end by an exit
+/// of the runtime's own.
+#[cfg(unix)]
+#[test]
+fn a_servers_log_is_out_before_an_interrupt() {
+    let dir = TestDir::new();
+    apply(&root().join("tests/reload/logging_server/1"), dir.path());
+    let mut dev = Dev::start(dir.path(), &[]);
+    let started = dev.wait_stderr(Mark::default(), "velt dev: started");
+    started.unwrap_or_else(|e| panic!("{e}"));
+    let port = dev.port().unwrap_or_else(|e| panic!("{e}"));
+    let mark = dev.mark();
+    assert_eq!(get(port, "/").as_deref(), Ok("v1"));
+    dev.wait_stdout(mark, "got a request")
+        .unwrap_or_else(|e| panic!("{e}"));
+    dev.signal(libc::SIGINT);
+    assert_eq!(
+        dev.wait_exit(Duration::from_secs(30)),
+        Some(128 + libc::SIGINT)
+    );
 }
 
 /// The listener `velt dev` hands over is close-on-exec in the program (Linux; macOS children get
