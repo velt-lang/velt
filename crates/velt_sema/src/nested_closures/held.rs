@@ -8,6 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_syntax::ast;
 
 use super::graph::sccs;
+use super::scan::body_holds;
 use super::{group_misfit, Cand};
 
 /// Mark in `conv` the candidates to convert: those already marked, the held ones (`held`), and
@@ -76,10 +77,15 @@ fn fits(stmts: &[ast::Stmt], cands: &[Cand], before: &[bool], trial: &[bool]) ->
             (a, uses)
         })
         .collect();
+    // A group whose member reads itself or another member as a value stays as it was
+    // (`scan::body_holds`): that read would be a new value, not the one called.
     sccs(&idx, &edges).iter().all(|g| {
         let cyclic = g.len() > 1 || edges[&g[0]].contains(&g[0]);
+        let names: Vec<&str> = g.iter().map(|&a| cands[a].name.name.as_str()).collect();
         !cyclic
             || !g.iter().any(|&a| added(a))
-            || g.iter().all(|&a| group_misfit(stmts, &cands[a]).is_none())
+            || g.iter().all(|&a| {
+                group_misfit(stmts, &cands[a]).is_none() && !body_holds(&stmts[cands[a].at], &names)
+            })
     })
 }
