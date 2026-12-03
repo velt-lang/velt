@@ -72,16 +72,32 @@ describe("a child that finished and let go of its task after it was read unfinis
 });
 
 describe("a child of a spawned task that waits with no waker", () => {
-  it("marks the join whose record it takes as its awaiter (`awaits`)", () => {
-    // A task that is no root: its flags are 0.
+  it("marks the join whose record it takes as its awaiter, the join's awaiter its task (`awaits`)", () => {
+    // A task that is no root (its flags are 0), whose root waker is the task itself.
     const k = m.zeroed(BLOCK);
+    m.st(k, t.main() + t.E_VT);
     const n = node(k);
-    const j = join(1, 0);
+    const j = join(1, k);
     m.st(j + all.J_MAYBE, 0);
     jd.awaits(n, all.kid(j, 0));
     expect(m.ld(j + all.J_MAYBE)).toBe(1);
     m.release(n, BLOCK);
     m.release(j, BLOCK);
     m.release(k, BLOCK);
+  });
+
+  it("reads nothing of a task other than the join's awaiter's (`awaits`, #4420)", () => {
+    // That task may be one the node let go of, which ended and was freed: here an address whose
+    // read faults. The join's awaiter is an outer join's record.
+    const outer = m.zeroed(BLOCK);
+    m.st(outer, t.main() + t.E_ALL_VT);
+    const n = node(8);
+    const j = join(1, outer);
+    m.st(j + all.J_MAYBE, 0);
+    jd.awaits(n, all.kid(j, 0));
+    expect(m.ld(j + all.J_MAYBE)).toBe(0);
+    m.release(n, BLOCK);
+    m.release(j, BLOCK);
+    m.release(outer, BLOCK);
   });
 });

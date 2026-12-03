@@ -20,6 +20,8 @@ import { inline, noInline } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
 import * as t from "./sched_task";
+import * as wk from "./sched_wake";
+import * as wp from "./sched_wake_pause";
 
 /**
  * Node `n` of task `task` finished, on the task's thread, before the task's own reference to it
@@ -42,6 +44,10 @@ import * as t from "./sched_task";
 export function letGo(task: usize, n: usize, refs: usize): void {
   const fl = m.load32(n + nd.N_FLAGS);
   if (m.load(n + nd.N_REFS) === refs && (fl & nd.DETACHED) === 0 && settledWell(n, fl)) {
+    if (wk.counting()) {
+      // Held open in tests (sched_wake_pause.velt `VELT_SCHED_DROP_PAUSE`).
+      wp.beforeLetGo(n, n + nd.N_FLAGS, nd.DETACHED);
+    }
     m.st(n + nd.N_TASK, 0);
     // Never the last: the executor holds the task while this thread polls it.
     m.dec(task + t.T_REFS);
