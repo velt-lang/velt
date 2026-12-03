@@ -170,6 +170,26 @@ impl FnCx<'_, '_> {
     /// TypeScript's promise has no error type, so `Promise<B>` written in a cast keeps `p`'s, as
     /// an annotation does (`const q: Promise<B> = p`); any other target as it is.
     pub(super) fn cast_keeps_rejections(&mut self, inner: &hir::Expr, target: TyId) -> TyId {
+        // A union holding promises (`xs[0] as Promise<never>` for `xs = [Promise.reject(e), 1]`,
+        // a `f64 | Promise<never, Error>`): its promise members' rejections, when they reject
+        // with one type, so the cast narrows to the member (#4374).
+        if let (Some(members), &TyKind::Promise(b, f)) =
+            (self.cx.union_members(inner.ty), self.cx.ty.kind(target))
+        {
+            let errors: Vec<TyId> = (members.iter())
+                .filter_map(|&m| match *self.cx.ty.kind(m) {
+                    TyKind::Promise(_, e) => Some(e),
+                    _ => None,
+                })
+                .collect();
+            if f == self.cx.ty.never
+                && !members.contains(&target)
+                && errors.first().is_some_and(|&e| !self.cx.ty.is_bottom(e))
+                && errors.iter().all(|&e| e == errors[0])
+            {
+                return self.cx.ty.promise_rejecting(b, errors[0]);
+            }
+        }
         match (self.cx.ty.kind(inner.ty), self.cx.ty.kind(target)) {
             (&TyKind::Promise(_, e), &TyKind::Promise(b, f))
                 if f == self.cx.ty.never && !self.cx.ty.is_bottom(e) =>

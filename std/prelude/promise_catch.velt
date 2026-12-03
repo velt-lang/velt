@@ -1,0 +1,137 @@
+// Prelude: `catch` (https://veltlang.com/docs/reference/async/ "Callbacks"). The compiler
+// compiles `p.catch(g)` to one of these (std/prelude/promise.velt has `then` and `finally`).
+
+import { adopted, notAdopted, settledOf } from "velt/lang/promise/steps";
+
+declare async function velt_rt_microtask(): Promise<void>;
+
+/** `p.catch(g)` where `g` returns a value. */
+export async function promiseCatch<T, E, G>(
+  p: Promise<T, E>,
+  g: (reason: E) => T throws G,
+): Promise<T> throws G {
+  const r = await settledOf<T, E>(p);
+  await velt_rt_microtask();
+  if (r.status == "rejected") {
+    return notAdopted(g(r.reason));
+  }
+  return r.value;
+}
+
+/**
+ * `p.catch(g)` where `p` never fulfills (`Promise<never, E>`: `Promise.reject(e)`, a `then`
+ * whose callback only throws): the new promise gives what `g` gives.
+ */
+export async function promiseCatchNever<E, U, G>(
+  p: Promise<never, E>,
+  g: (reason: E) => U throws G,
+): Promise<U> throws G {
+  const r = await settledOf<never, E>(p);
+  await velt_rt_microtask();
+  if (r.status == "rejected") {
+    return notAdopted(g(r.reason));
+  }
+  panic("ICE: a promise of `never` fulfilled");
+}
+
+/** `promiseCatchNever` where `g` returns a promise. */
+export async function promiseCatchNeverAsync<E, U, G>(
+  p: Promise<never, E>,
+  g: (reason: E) => Promise<U, G>,
+): Promise<U> throws G {
+  const r = await settledOf<never, E>(p);
+  await velt_rt_microtask();
+  if (r.status == "rejected") {
+    return await adopted<U, G>(g(r.reason));
+  }
+  panic("ICE: a promise of `never` fulfilled");
+}
+
+/** `p.catch(g)` where `g` returns a promise. */
+export async function promiseCatchAsync<T, E, G>(
+  p: Promise<T, E>,
+  g: (reason: E) => Promise<T, G>,
+): Promise<T> throws G {
+  const r = await settledOf<T, E>(p);
+  await velt_rt_microtask();
+  if (r.status == "rejected") {
+    return await adopted<T, G>(g(r.reason));
+  }
+  return r.value;
+}
+
+/**
+ * `p.catch(g)` where `g` returns a promise of another type than `p`'s value
+ * (`p.catch(async () => "s")` for a `Promise<number>`): TypeScript's `Promise<T | U>`.
+ */
+export async function promiseCatchOtherAsync<T, E, U, G>(
+  p: Promise<T, E>,
+  g: (reason: E) => Promise<U, G>,
+): Promise<T | U> throws G {
+  const r = await settledOf<T, E>(p);
+  await velt_rt_microtask();
+  if (r.status == "rejected") {
+    return await adopted<U, G>(g(r.reason));
+  }
+  return r.value;
+}
+
+/**
+ * `p.catch(g)` where `p` gives nothing (`Promise<void>`) and `g` a value: the new promise gives
+ * `undefined`, or what `g` gives once it handled a rejection (TypeScript's `void | U`).
+ */
+export async function promiseVoidCatch<E, U, G>(
+  p: Promise<void, E>,
+  g: (reason: E) => U throws G,
+): Promise<U | undefined> throws G {
+  const r = await settledOf<void, E>(p);
+  await velt_rt_microtask();
+  if (r.status == "rejected") {
+    return notAdopted(g(r.reason));
+  }
+  return undefined;
+}
+
+/** `promiseVoidCatch` where `g` returns a promise. */
+export async function promiseVoidCatchAsync<E, U, G>(
+  p: Promise<void, E>,
+  g: (reason: E) => Promise<U, G>,
+): Promise<U | undefined> throws G {
+  const r = await settledOf<void, E>(p);
+  await velt_rt_microtask();
+  if (r.status == "rejected") {
+    return await adopted<U, G>(g(r.reason));
+  }
+  return undefined;
+}
+
+/**
+ * `p.catch(g)` where `g` returns nothing (`() => {}`) and `p` gives a value: the new promise
+ * gives `p`'s value, or `undefined` once `g` handled a rejection (TypeScript's `T | void`).
+ */
+export async function promiseCatchVoid<T, E, G>(
+  p: Promise<T, E>,
+  g: (reason: E) => void throws G,
+): Promise<T | undefined> throws G {
+  const r = await settledOf<T, E>(p);
+  await velt_rt_microtask();
+  if (r.status == "rejected") {
+    g(r.reason);
+    return undefined;
+  }
+  return r.value;
+}
+
+/** `p.catch(g)` where `g` returns a `Promise<void>` and `p` gives a value. */
+export async function promiseCatchVoidAsync<T, E, G>(
+  p: Promise<T, E>,
+  g: (reason: E) => Promise<void, G>,
+): Promise<T | undefined> throws G {
+  const r = await settledOf<T, E>(p);
+  await velt_rt_microtask();
+  if (r.status == "rejected") {
+    await adopted<void, G>(g(r.reason));
+    return undefined;
+  }
+  return r.value;
+}
