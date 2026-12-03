@@ -361,6 +361,11 @@ const EXECUTOR_ONLY: &[&str] = &[
     "velt_rt_keep_alive_acquire",
     "velt_rt_keep_alive_release",
     "velt_rt_timer_unref_due",
+    // `new Promise`'s and the async generator queue's latches, since velt_rt's went (#2196).
+    "velt_rt_latch_new",
+    "velt_rt_latch_free",
+    "velt_rt_latch_open",
+    "velt_rt_latch_wait",
 ];
 
 /// `#net-tcp`'s default variant (std/imports.velt), which only WebAssembly builds compile: native

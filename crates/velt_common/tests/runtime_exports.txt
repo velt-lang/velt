@@ -15,10 +15,6 @@ velt_rt velt_rt_exit
 velt_rt velt_rt_free
 velt_rt velt_rt_fut_id
 velt_rt velt_rt_fut_share
-velt_rt velt_rt_latch_free
-velt_rt velt_rt_latch_new
-velt_rt velt_rt_latch_open
-velt_rt velt_rt_latch_wait
 velt_rt velt_rt_panic
 velt_rt velt_rt_realloc
 velt_rt velt_rt_set_throw_loc
