@@ -56,14 +56,14 @@ use velt_sema::hir::{self, DefId, PassMode, TyId};
 
 use std::rc::Rc;
 
-use super::all_early::{Elem, OnErr, Started};
+use super::all_early::{Elem, Started};
 use super::AsyncInfo;
 use crate::lower::cleanup::Awaited;
 use crate::lower::flags::FlagScan;
 use crate::lower::operand::proj;
 use crate::lower::rt::Rt;
-use crate::lower::{cint, unit, FnLower, Work};
-use crate::vir::{self, BinOp, Const, Local, Operand, Place, Proj, Rvalue, Ty};
+use crate::lower::{cint, unit, FnLower};
+use crate::vir::{BinOp, Const, Local, Operand, Place, Proj, Rvalue, Ty};
 
 /// When a child has a poll right after the last element: a promise only read, and a call that
 /// rejected early (the flag), whose started promise has not been polled.
@@ -173,7 +173,11 @@ impl FnLower<'_, '_> {
             let stored = awaits_later && !self.is_async_call(e) && kind != Elem::Fresh;
             let kind = if stored { Elem::Held } else { kind };
             let call = kind != Elem::Held;
-            let c = self.all_child(e, embed, stored);
+            // A converted promise there is a wrapper of this join's, lazy until it is polled: it
+            // awaits a view of the promise (all_early.rs `converted_early`), so a rejection nobody
+            // claims while the later element waits is reported, as in Node.
+            let view = stored && child_ty.is_some() && self.is_widened(e);
+            let c = self.view_widened(view, |lw| lw.all_child(e, embed, stored));
             if self.dead() {
                 break;
             }
@@ -529,48 +533,6 @@ impl FnLower<'_, '_> {
         Child::Heap(l)
     }
 
-    /// What leaving the scope before every element is evaluated (a later element throws, or
-    /// unwinds) does with child `c`, started already: an embedded state is cancelled, or its
-    /// result dropped (embedded only when no later element can throw: `throws_after`). A heap
-    /// child's result is dropped, or, pending, it keeps running on the task. The array was never
-    /// built, so nothing handles its rejection: unlike a rejected join's other children
-    /// (`release_sibling`) it is let go of as a promise kept in a variable is, which reports it
-    /// (`pty` is its type if it can reject).
-    fn abandon_child(
-        &mut self,
-        (c, done): (&Child, Local),
-        (elem, slot): (TyId, TyId),
-        pty: Option<TyId>,
-        kind: Elem,
-    ) {
-        let Child::Heap(f) = c else {
-            return self.cancel_children(std::slice::from_ref(c), &[done], elem, slot);
-        };
-        let Some(pty) = pty.filter(|_| kind != Elem::Builtin) else {
-            return self.release_sibling(c, done, elem, slot);
-        };
-        let fp = Operand::Copy(Place::local(*f));
-        let (fin, pend, next) = (self.new_block(), self.new_block(), self.new_block());
-        self.branch(Operand::Copy(Place::local(done)), fin, pend);
-        self.switch_to(fin);
-        self.drop_child_result(c, elem, slot);
-        self.fut_drop_call(vec![fp.clone()]);
-        self.goto(next);
-        self.switch_to(pend);
-        let left = match kind {
-            Elem::Race => Operand::Copy(Place::local(self.box_race_future(fp, pty))),
-            _ => fp,
-        };
-        if kind != Elem::Held {
-            // Lazy, polled once: a started promise of the task from now on.
-            let drop = self.unclaimed_drop_fn(pty);
-            self.call_rt(Rt::FutStartRejecting, vec![left.clone(), drop], None);
-        }
-        self.fut_drop_call(vec![left]);
-        self.goto(next);
-        self.switch_to(next);
-    }
-
     /// For each element, whether one after it may throw while it is evaluated.
     fn throws_after(&mut self, elems: &[hir::Expr]) -> Vec<bool> {
         let mut out = vec![false; elems.len()];
@@ -631,133 +593,6 @@ impl FnLower<'_, '_> {
                 !quiet || args.iter().any(|a| self.may_throw(a))
             }
             _ => true,
-        }
-    }
-
-    /// This poll's `cx` copied (its two words, at another address) for the children: see the
-    /// module docs. Copied at each poll, as each poll has its own.
-    pub(super) fn child_cx(&mut self) -> Operand {
-        let a = self.cx.cx_agg();
-        let cx = self.actx().cx;
-        let copy = self.temp(Ty::Agg(a));
-        let words = proj(&Place::local(cx), Proj::Deref(Ty::Agg(a)));
-        self.assign(Place::local(copy), Rvalue::Use(Operand::Copy(words)));
-        self.addr(Place::local(copy))
-    }
-
-    /// `if (!done) { done = poll(child) != 0 }`. `on_err`: what to do when this poll ends the
-    /// child with an `Err`.
-    pub(super) fn poll_unless_done(
-        &mut self,
-        c: &Child,
-        done: Local,
-        cx: &Operand,
-        drop_children: &Awaited,
-        on_err: Option<OnErr>,
-    ) {
-        let (poll_bb, next) = (self.new_block(), self.new_block());
-        self.branch(Operand::Copy(Place::local(done)), next, poll_bb);
-        self.switch_to(poll_bb);
-        let r = self.temp(Ty::U32);
-        let cx = cx.clone();
-        self.awaiting(drop_children.clone(), |lw| match c {
-            Child::State { info, local, .. } => {
-                let sp = lw.addr(Place::local(*local));
-                let callee = vir::Callee::Func(info.poll);
-                lw.call(callee, vec![sp, cx], Some(Place::local(r)), false);
-            }
-            Child::Heap(f) => {
-                let fp = Operand::Copy(Place::local(*f));
-                lw.fut_poll_call(vec![fp, cx], Place::local(r));
-            }
-        });
-        let ready = Rvalue::Binary(BinOp::Ne, Operand::Copy(Place::local(r)), cint(0, Ty::U32));
-        self.assign(Place::local(done), ready);
-        if let Some(OnErr { rv, loc, early }) = on_err {
-            let (check, save_bb) = (self.new_block(), self.new_block());
-            self.branch(Operand::Copy(Place::local(done)), check, next);
-            self.switch_to(check);
-            let res = self.child_result(c, rv);
-            let tag = Operand::Copy(proj(&res, Proj::Field(0)));
-            let is_err =
-                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, tag, cint(0, Ty::U8)));
-            self.branch(is_err, save_bb, next);
-            self.switch_to(save_bb);
-            if let Some(loc) = loc {
-                self.call_rt(Rt::ThrowLoc, vec![], Some(Place::local(loc)));
-            }
-            if let (Some(early), Child::Heap(f)) = (early, c) {
-                self.reject_early(*f, rv, done, early);
-            }
-        }
-        self.goto(next);
-        self.switch_to(next);
-    }
-
-    /// The VIR type of a child's `Result<elem, err>` slot.
-    pub(super) fn result_of(&mut self, elem: TyId, err: TyId) -> Ty {
-        let rty = self.cx.intern(velt_sema::hir::TyKind::Result(elem, err));
-        self.cx.ty(rty)
-    }
-
-    /// Where child `c`'s result lives once it is done (state offset 0, or heap future `+16`).
-    pub(super) fn child_result(&mut self, c: &Child, vt: Ty) -> Place {
-        let ptr = match c {
-            Child::State { local, .. } => self.addr(Place::local(*local)),
-            Child::Heap(f) => self.rvalue_temp(
-                Ty::Ptr,
-                Rvalue::Binary(
-                    BinOp::PtrAdd,
-                    Operand::Copy(Place::local(*f)),
-                    cint(16, Ty::U64),
-                ),
-            ),
-        };
-        let base = self.operand_place(ptr, Ty::Ptr);
-        proj(&base, Proj::Deref(vt))
-    }
-
-    /// Cancel block body: drop pending children and the results of finished ones (`slot`: the
-    /// result type a heap child leaves).
-    pub(super) fn cancel_children(
-        &mut self,
-        children: &[Child],
-        done: &[Local],
-        elem: TyId,
-        slot: TyId,
-    ) {
-        for (c, &d) in children.iter().zip(done) {
-            let (fin, pend, next) = (self.new_block(), self.new_block(), self.new_block());
-            self.branch(Operand::Copy(Place::local(d)), fin, pend);
-            self.switch_to(fin);
-            let t = match c {
-                Child::State { .. } => elem,
-                Child::Heap(_) => slot,
-            };
-            let vt = self.cx.ty(t);
-            if vt != Ty::Unit {
-                let p = self.child_result(c, vt);
-                self.drop_glue(p, t);
-            }
-            if let Child::Heap(f) = c {
-                self.fut_drop_call(vec![Operand::Copy(Place::local(*f))]);
-            }
-            self.goto(next);
-            self.switch_to(pend);
-            match c {
-                Child::State {
-                    def, targs, local, ..
-                } => {
-                    let drop_fn = self.cx.func(Work::AsyncDrop(*def, targs.clone()));
-                    let sp = self.addr(Place::local(*local));
-                    self.call(vir::Callee::Func(drop_fn), vec![sp], None, false);
-                }
-                Child::Heap(f) => {
-                    self.fut_drop_call(vec![Operand::Copy(Place::local(*f))]);
-                }
-            }
-            self.goto(next);
-            self.switch_to(next);
         }
     }
 

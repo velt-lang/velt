@@ -33,14 +33,17 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
         .collect();
     let dispatch = super::mutation::Dispatch::new(cx);
     super::kept_fns::find_parents(cx, &fns);
-    fixpoint(cx, &fns, &dispatch);
+    fixpoint(cx, &fns, &dispatch, None);
     // A program that keeps borrowed function values runs again under the rules that make
     // keeping them sound (`super::kept_fns`); modes only grow, so the second run continues
-    // from the first one's.
+    // from the first one's. It starts from the bodies the rules may visit differently: every
+    // other body is at the first run's fixpoint, and is visited again only when what it reads
+    // changes.
     if super::kept_fns::any_kept(cx, &fns) {
         cx.kept_fns.on = true;
         let before = cx.diags.len();
-        fixpoint(cx, &fns, &dispatch);
+        let ruled = super::kept_fns::ruled(cx, &fns);
+        fixpoint(cx, &fns, &dispatch, Some(&ruled));
         // What the first run reported is reported once.
         let again: Vec<Diagnostic> = cx.diags.drain(before..).collect();
         for e in again {
@@ -65,9 +68,15 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
     }
 }
 
-/// Visit the bodies of `fns` until no mode changes.
-fn fixpoint(cx: &mut Ctx, fns: &[DefId], dispatch: &super::mutation::Dispatch) {
-    let mut work = super::worklist::Worklist::new(cx, fns, dispatch);
+/// Visit the bodies of `fns` until no mode changes, starting from those of `from` (`None`:
+/// all of them).
+fn fixpoint(
+    cx: &mut Ctx,
+    fns: &[DefId],
+    dispatch: &super::mutation::Dispatch,
+    from: Option<&FxHashSet<DefId>>,
+) {
+    let mut work = super::worklist::Worklist::new(cx, fns, dispatch, from);
     let position: FxHashMap<DefId, usize> = fns.iter().copied().zip(0..).collect();
     let mut reported = FxHashSet::default();
     // Errors found while patching, reported in definition order (not visiting order).
@@ -95,18 +104,22 @@ fn fixpoint(cx: &mut Ctx, fns: &[DefId], dispatch: &super::mutation::Dispatch) {
         }
         let before = cx.diags.len();
         let mut forced = vec![];
+        let mut flipped = false;
         let body_changed = with_body(cx, d, |cx, f| {
             let borrowed = super::fn_values::borrowed_fn_locals(cx, d, f);
             let patched =
                 super::patch::patch_calls(cx, &mut f.body.block, &borrowed, &mut reported);
-            let inferred = infer_body(cx, d, f) | patched;
+            let inferred = infer_body(cx, d, f, &mut flipped) | patched;
             forced = super::kept_fns::force_roots(cx, d, f);
             inferred
         });
         forced.into_iter().for_each(|r| work.changed(r));
         errors.extend(cx.diags.drain(before..).map(|e| (position[&d], e)));
-        if body_changed {
+        // A binding `Flip` turned into a move is read by the next visit's `moved_roots`.
+        if flipped {
             work.changed(d);
+        } else if body_changed {
+            work.visited_changed(d);
         }
         while let Some((g, members)) = work.next_join() {
             dispatch.join(cx, g, members.as_deref(), &mut changed);
@@ -220,7 +233,9 @@ fn through_class(cx: &Ctx, e: &Expr) -> bool {
     }
 }
 
-fn infer_body(cx: &mut Ctx, d: DefId, f: &mut FnDef) -> bool {
+/// Infers `d`'s modes from its body `f`. `flipped`: whether a borrowed binding became a move,
+/// which only the next visit's `moved_roots` sees.
+fn infer_body(cx: &mut Ctx, d: DefId, f: &mut FnDef, flipped: &mut bool) -> bool {
     let soft: FxHashSet<Span> = cx.fn_info(d).soft_moves.iter().copied().collect();
     let mut moved = moved_roots(cx, &mut f.body.block, &soft);
     // Parameters that must own their closure (`super::kept_fns`).
@@ -268,6 +283,7 @@ fn infer_body(cx: &mut Ctx, d: DefId, f: &mut FnDef) -> bool {
         changed: false,
     };
     visit::block(&mut f.body.block, &mut flip);
+    *flipped = flip.changed;
     changed | flip.changed
 }
 
