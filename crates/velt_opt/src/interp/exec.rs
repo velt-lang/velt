@@ -277,6 +277,22 @@ impl<H: Host> Interp<'_, H> {
                     .ok_or_else(|| Trap::Invalid(format!("{op:?} without its extern")))?;
                 self.call_extern(ExternId(id as u32), &args)?.0
             }
+            // Out of range the value is the target's (vir.rs invariant 12), which no reference
+            // interpreter can stand for.
+            Rvalue::Intrinsic(Intrinsic::TruncI64 { f32 }, ops) => {
+                let [o] = ops.as_slice() else {
+                    return Err(Trap::Invalid("trunc_i64 takes one operand".into()));
+                };
+                let bits = self.scalar(frame, o)?.0;
+                let v = match f32 {
+                    true => f64::from(f32::from_bits(bits as u32)),
+                    false => f64::from_bits(bits),
+                };
+                let i = Intrinsic::trunc_i64(v).ok_or_else(|| {
+                    Trap::Invalid(format!("trunc_i64 of {v}, out of range: target-defined"))
+                })?;
+                i as u64
+            }
         }))
     }
 
