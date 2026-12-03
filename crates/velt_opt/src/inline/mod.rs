@@ -194,6 +194,9 @@ pub(crate) struct Budget {
     /// Per caller, recursive functions it has a copy of (inlined into it, directly or within
     /// another callee's body): their cycles are not inlined into it again (module docs).
     cycles: FxHashMap<FuncId, Vec<FuncId>>,
+    /// Per hinting function and hinted callee, the functions whose lowering set the hints it
+    /// carries (`hints::settle`): only hints that inlining brought into a function have one.
+    pub(crate) hint_origins: FxHashMap<(FuncId, FuncId), Vec<FuncId>>,
 }
 
 impl Budget {
@@ -205,6 +208,20 @@ impl Budget {
             set_aside: vec![],
             set_aside_total: 0,
             cycles: FxHashMap::default(),
+            hint_origins: FxHashMap::default(),
+        }
+    }
+
+    /// `from`'s hint for callee `g` comes into `caller` with `from`'s body (`had`: `caller`
+    /// hinted `g` already): what `caller`'s hint stands for grows by what `from`'s did.
+    fn carry_hint(&mut self, caller: FuncId, from: FuncId, g: FuncId, had: bool) {
+        let brought = (self.hint_origins.get(&(from, g)).cloned()).unwrap_or_else(|| vec![from]);
+        let mine = (self.hint_origins.entry((caller, g)))
+            .or_insert_with(|| if had { vec![caller] } else { vec![] });
+        for o in brought {
+            if !mine.contains(&o) {
+                mine.push(o);
+            }
         }
     }
 
@@ -576,11 +593,13 @@ fn inline_into(
         }
         let resume = splice::resume_extern(&program.externs);
         splice::inline_call(&program.aggs, &mut program.funcs[fi], here, &body, resume);
-        // The callee's call-site hints come with its calls (`hints.rs`).
-        let hints = &mut program.funcs[fi].inline_calls;
-        for g in &body.inline_calls {
-            if !hints.contains(g) {
-                hints.push(*g);
+        // The callee's call-site hints come with its calls, and what they stand for
+        // (`hints::settle`).
+        for &g in &body.inline_calls {
+            let had = program.funcs[fi].inline_calls.contains(&g);
+            budget.carry_hint(caller, callee, g, had);
+            if !had {
+                program.funcs[fi].inline_calls.push(g);
             }
         }
         let grown = program.funcs[fi].blocks.len();

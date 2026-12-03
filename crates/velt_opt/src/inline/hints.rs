@@ -5,9 +5,13 @@
 //! it, and one call site of an internal function is inlined (here up to `ONCE_COST`, by LLVM
 //! almost whatever its size). A hint stands for that one site, so it is kept only where the
 //! callee is what one site was:
-//! - every direct call of it is in a function that hints it: the one lowering hinted, or a
-//!   function that one was inlined into, which takes the inlined body's hints with its calls
-//!   (`inline_into`): the calls are still the join's, only in another function;
+//! - every direct call of it is in a function that hints it, and those hints are one join's:
+//!   the function lowering hinted, and the functions inlining put copies of it into, which take
+//!   the inlined body's hints with its calls (`inline_into`; the calls are still that join's,
+//!   only in another function). [`settle`] drops the hints of a callee that two joins hint
+//!   (two functions that each `Promise.all` it, or copies of both in one function): one site
+//!   each was never what their calls were. Where no inlining ran (no [`settle`]), the function
+//!   lowering hinted must be the only caller;
 //! - nothing takes its address (a vtable entry, a function value) and it is internal, so the
 //!   calls here are all of its uses;
 //! - it may be inlined (not `@noInline`) and is within `ONCE_COST`, the size a single call site
@@ -18,12 +22,36 @@
 //! read what is left: LLVM's `alwaysinline` call-site attribute (velt_codegen_llvm), which its
 //! always-inliner takes where the callee isn't recursive.
 
+use rustc_hash::FxHashMap;
 use velt_vir::vir::{FuncId, Inline, Linkage, Program};
 
 use crate::callgraph::{address_refs, direct_calls, static_refs};
 
-/// Drop the hints whose callee is not what a single call site was (module docs).
-pub(crate) fn check(program: &mut Program) {
+/// Once inlining is done: drop every hint of a callee that functions standing for more than one
+/// join hint (module docs). `origins` is the inliner's record of the joins each carried hint
+/// stands for (`Budget::hint_origins`); a hint without one is its own function's.
+pub(crate) fn settle(program: &mut Program, origins: &FxHashMap<(FuncId, FuncId), Vec<FuncId>>) {
+    let mut joins: FxHashMap<FuncId, Vec<FuncId>> = FxHashMap::default();
+    for (i, f) in program.funcs.iter().enumerate() {
+        let me = FuncId(i as u32);
+        for &g in &f.inline_calls {
+            let of = joins.entry(g).or_default();
+            let own = [me];
+            for &o in origins.get(&(me, g)).map_or(&own[..], Vec::as_slice) {
+                if !of.contains(&o) {
+                    of.push(o);
+                }
+            }
+        }
+    }
+    for f in &mut program.funcs {
+        f.inline_calls.retain(|g| joins.get(g).is_some_and(|j| j.len() == 1));
+    }
+}
+
+/// Drop the hints whose callee is not what a single call site was (module docs). `settled`:
+/// [`settle`] ran, so the functions hinting a callee stand for one join.
+pub(crate) fn check(program: &mut Program, settled: bool) {
     let n = program.funcs.len();
     if program.funcs.iter().all(|f| f.inline_calls.is_empty()) {
         return;
@@ -55,12 +83,15 @@ pub(crate) fn check(program: &mut Program) {
         let Some(f) = program.funcs.get(g) else {
             return false;
         };
-        // Every function calling it hints it (one, or the ones the hinting function was
-        // inlined into, which took its hints with its calls), and none is the callee itself.
+        // Every function calling it hints it, for one join (`settle`), and none is the callee
+        // itself; without `settle`, only the function lowering hinted calls it.
         let hints = |c: usize| c != g && program.funcs[c].inline_calls.contains(&callee);
+        let one_join = match settled {
+            true => callers[g].contains(&caller) && callers[g].iter().all(|&c| hints(c)),
+            false => callers[g] == [caller],
+        };
         g != caller
-            && callers[g].contains(&caller)
-            && callers[g].iter().all(|&c| hints(c))
+            && one_join
             && !taken[g]
             && f.linkage == Linkage::Internal
             && f.inline != Inline::Never
@@ -116,9 +147,19 @@ mod tests {
         f
     }
 
-    fn hints_after_check(p: &mut Program) -> Vec<Vec<FuncId>> {
-        check(p);
+    /// The hints left after `settle` (with the inliner's `origins` of carried hints) and `check`,
+    /// as the `Speed` pipeline runs them.
+    fn hints_settled(
+        p: &mut Program,
+        origins: &FxHashMap<(FuncId, FuncId), Vec<FuncId>>,
+    ) -> Vec<Vec<FuncId>> {
+        settle(p, origins);
+        check(p, true);
         p.funcs.iter().map(|f| f.inline_calls.clone()).collect()
+    }
+
+    fn hints_after_check(p: &mut Program) -> Vec<Vec<FuncId>> {
+        hints_settled(p, &FxHashMap::default())
     }
 
     /// The child poll of an inline join: two calls from its parent, nothing else: kept.
@@ -171,16 +212,18 @@ mod tests {
         assert!(hints_after_check(&mut p)[parent.0 as usize].is_empty());
     }
 
-    /// The hinting poll inlined into its own caller (#4381): both call the child and both hint
-    /// it, so both keep the hint; a third caller that doesn't hint it still drops it for all.
+    /// The hinting poll and a copy of it inlining put into its caller (#4381): both call the
+    /// child and both hint it for one join (`outer`'s hint came from `parent`), so both keep
+    /// it. A third caller that doesn't hint it drops it for all.
     #[test]
-    fn callers_that_all_hint_the_callee_keep_the_hint() {
+    fn a_join_and_its_inlined_copies_keep_the_hint() {
         let mut pb = ProgramBuilder::new();
         let child = pb.add(adder("child", 500));
         let parent = pb.add(caller("parent", child, true));
         let outer = pb.add(caller("outer", child, true));
         let mut p = pb.finish();
-        let hints = hints_after_check(&mut p);
+        let origins = FxHashMap::from_iter([((outer, child), vec![parent])]);
+        let hints = hints_settled(&mut p, &origins);
         assert_eq!(hints[parent.0 as usize], [child]);
         assert_eq!(hints[outer.0 as usize], [child]);
 
@@ -190,9 +233,37 @@ mod tests {
         let outer = pb.add(caller("outer", child, true));
         pb.add(caller("other", child, false));
         let mut p = pb.finish();
-        let hints = hints_after_check(&mut p);
+        let origins = FxHashMap::from_iter([((outer, child), vec![parent])]);
+        let hints = hints_settled(&mut p, &origins);
         assert!(hints[parent.0 as usize].is_empty());
         assert!(hints[outer.0 as usize].is_empty());
+    }
+
+    /// Two joins of one child in two functions (each `Promise.all`s it, #4381's review): every
+    /// caller hints it, but no single site was ever what its calls are, so both drop the hint.
+    /// So does one function holding copies of both joins.
+    #[test]
+    fn independent_joins_drop_the_hint() {
+        let mut pb = ProgramBuilder::new();
+        let child = pb.add(adder("child", 500));
+        let a = pb.add(caller("a", child, true));
+        let b = pb.add(caller("b", child, true));
+        let mut p = pb.finish();
+        let hints = hints_after_check(&mut p);
+        assert!(hints[a.0 as usize].is_empty());
+        assert!(hints[b.0 as usize].is_empty());
+
+        // `a` and `b`, inlined into `main` and gone from its calls: only `main` calls the child.
+        let mut pb = ProgramBuilder::new();
+        let child = pb.add(adder("child", 500));
+        let a = pb.add(adder("a", 1));
+        let b = pb.add(adder("b", 1));
+        let main = pb.add(caller("main", child, true));
+        let mut p = pb.finish();
+        let one = FxHashMap::from_iter([((main, child), vec![a])]);
+        assert_eq!(hints_settled(&mut p.clone(), &one)[main.0 as usize], [child]);
+        let two = FxHashMap::from_iter([((main, child), vec![a, b])]);
+        assert!(hints_settled(&mut p, &two)[main.0 as usize].is_empty());
     }
 
     /// A function hinting itself (a recursive poll) loses the hint.
