@@ -97,7 +97,16 @@ impl FnCx<'_, '_> {
                 Some(self.cx.ty.intern(TyKind::Tuple(js)))
             }
             (TyKind::Adt(d, xs), TyKind::Adt(e, ys)) if d == e && xs.len() == ys.len() => {
-                let js = self.join_each(&xs, &ys)?;
+                // A type argument `never` is a field's `Promise<A>` given `Promise.reject(e)`
+                // (`Pair<never, string>`, `never_fields`): it fits the other side's, as a
+                // `Promise<never>` fits any value type.
+                let js = (xs.iter().zip(&ys))
+                    .map(|(&x, &y)| match (x == never, y == never) {
+                        (true, _) => Some(y),
+                        (_, true) => Some(x),
+                        _ => self.join_promises(x, y),
+                    })
+                    .collect::<Option<Vec<_>>>()?;
                 Some(self.cx.ty.intern(TyKind::Adt(d, js)))
             }
             (TyKind::Adt(d, xs), TyKind::Adt(e, ys)) if self.cx.same_anon_shape(d, e) => {
@@ -216,16 +225,17 @@ impl FnCx<'_, '_> {
 
     /// The slots of an object literal's type that no field or expected type fixed, given
     /// `never` where a field's value has `never` (`p: Promise<A>` given `Promise.reject(e)`), as
-    /// `tsc` infers it (#4362). The fields' values seeded their promise sites while the slot was
-    /// unknown, when no site matched them: they seed them again with the field types now known
-    /// (`prop_value`).
+    /// `tsc` infers it (#4362). Then the promise sites of a generic object type's fields: a
+    /// value rejecting with errors seeded its field's site while the field's type was still
+    /// being inferred (`One<A>` expected, `p: bad()`), when no site matched it (`prop_value`),
+    /// so it seeds it again with the field types now known (`o6(c ? { p: bad() } : { p })`).
     pub(super) fn never_fields(
         &mut self,
         fields: &[FieldInfo],
         values: &[Option<hir::Expr>],
         slots: &mut [Option<TyId>],
     ) {
-        if slots.iter().all(Option::is_some) {
+        if slots.is_empty() {
             return;
         }
         let mut found = vec![];
@@ -234,20 +244,20 @@ impl FnCx<'_, '_> {
                 self.never_at(f.ty, h.ty, &mut found);
             }
         }
-        let mut filled = false;
         for k in found {
             if let Some(s @ None) = slots.get_mut(k) {
                 *s = Some(self.cx.ty.never);
-                filled = true;
             }
         }
-        if !filled {
-            return;
-        }
+        let never = self.cx.ty.never;
         let error = self.cx.ty.error;
         let args: Vec<TyId> = slots.iter().map(|s| s.unwrap_or(error)).collect();
         for (f, h) in fields.iter().zip(values) {
             let Some(h) = h else { continue };
+            // Only a value holding a promise that rejects, or a `Promise<never>`, seeds.
+            if !self.promise_leaf(h.ty, &[], 0, &mut vec![], &|v, e| e != never || v == never) {
+                continue;
+            }
             let fty = self.cx.subst(f.ty, &args);
             let outer = self.set_target(self.cx.decl_site(f.span, f.declared));
             self.cx.seed_promise_site(h.ty, fty);
