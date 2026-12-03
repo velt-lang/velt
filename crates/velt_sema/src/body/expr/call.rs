@@ -379,7 +379,10 @@ impl FnCx<'_, '_> {
         let ck = self.check_call(&c, slots, args, exp, span);
         self.void_task = None;
         self.task_callback = None;
-        if name == "structuredClone" && Some(d) == self.cx.prelude_fn(name) {
+        // `globalThis.structuredClone` past a local of that name too (its name is the hidden
+        // global's).
+        let global = crate::global_this::global_spelling(name);
+        if global == "structuredClone" && Some(d) == self.cx.prelude_fn(global) {
             if let Some(a) = ck.args.first() {
                 self.check_structured_clone(a.ty, a.span);
             }

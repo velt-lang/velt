@@ -90,8 +90,12 @@ impl<'a> Walk<'a> {
                 I::Function(f) => names.push(f.sig.name.name.clone()),
                 I::Class(t) | I::Struct(t) => names.push(t.name.name.clone()),
                 I::Enum(e) => names.push(e.name.name.clone()),
+                // A namespace import (`import * as Math from "./m"`) binds its name too.
                 I::Import(imp) => names.extend(
-                    (imp.names.iter()).map(|n| n.alias.as_ref().unwrap_or(&n.name).name.clone()),
+                    (imp.names.iter())
+                        .map(|n| n.alias.as_ref().unwrap_or(&n.name))
+                        .chain(&imp.namespace)
+                        .map(|n| n.name.clone()),
                 ),
                 _ => {}
             }
