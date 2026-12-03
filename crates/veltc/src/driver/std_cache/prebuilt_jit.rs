@@ -4,10 +4,12 @@
 //! into no program. The library calls the runtime inside `velt`, which exports the runtime's
 //! symbols for it (veltc `build.rs`): one allocator, one set of thread-locals.
 //!
-//! **Which modules.** Those whose object imports no process static and keeps no thread-local
-//! value (no `static` or `tls` line in its manifest): the program defines those (module docs of
-//! `prebuilt`), and the loader can't resolve a symbol defined in the JIT's memory. The others
-//! are compiled into the program, as before.
+//! **Which modules.** Those whose object keeps no thread-local value (no `tls` line in its
+//! manifest): the program defines those (module docs of `prebuilt`), and the loader can't resolve
+//! a symbol defined in the JIT's memory. The others are compiled into the program, as before. The
+//! process statics an object imports (its `static` lines) are the exception: `velt` defines and
+//! exports their words (src/dev/process_statics.rs), which the JIT session takes for the
+//! program's, so the program and every library loaded in the process use the same words.
 //!
 //! **One library.** At a check's first lookup of a hook, the objects of every such module that
 //! the cache or the toolchain has make one library (velt_link `hook_library.rs`): one link per
@@ -166,10 +168,11 @@ impl Finder {
         let mut key = KeyHasher::new();
         key.part(LIB_HEADER.as_bytes());
         for m in modules {
-            let Some(f) = self
-                .find(m)
-                .filter(|f| f.statics.is_empty() && f.tls.is_empty())
-            else {
+            let hosted = |f: &Found| {
+                let defined = |s: &String| crate::dev::process_statics::defines(s);
+                f.tls.is_empty() && f.statics.iter().all(defined)
+            };
+            let Some(f) = self.find(m).filter(hosted) else {
                 continue;
             };
             key.part(m.as_bytes())
