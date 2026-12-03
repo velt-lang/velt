@@ -17,7 +17,7 @@ import {
   strWord1,
   strWord2,
 } from "velt/lang/intrinsics";
-import { loneField } from "velt/lang/string/buffer_alloc";
+import { copyBytes, loneField } from "velt/lang/string/buffer_alloc";
 import { COUNT } from "velt/lang/string/prefix";
 import { INLINE, INLINE_LONE, INLINE_WIDE } from "velt/lang/string/value_bits";
 
@@ -121,6 +121,43 @@ describe("s += t", () => {
     expect(s.length).toBe(27 + 1 + 4 + 7 + 10 + 13 + 16 + 19 + 22 + 25 + 28 + 31 + 34 + 37);
   });
 
+  it("copies a piece of each length from 1 to 21 bytes, in place and inline", () => {
+    const text = "abcdefghijklmnopqrstu";
+    for (let n = 1; n <= 21; n++) {
+      // ASCII, `n` bytes; and `n` bytes of other text ("é" is two) from 2 on.
+      const ascii = text.slice(0, n);
+      let s = built("0123456789", 4);
+      const at = strWord0(s);
+      const room = strWord2(s) >= 40 + (n as u64);
+      s += ascii;
+      expect(s).toBe(built("0123456789", 4) + ascii);
+      expect(strWord0(s) == at).toBe(room);
+      let i = "AB";
+      i += ascii;
+      expect(i).toBe("AB" + ascii);
+      if (n >= 2) {
+        const wide = "é" + text.slice(0, n - 2);
+        let w = built("é", 20);
+        const wat = strWord0(w);
+        const wroom = strWord2(w) >= 40 + (n as u64);
+        w += wide;
+        expect(w).toBe(built("é", 20) + wide);
+        expect(strWord0(w) == wat).toBe(wroom);
+        if (n <= 20) {
+          let v = "é";
+          v += wide;
+          expect(v).toBe("é" + wide);
+          expect((strWord2(v) & INLINE) != 0).toBe(true);
+        }
+      }
+    }
+    for (let n = 1; n <= 11; n++) {
+      let s = text.slice(0, n);
+      s += s;
+      expect(s).toBe(text.slice(0, n) + text.slice(0, n));
+    }
+  });
+
   it("keeps a string inline up to 23 ASCII bytes or 22 others", () => {
     let s = "12345678901234567890";
     s += "abc";
@@ -192,6 +229,30 @@ describe("the raw copy and resize", () => {
       expect(addressLoad<u8>(b + 1)).toBe(3);
       expect(addressLoad<u8>(b + 13)).toBe(15);
       expect(addressLoad<u8>(b + 14)).toBe(0xff);
+      rawFree(a, 64);
+      rawFree(b, 64);
+    }
+  });
+
+  it("copies 0 to 20 bytes with copyBytes, between odd addresses, and nothing around them", () => {
+    const a = rawAlloc(64);
+    const b = rawAlloc(64);
+    // SAFETY: two blocks of 64 bytes, freed once at the end; every copy is within them.
+    unsafe {
+      for (let i: usize = 0; i < 64; i++) {
+        addressStore<u8>(a + i, (i + 1) as u8);
+      }
+      for (let n: usize = 0; n <= 20; n++) {
+        for (let i: usize = 0; i < 64; i++) {
+          addressStore<u8>(b + i, 0xff);
+        }
+        copyBytes(b + 3, a + 5, n);
+        expect(addressLoad<u8>(b + 2)).toBe(0xff);
+        for (let k: usize = 0; k < n; k++) {
+          expect(addressLoad<u8>(b + 3 + k)).toBe((k + 6) as u8);
+        }
+        expect(addressLoad<u8>(b + 3 + n)).toBe(0xff);
+      }
       rawFree(a, 64);
       rawFree(b, 64);
     }

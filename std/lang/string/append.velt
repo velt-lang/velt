@@ -29,6 +29,7 @@ import {
 import type { Mut } from "velt/lang/intrinsics/modes";
 import {
   addHeader,
+  copyBytes,
   addLone,
   growBuffer,
   grown,
@@ -123,7 +124,7 @@ function appendInline(
   // SAFETY: `s` is inline, so `here` is its own 24 bytes, with room for `n` more after its `len`;
   // a piece that is `s` itself is its first `len` bytes, apart from where it is written.
   unsafe {
-    addressCopy(here + len, at, n);
+    copyBytes(here + len, at, n);
   }
   // SAFETY: word 0 of `s`'s own 24 bytes, the text now in place.
   const w0 = unsafe { addressLoad<u64>(here) };
@@ -154,19 +155,22 @@ function appendUnique(
   units: usize,
   lone: u64,
 ): void {
-  // SAFETY: the caller's only reference, with room for `n` bytes after the text; the piece, if it
-  // lies in this buffer, is within its first `len` bytes (the text), apart from the destination.
-  unsafe {
-    addressCopy(data + len, at, n);
-  }
   if (lone != 0) {
     // A plain store of an unknown count: reading the count first would chain one append to the
     // next.
     setLoneField(data, lone == LONE_UNKNOWN ? lone : addLone(loneField(data), lone));
   }
-  // SAFETY: the same buffer and capacity, `n` bytes and `units` units longer.
+  // SAFETY: the same buffer and capacity, `n` bytes and `units` units longer. The words change
+  // before the bytes are copied, so that the copy ends the append and nothing lives across it:
+  // the piece's address and size are read already, and the piece itself (`s`'s own text, when
+  // it is `s`) stays where it is.
   unsafe {
     strStoreWords(s, strWord0(s), strWord1(s) + (((units as u64) << 32) | (n as u64)), strWord2(s));
+  }
+  // SAFETY: the caller's only reference, with room for `n` bytes after the text; the piece, if it
+  // lies in this buffer, is within its first `len` bytes (the text), apart from the destination.
+  unsafe {
+    copyBytes(data + len, at, n);
   }
 }
 

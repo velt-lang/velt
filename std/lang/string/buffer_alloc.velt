@@ -8,7 +8,9 @@ import {
   addressAtomicLoad,
   addressAtomicStore,
   addressCopy,
+  addressLoad,
   addressStore,
+  inline,
   noInline,
   rawAlloc,
   rawFree,
@@ -126,6 +128,49 @@ export function setLoneField(data: usize, n: u64): void {
   // SAFETY: as `loneField`; the caller holds the only reference.
   unsafe {
     addressAtomicStore<u64>(data - LONE, n, "relaxed");
+  }
+}
+
+/**
+ * Copies the `n` bytes at `src` to `dst` (as `addressCopy`), up to 16 of them without a call: two
+ * words, halves or bytes that overlap, each read before any is written, so nothing past either
+ * range is touched. An append's piece is mostly a few bytes, where `memcpy`'s call and size
+ * dispatch cost about as much as the rest of the append; the sizes are tested shortest first.
+ * Unsafe: as `addressCopy`.
+ */
+@inline("always")
+export unsafe function copyBytes(dst: usize, src: usize, n: usize): void {
+  // SAFETY (each block): the caller's `n` bytes at `src` and `dst`; every read and write below
+  // is inside them (`n` at least the size read, so `n - size` is the last such start).
+  if (n < 4) {
+    if (n != 0) {
+      unsafe {
+        const a = addressLoad<u8>(src);
+        const m = addressLoad<u8>(src + (n >> 1));
+        const b = addressLoad<u8>(src + n - 1);
+        addressStore<u8>(dst, a);
+        addressStore<u8>(dst + (n >> 1), m);
+        addressStore<u8>(dst + n - 1, b);
+      }
+    }
+  } else if (n < 8) {
+    unsafe {
+      const a = addressLoad<u32>(src);
+      const b = addressLoad<u32>(src + n - 4);
+      addressStore<u32>(dst, a);
+      addressStore<u32>(dst + n - 4, b);
+    }
+  } else if (n <= 16) {
+    unsafe {
+      const a = addressLoad<u64>(src);
+      const b = addressLoad<u64>(src + n - 8);
+      addressStore<u64>(dst, a);
+      addressStore<u64>(dst + n - 8, b);
+    }
+  } else {
+    unsafe {
+      addressCopy(dst, src, n);
+    }
   }
 }
 
