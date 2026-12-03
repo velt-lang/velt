@@ -90,19 +90,41 @@ impl FnCx<'_, '_> {
             }
         }
         if !std || PROXY_MODULES.contains(&self.cx.modules[self.module].path.as_str()) {
-            let m = Self::proxy_method_of(i).and_then(|name| {
-                let p = self.cx.prelude_adt("Proxy")?;
-                let a = self.cx.adt(p)?;
-                a.methods.get(name).filter(|m| !m.is_static).map(|m| m.def)
-            });
-            // One source per method in each list: the operations of a body throw the same set.
-            let list = self.f.tries.last().unwrap_or(&self.f.uncaught);
-            let seen = |s: &crate::defs::ThrowSrc| matches!(s, crate::defs::ThrowSrc::Call(d, a, _) if Some(*d) == m && a.is_empty());
-            if let (Some(m), false) = (m, list.iter().any(seen)) {
-                self.throw_src(crate::defs::ThrowSrc::Call(m, vec![], span));
-            }
+            self.proxy_trap_src(i, span);
         }
         self.intrinsic(i, args, ty, span)
+    }
+
+    /// The body throws what the `Proxy` method behind operation `i` throws (what the handler's
+    /// traps throw; nothing when no trap throws), once per method in each list: the operations
+    /// of a body throw the same set.
+    pub(crate) fn proxy_trap_src(&mut self, i: hir::Intrinsic, span: Span) {
+        let m = Self::proxy_method_of(i).and_then(|name| {
+            let p = self.cx.prelude_adt("Proxy")?;
+            let a = self.cx.adt(p)?;
+            a.methods.get(name).filter(|m| !m.is_static).map(|m| m.def)
+        });
+        let list = self.f.tries.last().unwrap_or(&self.f.uncaught);
+        let seen = |s: &crate::defs::ThrowSrc| matches!(s, crate::defs::ThrowSrc::Call(d, a, _) if Some(*d) == m && a.is_empty());
+        if let (Some(m), false) = (m, list.iter().any(seen)) {
+            self.throw_src(crate::defs::ThrowSrc::Call(m, vec![], span));
+        }
+    }
+
+    /// A field of a value of type `t` read (and written, with `write`) in a user module: when
+    /// the value may be a typed proxy, the body throws what its `get` (and `set`) trap throws,
+    /// as an `any`'s member does, so a caller's `catch` takes a trap's error as in JavaScript
+    /// (#4396). Nothing in a program that makes no proxy, or whose traps throw nothing.
+    pub(crate) fn proxy_field_src(&mut self, t: hir::TyId, write: bool, span: Span) {
+        if self.cx.scopes[self.module].is_std || !self.may_be_typed_proxy(t) {
+            return;
+        }
+        if write {
+            self.proxy_trap_src(hir::Intrinsic::AnySet, span);
+        }
+        if !write || self.f.update_target {
+            self.proxy_trap_src(hir::Intrinsic::AnyGet, span);
+        }
     }
 
     /// Is `d` the prelude's `Proxy` class, used outside the standard library?

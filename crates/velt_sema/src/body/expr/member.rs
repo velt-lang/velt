@@ -111,6 +111,8 @@ impl FnCx<'_, '_> {
         if fty == self.cx.ty.never && !self.f.write_target {
             return Some(self.never_field_read(obj, &prop.name, span));
         }
+        let write = matches!(want, Want::BorrowMut) && self.f.write_target;
+        self.proxy_field_src(obj.ty, write, span);
         set_place_mode(&mut obj, base_mode(want));
         let mode = self.use_mode(fty, want);
         Some(self.mk(
