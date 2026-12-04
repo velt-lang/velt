@@ -6,6 +6,7 @@
 //! value as JavaScript walks it; each laid out again with the property list and `space`'s gap (a
 //! number or a string). `JSON.stringify(value)` alone never comes here.
 
+use velt_common::std_hooks::{hook_index as ix, Hook, HOOKS};
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
@@ -41,11 +42,11 @@ impl FnCx<'_, '_> {
         }
         if !matches!(prop.name.as_str(), "stringify" | "parse")
             || args.len() < 2
-            || o.name != "JSON"
+            || crate::global_this::global_spelling(&o.name) != "JSON"
         {
             return None;
         }
-        if self.is_local_name("JSON") {
+        if self.is_local_name(&o.name) {
             return None;
         }
         let json = self.cx.prelude_adt("JSON")?;
@@ -70,12 +71,20 @@ impl FnCx<'_, '_> {
         // The value, the replacer and `space` are evaluated before the value is written, as JS
         // reads its arguments first: one prelude call takes them all and writes the value.
         let (walk, extra) = match replacer {
-            Ok(Replacer::Walk(f)) => ("jsonStringifyReplacedSpaced", Some(f)),
-            Ok(Replacer::This(f)) => ("jsonStringifyThisSpaced", Some(f)),
-            Err((keys, true)) => ("jsonStringifyListed", Some(keys)),
-            Err((_, false)) => ("jsonStringifySpaced", None),
+            Ok(Replacer::Walk(f)) => (ix::json_stringify_replaced_spaced, Some(f)),
+            Ok(Replacer::This(f)) => (ix::json_stringify_this_spaced, Some(f)),
+            Err((keys, true)) => (ix::json_stringify_listed, Some(keys)),
+            Err((_, false)) => (ix::json_stringify_spaced, None),
         };
+        let walk = &HOOKS[walk];
         Some(self.json_spaced_call(text, walk, extra, space, span))
+    }
+
+    /// The prelude's `JsonReplacer`, the replacer parameter of `jsonStringifyReplaced` (its module
+    /// demanded): asked only for a replacer that is a function.
+    fn replacer_type(&mut self, span: Span) -> Option<TyId> {
+        let d = self.cx.hook_fn(&HOOKS[ix::json_stringify_replaced], span)?;
+        self.cx.try_fn(d)?.params.get(1).map(|p| p.ty)
     }
 
     /// The replacer, checked once: a function (an arrow or function expression, or a function
@@ -83,26 +92,28 @@ impl FnCx<'_, '_> {
     /// `(key: string, value: JsonValue) => JsonValue | undefined`, and is returned as `Ok`; an
     /// array of keys or `null` gives `Err` with what `json_replacer` makes of it.
     fn json_replacer_fn(&mut self, a: &ast::Expr) -> Result<Replacer, (hir::Expr, bool)> {
-        let helper = self.cx.prelude_fn("jsonStringifyReplaced");
-        let pty = helper.and_then(|d| self.cx.try_fn(d)?.params.get(1).map(|p| p.ty));
         // An arrow or function expression must write its value parameter `JsonValue`
         // (`json_callbacks`); its other parameters take their types from `JsonReplacer`. One
         // written `any` or `unknown` is checked below, as a function value is.
         match self.json_callback_typed(a, "`JSON.stringify`", true) {
             Some(false) => return Ok(Replacer::Walk(self.error_expr(a.span))),
-            Some(true) if pty.is_some() => {
-                let pty = pty.expect("ICE: checked");
-                let h = self.expr(a, Some(pty), Want::Borrow);
-                return Ok(Replacer::Walk(self.coerce(h, pty)));
+            Some(true) => {
+                if let Some(pty) = self.replacer_type(a.span) {
+                    let h = self.expr(a, Some(pty), Want::Borrow);
+                    return Ok(Replacer::Walk(self.coerce(h, pty)));
+                }
             }
-            _ => {}
+            None => {}
         }
         if is_null(a) {
             return Err((self.str_lit("", a.span), false));
         }
         let h = self.expr(a, None, Want::Borrow);
-        if let (TyKind::FnPtr { .. } | TyKind::Closure(_), Some(pty)) = (self.cx.ty.kind(h.ty), pty)
-        {
+        let is_fn = matches!(
+            self.cx.ty.kind(h.ty),
+            TyKind::FnPtr { .. } | TyKind::Closure(_)
+        );
+        if let Some(pty) = is_fn.then(|| self.replacer_type(a.span)).flatten() {
             // One that returns `any`: what it returns is converted as Node writes it.
             let h = match self.json_replacer_of_any(h) {
                 Ok(w) => return Ok(Replacer::Walk(w)),
@@ -122,11 +133,10 @@ impl FnCx<'_, '_> {
     }
 
     /// Is the replacer `h` of type `Function` (`function rep(this: any, k: string, v: any)`)? Its
-    /// walk is the prelude's `jsonStringifyThis(value, h)`, which calls it with the object holding
-    /// the member as `this`, as Node does (#3943).
+    /// walk is the prelude's `jsonStringifyThisSpaced(value, h, space)`, which calls it with the
+    /// object holding the member as `this`, as Node does (#3943).
     fn json_replacer_this(&self, h: &hir::Expr) -> bool {
         matches!(self.cx.dynamic(h.ty), Some(Dynamic::Function))
-            && self.cx.prelude_fn("jsonStringifyThis").is_some()
     }
 
     /// The replacer function `h` when it returns `any` or `unknown` (`(k: string, v: any): any`):
@@ -145,7 +155,7 @@ impl FnCx<'_, '_> {
         if !matches!(self.cx.dynamic(ret), Some(Dynamic::Any | Dynamic::Unknown)) {
             return Err(h);
         }
-        let Some(d) = self.cx.prelude_fn("jsonReplacerOfAny") else {
+        let Some(d) = self.cx.hook_fn(&HOOKS[ix::json_replacer_of_any], h.span) else {
             return Err(h);
         };
         let Some((pty, wrapped)) = self.cx.try_fn(d).map(|f| (f.params[0].ty, f.ret)) else {
@@ -172,7 +182,7 @@ impl FnCx<'_, '_> {
     fn json_spaced_call(
         &mut self,
         call: hir::Expr,
-        walk: &str,
+        walk: &'static Hook,
         extra: Option<hir::Expr>,
         space: hir::Expr,
         span: Span,
@@ -191,11 +201,13 @@ impl FnCx<'_, '_> {
         let (Some(value), true) = (args.pop(), args.is_empty()) else {
             panic!("ICE: `JSON.stringify(value)` checked to a call without one argument");
         };
-        let Some(d) = self.cx.prelude_fn(walk) else {
-            self.cx.err(
-                "`JSON.stringify` with a replacer or `space` needs the prelude (std/prelude)",
-                span,
-            );
+        let Some(d) = self.cx.hook_fn(walk, span) else {
+            if self.cx.loads.is_none() {
+                self.cx.err(
+                    "`JSON.stringify` with a replacer or `space` needs the prelude (std/prelude)",
+                    span,
+                );
+            }
             return self.error_expr(span);
         };
         // `jsonStringifyThisSpaced` walks the value as an `any`.

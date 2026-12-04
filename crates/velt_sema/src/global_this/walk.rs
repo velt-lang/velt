@@ -80,19 +80,26 @@ impl<'a> Walk<'a> {
             }
         }
         // Other module-level names are the module's constants (string keys), unless they hide
-        // `globalThis` or `global`.
+        // `globalThis` or `global`, or a global `globalThis.<name>` reads (`const Symbol = …`
+        // next to `globalThis.Symbol(d)`, #1605).
         for item in &module.items {
             let mut names = vec![];
             match &item.kind {
                 I::Var(v) if self.alias_of(v).is_some() => self.declare(v),
                 I::Var(v) => pattern_names(&v.pattern, &mut names),
                 I::Function(f) => names.push(f.sig.name.name.clone()),
+                I::Class(t) | I::Struct(t) => names.push(t.name.name.clone()),
+                I::Enum(e) => names.push(e.name.name.clone()),
+                // A namespace import (`import * as Math from "./m"`) binds its name too.
                 I::Import(imp) => names.extend(
-                    (imp.names.iter()).map(|n| n.alias.as_ref().unwrap_or(&n.name).name.clone()),
+                    (imp.names.iter())
+                        .map(|n| n.alias.as_ref().unwrap_or(&n.name))
+                        .chain(&imp.namespace)
+                        .map(|n| n.name.clone()),
                 ),
                 _ => {}
             }
-            names.retain(|n| names_global(n));
+            names.retain(|n| names_global(n) || NODE_GLOBALS.iter().any(|(g, _)| g == n));
             self.shadow(names);
         }
         module.items.retain(|item| match &item.kind {
@@ -308,6 +315,14 @@ impl<'a> Walk<'a> {
         // The scope's declarations are block-scoped: a closure or function walked before one
         // sees it (`const g = () => h[K]; const K = "b";`), so they are known first.
         for s in stmts.iter() {
+            // A function, class or enum declared in the block hides the global of its name in
+            // all of the block, before its declaration too (`globalThis.String(1)` beside a
+            // `function String`).
+            if let S::Item(item) = &s.kind {
+                if let Some(name) = super::keys::item_value_name(item) {
+                    self.shadow(vec![name]);
+                }
+            }
             if let S::Var(v) = &s.kind {
                 if self.alias_of(v).is_none() {
                     let mut names = vec![];
@@ -582,7 +597,12 @@ impl<'a> Walk<'a> {
         };
         let span = e.span;
         if NODE_GLOBALS.iter().any(|(n, _)| *n == key) {
-            e.kind = E::Ident(ast::Ident { name: key, span });
+            // The global itself, also where a local of its name is visible (`GLOBAL_READ`).
+            let name = match self.lookup(&key) {
+                Some(_) => format!("{}{key}", super::GLOBAL_READ),
+                None => key,
+            };
+            e.kind = E::Ident(ast::Ident { name, span });
             return true;
         }
         self.sites.push(Site {

@@ -9,7 +9,10 @@ use super::Entries;
 
 impl FnLower<'_, '_> {
     /// `"<kind>|<repr>|<name>|<hooks>"` for a value of type `ty`, then `"|own"` for a class
-    /// with a text of its own (`%s`, console_format.rs).
+    /// with a text of its own (`%s`, console_format.rs), then `"|state"` (after an empty `own`
+    /// field when it has none) for a class that is or extends a std class JSON writes as `{}`
+    /// ([`Self::reflect_empty_base`]): its entries leave out what it holds (bytes, elements,
+    /// entries), so `deepEqual` doesn't compare it by them.
     pub(super) fn reflect_info(&mut self, ty: TyId) -> String {
         let mut repr = String::new();
         let kind = match self.cx.kind(ty) {
@@ -105,7 +108,16 @@ impl FnLower<'_, '_> {
         // `any` writes by `String(x)` (std's `consoleString`): a fifth field, `own`, which
         // velt/reflect's `typeOf` does not read.
         let own = self.own_to_string(ty) || self.own_to_primitive(ty);
-        let own = if own { "|own" } else { "" };
+        let state = match self.cx.kind(ty) {
+            TyKind::Adt(d, _) if kind == "class" => self.reflect_empty_base(d).is_some(),
+            _ => false,
+        };
+        let own = match (own, state) {
+            (true, true) => "|own|state",
+            (true, false) => "|own",
+            (false, true) => "||state",
+            (false, false) => "",
+        };
         format!("{kind}|{repr}|{name}|{}{own}", hooks.join(","))
     }
 

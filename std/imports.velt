@@ -77,6 +77,10 @@ export const imports: Imports = {
    * `SwitchToThread` and the performance counter.
    */
   "#sched-os": { win32: "./lang/hooks/os_win32.velt", default: "./lang/hooks/os_posix.velt" },
+  /** stdout and stderr's writer; `#stdout-os`: its OS calls, `#out-libc`: per C library. */
+  "#stdout-sys": { native: "./lang/hooks/out_hooked.velt", default: "./lang/hooks/out_rt.velt" },
+  "#stdout-os": { win32: "./lang/hooks/out_win32.velt", default: "./lang/hooks/out_posix.velt" },
+  "#out-libc": { darwin: "./lang/hooks/out_darwin.velt", linux: "./lang/hooks/out_linux.velt" },
   /**
    * The memory of the symbol records made at run time: `Symbol.for`'s one at a time
    * (std/lang/symbol/registry.velt) and `Symbol()`'s in 4 KiB chunks (record.velt). The C
@@ -120,6 +124,17 @@ export const imports: Imports = {
   "#weak-os": {
     win32: "./lang/hooks/weak_os_win32.velt",
     default: "./lang/hooks/weak_os_posix.velt",
+  },
+  /**
+   * Letting another thread run, for `Backoff.snooze` (std/sync/backoff.velt) once spinning stops
+   * paying off: `sched_yield`, on Windows `SwitchToThread`, and nothing on WebAssembly's one
+   * thread.
+   */
+  "#thread-yield": {
+    win32: "./sync/yield_win32.velt",
+    wasi: "./sync/yield_none.velt",
+    js: "./sync/yield_none.velt",
+    default: "./sync/yield_posix.velt",
   },
   /**
    * The layout of `sigaction` for the executor in Velt's signals (std/lang/hooks/
@@ -215,8 +230,6 @@ export const imports: Imports = {
    */
   "#sync-chan-word": { wasm: "./sync/channel_word_wasm.velt", default: "./sync/channel_word.velt" },
   /**
-   * velt/sync's hand-offs (std/sync/output.velt): what the thread printed, published through the
-   * runtime's latch; nothing to publish on WebAssembly's one thread.
    * velt/lang/bytes's raw moves and zeroing (std/lang/bytes/raw.velt): the C library's `memmove`
    * and `memset`, or a Velt loop on the JS host, which has no C library.
    */

@@ -32,14 +32,24 @@ impl FnCx<'_, '_> {
             return Some(self.error_expr(value.span));
         }
         let v = self.expr(value, None, Want::Move);
-        if self.cx.ty.is_bottom(v.ty) || v.ty == self.cx.ty.unit {
+        // `x = log("s")`: `undefined`, as `let x = log("s")` (void_local.rs).
+        if v.ty == self.cx.ty.unit {
+            if let Some(note) = self.in_place_note(value, &v) {
+                let name = self.f.locals[l.0 as usize].name.clone();
+                let d =
+                    Diagnostic::error(format!("variable `{name}` cannot have type `void`"), v.span);
+                self.cx.error(d.with_note(note));
+                return Some(v);
+            }
+        }
+        let v = match v.ty == self.cx.ty.unit {
+            true => self.void_as_undefined(v),
+            false => v,
+        };
+        if self.cx.ty.is_bottom(v.ty) {
             if v.ty == self.cx.ty.never {
                 // `x = fail()` does not finish: the next assignment decides.
                 self.f.untyped_lets.insert(l, decl);
-            } else if v.ty == self.cx.ty.unit {
-                let name = self.f.locals[l.0 as usize].name.clone();
-                self.cx
-                    .err(format!("variable `{name}` cannot have type `void`"), v.span);
             }
             return Some(v);
         }

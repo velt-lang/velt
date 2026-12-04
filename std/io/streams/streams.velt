@@ -27,6 +27,7 @@ import {
   UnderlyingSource,
 } from "velt/io/streams/types";
 import { INSPECT } from "velt/lang/hooks/keys";
+import { iteratorDone } from "velt/lang/iterator/done";
 
 // For the globals' module (std/prelude/global/streams.velt), which imports them from here.
 
@@ -176,7 +177,7 @@ class StreamIterator<R> implements AsyncIterator<R, Reason>, AsyncIterable<R, Re
     this.caughtUp();
     if (!this.started) {
       // The first read waits a microtask, as in Node.
-      this.current = Promise.resolve<IteratorResult<R>>({ done: true });
+      this.current = Promise.resolve<IteratorResult<R>>(iteratorDone<R>());
       this.started = true;
     }
     const cur = this.current;
@@ -196,7 +197,7 @@ class StreamIterator<R> implements AsyncIterator<R, Reason>, AsyncIterable<R, Re
   private nextSteps(): Promise<IteratorResult<R>, unknown> {
     this.caughtUp();
     if (this.done) {
-      return Promise.resolve<IteratorResult<R>>({ done: true });
+      return Promise.resolve<IteratorResult<R>>(iteratorDone<R>());
     }
     const ctl = this.ctl;
     if (ctl.state == READABLE && ctl.queued() > 0) {
@@ -233,20 +234,17 @@ class StreamIterator<R> implements AsyncIterator<R, Reason>, AsyncIterable<R, Re
   private returnSteps(): Promise<IteratorResult<R>> {
     this.caughtUp();
     if (this.done) {
-      return Promise.resolve<IteratorResult<R>>({ done: true });
+      return Promise.resolve<IteratorResult<R>>(iteratorDone<R>());
     }
     this.done = true;
     if (this.preventCancel) {
       // Node's `returnSteps` with `preventCancel`: the reader is released, nothing awaited.
       this.reader.releaseLock();
-      return Promise.resolve<IteratorResult<R>>({ done: true });
+      return Promise.resolve<IteratorResult<R>>(iteratorDone<R>());
     }
     const cancelled = this.reader.cancel(null);
     this.reader.releaseLock();
-    return cancelled.then(
-      () => ({ done: true }) as IteratorResult<R>,
-      (e) => ({ done: true }) as IteratorResult<R>,
-    );
+    return cancelled.then(() => iteratorDone<R>(), (e) => iteratorDone<R>());
   }
 }
 
@@ -277,7 +275,7 @@ class BodyBytes<R> implements AsyncIterator<u8[], IoError | AbortError> {
 
   async next(): Promise<IteratorResult<u8[]>, IoError | AbortError> {
     if (this.ended) {
-      return { done: true };
+      return iteratorDone();
     }
     const reader = this.reader ?? this.open();
     let r: IteratorResult<R>;
@@ -289,7 +287,7 @@ class BodyBytes<R> implements AsyncIterator<u8[], IoError | AbortError> {
     }
     if (r.done) {
       this.ended = true;
-      return { done: true };
+      return iteratorDone();
     }
     const chunk: unknown = r.value;
     if (!(chunk instanceof Uint8Array)) {
@@ -322,6 +320,6 @@ class BodyBytes<R> implements AsyncIterator<u8[], IoError | AbortError> {
         // The body's reader has gone: there is no one to tell.
       }
     }
-    return { done: true };
+    return iteratorDone();
   }
 }

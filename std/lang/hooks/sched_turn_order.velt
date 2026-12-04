@@ -14,7 +14,9 @@
 // This orders one worker's queues only. A later turn's run on another worker, while the turn's work
 // runs here, is not held (#4280 review: holding the other workers cost a server's throughput far
 // more than the order is worth, #4288): a report may come after such a run's output, or its claim
-// may count. Turn work deeper than `SCAN` runs in its place. Late, never early.
+// may count. Turn work deeper than `SCAN` runs in its place. Late, never early. A later turn's run
+// on a worker whose decision waits only for a move of the monitor's waits for that move, a few
+// steps (sched_node_handed.velt `afterMoves`, #4429).
 
 import { inline, noInline } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";

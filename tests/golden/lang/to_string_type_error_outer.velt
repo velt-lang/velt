@@ -1,0 +1,152 @@
+// `ToString`'s and `ToNumber`'s `TypeError` (#4376) caught by the `catch` of the same function
+// when the `any` operand was declared before the `try` (the `try` body only reads it), in each
+// way a program writes the conversion; a symbol's `ToNumber`; and `join` of typed arrays that
+// may hold a symbol (`symbol[]`, `(string | symbol)[]`, nested, nullable), whose other
+// elements are written as JS writes them up to the symbol.
+// check: no leaks
+
+function show(what: string, e: unknown): void {
+  console.log(what, e instanceof TypeError, (e as Error).message);
+}
+
+function makeBad(): any {
+  return {
+    toString() {
+      return {};
+    },
+    valueOf() {
+      return {};
+    },
+  };
+}
+
+class Named {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+  toString(): string {
+    console.log("toString of", this.name);
+    return this.name;
+  }
+}
+
+function outerOperands(): void {
+  const a: any = Symbol("s");
+  const bad: any = makeBad();
+  try {
+    console.log("a".concat(a));
+  } catch (e) {
+    show("concat", e);
+  }
+  try {
+    console.log("y" + bad);
+  } catch (e) {
+    show("object operand", e);
+  }
+  try {
+    console.log([a].join("-"));
+  } catch (e) {
+    show("join of a literal", e);
+  }
+  try {
+    console.log(String([1, a]));
+  } catch (e) {
+    show("String of a list", e);
+  }
+  try {
+    console.log("" + [a]);
+  } catch (e) {
+    show("plus a list", e);
+  }
+  try {
+    console.log(`${[a]}`);
+  } catch (e) {
+    show("template list", e);
+  }
+  try {
+    console.log([[a]].join());
+  } catch (e) {
+    show("nested join", e);
+  }
+  const o: any = { s: a };
+  try {
+    console.log(`${o.s}`);
+  } catch (e) {
+    show("member template", e);
+  }
+  try {
+    console.log(o.s + "!");
+  } catch (e) {
+    show("member plus", e);
+  }
+}
+
+function symbolNumbers(): void {
+  const a: any = Symbol("n");
+  try {
+    console.log(Number(a));
+  } catch (e) {
+    show("Number of a symbol", e);
+  }
+  try {
+    console.log(+a);
+  } catch (e) {
+    show("unary plus of a symbol", e);
+  }
+}
+
+function typedJoins(): void {
+  try {
+    const xs: symbol[] = [Symbol("m")];
+    console.log(xs.join());
+  } catch (e) {
+    show("symbol[] join", e);
+  }
+  try {
+    const xs: (string | symbol)[] = ["a", Symbol("m")];
+    console.log(xs.join("-"));
+  } catch (e) {
+    show("union join", e);
+  }
+  try {
+    const xs: (symbol | null)[] = [null, Symbol("m")];
+    console.log(xs.join("|"));
+  } catch (e) {
+    show("nullable join", e);
+  }
+  try {
+    const xs: (string | symbol)[][] = [["a"], ["b", Symbol("m")]];
+    console.log(xs.join(";"));
+  } catch (e) {
+    show("nested typed join", e);
+  }
+  try {
+    const xs: (Named | symbol)[] = [new Named("p"), Symbol("m"), new Named("never")];
+    console.log(xs.join());
+  } catch (e) {
+    show("class then symbol", e);
+  }
+  try {
+    const xs: (string | symbol | null)[] = ["x", null, "y"];
+    const ys: (string | symbol)[][] = [["a", "b"], [], ["c"]];
+    const none: symbol[] = [];
+    console.log(xs.join("|"), ys.join(";"), `[${none.join("-")}]`);
+  } catch (e) {
+    show("no symbol", e);
+  }
+  const outside: (string | symbol)[] = ["o", "k"];
+  console.log(outside.join("/"));
+}
+
+outerOperands();
+symbolNumbers();
+typedJoins();
+
+const top: any = Symbol("top");
+try {
+  console.log(`${top}`);
+} catch (e) {
+  show("module top level", e);
+}
+console.log("done");

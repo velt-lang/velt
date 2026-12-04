@@ -11,6 +11,7 @@
 // Doc comments adapted from TypeScript's lib.*.d.ts (Apache-2.0, © Microsoft); see NOTICE.
 
 // `Number(s)` and `parseFloat(s)` are Velt code (#1658).
+import { byteSlice } from "velt/lang/string/byte_slice";
 import { toNumber, parseFloatOf } from "velt/lang/number/parse";
 import { parseIntOf } from "velt/lang/number/parse_int";
 import { unitString } from "velt/lang/string/unit_string";
@@ -28,8 +29,6 @@ import {
   strWord1,
   strWord2,
 } from "velt/lang/intrinsics";
-
-declare function velt_rt_str_byte_slice(s: string, start: u64, end: u64, units: u64): string;
 
 /**
  * The byte length of `s` when it is ASCII (its units are its bytes), else 0, from its words
@@ -81,7 +80,7 @@ function sliceOf(s: string, start: i64, end: i64): string {
   if (n != 0) {
     const a = relativePos(start, n);
     const b = relativePos(end, n);
-    return a < b ? velt_rt_str_byte_slice(s, a, b, b - a) : strBorrowedWords(0, 0);
+    return a < b ? byteSlice(s, a, b, b - a) : strBorrowedWords(0, 0);
   }
   return hookCall("string_slice", s, start, end);
 }
@@ -173,7 +172,7 @@ extend string {
     for (const v of values) {
       // JS's `ToString`, which rejects a symbol (`String(x)` alone writes one).
       if (typeof v === "symbol") {
-        panic("TypeError: Cannot convert a Symbol value to a string");
+        throw new TypeError("Cannot convert a Symbol value to a string");
       }
       s += anyString(v, "");
     }

@@ -1,0 +1,37 @@
+// velt/lang/hooks (internal): `velt_rt_fut_peek` of a holder of a shared promise (sched_share.velt):
+// what `console.log` prints of it (sched_peek.velt), and what a shared leaf's holder shows
+// (sched_share_leaf.velt).
+
+import { fnAddress } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as nd from "./sched_node";
+import * as sh from "./sched_share";
+import * as ss from "./sched_share_settle";
+import * as t from "./sched_task";
+
+/**
+ * `velt_rt_fut_peek` of holder `f` (what `console.log` prints): its settled result, copied into
+ * its slot for the formatter to read, claiming nothing; false while pending or panicked.
+ */
+export function peek(f: usize): bool {
+  const fwd = sh.forwardOf(f);
+  if (fwd !== 0) {
+    const settled = m.ld(fwd) === fnAddress(sh.holderPoll) ? peek(fwd) : nd.peek(fwd);
+    if (settled) {
+      m.copy(f + 16, fwd + 16, sh.sizeOf(f));
+    }
+    return settled;
+  }
+  const h = m.ld(f - 8);
+  const n = m.ld(h + sh.H_NODE);
+  const fl = m.load32(n + nd.N_FLAGS);
+  if ((fl & (nd.STARTED | nd.FINISHED)) === (nd.STARTED | nd.FINISHED)) {
+    // Finished with nobody waiting yet: it settles now.
+    ss.settle(h, m.ld(t.exec() + t.E_CURRENT), 0);
+  }
+  if ((m.load32(h + sh.H_FLAGS) & sh.DONE) === 0 || (fl & nd.PANICKED) !== 0) {
+    return false;
+  }
+  m.copy(f + 16, m.ld(h + sh.H_RESULT), m.ld(h + sh.H_SIZE));
+  return true;
+}

@@ -1,0 +1,12 @@
+once pair ok 1 | rej o1
+once one rej o6
+once object type rej o7
+once array rej o8 | ok 2
+pair a rej pa | ok s
+pair b ok 1 | rej pb
+pair both rej x | rej y
+one call rej oc
+object type call rej tc
+array 0 rej s0 | ok 2
+array 1 ok 1 | rej s1
+array 2 ok 1 | ok 2 | rej s2

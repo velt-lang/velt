@@ -211,12 +211,6 @@ function writeElements(w: StringBuilder, v: any): void {
 function writeMembers(w: StringBuilder, v: any, order: i64[] | null): void {
   const n = entryCount(v);
   if (n < 0) {
-    // std's `WeakMap` and `WeakSet` keep their entries out of sight: `{}`, as in Node.
-    const name = typeOf(v).name;
-    if (name == "WeakMap" || name == "WeakSet") {
-      w.append("{}");
-      return;
-    }
     unsupported();
   }
   w.append("{");
