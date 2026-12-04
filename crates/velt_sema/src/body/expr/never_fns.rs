@@ -6,7 +6,7 @@
 //! arguments; `?:` joins by converting one arm to the other (`ternary::unify_branches`).
 
 use crate::body::FnCx;
-use crate::hir::{self, TyId, TyKind};
+use crate::hir::{TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// Is `t` a function type whose result never arrives: `never`, or a promise that never
@@ -72,25 +72,5 @@ impl FnCx<'_, '_> {
         if fixed != actual && self.never_fn_converts(fixed, actual) {
             slots[k as usize] = Some(actual);
         }
-    }
-
-    /// The note for a variable that would hold the `void` result of an awaited call through a
-    /// function value (`const r = await f("x")`, `f` the join of a never-ending function and
-    /// one giving nothing): what to write instead (`stmt.rs`'s "cannot have type `void`").
-    pub(crate) fn void_await_note(&self, h: &hir::Expr) -> Option<String> {
-        let hir::ExprKind::Await(inner) = &h.kind else {
-            return None;
-        };
-        let hir::ExprKind::Call {
-            callee: hir::Callee::Indirect(_),
-            ..
-        } = &inner.kind
-        else {
-            return None;
-        };
-        Some(
-            "the awaited call gives no value: drop the variable (`await f(…);`), or make every function the call may reach give a value"
-                .to_string(),
-        )
     }
 }

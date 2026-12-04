@@ -91,6 +91,10 @@ impl FnCx<'_, '_> {
         }
         if payload.is_none() && member.is_none() {
             let mode = self.use_mode(ty, want);
+            if mode == UseMode::Move && self.shares_in_catch(ty) {
+                let e = self.mk(H::Local(l, UseMode::Borrow), ty, span);
+                return self.intrinsic(hir::Intrinsic::Share, vec![e], ty, span);
+            }
             let e = self.mk(H::Local(l, mode), ty, span);
             return self.downcast_narrowed(l, e);
         }
