@@ -48,10 +48,13 @@ fn program(body: &str, call: &str) -> String {
     )
 }
 
+/// A string clone: the runtime's extern, or std's `strClone` hook when the hooks are compiled in.
+fn is_str_clone(c: &str) -> bool {
+    c.contains("str_clone") || c.contains("strClone")
+}
+
 fn clones_or_drops(calls: &[String]) -> bool {
-    calls
-        .iter()
-        .any(|c| c.contains("str_clone") || c.contains("drop"))
+    calls.iter().any(|c| is_str_clone(c) || c.contains("drop"))
 }
 
 #[test]
@@ -88,7 +91,7 @@ fn an_owned_field_replaced_drops_only_its_old_value() {
     let v = lower(&src);
     let calls = callees(&v, "6rename");
     assert!(
-        !calls.iter().any(|c| c.contains("str_clone")),
+        !calls.iter().any(|c| is_str_clone(c)),
         "{calls:?}\n{v}"
     );
     assert!(!calls.iter().any(|c| c.contains("Entry")), "{calls:?}\n{v}");
@@ -117,6 +120,6 @@ fn other_shapes_keep_the_spread() {
     ] {
         let v = lower(&program(body, call));
         let calls = callees(&v, name);
-        assert!(calls.iter().any(|c| c.contains("str_clone")), "{name}: {calls:?}\n{v}");
+        assert!(calls.iter().any(|c| is_str_clone(c)), "{name}: {calls:?}\n{v}");
     }
 }
