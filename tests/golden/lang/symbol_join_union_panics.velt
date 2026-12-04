@@ -1,7 +1,7 @@
 // Joining an array whose element type is a union holding `symbol` checks each element at run
 // time: strings are joined, and a symbol throws JavaScript's `TypeError` (`Array.prototype.join`
-// converts each element with `ToString`). Velt panics (exit code 101; `try`/`catch` cannot catch
-// it, unlike Node); the lines before are printed.
+// converts each element with `ToString`). Uncaught, it ends the program with Node's report and
+// the join's location (exit code 1); the lines before are printed.
 function pick(i: number): string | symbol {
   return i === 0 ? "text" : Symbol("s");
 }

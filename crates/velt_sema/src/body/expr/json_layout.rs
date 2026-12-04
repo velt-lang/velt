@@ -41,11 +41,11 @@ impl FnCx<'_, '_> {
         }
         if !matches!(prop.name.as_str(), "stringify" | "parse")
             || args.len() < 2
-            || o.name != "JSON"
+            || crate::global_this::global_spelling(&o.name) != "JSON"
         {
             return None;
         }
-        if self.is_local_name("JSON") {
+        if self.is_local_name(&o.name) {
             return None;
         }
         let json = self.cx.prelude_adt("JSON")?;

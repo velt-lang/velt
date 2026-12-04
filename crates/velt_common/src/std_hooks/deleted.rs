@@ -237,4 +237,7 @@ pub const DELETED: &[&str] = &[
     "velt_rt_mutex_init",
     "velt_rt_mutex_lock_slow",
     "velt_rt_mutex_unlock_slow",
+    // #2196 M1: the thread yield of `velt/sync`'s `Backoff` (std's `#thread-yield`,
+    // std/sync/yield_*.velt), which only std called.
+    "velt_rt_thread_yield",
 ];
