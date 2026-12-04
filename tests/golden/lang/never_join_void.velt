@@ -1,0 +1,41 @@
+// A never-ending `async` function joined with an arrow giving nothing is a `(s: string) =>
+// Promise<void>` (#4357), and a variable may keep its awaited result, which is `undefined`
+// (#4400), as in TypeScript: through `?:`, a function returning one of them, a generic
+// function choosing one, and an array. Before #4357 the join was typed `Promise<never>`, which
+// compiled and crashed (SIGILL) whenever the arrow was the one called; then the variable was
+// refused. The Node twin is never_join_void.mjs.
+async function stop(s: string): Promise<never> {
+  console.log("stop " + s);
+  process.exit(5);
+}
+
+const note = async (s: string) => {
+  console.log(s);
+};
+
+function pick(ok: boolean) {
+  return ok ? stop : note;
+}
+
+function either<F>(ok: boolean, a: F, b: F): F {
+  return ok ? a : b;
+}
+
+async function main() {
+  const ok = Number("1") == 2;
+  const f = ok ? stop : async (s: string) => { console.log(s); };
+  const r = await f("x");
+  console.log(typeof r, r);
+  const a = await pick(ok)("p");
+  console.log(typeof a, a === undefined);
+  const b = await either(ok, stop, note)("e");
+  console.log(`${b}`);
+  const c = await [stop, note][1]("arr");
+  console.log(String(c));
+  let d = await f("d1");
+  d = await pick(ok)("d2");
+  console.log(d);
+  await pick(!ok)("end");
+}
+
+main();
