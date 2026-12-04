@@ -65,8 +65,8 @@ export const imports: Imports = {
     default: "./lang/hooks/reactor_none.velt",
   },
   /**
-   * A thread's sleep on a word of memory, and its wake, for a `Mutex`'s slow path
-   * (std/lang/hooks/mutex_slow.velt), which native programs alone reach.
+   * A thread's sleep on a word of memory, and its wake, for a `Mutex`'s slow path (std/lang/hooks/
+   * mutex_slow.velt): natively; on WASI's one thread the slow path stops the program instead.
    */
   "#word-wait": {
     darwin: "./lang/hooks/word_wait_darwin.velt",

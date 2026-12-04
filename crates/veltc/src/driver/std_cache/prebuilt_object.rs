@@ -24,7 +24,8 @@
 //! The writer of stdout and stderr is the program's state too, which nearly every world reaches:
 //! its hooks (`prebuilt::calls_out`) are declared in the world, not compiled ([`declare_calls_out`]),
 //! so the object calls the program's, and nothing else outside the object
-//! ([`calls_nothing_else`]).
+//! ([`calls_nothing_else`]). On WebAssembly the writer is the runtime's, with no state of the
+//! program's: an object for it compiles its calls of the writer in.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -124,7 +125,12 @@ pub(super) fn build(
         prebuilt::kept_exports(module_entry, host),
     )?;
     import_process_statics(&mut program);
-    let calls = declare_calls_out(&mut program)?;
+    // WebAssembly's writer is the runtime's (std/lang/hooks/out_rt.velt), with no buffers of the
+    // program's: the object keeps its own calls of it, and the program exports nothing for it.
+    let calls = match wasm {
+        true => vec![],
+        false => declare_calls_out(&mut program)?,
+    };
     velt_opt::optimize(&mut program, velt_opt::OptLevel::Speed);
     // The entry stays declared (`dead_funcs` drops a declaration nothing calls).
     if !program.funcs.iter().any(|f| f.symbol == "velt_main") {
