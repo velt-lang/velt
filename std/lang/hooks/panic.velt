@@ -1,0 +1,96 @@
+// velt/lang/hooks (internal): the end of a panic (#2196): `panic(msg)`, a failed check the
+// compiler emits (an index out of range, a division by zero, a failed cast) and std's own panics
+// call `panicExit`, which writes `panic: <msg>` to stderr after what stdout holds and ends the
+// process with code 101, as Rust does. A program that calls `catchUnwind` goes through
+// `panicRaise` first (unwind.velt), which calls this where no catch is running. The runtime's own
+// failures (a Rust panic inside it, an allocation it cannot make) end the process the same way
+// from Rust (velt_rt `panic.rs`).
+
+import {
+  noInline,
+  strBorrowedWords,
+  strByteAt,
+  strByteLen,
+  strDataAddress,
+} from "velt/lang/intrinsics";
+import { flushForExit, STDERR_NOW, writeStrCold } from "./stdout";
+
+declare function velt_rt_exit(code: i32): never;
+
+/**
+ * Whether this thread is ending the process for a panic: a panic while it does (in the flush, or
+ * in the writer the message goes to) would start again forever, so it exits at once.
+ */
+const EXITING = new ThreadLocal<bool>(false);
+
+/** The line a panic with message `msg` writes: `panic: <msg>`. */
+export function panicLine(msg: string): string {
+  return "panic: " + msg + "\n";
+}
+
+/**
+ * Member key `key` as a panic's message shows it: a key naming a symbol the program made is
+ * U+FFFF and `Symbol(desc)` (the compiler's spelling, UTF-8 `EF BF BF` first), and the message
+ * shows `Symbol(desc)`, as Node's does. Lowering calls this for a key known only at run time
+ * (`velt_vir` `lower/any_member.rs` `panic_with_key`); a message known when compiling loses its
+ * U+FFFF there. Only a program with such a check builds this loop. Read byte by byte with
+ * intrinsics: every program loads this module, so it uses none of std's string methods.
+ */
+export function panicKeyText(key: string): string {
+  const n = strByteLen(key) as u64;
+  let text = "";
+  let from: u64 = 0;
+  // The length of bytes `from` to `i` in UTF-16 units: one per character, two for one of four
+  // bytes.
+  let units: u64 = 0;
+  let i: u64 = 0;
+  while (i < n) {
+    const b = strByteAt(key, i);
+    if (b == 0xef && i + 2 < n && strByteAt(key, i + 1) == 0xbf && strByteAt(key, i + 2) == 0xbf) {
+      text = text + bytesOf(key, from, i, units);
+      i += 3;
+      from = i;
+      units = 0;
+    } else {
+      if ((b & 0xc0) != 0x80) {
+        units += 1;
+      }
+      if (b >= 0xf0) {
+        units += 1;
+      }
+      i += 1;
+    }
+  }
+  if (from == 0) {
+    // A copy: the key stays the caller's (the hook borrows it).
+    return text + key;
+  }
+  return text + bytesOf(key, from, n, units);
+}
+
+/**
+ * Bytes `from` to `to` of `s` (whole characters, `units` UTF-16 units) as a borrowed string,
+ * which the caller copies at once (a concatenation) while `s` is alive and unchanged.
+ */
+function bytesOf(s: string, from: u64, to: u64, units: u64): string {
+  return strBorrowedWords((strDataAddress(s) as u64) + from, (units << 32) | (to - from));
+}
+
+/**
+ * Every panic that ends the process: what stdout holds goes to the OS first (unless the panic is
+ * the writer's own, `flush` false), then `panic: <msg>` to stderr in one write straight to the OS
+ * (`STDERR_NOW`: not through the writer's lock, which a blocked thread may hold), then the exit
+ * with code 101.
+ */
+@noInline
+export function panicExit(msg: string, flush: bool): never {
+  if (EXITING.get()) {
+    velt_rt_exit(101);
+  }
+  EXITING.set(true);
+  if (flush) {
+    flushForExit();
+  }
+  writeStrCold(STDERR_NOW, panicLine(msg));
+  velt_rt_exit(101);
+}

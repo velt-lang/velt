@@ -25,7 +25,11 @@ mod test_dir;
 /// (from 11,045; 10,442 to 10,681 on x86-64 Linux) with the process's end on Windows writing
 /// stdout without waiting for a lock a thread it ended held (std/lang/hooks/stdout_shared.velt
 /// `writeAtProcessEnd`, 145, and `writeEnd`, 183), the shared buffer's growth noting it moves
-/// (`publish`, +187) and the Windows writes noting how far a call got (`osWrite`, +69).
+/// (`publish`, +187) and the Windows writes noting how far a call got (`osWrite`, +69). 11,715
+/// there with a panic's end in std rather than the runtime (std/lang/hooks/panic.velt
+/// `panicExit`, 152), which the report of `VELT_STDOUT_STATS` reached through the check of its
+/// division by a variable; 11,511 with that report dividing by 10 only (9,102 to 9,328 on the
+/// other targets).
 const HELLO_BUDGET: usize = 11_600;
 
 #[test]
