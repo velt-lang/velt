@@ -174,6 +174,68 @@ function inferredReturn() {
   return v;
 }
 
+// A `return`, `break` or `continue` in the `try`: the paths that leave by it don't meet the
+// `catch`'s. A `try` that always returns (from a loop) lets the `catch` go on to the code after
+// it, as in Node (a function without a `return` there is refused, as tsc refuses it).
+function returnFromLoop() {
+  const o = bad();
+  try {
+    while (true) {
+      const s = `${o}`;
+      return s.length;
+    }
+  } catch (e) {
+    const m = e.message;
+    console.log("loop return", m);
+  }
+  return 0;
+}
+
+function breakInTry() {
+  const o = bad();
+  let n = 0;
+  try {
+    for (let i = 0; i < 3; i++) {
+      if (i === 1) {
+        break;
+      }
+      n += `${o}`.length;
+    }
+  } catch (e) {
+    show("break", e);
+  }
+  return n;
+}
+
+function continueInTry() {
+  const o = bad();
+  let n = 0;
+  try {
+    for (let i = 0; i < 3; i++) {
+      if (i === 0) {
+        continue;
+      }
+      n += `${o}`.length;
+    }
+  } catch (e) {
+    show("continue", e);
+  }
+  return n;
+}
+
+function earlyReturn(early) {
+  const o = bad();
+  try {
+    if (early) {
+      return 5;
+    }
+    console.log(`${o}`);
+  } catch (e) {
+    show("early", e);
+  }
+  return 0;
+}
+
 assignOuter();
 counterInTry();
 closureInTry();
@@ -188,4 +250,5 @@ lateAssignedInTry();
 narrowedInTry();
 narrowedBefore("xy");
 console.log(inferredReturn());
+console.log(returnFromLoop(), breakInTry(), continueInTry(), earlyReturn(true), earlyReturn(false));
 console.log("done");

@@ -67,7 +67,6 @@ impl FnCx<'_, '_> {
         };
         self.f.catch_depth -= catches;
         let srcs = self.f.tries.pop().expect("ICE: try stack");
-        let calls_any = (calls_any, crate::flow::block_diverges(&b, &self.cx.ty));
         // A `try` of a `using` declaration's desugaring (`body/using.rs`) whose body throws
         // nothing has no handler: its dead `throw new SuppressedError(…)` would count as one of
         // the function's errors.
@@ -96,7 +95,7 @@ impl FnCx<'_, '_> {
         srcs: Vec<ThrowSrc>,
         pat: Option<&ast::Pattern>,
         blk: &ast::Block,
-        calls_any: (super::catch_any::AnyTry, bool),
+        calls_any: super::catch_any::AnyTry,
         span: Span,
     ) -> (Option<LocalId>, hir::Block) {
         let ety = self.catch_type(srcs.clone(), span);

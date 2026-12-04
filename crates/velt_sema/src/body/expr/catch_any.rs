@@ -12,8 +12,10 @@
 //!
 //! - it checks without a diagnostic and throws the same (a `throw e` would make the function
 //!   throw a `TypeError`; `throw new Error(…)` throws what it threw before; the members of a
-//!   `TypeError` are standard library calls that throw nothing), leaves the same narrowing,
-//!   and, when the `try` body ends every path, ends (`flow::block_diverges`) the same way;
+//!   `TypeError` are standard library calls that throw nothing), and leaves the same narrowing
+//!   (when the `try` body ends every path and the `catch` goes on, the code after the `try` is
+//!   reached, as TypeScript reaches it: a function whose end that reaches without a `return` is
+//!   refused, as tsc refuses it, TS2366);
 //! - the code that now runs after the variable's use is checked against nothing a `never`
 //!   variable left unchecked ([`fits_handler`]): of the variables declared outside the `catch`
 //!   it reads none declared without a value (`let x;`, which may be unassigned there) and no
@@ -24,11 +26,13 @@
 //! - the path through it reaches the code after the `try` with the facts the path through the
 //!   `try` body brings: the `try` body leaves everything as it was ([`plain_try`]: it assigns
 //!   no variable declared outside it without a value, moves none, makes no closure that moves
-//!   or changes one, narrows nothing, always reaches its end), or the `catch` never reaches its
-//!   end (`return`, `throw`). A throw or `return` out of it leaves with the state its start
-//!   has, which the moves check already passes on to the enclosing `catch` and `finally` blocks
-//!   for every `catch` (`moves::tries`). A variable with a value keeps one on every path, and
-//!   its type is the narrowing's, the same at the `try`'s start and end (#4446).
+//!   or changes one, narrows nothing, throws nothing), or the `catch` never reaches its end
+//!   (`return`, `throw`). A throw or `return` out of it leaves with the state its start has,
+//!   which the moves check already passes on to the enclosing `catch` and `finally` blocks for
+//!   every `catch` (`moves::tries`). A variable with a value keeps one on every path, and its
+//!   type is the narrowing's, the same at the `try`'s start and end (#4446). A `return`,
+//!   `break` or `continue` in the `try` body leaves on a path the `catch`'s doesn't meet; what
+//!   it narrows on the paths that go on is that narrowing (`if (x === null) return`).
 //!
 //! Anything else keeps `never`, and the call stops the program as before.
 //!
@@ -113,12 +117,12 @@ impl FnCx<'_, '_> {
     }
 
     /// The type of a `catch`'s variable: `ety` from what its `try` throws (`srcs`), or
-    /// `TypeError` for a `never` one whose `try` calls through `any` (`calls_any`, with whether
-    /// the `try` body ends every path: `flow::block_diverges`), under the module docs' rule.
+    /// `TypeError` for a `never` one whose `try` calls through `any` (`calls_any`), under the
+    /// module docs' rule.
     pub(crate) fn not_fn_catch_type(
         &mut self,
         ety: TyId,
-        (calls_any, body_diverges): (AnyTry, bool),
+        calls_any: AnyTry,
         pat: Option<&ast::Pattern>,
         blk: &ast::Block,
         srcs: &[ThrowSrc],
@@ -143,8 +147,7 @@ impl FnCx<'_, '_> {
         let fits = match self.catch_choices.get(&key) {
             Some(&fits) => fits,
             None => {
-                let fits =
-                    self.takes_type_error(srcs, pat, blk, te, (calls_any, body_diverges), span);
+                let fits = self.takes_type_error(srcs, pat, blk, te, calls_any, span);
                 self.catch_choices.insert(key, fits);
                 fits
             }
@@ -164,7 +167,7 @@ impl FnCx<'_, '_> {
         pat: Option<&ast::Pattern>,
         blk: &ast::Block,
         te: TyId,
-        (calls_any, body_diverges): (AnyTry, bool),
+        calls_any: AnyTry,
         span: Span,
     ) -> bool {
         let t = self.handler_trial(srcs, pat, blk, te, span);
@@ -173,10 +176,10 @@ impl FnCx<'_, '_> {
         }
         let never = self.cx.ty.never;
         let n = self.handler_trial(srcs, pat, blk, never, span);
-        // The `try` statement ends every path when its body and its `catch` do.
-        self.same_throws(&t.throws, &n.throws)
-            && t.narrow == n.narrow
-            && (!body_diverges || t.diverges == n.diverges)
+        // A `try` body that ends every path no longer ends the statement when the `catch` goes
+        // on: the code after it is reached, as TypeScript reaches it (a function whose end that
+        // makes reachable without a `return` is refused, as tsc refuses it, TS2366).
+        self.same_throws(&t.throws, &n.throws) && t.narrow == n.narrow
     }
 
     /// The `catch` body `blk` checked with its variable of type `ety`, rolled back.
@@ -386,8 +389,9 @@ fn root(e: &hir::Expr) -> Option<hir::LocalId> {
 /// Does the `try` body `b` (whose locals from `outer` on are its own) leave every fact the code
 /// after the `try` is checked against as it was before it: no assignment to a variable declared
 /// outside it without a value (`late`), no move of one, no closure that moves or assigns one
-/// (`keeps` holds for the others), and no `return`, `throw`, `break`, `continue` or expression
-/// of type `never` (it always reaches its end)?
+/// (`keeps` holds for the others), and no `throw` or expression of type `never`? A `return`,
+/// `break` or `continue` leaves on a path that the `catch`'s doesn't meet, and what the paths
+/// that reach the `try`'s end narrow differently is the narrowing `try_stmt` compares.
 ///
 /// `faults`: the frozen writes' errors (`hook_calls::Call::emit_fault`), when they are what made
 /// the `try` one whose `catch` may take a `TypeError` (no call through `any` in it): the error of
@@ -411,12 +415,6 @@ pub(crate) fn plain_try(
         keeps: &'f dyn Fn(hir::DefId) -> bool,
     }
     impl VisitMut for Plain<'_> {
-        fn stmt(&mut self, s: &mut hir::Stmt) {
-            use hir::StmtKind as S;
-            if matches!(s.kind, S::Return(_) | S::Break(_) | S::Continue(_)) {
-                self.ok = false;
-            }
-        }
         fn expr(&mut self, e: &mut hir::Expr) {
             use hir::ExprKind as H;
             let outer = |l: hir::LocalId| (l.0 as usize) < self.outer;
