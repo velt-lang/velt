@@ -41,7 +41,8 @@ pub struct Mark {
     stderr: usize,
 }
 
-/// A running `velt dev` (in its own process group on Unix and a job object on Windows, so the
+/// A running `velt dev` (on Unix in the test's process group, so a signal to the test's group,
+/// as a test runner's time limit or Ctrl-C sends, ends it too; on Windows in a job object, so the
 /// programs it starts end with it).
 pub struct Dev {
     child: Child,
@@ -67,8 +68,6 @@ impl Dev {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         let mut child = cmd.spawn().expect("start velt dev");
         #[cfg(windows)]
         let job = job::Job::holding(&child);
@@ -272,20 +271,39 @@ impl Drop for Dev {
     /// End `velt dev` and its programs, and wait until they have exited: on Windows their
     /// directory can't be removed while they hold files in it.
     fn drop(&mut self) {
-        #[cfg(unix)]
-        if let Ok(pid) = i32::try_from(self.child.id()) {
-            // SAFETY: signals our own process group (the supervisor and the program).
-            unsafe { libc::kill(-pid, libc::SIGKILL) };
-        }
         #[cfg(windows)]
         let ended = self.job.end();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        stop(&mut self.child);
         #[cfg(windows)]
         if !ended && !std::thread::panicking() {
             panic!("the programs `velt dev` started did not exit");
         }
     }
+}
+
+/// End a started `velt dev` and wait until it has exited. On Unix `velt dev` runs in the test's
+/// process group, not one of its own, so it ends its program itself: SIGTERM, its graceful stop;
+/// once a limit passes without that (a program that doesn't drain within the stop grace), a
+/// second SIGTERM, which exits at once and kills the program; SIGKILL only after that.
+pub fn stop(child: &mut Child) {
+    #[cfg(unix)]
+    if let Ok(pid) = i32::try_from(child.id()) {
+        for _ in 0..2 {
+            // SAFETY: plain syscall on our own child's pid (not yet reaped, so not reused).
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+            // timing: a limit on a stop that doesn't come; the first SIGTERM is delivered long
+            // before it ends, so the second one doesn't merge with it.
+            let limit = Instant::now() + Duration::from_secs(10);
+            while child.try_wait().is_ok_and(|s| s.is_none()) && Instant::now() < limit {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if !child.try_wait().is_ok_and(|s| s.is_none()) {
+                break;
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Captured lines as text.
