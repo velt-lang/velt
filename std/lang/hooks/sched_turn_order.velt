@@ -37,6 +37,28 @@ export function deciding(e: usize, nextRuns: usize): void {
 }
 
 /**
+ * Puts task `k`, a later turn's just taken from worker `e`'s queues, back at the front of the
+ * input queue (its queue locked), which the next pop takes first after the turn's work
+ * (sched_run.velt `deferred`): ahead of the tasks queued after it. The input's count since the
+ * second queue's last turn (sched_queue.velt `TRICKLE`) goes back too, so that a task taken from
+ * the input does not let one of the second queue's run first.
+ */
+export function sentBack(e: usize, k: usize): void {
+  const head = m.ld(e + t.E_IHEAD);
+  m.st(k + t.T_NEXT, head);
+  m.st(e + t.E_IHEAD, k);
+  if (head === 0) {
+    m.st(e + t.E_ITAIL, k);
+  }
+  t.bump(e + t.E_ILEN, 1);
+  const since = m.ld(e + t.E_SINCE_REST);
+  if (since !== 0) {
+    m.st(e + t.E_SINCE_REST, since - 1);
+  }
+  m.st(e + t.E_QSLOW, 1);
+}
+
+/**
  * The turn's work queued on worker `e` (its queue locked; `mode`: its `E_MODE`), taken out of its
  * queue (0: none found).
  */
