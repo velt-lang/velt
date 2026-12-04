@@ -343,6 +343,15 @@ impl FnLower<'_, '_> {
         )
     }
 
+    /// The inline value `hdr` of the view type `t` made a plain tuple (a transfer to another
+    /// thread): for a view, its elements brought up to date, then the view leaves the table,
+    /// its object is released, and the word is 0.
+    pub(super) fn tuple_view_materialize(&mut self, hdr: &Place, t: TyId) {
+        self.tuple_view_inline(hdr.clone(), t, &ViewSync::All);
+        self.tuple_view_drop(hdr, t);
+        self.assign(proj(hdr, Proj::Field(0)), Rvalue::Use(cint(0, Ty::Ptr)));
+    }
+
     /// In the drop of the inline value `hdr` of the view type `t`: a view leaves the runtime's
     /// table and releases its view object.
     pub(super) fn tuple_view_drop(&mut self, hdr: &Place, t: TyId) {
