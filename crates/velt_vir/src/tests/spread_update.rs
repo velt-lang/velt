@@ -90,10 +90,7 @@ fn an_owned_field_replaced_drops_only_its_old_value() {
     );
     let v = lower(&src);
     let calls = callees(&v, "6rename");
-    assert!(
-        !calls.iter().any(|c| is_str_clone(c)),
-        "{calls:?}\n{v}"
-    );
+    assert!(!calls.iter().any(|c| is_str_clone(c)), "{calls:?}\n{v}");
     assert!(!calls.iter().any(|c| c.contains("Entry")), "{calls:?}\n{v}");
 }
 
