@@ -200,7 +200,9 @@ impl Finder {
         let object = prebuilt::object_of(h.module_entry, wasm);
         // A JS host's turns are in the object for a JS host only (`prebuilt::HOST_MODULES`).
         let host_only = prebuilt::HOST_MODULES.contains(&h.module_entry);
-        if !prebuilt::for_target(object, wasm) || host_only && !super::prebuilt_object::js_host(&self.target) {
+        if !prebuilt::for_target(object, wasm)
+            || host_only && !super::prebuilt_object::js_host(&self.target)
+        {
             return false;
         }
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
