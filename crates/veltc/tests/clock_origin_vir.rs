@@ -1,8 +1,9 @@
-//! `performance.now()`'s origin (std/lang/hooks/process_statics.velt `CLOCK_ORIGIN`) is a process
-//! static, the program's word under its symbol, only on WebAssembly, where the executor's
-//! prebuilt object reads it (velt_common `std_hooks/prebuilt.rs` `shares_static`). A native
-//! program keeps it an internal static atomic, and one that reads no clock has none: native VIR
-//! is as it was before the object.
+//! The process statics only the executor's prebuilt object on WebAssembly reads (velt_common
+//! `std_hooks/prebuilt.rs` `shares_static`): `performance.now()`'s origin, the environment's lock
+//! and own-variable bits and the off-task hub's link are the program's words under their symbols
+//! only on WebAssembly. A native program keeps each an internal static atomic, and one that reads
+//! none has none: native VIR is as it was before the object, whose executor hooks track their
+//! callers natively.
 
 mod no_window;
 mod test_dir;
@@ -42,4 +43,53 @@ fn a_webassembly_program_exports_the_clock_origin() {
         &["--target", "wasm32-wasip1"],
     );
     assert!(clock.contains(SYMBOL), "{clock}");
+}
+
+/// The other process statics only the executor's object on WebAssembly shares (`WASM_STATICS`):
+/// the environment's lock and own-variable bits, and the off-task hub's link.
+const EXECUTOR_ONLY: [&str; 3] = [
+    "velt_process_env_lock",
+    "velt_process_env_own",
+    "velt_process_share_off_link",
+];
+
+/// Reads and sets a variable, and shares a promise off any task.
+const ENV_AND_SHARE: &str = "import { setEnv } from \"velt/process\";\nsetEnv(\"A\", \"1\");\nconsole.log(process.env.A);\nconst p = Promise.resolve(1);\nconst q = p;\nq.then((v) => console.log(v));\n";
+
+#[test]
+fn a_native_program_exports_none_of_the_executor_s_statics() {
+    for src in [ENV_AND_SHARE, "console.log(\"hello\");\n"] {
+        let v = vir(src, &[]);
+        for symbol in EXECUTOR_ONLY {
+            assert!(!v.contains(symbol), "{symbol} in\n{v}");
+        }
+    }
+}
+
+#[test]
+fn a_webassembly_program_exports_the_executor_s_statics() {
+    let v = vir(ENV_AND_SHARE, &["--target", "wasm32-wasip1"]);
+    for symbol in EXECUTOR_ONLY {
+        assert!(v.contains(symbol), "{symbol} not in\n{v}");
+    }
+}
+
+/// Natively the executor's hooks are no prebuilt entry points (no object serves them there,
+/// velt_common `prebuilt::for_target`), so they track their callers as other std functions do
+/// (velt_vir `track_caller`): an async program's VIR (bench/async/channel_pipeline.velt) has a
+/// caller-tracking instance (`_LA`) of some of them (`schedTransfer`'s), as before the object.
+#[test]
+fn the_executor_s_hooks_track_their_callers_natively() {
+    use velt_common::std_hooks::{prebuilt, HOOKS};
+    let src = include_str!("../../../bench/async/channel_pipeline.velt");
+    let v = vir(src, &[]);
+    let tracked: Vec<String> = (HOOKS.iter())
+        .filter(|h| h.prebuilt && prebuilt::object_of(h.module_entry, true) == prebuilt::EXECUTOR)
+        .map(|h| format!("{}_LA(", velt_vir::mangle::mangle(&h.qualified())))
+        .filter(|instance| v.contains(instance.as_str()))
+        .collect();
+    assert!(
+        !tracked.is_empty(),
+        "no executor hook tracks its caller natively"
+    );
 }
