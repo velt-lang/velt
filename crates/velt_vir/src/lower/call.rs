@@ -33,8 +33,13 @@ impl FnLower<'_, '_> {
                     if let Some(v) = self.builder_append_literal(&f.name, args) {
                         return v;
                     }
-                    // A frozen write's error, outside typed throw sets (frozen_mark.rs).
-                    if self.user_body && f.name.starts_with(super::frozen_mark::FROZEN_HOOKS) {
+                    // `join` of symbols in a `try` (template/symbol_join.rs).
+                    if let Some(v) = self.symbol_join(&f.name, args, ty) {
+                        return v;
+                    }
+                    // A frozen write's error or `ToString`'s, outside typed throw sets
+                    // (frozen_mark.rs).
+                    if self.fault_call(&f.name) {
                         let def = *def;
                         return self.frozen_fault(|lw| lw.call_def(def, targs, vec![], args));
                     }
