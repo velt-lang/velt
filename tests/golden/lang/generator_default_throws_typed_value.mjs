@@ -1,0 +1,71 @@
+// Node twin of tests/golden/lang/generator_default_throws_typed_value.velt.
+class Bad extends Error {}
+class Late extends Error {}
+
+function thrower() {
+  throw new Bad("default threw");
+}
+
+function* gd(n, step = thrower()) {
+  yield n + step;
+}
+
+function* late(n, step = 1) {
+  yield n + step;
+  throw new Late("body threw");
+}
+
+async function* agd(n, step = thrower()) {
+  yield n + step;
+}
+
+function run(f, label) {
+  let g = null;
+  try {
+    g = f(1);
+    console.log(label + " made");
+  } catch (e) {
+    console.log(label + " call caught " + e.message);
+  }
+  try {
+    if (g != null) console.log(label + " " + [...g].join(","));
+  } catch (e) {
+    console.log(label + " next caught " + e.message);
+  }
+}
+
+async function main() {
+  // The default's error is the call's: the `try` around the call catches it.
+  const t = gd;
+  try {
+    console.log([...t(1)]);
+  } catch (e) {
+    console.log("typed caught " + e.message);
+  }
+  console.log([...t(1, 2)]);
+  // Without the error type written; the call in one `try`, the iteration in another.
+  run(gd, "gd");
+  // A body's error stays the generator's: it comes from `next()`, not the call.
+  run(late, "late");
+  const fs = [gd, late];
+  for (const f of fs) {
+    try {
+      const g = f(5);
+      console.log("array made");
+      for (const v of g) console.log("array " + v);
+    } catch (e) {
+      console.log("array caught " + e.message);
+    }
+  }
+  // An async generator's default throws at the call too.
+  const a = agd;
+  try {
+    const it = a(1);
+    console.log("async made");
+    console.log((await it.next()).value);
+  } catch (e) {
+    console.log("async caught " + e.message);
+  }
+}
+
+main();

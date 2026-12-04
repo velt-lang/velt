@@ -1,0 +1,10 @@
+typed caught default threw
+[ 3 ]
+gd call caught default threw
+late made
+late next caught body threw
+array caught default threw
+array made
+array 6
+array caught body threw
+async caught default threw

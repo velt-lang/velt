@@ -1,0 +1,80 @@
+// A generator function whose default throws, stored into a function type written without
+// `throws` (issue #4470): the default's error is the call's, as in JavaScript, and the `try`
+// around the call catches it; the body's errors stay the generator's, from `next()`. In a typed
+// variable, a callback parameter, an array of them, and for an async generator.
+// Node twin: generator_default_throws_typed_value.mjs.
+class Bad extends Error {}
+
+class Late extends Error {}
+
+function thrower(): number {
+  throw new Bad("default threw");
+}
+
+function* gd(n: number, step: number = thrower()): Generator<number> {
+  yield n + step;
+}
+
+function* late(n: number, step: number = 1): Generator<number> {
+  yield n + step;
+  throw new Late("body threw");
+}
+
+async function* agd(n: number, step: number = thrower()): AsyncGenerator<number> {
+  yield n + step;
+}
+
+function run(f: (n: number, step?: number) => Generator<number>, label: string): void {
+  let g: Generator<number> | null = null;
+  try {
+    g = f(1);
+    console.log(label + " made");
+  } catch (e) {
+    console.log(label + " call caught " + (e as Error).message);
+  }
+  try {
+    if (g != null) {
+      console.log(label + " " + [...g].join(","));
+    }
+  } catch (e) {
+    console.log(label + " next caught " + (e as Error).message);
+  }
+}
+
+async function main(): Promise<void> {
+  // The default's error is the call's: the `try` around the call catches it.
+  const t: (n: number, step?: number) => Generator<number, Bad> = gd;
+  try {
+    console.log([...t(1)]);
+  } catch (e) {
+    console.log("typed caught " + (e as Error).message);
+  }
+  console.log([...t(1, 2)]);
+  // Without the error type written; the call in one `try`, the iteration in another.
+  run(gd, "gd");
+  // A body's error stays the generator's: it comes from `next()`, not the call.
+  run(late, "late");
+  const fs: ((n: number, step?: number) => Generator<number>)[] = [gd, late];
+  for (const f of fs) {
+    try {
+      const g = f(5);
+      console.log("array made");
+      for (const v of g) {
+        console.log("array " + v);
+      }
+    } catch (e) {
+      console.log("array caught " + (e as Error).message);
+    }
+  }
+  // An async generator's default throws at the call too.
+  const a: (n: number, step?: number) => AsyncGenerator<number> = agd;
+  try {
+    const it = a(1);
+    console.log("async made");
+    console.log((await it.next()).value);
+  } catch (e) {
+    console.log("async caught " + (e as Error).message);
+  }
+}
+
+main();
