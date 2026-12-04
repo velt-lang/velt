@@ -15,7 +15,6 @@ pub(super) enum Rt {
     StrDrop,
     StrCmp,
     TlaAt,
-    Panic,
     Exit,
     /// An uncaught error is reported next: only the first thread to report goes on.
     UncaughtReport,
@@ -133,7 +132,6 @@ impl Rt {
             Rt::StrDrop => ("velt_rt_str_drop", vec![Ptr], Unit, false),
             Rt::StrCmp => ("velt_rt_str_cmp", vec![Ptr, Ptr], I32, false),
             Rt::TlaAt => ("velt_rt_tla_at", vec![Ptr], Unit, false),
-            Rt::Panic => ("velt_rt_panic", vec![Ptr], Unit, true),
             Rt::Exit => ("velt_rt_exit", vec![I32], Unit, true),
             Rt::UncaughtReport => ("velt_rt_uncaught_report", vec![], Unit, false),
             Rt::SetThrowLoc => ("velt_rt_set_throw_loc", vec![Ptr], Unit, false),

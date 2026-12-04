@@ -269,7 +269,7 @@ impl FnLower<'_, '_> {
         };
         let msg = self.narrowed_read_error(inner, word);
         let a = self.panic_text(&msg);
-        self.call_rt(super::rt::Rt::Panic, vec![a], None);
+        self.panic_call(a);
         self.switch_to(ok);
     }
 
@@ -290,7 +290,7 @@ impl FnLower<'_, '_> {
         self.switch_to(fail);
         let msg = self.narrowed_read_error(inner, "a value of another type");
         let a = self.panic_text(&msg);
-        self.call_rt(super::rt::Rt::Panic, vec![a], None);
+        self.panic_call(a);
         self.switch_to(ok);
     }
 
