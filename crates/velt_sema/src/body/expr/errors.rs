@@ -57,6 +57,8 @@ impl FnCx<'_, '_> {
                     outer,
                     self.cx.ty.never,
                     fault_defs.as_deref(),
+                    &|l| self.late_local(l),
+                    &|d| super::catch_any::keeps_outer(self.cx, d),
                 ) =>
             {
                 super::catch_any::AnyTry::Plain

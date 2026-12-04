@@ -1,0 +1,198 @@
+// A conversion's or a call's `TypeError` (#4446) caught by the `catch` of the same function when
+// the `try` assigns or counts an outer variable that has a value (or a field of an outer
+// `const`), makes a closure that captures nothing, or the `catch` reads an outer `let` (the
+// `for (let …)` form too). Then the cases
+// whose `catch` keeps a `never` variable and that compile as before: an outer `let` declared
+// without a value assigned in the `try`, a narrowing the `try` brings, and a value returned
+// from the `catch` of a function whose result type is inferred.
+// check: no leaks
+
+function bad(): any {
+  return {
+    toString() {
+      return {};
+    },
+    valueOf() {
+      return {};
+    },
+  };
+}
+
+function show(w: string, e: unknown): void {
+  console.log(w, e instanceof TypeError, (e as Error).message);
+}
+
+function assignOuter(): void {
+  const o: any = bad();
+  let out = "";
+  try {
+    out = `x ${o}`;
+  } catch (e) {
+    show("assign", e);
+  }
+  console.log(`[${out}]`);
+}
+
+function counterInTry(): void {
+  const o: any = bad();
+  let k = 0;
+  try {
+    k++;
+    console.log(`x ${o}`);
+  } catch (e) {
+    show("counter " + k, e);
+  }
+}
+
+function closureInTry(): void {
+  const o: any = bad();
+  try {
+    const xs = [1].map((k: number): number => k + 1);
+    console.log(`x ${o}`, xs);
+  } catch (e) {
+    show("closure", e);
+  }
+}
+
+function outerLetInCatch(): void {
+  const o: any = bad();
+  let i = 0;
+  try {
+    console.log(`x ${o}`);
+  } catch (e) {
+    show("W " + i, e);
+    show(`R ${i}`, e);
+  }
+}
+
+function forLet(): void {
+  const o: any = bad();
+  for (let i = 0; i < 2; i++) {
+    try {
+      console.log(`x ${o}`);
+    } catch (e) {
+      show("L " + i, e);
+    }
+  }
+}
+
+function symbolList(): void {
+  let i = 0;
+  try {
+    const s: any = Symbol("s");
+    console.log(String([s]));
+  } catch (e) {
+    show("X " + i, e);
+  }
+}
+
+function numberOfSymbol(): void {
+  let n = 0;
+  const s: any = Symbol("s");
+  try {
+    n = 1;
+    console.log(Number(s));
+  } catch (e) {
+    show("N " + n, e);
+  }
+}
+
+function looseEq(): void {
+  let i = 0;
+  try {
+    const o: any = bad();
+    console.log(o == 1);
+  } catch (e) {
+    show("Z " + i, e);
+  }
+}
+
+function notAFunction(): void {
+  const o: any = { foo: 1 };
+  let out = "";
+  try {
+    out = o.foo();
+  } catch (e) {
+    show("not fn", e);
+  }
+  console.log(`[${out}]`);
+}
+
+function constField(): void {
+  const o: any = { foo: 1 };
+  const box = { n: 0 };
+  try {
+    box.n = 5;
+    o.foo();
+  } catch (e) {
+    show("const field " + box.n, e);
+  }
+}
+
+function lateAssignedInTry(): void {
+  const o: any = { foo: 1 };
+  let x: number;
+  try {
+    x = 1;
+    o.foo();
+  } catch (e) {
+    show("late try", e);
+    return;
+  }
+  console.log(x);
+}
+
+function narrowedInTry(): void {
+  const o: any = { foo: 1 };
+  let s: string | null = null;
+  try {
+    s = "abc";
+    o.foo();
+  } catch (e) {
+    show("narrow", e);
+  }
+  if (s !== null) {
+    console.log(s.length);
+  }
+}
+
+function narrowedBefore(v: string | null): void {
+  const o: any = { foo: 1 };
+  if (v !== null) {
+    try {
+      o.foo();
+    } catch (e) {
+      show("before", e);
+      console.log(v.length);
+    }
+  }
+}
+
+function inferredReturn() {
+  const o: any = { foo: 1 };
+  let v = 1;
+  try {
+    v = 2;
+    o.foo();
+  } catch (e) {
+    show("ret", e);
+    return v;
+  }
+  return v;
+}
+
+assignOuter();
+counterInTry();
+closureInTry();
+outerLetInCatch();
+forLet();
+symbolList();
+numberOfSymbol();
+looseEq();
+notAFunction();
+constField();
+lateAssignedInTry();
+narrowedInTry();
+narrowedBefore("xy");
+console.log(inferredReturn());
+console.log("done");
