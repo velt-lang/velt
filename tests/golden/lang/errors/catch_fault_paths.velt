@@ -1,0 +1,39 @@
+// A `catch` that a fault of its `try` reaches (a proxy trap that throws, a write to a frozen
+// object) runs, so a function with a written result type whose `catch` falls off its end must
+// return a value on that path, as in TypeScript (TS2366); Node returns `undefined` there. Only a
+// `catch` whose binding is `never` (nothing in the `try` throws a value) ends where Velt's own
+// reachability ends it (lang/any_call_catch_types's `endless`, #4382).
+function proxyTrap(): number {
+  const p: any = new Proxy(
+    {},
+    {
+      get() {
+        throw new Error("trap");
+      },
+    },
+  );
+  try {
+    while (true) {
+      const v = p.x;
+      return 1;
+    }
+  } catch (e) {
+    const m = e.message;
+    console.log("proxy", m);
+  }
+}
+
+function frozenWrite(): number {
+  const o = Object.freeze({ x: 1 });
+  try {
+    while (true) {
+      (o as any).x = 2;
+      return 1;
+    }
+  } catch (e) {
+    const m = e.message;
+    console.log("frozen", m);
+  }
+}
+
+console.log(proxyTrap(), frozenWrite());

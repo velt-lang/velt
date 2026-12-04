@@ -1,0 +1,2 @@
+catch_fault_paths.velt:6:10: error: function `proxyTrap` must return a value of type `f64` on every path
+catch_fault_paths.velt:26:10: error: function `frozenWrite` must return a value of type `f64` on every path
