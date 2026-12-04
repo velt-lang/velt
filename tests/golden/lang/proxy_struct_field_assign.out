@@ -1,0 +1,11 @@
+untyped spread 7 get e,set e,get e
+untyped literal z 3 set e,get e,get e
+typed spread 9 get e,set e,get e
+typed via local 7 get e,set e,get e
+trap got y 7
+after y 7
+nested a 5 2 set p
+optional m 6 set p,set maybe
+any as struct q 4
+element as struct r 8
+parsed as struct s 11

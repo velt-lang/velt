@@ -1,6 +1,11 @@
 //! The orders an object's keys are written in, as sema sees them, for lowering's key order
 //! (`hir::Program::key_orders`, #1593): a literal's own order, a spread's keys in their
 //! source's order, and the assignments that make a type keep its declaration order.
+//!
+//! Code a source generator wrote notes none of them: it is checked after the generator model
+//! (`generated::model`) took the program's orders, which `JSON.stringify`'s writers follow, so
+//! lowering must merge the same ones (std's JSON reader builds a parsed object with a literal in
+//! declaration order and assigns its optional fields).
 
 use crate::body::FnCx;
 use crate::hir::{self, AdtKind, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
@@ -37,6 +42,9 @@ impl FnCx<'_, '_> {
         names: &[String],
         first: &[(String, (DefId, u32))],
     ) {
+        if self.in_generated_code() {
+            return;
+        }
         let TyKind::Adt(r, _) = self.cx.ty.kind(ty) else {
             return;
         };
@@ -72,6 +80,9 @@ impl FnCx<'_, '_> {
     /// (`hir::Program::key_orders`, #1593). Code the compiler makes (a spread's presence
     /// writes) builds its assignments without this.
     pub(super) fn note_optional_write(&mut self, place: &hir::Expr) {
+        if self.in_generated_code() {
+            return;
+        }
         let mut p = place;
         // A narrowed or cast place assigns the field under it.
         while let H::UnwrapSome(x, _) | H::UnwrapVariant { expr: x, .. } | H::Downcast(x) = &p.kind
@@ -98,8 +109,13 @@ impl FnCx<'_, '_> {
     /// field indices (`written`): lowering lists the type's keys in the order its literals
     /// agree on.
     pub(super) fn note_literal_order(&mut self, d: DefId, n: usize, written: Vec<u32>) {
-        if n > 1 {
+        if n > 1 && !self.in_generated_code() {
             self.cx.key_orders.push((d, written));
         }
+    }
+
+    /// Is this body a generated module's (module docs)?
+    fn in_generated_code(&self) -> bool {
+        self.cx.is_generated_module(self.module)
     }
 }

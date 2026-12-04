@@ -160,7 +160,7 @@ fn hoist_keys(module: &mut ast::Module, keys: &[&str]) {
             return true;
         };
         let makes_symbol = matches!(&v.init, Some(ast::Expr { kind: E::Call { callee, .. }, .. })
-            if matches!(&callee.kind, E::Ident(c) if c.name == "Symbol"));
+            if matches!(&callee.kind, E::Ident(c) if crate::global_this::global_spelling(&c.name) == "Symbol"));
         let named = matches!(&v.pattern.kind, ast::PatternKind::Ident(n) if keys.contains(&n.name.as_str()));
         if v.kind == ast::VarKind::Const && makes_symbol && named {
             if let Some(E::Call { args, .. }) = v.init.as_ref().map(|i| &i.kind) {
@@ -388,7 +388,9 @@ impl Scan<'_> {
         let (E::Ident(ns), [obj, key, desc]) = (&object.kind, args) else {
             return;
         };
-        if ns.name != "Object" || prop.name != "defineProperty" {
+        if crate::global_this::global_spelling(&ns.name) != "Object"
+            || prop.name != "defineProperty"
+        {
             return;
         }
         let (E::Ident(k), E::Object(props)) = (&key.kind, &desc.kind) else {
