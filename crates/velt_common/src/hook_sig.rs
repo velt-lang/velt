@@ -55,7 +55,8 @@ pub enum Sig {
     /// declaration says what it takes and where it applies, so the table gives no signature.
     Decorator,
     /// A process static (#2779): a module constant `new Atomic<u64>(0)` whose word the runtime
-    /// reads and writes, given its address at start (`velt_rt_statics`).
+    /// reads and writes, given its address at start (`velt_rt_statics`), or one only the
+    /// executor's object on WebAssembly shares with the program (`Atomic<u32>` there too).
     ProcessStatic,
     /// A std declaration whose name, used as a type, is one of the compiler's own type kinds
     /// (`Ptr<T>` is `hir::TyKind::Ptr`, #3094): the declaration gives the name, its documentation
