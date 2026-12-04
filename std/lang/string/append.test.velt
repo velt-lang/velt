@@ -19,6 +19,7 @@ import {
 } from "velt/lang/intrinsics";
 import { copyBytes, LONE_UNKNOWN, loneField } from "velt/lang/string/buffer_alloc";
 import { COUNT } from "velt/lang/string/prefix";
+import { StringBuilder } from "velt/text/string_builder";
 import { INLINE, INLINE_LONE, INLINE_WIDE } from "velt/lang/string/value_bits";
 
 /** `n` copies of `piece`, appended one by one (a heap string past 23 bytes). */
@@ -191,6 +192,25 @@ describe("s += t", () => {
     expect((strWord2(i) & INLINE_LONE) != 0).toBe(true);
     i += lo;
     expect(i).toBe("x😀");
+  });
+
+  it("appends a static piece to an inline string, flagged when it may hold lone surrogates", () => {
+    const a = appended(built("x", 1), "é");
+    expect(strWord2(a) >> 56).toBe(0xe3);
+    // (0xE3: inline, not ASCII, may hold lone surrogates as a static piece's are unknown, 3 bytes)
+    expect(a).toBe("xé");
+    // A short heap piece (a builder's buffer of 64 bytes) starting with a low half joins the high
+    // one ending an inline string.
+    const hi = String.fromCharCode(0xd83d);
+    const lo = String.fromCharCode(0xde00);
+    const sb = new StringBuilder(64);
+    sb.append(lo);
+    sb.append("abcdefg");
+    const p = sb.toString();
+    expect(strWord2(p)).toBe(64);
+    const b = appended(appended(built("x", 1), hi), p);
+    expect(b).toBe("x😀abcdefg");
+    expect(b.length).toBe(10);
   });
 
   it("counts a heap or static piece's lone surrogates in place", () => {
