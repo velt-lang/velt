@@ -805,6 +805,11 @@ async function main() {
 /// The claimer's run, a later turn's, then starts while the decision waits for the move only; it
 /// ran and its claim counted, though the turn's work was all done (#4429).
 ///
+/// `flipped` holds `landing`'s windows and also the listing, after its flip, until the monitor's
+/// next move of worker 0's tasks begins: the move then began after the flip, worker 0's boundary
+/// acknowledges the flip before it runs the claimer the move sent back, and the claimer's run,
+/// a later turn's that no acknowledgement sends to `beforeRun`, took the rejection (#4429).
+///
 /// The windows put the read's end inside the turn only while worker 0 gets back to its queue
 /// within them: a worker held longer (a loaded machine) lets the read end before the turn
 /// starts, and the claim then counts, in Node as well. The program says so (`read ended first`),
@@ -818,7 +823,7 @@ fn input_queued_during_the_rejecting_turn_is_a_later_turn() {
     let dir = test_dir::TestDir::new();
     let exe = build_std(dir.path(), "input_queued", INPUT_QUEUED);
     let mut bad = Vec::new();
-    for (window, threads) in ["give", "landing"]
+    for (window, threads) in ["give", "landing", "flipped"]
         .into_iter()
         .flat_map(|w| ["1", "4", "8"].map(|t| (w, t)))
     {

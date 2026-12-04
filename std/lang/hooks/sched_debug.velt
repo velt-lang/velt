@@ -97,6 +97,10 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  * - `landing` (10): sched_monitor.velt `rescueOf` and sched_monitor_lazy.velt `lazyRescue`, a
  *   stalled worker's tasks queued again and the move not over (`E_MOVING`): a decision that waits
  *   meanwhile waits for it (#4429); and `give`'s window too.
+ * - `flipped` (11): `landing`'s windows, and sched_node_handed.velt `list` after its flip, held
+ *   until a move of the monitor's that began after the flip is under way (at most a second): the
+ *   listing worker's boundary then acknowledges the flip while that move holds the decision, and
+ *   a later turn's task the move sends back to it runs next (#4429).
  *
  * Without the counters it is never on; each window then costs one relaxed load.
  * crates/veltc/tests/std_scheduler_handle_drop.rs, std_scheduler_rescue.rs and
@@ -109,6 +113,54 @@ export const END_WINDOW: u64 = 5;
 
 /** The window `landing`. */
 export const LANDING: u64 = 10;
+
+/** The window `flipped`, which holds `landing`'s too. */
+export const FLIPPED: u64 = 11;
+
+/** Is the window `landing` on (`flipped` holds it too)? */
+@inline("always")
+export function landingHeld(): bool {
+  const v = HANDLE_PAUSE.load("relaxed");
+  return v === LANDING || v === FLIPPED;
+}
+
+/** `landing`'s 50 ms, as `handlePause`. */
+@inline("always")
+export function landingPause(): void {
+  if (landingHeld()) {
+    handlePaused();
+  }
+}
+
+/**
+ * The window `flipped`, after a listing's flip (sched_node_handed.velt `list`): until the move
+ * under way ends, if any, and the next one has sent a task back to this worker, at most a second.
+ */
+@inline("always")
+export function holdFlipped(g: usize): void {
+  if (HANDLE_PAUSE.load("relaxed") === FLIPPED) {
+    flippedHeld(g);
+  }
+}
+
+@noInline
+function flippedHeld(g: usize): void {
+  const until = sl() + 1000000000;
+  while (m.load(g + t.E_MOVING) !== 0 && sl() < until) {
+    m.yieldCore();
+  }
+  // The move under way: until it has sent a task back to this worker (`sendBack`).
+  const w = t.here();
+  while (
+    (m.load(g + t.E_MOVING) === 0 || (w !== 0 && m.load(w + t.E_INBOX) === 0)) && sl() < until
+  ) {
+    m.yieldCore();
+  }
+  if (w !== 0) {
+    // The poll's end looks at its I/O (sched_tick.velt `ioTick`), a boundary, before the inbox.
+    m.st(w + t.E_TICK, 1);
+  }
+}
 
 /** Turns the handle pause on when the environment asks for it (counted runs only). */
 export function handlePauseSetup(): void {
@@ -133,6 +185,8 @@ export function handlePauseSetup(): void {
     HANDLE_PAUSE.store(9, "relaxed");
   } else if (v === "landing") {
     HANDLE_PAUSE.store(LANDING, "relaxed");
+  } else if (v === "flipped") {
+    HANDLE_PAUSE.store(FLIPPED, "relaxed");
   }
 }
 

@@ -162,6 +162,8 @@ export function list(n: usize): void {
   ta.flip(g);
   unlock(g, k);
   BUSY.sub(1);
+  // A test's window (sched_debug.velt `flipped`): a move that begins after the flip.
+  dbg.holdFlipped(g);
 }
 
 /**

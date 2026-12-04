@@ -374,6 +374,13 @@ function runningSlow(w: usize, k: usize, was: u32, mode: u32): bool {
     m.st(w + t.E_TURN, OLD);
   } else if (tf.freshQueued(k, was)) {
     m.st(w + t.E_TURN, FRESH_RUN);
+    if (m.load(t.main() + t.E_MOVING) !== 0) {
+      // A later turn's run while a move of the monitor's holds the decision: one that began
+      // after the flip, this worker's boundary having acknowledged the flip already. The run
+      // waits for the move as any later turn's (sched_node_handed.velt `beforeRun`), or its
+      // claim would count, though Node reports first (#4429).
+      decide = true;
+    }
   } else {
     m.st(w + t.E_TURN, g);
   }

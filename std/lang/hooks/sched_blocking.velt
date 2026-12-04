@@ -94,15 +94,15 @@ export async function run<T>(work: () => T): Promise<T> {
   const h = shared(new HandOff<T>());
   submit(() => {
     const v = work();
-    if (dbg.handleHeld(9) || dbg.handleHeld(dbg.LANDING)) {
-      // A test's window (sched_debug.velt `give`, `landing`): once its waiter has parked (at most
+    if (dbg.handleHeld(9) || dbg.landingHeld()) {
+      // A test's window (sched_debug.velt `give`, `landing`, `flipped`): once its waiter has parked (at most
       // a second), the result comes in 50 ms later.
       const until = wt.now() + 1000000000;
       while (!waiting<T>(h) && wt.now() < until) {
         m.yieldCore();
       }
       dbg.handlePause(9);
-      dbg.handlePause(dbg.LANDING);
+      dbg.landingPause();
     }
     const left = h.give(v);
   });
