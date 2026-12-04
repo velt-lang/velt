@@ -531,6 +531,7 @@ impl FnLower<'_, '_> {
             }
             (I::AnyIsArray, [a]) => self.any_is_array(a),
             (I::AnyKeys, [o]) => self.any_keys(o, ty),
+            (I::KeysInOrder(d), [x, names]) => self.keys_in_order(d, x, names),
             (I::AnyTruthy, [a]) => self.any_truthy(a),
             (I::AnyTag, [a]) => self.any_tag_value(a),
             (I::AnyUnboundMethod, [a]) => self.any_unbound_method(a),

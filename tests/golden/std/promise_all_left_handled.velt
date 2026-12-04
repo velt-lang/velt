@@ -1,0 +1,52 @@
+// check: also with VELT_THREADS=4
+// A rejected inline `Promise.all` handles every promise of its array, as Node's does: a stored
+// promise, an array's item or a promise used twice that rejects later is not reported (#4159).
+class Failed extends Error {}
+
+async function slow(n: number): Promise<number> {
+  await yieldNow();
+  return n;
+}
+
+async function fails(n: number): Promise<number> {
+  await slow(n);
+  await slow(n);
+  console.log("rejecting", n);
+  if (n > 0) {
+    throw new Failed("left " + n);
+  }
+  return n;
+}
+
+async function early(n: number): Promise<number> {
+  console.log("early", n);
+  if (n > 0) {
+    throw new Failed("early " + n);
+  }
+  return n;
+}
+
+async function main() {
+  const p = fails(8);
+  try {
+    await Promise.all([p, early(10)]);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  const a = [fails(9)];
+  try {
+    await Promise.all([a[0], early(11)]);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  const q = fails(12);
+  try {
+    await Promise.all([q, q, early(13)]);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  for (let i = 0; i < 6; i++) {
+    await slow(i);
+  }
+  console.log("end");
+}

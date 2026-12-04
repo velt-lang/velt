@@ -130,6 +130,11 @@ impl<'p> Canon<'p> {
         self.ty(&mut out, func.ret);
         if self.mode == Mode::Link {
             let _ = write!(out, " poll={} target={:?}", func.is_poll, func.target);
+            // Calls LLVM inlines as call-site hints (`Function::inline_calls`) are part of the
+            // code.
+            for f in &func.inline_calls {
+                let _ = write!(out, " inline F{}", self.func_name(f.0));
+            }
         }
         for local in &func.locals {
             self.ty(&mut out, local.ty);

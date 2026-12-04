@@ -33,6 +33,7 @@ use std::process::Command;
 
 pub mod bundled;
 mod fast_ld;
+mod hook_library;
 mod host;
 pub mod kit;
 mod lld;
@@ -43,6 +44,7 @@ mod shared;
 mod system;
 pub mod wasm;
 
+pub use hook_library::{hook_library_extension, link_hook_library};
 pub use host::{host_triple, same_target};
 pub use native::NativeLink;
 pub use runtime_profile::{runtime_lib_is_debug, runtime_lib_profile, RuntimeProfile};

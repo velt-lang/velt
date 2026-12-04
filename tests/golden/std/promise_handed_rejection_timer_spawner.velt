@@ -1,3 +1,5 @@
+// check: only with VELT_THREADS=1
+// (One worker: a later turn on another worker isn't held, so the report may come after its output, #4288.)
 // A moved promise that rejects and is never claimed, while a task keeps spawning work every
 // millisecond (#4147 review): each tick is a turn of its own (a timer's), so it never holds the
 // rejection's turn open, and the rejection is reported as Node reports it, at once

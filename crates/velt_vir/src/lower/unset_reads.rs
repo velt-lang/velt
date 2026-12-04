@@ -7,7 +7,8 @@
 //! written: `Cannot read properties of undefined (reading 'v')` where a member of it is read or a
 //! method of it called, `a.f is not a function` where it is called, else `a.f is read before the
 //! constructor assigns it`. A store to the field (`unset_exempt`) isn't a read. A field of a type
-//! parameter is tested only where it is instantiated with a class, a `Map` or a function.
+//! parameter is tested only where it is instantiated with one of the slot types
+//! ([`FnLower::unset_slot_ty`]: a class, a `Map`, a function, an interface, `object`, `Function`).
 
 use velt_sema::hir::{self, TyId, TyKind, UseMode};
 
@@ -57,11 +58,26 @@ impl FnLower<'_, '_> {
             return false;
         }
         let fty = self.cx.member_ty(bty, index);
-        self.cx.is_class(fty)
-            || matches!(
-                self.cx.kind(fty),
-                TyKind::Map(..) | TyKind::FnPtr { .. } | TyKind::Closure(_)
-            )
+        self.unset_slot_ty(fty)
+    }
+
+    /// Is `t` a type whose set value never has 0 in its first word, so a zero there is a slot a
+    /// constructor left unset: a class instance, a `Map`, a function, or an interface value
+    /// that holds an object or a box (an interface, `object`, `Function`; sema `dyn_slot`, #4273),
+    /// not `any` or `unknown`, which may hold a primitive there.
+    pub(super) fn unset_slot_ty(&mut self, t: TyId) -> bool {
+        if self.cx.is_class(t) {
+            return true;
+        }
+        match self.cx.kind(t) {
+            TyKind::Map(..) | TyKind::FnPtr { .. } | TyKind::Closure(_) => true,
+            TyKind::Dyn(d, _) => {
+                let hir = self.cx.hir;
+                let any = hir.any_impl.map(|i| hir.impls[i as usize].iface);
+                Some(d) != any && Some(d) != hir.unknown
+            }
+            _ => false,
+        }
     }
 
     /// The `TypeError` of a read of `base.index` that found the slot empty, by the use its
@@ -134,6 +150,19 @@ impl FnLower<'_, '_> {
     /// (`a.box.m()`), for its message.
     pub(super) fn note_call_use(&mut self, callee: &hir::Callee, args: &[hir::Expr]) {
         if self.cx.hir.unset_fields.is_empty() {
+            return;
+        }
+        // A method of an interface field (`a.shape.area()`, #4273): named by the interface.
+        if let (hir::Callee::Dyn { slot, .. }, Some(recv)) = (callee, args.first()) {
+            let t = self.sub(recv.ty);
+            if let TyKind::Dyn(i, _) = self.cx.kind(t) {
+                if let hir::Def::Interface(idef) = self.cx.hir.def(i) {
+                    if let Some(m) = idef.methods.get(*slot as usize) {
+                        let name = m.name.clone();
+                        self.note_unset_use(recv, UnsetUse::Member(name));
+                    }
+                }
+            }
             return;
         }
         let method = match callee {
@@ -232,5 +261,38 @@ impl FnLower<'_, '_> {
         let a = self.panic_text(msg);
         self.panic_call(a);
         self.switch_to(go);
+    }
+
+    /// Is the HIR `place` an `any` / `unknown` field that starts as the immortal `undefined`
+    /// (`alloc_object_raw`, #4285)? A store to it drops the old value only when it isn't that.
+    pub(super) fn starts_undefined(&mut self, place: &hir::Expr) -> bool {
+        let hir::ExprKind::Field { base, index, .. } = &place.kind else {
+            return false;
+        };
+        if self.cx.hir.unset_fields.is_empty() {
+            return false;
+        }
+        let bt = self.sub(base.ty);
+        let TyKind::Adt(d, _) = self.cx.kind(bt) else {
+            return false;
+        };
+        let fty = self.cx.member_ty(bt, *index);
+        self.cx.hir.unset_fields.contains(&(d, *index))
+            && self.cx.is_dynamic(fty)
+            && !self.cx.is_narrow_dynamic(fty)
+    }
+
+    /// Drops the `any` at `p` unless it holds the immortal `undefined` (`Cx::undefined_box`):
+    /// a compare, no call.
+    pub(super) fn drop_unless_undefined(&mut self, p: Place, ty: TyId) {
+        let s = Operand::Const(crate::vir::Const::Static(self.cx.undefined_box()), Ty::Ptr);
+        let data = Operand::Copy(crate::lower::operand::proj(&p, Proj::Field(0)));
+        let other = self.rvalue_temp(Ty::Bool, Rvalue::Binary(crate::vir::BinOp::Ne, data, s));
+        let (drop, done) = (self.new_block(), self.new_block());
+        self.branch(other, drop, done);
+        self.switch_to(drop);
+        self.drop_glue(p, ty);
+        self.goto(done);
+        self.switch_to(done);
     }
 }

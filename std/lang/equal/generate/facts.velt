@@ -190,8 +190,9 @@ export function presence(out: Output, name: string, a: string, b: string): strin
 /**
  * May field `f` of `t` be left unset by a constructor that lets `this` escape before assigning it
  * (the language's unset fields, #4226)? Only a class's field of a type without an empty value: a
- * class instance, a `Map` or a function. The code compares such a field with
- * `fieldLeftUnset`, which is a constant `false` where no constructor leaves it unset.
+ * class instance, a `Map`, a function or an interface value (an interface, `object` or `Function`,
+ * the model's `interface` kind; #4273). The code compares such a field with `fieldLeftUnset`,
+ * which is a constant `false` where no constructor leaves it unset.
  */
 export function mayBeLeftUnset(model: Model, t: Type, f: Field): bool {
   // A class's getters aren't fields of the model (only an object literal type's are), so each

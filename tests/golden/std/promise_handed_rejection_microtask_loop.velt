@@ -1,3 +1,5 @@
+// check: only with VELT_THREADS=1
+// (One worker: a later turn on another worker isn't held, so the report may come after its output, #4288.)
 // A moved promise that rejects and is never claimed, while the same turn goes on with 2000 spawned
 // tasks awaited one after the other (#4147 review): Node runs those as microtasks, so it reports
 // the rejection only once the loop is over and the turn ends; so does Velt, the loop being the

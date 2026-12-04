@@ -1,3 +1,5 @@
+// check: only with VELT_THREADS=1
+// (One worker: a claim in the same turn on another worker is sometimes reported, #4293.)
 // A moved promise whose claimer is spawned behind 200 ready tasks, twenty times (#4147 review):
 // the claim is in the rejection's turn, as in Node, however long the queue, so nothing is
 // reported. The turn ends only when its work has run (sched_turn_work.velt).

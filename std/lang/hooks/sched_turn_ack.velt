@@ -5,10 +5,12 @@
 
 import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
+import * as hr from "./sched_node_handed";
 import * as q from "./sched_queue";
 import * as t from "./sched_task";
 import * as tt from "./sched_turn_transit";
 import * as tf from "./sched_turn_fresh";
+import * as to from "./sched_turn_order";
 import * as tw from "./sched_turn_work";
 import * as wk from "./sched_wake";
 
@@ -172,6 +174,10 @@ export function ack(w: usize, g: usize): void {
   // The monitor may take these two meanwhile (and marks what it moves): not stamped.
   markList(w, m.load(w + t.E_PIO), g, false);
   markList(w, m.load(w + t.E_PREST), g, false);
+  if (hr.unclaimed()) {
+    // Its pops take the turn's work first until the decision (sched_turn_order.velt).
+    to.deciding(w, q.NEXT_RUNS);
+  }
   q.unlock(w, mode);
   // Its offer, which others take without the lock: taken whole, marked, and offered again in its
   // order (the newest on top).

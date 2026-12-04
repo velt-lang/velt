@@ -328,8 +328,8 @@ fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> V
 /// The std files whose declarations velt_rt may lack, bindings WebAssembly builds use:
 /// std/fs/rt.velt (`#fs-rt`), whose async leaves are velt_rt_wasm's alone (a native build
 /// imports only the file's `*_sync` twins and runs them on the executor's blocking pool), and
-/// std/process/tty_wasm.velt (`#tty`'s default variant: native builds ask the OS from std), std/task/catch_rt.velt (`#task-catch`'s default variant: native builds catch
-/// panics on the executor in Velt, catch_sched.velt), std/task/signal_rt.velt
+/// std/process/tty_wasm.velt (`#tty`'s default variant: native builds ask the OS from std),
+/// std/task/signal_rt.velt
 /// (`#task-signal`'s default variant: native builds keep abort signals in std),
 /// std/host/rt.velt (`#host-rt`'s default variant: a native program has no JS host,
 /// std/host/rt_native.velt), std/task/rt.velt (the workers of `#task-workers`' and
@@ -342,7 +342,6 @@ const WASM_ONLY_BINDINGS: &[&str] = &[
     "std/fs/rt.velt",
     "std/host/rt.velt",
     "std/task/rt.velt",
-    "std/task/catch_rt.velt",
     "std/task/signal_rt.velt",
     "std/lang/hooks/out_rt.velt",
     "std/process/tty_wasm.velt",
@@ -567,8 +566,8 @@ fn the_parsers_see_the_whole_abi() {
     );
     // A floor that shows the parser reads the sources, not the size of the ABI: velt_rt shrinks
     // as std takes its functions over (#2196, #2563): 199 when this was written, 148 on
-    // 2026-11-28. Lower it again when the runtime crosses it; it must stay above what a parser
-    // that misreads the files would find (none or a handful).
+    // 2026-11-28, 49 with the stdout writer in std. Lower it again when the runtime crosses it; it
+    // must stay above what a parser that misreads the files would find (none or a handful).
     let defs = rust_definitions(&runtime_sources("velt_rt"));
-    assert!(defs.len() > 50, "found only {} definitions", defs.len());
+    assert!(defs.len() > 30, "found only {} definitions", defs.len());
 }

@@ -1,0 +1,97 @@
+// As catch_panic_closure_stored.velt, where the function also returns: a counted value stored in
+// an object before a caught panic, whose reference is the object's own.
+import { catchPanic } from "velt/task";
+
+class Held {
+  f: ((v: string) => void) | null = null;
+}
+
+class Source {
+  f: (v: string) => void;
+  rows: i64[] = [1, 2, 3];
+  constructor(f: (v: string) => void) {
+    this.f = f;
+  }
+}
+
+class Kept {
+  rows: i64[] | null = null;
+}
+
+// Stored and panicked on one path, used and released on the other: a closure of the caller's,
+// of a field, through a closure, and an array.
+function storeParam(held: Held, f: (v: string) => void, go: boolean): void {
+  const g = f;
+  if (go) {
+    held.f = g;
+    panic("storeParam");
+  }
+  g("param");
+}
+
+function storeField(held: Held, s: Source, go: boolean): void {
+  const g = s.f;
+  if (go) {
+    held.f = g;
+    panic("storeField");
+  }
+  g("field");
+}
+
+function storeThrough(held: Held, s: Source, go: boolean): void {
+  const take = (f: (v: string) => void) => {
+    if (go) {
+      held.f = f;
+      panic("storeThrough");
+    }
+    f("through");
+  };
+  take(s.f);
+}
+
+function storeRows(kept: Kept, s: Source, go: boolean): i64 {
+  const rows = s.rows;
+  if (go) {
+    kept.rows = rows;
+    const one: i64[] = [1];
+    return one[rows.length];
+  }
+  return rows[0];
+}
+
+async function shapes(i: i64, go: boolean, s: Source): Promise<void> {
+  const held = new Held();
+  const kept = new Kept();
+  if (i === 0) {
+    storeParam(held, s.f, go);
+  }
+  if (i === 1) {
+    storeField(held, s, go);
+  }
+  if (i === 2) {
+    storeThrough(held, s, go);
+  }
+  if (i === 3) {
+    console.log(storeRows(kept, s, go));
+  }
+}
+
+async function main() {
+  const said: string[] = ["said"];
+  const s = new Source((v) => {
+    said.push(v);
+    console.log(said.join(" "));
+  });
+  for (let i: i64 = 0; i < 4; i++) {
+    for (const go of [false, true]) {
+      try {
+        await catchPanic(async () => await shapes(i, go, s));
+        console.log("done", i);
+      } catch (e) {
+        console.log("caught shape", i);
+      }
+      console.log(s.rows[0], s.rows[2]);
+    }
+  }
+  s.f("end");
+}

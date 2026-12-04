@@ -208,17 +208,16 @@ pub const DELETED: &[&str] = &[
     // `main`'s `argv`.
     "velt_rt_process_args",
     "velt_rt_process_node_argv",
-    // #2196: the end of a panic (std/lang/hooks/panic.velt `panicExit`); the runtime's own
-    // failures end the same way from Rust.
-    "velt_rt_panic",
-    // #2196: the one report of an uncaught error (std/lang/hooks/uncaught.velt `uncaughtReport`)
-    // and the location a test case starts without (`clearThrownAt`, which only std called).
-    "velt_rt_uncaught_report",
-    "velt_rt_clear_throw_loc",
     // #2196: `toUpperCase` and `toLowerCase` of text that is not ASCII
     // (std/lang/string/case_wide.velt over generated tables).
     "velt_rt_str_to_upper",
     "velt_rt_str_to_lower",
+    // #2196 track K S5a: the string of one UTF-16 code unit, always inline
+    // (std/lang/string/unit_string.velt), which only std called.
+    "velt_rt_str_from_char_code",
+    // #2196 track K S5b: a byte range of a string as a string, shared or copied
+    // (std/lang/string/byte_slice.velt `byteSlice`), which only std called.
+    "velt_rt_str_byte_slice",
     // #2196: a WebAssembly build's environment variables and working directory, std's
     // (std/process/env_wasi.velt and cwd_wasi.velt over wasi-libc, env_js.velt over the JS host's
     // `velt:env` and cwd_js.velt), and `process.memoryUsage()`'s figures, the linear memory's
@@ -236,4 +235,11 @@ pub const DELETED: &[&str] = &[
     "velt_rt_mutex_init",
     "velt_rt_mutex_lock_slow",
     "velt_rt_mutex_unlock_slow",
+    // #2196: the end of a panic (std/lang/hooks/panic.velt `panicExit`); the runtime's own
+    // failures end the same way from Rust.
+    "velt_rt_panic",
+    // #2196: the one report of an uncaught error (std/lang/hooks/uncaught.velt `uncaughtReport`)
+    // and the location a test case starts without (`clearThrownAt`, which only std called).
+    "velt_rt_uncaught_report",
+    "velt_rt_clear_throw_loc",
 ];

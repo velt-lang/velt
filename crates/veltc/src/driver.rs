@@ -37,7 +37,10 @@ mod warm;
 pub use warm::{compile_for_jit_warm, copy_files};
 pub(crate) mod stamp;
 mod std_cache;
-pub(crate) use std_cache::{prebuilt_ship, prebuilt_warm};
+pub(crate) use std_cache::{
+    prebuilt_library_files, prebuilt_link_library, prebuilt_say_link, prebuilt_ship, prebuilt_warm,
+    PREBUILT_SAY,
+};
 mod timings;
 
 use executable::build_on_current_thread;
@@ -164,8 +167,8 @@ pub struct CheckScope {
     /// Check by units (`velt_sema::CheckOptions::units`; `VELT_UNITS` for `velt check`).
     pub units: bool,
     /// A `hookCall` of a prebuilt hook may call its module's object, where the build cache holds
-    /// it, instead of loading the module (`std_cache::prebuilt`): builds that link, and `velt
-    /// check`.
+    /// it, instead of loading the module (`std_cache::prebuilt`): builds that link, `velt dev`'s
+    /// JIT (in a library it loads) and `velt check`.
     pub prebuilt: bool,
     /// std modules loaded up front (velt_loader `LoadOptions::preload`): those an earlier check
     /// of the program demanded that could not be served in the middle of it ([`sema_stage`]).
@@ -421,9 +424,11 @@ fn prebuilt_finder(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Option<std_cache::Finder> {
-    (scope.prebuilt && !sess.generator_build)
-        .then(|| std_cache::Finder::for_build(opts))
-        .flatten()
+    match (scope.prebuilt && !sess.generator_build, scope.jit) {
+        (false, _) => None,
+        (true, false) => std_cache::Finder::for_build(opts),
+        (true, true) => std_cache::Finder::for_jit(opts, sess.verbose),
+    }
 }
 
 /// Is the build's target wasm32 (`velt_sema::CheckOptions::wasm32`)?
@@ -460,7 +465,7 @@ fn compile_to_vir_linking(
         extra_roots: vec![],
         eager_std: false,
         units: false,
-        prebuilt: dest == VirFor::Link && opts.emit == Emit::Exe,
+        prebuilt: dest == VirFor::Link && opts.emit == Emit::Exe || dest == VirFor::Jit,
         jit: dest == VirFor::Jit,
     };
     // A build by units lowers what a check by units checks (`all_std`); std's prebuilt objects
@@ -682,6 +687,24 @@ pub fn compile_for_jit(
     opts: &BuildOptions,
 ) -> Result<vir::Program, BuildError> {
     on_pipeline_thread(|| compile_to_vir_linking(sess, opts, VirFor::Jit))
+}
+
+/// [`compile_for_jit`] with what module resolution looked at, as a stamped build notes it: the
+/// inputs of a generator host the JIT runs (`velt __generate-host`), for the program's stamp.
+pub fn compile_for_jit_noted(
+    sess: &mut Session,
+    opts: &BuildOptions,
+) -> (Result<vir::Program, BuildError>, vpm::probe::Seen) {
+    let mut seen = vpm::probe::Seen::default();
+    let program = on_pipeline_thread(|| {
+        let (program, noted) = vpm::probe::record(|| {
+            stamp::note_project(opts);
+            compile_to_vir_linking(sess, opts, VirFor::Jit)
+        });
+        seen = noted;
+        program
+    });
+    (program, seen)
 }
 
 /// Parse + sema only (`velt check`), on a large-stack thread: every diagnostic the front end

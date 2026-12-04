@@ -338,6 +338,16 @@ pub enum CycleEdge {
     Capture {
         closure_span: velt_common::Span,
         var: String,
+        /// The capture can close a cycle in the function that declares the variable (through
+        /// the closures between, for a capture of a capture): the variable is a local `const` or
+        /// `let` there, not a parameter (whose value is the caller's). When it holds a function
+        /// value, a closure put in it captures, itself or through other locals holding closures,
+        /// a local that holds this closure; otherwise (an array, an object) this closure, or a
+        /// local holding it, is put into its value (`velt_sema::closure_sites`).
+        closes: bool,
+        /// The captured variable holds a function value (`T | null` of one too): two closures
+        /// held by such locals hold each other.
+        function: bool,
     },
 }
 

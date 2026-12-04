@@ -59,7 +59,8 @@
 //!     `verify`), which no runtime defines: every backend emits the operation inline. It reads
 //!     only its operands and never touches memory, panics or unwinds. A math operation is never
 //!     a direct call of its extern (checked by `verify`), and std never takes its address (no
-//!     object defines the symbol).
+//!     object defines the symbol). `Intrinsic::TruncI64` (no extern) is target-defined for `NaN`
+//!     and out of range, never folded or interpreted there (contracts README, #4315).
 //! 13. Static symbols (additive, #2189): `StaticData::symbol` is `None` (the static is private
 //!     to the program's objects) unless `linkage` is `Export` (defined here, visible to the
 //!     link's other objects under the symbol) or `Import` (defined by another object of the link
@@ -80,10 +81,12 @@
 use std::fmt;
 
 mod debug;
+mod externs;
 mod host;
 mod intrinsic;
 mod print;
 pub use debug::*;
+pub use externs::{CAbi, CParam, CRet, ExternFn};
 pub use host::{HostImport, HostValue, MANIFEST_SECTION};
 pub use intrinsic::Intrinsic;
 
@@ -284,6 +287,14 @@ pub struct Function {
     /// std decorators `@inline` and `@noInline` (std/lang/intrinsics/decorators.velt). Set by
     /// lowering; `velt_opt` keeps it on clones.
     pub inline: Inline,
+    /// The functions whose direct calls in this body backends should inline: a call-site hint,
+    /// where the callee itself is left to the usual rules elsewhere. Lowering sets it on the poll
+    /// of an inline `Promise.all`, whose child polls it calls twice (the element and the join,
+    /// #4304), as one call site was inlined before; `velt_opt`'s inliner drops a hint whose
+    /// callee more than one site could not have taken (`inline::hints`), and `dead_funcs` remaps
+    /// it. LLVM gives those calls the `alwaysinline` call-site attribute; Cranelift ignores it.
+    /// Empty for every other function.
+    pub inline_calls: Vec<FuncId>,
     /// A function C calls (`@export("c_name")`, lowering's c_export.rs): an unwind started below
     /// it (a Velt panic that a `catchPanic` further up would stop) must not pass it into C
     /// frames, so the process aborts there. LLVM makes its calls `invoke`s whose landing pad
@@ -362,6 +373,7 @@ impl Function {
             cold: false,
             rare: false,
             inline: Inline::Default,
+            inline_calls: vec![],
             stops_unwind: false,
         }
     }
@@ -407,59 +419,6 @@ impl LocalDecl {
             debug: None,
         }
     }
-}
-
-#[derive(Clone, Debug)]
-pub struct ExternFn {
-    pub symbol: String,
-    pub params: Vec<Ty>,
-    pub ret: Ty,
-    /// Never returns (e.g. `velt_rt_exit`); calls to it are followed by `Unreachable`.
-    pub noreturn: bool,
-    /// A host function (additive): not a link symbol but the WebAssembly import this names
-    /// (`symbol` is only its name in the object). `None` for every other extern.
-    pub host: Option<HostImport>,
-    /// A C function (`declare c`, additive): where it is declared (`path:line:col`), for the
-    /// dev JIT's error when the symbol is in no loaded library. `None` for every other extern.
-    pub c_decl: Option<String>,
-    /// A variadic C function (`...` in C; additive): `params` are its fixed parameters, and a
-    /// call passes at least as many arguments, the further ones scalars of type `I32`, `U32`,
-    /// `I64`, `U64`, `F64` or `Ptr` (C's default argument promotions already applied). Backends
-    /// call it with the target's variadic convention. `false` for every other extern.
-    pub variadic: bool,
-    /// A C function taking or returning structs by value (#2187 layer 3, additive): how its
-    /// parameters and result cross, per the target's C convention (`crate::c_struct_abi`).
-    pub c_abi: Option<CAbi>,
-}
-
-/// How a C function's parameters and result cross beyond their types (`ExternFn::c_abi`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CAbi {
-    /// One per entry of `ExternFn::params`.
-    pub params: Vec<CParam>,
-    pub ret: CRet,
-}
-
-/// How one parameter of a C function crosses (`CAbi::params`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CParam {
-    /// As its type says (also each `I64`/`F64` word of a struct passed in registers).
-    Value,
-    /// A `Ptr` to the callee's own copy of a struct, on the stack (LLVM `byval`).
-    ByVal { size: u32, align: u32 },
-    /// The first parameter, a `Ptr` to the struct result's slot (LLVM `sret`); `ret` is `Unit`.
-    Sret { size: u32, align: u32 },
-}
-
-/// How a C function's result crosses (`CAbi::ret`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CRet {
-    /// As `ExternFn::ret` says.
-    Value,
-    /// A struct in registers: `ExternFn::ret` is an `Agg` of one to four scalar words of one
-    /// size, packed (eightbytes, or an AAPCS64 HFA's `F32`s), which the call's destination
-    /// receives whole (LLVM a `{ a, b }` result, Cranelift one return per word).
-    Words,
 }
 
 /// Read-only data (string literal bytes, vtables, …), or a word the program writes.

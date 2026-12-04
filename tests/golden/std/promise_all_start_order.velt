@@ -1,0 +1,73 @@
+// check: no leaks
+// An inline `Promise.all` starts each async call as its element is evaluated, as Node does
+// (#4135): a call's synchronous part runs before the next element's arguments. A later argument
+// that throws leaves the calls started before it running (`a ends` after `caught`), and a
+// rejecting child rejects the join after every element has started. `allSettled`, `race` and
+// `any` take an array whose calls start as it is built. The children await a settled promise,
+// which takes its turn: the later elements run first. Node prints the same (the file with
+// `main()` called).
+function tick(): Promise<void> {
+  return Promise.resolve();
+}
+
+async function a(name: string): Promise<number> {
+  console.log(`${name} starts`);
+  await tick();
+  console.log(`${name} ends`);
+  return 1;
+}
+
+function arg(name: string): number {
+  console.log(`arg ${name}`);
+  return 2;
+}
+
+function bad(): number {
+  console.log("bad arg");
+  throw new Error("x");
+}
+
+async function b(n: number): Promise<number> {
+  console.log(`b starts ${n}`);
+  await tick();
+  return n;
+}
+
+async function c(n: number): Promise<number> {
+  console.log(`c starts ${n}`);
+  if (n > 5) {
+    throw new Error("c");
+  }
+  return n;
+}
+
+async function main() {
+  const r = await Promise.all([a("a"), b(arg("1")), b(arg("2"))]);
+  console.log(`all ${r.join(",")}`);
+  try {
+    await Promise.all([a("a"), b(bad())]);
+  } catch (e) {
+    console.log("caught");
+  }
+  await tick();
+  await tick();
+  try {
+    const s = await Promise.all([c(1), b(arg("3")), c(9)]);
+    console.log(`no ${s.length}`);
+  } catch (e) {
+    console.log("rejected");
+  }
+  await tick();
+  await tick();
+  const s = await Promise.allSettled([a("s"), b(arg("s"))]);
+  console.log(`settled ${s.length}`);
+  const w = await Promise.race([a("r"), b(arg("r"))]);
+  console.log(`race ${w}`);
+  await tick();
+  await tick();
+  const y = await Promise.any([a("y"), b(arg("y"))]);
+  console.log(`any ${y}`);
+  await tick();
+  await tick();
+  console.log("end");
+}

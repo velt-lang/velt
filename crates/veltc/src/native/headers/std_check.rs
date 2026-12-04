@@ -133,8 +133,6 @@ const CHECKED: &[&str] = &[
     "lang/hooks/reactor_kqueue.velt",
     "lang/hooks/sched_cells.velt",
     "lang/hooks/sched_io_write.velt",
-    "lang/hooks/sched_node_loc.velt",
-    "lang/hooks/sched_read.velt",
     "lang/hooks/stdout_block.velt",
     "lang/hooks/stdout_buffer.velt",
     "lang/hooks/thread_end_darwin.velt",

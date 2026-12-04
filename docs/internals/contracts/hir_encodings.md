@@ -838,11 +838,15 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   hold nothing when read, because a constructor lets `this` escape its straight-line code (a
   closure made there, a method called on it, `this` handed on) before assigning them, or is a
   base constructor that does so while a subclass's own fields are unassigned. Only fields of a
-  class instance, `Map`, function or type parameter; each subclass's entry is listed too.
-  Lowering tests the slot (its first word is zero, as `Intrinsic::FieldUnset` does) at every
+  class instance, `Map`, function, interface value whose data pointer is never 0 once set (an
+  interface, `object` or `Function`; #4273), `any` or `unknown` (#4285) or type parameter; each
+  subclass's entry is listed too.
+  Lowering tests the slot (its first word is zero, as `Intrinsic::FieldUnset` does; for an
+  `any` or `unknown` its descriptor word, as its first word may hold a primitive) at every
   read of such a field, each place formed through it and each destructuring of it, but not at
-  a store to it, and stops with the `TypeError` JavaScript throws there; a type parameter's
-  field only where it is instantiated with one of those types.
+  a store to it, and stops with the `TypeError` JavaScript throws there; an `any` or `unknown`
+  slot that holds nothing is given `undefined` instead, which the read goes on with; a type
+  parameter's field only where it is instantiated with one of those types.
 - `Program::freezable` (additive, #2623): the object types (without type parameters) whose values
   may be frozen at run time: a type `Object.freeze` is given a value of that the program writes,
   or whose values reach `Object.isFrozen`, closed over the types sharing its storage (the same
