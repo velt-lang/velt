@@ -100,6 +100,26 @@ export function append(s: Mut<string>, t: string): void {
         }
       }
     }
+  } else if ((w2 & INLINE) != 0 && (!inl || (tw2 & INLINE_LONE) == 0)) {
+    // An inline string with room (`appendText`'s inline case, without its call), for a piece
+    // that joins nothing: an inline one without the flag, or a static or heap one not starting
+    // with a low surrogate (one with lone surrogates sets the flag).
+    const len = ((w2 >> 56) & 0x1f) as usize;
+    const at = inl ? strDataAddress(t) : strWord0(t) as usize;
+    if ((w2 & INLINE_WIDE) == 0 && units == n) {
+      if (len + n <= (INLINE_MAX as usize)) {
+        appendInline(s, len, at, n, len + n, 0);
+        return;
+      }
+    } else if (len + n <= (INLINE_MAX_WIDE as usize)) {
+      const lone = units == n || inl ? 0 : wideLone(strWord0(t), tw2);
+      if (lone == 0 || !startsWithLow(at, n)) {
+        const had = (w2 & INLINE_WIDE) == 0 ? len : ((w2 >> 48) & 0xff) as usize;
+        const flag = (w2 & INLINE_LONE) | (lone != 0 ? INLINE_LONE : 0);
+        appendInline(s, len, at, n, had + units, flag | INLINE_WIDE);
+        return;
+      }
+    }
   }
   appendAny(s, t, inl, n, units);
 }
