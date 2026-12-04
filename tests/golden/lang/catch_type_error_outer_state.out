@@ -1,0 +1,27 @@
+global 2 true Cannot convert object to primitive value
+2 1
+method 1 true Cannot convert object to primitive value
+read true Cannot convert object to primitive value
+1 caught
+destr 32z true Cannot convert object to primitive value
+3 4
+Cannot convert object to primitive value
+await true Cannot convert object to primitive value
+1
+closure 1 true Cannot convert object to primitive value
+1
+push 2 true Cannot convert object to primitive value
+2,3
+switch true Cannot convert object to primitive value
+-1 0
+switch void true Cannot convert object to primitive value
+after
+after
+switch loop true Cannot convert object to primitive value
+1
+x ok
+1
+x ok
+1
+narrowed first true Cannot convert object to primitive value
+null

@@ -18,21 +18,27 @@
 //!   refused, as tsc refuses it, TS2366);
 //! - the code that now runs after the variable's use is checked against nothing a `never`
 //!   variable left unchecked ([`fits_handler`]): of the variables declared outside the `catch`
-//!   it reads none declared without a value (`let x;`, which may be unassigned there) and no
-//!   promise (a promise moved to a spawned call can't be used again), it assigns none of them,
-//!   creates no closure, declares no `let` without a value or `using` one it moves, has no
-//!   loop, `break` or `continue`, and returns no value made from its own variables while the
-//!   function's result type is inferred; and
+//!   it reads none declared without a value (`let x;`, which may be unassigned there, or the
+//!   `this` of a constructor, whose fields may be) and no promise (a promise moved to a spawned
+//!   call can't be used again), it assigns only those with a value on every path (a module-level
+//!   `let`, a `let` or `const` with a value, a parameter, a destructured or `for...of` binding,
+//!   a method's `this`; what such an assignment narrows lives in the `catch`'s scope, and what
+//!   it unnarrows is unnarrowed after the `try` too, as on a path through a `catch` that takes
+//!   any error), creates no closure,
+//!   declares no `let` without a value or `using` one it moves, has no loop, `break` or
+//!   `continue`, and returns no value made from its own variables while the function's result
+//!   type is inferred; and
 //! - the path through it reaches the code after the `try` with the facts the path through the
 //!   `try` body brings: the `try` body leaves everything as it was ([`plain_try`]: it assigns
 //!   no variable declared outside it without a value, moves none, makes no closure that moves
-//!   or changes one, narrows nothing, throws nothing), or the `catch` never reaches its end
-//!   (`return`, `throw`). A throw or `return` out of it leaves with the state its start has,
-//!   which the moves check already passes on to the enclosing `catch` and `finally` blocks for
-//!   every `catch` (`moves::tries`). A variable with a value keeps one on every path, and its
-//!   type is the narrowing's, the same at the `try`'s start and end (#4446). A `return`,
-//!   `break` or `continue` in the `try` body leaves on a path the `catch`'s doesn't meet; what
-//!   it narrows on the paths that go on is that narrowing (`if (x === null) return`).
+//!   one or changes one without a value, narrows nothing, throws nothing), or the `catch` never
+//!   reaches its end (`return`, `throw`). A throw or `return` out of it leaves with the state
+//!   its start has, which the moves check already passes on to the enclosing `catch` and
+//!   `finally` blocks for every `catch` (`moves::tries`). A variable with a value keeps one on
+//!   every path, and its type is the narrowing's, the same at the `try`'s start and end (#4446).
+//!   A `return`, `break` or `continue` in the `try` body (also every case of a `switch`) leaves
+//!   on a path the `catch`'s doesn't meet; what it narrows on the paths that go on is that
+//!   narrowing (`if (x === null) return`).
 //!
 //! Anything else keeps `never`, and the call stops the program as before.
 //!
@@ -199,16 +205,17 @@ impl FnCx<'_, '_> {
         let thrown = self.thrown().len();
         let (_, body) = self.handler(srcs.to_vec(), pat, blk, ety, span);
         let inferred = self.f.ret.is_none();
+        let fits = fits_handler(
+            &body,
+            first,
+            &self.f.kinds,
+            &self.f.unset_lets,
+            self.this_set(),
+            inferred,
+            |t| self.cx.holds_promise(t),
+        );
         let t = Trial {
-            fits: self.cx.diags.len() == diags
-                && fits_handler(
-                    &body,
-                    first,
-                    &self.f.kinds,
-                    &self.f.unset_lets,
-                    inferred,
-                    |t| self.cx.holds_promise(t),
-                ),
+            fits: self.cx.diags.len() == diags && fits,
             throws: self.thrown()[thrown..].to_vec(),
             narrow: self.narrow_state(),
             diverges: crate::flow::block_diverges(&body, &self.cx.ty),
@@ -244,16 +251,26 @@ impl FnCx<'_, '_> {
         rest.is_empty()
     }
 
-    /// May a `try` body not assign local `l`, or a part of it (`plain_try`): it is no `let` or
-    /// `const` with a value nor a parameter? A `let` declared without one (or a late `const`) may
-    /// be unassigned on the path into the `catch`, and the fields of `this` a constructor assigns
-    /// may be too.
+    /// May a `try` or `catch` body not assign local `l`, or a part of it (`plain_try`,
+    /// [`fits_handler`]): it has no value on every path, as a `let` or `const` with one, a
+    /// parameter, a destructured or `for...of` binding and a method's `this` have? A `let`
+    /// declared without one (or a late `const`) may be unassigned on the path into the `catch`,
+    /// and the fields of `this` a constructor assigns may be too.
     pub(crate) fn late_local(&self, l: hir::LocalId) -> bool {
-        let kind = self.f.kinds.get(l.0 as usize);
-        !matches!(
-            kind,
-            Some(LocalKind::Let | LocalKind::Const | LocalKind::Param)
-        ) || self.f.unset_lets.contains(&l)
+        late(
+            self.f.kinds.get(l.0 as usize),
+            self.f.unset_lets.contains(&l),
+            self.this_set(),
+        )
+    }
+
+    /// Are all of `this`'s fields assigned wherever the body reads it: a method's (not a
+    /// constructor's, which assigns them)?
+    fn this_set(&self) -> bool {
+        matches!(
+            self.f.kind,
+            crate::defs::FnKind::Method | crate::defs::FnKind::IfaceDefault
+        )
     }
 
     /// Where a throw here is recorded (`FnCx::throw_src`).
@@ -265,15 +282,29 @@ impl FnCx<'_, '_> {
     }
 }
 
+/// May a local of kind `kind` have no value on some path ([`FnCx::late_local`])? `unset`: it is a
+/// `let` that may not be assigned yet; `this_set`: `this`'s fields are all assigned.
+fn late(kind: Option<&LocalKind>, unset: bool, this_set: bool) -> bool {
+    let set = match kind {
+        Some(LocalKind::Let | LocalKind::Const | LocalKind::Param)
+        | Some(LocalKind::Bind | LocalKind::Elem) => true,
+        Some(LocalKind::This) => this_set,
+        _ => false,
+    };
+    !set || unset
+}
+
 /// Is the `catch` body `b` (checked with a `TypeError` variable, the first of its locals
 /// `first`) one whose every run after its variable's use is checked against what it was before
-/// (module docs)? `kinds` are the function's local kinds; `inferred`: its result type is
-/// inferred from its `return`s.
+/// (module docs)? `kinds` are the function's local kinds, `unset` its `let`s that may have no value
+/// yet, `this_set`: `this`'s fields are all assigned ([`late`]); `inferred`: its
+/// result type is inferred from its `return`s.
 fn fits_handler(
     b: &hir::Block,
     first: usize,
     kinds: &[LocalKind],
-    late: &rustc_hash::FxHashSet<hir::LocalId>,
+    unset: &rustc_hash::FxHashSet<hir::LocalId>,
+    this_set: bool,
     inferred: bool,
     mut promise: impl FnMut(TyId) -> bool,
 ) -> bool {
@@ -282,7 +313,8 @@ fn fits_handler(
     struct Fits<'k, C> {
         first: usize,
         kinds: &'k [LocalKind],
-        late: &'k rustc_hash::FxHashSet<hir::LocalId>,
+        unset: &'k rustc_hash::FxHashSet<hir::LocalId>,
+        this_set: bool,
         inferred: bool,
         promise: C,
         /// The next local occurrence is an allowed read of an outer one.
@@ -325,18 +357,29 @@ fn fits_handler(
                 // for good (a promise, `moves`) or a `using` one would make a later use an error.
                 H::Local(l, mode) => {
                     let k = self.kinds.get(l.0 as usize);
-                    let fixed = !self.late.contains(l) && !matches!(k, Some(LocalKind::This));
+                    let fixed = match k {
+                        Some(LocalKind::This) => self.this_set,
+                        _ => !self.unset.contains(l),
+                    };
                     let moves = *mode == UseMode::Move
                         && (matches!(k, Some(LocalKind::Using)) || (self.promise)(e.ty));
                     let outer = !self.own(*l);
                     self.read = outer && fixed && !(self.promise)(e.ty);
                     self.ok &= !moves && (!outer || self.read);
                 }
-                H::Assign { place, .. } | H::CompoundAssign { place, .. } => {
-                    if root(place).is_none_or(|l| !self.own(l)) {
-                        self.ok = false;
-                    }
-                }
+                // An outer variable with a value keeps one; what the assignment narrows ends
+                // with the `catch`'s scope, and what it unnarrows stays unnarrowed after it.
+                H::Assign { place, .. } | H::CompoundAssign { place, .. } => match root(place) {
+                    Root::Local(l) if self.own(l) => {}
+                    Root::Local(l)
+                        if !late(
+                            self.kinds.get(l.0 as usize),
+                            self.unset.contains(&l),
+                            self.this_set,
+                        ) => {}
+                    Root::Global => {}
+                    _ => self.ok = false,
+                },
                 H::Closure(_) => self.ok = false,
                 _ => {}
             }
@@ -350,7 +393,8 @@ fn fits_handler(
     let mut v = Fits {
         first,
         kinds,
-        late,
+        unset,
+        this_set,
         inferred,
         promise: &mut promise,
         read: false,
@@ -360,38 +404,57 @@ fn fits_handler(
     v.ok
 }
 
-/// Does closure `d`, made in a `try` body, leave the variables it captures as they were: none
-/// moved into it or assigned or changed by it (each a copy or a read-only borrow)? Its body is
-/// checked where it is made, so its captures are known.
-pub(crate) fn keeps_outer(cx: &crate::ctx::Ctx, d: hir::DefId) -> bool {
-    use hir::PassMode as P;
-    match cx.defs.get(d.0 as usize) {
-        Some(Some(hir::Def::Fn(f))) => (f.captures.iter())
-            .all(|c| matches!(c.mode, P::Copy | P::Borrow) || (c.mode == P::Owned && c.share)),
-        _ => false,
+impl FnCx<'_, '_> {
+    /// Does closure `d`, made in a `try` body, leave the variables it captures with values: none
+    /// moved into it (an owned capture is a copy), and none it assigns or changes without one
+    /// ([`FnCx::late_local`])? An assignment's narrowing is the `try`'s, compared with what it
+    /// was before. Its body is checked where it is made, so its captures are known.
+    pub(crate) fn keeps_outer(&mut self, d: hir::DefId) -> bool {
+        use hir::PassMode as P;
+        let caps: Vec<(hir::Capture, TyId)> = match self.cx.defs.get(d.0 as usize) {
+            Some(Some(hir::Def::Fn(f))) => (f.captures.iter())
+                .map(|c| (*c, f.body.locals[c.inner.0 as usize].ty))
+                .collect(),
+            _ => return false,
+        };
+        caps.into_iter().all(|(c, ty)| match c.mode {
+            P::Copy | P::Borrow => true,
+            P::BorrowMut => !self.late_local(c.outer),
+            P::Owned => c.share || (self.cx.is_copy(ty) && !self.late_local(c.outer)),
+        })
     }
 }
 
+/// What a place is part of.
+enum Root {
+    Local(hir::LocalId),
+    /// A module-level `let`, which has a value wherever a function reads it.
+    Global,
+    Other,
+}
+
 /// The variable a place `e` (`x`, `x.f`, `x[i]`) is part of.
-fn root(e: &hir::Expr) -> Option<hir::LocalId> {
+fn root(e: &hir::Expr) -> Root {
     use hir::ExprKind as H;
     match &e.kind {
-        H::Local(l, _) => Some(*l),
+        H::Local(l, _) => Root::Local(*l),
+        H::Global(_) => Root::Global,
         H::Field { base, .. }
         | H::Index { base, .. }
         | H::UnwrapSome(base, _)
         | H::UnwrapVariant { expr: base, .. }
         | H::Downcast(base) => root(base),
-        _ => None,
+        _ => Root::Other,
     }
 }
 
 /// Does the `try` body `b` (whose locals from `outer` on are its own) leave every fact the code
 /// after the `try` is checked against as it was before it: no assignment to a variable declared
 /// outside it without a value (`late`), no move of one, no closure that moves or assigns one
-/// (`keeps` holds for the others), and no `throw` or expression of type `never`? A `return`,
-/// `break` or `continue` leaves on a path that the `catch`'s doesn't meet, and what the paths
-/// that reach the `try`'s end narrow differently is the narrowing `try_stmt` compares.
+/// (the closures it returns, `None` otherwise, are for [`FnCx::keeps_outer`]), and no `throw` or
+/// expression of type `never` but a block, `if` or `match` whose paths end in a `return`,
+/// `break` or `continue`? Those leave on a path that the `catch`'s doesn't meet, and what the
+/// paths that reach the `try`'s end narrow differently is the narrowing `try_stmt` compares.
 ///
 /// `faults`: the frozen writes' errors (`hook_calls::Call::emit_fault`), when they are what made
 /// the `try` one whose `catch` may take a `TypeError` (no call through `any` in it): the error of
@@ -404,22 +467,25 @@ pub(crate) fn plain_try(
     never: TyId,
     faults: Option<&[hir::DefId]>,
     late: &dyn Fn(hir::LocalId) -> bool,
-    keeps: &dyn Fn(hir::DefId) -> bool,
-) -> bool {
+) -> Option<Vec<hir::DefId>> {
     struct Plain<'f> {
         outer: usize,
         never: TyId,
         ok: bool,
         faults: Option<&'f [hir::DefId]>,
         late: &'f dyn Fn(hir::LocalId) -> bool,
-        keeps: &'f dyn Fn(hir::DefId) -> bool,
+        closures: Vec<hir::DefId>,
     }
     impl VisitMut for Plain<'_> {
         fn expr(&mut self, e: &mut hir::Expr) {
             use hir::ExprKind as H;
             let outer = |l: hir::LocalId| (l.0 as usize) < self.outer;
             let fault = |e: &hir::Expr| self.faults.is_some_and(|f| fault_call(e, f));
-            if e.ty == self.never && !fault(e) {
+            // A block, `if` or `match` is `never` when its paths end, in what it holds: a
+            // `return`, `break` or `continue` (statements, leaving on paths the `catch`'s doesn't
+            // meet) or an expression of type `never` this visit meets too.
+            let holds = matches!(e.kind, H::Block(_) | H::If { .. } | H::Match { .. });
+            if e.ty == self.never && !fault(e) && !holds {
                 self.ok = false;
             }
             match &e.kind {
@@ -429,13 +495,17 @@ pub(crate) fn plain_try(
                     // An outer variable that has a value (not a `let x;`) has one on every path
                     // into the `catch`, assigned or not; the narrowing an assignment brings is
                     // the `try`'s narrowing, which must be what it was before (`try_stmt`).
-                    let assigned = root(place).is_none_or(|l| outer(l) && (self.late)(l));
+                    let assigned = match root(place) {
+                        Root::Local(l) => outer(l) && (self.late)(l),
+                        Root::Global => false,
+                        Root::Other => true,
+                    };
                     if assigned && !projected {
                         self.ok = false;
                     }
                 }
                 H::Local(l, UseMode::Move) if outer(*l) => self.ok = false,
-                H::Closure(d) if !(self.keeps)(*d) => self.ok = false,
+                H::Closure(d) => self.closures.push(*d),
                 H::Throw(_) => self.ok = false,
                 _ => {}
             }
@@ -447,10 +517,10 @@ pub(crate) fn plain_try(
         ok: true,
         faults,
         late,
-        keeps,
+        closures: vec![],
     };
     crate::visit::block(&mut b.clone(), &mut v);
-    v.ok
+    v.ok.then_some(v.closures)
 }
 
 /// Is `e` a call of a frozen write's error hook (`faults`), or a block (the guard's `let`s of

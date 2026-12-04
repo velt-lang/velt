@@ -1,0 +1,31 @@
+// A `catch` that takes a conversion's `TypeError` (#4446) and assigns an outer variable: the code
+// after the `try` reads it as either path leaves it, not as the `catch` narrows it (tsc refuses
+// both reads too, TS18047).
+function show(e: unknown): void {
+  console.log((e as Error).message);
+}
+
+function nulled(v: any): void {
+  let s: string | null = "a";
+  try {
+    console.log(`x ${v}`);
+  } catch (e) {
+    s = null;
+    show(e);
+  }
+  console.log(s.length);
+}
+
+function filled(v: any, n: boolean): void {
+  let s: string | null = n ? null : "a";
+  try {
+    console.log(`x ${v}`);
+  } catch (e) {
+    s = "b";
+    show(e);
+  }
+  console.log(s.length);
+}
+
+nulled(1);
+filled(1, true);

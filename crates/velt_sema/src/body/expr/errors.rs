@@ -49,20 +49,19 @@ impl FnCx<'_, '_> {
         // writes it guards (a member's or an element's) don't make the `try` any less plain.
         let faulted = self.f.frozen_faults != faults;
         let fault_defs = (faulted && !called_any).then(|| self.frozen_fault_defs());
+        let plain = |cx: &mut Self| {
+            let closures = super::catch_any::plain_try(
+                &b,
+                outer,
+                cx.cx.ty.never,
+                fault_defs.as_deref(),
+                &|l| cx.late_local(l),
+            );
+            closures.is_some_and(|ds| ds.into_iter().all(|d| cx.keeps_outer(d)))
+        };
         let calls_any = match calls_any || faulted {
             false => super::catch_any::AnyTry::No,
-            true if before == self.narrow_state()
-                && super::catch_any::plain_try(
-                    &b,
-                    outer,
-                    self.cx.ty.never,
-                    fault_defs.as_deref(),
-                    &|l| self.late_local(l),
-                    &|d| super::catch_any::keeps_outer(self.cx, d),
-                ) =>
-            {
-                super::catch_any::AnyTry::Plain
-            }
+            true if before == self.narrow_state() && plain(self) => super::catch_any::AnyTry::Plain,
             true => super::catch_any::AnyTry::Changes,
         };
         self.f.catch_depth -= catches;
