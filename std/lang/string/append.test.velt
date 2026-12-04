@@ -194,6 +194,19 @@ describe("s += t", () => {
     expect(i).toBe("x😀");
   });
 
+  it("makes the empty string the piece: a heap one shared, a static one copied", () => {
+    const h = built("ab", 20);
+    const s = appended(built("x", 0), h);
+    expect(strWord0(s)).toBe(strWord0(h));
+    expect(countOf(h)).toBe(2);
+    // A static piece may be a borrowed view: copied, inline when short, else at its size.
+    const t = appended(built("x", 0), "日本");
+    expect(strWord2(t) >> 56).toBe(0xe6);
+    const u = appended(built("x", 0), "abcdefghijklmnopqrstuvwxyz");
+    expect(strWord2(u)).toBe(26);
+    expect(u).toBe("abcdefghijklmnopqrstuvwxyz");
+  });
+
   it("appends a static piece to an inline string, flagged when it may hold lone surrogates", () => {
     const a = appended(built("x", 1), "é");
     expect(strWord2(a) >> 56).toBe(0xe3);

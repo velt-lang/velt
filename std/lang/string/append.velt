@@ -13,10 +13,10 @@
 import {
   addressCopy,
   addressStore,
-  inline,
   noInline,
   rawAlloc,
   rawFree,
+  share,
   strByteLen,
   strDataAddress,
   strFromWords,
@@ -29,7 +29,6 @@ import {
 import type { Mut } from "velt/lang/intrinsics/modes";
 import {
   addHeader,
-  copyBytes,
   addLone,
   growBuffer,
   grown,
@@ -39,6 +38,7 @@ import {
   loneLessOne,
   setLoneField,
 } from "velt/lang/string/buffer_alloc";
+import { appendUnique, moveInto, writeUnique } from "velt/lang/string/append_write";
 import { joined } from "velt/lang/string/concat";
 import {
   appendInline,
@@ -125,30 +125,6 @@ export function append(s: Mut<string>, t: string): void {
 }
 
 /**
- * Writes the `n` bytes at `at` (`units` code units, no lone surrogates to count) after the `len`
- * bytes of text of the unique heap buffer `data` of `s`, whose words are `data`, `w1` and `w2`,
- * which has room and is of the piece's kind: the words first, then the copy, as `appendUnique`.
- */
-@inline("always")
-function writeUnique(
-  s: Mut<string>,
-  data: usize,
-  len: usize,
-  w1: u64,
-  w2: u64,
-  at: usize,
-  n: usize,
-  units: usize,
-): void {
-  // SAFETY: the same buffer and capacity, `n` bytes and `units` units longer; the piece, if it
-  // lies in this buffer, is within its text, apart from the destination.
-  unsafe {
-    strStoreWords(s, data as u64, w1 + (((units as u64) << 32) | (n as u64)), w2);
-    copyBytes(data + len, at, n);
-  }
-}
-
-/**
  * `append` of a static or heap piece that is not ASCII (`n` bytes, `units` code units) into the
  * unique heap buffer of `s`, which has a header and room: its lone surrogates read from its words
  * and the join tested with nothing else called, then counted and copied in place, or joined.
@@ -174,6 +150,18 @@ function appendWide(s: Mut<string>, t: string, n: usize, units: usize): void {
 @noInline
 function appendAny(s: Mut<string>, t: string, inl: bool, n: usize, units: usize): void {
   if (n == 0) {
+    return;
+  }
+  // The empty static string (all words 0, as `let s = ""` starts) has nothing to give up: an
+  // inline or heap piece becomes it (another reference to a buffer), a static one, which may be a
+  // borrowed view that must not be kept (rt_abi.md "Strings"), is copied at its size.
+  if (strWord2(s) == 0 && strWord1(s) == 0) {
+    if (strWord2(t) != 0) {
+      moveInto(s, share(t));
+    } else {
+      const lone = units != n ? LONE_UNKNOWN : 0;
+      moveInto(s, joinedText(strWord0(t) as usize, n, 0, 0, 0, 0, units, lone, n));
+    }
     return;
   }
   const at = inl ? strDataAddress(t) : strWord0(t) as usize;
@@ -223,38 +211,6 @@ function appendText(s: Mut<string>, at: usize, n: usize, units: usize, lone: u64
     }
   }
   appendSlow(s, at, n, units, lone);
-}
-
-/**
- * Copies the `n` bytes at `at` into the unique buffer `data` of the heap string `s`, after its
- * `len` bytes of text, with room and of the right kind, and counts them.
- */
-function appendUnique(
-  s: Mut<string>,
-  data: usize,
-  len: usize,
-  at: usize,
-  n: usize,
-  units: usize,
-  lone: u64,
-): void {
-  if (lone != 0) {
-    // A plain store of an unknown count: reading the count first would chain one append to the
-    // next.
-    setLoneField(data, lone == LONE_UNKNOWN ? lone : addLone(loneField(data), lone));
-  }
-  // SAFETY: the same buffer and capacity, `n` bytes and `units` units longer. The words change
-  // before the bytes are copied, so that the copy ends the append and nothing lives across it:
-  // the piece's address and size are read already, and the piece itself (`s`'s own text, when
-  // it is `s`) stays where it is.
-  unsafe {
-    strStoreWords(s, strWord0(s), strWord1(s) + (((units as u64) << 32) | (n as u64)), strWord2(s));
-  }
-  // SAFETY: the caller's only reference, with room for `n` bytes after the text; the piece, if it
-  // lies in this buffer, is within its first `len` bytes (the text), apart from the destination.
-  unsafe {
-    copyBytes(data + len, at, n);
-  }
 }
 
 /**
@@ -323,17 +279,6 @@ function appendSlow(s: Mut<string>, at: usize, n: usize, units: usize, lone: u64
     cap,
   );
   moveInto(s, r);
-}
-
-/** Moves `r` into `s`, whose old reference the caller has taken. */
-function moveInto(s: Mut<string>, r: string): void {
-  let v = r;
-  // SAFETY: `v`'s words and reference become `s`'s; `v` is left the empty static string, which
-  // holds nothing to give up.
-  unsafe {
-    strStoreWords(s, strWord0(v), strWord1(v), strWord2(v));
-    strStoreWords(v, 0, 0, 0);
-  }
 }
 
 /**
