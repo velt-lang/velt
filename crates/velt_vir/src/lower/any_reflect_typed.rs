@@ -14,7 +14,39 @@ use super::super::FnLower;
 use super::Entries;
 use crate::vir::{self, BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty};
 
+/// The std classes whose state is no own properties, which JSON writes as `{}`
+/// (std/encoding/json/generate/facts.velt `writesEmpty`).
+const WRITTEN_EMPTY: [&str; 6] = [
+    "std/prelude/map::Map",
+    "std/collections/set::Set",
+    "std/prelude/weak::WeakMap",
+    "std/prelude/weak_set::WeakSet",
+    "std/lang/typed_array/core::ArrayBuffer",
+    "std/lang/typed_array/data_view::DataView",
+];
+
 impl FnLower<'_, '_> {
+    /// The std class JSON writes as `{}` ([`WRITTEN_EMPTY`]) that `d` is or extends with classes
+    /// of the program only: its fields are that class's state, which Node lists no key of, then
+    /// the program's own fields.
+    pub(super) fn reflect_empty_base(&self, d: DefId) -> Option<DefId> {
+        let mut cur = d;
+        let mut std_below = false;
+        loop {
+            let a = self.cx.adt_def(cur);
+            if WRITTEN_EMPTY.contains(&a.name.as_str()) {
+                return (!std_below).then_some(cur);
+            }
+            std_below |= a
+                .name
+                .starts_with(velt_common::std_modules::CANONICAL_PREFIX);
+            cur = match a.base.map(|b| self.cx.kind(b)) {
+                Some(TyKind::Adt(b, _)) if b != cur => b,
+                _ => return None,
+            };
+        }
+    }
+
     /// Is `d` one of std's typed arrays, or a class extending one? Not std's abstract
     /// `TypedArray` base itself, which declares no `length` (its subclasses each do) and has no
     /// instance: a `BufferView`'s glue (an `ArrayBufferView` held as `any`) dispatches to it as to

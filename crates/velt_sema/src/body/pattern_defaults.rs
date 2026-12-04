@@ -160,6 +160,7 @@ impl FnCx<'_, '_> {
                     inner,
                     cond_expr(is_undefined(&field), as_any(d), field.clone()),
                 ),
+                Some((inner, Applies::Always(d))) => (inner, d),
                 Some((inner, Applies::Never)) => (inner, field),
                 None => (sub, field),
             };
@@ -234,6 +235,8 @@ impl FnCx<'_, '_> {
         };
         let default = || (**value).clone();
         let applies = match self.field_of(ty, &key.name) {
+            // A `void` field (`{ d: log() }`) is always `undefined`, as in JavaScript.
+            Some((_, t)) if t == self.cx.ty.unit => Applies::Always(default()),
             // An `any` field holding `undefined` (also an absent `a?: any`).
             Some((_, t)) if self.cx.dynamic(t).is_some() => Applies::WhenUndefined(default()),
             Some((i, t)) => match (self.cx.ty.nothing_of(t), optional(self.cx, i)) {
@@ -450,6 +453,8 @@ enum Applies {
     WhenAbsent(Expr),
     /// When the `any` field holds `undefined`: `field === undefined ? default : field`.
     WhenUndefined(Expr),
+    /// Always: the field is `void`, `undefined` every time.
+    Always(Expr),
 }
 
 /// `p` with every default removed (`[a, b = 1]` → `[a, b]`).

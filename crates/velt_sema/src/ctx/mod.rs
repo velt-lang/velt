@@ -360,6 +360,9 @@ pub(crate) struct Ctx<'m> {
     pub decorator_uses: FxHashMap<crate::hir::DecoratorTarget, Vec<crate::hir::Decorator>>,
     /// The functions C calls (`@export`, `crate::decorators::export`) checked so far.
     pub c_exports: Vec<crate::hir::CExport>,
+    /// The order each object literal of a struct or object type checked so far writes its keys
+    /// in (`hir::Program::key_orders`, #1593).
+    pub key_orders: Vec<(DefId, Vec<u32>)>,
     /// For each item nested in a method (or constructor) of a class or struct: that type. Its
     /// body is inside the type's body, for `private` and `#x` (TypeScript).
     pub enclosing_class: FxHashMap<DefId, DefId>,

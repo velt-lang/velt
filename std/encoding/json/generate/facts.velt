@@ -38,11 +38,27 @@ export function isIndex(name: string): bool {
   return Number(name) < 4294967295;
 }
 
+/**
+ * The fields of `t` in the order its objects' keys are added (`Type.keyOrder`: the order the
+ * program's literals write them in), those an extension adds last.
+ */
+function listed(t: Type): Field[] {
+  const out: Field[] = [];
+  for (const i of t.keyOrder) {
+    out.push(t.fields[i]);
+  }
+  const n = t.fields.length as i64;
+  for (let i = t.keyOrder.length as i64; i < n; i++) {
+    out.push(t.fields[i]);
+  }
+  return out;
+}
+
 /** The fields of `t` in the order JavaScript writes an object's keys: indexes, ascending, first. */
 export function keyOrder(t: Type): Field[] {
   const idx: Field[] = [];
   const rest: Field[] = [];
-  for (const f of t.fields) {
+  for (const f of listed(t)) {
     if (isIndex(f.name)) {
       idx.push(f);
     } else {
@@ -125,8 +141,9 @@ export function hidden(model: Model, f: Field): bool {
 }
 
 /**
- * Is `t` a collection whose entries are no properties, which JavaScript writes as `{}`: a
- * `Map`, a `Set`, a `WeakMap` or a `WeakSet`?
+ * Is `t` a type whose state is no properties, which JavaScript writes as `{}`: a `Map`, a
+ * `Set`, a `WeakMap`, a `WeakSet`, an `ArrayBuffer` or a `DataView` (their bytes are no own
+ * properties either)?
  */
 export function writesEmpty(t: Type): bool {
   const k = t.kind;
@@ -135,7 +152,10 @@ export function writesEmpty(t: Type): bool {
   }
   const q = t.qualifiedName;
   const weak = q == "std/prelude/weak::WeakMap" || q == "std/prelude/weak_set::WeakSet";
-  return k == "opaque" && weak;
+  const bytes =
+    q == "std/lang/typed_array/core::ArrayBuffer" ||
+    q == "std/lang/typed_array/data_view::DataView";
+  return k == "opaque" && (weak || bytes);
 }
 
 /**

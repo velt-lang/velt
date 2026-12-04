@@ -54,6 +54,7 @@ import * as t from "./sched_task";
 import * as wt from "./sched_io_wait";
 import * as wk from "./sched_wake";
 import { releaseThread } from "./rw_self";
+import { initOutput, publishOutput, threadEnd } from "./stdout";
 
 /** The pool's block (0 until the first job). */
 const POOL = new Atomic<u64>(0);
@@ -93,14 +94,15 @@ export async function run<T>(work: () => T): Promise<T> {
   const h = shared(new HandOff<T>());
   submit(() => {
     const v = work();
-    if (dbg.handleHeld(9)) {
-      // A test's window (sched_debug.velt `give`): once its waiter has parked (at most a second),
-      // the result comes in 50 ms later.
+    if (dbg.handleHeld(9) || dbg.handleHeld(dbg.LANDING)) {
+      // A test's window (sched_debug.velt `give`, `landing`): once its waiter has parked (at most
+      // a second), the result comes in 50 ms later.
       const until = wt.now() + 1000000000;
       while (!waiting<T>(h) && wt.now() < until) {
         m.yieldCore();
       }
       dbg.handlePause(9);
+      dbg.handlePause(dbg.LANDING);
     }
     const left = h.give(v);
   });
@@ -272,17 +274,21 @@ function runJob(n: usize): void {
   const job = unsafe { slotTake<() => void>(n + N_JOB) };
   m.release(n, N_JOB + slotSize<() => void>());
   job();
+  // What the job printed is visible before its end is counted (stdout is buffered per thread).
+  publishOutput();
 }
 
 /** A pool thread: runs jobs until it has been idle for `KEEP_ALIVE_NS`. */
 @cExport("std_sched_blocking")
 function blockingMain(arg: Ptr<u8> | null): Ptr<u8> | null {
   const p = m.addr(arg);
+  initOutput();
   lock(p);
   while (true) {
     const n = next(p);
     unlock(p);
     if (n === 0) {
+      threadEnd();
       // The thread ends: if a job read an `RwLock`, its reader record goes and its block of
       // reader slots goes back, here too for when the C library could make no call at its end
       // (rw_end.velt `threadEnd`, which then finds nothing left).

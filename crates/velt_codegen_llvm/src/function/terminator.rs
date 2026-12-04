@@ -206,6 +206,9 @@ impl Emitter<'_> {
         let kept = self.kept_calls.binary_search(&self.block).is_ok();
         if kept || self.enters_gated(callee) {
             text.push_str(" noinline");
+        } else if self.hinted_calls.binary_search(&self.block).is_ok() {
+            // `vir::Function::inline_calls`, where it fits (`inlining::Caps::hinted`).
+            text.push_str(" alwaysinline");
         }
         // A call with an unwind edge: an `invoke` landing at the pad's landing block (mod.rs
         // `landing_blocks`). In a function C calls (which has no such edges, mod.rs `unwinds`),

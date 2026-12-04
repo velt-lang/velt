@@ -12,24 +12,24 @@
 //! a test was left out is checked again with the class up front (`StdLoads::refuse_served`), so
 //! every test sees it.
 
-use velt_common::{Diagnostic, Span};
+use velt_common::std_hooks::{hook_index as ix, iter_hooks, Hook, HOOKS};
+use velt_common::{std_hook, std_item, std_module, Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::consume::Synth;
 use super::FnCx;
-use crate::ctx::Item;
 use crate::hir::{self, TyId, TyKind};
 
 /// The helpers for a source that throws nothing.
-pub(crate) const MODULE: &str = "std/lang/map/iterator_helpers";
+pub(crate) const MODULE: &str = std_module!(lang_map_iterator_helpers);
 /// The helpers for a helper that throws (the `E` forms).
-pub(crate) const THROWING: &str = "std/lang/map/iterator_helpers_throwing";
+pub(crate) const THROWING: &str = std_module!(lang_map_iterator_helpers_throwing);
 /// `take`, `drop` and the arms of a join.
-pub(crate) const SLICES: &str = "std/lang/map/iterator_slices";
+pub(crate) const SLICES: &str = std_module!(lang_map_iterator_slices);
 /// `IteratorHelper`'s module (not in the prelude: the helpers' modules import it).
-pub(crate) const CLASS_MODULE: &str = "std/lang/map/iterator_helper";
+pub(crate) const CLASS_MODULE: &str = std_module!(lang_map_iterator_helper);
 /// `IteratorHelper`, qualified.
-const CLASS: &str = "std/lang/map/iterator_helper::IteratorHelper";
+const CLASS: &str = std_item!(lang_map_iterator_helper, "IteratorHelper");
 
 impl FnCx<'_, '_> {
     /// `recv.name(args…)` where `recv` is a std iterator and `name` one of its helpers: the call
@@ -44,41 +44,27 @@ impl FnCx<'_, '_> {
         if !self.is_iterator_value(recv.ty) {
             return Err(recv);
         }
-        let f = match (prop.name.as_str(), args.len()) {
-            ("map", _) => "iterMap",
-            ("filter", _) => "iterFilter",
-            ("flatMap", _) => "iterFlatMap",
-            ("take", _) => "iterTake",
-            ("drop", _) => "iterDrop",
-            ("reduce", 1) => "iterReduceFirst",
-            ("reduce", _) => "iterReduce",
-            ("some", _) => "iterSome",
-            ("every", _) => "iterEvery",
-            ("find", _) => "iterFind",
-            ("forEach", _) => "iterForEach",
-            _ => return Err(recv),
-        };
         // A helper that throws reads through the `E` form, whose callback throws what it does
         // (or nothing): `E | F` of two parameters does not reduce to `E` when `F` is `never`,
         // and `E` is not inferred from a helper's `never`.
-        let f = match !self.throws_nothing(recv.ty) {
-            true => format!("{f}E"),
-            false => f.to_string(),
+        let throws = !self.throws_nothing(recv.ty);
+        let Some(hook) = iter_hooks::helper(&prop.name, args.len(), throws) else {
+            return Err(recv);
         };
-        if f.starts_with("iterFlatMap") && self.flat_maps_strings(recv.ty, args) {
+        if prop.name == "flatMap" && self.flat_maps_strings(recv.ty, args) {
             // Reported; the callback is not checked again (without its parameters' types).
             return Ok(self.error_expr(span));
         }
-        if self.cx.loads.is_none() && self.cx.std_def(&format!("{MODULE}::iterMap")).is_none() {
+        if self.cx.loads.is_none() && self.cx.std_def(std_hook!(iter_map)).is_none() {
             // A check that cannot load the helpers (`check_for_ide` without a load callback, as
             // `velt check --perf` runs it): the callbacks are checked with the parameter types
             // the helper gives them.
-            self.unloaded_helper_args(&f, recv.ty, args);
+            self.unloaded_helper_args(hook.item, recv.ty, args);
             return Ok(self.error_expr(span));
         }
         // The helpers read a helper: a map's or a set's iterator is wrapped first.
         let recv = self.open_helper(recv);
-        Ok(self.std_helper_call(&f, recv, args, span))
+        Ok(self.std_helper_call(hook, recv, args, span))
     }
 
     /// The std iterator `h` as a helper: a map's or a set's iterator wrapped (`joinOpen`,
@@ -89,28 +75,23 @@ impl FnCx<'_, '_> {
             if Some(*d) == self.cx.prelude_adt("SetIterator"));
         match (self.is_std_iterator(h.ty), set) {
             (false, _) => h,
-            (true, false) => self.std_helper_call("joinOpen", h, &[], span),
-            (true, true) => self.std_helper_call("joinOpenSet", h, &[], span),
+            (true, false) => self.std_helper_call(&HOOKS[ix::join_open], h, &[], span),
+            (true, true) => self.std_helper_call(&HOOKS[ix::join_open_set], h, &[], span),
         }
     }
 
-    /// The call `f(recv, rest…)` of the helpers' module's function `f`, the module demanded;
-    /// `recv` is shared when it is a place, so the iterator stays usable after.
+    /// The call `f(recv, rest…)` of the helper `hook` (its row of the hook table), its module
+    /// demanded; `recv` is shared when it is a place, so the iterator stays usable after.
     pub(in crate::body) fn std_helper_call(
         &mut self,
-        f: &str,
+        hook: &'static Hook,
         recv: hir::Expr,
         rest: &[ast::Expr],
         span: Span,
     ) -> hir::Expr {
-        let module = match f {
-            "iterTake" | "iterDrop" | "iterTakeE" | "iterDropE" | "joinOpen" | "joinOpenSet"
-            | "joinIter" | "joinArray" => SLICES,
-            _ if f.ends_with('E') => THROWING,
-            _ => MODULE,
-        };
+        let (f, module) = (hook.item, hook.module());
         let fresh = self.cx.prelude_adt(CLASS).is_none();
-        self.cx.demand_std(module);
+        self.cx.demand_std(&module);
         if let Some(l) = self
             .cx
             .loads
@@ -120,13 +101,11 @@ impl FnCx<'_, '_> {
             // the program now makes: check it again with the class up front (module docs).
             l.kept.refuse_served(CLASS_MODULE);
         }
-        let Some(Item::Def(d)) = self.cx.std_def(&format!("{module}::{f}")) else {
-            // A check that cannot load (`check_for_ide` without a load callback): the callbacks were
-            // checked by `unloaded_helper_args`; a join's arm is left unchecked, as an unloaded
-            // hook's call is (`hook_call.rs`).
+        // A check that cannot load (`check_for_ide` without a load callback): the callbacks were
+        // checked by `unloaded_helper_args`; a join's arm is left unchecked, as an unloaded
+        // hook's call is (`hook_call.rs`). A loaded check without it is an internal error.
+        let Some(d) = self.cx.hook_fn(hook, span) else {
             if self.cx.loads.is_some() {
-                let msg = format!("ICE: the iterator helper `{f}` ({module}) is not loaded");
-                self.cx.error(Diagnostic::error(msg, span));
                 self.check_args_loose(rest);
             }
             return self.error_expr(span);
@@ -257,7 +236,7 @@ impl FnCx<'_, '_> {
             if self.throws_nothing(h.ty) {
                 return h;
             }
-            return self.std_helper_call("joinIter", h, &[], span);
+            return self.std_helper_call(&HOOKS[ix::join_iter], h, &[], span);
         }
         if self.is_std_iterator(h.ty) {
             // Open: a map's iterator has no `return()`, so a loop left early leaves it.
@@ -265,7 +244,7 @@ impl FnCx<'_, '_> {
         }
         let arr = self.cx.ty.array(elem);
         let h = self.coerce(h, arr);
-        self.std_helper_call("joinArray", h, &[], span)
+        self.std_helper_call(&HOOKS[ix::join_array], h, &[], span)
     }
 
     /// Does the std iterator `t`'s `next()` throw nothing (a map's or a set's iterator, an

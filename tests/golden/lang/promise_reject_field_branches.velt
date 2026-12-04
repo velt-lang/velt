@@ -1,0 +1,95 @@
+// A conditional of object literals passed for a generic interface or object type whose fields
+// are `Promise<A>`: a field's promise that rejects (a call of an async function that throws,
+// or `Promise.reject(e)`) in either branch, in one field or in each. Each shape has a function
+// of its own, so that only its own calls tell its fields' errors (#4362).
+interface One<A> {
+  p: Promise<A>;
+}
+
+interface Opt<A> {
+  p?: Promise<A>;
+  q: number;
+}
+
+interface Pair<A, B> {
+  a: Promise<A>;
+  b: Promise<B>;
+}
+
+async function say<T>(p: Promise<T> | undefined): Promise<string> {
+  try {
+    return "ok " + String(await p);
+  } catch (e) {
+    return "rej " + (e as Error).message;
+  }
+}
+
+async function bad(m: string): Promise<number> {
+  throw new Error(m);
+}
+
+async function badText(m: string): Promise<string> {
+  throw new Error(m);
+}
+
+async function both<A>(x: One<A>): Promise<string> {
+  return await say(x.p);
+}
+
+async function second<A>(x: One<A>): Promise<string> {
+  return await say(x.p);
+}
+
+async function first<A>(x: One<A>): Promise<string> {
+  return await say(x.p);
+}
+
+async function optional<A>(x: Opt<A>): Promise<string> {
+  return (await say(x.p)) + " " + x.q;
+}
+
+async function pairCalls<A, B>(x: Pair<A, B>): Promise<string> {
+  return [await say(x.a), await say(x.b)].join(" | ");
+}
+
+async function pairRejects<A, B>(x: Pair<A, B>): Promise<string> {
+  return [await say(x.a), await say(x.b)].join(" | ");
+}
+
+async function objectType<A, B>(x: { a: Promise<A>; b: Promise<B> }): Promise<string> {
+  return [await say(x.a), await say(x.b)].join(" | ");
+}
+
+async function run(c: boolean) {
+  console.log("both", await both(c ? { p: bad("d") } : { p: bad("e") }));
+  console.log("second", await second(c ? { p: Promise.resolve(1) } : { p: bad("f") }));
+  console.log("first", await first(c ? { p: bad("g") } : { p: Promise.resolve(1) }));
+  console.log("optional", await optional(c ? { p: Promise.resolve(1), q: 1 } : { p: bad("h"), q: 2 }));
+  console.log(
+    "pair calls",
+    await pairCalls(c ? { a: bad("x"), b: Promise.resolve(2) } : { a: Promise.resolve(1), b: bad("y") }),
+  );
+  console.log(
+    "pair rejects",
+    await pairRejects(
+      c
+        ? { a: Promise.reject(new Error("ra")), b: Promise.resolve("s") }
+        : { a: Promise.resolve(1), b: Promise.reject(new Error("rb")) },
+    ),
+  );
+  console.log(
+    "object type",
+    await objectType(
+      c
+        ? { a: Promise.reject(new Error("oa")), b: Promise.resolve("s") }
+        : { a: Promise.resolve(1), b: badText("ob") },
+    ),
+  );
+}
+
+async function main() {
+  await run(true);
+  await run(false);
+}
+
+main();

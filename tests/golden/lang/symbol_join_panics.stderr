@@ -1,1 +1,2 @@
-panic: TypeError: Cannot convert a Symbol value to a string
+Uncaught TypeError: Cannot convert a Symbol value to a string
+symbol_join_panics.velt:7:15

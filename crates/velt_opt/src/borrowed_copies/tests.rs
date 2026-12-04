@@ -737,3 +737,64 @@ fn std_s_slice_is_a_slice_not_a_translation() {
     assert!(!slices("_V3stdP4langP6stringP4trimN9sliceWide"));
     assert_eq!(slice_entry(), "velt_hook_string_slice");
 }
+
+/// `f(src, out, c)`: `t = clone(src)`, then (`dropped_on_one_path`) `if c { drop(t) }`, then
+/// `*out` gets words computed from the source's, and a return. `t`'s reference ends nowhere the
+/// pass can see: that is what is left of std's `strStoreWords(t, …); return t` once copy
+/// propagation has written the new words straight into `*out` and `t`'s own words are dead.
+fn clone_never_released(dropped_on_one_path: bool) -> Program {
+    let mut kit = kit();
+    let mut fb = FuncBuilder::export("f", &[Ty::Ptr, Ty::Ptr, Ty::Bool], Ty::Unit);
+    let (src, out, c) = (fb.param(0), fb.param(1), fb.param(2));
+    let entry = fb.block();
+    let (t, tp) = (fb.local(Ty::Agg(STR_AGG)), fb.local(Ty::Ptr));
+    fb.assign(entry, tp, Rvalue::AddrOf(Place::local(t)));
+    let after = fb.call(
+        entry,
+        Callee::Extern(kit.clone),
+        vec![copy_local(src), copy_local(tp)],
+        None,
+    );
+    let tail = if dropped_on_one_path {
+        let (drop_it, tail) = (fb.block(), fb.block());
+        fb.branch(after, c, drop_it, tail);
+        let dropped = fb.call(
+            drop_it,
+            Callee::Extern(kit.drop),
+            vec![copy_local(tp)],
+            None,
+        );
+        fb.goto(dropped, tail);
+        tail
+    } else {
+        after
+    };
+    let w0 = fb.local(Ty::U64);
+    let first = Place {
+        local: src,
+        proj: vec![Proj::Deref(Ty::Agg(STR_AGG)), Proj::Field(0)],
+    };
+    fb.assign(tail, w0, Rvalue::Use(copy_place(first)));
+    let word = |k: u64| int(i128::from(k), Ty::U64);
+    fb.push(
+        tail,
+        Stmt::Assign(
+            deref(out, Ty::Agg(STR_AGG)),
+            Rvalue::Aggregate(
+                STR_AGG,
+                vec![copy_local(w0), word(7 << 32 | 7), word(1 << 62)],
+            ),
+        ),
+    );
+    fb.ret(tail, Operand::Const(Const::Unit, Ty::Unit));
+    kit.pb.add(fb.finish());
+    kit.pb.finish()
+}
+
+/// A clone whose reference reaches the return without a drop (std's `strStoreWords` moved it
+/// into other words, #2196 S5b) keeps its count increment: a borrow would lose the reference.
+#[test]
+fn a_clone_not_released_by_a_drop_on_every_path_is_kept() {
+    assert_eq!(borrow(clone_never_released(false)), (false, 1));
+    assert_eq!(borrow(clone_never_released(true)), (false, 2));
+}

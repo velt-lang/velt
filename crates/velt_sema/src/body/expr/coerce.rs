@@ -30,7 +30,10 @@ impl FnCx<'_, '_> {
 
     /// Like [`coerce`](Self::coerce) without reporting; `Err` gives the expression back.
     pub fn try_coerce(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
-        match self.try_coerce_as_is(h, exp) {
+        match self
+            .try_coerce_as_is(h, exp)
+            .or_else(|h| self.literal_to(h, exp))
+        {
             Ok(h) => Ok(h),
             // An integer literal type, or a union of them, is a `number` too (#3747).
             Err(h) => self.int_literal_to(h, exp),

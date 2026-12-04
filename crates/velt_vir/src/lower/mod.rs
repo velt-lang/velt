@@ -148,6 +148,7 @@ mod intrinsics;
 mod js_string;
 mod json;
 mod key_any;
+mod key_order;
 mod keys;
 mod kinds;
 mod layout;
@@ -189,10 +190,12 @@ mod shape;
 mod share;
 mod simd;
 mod spread_object;
+mod spread_update;
 mod srcloc;
 mod stabilize;
 mod static_atomic;
 mod std_defs;
+mod stdout;
 mod stmt;
 mod str_data;
 mod strbuf;
@@ -375,6 +378,8 @@ struct Cx<'h> {
     reassigned_slots: Option<FxHashSet<hir::DefId>>,
     /// The fields of object types some code assigns, once asked (index_order.rs).
     assigned_fields: Option<index_order::AssignedFields>,
+    /// The types whose keys are listed in another order than declared, once asked (key_order.rs).
+    key_orders: Option<key_order::KeyOrders>,
     /// What each function may store, with what it calls, once asked (write_effects.rs).
     fn_writes: Option<write_effects::FnWrites>,
     /// The prelude's `Error` class, once looked up (js_string.rs).
@@ -535,6 +540,8 @@ struct FnLower<'c, 'h> {
     /// The locals that hold an `f16`/`bf16` value (its bits), recorded in debug builds of the
     /// compiler for the check that no arithmetic, comparison or switch reads them (`half.rs`).
     half_locals: rustc_hash::FxHashSet<u32>,
+    /// The callees this function's calls should inline (`vir::Function::inline_calls`).
+    inline_calls: Vec<vir::FuncId>,
     /// Source locations parallel to `blocks`: per statement, and of the terminator.
     block_locs: Vec<(Vec<Option<SrcLoc>>, Option<SrcLoc>)>,
     /// Location recorded for statements emitted now (srcloc.rs).
@@ -648,6 +655,9 @@ struct FnLower<'c, 'h> {
     /// The next call lowered is awaited or spawned right away: its promise is not started
     /// (async_fn/start.rs).
     lazy_call: bool,
+    /// The next promise conversion lowered is an operand's before a later one that awaits: its
+    /// wrapper awaits a view of the promise (async_fn/widen.rs, all_early.rs `converted_early`).
+    view_widen: bool,
     /// While lowering a stabilized borrow (stabilize.rs): every counted object a place
     /// projection goes through is retained until the end of the statement.
     retain_hops: bool,

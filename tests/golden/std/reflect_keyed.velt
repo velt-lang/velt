@@ -1,0 +1,60 @@
+// velt/reflect's entries of a `Set`, of a `Map` whose keys are not strings and of a program's
+// subclass of either, held as `any`: the slots of the map's entry arrays in insertion order, a
+// set's elements named `"value"`, a map's keys and values alternating, named `"key"` and
+// `"value"` (`repr` `keyed`); a deleted slot is named `""` and holds `undefined`, as a
+// `Map<string, V>`'s deleted entry. A `Map` with string keys lists its entries by key, as before;
+// function values are listed too. `JSON.stringify` of a set or a map still writes `{}`, as Node.
+import { entryCount, entryName, entryValue, typeOf } from "velt/reflect";
+
+class Tags extends Set<string> {}
+
+function text(v: any): string {
+  const t = typeof v;
+  return t === "undefined" || t === "function" ? t : JSON.stringify(v);
+}
+
+function show(label: string, v: any): void {
+  const n = entryCount(v);
+  const parts: string[] = [];
+  for (let i = 0; i < n; i++) {
+    parts.push(JSON.stringify(entryName(v, i)) + ":" + text(entryValue(v, i)));
+  }
+  const t = typeOf(v);
+  console.log(label, t.kind, t.name, JSON.stringify(t.repr), n, "[" + parts.join(" ") + "]");
+}
+
+function main(): void {
+  const s = new Set([3, 1, 2]);
+  show("set", s as any);
+  s.delete(1);
+  s.add(9);
+  show("set after delete", s as any);
+  const m = new Map<number, string>([
+    [1, "a"],
+    [2, "b"],
+    [3, "c"],
+  ]);
+  show("number keys", m as any);
+  m.delete(2);
+  show("after delete", m as any);
+  const o = new Map<{ k: number }, number[]>([[{ k: 1 }, [1, 2]]]);
+  show("object keys", o as any);
+  show("string keys", new Map<string, number>([["x", 1]]) as any);
+  show("empty", new Set<number>() as any);
+  const tags = new Tags();
+  tags.add("a");
+  show("subclass", tags as any);
+  const f = new Map<number, () => number>([[1, () => 1]]);
+  show("functions", f as any);
+  // Past the entries: the name `""`, the value `undefined`.
+  const past: any = m;
+  console.log("past the end", JSON.stringify(entryName(past, 6)), typeof entryValue(past, 6));
+  console.log(
+    "JSON",
+    JSON.stringify(s as any),
+    JSON.stringify(m as any),
+    JSON.stringify(tags as any),
+  );
+}
+
+main();

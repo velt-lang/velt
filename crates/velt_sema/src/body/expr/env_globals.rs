@@ -13,7 +13,7 @@
 //! A name the program declares is its own (a local, function, class or import), as in
 //! JavaScript; these rules apply only to names it doesn't declare.
 
-use velt_common::Span;
+use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::dom_values::DOM_VALUES;
@@ -170,18 +170,21 @@ impl FnCx<'_, '_> {
         let ast::ExprKind::Ident(id) = &strip_parens(operand).kind else {
             return None;
         };
-        if self.is_local_name(&id.name) {
+        // `globalThis.X` where a local `X` hides the global (`global_this::GLOBAL_READ`): `X`.
+        let global = id.name.strip_prefix(crate::global_this::GLOBAL_READ);
+        let name = global.unwrap_or(&id.name);
+        if global.is_none() && self.is_local_name(name) {
             return None;
         }
         let node = NODE_GLOBALS
             .iter()
-            .find(|(n, _)| *n == id.name)
+            .find(|(n, _)| *n == name)
             .map(|(_, t)| *t);
         let item = self.lookup_item(&id.name, id.span);
-        if item.is_some_and(|it| self.prelude_type_only(&id.name, it)) {
+        if item.is_some_and(|it| self.prelude_type_only(name, it)) {
             return Some(match node {
                 Some(tag) => tag,
-                None if NODE_FUNCTIONS_TYPED.contains(&id.name.as_str()) => "function",
+                None if NODE_FUNCTIONS_TYPED.contains(&name) => "function",
                 None => "undefined",
             });
         }
@@ -189,8 +192,7 @@ impl FnCx<'_, '_> {
         // named the prelude's type too (`Ctx::global_value`).
         if node.is_some()
             && item.is_some_and(|it| self.cx.meaning(it) == Meaning::Type)
-            && (self.cx.prelude.get(id.name.as_str()))
-                .is_some_and(|p| self.cx.meaning(*p) == Meaning::Type)
+            && (self.cx.prelude.get(name)).is_some_and(|p| self.cx.meaning(*p) == Meaning::Type)
         {
             return node;
         }
@@ -214,7 +216,7 @@ impl FnCx<'_, '_> {
                 }
             }
             Some(_) => None,
-            None if ABSENT.contains(&id.name.as_str()) => Some("undefined"),
+            None if ABSENT.contains(&name) => Some("undefined"),
             None => node,
         }
     }
@@ -234,6 +236,20 @@ impl FnCx<'_, '_> {
         only_a_type
             && self.cx.prelude.get(name) == Some(&item)
             && !self.cx.scopes[self.module].items.contains_key(name)
+    }
+
+    /// `globalThis.X` where a local `X` hides the global (`global_this::GLOBAL_READ`), used where
+    /// only the plain name works (a built-in Velt knows only by its name, such as `console`): an
+    /// error saying it isn't supported yet. Is `id` such a read?
+    pub(crate) fn hidden_global_unsupported(&mut self, id: &ast::Ident) -> bool {
+        let Some(g) = id.name.strip_prefix(crate::global_this::GLOBAL_READ) else {
+            return false;
+        };
+        let msg =
+            format!("`globalThis.{g}` where a local named `{g}` is visible is not supported yet");
+        let d = Diagnostic::error(msg, id.span).with_note(format!("rename the local `{g}`"));
+        self.cx.error(d);
+        true
     }
 
     /// Is `name` another environment's global the program doesn't declare: one of [`ABSENT`],
