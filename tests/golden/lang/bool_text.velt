@@ -1,0 +1,25 @@
+// A boolean's text computed at run time ("true" or "false", static literals lowering picks): in a
+// template, through `String`, `toString`, `join` and `console.log`, and kept in a string that
+// outlives the expression.
+function flags(n: number): boolean[] {
+  const out: boolean[] = [];
+  for (let i = 0; i < n; i++) {
+    out.push(i % 3 == 0);
+  }
+  return out;
+}
+
+function main() {
+  const fs = flags(5);
+  let kept = "";
+  for (const f of fs) {
+    const t = `${f}`;
+    kept += t + ";";
+    console.log(t, String(f), f.toString(), t.length);
+  }
+  console.log(kept);
+  console.log(fs.join(","), fs.map((f) => `<${!f}>`).join(""));
+  const a = fs.length > 4;
+  const b = fs.length > 5;
+  console.log(`${a}/${b}`, String(a) + String(b));
+}

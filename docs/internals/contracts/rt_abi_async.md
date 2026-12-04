@@ -1040,7 +1040,6 @@ functions below.
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| `velt_rt_str_join` | `(const VeltStrArray* parts, const VeltStr* sep, VeltStr* out)` | `parts.join(sep)`: sums the pieces' lengths and unit counts, then writes the result once (inline, or a heap buffer of exactly its size) |
 
 ### 12.3 JSON pull reader (`JSON.parse<T>`)
 

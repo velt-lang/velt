@@ -21,6 +21,7 @@ import {
 import { block, hasLetter, mapped } from "velt/lang/string/case";
 import { LOWER_SPECIAL, LOWER_SPECIALS } from "velt/lang/string/case_lower_table";
 import { UPPER_SPECIAL, UPPER_SPECIALS } from "velt/lang/string/case_upper_table";
+import { owned } from "velt/lang/string/text_parts";
 import {
   bits21,
   classOf,
@@ -37,7 +38,6 @@ import {
   width,
 } from "velt/lang/string/case_wide";
 
-declare function velt_rt_str_own(s: string): string;
 declare function velt_rt_strbuf_new(cap: u64, out: string);
 declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
 declare function velt_rt_strbuf_finish(buf: string, out: string);
@@ -69,7 +69,7 @@ export function lowerOut(s: string): string {
 function withCaseOut(s: string, first: u8): string {
   const n = strByteLen(s);
   if (!hasLetter(s, n, first)) {
-    return velt_rt_str_own(s);
+    return owned(s);
   }
   if (n <= 23) {
     const head = velt_simd_u8x16_as_u64x2(mapped(block(s, 0, n), first));

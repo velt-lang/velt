@@ -19,9 +19,6 @@ velt_rt velt_rt_set_throw_loc
 velt_rt velt_rt_start
 velt_rt velt_rt_statics
 velt_rt velt_rt_str_cmp
-velt_rt velt_rt_str_from_bool
-velt_rt velt_rt_str_join
-velt_rt velt_rt_str_own
 velt_rt velt_rt_strbuf_adopt
 velt_rt velt_rt_strbuf_commit
 velt_rt velt_rt_strbuf_drop

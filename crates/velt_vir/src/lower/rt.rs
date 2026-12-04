@@ -8,7 +8,6 @@ use crate::vir::Ty;
 /// A `velt_rt` function used by lowering.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Rt {
-    StrFromBool,
     StrCmp,
     TlaAt,
     Panic,
@@ -122,7 +121,6 @@ impl Rt {
             (op.symbol(), params.to_vec(), ret, false)
         };
         match self {
-            Rt::StrFromBool => ("velt_rt_str_from_bool", vec![Bool, Ptr], Unit, false),
             Rt::StrCmp => ("velt_rt_str_cmp", vec![Ptr, Ptr], I32, false),
             Rt::TlaAt => ("velt_rt_tla_at", vec![Ptr], Unit, false),
             Rt::Panic => ("velt_rt_panic", vec![Ptr], Unit, true),

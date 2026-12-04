@@ -9,6 +9,7 @@ import {
   addressLoad,
   addressStore,
   inline,
+  share,
   strByteLen,
   strDataAddress,
   strFromWords,
@@ -131,6 +132,22 @@ export function joinsBuffer(data: usize, len: usize, at: usize, n: usize): bool 
       addressLoad<u8>(data + len - 2) < 0xb0
     );
   }
+}
+
+/**
+ * A copy of `s` that owns its text, for a value kept after memory it may borrow is freed: a static
+ * string (a view into another string's buffer, a key pointing into text being parsed) is copied,
+ * inline when it fits, else into a buffer of its size, its lone surrogates counted; an inline or
+ * heap string is shared, as any copy of it is.
+ */
+export function owned(s: string): string {
+  if (strWord2(s) != 0) {
+    return share(s);
+  }
+  const at = strWord0(s) as usize;
+  const n = (strWord1(s) & 0xffffffff) as usize;
+  const units = (strWord1(s) >> 32) as usize;
+  return joinedText(at, n, 0, 0, 0, 0, units, units == n ? 0 : countLone(at, n), n);
 }
 
 /** Do the `n` bytes at `at` start with a low surrogate (`ED B0..BF`)? */

@@ -5,8 +5,8 @@
 # fresh VELT_HOME and no build cache.
 #
 # Run rows, each built with --release (LLVM) and without (debug, Cranelift): bench/strings.velt,
-# bench/stdport/string_methods*.velt, int_to_string, float_to_string, bench/inspect/hello.velt
-# (console.log), bench/number_text.velt,
+# bench/stdport/string_methods*.velt, int_to_string, float_to_string, string_join,
+# bench/inspect/hello.velt (console.log), bench/number_text.velt,
 # the JSON writers (bench/json/stringify, build_write, any_write, replacer), every program of
 # bench/typical (templates, `+=`), bench/strings_utf16 and bench/json/stringify_wide.velt (JSON of
 # text that is not ASCII). Compile rows: the compiler process (velt only: cachegrind does not
@@ -44,6 +44,7 @@ rows=(
   bench/stdport/string_methods_wide.velt
   bench/stdport/int_to_string.velt
   bench/stdport/float_to_string.velt
+  bench/stdport/string_join.velt
   bench/inspect/hello.velt
   bench/json/stringify_wide.velt
   bench/number_text.velt

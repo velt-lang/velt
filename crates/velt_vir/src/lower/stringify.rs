@@ -5,9 +5,8 @@
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
-use super::rt::Rt;
 use super::FnLower;
-use crate::vir::{Operand, Place, Ty, STR_AGG};
+use crate::vir::{Operand, Place, Rvalue, Ty, STR_AGG};
 
 const STR: Ty = Ty::Agg(STR_AGG);
 
@@ -55,7 +54,6 @@ impl FnLower<'_, '_> {
     /// The text of the number, boolean or string `v` (of type `aty`) into the string local
     /// `out`, as `stringify` makes it.
     pub(super) fn scalar_text_into(&mut self, v: Operand, aty: TyId, out: crate::vir::Local) {
-        let o = self.addr(Place::local(out));
         let from = self.cx.ty(aty);
         let kind = self.cx.kind(aty);
         match kind {
@@ -77,8 +75,20 @@ impl FnLower<'_, '_> {
                     None => self.float_text_into(v, Place::local(out)),
                 }
             }
-            TyKind::Bool => self.call_rt(Rt::StrFromBool, vec![v, o], None),
+            // `"true"` or `"false"`: static literals, which hold nothing to drop.
+            TyKind::Bool => {
+                let (yes, no, done) = (self.new_block(), self.new_block(), self.new_block());
+                self.branch(v, yes, no);
+                for (b, text) in [(yes, "true"), (no, "false")] {
+                    self.switch_to(b);
+                    let s = self.str_lit(text);
+                    self.assign(Place::local(out), Rvalue::Use(s));
+                    self.goto(done);
+                }
+                self.switch_to(done);
+            }
             _ => {
+                let o = self.addr(Place::local(out));
                 let src = self.operand_addr(v, STR);
                 self.str_clone_at(src, o);
             }

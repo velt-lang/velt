@@ -1,17 +1,18 @@
-// Prelude: `join` on arrays of strings, numbers and `bool` (array.velt has the generic one): the
-// runtime joins strings; the other element types are converted as JS converts them.
+// Prelude: `join` on arrays of strings, numbers and `bool` (array.velt has the generic one):
+// std joins strings (std/lang/string/join.velt); the other element types are converted as JS
+// converts them.
 
 // Doc comments adapted from TypeScript's lib.*.d.ts (Apache-2.0, © Microsoft); see NOTICE.
 
-declare function velt_rt_str_join(parts: string[], sep: string): string;
+import { joinParts } from "velt/lang/string/join";
 
 extend Array<string> {
   /**
-   * Joins with `sep`: the runtime sums the lengths, then copies every piece once into a string
+   * Joins with `sep`: std sums the lengths, then copies every piece once into a string
    * of exactly that size.
    */
   join(sep: string = ","): string {
-    return velt_rt_str_join(this, sep);
+    return joinParts(this, sep);
   }
 }
 
