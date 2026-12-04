@@ -24,7 +24,7 @@ enum Extra {
     AssignWhole,
     /// `velt_rt_strbuf_push_byte(&l, 1)`: a runtime function that may change it gets it.
     PassToExtern,
-    /// `velt_rt_str_clone(&l, &t)`: the clone only reads it.
+    /// `strClone(&l, &t)`: the clone only reads it.
     CloneFrom,
     /// `touch()`: a Velt function, which may assign a borrowed string's holder (a parameter).
     CallFunc,
@@ -155,7 +155,7 @@ fn program(extra: Extra, form: Form) -> Program {
         Ty::Unit,
         false,
     );
-    let clone = pb.ext(READERS[0], &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
+    let clone = pb.ext("velt_hook_str_clone", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     let read_callee = match form {
         Form::Func => {
             let w = pb.add(wide());

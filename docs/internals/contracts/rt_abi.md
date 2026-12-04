@@ -120,8 +120,8 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
   text when asked, without recording it.
 - **Generated code** needs no change for slices and must not assume more: a slice tests as a
   heap string (`(int64_t)w2 > 0`), its `w0`/`w1` read as for any heap string, and dropping it
-  calls `velt_rt_str_drop`. `w2` of a heap string is not its capacity, and its count is not at
-  `w0 - 8`: only the runtime finds the buffer.
+  calls std's `strDrop`. `w2` of a heap string is not its capacity, and its count is not at
+  `w0 - 8`: only the runtime and std's string core find the buffer.
 - A buffer with count > 1 is never written. The builder (§12.1 of rt_abi_async.md) appends in
   place only to an inline string with room or a plain heap string (not a slice) whose buffer has
   count 1 (of the right layout).
@@ -220,9 +220,9 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
 | `velt_rt_str_concat` | `(const VeltStr* a, const VeltStr* b, VeltStr* out)` | new string (an empty operand: the other one, shared) |
 | `velt_rt_str_append` | `(VeltStr* s, const VeltStr* t)` | `s += t` on the owned string `*s`, whose old value is dead: in place when `*s` is inline with room or holds the only reference to its heap buffer (which grows geometrically); a static or shared `*s` is first copied into a buffer of its own. `t` may be `s` or lie in `*s`'s buffer. Emitted for `s += x`, `s = s + x` and `` s = `${s}${x}` `` on variables and fields (rt_abi_async.md §12.1) |
 | `velt_rt_str_from_bool` | `(uint8_t v, VeltStr* out)` | `true`/`false` (static) |
-| `velt_rt_str_clone` | `(const VeltStr* s, VeltStr* out)` | a copy: bitwise, plus count +1 for heap strings (never a deep copy); generated code calls it for heap strings only (`(int64_t)w2 > 0`) and copies the three words of any other |
+| `velt_hook_str_clone` | `(const VeltStr* s, VeltStr* out)` | std's `strClone` (std/lang/hooks/str_core.velt; the prebuilt entry, or the function compiled in): a copy, bitwise, plus count +1 for heap strings (never a deep copy); generated code calls it for heap strings only (`(int64_t)w2 > 0`) and copies the three words of any other |
 | `velt_rt_str_own` | `(const VeltStr* s, VeltStr* out)` | like `str_clone`, but a static-form string (which may borrow memory, e.g. a JSON key pointing into the parsed text) is copied into an inline or heap string |
-| `velt_rt_str_drop` | `(VeltStr* s)` | count −1 for heap strings (frees at 0), then zeroes `*s`; generated code calls it for heap strings only and zeroes any other itself |
+| `velt_hook_str_drop` | `(const VeltStr* s)` | std's `strDrop` (as `strClone`): count −1 for heap strings, freeing the buffer with the last reference; it leaves `*s` as it was: generated code calls it for heap strings only, and zeroes `*s` after it on every path |
 | `velt_rt_str_cmp` | `(const VeltStr* a, const VeltStr* b) -> int32_t` | -1 / 0 / 1 in UTF-16 code-unit order (`<`, `sort()`): `memcmp` for two ASCII strings, else byte order corrected where it differs from code-unit order (design/strings.md "The ordering rule") |
 
 A number has no text here: an integer's is std's `intText` / `uintText` (velt/lang/hooks/number_text), a float's std's `numberText` / `floatText` over velt/lang/number/format (std/lang/hooks/number_shortest's `shortestText` where the printer isn't loaded).

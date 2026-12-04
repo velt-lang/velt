@@ -89,6 +89,7 @@ impl<'h> Cx<'h> {
             sched_observers: Default::default(),
             sched_steps: false,
             module_hooks_declared: std::cell::OnceCell::new(),
+            hook_externs: std::cell::OnceCell::new(),
             held: Some(vec![]),
             statics_table: None,
             value_ids: FxHashMap::default(),

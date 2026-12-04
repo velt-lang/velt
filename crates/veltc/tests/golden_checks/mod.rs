@@ -93,9 +93,10 @@ fn exit_note(line: &str) -> bool {
     line.starts_with("rc stats: ") && line.ends_with(": no leak verdict")
 }
 
-/// The leak in a `rc stats: ... alloc=A free=F blocks=A/F` report: more than `allowed` blocks
-/// allocated but not freed, a heap string buffer allocated but not freed (strings have no
-/// allowance: nothing keeps one on purpose), or no report.
+/// The leak in a `rc stats: ... alloc=A free=F blocks=A/F` report: more than `allowed` blocks and
+/// heap string buffers together allocated but not freed, or more freed than allocated (a free of
+/// something nobody counted), or no report. The two counts balance only together, as std frees
+/// buffers the runtime made (`rc_stats.rs`).
 pub fn leaked_blocks(stderr: &str, allowed: u64) -> Option<String> {
     // The program ended itself with `process.exit`, or an uncaught error ended it with tasks
     // live: the frames and tasks live then keep what they hold, as Node runs no cleanup there,
@@ -113,16 +114,14 @@ pub fn leaked_blocks(stderr: &str, allowed: u64) -> Option<String> {
         return None;
     }
     let field = |name: &str| report.split_whitespace().find_map(|w| w.strip_prefix(name));
-    let unfreed = |a: &str, f: &str| a.parse::<u64>().ok()?.checked_sub(f.parse().ok()?);
-    let blocks = match field("blocks=").and_then(|b| b.split_once('/')) {
-        Some((a, f)) if unfreed(a, f).is_some_and(|n| n <= allowed) => None,
-        Some((a, f)) => Some(format!("leak: {a} blocks allocated, {f} freed")),
+    if field("alloc=").is_none() || field("free=").is_none() {
+        return Some("leak check: no string counts in the `rc stats` report".into());
+    }
+    match crate::rc_stats::balance(report) {
+        Some((a, f)) if a.checked_sub(f).is_some_and(|n| n <= allowed) => None,
+        Some((a, f)) => Some(format!(
+            "leak: {a} blocks and heap strings allocated, {f} freed"
+        )),
         None => Some("leak check: no block counts in the `rc stats` report".into()),
-    };
-    let strings = match (field("alloc="), field("free=")) {
-        (Some(a), Some(f)) if unfreed(a, f) == Some(0) => None,
-        (Some(a), Some(f)) => Some(format!("leak: {a} heap strings allocated, {f} freed")),
-        _ => Some("leak check: no string counts in the `rc stats` report".into()),
-    };
-    blocks.or(strings)
+    }
 }

@@ -2,7 +2,7 @@
 //! (`cargo test -p velt_rt --release --lib text_perf -- --nocapture`): what is checked is
 //! counted, so a loaded machine can't fail it. Speed is measured by `bench/strings.velt`.
 
-use crate::str::{velt_rt_str_drop, VeltStr};
+use crate::str::{str_drop, VeltStr};
 use crate::strbuf::*;
 use std::mem::MaybeUninit;
 use std::time::Instant;
@@ -43,7 +43,7 @@ fn builder_1m_small_pushes() {
     let elapsed = t.elapsed();
     let mut s = unsafe { out.assume_init() };
     assert_eq!(s.len(), 4_000_000);
-    unsafe { velt_rt_str_drop(&mut s) };
+    unsafe { str_drop(&mut s) };
     eprintln!("strbuf: 1M push_str + 1M push_i64: {elapsed:?}, {grows} grows");
     // Doubling from 32 bytes to 4 MB: about 17.
     assert!(grows <= 40, "the builder grew {grows} times");
