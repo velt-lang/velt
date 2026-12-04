@@ -1,5 +1,5 @@
 // TypeScript's finished iterator result `{ value: undefined, done: true }` (issue #930): accepted,
-// without the `value` (a finished result in Velt has none).
+// and its `value` is `undefined`, as in JS (#1584).
 class Doubler implements Iterator<number> {
   i = 0;
   xs: number[];

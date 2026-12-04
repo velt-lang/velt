@@ -16,8 +16,20 @@ pub(crate) struct Scan {
     pub values: FxHashSet<String>,
     /// Names of the classes declared.
     pub classes: FxHashSet<String>,
+    /// Names of `values` read as a function value where its identity can be seen (`return f`,
+    /// `[f]`, `x = f`, `f === g`): in JS each evaluation of a declaration is an object of its own
+    /// (#1582). Not when it is only called or passed to a call (`xs.map(f)`).
+    pub held: FxHashSet<String>,
+    /// Find `held` (only the conversion asks: [`held_in`]).
+    track_held: bool,
     /// The spans of identifiers read as the object of a member.
     member_roots: FxHashSet<Span>,
+    /// The spans of identifiers called or passed to a call (`f(…)`, `g(f)`, `new C(f)`).
+    not_held: FxHashSet<Span>,
+    /// Count every read that is not the callee of a call as held (only [`body_holds`] asks).
+    every_read: bool,
+    /// The spans of identifiers called (`f(…)`), for `every_read`.
+    callees: FxHashSet<Span>,
     /// Names bound by variables and parameters (not nested function names).
     pub binds: FxHashSet<String>,
     /// `this` appears.
@@ -198,15 +210,35 @@ impl Scan {
             }),
             E::Ident(id) => {
                 self.refs.insert(id.name.clone());
+                if self.every_read && !self.callees.contains(&e.span) {
+                    self.held.insert(id.name.clone());
+                }
                 if !self.member_roots.contains(&e.span) {
                     self.values.insert(id.name.clone());
+                    if self.track_held && !self.not_held.contains(&e.span) {
+                        self.held.insert(id.name.clone());
+                    }
                 }
             }
             E::Member { object, .. } if matches!(object.kind, E::Ident(_)) => {
                 self.member_roots.insert(object.span);
             }
+            E::Call { callee, .. } if self.every_read => {
+                if matches!(callee.kind, E::Ident(_)) {
+                    self.callees.insert(callee.span);
+                }
+            }
+            E::Call { callee, args, .. } if self.track_held => {
+                let idents = std::iter::once(&**callee).chain(args);
+                let idents = idents.filter(|a| matches!(a.kind, E::Ident(_)));
+                self.not_held.extend(idents.map(|a| a.span));
+            }
             // `new v()` of a variable (an `any` or a class value) reads it (`ctor_any.rs`).
-            E::New { class, .. } => {
+            E::New { class, args } => {
+                if self.track_held {
+                    let idents = args.iter().filter(|a| matches!(a.kind, E::Ident(_)));
+                    self.not_held.extend(idents.map(|a| a.span));
+                }
                 if let ast::TypeExprKind::Named { path, .. } = &class.kind {
                     if let Some(root) = path.first() {
                         self.refs.insert(root.name.clone());
@@ -240,6 +272,9 @@ impl Scan {
                         ast::ObjectProp::Shorthand(id) => {
                             self.refs.insert(id.name.clone());
                             self.values.insert(id.name.clone());
+                            if self.track_held || self.every_read {
+                                self.held.insert(id.name.clone());
+                            }
                         }
                         ast::ObjectProp::Method(d) => self.func(d),
                         // `{ [k]: v }` reads `k`, also as an assignment target.
@@ -268,6 +303,54 @@ pub(crate) fn scan_expr(e: &ast::Expr) -> Scan {
     let mut s = Scan::default();
     s.expr(e);
     s
+}
+
+/// The names `stmts` hold as function values where their identity can be seen
+/// ([`Scan::held`]).
+pub(super) fn held_in(stmts: &[ast::Stmt]) -> FxHashSet<String> {
+    let mut s = Scan {
+        track_held: true,
+        ..Scan::default()
+    };
+    stmts.iter().for_each(|st| s.stmt(st));
+    s.held
+}
+
+/// Does declaration statement `decl` read one of `names` in its body other than as the callee
+/// of a call (`return inner`, `[ev, od]`, `id(r)`, `xs.push(r)`, `new Box(r)`, `[...r]`, `r.x`)?
+/// A recursive group made only for identity captures nothing, so a member has no env of its
+/// own: a member it reads is a new value at each read, never the one called, so a held
+/// declaration reading itself or its group in any way but a call stays a declaration, one value
+/// as before.
+pub(super) fn body_holds(decl: &ast::Stmt, names: &[&str]) -> bool {
+    let S::Item(item) = &decl.kind else {
+        return false;
+    };
+    let I::Function(f) = &item.kind else {
+        return false;
+    };
+    let mut s = Scan {
+        every_read: true,
+        ..Scan::default()
+    };
+    s.block(&f.body);
+    names.iter().any(|n| s.held.contains(*n))
+}
+
+/// Does a parameter in `ps` have an initializer: a default, `?` (a `null` default), or a
+/// default inside a destructured parameter (`{ a = 1 }`, `[x = 0]`)?
+pub(super) fn param_inits(ps: &[ast::Param]) -> bool {
+    fn pat(p: &ast::Pattern) -> bool {
+        use ast::PatternKind as P;
+        match &p.kind {
+            P::Ident(_) | P::Wildcard => false,
+            P::Object { fields, .. } => fields.iter().any(|(_, sub)| pat(sub)),
+            P::Array { elems, .. } => elems.iter().any(pat),
+            P::Default { .. } => true,
+        }
+    }
+    ps.iter()
+        .any(|p| p.default.is_some() || p.optional || p.pattern.as_ref().is_some_and(pat))
 }
 
 pub(crate) fn scan_stmt(st: &ast::Stmt) -> Scan {
