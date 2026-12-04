@@ -24,6 +24,18 @@ use shapes::{
     suspends, takes_untyped,
 };
 
+/// Does `e`, an array or object literal, hold a value that may be a function, in it or in the
+/// arrays and objects it holds (told without types)?
+fn holds_fns(e: &ast::Expr) -> bool {
+    let held = |x: &ast::Expr| may_be_fn(x) || holds_fns(x);
+    match &e.kind {
+        ast::ExprKind::Paren(x) => holds_fns(x),
+        ast::ExprKind::Array(xs) => xs.iter().any(held),
+        ast::ExprKind::Object(ps) => ps.iter().filter_map(prop).any(|(_, v)| held(&v)),
+        _ => false,
+    }
+}
+
 impl FnCx<'_, '_> {
     /// The function type `t` giving `void` (`Promise<void>` for a promise of a value). `None`
     /// when `t` is no function type, or gives what takes `undefined` as it is.
@@ -132,6 +144,11 @@ impl FnCx<'_, '_> {
             }
             let elem = self.literal_elem(t, elems);
             if elem.is_none_or(|t| self.cx.ty.has_error(t)) {
+                // As before marks where the literal checks that way (`new Map([["a", f], ...])`).
+                let join = Join::Array(elems, exp, span);
+                if es.iter().any(|e| holds_fns(e)) && self.unmarked_ok(&join) {
+                    return Some(MainJoins::Unmarked);
+                }
                 self.mark_void_siblings(&es);
             }
             return None;
@@ -180,6 +197,14 @@ impl FnCx<'_, '_> {
             return Joined::New;
         }
         let Some(gives) = self.join_gives(&vs) else {
+            // Functions joined inside the arrays and objects it joins (`[[f], [g]]`): as before
+            // marks where the whole join checks that way.
+            if !matches!(join, Join::Values)
+                && vs.iter().any(|e| holds_fns(e))
+                && self.unmarked_ok(&join)
+            {
+                return Joined::Unmarked;
+            }
             self.mark_inner(&vs);
             return Joined::New;
         };

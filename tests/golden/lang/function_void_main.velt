@@ -461,6 +461,37 @@ function indexJoins(ok: boolean) {
   console.log(qlog.join(","));
 }
 
+// Functions joined inside nested arrays, objects and `Map` entries, none giving a `push`
+// length: typed as before wherever the whole join checks that way. Results kept too.
+const qna = [[(s: string) => (qok ? noteQ(s) : undefined)], [(s: string) => void noteQ(s)]];
+qna[0][0]("A");
+qna[1][0]("B");
+const qno = [{ f: (s: string) => (qok ? noteQ(s) : undefined) }, { f: (s: string) => noteQ(s) ?? 0 }];
+qno[0].f("C");
+qno[1].f("D");
+const qnb = [[(s: string) => void noteQ(s)], [(s: string) => { qlog.push("v" + s); }]];
+const qnr = qnb[0][0]("E");
+console.log(typeof qnr, qlog.join(","));
+function nestedJoins(ok: boolean) {
+  qlog.length = 0;
+  const a = [[(s: string) => (ok ? noteQ(s) : undefined)], [(s: string) => void noteQ(s)]];
+  a[0][0]("a");
+  a[1][0]("b");
+  const o = [{ f: (s: string) => (ok ? noteQ(s) : undefined) }, { f: (s: string) => noteQ(s) ?? 0 }];
+  o[0].f("c");
+  o[1].f("d");
+  const b = [[(s: string) => void noteQ(s)], [(s: string) => { qlog.push("v" + s); }]];
+  const r = b[0][0]("e");
+  const m = new Map([["f", (s: string) => (!ok ? null : noteQ(s))], ["g", (s: string) => noteQ(s) ?? 0]]);
+  for (const [k, f] of m) {
+    f(k);
+  }
+  // A `?:` whose first branch is `null`, beside a function giving a value.
+  const v = [growQ, (s: string) => (!ok ? null : noteQ(s))];
+  v[1]("h");
+  console.log(typeof r, qlog.join(","));
+}
+
 async function main() {
   const ok = process.argv.length < 99;
   held(ok);
@@ -469,6 +500,7 @@ async function main() {
   inPlace(ok);
   await nullJoins(ok);
   indexJoins(ok);
+  nestedJoins(ok);
   const k = new K();
   const r3 = await sel3(!ok, !ok)("c");
   const r3r = await sel3r(!ok, !ok)("c");
