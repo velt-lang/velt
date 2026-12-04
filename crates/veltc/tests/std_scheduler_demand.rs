@@ -390,7 +390,7 @@ fn wasm_vir_with(src: &str, target: &str, env: &[(&str, &str)]) -> String {
 /// Both WebAssembly targets run their tasks on the executor in Velt (#3905): with std loaded up
 /// front, the executor's modules are loaded there too (velt_loader `load_up_front`), so a timer
 /// program builds and lowers as on demand instead of stopping on an ICE (`schedTimerNew` with no
-/// executor loaded), and builds with all of std checked.
+/// executor loaded), and on WASI builds with all of std checked.
 #[test]
 fn a_webassembly_timer_program_builds_the_same_with_std_up_front() {
     let src = "function main() {\n  setTimeout(() => console.log(\"t\"), 1);\n}\n";
@@ -406,7 +406,11 @@ fn a_webassembly_timer_program_builds_the_same_with_std_up_front() {
             on_demand == with("VELT_EAGER_STD"),
             "{target}: std up front gives another VIR"
         );
-        // Laziness off checks all of std, so its VIR has more (as natively): it builds.
-        with("VELT_CHECK_ALL_STD");
+        // Laziness off checks all of std, so its VIR has more (as natively): it builds. Not on
+        // a JS host, whose weak core calls the C library it lacks (`#weak-os` has no JS-host
+        // variant: the weak-reference goldens fail there too), which checking all of std reaches.
+        if target == "wasm32-wasip1" {
+            with("VELT_CHECK_ALL_STD");
+        }
     }
 }
