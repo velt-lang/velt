@@ -24,6 +24,9 @@ mod work_dir;
 /// The command-line arguments on both WebAssembly targets.
 #[path = "wasm_goldens/args.rs"]
 mod args;
+/// A lock taken again by its holder stops the program on WebAssembly.
+#[path = "wasm_goldens/deadlock.rs"]
+mod deadlock;
 /// The environment and working directory under a JS host, `process.memoryUsage()` on both.
 #[path = "wasm_goldens/env.rs"]
 mod env;
@@ -37,28 +40,33 @@ use std::sync::Mutex;
 use wasi_std::{WASI_DIRS, WASI_STD, WASI_STD_NOT_ON_WINDOWS_HOSTS};
 use wasm_tools::{build_runtime, copy_dir, for_node, missing_tools, root};
 
-/// Goldens that cannot run on WebAssembly: the runtime has no sockets (nor `velt/http`), and a
-/// shared promise settling resumes its waiters at the executor's next step instead of queueing
-/// them as microtasks, so `.then` callbacks and `queueMicrotask` jobs around a `resolve` called
-/// later do not keep Node's order (https://veltlang.com/docs/reference/async/).
+/// Goldens that cannot run on WebAssembly: the runtime has no sockets (nor `velt/http`), and the
+/// WebAssembly stacks are smaller.
 const UNSUPPORTED: &[&str] = &[
-    // wasm's race is still the runtime's, which orders its losers' steps differently from Node
-    // (#3077).
-    "promise_race_array_mixed",
-    // Known to fail on every target (#3079; this runner doesn't read golden_known_failing.txt);
-    // on wasm the race is still the runtime's (#3077).
-    "promise_race_running_call",
     "tcp_echo",
     "http_server",
     "console_std_handles",
+    // Nests 2,000 generators, which a native debug build holds in its 8 MiB stack (#2048); the
+    // WebAssembly stacks overflow.
+    "deep_generator_frames",
+];
+/// Goldens a JS host can't run yet: its programs still run on the runtime's executor, whose
+/// steps differ from Node's (https://veltlang.com/docs/reference/async/). wasm32-wasip1 runs the
+/// executor in Velt (#3905), which keeps Node's order, so WASI runs them all.
+const JS_HOST_ORDER: &[&str] = &[
+    // The runtime's race orders its losers' steps differently from Node (#3077).
+    "promise_race_array_mixed",
+    "promise_race_running_call",
+    "promise_race_inline_children_order",
+    // A shared promise settling resumes its waiters at the executor's next step instead of
+    // queueing them as microtasks, and a converted promise's rejection is reported as its own (no
+    // views, #1682).
     "await_order_resolve",
     "promise_shared_inflight",
     "promise_shared_orphan",
     "promise_shared_orphan_task",
     "promise_shared_sync_main",
     "promise_shared_sync_main_module",
-    // A shared promise settling resumes its waiters at the executor's next step (the order of
-    // the log), and a converted promise's rejection is reported as its own (no views, #1682).
     "promise_identity_bounded",
     "promise_identity_converted_rejects",
     "promise_identity_defer",
@@ -68,34 +76,28 @@ const UNSUPPORTED: &[&str] = &[
     "promise_widen_compare",
     // The combinators of the executor in Velt settle in the microtask Node runs for their
     // deciding input, and a promise `resolve` settled resumes its one waiter in the microtask
-    // `resolve` queued; wasm's executor is still the runtime's, which keeps the steps it had.
+    // `resolve` queued; the runtime's keep the steps they had.
     "promise_all_settled_resolver_ticks",
     "promise_combinator_ticks_pending",
     "promise_combinator_ticks_settled",
     "promise_combinator_ticks_stored",
     "promise_shared_resolve_ticks",
-    // wasm's race is still the runtime's (#3077).
-    "promise_race_inline_children_order",
     // A combinator handles the later rejections of shared and converted inputs in the executor
-    // in Velt (#4158); wasm's executor is still the runtime's, which reports them.
+    // in Velt (#4158); a JS host's executor is still the runtime's, which reports them.
     "promise_all_shared_later_rejection",
     "promise_all_shared_spawned_rejection",
     "promise_all_converted_later_rejection",
-    "await_all_frame", // wasm's executor takes one step less than Node here, main too (#3905)
-    // The executor in Velt gives up a promise nobody can settle and nobody holds; wasm's is
-    // still the runtime's, which keeps it parked (#3247).
+    "await_all_frame", // the runtime's executor takes one step less than Node here (#3905)
+    // The executor in Velt gives up a promise nobody can settle and nobody holds; the runtime's
+    // keeps it parked (#3247), and a spawned task parked on one (#3126).
     "promise_abandoned_freed",
-    // The same for a spawned task parked on such a promise (#3126).
     "task_parked_freed",
-    // wasm's executor is still the runtime's, whose `yieldNow()` wakes at once instead of taking
-    // its turn after the microtasks queued before it, as the executor in Velt does (#3307).
+    // The runtime's `yieldNow()` wakes at once instead of taking its turn after the microtasks
+    // queued before it, as the executor in Velt does (#3307).
     "yield_now_order",
     "yield_now_immediates",
     "yield_now_due_sleep",
     "yield_now_turn_passed",
-    // Nests 2,000 generators, which a native debug build holds in its 8 MiB stack (#2048); the
-    // WebAssembly stacks overflow.
-    "deep_generator_frames",
 ];
 /// Goldens that need a file system (not available to browser modules).
 const NEEDS_FS: &[&str] = &["fs"];
@@ -352,7 +354,9 @@ fn goldens_in_the_browser_glue() {
     }
     let root = root();
     build_runtime(&root, "wasm32-unknown-unknown");
-    let skip: Vec<&str> = UNSUPPORTED.iter().chain(NEEDS_FS).copied().collect();
+    let skip: Vec<&str> = (UNSUPPORTED.iter().chain(JS_HOST_ORDER).chain(NEEDS_FS))
+        .copied()
+        .collect();
     let files = programs(&root, &["m1", "m2", "m3"], &skip, None);
     let work = work_dir::work_dir(&root, "golden-work-web");
     let failures = run_all(&files, "wasm32-unknown-unknown", &[None], &work, 4);
