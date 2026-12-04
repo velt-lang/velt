@@ -1,4 +1,5 @@
-//! Branches as statements: `if`, and a `?:`, `&&`, `||` or `??` whose value is dropped (`c && f();`),
+//! Branches and the comma operator as statements: `if`, and a `?:`, `&&`, `||` or `??` whose value
+//! is dropped (`c && f();`),
 //! which is an `if` whose branches are expression statements: they need no common type, and what
 //! they give (`c ? xs.push(1) : log()`) is dropped as a statement's value is.
 
@@ -6,7 +7,7 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use super::narrow::Fact;
-use super::FnCx;
+use super::{FnCx, Want};
 use crate::hir::{self, ExprKind as H, StmtKind as S};
 
 /// A branch of an `if`.
@@ -61,6 +62,52 @@ impl FnCx<'_, '_> {
             false => self.cx.ty.unit,
         };
         self.mk(H::Block(block), ty, e.span)
+    }
+
+    /// `a, b, …` whose value is dropped: each operand is.
+    pub(super) fn dropped_comma(
+        &mut self,
+        items: &[ast::Expr],
+        void: bool,
+        span: Span,
+    ) -> hir::Expr {
+        let mut stmts = vec![];
+        for e in items {
+            let h = self.dropped(e, void);
+            Self::push(&mut stmts, S::Expr(h), e.span);
+        }
+        let block = hir::Block {
+            stmts,
+            value: None,
+            span,
+        };
+        self.mk(H::Block(block), self.cx.ty.unit, span)
+    }
+
+    /// `a, b, …`: the operands but the last are dropped, in order; the value is the last one's.
+    pub(super) fn comma(
+        &mut self,
+        items: &[ast::Expr],
+        exp: Option<hir::TyId>,
+        want: Want,
+        span: Span,
+    ) -> hir::Expr {
+        let Some((last, before)) = items.split_last() else {
+            unreachable!("ICE: a comma operator has operands");
+        };
+        let mut stmts = vec![];
+        for e in before {
+            let h = self.dropped(e, false);
+            Self::push(&mut stmts, S::Expr(h), e.span);
+        }
+        let value = self.expr(last, exp, want);
+        let ty = value.ty;
+        let block = hir::Block {
+            stmts,
+            value: Some(Box::new(value)),
+            span,
+        };
+        self.mk(H::Block(block), ty, span)
     }
 
     /// Branch `b`, checked where `narrow` holds, and the facts that hold at its end; no block

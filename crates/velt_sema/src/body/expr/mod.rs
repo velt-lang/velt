@@ -367,7 +367,8 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.literal_typed(e, exp) {
             return h;
         }
-        // A `push` that is a `?:` branch, a `??`, `||` or `&&` operand, or awaited gives nothing.
+        // A `push` that is a `?:` branch, a `??`, `||`, `&&` or comma operand, or awaited gives
+        // nothing.
         let mut pushes = vec![];
         void_join::void_push_operands(e, &mut pushes);
         self.void_pushes.extend(pushes);
@@ -419,6 +420,7 @@ impl FnCx<'_, '_> {
             }
             A::Update { op, prefix, target } => self.update(*op, *prefix, target, true, span),
             A::Cond { cond, then, els } => self.ternary(cond, then, els, exp, span),
+            A::Comma(items) => self.comma(items, exp, want, span),
             // A member call that may pass its object to a function taking `this` (this_fn_call.rs).
             A::Call {
                 callee,

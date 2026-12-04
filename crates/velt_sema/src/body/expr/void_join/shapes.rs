@@ -240,7 +240,7 @@ pub(crate) fn inferred_result_pushes(e: &ast::Expr, out: &mut Vec<Span>) {
 }
 
 /// The operands of `e` where a `push` call gives nothing (`push_calls`): the branches of a `?:`,
-/// both sides of `??`, `||` and `&&`, and what is awaited.
+/// both sides of `??`, `||` and `&&`, what is awaited, and the operands of a comma.
 pub(crate) fn void_push_operands(e: &ast::Expr, out: &mut Vec<Span>) {
     use ast::{BinaryOp as B, ExprKind as E};
     match &e.kind {
@@ -257,6 +257,7 @@ pub(crate) fn void_push_operands(e: &ast::Expr, out: &mut Vec<Span>) {
             push_calls(rhs, out);
         }
         E::Await(x) => push_calls(x, out),
+        E::Comma(items) => items.iter().for_each(|x| push_calls(x, out)),
         _ => {}
     }
 }

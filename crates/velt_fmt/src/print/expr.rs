@@ -140,6 +140,7 @@ impl<'a> Printer<'a> {
                 cat![inner, " instanceof ", self.ty(ty)]
             }
             ExprKind::Paren(inner) => self.paren(inner),
+            ExprKind::Comma(items) => self.comma(items),
             ExprKind::NonNull(inner) => cat![self.expr(inner), "!"],
             ExprKind::Unsafe(inner) => group(cat!["unsafe { ", self.expr(inner), " }"]),
             ExprKind::Jsx(element) => self.jsx_element(element),
@@ -178,9 +179,25 @@ impl<'a> Printer<'a> {
         ])
     }
 
+    /// `a, b, c`, one operand per line when they do not fit.
+    fn comma(&mut self, items: &[Expr]) -> Doc {
+        let mut doc = super::nil();
+        for (i, item) in items.iter().enumerate() {
+            let item = self.expr(item);
+            doc = match i {
+                0 => item,
+                _ => cat![doc, ",", line(), item],
+            };
+        }
+        group(doc)
+    }
+
     fn paren(&mut self, inner: &Expr) -> Doc {
         match inner.kind {
-            ExprKind::Binary { .. } | ExprKind::Cond { .. } | ExprKind::Assign { .. } => {
+            ExprKind::Binary { .. }
+            | ExprKind::Cond { .. }
+            | ExprKind::Assign { .. }
+            | ExprKind::Comma(_) => {
                 let inner = self.expr_no_indent(inner);
                 group(cat!["(", indent(cat![softline(), inner]), softline(), ")"])
             }

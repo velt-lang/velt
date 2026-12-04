@@ -688,3 +688,12 @@ fn weak_types() {
     // A type named `weak`.
     round_trips("type weak = number;\n\nlet w: weak = 1;\nlet ws: weak[] = [];\n");
 }
+
+#[test]
+fn comma_operator() {
+    round_trips(
+        "function f() {\n  a++, b++;\n  const x = (a, b);\n  g((a, b), c);\n  return a, b;\n}\n",
+    );
+    round_trips("for (let i = 0; i < 3; i++, j--) {\n  if ((a, b)) {\n    c;\n  }\n}\n");
+    round_trips("const h = (x: number) => (x++, x);\nconst s = `${(a, b)}`;\n");
+}
