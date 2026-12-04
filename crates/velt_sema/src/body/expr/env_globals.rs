@@ -279,10 +279,7 @@ impl FnCx<'_, '_> {
                     },
                     span,
                 },
-                args: vec![synth(
-                    ast::ExprKind::Lit(ast::Lit::Str(msg)),
-                    span,
-                )],
+                args: vec![synth(ast::ExprKind::Lit(ast::Lit::Str(msg)), span)],
             },
             span,
         );

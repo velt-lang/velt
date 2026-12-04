@@ -266,8 +266,7 @@ impl FnLower<'_, '_> {
         }
         // Only a program that compares sets or keyed maps (velt_sema `ANY_COLLECTIONS`), or maps
         // by name that list an entry `""` holding `undefined` (`NAMED_SIZE`), asks.
-        let asked =
-            self.cx.std_used(velt_sema::ANY_COLLECTIONS) || self.cx.std_used(NAMED_SIZE);
+        let asked = self.cx.std_used(velt_sema::ANY_COLLECTIONS) || self.cx.std_used(NAMED_SIZE);
         if let (Entries::Map { record, map, .. }, true) = (&entries, asked) {
             // A `Map` or `Record` with string keys asked for `SIZE_KEY`: its live entries' count,
             // which tells a live entry of the key `""` holding `undefined` from a deleted one (both
