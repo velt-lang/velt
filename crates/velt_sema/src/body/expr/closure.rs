@@ -551,7 +551,14 @@ impl FnCx<'_, '_> {
                     Some(r) => r,
                     None => self.finish_inferred_ret(&mut block),
                 };
-                self.check_returns("closure", ret, span, &mut block, from_context, !from_context);
+                self.check_returns(
+                    "closure",
+                    ret,
+                    span,
+                    &mut block,
+                    from_context,
+                    !from_context,
+                );
                 self.wrap_adopted(&mut block);
                 block
             }
