@@ -570,14 +570,23 @@ impl FnCx<'_, '_> {
             }
             init => (ty, init),
         };
+        let note = (ty == self.cx.ty.unit)
+            .then(|| v.init.as_ref().zip(init.as_ref()))
+            .flatten()
+            .and_then(|(e, h)| self.in_place_note(e, h));
+        // `const r = log("x")`: `undefined`, as in TypeScript (void_local.rs).
+        let (ty, init) = match init {
+            Some(h) if ty == self.cx.ty.unit && ann.is_none() && note.is_none() => {
+                let h = self.void_as_undefined(h);
+                (h.ty, Some(h))
+            }
+            init => (ty, init),
+        };
         if ty == self.cx.ty.unit {
             let mut d = Diagnostic::error(
                 format!("variable `{}` cannot have type `void`", name.name),
                 name.span,
             );
-            let note = v.init.as_ref().zip(init.as_ref());
-            let note = note
-                .and_then(|(e, h)| self.in_place_note(e, h).or_else(|| self.void_await_note(h)));
             if let Some(note) = note {
                 d = d.with_note(note);
             }

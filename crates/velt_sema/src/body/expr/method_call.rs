@@ -624,6 +624,11 @@ impl FnCx<'_, '_> {
                 "the record's value type may be `null` or `undefined` itself (TypeScript refuses this call too): use `?.{0}(...)`, or keep the value you store: `(r[k] ??= []).{0}(...)`",
                 prop.name
             ));
+        } else if self.cx.ty.opt_payload(recv.ty) == Some(self.cx.ty.never) {
+            // Always `null` / `undefined` (`r.toString()`, `r` holding a `void` result): `?.`
+            // would call nothing, and TypeScript refuses it as well.
+            let what = self.cx.ty.nothing_of(recv.ty).map_or("null", |n| n.word());
+            d = d.with_note(format!("the value is always `{what}`"));
         } else if let Some(n) = self.cx.ty.nothing_of(recv.ty) {
             d = d.with_note(format!(
                 "the value may be {}: use `?.{}(...)` or check `!= null` first",
