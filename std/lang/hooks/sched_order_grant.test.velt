@@ -1,0 +1,63 @@
+// velt/lang/hooks (tests): the wake of a timer's turn Node's timer order grants
+// (sched_order.velt `wakeGranted`, which `step` and `stepAlone` call; #4271 review R3, #4294
+// review), run by `velt test std/`. It is input (`D_INPUT`), as a reactor turn's wakes are: a
+// promise it wakes on the polling thread is a later turn's (sched_turn_fresh.velt `nodeWokenHere`),
+// and the run it brings waits for a decision of handed-over rejections. A hand-made waker records
+// how the thread wakes when its wake runs; the grant comes from the worker that polled, or from
+// another one.
+import { fnAddress } from "velt/lang/intrinsics";
+import { describe, expect, it } from "velt/test";
+import { workerCount } from "velt/task";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as hr from "velt/lang/hooks/sched_node_handed";
+import { wakeGranted } from "velt/lang/hooks/sched_order";
+import * as t from "velt/lang/hooks/sched_task";
+
+/** What the thread's wakes were (`E_DISPATCH`) when the last hand-made waker woke (99: none). */
+const SEEN = new Atomic<u64>(99);
+
+/** The hand-made waker's `wake` (entry 1 of its table): records the thread's wakes. */
+function recordWake(w: usize): void {
+  const e = t.here();
+  SEEN.store(e === 0 ? 98 : m.ld32(e + t.E_DISPATCH) as u64);
+}
+
+/** A waker whose `wake` is `recordWake`, and its table. */
+function waker(): [usize, usize] {
+  const table = m.zeroed(32);
+  m.st(table + 8, fnAddress(recordWake));
+  const w = m.zeroed(16);
+  m.st(w, table);
+  return [w, table];
+}
+
+/** Wakes a hand-made waker with `wake` and gives back what it recorded, and the thread's wakes after. */
+function wakeWith(wake: (w: usize) => void): [u64, u64] {
+  // The program hands promises over, so the turn's work tells input apart (`stdUsed`).
+  hr.used();
+  const [w, table] = waker();
+  SEEN.store(99);
+  wake(w);
+  const out: [u64, u64] = [SEEN.load(), m.ld32(t.here() + t.E_DISPATCH) as u64];
+  m.release(w, 16);
+  m.release(table, 32);
+  return out;
+}
+
+describe("a granted timer's turn", () => {
+  it("wakes as input, and leaves the thread's wakes as they were", () => {
+    expect(wakeWith(wakeGranted)).toEqual([t.D_INPUT as u64, 0]);
+  });
+
+  it("wakes as input from another worker too", async () => {
+    if (workerCount() < 2) {
+      return;
+    }
+    const seen = await spawn(async () => wakeWith(wakeGranted), { worker: 1 });
+    expect(seen).toEqual([t.D_INPUT as u64, 0]);
+  });
+
+  it("differs from a wake of the thread's own, which a turn causes", () => {
+    expect(wakeWith(m.wakeOwned)).toEqual([0, 0]);
+  });
+});

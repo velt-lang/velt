@@ -75,6 +75,8 @@
 //! (`VELT_RT_DEBUG_ALLOC=1`, `crates/velt_rt/src/debug_alloc.rs`): a use after free, double free
 //! or buffer overflow aborts with `velt debug-alloc: ...`. Set `VELT_RT_DEBUG_ALLOC=0` to turn it
 //! off, or `=1` to check the release-mode runs too.
+//! Builds fill and link std's prebuilt hook objects, as an installed toolchain's do
+//! (`VELT_PREBUILT_HOOKS=fill`; set `VELT_PREBUILT_HOOKS=0` to compile the modules in).
 //! Release-mode builds allocate through std's heap hooks (`VELT_HEAP_HOOKS=1`) although the
 //! runtime they link is this profile's (a debug one under `cargo test`), unless the variable is
 //! set already; with `VELT_RT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1` set, they don't, and neither
@@ -84,6 +86,11 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod golden_checks;
+use golden_checks::{
+    heap_block_limit, heap_string_limit, leak_allowance, leaked_blocks, too_many_blocks,
+    too_many_strings,
+};
 mod known_failing;
 mod no_window;
 mod process_tree;
@@ -407,6 +414,7 @@ fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
                     let mut cmd = crate::no_window::command(velt);
                     cmd.arg("run").args(mode).arg(f);
                     heap_hooks(&mut cmd, mode, leak_check.is_some());
+                    hook_objects(&mut cmd);
                     cmd
                 }
                 true => {
@@ -416,6 +424,7 @@ fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
                     let mut build = crate::no_window::command(velt);
                     build.arg("build").args(mode);
                     heap_hooks(&mut build, mode, leak_check.is_some());
+                    hook_objects(&mut build);
                     // As `velt run` builds to run here: a debug build for this CPU. (`velt run`
                     // leaves out the variable descriptions for debuggers, which `velt build`
                     // has no flag for; they must not change what a program does.)
@@ -579,128 +588,15 @@ fn a_heap_budget_runs_on_a_fixed_worker_count() {
     assert_eq!(run_env(Some(&one), true), one);
 }
 
-/// The blocks a golden may leave unfreed when it asks for a leak check: 0 for `// check: no
-/// leaks`, N for `// check: unfreed blocks at most N` (on one of its first lines).
-fn leak_allowance(file: &Path) -> Option<u64> {
-    let src = std::fs::read_to_string(file).ok()?;
-    src.lines().take(10).find_map(|l| match l.trim() {
-        "// check: no leaks" => Some(0),
-        l => l
-            .strip_prefix("// check: unfreed blocks at most ")
-            .map(|n| {
-                n.trim()
-                    .parse()
-                    .expect("a number after `unfreed blocks at most`")
-            }),
-    })
-}
-
-/// The N of a `// check: heap strings at most N` line among the golden's first lines.
-fn heap_string_limit(file: &Path) -> Option<u64> {
-    let src = std::fs::read_to_string(file).ok()?;
-    let limit = src
-        .lines()
-        .take(10)
-        .find_map(|l| l.trim().strip_prefix("// check: heap strings at most "))?;
-    Some(
-        limit
-            .trim()
-            .parse()
-            .expect("a number after `heap strings at most`"),
-    )
-}
-
-/// The N of a `// check: heap blocks at most N` line among the golden's first lines.
-fn heap_block_limit(file: &Path) -> Option<u64> {
-    let src = std::fs::read_to_string(file).ok()?;
-    let limit = src
-        .lines()
-        .take(10)
-        .find_map(|l| l.trim().strip_prefix("// check: heap blocks at most "))?;
-    Some(
-        limit
-            .trim()
-            .parse()
-            .expect("a number after `heap blocks at most`"),
-    )
-}
-
-/// More heap blocks allocated than `limit` in a `rc stats: ... blocks=A/F` report, or no
-/// report.
-fn too_many_blocks(stderr: &str, limit: u64) -> Option<String> {
-    let allocs = stderr
-        .lines()
-        .rev()
-        .find(|l| l.starts_with("rc stats:"))
-        .and_then(|l| l.split_whitespace().find_map(|w| w.strip_prefix("blocks=")))
-        .and_then(|b| b.split_once('/'))
-        .and_then(|(a, _)| a.parse::<u64>().ok());
-    match allocs {
-        Some(n) if n <= limit => None,
-        Some(n) => Some(format!(
-            "{n} heap blocks allocated, at most {limit} expected"
-        )),
-        None => Some("heap block check: no `rc stats` report on stderr".into()),
+/// The goldens' builds link std's prebuilt hook modules' objects, as an installed toolchain's
+/// builds do (`lib/hooks`): the first build that misses one compiles it in and stores its object
+/// in the build cache (`VELT_PREBUILT_HOOKS=fill`, where clang is there), and the builds after it
+/// link the object (#4182: 7% of a shard's build time). `VELT_PREBUILT_HOOKS` set for the run
+/// (`0`: compile them in every time) is kept.
+fn hook_objects(cmd: &mut Command) {
+    if std::env::var_os("VELT_PREBUILT_HOOKS").is_none() {
+        cmd.env("VELT_PREBUILT_HOOKS", "fill");
     }
-}
-
-/// More heap string buffers allocated than `limit` in a `rc stats: ... alloc=N` report, or no
-/// report.
-fn too_many_strings(stderr: &str, limit: u64) -> Option<String> {
-    let allocs = stderr
-        .lines()
-        .rev()
-        .find(|l| l.starts_with("rc stats:"))
-        .and_then(|l| l.split_whitespace().find_map(|w| w.strip_prefix("alloc=")))
-        .and_then(|n| n.parse::<u64>().ok());
-    match allocs {
-        Some(n) if n <= limit => None,
-        Some(n) => Some(format!(
-            "{n} heap strings allocated, at most {limit} expected"
-        )),
-        None => Some("heap string check: no `rc stats` report on stderr".into()),
-    }
-}
-
-/// Whether `line` is one an exit writes before the `rc stats` report when the counts it reports
-/// are no leak verdict: a program's own `process.exit` (std/prelude/process.velt `processExit`)
-/// and an uncaught error's exit with tasks still live (std/lang/hooks/sched_exit.velt `KEPT`).
-fn exit_note(line: &str) -> bool {
-    line.starts_with("rc stats: ") && line.ends_with(": no leak verdict")
-}
-
-/// The leak in a `rc stats: ... alloc=A free=F blocks=A/F` report: more than `allowed` blocks
-/// allocated but not freed, a heap string buffer allocated but not freed (strings have no
-/// allowance: nothing keeps one on purpose), or no report.
-fn leaked_blocks(stderr: &str, allowed: u64) -> Option<String> {
-    // The program ended itself with `process.exit`, or an uncaught error ended it with tasks
-    // live: the frames and tasks live then keep what they hold, as Node runs no cleanup there,
-    // and the report says so in place of a verdict (`exit_note`).
-    // It is the line just before the report: the same text printed anywhere else is the
-    // program's own output.
-    let mut last = stderr
-        .lines()
-        .rev()
-        .skip_while(|l| !l.starts_with("rc stats: retain="));
-    let Some(report) = last.next() else {
-        return Some("leak check: no `rc stats` report on stderr".into());
-    };
-    if last.next().is_some_and(exit_note) {
-        return None;
-    }
-    let field = |name: &str| report.split_whitespace().find_map(|w| w.strip_prefix(name));
-    let unfreed = |a: &str, f: &str| a.parse::<u64>().ok()?.checked_sub(f.parse().ok()?);
-    let blocks = match field("blocks=").and_then(|b| b.split_once('/')) {
-        Some((a, f)) if unfreed(a, f).is_some_and(|n| n <= allowed) => None,
-        Some((a, f)) => Some(format!("leak: {a} blocks allocated, {f} freed")),
-        None => Some("leak check: no block counts in the `rc stats` report".into()),
-    };
-    let strings = match (field("alloc="), field("free=")) {
-        (Some(a), Some(f)) if unfreed(a, f) == Some(0) => None,
-        (Some(a), Some(f)) => Some(format!("leak: {a} heap strings allocated, {f} freed")),
-        _ => Some("leak check: no string counts in the `rc stats` report".into()),
-    };
-    blocks.or(strings)
 }
 
 /// A release build (`mode`) calls std's heap hooks with the debug runtime too (the header),

@@ -378,7 +378,7 @@ function step(e: usize, k: usize, how: u32, all: bool, now: u64): u64 {
   l.unlock(b, kind);
   const d = upto !== 0 ? mv.sleeps(wb, upto) : 0;
   if (w !== 0) {
-    m.wakeOwned(w);
+    wakeGranted(w);
   }
   if (sooner) {
     ow.nudge(kind, e, all || ow.parksNext(e, k));
@@ -411,9 +411,17 @@ function stepAlone(wb: usize, b: usize, k: usize, how: u32, all: bool, now: u64)
   }
   const d = upto !== 0 ? mv.sleeps(wb, upto) : 0;
   if (w !== 0) {
-    m.wakeOwned(w);
+    wakeGranted(w);
   }
   return d;
+}
+
+/**
+ * The waker `w` (owned) of a timer's turn the order granted (`step`, `stepAlone`): woken as input,
+ * a later turn than the poll that granted it (sched_turn_fresh.velt), on any thread.
+ */
+export function wakeGranted(w: usize): void {
+  t.wakeAsInput(w, true);
 }
 
 /** The poll of task `k` that took the last turn ended (its microtasks too): the loop moves on. */

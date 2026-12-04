@@ -1,0 +1,130 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// An inline `Promise.all` with an `await` in an element after the first: the calls before it start
+// at their elements and run on while the function awaits, as in Node (#4224). Node prints the same
+// (the file with `main()` called, `yieldNow` as `setImmediate`).
+async function f(n: number): Promise<number> {
+  console.log("f start " + n);
+  await Promise.resolve(0);
+  console.log("f mid " + n);
+  await Promise.resolve(0);
+  console.log("f end " + n);
+  return n;
+}
+
+async function g(n: number): Promise<number> {
+  console.log("g " + n);
+  return n;
+}
+
+async function slow(n: number, turns: number): Promise<number> {
+  console.log("slow start " + n);
+  for (let i = 0; i < turns; i++) {
+    await yieldNow();
+  }
+  console.log("slow end " + n);
+  return n;
+}
+
+async function inner(tag: string): Promise<number> {
+  const r = await Promise.all([f(1), f(await g(5)), f(3)]);
+  console.log(tag + " " + r.join(","));
+  return r.length;
+}
+
+async function nested(): Promise<number> {
+  const r = await Promise.all([
+    f(1),
+    Promise.resolve((await Promise.all([f(2), g(await g(3))])).length),
+    f(await g(4)),
+  ]);
+  console.log("nested " + r.join(","));
+  return r.length;
+}
+
+async function cond(b: boolean): Promise<void> {
+  const r = await Promise.all([f(10), b ? f(await g(11)) : f(12), g(13)]);
+  console.log("cond " + r.join(","));
+}
+
+async function tick(name: string, n: number): Promise<number> {
+  for (let i = 0; i < n; i++) {
+    await Promise.resolve(0);
+    console.log(name + i);
+  }
+  return n;
+}
+
+async function pass(n: number): Promise<number> {
+  return n;
+}
+
+async function* gen(): AsyncGenerator<number> {
+  const r = await Promise.all([tick("x", 2), tick("y", await pass(2))]);
+  yield r[0] + r[1];
+  const s = await Promise.all([tick("z", 1), pass(await pass(2)), tick("w", 1)]);
+  yield s.length;
+}
+
+async function one(p: Promise<number>): Promise<number> {
+  return (await p) + 100;
+}
+
+async function ticks(): Promise<void> {
+  const a = await Promise.all([
+    tick("a", 3),
+    tick("b", await pass(2)),
+    tick("c", await tick("d", 2)),
+    tick("e", 1),
+  ]);
+  console.log(a.join(","));
+  for await (const v of gen()) {
+    console.log("v" + v);
+  }
+  const t = new Promise<number>((resolve) => {
+    queueMicrotask(() => resolve(7));
+  });
+  const b = await Promise.all([tick("h", 1), t, tick("i", await t), Promise.resolve(3)]);
+  console.log(b.join(","));
+  let k = 0;
+  const bump = async (): Promise<number> => {
+    await Promise.resolve(0);
+    k += 1;
+    return k;
+  };
+  const c = await Promise.all([bump(), pass(k), bump(), pass((await pass(0)) + k), pass(k)]);
+  console.log(c.join(","));
+  const st = await Promise.allSettled([tick("m", 1), tick("n", await pass(1))]);
+  console.log(st.length);
+  const rc = await Promise.race([tick("o", 2), tick("p", await pass(1))]);
+  console.log(rc);
+}
+
+async function shared(): Promise<void> {
+  const t = slow(1, 2);
+  console.log((await Promise.all([t, pass(await t)])).join(","));
+  const u = slow(2, 2);
+  console.log((await Promise.all([pass(2), u, one(u), pass(await u), u])).join(","));
+  const f = async (): Promise<number> => await u;
+  console.log((await Promise.all([f(), pass(await slow(3, 1)), f(), one(u)])).join(","));
+}
+
+async function main() {
+  const r = await Promise.all([f(1), f(await g(5)), f(3)]);
+  console.log("all " + r.join(","));
+  console.log(await inner("inner"));
+  console.log(await nested());
+  await cond(true);
+  await cond(false);
+  const s = await Promise.all([slow(1, 2), slow(await slow(2, 5), 2), slow(3, 1)]);
+  console.log(s.join(","));
+  const p = inner("stored");
+  console.log("after stored");
+  console.log(await p);
+  const t = await Promise.all([f(await g(1)), f(await g(2)), f(await g(3))]);
+  console.log(t.join(","));
+  const u = await Promise.all([g(1), g(await g(2))]);
+  console.log(u.join(","));
+  await ticks();
+  await shared();
+}

@@ -490,6 +490,7 @@ mod str_hook;
 mod target_features;
 mod tbaa;
 mod to_int32;
+mod trunc_i64;
 mod units;
 mod variadic;
 mod wasm;

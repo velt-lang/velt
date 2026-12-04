@@ -132,7 +132,7 @@ export function wake(t: usize): void {
       }
       s = was;
     } else if (s === tk.RUNNING) {
-      const was = m.cas32(t + tk.T_STATE, tk.RUNNING, tk.NOTIFIED);
+      const was = m.cas32(t + tk.T_STATE, tk.RUNNING, tk.NOTIFIED | tf.notifiedCause());
       if (was === tk.RUNNING) {
         // After the change (sched_turn_work.velt).
         tw.wokeOn(t);

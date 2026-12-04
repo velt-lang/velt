@@ -1,0 +1,56 @@
+// `Promise.reject(e)` is a `Promise<never>`, as in TS (#4362): a generic `Promise<T>` parameter
+// infers `T = never` from it, passed directly or through a variable, and an array literal of
+// promises takes its value type from the other elements (`Promise.all`, `Promise.allSettled`).
+async function settle<T>(q: Promise<T>): Promise<string> {
+  return q.then((v) => "ok " + v).catch((e) => "bad " + (e as Error).message);
+}
+function id<T>(q: Promise<T>): Promise<T> {
+  return q;
+}
+function wrap<T>(q: Promise<T>): Promise<T[]> {
+  return q.then((v) => [v]);
+}
+async function orElse<T>(q: Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await q;
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+    return fallback;
+  }
+}
+function first<T>(xs: T[]): T | undefined {
+  return xs[0];
+}
+async function main() {
+  console.log(await settle(Promise.reject(new Error("x"))));
+  const p = Promise.reject(new Error("y"));
+  console.log(await settle(p));
+  try {
+    await wrap(Promise.reject(new Error("z")));
+  } catch (e) {
+    console.log("wrap", (e as Error).message);
+  }
+  console.log(await orElse(Promise.reject(new Error("t")), 7));
+  console.log(await orElse(Promise.resolve(3), 7));
+  const ids = await Promise.allSettled([id(Promise.reject(new Error("w"))), id(Promise.resolve(1))]);
+  console.log(ids.map((r) => r.status));
+  const none: never[] = [];
+  console.log(first(none));
+  try {
+    await Promise.all([Promise.reject(new Error("all")), Promise.resolve(1)]);
+  } catch (e) {
+    console.log("all", (e as Error).message);
+  }
+  const s = await Promise.allSettled([
+    Promise.reject(new Error("first")),
+    Promise.resolve("b"),
+    Promise.reject(new Error("third")),
+  ]);
+  for (const r of s) {
+    if (r.status === "fulfilled") {
+      console.log("value", r.value);
+    } else {
+      console.log("reason", (r.reason as Error).message);
+    }
+  }
+}

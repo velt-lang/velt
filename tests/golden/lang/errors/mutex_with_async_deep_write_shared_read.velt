@@ -1,0 +1,52 @@
+// A `with` callback that gives the locked value to an `async` function changing it through a
+// part (what `Map.get` returns, an alias, a known closure given such a part) is refused like a
+// direct change (#4177): the promise would change a copy, or run after the lock is released.
+// The same in a program that reads a `shared` (`cfg`), as without one
+// (mutex_with_async_deep_write.velt).
+class Item {
+  nums: number[] = [];
+}
+
+class St {
+  m: Map<string, Item> = new Map<string, Item>();
+  constructor() {
+    this.m.set("a", new Item());
+  }
+}
+
+async function add(s: St): Promise<void> {
+  s.m.get("a")!.nums.push(1);
+}
+
+async function viaAlias(s: St): Promise<void> {
+  const it = s.m.get("a")!;
+  it.nums.push(2);
+}
+
+async function viaClosure(s: St): Promise<void> {
+  const g = (x: Item) => {
+    x.nums.push(6);
+  };
+  g(s.m.get("a")!);
+}
+
+async function reads(s: St): Promise<number> {
+  return s.m.get("a")!.nums.length;
+}
+
+async function main() {
+  const mx = shared(new Mutex<St>(new St()));
+  await mx.with((s) => add(s));
+  await mx.with((s) => viaAlias(s));
+  await mx.with((s) => viaClosure(s));
+  console.log(await mx.with((s) => reads(s)), cfg());
+}
+
+class Cfg {
+  n: number = 1;
+}
+
+function cfg(): number {
+  const c = shared(new Cfg());
+  return c.n;
+}

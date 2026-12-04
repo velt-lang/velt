@@ -42,7 +42,7 @@ use record_conversions::holds_string_record;
 
 pub(crate) use hook_stubs::{declared as declared_hook, stub as hook_stub};
 
-pub use live::ANY_BIGINT;
+pub use live::{ANY_BIGINT, ANY_COLLECTIONS};
 
 pub(crate) use live::{
     assume, demanded as hooks_demanded, finish as finish_live, live_defs, prepare_walk,

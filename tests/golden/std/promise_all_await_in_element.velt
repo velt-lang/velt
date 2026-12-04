@@ -1,0 +1,32 @@
+// check: no leaks
+// An inline `Promise.all` whose first element awaits: the calls start once it has its value, in
+// order, as in Node, in the root and in another function (#4135). Node prints the same (the file
+// with `main()` called).
+async function f(n: number): Promise<number> {
+  console.log("f start " + n);
+  await Promise.resolve(0);
+  console.log("f end " + n);
+  return n;
+}
+
+async function g(): Promise<number> {
+  return 5;
+}
+
+async function h(name: string): Promise<string> {
+  console.log("start " + name);
+  await Promise.resolve(0);
+  console.log("end " + name);
+  return name;
+}
+
+async function inner(): Promise<number> {
+  const r = await Promise.all([h(await h("c")), h("a"), h("b")]);
+  return r.length;
+}
+
+async function main() {
+  const r = await Promise.all([f(await g()), f(2), f(3)]);
+  console.log("all " + r.join(","));
+  console.log("inner " + (await inner()));
+}

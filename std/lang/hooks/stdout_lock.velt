@@ -56,6 +56,14 @@ export function closedHere(): bool {
   return CLOSED.load("relaxed") && !CLOSER.get();
 }
 
+/**
+ * Whether another thread holds the shared buffer's lock: at the process's end on Windows that
+ * thread is gone and never lets it go (stdout_buffer.velt `writeAtProcessEnd`).
+ */
+export function heldElsewhere(): bool {
+  return LOCK.load("acquire") !== 0 && !HOLDS_SHARED.get();
+}
+
 /** Makes the lock word `to` if it is `from`; what it was. */
 function cas(from: u32, to: u32): u32 {
   // SAFETY: the lock's word, changed only atomically.
