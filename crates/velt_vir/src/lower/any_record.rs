@@ -199,32 +199,35 @@ impl FnLower<'_, '_> {
         }
         self.record_fill = filling;
         self.proxy_routes = routes;
-        self.record_fill_order(&data, rec, &names, &present);
+        // The record's keys must come in the order `ty`'s objects list theirs: the type's
+        // (merged from the program's literals, key_order.rs), or the declaration's when each
+        // object carries its own (the word below).
+        let listed = match self.cx.per_object(d) {
+            true => None,
+            false => self.cx.key_order(d),
+        };
+        let listed = listed
+            .filter(|o| o.len() == names.len() && o.iter().all(|&i| (i as usize) < names.len()))
+            .unwrap_or_else(|| (0..names.len() as u32).collect());
+        let (keys, has): (Vec<String>, Vec<Operand>) = listed
+            .iter()
+            .map(|&i| (names[i as usize].clone(), present[i as usize].clone()))
+            .unzip();
+        self.record_fill_order(&data, rec, &keys, &has);
         ops.extend(flags);
         // The record's keys are the fields' in order (`record_fill_order`): the declaration
         // order, when `ty`'s objects carry their own (key_order_word.rs).
         ops.extend(self.order_operand(ty, None));
         self.drop_glue(p.clone(), from);
-        let agg = match self.cx.boxed(ty) {
-            true => self.cx.payload_ty(ty),
-            false => self.cx.ty(ty),
-        };
-        let Ty::Agg(agg) = agg else {
-            super::ice("an object type that is no aggregate");
-        };
-        let t = self.temp(Ty::Agg(agg));
-        self.assign(Place::local(t), Rvalue::Aggregate(agg, ops));
-        let v = match self.cx.boxed(ty) {
-            true => self.box_value(Operand::Copy(Place::local(t)), ty),
-            false => Operand::Copy(Place::local(t)),
-        };
+        let v = self.filled_object(ty, ops);
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(no);
     }
 
-    /// The record `data` holds (of type `rec`) has a key the object type with fields `names`
-    /// lacks, or its keys in another order: Velt's object has its type's fields in their order,
+    /// The record `data` holds (of type `rec`) has a key the object type with fields `names` (in
+    /// the order its objects list them) lacks, or its keys in another order: Velt's object has
+    /// its type's fields in their order,
     /// where JavaScript's object would have the record's (docs/internals/design/deferred-types.md
     /// "Values of deferred types in a generic body"), so it is a `TypeError`. The record's keys
     /// (`[RECORD_KEY_NAMES]`, in JavaScript's order) must be the names of the fields it holds

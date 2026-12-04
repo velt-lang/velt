@@ -83,7 +83,8 @@ impl FnLower<'_, '_> {
             return unit();
         }
         // An object of a type whose objects each carry their own key order, built without one
-        // (a spread, a fill from `any`): its keys in declaration order (key_order_word.rs).
+        // (a spread): its keys in declaration order (key_order_word.rs). The fills from an
+        // `any` build theirs with [`Self::filled_object`].
         let mut ops = ops;
         if self.cx.order_slot(ty).is_some() && ops.len() + 1 == self.cx.part_types(ty).len() {
             let w = self.order_operand(ty, None).unwrap_or_else(unit);
@@ -98,6 +99,30 @@ impl FnLower<'_, '_> {
         }
         self.own_temp(t, ty);
         Operand::Copy(Place::local(t))
+    }
+
+    /// The value (boxed when `ty`'s objects are) of an object of `ty` filled from an `any`
+    /// (any_object_fill.rs, any_record.rs), from its stored operands in its aggregate's order:
+    /// the stored fields', the presence flags and, when `ty`'s objects each carry their own key
+    /// order, the order word; not registered as a temporary.
+    pub(super) fn filled_object(&mut self, ty: TyId, ops: Vec<Operand>) -> Operand {
+        let Ty::Agg(a) = (match self.cx.boxed(ty) {
+            true => self.cx.payload_ty(ty),
+            false => self.cx.ty(ty),
+        }) else {
+            ice("an object type that is no aggregate")
+        };
+        if let Some(slot) = self.cx.order_slot(ty) {
+            if ops.len() != slot as usize + 1 {
+                ice("an object of a type with per-object key order filled without its word")
+            }
+        }
+        let t = self.temp(Ty::Agg(a));
+        self.assign(Place::local(t), Rvalue::Aggregate(a, ops));
+        match self.cx.boxed(ty) {
+            true => self.box_value(Operand::Copy(Place::local(t)), ty),
+            false => Operand::Copy(Place::local(t)),
+        }
     }
 
     /// The field operands of a struct/tuple literal that have storage (`void` fields have none).

@@ -144,19 +144,7 @@ impl FnLower<'_, '_> {
         let names: Vec<String> = fields.iter().map(|(n, _)| n.clone()).collect();
         ops.extend(self.fill_order_word((&data, &desc), ty, &names));
         self.drop_glue(p.clone(), from);
-        let agg = match self.cx.boxed(ty) {
-            true => self.cx.payload_ty(ty),
-            false => self.cx.ty(ty),
-        };
-        let Ty::Agg(agg) = agg else {
-            super::ice("an object type that is no aggregate");
-        };
-        let t = self.temp(Ty::Agg(agg));
-        self.assign(Place::local(t), Rvalue::Aggregate(agg, ops));
-        let v = match self.cx.boxed(ty) {
-            true => self.box_value(Operand::Copy(Place::local(t)), ty),
-            false => Operand::Copy(Place::local(t)),
-        };
+        let v = self.filled_object(ty, ops);
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(no);
