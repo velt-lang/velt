@@ -36,8 +36,11 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Option<hir::Expr> {
         let n = self.generator_value_params(d)?;
+        // A parameter of another type with a default takes `undefined` too, as a plain
+        // function's value does (`any_defaults::value_entry`): the arrow passes it on to the
+        // call, which applies the default (#4449).
+        let params = crate::any_defaults::value_param_types(self.cx, d);
         let f = self.cx.fn_info(d);
-        let params: Vec<TyId> = f.params.iter().map(|p| p.ty).collect();
         let (is_async, fn_module) = (f.is_async, f.module);
         let name = crate::body::defaults::fn_sig_ast(f.source?).name.clone();
         let ret = crate::body::returns::ret_of(self.cx, d, span);
