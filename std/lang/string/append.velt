@@ -12,8 +12,8 @@
 
 import {
   addressCopy,
-  addressLoad,
   addressStore,
+  inline,
   noInline,
   rawAlloc,
   rawFree,
@@ -41,6 +41,7 @@ import {
 } from "velt/lang/string/buffer_alloc";
 import { joined } from "velt/lang/string/concat";
 import {
+  appendInline,
   joinedPair,
   joinedText,
   joinsBuffer,
@@ -74,31 +75,57 @@ export function append(s: Mut<string>, t: string): void {
   const units =
     inl ? ((tw2 & INLINE_WIDE) == 0 ? n : ((tw2 >> 48) & 0xff) as usize) : (tw1 >> 32) as usize;
   const w2 = strWord2(s);
-  // A plain heap string (`w2`, its capacity, from 1 to below the slice bit). An inline piece that
-  // may hold lone surrogates has them counted from its text, the long way.
-  if (w2 != 0 && w2 < SLICE && (!inl || (tw2 & INLINE_LONE) == 0)) {
+  // A plain heap string (`w2`, its capacity, from 1 to below the slice bit).
+  if (w2 != 0 && w2 < SLICE) {
     const w1 = strWord1(s);
     const len = (w1 & 0xffffffff) as usize;
     const data = strWord0(s) as usize;
-    // An ASCII buffer has no header: its first other text moves it (`appendSlow`).
-    if (
-      len + n <= (w2 as usize) && (units == n || (w1 >> 32) != (w1 & 0xffffffff)) && isOnly(data)
-    ) {
-      if (units != n && !inl) {
-        appendWide(s, t, n, units);
+    if (len + n <= (w2 as usize) && isOnly(data)) {
+      // An ASCII piece goes into a buffer of either kind.
+      if (units == n) {
+        writeUnique(s, data, len, w1, w2, inl ? strDataAddress(t) : strWord0(t) as usize, n, n);
         return;
       }
-      const at = inl ? strDataAddress(t) : strWord0(t) as usize;
-      // SAFETY: the same buffer and capacity, `n` bytes and `units` units longer; then the piece
-      // copied after the text, as `appendUnique` does.
-      unsafe {
-        strStoreWords(s, data as u64, w1 + (((units as u64) << 32) | (n as u64)), w2);
-        copyBytes(data + len, at, n);
+      // Other text into a buffer with a header (an ASCII one moves first, `appendSlow`): a static
+      // or heap piece through `appendWide`, an inline one here unless it may hold lone
+      // surrogates (counted from its text, the long way).
+      if ((w1 >> 32) != (w1 & 0xffffffff)) {
+        if (!inl) {
+          appendWide(s, t, n, units);
+          return;
+        }
+        if ((tw2 & INLINE_LONE) == 0) {
+          writeUnique(s, data, len, w1, w2, strDataAddress(t), n, units);
+          return;
+        }
       }
-      return;
     }
   }
   appendAny(s, t, inl, n, units);
+}
+
+/**
+ * Writes the `n` bytes at `at` (`units` code units, no lone surrogates to count) after the `len`
+ * bytes of text of the unique heap buffer `data` of `s`, whose words are `data`, `w1` and `w2`,
+ * which has room and is of the piece's kind: the words first, then the copy, as `appendUnique`.
+ */
+@inline("always")
+function writeUnique(
+  s: Mut<string>,
+  data: usize,
+  len: usize,
+  w1: u64,
+  w2: u64,
+  at: usize,
+  n: usize,
+  units: usize,
+): void {
+  // SAFETY: the same buffer and capacity, `n` bytes and `units` units longer; the piece, if it
+  // lies in this buffer, is within its text, apart from the destination.
+  unsafe {
+    strStoreWords(s, data as u64, w1 + (((units as u64) << 32) | (n as u64)), w2);
+    copyBytes(data + len, at, n);
+  }
 }
 
 /**
@@ -120,12 +147,7 @@ function appendWide(s: Mut<string>, t: string, n: usize, units: usize): void {
     // A plain store of an unknown count, as `appendUnique`.
     setLoneField(data, lone == LONE_UNKNOWN ? lone : addLone(loneField(data), lone));
   }
-  // SAFETY: the same buffer and capacity, `n` bytes and `units` units longer; then the piece
-  // copied after the text, as `appendUnique` does.
-  unsafe {
-    strStoreWords(s, strWord0(s), strWord1(s) + (((units as u64) << 32) | (n as u64)), strWord2(s));
-    copyBytes(data + len, at, n);
-  }
+  writeUnique(s, data, len, strWord1(s), strWord2(s), at, n, units);
 }
 
 /** `append` for every other case: `t` is `n` bytes, `units` code units, inline when `inl`. */
@@ -181,41 +203,6 @@ function appendText(s: Mut<string>, at: usize, n: usize, units: usize, lone: u64
     }
   }
   appendSlow(s, at, n, units, lone);
-}
-
-/**
- * Copies the `n` bytes at `at` after the `len` bytes of text of the inline string `s`, which has
- * room, and gives it its new tag: `units` code units (an ASCII string's are its bytes) and
- * `flags` (`INLINE_WIDE`, `INLINE_LONE`; 0 for ASCII).
- */
-function appendInline(
-  s: Mut<string>,
-  len: usize,
-  at: usize,
-  n: usize,
-  units: usize,
-  flags: u64,
-): void {
-  const here = strDataAddress(s);
-  // SAFETY: `s` is inline, so `here` is its own 24 bytes, with room for `n` more after its `len`;
-  // a piece that is `s` itself is its first `len` bytes, apart from where it is written.
-  unsafe {
-    copyBytes(here + len, at, n);
-  }
-  // SAFETY: word 0 of `s`'s own 24 bytes, the text now in place.
-  const w0 = unsafe { addressLoad<u64>(here) };
-  // SAFETY: word 1 of them.
-  const w1 = unsafe { addressLoad<u64>(here + 8) };
-  // SAFETY: word 2 of them.
-  const w2 = unsafe { addressLoad<u64>(here + 16) };
-  const len2 = (len + n) as u64;
-  // Byte 22 is text in a 23-byte ASCII string, else 0 or the unit count rewritten here.
-  const keep = flags == 0 ? 0x00ffffffffffffff : 0x0000ffffffffffff;
-  const units2 = flags == 0 ? 0 : (units as u64) << 48;
-  // SAFETY: an inline value (no buffer to hand over): the text and its new tag.
-  unsafe {
-    strStoreWords(s, w0, w1, (w2 & keep) | units2 | (len2 << 56) | INLINE | flags);
-  }
 }
 
 /**
