@@ -1,0 +1,99 @@
+// `JSON.stringify` of a subclass of `DataView` or `ArrayBuffer` writes the subclass's own fields
+// (#4340): the view's and the buffer's state are no own properties, so Node writes a `DataView`
+// and an `ArrayBuffer` as `{}`, and a subclass's instance as its own fields, typed or behind
+// `any`, with an indent, a replacer or a key list, or what its own `toJSON(key)` returns. A
+// subclass of a `Map`, a `Set` or a `WeakMap` held as `any` writes its own fields too. The Node
+// twin is json_stringify_view_subclass.mjs.
+
+class Tagged extends DataView {
+  tag = "t";
+  n: number = 2;
+  constructor(b: ArrayBuffer) {
+    super(b);
+  }
+}
+
+class Deeper extends Tagged {
+  more: string[] = ["x"];
+  private secret = 7;
+  #hidden = 9;
+  get g(): number {
+    return this.#hidden;
+  }
+  constructor(b: ArrayBuffer) {
+    super(b);
+  }
+}
+
+class Own extends DataView {
+  tag = "o";
+  constructor(b: ArrayBuffer) {
+    super(b);
+  }
+  toJSON(key: string): string {
+    return "own:" + key;
+  }
+}
+
+class Labeled extends ArrayBuffer {
+  label = "b";
+  inner: DataView;
+  constructor(n: number) {
+    super(n);
+    this.inner = new DataView(this);
+  }
+}
+
+class Gen<T> extends Map<string, T> {
+  first: T;
+  constructor(x: T) {
+    super();
+    this.first = x;
+  }
+}
+
+class Bag extends Set<number> {
+  s = 1;
+}
+
+class Weak extends WeakMap<object, number> {
+  w = "w";
+}
+
+function main(): void {
+  const t = new Tagged(new ArrayBuffer(4));
+  t.setUint8(0, 7);
+  const ta: any = t;
+  console.log(JSON.stringify(ta), JSON.stringify(t), t.getUint8(0));
+  console.log(JSON.stringify({ v: ta, t: t }), JSON.stringify([ta]));
+  const d = new Deeper(new ArrayBuffer(8));
+  const a: any = d;
+  console.log(JSON.stringify(a));
+  console.log(JSON.stringify(d));
+  console.log(JSON.stringify(a, null, 2));
+  console.log(JSON.stringify(a, ["tag", "more"]));
+  console.log(JSON.stringify(a, (k: string, v: any) => (k == "n" ? undefined : v)));
+  console.log(JSON.stringify(d, (k: string, v: any) => (k == "n" ? 5 : v)));
+  const u: unknown = d;
+  console.log(JSON.stringify(u), Object.keys(a).join(","));
+  const o: any = new Own(new ArrayBuffer(1));
+  console.log(JSON.stringify(o), JSON.stringify({ k: o }), JSON.stringify([new Own(new ArrayBuffer(1))]));
+  const b = new Labeled(4);
+  const ba: any = b;
+  console.log(JSON.stringify(b), JSON.stringify(ba), JSON.stringify({ x: [ba] }), Object.keys(ba).join(","));
+  const plain: any = new DataView(new ArrayBuffer(2));
+  const buffer: any = new ArrayBuffer(2);
+  console.log(JSON.stringify(plain), JSON.stringify(buffer), JSON.stringify([plain, buffer], null, 1));
+  console.log(JSON.stringify({ v: new DataView(new ArrayBuffer(1)), a: new ArrayBuffer(1) }));
+  const g = new Gen<number>(3);
+  g.set("z", 1);
+  const ga: any = g;
+  console.log(JSON.stringify(g), JSON.stringify(ga));
+  const s: any = new Bag();
+  console.log(JSON.stringify(s), JSON.stringify(new Bag()));
+  const w: any = new Weak();
+  const wm: any = new WeakMap<object, number>();
+  console.log(JSON.stringify(w), JSON.stringify(wm), JSON.stringify(new WeakSet<object>()));
+}
+
+main();

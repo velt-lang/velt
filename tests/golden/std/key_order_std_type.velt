@@ -1,0 +1,17 @@
+// A type std declares (velt/package's `Package`) built by the program from a literal that writes
+// its keys out of declaration order: `Object.keys`, `for...in` and `console.log` list them in the
+// order written, as Node does (#1593). The type's order is merged from every literal of it, std's
+// own among them.
+// Node twin: key_order_std_type.mjs.
+import type { Package } from "velt/package";
+
+function main() {
+  const pkg: Package = { version: "0.1.0", name: "kit", description: "tools" };
+  console.log(Object.keys(pkg).join(","));
+  const ks: string[] = [];
+  for (const k in pkg) {
+    ks.push(k);
+  }
+  console.log(ks.join(","));
+  console.log(pkg);
+}

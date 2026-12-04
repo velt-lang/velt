@@ -1,0 +1,76 @@
+// A rejecting promise in an object literal's field, where the field's type is `Promise<T>`
+// of an interface, an object type or an array of them: the rejection takes the type of the
+// other fields or elements, and `never` when nothing else says it. Each place rejects in
+// turn, written as `Promise.reject(e)` or as a call of an async function that throws, from
+// one function once and from another for each place (#4362).
+interface Pair<A, B> {
+  a: Promise<A>;
+  b: Promise<B>;
+}
+
+interface One<A> {
+  p: Promise<A>;
+}
+
+async function say<T>(p: Promise<T>): Promise<string> {
+  try {
+    return "ok " + String(await p);
+  } catch (e) {
+    return "rej " + (e as Error).message;
+  }
+}
+
+async function bad(m: string): Promise<number> {
+  throw new Error(m);
+}
+
+async function o<A, B>(x: Pair<A, B>): Promise<string> {
+  return [await say(x.a), await say(x.b)].join(" | ");
+}
+
+async function o6<A>(x: One<A>): Promise<string> {
+  return await say(x.p);
+}
+
+async function o7<A>(x: { p: Promise<A> }): Promise<string> {
+  return await say(x.p);
+}
+
+async function os<A>(xs: { p: Promise<A> }[]): Promise<string> {
+  const out: string[] = [];
+  for (const x of xs) out.push(await say(x.p));
+  return out.join(" | ");
+}
+
+// Called once, with only `Promise.reject(e)`: its site takes `Error` from the array's
+// elements' fields.
+async function osOnce<A>(xs: { p: Promise<A> }[]): Promise<string> {
+  const out: string[] = [];
+  for (const x of xs) out.push(await say(x.p));
+  return out.join(" | ");
+}
+
+async function once() {
+  console.log("once pair", await o({ a: Promise.resolve(1), b: Promise.reject(new Error("o1")) }));
+  console.log("once one", await o6({ p: Promise.reject(new Error("o6")) }));
+  console.log("once object type", await o7({ p: Promise.reject(new Error("o7")) }));
+  console.log("once array", await osOnce([{ p: Promise.reject(new Error("o8")) }, { p: Promise.resolve(2) }]));
+}
+
+async function every() {
+  console.log("pair a", await o({ a: Promise.reject(new Error("pa")), b: Promise.resolve("s") }));
+  console.log("pair b", await o({ a: Promise.resolve(1), b: bad("pb") }));
+  console.log("pair both", await o({ a: Promise.reject(new Error("x")), b: Promise.reject(new Error("y")) }));
+  console.log("one call", await o6({ p: bad("oc") }));
+  console.log("object type call", await o7({ p: bad("tc") }));
+  console.log("array 0", await os([{ p: bad("s0") }, { p: Promise.resolve(2) }]));
+  console.log("array 1", await os([{ p: Promise.resolve(1) }, { p: Promise.reject(new Error("s1")) }]));
+  console.log("array 2", await os([{ p: Promise.resolve(1) }, { p: Promise.resolve(2) }, { p: Promise.reject(new Error("s2")) }]));
+}
+
+async function main() {
+  await once();
+  await every();
+}
+
+main();

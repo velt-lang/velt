@@ -1,0 +1,16 @@
+// A class member keyed `[globalThis.Symbol.iterator]` in a file that binds `globalThis` (a
+// local here) is a key computed from that binding, which a class member can't have yet: it is
+// refused, not taken as the well-known symbol (#4384).
+
+function make(): string {
+  const globalThis = { Symbol: { iterator: "name" } };
+  class C {
+    [globalThis.Symbol.iterator](): string {
+      return "method";
+    }
+  }
+  const c = new C();
+  return c["name"]();
+}
+
+console.log(make());

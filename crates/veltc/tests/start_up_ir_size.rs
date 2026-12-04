@@ -9,8 +9,24 @@ mod no_window;
 mod test_dir;
 
 /// Lines of release IR for hello world, per target: 2,209 to 2,457 when the budget was set (133
-/// before the start-up check).
-const HELLO_BUDGET: usize = 2_600;
+/// before the start-up check, 2,267 to 2,489 on main before the writer); 9,619 to 10,668 with
+/// std's writer of stdout and stderr (#2196), which every program compiles where it linked the
+/// runtime's, Windows' the most with its console's UTF-16 writes. On x86-64 Linux (9,845) that
+/// is std/lang/hooks/stdout_buffer.velt (2,708: appending, publishing, the end of a thread's
+/// buffer and the exit's flush that waits for the lock a bounded time), out_native (1,075),
+/// the check that a written string has no lone surrogate (std/lang/string/well_formed, 899),
+/// stdout (771), out_posix (450: the write, and the flush of a thread std didn't start as it
+/// ends), stdout_block (240) and the flush at the end of the process (180). A hello world built
+/// with it runs fewer instructions than with the runtime's writer. 10,830 on Windows with the
+/// exit that closes stdout to the other threads, and with the check's `getenv` declared with
+/// pointers as std's other declarations of it (std/lang/cpu/check.velt). 11,025 there with the
+/// writer's lock a word of its own, which threads sleep on (std/lang/hooks/stdout_lock.velt
+/// `lockSlow`, 173, and `unlockSlow`, 48), where the runtime's mutex took it before. 11,513 there
+/// (from 11,045; 10,442 to 10,681 on x86-64 Linux) with the process's end on Windows writing
+/// stdout without waiting for a lock a thread it ended held (std/lang/hooks/stdout_shared.velt
+/// `writeAtProcessEnd`, 145, and `writeEnd`, 183), the shared buffer's growth noting it moves
+/// (`publish`, +187) and the Windows writes noting how far a call got (`osWrite`, +69).
+const HELLO_BUDGET: usize = 11_600;
 
 #[test]
 fn hello_world_with_the_start_up_check_stays_within_its_budget() {

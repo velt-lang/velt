@@ -1,0 +1,1 @@
+global_this_bound_class_key.velt:8:6: error: `[globalThis.Symbol.iterator]` is not a member name the compiler knows
