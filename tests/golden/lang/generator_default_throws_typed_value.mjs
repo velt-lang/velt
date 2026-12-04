@@ -57,6 +57,13 @@ async function main() {
       console.log("array caught " + e.message);
     }
   }
+  // An arrow whose call throws before it returns a generator: the call's error too.
+  const arrow = (n) => gd(n, n + thrower());
+  try {
+    console.log([...arrow(1)]);
+  } catch (e) {
+    console.log("arrow caught " + e.message);
+  }
   // An async generator's default throws at the call too.
   const a = agd;
   try {

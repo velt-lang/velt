@@ -66,6 +66,13 @@ async function main(): Promise<void> {
       console.log("array caught " + (e as Error).message);
     }
   }
+  // An arrow whose call throws before it returns a generator: the call's error too.
+  const arrow: (n: number) => Generator<number> = (n: number) => gd(n, n + thrower());
+  try {
+    console.log([...arrow(1)]);
+  } catch (e) {
+    console.log("arrow caught " + (e as Error).message);
+  }
   // An async generator's default throws at the call too.
   const a: (n: number, step?: number) => AsyncGenerator<number> = agd;
   try {

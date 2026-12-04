@@ -207,7 +207,7 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
         // is checked again with this one's errors (`fn_types`), which drops this report.
         let sites = cx.closure_sites_for(d, used_as);
         let site = sites.first().copied();
-        let matched = own_final(cx, d).is_some_and(|own| seed_sites(cx, used_as, own, &sites));
+        let matched = own_final(cx, d).is_some_and(|own| seed_sites(cx, d, used_as, own, &sites));
         // A std trap's type in the app's stage of a check by units keeps the error type std's
         // unit resolved it to; this round's seeds for its site already hold what the closure
         // throws, which is the round a whole-program check drops this report in.
@@ -295,19 +295,21 @@ pub(super) fn seed_stored(cx: &mut Ctx, fns: &[DefId]) -> bool {
         if let (Some(own), Some(_)) = (own, cx.error_outside(decl.ty, own)) {
             let used_as = closure_type(cx, d, decl.ty);
             let sites = cx.closure_sites_for(d, used_as);
-            seed_sites(cx, used_as, own, &sites);
+            seed_sites(cx, d, used_as, own, &sites);
         }
     }
     cx.fn_sites.added > before
 }
 
-/// Add `own`, what a closure of type `used_as` throws, to `sites`, those it throws into
+/// Add `own`, what closure `d` of type `used_as` throws, to `sites`, those it throws into
 /// (`Ctx::closure_sites_for`), or with none known to the sites `used_as` matches
-/// (`Ctx::seed_fn_sites`). True when a site takes them.
-fn seed_sites(cx: &mut Ctx, used_as: TyId, own: TyId, sites: &[Span]) -> bool {
-    // What the call of a function returning a generator throws goes to the call's site of a
-    // function type written without `throws` (#4470).
-    if let Some(call) = cx.call_var_site(used_as) {
+/// (`Ctx::seed_fn_sites`). True when a site takes them. A closure's errors are its call's: for a
+/// function type returning a generator, written without `throws`, they go to the call's site
+/// (`fn_types::call_site`, #4470), not to the generator's.
+fn seed_sites(cx: &mut Ctx, d: DefId, used_as: TyId, own: TyId, sites: &[Span]) -> bool {
+    let f = cx.fn_info(d);
+    let calls = !f.is_generator && !f.is_async && returns_generator(cx, used_as);
+    if let Some(call) = cx.call_var_site(used_as).filter(|_| calls) {
         return cx.seed_fn_sites(used_as, own, Some(call), None);
     }
     if sites.is_empty() {
@@ -315,9 +317,24 @@ fn seed_sites(cx: &mut Ctx, used_as: TyId, own: TyId, sites: &[Span]) -> bool {
     }
     let mut seeded = false;
     for &s in sites {
+        let s = match calls {
+            true => super::fn_types::call_site(s),
+            false => s,
+        };
         seeded |= cx.seed_fn_sites(used_as, own, Some(s), None);
     }
     seeded
+}
+
+/// Is `t` a function type returning a generator (whose errors are the generator's)?
+fn returns_generator(cx: &Ctx, t: TyId) -> bool {
+    match cx.ty.kind(t) {
+        crate::hir::TyKind::FnPtr { ret, .. } => {
+            cx.rejection_error(*ret).is_some()
+                && !matches!(cx.ty.kind(*ret), crate::hir::TyKind::Promise(..))
+        }
+        _ => false,
+    }
 }
 
 /// The function type closure `d` has (with the errors it may throw).
