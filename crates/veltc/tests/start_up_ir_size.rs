@@ -25,8 +25,13 @@ mod test_dir;
 /// (from 11,045; 10,442 to 10,681 on x86-64 Linux) with the process's end on Windows writing
 /// stdout without waiting for a lock a thread it ended held (std/lang/hooks/stdout_shared.velt
 /// `writeAtProcessEnd`, 145, and `writeEnd`, 183), the shared buffer's growth noting it moves
-/// (`publish`, +187) and the Windows writes noting how far a call got (`osWrite`, +69).
-const HELLO_BUDGET: usize = 11_600;
+/// (`publish`, +187) and the Windows writes noting how far a call got (`osWrite`, +69). 11,914
+/// there (10,848 to 11,078 elsewhere) since std drops a heap string (#2196): the drops of the
+/// writer and the start-up check call std/lang/hooks/str_core's `strDrop` (159 lines, with
+/// `dropSlice`, 86, out of line) and velt/lang/string/buffer_count's `free` (182) where
+/// `velt.str_drop` (11) called the runtime. A real build links them prebuilt
+/// (velt/lang/hooks/str_core), but `--emit llvm` compiles them in.
+const HELLO_BUDGET: usize = 12_000;
 
 #[test]
 fn hello_world_with_the_start_up_check_stays_within_its_budget() {
