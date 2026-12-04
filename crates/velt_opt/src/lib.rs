@@ -412,8 +412,6 @@ pub fn optimize_served(
 
 /// [`optimize_timed`], leaving the bodies of `served` to the inliner alone.
 fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTimings, served: Served) {
-    // `inline::hints::settle` ran (only after inlining).
-    let mut settled = false;
     match level {
         OptLevel::None => {
             let helpers = debug_inlined(&program.funcs);
@@ -468,12 +466,9 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                     speed_round(program, &mut budget, &mut specs, served, t);
                 }
             }
-            // The call-site hints that inlining carried stand for one join each (`inline::hints`),
-            // while the inliner's record of where they came from still names these functions.
-            t.time("inline_hints", || {
-                inline::hints::settle(program, &budget.hint_origins)
-            });
-            settled = true;
+            // Carried call-site hints stand for one join each (`inline::hints`), settled while the
+            // inliner's record of where they came from still names these functions.
+            t.time("inline_hints", || budget.settle_hints(program));
             // What inlining left without callers, before the passes below go over every function.
             t.time("dead_funcs", || dead_funcs::run(program));
             // The loops around appends, once inlining has put them there, copied (module doc).
@@ -658,9 +653,8 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
     }
     let speed = matches!(level, OptLevel::Speed);
     t.time("heap_calls", || heap_calls::run(program, speed));
-    // The call-site hints that stand for what one call site was (`inline::hints`), once the
-    // inliner is done with the calls.
-    t.time("inline_hints", || inline::hints::check(program, settled));
+    // Call-site hints stand for one call site (`inline::hints`); `settle` ran at `Speed` only.
+    t.time("inline_hints", || inline::hints::check(program, speed));
     t.time("dead_funcs", || dead_funcs::run(program));
 }
 

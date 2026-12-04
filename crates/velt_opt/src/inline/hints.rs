@@ -45,7 +45,33 @@ pub(crate) fn settle(program: &mut Program, origins: &FxHashMap<(FuncId, FuncId)
         }
     }
     for f in &mut program.funcs {
-        f.inline_calls.retain(|g| joins.get(g).is_some_and(|j| j.len() == 1));
+        f.inline_calls
+            .retain(|g| joins.get(g).is_some_and(|j| j.len() == 1));
+    }
+}
+
+impl super::Budget {
+    /// [`settle`] the program's hints with the origins this budget recorded.
+    pub(crate) fn settle_hints(&self, program: &mut Program) {
+        settle(program, &self.hint_origins);
+    }
+
+    /// `from`'s hint for callee `g` comes into `caller` with `from`'s body (`had`: `caller`
+    /// hinted `g` already): what `caller`'s hint stands for grows by what `from`'s did.
+    pub(super) fn carry_hint(&mut self, caller: FuncId, from: FuncId, g: FuncId, had: bool) {
+        let brought = (self.hint_origins.get(&(from, g)).cloned()).unwrap_or_else(|| vec![from]);
+        let mine = (self.hint_origins.entry((caller, g))).or_insert_with(|| {
+            if had {
+                vec![caller]
+            } else {
+                vec![]
+            }
+        });
+        for o in brought {
+            if !mine.contains(&o) {
+                mine.push(o);
+            }
+        }
     }
 }
 
@@ -261,7 +287,10 @@ mod tests {
         let main = pb.add(caller("main", child, true));
         let mut p = pb.finish();
         let one = FxHashMap::from_iter([((main, child), vec![a])]);
-        assert_eq!(hints_settled(&mut p.clone(), &one)[main.0 as usize], [child]);
+        assert_eq!(
+            hints_settled(&mut p.clone(), &one)[main.0 as usize],
+            [child]
+        );
         let two = FxHashMap::from_iter([((main, child), vec![a, b])]);
         assert!(hints_settled(&mut p, &two)[main.0 as usize].is_empty());
     }

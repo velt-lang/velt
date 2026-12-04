@@ -225,19 +225,6 @@ impl Budget {
         }
     }
 
-    /// `from`'s hint for callee `g` comes into `caller` with `from`'s body (`had`: `caller`
-    /// hinted `g` already): what `caller`'s hint stands for grows by what `from`'s did.
-    fn carry_hint(&mut self, caller: FuncId, from: FuncId, g: FuncId, had: bool) {
-        let brought = (self.hint_origins.get(&(from, g)).cloned()).unwrap_or_else(|| vec![from]);
-        let mine = (self.hint_origins.entry((caller, g)))
-            .or_insert_with(|| if had { vec![caller] } else { vec![] });
-        for o in brought {
-            if !mine.contains(&o) {
-                mine.push(o);
-            }
-        }
-    }
-
     /// What the caller being visited may still be charged: what no caller still to come has set
     /// aside.
     fn room(&self) -> u64 {
