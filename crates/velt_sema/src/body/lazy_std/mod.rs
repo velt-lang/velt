@@ -668,6 +668,17 @@ fn check_found(cx: &mut Ctx, d: DefId) -> bool {
     true
 }
 
+/// The program's own code converts to a record ([`record_hooks_needed`]): its hooks' module is
+/// loaded now, while the walk goes on, as with std up front. A dispatch over every class that a
+/// body checked later writes (the text glue's `Object.prototype.toString.call`,
+/// `FnCx::dynamic_class_match`) lists the classes loaded by then: loaded only after the walk, the
+/// module's classes would be missing from it. [`reach`] marks and checks the hooks.
+pub(super) fn demand_record_module(cx: &mut Ctx) {
+    if !cx.lazy.record_hooks && !cx.lazy.live.finishing && record_hooks_needed(cx) {
+        cx.demand_std(velt_common::std_module!(lang_hooks_any_record));
+    }
+}
+
 /// Does the program need [`RECORD_HOOKS`]: an explicit conversion of an `any` to a type holding
 /// a record with string keys; for the conversions lowering's glue makes (a member written
 /// through `any`), a non-std module putting a value whose members, elements or values hold such

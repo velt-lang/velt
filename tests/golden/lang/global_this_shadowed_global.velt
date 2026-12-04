@@ -1,0 +1,99 @@
+// `globalThis.Symbol` is the global `Symbol` where a local named `Symbol` hides it, as in JS
+// (#1605): a wrapper named after the global calls the global, not itself. So do `Number` and
+// `String`, and `typeof`, calls and members of the globals that parameters hide, static members
+// included (`Symbol.iterator`, `Number.MAX_SAFE_INTEGER`, `Object.hasOwn`, `Promise.all`), and
+// a well-known symbol as a computed key (`a[globalThis.Symbol.iterator]()`).
+const Symbol: (d: string) => symbol = (d: string): symbol => {
+  console.log("make", d);
+  return globalThis.Symbol(d);
+};
+function num() {
+  const Number = (x: string) => 0;
+  return globalThis.Number("42") + Number("1");
+}
+function str() {
+  const String = 5;
+  return globalThis.String(String);
+}
+function hidden(Map: number, Boolean: number, JSON: number, Math: number) {
+  console.log(typeof globalThis.Map, typeof globalThis.JSON, typeof globalThis.Math, Map);
+  console.log(globalThis.Boolean(Boolean), globalThis.JSON.stringify([JSON]), globalThis.Math.max(Math, 2));
+}
+function statics(Symbol: number, Number: number) {
+  console.log(typeof globalThis.Symbol.iterator + Symbol, String(globalThis.Symbol.asyncIterator));
+  console.log(String(globalThis.Symbol.for("k")), String(globalThis.Symbol.toPrimitive));
+  console.log(globalThis.Number.MAX_SAFE_INTEGER + Number, globalThis.Number.isInteger(Number));
+  console.log(globalThis.Number.EPSILON > 0, globalThis.Number.parseFloat("1.5") + Number);
+}
+class P {
+  x: number = 1;
+}
+function objects(Object: number): number {
+  const o = { k: Object };
+  const own = globalThis.Object.hasOwn(o, "k");
+  console.log(own, globalThis.Object.isFrozen(o), globalThis.Object.is(Object, 3));
+  const f = globalThis.Object.freeze({ q: Object });
+  console.log(f.q, globalThis.Object.getPrototypeOf(new P()) === P.prototype);
+  return Object;
+}
+function iterates(Symbol: number, Promise: number, Array: number): number {
+  const a = [10, 20];
+  const r = a[globalThis.Symbol.iterator]().next();
+  const m = new Map<string, number>([["k", 5]]);
+  const e = m[globalThis.Symbol.iterator]().next();
+  console.log((r.done ? 0 : r.value) + Symbol, e.done ? "" : e.value[0]);
+  console.log(globalThis.Array.isArray(a), globalThis.Array.from(a).length + Array);
+  return Promise;
+}
+async function promises(Promise: number): Promise<void> {
+  const all = await globalThis.Promise.all([globalThis.Promise.resolve(Promise)]);
+  const one = await globalThis.Promise.reject(new Error("r")).catch(() => 7);
+  console.log(all, one);
+}
+function declaredFunction(): string {
+  const v = globalThis.String(1);
+  function String(x: number): string {
+    return "local";
+  }
+  return v + String(2);
+}
+function declaredClass(): number {
+  class Math {
+    static max(a: number, b: number): number {
+      return -1;
+    }
+  }
+  return globalThis.Math.max(1, 2) + Math.max(1, 2);
+}
+function declaredInBlock(): string {
+  if (true) {
+    function Number(x: string): number {
+      return -5;
+    }
+    return globalThis.Number("3") + "," + Number("3");
+  }
+  return "";
+}
+function prototypes(Array: number, Promise: number): boolean[] {
+  const p = globalThis.Promise.resolve(Promise);
+  return [
+    Object.getPrototypeOf([1]) === globalThis.Array.prototype,
+    Object.getPrototypeOf(p) === globalThis.Promise.prototype,
+    globalThis.Array.isArray.call(null, [Array]),
+  ];
+}
+function calls(console: number): number {
+  globalThis.console.log.call(null, "x", console);
+  return console;
+}
+async function main() {
+  console.log(String(Symbol("a")));
+  console.log(num(), str());
+  hidden(1, 0, 3, 4);
+  statics(1, 2);
+  console.log(objects(3), iterates(1, 2, 3));
+  await promises(4);
+  console.log(declaredFunction(), declaredClass(), declaredInBlock());
+  console.log(prototypes(1, 2));
+  calls(3);
+}

@@ -65,6 +65,9 @@ impl FnCx<'_, '_> {
             }
             _ => self.record_present_member(obj, &prop.name),
         };
+        if self.always_nothing(&obj, Some(&prop.name)) {
+            return None;
+        }
         if self.cx.ty.opt_payload(obj.ty).is_some() {
             let tn = self.cx.display(obj.ty);
             // `null` for a `T | null`, `undefined` for a `T | undefined`.
@@ -190,12 +193,15 @@ impl FnCx<'_, '_> {
         if let ast::ExprKind::Ident(id) = &object.kind {
             if !self.is_local_name(&id.name) {
                 if matches!(
-                    id.name.as_str(),
+                    crate::global_this::global_spelling(&id.name),
                     "console" | "process" | "Promise" | "performance" | "Date"
                 ) && self.lookup_item(&id.name, id.span).is_none()
                 {
                     let what = format!("`{}.{}`", id.name, prop.name);
-                    let msg = match (id.name.as_str(), prop.name.as_str()) {
+                    let msg = match (
+                        crate::global_this::global_spelling(&id.name),
+                        prop.name.as_str(),
+                    ) {
                         ("process", "stdout" | "stderr" | "env") => {
                             format!("{what} is not a value: use its members")
                         }
@@ -205,7 +211,8 @@ impl FnCx<'_, '_> {
                         _ => format!("{what} can only be called"),
                     };
                     let mut d = Diagnostic::error(msg, span);
-                    if id.name == "process" && !matches!(prop.name.as_str(), "exit" | "memoryUsage")
+                    if crate::global_this::global_spelling(&id.name) == "process"
+                        && !matches!(prop.name.as_str(), "exit" | "memoryUsage")
                     {
                         d = d.with_note(super::process::process_note(&prop.name));
                     }
