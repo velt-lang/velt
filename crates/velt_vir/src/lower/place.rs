@@ -30,7 +30,14 @@ impl FnLower<'_, '_> {
                 if self.cx.proxiable(ty) {
                     self.proxy_guard(base);
                 }
-                let value = self.content(base, ty);
+                // A tuple view brings only this element up to date (tuple_view.rs).
+                let value = match self.cx.tuple_view(ty) {
+                    true => {
+                        let at = super::cint(i128::from(index), Ty::U64);
+                        self.content_with(base, ty, super::array_view::ViewSync::Slots(vec![at]))
+                    }
+                    false => self.content(base, ty),
+                };
                 proj(&value, Proj::Field(self.cx.vir_field(ty, index)))
             }
             TyKind::Shared(inner) => {

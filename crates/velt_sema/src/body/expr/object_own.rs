@@ -510,8 +510,10 @@ const NEVER_DYNAMIC: [&str; 2] = [
     velt_common::std_hooks::INSPECT_LAYOUT_STATE,
 ];
 
-/// A prelude class whose objects never reach an `any`: an array view's state
-/// (std/lang/hooks; a view converts to `any` as the array it views).
+/// A prelude class whose objects never reach an `any`: an array or tuple view's state
+/// (std/lang/hooks; a view converts to `any` as the value it views).
 fn is_internal(name: &str) -> bool {
-    name == velt_common::std_hook!(array_view) || name == velt_common::std_hook!(class_marker)
+    name == velt_common::std_hook!(array_view)
+        || name == velt_common::std_hook!(tuple_view)
+        || name == velt_common::std_hook!(class_marker)
 }

@@ -211,6 +211,7 @@ mod thread_local;
 mod track_caller;
 mod transfer;
 mod transfer_map;
+mod tuple_view;
 mod truthy;
 mod type_kinds;
 #[cfg(test)]

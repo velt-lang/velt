@@ -350,6 +350,10 @@ impl FnLower<'_, '_> {
             true => self.view_any_parts(data, table, t),
             false => (data, table),
         };
+        let (data, table) = match self.cx.tuple_view(t) {
+            true => self.tuple_view_any_parts(data, table, t),
+            false => (data, table),
+        };
         let (data, table) = match self.cx.record_view(t) {
             true => self.record_view_any_parts(data, table, own, t),
             false => (data, table),

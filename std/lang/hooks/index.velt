@@ -26,3 +26,4 @@ import "./process_statics";
 import "./record";
 import "./string";
 import "./syntax";
+import "./tuple_view";

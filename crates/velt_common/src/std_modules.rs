@@ -168,6 +168,7 @@ table! {
     lang_hooks_syntax => "lang/hooks/syntax",
     lang_hooks_transfer => "lang/hooks/transfer",
     lang_hooks_tuple_elements => "lang/hooks/tuple_elements",
+    lang_hooks_tuple_view => "lang/hooks/tuple_view",
     lang_hooks_unwind => "lang/hooks/unwind",
     lang_hooks_weak => "lang/hooks/weak",
     lang_import_meta => "lang/import_meta",

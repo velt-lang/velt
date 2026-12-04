@@ -87,10 +87,16 @@ impl FnLower<'_, '_> {
             return ops;
         }
         let tys = self.cx.part_types(ty);
-        ops.into_iter()
-            .zip(tys)
-            .filter(|&(_, t)| !self.cx.is_unit(t))
-            .map(|(o, _)| o)
+        // A tuple view type's literal is a plain tuple: a zero word before the elements
+        // (tuple_view.rs).
+        let word = self.cx.tuple_view(ty).then(|| cint(0, Ty::Ptr));
+        word.into_iter()
+            .chain(
+                ops.into_iter()
+                    .zip(tys)
+                    .filter(|&(_, t)| !self.cx.is_unit(t))
+                    .map(|(o, _)| o),
+            )
             .collect()
     }
 
@@ -363,6 +369,10 @@ impl FnLower<'_, '_> {
         };
         let (data, vtable) = match self.cx.is_any_impl(impl_index) && self.cx.array_view(cty) {
             true => self.view_any_parts(data, vtable, cty),
+            false => (data, vtable),
+        };
+        let (data, vtable) = match self.cx.is_any_impl(impl_index) && self.cx.tuple_view(cty) {
+            true => self.tuple_view_any_parts(data, vtable, cty),
             false => (data, vtable),
         };
         let (data, vtable) = match self.cx.is_any_impl(impl_index) && self.cx.record_view(cty) {
