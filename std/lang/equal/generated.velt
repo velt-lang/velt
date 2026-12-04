@@ -115,6 +115,13 @@ function mixedMaps(ta: string, tb: string): bool {
 }
 
 /** The `kind|repr|name` of a runtime type text (`anyReflectInfo`): what tells two types apart. */
+/** Is a value of kind `kind` and one of runtime type `tb` a `Record` and an object (both plain objects in Node)? */
+function plainPair(kind: string, tb: string): bool {
+  return (
+    (kind == "record" && tb.startsWith("object|")) || (kind == "object" && tb.startsWith("record|"))
+  );
+}
+
 function typeFields(info: string): string {
   const kind = info.indexOf("|");
   const repr = info.indexOf("|", kind + 1);
@@ -170,10 +177,8 @@ export function equalDynamic(a: any, b: any, deep: bool): bool {
     return equalProxied(a, b, deep);
   }
   const kind = ta.slice(0, ta.indexOf("|"));
-  const kindB = tb.slice(0, tb.indexOf("|"));
   // A `Record` and an object are both plain objects in Node: by their keys, below.
-  const plain = (kind == "record" && kindB == "object") || (kind == "object" && kindB == "record");
-  if (!plain && typeFields(ta) != typeFields(tb)) {
+  if (typeFields(ta) != typeFields(tb) && !plainPair(kind, tb)) {
     // A `Map<string, V>` and a `keyed` map (of other keys) of one class: by their members. Only a
     // program with a set or a keyed map compiles it (velt_sema `ANY_COLLECTIONS`), as below.
     if (stdUsed("anyCollections") && mixedMaps(ta, tb)) {
@@ -231,7 +236,7 @@ export function equalDynamic(a: any, b: any, deep: bool): bool {
   }
   let r = true;
   if (byName) {
-    r = equalByName(a, b, kind != "object", kindB != "object", deep);
+    r = equalByName(a, b, kind != "object", !tb.startsWith("object|"), deep);
   } else {
     for (let i: i64 = 0; i < n; i++) {
       const same = anyReflectName(a, i) == anyReflectName(b, i);
