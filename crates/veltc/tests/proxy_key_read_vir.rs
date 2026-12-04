@@ -119,8 +119,9 @@ fn a_proxy_answer_for_one_key_is_dropped_in_that_keys_arm() {
     let mut drops = 0;
     for (name, lines) in &bs {
         for (i, line) in lines.iter().enumerate() {
-            let Some(arg) = line
-                .split_once("velt_hook_str_drop(")
+            // std's string drop: its prebuilt object's symbol, or compiled in (no build cache).
+            let Some(arg) = (line.split_once("velt_hook_str_drop("))
+                .or_else(|| line.split_once("P9str__coreN7strDrop("))
                 .and_then(|(_, r)| r.split_once(')'))
                 .map(|(a, _)| a)
             else {
