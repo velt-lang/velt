@@ -442,6 +442,11 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "pow_f64",
             "pow_i64",
             "panic_raise",
+            // The off-task hub (share_off.velt): a promise without the executor, or a function C
+            // calls.
+            "share_off",
+            "share_off_id",
+            "share_off_arm",
             // An error's `message` through `any` where a class declares `get message()`
             // (`Construct::ErrorMessage`).
             "error_message",

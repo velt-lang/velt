@@ -95,3 +95,30 @@ fn unnamed_statics_keep_their_names_when_others_are_added() {
     let last = twin_names.last().expect("statics");
     assert_eq!(*last, format!("{}.1", names[0]));
 }
+
+/// Another object's static atomic (a process static a prebuilt hook object imports) is declared
+/// as C declares an `extern` variable: default visibility and not `dso_local`, so the code reaches
+/// it through the GOT and the object links into a shared library too (`velt dev`'s hook library,
+/// whose word is `velt`'s); a hidden one fails that link.
+#[test]
+fn an_imported_static_atomic_is_an_external_global() {
+    let mut p = super::vtable_sample();
+    p.statics.push(StaticData {
+        bytes: vec![0; 8],
+        align: 8,
+        mutable: Some(7),
+        symbol: Some("velt_process_str_epoch".into()),
+        linkage: Linkage::Import,
+        ..Default::default()
+    });
+    velt_vir::verify(&p).unwrap();
+    let ir = emit_ir(&p, "x86_64-unknown-linux-gnu").unwrap();
+    let line = ir
+        .lines()
+        .find(|l| l.starts_with("@\"velt_process_str_epoch\""))
+        .unwrap_or_else(|| panic!("no `velt_process_str_epoch` in\n{ir}"));
+    assert_eq!(
+        line,
+        "@\"velt_process_str_epoch\" = external global [8 x i8], align 8"
+    );
+}

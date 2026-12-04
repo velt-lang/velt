@@ -24,9 +24,7 @@ import * as t from "./sched_task";
 import * as tb from "./sched_io_table";
 import * as tw from "./sched_turn_work";
 import * as wk from "./sched_wake";
-
-declare c("c") function velt_rt_latch_new$rt(): u64;
-declare c("c") function velt_rt_latch_open$rt(l: u64): void;
+import { initOutput } from "./stdout";
 
 /** The most workers `VELT_THREADS` may ask for (more is taken for a typo: the cores instead). */
 const MAX_WORKERS: usize = 4096;
@@ -189,22 +187,10 @@ function rescues(n: usize): bool {
 
 /**
  * The parts of worker block `w` (worker `i` of those after worker 0 `e`, or worker 0 itself)
- * that do not depend on its thread: the latch that publishes its output, its microtask tickets
- * (each worker's start at `i << 48`, so tickets stay distinct across workers).
+ * that do not depend on its thread: its microtask tickets (each worker's start at `i << 48`, so
+ * tickets stay distinct across workers).
  */
 function setUp(e: usize, w: usize, i: usize): void {
-  // One thread (WebAssembly) has no output to publish (sched_wake.velt `publish`): no latch, so
-  // its module links none of the runtime's executor.
-  let l: u64 = 0;
-  if (th.SUPPORTED) {
-    // SAFETY: the runtime's entries make a latch and open it; the handle is kept for good.
-    l = unsafe { velt_rt_latch_new$rt() };
-    // SAFETY: as above.
-    unsafe {
-      velt_rt_latch_open$rt(l);
-    }
-  }
-  m.st(w + t.E_LATCH, l as usize);
   m.st(w + t.E_TICKET, i << 48);
   m.st(w + t.E_MAIN, e);
   m.st(w + t.E_INDEX, i);
@@ -303,6 +289,7 @@ function workerMain(arg: Ptr<u8> | null): Ptr<u8> | null {
   m.st(w + t.E_CPU, r.threadClock() as usize);
   t.installWorker(w);
   io.installHere(m.ld(w + t.E_IO));
+  initOutput();
   // Awake: its first turn may take work no wake brought (an offer it steals, input it borrows).
   wk.awake(w);
   if ((m.ld32(w + t.E_MODE) & t.M_MONITOR) !== 0) {

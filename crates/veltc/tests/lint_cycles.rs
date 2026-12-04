@@ -11,6 +11,8 @@ use serde_json::Value;
 mod no_window;
 mod test_dir;
 
+#[path = "lint_cycles/closures.rs"]
+mod closures;
 #[path = "lint_cycles/pairing.rs"]
 mod pairing;
 

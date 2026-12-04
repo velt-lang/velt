@@ -328,13 +328,15 @@ fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> V
 /// native build imports only the `*_sync` twins and runs them on the executor's blocking pool),
 /// std/process/tty_wasm.velt (`#tty`'s default variant: native builds ask the OS from std),
 /// std/host/rt.velt (`#host-rt`'s default variant: a native program has no JS host,
-/// std/host/rt_native.velt), and std/task/rt.velt (the worker count std/net/rt.velt imports,
-/// which no target takes now) (#2196).
+/// std/host/rt_native.velt), std/task/rt.velt (the worker count std/net/rt.velt imports, which
+/// no target takes now) and std/lang/hooks/out_rt.velt (`#stdout-sys`' default variant: native
+/// builds write stdout and stderr from std, out_hooked.velt) (#2196).
 const WASM_ONLY_BINDINGS: &[&str] = &[
     "std/fs/rt.velt",
     "std/fs/rt_sync.velt",
     "std/host/rt.velt",
     "std/task/rt.velt",
+    "std/lang/hooks/out_rt.velt",
     "std/process/tty_wasm.velt",
 ];
 
@@ -355,6 +357,11 @@ const EXECUTOR_ONLY: &[&str] = &[
     "velt_rt_keep_alive_acquire",
     "velt_rt_keep_alive_release",
     "velt_rt_timer_unref_due",
+    // `new Promise`'s and the async generator queue's latches, since velt_rt's went (#2196).
+    "velt_rt_latch_new",
+    "velt_rt_latch_free",
+    "velt_rt_latch_open",
+    "velt_rt_latch_wait",
 ];
 
 /// `#net-tcp`'s default variant (std/imports.velt), which only WebAssembly builds compile: native
@@ -551,8 +558,8 @@ fn the_parsers_see_the_whole_abi() {
     );
     // A floor that shows the parser reads the sources, not the size of the ABI: velt_rt shrinks
     // as std takes its functions over (#2196, #2563): 199 when this was written, 148 on
-    // 2026-11-28. Lower it again when the runtime crosses it; it must stay above what a parser
-    // that misreads the files would find (none or a handful).
+    // 2026-11-28, 49 with the stdout writer in std. Lower it again when the runtime crosses it; it
+    // must stay above what a parser that misreads the files would find (none or a handful).
     let defs = rust_definitions(&runtime_sources("velt_rt"));
-    assert!(defs.len() > 50, "found only {} definitions", defs.len());
+    assert!(defs.len() > 30, "found only {} definitions", defs.len());
 }
