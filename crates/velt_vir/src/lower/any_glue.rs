@@ -646,23 +646,7 @@ impl FnLower<'_, '_> {
                 self.switch_to(next);
                 continue;
             }
-            // A generator's `return(v)` finishes with `v` as its value in JavaScript; Velt's
-            // takes no value (typed code can't pass one), so one passed through `any` is not
-            // supported yet rather than dropped (#4466).
-            if m.name == "return" && self.is_generator_class(d) {
-                let none = self.new_block();
-                let zero = cint(0, Ty::U64);
-                let some = self.rvalue_temp(
-                    Ty::Bool,
-                    Rvalue::Binary(BinOp::Ne, Operand::Copy(Place::local(argc)), zero),
-                );
-                let yes = self.new_block();
-                self.branch(some, yes, none);
-                self.switch_to(yes);
-                self.any_drop_args(argv, 0, argc);
-                self.ret_status(ST_UNSUPPORTED);
-                self.switch_to(none);
-            }
+            self.generator_return_value(&m.name, d, (argv, argc));
             let throwing = m.kind == DynMemberKind::Method;
             match (m.kind, self.ready_with(ty, &m, throwing)) {
                 (DynMemberKind::Method, Some(r)) => {
@@ -796,16 +780,5 @@ impl FnLower<'_, '_> {
         self.any_box_into(v, str_ty, out);
         self.ret_status(ST_CLASS_CALL);
         true
-    }
-}
-
-impl FnLower<'_, '_> {
-    /// Is `d` std's `Generator` or `AsyncGenerator` class?
-    fn is_generator_class(&self, d: DefId) -> bool {
-        let generator = [
-            velt_common::std_item!(prelude_iter, "Generator"),
-            velt_common::std_item!(prelude_async_generator, "AsyncGenerator"),
-        ];
-        generator.contains(&self.cx.adt_def(d).name.as_str())
     }
 }
