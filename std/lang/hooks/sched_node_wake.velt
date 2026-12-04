@@ -151,9 +151,10 @@ function wake(n: usize): void {
   const e = t.here();
   if (!(e !== 0 && m.ld(e + t.E_CURRENT) === task)) {
     wk.wake(task);
-  } else if (stdUsed("handedRejections")) {
-    // Its task's own poll: what woke it decides the class of the poll that runs it
-    // (sched_turn_fresh.velt `nodeWokenHere`).
+  } else {
+    // Its task's own poll: what woke it decides the queue the poll's end puts the task on, and
+    // with handed rejections the class of the poll that runs it (sched_turn_fresh.velt
+    // `nodeWokenHere`).
     tf.nodeWokenHere(task);
   }
 }

@@ -5,8 +5,9 @@
 // #4453). Task B reads a FIFO; then task A's poll starts a small read, runs on until it has
 // ended, writes the FIFO, so that B's read ends, and runs on again. A's result came in first. The
 // poll's end queued A behind the worker's own work, and B's wake, through the inbox, went to the
-// input, which runs first: `B A`. The monitor's moves are off: the long poll is a stall to it,
-// and a move may reorder wakes (#4454).
+// input, which runs first: `B A`. A read that ends before A's poll first looks at it wakes A's
+// promise on A's thread, as input too, which the poll's end must see the same way. The monitor's
+// moves are off: the long poll is a stall to it, and a move may reorder wakes (#4454).
 // timing: the first spin lets A's read end before B's; the second keeps A's poll running until
 // B's read has ended too.
 // Node twin: task_woken_by_input_in_its_poll.mjs.

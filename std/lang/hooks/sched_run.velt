@@ -133,21 +133,7 @@ function ended(e: usize, k: usize, mode: u32, yields: bool): void {
     if (was === t.RUNNING) {
       return;
     }
-    // Woken during its poll, or its root yielded (a later turn, sched_turn_work.velt).
-    tf.queuedAfter(k, was);
-    // On the input when only input woke it (`requeueAfter`).
-    const input = tf.inputWoke(was) && mode !== t.M_LAZY;
-    if (!input && again(e, mode)) {
-      m.st(e + t.E_AGAIN, k);
-    } else {
-      q.lock(e, mode);
-      if (input) {
-        q.pushIo(e, k);
-      } else {
-        q.pushRest(e, k, mode);
-      }
-      q.unlock(e, mode);
-    }
+    wokenInPoll(e, k, mode, was);
   }
 }
 
@@ -345,9 +331,7 @@ function runEnd(e: usize, k: usize, mode: u32): void {
   } else if (t.has(k, t.ROOT_DONE) && m.ld(k + t.T_LOCALS) === 0) {
     dn.finish(e, k);
   } else if (m.load(k + t.T_WOKEN) !== 0) {
-    // Promises woken during this poll run in its next one, a later turn when only input woke them
-    // (sched_turn_fresh.velt `wokenAgain`).
-    requeueAfter(e, k, mode, tf.wokenAgain(k));
+    promisesWokenInPoll(e, k, mode);
   } else if (lt.parks(k)) {
     // Parked for ever: one more poll, which drops its root (sched_task_lost.velt `cancel`).
     m.store32(k + t.T_STATE, t.SCHEDULED);
@@ -355,9 +339,7 @@ function runEnd(e: usize, k: usize, mode: u32): void {
   } else {
     const was = m.cas32(k + t.T_STATE, t.RUNNING, t.IDLE);
     if (was !== t.RUNNING) {
-      // Woken during its poll, or its root yielded (a later turn, sched_turn_work.velt).
-      tf.queuedAfter(k, was);
-      requeueAfter(e, k, mode, tf.inputWoke(was));
+      wokenInPoll(e, k, mode, was);
     }
   }
 }
@@ -387,9 +369,31 @@ function requeue(e: usize, k: usize, mode: u32): void {
 }
 
 /**
- * `requeue` of task `k` woken during its poll: on the input when only input woke it (`input`,
- * sched_turn_fresh.velt `inputWoke`), as a wake of an idle task by that input is, ahead of input
- * still in the inbox (#4453); a lazy worker 0 runs it next (`E_AGAIN`) unless something is queued.
+ * Task `k`'s poll on worker `e` (`mode`: its `E_MODE` at the poll's start) ended in state `was`,
+ * not `RUNNING`: woken during the poll, or its root yielded (a later turn, sched_turn_work.velt).
+ * It is queued again, on the input when only input woke it (sched_turn_fresh.velt `inputWoke`).
+ */
+@noInline
+export function wokenInPoll(e: usize, k: usize, mode: u32, was: u32): void {
+  tf.queuedAfter(k, was);
+  requeueAfter(e, k, mode, tf.inputWoke(was));
+}
+
+/**
+ * Task `k`'s poll on worker `e` woke promises of it (`T_WOKEN`): they run in its next one, a later
+ * turn when only input woke them, and the task is then queued on the input
+ * (sched_turn_fresh.velt `wokenAgain`).
+ */
+@noInline
+export function promisesWokenInPoll(e: usize, k: usize, mode: u32): void {
+  requeueAfter(e, k, mode, tf.wokenAgain(k));
+}
+
+/**
+ * `requeue` of task `k` woken during its poll: on the input when only input woke it (`input`), as
+ * a wake of an idle task by that input is, ahead of input still in the inbox (#4453); a lazy
+ * worker 0 runs it next (`E_AGAIN`) unless something is queued. Both queues are taken under the
+ * worker's mode as it is now (`wk.push`): a rescue may have changed it during the poll.
  */
 function requeueAfter(e: usize, k: usize, mode: u32, input: bool): void {
   if (input && mode !== t.M_LAZY) {

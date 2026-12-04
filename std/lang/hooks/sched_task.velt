@@ -40,7 +40,7 @@
 // home's reactor. Only the thread polling a task changes its flags; the join slot is guarded by a
 // lock bit in its own word (`T_JOIN_STATE`), so a handle may be polled and dropped on any thread.
 
-import { inline, stdUsed } from "velt/lang/intrinsics";
+import { inline, noInline } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 
 /** Worker 0's block, which holds what is process-wide (0 until the executor starts). */
@@ -647,23 +647,12 @@ export function here(): usize {
 /**
  * Wakes waker `w` (`owned`: giving its reference) as input (`D_INPUT`), as a reactor turn's wakes
  * are: a blocking pool's result, found by a poll on this thread (std/sync/hand_off.velt), is an
- * I/O event, so the run it brings is a new turn's (sched_turn_work.velt `woken`), as in Node.
+ * I/O event, so the run it brings is a new turn's (sched_turn_work.velt `woken`), as in Node, and
+ * the poll's end queues the task whose promise it woke on the input, in every program
+ * (sched_turn_fresh.velt `wokenAgain`, #4453).
  */
-@inline("always")
+@noInline
 export function wakeAsInput(w: usize, owned: bool): void {
-  // Only the turn's work of handed rejections tells input apart; others wake as before.
-  if (!stdUsed("handedRejections")) {
-    if (owned) {
-      m.wakeOwned(w);
-    } else {
-      m.wakeByRef(w);
-    }
-    return;
-  }
-  wakeInputSlow(w, owned);
-}
-
-function wakeInputSlow(w: usize, owned: bool): void {
   const e = here();
   const d = e !== 0 ? m.ld32(e + E_DISPATCH) : 0;
   if (e !== 0) {

@@ -65,19 +65,24 @@ describe("the state after a poll that woke promises", () => {
     expect(after(task(t.NOTIFIED | tw.S_FRESH, tf.N_TURN))).toEqual([t.SCHEDULED, true]);
   });
 
-  it("says whether only input woke the task itself: it queues on the input (#4453)", () => {
-    const woke = (s: u32, bits: u32): bool => {
-      const k = task(s, bits);
-      const input = tf.wokenAgain(k);
-      m.release(k, TASK);
-      return input;
-    };
-    expect(woke(t.NOTIFIED | tw.S_FRESH, tf.N_INPUT)).toBe(true);
-    expect(woke(t.NOTIFIED | tw.S_FRESH, tf.N_TURN)).toBe(true);
-    expect(woke(t.NOTIFIED, tf.N_INPUT)).toBe(false);
-    expect(woke(t.RUNNING, tf.N_INPUT)).toBe(false);
-    expect(woke(t.RUNNING, 0)).toBe(false);
-  });
+  it(
+    "says whether only input woke the task and its promises: it queues on the input (#4453)",
+    () => {
+      const woke = (s: u32, bits: u32): bool => {
+        const k = task(s, bits);
+        try {
+          return tf.wokenAgain(k);
+        } finally {
+          m.release(k, TASK);
+        }
+      };
+      expect(woke(t.NOTIFIED | tw.S_FRESH, tf.N_INPUT)).toBe(true);
+      expect(woke(t.RUNNING, tf.N_INPUT)).toBe(true);
+      expect(woke(t.NOTIFIED | tw.S_FRESH, tf.N_TURN)).toBe(false);
+      expect(woke(t.NOTIFIED, tf.N_INPUT)).toBe(false);
+      expect(woke(t.RUNNING, 0)).toBe(false);
+    },
+  );
 
   it("forgets an earlier poll's causes when a poll starts", () => {
     const k = task(t.SCHEDULED, tf.N_INPUT | tw.TURN);
