@@ -148,6 +148,7 @@ mod intrinsics;
 mod js_string;
 mod json;
 mod key_any;
+mod key_order;
 mod keys;
 mod kinds;
 mod layout;
@@ -194,6 +195,7 @@ mod srcloc;
 mod stabilize;
 mod static_atomic;
 mod std_defs;
+mod stdout;
 mod stmt;
 mod str_data;
 mod strbuf;
@@ -376,6 +378,8 @@ struct Cx<'h> {
     reassigned_slots: Option<FxHashSet<hir::DefId>>,
     /// The fields of object types some code assigns, once asked (index_order.rs).
     assigned_fields: Option<index_order::AssignedFields>,
+    /// The types whose keys are listed in another order than declared, once asked (key_order.rs).
+    key_orders: Option<key_order::KeyOrders>,
     /// What each function may store, with what it calls, once asked (write_effects.rs).
     fn_writes: Option<write_effects::FnWrites>,
     /// The prelude's `Error` class, once looked up (js_string.rs).

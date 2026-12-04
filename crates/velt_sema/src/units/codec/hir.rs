@@ -610,9 +610,10 @@ enums! {
         241 => FieldLeftUnset,
         242 => StrFromWords,
         243 => StrStoreWords,
-        244 => RawRealloc,
-        245 => AddressCopy,
-        // 246..=255 are the tags left (a `u8`).
+        244 => KeysInOrder(a),
+        245 => RawRealloc,
+        246 => AddressCopy,
+        // 247..=255 are the tags left (a `u8`).
     }
 }
 

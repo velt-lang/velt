@@ -1,6 +1,7 @@
 //! Standard output of a program whose tasks run on several workers: what a task prints before
 //! the workers go idle reaches a pipe while the program still runs, and lines printed by many
-//! tasks at once arrive whole, in order per task, in large blocks.
+//! tasks at once arrive whole, in order per task, in large blocks; nothing is written after an
+//! exit's output.
 
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
@@ -176,4 +177,233 @@ fn concurrent_tasks_never_interleave_within_a_line() {
             );
         }
     }
+}
+
+/// The runtime's own exit (an array larger than memory) on a worker that printed nothing and has
+/// been busy since before `main` printed, so it wrote nothing out by going idle; `main` published
+/// what it printed at its `yieldNow` and keeps its own worker busy.
+const FATAL_ON_A_WORKER: &str = r#"const started = new Atomic<bool>(false);
+const printed = new Atomic<bool>(false);
+
+async function fail(n: number): Promise<void> {
+  started.store(true);
+  while (!printed.load()) {}
+  const xs = new Array<number>(n).fill(0);
+  console.log(xs.length);
+}
+
+async function main() {
+  const zero = Math.min(Date.now(), 0);
+  const task = spawn(fail(zero + 2 ** 48 + 8));
+  const end = Date.now() + 20_000;
+  while (!started.load() && Date.now() < end) {}
+  console.log("before");
+  await yieldNow();
+  printed.store(true);
+  while (Date.now() < end) {}
+  await task;
+}
+"#;
+
+/// A fatal error on a worker that never wrote stdout still writes what another thread printed
+/// (on Windows `ExitProcess` runs the exit's flush only on a thread it was set up for).
+#[test]
+fn a_fatal_error_on_a_worker_that_printed_nothing_writes_the_output() {
+    let dir = test_dir::TestDir::new();
+    let exe = build(dir.path(), "stdout_fatal", FATAL_ON_A_WORKER);
+    for run in 0..10 {
+        let start = std::time::Instant::now();
+        let out = command(&exe).env("VELT_THREADS", "2").output().unwrap();
+        let took = start.elapsed();
+        assert_eq!(out.status.code(), Some(101), "run {run}: {}", out.status);
+        assert!(
+            took < Duration::from_secs(15),
+            "run {run}: `main` ran the task itself after {took:?}"
+        );
+        let text = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+        assert_eq!(text, "before\n", "run {run}");
+    }
+}
+
+/// `main` prints and publishes numbered lines without end; once it published 2000, a task on the
+/// other worker notes the last line `main` published (in the file `VELT_TEST_MARK` names) and
+/// fails in the runtime's Rust. On Windows `ExitProcess` ends `main`'s thread first, often while it
+/// holds stdout's lock (a publish, a write of the shared buffer).
+const FATAL_WHILE_MAIN_PRINTS: &str = r#"import { writeFileSync } from "velt/fs";
+
+const published = new Atomic<i64>(-1);
+
+async function fail(n: number, mark: string): Promise<void> {
+  while (published.load() < 2000) {}
+  writeFileSync(mark, `${published.load()}`);
+  const xs = new Array<number>(n).fill(0);
+  console.log(xs.length);
+}
+
+async function main() {
+  const zero = Math.min(Date.now(), 0);
+  const task = spawn(fail(zero + 2 ** 48 + 8, process.env.VELT_TEST_MARK ?? "mark.txt"));
+  const end = Date.now() + 20_000;
+  for (let i: i64 = 0; Date.now() < end; i++) {
+    console.log(`line ${i}`);
+    await yieldNow();
+    published.store(i);
+  }
+  await task;
+}
+"#;
+
+/// A fatal error while another thread holds stdout's lock writes what was published, once: every
+/// line up to the last one published before the error, in order, each once. On Windows the exit's
+/// flush waited two seconds for the lock the ended thread would never let go, then wrote nothing
+/// of the shared buffer (in about one exit in ten). Stdout to a file, where no write waits for a
+/// reader.
+#[test]
+fn a_fatal_error_while_another_thread_holds_the_lock_writes_what_was_published() {
+    let dir = test_dir::TestDir::new();
+    let exe = build(dir.path(), "stdout_fatal_lock", FATAL_WHILE_MAIN_PRINTS);
+    let file = dir.path().join("out.txt");
+    let mark = dir.path().join("mark.txt");
+    for run in 0..20 {
+        let _ = std::fs::remove_file(&mark);
+        let start = std::time::Instant::now();
+        let out = command(&exe)
+            .env("VELT_THREADS", "2")
+            .env("VELT_TEST_MARK", &mark)
+            .stdout(std::fs::File::create(&file).unwrap())
+            .output()
+            .unwrap();
+        let took = start.elapsed();
+        assert_eq!(out.status.code(), Some(101), "run {run}: {}", out.status);
+        assert!(took < Duration::from_secs(15), "run {run}: took {took:?}");
+        let published: usize = std::fs::read_to_string(&mark)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let text = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).replace("\r\n", "\n");
+        let mut lines = 0;
+        for (i, line) in text.lines().enumerate() {
+            assert_eq!(line, format!("line {i}"), "run {run}");
+            lines += 1;
+        }
+        assert!(text.ends_with('\n'), "run {run}: a torn last line");
+        assert!(
+            lines > published,
+            "run {run}: {lines} lines, but line {published} was published"
+        );
+    }
+}
+
+/// Eight tasks print without end while `main` prints `MARK` and exits: the exit's flush writes
+/// what was published, then `MARK`, and no other thread writes after it. Before, the workers went
+/// on writing whole blocks while `exit` ran, and the end of the process cut the last of those
+/// writes at a page (a torn last line, about one exit in 25 on Linux).
+const EXIT_UNDER_LOAD: &str = r#"async function printer(id: i64): Promise<void> {
+  const pad = "x".repeat(120);
+  for (let line = 0; ; line++) {
+    const n = (id * 7 + line * 13) % 120;
+    console.log(`t=${id}`, `l=${line}`, pad.slice(0, n), n);
+    if (line % 100 == 99) {
+      await yieldNow();
+    }
+  }
+}
+
+async function main() {
+  const tasks: Promise<void>[] = [];
+  for (let i = 0; i < 8; i++) {
+    tasks.push(spawn(printer(i)));
+  }
+  await sleep(100);
+  console.log("MARK");
+  process.exit(3);
+}
+"#;
+
+/// An exit while other tasks print: `MARK` is the file's last line, whole, after whole lines in
+/// order per task, as in Node, where nothing prints after `process.exit`. Ten exits, stdout to a
+/// file, as the tear showed there.
+#[test]
+fn an_exit_while_tasks_print_is_the_last_output() {
+    let dir = test_dir::TestDir::new();
+    let exe = build(dir.path(), "stdout_exit", EXIT_UNDER_LOAD);
+    let file = dir.path().join("out.txt");
+    for run in 0..10 {
+        let out = command(&exe)
+            .env("VELT_THREADS", "8")
+            .stdout(std::fs::File::create(&file).unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(3), "run {run}: {}", out.status);
+        let text = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).replace("\r\n", "\n");
+        let (before, last) = text
+            .strip_suffix("MARK\n")
+            .map(|b| (b, "MARK"))
+            .unwrap_or_else(|| (&text, text.lines().last().unwrap_or("")));
+        assert_eq!(
+            last, "MARK",
+            "run {run}: output after the exit's MARK (or none): {last:?}"
+        );
+        let mut next = [0usize; 8];
+        for line in before.lines() {
+            let (id, no) = parse_stress_line(line);
+            assert_eq!(no, next[id], "run {run}: task {id} lines out of order");
+            next[id] += 1;
+        }
+    }
+}
+
+/// Eight tasks print to a pipe nobody reads, so one blocks in its write with the writer's lock,
+/// while the program stops in std (a variable read before it is set): the exit's flush waits a
+/// bounded time, and the report's write to stderr after it must not wait for that lock again.
+const EXIT_BESIDE_A_STUCK_WRITE: &str = r#"async function printer(): Promise<void> {
+  while (true) {
+    console.log("a line that fills the pipe ".repeat(8));
+    await yieldNow();
+  }
+}
+
+function read(): number {
+  return late;
+}
+
+for (let i = 0; i < 8; i++) {
+  void spawn(printer());
+}
+const end = performance.now() + 2000;
+while (performance.now() < end) {}
+read();
+let late = Number("1");
+"#;
+
+/// The program ends and its report is on stderr. The deadline only bounds a hang.
+#[test]
+fn a_stop_s_report_does_not_wait_for_a_stuck_write() {
+    use std::io::Read;
+    let dir = test_dir::TestDir::new();
+    let exe = build(dir.path(), "stdout_stuck", EXIT_BESIDE_A_STUCK_WRITE);
+    let child = command(&exe)
+        .env("VELT_THREADS", "4")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut child = KillOnDrop(child);
+    let start = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.0.try_wait().unwrap() {
+            break status;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "it hangs");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(status.code(), Some(1), "{status}");
+    let mut err = String::new();
+    let mut pipe = child.0.stderr.take().unwrap();
+    pipe.read_to_string(&mut err).unwrap();
+    assert!(
+        err.contains("Uncaught ReferenceError: Cannot access 'late' before initialization"),
+        "{err:?}"
+    );
 }

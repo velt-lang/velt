@@ -1,5 +1,5 @@
 // velt/lang/hooks (internal): a holder of a shared promise of the executor in Velt handed to
-// another task (sched_share.velt; the runtime's task/shared.rs `hand_over` for its executor).
+// another task (sched_share.velt; velt_rt_wasm's task/shared.rs `hand_over` for its executor).
 //
 // A shared promise stays on the task it is shared on: its node and settled result are that task's.
 // The owner hands a holder over (`spawn(use(p))`, a channel, a captured closure): its role goes to

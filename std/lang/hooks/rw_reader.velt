@@ -33,6 +33,7 @@ import {
   setEndCell,
   setSelfRecord,
 } from "./rw_self";
+import { flushForExit, writeStrCold } from "./stdout";
 
 export { FREES_WAIT, R_DEPTH } from "./rw_self";
 
@@ -245,8 +246,6 @@ export function named(p: usize): bool {
   return false;
 }
 
-declare function velt_rt_flush(): void;
-declare function velt_rt_write_str(stream: u32, s: string): void;
 declare function velt_rt_exit(code: i32): never;
 
 /**
@@ -255,8 +254,8 @@ declare function velt_rt_exit(code: i32): never;
  */
 @noInline
 export function stop(message: string): never {
-  velt_rt_flush();
-  velt_rt_write_str(2, `panic: ${message}\n`);
+  flushForExit();
+  writeStrCold(2, `panic: ${message}\n`);
   velt_rt_exit(101);
 }
 
