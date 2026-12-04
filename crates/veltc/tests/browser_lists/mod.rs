@@ -49,6 +49,9 @@ pub const BROWSER_LANG: &[&str] = &[
     // Weak collections: their core's memory on a JS host is the runtime's, which has no C library
     // (`#weak-os`, weak_os_js.velt, #4478).
     "any_view_weak",
+    "weak_capture_trace",
+    "weak_local_generator",
+    "weak_global_tasks",
 ];
 /// Goldens that need a file system (not available to browser modules).
 pub const NEEDS_FS: &[&str] = &["fs"];
