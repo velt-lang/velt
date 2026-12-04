@@ -65,8 +65,15 @@ pub fn execute(cmd: Command) -> ExitCode {
         Command::CacheHookLibrary {
             target,
             key,
+            say,
             objects,
-        } => crate::driver::prebuilt_link_library(&target, &key, &objects),
+        } => {
+            let linked = crate::driver::prebuilt_link_library(&target, &key, &objects);
+            if say {
+                return crate::driver::prebuilt_say_link(linked);
+            }
+            linked
+        }
         Command::Target(action) => target::target_command(&action),
         Command::Toolchain => toolchain_without_launcher(),
         Command::Build(args) => return build::build_command(&args),

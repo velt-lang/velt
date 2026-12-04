@@ -1,0 +1,55 @@
+// A well-known symbol key written through `globalThis` (`[globalThis.Symbol.iterator]`) is the
+// key `[Symbol.iterator]`: as a class method, an object literal's generator method, a member
+// read, a registered key and `asyncIterator`, also past a local named `Symbol` (#4384).
+class Bag {
+  [globalThis.Symbol.iterator]() {
+    return [1, 2][Symbol.iterator]();
+  }
+}
+
+const gen = {
+  *[globalThis.Symbol.iterator](): Generator<number> {
+    yield 3;
+  },
+};
+
+const APP = Symbol.for("app.k");
+
+class Registered {
+  [globalThis.Symbol.for("app.k")]() {
+    return "registered";
+  }
+}
+
+class Res {
+  [globalThis.Symbol.dispose]() {
+    console.log("disposed");
+  }
+}
+
+class Ticks {
+  async *[globalThis.Symbol.asyncIterator](): AsyncGenerator<number> {
+    yield 7;
+  }
+}
+
+function shadowed(): string {
+  const Symbol = "shadow";
+  class Letters {
+    [globalThis.Symbol.iterator]() {
+      return ["x", "y"][globalThis.Symbol.iterator]();
+    }
+  }
+  return Symbol + " " + [...new Letters()].join("");
+}
+
+async function main() {
+  const it = [5, 6][globalThis.Symbol.iterator]();
+  console.log([...new Bag()], [...gen], it.next().value);
+  console.log(new Registered()[APP]());
+  new Res()[Symbol.dispose]();
+  for await (const v of new Ticks()) console.log(v);
+  console.log(shadowed());
+}
+
+main();

@@ -36,6 +36,7 @@ mod hook_stubs;
 mod live;
 mod number_text;
 mod record_conversions;
+mod share_off;
 
 use record_conversions::holds_string_record;
 
@@ -132,6 +133,7 @@ pub(crate) fn is_helper(qualified: &str) -> bool {
                 && h.constructs.is_empty()
                 && !SCHED_HOOKS.contains(&qualified)
                 && !MODULE_HOOKS.contains(&qualified)
+                && !share_off::SHARE_OFF_HOOKS.contains(&qualified)
         }))
         || HELPER_NAMES.contains(&name)
         || velt_common::std_hooks::any_methods::is_any_method(name)
@@ -212,6 +214,8 @@ pub(crate) struct Lazy {
     sched_hooks: bool,
     /// Have [`MODULE_HOOKS`] been reached?
     module_hooks: bool,
+    /// Have [`share_off::SHARE_OFF_HOOKS`] been reached?
+    share_off_hooks: bool,
     /// [`cpu_hook`] has demanded std/lang/hooks/cpu.
     cpu_hook: bool,
     /// [`string_core`] has declared std's copy and drop of a string, or loaded their module.
@@ -263,6 +267,7 @@ impl Lazy {
             record_hooks: false,
             sched_hooks: false,
             module_hooks: false,
+            share_off_hooks: false,
             cpu_hook: false,
             string_core: false,
             float_text: false,
@@ -444,6 +449,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         );
         sched_hooks(cx, &mut found);
         module_hooks(cx, &mut found);
+        share_off::share_off_hooks(cx, &mut found);
         cpu_hook(cx, &mut found);
         string_core(cx, &mut found);
         let mut checked = false;
@@ -528,6 +534,7 @@ const SCHED_CELL_HOOKS: &[&str] = &[
 /// program does again: none is live yet.
 pub(super) fn units_restart(cx: &mut Ctx) {
     (cx.lazy.record_hooks, cx.lazy.sched_hooks) = (false, false);
+    cx.lazy.share_off_hooks = false;
 }
 
 /// Adds [`SCHED_HOOKS`] to `found` the first time, on a native target (`Lazy::native_executor`)
@@ -782,6 +789,7 @@ crate::units::codec::structs! {
         on, check_all, native_executor, jit, modules, subclasses, user_record, generic_any,
         record_conversion, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
         dyn_generic, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
+        share_off_hooks,
         units_live_memo, units_live_constructs,
     }
     Mode {
