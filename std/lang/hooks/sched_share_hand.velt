@@ -194,10 +194,8 @@ export function proxyPoll(state: usize, cx: usize): u32 {
   m.st(h + sh.H_PROXIES, m.ld(h + sh.H_PROXIES) - 1);
   m.or32(h + sh.H_FLAGS, sw.PROXIED);
   const of = m.ld(h + sh.H_NODE);
-  if ((m.load32(of + nd.N_FLAGS) & loc.LOC) !== 0) {
-    // Where the promise threw: the proxy's run keeps it as its own (sched_node.velt `run`).
-    loc.restore(m.ld(of + nd.N_POLL));
-  }
+  // Where the promise threw, or none: the proxy's run keeps it as its own (sched_node.velt `run`).
+  loc.claim(m.load32(of + nd.N_FLAGS), of + nd.N_POLL);
   // SAFETY: as above; its result moved out.
   unsafe {
     futDrop(role);

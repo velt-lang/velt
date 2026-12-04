@@ -2,7 +2,8 @@
 //! (#4082). JavaScript reads `undefined` there, and a member of it, or a call of it, throws a
 //! `TypeError`. The program compiles, as tsc accepts it; where the field's type has no empty
 //! value (a class instance, a `Map`, a function) its slot holds nothing, so such a read stops the
-//! program with that `TypeError`'s text instead (the owner's decision). A number, string, array or
+//! program with that `TypeError`'s text instead (the owner's decision). An interface, `object` or
+//! `Function` field is one too (#4273). A number, string, array or
 //! nullable field reads its zero, as the classes docs describe.
 //!
 //! The constructor's own reads of `this.f` before the assignment are refused (TS2565,
@@ -147,10 +148,10 @@ fn is_subclass(cx: &Ctx, d: DefId, of: DefId) -> bool {
 }
 
 /// Does the slot of field `f` of `class` hold no value before the field is assigned: is it a
-/// class instance, a `Map` or a function, whose set value never has 0 in its first word? Only
-/// those reads are tested. Any other type keeps the zero read (a number, `false`, `""`, an
-/// empty array, `null`, an enum's or a tuple's zero; docs: classes). A type parameter is
-/// tested, and lowering keeps the test only where it is one of the first kind.
+/// class instance, a `Map`, a function or an interface value (`dyn_slot`), whose set value never
+/// has 0 in its first word? Only those reads are tested. Any other type keeps the zero read (a
+/// number, `false`, `""`, an empty array, `null`, an enum's or a tuple's zero; docs: classes). A
+/// type parameter is tested, and lowering keeps the test only where it is one of the first kind.
 fn holds_no_value(cx: &Ctx, class: DefId, f: u32) -> bool {
     let Some(fl) = cx.adt(class).and_then(|a| a.fields.get(f as usize)) else {
         return false;
@@ -160,6 +161,37 @@ fn holds_no_value(cx: &Ctx, class: DefId, f: u32) -> bool {
         T::Adt(..) => cx.class_of(fl.ty).is_some(),
         // A type parameter: tested where it is one of those (velt_vir `field_unset`).
         T::Map(..) | T::FnPtr { .. } | T::Closure(_) | T::Param(_) => true,
+        // An `any` or `unknown` too (#4285), whose zero isn't a value (its descriptor is null):
+        // lowering gives it `undefined` where the object is allocated (velt_vir
+        // `unset_dynamic_fields`).
+        T::Dyn(..) => true,
         _ => false,
     }
+}
+
+/// Is `h` a field read of an interface value (`dyn_slot`) or a function, which a constructor may
+/// leave unset: a test folded from its type (`typeof`, truthiness) keeps the read, so that
+/// lowering tests it where the field is one (`Program::unset_fields`), as it does for a class
+/// field. Elsewhere the kept read emits nothing.
+pub(crate) fn kept_field_read(cx: &Ctx, h: &Expr) -> bool {
+    use crate::hir::TyKind as T;
+    let slot = matches!(cx.ty.kind(h.ty), T::FnPtr { .. } | T::Closure(_)) || dyn_slot(cx, h.ty);
+    matches!(h.kind, E::Field { .. }) && slot
+}
+
+/// Is `h` a place whose read a folded test may drop: not a [`kept_field_read`].
+pub(crate) fn folds_away(cx: &Ctx, h: &Expr) -> bool {
+    crate::body::places::is_place(h) && !kept_field_read(cx, h)
+}
+
+/// Is `t` an interface value whose data pointer is never 0 once set (#4273): an interface,
+/// `object` or `Function`, which hold an object or a box. Not `any` or `unknown`, which may hold
+/// a primitive in their first word.
+pub(crate) fn dyn_slot(cx: &Ctx, t: crate::hir::TyId) -> bool {
+    let crate::hir::TyKind::Dyn(d, _) = cx.ty.kind(t) else {
+        return false;
+    };
+    cx.any
+        .as_ref()
+        .is_none_or(|a| *d != a.any && *d != a.unknown)
 }

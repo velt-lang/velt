@@ -1,0 +1,52 @@
+// The calls a `with` callback makes are checked by their callees' summaries even when the
+// callee is reached only through another function (`fireVia`), through a closure made outside
+// the callback (`apply`'s), or as a named function held in a variable (`f`): the promises
+// `fire` and `fireLater` start from the locked value, and the outside object `put` stores into
+// it, are found as when called directly.
+class Item {
+  n: i64 = 0;
+}
+
+async function bump(o: Item): Promise<i64> {
+  await yieldNow();
+  o.n += 1;
+  return o.n;
+}
+
+function fire(o: Item) {
+  const p = bump(o);
+}
+
+function fireLater(o: Item) {
+  const p = bump(o);
+}
+
+function fireVia(o: Item) {
+  fire(o);
+}
+
+function put(xs: Item[], x: Item) {
+  xs.push(x);
+}
+
+function apply(m: shared<Mutex<Item>>, g: (o: Item) => void) {
+  m.with((v) => {
+    g(v);
+  });
+}
+
+function main() {
+  const m = shared(new Mutex<Item>(new Item()));
+  m.with((v) => fireVia(v));
+  apply(m, (o: Item) => {
+    fireLater(o);
+  });
+  const all = shared(new Mutex<Item[]>([]));
+  const extra = new Item();
+  const f = put;
+  all.with((a) => {
+    f(a, extra);
+  });
+  extra.n = 2;
+  console.log(m.with((v) => v.n), all.with((a) => a.length));
+}

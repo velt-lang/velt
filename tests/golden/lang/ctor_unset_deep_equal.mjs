@@ -8,6 +8,15 @@ class Box {
   }
 }
 
+class Sq {
+  constructor(s) {
+    this.s = s;
+  }
+  area() {
+    return this.s;
+  }
+}
+
 const done = [];
 let outer = null;
 
@@ -46,10 +55,12 @@ function probe(a) {
 class A {
   box;
   m;
+  shape;
   constructor(v) {
     probe(this);
     this.box = new Box(v);
     this.m = new Map([["k", new Box(v)]]);
+    this.shape = new Sq(v);
   }
 }
 

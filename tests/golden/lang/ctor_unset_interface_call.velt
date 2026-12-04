@@ -1,0 +1,28 @@
+// A method called on an interface field that a constructor let escape unset (#4273): the call
+// stops with the `TypeError` Node throws there, named by the interface's method, where it exited
+// 139. Velt stops with exit code 101 where Node's uncaught error exits with 1.
+interface Shape {
+  area(): number;
+}
+class Sq implements Shape {
+  s: number;
+  constructor(s: number) {
+    this.s = s;
+  }
+  area(): number {
+    return this.s * this.s;
+  }
+}
+function probe(a: H): void {
+  console.log(a.shape.area());
+}
+class H {
+  shape: Shape;
+  constructor() {
+    probe(this);
+    this.shape = new Sq(2);
+  }
+}
+console.log("start");
+new H();
+console.log("not reached");

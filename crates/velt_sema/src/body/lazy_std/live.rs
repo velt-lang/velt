@@ -48,6 +48,7 @@ use crate::hir::{DefId, TyId, TyKind};
 /// `bigint_eq.rs`). Without it, the `any` operators carry nothing for bigints
 /// (std/lang/hooks/any_ops.velt, #4233).
 pub const ANY_BIGINT: &str = "anyBigint";
+pub use collections::ANY_COLLECTIONS;
 
 /// The live set of one check.
 #[derive(Clone, Default)]
@@ -357,8 +358,10 @@ fn walk_set(cx: &mut Ctx) {
                 seed(cx);
             }
             bigint_root(cx);
+            collections::collections_root(cx);
             assumed_live(cx);
             open(cx);
+            super::hook_stubs::check_loaded_declared(cx);
             if cx.lazy.live.todo.is_empty() {
                 break;
             }
@@ -695,32 +698,6 @@ pub(super) fn loaded_for(cx: &Ctx, m: DefId, owner: Option<DefId>) -> bool {
     owner_module == Some(module) || loaded.get(module).copied().unwrap_or(true)
 }
 
-/// The methods and constructors of every class and struct, by owner.
-fn methods<'a>(cx: &'a mut Ctx) -> &'a FxHashMap<DefId, Vec<DefId>> {
-    if cx.lazy.live.methods.is_none() {
-        let mut by = FxHashMap::default();
-        add_methods(cx, &mut by, 0);
-        cx.lazy.live.methods = Some(by);
-    }
-    cx.lazy
-        .live
-        .methods
-        .as_ref()
-        .expect("ICE: methods by owner")
-}
-
-/// Add the methods and constructors of the definitions from `from` on to `by`, by owner, in
-/// definition order.
-fn add_methods(cx: &Ctx, by: &mut FxHashMap<DefId, Vec<DefId>>, from: usize) {
-    for i in from..cx.info.len() {
-        if let DefInfo::Fn(f) = &cx.info[i] {
-            if let Some(o) = f.owner {
-                by.entry(o).or_default().push(DefId(i as u32));
-            }
-        }
-    }
-}
-
 /// The field defaults and redefined initializers of live class or struct `d` (its constructor
 /// runs them). Whether std's or the program's, their text conversions count for the float hooks.
 fn defaults(cx: &mut Ctx, d: DefId) {
@@ -743,18 +720,25 @@ fn defaults(cx: &mut Ctx, d: DefId) {
 /// them through a bound or a table). An interface is live where live code holds a value of it or
 /// calls its methods on a type parameter's value; every one is once live code holds an `any`,
 /// whose tables reach them. A type parameter's implementation (`impl<T> any for T`) is for every
-/// type.
+/// type. An interface adapter's (`iface_adapt`) is once live code holds an `any` and the
+/// interface: lowering wraps what an `any` converted to the interface holds in one, a type no
+/// code names (#4216: `x as Iterable<any>` in std code).
 fn live_impls(cx: &mut Ctx) {
     let mut marked = vec![];
     let live = &cx.lazy.live;
+    let adapters: FxHashSet<usize> = (cx.iface_adapters.values())
+        .map(|a| a.impl_index as usize)
+        .collect();
     for (k, imp) in cx.impls.iter().enumerate() {
         if live.impls.contains(&k)
             || !(live.kinds & DYNAMIC != 0 || live.ifaces.contains(&imp.iface))
         {
             continue;
         }
+        let adapted =
+            adapters.contains(&k) && live.kinds & DYNAMIC != 0 && live.ifaces.contains(&imp.iface);
         let (for_live_type, owner) = match cx.ty.kind(imp.ty) {
-            TyKind::Adt(d, _) => (live.adts.contains(d), Some(*d)),
+            TyKind::Adt(d, _) => (adapted || live.adts.contains(d), Some(*d)),
             k => match kind_bit(k) {
                 0 => (true, None),
                 bit => (live.kinds & bit != 0, None),
@@ -776,6 +760,8 @@ fn live_impls(cx: &mut Ctx) {
 
 #[path = "live_again.rs"]
 mod again;
+#[path = "live_collections.rs"]
+mod collections;
 #[path = "live_constructs.rs"]
 mod constructs;
 pub(crate) use again::reach_again;

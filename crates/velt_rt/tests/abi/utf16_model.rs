@@ -39,11 +39,6 @@ pub fn char_code_at(s: &[u16], i: i64) -> i64 {
         .map_or(-1, |&u| u as i64)
 }
 
-/// `String.fromCharCode(code)`: `ToUint16`.
-pub fn from_char_code(code: i64) -> Vec<u16> {
-    vec![code as u16]
-}
-
 fn matches_at(s: &[u16], needle: &[u16], k: usize) -> bool {
     s.get(k..k + needle.len()) == Some(needle)
 }
@@ -337,9 +332,6 @@ mod tests {
                     show(t(s))
                 );
             }
-        }
-        for &(code, want) in js::FROM_CHAR_CODE {
-            assert_eq!(from_char_code(code), [want], "String.fromCharCode({code})");
         }
         for &(s, n, idx, last, inc, starts, ends) in js::SEARCH {
             let (s, n) = (t(s), t(n));

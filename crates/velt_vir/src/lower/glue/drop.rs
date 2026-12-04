@@ -486,9 +486,29 @@ impl FnLower<'_, '_> {
             });
         } else {
             let vt = self.cx.ty(ty);
+            // The immortal `undefined` (`Cx::undefined_box`) is never freed.
+            let undefined = (self.cx.kind(ty).clone(), self.cx.intern(TyKind::Bool));
+            let skip = match undefined {
+                (TyKind::Option(b, n), bool_)
+                    if b == bool_ && n == velt_sema::hir::Nothing::Undefined =>
+                {
+                    let s = Operand::Const(vir::Const::Static(self.cx.undefined_box()), Ty::Ptr);
+                    let d = Operand::Copy(Place::local(data));
+                    let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(vir::BinOp::Eq, d, s));
+                    let (done, free) = (self.new_block(), self.new_block());
+                    self.branch(is, done, free);
+                    self.switch_to(free);
+                    Some(done)
+                }
+                _ => None,
+            };
             let p = self.deref_param(data, ty);
             self.drop_glue(p, ty);
             self.free(Operand::Copy(Place::local(data)), vt);
+            if let Some(done) = skip {
+                self.goto(done);
+                self.switch_to(done);
+            }
         }
         self.terminate(Terminator::Return(unit()));
     }

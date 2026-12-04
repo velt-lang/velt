@@ -77,7 +77,7 @@ export function nextTurn(k: usize, f: usize): bool {
     m.ld(b + ls.B_TAKEN) === 0 ||
     m.ld(f + ls.Y_WAKER) !== ls.ROOT ||
     // Woken meanwhile (a channel's send in this turn): the root goes on before the next turn.
-    m.load32(k + t.T_STATE) === t.NOTIFIED ||
+    t.notified(m.load32(k + t.T_STATE)) ||
     micro.pending(k) ||
     m.ld(k + t.T_UNHANDLED) !== 0 ||
     m.load(k + t.T_WOKEN) !== 0

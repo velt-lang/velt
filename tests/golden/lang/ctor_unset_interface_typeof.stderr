@@ -1,0 +1,1 @@
+TypeError: x.shape is read before the constructor assigns it

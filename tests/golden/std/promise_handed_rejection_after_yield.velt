@@ -1,3 +1,5 @@
+// check: only with VELT_THREADS=1
+// (One worker: a later turn on another worker isn't held, so the report may come after its output, #4288.)
 // A moved promise that rejects and is never claimed, beside a task that is woken in the rejection's
 // turn and then yields, its next turn computing for 300 ms (#4147 review): Node reports the
 // rejection when its turn ends, before that next turn runs, and Velt reports it before that turn's

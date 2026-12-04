@@ -336,6 +336,13 @@ impl FnLower<'_, '_> {
         }
         if let Some((d, _)) = self.plain_adt(ty) {
             self.any_subclass_dispatch(Glue::AnyGet, ty, d, &[data, key, out]);
+            if self.reflect_typed_array(d) {
+                // `t["0"]`: an element (any_reflect_typed.rs).
+                let max = super::any_get_builtin::TYPED_INDEX_MAX;
+                self.index_key(key, &outp, max, |lw, idx, undef| {
+                    lw.typed_element_into((data, ty, d), idx, &outp, undef)
+                });
+            }
             let vp = self.any_value_place(data, ty);
             let fields = self.member_fields(d);
             for (i, name) in fields.iter().enumerate() {
@@ -377,6 +384,11 @@ impl FnLower<'_, '_> {
                 } else if self.union_like(fty) {
                     // A literal, union or interface field (`kind: "ok"`): the value it holds.
                     let fp = self.field_place(&vp, ty, i as u32);
+                    // An interface field a constructor let escape unset reads `undefined`.
+                    self.when_unset(&fp, ty, i as u32, |lw| {
+                        lw.any_nothing_into(velt_sema::hir::Nothing::Undefined, &outp);
+                        lw.ret_status(ST_OK);
+                    });
                     let v = self.share_value(Operand::Copy(fp), fty);
                     let any = self.cx.any_ty();
                     self.any_into(v, fty, any, &outp);
@@ -516,6 +528,15 @@ impl FnLower<'_, '_> {
             }
             TyKind::Tuple(es) => self.any_tuple_index(data, i, &outp, ty, &es),
             TyKind::Adt(..) if self.is_regexp_match(ty) => self.any_index_match(data, i, &outp, ty),
+            TyKind::Adt(d, _) if self.reflect_typed_array(d) => {
+                self.any_index_typed((data, i), &outp, ty, d)
+            }
+            // An `ArrayBufferView` (`BufferView`): read by the object's own class's glue.
+            TyKind::Adt(d, _) if self.typed_array_base(d) => {
+                self.any_subclass_dispatch(Glue::AnyIndex, ty, d, &[data, i, out]);
+                self.any_nothing_into(Nothing::Undefined, &outp);
+                self.ret_status(ST_OK);
+            }
             // A record's key "0" (later); no field of a fixed shape is named by a number.
             TyKind::Adt(..) if self.prelude_record(ty).is_some() => self.ret_status(ST_UNSUPPORTED),
             TyKind::Adt(..) if self.plain_adt(ty).is_some() => {
@@ -587,6 +608,11 @@ impl FnLower<'_, '_> {
                 // apply slot, on a share that keeps it alive while it runs (it may replace the
                 // field). The slot owns the arguments and writes `*out`.
                 let fp = self.field_place(&vp, ty, i as u32);
+                // An `object` / `Function` field a constructor let escape unset is `undefined`.
+                self.when_unset(&fp, ty, i as u32, |lw| {
+                    lw.any_drop_args(argv, 0, argc);
+                    lw.ret_status(ST_NOT_FN);
+                });
                 let v = self.share_value(Operand::Copy(fp), fty);
                 let vt = self.cx.ty(fty);
                 let held = Place::local(self.copy_to_temp(v, vt));

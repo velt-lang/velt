@@ -1,0 +1,64 @@
+// check: also with VELT_THREADS=4
+// One stored promise used twice (or under two names) in an inline `Promise.all` before an element
+// that awaits, converted to the join's wider error type, rejects while that element waits:
+// reported at the checkpoint, as in Node. Each conversion takes a view of the promise, which
+// claims nothing, so neither one's taking it silences the report (#4313).
+class Failed extends Error {}
+
+async function slow(n: number): Promise<number> {
+  for (let i = 0; i < 5; i++) {
+    await yieldNow();
+  }
+  return n;
+}
+
+async function fails(n: number): Promise<number> {
+  await slow(n);
+  console.log("rejecting", n);
+  if (n > 0) {
+    throw new Failed("left " + n);
+  }
+  return n;
+}
+
+async function okv(n: number): Promise<number> {
+  await slow(n);
+  return n;
+}
+
+async function other(n: number): Promise<number> {
+  if (n > 100) {
+    throw new RangeError("other " + n);
+  }
+  return n;
+}
+
+function msg(e: unknown): string {
+  return (e as Error).message;
+}
+
+function keep(p: Promise<number, Error>, x: number): Promise<number, Error> {
+  console.log("keep", x);
+  return p;
+}
+
+class Box {
+  p: Promise<number, Error>;
+  x: number;
+  constructor(p: Promise<number, Error>, x: number) {
+    this.p = p;
+    this.x = x;
+  }
+}
+
+async function main() {
+  try {
+    const p = fails(1);
+    const q = p;
+    await Promise.all([p, okv(1), q, p, other(await slow(2))]);
+  } catch (e) {
+    console.log("caught", msg(e));
+  }
+  await slow(20);
+  console.log("end");
+}

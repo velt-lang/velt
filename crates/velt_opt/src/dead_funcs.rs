@@ -32,6 +32,11 @@ pub(crate) fn run(program: &mut Program) -> bool {
     let new_id =
         |id: FuncId| remap[id.0 as usize].expect("ICE: live function references a dead one");
     for func in &mut program.funcs {
+        // A hinted callee no call keeps (all of its calls inlined) goes with its hint.
+        let hints = std::mem::take(&mut func.inline_calls);
+        func.inline_calls = (hints.into_iter())
+            .filter_map(|id| remap[id.0 as usize])
+            .collect();
         for block in &mut func.blocks {
             for s in &mut block.stmts {
                 stmt_operands_mut(s, &mut |op| renumber_operand(op, &new_id));
@@ -174,6 +179,34 @@ mod tests {
         let names: Vec<_> = p.funcs.iter().map(|f| f.symbol.as_str()).collect();
         assert_eq!(names, ["in_vtable", "main"]);
         assert_eq!(p.statics[0].relocs, [(0, Const::Func(FuncId(0)))]);
+        assert_valid(&p);
+    }
+
+    /// Call-site hints (`Function::inline_calls`) follow the renumbering, and a hint naming a
+    /// removed function goes with it.
+    #[test]
+    fn hints_are_renumbered_and_dead_ones_dropped() {
+        let unit = || Operand::Const(Const::Unit, Ty::Unit);
+        let mut pb = ProgramBuilder::new();
+        // f0: dead. f1: called by main and hinted. main also hints the dead f0.
+        for name in ["dead", "child"] {
+            let mut fb = FuncBuilder::internal(name, &[], Ty::Unit);
+            let b = fb.block();
+            fb.ret(b, unit());
+            pb.add(fb.finish());
+        }
+        let mut fb = FuncBuilder::export("main", &[], Ty::Unit);
+        let b = fb.block();
+        let b = fb.call(b, Callee::Func(FuncId(1)), vec![], None);
+        fb.ret(b, unit());
+        let mut main = fb.finish();
+        main.inline_calls = vec![FuncId(0), FuncId(1)];
+        pb.add(main);
+        let mut p = pb.finish();
+        assert!(run(&mut p));
+        let names: Vec<_> = p.funcs.iter().map(|f| f.symbol.as_str()).collect();
+        assert_eq!(names, ["child", "main"]);
+        assert_eq!(p.funcs[1].inline_calls, [FuncId(0)]);
         assert_valid(&p);
     }
 }

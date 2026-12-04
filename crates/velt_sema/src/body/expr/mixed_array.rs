@@ -149,16 +149,29 @@ impl FnCx<'_, '_> {
     ) -> TyId {
         let elem = self.with_literal_nothings(elems, elem);
         let mut tys = vec![elem];
+        // Promises join (`[...ps, Promise.reject(e)]`, `promise_array`); a `Promise<never>`
+        // types no other element.
+        let promises = self.promise_elems(elem);
+        let mut joined = promises.then_some(elem);
         for (i, e) in elems.iter().enumerate() {
             if matches!(e.kind, ast::ExprKind::Spread(_)) {
                 continue;
             }
-            let h = self.mixed_elem(e, elem);
+            let h = match promises && nothing_word(e).is_none() {
+                true if self.never_valued(elem) => self.expr(e, None, Want::Move),
+                _ => self.mixed_elem(e, elem),
+            };
             let t = self.cx.widened(h.ty);
+            if promises && nothing_word(e).is_none() {
+                joined = joined.and_then(|j| self.join_promises(j, t));
+            }
             if !self.cx.ty.has_error(t) && !self.converts_to(t, elem) {
                 tys.push(t);
             }
             plain[i] = Some(h);
+        }
+        if let Some(j) = joined {
+            return j;
         }
         if tys.len() == 1 {
             return elem;

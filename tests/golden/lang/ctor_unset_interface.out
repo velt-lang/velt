@@ -1,0 +1,6 @@
+H { shape: undefined, obj: undefined, fn: undefined }
+undefined true undefined undefined
+{} [ 'shape', 'obj', 'fn' ]
+4 9
+L { shape: undefined }
+25

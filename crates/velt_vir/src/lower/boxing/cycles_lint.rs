@@ -8,12 +8,16 @@ use std::collections::HashSet;
 use rustc_hash::FxHashMap;
 
 use velt_sema::back_links::{FieldKey, FieldUse};
-use velt_sema::hir::{self, DefId, TyId, TyKind};
+use velt_sema::closure_sites::{ClosureSites, Stored};
+use velt_sema::hir::{self, DefId, LocalId, TyId, TyKind};
 
 use super::cycles::Node;
 use super::cycles_scc::cycle_through;
 use crate::lower::Cx;
 use crate::{CycleEdge, CycleSite, NoWeak};
+
+/// Where each closure is made and what each function stores (`velt_sema::closure_sites`).
+type Sites = ClosureSites;
 
 impl Cx<'_> {
     /// Every cycle-capable entry of the program with a shortest cycle through it, as the counted
@@ -22,6 +26,8 @@ impl Cx<'_> {
         let (g, comps, edges) = self.cycle_graph();
         // What the program does with the fields `weak` may go on: read when one may.
         let mut uses: Option<FxHashMap<FieldKey, FieldUse>> = None;
+        // Where each closure is made and which locals hold it: read when a capture closes a cycle.
+        let mut sites: Option<Sites> = None;
         let mut out = vec![];
         for (c, comp) in comps.iter().enumerate() {
             let members: HashSet<usize> = comp.iter().copied().collect();
@@ -45,7 +51,9 @@ impl Cx<'_> {
                     if !members.contains(&to) {
                         continue;
                     }
-                    if let Some((mut e, key)) = self.cycle_edge(&g.nodes[i], &g.nodes[to]) {
+                    if let Some((mut e, key)) =
+                        self.cycle_edge(&g.nodes[i], &g.nodes[to], &mut sites)
+                    {
                         if let (
                             CycleEdge::Field {
                                 weak_fix, no_fix, ..
@@ -143,7 +151,12 @@ impl Cx<'_> {
     /// if it is one: a class's own field of `to`'s type (reported at the class that declares
     /// it), or a closure's capture of `to`'s type. Other edges (an array's elements, a subclass,
     /// an interface value's implementations) are not written as such.
-    fn cycle_edge(&mut self, from: &Node, to: &Node) -> Option<(CycleEdge, Option<FieldKey>)> {
+    fn cycle_edge(
+        &mut self,
+        from: &Node,
+        to: &Node,
+        sites: &mut Option<Sites>,
+    ) -> Option<(CycleEdge, Option<FieldKey>)> {
         let &Node::Ty(target) = to else {
             return None;
         };
@@ -189,26 +202,156 @@ impl Cx<'_> {
                     .cloned()
                     .collect();
                 envs.sort_by_key(|e| format!("{e:?}"));
+                // The first capture of `to`'s type that closes a cycle (`f` and `g` that call each
+                // other, beside `f`'s capture of a parameter `k` of their type), else the first.
+                let mut first = None;
                 for (_, def, targs) in envs {
                     let f = self.fn_def(def);
-                    let caps: Vec<(String, TyId)> = (f.captures.iter())
-                        .map(|c| &f.body.locals[c.inner.0 as usize])
-                        .filter(|l| !l.weak)
-                        .map(|l| (l.name.clone(), l.ty))
+                    let caps: Vec<(String, TyId, &hir::Capture)> = (f.captures.iter())
+                        .map(|c| (&f.body.locals[c.inner.0 as usize], c))
+                        .filter(|(l, _)| !l.weak)
+                        .map(|(l, c)| (l.name.clone(), l.ty, c))
                         .collect();
-                    for (name, ty) in caps {
+                    for (name, ty, cap) in caps {
                         if self.subst(ty, &targs) == target {
+                            let function = self.fn_value(target);
+                            let closes = self.capture_closes(sites, def, cap, function);
                             let edge = CycleEdge::Capture {
                                 closure_span: f.span,
                                 var: name,
+                                closes,
+                                function,
                             };
-                            return Some((edge, None));
+                            if closes {
+                                return Some((edge, None));
+                            }
+                            first.get_or_insert(edge);
                         }
                     }
                 }
-                None
+                first.map(|edge| (edge, None))
             }
             _ => None,
         }
+    }
+
+    /// Does a value of type `t` hold a function value (`T | null` of one too)?
+    fn fn_value(&mut self, t: TyId) -> bool {
+        match self.kind(t) {
+            TyKind::Option(x, _) => self.fn_value(x),
+            TyKind::FnPtr { .. } | TyKind::Closure(_) => true,
+            _ => false,
+        }
+    }
+
+    /// The function that declares local `l` of function `f` (followed out through the captures of
+    /// the closures between), and the variable there.
+    fn declaring(&self, sites: &Sites, mut f: DefId, mut l: LocalId) -> (DefId, LocalId) {
+        // Each step goes to an enclosing function: as deep as closures nest.
+        for _ in 0..self.hir.defs.len() {
+            let Some(site) = sites.closures.get(&f) else {
+                break;
+            };
+            // A capture of a closure: the variable is one of its parent's.
+            match self.fn_def(f).captures.iter().find(|c| c.inner == l) {
+                Some(c) => (f, l) = (site.parent, c.outer),
+                None => break,
+            }
+        }
+        (f, l)
+    }
+
+    /// The function that declares the variable `cap` of closure `def` captures, the variable
+    /// there, and the closures from `def` out to the one that function makes.
+    fn declared(
+        &self,
+        sites: &Sites,
+        def: DefId,
+        cap: &hir::Capture,
+    ) -> Option<(DefId, LocalId, Vec<DefId>)> {
+        let parent = sites.closures.get(&def)?.parent;
+        let (p, var) = self.declaring(sites, parent, cap.outer);
+        let mut chain = vec![def];
+        while let Some(&last) = chain.last() {
+            match sites.closures.get(&last) {
+                Some(s) if s.parent != p && chain.len() <= self.hir.defs.len() => {
+                    chain.push(s.parent)
+                }
+                _ => break,
+            }
+        }
+        Some((p, var, chain))
+    }
+
+    /// Can `cap`, a capture of closure `def`, close a cycle in the function that declares the
+    /// variable (`CycleEdge::Capture::closes`)? Not for a parameter: its value is the caller's (a
+    /// middleware's `next`). For a local holding a function value (`function`), only when a
+    /// closure put in it captures, itself or through other locals holding closures, a local that
+    /// holds `def` (two `const` arrows that call each other): a test's `afterAll` closure calling
+    /// the `let stop` a `beforeAll` sets holds no closure that holds it back. For another local
+    /// (an array, an object), only when `def`, or a local holding it, is put into its value
+    /// (`hs.push(h)`, `o.f = () => o.n`): an emitter's `emit` reading the listeners `on` adds to
+    /// is in none of them.
+    fn capture_closes(
+        &self,
+        sites: &mut Option<Sites>,
+        def: DefId,
+        cap: &hir::Capture,
+        function: bool,
+    ) -> bool {
+        let hir = self.hir;
+        let sites = sites.get_or_insert_with(|| velt_sema::closure_sites::closure_sites(hir));
+        let Some((p, var, chain)) = self.declared(sites, def, cap) else {
+            return false;
+        };
+        if (var.0 as usize) < self.fn_def(p).params.len() {
+            return false;
+        }
+        // The locals of `p` that hold `def`, or the closure of `p` that makes it.
+        let top = chain.last().copied().unwrap_or(def);
+        let holders = (sites.closures.get(&top)).map_or(&[][..], |s| &s.held_by[..]);
+        if !function {
+            return holders.contains(&var) || self.stored_back(sites, (p, var), &chain, holders);
+        }
+        let (mut seen, mut stack) = (vec![var], vec![var]);
+        while let Some(x) = stack.pop() {
+            if holders.contains(&x) {
+                return true;
+            }
+            let held =
+                (sites.closures.iter()).filter(|(_, s)| s.parent == p && s.held_by.contains(&x));
+            for (&c, _) in held {
+                for c in &self.fn_def(c).captures {
+                    if !seen.contains(&c.outer) {
+                        seen.push(c.outer);
+                        stack.push(c.outer);
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Does some function put into the value of `target` (a function and its local) one of the
+    /// closures of `chain`, or a local of that function among `holders`?
+    fn stored_back(
+        &self,
+        sites: &Sites,
+        target: (DefId, LocalId),
+        chain: &[DefId],
+        holders: &[LocalId],
+    ) -> bool {
+        (sites.stores.iter()).any(|(&f, stores)| {
+            stores.iter().any(|s| {
+                self.declaring(sites, f, s.into) == target
+                    && match s.value {
+                        Stored::Closure(c) => chain.contains(&c),
+                        Stored::Local(l) => {
+                            let (q, z) = self.declaring(sites, f, l);
+                            q == target.0 && holders.contains(&z)
+                        }
+                    }
+            })
+        })
     }
 }

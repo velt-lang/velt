@@ -25,21 +25,16 @@ import {
   strWord2,
 } from "velt/lang/intrinsics";
 import { noEd } from "velt/lang/hooks/str_key";
+import {
+  FIELD,
+  INLINE,
+  INLINE_LONE,
+  MAX_LEN,
+  OFFSET_SHIFT,
+  SLICE,
+  SLICE_HEADER,
+} from "velt/lang/string/value_bits";
 
-/** Bit 63 of `w2`: an inline string. */
-const INLINE: u64 = 0x8000000000000000;
-/** Byte 23 of an inline string that may hold lone surrogates has this bit set (bit 61 of `w2`). */
-const INLINE_LONE: u64 = 0x2000000000000000;
-/** The longest string (velt_rt `str::MAX_LEN`): a plain heap string's `w2` is its capacity, from
- * 1 to this; a slice's has bit 62 set. */
-const MAX_LEN: u64 = 0x7fffffff;
-/** Bit 62 of `w2`: a slice (velt_rt `str/slice.rs`), and bit 61: its buffer has a header (its
- * text is not ASCII). */
-const SLICE: u64 = 0x4000000000000000;
-const SLICE_HEADER: u64 = 0x2000000000000000;
-/** A slice's byte offset of its text into the buffer: bits 31..60 of `w2`. */
-const OFFSET_SHIFT: u64 = 31;
-const FIELD: u64 = 0x3fffffff;
 /** The `lone` field of a non-ASCII heap buffer: 16 bytes before its text. */
 const LONE_FIELD: usize = 16;
 /** A `lone` field at or above this is unknown (velt_text `wtf8::LONE_UNKNOWN`, `usize::MAX`: all

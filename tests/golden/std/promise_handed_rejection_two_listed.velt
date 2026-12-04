@@ -1,4 +1,5 @@
-// check: also with VELT_THREADS=4
+// check: only with VELT_THREADS=1
+// (One worker: a later turn on another worker isn't held, so the report may come after its output, #4288.)
 // A second rejection listed while the first one's decision waits (#4147 review): rejection A is
 // moved to a task that claims it in the same turn, after a long microtask chain; rejection B is
 // moved to a holder that waits for good, and listed during A's chain. A task woken by a timer

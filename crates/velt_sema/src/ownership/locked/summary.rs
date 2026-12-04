@@ -45,14 +45,22 @@ pub(super) struct Summaries {
     /// Object types with a field assigned somewhere (`Program::assigned_objects`, known only once
     /// sema is done): a copy of such a value can drift from the original.
     pub(super) assigned: FxHashSet<DefId>,
+    /// The functions summarized when restricted (`compute`'s `asked` and their callees).
+    wanted: Option<FxHashSet<DefId>>,
 }
 
 impl Summaries {
-    pub(super) fn compute(cx: &mut Ctx) -> Self {
+    /// `asked`: the functions whose summaries the checks may read, or `None` for all of them.
+    /// Only those and the functions they call by name, directly or not, are summarized: a
+    /// summary depends only on its callees' (`Walk::callees`), and the passes visit them in the
+    /// same order as among all functions, so each comes out as it would among all of them.
+    pub(super) fn compute(cx: &mut Ctx, asked: Option<FxHashSet<DefId>>) -> Self {
+        let wanted = asked.map(|a| called_from(cx, a));
         let fns: Vec<DefId> = cx
             .fn_defs
             .iter()
             .copied()
+            .filter(|d| wanted.as_ref().is_none_or(|w| w.contains(d)))
             .filter(|d| {
                 let info = cx.fn_info(*d);
                 info.state == BodyState::Done && info.kind != FnKind::Closure
@@ -71,6 +79,7 @@ impl Summaries {
             sums: FxHashMap::default(),
             captures,
             assigned: crate::assigned_fields::assigned_objects(cx),
+            wanted,
         };
         // A body's summary depends only on the summaries of the functions it calls by name
         // (`Walk::callees`). A pass summarizes a function again only when one of those changed
@@ -149,6 +158,11 @@ impl Summaries {
     }
 
     pub(super) fn get(&self, d: DefId) -> Option<&Summary> {
+        // A summary read outside the restricted set would read `None` and lose its errors.
+        debug_assert!(
+            self.wanted.as_ref().is_none_or(|w| w.contains(&d)),
+            "ICE: the `with` checks read a summary they did not ask for"
+        );
         self.sums.get(&d)
     }
 
@@ -156,6 +170,30 @@ impl Summaries {
     pub(super) fn captured(&self, n: DefId) -> Vec<LocalId> {
         self.captures.get(&n).cloned().unwrap_or_default()
     }
+}
+
+/// `from` and every function they call by name, directly or through other functions: every
+/// call `Walk::call` reads a summary for, and more (a skipped intrinsic's arguments).
+fn called_from(cx: &Ctx, from: FxHashSet<DefId>) -> FxHashSet<DefId> {
+    let mut todo: Vec<DefId> = from.iter().copied().collect();
+    let mut seen = from;
+    while let Some(d) = todo.pop() {
+        let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
+            continue;
+        };
+        visit::exprs(&f.body.block, &mut |e| {
+            if let E::Call {
+                callee: Callee::Def(g, _),
+                ..
+            } = &e.kind
+            {
+                if seen.insert(*g) {
+                    todo.push(*g);
+                }
+            }
+        });
+    }
+    seen
 }
 
 /// The parameter bit of the parameter at `i` (parameters past 63 share the last bit).
@@ -447,4 +485,31 @@ impl<F: Facts + ?Sized> Visit for Walk<'_, '_, F> {
             _ => {}
         }
     }
+}
+
+/// The functions whose summaries the checks of `found`'s callbacks may read: those called by
+/// name in the bodies `take_bodies` gathers (the callback and closures, which a function value
+/// may resolve to wherever they are made) and the named functions those values resolve to
+/// (each named somewhere as a value, `ExprKind::FnRef`). Not the candidates of an opaque callback
+/// (`candidates.rs`): every named function with the callback's parameter types, even one only
+/// ever called directly, so a program with one summarizes every function (`check_locked`).
+pub(super) fn asked(cx: &Ctx, found: &super::callbacks::Found) -> FxHashSet<DefId> {
+    // Each callback is also a closure or a function named as a value, found below; these two
+    // only keep the set right should that stop holding.
+    let mut out: FxHashSet<DefId> = found.callbacks.iter().map(|c| c.0).collect();
+    out.extend(found.named.iter().map(|n| n.0));
+    for &d in &cx.fn_defs {
+        let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
+            continue;
+        };
+        if cx.fn_info(d).kind == crate::defs::FnKind::Closure {
+            out.insert(d);
+        }
+        crate::visit_ref::exprs(&f.body.block, &mut |e| {
+            if let E::FnRef(g, _) = &e.kind {
+                out.insert(*g);
+            }
+        });
+    }
+    out
 }

@@ -174,6 +174,7 @@ fn reload_with(
     let verbose = flags.verbose;
     let mut sess = Session::new();
     sess.show_details = flags.details;
+    sess.verbose = verbose;
     // The running version's counted types are what live values were made with: they stay the
     // baseline until a version is taken in (swapped in, or restarted into). A version that fails
     // after lowering never ran, so its seed must not become the next comparison's baseline.
@@ -215,7 +216,7 @@ fn reload_with(
         carried.kept = sess.kept.take();
         carried.kept_lowering = sess.kept_lowering.take();
         if let (true, Some(why)) = (verbose, sess.splice_refused.take()) {
-            eprintln!("velt dev: lowered whole: {why}");
+            crate::style::line(format_args!("velt dev: lowered whole: {why}"));
         }
         match out {
             Ok(Some(p)) => {
@@ -226,12 +227,13 @@ fn reload_with(
             Ok(None) => {
                 if verbose {
                     let why = sess.warm_refused.take().unwrap_or_default();
-                    eprintln!("velt dev: the cold front end: {why}");
+                    crate::style::line(format_args!("velt dev: the cold front end: {why}"));
                 }
                 // The cold build starts from a fresh session (its timings, files, diagnostics).
                 let details = sess.show_details;
                 sess = Session::new();
                 sess.show_details = details;
+                sess.verbose = verbose;
                 sess.counted_seed = Some(running.clone());
                 sess.keep_check = true;
                 sess.keep_lowering = true;
@@ -255,10 +257,10 @@ fn reload_with(
         let interfaces = sess.interfaces.take();
         if let (true, Some(before)) = (verbose, &carried.own) {
             let edit = super::edits::classify(before, &own);
-            eprintln!("velt dev: edit: {edit}");
+            crate::style::line(format_args!("velt dev: edit: {edit}"));
             if let (Some(a), Some(b)) = (&carried.interfaces, &interfaces) {
                 if let Some(said) = super::edits::cutoff(&edit, &a.changes(b)) {
-                    eprintln!("velt dev: {said}");
+                    crate::style::line(format_args!("velt dev: {said}"));
                 }
             }
         }
@@ -271,7 +273,7 @@ fn reload_with(
             carried.kept_files = carried.kept.as_ref().map(|_| driver::copy_files(&sess.sm));
             carried.kept_lowering = sess.kept_lowering.take();
             if let (true, Some(kept)) = (verbose, &carried.kept) {
-                eprintln!("velt dev: {}", kept_report(kept));
+                crate::style::line(format_args!("velt dev: {}", kept_report(kept)));
             }
         }
         carried.own = Some(own);
@@ -279,6 +281,7 @@ fn reload_with(
     }
     let mut files: Vec<_> = sess.sm.files().map(|(_, f)| f.path.clone()).collect();
     files.extend(source_files(opts.packages.as_ref()));
+    files.extend(crate::driver::prebuilt_library_files());
     let program = program.and_then(|p| {
         step(Step::Loading);
         load(&sess).map_err(crate::driver::BuildError::Failed)?;
@@ -311,6 +314,8 @@ fn reload_with(
         Some(changed) => session.reload_changed(&program, &changed, &mut steps),
         None => session.reload_timed(&program, &mut steps),
     };
+    // The hook library's calls out reach the swapped-in version (`calls_out.rs`).
+    crate::dev::calls_out::reloaded(session, &outcome);
     // The version taken in is what the next splice changes.
     if let (Ok(Reload::Swapped { .. }), true) = (&outcome, carried.kept_lowering.is_some()) {
         carried.dev_program = sess.debug_kept.take().map(|kept| (program, kept));

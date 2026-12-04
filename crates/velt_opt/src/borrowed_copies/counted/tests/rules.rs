@@ -147,6 +147,147 @@ fn a_pointer_into_the_object_read_after_a_freeing_call_keeps_the_count() {
     }
 }
 
+/// How a path that stores the object elsewhere ends.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Ends {
+    /// `panic()`, with nothing to clean up.
+    Panics,
+    /// A call that unwinds to a pad, which releases nothing of the family's.
+    Unwinds,
+    /// The same, the pad releasing the copy: nothing was stored.
+    UnwindsReleasing,
+}
+
+/// `r = this.data; r.count++; if (go) { other.data = this.data; … } else { x = r.len; release r;
+/// return x }`, the first path ending as `ends` says: whether the increment and the release are
+/// gone. `catches`: the program has cleanup pads. `returns` false leaves the second path out.
+fn ended(ends: Ends, catches: bool, returns: bool) -> bool {
+    let mut k = kit();
+    let resume = catches.then(|| k.pb.ext("velt_eh_resume", &[], Ty::Unit, true));
+    let mut fb = FuncBuilder::export("f", &[Ty::Ptr, Ty::Ptr, Ty::Bool], Ty::U64);
+    let (this, other, go) = (fb.param(0), fb.param(1), fb.param(2));
+    let [b, away, on, dead] = [fb.block(), fb.block(), fb.block(), fb.block()];
+    let (r, q) = share(&mut fb, b, field_of(this, k.obj, 0));
+    fb.term(dead, Terminator::Unreachable);
+    if returns {
+        fb.branch(b, go, away, on);
+    } else {
+        fb.goto(b, away);
+    }
+    if ends != Ends::UnwindsReleasing {
+        // A value read beside the family's, as lowering's copy of a closure is: not a member.
+        let stored = fb.local(Ty::Ptr);
+        let field = field_of(this, k.obj, 0);
+        fb.assign(away, stored, Rvalue::Use(copy_place(field)));
+        let to = field_of(other, k.obj, 0);
+        fb.push(away, Stmt::Assign(to, Rvalue::Use(copy_local(stored))));
+    }
+    let mut qs = vec![q];
+    let pad = (ends != Ends::Panics).then(|| {
+        let mut pad = fb.block();
+        let first = pad;
+        if ends == Ends::UnwindsReleasing {
+            let (next, q2) = release(&mut fb, pad, r, k.free);
+            pad = next;
+            qs.push(q2);
+        }
+        let resume = resume.expect("a pad in a program that catches");
+        fb.term(
+            pad,
+            Terminator::Call {
+                callee: Callee::Extern(resume),
+                args: vec![],
+                dest: None,
+                next: dead,
+                unwind: None,
+            },
+        );
+        first
+    });
+    fb.term(
+        away,
+        Terminator::Call {
+            callee: Callee::Func(k.stuck),
+            args: vec![copy_local(other)],
+            dest: None,
+            next: dead,
+            unwind: pad,
+        },
+    );
+    let x = read_len(&mut fb, &k, on, r);
+    let (exit, q2) = release(&mut fb, on, r, k.free);
+    fb.ret(exit, copy_local(x));
+    if returns {
+        qs.push(q2);
+    }
+    let mut pb = k.pb;
+    let f = pb.add(fb.finish());
+    let mut p = pb.finish();
+    run(&mut p);
+    assert_valid(&p);
+    let stores = (p.funcs[f.0 as usize].blocks.iter().flat_map(|b| &b.stmts))
+        .filter(
+            |s| matches!(s, Stmt::Assign(d, _) if count_word(d).is_some_and(|q| qs.contains(&q))),
+        )
+        .count();
+    assert!(
+        stores == 0 || stores == qs.len(),
+        "{stores} of {}",
+        qs.len()
+    );
+    stores == 0
+}
+
+#[test]
+fn a_reference_a_path_that_never_returns_gives_to_memory_keeps_its_count() {
+    // What the path stored is read again once the panic is caught, and then released (the
+    // function may have no return at all: `held.f = f; panic(…)`).
+    for returns in [true, false] {
+        assert!(!ended(Ends::Panics, true, returns), "returns: {returns}");
+        assert!(!ended(Ends::Unwinds, true, returns), "returns: {returns}");
+        assert!(
+            ended(Ends::UnwindsReleasing, true, returns),
+            "returns: {returns}"
+        );
+    }
+    // With no catch the program ends there, and no reference is given back any more: the copy
+    // borrows on the path that returns. A family with no release at all never does.
+    assert!(ended(Ends::Panics, false, true));
+    assert!(!ended(Ends::Panics, false, false));
+}
+
+/// A branch to where nothing goes (a `switch`'s no case, lowered to an empty block ending in
+/// `Unreachable`) is no way out with the reference, in a program that catches either; one with
+/// something before its end is (a panic's path).
+#[test]
+fn a_branch_to_the_impossible_is_not_a_path_that_never_returns() {
+    for (runs, borrows) in [(false, true), (true, false)] {
+        let mut k = kit();
+        k.pb.ext("velt_eh_resume", &[], Ty::Unit, true);
+        let mut fb = FuncBuilder::export("f", &[Ty::Ptr, Ty::Ptr, Ty::Bool], Ty::U64);
+        let (this, other, go) = (fb.param(0), fb.param(1), fb.param(2));
+        let [b, on, dead] = [fb.block(), fb.block(), fb.block()];
+        let (r, q) = share(&mut fb, b, field_of(this, k.obj, 0));
+        fb.branch(b, go, dead, on);
+        if runs {
+            fb.push(
+                dead,
+                Stmt::Assign(
+                    field_of(other, k.obj, 0),
+                    Rvalue::Use(copy_place(field_of(this, k.obj, 0))),
+                ),
+            );
+        }
+        fb.term(dead, Terminator::Unreachable);
+        let x = read_len(&mut fb, &k, on, r);
+        let (exit, q2) = release(&mut fb, on, r, k.free);
+        fb.ret(exit, copy_local(x));
+        let f = k.pb.add(fb.finish());
+        let p = k.pb.finish();
+        assert_eq!(decide(p, f, &[[q, q2]]), vec![borrows], "runs {runs}");
+    }
+}
+
 /// Every runtime function taken as freeing no counted object is a real `velt_rt` export: a
 /// rename cannot leave a stale name in the safe set while the new name is taken as freeing,
 /// nor move a freeing function into it unnoticed.

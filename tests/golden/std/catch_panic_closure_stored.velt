@@ -1,0 +1,51 @@
+// A closure stored in an object before a panic that `catchPanic` catches: the object's reference
+// is its own, in a release build too (velt_opt `borrowed_copies/counted`: the function that
+// stores it never returns).
+import { catchPanic } from "velt/task";
+
+class Held {
+  f: ((v: string) => void) | null = null;
+}
+
+function run(execute: (f: (v: string) => void) => void, n: number): void {
+  const prefix = `run ${n}`;
+  execute((v) => {
+    console.log(prefix, v);
+  });
+}
+
+async function attempt(n: number): Promise<string> {
+  const held = new Held();
+  run(
+    (f) => {
+      held.f = f;
+      panic(`boom ${n}`);
+    },
+    n,
+  );
+  return "not here";
+}
+
+async function attemptPromise(n: number): Promise<string> {
+  const held = new Held();
+  const p = new Promise<string>((resolve) => {
+    held.f = resolve;
+    panic(`boom ${n}`);
+  });
+  return await p;
+}
+
+async function main() {
+  for (let i = 0; i < 4; i++) {
+    try {
+      console.log(await catchPanic(async () => await attempt(i)));
+    } catch (e) {
+      console.log(`caught ${i}`);
+    }
+    try {
+      console.log(await catchPanic(async () => await attemptPromise(i)));
+    } catch (e) {
+      console.log(`caught the executor ${i}`);
+    }
+  }
+}
