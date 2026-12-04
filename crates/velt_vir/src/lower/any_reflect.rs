@@ -336,15 +336,17 @@ impl FnLower<'_, '_> {
                 };
                 let a = self.cx.adt_def(d);
                 let names: Vec<String> = a.fields.iter().map(|f| f.name.clone()).collect();
+                // In the order the program's literals add the keys in (key_order.rs).
+                // A subclass of a std class lists its own fields in declaration order.
+                let added: Vec<usize> = match self.cx.key_order(d) {
+                    Some(o) if first == 0 => o.iter().map(|&i| i as usize).collect(),
+                    _ => (first..names.len()).collect(),
+                };
                 let order = velt_sema::property_order::js_key_order(
-                    &names[first..]
-                        .iter()
-                        .map(|n| n.as_str())
-                        .collect::<Vec<_>>(),
+                    &added.iter().map(|&i| names[i].as_str()).collect::<Vec<_>>(),
                 );
                 let mut out = vec![];
-                for k in order {
-                    let i = first + k;
+                for i in order.into_iter().map(|k| added[k]) {
                     let name = &names[i];
                     if velt_sema::property_order::is_hidden_key(name) {
                         continue;

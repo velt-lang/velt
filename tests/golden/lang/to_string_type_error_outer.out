@@ -1,0 +1,21 @@
+concat true Cannot convert a Symbol value to a string
+object operand true Cannot convert object to primitive value
+join of a literal true Cannot convert a Symbol value to a string
+String of a list true Cannot convert a Symbol value to a string
+plus a list true Cannot convert a Symbol value to a string
+template list true Cannot convert a Symbol value to a string
+nested join true Cannot convert a Symbol value to a string
+member template true Cannot convert a Symbol value to a string
+member plus true Cannot convert a Symbol value to a string
+Number of a symbol true Cannot convert a Symbol value to a number
+unary plus of a symbol true Cannot convert a Symbol value to a number
+symbol[] join true Cannot convert a Symbol value to a string
+union join true Cannot convert a Symbol value to a string
+nullable join true Cannot convert a Symbol value to a string
+nested typed join true Cannot convert a Symbol value to a string
+toString of p
+class then symbol true Cannot convert a Symbol value to a string
+x||y a,b;;c []
+o/k
+module top level true Cannot convert a Symbol value to a string
+done

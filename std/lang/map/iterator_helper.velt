@@ -13,6 +13,7 @@ import {
   MAP_VALUE_AT,
 } from "velt/lang/hooks/keys";
 import { MapCursor } from "velt/lang/map/cursor";
+import { iteratorDone } from "velt/lang/iterator/done";
 
 /**
  * An iterator a helper makes: each step reads its source as far as the helper needs, so values
@@ -39,7 +40,7 @@ export class IteratorHelper<T, E = never> implements IterableIterator<T, E>, Ite
   /** The next value, or a `done` result past the end. */
   next(): IteratorResult<T> throws E {
     if (!this.step()) {
-      return { done: true };
+      return iteratorDone();
     }
     return { value: this.read(), done: false };
   }
@@ -67,7 +68,7 @@ export class IteratorHelper<T, E = never> implements IterableIterator<T, E>, Ite
       this.finished = true;
       close();
     }
-    return { done: true };
+    return iteratorDone();
   }
 
   /** The iterator itself. */

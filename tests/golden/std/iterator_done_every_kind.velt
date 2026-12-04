@@ -1,0 +1,145 @@
+// Every kind of iterator std has gives a finished result as JS's does (#1584): printed with its
+// `value: undefined`, seen by `"value" in r`. Arrays, maps, sets, strings, generators (after the
+// end, `return()` and `throw()`), iterator helpers, async generators, a stream's reader and
+// async iterator, and fetch bodies. Streams aren't on wasm, so this is a `std/` golden.
+function show<T>(label: string, r: IteratorResult<T>) {
+  console.log(label, r, "value" in r, r.value === undefined, JSON.stringify(r));
+}
+
+// A stream's async iterator gives `{ done: true, value: undefined }` on Node, in that order;
+// velt prints a result in its type's order (#4386), so these rows print its parts.
+function parts<T>(label: string, r: IteratorResult<T>) {
+  console.log(label, r.done, "value" in r, r.value === undefined, JSON.stringify(r));
+}
+
+function* gen(): Generator<number> {
+  yield 1;
+}
+
+async function* agen(): AsyncGenerator<number> {
+  yield 1;
+}
+
+function last<T>(it: Iterator<T>): IteratorResult<T> {
+  let r = it.next();
+  while (!r.done) {
+    r = it.next();
+  }
+  return r;
+}
+
+async function lastAsync<T, E>(it: AsyncIterator<T, E>): Promise<IteratorResult<T>, E> {
+  let r = await it.next();
+  while (!r.done) {
+    r = await it.next();
+  }
+  return r;
+}
+
+function* caught(): Generator<number> {
+  try {
+    yield 1;
+  } catch (e) {}
+}
+
+function* echo(): Generator<number, void, number> {
+  const x = yield 1;
+  console.log("echo got", x);
+}
+
+async function main() {
+  show("array", last([1, 2][Symbol.iterator]()));
+  const none: number[] = [];
+  show("array empty", none[Symbol.iterator]().next());
+  const m = new Map<string, number>([["a", 1]]);
+  show("map entries", last(m.entries()));
+  show("map keys", last(m.keys()));
+  show("map values", last(m.values()));
+  show("map iterator", last(m[Symbol.iterator]()));
+  const s = new Set<number>([1]);
+  show("set values", last(s.values()));
+  show("set entries", last(s.entries()));
+  show("string", last("ab"[Symbol.iterator]()));
+  const g = gen();
+  show("generator end", last(g));
+  show("generator again", g.next());
+  show("generator return", gen().return());
+  const t = gen();
+  t.next();
+  try {
+    t.throw(new Error("x"));
+  } catch (e) {
+    show("generator after throw", t.next());
+  }
+  show("helper map", last(new Set([1, 2]).values().map((x: number) => x * 2)));
+  show("helper filter", last(new Set([1, 2]).values().filter((x: number) => x > 1)));
+  show("helper take", last(new Set([1, 2]).values().take(1)));
+  show("helper drop", last(new Set([1, 2]).values().drop(1)));
+  show("helper flatMap", last(new Set([1, 2]).values().flatMap((x: number) => [x, x])));
+  show("async generator end", await lastAsync(agen()));
+  show("async generator return", await agen().return());
+  const rs = new ReadableStream<string>({
+    start(c) {
+      c.enqueue("a");
+      c.close();
+    },
+  });
+  const reader = rs.getReader();
+  await reader.read();
+  show("stream read", await reader.read());
+  const open = new ReadableStream<string>({
+    start(c) {
+      c.enqueue("c");
+    },
+  });
+  parts("stream iterator return", await open[Symbol.asyncIterator]().return());
+  const closed = new ReadableStream<string>({
+    start(c) {
+      c.enqueue("d");
+      c.close();
+    },
+  });
+  parts("stream iterator end", await lastAsync(closed[Symbol.asyncIterator]()));
+  const body = new Response("ab").body!;
+  parts("response body end", await lastAsync(body[Symbol.asyncIterator]()));
+  const body2 = new Response("cd").body!;
+  parts("response body return", await body2[Symbol.asyncIterator]().return());
+  const req = new Request("http://localhost/", { method: "POST", body: "ef" }).body!;
+  parts("request body end", await lastAsync(req[Symbol.asyncIterator]()));
+  const mk = m.keys();
+  last(mk);
+  show("map keys again", mk.next());
+  const sv = s.values();
+  last(sv);
+  show("set values again", sv.next());
+  const c = caught();
+  c.next();
+  show("generator throw caught", c.throw(new Error("y")));
+  const ev = echo();
+  ev.next();
+  show("generator next(v) end", ev.next(2));
+  show("generator next(v) again", ev.next(3));
+  const hm = new Set([1, 2]).values().map((x: number) => x * 2);
+  hm.next();
+  show("helper return", hm.return());
+  const again = new ReadableStream<string>({
+    start(c) {
+      c.enqueue("e");
+      c.close();
+    },
+  });
+  const ai = again[Symbol.asyncIterator]();
+  await lastAsync(ai);
+  parts("stream iterator again", await ai.next());
+  parts("stream iterator return after end", await ai.return());
+  const kept = new ReadableStream<string>({
+    start(c) {
+      c.enqueue("f");
+    },
+  });
+  parts("stream preventCancel return", await kept.values({ preventCancel: true }).return());
+  const req2 = new Request("http://localhost/", { method: "POST", body: "gh" }).body!;
+  parts("request body return", await req2[Symbol.asyncIterator]().return());
+}
+
+main();

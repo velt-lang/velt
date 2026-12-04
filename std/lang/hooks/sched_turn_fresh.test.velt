@@ -3,13 +3,20 @@
 // A poll whose promises only input woke on its thread is a later turn's (`S_FRESH`); a wake of the
 // task itself from another thread between the poll's look and its store (`NOTIFIED`, no cause)
 // keeps it old. Hand-made task blocks put the state where the race would, which a program reaches
-// only in a window two instructions wide.
+// only in a window two instructions wide. Also the state after a poll the task itself was woken
+// during (`queuedAfter`): a later turn's when only input woke it, as a wake from off the workers
+// says (`notifiedCause`, #4429).
 import { describe, expect, it } from "velt/test";
+import { Ptr, export as cExport } from "velt/ffi";
+import { addressAtomicLoad, addressAtomicStore, exportedAddress } from "velt/lang/intrinsics";
+import * as th from "#sched-thread";
+import * as mr from "velt/lang/hooks/mem_raw";
 import * as m from "velt/lang/hooks/sched_mem";
 import * as hr from "velt/lang/hooks/sched_node_handed";
 import * as t from "velt/lang/hooks/sched_task";
 import * as tf from "velt/lang/hooks/sched_turn_fresh";
 import * as tw from "velt/lang/hooks/sched_turn_work";
+import * as sw from "velt/lang/hooks/sched_wake";
 
 /** Bytes of a hand-made task block: past every field these read or write. */
 const TASK: usize = 256;
@@ -50,6 +57,14 @@ describe("the state after a poll that woke promises", () => {
     expect(after(task(t.NOTIFIED, tf.N_INPUT))).toEqual([t.SCHEDULED, true]);
   });
 
+  it("is a later turn's when only input woke the task too (#4429)", () => {
+    expect(after(task(t.NOTIFIED | tw.S_FRESH, tf.N_INPUT))).toEqual([
+      t.SCHEDULED | tw.S_FRESH,
+      true,
+    ]);
+    expect(after(task(t.NOTIFIED | tw.S_FRESH, tf.N_TURN))).toEqual([t.SCHEDULED, true]);
+  });
+
   it("forgets an earlier poll's causes when a poll starts", () => {
     const k = task(t.SCHEDULED, tf.N_INPUT | tw.TURN);
     tf.pollStarts(k);
@@ -57,3 +72,101 @@ describe("the state after a poll that woke promises", () => {
     m.release(k, TASK);
   });
 });
+
+/** The state task `k` is queued in when its poll ends in state `was` (`queuedAfter`). */
+function queued(was: u32): u32 {
+  const k = task(was, 0);
+  tf.queuedAfter(k, was);
+  const s = m.ld32(k + t.T_STATE);
+  m.release(k, TASK);
+  return s;
+}
+
+describe("the state after a poll the task was woken during (#4429)", () => {
+  it("is a later turn's when only input woke it, or its root yielded", () => {
+    expect(queued(t.NOTIFIED | tw.S_FRESH)).toBe(t.SCHEDULED | tw.S_FRESH);
+    expect(queued(t.YIELDED)).toBe(t.SCHEDULED | tw.S_FRESH);
+  });
+
+  it("is old when a turn woke it", () => {
+    expect(queued(t.NOTIFIED)).toBe(t.SCHEDULED);
+  });
+
+  it("says a wake from off the workers is input, and a task's run's is not", () => {
+    hr.used();
+    const out = m.zeroed(8);
+    // SAFETY: an `@export`ed `void* f(void*)`, what the thread runs.
+    expect(th.startDetached(unsafe { exportedAddress(causeOffWorkers) }, out)).toBe(true);
+    const start = performance.now();
+    while (loadWord(out) === 0 && performance.now() - start < 10000) {}
+    expect(loadWord(out)).toBe((tw.S_FRESH as usize) + 1);
+    expect(tf.notifiedCause()).toBe(0);
+    // The thread's last write is that word: freed once it is there.
+    if (loadWord(out) !== 0) {
+      m.release(out, 8);
+    }
+  });
+
+  it("is what a wake of a running task stores: a later turn's from off the workers", () => {
+    const k = task(t.RUNNING, 0);
+    const out = m.zeroed(16);
+    m.storeRelease(out + 8, k);
+    // SAFETY: an `@export`ed `void* f(void*)`, what the thread runs.
+    expect(th.startDetached(unsafe { exportedAddress(wakeOffWorkers) }, out)).toBe(true);
+    const start = performance.now();
+    while (loadWord(out) === 0 && performance.now() - start < 10000) {}
+    expect(loadWord(out)).toBe(1);
+    expect(m.ld32(k + t.T_STATE)).toBe(t.NOTIFIED | tw.S_FRESH);
+    // From this test's run, a task's: no cause.
+    m.st32(k + t.T_STATE, t.RUNNING);
+    sw.wake(k);
+    expect(m.ld32(k + t.T_STATE)).toBe(t.NOTIFIED);
+    m.release(k, TASK);
+    if (loadWord(out) !== 0) {
+      m.release(out, 16);
+    }
+  });
+
+  it("is old once a turn's wake joins the input's", () => {
+    const k = task(t.NOTIFIED | tw.S_FRESH, 0);
+    expect(tf.merged(k, t.NOTIFIED | tw.S_FRESH)).toBe(t.NOTIFIED);
+    tf.queuedAfter(k, t.NOTIFIED | tw.S_FRESH);
+    expect(m.ld32(k + t.T_STATE)).toBe(t.SCHEDULED);
+    m.release(k, TASK);
+  });
+});
+
+/**
+ * A thread the C library runs (`startDetached`), as a blocking pool's is: what a wake from it adds
+ * to `NOTIFIED`, plus one (so 0 means not there yet), at `out`.
+ */
+@cExport("std_test_turn_fresh_cause_off_workers")
+function causeOffWorkers(out: Ptr<u8> | null): Ptr<u8> | null {
+  const v = (tf.notifiedCause() as usize) + 1;
+  // SAFETY: `out` is the test's word, which it reads until this is there.
+  unsafe {
+    addressAtomicStore<usize>(mr.addr(out), v, "release");
+  }
+  return null;
+}
+
+/**
+ * A thread the C library runs, as `causeOffWorkers`: wakes the running task whose block is the
+ * word at `out + 8` (sched_wake.velt `wake`), then stores 1 at `out`.
+ */
+@cExport("std_test_turn_fresh_wake_off_workers")
+function wakeOffWorkers(out: Ptr<u8> | null): Ptr<u8> | null {
+  const a = mr.addr(out);
+  sw.wake(loadWord(a + 8));
+  // SAFETY: `out` is the test's word, which it reads until this is there.
+  unsafe {
+    addressAtomicStore<usize>(a, 1, "release");
+  }
+  return null;
+}
+
+/** The word at `a`, as another thread wrote it. */
+function loadWord(a: usize): usize {
+  // SAFETY: the test's word, which it frees only once the thread's last write is there.
+  return unsafe { addressAtomicLoad<usize>(a, "acquire") };
+}

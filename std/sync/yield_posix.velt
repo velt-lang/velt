@@ -1,0 +1,12 @@
+// velt/sync (internal): `#thread-yield`, letting another thread run, for `Backoff.snooze`. macOS
+// and Linux: `sched_yield`.
+
+declare c("c") function sched_yield$backoff(): i32;
+
+/** Gives the core to another thread that is ready to run, if any. */
+export function yieldThread(): void {
+  // SAFETY: no precondition.
+  unsafe {
+    sched_yield$backoff();
+  }
+}

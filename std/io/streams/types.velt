@@ -6,7 +6,10 @@ import { ReadableStreamDefaultController } from "velt/io/streams/controller";
 /** Why a stream was cancelled, as given to `cancel(reason)` (JS takes any value). */
 export type CancelReason = Error | string | null;
 
-/** One step of `reader.read()`: `{ value, done: false }`, or `{ done: true }` once closed. */
+/**
+ * One step of `reader.read()`: `{ value, done: false }`, or `{ value: undefined, done: true }`
+ * once closed.
+ */
 export type ReadableStreamReadResult<R> = IteratorResult<R>;
 
 /**

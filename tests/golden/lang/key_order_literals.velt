@@ -1,0 +1,187 @@
+// `Object.keys`, `for...in` and `console.log` list a struct or object type's keys in the order
+// the program's object literals write them, as JavaScript lists an object's keys in the order
+// they were added, when every literal of the type agrees on that order (#1593); a key no literal
+// writes keeps its declaration position among the others. A spread lists the keys it takes from
+// its source in the source's order.
+// Node twin: key_order_literals.mjs.
+interface A {
+  x?: number | null;
+  y: string;
+}
+
+interface Item {
+  id: number;
+  name: string;
+  tags: string[];
+}
+
+interface Opt {
+  a: number;
+  note?: string;
+  b: number;
+}
+
+interface Numbered {
+  "2": string;
+  z: number;
+  "10": string;
+}
+
+function show(keys: string[], walked: string[]): void {
+  console.log(keys.join(","));
+  console.log(walked.join(","));
+}
+
+function showA(o: A): void {
+  const ks: string[] = [];
+  for (const k in o) {
+    ks.push(k);
+  }
+  show(Object.keys(o), ks);
+  console.log(o);
+}
+
+function showItem(o: Item): void {
+  const ks: string[] = [];
+  for (const k in o) {
+    ks.push(k);
+  }
+  show(Object.keys(o), ks);
+  console.log(o);
+}
+
+function showOpt(o: Opt): void {
+  const ks: string[] = [];
+  for (const k in o) {
+    ks.push(k);
+  }
+  show(Object.keys(o), ks);
+  console.log(o);
+}
+
+function showNumbered(o: Numbered): void {
+  const ks: string[] = [];
+  for (const k in o) {
+    ks.push(k);
+  }
+  show(Object.keys(o), ks);
+  console.log(o);
+}
+
+function make(n: number): Item {
+  return { name: "p" + n, id: n, tags: ["t"] };
+}
+
+function makeShort(n: number): Item {
+  return { name: "q" + n, id: n, tags: [] };
+}
+
+function opt(withNote: boolean): Opt {
+  return withNote ? { b: 1, a: 2, note: "n" } : { b: 3, a: 4 };
+}
+
+// A field-only interface and an unannotated literal of its fields share one type after erasure:
+// the interface's literals' order does not decide the unannotated literal's own.
+interface Pair {
+  a: number;
+  b: number;
+}
+
+type Duo = {
+  c: number;
+  d: number;
+};
+
+function pair(): Pair {
+  return { b: 2, a: 1 };
+}
+
+function duo(): Duo {
+  return { d: 2, c: 1 };
+}
+
+function pairKeys(p: Pair): string {
+  return Object.keys(p).join(",");
+}
+
+function asPair(): Pair {
+  const y = { a: 5, b: 6 };
+  return y;
+}
+
+// An optional key assigned after creation goes last.
+interface Late {
+  c: number;
+  a: number;
+  b?: number;
+}
+
+function early(): Late {
+  return { c: 1, b: 2, a: 3 };
+}
+
+// An unannotated spread literal whose keys are all written keeps its own order beside an
+// interface of its fields.
+interface Spread {
+  m: number;
+  n: number;
+}
+
+class MN {
+  m = 1;
+  n = 2;
+}
+
+function spreadNM(): Spread {
+  return { n: 2, m: 1 };
+}
+
+function main() {
+  const a: A = { y: "2", x: null };
+  showA(a);
+  showItem(make(1));
+  showItem(makeShort(2));
+  showOpt(opt(true));
+  showOpt(opt(false));
+  const n: Numbered = { z: 1, "10": "ten", "2": "two" };
+  showNumbered(n);
+  // A spread lists the keys it takes in its source's order.
+  const s = { ...a };
+  console.log(Object.keys(s).join(","));
+  console.log(s);
+  const t = { ...a, w: 1 };
+  console.log(Object.keys(t).join(","));
+  console.log(t);
+  // A value held as `any` lists the literal's order too.
+  const h: any = a;
+  console.log(JSON.stringify(h));
+  console.log(Object.keys(h).join(","), h);
+  console.log(pair().a + duo().c + early().a);
+  const y = { a: 1, b: 2 };
+  console.log(Object.keys(y).join(","), y);
+  console.log(pairKeys(y));
+  console.log(Object.keys(asPair()).join(","));
+  const ys: Pair[] = [];
+  ys.push(y);
+  console.log(Object.keys(ys[0]).join(","));
+  const ya: any = y;
+  console.log(Object.keys(ya).join(","), ya);
+  console.log(Object.keys(y as Pair).join(","));
+  const yt: Pair = y;
+  console.log(Object.keys(yt).join(","));
+  const z = { c: 1, d: 2 };
+  console.log(Object.keys(z).join(","), z);
+  const late: Late = { c: 4, a: 5 };
+  console.log(Object.keys(late).join(","));
+  late.b = 6;
+  console.log(Object.keys(late).join(","), late);
+  const e = {};
+  const v = { m: 1, n: 2, ...e };
+  const w = { ...new MN() };
+  console.log(spreadNM().m);
+  console.log(Object.keys(v).join(","), v);
+  console.log(Object.keys(w).join(","), w);
+  const ws: Spread[] = [v, w];
+  console.log(ws);
+  console.log(JSON.stringify(v as any));
+}
