@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use no_window::command;
 
 mod no_window;
+mod rc_stats;
 mod runtime_support;
 mod test_dir;
 
@@ -49,12 +50,10 @@ fn build_std(dir: &Path, name: &str, src: &str) -> PathBuf {
     exe
 }
 
-/// Every block allocated was freed (`VELT_RC_STATS`'s `blocks=allocated/freed`).
+/// Every block allocated was freed (`VELT_RC_STATS`'s `blocks=allocated/freed`, with the heap
+/// strings: `rc_stats::balance`).
 fn all_freed(err: &str) -> bool {
-    err.split_whitespace()
-        .find_map(|w| w.strip_prefix("blocks="))
-        .and_then(|b| b.split_once('/'))
-        .is_some_and(|(a, f)| a == f)
+    rc_stats::balance(err).is_some_and(|(a, f)| a == f)
 }
 
 /// Builds `src` and runs it `runs` times at 4 and at 8 workers, counted: exit 0, `want` printed,

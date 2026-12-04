@@ -101,7 +101,7 @@ impl FnLower<'_, '_> {
                 let text = lw.str_lit(n.word());
                 let src = lw.operand_addr(text, crate::vir::Ty::Agg(STR_AGG));
                 let o = lw.addr(Place::local(out));
-                lw.call_rt(super::rt::Rt::StrClone, vec![src, o], None);
+                lw.str_clone_at(src, o);
             },
         );
     }

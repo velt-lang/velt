@@ -8,6 +8,7 @@ use std::path::Path;
 use no_window::command;
 
 mod no_window;
+mod rc_stats;
 mod runtime_support;
 mod test_dir;
 
@@ -567,9 +568,7 @@ fn a_task_ending_last_on_another_worker_frees_its_block_first() {
         let stats = runs[0]
             .lines()
             .find_map(|l| l.strip_prefix("rc stats:"))
-            .and_then(|l| l.split_whitespace().find_map(|w| w.strip_prefix("blocks=")))
-            .and_then(|b| b.split_once('/'))
-            .map(|(a, f)| (a.to_string(), f.to_string()));
+            .and_then(rc_stats::balance);
         assert!(runs[0].starts_with("Some(0) done\n"), "{}", runs[0]);
         let (a, f) = stats.unwrap_or_else(|| panic!("no block counts: {}", runs[0]));
         assert_eq!(
@@ -633,9 +632,7 @@ fn a_node_woken_from_another_worker_after_its_task_ended_is_freed() {
         let stats = runs[0]
             .lines()
             .find_map(|l| l.strip_prefix("rc stats:"))
-            .and_then(|l| l.split_whitespace().find_map(|w| w.strip_prefix("blocks=")))
-            .and_then(|b| b.split_once('/'))
-            .map(|(a, f)| (a.to_string(), f.to_string()));
+            .and_then(rc_stats::balance);
         assert!(runs[0].starts_with("Some(0) got 3\n"), "{}", runs[0]);
         let (a, f) = stats.unwrap_or_else(|| panic!("no block counts: {}", runs[0]));
         assert_eq!(a == f, checks, "blocks {a}/{f}, the waker checks: {checks}");

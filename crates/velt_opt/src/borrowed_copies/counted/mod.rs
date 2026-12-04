@@ -70,15 +70,19 @@ use velt_vir::vir::{
 use crate::callgraph::CallGraph;
 use crate::locals::Usage;
 
+/// std's copy and drop of a string (`crate::str_hooks`), prebuilt or compiled in: they free only
+/// string buffers, never a counted object, and run no code of the program.
+fn string_core(symbol: &str) -> bool {
+    crate::str_hooks::is_clone_symbol(symbol) || crate::str_hooks::is_drop_symbol(symbol)
+}
+
 /// Runtime functions that free no counted object, besides those that write no memory compiled
 /// code reads (`velt_vir::math::effects`): allocation, and the string functions, which free
 /// only string buffers (never a counted object) and run no code of the program (an error's
 /// message built for a throw: `corrupt(\`page ${n}\`)`).
-const NO_FREE: [&str; 16] = [
+const NO_FREE: [&str; 14] = [
     "velt_rt_alloc",
     "velt_rt_realloc",
-    "velt_rt_str_clone",
-    "velt_rt_str_drop",
     "velt_rt_str_concat",
     // A string's own copy (std's `byteSlice` of a long ASCII piece): allocates or shares only.
     "velt_rt_str_own",
@@ -152,6 +156,7 @@ pub(crate) fn run(program: &mut Program) -> Vec<bool> {
             let s = e.symbol.as_str();
             let safe = e.noreturn
                 || NO_FREE.contains(&s)
+                || string_core(s)
                 || s == slice_entry
                 || velt_vir::math::effects(s).writes_nothing_visible()
                 || s.starts_with("velt_simd_")
@@ -196,13 +201,16 @@ pub(crate) fn run(program: &mut Program) -> Vec<bool> {
         // object in a release build), which allocates or shares and frees nothing.
         for &f in &scc {
             let func = &program.funcs[f.0 as usize];
-            frees.funcs[f.0 as usize] = func.blocks.is_empty() && !super::byte_slices(&func.symbol);
+            frees.funcs[f.0 as usize] = func.blocks.is_empty()
+                && !super::byte_slices(&func.symbol)
+                && !string_core(&func.symbol);
         }
         loop {
             let mut grew = false;
             for &f in &scc {
                 let i = f.0 as usize;
-                if !frees.funcs[i] && frees.frees(&program.funcs[i]) {
+                let f = &program.funcs[i];
+                if !frees.funcs[i] && !string_core(&f.symbol) && frees.frees(f) {
                     frees.funcs[i] = true;
                     grew = true;
                 }

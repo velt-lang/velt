@@ -405,6 +405,10 @@ struct Cx<'h> {
     sched_steps: bool,
     /// Did sema declare module_blocks.velt's hooks in its object (sched.rs `module_hook_live`)?
     module_hooks_declared: std::cell::OnceCell<bool>,
+    /// The first `declare`d function of each symbol and name, built on the first call of a
+    /// prebuilt hook sema declared (hook_calls.rs `hook_declared`): one map, not a scan of every
+    /// def per string copy and drop (3% of a debug build of a large program).
+    hook_externs: std::cell::OnceCell<FxHashMap<&'h str, DefId>>,
     held: Option<Vec<(FuncId, Work)>>, // module state's accesses, until main is built (drain)
     statics_table: Option<StaticId>,   // the process statics' table, its release to fill in
     /// The class id number of each `struct` type with an interface table (class_test.rs

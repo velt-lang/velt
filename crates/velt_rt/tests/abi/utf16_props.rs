@@ -14,7 +14,7 @@
 //! `VELT_UTF16_CASES` changes the number of operations.
 
 use super::utf16_model::{self as model, show, wtf8_decode, wtf8_encode};
-use crate::str::{cmp_utf16, velt_rt_str_cmp, velt_rt_str_concat, velt_rt_str_drop, wtf8, VeltStr};
+use crate::str::{cmp_utf16, str_drop, velt_rt_str_cmp, velt_rt_str_concat, wtf8, VeltStr};
 use crate::str_ops::slice::*;
 use crate::strbuf::{velt_rt_strbuf_new, velt_rt_strbuf_push_str};
 use std::mem::MaybeUninit;
@@ -152,7 +152,7 @@ pub(super) struct Rt(pub(super) VeltStr);
 
 impl Drop for Rt {
     fn drop(&mut self) {
-        unsafe { velt_rt_str_drop(&mut self.0) };
+        unsafe { str_drop(&mut self.0) };
     }
 }
 
@@ -248,7 +248,7 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
                     byte_slice(rs, from, to, n, out.as_mut_ptr());
                     let mut t = out.assume_init();
                     let got = (wtf8_decode(t.as_bytes()), t.units());
-                    velt_rt_str_drop(&mut t);
+                    str_drop(&mut t);
                     got
                 };
                 diff(

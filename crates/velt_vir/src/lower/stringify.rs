@@ -80,7 +80,7 @@ impl FnLower<'_, '_> {
             TyKind::Bool => self.call_rt(Rt::StrFromBool, vec![v, o], None),
             _ => {
                 let src = self.operand_addr(v, STR);
-                self.call_rt(Rt::StrClone, vec![src, o], None);
+                self.str_clone_at(src, o);
             }
         }
     }

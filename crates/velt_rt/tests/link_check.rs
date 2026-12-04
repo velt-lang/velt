@@ -40,7 +40,6 @@ static void out_bool(uint32_t stream, uint8_t v) {
 }
 void velt_rt_str_concat(const VeltStr*, const VeltStr*, VeltStr*);
 void velt_rt_str_append(VeltStr*, const VeltStr*);
-void velt_rt_str_drop(VeltStr*);
 int32_t velt_rt_str_cmp(const VeltStr*, const VeltStr*);
 void* velt_rt_alloc(uint64_t, uint64_t);
 void velt_rt_free(void*, uint64_t, uint64_t);
@@ -69,7 +68,6 @@ int32_t velt_main(void) {
     velt_rt_str_concat(&a, &b, &c);
     velt_rt_str_append(&c, &b);
     out_str(1, &c); out_byte(1, '\n');
-    velt_rt_str_drop(&c);
     write_i64(1, -42); out_byte(1, ' ');
     write_u64(1, 18446744073709551615ull); out_byte(1, ' ');
     out_str(1, &f);
@@ -302,7 +300,6 @@ int32_t velt_main(void) {
     velt_rt_strbuf_push_byte(&b, '}');
     velt_rt_strbuf_finish(&b, &s);
     out_str(1, &s); out_byte(1, '\n');
-    velt_rt_str_drop(&s);
     return 0;
 }
 "#;

@@ -126,6 +126,9 @@ const PRIVATE: &[(&str, &[&str])] = &[
     ),
     // The command-line arguments, read once and kept (#2196): `argList` reaches them by role.
     ("lang_hooks_process_argv", &["std/lang/hooks/process_argv"]),
+    // A string's copy and drop (#2196 track K S4): lowering reaches them through the hooks
+    // alone, in every program.
+    ("lang_hooks_str_core", &["std/lang/hooks/str_core"]),
     // std's writer of stdout and stderr (#2196): its buffers, its lock and its counts, which the
     // program reaches through its entries alone (std/lang/hooks/out_hooked.velt).
     (

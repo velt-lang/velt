@@ -8,6 +8,7 @@ use std::path::Path;
 use std::process::Output;
 
 mod no_window;
+mod rc_stats;
 // The `velt dev` session only: its HTTP and signal helpers serve tests/reload.rs.
 #[allow(dead_code)]
 mod reload_support;
@@ -386,13 +387,9 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
     assert!(loaded.contains(POSITIONS), "{loaded}");
     let (with, without) = (counters(&loaded), counters(&compiled));
     assert_eq!(with, without);
-    assert_eq!(counter(with, "alloc"), counter(with, "free"), "{with}");
-    let blocks = counter(with, "blocks");
-    assert_eq!(
-        blocks.split_once('/').map(|(a, b)| a == b),
-        Some(true),
-        "{with}"
-    );
+    // Blocks and heap strings balance together (`rc_stats::balance`).
+    let balance = rc_stats::balance(with);
+    assert!(balance.is_some_and(|(a, f)| a == f), "{with}");
     assert!(
         counter(with, "alloc").parse::<u64>().unwrap() >= 400,
         "{with}"

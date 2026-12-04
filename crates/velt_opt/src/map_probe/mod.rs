@@ -12,7 +12,7 @@
 //!   same text (a key `set` clones from the one `get` hashed counts);
 //! - nothing on a path from `Q` to `P` can write the memory they read ([`region`]): no store
 //!   through a pointer and no call other than the read-only probes themselves and
-//!   `velt_rt_str_clone` into a local (which writes the new value and the source's reference
+//!   std's `strClone` into a local (which writes the new value and the source's reference
 //!   count, never the text).
 //!
 //! It runs once inlining has settled, so the two probes of a fused `get` + `set` sit in one
@@ -34,6 +34,7 @@ use velt_vir::vir::{
 };
 
 use crate::srclocs::push_stmt;
+use crate::str_hooks::StrHook;
 use facts::Cx;
 use region::Point;
 
@@ -57,9 +58,6 @@ fn is_hook(symbol: &str, name: &str) -> bool {
         .is_some_and(|tail| tail.is_empty() || tail.starts_with("_L"))
 }
 
-/// `velt_rt_str_clone(src, out)`: writes `*out` and `src`'s reference count.
-const STR_CLONE: &str = "velt_rt_str_clone";
-
 /// The functions this pass knows, by id in one program.
 pub(crate) struct Probes {
     /// `Map.lookup` instances (pure, may be reused) and their parameter types.
@@ -70,7 +68,7 @@ pub(crate) struct Probes {
     read_only: FxHashSet<ExternId>,
     /// std's `strEquals` (and its clones), which only reads the strings.
     read_only_fns: FxHashSet<FuncId>,
-    clone: Option<ExternId>,
+    clone: StrHook,
     /// `velt_rt_alloc`: returns fresh memory, writes nothing a probe can read.
     alloc: Option<ExternId>,
 }
@@ -105,7 +103,7 @@ impl Probes {
             hash: hooks(velt_vir::math::STR_HASH),
             read_only: READ_ONLY_EXTERNS.iter().filter_map(|n| ext(n)).collect(),
             read_only_fns: hooks(velt_vir::math::STR_EQUALS),
-            clone: ext(STR_CLONE),
+            clone: StrHook::clone_of(program),
             alloc: ext("velt_rt_alloc"),
         }
     }
@@ -144,7 +142,7 @@ impl Probes {
     }
 
     fn is_clone(&self, callee: &Callee) -> bool {
-        matches!(callee, Callee::Extern(e) if Some(*e) == self.clone)
+        self.clone.matches(callee)
     }
 }
 
