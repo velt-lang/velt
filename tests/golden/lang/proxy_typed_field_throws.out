@@ -1,0 +1,10 @@
+a aa
+3
+caught true read name
+caught twice true
+caught taken true
+async caught true read name
+await caught true
+caught write count
+caught bump read count
+a 3
