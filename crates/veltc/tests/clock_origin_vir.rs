@@ -74,6 +74,23 @@ fn a_webassembly_program_exports_the_executor_s_statics() {
     }
 }
 
+/// Natively the environment's lock and own-variable bits are 32-bit words, as before the object
+/// (`ENV_LOCK`, `ENV_OWN`, std/lang/hooks/process_statics.velt): setting a variable takes the lock
+/// with a 32-bit compare-exchange (POSIX; Windows' environment has no lock of std's) and marks the
+/// variable the program's own with a 32-bit `or`.
+#[test]
+fn a_native_program_s_environment_words_are_32_bit() {
+    let v = vir(ENV_AND_SHARE, &[]);
+    let mut widths = vec![("velt_atomic_or_32_acqrel", "velt_atomic_or_64_acqrel")];
+    if !cfg!(windows) {
+        widths.push(("velt_atomic_cas_32_acq_rlx", "velt_atomic_cas_64_acq_rlx"));
+    }
+    for (narrow, wide) in widths {
+        assert!(v.contains(narrow), "{narrow} not in\n{v}");
+        assert!(!v.contains(wide), "{wide} in\n{v}");
+    }
+}
+
 /// Natively the executor's hooks are no prebuilt entry points (no object serves them there,
 /// velt_common `prebuilt::for_target`), so they track their callers as other std functions do
 /// (velt_vir `track_caller`): an async program's VIR (bench/async/channel_pipeline.velt) has a

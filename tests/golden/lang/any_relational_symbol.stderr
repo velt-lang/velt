@@ -1,1 +1,2 @@
-TypeError: Cannot convert a Symbol value to a number
+Uncaught TypeError: Cannot convert a Symbol value to a number
+any_relational_symbol.velt:3:10

@@ -3,10 +3,6 @@
 //! one thread, so these are plain memory operations; a lock word is 1 while held, and locking a
 //! held lock is a deadlock (reported).
 
-/// `velt_rt_thread_yield`: one thread, nothing to yield to.
-#[no_mangle]
-pub extern "C" fn velt_rt_thread_yield() {}
-
 /// `velt_rt_statics` (rt_abi.md "Process statics"): the WebAssembly runtime has no leak counters,
 /// so the drop function goes unused; the position cache takes std's epoch as the native runtime's
 /// does.

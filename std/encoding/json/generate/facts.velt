@@ -38,11 +38,27 @@ export function isIndex(name: string): bool {
   return Number(name) < 4294967295;
 }
 
+/**
+ * The fields of `t` in the order its objects' keys are added (`Type.keyOrder`: the order the
+ * program's literals write them in), those an extension adds last.
+ */
+function listed(t: Type): Field[] {
+  const out: Field[] = [];
+  for (const i of t.keyOrder) {
+    out.push(t.fields[i]);
+  }
+  const n = t.fields.length as i64;
+  for (let i = t.keyOrder.length as i64; i < n; i++) {
+    out.push(t.fields[i]);
+  }
+  return out;
+}
+
 /** The fields of `t` in the order JavaScript writes an object's keys: indexes, ascending, first. */
 export function keyOrder(t: Type): Field[] {
   const idx: Field[] = [];
   const rest: Field[] = [];
-  for (const f of t.fields) {
+  for (const f of listed(t)) {
     if (isIndex(f.name)) {
       idx.push(f);
     } else {

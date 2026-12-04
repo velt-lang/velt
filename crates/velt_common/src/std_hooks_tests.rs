@@ -208,3 +208,25 @@ fn every_built_in_method_of_an_any_is_a_row() {
     }
     assert_eq!(record_key("symGet"), "\u{FFFF}Symbol(recordSymGet)");
 }
+
+#[test]
+fn text_faults_are_hooks_that_throw() {
+    // `ToString`'s faults (text_faults.rs): each one in a hook module is a row of the table,
+    // declared throwing (lazy std gives an unchecked hook its row's `throws`).
+    for name in TEXT_FAULTS {
+        assert!(is_text_fault(name), "{name}");
+        if name.ends_with("::anyNumberOfBig") || name.starts_with("std/prelude/") {
+            continue;
+        }
+        let h = HOOKS.iter().find(|h| h.qualified() == name);
+        let Some(Hook {
+            sig: Sig::Fn(f), ..
+        }) = h
+        else {
+            panic!("{name}: no function hook");
+        };
+        assert!(f.throws.is_some(), "{name}: declared without `throws`");
+    }
+    assert!(!is_text_fault("std/lang/hooks/any_text::anyOwnFn"));
+    assert!(!is_text_fault("anyText"));
+}

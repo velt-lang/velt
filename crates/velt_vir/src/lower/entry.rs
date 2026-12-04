@@ -292,13 +292,23 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// `Uncaught <Name>: <message>` (an `Error`) or `Uncaught <value>` (anything else) on stderr
     /// for the error value at `ep` (for a union, of the member it holds).
     pub(super) fn report_uncaught(&mut self, ep: &Place, err: TyId) {
+        self.report_uncaught_with(|lw, buf| lw.push_error_text(buf, ep, err));
+    }
+
+    /// [`Self::report_uncaught`] of an error whose header and message are `text`
+    /// (`TypeError: …`), written without the error object.
+    pub(super) fn report_uncaught_text(&mut self, text: &str) {
+        self.report_uncaught_with(|lw, buf| lw.push_text(buf, text));
+    }
+
+    fn report_uncaught_with(&mut self, error_text: impl FnOnce(&mut Self, &Operand)) {
         // Only the first uncaught error is reported: another thread failing at the same time
         // waits for the process to end.
         self.call_rt(Rt::UncaughtReport, vec![], None);
         // Built whole and written in one write, so no other thread's output lands inside it.
         let (_, buf) = self.new_strbuf(0);
         self.push_text(&buf, "Uncaught ");
-        self.push_error_text(&buf, ep, err);
+        error_text(self, &buf);
         self.push_throw_loc(&buf);
         self.push_text(&buf, "\n");
         const STR: Ty = Ty::Agg(crate::vir::STR_AGG);

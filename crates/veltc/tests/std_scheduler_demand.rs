@@ -414,3 +414,27 @@ fn a_webassembly_timer_program_builds_the_same_with_std_up_front() {
         }
     }
 }
+
+/// A std root spelled through a `..` (`VELT_STD`), with std up front: the executor's WASI files,
+/// whose C declarations only std may make, are std's (velt_vir `srcloc` compares a file the root
+/// doesn't prefix canonically), so the timer program builds.
+#[test]
+fn a_wasi_build_with_a_std_root_spelled_through_dot_dot_builds() {
+    let src = "function main() {\n  setTimeout(() => console.log(\"t\"), 1);\n}\n";
+    let std = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("std");
+    let std = std.to_string_lossy().into_owned();
+    for eager in ["0", "1"] {
+        let mut env = vec![
+            ("VELT_BUILD_CACHE", "off"),
+            ("VELT_BUILD_STAMP", "off"),
+            ("VELT_STD", std.as_str()),
+        ];
+        if eager == "1" {
+            env.push(("VELT_EAGER_STD", "1"));
+        }
+        wasi_vir_with(src, &env);
+    }
+}

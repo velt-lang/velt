@@ -15,6 +15,7 @@ mod c_pointers;
 mod c_struct_layouts;
 mod c_wasi;
 mod catch_unwind_at;
+mod closure_group_code;
 mod const_arrays;
 mod control;
 mod counted_seed;
