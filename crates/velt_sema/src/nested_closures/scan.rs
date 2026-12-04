@@ -51,6 +51,10 @@ pub(crate) struct Scan {
     member_roots: FxHashSet<Span>,
     /// The spans of identifiers called or passed to a [`DROPS`] method (`f(…)`, `xs.map(f)`).
     not_held: FxHashSet<Span>,
+    /// Count every read that is not the callee of a call as held (only [`body_holds`] asks).
+    every_read: bool,
+    /// The spans of identifiers called (`f(…)`), for `every_read`.
+    callees: FxHashSet<Span>,
     /// Names bound by variables and parameters (not nested function names).
     pub binds: FxHashSet<String>,
     /// `this` appears.
@@ -231,6 +235,9 @@ impl Scan {
             }),
             E::Ident(id) => {
                 self.refs.insert(id.name.clone());
+                if self.every_read && !self.callees.contains(&e.span) {
+                    self.held.insert(id.name.clone());
+                }
                 if !self.member_roots.contains(&e.span) {
                     self.values.insert(id.name.clone());
                     if self.track_held && !self.not_held.contains(&e.span) {
@@ -240,6 +247,11 @@ impl Scan {
             }
             E::Member { object, .. } if matches!(object.kind, E::Ident(_)) => {
                 self.member_roots.insert(object.span);
+            }
+            E::Call { callee, .. } if self.every_read => {
+                if matches!(callee.kind, E::Ident(_)) {
+                    self.callees.insert(callee.span);
+                }
             }
             E::Call { callee, args, .. } if self.track_held => {
                 let drops = matches!(&callee.kind, E::Member { prop, .. } if DROPS.contains(&prop.name.as_str()));
@@ -283,7 +295,7 @@ impl Scan {
                         ast::ObjectProp::Shorthand(id) => {
                             self.refs.insert(id.name.clone());
                             self.values.insert(id.name.clone());
-                            if self.track_held {
+                            if self.track_held || self.every_read {
                                 self.held.insert(id.name.clone());
                             }
                         }
@@ -327,10 +339,12 @@ pub(super) fn held_in(stmts: &[ast::Stmt]) -> FxHashSet<String> {
     s.held
 }
 
-/// Does declaration statement `decl` read one of `names` as a value in its body (`return
-/// inner`, `[ev, od]`)? A recursive group made only for identity captures nothing, so a member
-/// has no env of its own: a member it reads is a new value at each read, never the one called,
-/// so a held declaration reading itself or its group stays a declaration, one value as before.
+/// Does declaration statement `decl` read one of `names` in its body other than as the callee
+/// of a call (`return inner`, `[ev, od]`, `id(r)`, `xs.push(r)`, `new Box(r)`, `[...r]`, `r.x`)?
+/// A recursive group made only for identity captures nothing, so a member has no env of its
+/// own: a member it reads is a new value at each read, never the one called, so a held
+/// declaration reading itself or its group in any way but a call stays a declaration, one value
+/// as before.
 pub(super) fn body_holds(decl: &ast::Stmt, names: &[&str]) -> bool {
     let S::Item(item) = &decl.kind else {
         return false;
@@ -338,8 +352,12 @@ pub(super) fn body_holds(decl: &ast::Stmt, names: &[&str]) -> bool {
     let I::Function(f) = &item.kind else {
         return false;
     };
-    let held = held_in(&f.body.stmts);
-    names.iter().any(|n| held.contains(*n))
+    let mut s = Scan {
+        every_read: true,
+        ..Scan::default()
+    };
+    s.block(&f.body);
+    names.iter().any(|n| s.held.contains(*n))
 }
 
 pub(crate) fn scan_stmt(st: &ast::Stmt) -> Scan {

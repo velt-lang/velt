@@ -137,3 +137,94 @@ function mkFact() {
 
 const f1 = mkFact();
 console.log("recursive", f1 === mkFact(), f1(5), f1 === f1);
+
+// A nested function calling itself and passing itself on (to a call, a method, `new`, a
+// spread, an array literal) is read as a value: it is the value it was called as.
+function idOf(x) {
+  return x;
+}
+
+class Box {
+  constructor(v) {
+    this.v = v;
+  }
+}
+
+class Keeper {
+  last = null;
+  map(f) {
+    this.last = f;
+    return f;
+  }
+  sort(f) {
+    this.last = f;
+    return f;
+  }
+}
+
+const ks = [];
+const kp = new Keeper();
+
+function viaArg() {
+  function r(n) {
+    return n === 0 ? idOf(r) : r(n - 1);
+  }
+  const k = r;
+  return r(3) === k;
+}
+
+function viaPush() {
+  function r(n) {
+    if (n === 0) {
+      ks.push(r);
+      return 0;
+    }
+    return r(n - 1);
+  }
+  r(2);
+  return ks[0] === r;
+}
+
+function viaNew() {
+  function r(n) {
+    return n === 0 ? new Box(r).v : r(n - 1);
+  }
+  const k = r;
+  return r(2) === k;
+}
+
+function viaMap() {
+  function r(n) {
+    return n === 0 ? kp.map(r) : r(n - 1);
+  }
+  const k = r;
+  return r(2) === k && kp.last === k;
+}
+
+function viaSort() {
+  function r(n) {
+    return n === 0 ? kp.sort(r) : r(n - 1);
+  }
+  const k = r;
+  return r(2) === k && kp.last === k;
+}
+
+function viaSpread() {
+  function r(n) {
+    return n === 0 ? [...[r]][0] : r(n - 1);
+  }
+  const k = r;
+  return r(2) === k;
+}
+
+function viaArray() {
+  function r(n) {
+    const xs = [r];
+    return n === 0 ? xs[0] : r(n - 1);
+  }
+  const k = r;
+  return r(2) === k;
+}
+
+console.log("passed on", viaArg(), viaPush(), viaNew(), viaMap(), viaSort());
+console.log("spread, array", viaSpread(), viaArray());
