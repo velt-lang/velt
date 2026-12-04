@@ -202,6 +202,9 @@ pub(crate) struct Budget {
     /// Per caller, recursive functions it has a copy of (inlined into it, directly or within
     /// another callee's body): their cycles are not inlined into it again (module docs).
     cycles: FxHashMap<FuncId, Vec<FuncId>>,
+    /// Per hinting function and hinted callee, the functions whose lowering set the hints it
+    /// carries (`hints::settle`): only hints that inlining brought into a function have one.
+    pub(crate) hint_origins: FxHashMap<(FuncId, FuncId), Vec<FuncId>>,
     /// Per caller, the callees of calls the round before made direct through the known vtables of
     /// objects it would replace but for them (`heap_sroa::devirt`): the next round inlines them
     /// without charging the budget (module docs). Taken by that round.
@@ -217,6 +220,7 @@ impl Budget {
             set_aside: vec![],
             set_aside_total: 0,
             cycles: FxHashMap::default(),
+            hint_origins: FxHashMap::default(),
             made_direct: FxHashMap::default(),
         }
     }
@@ -599,6 +603,15 @@ fn inline_into(
         }
         let resume = splice::resume_extern(&program.externs);
         splice::inline_call(&program.aggs, &mut program.funcs[fi], here, &body, resume);
+        // The callee's call-site hints come with its calls, and what they stand for
+        // (`hints::settle`).
+        for &g in &body.inline_calls {
+            let had = program.funcs[fi].inline_calls.contains(&g);
+            budget.carry_hint(caller, callee, g, had);
+            if !had {
+                program.funcs[fi].inline_calls.push(g);
+            }
+        }
         let grown = program.funcs[fi].blocks.len();
         in_loop.resize(grown, in_loop[here]);
         scan.resize(grown, in_loop[here]);

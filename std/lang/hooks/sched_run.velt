@@ -134,7 +134,7 @@ function ended(e: usize, k: usize, mode: u32, yields: bool): void {
       return;
     }
     // Woken during its poll, or its root yielded (a later turn, sched_turn_work.velt).
-    m.store32(k + t.T_STATE, tf.queuedAgain(was));
+    tf.queuedAfter(k, was);
     if (again(e, mode)) {
       m.st(e + t.E_AGAIN, k);
     } else {
@@ -351,7 +351,7 @@ function runEnd(e: usize, k: usize, mode: u32): void {
     const was = m.cas32(k + t.T_STATE, t.RUNNING, t.IDLE);
     if (was !== t.RUNNING) {
       // Woken during its poll, or its root yielded (a later turn, sched_turn_work.velt).
-      m.store32(k + t.T_STATE, tf.queuedAgain(was));
+      tf.queuedAfter(k, was);
       requeue(e, k, mode);
     }
   }
