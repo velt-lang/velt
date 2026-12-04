@@ -49,6 +49,21 @@ impl Cx<'_> {
 
     /// Record an `AnyTo` to the tuple type `t` (not counted in the standard library).
     pub(super) fn note_tuple_view(&mut self, t: TyId) {
+        if self.counts_tuple_view(t) {
+            self.facts.tuple_view_targets.insert(t);
+        }
+    }
+
+    /// Record the tuple type `t` of a value converted to a tuple type through `any` (a view's
+    /// original), boxed so that the view writes to the tuple itself.
+    pub(super) fn note_tuple_view_source(&mut self, t: TyId) {
+        if self.counts_tuple_view(t) {
+            self.facts.tuple_view_sources.insert(t);
+        }
+    }
+
+    /// Is `t` a tuple type, met outside the standard library's bodies?
+    fn counts_tuple_view(&self, t: TyId) -> bool {
         // The conversions of a shared std body's glue are the std body's (shape/glue.rs).
         let std = self.shapes.std_glue
             || self.cur_def.is_some_and(|d| match self.hir.def(d) {
@@ -57,22 +72,21 @@ impl Cx<'_> {
                     .starts_with(velt_common::std_modules::CANONICAL_PREFIX),
                 _ => false,
             });
-        if std || !matches!(self.raw_kind(t), TyKind::Tuple(_)) {
-            return;
-        }
-        self.facts.tuple_view_targets.insert(t);
+        !std && matches!(self.raw_kind(t), TyKind::Tuple(_))
     }
 
-    /// The view types implied by this pass's facts: the targets, each boxed.
+    /// The view types implied by this pass's facts: the targets, each boxed, and the types of
+    /// the tuples they view, boxed so that the `any` a view holds is the tuple itself.
     pub(super) fn close_tuple_views(&mut self, next: &mut Boxing) {
-        if self.facts.tuple_view_targets.is_empty() || self.std_hook_if_loaded(VIEW_NEW).is_none()
-        {
+        if self.facts.tuple_view_targets.is_empty() || self.std_hook_if_loaded(VIEW_NEW).is_none() {
             return;
         }
         for &t in &self.facts.tuple_view_targets {
             next.tuple_views.insert(t);
             next.boxes.insert(t);
         }
+        next.boxes
+            .extend(self.facts.tuple_view_sources.iter().copied());
     }
 
     /// The VIR fields before the elements of a value of the tuple type `t`: the view word.
@@ -192,6 +206,16 @@ impl FnLower<'_, '_> {
         hooks::tuple_view_at(self, ty::TupleView::arg(v.clone()), ty::USize::arg(at))
             .emit_to(self, cur.clone());
         cur
+    }
+
+    /// The contents of the struct or tuple value at `base` of type `t` for an access to its
+    /// field `index`: of a tuple view type, only that element is brought up to date.
+    pub(super) fn field_content(&mut self, base: &Place, t: TyId, index: u32) -> Place {
+        if !self.cx.tuple_view(t) {
+            return self.content(base, t);
+        }
+        let at = cint(i128::from(index), Ty::U64);
+        self.content_with(base, t, ViewSync::Slots(vec![at]))
     }
 
     /// The inline value `hdr` of the view type `t` to operate on: for a view, its elements in

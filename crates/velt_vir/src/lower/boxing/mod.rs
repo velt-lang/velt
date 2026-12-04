@@ -411,6 +411,8 @@ pub(super) struct Facts {
     pub(super) record_view_targets: FxHashSet<TyId>,
     /// Tuple types an `any` is converted to in the program's own code (tuple_view.rs).
     pub(super) tuple_view_targets: FxHashSet<TyId>,
+    /// Tuple types of the values converted to `any` and then to a view type (tuple_view.rs).
+    pub(super) tuple_view_sources: FxHashSet<TyId>,
     /// A share was lowered as a placeholder because its type was not counted yet: the output
     /// of this pass must not be used.
     pub(super) unmet: bool,
