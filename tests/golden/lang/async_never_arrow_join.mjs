@@ -107,10 +107,98 @@ async function third() {
   console.log(await pick(1), side("r"));
 }
 
+async function ifAwait(k) {
+  if (k > 0) return 1;
+  await stopA("if-fn");
+}
+async function swAwait(k) {
+  switch (k) {
+    case 1:
+      return 2;
+    default:
+      await stopA("sw-fn");
+  }
+}
+const ifAwaitA = async (k) => {
+  if (k > 0) return 3;
+  await stopA("if-arrow");
+};
+const swAwaitA = async (k) => {
+  switch (k) {
+    case 1:
+      return 4;
+    default:
+      await stopA("sw-arrow");
+  }
+};
+class Waits {
+  async ifM(k) {
+    if (k > 0) return 5;
+    await stopA("if-method");
+  }
+  async swM(k) {
+    switch (k) {
+      case 1:
+        return 6;
+      default:
+        await stopA("sw-method");
+    }
+  }
+}
+function initFail(k) {
+  if (k > 0) return 7;
+  const v = failN();
+}
+async function initFailA(k) {
+  if (k > 0) return 8;
+  const v = failN();
+}
+const condFail = (k) => {
+  switch (k) {
+    case 1:
+      return 9;
+    default:
+      k > 1 ? failN() : failN();
+  }
+};
+async function condFailA(k) {
+  if (k > 0) return 10;
+  k > -1 ? failN() : failN();
+}
+
+async function fourth() {
+  const w = new Waits();
+  const fs = [ifAwait, swAwait, ifAwaitA, swAwaitA, (k) => w.ifM(k), (k) => w.swM(k)];
+  for (const f of fs) {
+    console.log(await f(1));
+    try {
+      console.log(await f(0));
+    } catch (e) {
+      console.log("caught", e.message);
+    }
+  }
+  console.log(initFail(1), condFail(1), await initFailA(1), await condFailA(1));
+  for (const f of [() => initFail(0), () => condFail(0)]) {
+    try {
+      console.log(f());
+    } catch (e) {
+      console.log("caught", e.message);
+    }
+  }
+  for (const f of [() => initFailA(0), () => condFailA(0)]) {
+    try {
+      console.log(await f());
+    } catch (e) {
+      console.log("caught", e.message);
+    }
+  }
+}
+
 async function main() {
   await first();
   await second();
   await third();
+  await fourth();
 }
 
 main();

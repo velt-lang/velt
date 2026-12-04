@@ -92,7 +92,29 @@ function ok2(u: U): number {
   }
 }
 
+// A `never` call statement ends a path for TypeScript only when it calls a declared function or
+// method, not in parentheses: these give `Promise<void>`.
+const failC = (): never => {
+  throw new Error("c");
+};
+const c1 = async (k: number) => {
+  failC();
+};
+const c2 = async function (k: number) {
+  failC();
+};
+const c3 = async (k: number) => {
+  (fail());
+};
+const c4 = async function (k: number) {
+  (fail());
+};
+
 async function main() {
   const pa1: Promise<never> = a1(1);
   const pa2: Promise<never> = a2(1);
+  const pc1: (k: number) => Promise<never> = c1;
+  const pc2: (k: number) => Promise<never> = c2;
+  const pc3: (k: number) => Promise<never> = c3;
+  const pc4: (k: number) => Promise<never> = c4;
 }

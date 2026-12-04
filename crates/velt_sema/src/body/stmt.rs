@@ -122,6 +122,19 @@ impl FnCx<'_, '_> {
                 // `assertIsT(x);` (`asserts v is T`) narrows `x` after it (`predicates.rs`).
                 let facts = self.assertion_facts(e);
                 let h = self.expr_stmt(e);
+                // TypeScript ends a path at a `never` call statement only when the callee is a
+                // declared function or method, not parenthesized (`returns::common_ret`).
+                let declared_call = matches!(e.kind, ast::ExprKind::Call { .. })
+                    && matches!(
+                        &h.kind,
+                        hir::ExprKind::Call {
+                            callee: hir::Callee::Def(..)
+                                | hir::Callee::Virtual { .. }
+                                | hir::Callee::Dyn { .. },
+                            ..
+                        }
+                    );
+                self.f.loose_never_call |= h.ty == self.cx.ty.never && !declared_call;
                 Self::push(out, S::Expr(h), span);
                 if let Some(p) = facts {
                     self.assertion_checked(p, span, out);

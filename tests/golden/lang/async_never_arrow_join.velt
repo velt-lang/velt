@@ -111,10 +111,101 @@ async function third() {
   console.log(await pick(1), side("r"));
 }
 
+// Where the result type isn't written, TypeScript infers `T | undefined` and accepts a path that
+// ends with an `await` of a `Promise<never>`, a `never` initializer or a `?:` of `never` calls:
+// Velt's own reachability ends those paths there.
+async function ifAwait(k: number) {
+  if (k > 0) return 1;
+  await stopA("if-fn");
+}
+async function swAwait(k: number) {
+  switch (k) {
+    case 1:
+      return 2;
+    default:
+      await stopA("sw-fn");
+  }
+}
+const ifAwaitA = async (k: number) => {
+  if (k > 0) return 3;
+  await stopA("if-arrow");
+};
+const swAwaitA = async (k: number) => {
+  switch (k) {
+    case 1:
+      return 4;
+    default:
+      await stopA("sw-arrow");
+  }
+};
+class Waits {
+  async ifM(k: number) {
+    if (k > 0) return 5;
+    await stopA("if-method");
+  }
+  async swM(k: number) {
+    switch (k) {
+      case 1:
+        return 6;
+      default:
+        await stopA("sw-method");
+    }
+  }
+}
+function initFail(k: number) {
+  if (k > 0) return 7;
+  const v = failN();
+}
+async function initFailA(k: number) {
+  if (k > 0) return 8;
+  const v = failN();
+}
+const condFail = (k: number) => {
+  switch (k) {
+    case 1:
+      return 9;
+    default:
+      k > 1 ? failN() : failN();
+  }
+};
+async function condFailA(k: number) {
+  if (k > 0) return 10;
+  k > -1 ? failN() : failN();
+}
+
+async function fourth() {
+  const w = new Waits();
+  const fs = [ifAwait, swAwait, ifAwaitA, swAwaitA, (k: number) => w.ifM(k), (k: number) => w.swM(k)];
+  for (const f of fs) {
+    console.log(await f(1));
+    try {
+      console.log(await f(0));
+    } catch (e) {
+      console.log("caught", (e as Error).message);
+    }
+  }
+  console.log(initFail(1), condFail(1), await initFailA(1), await condFailA(1));
+  for (const f of [() => initFail(0), () => condFail(0)]) {
+    try {
+      console.log(f());
+    } catch (e) {
+      console.log("caught", (e as Error).message);
+    }
+  }
+  for (const f of [() => initFailA(0), () => condFailA(0)]) {
+    try {
+      console.log(await f());
+    } catch (e) {
+      console.log("caught", (e as Error).message);
+    }
+  }
+}
+
 async function main() {
   await first();
   await second();
   await third();
+  await fourth();
 }
 
 main();

@@ -641,7 +641,8 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
         Some(r) => r,
         None => fcx.inferred_fn_ret(def, &mut block),
     };
-    fcx.check_returns(&f.name, frame_ret, f.name_span, &mut block, false);
+    let written = crate::body::defaults::fn_sig_ast(src).ret.is_some();
+    fcx.check_returns(&f.name, frame_ret, f.name_span, &mut block, false, written);
     // A method that hands back its receiver returns nothing (`crate::hand_back`).
     let hands_back = crate::hand_back::hands_back(fcx.cx, def);
     if hands_back {
@@ -733,7 +734,9 @@ impl FnCx<'_, '_> {
     }
 
     /// "must return a value on every path" for non-void functions. A function whose result may
-    /// be `undefined` returns it at the end, as in TypeScript (issue #930).
+    /// be `undefined` returns it at the end, as in TypeScript (issue #930). `written`: the
+    /// function writes its result type; only then are its paths ended as TypeScript's TS2366
+    /// sees them (an inferred result is checked against Velt's own reachability, #4382).
     pub fn check_returns(
         &mut self,
         name: &str,
@@ -741,14 +744,17 @@ impl FnCx<'_, '_> {
         span: Span,
         block: &mut hir::Block,
         from_context: bool,
+        written: bool,
     ) {
         if self.never_end_reachable(name, ret, span, block) {
             return;
         }
-        if ret != self.cx.ty.unit
-            && !self.cx.ty.is_bottom(ret)
-            && !crate::flow::block_ends_tsc(block, &self.cx.ty)
-        {
+        let ends = if written {
+            crate::flow::block_ends_tsc(block, &self.cx.ty)
+        } else {
+            crate::flow::block_diverges(block, &self.cx.ty)
+        };
+        if ret != self.cx.ty.unit && !self.cx.ty.is_bottom(ret) && !ends {
             if self
                 .cx
                 .ty

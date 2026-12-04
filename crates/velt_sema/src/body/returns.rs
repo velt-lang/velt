@@ -541,9 +541,13 @@ impl FnCx<'_, '_> {
             let diverges = crate::flow::block_ends_tsc(block, &self.cx.ty);
             // An arrow or function expression whose end is never reached and that returns
             // nothing (`(e) => { throw e; }`) gives `never`, as in TypeScript (a declared
-            // function's is `void`); an `async` one `Promise<never>` (#4382).
+            // function's is `void`); an `async` one `Promise<never>` (#4382), unless a `never`
+            // statement TypeScript doesn't take as an end (a call through an unannotated binding,
+            // a parenthesized call) is in its body: conservatively `Promise<void>` then, as before.
+            let loose = self.f.is_async && !self.f.never_ctx && self.f.loose_never_call;
             let closure = self.f.kind == crate::defs::FnKind::Closure
                 && self.f.never_end
+                && !loose
                 && self.f.yield_ty.is_none();
             let never_only = r.bare.is_empty() && diverges && (!r.values.is_empty() || closure);
             return if never_only { never } else { unit };
