@@ -236,6 +236,10 @@ impl Interp<'_> {
 
     /// Execute a function; `Err(code)` propagates a process exit (panic / `process.exit`).
     fn call_fn(&mut self, fi: usize, args: Vec<V>) -> Result<V, i32> {
+        let p = self.p;
+        if let Some(v) = self.stdout_hook(&p.funcs[fi].symbol, &args) {
+            return Ok(v);
+        }
         let f = &self.p.funcs[fi];
         // std's compiled-in `strClone`/`strDrop` (std/lang/hooks/str_core.velt) free and count by
         // the real runtime's heap layout, not this heap model's: run them as the hooks' externs.

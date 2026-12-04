@@ -11,9 +11,10 @@
 //! - `asyncs`: an async function's state (async_fn/), from its body.
 //! - `lay.envs`: a closure's environment (layout.rs), from its captures.
 //! - `by_ref_params`: the closures whose scalar params are passed by pointer (async_fn/sync.rs).
-//! - `fn_writes`, `callee_stores`, `assigned_fields`, `reassigned_slots`, `field_writes`: what
-//!   functions store and what code assigns (write_effects.rs, replaceable.rs, index_order.rs,
-//!   module_state.rs), from every body.
+//! - `fn_writes`, `callee_stores`, `assigned_fields`, `reassigned_slots`, `field_writes`,
+//!   `key_orders`: what functions store, what code assigns and the order literals write keys
+//!   in (write_effects.rs, replaceable.rs, index_order.rs, module_state.rs, key_order.rs), from
+//!   every body.
 //! - `value_params`: the params that may reach a function value (`velt_sema::value_params`), from
 //!   every body.
 //! - `no_await_steps` (passes.rs): whether nothing can observe an `await` step, from the runtime
@@ -82,7 +83,9 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, TyId};
 
-use super::super::{async_fn, index_order, module_state, quiet, replaceable, write_effects, Cx};
+use super::super::{
+    async_fn, index_order, key_order, module_state, quiet, replaceable, write_effects, Cx,
+};
 use crate::vir;
 
 /// What [`Cx::forget_answers`] took out.
@@ -109,6 +112,7 @@ fn edited(hir: &velt_sema::hir::Program, files: &[velt_common::FileId], d: DefId
 struct Whole {
     reassigned_slots: Option<FxHashSet<DefId>>,
     assigned_fields: Option<index_order::AssignedFields>,
+    key_orders: Option<key_order::KeyOrders>,
     fn_writes: Option<write_effects::FnWrites>,
     field_writes: Option<std::rc::Rc<replaceable::FieldWrites>>,
     value_params: Option<std::rc::Rc<velt_sema::value_params::ValueParams>>,
@@ -186,6 +190,7 @@ impl Cx<'_> {
         let whole = Whole {
             reassigned_slots: self.reassigned_slots.take(),
             assigned_fields: self.assigned_fields.take(),
+            key_orders: self.key_orders.take(),
             fn_writes: self.fn_writes.take(),
             field_writes: self.field_writes.take(),
             value_params: self.value_params.take(),
@@ -277,6 +282,13 @@ impl Cx<'_> {
                 return differs("which fields code assigns");
             }
             self.assigned_fields = Some(now);
+        }
+        if let Some(was) = was.key_orders {
+            let now = (self.key_orders.take()).unwrap_or_else(|| key_order::key_orders(hir));
+            if now != was {
+                return differs("the order a type's keys are listed in");
+            }
+            self.key_orders = Some(now);
         }
         if let Some(was) = was.fn_writes {
             let now = (self.fn_writes.take()).unwrap_or_else(|| write_effects::fn_writes(hir));
