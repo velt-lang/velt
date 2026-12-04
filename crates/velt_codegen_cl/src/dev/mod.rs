@@ -164,6 +164,14 @@ impl DevSession {
         }
     }
 
+    /// Where a call of the running version's function `symbol` enters it: its trampoline when it
+    /// is swappable, so a swap keeps the address, else its newest code. `None` when the running
+    /// version compiled no such function.
+    pub fn entry(&self, symbol: &str) -> Option<usize> {
+        (self.slots.get(symbol).map(|&(_, trampoline)| trampoline))
+            .or_else(|| self.pinned.get(symbol).copied())
+    }
+
     /// Whether later versions describe their code to debuggers (on by default; macOS and
     /// Linux). Off saves building an in-memory ELF image with DWARF line tables per version.
     pub fn set_debug_info(&mut self, on: bool) {

@@ -1,0 +1,53 @@
+//! What a program that links prebuilt objects defines for them (module docs of `prebuilt`): the
+//! process statics they import and their thread-local values' externs.
+
+use super::*;
+
+/// Define in `program` the process statics `statics` (the ones the objects it links import) that
+/// its own code doesn't reach, as a program with a `Mutex` that reads no clock: each an
+/// `Atomic<u64>` that starts at 0, as std declares them (std/lang/hooks/process_statics.velt).
+pub(super) fn define_statics(program: &mut vir::Program, statics: &[String]) {
+    for symbol in statics {
+        if (program.statics.iter()).any(|s| s.symbol.as_ref() == Some(symbol)) {
+            continue;
+        }
+        let Some(i) = prebuilt::of_static_symbol(symbol) else {
+            continue;
+        };
+        // Named as lowering names it (`velt_vir` `static_atomic.rs`).
+        let name = format!("{}:{:?}", HOOKS[i].qualified(), vir::Ty::U64);
+        program.statics.push(vir::StaticData {
+            bytes: vec![0; 8],
+            align: 8,
+            mutable: Some(velt_vir::tls::stable_id(&name)),
+            symbol: Some(symbol.clone()),
+            linkage: vir::Linkage::Export,
+            ..Default::default()
+        });
+    }
+}
+
+/// Add the externs `tls` (the thread-local values of the objects `program` links) to `program`
+/// where it lacks them: the unit defining `velt_main` defines the storage of each (velt_codegen_llvm
+/// `function/tls.rs`, velt_codegen_cl `tls.rs`).
+pub(super) fn define_tls(program: &mut vir::Program, tls: &[String]) {
+    for symbol in tls {
+        let Some(call) = velt_vir::tls::TlsCall::of_symbol(symbol) else {
+            continue;
+        };
+        if program.externs.iter().any(|e| &e.symbol == symbol) {
+            continue;
+        }
+        let (params, ret) = call.signature();
+        program.externs.push(vir::ExternFn {
+            symbol: symbol.clone(),
+            params,
+            ret,
+            noreturn: false,
+            host: None,
+            c_decl: None,
+            variadic: false,
+            c_abi: None,
+        });
+    }
+}

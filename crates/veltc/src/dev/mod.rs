@@ -12,6 +12,7 @@
 //! - `interrupt`: Ctrl-C, SIGTERM and friends let the supervisor stop the program and wait for
 //!   it before exiting; on Windows `job` also ties programs to the supervisor.
 
+mod calls_out;
 mod child;
 mod edits;
 #[cfg(all(windows, target_arch = "x86_64"))]
@@ -62,7 +63,7 @@ pub fn test_watch(mut run: impl FnMut() -> Result<Outcome, String>) -> ! {
             // Nothing was read (e.g. a bad path); keep watching what worked before.
             Err(msg) => crate::style::error(&msg),
         }
-        eprintln!("velt test: waiting for changes");
+        crate::style::line(format_args!("velt test: waiting for changes"));
         while watcher.poll().is_none() {
             std::thread::sleep(watch::POLL);
         }

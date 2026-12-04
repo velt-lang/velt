@@ -25,6 +25,7 @@ import * as nw from "./sched_node_wake";
 import * as t from "./sched_task";
 import * as lt from "./sched_task_lost";
 import * as wk from "./sched_wake";
+import * as wp from "./sched_wake_pause";
 
 /** sched_task_lost.velt's flag, for sched_node.velt: the node is counted owner-only (`list`). */
 export const LISTED: u32 = lt.LISTED;
@@ -114,13 +115,23 @@ function idleProxy(n: usize): bool {
  */
 @noInline
 export function droppedAway(n: usize): void {
-  const task = m.ld(n + nd.N_TASK);
   const fl = m.load32(n + nd.N_FLAGS);
+  if (wk.counting()) {
+    // Held open in tests (sched_wake_pause.velt `VELT_SCHED_DROP_PAUSE`).
+    wp.beforeDropCount(n + nd.N_REFS);
+  }
   const refs = m.load(n + nd.N_REFS);
-  // The flags first, then the count. A count of 1 is ours alone, whatever the flags said: the
-  // node may have finished on its task between the two loads, and the task given its
-  // reference back. A count of 2 with the node unfinished is ours and the task's.
+  // The flags first, then the count, then the task. A count of 1 is ours alone, whatever the
+  // flags said: the node may have finished on its task between the two loads, and the task given
+  // its reference back. A count of 2 with the node unfinished is ours and the task's.
   // A suspended proxy goes to its task too, whatever its count: its task's poll gives it up.
+  // The task last (#4420): a finish that read the flags before our drop set `DETACHED` may let go
+  // of the task (sched_node_done.velt `letGo`) before its run gives back the reference that makes
+  // the count 1, and its store of task 0 comes before that release, which our read of the count
+  // orders before this load. Task 0 is a node with nothing of its task's left to give back: the
+  // reference just goes. A task read before the count could be one the node let go of, ended and
+  // freed since.
+  const task = m.ld(n + nd.N_TASK);
   const unfinished = (fl & nd.FINISHED) === 0;
   const lone = refs === 1 || (unfinished && (refs === 2 || isProxy(n)));
   if (!lone || task === 0 || lk.mode() !== lk.LK_ON) {

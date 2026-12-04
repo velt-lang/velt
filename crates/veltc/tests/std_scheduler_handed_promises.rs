@@ -798,6 +798,16 @@ async function main() {
 /// beside the rejecting turn at any worker count. Before the classing by cause
 /// (std/lang/hooks/sched_turn_fresh.velt) the claimer, queued at the flip, counted as the turn's
 /// work and took the rejection: `late claim took it`, `after`, exit 0.
+///
+/// `landing` holds each move of the monitor's (a rescue of worker 0, stalled in the computation:
+/// the claimer is pinned, so its rescue sends it back) for 50 ms after its tasks are queued again.
+/// The claimer's run, a later turn's, then starts while the decision waits for the move only; it
+/// ran and its claim counted, though the turn's work was all done (#4429).
+///
+/// The windows put the read's end inside the turn only while worker 0 gets back to its queue
+/// within them: a worker held longer (a loaded machine) lets the read end before the turn
+/// starts, and the claim then counts, in Node as well. The program says so (`read ended first`),
+/// and such a run is checked against that order's output instead.
 #[test]
 fn input_queued_during_the_rejecting_turn_is_a_later_turn() {
     if !cfg!(unix) || !has_threads() {
@@ -807,12 +817,15 @@ fn input_queued_during_the_rejecting_turn_is_a_later_turn() {
     let dir = test_dir::TestDir::new();
     let exe = build_std(dir.path(), "input_queued", INPUT_QUEUED);
     let mut bad = Vec::new();
-    for threads in ["1", "4", "8"] {
-        for i in 0..5 {
+    for (window, threads) in ["give", "landing"]
+        .into_iter()
+        .flat_map(|w| ["1", "4", "8"].map(|t| (w, t)))
+    {
+        for i in 1..=5 {
             let o = command(&exe)
                 .env("VELT_THREADS", threads)
                 .env("VELT_RC_STATS", "1")
-                .env("VELT_SCHED_HANDLE_PAUSE", "give")
+                .env("VELT_SCHED_HANDLE_PAUSE", window)
                 .env_remove("VELT_RESCUE")
                 .env_remove("VELT_SCHEDULER")
                 .output()
@@ -821,12 +834,18 @@ fn input_queued_during_the_rejecting_turn_is_a_later_turn() {
                 String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n"),
                 String::from_utf8_lossy(&o.stderr).into_owned(),
             );
-            if o.status.code() != Some(1)
-                || !out.is_empty()
-                || !err.contains("Uncaught Boom [Error]: late")
-            {
+            // A worker held past the window: the read ended before the turn, and the claim is
+            // Node's too. Otherwise the read ended inside the turn, and the rejection is reported.
+            let ok = if out.starts_with("read ended first\n") {
+                o.status.code() == Some(0) && out == "read ended first\nlate claim took it\nafter\n"
+            } else {
+                o.status.code() == Some(1)
+                    && out.is_empty()
+                    && err.contains("Uncaught Boom [Error]: late")
+            };
+            if !ok {
                 bad.push(format!(
-                    "{threads} workers, run {i}: exit {:?}, stdout {out:?}, stderr {err}",
+                    "{window}, {threads} workers, run {i}: exit {:?}, stdout {out:?}, stderr {err}",
                     o.status.code()
                 ));
             }
@@ -854,10 +873,14 @@ async function rejectsAfterInput(go: Promise<void>): Promise<number> throws Boom
   throw new Boom("late");
 }
 
+// The read ended before the rejection's turn began: the claim that follows counts, in Node too.
+const READ_ENDED = new Atomic<i64>(0);
+
 async function claimAfterRead(f: string, q: Promise<number>): Promise<void> {
   try {
     await readFile(f);
   } catch (e) {}
+  READ_ENDED.store(1, "seqcst");
   try {
     await q;
   } catch (e) {
@@ -871,6 +894,9 @@ async function run(f: string): Promise<void> {
   void spawn(claimAfterRead(f, q), { worker: 0 });
   // The claimer starts its read; then the rejection's turn.
   await yieldNow();
+  if (READ_ENDED.load("seqcst") === 1) {
+    console.log("read ended first");
+  }
   go.resolve();
 }
 

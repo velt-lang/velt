@@ -196,7 +196,32 @@ function boundarySlow(g: usize): void {
  */
 @noInline
 export function beforeRun(): void {
-  tryDecide(t.main(), t.here());
+  const g = t.main();
+  const self = t.here();
+  tryDecide(g, self);
+  if (m.load(g + t.E_TURN_FLIP) !== 0 && ta.startsLaterTurn(self)) {
+    afterMoves(g, self);
+  }
+}
+
+/**
+ * The decision before a later turn's run on this worker (`self`) still waits: a move of the
+ * monitor's may hold it (`E_MOVING`, or one that landed after the flip, which flips again), and
+ * the run's claim would count then, though Node reports first (#4429). So the run waits until no
+ * move is under way (a few steps on the monitor's thread, which never waits for a worker) and
+ * decides again. Old work elsewhere still holds the decision, and the run goes on: late, never
+ * early (sched_turn_order.velt).
+ */
+@noInline
+function afterMoves(g: usize, self: usize): void {
+  while (m.load(g + t.E_MOVING) !== 0) {
+    m.yieldCore();
+  }
+  // A raced flip flips again (sched_turn_ack.velt `looked`): one look for it, one to decide.
+  tryDecide(g, self);
+  if (m.load(g + t.E_TURN_FLIP) !== 0) {
+    tryDecide(g, self);
+  }
 }
 
 /** Tries the decision (`drained`) under the list's lock (`self`: the worker about to run, or 0). */
