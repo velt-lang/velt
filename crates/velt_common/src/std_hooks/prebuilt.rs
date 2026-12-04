@@ -197,9 +197,11 @@ pub fn thread_shared(module_entry: &str) -> &'static [&'static str] {
 
 /// The hooks an object may call in the program that links it (module docs, "Calls out"): the
 /// writer of stdout and stderr (#2196), whose buffers are the program's state, which the number
-/// writers, the allocator's and the panics' reports reach. Each is a lowered hook no construct
-/// lists, of a module every program loads, so every program defines it.
-const CALLS_OUT: &[&str] = &["write_str", "write_byte", "flush_for_exit"];
+/// writers, the allocator's and the panics' reports reach; and the end of a panic (#2196), whose
+/// guard against a panic while the thread ends the process for one is the program's per-thread
+/// value (panic.velt `EXITING`), which code in an object that can panic reaches. Each is a
+/// lowered hook no construct lists, of a module every program loads, so every program defines it.
+const CALLS_OUT: &[&str] = &["write_str", "write_byte", "flush_for_exit", "panic_exit"];
 
 /// The hooks of [`CALLS_OUT`]: in an object's world each is a declaration, called under the
 /// hook's own symbol (`velt_vir` `mangle` of [`Hook::qualified`]), which every program that links
