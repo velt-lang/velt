@@ -25,7 +25,7 @@ impl FnCx<'_, '_> {
             return;
         }
         let ends = if written {
-            crate::flow::block_ends_tsc(block, &self.cx.ty)
+            crate::flow::block_ends_tsc(block, &self.cx.ty, &self.f.locals)
         } else {
             crate::flow::block_diverges(block, &self.cx.ty)
         };

@@ -538,7 +538,7 @@ impl FnCx<'_, '_> {
         if tys.is_empty() && r.nulls.is_empty() {
             // As TypeScript sees it: an `await` of a never-settling promise doesn't end the
             // body (`async () => { await stop(); }` gives `Promise<void>`, #4382).
-            let diverges = crate::flow::block_ends_tsc(block, &self.cx.ty);
+            let diverges = crate::flow::block_ends_tsc(block, &self.cx.ty, &self.f.locals);
             // An arrow or function expression whose end is never reached and that returns
             // nothing (`(e) => { throw e; }`) gives `never`, as in TypeScript (a declared
             // function's is `void`); an `async` one `Promise<never>` (#4382), unless a `never`
@@ -646,7 +646,7 @@ impl FnCx<'_, '_> {
         // `await` of another never-settling promise doesn't end the body (#4382).
         let reachable = ret == self.cx.ty.never
             && self.f.yield_ty.is_none()
-            && !crate::flow::block_ends_tsc(block, &self.cx.ty);
+            && !crate::flow::block_ends_tsc(block, &self.cx.ty, &self.f.locals);
         if reachable {
             let short = name.rsplit("::").next().unwrap_or(name);
             self.cx.error(

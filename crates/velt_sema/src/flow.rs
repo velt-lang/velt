@@ -9,26 +9,36 @@
 //! TS2366, and an `async` arrow's inferred `Promise<never>`), and [`block_ends_tsc`] gives
 //! their answer (#4382).
 
-use crate::hir::{Block, Expr, ExprKind, Lit, Stmt, StmtKind};
+use crate::hir::{Block, Expr, ExprKind, Lit, LocalDef, LocalId, Stmt, StmtKind};
 use crate::types::Types;
 
+/// TypeScript's view ([`block_ends_tsc`]), with the function's locals; `None`: Velt's own.
+type Tsc<'a> = Option<&'a [LocalDef]>;
+
 pub(crate) fn block_diverges(b: &Block, ty: &Types) -> bool {
-    block_ends(b, ty, false)
+    block_ends(b, ty, None)
 }
 
 /// [`block_diverges`] as TypeScript's checks see it: an `await` of a promise that never settles
-/// doesn't end the path.
-pub(crate) fn block_ends_tsc(b: &Block, ty: &Types) -> bool {
-    block_ends(b, ty, true)
+/// doesn't end the path. `locals`: the function's, whose types tell a `catch` that never runs
+/// (its binding is `never`: nothing in the `try` throws), which Velt leaves out of the path.
+pub(crate) fn block_ends_tsc(b: &Block, ty: &Types, locals: &[LocalDef]) -> bool {
+    block_ends(b, ty, Some(locals))
 }
 
-fn block_ends(b: &Block, ty: &Types, tsc: bool) -> bool {
+/// Does the `catch` binding `l` say the clause never runs (typed `never`)?
+fn never_caught(l: Option<LocalId>, ty: &Types, tsc: Tsc<'_>) -> bool {
+    let local = l.zip(tsc).and_then(|(l, ls)| ls.get(l.0 as usize));
+    local.is_some_and(|d| d.ty == ty.never)
+}
+
+fn block_ends(b: &Block, ty: &Types, tsc: Tsc<'_>) -> bool {
     b.stmts.iter().any(|s| stmt_diverges(s, ty, tsc))
         || b.value.as_ref().is_some_and(|v| expr_diverges(v, ty, tsc))
 }
 
-fn expr_diverges(e: &Expr, ty: &Types, tsc: bool) -> bool {
-    if tsc {
+fn expr_diverges(e: &Expr, ty: &Types, tsc: Tsc<'_>) -> bool {
+    if tsc.is_some() {
         // TypeScript ends a path at statements: `throw`, a call of a function giving `never`,
         // and a `switch` (a `Match`) whose every clause ends; never at an `await`, a `?:` or a
         // block whose statements don't end, whatever their type.
@@ -50,13 +60,13 @@ fn expr_diverges(e: &Expr, ty: &Types, tsc: bool) -> bool {
     }
 }
 
-fn stmt_diverges(s: &Stmt, ty: &Types, tsc: bool) -> bool {
+fn stmt_diverges(s: &Stmt, ty: &Types, tsc: Tsc<'_>) -> bool {
     match &s.kind {
         // A declaration's initializer never ends a path for TypeScript (`const v = fail()`).
         StmtKind::Let { init, .. } => {
-            !tsc && init.as_ref().is_some_and(|e| expr_diverges(e, ty, tsc))
+            tsc.is_none() && init.as_ref().is_some_and(|e| expr_diverges(e, ty, tsc))
         }
-        StmtKind::LetPat { init, .. } => !tsc && expr_diverges(init, ty, tsc),
+        StmtKind::LetPat { init, .. } => tsc.is_none() && expr_diverges(init, ty, tsc),
         StmtKind::Expr(e) => expr_diverges(e, ty, tsc),
         StmtKind::Return(_) | StmtKind::Break(_) | StmtKind::Continue(_) => true,
         StmtKind::Try {
@@ -66,7 +76,9 @@ fn stmt_diverges(s: &Stmt, ty: &Types, tsc: bool) -> bool {
         } => {
             finally.as_ref().is_some_and(|f| block_ends(f, ty, tsc))
                 || (block_ends(body, ty, tsc)
-                    && catch.as_ref().is_none_or(|(_, c)| block_ends(c, ty, tsc)))
+                    && catch
+                        .as_ref()
+                        .is_none_or(|(l, c)| never_caught(*l, ty, tsc) || block_ends(c, ty, tsc)))
         }
         StmtKind::If { cond, then, els } => {
             expr_diverges(cond, ty, tsc)
