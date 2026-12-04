@@ -61,7 +61,7 @@ fn table_covers_the_documented_abi() {
     for known in [
         "velt_rt_exit",
         "velt_rt_alloc",
-        "velt_rt_str_concat",
+        "velt_rt_panic",
         "velt_rt_thread_yield",
     ] {
         assert!(
