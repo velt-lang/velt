@@ -360,7 +360,12 @@ export const E_TURN_FLIP_RACED: usize = 1120;
  * (`landed`) or its last acknowledgement, plus 2 (0: none): sched_turn_transit.velt `taking`.
  */
 export const E_TURN_TOOK: usize = 1136;
-export const E_SIZE: usize = 1144;
+/**
+ * Whether a poll on this worker spawned a task on it since input was last taken (1; 0: none):
+ * the input taken next runs behind the second queue (sched_queue.velt `spawnsFirst`).
+ */
+export const E_SPAWNED: usize = 1144;
+export const E_SIZE: usize = 1152;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */
