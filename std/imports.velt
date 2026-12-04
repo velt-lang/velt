@@ -78,8 +78,10 @@ export const imports: Imports = {
    * `SwitchToThread` and the performance counter.
    */
   "#sched-os": { win32: "./lang/hooks/os_win32.velt", default: "./lang/hooks/os_posix.velt" },
-  /** stdout and stderr's writer: the runtime's on every target for now. */
-  "#stdout-sys": { default: "./lang/hooks/out_rt.velt" },
+  /** stdout and stderr's writer; `#stdout-os`: its OS calls, `#out-libc`: per C library. */
+  "#stdout-sys": { native: "./lang/hooks/out_hooked.velt", default: "./lang/hooks/out_rt.velt" },
+  "#stdout-os": { win32: "./lang/hooks/out_win32.velt", default: "./lang/hooks/out_posix.velt" },
+  "#out-libc": { darwin: "./lang/hooks/out_darwin.velt", linux: "./lang/hooks/out_linux.velt" },
   /**
    * The memory of the symbol records made at run time: `Symbol.for`'s one at a time
    * (std/lang/symbol/registry.velt) and `Symbol()`'s in 4 KiB chunks (record.velt). The C

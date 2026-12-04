@@ -38,7 +38,14 @@ pub enum Edge {
         no_fix: Option<String>,
     },
     /// The closure at `closure` captures `var`.
-    Capture { closure: At, var: String },
+    Capture {
+        closure: At,
+        var: String,
+        /// The capture can close a cycle where `var` is declared (`velt_vir::CycleEdge::Capture`).
+        closes: bool,
+        /// `var` holds a function value.
+        function: bool,
+    },
 }
 
 /// A cycle-capable entry of the program.
@@ -132,17 +139,35 @@ fn place(
     deps: bool,
 ) -> Option<Place> {
     let module_of = |file: FileId| modules.iter().find(|m| m.file == file);
+    let in_package = |(f, at): (FileId, u32)| {
+        module_of(f).is_some_and(|m| !m.is_std)
+            && of_span(Span::new(f, at, at)) != Profile::Dependency
+    };
     // A component with no class of the package (a dependency's signals and their reactions, a
     // std server and the closure that closes it) is not the package's to fix, even where one of
     // its closures captures a value of it: with `deps` it goes to the dependency, else nowhere.
-    let own = group.iter().any(|&i| {
-        let decl = items[i].decl.as_ref().and_then(|d| resolve(d, sm));
-        items[i].entry.starts_with("class ")
-            && decl.is_some_and(|(f, at)| {
-                module_of(f).is_some_and(|m| !m.is_std)
-                    && of_span(Span::new(f, at, at)) != Profile::Dependency
+    // A component of closures alone is the package's when one of its captures written there
+    // closes a cycle where its variable is declared (two arrows that call each other, an array
+    // or an object holding the closure that captures it), and it is placed at such a capture: a
+    // capture of a parameter (a middleware's `next`, `compose(fs)`'s array), or of a local
+    // nothing puts this closure back into, only shares a type with the closure.
+    let class_items = group
+        .iter()
+        .filter(|&&i| items[i].entry.starts_with("class "));
+    let own = if class_items.clone().next().is_some() {
+        class_items.into_iter().any(|&i| {
+            (items[i].decl.as_ref())
+                .and_then(|d| resolve(d, sm))
+                .is_some_and(in_package)
+        })
+    } else {
+        closures_alone(items, group)
+            && closing(items, group).any(|e| match e {
+                Edge::Capture { closure, .. } => resolve(closure, sm).is_some_and(in_package),
+                Edge::Field { .. } => false,
             })
-    });
+    };
+    let alone = closures_alone(items, group);
     let reported = |m: &SourceModule, s: Span| {
         let dep = of_span(s) == Profile::Dependency;
         !m.is_std && if own { deps || !dep } else { deps && dep }
@@ -203,7 +228,16 @@ fn place(
                         },
                     );
                 }
-                Edge::Capture { closure, var } => {
+                Edge::Capture {
+                    closure,
+                    var,
+                    closes,
+                    ..
+                } => {
+                    // Of closures alone, only a capture that closes the cycle is where it is.
+                    if alone && !closes {
+                        continue;
+                    }
                     let Some((file, at)) = resolve(closure, sm) else {
                         continue;
                     };
@@ -322,7 +356,17 @@ fn finding(
         }
         None => notes.extend(place.no_fix.as_ref().map(|why| format!("no fix: {why}"))),
     }
-    if place.fix_ty.is_none() {
+    let mut closes = closing(items, group).peekable();
+    let calls = closes.peek().is_some()
+        && closes.all(|e| matches!(e, Edge::Capture { function: true, .. }));
+    if closures_alone(items, group) && calls {
+        notes.push(
+            "closures that call each other through the `const`s that hold them keep each other \
+             alive; nested `function` declarations call each other without holding one another; \
+             `// velt-allow(perf/cycle-capable): why` acknowledges an intended cycle"
+                .into(),
+        );
+    } else if place.fix_ty.is_none() {
         notes.push(
             "a back reference that should not keep its target alive can be a `weak T | null` \
              field, or a closure can capture a `weak` local (`const self: weak C | null = this`, \
@@ -342,6 +386,25 @@ fn finding(
         notes,
         fixes,
     }
+}
+
+/// Is the component `group` one of closures alone: no class among its entries nor on their
+/// cycles, and no written edge a field?
+fn closures_alone(items: &[CycleCapable], group: &[usize]) -> bool {
+    group.iter().all(|&i| {
+        let item = &items[i];
+        !item.entry.starts_with("class ")
+            && !item.cycle.iter().any(|n| n.starts_with("class "))
+            && written(&item.edges).all(|e| matches!(e, Edge::Capture { .. }))
+    })
+}
+
+/// The written captures of `group` that close a cycle where their variable is declared
+/// (`Edge::Capture::closes`).
+fn closing<'a>(items: &'a [CycleCapable], group: &'a [usize]) -> impl Iterator<Item = &'a Edge> {
+    (group.iter())
+        .flat_map(|&i| written(&items[i].edges))
+        .filter(|e| matches!(e, Edge::Capture { closes: true, .. }))
 }
 
 /// The loaded file and offset of `at`.
@@ -461,10 +524,14 @@ mod tests {
             Edge::Capture {
                 closure: at(1),
                 var: "#adapted0".into(),
+                closes: false,
+                function: false,
             },
             Edge::Capture {
                 closure: at(2),
                 var: "b".into(),
+                closes: true,
+                function: true,
             },
             Edge::Field {
                 class: at(3),

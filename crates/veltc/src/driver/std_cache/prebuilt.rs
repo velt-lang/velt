@@ -216,7 +216,7 @@ impl Finder {
                     Some(_) => "object found",
                     None => "no object",
                 };
-                eprintln!("velt: prebuilt hooks: {}: {what}", HOOKS[index].module());
+                crate::style::line(format_args!("velt: prebuilt hooks: {}: {what}", h.module()));
             }
             found
         });
@@ -368,7 +368,9 @@ impl Finder {
         for module_entry in missed {
             if let Err(why) = self.fill_one(module_entry) {
                 if super::stats() {
-                    eprintln!("velt: prebuilt hooks: no object of `{module_entry}`: {why}");
+                    crate::style::line(format_args!(
+                        "velt: prebuilt hooks: no object of `{module_entry}`: {why}"
+                    ));
                 }
             }
         }
@@ -736,7 +738,10 @@ pub(in crate::driver) fn link(
     let placed = put(&place, &objects).map_err(BuildError::Failed)?;
     sess.std_objects.extend(placed);
     if super::stats() {
-        eprintln!("velt: prebuilt hooks: {} objects linked", objects.len());
+        crate::style::line(format_args!(
+            "velt: prebuilt hooks: {} objects linked",
+            objects.len()
+        ));
     }
     Ok(())
 }
@@ -777,7 +782,7 @@ pub(crate) fn warm(opts: &BuildOptions) -> Vec<(String, Result<bool, String>)> {
         .collect()
 }
 
-pub(crate) use jit::{library_files, link_library};
+pub(crate) use jit::{library_files, link_library, say_link, SAY};
 
 #[path = "prebuilt_defines.rs"]
 mod defines;

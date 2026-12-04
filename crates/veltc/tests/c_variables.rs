@@ -49,7 +49,9 @@ fn velt(dir: &Path, args: &[&str]) -> Output {
 }
 
 /// libc's `opterr` (1 until a program sets it; glibc, musl and Apple's libc all define it): read,
-/// `=`, `op=` and `++`; then `errno` set and read back.
+/// `=`, `op=` and `++`; then `errno` set and read back, at once: it is the live value, which the
+/// allocation of a string may change (mimalloc's first `prctl` fails on a kernel without named
+/// anonymous memory).
 #[cfg(unix)]
 const LIB: &str = r#"import { errno, setErrno } from "velt/ffi";
 
@@ -66,7 +68,8 @@ export function report(): string {
     opterr++;
     const after = opterr;
     setErrno(34);
-    out = `opterr ${first} ${after} errno ${errno()}`;
+    const e = errno();
+    out = `opterr ${first} ${after} errno ${e}`;
   }
   return out;
 }
@@ -95,7 +98,8 @@ export function report(): string {
     NlsAnsiCodePage = page;
     const same = (NlsAnsiCodePage as u32) == GetACP() && page > 0;
     setErrno(34);
-    out = `code page ${same} errno ${errno()}`;
+    const e = errno();
+    out = `code page ${same} errno ${e}`;
   }
   return out;
 }
