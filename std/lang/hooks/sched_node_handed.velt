@@ -194,16 +194,20 @@ function boundarySlow(g: usize): void {
 
 /**
  * A run starts on this worker after it acknowledged a flip, or after a marked run's end counted
- * (sched_run.velt `run`, sched_turn_work.velt `running`): a decision may come before it.
+ * (sched_run.velt `run`, sched_turn_work.velt `running`): a decision may come before it. Whether
+ * the task goes back behind old work instead (`afterMoves`).
  */
 @noInline
-export function beforeRun(): void {
+export function beforeRun(): bool {
   const g = t.main();
   const self = t.here();
   tryDecide(g, self);
-  if (m.load(g + t.E_TURN_FLIP) !== 0 && ta.startsLaterTurn(self)) {
-    afterMoves(g, self);
+  // A later turn's run waits for the monitor's moves whatever else this worker holds: old work
+  // still queued here keeps the decision back after them (late, never early).
+  if (self !== 0 && m.load(g + t.E_TURN_FLIP) !== 0 && tw.freshRun(m.ld(self + t.E_TURN))) {
+    return afterMoves(g, self);
   }
+  return false;
 }
 
 /**
@@ -215,15 +219,27 @@ export function beforeRun(): void {
  * early (sched_turn_order.velt).
  */
 @noInline
-function afterMoves(g: usize, self: usize): void {
+function afterMoves(g: usize, self: usize): bool {
   while (m.load(g + t.E_MOVING) !== 0) {
     m.yieldCore();
   }
   // A raced flip flips again (sched_turn_ack.velt `looked`): one look for it, one to decide.
   tryDecide(g, self);
   if (m.load(g + t.E_TURN_FLIP) !== 0) {
+    // This worker acknowledges that flip before its run, as at a boundary: the decision waits
+    // for it otherwise, until after the run (a move that landed after the flip sent this task
+    // here, #4429). Old work it holds now goes first, this task behind it (sched_run.velt
+    // `deferred`).
+    const now = tw.gate();
+    if ((now & 1) !== 0 && m.ld(self + t.E_TURN_ACK) !== now) {
+      if (ta.ack(self, now)) {
+        return true;
+      }
+      m.st(self + t.E_TURN, tw.FRESH_RUN);
+    }
     tryDecide(g, self);
   }
+  return false;
 }
 
 /** Tries the decision (`drained`) under the list's lock (`self`: the worker about to run, or 0). */

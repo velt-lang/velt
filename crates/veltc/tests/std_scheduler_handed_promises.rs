@@ -806,9 +806,13 @@ async function main() {
 /// ran and its claim counted, though the turn's work was all done (#4429).
 ///
 /// `flipped` holds `landing`'s windows and also the listing, after its flip, until the monitor's
-/// next move of worker 0's tasks begins: the move then began after the flip, worker 0's boundary
-/// acknowledges the flip before it runs the claimer the move sent back, and the claimer's run,
-/// a later turn's that no acknowledgement sends to `beforeRun`, took the rejection (#4429).
+/// next move of worker 0's tasks begins, at most a second: the move then began after the flip,
+/// worker 0's boundary acknowledges the flip before it runs the claimer the move sent back, and
+/// the claimer's run, a later turn's that no acknowledgement sends to `beforeRun`, took the
+/// rejection (#4429). On a loaded machine the hold may end at its cap instead, with `main`'s wake
+/// queued on worker 0 too and a move under way: the claimer's run took the rejection then as
+/// well, waiting for moves only while worker 0 held nothing else (#4443 review). Every later
+/// turn's run now tries the decision and waits for the moves, so either case is checked.
 ///
 /// The windows put the read's end inside the turn only while worker 0 gets back to its queue
 /// within them: a worker held longer (a loaded machine) lets the read end before the turn
@@ -823,19 +827,57 @@ fn input_queued_during_the_rejecting_turn_is_a_later_turn() {
     let dir = test_dir::TestDir::new();
     let exe = build_std(dir.path(), "input_queued", INPUT_QUEUED);
     let mut bad = Vec::new();
-    for (window, threads) in ["give", "landing", "flipped"]
-        .into_iter()
-        .flat_map(|w| ["1", "4", "8"].map(|t| (w, t)))
-    {
+    for window in ["give", "landing", "flipped"] {
+        input_queued_runs(&exe, Some(window), &mut bad);
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// The program of [`input_queued_during_the_rejecting_turn_is_a_later_turn`] with a task spawned
+/// on worker 0 in the rejecting turn, before the rejection (#4443 review), with no window: worker
+/// 0 took the claimer, queued by no turn, from its queue before the spawned task, the turn's own
+/// work, and only its acknowledgement of the flip, after that pop, put the turn's work first. The
+/// claim ran before the spawned task, and counted: `late claim took it`, `after`, exit 0, at 4 and
+/// 8 workers in every run. Node runs the spawned task's first step first, and reports.
+#[test]
+fn a_task_the_rejecting_turn_spawns_runs_before_a_later_turns_claim() {
+    if !cfg!(unix) || !has_threads() {
+        return;
+    }
+    runtime_support::build_native_runtime(manifest());
+    let dir = test_dir::TestDir::new();
+    let ticker = "async function ticker(): Promise<void> {\n  await sleep(400);\n}\n\n";
+    let src = INPUT_QUEUED
+        .replace(
+            "async function run(",
+            &format!("{ticker}async function run("),
+        )
+        .replace(
+            "  go.resolve();\n",
+            "  void spawn(ticker(), { worker: 0 });\n  go.resolve();\n",
+        );
+    assert!(src.contains("void spawn(ticker()"));
+    let exe = build_std(dir.path(), "spawned_in_turn", &src);
+    let mut bad = Vec::new();
+    input_queued_runs(&exe, None, &mut bad);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Runs an [`INPUT_QUEUED`] program 5 times at 1, 4 and 8 workers under `window`
+/// (`VELT_SCHED_HANDLE_PAUSE`), and adds each run that is not Node's order to `bad`.
+fn input_queued_runs(exe: &Path, window: Option<&str>, bad: &mut Vec<String>) {
+    for threads in ["1", "4", "8"] {
         for i in 1..=5 {
-            let o = command(&exe)
-                .env("VELT_THREADS", threads)
+            let mut c = command(exe);
+            c.env("VELT_THREADS", threads)
                 .env("VELT_RC_STATS", "1")
-                .env("VELT_SCHED_HANDLE_PAUSE", window)
                 .env_remove("VELT_RESCUE")
-                .env_remove("VELT_SCHEDULER")
-                .output()
-                .unwrap();
+                .env_remove("VELT_SCHEDULER");
+            match window {
+                Some(w) => c.env("VELT_SCHED_HANDLE_PAUSE", w),
+                None => c.env_remove("VELT_SCHED_HANDLE_PAUSE"),
+            };
+            let o = c.output().unwrap();
             let (out, err) = (
                 String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n"),
                 String::from_utf8_lossy(&o.stderr).into_owned(),
@@ -851,13 +893,13 @@ fn input_queued_during_the_rejecting_turn_is_a_later_turn() {
             };
             if !ok {
                 bad.push(format!(
-                    "{window}, {threads} workers, run {i}: exit {:?}, stdout {out:?}, stderr {err}",
+                    "{}, {threads} workers, run {i}: exit {:?}, stdout {out:?}, stderr {err}",
+                    window.unwrap_or("no window"),
                     o.status.code()
                 ));
             }
         }
     }
-    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 /// The program of [`input_queued_during_the_rejecting_turn_is_a_later_turn`].
