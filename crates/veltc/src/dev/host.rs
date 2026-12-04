@@ -43,7 +43,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     let mut sess = Session::new();
     sess.show_details = args.build.timings;
     sess.verbose = args.build.verbose;
-    let symbols = velt_rt_host::abi_symbols::symbol_table();
+    let symbols = super::process_statics::symbol_table();
     let mut session = DevSession::new(&symbols);
     // Lowering's counted types, carried from each version to the next (dev-warm-front-end.md).
     sess.counted_seed = Some(velt_vir::CountedSeed::default());
@@ -74,7 +74,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
                     .then(|| super::edits::Snapshot::of_build(&sess, &opts.input));
                 let kept = kept.take();
                 if let (true, Some(k)) = (args.build.verbose, &kept) {
-                    eprintln!("velt dev: {}", super::swap::kept_report(k));
+                    crate::style::line(format_args!("velt dev: {}", super::swap::kept_report(k)));
                 }
                 let interfaces = sess.interfaces.take();
                 let kept_own = kept.as_ref().and(own.clone());
@@ -131,8 +131,8 @@ fn compile_and_load(
     super::native::load_c_libraries(opts, &sess.c_libs).map_err(BuildError::Failed)?;
     let start = Instant::now();
     let mut steps = vec![];
-    let loaded = session
-        .load_timed(&program, &mut steps)
+    // The hook library's calls out reach this version (`calls_out.rs`).
+    let loaded = super::calls_out::load(session, &program, &mut steps)
         .map_err(|e| BuildError::Failed(format!("code generation failed: {e}")));
     sess.timings.push(("jit", start.elapsed()));
     sess.record_details("jit", &steps);

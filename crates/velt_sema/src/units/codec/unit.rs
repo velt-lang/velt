@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x0a";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x0b";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -98,7 +98,8 @@ unit_fields! {
         frozen_reads,
         cpu_targets, provisional_slots, literal_ifaces, literal_structs, iface_adapters,
         dyn_iface_targets, fn_views, fn_sites, promise_forwarders, nested, nested_locals,
-        decorator_uses, c_exports, enclosing_class, static_this, static_copies, static_copy_of,
+        decorator_uses, c_exports, key_orders, enclosing_class, static_this, static_copies,
+        static_copy_of,
         generator_values, overload_sets, callback_wrappers, kept_fns, kept_consts, symbol_keys,
         held_borrows_used, object_copies, method_facts, super_calls, type_defaults, diags,
         widening_values, recursive_union_instances, js_api_modules, glue_bodies, method_writes,
