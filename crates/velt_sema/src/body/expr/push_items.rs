@@ -91,11 +91,17 @@ impl FnCx<'_, '_> {
     /// checked again), a function's inferred result or an operand that is not in place
     /// (`void_pushes`)?
     pub(super) fn push_dropped(&self, exp: Option<TyId>, span: Span) -> bool {
+        self.discard_at == Some(span)
+            || self.expects_nothing(exp)
+            || self.void_pushes.contains(&span)
+    }
+
+    /// Is `exp` `void`, or `void | undefined`?
+    pub(super) fn expects_nothing(&self, exp: Option<TyId>) -> bool {
         let unit = self.cx.ty.unit;
-        let nothing = exp.is_some_and(|t| {
+        exp.is_some_and(|t| {
             t == unit || matches!(self.cx.ty.kind(t), TyKind::Option(inner, _) if *inner == unit)
-        });
-        self.discard_at == Some(span) || nothing || self.void_pushes.contains(&span)
+        })
     }
 
     /// `e` is a function's inferred result: an inferred result never comes from `push`, so the

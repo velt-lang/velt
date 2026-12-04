@@ -1,14 +1,16 @@
 //! Where `push` gives its new length: only as a bare call in place (an initializer, an operand,
-//! an argument, a `return` with a written result type). Everywhere else it gives nothing, as
-//! before it gave its length: a branch of a `?:`, an awaited call, and every `push` in a
-//! function's inferred result, so no function's type comes from `push`
-//! (`push_items.rs::push_dropped`).
+//! an argument, a condition, a `return` with a written result type). Everywhere else it gives
+//! nothing, as before it gave its length: where its type is joined with others' (a branch of a
+//! `?:`, an element of an array literal, a value of an object literal), where `void` is expected,
+//! an awaited call, and every `push` in a function's inferred result, so no function's type
+//! comes from `push` (`push_items.rs::push_dropped`).
 
 use velt_common::Span;
 use velt_syntax::ast;
 
-/// The `push` call (`xs.push(x)`, told by its name) that is `e`, through parentheses only.
-fn push_calls(e: &ast::Expr, out: &mut Vec<Span>) {
+/// The `push` call (`xs.push(x)`, `mb?.push(x)`, told by its name) that is `e`, through
+/// parentheses only.
+pub(crate) fn push_calls(e: &ast::Expr, out: &mut Vec<Span>) {
     use ast::ExprKind as E;
     match &e.kind {
         E::Paren(x) => push_calls(x, out),
@@ -56,16 +58,46 @@ pub(crate) fn inferred_result_pushes(e: &ast::Expr, out: &mut Vec<Span>) {
     out.extend((find.pushes.into_iter()).filter(|p| !find.fns.iter().any(|f| inside(p, f))));
 }
 
-/// The operands of `e` where a `push` call gives nothing (`push_calls`): the branches of a `?:`
-/// and what is awaited.
-pub(crate) fn void_push_operands(e: &ast::Expr, out: &mut Vec<Span>) {
+/// The operands of `e` where a `push` call gives nothing (`push_calls`): where its type is joined
+/// with others' (a branch of a `?:`, an element of an array literal with no element type written
+/// for it), through the array and object literals written there (`[[xs.push(1)], [note()]]`,
+/// `ok ? { n: xs.push(1) } : { n: note() }`), and what is awaited. `typed`: `e` is checked
+/// against a tuple or an array of numbers, whose elements are each in place.
+pub(crate) fn void_push_operands(e: &ast::Expr, typed: bool, out: &mut Vec<Span>) {
     use ast::ExprKind as E;
     match &e.kind {
         E::Cond { then, els, .. } => {
-            push_calls(then, out);
-            push_calls(els, out);
+            joined(then, out);
+            joined(els, out);
+        }
+        E::Array(xs) if !typed => {
+            for x in xs {
+                joined(x, out);
+            }
         }
         E::Await(x) => push_calls(x, out),
         _ => {}
+    }
+}
+
+/// The `push` calls `e` gives as a joined value: `e` itself, or written in the array and object
+/// literals it is (elements, spread or not, and values).
+fn joined(e: &ast::Expr, out: &mut Vec<Span>) {
+    use ast::ExprKind as E;
+    match &e.kind {
+        E::Paren(x) | E::Spread(x) => joined(x, out),
+        E::Array(xs) => {
+            for x in xs {
+                joined(x, out);
+            }
+        }
+        E::Object(props) | E::StructLit { props, .. } => {
+            for p in props {
+                if let ast::ObjectProp::KeyValue(_, x) | ast::ObjectProp::Spread(x) = p {
+                    joined(x, out);
+                }
+            }
+        }
+        _ => push_calls(e, out),
     }
 }

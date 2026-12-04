@@ -500,8 +500,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The expression statement being checked, whose value is discarded (`expr_stmt`).
     pub discard_at: Option<Span>,
     /// `push` calls that give nothing, as before `push` gave its length: any in a function's
-    /// inferred result, a branch of a `?:`, an operand of `??`, `||` or `&&`, an awaited one
-    /// (`expr/push_rule.rs`).
+    /// inferred result, a branch of a `?:`, an element or value of a literal, an optional one
+    /// where `void` is expected, an awaited one (`expr/push_rule.rs`).
     pub void_pushes: rustc_hash::FxHashSet<Span>,
     /// The member of a recursive closure group whose arrow is about to be checked: group,
     /// member and its definition.

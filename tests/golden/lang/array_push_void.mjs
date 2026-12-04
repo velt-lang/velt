@@ -104,7 +104,45 @@ function noteV(s        )       {
   qlog.push(s);
 }
 
+// Where its type is joined with a call giving nothing (elements of an array literal, nested or
+// spread, `?:` branches of objects and arrays, values of an object literal), and where `void`
+// is expected, an optional `push` too, `push` gives nothing, as on main. A function written with
+// a number result inside an inferred one still gives the length.
+const xsJ           = [];
+const ysJ           = [];
+const mbJ                       = xsJ.length === 0 ? [] : undefined;
+function noteJ(s        )       {
+  ysJ.push("n" + s);
+}
+function voidPush()       {
+  return mbJ?.push(1);
+}
+function voidBare()       {
+  return xsJ.push(0);
+}
+function joins() {
+  const ok = xsJ.length === 0;
+  const a = [xsJ.push(1), noteJ("a")];
+  const b = [xsJ.push(2), undefined, noteJ("b")];
+  const c = [[xsJ.push(3)], [noteJ("c")]];
+  const d = ok ? { n: xsJ.push(4) } : { n: noteJ("d") };
+  const e = ok ? [xsJ.push(5)] : [noteJ("e")];
+  const f = { g: [xsJ.push(6), noteJ("f")] };
+  const h = [...[xsJ.push(7)], noteJ("h")];
+  const k = [noteJ("k"), mbJ?.push(8)];
+  console.log(a.length, b.length, c.length, d !== null, e.length, f.g.length, h.length, k.length);
+  console.log([xsJ.push(9), noteJ("l")].length, xsJ.length, ysJ.length);
+  voidPush();
+  voidBare();
+  const m = () => [1, 2].map((v)         => xsJ.push(v));
+  console.log(m().join(","), xsJ.length, mbJ?.length);
+}
+const aJ = [xsJ.push(10), noteJ("ma")];
+const dJ = xsJ.length > 0 ? { n: xsJ.push(11) } : { n: noteJ("md") };
+
 async function main() {
+  console.log(aJ.length, dJ !== null, xsJ.length, ysJ.length);
+  joins();
   await nullJoins(qok);
   indexJoins(qok);
   noteV("v") ?? qlog.push("w");
