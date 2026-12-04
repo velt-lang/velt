@@ -20,16 +20,24 @@ pub(crate) fn block_diverges(b: &Block, ty: &Types) -> bool {
 }
 
 /// [`block_diverges`] as TypeScript's checks see it: an `await` of a promise that never settles
-/// doesn't end the path. `locals`: the function's, whose types tell a `catch` that never runs
-/// (its binding is `never`: nothing in the `try` throws), which Velt leaves out of the path.
+/// doesn't end the path. `locals`: the function's, whose types tell a `catch` whose binding is
+/// `never` (nothing in the `try` throws a value): that clause ends as Velt's own reachability
+/// says ([`block_diverges`], what the binding's uses give), never more.
 pub(crate) fn block_ends_tsc(b: &Block, ty: &Types, locals: &[LocalDef]) -> bool {
     block_ends(b, ty, Some(locals))
 }
 
-/// Does the `catch` binding `l` say the clause never runs (typed `never`)?
+/// Is the `catch` binding `l` typed `never` (nothing in the `try` throws a value)?
 fn never_caught(l: Option<LocalId>, ty: &Types, tsc: Tsc<'_>) -> bool {
     let local = l.zip(tsc).and_then(|(l, ls)| ls.get(l.0 as usize));
     local.is_some_and(|d| d.ty == ty.never)
+}
+
+/// Does the `catch` clause `c` (binding `l`) end its path? In TypeScript's view one whose binding
+/// is `never` ends exactly where Velt's own reachability says it does (`const m = e.message`
+/// reads a `never`), so a written result type accepts no more than Velt does.
+fn catch_ends(l: Option<LocalId>, c: &Block, ty: &Types, tsc: Tsc<'_>) -> bool {
+    block_ends(c, ty, tsc) || (never_caught(l, ty, tsc) && block_ends(c, ty, None))
 }
 
 fn block_ends(b: &Block, ty: &Types, tsc: Tsc<'_>) -> bool {
@@ -78,7 +86,7 @@ fn stmt_diverges(s: &Stmt, ty: &Types, tsc: Tsc<'_>) -> bool {
                 || (block_ends(body, ty, tsc)
                     && catch
                         .as_ref()
-                        .is_none_or(|(l, c)| never_caught(*l, ty, tsc) || block_ends(c, ty, tsc)))
+                        .is_none_or(|(l, c)| catch_ends(*l, c, ty, tsc)))
         }
         StmtKind::If { cond, then, els } => {
             expr_diverges(cond, ty, tsc)
