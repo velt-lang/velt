@@ -92,6 +92,7 @@ pub(super) fn flatten<'e>(
 }
 
 mod js_list;
+mod symbol_join;
 mod symbol_text;
 
 use symbol_text::SYMBOL_TO_STRING;
@@ -684,7 +685,7 @@ impl FnLower<'_, '_> {
             }
             // `[s].join()`, `String([s])`: JS's `Array.prototype.join` converts each element
             // with `ToString`, which throws for a symbol (sema rejects the direct conversions).
-            TyKind::Symbol => self.panic_msg(SYMBOL_TO_STRING),
+            TyKind::Symbol => self.fault_type_error(SYMBOL_TO_STRING),
             TyKind::Simd(s) => self.push_text(buf, &Self::simd_text(s)),
             TyKind::Option(e, _) => {
                 let (some_bb, done) = (self.new_block(), self.new_block());

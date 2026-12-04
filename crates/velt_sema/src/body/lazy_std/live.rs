@@ -383,6 +383,7 @@ fn walk_set(cx: &mut Ctx) {
             if program_code(cx, d) {
                 w.promises = w.promises || super::share_off::holds_promise(cx, &w.types[start.0..]);
                 constructs::note_program_code(cx, &w, start);
+                super::demand_record_module(cx);
                 let thrown = w.thrown[thrown..].to_vec();
                 constructs::note_prints(cx, thrown.into_iter().map(|t| (t, false)));
             }
