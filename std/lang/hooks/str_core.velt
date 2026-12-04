@@ -20,6 +20,7 @@ import { append } from "velt/lang/string/append";
 import { concat } from "velt/lang/string/concat";
 import { free, gaveLast, release, retain } from "velt/lang/string/buffer_count";
 import { COUNT } from "velt/lang/string/prefix";
+import { owned } from "velt/lang/string/text_parts";
 import { FIELD, OFFSET_SHIFT, SLICE, SLICE_HEADER } from "velt/lang/string/value_bits";
 
 /** The first byte of the buffer of a heap string with words `w0` and `w2`. */
@@ -89,4 +90,13 @@ export function strAppend(s: Mut<string>, t: string): void {
 @noInline
 export function strConcat(a: string, b: string): string {
   return concat(a, b);
+}
+
+/**
+ * A copy of `s` that owns its text (std/lang/string/text_parts.velt `owned`): a static string,
+ * which may borrow memory freed later, is copied; another is shared.
+ */
+@noInline
+export function strOwn(s: string): string {
+  return owned(s);
 }

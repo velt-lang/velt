@@ -43,11 +43,15 @@ export function joinParts(parts: string[], sep: string): string {
   let low = startsWithLow(strDataAddress(sep), ns as usize);
   for (const p of parts) {
     const n = strByteLen(p);
+    const u = strLen(p);
     len += n as u64;
-    units += strLen(p) as u64;
-    lone = addLone(lone, loneOf(p));
-    if (!low && startsWithLow(strDataAddress(p), n)) {
-      low = true;
+    units += u as u64;
+    // An ASCII piece (as many units as bytes) has no lone surrogate and starts with none.
+    if (u != n) {
+      lone = addLone(lone, loneOf(p));
+      if (!low && startsWithLow(strDataAddress(p), n)) {
+        low = true;
+      }
     }
   }
   if (len > MAX_LEN) {

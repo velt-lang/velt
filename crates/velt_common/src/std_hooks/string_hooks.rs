@@ -98,6 +98,10 @@ macro_rules! with_string_hooks {
             /// `a + b` as one new string of its size (an empty operand: the other one, shared).
             str_concat => lang_hooks_str_core, "strConcat", sig((&string, &string) -> string),
                 lowered, replaces("velt_rt_str_concat"), bench("string_methods"), prebuilt;
+            /// A copy of a string that owns its text (S3b): std's slices and case mapping call it
+            /// by role, so the prelude reaches text_parts.velt only through the prebuilt object.
+            str_own => lang_hooks_str_core, "strOwn", sig((&string) -> string),
+                replaces("velt_rt_str_own"), bench("string_methods"), prebuilt;
 
             // velt/lang/hooks/str_key: a string's `==` and its hash as a `Map`/`Set` key (#2196),
             // which lowering calls for every string comparison and key, so they load with the

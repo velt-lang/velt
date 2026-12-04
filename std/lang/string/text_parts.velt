@@ -145,9 +145,25 @@ export function owned(s: string): string {
     return share(s);
   }
   const at = strWord0(s) as usize;
-  const n = (strWord1(s) & 0xffffffff) as usize;
-  const units = (strWord1(s) >> 32) as usize;
-  return joinedText(at, n, 0, 0, 0, 0, units, units == n ? 0 : countLone(at, n), n);
+  const w1 = strWord1(s);
+  const n = (w1 & 0xffffffff) as usize;
+  const units = (w1 >> 32) as usize;
+  const lone = units == n ? 0 : countLone(at, n);
+  if (fitsInline(n, units)) {
+    return joinedText(at, n, 0, 0, 0, 0, units, lone, n);
+  }
+  // One piece into a buffer of its size: the copy alone, with no pieces to place.
+  const data = allocBuffer(n, units != n);
+  // SAFETY: the new buffer's `n` bytes, apart from the static text it copies.
+  unsafe {
+    addressCopy(data, at, n);
+  }
+  if (units != n) {
+    setLoneField(data, lone);
+  }
+  // SAFETY: the new buffer's only reference, handed to the string: `s`'s `n` bytes of canonical
+  // WTF-8 and `units` units, its capacity `n`, and a header when it is not ASCII.
+  return unsafe { strFromWords(data as u64, ((units as u64) << 32) | (n as u64), n as u64) };
 }
 
 /** Do the `n` bytes at `at` start with a low surrogate (`ED B0..BF`)? */
@@ -242,13 +258,18 @@ export function joinedText(
 
 /** The pieces of `joinedText` written from `at`, which has room for them. */
 function writeText(at: usize, a: usize, na: usize, mid: u32, nm: usize, b: usize, nb: usize): void {
-  // SAFETY: the destination is the caller's new memory, apart from every piece it reads.
+  // SAFETY: the destination is the caller's new memory, apart from every piece it reads. An
+  // empty piece is no call.
   unsafe {
-    addressCopy(at, a, na);
+    if (na != 0) {
+      addressCopy(at, a, na);
+    }
     for (let k: usize = 0; k < nm; k++) {
       addressStore<u8>(at + na + k, ((mid >> ((k * 8) as u32)) & 0xff) as u8);
     }
-    addressCopy(at + na + nm, b, nb);
+    if (nb != 0) {
+      addressCopy(at + na + nm, b, nb);
+    }
   }
 }
 

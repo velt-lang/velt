@@ -13,6 +13,7 @@
 // text, or the builder's first text of any other (which counts its units and lone surrogates).
 
 import {
+  hookCall,
   inline,
   noInline,
   ptrFromAddress,
@@ -30,7 +31,6 @@ import {
   strWord2,
 } from "velt/lang/intrinsics";
 import type { Ptr } from "velt/ffi/ptr";
-import { owned } from "velt/lang/string/text_parts";
 import { countUnits } from "velt/lang/string/unit_count";
 import {
   FIELD,
@@ -194,7 +194,7 @@ function copied(s: string, start: u64, n: u64, ascii: bool): string {
     // SAFETY: the view of bytes `start..start + n` of `s` (ASCII, `n` units) lives only for the
     // call below, while the caller borrows `s` and nothing changes it.
     const view = unsafe { strBorrowedWords(at as u64, (n << 32) | n) };
-    return owned(view);
+    return hookCall("str_own", view);
   }
   let out = "";
   // SAFETY: bytes `start..start + n` of `s`, which the caller borrows and nothing changes while
