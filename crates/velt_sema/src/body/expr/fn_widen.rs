@@ -225,6 +225,10 @@ impl FnCx<'_, '_> {
     pub(super) fn exact_fn(&self, h: &hir::Expr) -> Origin {
         match &h.kind {
             H::Closure(d) | H::FnRef(d, _) => Origin::Closure(*d),
+            H::Call {
+                callee: hir::Callee::Def(g, _),
+                ..
+            } => Origin::Returned(*g),
             H::Local(l, _) => match (self.cx.checking.last(), self.f.closure_consts.get(l)) {
                 (Some(d), _) if self.outer.is_empty() => Origin::Local(*d, *l),
                 (_, Some(c)) => Origin::Closure(*c),

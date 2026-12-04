@@ -1,0 +1,50 @@
+// Values followed to a widening (#3038): a `const` holding an arrow, a parameter passed on, a
+// method's parameter, a conditional of arrows and a parameter's arrow default are no function
+// hidden into `() => void`, though the program hides one into that type.
+function tick(label?: string): void {
+  console.log("tick", label ?? "-");
+}
+const t: () => void = tick;
+t();
+
+function each(cb: () => void): void {
+  [1, 2].forEach(cb);
+}
+const k = (): void => console.log("k");
+each(k);
+
+function outer(k: () => void): void {
+  each(k);
+}
+outer(() => console.log("o"));
+
+class Bus {
+  fire(cb: () => void): void {
+    [1].forEach(cb);
+  }
+}
+new Bus().fire(() => console.log("fired"));
+
+function pick(flag: boolean): () => void {
+  const f: () => void = flag ? () => console.log("a") : () => console.log("b");
+  return f;
+}
+[1].forEach(pick(true));
+function both(flag: boolean): void {
+  const f: () => void = flag ? () => console.log("c") : () => console.log("d");
+  [1].forEach(f);
+}
+both(false);
+
+function defaulted(cb: () => void = () => console.log("default")): void {
+  [1, 2].forEach(cb);
+}
+defaulted();
+defaulted(() => console.log("given"));
+
+function orElse(cb?: () => void): void {
+  const j = cb ?? ((): void => console.log("else"));
+  [1].forEach(j);
+}
+orElse();
+orElse(() => console.log("passed"));

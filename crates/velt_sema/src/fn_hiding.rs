@@ -24,19 +24,21 @@
 //! optional parameter or one with a default can't tell from no argument: it matches only a hide
 //! that may leave out a rest parameter (whose array would be one longer in Node).
 //!
-//! Types are matched by their parameter and result types, error sets left out. A hide in a
-//! generic body whose type mentions its type parameters is one at each type its instantiations
-//! make (`instances`); a type that still mentions one (a widening in a generic body, or a hide
-//! whose instantiations can't all be followed) matches any of its arity.
+//! Types are matched by their parameter and result types, error sets left out. A hide or a
+//! widening in a generic body whose type mentions its type parameters is one at each type its
+//! instantiations make (`instances`); a type that still mentions one (one whose instantiations
+//! can't all be followed) matches any of its arity.
 //!
-//! A widened value known to be one closure (an arrow or a declared function) takes the
-//! parameters its type lists unless that closure is one hidden into its type: it is no other
-//! function, whatever else the program makes of its type. So does a local every value of which
-//! is an arrow or a declared function (`local_values`): a `let`'s or `const`'s writes, and a
-//! parameter's arguments at the call sites of its function when the function is no value and no
-//! method (calls name it, so they are all of them). A value where a function is hidden is none
-//! of these, though it names one: it is a wrapper, or the function as a type listing fewer
-//! parameters.
+//! The widened value is followed where the program shows what it may be (`values`), and matched
+//! by type only where it doesn't. A closure (an arrow or a declared function) takes the
+//! parameters its type lists unless it is one hidden into its type: it is no other function,
+//! whatever else the program makes of its type. A local may be what the body writes to it (a
+//! `let`'s or `const`'s writes, through conditionals, `??` and other locals), a parameter also
+//! what the calls of its function pass when every call names it (no function value, no method
+//! a vtable or an interface may run), a call naming a function what that function returns. A
+//! value where a function is hidden is what the hides there make, though it names a function:
+//! a wrapper, or the function as a type listing fewer parameters. So is a parameter's default
+//! that hides a function: a wrapper made at the parameter.
 //!
 //! A trailing parameter of type `void` left out (`resolve` of a `Promise<void>` as a `() => void`)
 //! is no hidden one: it holds nothing Velt keeps, whatever it is passed.
@@ -50,7 +52,10 @@ use velt_common::{Diagnostic, Span};
 use crate::ctx::Ctx;
 use crate::hir::{DefId, LocalId, TyId, TyKind};
 
+mod follow;
 mod instances;
+
+use follow::{closure_vals, resolve, stays, values, Arg, Calls, Follow, Val};
 
 /// What checking the bodies found (module docs), in order (`Ctx::fn_hiding`).
 #[derive(Clone, Copy)]
@@ -75,6 +80,9 @@ pub(crate) enum Event {
         to: TyId,
         span: Span,
         exact: Origin,
+        /// The body it is in: a `from` mentioning its type parameters is matched at each type
+        /// its instantiations make (`instances`).
+        within: Option<DefId>,
     },
 }
 
@@ -85,8 +93,10 @@ pub(crate) enum Origin {
     /// That closure or declared function.
     Closure(DefId),
     /// The value of a local of the body of `.0` (not a closure's): what the body writes to it
-    /// (`local_values`).
+    /// (`values`).
     Local(DefId, LocalId),
+    /// What a call naming function `.0` returns (`returns`).
+    Returned(DefId),
 }
 
 impl Ctx<'_> {
@@ -133,6 +143,7 @@ impl Ctx<'_> {
                 to,
                 span,
                 exact,
+                within: self.checking.last().copied(),
             });
         }
     }
@@ -176,8 +187,6 @@ pub(crate) fn check(cx: &mut Ctx) {
             Event::Widen { .. } => None,
         })
         .collect();
-    let mut boxed: Option<Vec<TyId>> = None;
-    let mut insts: Option<Vec<Option<Vec<TyId>>>> = None;
     if hides.is_empty() || !events.iter().any(|e| matches!(e, Event::Widen { .. })) {
         return;
     }
@@ -188,272 +197,109 @@ pub(crate) fn check(cx: &mut Ctx) {
     if hides.is_empty() {
         return;
     }
+    let widens: Vec<(TyId, Option<DefId>)> = (events.iter())
+        .filter_map(|e| match *e {
+            Event::Widen { from, within, .. } => Some((from, within)),
+            Event::Hide { .. } => None,
+        })
+        .collect();
+    let mut m = Matcher {
+        items: hides.iter().map(|h| (h.ty, h.within)).collect(),
+        insts: None,
+        widen_insts: None,
+        boxed: None,
+    };
     let mut reported = rustc_hash::FxHashSet::default();
+    let mut j = 0;
     for e in &events {
         let Event::Widen {
             from,
             to,
             span,
             exact,
+            within,
         } = *e
         else {
             continue;
         };
+        j += 1;
         if !reported.insert(span) {
             continue;
         }
         let void_only = adds_only_void(cx, from, to);
-        let closures = match exact {
-            // A closure made where a function is hidden (a wrapper, a rest arrow as a type
-            // listing fewer parameters) is no known one.
-            Origin::Closure(c) => match cx.defs.get(c.0 as usize) {
-                Some(Some(crate::hir::Def::Fn(f))) if calls.hidden.contains(&f.span) => None,
-                _ => Some(vec![c]),
-            },
-            Origin::Local(d, l) => local_values(cx, d, l, &calls),
-            Origin::Unknown => None,
+        let mut vals = match exact {
+            Origin::Closure(c) => closure_vals(cx, c, &calls),
+            Origin::Local(d, l) => values(cx, d, l, &calls, &mut Follow::default()),
+            Origin::Returned(g) => resolve(cx, Arg::Ret(g, span), &calls, &mut Follow::default()),
+            Origin::Unknown => vec![Val::Unknown],
         };
-        let found = match closures {
-            Some(cs) => (hides.iter())
-                .find(|h| h.closure.is_some_and(|c| cs.contains(&c)) && (h.rest || !void_only)),
-            None => hides.iter().enumerate().find_map(|(k, h)| {
-                if !(h.rest || !void_only) || !may_be_same(cx, h.ty, from, 0) {
-                    return None;
-                }
-                // A hide in a generic body: the types its instantiations make (`instances`).
-                let tys = match instances::has_param(cx, h.ty) {
-                    true => {
-                        let items: Vec<_> = hides.iter().map(|h| (h.ty, h.within)).collect();
-                        insts.get_or_insert_with(|| instances::of(cx, &items))[k].clone()
-                    }
-                    false => None,
-                };
-                let tys = tys.unwrap_or_else(|| vec![h.ty]);
-                tys.into_iter()
-                    .any(|t| {
-                        may_be_same(cx, t, from, 0)
-                            && (!h.dynamic || {
-                                let fns = boxed.get_or_insert_with(|| boxed_fns(cx));
-                                (fns.clone().into_iter()).any(|f| may_hide(cx, f, t, void_only))
-                            })
-                    })
-                    .then_some(h)
-            }),
+        vals.dedup();
+        // A widening in a generic body: at the types its instantiations make (`instances`).
+        let froms = match instances::has_param(cx, from) {
+            true => {
+                let wi = m
+                    .widen_insts
+                    .get_or_insert_with(|| instances::of(cx, &widens));
+                wi[j - 1].clone().unwrap_or_else(|| vec![from])
+            }
+            false => vec![from],
         };
-        if let Some(h) = found {
-            report(cx, from, to, span, (h.ty, h.span));
-        }
-    }
-}
-
-/// The closures and declared functions local `l` of `d`'s body may hold (module docs): `None`
-/// unless every value it may hold is one. A `let` or `const` holds what the body writes to it; a
-/// parameter also what its function's call sites pass (`calls`, filled on first use); a local a
-/// closure captures may be written there, and isn't followed.
-fn local_values(cx: &Ctx, d: DefId, l: LocalId, calls: &Calls) -> Option<Vec<DefId>> {
-    struct Writes {
-        l: LocalId,
-        lets: usize,
-        /// Written another way: a compound assignment, or bound by a pattern or a `catch`.
-        other: bool,
-        values: Vec<Option<(DefId, Span)>>,
-        /// The closures the body makes (a nested one reaches the local through one of them).
-        closures: Vec<DefId>,
-    }
-    fn exact(e: &crate::hir::Expr) -> Option<(DefId, Span)> {
-        exact_fn_value(e).map(|d| (d, e.span))
-    }
-    impl crate::visit_ref::Visit for Writes {
-        fn stmt(&mut self, s: &crate::hir::Stmt) {
-            match &s.kind {
-                crate::hir::StmtKind::Let { local, init } if *local == self.l => {
-                    self.lets += 1;
-                    if let Some(e) = init {
-                        self.values.push(exact(e));
-                    }
+        let found = vals.iter().find_map(|v| {
+            (hides.iter().enumerate()).find(|(k, h)| match *v {
+                Val::Fn(c) => h.closure == Some(c) && (h.rest || !void_only),
+                Val::At(s) => h.span == s && m.hits(cx, *k, h, None, void_only),
+                Val::Unknown => {
+                    may_be_same(cx, h.ty, from, 0) && m.hits(cx, *k, h, Some(&froms), void_only)
                 }
-                crate::hir::StmtKind::Try {
-                    catch: Some((Some(c), _)),
-                    ..
-                } if *c == self.l => self.other = true,
-                _ => {}
-            }
-        }
-        fn pat(&mut self, p: &crate::hir::Pat) {
-            use crate::hir::PatKind as P;
-            match &p.kind {
-                P::Binding(x, _) | P::Array { rest: Some(x), .. } if *x == self.l => {
-                    self.other = true
-                }
-                _ => {}
-            }
-        }
-        fn expr(&mut self, e: &crate::hir::Expr) {
-            use crate::hir::ExprKind as E;
-            let l = self.l;
-            let is_l = |p: &crate::hir::Expr| matches!(p.kind, E::Local(x, _) if x == l);
-            match &e.kind {
-                E::Assign { place, value } if is_l(place) => self.values.push(exact(value)),
-                E::CompoundAssign { place, .. } if is_l(place) => self.other = true,
-                E::Closure(c) => self.closures.push(*c),
-                _ => {}
-            }
+            })
+        });
+        if let Some((_, h)) = found {
+            report(cx, (from, to, span, within), (h.ty, h.span, h.within));
         }
     }
-    let Some(Some(crate::hir::Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
-        return None;
-    };
-    let mut w = Writes {
-        l,
-        lets: 0,
-        other: false,
-        values: vec![],
-        closures: vec![],
-    };
-    crate::visit_ref::block(&f.body.block, &mut w);
-    if w.other {
-        return None;
-    }
-    // Declared by one `let`, or a parameter of a function that is no method (a call through a
-    // vtable or an interface names no definition).
-    match f.params.iter().position(|p| p.local == l) {
-        None if w.lets == 1 => {}
-        Some(i) if w.lets == 0 && f.self_ty.is_none() => {
-            if calls.escaped.contains(&d) {
-                return None;
-            }
-            let args = calls.args.get(&d).into_iter().flatten();
-            w.values.extend(args.map(|a| a.get(i).copied().flatten()));
-        }
-        _ => return None,
-    }
-    let captured = w.closures.iter().any(|c| {
-        matches!(cx.defs.get(c.0 as usize), Some(Some(crate::hir::Def::Fn(c))) if c.captures.iter().any(|x| x.outer == l))
-    });
-    if captured {
-        return None;
-    }
-    // A value a function is hidden at is a wrapper, or that function as another type: no
-    // value known.
-    let known = |v: Option<(DefId, Span)>| v.filter(|(_, s)| !calls.hidden.contains(s));
-    w.values
-        .into_iter()
-        .map(|v| known(v).map(|(d, _)| d))
-        .collect()
 }
 
-/// One call's arguments: the closure or declared function each one is, if it is one, and where.
-type CallArgs = Vec<Option<(DefId, Span)>>;
-
-/// The calls of every declared function, for the parameters `local_values` follows.
-struct Calls {
-    /// Per function called by name, each call's arguments: the closure or declared function
-    /// each one is, if it is one, and where.
-    args: rustc_hash::FxHashMap<DefId, Vec<CallArgs>>,
-    /// The functions used as values (called through them, by what they are passed to).
-    escaped: rustc_hash::FxHashSet<DefId>,
-    /// Per argument of a call naming its function, by the argument's span: the function and
-    /// the parameter it is passed to.
-    at: rustc_hash::FxHashMap<Span, (DefId, usize)>,
-    /// The spans of the hides: a value there is not the function it names.
-    hidden: rustc_hash::FxHashSet<Span>,
+/// The types `check` matches hides and widenings at, computed on first use.
+struct Matcher {
+    /// Each hide's type and the body it is made in.
+    items: Vec<(TyId, Option<DefId>)>,
+    insts: Option<Vec<Option<Vec<TyId>>>>,
+    widen_insts: Option<Vec<Option<Vec<TyId>>>>,
+    boxed: Option<Vec<TyId>>,
 }
 
-impl Calls {
-    fn of(cx: &Ctx, hidden: rustc_hash::FxHashSet<Span>) -> Calls {
-        use crate::hir::{Callee, ExprKind as E};
-        let mut c = Calls {
-            args: Default::default(),
-            escaped: Default::default(),
-            at: Default::default(),
-            hidden,
+impl Matcher {
+    /// May the `k`th hide `h` make the widened value: a type it is made at may be one of
+    /// `froms` (when the value isn't known to be what `h` makes), and a dynamic one may hold a
+    /// function taking more parameters?
+    fn hits(
+        &mut self,
+        cx: &mut Ctx,
+        k: usize,
+        h: &Hidden,
+        froms: Option<&[TyId]>,
+        void_only: bool,
+    ) -> bool {
+        if !(h.rest || !void_only) {
+            return false;
+        }
+        // A hide in a generic body: the types its instantiations make (`instances`).
+        let tys = match instances::has_param(cx, h.ty) {
+            true => {
+                let items = &self.items;
+                let insts = self.insts.get_or_insert_with(|| instances::of(cx, items));
+                insts[k].clone()
+            }
+            false => None,
         };
-        let mut see = |e: &crate::hir::Expr| match &e.kind {
-            E::Call {
-                callee: Callee::Def(g, _),
-                args,
-                ..
-            } => {
-                let a = (args.iter())
-                    .map(|a| exact_fn_value(a).map(|d| (d, a.span)))
-                    .collect();
-                c.args.entry(*g).or_default().push(a);
-                // The outermost call at a span: what sema makes around an argument (a call
-                // converting it) has the argument's span, and is visited after.
-                for (i, a) in args.iter().enumerate() {
-                    c.at.entry(a.span).or_insert((*g, i));
-                }
-            }
-            // A function value, and a closure, which is called through its value.
-            E::FnRef(g, _) | E::Closure(g) => {
-                c.escaped.insert(*g);
-            }
-            _ => {}
-        };
-        for d in cx.defs.iter().flatten() {
-            if let crate::hir::Def::Fn(f) = d {
-                crate::visit_ref::exprs(&f.body.block, &mut see);
-            }
-        }
-        // Field defaults and module variables' initializers call functions too.
-        crate::inst_sites::for_each_init(&cx.ty, &cx.info, true, &mut |_, _, e| see(e));
-        c
-    }
-}
-
-/// Does the hide at `span` stay where it is made (module docs): is it an argument of a call
-/// naming its function, whose parameter that function's body only calls (no closure
-/// captures it, nothing else reads it)? Then no widening reaches the function hidden there.
-fn stays(cx: &Ctx, span: Span, calls: &Calls) -> bool {
-    struct Uses {
-        l: LocalId,
-        reads: usize,
-        calls: usize,
-        closures: Vec<DefId>,
-    }
-    impl crate::visit_ref::Visit for Uses {
-        fn local(&mut self, l: LocalId) {
-            self.reads += usize::from(l == self.l);
-        }
-        fn expr(&mut self, e: &crate::hir::Expr) {
-            use crate::hir::{Callee, ExprKind as E};
-            match &e.kind {
-                E::Call {
-                    callee: Callee::Indirect(f),
-                    ..
-                } if matches!(f.kind, E::Local(x, _) if x == self.l) => self.calls += 1,
-                E::Closure(c) => self.closures.push(*c),
-                _ => {}
-            }
-        }
-    }
-    let Some(&(g, i)) = calls.at.get(&span) else {
-        return false;
-    };
-    let Some(Some(crate::hir::Def::Fn(f))) = cx.defs.get(g.0 as usize) else {
-        return false;
-    };
-    let Some(p) = f.params.get(i) else {
-        return false;
-    };
-    let mut u = Uses {
-        l: p.local,
-        reads: 0,
-        calls: 0,
-        closures: vec![],
-    };
-    crate::visit_ref::block(&f.body.block, &mut u);
-    let captured = u.closures.iter().any(|c| {
-        matches!(cx.defs.get(c.0 as usize), Some(Some(crate::hir::Def::Fn(c))) if c.captures.iter().any(|x| x.outer == p.local))
-    });
-    !captured && u.reads == u.calls
-}
-
-/// The closure or declared function `e` is, if it is one (not a wrapper of one).
-fn exact_fn_value(e: &crate::hir::Expr) -> Option<DefId> {
-    match &e.kind {
-        crate::hir::ExprKind::Closure(d) | crate::hir::ExprKind::FnRef(d, _) => Some(*d),
-        _ => None,
+        let tys = tys.unwrap_or_else(|| vec![h.ty]);
+        tys.into_iter().any(|t| {
+            froms.is_none_or(|fs| fs.iter().any(|f| may_be_same(cx, t, *f, 0)))
+                && (!h.dynamic || {
+                    let fns = self.boxed.get_or_insert_with(|| boxed_fns(cx));
+                    (fns.clone().into_iter()).any(|f| may_hide(cx, f, t, void_only))
+                })
+        })
     }
 }
 
@@ -621,7 +467,22 @@ fn shown(cx: &mut Ctx, t: TyId) -> String {
     cx.display(plain)
 }
 
-fn report(cx: &mut Ctx, from: TyId, to: TyId, span: Span, (hidden, at): (TyId, Span)) {
+/// The names of the type parameters of body `d`, as its checking shows them.
+fn param_names(cx: &Ctx, d: Option<DefId>) -> Vec<String> {
+    match d.and_then(|d| cx.info.get(d.0 as usize)) {
+        Some(crate::defs::DefInfo::Fn(f)) => f.generics.names.clone(),
+        _ => vec![],
+    }
+}
+
+/// Report widening `from` → `to` at `span` in body `within` of a type `hidden` a function is
+/// hidden into at `at` in body `hid_in`; type parameters are shown by the names their bodies
+/// give them.
+fn report(
+    cx: &mut Ctx,
+    (from, to, span, within): (TyId, TyId, Span, Option<DefId>),
+    (hidden, at, hid_in): (TyId, Span, Option<DefId>),
+) {
     // A callback's result checking hasn't settled (`map`'s `U`) is the function's own.
     let to = match (cx.ty.kind(to).clone(), cx.ty.kind(from)) {
         (
@@ -643,7 +504,12 @@ fn report(cx: &mut Ctx, from: TyId, to: TyId, span: Span, (hidden, at): (TyId, S
         }
         _ => to,
     };
-    let (f, t, h) = (shown(cx, from), shown(cx, to), shown(cx, hidden));
+    let names = param_names(cx, within);
+    let saved = std::mem::replace(&mut cx.display_params, names);
+    let (f, t) = (shown(cx, from), shown(cx, to));
+    cx.display_params = param_names(cx, hid_in);
+    let h = shown(cx, hidden);
+    cx.display_params = saved;
     let d = Diagnostic::error(
         format!(
             "a `{f}` converts to `{t}` by passing it only the first arguments, and this program makes a `{f}` from a function taking parameters `{f}` doesn't list"
