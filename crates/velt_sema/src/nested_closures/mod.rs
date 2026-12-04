@@ -149,6 +149,9 @@ struct Cand {
     encloses: bool,
     /// The span of its first decorator: a closure constant takes none.
     decorated: Option<Span>,
+    /// Does a parameter have an initializer (`m = 3`, `m?`, `{ a = 1 }`)? A closure constant
+    /// drops them, so one held only for its identity stays a declaration, as before.
+    inits: bool,
 }
 
 /// The entry of `locals` standing for class `name` declared in an enclosing function (no
@@ -325,6 +328,7 @@ impl Rw {
                 free,
                 encloses,
                 decorated: f.sig.decorators.first().map(|d| d.span),
+                inits: scan::param_inits(&f.sig.params),
             });
         }
         // Those capturing a local, then those using one of those (a closure constant).
@@ -336,7 +340,8 @@ impl Rw {
         // each evaluation in JS: as a closure constant it is one, with an identity of its own
         // where the program compares functions (#1582). Only one no other nested function uses
         // and that uses no other, so the others stay as they were; one calling itself becomes a
-        // group of its own, when a group fits it (else it stays, as before).
+        // group of its own, when a group fits it (else it stays, as before). One with a
+        // parameter initializer stays too: a closure constant drops its defaults.
         let held = scan::held_in(stmts);
         for (i, c) in cands.iter().enumerate() {
             let me = c.name.name.as_str();
@@ -348,7 +353,7 @@ impl Rw {
                     .any(|o| o.name.name != me && c.free.contains(&o.name.name));
             let fits = !c.free.contains(me)
                 || group_misfit(stmts, c).is_none() && !scan::body_holds(&stmts[c.at], &[me]);
-            if !conv[i] && held.contains(me) && alone && fits && c.decorated.is_none() {
+            if !conv[i] && held.contains(me) && alone && fits && c.decorated.is_none() && !c.inits {
                 conv[i] = true;
             }
         }

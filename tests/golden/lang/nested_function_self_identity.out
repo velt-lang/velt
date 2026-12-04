@@ -17,3 +17,5 @@ capturing true false
 recursive false 120 true
 passed on true true true true true
 spread, array true true
+defaults 4 6 8
+default reads true 19 1:none 1:2 5 6
