@@ -29,21 +29,21 @@ pub(super) use velt_common::std_hooks::SCHED_EXTERNS as EXTERNS;
 pub(super) use velt_common::std_hooks::SCHED_UNREF_DUE as UNREF_DUE;
 
 impl FnLower<'_, '_> {
-    /// Does this program run on the executor in Velt? Only on a native target: a JS host drives
-    /// its turns itself (entry.rs), and WASI has no thread to wake the worker or OS wait for it
-    /// to park in (an idle program would spin forever), so the variable does nothing there.
+    /// Does this program run on the executor in Velt? On a native target and on WASI, which runs
+    /// it on its one thread (#3905). A JS host drives its turns itself (entry.rs) and keeps the
+    /// runtime's executor until those turns are the executor in Velt's.
     pub(super) fn std_sched(&self) -> bool {
-        velt_common::std_hooks::std_scheduler() && !self.cx.target.trim().starts_with("wasm")
+        velt_common::std_hooks::std_scheduler() && self.cx.runs_std_executor()
     }
 
     /// Do debug cell checks go to the executor in Velt's table (sched_cells.velt)? Only where it
-    /// runs the program and sema loaded the table: a program without tasks doesn't load the
-    /// executor (velt_sema `lazy_std` `sched_hooks`, #2649 P3(a)).
+    /// runs the program and sema loaded the table or declared its hooks from the executor's
+    /// object: a program without tasks doesn't load the executor (velt_sema `lazy_std`
+    /// `sched_hooks`, #2649 P3(a)).
     fn std_cells(&self) -> bool {
+        let name = velt_common::std_hook!(sched_cell_new);
         self.std_sched()
-            && (self.cx)
-                .std_hook_if_loaded(velt_common::std_hook!(sched_cell_new))
-                .is_some()
+            && (self.cx.std_hook_if_loaded(name).is_some() || self.cx.std_hook_callable(name))
     }
 
     /// Did sema check the executor's hook `name` (the program runs something on the executor)?
@@ -91,7 +91,7 @@ impl FnLower<'_, '_> {
     }
 
     fn sched_hook_live(&self, name: &str) -> bool {
-        self.cx.std_hook_live(name).is_some()
+        self.cx.std_hook_callable(name)
     }
 
     /// Does module state go to module_blocks.velt's hooks: a native program that sema found with

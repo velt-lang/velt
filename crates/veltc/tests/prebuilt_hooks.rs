@@ -461,9 +461,11 @@ const ALONE: &[(&str, &str, &str)] = &[
 /// A program that reaches one module's object links it, and needs nothing else of std.
 #[test]
 fn a_program_reaching_one_module_links_its_object() {
-    use velt_common::std_hooks::HOOKS;
+    use velt_common::std_hooks::{prebuilt, HOOKS};
     let tested = |m: &str| m == "lang_hooks_prebuilt_probe" || ALONE.iter().any(|(t, ..)| *t == m);
-    for h in HOOKS.iter().filter(|h| h.prebuilt) {
+    // The executor's modules have an object on WebAssembly only (tests/prebuilt_executor_wasm.rs).
+    let native = |m: &'static str| prebuilt::for_target(prebuilt::object_of(m, false), false);
+    for h in (HOOKS.iter()).filter(|h| h.prebuilt && native(h.module_entry)) {
         assert!(tested(h.module_entry), "add {} to ALONE", h.module_entry);
     }
     let tmp = test_dir::TestDir::new();

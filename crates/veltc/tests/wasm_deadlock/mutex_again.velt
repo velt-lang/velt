@@ -1,0 +1,19 @@
+// A `with` callback that locks its own `Mutex` again: on WebAssembly's one thread nothing else can
+// release it, so the program stops (natively the thread would wait forever).
+
+class C {
+  n: number = 0;
+}
+
+const m = shared(new Mutex<C>(new C()));
+m.with((c) => {
+  c.n += 1;
+});
+console.log("before");
+m.with((c) => {
+  c.n += 1;
+  m.with((d) => {
+    d.n += 1;
+  });
+});
+console.log("not reached");

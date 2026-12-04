@@ -66,7 +66,7 @@ fn an_object_gone_from_the_cache_by_the_link_is_still_linked() {
         ..vir::Program::default()
     };
     let found = finder.found();
-    let Linked { objects, tls, .. } = linked_objects(&program, &found).unwrap();
+    let Linked { objects, tls, .. } = linked_objects(&program, &found, false).unwrap();
     assert!(tls.is_empty());
     let place = super::super::Place {
         dir: tmp.path().join("app.std"),

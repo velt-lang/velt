@@ -258,10 +258,10 @@ pub(crate) fn load_up_front(loader: &mut Loader, queue: &mut VecDeque<usize>) {
     let Some(importer) = loader.modules.iter().position(|m| m.is_std) else {
         return;
     };
-    // The executor in Velt, on a native target (the `std-scheduler` condition); with it, what std
-    // calls by role (`hookCall`, #2882).
+    // The executor in Velt where it runs the program: a native target (the `std-scheduler`
+    // condition) or WASI (#3905); with it, what std calls by role (`hookCall`, #2882).
     let conditions = super::conditional::load_conditions(loader.opts);
-    let native = conditions.iter().any(|c| c == vpm::imports::STD_SCHEDULER);
+    let executor = (conditions.iter()).any(|c| c == vpm::imports::STD_SCHEDULER || c == "wasi");
     // std's writer of stdout and stderr is a native target's (`#stdout-sys`' `native` variant
     // calls it): a WebAssembly build's writer is the runtime's, and the writer's `@export` has no
     // WebAssembly form.
@@ -271,7 +271,7 @@ pub(crate) fn load_up_front(loader: &mut Loader, queue: &mut VecDeque<usize>) {
     // when the caller serves them on demand still (`LoadOptions::demand_executor`).
     let cells = velt_common::std_module!(lang_hooks_sched_cells);
     let sched = (EXECUTOR_MODULES.iter().copied())
-        .filter(|_| native && !loader.opts.demand_executor)
+        .filter(|_| executor && !loader.opts.demand_executor)
         .filter(|m| *m != cells || cfg!(debug_assertions));
     let paths = (velt_common::std_hooks::ON_DEMAND_MODULES.iter().copied())
         .filter(|p| native_target || *p != writer);
