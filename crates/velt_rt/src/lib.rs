@@ -21,7 +21,6 @@ pub mod inspect;
 pub mod mem;
 pub mod panic;
 pub mod result;
-pub mod shared;
 pub mod statics;
 pub mod str;
 pub mod str_array;

@@ -1,0 +1,34 @@
+// A program that also parses a type with `JSON.parse<T>` lists its keys in one order: the
+// object `JSON.parse` builds is written by generated code, whose literal (in declaration order)
+// and assignments of optional fields are not the program's literals, so `JSON.stringify` and
+// `Object.keys` follow the order the program's own literals write (#1593).
+// Node twin: key_order_json_parse.mjs.
+interface Item {
+  id: number;
+  name: string;
+}
+
+interface OptI {
+  a: number;
+  note?: string;
+  b: number;
+}
+
+function make(): Item {
+  return { name: "n", id: 1 };
+}
+
+function makeOpt(): OptI {
+  return { b: 1, a: 2 };
+}
+
+function main() {
+  const it = make();
+  console.log(JSON.stringify(it), Object.keys(it).join(","));
+  const back = JSON.parse<Item>(`{"name":"m","id":2}`);
+  console.log(JSON.stringify(back), Object.keys(back).join(","));
+  const o = makeOpt();
+  console.log(JSON.stringify(o), Object.keys(o).join(","));
+  const parsed = JSON.parse<OptI>(`{"b":3,"a":4,"note":"x"}`);
+  console.log(JSON.stringify(parsed), Object.keys(parsed).join(","));
+}

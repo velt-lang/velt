@@ -1,6 +1,7 @@
 // Prelude: `ArrayIterator<T>`, the iterator of an array and of a map's entries.
 
 import { share } from "velt/lang/intrinsics";
+import { iteratorDone } from "velt/lang/iterator/done";
 
 /**
  * The iterator of an array (TS's `ArrayIterator<T>`). It holds the array (another reference
@@ -21,7 +22,7 @@ export class ArrayIterator<T> implements IterableIterator<T>, IteratorObject<T> 
   next(): IteratorResult<T> {
     if (this.finished || this.index >= this.items.length) {
       this.finished = true;
-      return { done: true };
+      return iteratorDone();
     }
     const value = share(this.items[this.index]);
     this.index++;
