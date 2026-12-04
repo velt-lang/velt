@@ -94,7 +94,7 @@ pub(super) fn find(stmts: &[ast::Stmt]) -> Vec<Forward> {
         .into_iter()
         .map(|(name, first)| {
             let (decl, kind, at) = later[name];
-            let flag = kind == Kind::Other || may_run_between(stmts, first, decl, name);
+            let flag = kind == Kind::Other || may_run_between(stmts, decl, name);
             Forward {
                 first,
                 decl,
@@ -110,53 +110,41 @@ pub(super) fn find(stmts: &[ast::Stmt]) -> Vec<Forward> {
     out
 }
 
-/// May code from statement `first` to the assignment of the declaration at `decl` run a
-/// closure that reads `name`? Only code that reaches one can, and the closures live in local
-/// variables: a statement that makes one and does more than bind it to a variable
-/// (`queueMicrotask(() => stop())`), or one that names such a variable, or a variable bound to a
-/// value naming one (`call(f)`, `const h = () => f(); h();`), at any depth. A call naming none
-/// of them (`console.log("start")`) cannot run one. A nested function that uses one is such a
-/// variable too: it is a closure constant placed before the first statement calling it
-/// (`nested_closures`), and the nested functions that stay functions capture nothing.
-fn may_run_between(stmts: &[ast::Stmt], first: usize, decl: usize, name: &str) -> bool {
+/// May code before the assignment of the declaration at `decl` run a closure that reads
+/// `name`? A closure reaches a reader when it names `name`, or a variable whose value reaches
+/// one, at any depth, wherever it is declared (`const a = () => b(); const b = () => k;`). Such
+/// a closure, or a variable holding one, can be followed only while it is bound to a variable
+/// (`const h = () => f();`, an object literal or array of them): any other statement of the
+/// block up to the declaration that names one (a call, `call(f)`, `queueMicrotask(() =>
+/// stop())`, an assignment `h = () => f()`, a `push`, a field or map store, a nested block)
+/// may run it then or keep it where later code runs it, so the constant needs its flag. A
+/// statement naming none of them (`console.log("start")`) cannot run one. A nested function
+/// that uses one is such a variable too: it is a closure constant placed before the first
+/// statement calling it (`nested_closures`), and the nested functions that stay functions
+/// capture nothing.
+fn may_run_between(stmts: &[ast::Stmt], decl: usize, name: &str) -> bool {
     use crate::nested_closures::scan::scan_stmt;
-    // Every variable of the block up to the declaration whose value may reach a closure reading
-    // `name`, through any chain of others, wherever it is declared: a closure declared before
-    // the reader that calls it (`const a = () => b(); const b = () => k;`) reaches it too.
     let refs: Vec<FxHashSet<String>> = stmts[..=decl].iter().map(|s| scan_stmt(s).refs).collect();
     let mut held: FxHashSet<String> = FxHashSet::default();
     held.insert(name.to_string());
     loop {
         let mut grew = false;
         for (s, r) in stmts[..=decl].iter().zip(&refs) {
-            let S::Var(v) = &s.kind else { continue };
             if !r.iter().any(|x| held.contains(x)) {
                 continue;
             }
-            let mut names = vec![];
-            pattern_names(&v.pattern, &mut names);
-            for n in names {
-                grew |= held.insert(n.name.clone());
+            match &s.kind {
+                S::Var(v) if v.init.as_ref().is_none_or(inert) => match &v.pattern.kind {
+                    ast::PatternKind::Ident(n) => grew |= held.insert(n.name.clone()),
+                    _ => return true,
+                },
+                _ => return true,
             }
         }
         if !grew {
-            break;
+            return false;
         }
     }
-    for (s, r) in stmts[first..=decl].iter().zip(&refs[first..]) {
-        if !r.iter().any(|x| held.contains(x)) {
-            continue;
-        }
-        match &s.kind {
-            S::Var(v) if v.init.as_ref().is_none_or(inert) => {
-                if !matches!(v.pattern.kind, ast::PatternKind::Ident(_)) {
-                    return true;
-                }
-            }
-            _ => return true,
-        }
-    }
-    false
 }
 
 /// Does evaluating `e` only create a value (no call, no getter, no iteration)?
