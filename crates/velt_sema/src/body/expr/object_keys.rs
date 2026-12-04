@@ -299,6 +299,7 @@ impl FnCx<'_, '_> {
         } else {
             self.name_array(&keys, span)
         };
+        let names = self.keys_in_order(l, obj.ty, keys.len(), names, span);
         // `obj` is evaluated once, as written, then the names follow from its type.
         let pat = self.pat(P::Binding(l, mode), obj.ty, span);
         let arms = vec![hir::Arm {
@@ -311,6 +312,37 @@ impl FnCx<'_, '_> {
             arms,
         };
         self.mk(kind, str_array, span)
+    }
+
+    /// `names`, the keys of the value bound to `l` in declaration order, left to lowering when
+    /// `ty` is a struct or object type of two keys or more: the program's literals may write them
+    /// in another order (`Intrinsic::KeysInOrder`, #1593). A class keeps its declaration order,
+    /// as TS-compiled classes define every field in their constructor.
+    fn keys_in_order(
+        &mut self,
+        l: hir::LocalId,
+        ty: TyId,
+        keys: usize,
+        names: hir::Expr,
+        span: Span,
+    ) -> hir::Expr {
+        let d = match self.cx.ty.kind(ty) {
+            TyKind::Adt(d, _) => *d,
+            _ => return names,
+        };
+        let ordered = (self.cx.adt(d))
+            .is_some_and(|a| a.kind != AdtKind::Class && !a.decl.is_some_and(|t| t.c_struct));
+        if !ordered || keys < 2 {
+            return names;
+        }
+        let x = self.mk(H::Local(l, hir::UseMode::Borrow), ty, span);
+        let str_array = names.ty;
+        self.intrinsic(
+            hir::Intrinsic::KeysInOrder(d),
+            vec![x, names],
+            str_array,
+            span,
+        )
     }
 
     /// `Object.keys(x)` of an `any`, `object` or `Function` `x`.

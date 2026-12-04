@@ -310,7 +310,7 @@ pub(crate) struct Ctx<'m> {
     /// loop's bindings are not bound into its source, `ownership::evidence`).
     pub loop_roots: FxHashMap<Span, LocalId>,
     /// Some body reads a `shared` like its `T` (`Intrinsic::SharedRead`): only then does the
-    /// ownership pass track `FnInfo::modified_params`.
+    /// ownership pass check what bodies change of values read out of one.
     pub frozen_reads: bool,
     /// Gated functions found so far (`body::gated`), for `hir::Program::cpu_targets`.
     pub cpu_targets: FxHashMap<DefId, crate::hir::CpuTargets>,
@@ -360,6 +360,9 @@ pub(crate) struct Ctx<'m> {
     pub decorator_uses: FxHashMap<crate::hir::DecoratorTarget, Vec<crate::hir::Decorator>>,
     /// The functions C calls (`@export`, `crate::decorators::export`) checked so far.
     pub c_exports: Vec<crate::hir::CExport>,
+    /// The order each object literal of a struct or object type checked so far writes its keys
+    /// in (`hir::Program::key_orders`, #1593).
+    pub key_orders: Vec<(DefId, Vec<u32>)>,
     /// For each item nested in a method (or constructor) of a class or struct: that type. Its
     /// body is inside the type's body, for `private` and `#x` (TypeScript).
     pub enclosing_class: FxHashMap<DefId, DefId>,

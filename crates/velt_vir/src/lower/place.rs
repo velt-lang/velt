@@ -476,6 +476,9 @@ impl FnLower<'_, '_> {
         if let Some((d, c)) = self.c_global_of(place) {
             return self.c_global_assign(d, &c, value);
         }
+        if let Some((field, v)) = self.spread_update(place, value) {
+            return self.assign_expr(&field, v);
+        }
         if let hir::ExprKind::Field { base, index, .. } = &place.kind {
             let bty = self.sub(base.ty);
             if self.cx.proxiable(bty) && !self.is_unit_field(bty, *index) {

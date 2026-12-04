@@ -54,6 +54,7 @@ mod c_memory;
 mod call_sigs;
 mod callables;
 mod check_work;
+pub mod closure_sites;
 mod collect;
 mod copy_flow;
 mod copy_types;
@@ -193,7 +194,7 @@ mod written_types;
 
 use velt_common::{Diagnostic, Diagnostics, Span};
 
-pub use body::lazy_std::ANY_BIGINT;
+pub use body::lazy_std::{ANY_BIGINT, ANY_COLLECTIONS};
 pub use check_work::{check_work, CheckWork};
 pub use dispatch::{instantiation_work, InstantiationWork};
 pub use generating::{check_generating, check_generating_kept, Checked};

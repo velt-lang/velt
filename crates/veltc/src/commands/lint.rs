@@ -195,12 +195,17 @@ fn cycle_records(sess: &Session) -> Vec<CycleCapable> {
                         weak_fix: *weak_fix,
                         no_fix: no_fix.as_ref().map(|n| no_weak(sess, class, field, n)),
                     }),
-                    velt_vir::CycleEdge::Capture { closure_span, var } => {
-                        real(closure_span).then(|| Edge::Capture {
-                            closure: at(*closure_span),
-                            var: var.clone(),
-                        })
-                    }
+                    velt_vir::CycleEdge::Capture {
+                        closure_span,
+                        var,
+                        closes,
+                        function,
+                    } => real(closure_span).then(|| Edge::Capture {
+                        closure: at(*closure_span),
+                        var: var.clone(),
+                        closes: *closes,
+                        function: *function,
+                    }),
                 })
                 .collect(),
         })

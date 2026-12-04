@@ -77,6 +77,10 @@ export const imports: Imports = {
    * `SwitchToThread` and the performance counter.
    */
   "#sched-os": { win32: "./lang/hooks/os_win32.velt", default: "./lang/hooks/os_posix.velt" },
+  /** stdout and stderr's writer; `#stdout-os`: its OS calls, `#out-libc`: per C library. */
+  "#stdout-sys": { native: "./lang/hooks/out_hooked.velt", default: "./lang/hooks/out_rt.velt" },
+  "#stdout-os": { win32: "./lang/hooks/out_win32.velt", default: "./lang/hooks/out_posix.velt" },
+  "#out-libc": { darwin: "./lang/hooks/out_darwin.velt", linux: "./lang/hooks/out_linux.velt" },
   /**
    * The memory of the symbol records made at run time: `Symbol.for`'s one at a time
    * (std/lang/symbol/registry.velt) and `Symbol()`'s in 4 KiB chunks (record.velt). The C
@@ -215,8 +219,6 @@ export const imports: Imports = {
    */
   "#sync-chan-word": { wasm: "./sync/channel_word_wasm.velt", default: "./sync/channel_word.velt" },
   /**
-   * velt/sync's hand-offs (std/sync/output.velt): what the thread printed, published through the
-   * runtime's latch; nothing to publish on WebAssembly's one thread.
    * velt/lang/bytes's raw moves and zeroing (std/lang/bytes/raw.velt): the C library's `memmove`
    * and `memset`, or a Velt loop on the JS host, which has no C library.
    */
@@ -330,8 +332,8 @@ export const imports: Imports = {
     default: "./net/http/fetch/client/dial_rt.velt",
   },
   /**
-   * velt/task's `catchPanic` catch: the runtime's (velt_rt_catch_*), or under the executor in
-   * Velt (`VELT_SCHEDULER=std`) its own, with `catchUnwind` (std/task/catch_sched.velt).
+   * velt/task's `catchPanic` catch: under the executor in Velt (`VELT_SCHEDULER=std`) its own,
+   * with `catchUnwind` (std/task/catch_sched.velt); on WebAssembly none (std/task/catch_rt.velt).
    */
   "#task-catch": { "std-scheduler": "./task/catch_sched.velt", default: "./task/catch_rt.velt" },
   /**

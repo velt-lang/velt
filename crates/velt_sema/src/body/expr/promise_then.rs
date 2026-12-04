@@ -1,6 +1,6 @@
 //! `p.then(f)`, `p.then(f, g)`, `p.catch(g)` and `p.finally(h)` on a promise: calls of the
-//! prelude's `promiseThen` family (std/prelude/promise.velt), which take the promise. A callback
-//! that returns a promise selects the `…Async` form, which awaits it (flattening, as in JS).
+//! prelude's `promiseThen` family (std/prelude/promise.velt, `catch`'s in promise_catch.velt),
+//! which take the promise. A callback that returns a promise selects the `…Async` form, which awaits it (flattening, as in JS).
 
 use rustc_hash::FxHashSet;
 use velt_common::Span;
@@ -36,6 +36,9 @@ pub(crate) fn is_promise_callback_fn(name: &str) -> bool {
             | "promiseCatchNeverAsync"
             | "promiseCatchVoid"
             | "promiseCatchVoidAsync"
+            | "promiseCatchOtherAsync"
+            | "promiseVoidCatch"
+            | "promiseVoidCatchAsync"
             | "promiseFinally"
             | "promiseFinallyThrows"
             | "promiseFinallyAsync"
@@ -186,6 +189,50 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// The one callback of `catch` converted to give `v` and throw `g` (async: to give a
+    /// `Promise<v, g>`), a literal's type widened (`async () => "s"` as a `Promise<string>`).
+    /// False after reporting a callback that doesn't convert.
+    fn callback_gives(
+        &mut self,
+        callbacks: &mut [(hir::Expr, bool)],
+        v: TyId,
+        g: TyId,
+        all_async: bool,
+    ) -> bool {
+        let Some((h, _)) = callbacks.first_mut() else {
+            return true;
+        };
+        let TyKind::FnPtr { params, rest, .. } = self.cx.ty.kind(h.ty).clone() else {
+            return true;
+        };
+        let never = self.cx.ty.never;
+        let (ret, throws) = match all_async {
+            true => (self.cx.ty.promise_rejecting(v, g), never),
+            false => (v, g),
+        };
+        let exp = self.cx.ty.intern(TyKind::FnPtr {
+            params,
+            ret,
+            throws,
+            rest,
+        });
+        if exp == h.ty {
+            return true;
+        }
+        let placeholder = self.error_expr(h.span);
+        let taken = std::mem::replace(h, placeholder);
+        match (self.try_coerce(taken, exp)).or_else(|w| self.adapt_fn(w, exp)) {
+            Ok(w) => {
+                *h = w;
+                true
+            }
+            Err(w) => {
+                self.report_mismatch(exp, &w);
+                false
+            }
+        }
+    }
+
     /// The callback `h` as a function taking `params` (what the promise passes it): one whose
     /// parameters are wider (`(v: any) => …` for a `Promise<number>`) is wrapped so each
     /// argument converts (`fn_widen`). `None` after reporting a parameter the value doesn't
@@ -220,6 +267,45 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// `(v) => v` for a promise of `t`, giving `v` (the join of `t` and the handler's type): the
+    /// fulfilled callback of a `catch` whose handler gives another type, which runs as `then`
+    /// with both callbacks (#4374). Typed as giving the join, it converts the value itself, as
+    /// `then((x): T | U => x, handler)` does, rather than through an adapter.
+    fn passing_callback(&mut self, t: TyId, v: TyId, span: Span) -> hir::Expr {
+        let name = ast::Ident {
+            name: "#fulfilled".into(),
+            span,
+        };
+        let param = ast::ArrowParam {
+            name: name.clone(),
+            pattern: None,
+            ty: None,
+            default: None,
+            optional: false,
+            rest: false,
+        };
+        let body = super::setters::synth(ast::ExprKind::Ident(name), span);
+        let arrow = super::setters::synth(
+            ast::ExprKind::Arrow {
+                type_params: vec![],
+                params: vec![param],
+                ret: None,
+                throws: None,
+                body: ast::ArrowBody::Expr(Box::new(body)),
+                is_async: false,
+            },
+            span,
+        );
+        let never = self.cx.ty.never;
+        let exp = self.cx.ty.intern(TyKind::FnPtr {
+            params: vec![t],
+            ret: v,
+            throws: never,
+            rest: false,
+        });
+        self.closure(&arrow, Some(exp), false)
+    }
+
     /// Is `h` a `p.then(…)` / `catch` / `finally` call? Its promise may be dropped (`p.then(f);`
     /// as a statement): like JS, it runs to completion, and a rejection nobody handles is
     /// reported as uncaught.
@@ -233,17 +319,21 @@ impl FnCx<'_, '_> {
         is_promise_callback_method(&prop.name) && self.calls_promise_callback_fn(h)
     }
 
-    /// Is `h` a call of one of the prelude's `promiseThen` functions?
+    /// Is `h` a call of one of the prelude's `promiseThen` functions (std/prelude/promise.velt,
+    /// promise_catch.velt)?
     fn calls_promise_callback_fn(&self, h: &hir::Expr) -> bool {
         if let hir::ExprKind::Call {
             callee: hir::Callee::Def(d, _),
             ..
         } = &h.kind
         {
-            let name = &self.cx.fn_info(*d).name;
-            return name
-                .strip_prefix(concat!(velt_common::std_module!(prelude_promise), "::"))
-                .is_some_and(is_promise_callback_fn);
+            let info = self.cx.fn_info(*d);
+            return self.cx.scopes[info.module].is_std
+                && info
+                    .name
+                    .rsplit("::")
+                    .next()
+                    .is_some_and(is_promise_callback_fn);
         }
         false
     }
@@ -300,9 +390,20 @@ impl FnCx<'_, '_> {
             // as TypeScript's `Promise<T | null>` infers it, where nothing else would type it.
             let ret = match (method, super::args::as_arrow(a)) {
                 ("catch", Some(arrow))
-                    if nothing_body(arrow) && self.cx.ty.opt_payload(t).is_some() =>
+                    if nothing_body(arrow).is_some() && self.cx.ty.opt_payload(t).is_some() =>
                 {
                     t
+                }
+                // `() => null` where the value isn't nullable: a `T | null`, which joins with the
+                // value (TypeScript's `Promise<T | null>`); `null` alone for a `Promise<void>`,
+                // which gives `null | undefined` (`Promise<void | null>`).
+                ("catch", Some(arrow))
+                    if nothing_body(arrow) == Some(true) && !self.cx.ty.is_bottom(t) =>
+                {
+                    match t == self.cx.ty.unit {
+                        true => self.cx.ty.null_alone(),
+                        false => self.cx.ty.option(t),
+                    }
                 }
                 _ => error,
             };
@@ -438,6 +539,26 @@ impl FnCx<'_, '_> {
                 // `T` holds a nothing).
                 (name, vec![t, e, g], recv.ty, t, g)
             }
+            ("catch", [(u, xg)])
+                if t == self.cx.ty.unit
+                    && *u != t
+                    && !self.cx.ty.is_bottom(*u)
+                    && !holds_dynamic_deep(self.cx, *u, &mut FxHashSet::default()) =>
+            {
+                // A promise giving nothing and a handler giving a value
+                // (`work().catch(() => "s")` for a `Promise<void>`): TypeScript's
+                // `Promise<void | U>`, which is a `U | undefined`.
+                let g = xg.unwrap_or(never);
+                let v = self.cx.widened(*u);
+                if !self.callback_gives(&mut callbacks, v, g, all_async) {
+                    return self.error_expr(span);
+                }
+                let name = match all_async {
+                    true => "promiseVoidCatchAsync",
+                    false => "promiseVoidCatch",
+                };
+                (name, vec![e, v, g], recv.ty, v, g)
+            }
             ("catch", [(u, xg)]) if self.cx.ty.is_bottom(t) && !self.cx.ty.is_bottom(*u) => {
                 // A promise that never fulfills (`Promise.reject(e)`, a `then` whose callback
                 // only throws): the new promise gives what the handler gives.
@@ -465,6 +586,9 @@ impl FnCx<'_, '_> {
                     true => (self.cx.ty.promise_rejecting(t, g), never),
                     false => (t, g),
                 };
+                // A handler giving another type (`p.catch(() => [] as string[])`): TypeScript's
+                // `Promise<T | U>`, as `p.then((v) => v, handler)` gives it.
+                let mut join = false;
                 if let Some((h, _)) = callbacks.first_mut() {
                     let TyKind::FnPtr { params, rest, .. } = self.cx.ty.kind(h.ty).clone() else {
                         return self.error_expr(span);
@@ -483,22 +607,41 @@ impl FnCx<'_, '_> {
                             self.report_mismatch(exp, &w);
                             return self.error_expr(span);
                         }
-                        Err(_) => {
-                            let (a, b) = (self.cx.display(t), self.cx.display(*u));
-                            self.cx.err(
-                                format!("the callback of `catch` must give the promise's value type `{a}`, found `{b}`"),
-                                span,
-                            );
-                            return self.error_expr(span);
+                        Err(w) => {
+                            *h = w;
+                            join = true;
                         }
                     }
                 }
-                let name = if all_async {
-                    "promiseCatchAsync"
+                if join && all_async {
+                    // `p.catch(async () => "s")`: TypeScript's `Promise<T | U>`, the handler's
+                    // promise adopted as `promiseCatchAsync` adopts it.
+                    let v = self.cx.widened(*u);
+                    if v != *u && !self.callback_gives(&mut callbacks, v, g, true) {
+                        return self.error_expr(span);
+                    }
+                    ("promiseCatchOtherAsync", vec![t, e, v, g], recv.ty, t, g)
+                } else if join {
+                    // The join `then_else_types` makes, so the identity callback gives it.
+                    let (wt, wu) = (self.cx.widened(t), self.cx.widened(*u));
+                    let joined = self.cx.union_of(&[wt, wu], false, span);
+                    let pass = self.passing_callback(t, joined, span);
+                    callbacks.insert(0, (pass, false));
+                    let parts = ((joined, None), (*u, *xg));
+                    let Some((v, f)) =
+                        self.then_else_types(&mut callbacks, parts.0, parts.1, false, span)
+                    else {
+                        return self.error_expr(span);
+                    };
+                    ("promiseThenElse", vec![t, e, v, f], recv.ty, v, f)
                 } else {
-                    "promiseCatch"
-                };
-                (name, vec![t, e, g], recv.ty, t, g)
+                    let name = if all_async {
+                        "promiseCatchAsync"
+                    } else {
+                        "promiseCatch"
+                    };
+                    (name, vec![t, e, g], recv.ty, t, g)
+                }
             }
             ("catch", [(u, xg)]) => {
                 if *u != t {
@@ -553,7 +696,10 @@ impl FnCx<'_, '_> {
         let mut all = vec![recv];
         all.extend(callbacks.into_iter().map(|c| c.0));
         let mut value = value;
-        if name.starts_with("promiseCatchVoid") {
+        let declared_value = name.starts_with("promiseCatchVoid")
+            || name.starts_with("promiseVoidCatch")
+            || name == "promiseCatchOtherAsync";
+        if declared_value {
             let declared = self.cx.fn_info(d).ret;
             let declared = self.cx.subst(declared, &targs);
             if let TyKind::Promise(v, _) = *self.cx.ty.kind(declared) {
@@ -572,8 +718,8 @@ impl FnCx<'_, '_> {
 }
 
 /// Is `arrow` (`() => null`, `() => undefined`, without a written result type) a function giving
-/// only a nothing?
-fn nothing_body(arrow: &ast::Expr) -> bool {
+/// only a nothing? `Some(true)` for `null`.
+fn nothing_body(arrow: &ast::Expr) -> Option<bool> {
     let ast::ExprKind::Arrow {
         ret: None,
         is_async: false,
@@ -581,12 +727,13 @@ fn nothing_body(arrow: &ast::Expr) -> bool {
         ..
     } = &arrow.kind
     else {
-        return false;
+        return None;
     };
-    matches!(
-        body.kind,
-        ast::ExprKind::Lit(ast::Lit::Null | ast::Lit::Undefined)
-    )
+    match body.kind {
+        ast::ExprKind::Lit(ast::Lit::Null) => Some(true),
+        ast::ExprKind::Lit(ast::Lit::Undefined) => Some(false),
+        _ => None,
+    }
 }
 
 /// Does a value of type `t` hold a dynamic value (`any`, `unknown`, `object`, `Function`) by

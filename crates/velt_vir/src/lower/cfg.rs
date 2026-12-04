@@ -195,6 +195,11 @@ impl FnLower<'_, '_> {
         if matches!(r, Rt::Panic) && self.panic_in_std(&args) {
             return;
         }
+        // Both end the process: what stdout holds goes out first (stdout.rs). Not before
+        // `panicRaise` above, which a `catchUnwind` may catch.
+        if matches!(r, Rt::Panic | Rt::Exit) {
+            self.flush_for_exit();
+        }
         // The executor in Velt does some of their jobs (sched.rs).
         let Err((args, dest)) = self.sched_rt(r, args, dest) else {
             return;
@@ -246,16 +251,19 @@ impl FnLower<'_, '_> {
             if let Some(blocks) = self.defer_versions(&symbol, params.len()) {
                 return Function {
                     blocks,
+                    inline_calls: self.inline_calls,
                     ..Function::new(symbol, params, ret, Linkage::Internal)
                 };
             }
         }
         self.place_sections();
+        let inline_calls = std::mem::take(&mut self.inline_calls);
         let (locals, blocks, locs) = self.into_parts(&symbol);
         Function {
             locals,
             blocks,
             locs,
+            inline_calls,
             ..Function::new(symbol, params, ret, Linkage::Internal)
         }
     }
