@@ -10,18 +10,19 @@
 //! it to its own declaration: it is declared (with its annotated type, or the type a trial
 //! check of the statements in between and its initializer gives, once per declaration) and left
 //! unassigned at that first statement, and assigned at its declaration. Closures created in
-//! between capture the variable (a shared cell). When something in between may run code (a
-//! call, a getter), a ready flag is captured too and a read before the assignment throws
-//! JavaScript's `ReferenceError`, as for a closure in the constant's own initializer; when
-//! everything in between only creates values, no closure can run before the assignment, and
-//! there is no flag.
+//! between capture the variable (a shared cell). When something in between may run such a
+//! closure (it reaches one: `call(f)`, `queueMicrotask(() => stop())`), a ready flag is captured
+//! too and a read before the assignment throws JavaScript's `ReferenceError`, as for a closure
+//! in the constant's own initializer; when nothing in between reaches one (only values are
+//! created, or calls name none of them: `console.log("start")`), no closure can run before the
+//! assignment, and there is no flag.
 //!
 //! A use counts when it is in a closure (an arrow, a function expression, an object-literal
 //! method) of the statement and no scope between the use and the block binds the name. A
 //! destructuring declaration or a `let` without an initializer used so is an error (not
 //! supported yet).
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast::{self, ExprKind as E, ItemKind as I, StmtKind as S};
@@ -88,12 +89,16 @@ pub(super) fn find(stmts: &[ast::Stmt]) -> Vec<Forward> {
         w.cur = j;
         w.root(s);
     }
+    let mut naming = None;
     let mut out: Vec<Forward> = w
         .hits
         .into_iter()
         .map(|(name, first)| {
             let (decl, kind, at) = later[name];
-            let flag = kind == Kind::Other || !inert_between(stmts, first, decl);
+            let flag = kind == Kind::Other || {
+                let naming = naming.get_or_insert_with(|| stmts_naming(stmts, last));
+                may_run_between(stmts, naming, decl, name)
+            };
             Forward {
                 first,
                 decl,
@@ -109,22 +114,62 @@ pub(super) fn find(stmts: &[ast::Stmt]) -> Vec<Forward> {
     out
 }
 
-/// May nothing from statement `first` to the assignment of the declaration at `decl` run code
-/// (only closures, literals and names are evaluated there)?
-fn inert_between(stmts: &[ast::Stmt], first: usize, decl: usize) -> bool {
-    stmts[first..=decl].iter().all(|s| match &s.kind {
-        S::Var(v) => {
-            matches!(v.pattern.kind, ast::PatternKind::Ident(_))
-                && v.init.as_ref().is_none_or(inert)
+/// For each name, the statements of a block that name it (`scan_stmt`'s `refs`), in order:
+/// computed once per block for [`may_run_between`].
+fn stmts_naming(stmts: &[ast::Stmt], upto: usize) -> FxHashMap<String, Vec<usize>> {
+    use crate::nested_closures::scan::scan_stmt;
+    let mut out: FxHashMap<String, Vec<usize>> = FxHashMap::default();
+    for (i, s) in stmts[..=upto].iter().enumerate() {
+        for r in scan_stmt(s).refs {
+            out.entry(r).or_default().push(i);
         }
-        S::Item(item) => matches!(item.kind, I::Function(_)),
-        S::Empty => true,
-        _ => false,
-    })
+    }
+    out
+}
+
+/// May code before the assignment of the declaration at `decl` run a closure that reads
+/// `name`? A closure reaches a reader when it names `name`, or a variable whose value reaches
+/// one, at any depth, wherever it is declared (`const a = () => b(); const b = () => k;`). Such
+/// a closure, or a variable holding one, can be followed only while it is bound to a variable
+/// (`const h = () => f();`, an object literal or array of them): any other statement of the
+/// block up to the declaration that names one (a call, `call(f)`, `queueMicrotask(() =>
+/// stop())`, an assignment `h = () => f()`, a `push`, a field or map store, a nested block)
+/// may run it then or keep it where later code runs it, so the constant needs its flag. A
+/// statement naming none of them (`console.log("start")`) cannot run one. A nested function
+/// that uses one is such a variable too: it is a closure constant placed before the first
+/// statement calling it (`nested_closures`), and the nested functions that stay functions
+/// capture nothing. `naming` is [`stmts_naming`] of the block; each name reached is followed
+/// once, through the statements naming it, so the walk is linear in the block's names.
+fn may_run_between(
+    stmts: &[ast::Stmt],
+    naming: &FxHashMap<String, Vec<usize>>,
+    decl: usize,
+    name: &str,
+) -> bool {
+    let mut held: FxHashSet<&str> = FxHashSet::default();
+    let mut work: Vec<&str> = vec![name];
+    held.insert(name);
+    while let Some(x) = work.pop() {
+        let Some(at) = naming.get(x) else { continue };
+        for &i in at.iter().take_while(|&&i| i <= decl) {
+            match &stmts[i].kind {
+                S::Var(v) if v.init.as_ref().is_none_or(inert) => match &v.pattern.kind {
+                    ast::PatternKind::Ident(n) => {
+                        if held.insert(n.name.as_str()) {
+                            work.push(n.name.as_str());
+                        }
+                    }
+                    _ => return true,
+                },
+                _ => return true,
+            }
+        }
+    }
+    false
 }
 
 /// Does evaluating `e` only create a value (no call, no getter, no iteration)?
-fn inert(e: &ast::Expr) -> bool {
+pub(super) fn inert(e: &ast::Expr) -> bool {
     match &e.kind {
         E::Arrow { .. } | E::Function(_) | E::Lit(_) | E::Ident(_) => true,
         E::Paren(x) | E::Cast { expr: x, .. } | E::NonNull(x) => inert(x),
