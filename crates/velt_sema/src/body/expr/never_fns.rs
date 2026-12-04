@@ -6,7 +6,7 @@
 //! arguments; `?:` joins by converting one arm to the other (`ternary::unify_branches`).
 
 use crate::body::FnCx;
-use crate::hir::{TyId, TyKind};
+use crate::hir::{self, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// Is `t` a function type whose result never arrives: `never`, or a promise that never
@@ -168,5 +168,22 @@ impl FnCx<'_, '_> {
                 }
             }
         }
+    }
+
+    /// A `never` expression statement `e` (checked as `h`) that TypeScript doesn't take as ending
+    /// its path: one that isn't a direct, unparenthesized call of a declared function or method
+    /// (`returns::common_ret`, `Frame::loose_never_call`).
+    pub(crate) fn loose_never_stmt(&self, e: &velt_syntax::ast::Expr, h: &hir::Expr) -> bool {
+        let declared_call = matches!(e.kind, velt_syntax::ast::ExprKind::Call { .. })
+            && matches!(
+                &h.kind,
+                hir::ExprKind::Call {
+                    callee: hir::Callee::Def(..)
+                        | hir::Callee::Virtual { .. }
+                        | hir::Callee::Dyn { .. },
+                    ..
+                }
+            );
+        h.ty == self.cx.ty.never && !declared_call
     }
 }
