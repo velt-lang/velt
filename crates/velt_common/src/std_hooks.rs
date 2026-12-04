@@ -740,7 +740,9 @@ mod lookup;
 pub use lookup::{find, is_lowered};
 mod on_demand;
 pub mod prebuilt;
+mod text_faults;
 pub use on_demand::*;
+pub use text_faults::{is_text_fault, TEXT_FAULTS};
 
 #[cfg(test)]
 #[path = "std_hooks_tests.rs"]

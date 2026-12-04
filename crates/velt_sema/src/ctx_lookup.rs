@@ -9,6 +9,9 @@ impl Ctx<'_> {
     /// A module-level name that is only a type does not hide a prelude value of its name
     /// (`type Map = …` next to `new Map()`, `crate::type_meanings`).
     pub fn lookup_item(&self, module: usize, name: &str) -> Option<Item> {
+        if let Some(global) = name.strip_prefix(crate::global_this::GLOBAL_READ) {
+            return self.prelude_or_hook(global);
+        }
         let own = self.scopes[module].items.get(name).copied();
         let Some(it) = own else {
             return self.prelude_or_hook(name);

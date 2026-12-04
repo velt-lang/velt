@@ -227,6 +227,11 @@ impl FnCx<'_, '_> {
             self.check_args_loose(args);
             return self.error_expr(span);
         }
+        if writes_list && self.list_meets_symbol(recv.ty, 0) {
+            // A symbol's `ToString` throws Node's `TypeError` (js_list.rs), which lowering throws
+            // to a `catch` here that takes one, as for a call through `any` (#4376).
+            self.note_any_call();
+        }
         if prop.name == crate::collect::DISPOSE && !getter && !self.f.using_hook {
             return self.explicit_dispose(recv, args, span);
         }
@@ -619,6 +624,11 @@ impl FnCx<'_, '_> {
                 "the record's value type may be `null` or `undefined` itself (TypeScript refuses this call too): use `?.{0}(...)`, or keep the value you store: `(r[k] ??= []).{0}(...)`",
                 prop.name
             ));
+        } else if self.cx.ty.opt_payload(recv.ty) == Some(self.cx.ty.never) {
+            // Always `null` / `undefined` (`r.toString()`, `r` holding a `void` result): `?.`
+            // would call nothing, and TypeScript refuses it as well.
+            let what = self.cx.ty.nothing_of(recv.ty).map_or("null", |n| n.word());
+            d = d.with_note(format!("the value is always `{what}`"));
         } else if let Some(n) = self.cx.ty.nothing_of(recv.ty) {
             d = d.with_note(format!(
                 "the value may be {}: use `?.{}(...)` or check `!= null` first",

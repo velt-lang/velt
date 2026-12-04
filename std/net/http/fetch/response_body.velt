@@ -12,6 +12,7 @@ import { BodyKind, ResponseParts } from "velt/net/http/fetch/parts";
 import { tee } from "velt/net/http/fetch/tee";
 import { Response } from "velt/net/http/fetch/response";
 import { BodyCell } from "velt/net/http/fetch/response_cell";
+import { iteratorDone } from "velt/lang/iterator/done";
 
 /** Where a response's body is (`BodyCell.source`, response_cell.velt); the first four are a `BodyKind` (parts.velt). */
 export const NONE: i64 = 0;
@@ -179,7 +180,7 @@ class ResponseChunks implements AsyncIterator<u8[], IoError | AbortError> {
       await opened.return();
       this.body.drained = true;
     }
-    return { done: true };
+    return iteratorDone();
   }
 }
 
