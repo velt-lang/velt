@@ -122,6 +122,19 @@ function keepLocal(): void {
   [11].forEach(kf);
 }
 keepLocal();
+// A closure inside the closure writes it.
+function keepNested(): void {
+  let kn = (): void => console.log("kn");
+  const outer = (): void => {
+    const inner = (): void => {
+      kn = kh;
+    };
+    inner();
+  };
+  outer();
+  [12].forEach(kn);
+}
+keepNested();
 
 const any: any = (x?: number) => x ?? -1;
 const fromAny: () => number = any;
