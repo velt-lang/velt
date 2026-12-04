@@ -1,7 +1,7 @@
 // check: no leaks
 // A generator function read as a value keeps its parameters' defaults of every type, as a plain
 // function does (issue #4449): a call that leaves the argument out or passes `undefined` gets
-// the default, typed, through `any`, as an async generator and a static method.
+// the default, typed, through `any`, as an async generator, a static method and a method.
 // Node twin: generator_default_typed_value.mjs.
 function* top(n: number, step: number = 1): Generator<number> {
   for (let i = 0; i < n; i += step) yield i;
@@ -85,5 +85,15 @@ async function main(): Promise<void> {
   const fs = [top, top];
   console.log([...fs[1](2)]);
   console.log([1, 2].map((n) => [...kt(n)]));
+  // Through `any`: an async generator, a static method and a method called on an instance.
+  const aa: any = agen;
+  const ai = aa(2);
+  console.log((await ai.next()).value, (await ai.next()).value, (await ai.next()).done);
+  const as: any = Holder.each;
+  const si = as(2);
+  console.log(si.next().value, si.next().value, si.next().done);
+  const ah: any = h;
+  const hi = ah.items(2);
+  console.log(hi.next().value, hi.next().value, hi.next().done);
 }
 main();

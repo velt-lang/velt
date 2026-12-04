@@ -82,5 +82,15 @@ async function main() {
   const fs = [top, top];
   console.log([...fs[1](2)]);
   console.log([1, 2].map((n) => [...kt(n)]));
+  // Through `any`: an async generator, a static method and a method called on an instance.
+  const aa = agen;
+  const ai = aa(2);
+  console.log((await ai.next()).value, (await ai.next()).value, (await ai.next()).done);
+  const as = Holder.each;
+  const si = as(2);
+  console.log(si.next().value, si.next().value, si.next().done);
+  const ah = h;
+  const hi = ah.items(2);
+  console.log(hi.next().value, hi.next().value, hi.next().done);
 }
 main();

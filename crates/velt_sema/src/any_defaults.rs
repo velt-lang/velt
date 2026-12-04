@@ -212,9 +212,6 @@ fn targs_len(cx: &Ctx, d: DefId) -> u32 {
     cx.fn_info(d).generics.len() as u32
 }
 
-/// The parameters of `def` whose defaults its callers fill in (module docs): not one of a
-/// type that takes `undefined` as it is, whose default the function applies itself, and not a
-/// rest parameter, whose "default" is its empty array, which the call packs (`any_rest`).
 /// The parameter types of function `def` as a value whose calls fill in its defaults: those of
 /// its [`value_entry`] (a defaulted parameter takes `undefined`), the generator wrappers'
 /// too (`FnCx::generator_value`).
@@ -226,6 +223,9 @@ pub(crate) fn value_param_types(cx: &mut Ctx, def: DefId) -> Vec<TyId> {
     params.iter().map(|p| p.ty).collect()
 }
 
+/// The parameters of `def` whose defaults its callers fill in (module docs): not one of a
+/// type that takes `undefined` as it is, whose default the function applies itself, and not a
+/// rest parameter, whose "default" is its empty array, which the call packs (`any_rest`).
 fn filled_params(cx: &Ctx, def: DefId) -> Vec<usize> {
     let f = cx.fn_info(def);
     let rest = f.rest.then(|| f.params.len().wrapping_sub(1));
