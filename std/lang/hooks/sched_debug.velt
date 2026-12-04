@@ -117,6 +117,33 @@ export const LANDING: u64 = 10;
 /** The window `flipped`, which holds `landing`'s too. */
 export const FLIPPED: u64 = 11;
 
+/**
+ * The window `ordered`: the blocking pool's jobs give their results in the order they were
+ * submitted, each once its waiter has parked (sched_blocking.velt `run`), so that a test's reads
+ * end in the order it started them whatever the load, and none during its own task's poll (#4453).
+ */
+export const ORDERED: u64 = 12;
+
+/** Under `ordered`: the jobs submitted, and those that gave their result. */
+const SUBMITS = new Atomic<usize>(0);
+const GIVES = new Atomic<usize>(0);
+
+/** A pool job's place among the jobs submitted, from 1, under the window `ordered` (else 0). */
+@inline("always")
+export function jobPlace(): usize {
+  return HANDLE_PAUSE.load("relaxed") === ORDERED ? SUBMITS.add(1) + 1 : 0;
+}
+
+/** Have the jobs submitted before the one at `place` (from 1) given their results? */
+export function jobsBeforeGave(place: usize): bool {
+  return GIVES.load() >= place - 1;
+}
+
+/** A job with a place (`jobPlace`) gave its result. */
+export function jobGave(): void {
+  GIVES.add(1);
+}
+
 /** Is the window `landing` on (`flipped` holds it too)? */
 @inline("always")
 export function landingHeld(): bool {
@@ -187,6 +214,8 @@ export function handlePauseSetup(): void {
     HANDLE_PAUSE.store(LANDING, "relaxed");
   } else if (v === "flipped") {
     HANDLE_PAUSE.store(FLIPPED, "relaxed");
+  } else if (v === "ordered") {
+    HANDLE_PAUSE.store(ORDERED, "relaxed");
   }
 }
 

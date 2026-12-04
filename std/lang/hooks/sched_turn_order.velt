@@ -28,12 +28,24 @@ const SCAN: usize = 64;
 
 /**
  * Worker `e` acknowledged a flip (sched_turn_ack.velt `ack`, its queue locked): its next pops take
- * the slow path, and its slot's task waits for it (its run count at the limit, so the slot's
- * lock-free take, sched_queue.velt `popNextOwn`, leaves it while the queues hold tasks).
+ * the slow path, and its slot's task waits for it. Its run count goes past the limit (`nextRuns`,
+ * sched_queue.velt `NEXT_RUNS`), so the slot's lock-free take (`popNextOwn`) leaves the task while
+ * the queues hold tasks, but keeps what it was (`slotRuns`): after the turn's work, the slow path
+ * takes the slot's task where it would have, ahead of the input. A later turn's task woken first
+ * there runs before those woken after it, as in Node (#4429).
  */
 export function deciding(e: usize, nextRuns: usize): void {
   m.st(e + t.E_QSLOW, 1);
-  m.st(e + t.E_NEXT_RUNS, nextRuns);
+  const runs = m.ld(e + t.E_NEXT_RUNS);
+  if (runs < nextRuns) {
+    m.st(e + t.E_NEXT_RUNS, nextRuns + 1 + runs);
+  }
+}
+
+/** The slot's run count `runs` (`E_NEXT_RUNS`) as it was before `deciding` marked it. */
+@inline("always")
+export function slotRuns(runs: usize, nextRuns: usize): usize {
+  return runs > nextRuns ? runs - nextRuns - 1 : runs;
 }
 
 /**
@@ -41,7 +53,9 @@ export function deciding(e: usize, nextRuns: usize): void {
  * input queue (its queue locked), which the next pop takes first after the turn's work
  * (sched_run.velt `deferred`): ahead of the tasks queued after it. The input's count since the
  * second queue's last turn (sched_queue.velt `TRICKLE`) goes back too, so that a task taken from
- * the input does not let one of the second queue's run first.
+ * the input does not let one of the second queue's run first. A task taken from the slot or the
+ * second queue added nothing to the count; the step back then lets at most one more input task run
+ * before the second queue's turn.
  */
 export function sentBack(e: usize, k: usize): void {
   const head = m.ld(e + t.E_IHEAD);

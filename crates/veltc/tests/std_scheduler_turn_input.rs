@@ -120,12 +120,17 @@ fn a_task_the_rejecting_turn_spawns_runs_before_a_later_turns_claim() {
 }
 
 /// Later turns' tasks keep their order when one of them is taken before the turn's work and goes
-/// back behind it (#4443 review): three reads on worker 0, of 4, 12 and 24 MB, end in that order
-/// while a rejecting turn runs whose rejection a task spawned in it claims. The first read's task,
-/// taken before the worker's acknowledgement of the flip, went back to the end of the second
-/// queue, behind the other two: `caught B C A`, at 4 and 8 workers in every run. Node (the same
-/// program with `spawn(x, opts)` as `x`, `yieldNow` as `setImmediate`) and one worker print
-/// `caught A B C after`.
+/// back behind it (#4429): three reads on worker 0, of 4, 12 and 24 MB, end in that order while a
+/// rejecting turn runs whose rejection a task spawned in it claims. The first read's task, taken
+/// before the worker's acknowledgement of the flip, went back to the end of the second queue,
+/// behind the other two: `caught B C A`, at 4 and 8 workers in every run. Node (the same program
+/// with `spawn(x, opts)` as `x`, `yieldNow` as `setImmediate`) and one worker print `caught A B C
+/// after`.
+///
+/// The pool's reads end in the order of their sizes only on an idle machine: the window `ordered`
+/// (sched_debug.velt) has them give their results in the order they started. And the monitor's
+/// moves are off (`VELT_RESCUE=0`): moving a stalled worker's tasks can reorder its wakes on its
+/// own (#4454).
 #[test]
 fn a_later_turns_task_sent_back_keeps_its_place() {
     if !cfg!(unix) || !has_threads() {
@@ -135,17 +140,59 @@ fn a_later_turns_task_sent_back_keeps_its_place() {
     let dir = test_dir::TestDir::new();
     let exe = build_std(dir.path(), "three_reads", THREE_READS);
     let mut bad = Vec::new();
-    for threads in ["1", "4", "8"] {
+    order_runs(
+        &exe,
+        &["1", "4", "8"],
+        dir.path(),
+        Some("ordered"),
+        &mut bad,
+    );
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Later turns' tasks woken in order while a decision waits run in that order (#4429): a task on
+/// worker 1 resolves the promises three tasks on worker 0 wait for, A's, B's and C's, while worker
+/// 0's rejecting turn runs. Worker 0 takes those wakes after its acknowledgement of the flip: A's
+/// into its slot, B's and C's onto its input. The acknowledgement had set the slot's run count to
+/// its limit, to keep the slot's lock-free take from going ahead of the turn's work, and at the
+/// limit a pop puts the slot's task behind the input: `caught B C A` at 2, 4 and 8 workers in every
+/// run, `A B C` without the rejection. Node's order, as for wakes from I/O, is `caught A B C`.
+#[test]
+fn a_later_turns_task_in_the_slot_keeps_its_place() {
+    if !cfg!(unix) || !has_threads() {
+        return;
+    }
+    runtime_support::build_native_runtime(manifest());
+    let dir = test_dir::TestDir::new();
+    let exe = build_std(dir.path(), "three_wakes", THREE_WAKES);
+    let mut bad = Vec::new();
+    // Two workers at least: the waker runs beside worker 0's turn.
+    order_runs(&exe, &["2", "4", "8"], dir.path(), None, &mut bad);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Runs `exe` 5 times at each of `threads` workers, the monitor's moves off, under `window`
+/// (`VELT_SCHED_HANDLE_PAUSE`), and adds each run that is not `caught A B C after` to `bad`.
+fn order_runs(
+    exe: &Path,
+    threads: &[&str],
+    dir: &Path,
+    window: Option<&str>,
+    bad: &mut Vec<String>,
+) {
+    for threads in threads {
         for i in 1..=5 {
-            let o = command(&exe)
-                .env("VELT_THREADS", threads)
+            let mut c = command(exe);
+            c.env("VELT_THREADS", threads)
                 .env("VELT_RC_STATS", "1")
-                .env("TMPDIR", dir.path())
-                .env_remove("VELT_RESCUE")
-                .env_remove("VELT_SCHEDULER")
-                .env_remove("VELT_SCHED_HANDLE_PAUSE")
-                .output()
-                .unwrap();
+                .env("VELT_RESCUE", "0")
+                .env("TMPDIR", dir)
+                .env_remove("VELT_SCHEDULER");
+            match window {
+                Some(w) => c.env("VELT_SCHED_HANDLE_PAUSE", w),
+                None => c.env_remove("VELT_SCHED_HANDLE_PAUSE"),
+            };
+            let o = c.output().unwrap();
             let out = String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n");
             if o.status.code() != Some(0) || out != "caught\nA\nB\nC\nafter\n" {
                 bad.push(format!(
@@ -156,7 +203,6 @@ fn a_later_turns_task_sent_back_keeps_its_place() {
             }
         }
     }
-    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 /// The program of [`a_later_turns_task_sent_back_keeps_its_place`].
@@ -195,13 +241,17 @@ async function claim(q: Promise<number>): Promise<void> {
 async function run(dir: string): Promise<void> {
   const go = Promise.withResolvers<void>();
   const q = rejects(go.promise);
-  void spawn(ticker(`${dir}/abc-a`, "A"), { worker: 0 });
-  void spawn(ticker(`${dir}/abc-b`, "B"), { worker: 0 });
-  void spawn(ticker(`${dir}/abc-c`, "C"), { worker: 0 });
+  const ta = spawn(ticker(`${dir}/abc-a`, "A"), { worker: 0 });
+  const tb = spawn(ticker(`${dir}/abc-b`, "B"), { worker: 0 });
+  const tc = spawn(ticker(`${dir}/abc-c`, "C"), { worker: 0 });
   // The reads start; then the rejection's turn.
   await yieldNow();
-  void spawn(claim(q), { worker: 0 });
+  const tq = spawn(claim(q), { worker: 0 });
   go.resolve();
+  await ta;
+  await tb;
+  await tc;
+  await tq;
 }
 
 async function main(): Promise<void> {
@@ -209,8 +259,86 @@ async function main(): Promise<void> {
   await writeFile(`${dir}/abc-a`, "a".repeat(4000000));
   await writeFile(`${dir}/abc-b`, "b".repeat(12000000));
   await writeFile(`${dir}/abc-c`, "c".repeat(24000000));
-  void spawn(run(dir), { worker: 0 });
-  await sleep(500);
+  await spawn(run(dir), { worker: 0 });
+  console.log("after");
+}
+
+await main();
+"#;
+
+/// The program of [`a_later_turns_task_in_the_slot_keeps_its_place`].
+const THREE_WAKES: &str = r#"class Boom extends Error {}
+
+// Set once the rejecting turn has begun: the waker's signal.
+const STARTED = new Atomic<i64>(0);
+
+function spin(ms: number): void {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {}
+}
+
+async function rejects(go: Promise<void>): Promise<number> throws Boom {
+  await go;
+  STARTED.store(1);
+  // The waker on worker 1 wakes A, B and C meanwhile, in that order.
+  spin(200);
+  throw new Boom("x");
+}
+
+async function ticker(woken: Promise<void>, name: string): Promise<void> {
+  await woken;
+  console.log(name);
+}
+
+async function waker(a: () => void, b: () => void, c: () => void): Promise<void> {
+  // At most 10 s: the turn begins long before.
+  const end = performance.now() + 10000;
+  while (STARTED.load() === 0 && performance.now() < end) {}
+  a();
+  b();
+  c();
+}
+
+async function claim(q: Promise<number>): Promise<void> {
+  try {
+    await q;
+  } catch (e) {
+    console.log("caught");
+  }
+}
+
+async function run(): Promise<void> {
+  const go = Promise.withResolvers<void>();
+  let a: () => void = () => {};
+  let b: () => void = () => {};
+  let c: () => void = () => {};
+  const pa = new Promise<void>((res) => {
+    a = res;
+  });
+  const pb = new Promise<void>((res) => {
+    b = res;
+  });
+  const pc = new Promise<void>((res) => {
+    c = res;
+  });
+  const q = rejects(go.promise);
+  const ta = spawn(ticker(pa, "A"), { worker: 0 });
+  const tb = spawn(ticker(pb, "B"), { worker: 0 });
+  const tc = spawn(ticker(pc, "C"), { worker: 0 });
+  const w = spawn(waker(a, b, c), { worker: 1 });
+  // The tickers wait; then the rejection's turn.
+  await yieldNow();
+  const tq = spawn(claim(q), { worker: 0 });
+  go.resolve();
+  await w;
+  await ta;
+  await tb;
+  await tc;
+  await tq;
+}
+
+async function main(): Promise<void> {
+  await spawn(run(), { worker: 0 });
   console.log("after");
 }
 
