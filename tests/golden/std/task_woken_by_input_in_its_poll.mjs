@@ -17,6 +17,11 @@ async function readB(fifo) {
   console.log("B");
 }
 
+async function readAfterInput(path, fifo) {
+  await readFile(path);
+  await readA(path, fifo);
+}
+
 async function readA(path, fifo) {
   const p = readFile(path);
   spin(250);
@@ -26,10 +31,10 @@ async function readA(path, fifo) {
   console.log("A");
 }
 
-async function run(path, fifo) {
+async function run(path, fifo, first) {
   const tb = readB(fifo);
   await new Promise((r) => setImmediate(r));
-  const ta = readA(path, fifo);
+  const ta = first ? readA(path, fifo) : readAfterInput(path, fifo);
   await ta;
   await tb;
 }
@@ -40,7 +45,10 @@ async function main() {
   const fifo = `${base}.fifo`;
   await writeFile(path, "a");
   execFileSync("mkfifo", [fifo]);
-  await run(path, fifo);
+  await run(path, fifo, true);
+  await rm(fifo);
+  execFileSync("mkfifo", [fifo]);
+  await run(path, fifo, false);
   await rm(path);
   await rm(fifo);
   console.log("after");

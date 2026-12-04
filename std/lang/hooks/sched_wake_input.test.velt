@@ -1,6 +1,6 @@
 // velt/lang/hooks (tests): a task woken by input during its own poll is queued on the input at the
-// poll's end, in a program that hands no promises over too (sched_turn_fresh.velt `inputWoke`,
-// `wokenAgain`, sched_run.velt `wokenInPoll`, `promisesWokenInPoll`, #4453), run by `velt test
+// poll's end, in a program that hands no promises over too (sched_turn_fresh.velt `inputWokeHere`,
+// `wokenAgain`, sched_run_input.velt `queuedOnInput`, #4453), run by `velt test
 // std/`, which builds one program for all of std's tests: one that hands promises over, so each
 // check holds in either kind. A wake from off the workers (a blocking pool's thread) marks the
 // running task (`NOTIFIED` with `S_FRESH`); a wake from a task's run does not. A promise woken on
@@ -14,7 +14,7 @@ import * as mr from "velt/lang/hooks/mem_raw";
 import * as m from "velt/lang/hooks/sched_mem";
 import * as nd from "velt/lang/hooks/sched_node";
 import * as nw from "velt/lang/hooks/sched_node_wake";
-import * as sr from "velt/lang/hooks/sched_run";
+import * as ri from "velt/lang/hooks/sched_run_input";
 import * as t from "velt/lang/hooks/sched_task";
 import * as tf from "velt/lang/hooks/sched_turn_fresh";
 import * as tw from "velt/lang/hooks/sched_turn_work";
@@ -49,7 +49,7 @@ function wokenAgainOf(s: u32, sk: u32): bool {
   try {
     const input = tf.wokenAgain(k);
     expect(plain(k)).toBe(t.SCHEDULED);
-    expect(m.ld32(k + t.T_SKIPPED) & (tf.N_INPUT | tf.N_TURN)).toBe(0);
+    expect(m.ld32(k + t.T_SKIPPED) & (tf.N_INPUT | tf.N_TURN | tf.N_TIMED)).toBe(0);
     return input;
   } finally {
     m.release(k, TASK);
@@ -204,28 +204,59 @@ describe("a wake of a running task, in a program that hands no promises over (#4
   });
 
   it("queues a task woken during its poll on the input only when input woke it", () => {
-    const ended = (was: u32): u32 => {
+    const here = (was: u32, sk: u32): bool => {
+      const k = task(was, sk);
+      try {
+        return tf.inputWokeHere(k, was);
+      } finally {
+        m.release(k, TASK);
+      }
+    };
+    expect(here(t.NOTIFIED | tw.S_FRESH, 0)).toBe(true);
+    expect(here(t.NOTIFIED, 0)).toBe(false);
+    expect(here(t.YIELDED, 0)).toBe(false);
+    // The poll's end (`ended`, `runEnd`): on the input, or left to the caller (0).
+    const ended = (was: u32, mode: u32): u32 => {
       const k = task(was, 0);
+      let said = 2;
       try {
-        return queuedOn(k, (e: usize, k: usize): void => sr.wokenInPoll(e, k, t.M_SHARED, was));
+        const on = queuedOn(k, (e: usize, k: usize): void => {
+          said = ri.queuedOnInput(e, k, mode, was) ? 1 : 0;
+        });
+        // What it says is what it did.
+        expect(said).toBe(on);
+        return on;
       } finally {
         m.release(k, TASK);
       }
     };
-    expect(ended(t.NOTIFIED | tw.S_FRESH)).toBe(1);
-    expect(ended(t.NOTIFIED)).toBe(2);
-    const promises = (s: u32, sk: u32): u32 => {
-      const k = task(s, sk);
-      try {
-        return queuedOn(k, (e: usize, k: usize): void => sr.promisesWokenInPoll(e, k, t.M_SHARED));
-      } finally {
-        m.release(k, TASK);
-      }
-    };
-    expect(promises(t.RUNNING, tf.N_INPUT)).toBe(1);
-    expect(promises(t.NOTIFIED | tw.S_FRESH, 0)).toBe(1);
-    expect(promises(t.RUNNING, tf.N_TURN)).toBe(2);
-    expect(promises(t.NOTIFIED, tf.N_INPUT)).toBe(2);
+    expect(ended(t.NOTIFIED | tw.S_FRESH, t.M_SHARED)).toBe(1);
+    expect(ended(t.NOTIFIED | tw.S_FRESH, 0)).toBe(1);
+    expect(ended(t.NOTIFIED, t.M_SHARED)).toBe(0);
+    expect(ended(t.YIELDED, t.M_SHARED)).toBe(0);
+    // A lazy worker 0 runs it next instead (`E_AGAIN`, the caller's).
+    expect(ended(t.NOTIFIED | tw.S_FRESH, t.M_LAZY)).toBe(0);
+  });
+
+  it("queues a task input woke during its poll after the tasks a poll spawned before", () => {
+    const e = worker();
+    const spawned = task(t.SCHEDULED, 0);
+    const k = task(t.SCHEDULED, 0);
+    try {
+      m.st(e + t.E_HEAD, spawned);
+      m.st(e + t.E_TAIL, spawned);
+      m.st(e + t.E_RLEN, 1);
+      m.st(e + t.E_SPAWNED, 1);
+      ri.inputRequeue(e, k);
+      expect(m.ld(e + t.E_IHEAD)).toBe(k);
+      // A fair pass over the second queue as it stands runs the spawned task first.
+      expect(m.ld(e + t.E_FAIR_LEFT)).toBe(1);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(0);
+    } finally {
+      m.release(e, t.E_SIZE);
+      m.release(spawned, TASK);
+      m.release(k, TASK);
+    }
   });
 });
 

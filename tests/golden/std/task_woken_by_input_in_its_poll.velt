@@ -6,7 +6,9 @@
 // ended, writes the FIFO, so that B's read ends, and runs on again. A's result came in first. The
 // poll's end queued A behind the worker's own work, and B's wake, through the inbox, went to the
 // input, which runs first: `B A`. A read that ends before A's poll first looks at it wakes A's
-// promise on A's thread, as input too, which the poll's end must see the same way. The monitor's
+// promise on A's thread, as input too, which the poll's end must see the same way. In the second
+// round A first awaits a read, so input is taken after the spawns before its long poll: no pass
+// over the tasks spawned before input (#4455) puts A first there. The monitor's
 // moves are off: the long poll is a stall to it, and a move may reorder wakes (#4454).
 // timing: the first spin lets A's read end before B's; the second keeps A's poll running until
 // B's read has ended too.
@@ -26,6 +28,11 @@ async function readB(fifo: string): Promise<void> {
   console.log("B");
 }
 
+async function readAfterInput(path: string, fifo: string): Promise<void> {
+  await readFile(path);
+  await readA(path, fifo);
+}
+
 async function readA(path: string, fifo: string): Promise<void> {
   const p = readFile(path);
   spin(250);
@@ -36,11 +43,11 @@ async function readA(path: string, fifo: string): Promise<void> {
   console.log("A");
 }
 
-async function run(path: string, fifo: string): Promise<void> {
+async function run(path: string, fifo: string, first: boolean): Promise<void> {
   const tb = spawn(readB(fifo), { worker: 0 });
   // B starts its read; then A's poll.
   await yieldNow();
-  const ta = spawn(readA(path, fifo), { worker: 0 });
+  const ta = spawn(first ? readA(path, fifo) : readAfterInput(path, fifo), { worker: 0 });
   await ta;
   await tb;
 }
@@ -51,7 +58,10 @@ async function main(): Promise<void> {
   const fifo = `${base}.fifo`;
   await writeFile(path, "a");
   execSync("mkfifo", [fifo]);
-  await spawn(run(path, fifo), { worker: 0 });
+  await spawn(run(path, fifo, true), { worker: 0 });
+  await remove(fifo);
+  execSync("mkfifo", [fifo]);
+  await spawn(run(path, fifo, false), { worker: 0 });
   await remove(path);
   await remove(fifo);
   console.log("after");

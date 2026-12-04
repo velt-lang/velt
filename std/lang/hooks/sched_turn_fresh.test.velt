@@ -119,7 +119,7 @@ describe("the state after a poll the task was woken during (#4429)", () => {
     const start = performance.now();
     while (loadWord(out) === 0 && performance.now() - start < 10000) {}
     expect(loadWord(out)).toBe((tw.S_FRESH as usize) + 1);
-    expect(tf.notifiedCause()).toBe(0);
+    expect(tf.notifiedCause(0)).toBe(0);
     // The thread's last write is that word: freed once it is there.
     if (loadWord(out) !== 0) {
       m.release(out, 8);
@@ -161,7 +161,8 @@ describe("the state after a poll the task was woken during (#4429)", () => {
  */
 @cExport("std_test_turn_fresh_cause_off_workers")
 function causeOffWorkers(out: Ptr<u8> | null): Ptr<u8> | null {
-  const v = (tf.notifiedCause() as usize) + 1;
+  // No task: a wake from off the workers marks none (`N_TIMED` is a worker's grant's).
+  const v = (tf.notifiedCause(0) as usize) + 1;
   // SAFETY: `out` is the test's word, which it reads until this is there.
   unsafe {
     addressAtomicStore<usize>(mr.addr(out), v, "release");
