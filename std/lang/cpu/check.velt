@@ -8,15 +8,17 @@
 // (`@noInline`). No arrays (an indexed array in code every program runs makes the array helpers
 // and number printing live in every program), and no string conversion of the variables.
 
+import { Ptr } from "velt/ffi/ptr";
 import { addressLoad, noInline, strByteLen, strDataAddress } from "velt/lang/intrinsics";
 
 declare function velt_rt_strbuf_new(cap: u64, out: string);
 declare function velt_rt_strbuf_push_str(buf: string, s: string);
 declare function velt_rt_strbuf_push_byte(buf: string, byte: u8);
 declare function velt_rt_strbuf_finish(buf: string, out: string);
-// Addresses as `usize`, not velt/process's array and pointer (the same C types): no option to
-// unwrap, in code every program runs.
-declare c("c") function getenv(name: usize): usize;
+// Pointers, as std's other declarations of it have (std/process/env_posix.velt): lowering gives a C
+// function the types of the declaration it comes to first, so with other types here the code of
+// their callers (and its key in the build cache) would depend on the rest of the program.
+declare c("c") function getenv$cpu(name: Ptr<u8> | null): Ptr<u8> | null;
 
 /**
  * The names of the feature word's x86 bits, in bit order from bit 0 (`velt_codegen_cl`'s
@@ -116,7 +118,8 @@ export function missingMessage(required: u64, have: u64, arm: bool): string {
 @noInline
 export function envAddress(name: string): usize {
   // SAFETY: a NUL-terminated name; the result is the process's own string, or null.
-  return unsafe { getenv(strDataAddress(name)) };
+  const value = unsafe { getenv$cpu(Ptr.orNull<u8>(strDataAddress(name))) };
+  return value === null ? 0 : Ptr.addressOf(value);
 }
 
 // `b` in upper case (ASCII).
