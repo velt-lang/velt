@@ -66,7 +66,7 @@ export const imports: Imports = {
   },
   /**
    * A thread's sleep on a word of memory, and its wake, for a `Mutex`'s slow path (std/lang/hooks/
-   * mutex_slow.velt): natively; on WASI's one thread the slow path stops the program instead.
+   * mutex_slow.velt): natively; on WebAssembly's one thread the slow path stops the program.
    */
   "#word-wait": {
     darwin: "./lang/hooks/word_wait_darwin.velt",
