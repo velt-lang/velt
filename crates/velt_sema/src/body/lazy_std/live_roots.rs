@@ -121,11 +121,16 @@ fn seed_hooks(cx: &mut Ctx) -> FxHashSet<DefId> {
     let mut hooks = FxHashSet::default();
     // Not module_blocks.velt's (`super::super::module_hooks`): they are live once the program has
     // module state, also where std is loaded up front and holds their module in every program.
+    // Nor the off-task hub's (`super::super::share_off::share_off_hooks`): live once the
+    // program holds a promise.
     let blocks = velt_common::std_hooks::BLOCKS_MODULE_ENTRY;
-    for h in HOOKS
-        .iter()
-        .filter(|h| h.lowered && h.constructs.is_empty() && h.module_entry != blocks)
-    {
+    let share_off = velt_common::std_hooks::SHARE_OFF_MODULE_ENTRY;
+    for h in HOOKS.iter().filter(|h| {
+        h.lowered
+            && h.constructs.is_empty()
+            && h.module_entry != blocks
+            && h.module_entry != share_off
+    }) {
         if let Some(crate::ctx::Item::Def(d)) = cx.std_def(&h.qualified()) {
             // A process static (#2779): `velt_main` hands the runtime its address in every
             // program, so it is checked in every program. Checked, not live: its `Atomic<u64>`

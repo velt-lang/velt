@@ -168,11 +168,20 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
                 return;
             }
             let span = g.span;
-            if cx.fn_value_depth > 0 && cx.checking.is_empty() {
-                let name = g.name.clone();
+            // The function bodies being checked lead from the initializer back to the constant.
+            let chain: Vec<String> = (cx.checking.iter())
+                .map(|&f| {
+                    let n = &cx.fn_info(f).name;
+                    format!("`{}`", n.rsplit("::").next().unwrap_or(n))
+                })
+                .collect();
+            let through = format!(" through {}", chain.join(" -> "));
+            // Also through the functions a closure calls (`closure_error`): they run with it (#3310).
+            if cx.fn_value_depth > 0 {
+                let (name, how) = (g.name.clone(), if chain.is_empty() { "" } else { &through });
                 cx.error(
                     Diagnostic::error(
-                        format!("type annotation needed for `{name}`: a closure in its initializer uses it"),
+                        format!("type annotation needed for `{name}`: a closure in its initializer uses it{how}"),
                         span,
                     )
                     .with_note(format!("write its type, e.g. `const {name}: T = …`")),
@@ -180,21 +189,12 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
                 cx.global_cycles += 1;
                 return;
             }
-            // The function bodies being checked lead from the initializer back to the constant.
-            let chain: Vec<String> = cx
-                .checking
-                .iter()
-                .map(|&f| {
-                    let n = &cx.fn_info(f).name;
-                    format!("`{}`", n.rsplit("::").next().unwrap_or(n))
-                })
-                .collect();
             let what = match g.name.starts_with(crate::module_destructure::HIDDEN) {
                 true => "this destructuring declaration".to_string(),
                 false => format!("module constant `{}`", g.name),
             };
             let msg = match chain.is_empty() {
-                false => format!("{what} depends on itself through {}", chain.join(" -> ")),
+                false => format!("{what} depends on itself{through}"),
                 true => "module-level constant refers to itself".to_string(),
             };
             cx.err(msg, span);

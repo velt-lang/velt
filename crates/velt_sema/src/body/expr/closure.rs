@@ -376,7 +376,10 @@ impl FnCx<'_, '_> {
         if declared_err.is_none() {
             self.provisional_slot(span, &frame.uncaught);
         }
+        // What it throws may check the bodies of the functions it calls, which run when it does.
+        self.cx.fn_value_depth += 1;
         let err = self.closure_error(def, declared_err, &frame, clause);
+        self.cx.fn_value_depth -= 1;
         if rest {
             self.cx.fn_sites.rest_closures.insert(def);
         }

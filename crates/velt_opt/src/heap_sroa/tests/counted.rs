@@ -565,22 +565,49 @@ struct VtProgram {
 }
 
 fn vt_program(between: impl Fn(&mut FuncBuilder, BlockId, Local, AggId, StaticId)) -> VtProgram {
+    vt_program_with(1, false, between)
+}
+
+/// [`vt_program`] whose drop calls `keep` `keeps` times; with `hog`, the program also exports
+/// glue (`_Gdrop_3Hog`) calling a small function 300 times, which spends the inliner's budget in
+/// the first round.
+fn vt_program_with(
+    keeps: usize,
+    hog: bool,
+    between: impl Fn(&mut FuncBuilder, BlockId, Local, AggId, StaticId),
+) -> VtProgram {
     let mut env = env();
     let vt = env.pb.agg("Vt object", 16, 8, &[(Ptr, 0), (I64, 8)]);
     let vf = |w: Local, k: u32| Place {
         local: w,
         proj: vec![Proj::Deref(Ty::Agg(vt)), Proj::Field(k)],
     };
+    if hog {
+        let mut sb = FuncBuilder::internal("small", &[I64], I64);
+        let x = sb.param(0);
+        let b = sb.block();
+        for _ in 0..35 {
+            sb.assign(b, x, bin(BinOp::Mul, copy_local(x), int(3, I64)));
+        }
+        sb.ret(b, copy_local(x));
+        let small = env.pb.add(sb.finish());
+        let mut hb = FuncBuilder::export("_Gdrop_3Hog", &[I64], I64);
+        let x = hb.param(0);
+        let mut b = hb.block();
+        for _ in 0..300 {
+            b = hb.call(b, Callee::Func(small), vec![copy_local(x)], Some(x));
+        }
+        hb.ret(b, copy_local(x));
+        env.pb.add(hb.finish());
+    }
     let mut db = FuncBuilder::internal("drop", &[Ptr], Unit);
     let (w, y, h) = (db.param(0), db.local(I64), db.local(Ptr));
-    let b = db.block();
+    let mut b = db.block();
     db.assign(b, y, Rvalue::Use(copy_place(vf(w, 1))));
-    let b = db.call(
-        b,
-        Callee::Extern(env.keep),
-        vec![int(0, Ptr), copy_local(y)],
-        None,
-    );
+    for _ in 0..keeps {
+        let args = vec![int(0, Ptr), copy_local(y)];
+        b = db.call(b, Callee::Extern(env.keep), args, None);
+    }
     db.assign(b, h, bin(BinOp::PtrAdd, copy_local(w), int(-8, I64)));
     let args = vec![copy_local(h), int(24, U64), int(8, U64)];
     let b = db.call(b, Callee::Extern(env.free), args, None);
@@ -700,6 +727,36 @@ fn a_drop_through_a_known_vtable_ends_up_inlined_and_the_object_in_locals() {
         assert_eq!((allocs0, allocs1, leak1), (1, 0, 0), "{p}");
         assert_eq!(calls1, [format!("keep[{n}]")]);
     }
+}
+
+#[test]
+fn a_drop_made_direct_is_inlined_after_glue_spent_the_budget() {
+    // The same pipeline, with a drop past the trivial size (twenty `keep`s) and glue that spends
+    // the inliner's budget in the first round, before the drop's call is direct: the call is
+    // inlined all the same, so the object is replaced whatever the rest of the program spent (a
+    // loop's `DataView` stayed on the heap after a std that grew by a few functions).
+    let VtProgram { program, .. } = vt_program_with(20, true, |_, _, _, _, _| {});
+    let mut p = program.clone();
+    crate::optimize(&mut p, crate::OptLevel::Speed);
+    assert_valid(&p);
+    let hog = (p.funcs.iter()).find(|f| f.symbol == "_Gdrop_3Hog");
+    let small = (p.funcs.iter()).position(|f| f.symbol == "small");
+    let kept = small.map_or(0, |s| calls_to_id(hog.expect("hog kept"), s));
+    assert!(kept > 0, "the glue spent the budget: {p}");
+    for n in [0, 6] {
+        let (r0, allocs0, leak0, calls0) = run_main(&program, &[n]);
+        let (r1, allocs1, leak1, calls1) = run_main(&p, &[n]);
+        assert_eq!((r0, leak0, &calls0), (r1, leak1, &calls1), "{p}");
+        assert_eq!((allocs0, allocs1, leak1), (1, 0, 0), "{p}");
+        assert_eq!(calls1.len(), 20);
+    }
+}
+
+/// The direct calls of the function numbered `id` in `f`.
+fn calls_to_id(f: &Function, id: usize) -> usize {
+    crate::callgraph::direct_calls(f)
+        .filter(|c| c.0 as usize == id)
+        .count()
 }
 
 #[test]

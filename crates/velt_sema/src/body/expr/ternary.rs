@@ -262,7 +262,13 @@ impl FnCx<'_, '_> {
             }
             return exp;
         }
-        if self.cx.ty.is_bottom(first.ty) {
+        // A `Promise<never>` says nothing about the other branch's value (`promise_array`).
+        // Nor do promises in a container (`c ? [p] : [Promise.reject(e)]`): the branches join
+        // place by place once both are checked (`unify_branches`), as array elements do.
+        if self.cx.ty.is_bottom(first.ty)
+            || self.never_valued(first.ty)
+            || self.promise_container(first.ty)
+        {
             return exp;
         }
         if let Some(n) = written_nothings(second) {
@@ -325,10 +331,26 @@ impl FnCx<'_, '_> {
             Ok(t) => return (t, f, ft),
             Err(_) => t,
         };
+        // Containers of promises join before a context type still being inferred is met (`c ?
+        // [Promise.reject(e)] : [p]` passed for a `Promise<T>[]`), as array elements do.
+        let inferring = exp.is_none_or(|e| self.cx.ty.has_error(e));
+        if inferring && (self.promise_container(tt) || self.promise_container(ft)) {
+            if let Some(j) = self.join_promises(tt, ft) {
+                let t = self.coerce(t, j);
+                let f = self.coerce(f, j);
+                return (t, f, j);
+            }
+        }
         if let Some(e) = exp.filter(|e| *e != error) {
             let t = self.coerce(t, e);
             let f = self.coerce(f, e);
             return (t, f, e);
+        }
+        // Promises join (`c ? Promise.reject(e) : Promise.resolve(1)`, `promise_array`).
+        if let Some(j) = self.join_promises(tt, ft) {
+            let t = self.coerce(t, j);
+            let f = self.coerce(f, j);
+            return (t, f, j);
         }
         let unit = self.cx.ty.unit;
         if tt == unit || ft == unit {

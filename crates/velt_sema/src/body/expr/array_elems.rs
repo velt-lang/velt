@@ -18,8 +18,12 @@ impl FnCx<'_, '_> {
         out: &mut [Option<hir::Expr>],
         first: TyId,
     ) -> TyId {
+        // Promises, and containers of them, join their elements' errors and nullability place
+        // by place (`common_rejection`); checked against the first one's type here, a later
+        // `[ok, Promise.reject(e)]` row would no longer be a tuple.
+        let promises = self.promise_elems(first);
         let t = &self.cx.ty;
-        if t.opt_payload(first).is_some() || t.is_bottom(first) || elems.len() < 2 {
+        if t.opt_payload(first).is_some() || t.is_bottom(first) || promises || elems.len() < 2 {
             return first;
         }
         for (i, e) in elems.iter().enumerate() {
@@ -58,44 +62,6 @@ impl FnCx<'_, '_> {
             }
         }
         self.iterator_elems(out).unwrap_or(elem)
-    }
-
-    /// Element type of an array literal of promises whose first element is `first`: promises
-    /// of the same value that reject with different errors are promises rejecting with the
-    /// union of them (`[fa(), fb()]` is `Promise<string, A | B>[]`, and `Promise.all` of it
-    /// rejects with `A | B`), as TS has no error types to tell them apart. Checks the elements
-    /// into `out`. One that never settles (`Promise<never>`, an `async` function that always
-    /// throws) fits any value: `[g(), stopA()]` is `Promise<number, Error>[]`.
-    pub(super) fn common_rejection(
-        &mut self,
-        elems: &[ast::Expr],
-        out: &mut [Option<hir::Expr>],
-        first: TyId,
-    ) -> TyId {
-        let Some(mut value) = self.cx.ty.promise_payload(first) else {
-            return first;
-        };
-        let never = self.cx.ty.never;
-        let mut errors = vec![];
-        for (i, e) in elems.iter().enumerate() {
-            if out[i].is_none() {
-                out[i] = Some(self.expr(e, Some(first), Want::Move));
-            }
-            let t = out[i].as_ref().map_or(first, |h| h.ty);
-            match self.cx.ty.kind(t).clone() {
-                // One that never settles (`Promise<never>`) fits any value.
-                TyKind::Promise(v, err) if v == value || v == never => errors.push(err),
-                TyKind::Promise(v, err) if value == never => {
-                    value = v;
-                    errors.push(err);
-                }
-                // Another value type: the element doesn't convert, which `coerce` reports.
-                _ => return first,
-            }
-        }
-        let errors: Vec<TyId> = errors.into_iter().filter(|e| *e != never).collect();
-        let err = self.cx.error_union(&errors).unwrap_or(never);
-        self.cx.ty.promise_rejecting(value, err)
     }
 
     /// Is `t` a function type returning a promise (an `async` function's)?

@@ -1,5 +1,6 @@
 //! A static atomic's word (`StaticData::mutable`) in a `velt dev` session: every version uses
-//! the session's one word per constant, so a swap keeps its value.
+//! the session's one word per constant, so a swap keeps its value. A process static's word
+//! (a named one the host's symbol table defines) is the host's.
 
 use velt_vir::atomic::{AtomicCall, Order, Rmw};
 use velt_vir::vir::{Callee, Const, Operand, Place, Program, Rvalue, StaticData, Terminator};
@@ -11,6 +12,11 @@ use crate::{DevSession, Reload};
 /// A `velt dev` program with a static atomic (id 77, starting at 1): `bump` adds 1 to it, and
 /// `answer` returns its value plus `value`; `main` calls both and prints the answer.
 fn dev_program(value: i64, helper: bool) -> Program {
+    named_program(value, helper, None)
+}
+
+/// [`dev_program`], its static atomic named `symbol` where given (as std's process statics are).
+fn named_program(value: i64, helper: bool, symbol: Option<&str>) -> Program {
     use velt_vir::vir::{BinOp, Ty::*};
     let (mut pb, rt) = ProgramBuilder::new();
     let add = AtomicCall::Rmw {
@@ -29,6 +35,11 @@ fn dev_program(value: i64, helper: bool) -> Program {
         align: 8,
         relocs: vec![],
         mutable: Some(77),
+        symbol: symbol.map(str::to_string),
+        linkage: match symbol {
+            Some(_) => velt_vir::vir::Linkage::Export,
+            None => velt_vir::vir::Linkage::Internal,
+        },
         ..Default::default()
     });
     let word = Operand::Const(Const::Static(velt_vir::vir::StaticId(0)), Ptr);
@@ -107,4 +118,39 @@ fn a_dropped_session_leaves_the_word_to_its_code() {
     let others: Vec<Box<u64>> = (0..100_000).map(|_| Box::new(5_000_000)).collect();
     assert_eq!(call_capturing(loaded.main()), (0, "103\n".to_string()));
     drop(others);
+}
+
+/// A process static's word, which the host defines (veltc `dev/process_statics.rs`).
+static HOST_WORD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A static atomic named by a symbol of the host's table is the host's word, set to the program's
+/// starting value at the load, which every version (and std's hook libraries, which import it from
+/// the host) changes and reads: a store of the host's shows in the program, before and after a
+/// swap, and the program's bumps show in the host's word.
+#[test]
+fn a_process_static_is_the_hosts_word() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let symbol = "velt_process_test_word";
+    HOST_WORD.store(40, SeqCst);
+    let mut symbols = stub_symbols().to_vec();
+    symbols.push((
+        symbol,
+        &HOST_WORD as *const std::sync::atomic::AtomicU64 as *const u8,
+    ));
+    let mut session = DevSession::new(&symbols);
+    let loaded = session
+        .load(&named_program(100, false, Some(symbol)))
+        .expect("load v1");
+    assert_eq!(call_capturing(loaded.main()), (0, "102\n".to_string()));
+    assert_eq!(HOST_WORD.load(SeqCst), 2);
+    HOST_WORD.store(10, SeqCst);
+    assert_eq!(call_capturing(loaded.main()), (0, "111\n".to_string()));
+    let outcome = session
+        .reload(&named_program(200, true, Some(symbol)))
+        .expect("reload");
+    assert!(matches!(outcome, Reload::Swapped { .. }), "{outcome:?}");
+    assert_eq!(HOST_WORD.load(SeqCst), 11);
+    HOST_WORD.store(20, SeqCst);
+    assert_eq!(call_capturing(loaded.main()), (0, "221\n".to_string()));
+    assert_eq!(HOST_WORD.load(SeqCst), 21);
 }

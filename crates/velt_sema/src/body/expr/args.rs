@@ -169,6 +169,14 @@ impl FnCx<'_, '_> {
         let args_before = self.cx.diags.len();
         let checked = self.args_in_rounds(c, &mut slots, &context, args, (collect, system));
         let reported = self.cx.diags.len() > args_before;
+        // An argument's `never` (`Promise.reject(e)`, a `never[]`) decides its slot before the
+        // expected result does, as in TS (`const q: Promise<unknown> = first(rejected)`, #4362).
+        let arg_sites: Vec<super::constraints::ArgSite> = (c.params.iter().zip(&checked))
+            .map(|(p, h)| (p.ty, h.ty, h.span))
+            .collect();
+        if let Some(met) = self.never_slots(&slots, &arg_sites) {
+            slots = met;
+        }
         if let Some(e) = exp {
             self.prefer_context(c, &mut slots, &context, &checked, e);
             self.cx.match_ty(c.ret, e, &mut slots);

@@ -101,12 +101,20 @@ impl FnCx<'_, '_> {
                 }
                 self.cx.union_of(&tys, false, span)
             }
+            // Promises join first, a class holding them too (`[new Box(p), new Box(q)]`); a
+            // class's elements that don't join find their common base.
+            None if self.promise_elems(elem) => {
+                match self.common_rejection(elems, &mut out, elem, tuple_shape) {
+                    Some(j) => j,
+                    None if self.cx.class_of(elem).is_some() => {
+                        self.common_base(elems, &mut out, elem)
+                    }
+                    None => elem,
+                }
+            }
             None if self.cx.class_of(elem).is_some() => self.common_base(elems, &mut out, elem),
             None if self.promise_fn(elem) => self.common_fn_rejection(elems, &mut out, elem),
             None if self.never_result_fn(elem) => self.never_fn_elem(elems, &mut out, elem),
-            None if self.cx.ty.promise_payload(elem).is_some() => {
-                self.common_rejection(elems, &mut out, elem)
-            }
             _ => elem,
         };
         if exp_elem.is_none() && !self.is_fn_elem(elem) {
@@ -150,11 +158,18 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         }
         if !self.cx.ty.has_error(ty) {
-            let hs = elems
-                .iter()
-                .zip(ts)
-                .map(|(e, t)| self.expr_coerce(e, *t, Want::Move))
-                .collect();
+            // Stored where the tuple type is written (`[Promise<A>, Promise<B>]`): an element
+            // seeds the promise sites at its own place.
+            let places = (self.cx.fn_sites.target).and_then(|r| self.cx.element_ranges(r, ty));
+            let mut hs = vec![];
+            for (i, (e, t)) in elems.iter().zip(ts).enumerate() {
+                let place = places.as_ref().and_then(|p| p[i]);
+                let outer = place.map(|p| self.set_target(Some(p)));
+                hs.push(self.expr_coerce(e, *t, Want::Move));
+                if let Some(o) = outer {
+                    self.set_target(o);
+                }
+            }
             return self.mk(H::Tuple(hs), ty, span);
         }
         // Partly known (an element type still being inferred): the unknown elements get the
@@ -163,7 +178,9 @@ impl FnCx<'_, '_> {
         let mut tys = vec![];
         for (e, &t) in elems.iter().zip(ts) {
             let h = if self.cx.ty.has_error(t) {
-                let h = self.expr(e, None, Want::Move);
+                // A nested tuple still says the element is a tuple (`[[Promise<A>, number], …]`).
+                let shape = matches!(self.cx.ty.kind(t), TyKind::Tuple(_)).then_some(t);
+                let h = self.expr(e, shape, Want::Move);
                 let w = self.cx.widened(h.ty);
                 self.coerce(h, w)
             } else {
@@ -317,6 +334,9 @@ impl FnCx<'_, '_> {
         let (def, type_args) = self.anon_def(&fields);
         self.cx.note_method_field_sites(def, ms);
         self.note_anon_written(def, ps.iter().map(|(_, v)| *v));
+        // Its own order, the declaration's: a field-only interface of these fields shares this
+        // type after erasure, and its literals' orders must not decide this one's (#1593).
+        self.note_literal_order(def, fields.len(), (0..fields.len() as u32).collect());
         let ty = self.cx.ty.intern(TyKind::Adt(def, type_args.clone()));
         let kind = H::AdtLit {
             def,
@@ -383,52 +403,6 @@ impl FnCx<'_, '_> {
             })
             .collect();
         Some(out)
-    }
-
-    /// Reports a `__proto__: v` entry of an object literal, which in JavaScript sets the prototype
-    /// rather than a property (also in a `Record`); true if there is one.
-    fn proto_key(&mut self, props: &[ast::ObjectProp]) -> bool {
-        let mut found = false;
-        for p in props {
-            if let ast::ObjectProp::KeyValue(k, _) = p {
-                if k.name == "__proto__" {
-                    self.cx.err(crate::reserved_key_message(&k.name), k.span);
-                    found = true;
-                }
-            }
-        }
-        found
-    }
-
-    /// Reports the keys of an object literal that builds an object type (not a `Record`) whose
-    /// names Velt uses for private names and symbol keys (`"#x"`, `"[Symbol.foo]"`); true if any.
-    fn reserved_keys(&mut self, props: &[ast::ObjectProp]) -> bool {
-        let mut found = false;
-        for p in props {
-            let (ast::ObjectProp::KeyValue(k, _) | ast::ObjectProp::Shorthand(k)) = p else {
-                continue;
-            };
-            // A callable object's hidden function (`expr::callables`) or an overload set's
-            // signature, never written.
-            if crate::symbols::is_computed_key(k) || crate::typeof_generic::compiler_key(k) {
-                continue;
-            }
-            if k.name == "__proto__" && matches!(p, ast::ObjectProp::KeyValue(..)) {
-                self.cx.err(crate::reserved_key_message(&k.name), k.span);
-                found = true;
-            } else if crate::reserved_key(&k.name) && k.name != "__proto__" {
-                self.cx.err(
-                    format!(
-                        "the property name {:?} is not supported in an object type: Velt uses names starting with {} for private names and symbol keys (a `Record<string, V>` may hold it)",
-                        k.name,
-                        crate::reserved_prefixes(&k.name)
-                    ),
-                    k.span,
-                );
-                found = true;
-            }
-        }
-        found
     }
 
     /// The anonymous object def of this shape (generic over the type params it mentions).
@@ -558,6 +532,7 @@ impl FnCx<'_, '_> {
             let pat = crate::collect::self_type(self.cx, d, slots.len());
             self.cx.match_ty(pat, e, &mut slots);
         }
+        self.never_fields(&fields, &values, &mut slots);
         let names = self
             .cx
             .adt(d)
@@ -639,6 +614,7 @@ impl FnCx<'_, '_> {
     ) -> Vec<Option<hir::Expr>> {
         let ps = self.props(props);
         let mut values: Vec<Option<hir::Expr>> = fields.iter().map(|_| None).collect();
+        let mut written: Vec<u32> = vec![];
         for (pname, value) in &ps {
             let Some(i) = fields.iter().position(|f| f.name == pname.name) else {
                 if self.finished_result_value(fields, &pname.name, *value) {
@@ -689,7 +665,10 @@ impl FnCx<'_, '_> {
             });
             self.cx.match_ty(fields[i].ty, h.ty, slots);
             values[i] = Some(h);
+            written.push(i as u32);
         }
+        // The order JavaScript adds these keys in (#1593).
+        self.note_literal_order(d, fields.len(), written);
         values
     }
 
