@@ -32,6 +32,8 @@
 ../../../bench/stdport/pow_int.velt
 # The string methods in Velt (#2198): trim, repeat, pad, split, replace and the ASCII case mapping.
 ../../../bench/stdport/string_methods.velt
+# `Array<string>.join` and a boolean's text in Velt (#2196 track K S3b).
+../../../bench/stdport/string_join.velt
 # String keys' hash in Velt (#2196): `Map.getUtf8` and `Map.get` of string keys.
 ../../../bench/stdport/map_get_utf8.velt
 # `Number(s)` of a string held as `any` (#2196): velt/lang/number/parse's `toNumber`.

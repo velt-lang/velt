@@ -105,6 +105,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/string/split",
     "std/lang/string/replace",
     "std/lang/string/case",
+    // `Array<string>.join`, which the prelude calls by role (#2196 track K S3b).
+    "std/lang/string/join",
     // A code unit of a string that is not ASCII (#2816), demanded by `strCharCodeAt`
     // (`Construct::CharCode`).
     "std/lang/string/positions",
