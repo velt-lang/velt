@@ -259,9 +259,9 @@ pub(crate) fn load_up_front(loader: &mut Loader, queue: &mut VecDeque<usize>) {
         return;
     };
     // The executor in Velt where it runs the program: a native target (the `std-scheduler`
-    // condition) or WASI (#3905); with it, what std calls by role (`hookCall`, #2882).
+    // condition) or WebAssembly (#3905); with it, what std calls by role (`hookCall`, #2882).
     let conditions = super::conditional::load_conditions(loader.opts);
-    let executor = (conditions.iter()).any(|c| c == vpm::imports::STD_SCHEDULER || c == "wasi");
+    let executor = (conditions.iter()).any(|c| c == vpm::imports::STD_SCHEDULER || c == "wasm");
     // std's writer of stdout and stderr is a native target's (`#stdout-sys`' `native` variant
     // calls it): a WebAssembly build's writer is the runtime's, and the writer's `@export` has no
     // WebAssembly form.

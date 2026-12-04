@@ -287,7 +287,14 @@ fn goldens_in_the_browser_glue() {
             .collect();
         let dir = work.join(format!("half{half}"));
         let env = executor_object::env(half);
-        failures.extend(run_all(&some, "wasm32-unknown-unknown", &[None], &dir, 4, env));
+        failures.extend(run_all(
+            &some,
+            "wasm32-unknown-unknown",
+            &[None],
+            &dir,
+            4,
+            env,
+        ));
     }
     let _ = std::fs::remove_dir_all(&work);
     println!(
