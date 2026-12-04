@@ -2,7 +2,7 @@
 // object) runs, so a function with a written result type whose `catch` falls off its end must
 // return a value on that path, as in TypeScript (TS2366); Node returns `undefined` there. Only a
 // `catch` whose binding is `never` (nothing in the `try` throws a value) ends where Velt's own
-// reachability ends it (lang/any_call_catch_types's `endless`, #4382).
+// reachability ends it (lang/any_call_catch_types's `endless`, #4382; the last two rows).
 function proxyTrap(): number {
   const p: any = new Proxy(
     {},
@@ -36,4 +36,33 @@ function frozenWrite(): number {
   }
 }
 
-console.log(proxyTrap(), frozenWrite());
+
+// A `catch` whose binding is `never` (nothing in the `try` throws a value) ends where Velt's own
+// reachability ends it, and no more: one that reads its binding on one branch only, or only
+// captures it, falls off its end, and the path stays open.
+const inc: any = (n: number) => n + 1;
+function oneBranch(): number {
+  try {
+    while (true) {
+      inc(1);
+      return 1;
+    }
+  } catch (e) {
+    if (inc(0) == 1) {
+      console.log("caught", e.message);
+    }
+    console.log("after");
+  }
+}
+function captures(): number {
+  try {
+    while (true) {
+      inc(1);
+      return 1;
+    }
+  } catch (e) {
+    const later = () => e.message;
+    console.log("after");
+  }
+}
+console.log(proxyTrap(), frozenWrite(), oneBranch(), captures());
