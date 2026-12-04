@@ -1,0 +1,89 @@
+// check: no leaks
+// A generator function read as a value keeps its parameters' defaults of every type, as a plain
+// function does (issue #4449): a call that leaves the argument out or passes `undefined` gets
+// the default, typed, through `any`, as an async generator and a static method.
+// Node twin: generator_default_typed_value.mjs.
+function* top(n: number, step: number = 1): Generator<number> {
+  for (let i = 0; i < n; i += step) yield i;
+}
+
+function* named<T>(x: T, label: string = "item"): Generator<string> {
+  yield `${label}: ${x}`;
+}
+
+// A default of a dynamic type beside one of another type.
+function* pair(x: any = "g", y: number = 1): Generator<any> {
+  yield x;
+  yield y;
+}
+
+async function* agen(n: number, step: number = 1): AsyncGenerator<number> {
+  for (let i = 0; i < n; i += step) yield i;
+}
+
+class Holder {
+  static *each(n: number, by: number = 1): Generator<number> {
+    for (let i = 0; i < n; i += by) yield i;
+  }
+  *items(n: number, by: number = 1): Generator<number> {
+    for (let i = 0; i < n; i += by) yield i;
+  }
+}
+
+const order: string[] = [];
+function note(s: string): number {
+  order.push(s);
+  return 1;
+}
+// The default is evaluated at the call, before the body runs.
+function* lazy(n: number, step: number = note("default")): Generator<number> {
+  order.push("body");
+  yield n + step;
+}
+
+function viaAny(): any {
+  return top;
+}
+
+const atTop = top;
+
+function fromModuleConst(): number[] {
+  return [...atTop(2)];
+}
+
+async function main(): Promise<void> {
+  const kt = top;
+  console.log([...kt(3)]);
+  console.log([...kt(5, 2)]);
+  console.log([...kt(4, undefined)]);
+  const kn: (x: number, label?: string) => Generator<string> = named;
+  console.log([...kn(7)]);
+  const pv = pair;
+  console.log([...pv("a")]);
+  console.log([...pv()]);
+  console.log([...pv(undefined, 5)]);
+  const ka = agen;
+  const got: number[] = [];
+  for await (const v of ka(3)) got.push(v);
+  console.log(got);
+  const ks = Holder.each;
+  console.log([...ks(3)]);
+  const h = new Holder();
+  const m = h.items;
+  console.log([...m(2)]);
+  const a: any = viaAny();
+  const it = a(3);
+  it.next();
+  console.log(it.next().value, it.next().value, it.next().done);
+  console.log(fromModuleConst());
+  const kl = lazy;
+  const g = kl(1);
+  order.push("made");
+  console.log([...g]);
+  console.log(order.join(","));
+  console.log(top === kt, kt.length, kt.name);
+  const fs = [top, top];
+  console.log([...fs[1](2)]);
+  console.log([1, 2].map((n) => [...kt(n)]));
+}
+main();
