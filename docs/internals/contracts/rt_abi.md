@@ -1161,7 +1161,7 @@ Standard output and standard error are std's (std/lang/hooks/stdout.velt, #2196)
 its hooks `writeStr(stream, s)`, `writeBool(stream, v)` and `writeByte(stream, b)` (`stream`: 1 =
 stdout, buffered; 2 = stderr, written after what stdout holds), `initOutput()` first thing in
 `velt_main`, and `flushForExit()` before every exit Velt code reaches: each return of
-`velt_main`, `velt_rt_exit` (`process.exit`, an uncaught error's exit) and `velt_rt_panic`. On a
+`velt_main`, `velt_rt_exit` (`process.exit`, an uncaught error's exit) and a panic's end. On a
 native target the writer is std's own (out_native.velt) and velt_rt has no output functions; an
 exit the runtime takes by itself (a fatal runtime error) flushes through the end of the process,
 where `registerExitFlush()` (called at `velt_main`'s start, the dev JIT's too) registered std's
@@ -1264,13 +1264,29 @@ message). Allocation sites are not recorded. The first violation prints `velt de
 ## Control
 | Symbol | Signature | Notes |
 |---|---|---|
-| `velt_rt_panic` | `(const VeltStr* msg) -> noreturn` | flush stdout, print `panic: <msg>\n` to stderr, exit 101; inside a promise that catches panics, unwind to it instead (`extern "C-unwind"`, rt_abi_async.md §1.5) |
 | `velt_rt_exit` | `(int32_t code) -> noreturn` | flush stdout, exit |
 | `velt_rt_uncaught_report` | `(void)` | called before an `Uncaught …` report is written (the report then ends the process): returns on the first thread to report (and on it again); any other thread waits until the process ends, so one report is printed |
 | `velt_rt_set_throw_loc` | `(const VeltStr* loc)` | per-thread slot: where the error being thrown comes from (static ` at <path>:<line>:<col>` string, or null) |
 | `velt_rt_throw_loc` | `(void) -> const VeltStr*` | the slot's value (null if never set); appended to `Uncaught …` reports |
 
-Division by zero: lowering emits a check that calls `velt_rt_panic` with message `division by zero`.
+A panic (`panic(msg)`, and every check lowering emits: an index out of range, a division by zero,
+a failed cast) calls std's `panicExit(msg, flush)` (std/lang/hooks/panic.velt): it flushes stdout
+(`flush` is false only in the writer's own code; the flush waits about two seconds at most for a
+thread that holds the writer's lock), writes `panic: <msg>\n` to stderr straight to the OS, past
+the writer's lock and buffers (stream 3, `STDERR_NOW`, std/lang/hooks/stdout.velt: another thread
+blocked in a stdout write may hold the lock), and ends the process with `velt_rt_exit(101)`; a
+panic while that runs on the same thread exits with 101 at once. A member key naming a symbol
+shows as `Symbol(desc)`, as Node's messages do, without its U+FFFF: lowering leaves it out of a
+message known when compiling (`panic_lit`), std's `panicKeyText` out of a key known at run time.
+Since the end is `velt_rt_exit`'s, a panic ends as any exit does: with `VELT_RC_STATS=1` the
+debug runtime prints its `rc stats:` line, and its quarantine check runs.
+In a program that calls `catchUnwind` the panic
+calls `panicRaise` (docs/internals/design/unwinding.md) first, which calls `panicExit` where no
+catch is running; with a catch running it writes the line the same way, after a flush that waits
+for another thread's write about two seconds at most (`flushBounded`). The runtimes have no panic entry; their own failures (a Rust panic inside them,
+an allocation they cannot make) print the same way and exit 101 from Rust.
+
+Division by zero: lowering emits a check that panics with message `division by zero`.
 With source locations (`lower_with`), compiler-emitted panic messages end in
 ` at <path>:<line>:<col>` (e.g. `division by zero at examples/foo.velt:12:7`).
 
