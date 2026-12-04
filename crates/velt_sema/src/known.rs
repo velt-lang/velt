@@ -166,8 +166,9 @@ impl Ctx<'_> {
         }
     }
 
-    /// Is `t` the prelude's `IteratorResult<T>`, `{ value: T; done: false } | { done: true }`
-    /// (or an object union of that shape)? Its `value` can be read without narrowing
+    /// Is `t` an iterator result whose finished member has no `value`, `{ value: T; done: false }
+    /// | { done: true }` (an object union of that shape; the prelude's `IteratorResult<T>` has
+    /// the `value` in both)? Its `value` can be read without narrowing
     /// (`body/expr/discriminated.rs`).
     pub fn is_iterator_result(&mut self, t: TyId) -> bool {
         let Some(ms) = self.union_members(t) else {

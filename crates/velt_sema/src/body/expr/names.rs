@@ -91,6 +91,10 @@ impl FnCx<'_, '_> {
         }
         if payload.is_none() && member.is_none() {
             let mode = self.use_mode(ty, want);
+            if mode == UseMode::Move && self.shares_in_catch(ty) {
+                let e = self.mk(H::Local(l, UseMode::Borrow), ty, span);
+                return self.intrinsic(hir::Intrinsic::Share, vec![e], ty, span);
+            }
             let e = self.mk(H::Local(l, mode), ty, span);
             return self.downcast_narrowed(l, e);
         }
@@ -332,7 +336,7 @@ impl FnCx<'_, '_> {
             );
             return self.error_expr(id.span);
         }
-        match id.name.as_str() {
+        match crate::global_this::global_spelling(&id.name) {
             "console" | "process" | "panic" | "Math" | "spawn" | "sleep" | "yieldNow"
             | "Promise" | "performance" | "Date" => {
                 self.cx.err(
@@ -365,6 +369,9 @@ impl FnCx<'_, '_> {
     pub(crate) fn unknown_name(&mut self, id: &ast::Ident) {
         if id.name.starts_with(crate::global_this::PREFIX) {
             return; // a property of `globalThis` no site gives a type: reported by the rewrite
+        }
+        if self.hidden_global_unsupported(id) {
+            return;
         }
         if self.unknown_namespace_member(&id.name, id.span) {
             return;
