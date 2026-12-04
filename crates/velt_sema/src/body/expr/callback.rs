@@ -193,8 +193,10 @@ impl FnCx<'_, '_> {
         if !want.rest && (own.rest || own.fixed > want.fixed) {
             self.cx.note_hide(expected, arg.span, own.rest);
         }
-        if let Callee::Value(v, closure) = &callee {
-            let exact = closure.map_or_else(|| self.exact_fn(v), crate::fn_hiding::Origin::Closure);
+        // What the value is, followed by the pass (`exact_fn`): the closure a `const` names may
+        // be one it holds a wrapper of.
+        if let Callee::Value(v, _) = &callee {
+            let exact = self.exact_fn(v);
             self.cx.note_fn_widen(v.ty, expected, arg.span, exact);
         }
         Some(self.wrap(callee, want, &args, wrap, Some(exp)))

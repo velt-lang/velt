@@ -218,15 +218,16 @@ impl FnCx<'_, '_> {
         ok
     }
 
-    /// What `h` is known to be (`crate::fn_hiding`): an arrow, a `const` holding one, or a
-    /// declared function, whose type lists all its parameters; or a local of the body being
-    /// checked (not a closure's), which the pass reads the writes of.
+    /// What `h` is known to be (`crate::fn_hiding`): an arrow or a declared function, whose
+    /// type lists all its parameters; a local of the body being checked (not a closure's),
+    /// whose writes (and a parameter's arguments) the pass reads; or, in a closure, a `const`
+    /// holding a closure (which the pass doesn't take to be that closure when it is a wrapper).
     pub(super) fn exact_fn(&self, h: &hir::Expr) -> Origin {
         match &h.kind {
             H::Closure(d) | H::FnRef(d, _) => Origin::Closure(*d),
-            H::Local(l, _) => match (self.f.closure_consts.get(l), self.cx.checking.last()) {
-                (Some(c), _) => Origin::Closure(*c),
-                (None, Some(d)) if self.outer.is_empty() => Origin::Local(*d, *l),
+            H::Local(l, _) => match (self.cx.checking.last(), self.f.closure_consts.get(l)) {
+                (Some(d), _) if self.outer.is_empty() => Origin::Local(*d, *l),
+                (_, Some(c)) => Origin::Closure(*c),
                 _ => Origin::Unknown,
             },
             _ => Origin::Unknown,
