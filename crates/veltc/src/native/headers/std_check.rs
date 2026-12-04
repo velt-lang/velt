@@ -123,6 +123,10 @@ const CHECKED: &[&str] = &[
     "lang/hooks/futex_linux.velt",
     "lang/hooks/mem_raw.velt",
     "lang/hooks/os_posix.velt",
+    "lang/hooks/out_darwin.velt",
+    "lang/hooks/out_linux.velt",
+    "lang/hooks/out_posix.velt",
+    "lang/hooks/out_win32.velt",
     "lang/hooks/pid_posix.velt",
     "lang/hooks/pid_win32.velt",
     "lang/hooks/reactor_epoll.velt",
@@ -130,8 +134,8 @@ const CHECKED: &[&str] = &[
     "lang/hooks/sched_cells.velt",
     "lang/hooks/sched_io_write.velt",
     "lang/hooks/sched_node_loc.velt",
-    "lang/hooks/sched_wake.velt",
-    "lang/hooks/sched_workers.velt",
+    "lang/hooks/stdout_block.velt",
+    "lang/hooks/stdout_buffer.velt",
     "lang/hooks/thread_end_darwin.velt",
     "lang/hooks/thread_end_linux.velt",
     "lang/hooks/thread_end_win32.velt",
@@ -175,7 +179,6 @@ const CHECKED: &[&str] = &[
     "process/stdin_posix.velt",
     "process/stdin_win32.velt",
     "process/tty_posix.velt",
-    "sync/output.velt",
     "sync/slot.velt",
     "time/localtime_posix.velt",
     "time/localtime_win32.velt",
@@ -298,7 +301,7 @@ mod tests {
     fn only_the_runtime_s_exports_are_skipped() {
         let exports = runtime_exports();
         assert!(exports.contains("velt_rt_alloc"));
-        assert!(exports.contains("velt_rt_latch_new"));
+        assert!(exports.contains("velt_rt_str_concat"));
         assert!(!exports.contains("velt_rt_not_exported"));
         assert!(!exports.contains("strlen"));
         // The WebAssembly runtime's lines are not velt_rt's.

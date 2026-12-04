@@ -1,6 +1,7 @@
 // velt/text (internal): JavaScript's `replace` and `split` with a regular expression, over the
 // matches of a program (find.velt).
 
+import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
 import {
   arrayTruncate,
   inline,
@@ -15,15 +16,11 @@ import { after, find, findAll } from "velt/text/regex/find";
 import { inPair, textOf } from "velt/text/regex/offsets";
 import { Program } from "velt/text/regex/program";
 import {
-  velt_rt_str_byte_slice,
   velt_rt_strbuf_finish,
   velt_rt_strbuf_new,
   velt_rt_strbuf_push_bytes,
   velt_rt_strbuf_push_str,
 } from "velt/text/regex/rt";
-
-/** The piece's unit count, unknown: `velt_rt_str_byte_slice` counts it. */
-const UNCOUNTED: u64 = 0xffffffffffffffff;
 
 import { RegExpMatch } from "velt/text/regex/regexp_match";
 import { Search } from "velt/text/regex/search";
@@ -62,7 +59,7 @@ function parts(replacement: string, names: string[], kinds: i64[], texts: string
     if (c == 0x24) {
       // `$$`: one `$`, which ends the text before it.
       kinds.push(TEXT);
-      texts.push(velt_rt_str_byte_slice(replacement, from as u64, (i + 1) as u64, UNCOUNTED));
+      texts.push(byteSlice(replacement, from as u64, (i + 1) as u64, UNCOUNTED));
       i += 2;
       from = i;
       continue;
@@ -87,7 +84,7 @@ function parts(replacement: string, names: string[], kinds: i64[], texts: string
     } else if (c == 0x3c && named) {
       const close = findByte(replacement, 0x3e, i + 2, n);
       if (close >= 0) {
-        const name = velt_rt_str_byte_slice(replacement, (i + 2) as u64, close as u64, UNCOUNTED);
+        const name = byteSlice(replacement, (i + 2) as u64, close as u64, UNCOUNTED);
         // A name no group has stands for nothing.
         const g = names.indexOf(name) + 1;
         kind = g > 0 ? g as i64 : TEXT;
@@ -101,7 +98,7 @@ function parts(replacement: string, names: string[], kinds: i64[], texts: string
     // The text before it, when there is some.
     if (i > from) {
       kinds.push(TEXT);
-      texts.push(velt_rt_str_byte_slice(replacement, from as u64, i as u64, UNCOUNTED));
+      texts.push(byteSlice(replacement, from as u64, i as u64, UNCOUNTED));
     }
     if (kind != TEXT) {
       kinds.push(kind);
@@ -112,7 +109,7 @@ function parts(replacement: string, names: string[], kinds: i64[], texts: string
   }
   if (n > from) {
     kinds.push(TEXT);
-    texts.push(velt_rt_str_byte_slice(replacement, from as u64, n as u64, UNCOUNTED));
+    texts.push(byteSlice(replacement, from as u64, n as u64, UNCOUNTED));
   }
 }
 
@@ -307,7 +304,7 @@ export function escapePattern(s: string): string {
       (c >= 0x5b && c <= 0x5e) ||
       (c >= 0x7b && c <= 0x7d);
     if (meta) {
-      out += velt_rt_str_byte_slice(s, from as u64, i as u64, UNCOUNTED);
+      out += byteSlice(s, from as u64, i as u64, UNCOUNTED);
       out += "\\";
       from = i;
     }
@@ -315,6 +312,6 @@ export function escapePattern(s: string): string {
   if (from == 0 && out == "") {
     return s.clone();
   }
-  out += velt_rt_str_byte_slice(s, from as u64, n as u64, UNCOUNTED);
+  out += byteSlice(s, from as u64, n as u64, UNCOUNTED);
   return out;
 }

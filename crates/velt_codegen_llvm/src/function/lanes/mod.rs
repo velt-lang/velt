@@ -190,8 +190,8 @@ pub(super) fn analyze(program: &Program, func: &Function, dots: bool) -> Lanes {
         a.loose = loose;
         a.sweep(&widths);
     }
-    let Analysis { covered, taken, .. } = a;
-    lanes.poison = first::stores(func, &lanes, &covered, &taken);
+    let Analysis { covered, .. } = a;
+    lanes.poison = first::stores(func, &lanes, &covered);
     for runs in &mut lanes.runs {
         // Stable: the runs of a strided group keep their order.
         runs.sort_by_key(|r| r.start);

@@ -566,10 +566,13 @@ impl FnCx<'_, '_> {
             init => (ty, init),
         };
         if ty == self.cx.ty.unit {
-            let d = Diagnostic::error(
+            let mut d = Diagnostic::error(
                 format!("variable `{}` cannot have type `void`", name.name),
                 name.span,
             );
+            if let Some(note) = init.as_ref().and_then(|h| self.void_await_note(h)) {
+                d = d.with_note(note);
+            }
             self.cx.error(d);
         }
         let kind = match v.kind {

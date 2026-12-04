@@ -1,0 +1,33 @@
+// An error a `Promise.all` child threw in its first run, at its element, reports where the child
+// threw it when a later element throws too, caught inside it or rejecting its own promise.
+class Overheated extends Error {}
+
+async function measure(limit: i64): Promise<i64> {
+  if (limit > 100) {
+    throw new Overheated(`over ${limit}`);
+  }
+  return limit;
+}
+
+function guarded(limit: i64): i64 {
+  try {
+    if (limit > 10) {
+      throw new Overheated(`caught ${limit}`);
+    }
+  } catch (e) {
+    return 0;
+  }
+  return limit;
+}
+
+async function later(limit: i64): Promise<i64> {
+  if (limit > 10) {
+    throw new Overheated(`later ${limit}`);
+  }
+  return limit;
+}
+
+async function main() {
+  console.log(await Promise.all([measure(1), later(2), measure(guarded(20))]));
+  console.log(await Promise.all([measure(150), later(30), measure(guarded(40))]));
+}

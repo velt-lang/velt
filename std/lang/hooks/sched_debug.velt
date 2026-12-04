@@ -71,8 +71,8 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
 /**
  * Windows of a race held open for tests: with the block counters on (`VELT_RC_STATS=1`) and
  * `VELT_SCHED_HANDLE_PAUSE` set to `drop`, `count`, `wake`, `adopt`, `end`, `spare`, `moving`,
- * `listing` or `give`, `handlePause(window)` holds the calling thread for 50 ms there (`adopt` for
- * 200 ms, computing):
+ * `listing`, `give` or `landing`, `handlePause(window)` holds the calling thread for 50 ms there
+ * (`adopt` for 200 ms, computing):
  * - `drop` (1): sched_join.velt `dropRunning`, after the slot's unlock (a join handle's drop
  *   races its task's last park, #3438);
  * - `count` (2): sched_task_lost.velt `counts`, between its loads of the slot's word and the count;
@@ -93,7 +93,10 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  *   turn woke runs on other workers meanwhile, #4147);
  * - `give` (9): sched_blocking.velt `run`, a blocking pool's job done and its result not given
  *   yet, from when its waiter has parked (at most a second): its waiter's turns run on meanwhile,
- *   and the result comes in while the waiter is idle (#4147).
+ *   and the result comes in while the waiter is idle (#4147);
+ * - `landing` (10): sched_monitor.velt `rescueOf` and sched_monitor_lazy.velt `lazyRescue`, a
+ *   stalled worker's tasks queued again and the move not over (`E_MOVING`): a decision that waits
+ *   meanwhile waits for it (#4429); and `give`'s window too.
  *
  * Without the counters it is never on; each window then costs one relaxed load.
  * crates/veltc/tests/std_scheduler_handle_drop.rs, std_scheduler_rescue.rs and
@@ -103,6 +106,9 @@ export const HANDLE_PAUSE = new Atomic<u64>(0);
 
 /** The window `end`. */
 export const END_WINDOW: u64 = 5;
+
+/** The window `landing`. */
+export const LANDING: u64 = 10;
 
 /** Turns the handle pause on when the environment asks for it (counted runs only). */
 export function handlePauseSetup(): void {
@@ -125,6 +131,8 @@ export function handlePauseSetup(): void {
     HANDLE_PAUSE.store(8, "relaxed");
   } else if (v === "give") {
     HANDLE_PAUSE.store(9, "relaxed");
+  } else if (v === "landing") {
+    HANDLE_PAUSE.store(LANDING, "relaxed");
   }
 }
 

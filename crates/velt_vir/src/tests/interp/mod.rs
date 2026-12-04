@@ -236,6 +236,10 @@ impl Interp<'_> {
 
     /// Execute a function; `Err(code)` propagates a process exit (panic / `process.exit`).
     fn call_fn(&mut self, fi: usize, args: Vec<V>) -> Result<V, i32> {
+        let p = self.p;
+        if let Some(v) = self.stdout_hook(&p.funcs[fi].symbol, &args) {
+            return Ok(v);
+        }
         let f = &self.p.funcs[fi];
         let frame_start = self.stack.len();
         let mut slots = vec![];
@@ -472,6 +476,15 @@ impl Interp<'_> {
                     Ok(v) => V::S(v),
                     Err(code) => panic!("math operation {op:?} exited with {code}"),
                 }
+            }
+            // Out of range the value is the target's (vir.rs invariant 12).
+            Rvalue::Intrinsic(Intrinsic::TruncI64 { f32 }, ops) => {
+                let (v, t) = self.operand(f, slots, &ops[0]);
+                assert_eq!(t, if *f32 { Ty::F32 } else { Ty::F64 });
+                let x = to_f(v.s(), t);
+                let i = Intrinsic::trunc_i64(x)
+                    .unwrap_or_else(|| panic!("trunc_i64 of {x}: target-defined"));
+                V::S(i as u64)
             }
         }
     }

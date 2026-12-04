@@ -303,6 +303,7 @@ impl FnCx<'_, '_> {
         self.cx.note_dyn_object_source(h.ty);
         if !self.cx.scopes[self.module].is_std {
             self.cx.note_any_held(h.ty);
+            self.note_held_text(h.ty);
         }
         let mut h = h;
         self.force_move(&mut h);

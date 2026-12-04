@@ -48,6 +48,7 @@ use crate::hir::{DefId, TyId, TyKind};
 /// `bigint_eq.rs`). Without it, the `any` operators carry nothing for bigints
 /// (std/lang/hooks/any_ops.velt, #4233).
 pub const ANY_BIGINT: &str = "anyBigint";
+pub use collections::ANY_COLLECTIONS;
 
 /// The live set of one check.
 #[derive(Clone, Default)]
@@ -124,6 +125,10 @@ pub(crate) struct Live {
     /// The program has module state (a live stored global): on a native target lowering calls
     /// module_blocks.velt's hooks for it ([`super::module_hooks`], #2196 9c).
     pub(super) module_state: bool,
+    /// The program's own live code holds a promise (a type its code uses holds one: a local, a
+    /// class it makes, an object literal), or an earlier round found that too late
+    /// ([`Live::has_promises`]).
+    pub(super) promises: bool,
     /// A check by units walked this set
     /// ([`walk_units_program`]): the hooks are those its constructs demand.
     pub(super) units: bool,
@@ -170,6 +175,8 @@ enum Gate {
 /// What walking live code found.
 #[derive(Default)]
 struct Walk {
+    /// A function of the program's own holds a promise ([`Live::promises`]).
+    promises: bool,
     refs: Vec<DefId>,
     types: Vec<TyId>,
     /// Operands converted to text (`ToString`, `TemplateToString`).
@@ -259,6 +266,7 @@ pub(crate) fn assume(cx: &mut Ctx, assumed: &Assumed) {
     cx.lazy.record_conversion = assumed.record_conversion;
     cx.lazy.live.tasks = assumed.tasks;
     cx.lazy.live.module_state = assumed.module_state;
+    cx.lazy.live.promises = assumed.promises;
     cx.lazy.stubs.demand_at_check(&assumed.hooks);
 }
 
@@ -350,6 +358,7 @@ fn walk_set(cx: &mut Ctx) {
                 seed(cx);
             }
             bigint_root(cx);
+            collections::collections_root(cx);
             assumed_live(cx);
             open(cx);
             super::hook_stubs::check_loaded_declared(cx);
@@ -372,6 +381,7 @@ fn walk_set(cx: &mut Ctx) {
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);
             if program_code(cx, d) {
+                w.promises = w.promises || super::share_off::holds_promise(cx, &w.types[start.0..]);
                 constructs::note_program_code(cx, &w, start);
                 let thrown = w.thrown[thrown..].to_vec();
                 constructs::note_prints(cx, thrown.into_iter().map(|t| (t, false)));
@@ -447,6 +457,7 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     }
     cx.lazy.live.kinds |= w.kinds;
     cx.lazy.live.tasks |= w.tasks;
+    cx.lazy.live.promises |= w.promises;
     cx.lazy.live.module_state |= w.module_state;
     cx.lazy.live.ifaces.extend(w.ifaces);
     note_std_uses(cx, w.std_noted, w.std_guarded);
@@ -683,32 +694,6 @@ pub(super) fn loaded_for(cx: &Ctx, m: DefId, owner: Option<DefId>) -> bool {
     owner_module == Some(module) || loaded.get(module).copied().unwrap_or(true)
 }
 
-/// The methods and constructors of every class and struct, by owner.
-fn methods<'a>(cx: &'a mut Ctx) -> &'a FxHashMap<DefId, Vec<DefId>> {
-    if cx.lazy.live.methods.is_none() {
-        let mut by = FxHashMap::default();
-        add_methods(cx, &mut by, 0);
-        cx.lazy.live.methods = Some(by);
-    }
-    cx.lazy
-        .live
-        .methods
-        .as_ref()
-        .expect("ICE: methods by owner")
-}
-
-/// Add the methods and constructors of the definitions from `from` on to `by`, by owner, in
-/// definition order.
-fn add_methods(cx: &Ctx, by: &mut FxHashMap<DefId, Vec<DefId>>, from: usize) {
-    for i in from..cx.info.len() {
-        if let DefInfo::Fn(f) = &cx.info[i] {
-            if let Some(o) = f.owner {
-                by.entry(o).or_default().push(DefId(i as u32));
-            }
-        }
-    }
-}
-
 /// The field defaults and redefined initializers of live class or struct `d` (its constructor
 /// runs them). Whether std's or the program's, their text conversions count for the float hooks.
 fn defaults(cx: &mut Ctx, d: DefId) {
@@ -771,6 +756,8 @@ fn live_impls(cx: &mut Ctx) {
 
 #[path = "live_again.rs"]
 mod again;
+#[path = "live_collections.rs"]
+mod collections;
 #[path = "live_constructs.rs"]
 mod constructs;
 pub(crate) use again::reach_again;
