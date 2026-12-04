@@ -388,7 +388,7 @@ fn the_writer_is_called_out_to() {
         )
     };
     let mut p = program(vec![writer, caller(0)], &[tls.as_str()], vec![]);
-    assert!(shares_nothing(&p, &HashSet::new(), &HashSet::new()).is_err());
+    assert!(shares_nothing(&p, &HashSet::new(), &HashSet::new(), &HashMap::new()).is_err());
     let calls = declare_calls_out(&mut p).unwrap();
     assert_eq!(calls, std::slice::from_ref(&write));
     let declared = &p.funcs[0];
@@ -418,7 +418,10 @@ fn the_writer_is_called_out_to() {
     p.funcs[0].symbol = "_V3stdN1dropped".into();
     assert_eq!(calls_out_are_externs(&p, &calls), Ok(()));
     p.funcs[0].symbol = write.clone();
-    assert_eq!(shares_nothing(&p, &HashSet::new(), &HashSet::new()), Ok(()));
+    assert_eq!(
+        shares_nothing(&p, &HashSet::new(), &HashSet::new(), &HashMap::new()),
+        Ok(())
+    );
     assert_eq!(calls_nothing_else(&p, &calls), Ok(()));
     // A call of the declaration itself, not called out to: refused.
     p.funcs.push(caller(0));
