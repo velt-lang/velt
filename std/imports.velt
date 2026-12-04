@@ -129,10 +129,12 @@ export const imports: Imports = {
   /**
    * The C library calls of the weak core (std/lang/hooks/weak_mem.velt), apart from the
    * executor's so a program without tasks loads none of it: memory, and `sched_yield` or on
-   * Windows `SwitchToThread` while its lock is contended.
+   * Windows `SwitchToThread` while its lock is contended. A JS host has no C library: the runtime's
+   * blocks, and no other thread.
    */
   "#weak-os": {
     win32: "./lang/hooks/weak_os_win32.velt",
+    js: "./lang/hooks/weak_os_js.velt",
     default: "./lang/hooks/weak_os_posix.velt",
   },
   /**

@@ -46,6 +46,9 @@ pub const BROWSER_LANG: &[&str] = &[
     "yield_now_turn_passed",
     // Promise.race of an async call and a timer (#3919).
     "promise_race_async_call_timer",
+    // Weak collections: their core's memory on a JS host is the runtime's, which has no C library
+    // (`#weak-os`, weak_os_js.velt, #4478).
+    "any_view_weak",
 ];
 /// Goldens that need a file system (not available to browser modules).
 pub const NEEDS_FS: &[&str] = &["fs"];
