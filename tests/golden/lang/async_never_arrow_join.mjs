@@ -43,15 +43,12 @@ async function second() {
   console.log(xs.length, ys.length, await t("t"), all);
 }
 
-// An `async` arrow that always throws (`Promise<never>`) in `Promise.all`, `race` and
+// An `async` arrow that always throws (`Promise<never>`) in `Promise.all` and
 // `allSettled`, in an array of written function type, and as a `Promise<number>`; a `switch`
 // whose clauses all end, and one whose `default` calls a `never` function, end the body.
 const stopA = async (s) => {
   throw new Error(s);
 };
-async function len(s) {
-  return s.length;
-}
 function failN() {
   throw new Error("n");
 }
@@ -77,11 +74,6 @@ async function third() {
   try {
     const r = await Promise.all([stopA("all")]);
     console.log(r.length);
-  } catch (e) {
-    console.log("caught", e.message);
-  }
-  try {
-    console.log("race", await Promise.race([len("ab"), stopA("race")]));
   } catch (e) {
     console.log("caught", e.message);
   }

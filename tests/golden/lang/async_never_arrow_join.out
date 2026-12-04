@@ -6,7 +6,6 @@ caught v
 q
 2 2 t? [ 'a!', 'b!' ]
 caught all
-race 2
 1 rejected
 caught m
 caught arr

@@ -76,6 +76,9 @@ const UNSUPPORTED: &[&str] = &[
     "promise_shared_resolve_ticks",
     // wasm's race is still the runtime's (#3077).
     "promise_race_inline_children_order",
+    // A race's loser that rejects after the winner is handled by the race in the executor in
+    // Velt; wasm's executor is still the runtime's, which reports it as uncaught (#3905).
+    "async_never_arrow_race",
     // A combinator handles the later rejections of shared and converted inputs in the executor
     // in Velt (#4158); wasm's executor is still the runtime's, which reports them.
     "promise_all_shared_later_rejection",
