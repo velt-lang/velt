@@ -12,6 +12,8 @@
 //!   so nothing else holds or watches it. Any other object type (a `type` alias, an interface,
 //!   an inline object type, a class) may be boxed and shared, or be a `Proxy` with a `set`
 //!   trap, and its spread makes a new object that a held reference must not see;
+//! - no field or element on the path to `p` is read from a value of a proxiable type: a store
+//!   through a typed proxy runs its `set` trap with the whole new value (#4383);
 //! - the literal is a struct of `p`'s own type, with no statements around it (a property
 //!   evaluated into a temporary, an optional field set afterwards), each field but one read
 //!   from the same field of `p`;
@@ -30,7 +32,7 @@ use super::FnLower;
 impl FnLower<'_, '_> {
     /// For `place = { ...place, f: v }` (module docs): the target `place.f` and `v`.
     pub(super) fn spread_update<'v>(
-        &self,
+        &mut self,
         place: &hir::Expr,
         value: &'v hir::Expr,
     ) -> Option<(hir::Expr, &'v hir::Expr)> {
@@ -38,6 +40,7 @@ impl FnLower<'_, '_> {
             || value.ty != place.ty
             || !self.cx.value_struct(place.ty)
             || self.cx.c_struct(place.ty)
+            || self.through_proxiable(place)
         {
             return None;
         }
@@ -57,11 +60,10 @@ impl FnLower<'_, '_> {
             }
             // A nested struct updated the same way (`{ ...p, s: { ...p.s, f: v } }`) is the
             // update of `p.s`, which the store of `p.s` takes in turn.
-            let nested = || {
-                self.spread_update(&field_of(place, j as u32, f), f)
-                    .is_some()
-            };
-            if replaced.is_some() || !(runs_nothing(f) || nested()) {
+            if replaced.is_some()
+                || !(runs_nothing(f)
+                    || (self.spread_update(&field_of(place, j as u32, f), f)).is_some())
+            {
                 return None;
             }
             replaced = Some(j);
@@ -72,6 +74,23 @@ impl FnLower<'_, '_> {
         let (j, read) = (replaced?, read?);
         let v = &fields[j];
         Some((field_of(read, j as u32, v), v))
+    }
+
+    /// Is a field or element on the path to `place` read from a value of a proxiable type?
+    /// Its store goes through the proxy's `set` trap (`proxy_assign`), with the whole new
+    /// value, as Node's runs it (#4383).
+    fn through_proxiable(&mut self, place: &hir::Expr) -> bool {
+        match &place.kind {
+            K::Field { base, .. } | K::Index { base, .. } => {
+                let bty = self.sub(base.ty);
+                self.cx.proxiable(bty) || self.through_proxiable(base)
+            }
+            K::Call {
+                callee: Callee::Intrinsic(Intrinsic::Share),
+                args,
+            } if args.len() == 1 => self.through_proxiable(&args[0]),
+            _ => false,
+        }
     }
 }
 
