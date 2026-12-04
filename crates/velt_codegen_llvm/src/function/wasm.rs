@@ -42,7 +42,7 @@ impl Emitter<'_> {
             WasmCall::MemorySize => {
                 self.intrinsics
                     .need("declare i32 @llvm.wasm.memory.size.i32(i32)".into());
-                self.inst("call i32 @llvm.wasm.memory.size.i32(i32 0)".into())
+                self.inst("call i32 @llvm.wasm.memory.size.i32(i32 0)")
             }
         }))
     }

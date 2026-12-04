@@ -1,0 +1,41 @@
+// The string of one UTF-16 code unit (#2196 track K S5a): `String.fromCharCode` of units of every
+// width (ASCII, 2-byte, 3-byte, lone surrogates) joined into text, `fromCodePoint` of characters
+// past the BMP (two halves that join), and `JSON.parse` of strings full of `\u` escapes, which
+// decode each escape with `fromCharCode`. Prints a checksum, so runs can be compared.
+
+const UNITS = [0x41, 0xe9, 0x416, 0x4e2d, 0x20ac, 0xd83d, 0xde00, 0xff5e, 0x7a, 0x3b1];
+
+/** A JSON string literal of `n` groups of `\u` escapes: accents, CJK, a pair, a lone half. */
+function escaped(n: i64): string {
+  let s = '"';
+  for (let i = 0; i < n; i++) {
+    s += "\\u00e9\\u4e2d\\ud83d\\ude00x\\u0416\\udc00";
+  }
+  return s + '"';
+}
+
+function mix(sum: i64, x: i64): i64 {
+  return (sum * 31 + x) % 1000000007;
+}
+
+function main() {
+  let sum: i64 = 0;
+  for (let i = 0; i < 200000; i++) {
+    const u = UNITS[i % 10];
+    const s = String.fromCharCode(u + (i % 7));
+    sum = mix(sum, s.charCodeAt(0));
+    const t = String.fromCharCode(u, UNITS[(i + 3) % 10], 0x80 + (i % 1900));
+    sum = mix(sum, t.length as i64);
+    const p = String.fromCodePoint(0x1f600 + (i % 64));
+    sum = mix(sum, p.charCodeAt(1));
+  }
+  const text = escaped(50);
+  for (let i = 0; i < 2000; i++) {
+    const v = JSON.parse<string>(text);
+    sum = mix(sum, v.length as i64);
+    sum = mix(sum, v.charCodeAt(i % 300));
+  }
+  console.log(sum);
+}
+
+main();

@@ -1,0 +1,35 @@
+// A named function only reading what it is given, given a call's result (`s.m.get(k)!`, a
+// method's result), from an async function a `with` callback calls and from a function given a
+// value read out of a `shared`: allowed (lang/errors/direct_call_given_a_call_result.velt).
+class Item {
+  nums: number[] = [];
+}
+
+class St {
+  m: Map<string, Item> = new Map<string, Item>();
+  constructor() {
+    this.m.set("a", new Item());
+  }
+  first(): Item {
+    return this.m.get("a")!;
+  }
+}
+
+function peek(i: Item): number {
+  return i.nums.length;
+}
+
+async function look(s: St): Promise<number> {
+  return peek(s.m.get("a")!) + peek(s.first());
+}
+
+function lookSync(s: St): number {
+  return peek(s.m.get("a")!) + peek(s.first());
+}
+
+async function main() {
+  const mx = shared(new Mutex<St>(new St()));
+  console.log(await mx.with((s) => look(s)));
+  const st = shared(new St());
+  console.log(lookSync(st));
+}

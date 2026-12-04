@@ -112,10 +112,19 @@ typedef struct VeltCx {                              // what `cx` points to (2 p
   future before it was freed) and is dropped by the cancel path of that suspension. The word is
   0 while no other job of the task could run first (its microtask queue is empty and no
   synchronous run is under way: a started promise's first run, a promise run from inside another
-  poll), so `await`-only code pays one load and branch. A program that calls none of
+  poll, the evaluation of an inline `Promise.all`'s elements when one is a call of the program's
+  async function, which raises the word itself and lowers it on every way out: velt_vir
+  async_fn/all.rs), so `await`-only code pays one load and branch. A program that calls none of
   `velt_rt_fut_start`, `velt_rt_microtask`, `velt_rt_latch_open`, `velt_rt_fut_detach`,
-  `velt_rt_race`, `velt_rt_race_ok`, `velt_rt_all_or_reject` can never make the word non-0;
-  lowering drops its checks (velt_vir `async_fn/await_order.rs`).
+  `velt_rt_race`, `velt_rt_race_ok`, `velt_rt_all_or_reject` and has no inline `Promise.all` in
+  its own (not std's) code can never make the word non-0;
+  lowering drops its checks (velt_vir `async_fn/await_order.rs`). One whose only way is an inline
+  `Promise.all` keeps them, except in the entry's poll when only `velt_main` refers to it: a
+  join's raise ends inside the poll that made it (it raises the word from a child's first poll on
+  and lowers it before an element that awaits), and the root's poll never runs inside another
+  poll of its task. One with an `await` in an element after the first counts as an observer for
+  the entry too: that `await`, the entry's own, takes its step behind those of the children
+  started before it, which its resume polls first.
 - Every runtime function returning `VeltFut*` allocates exactly that object and does no work until
   the first poll, except that a timer's deadline is fixed at creation (like Rust's `sleep`).
 
@@ -339,23 +348,16 @@ catches it for all of them), combinators that poll it raise it, and its result i
 transferred or handed to `mark_handled`'s quiet drop. A catching poll also records the thread's
 runtime-level holds (the `Mutex` count and how the module lock is held, §9) and puts them back when
 it catches, releasing a module lock taken for a `with`; the program's own `Mutex` stays locked.
-WebAssembly does not unwind: there a panic always ends the program (velt_rt_wasm defines the
-functions below as no-ops).
+WebAssembly does not unwind: there a panic always ends the program, and its catch
+(std/task/catch_rt.velt) says no promise took the arming. No runtime function is involved: the
+runtime's `velt_rt_catch_*` are removed (#2196).
 
-| Function | Signature | Semantics |
-|---|---|---|
-| `velt_rt_catch_arm` | `() -> void` | WebAssembly only (velt_rt_wasm) [velt_rt's removed, #2196: native programs catch panics on the executor in Velt, std/task/catch_sched.velt]. The next promise started on this thread (`velt_rt_fut_start*`) catches panics |
-| `velt_rt_catch_take` | `() -> u64` | WebAssembly only, as `velt_rt_catch_arm`. The promise that took the arming, as a counted handle, or 0; disarms |
-| `velt_rt_catch_settled` | `(u64 h) -> VeltFut*` | WebAssembly only, as `velt_rt_catch_arm`. Future of `bool`: waits until `h` finished, without claiming its result; true when it panicked |
-| `velt_rt_catch_message` | `(u64 h, VeltStr* out) -> void` | WebAssembly only, as `velt_rt_catch_arm`. The panic message of `h` (empty if it did not panic) |
-| `velt_rt_catch_free` | `(u64 h) -> void` | WebAssembly only, as `velt_rt_catch_arm`. Releases `h` (0 is ignored) |
-
-std's `catchPanic(body)` (std/task/panic.velt, through `#task-catch`: std/task/catch_rt.velt
-over these functions, std/task/catch_sched.velt on the executor in Velt) arms, calls `body` and
-stores its promise (which starts it and takes the arming before its first poll; the first
-promise started after arming takes it), takes the handle, awaits `settled`, and throws
-`PanicError(message)` or awaits the promise. Arming and taking happen in one poll with no
-`await` between them.
+std's `catchPanic(body)` (std/task/panic.velt, through `#task-catch`: std/task/catch_sched.velt on
+the executor in Velt, std/task/catch_rt.velt on WebAssembly) arms, calls `body` and stores its
+promise (which starts it and takes the arming before its first poll; the first promise started
+after arming takes it), takes the handle, awaits `settled`, and throws `PanicError(message)` or
+awaits the promise. Arming and taking happen in one poll with no `await` between them. On
+WebAssembly `take` gives no handle, and `catchPanic` awaits the promise.
 
 ## 2. Tasks
 
@@ -1032,13 +1034,13 @@ passed as the value given in Notes.
 The searches, `split`, `trim` / `trimStart` / `trimEnd`, `replace` / `replaceAll`, `repeat`,
 `padStart` / `padEnd`, the code points of `for (const c of s)` and the case mapping (which keeps
 lone surrogates, #2196) are Velt code (std/lang/string/, std/lang/hooks/string.velt; #2198), with
-these rules; the runtime keeps the functions below.
+these rules, and so is the cut of a byte range they return pieces with (`byteSlice`,
+std/lang/string/byte_slice.velt, #2196; rt_abi.md "Which pieces share"); the runtime keeps the
+functions below.
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| `velt_rt_str_byte_slice` | `(const VeltStr* s, u64 start, u64 end, u64 units, VeltStr* out)` | **[non-additive, #2816]** bytes `start..end` of the WTF-8 (velt/encoding `utf8Substring`, `trim`, `split`, and `slice` / `substring` / `charAt` / `at`, whose positions std translates); `units` is the piece's UTF-16 length, or `u64::MAX` when the caller doesn't know it (the runtime counts); the caller checks `start <= end <= len` and code point boundaries (`slice` itself is std's, the runtime's JS slice is gone) |
 | `velt_rt_str_join` | `(const VeltStrArray* parts, const VeltStr* sep, VeltStr* out)` | `parts.join(sep)`: sums the pieces' lengths and unit counts, then writes the result once (inline, or a heap buffer of exactly its size) |
-| `velt_rt_str_from_char_code` | `(i64 code, VeltStr* out)` | JS `ToUint16(code)`; a surrogate gives a lone surrogate, as JS. std makes the string of an ASCII unit itself (inline, no call) and calls this for the others |
 
 ### 12.3 JSON pull reader (`JSON.parse<T>`)
 
@@ -1202,7 +1204,7 @@ localtime_win32.velt over `TZ` when it names UTC or a fixed offset, else Win32's
 ([the regular expression engine](../design/regex-engine.md), `std/text/regex/`): a pattern is
 parsed, compiled and matched in Velt, on the subject's own bytes. The twelve `velt_rt_regex_*`
 functions and the `VeltRegex` handle no longer exist in either runtime. std's `replace` builds its
-result with the string builder (§12.1) and `velt_rt_str_byte_slice`.
+result with the string builder (§12.1) and std's `byteSlice`.
 
 ### 14.3 Child processes (`velt/process/child`)
 

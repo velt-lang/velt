@@ -2,10 +2,10 @@
 // own fields (instances of two classes differ; ES private fields `#x` are not compared),
 // numbers with `Object.is`, a `Date` by its time with `===` (an invalid `Date` equals none), a
 // typed array by its elements, a bigint by its value, and a value held as `any` or as an
-// interface by what it holds: the same rules, also for a `Date`, an object's keys and a string
-// keyed `Map`'s entries in any order. (A typed array, a `Set` and a `Map` with keys other than
-// strings, held as `any`, list no entries, so two of them are equal only when they are one, for
-// now.)
+// interface by what it holds: the same rules, also for a `Date`, a typed array's elements
+// (deep_equal_typed_any.velt), an object's keys and a string keyed `Map`'s entries in any order.
+// (A `Set` and a `Map` with keys other than strings, held as `any`, list no entries, so two of
+// them are equal only when they are one, for now.)
 class P {
   x: number;
   y: string;

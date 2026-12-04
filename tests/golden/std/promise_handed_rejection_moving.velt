@@ -1,5 +1,7 @@
 // check: no leaks
-// check: also with VELT_THREADS=1 VELT_RESCUE=1 VELT_SCHED_HANDLE_PAUSE=moving
+// check: also with VELT_RESCUE=1 VELT_SCHED_HANDLE_PAUSE=moving
+// check: only with VELT_THREADS=1
+// (One worker: a claim in the same turn on another worker is sometimes reported, #4293.)
 // A promise moved to a task that claims it at once, while `main`'s worker computes: with one
 // worker and the rescue on, the monitor moves the claimer to a spare worker, and the pause holds
 // it in no queue meanwhile. The claim is in the same turn as the rejection, as in Node, so

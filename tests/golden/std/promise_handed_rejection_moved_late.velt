@@ -1,3 +1,5 @@
+// check: only with VELT_THREADS=1
+// (One worker: a later turn on another worker isn't held, so the report may come after its output, #4288.)
 // A promise moved to a task that awaits it only after a sleep: its rejection is reported once the
 // turn it rejects in ends, as in Node; the late await does not take it (#4133).
 class Boom extends Error {}

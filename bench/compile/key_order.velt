@@ -1,0 +1,32 @@
+// Key order (#1593): `Object.keys`, `for...in` and `console.log` of a type whose literals write its
+// keys out of declaration order (`Moved`), beside one whose literals keep it (`Kept`, the code
+// main builds). Run rows of bench/compile/hooks_ab.sh.
+interface Moved {
+  id: number;
+  name: string;
+  tags: string[];
+}
+
+interface Kept {
+  a: number;
+  b: string;
+}
+
+function main() {
+  let n = 0;
+  for (let i = 0; i < 200000; i++) {
+    const m: Moved = { name: "x", tags: [], id: i };
+    const k: Kept = { a: i, b: "y" };
+    n += Object.keys(m).length + Object.keys(k).length;
+    for (const key in m) {
+      n += key.length;
+    }
+    for (const key in k) {
+      n += key.length;
+    }
+    if (i % 100 === 0) {
+      console.log(m, k);
+    }
+  }
+  console.log(n);
+}

@@ -1,0 +1,16 @@
+// A member read of an `any` field that a constructor let escape unset (#4285): it reads
+// `undefined`, so the read stops with the `TypeError` Node throws there, where it exited 139. Velt
+// stops with exit code 101 where Node's uncaught error exits with 1.
+function probe(a: H): void {
+  console.log(a.v.x);
+}
+class H {
+  v: any;
+  constructor() {
+    probe(this);
+    this.v = { x: 1 };
+  }
+}
+console.log("start");
+new H();
+console.log("not reached");

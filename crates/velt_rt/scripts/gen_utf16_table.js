@@ -46,9 +46,6 @@ table("CHAR_CODE_AT", `(usize, [i64; ${ccIndexes.length}])`, strs.map((s) => [id
   return Number.isNaN(c) ? "-1" : String(c);
 }).join(", ") + "]"]));
 
-table("FROM_CHAR_CODE", "(i64, u16)", [0x41, 0xe9, 0xd83d, 0xde00, 0x1f600, -1, 65536 + 65, 0xffff, 0]
-  .map((c) => [String(c), "0x" + String.fromCharCode(c).charCodeAt(0).toString(16)]));
-
 const froms = [0, 1, 3, 100], lastFroms = [-1, 1, 3, MAX];
 tables.push(`pub const INDEX_OF_FROMS: [i64; ${froms.length}] = [${froms.join(", ")}];`);
 tables.push(`pub const LAST_INDEX_OF_FROMS: [i64; ${lastFroms.length}] = [${lastFroms.join(", ")}];`);

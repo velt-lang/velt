@@ -5,17 +5,23 @@
 // of them is a later turn's even when it is still queued at the flip: an ack, a run's first look
 // and the take primitives leave it unmarked (`freshQueued`), and its run counts as a later turn's
 // (`FRESH_RUN`). The ways a task is queued, and their class:
-// - fresh (`S_FRESH`): a yield's requeue (`yields`, `queuedAgain`); a wake of an idle task while
-//   its thread dispatches input (a reactor turn, timers, a blocking pool's result found by a
-//   poll: sched_task.velt `wakeAsInput`) or from off the workers (a blocking pool's thread, an
-//   OS wait's, a C library's: `wokenState`); a task spawned off the workers
-//   (sched_foreign.velt, `freshTask`);
+// - fresh (`S_FRESH`): a yield's requeue (`yields`, `queuedAfter`); a wake while its thread
+//   dispatches input (a reactor turn, timers, a blocking pool's result found by a poll:
+//   sched_task.velt `wakeAsInput`) or from off the workers (a blocking pool's thread, an OS
+//   wait's, a C library's), of an idle task (`wokenState`) or of a running one, whose poll's end
+//   queues it (`NOTIFIED` with `S_FRESH`: `notifiedCause`, `queuedAfter`; #4429); a task spawned
+//   off the workers (sched_foreign.velt, `freshTask`);
 // - old when a decision waits and the run that queues it is old, else new: a spawn
 //   (sched_turn_work.velt `spawned`), a wake by a task's run (a settlement, a join's wake of its
-//   joiner: `woken`), and a task's wake that finds the task fresh-queued or its root yielded,
-//   which takes the bit off (`merged`), as that wake's work comes with the run;
-// - old, conservatively (late at worst): a wake of a running task, which records no cause
-//   (`NOTIFIED`), whoever wakes it; a task in no queue the monitor moves (`E_MOVING`).
+//   joiner: `woken`), and a task's wake that finds the task fresh-queued, running and woken by
+//   input only, or its root yielded, which takes the bit off (`merged`), as that wake's work comes
+//   with the run;
+// - a promise of a task woken during the task's poll on its thread (a Node timer's turn granted at
+//   the poll's end, `T_WOKEN`, which the next poll runs): fresh when every such wake was input and
+//   nothing else woke the task (`nodeWokenHere`, `N_INPUT` and `N_TURN`; `wokenAgain`; #4271 R3);
+// - old, conservatively (late at worst): any other wake of a running task (`NOTIFIED`), a
+//   `T_WOKEN` requeue that a wake from another thread changed meanwhile (`wokenAgain`); a task in
+//   no queue the monitor moves (`E_MOVING`).
 // A queue path not in this list is old: a report may come late, never early.
 // A promise that reaches another task through module state, not a spawn's argument, is not
 // handed over at all, so none of this sees it (#4254).
@@ -54,16 +60,78 @@ export function yields(k: usize): void {
 }
 
 /**
- * The state task `k` is queued in again after a poll that ended `was` (`NOTIFIED`: woken during it;
- * `YIELDED`: its root yielded, a later turn, `S_FRESH`). Only the poll's thread changes either.
+ * Task `k`'s poll ended in state `was`, not `RUNNING`: it is queued again (`SCHEDULED`). `NOTIFIED`,
+ * woken during the poll: by its waker's turn, as the wake's run is (old when that turn is); with
+ * `S_FRESH`, by input only (`notifiedCause`), and `YIELDED`, its root yielded: a later turn's
+ * (`S_FRESH`). A wake that is not fresh may take `S_FRESH` off `NOTIFIED` meanwhile (`merged`), so
+ * the state is replaced by a compare-and-swap from the one read; the poll's thread changes the
+ * others.
  */
 @inline("always")
-export function queuedAgain(was: u32): u32 {
-  if (stdUsed("handedRejections")) {
-    // One instruction for the two cases (sched_task.velt: `NOTIFIED` 3, `YIELDED` 5).
-    return was * 8 - 23;
+export function queuedAfter(k: usize, was: u32): void {
+  if (!stdUsed("handedRejections")) {
+    m.store32(k + t.T_STATE, t.SCHEDULED);
+    return;
   }
-  return t.SCHEDULED;
+  let s = was;
+  while (true) {
+    const to = s === t.NOTIFIED ? t.SCHEDULED : t.SCHEDULED | tw.S_FRESH;
+    const now = m.cas32(k + t.T_STATE, s, to);
+    if (now === s) {
+      return;
+    }
+    s = now;
+  }
+}
+
+/**
+ * `T_SKIPPED`'s bits: a promise of the task was woken during its poll, on its thread, by input
+ * (`N_INPUT`) or by a turn (`N_TURN`) (`nodeWokenHere`); read and cleared at the poll's end
+ * (`wokenAgain`).
+ */
+export const N_INPUT: u32 = 64;
+export const N_TURN: u32 = 128;
+
+/** A promise of task `k` was woken during `k`'s poll on this thread (sched_node_wake.velt). */
+@noInline
+export function nodeWokenHere(k: usize): void {
+  m.or32(k + t.T_SKIPPED, freshWake() ? N_INPUT : N_TURN);
+}
+
+/**
+ * Task `k`'s poll woke promises of it (`T_WOKEN`, sched_run.velt `runEnd`): it is queued again,
+ * `S_FRESH` when only input woke them on its thread (`nodeWokenHere`) and nothing woke the task
+ * itself but input (`NOTIFIED` with `S_FRESH`, `notifiedCause`). The fresh state replaces the one
+ * read with a compare-and-swap: a wake from another thread that changed it meanwhile (`NOTIFIED`
+ * with no cause) makes the run old, so its turn's work is waited for (#4294 review).
+ */
+@inline("always")
+export function wokenAgain(k: usize): void {
+  if (stdUsed("handedRejections")) {
+    const sk = m.and32(k + t.T_SKIPPED, ~(N_INPUT | N_TURN)) & (N_INPUT | N_TURN);
+    if (sk === N_INPUT) {
+      let s = m.load32(k + t.T_STATE);
+      while (s === t.RUNNING || s === (t.NOTIFIED | tw.S_FRESH)) {
+        const was = m.cas32(k + t.T_STATE, s, t.SCHEDULED | tw.S_FRESH);
+        if (was === s) {
+          return;
+        }
+        s = was;
+      }
+    }
+  }
+  m.store32(k + t.T_STATE, t.SCHEDULED);
+}
+
+/**
+ * Task `k`'s poll starts (sched_run.velt `run`): what woke its promises in an earlier poll
+ * (`N_INPUT`, `N_TURN`) is no cause for this one's end.
+ */
+@inline("always")
+export function pollStarts(k: usize): void {
+  if ((m.ld32(k + t.T_SKIPPED) & (N_INPUT | N_TURN)) !== 0) {
+    m.and32(k + t.T_SKIPPED, ~(N_INPUT | N_TURN));
+  }
 }
 
 /**
@@ -75,7 +143,9 @@ export function queuedAgain(was: u32): u32 {
  */
 @noInline
 export function merged(k: usize, s: u32): u32 {
-  if ((s & tw.S_FRESH) !== 0 && (s & 7) === t.SCHEDULED) {
+  // Queued by no turn, or running and woken by input only (`NOTIFIED`, `notifiedCause`): with
+  // this wake, by a turn too.
+  if ((s & tw.S_FRESH) !== 0 && ((s & 7) === t.SCHEDULED || (s & 7) === t.NOTIFIED)) {
     const to = s & ~tw.S_FRESH;
     const was = m.cas32(k + t.T_STATE, s, to);
     return was === s ? to : was;
@@ -100,6 +170,19 @@ export function freshQueued(k: usize, s: u32): bool {
 export function freshWake(): bool {
   const w = t.here();
   return w === 0 || m.ld32(w + t.E_DISPATCH) === t.D_INPUT;
+}
+
+/**
+ * What a wake from this thread adds to `NOTIFIED` when it finds the task running (sched_wake.velt
+ * `wake`): `S_FRESH` for a fresh wake (`freshWake`), which its poll's end keeps (`queuedAfter`)
+ * unless a wake that is not fresh takes it off first (`merged`).
+ */
+@inline("always")
+export function notifiedCause(): u32 {
+  if (stdUsed("handedRejections") && freshWake()) {
+    return tw.S_FRESH;
+  }
+  return 0;
 }
 
 /** The state a wake from this thread queues an idle task in (module docs: `S_FRESH`). */

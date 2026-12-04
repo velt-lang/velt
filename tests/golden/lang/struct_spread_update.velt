@@ -1,0 +1,135 @@
+// A struct stored back over itself with one field replaced (`p = { ...p, f: v }`) is the store
+// of that field (#4337): the other fields keep their values, the replaced one's old value is
+// dropped, and what the program sees is what the spread and the store of a new struct give.
+// Where the new value runs code, the literal is evaluated as written: the spread reads `p`
+// before that code runs. Where the index runs code, each side evaluates it.
+
+struct Entry {
+  key: string;
+  value: i64;
+}
+
+struct Inner {
+  label: string;
+  n: i64;
+}
+
+struct Outer {
+  name: string;
+  inner: Inner;
+}
+
+class Holder {
+  items: Entry[] = [];
+
+  bump(i: usize): void {
+    const next = this.items[i].value + 10;
+    this.items[i] = { ...this.items[i], value: next };
+  }
+}
+
+function show(es: Entry[]): void {
+  for (const e of es) {
+    console.log(`${e.key}=${e.value}`);
+  }
+}
+
+// Writes element 0 while the literal is being built, and returns a value for it.
+function touch(es: Entry[]): i64 {
+  es[0] = { key: "changed", value: -1 };
+  return 9;
+}
+
+function main(): void {
+  // An element: the string key stays, the value is replaced.
+  const es: Entry[] = [
+    { key: "a key long enough to live on the heap", value: 1 },
+    { key: "b", value: 2 },
+  ];
+  for (let n = 0; n < 3; n++) {
+    for (let i: usize = 0; i < es.length; i++) {
+      const v = es[i].value * 2;
+      es[i] = { ...es[i], value: v };
+    }
+  }
+  show(es);
+
+  // The owned field replaced: its old string is dropped, the value stays.
+  const renamed = "renamed";
+  es[1] = { ...es[1], key: renamed };
+  show(es);
+
+  // A field path through `this`.
+  const h = new Holder();
+  h.items.push({ key: "h", value: 1 });
+  h.bump(0);
+  h.bump(0);
+  show(h.items);
+
+  // A nested struct updated in place.
+  const os: Outer[] = [{ name: "outer", inner: { label: "inner", n: 1 } }];
+  const m: i64 = 5;
+  os[0] = { ...os[0], inner: { ...os[0].inner, n: m } };
+  console.log(os[0].name, os[0].inner.label, os[0].inner.n);
+
+  // The new value runs code that writes the element: the spread read the old key first.
+  const ts: Entry[] = [{ key: "old", value: 0 }];
+  ts[0] = { ...ts[0], value: touch(ts) };
+  show(ts);
+
+  // The new value changes the index: the element is the one the index named first.
+  const js: Entry[] = [
+    { key: "j0", value: 0 },
+    { key: "j1", value: 0 },
+  ];
+  let j: usize = 0;
+  js[j] = { ...js[j], value: (j++) as i64 + 100 };
+  show(js);
+  console.log(j);
+
+  // Another element spread: element 0 takes element 1's key.
+  const w: i64 = 7;
+  const k: usize = 1;
+  js[0] = { ...js[k], value: w };
+  show(js);
+
+  // An index that runs code is evaluated on each side: element 0 takes element 1's key.
+  const ns: Entry[] = [
+    { key: "n0", value: 0 },
+    { key: "n1", value: 0 },
+  ];
+  ns[nextIndex()] = { ...ns[nextIndex()], value: w };
+  show(ns);
+
+  // Two fields replaced, one kept: both writes land.
+  const ts3: Triple[] = [{ key: "e", value: 1, extra: "x" }];
+  const kk = "kk";
+  const nine: i64 = 9;
+  ts3[0] = { ...ts3[0], key: kk, value: nine };
+  console.log(ts3[0].key, ts3[0].value, ts3[0].extra);
+
+  // A later spread overrides the given field: the value stays.
+  ts3[0] = { value: w, ...ts3[0] };
+  console.log(ts3[0].key, ts3[0].value, ts3[0].extra);
+
+  // The same element spread twice, then one field.
+  ts3[0] = { ...ts3[0], ...ts3[0], value: w };
+  console.log(ts3[0].key, ts3[0].value, ts3[0].extra);
+
+  // A field given as the element's own: two given, the other kept.
+  const two: i64 = 2;
+  ts3[0] = { ...ts3[0], key: ts3[0].key, value: two };
+  console.log(ts3[0].key, ts3[0].value, ts3[0].extra);
+}
+
+struct Triple {
+  key: string;
+  value: i64;
+  extra: string;
+}
+
+let counter: usize = 0;
+
+function nextIndex(): usize {
+  return counter++;
+}

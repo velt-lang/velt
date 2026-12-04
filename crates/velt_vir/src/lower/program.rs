@@ -59,6 +59,7 @@ impl<'h> Cx<'h> {
             std_calls: FxHashMap::default(),
             reg_slot_agg: None,
             no_await_steps: false,
+            entry_no_steps: false,
             facts_only: false,
             cycle_facts: false,
             deferred: FxHashMap::default(),
@@ -93,6 +94,7 @@ impl<'h> Cx<'h> {
             value_ids: FxHashMap::default(),
             reassigned_slots: None,
             assigned_fields: None,
+            key_orders: None,
             fn_writes: None,
             prelude_error: None,
             prelude_type_error: None,
@@ -611,6 +613,30 @@ impl<'h> Cx<'h> {
             ));
         }
         *slot = Some(import);
+        id
+    }
+
+    /// The immortal box of `undefined` as an `any` (an `Option<bool>` that holds nothing: its
+    /// first two bytes, zero): `any_nothing_into` points every `undefined` at it, and the box's
+    /// drop glue frees every box but this one (`dyn_drop_body`). It is a static of its own, never
+    /// shared with other zero bytes, and its relocation (a pointer to itself, past the payload)
+    /// gives it identity: std code served from the std cache refers to the program's box, not a
+    /// copy of its own (veltc `std_cache::statics::has_identity`). Memoized under a key no
+    /// content has (alignment 0).
+    pub(super) fn undefined_box(&mut self) -> StaticId {
+        let key = (b"undefined box".to_vec(), 0);
+        if let Some(&id) = self.static_map.get(&key) {
+            return id;
+        }
+        let id = StaticId(self.statics.len() as u32);
+        self.statics.push(StaticData {
+            bytes: vec![0; 16],
+            align: 8,
+            relocs: vec![(8, vir::Const::Static(id))],
+            mutable: None,
+            ..Default::default()
+        });
+        self.static_map.insert(key, id);
         id
     }
 
