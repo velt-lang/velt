@@ -293,6 +293,40 @@ fn offered_code_is_used_only_while_it_fits() {
     assert_eq!(run(&dir, &cache), "User: name,age\nTeam: size\n");
 }
 
+/// The order a type's literals write its keys in is part of the fingerprint of the types a
+/// generated `JSON.stringify` writer was made for (#1593): when only a literal's order changes,
+/// the next build with the same cache writes the keys in the new order, as `Object.keys` lists
+/// them, also through a type that holds it.
+#[test]
+fn offered_code_follows_a_changed_key_order() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let dir = tmp.path().join("prog");
+    let cache = tmp.path().join("cache");
+    std::fs::create_dir_all(&dir).expect("dir");
+    let main = dir.join("main.velt");
+    let write = |literal: &str| {
+        let src = format!(
+            "interface P {{ a: number; b: number; }}\n\
+             interface Q {{ inner: P; }}\n\
+             function mk(): P {{ return {literal}; }}\n\
+             function main() {{\n\
+             \x20 const p = mk();\n\
+             \x20 const q: Q = {{ inner: p }};\n\
+             \x20 console.log(JSON.stringify(p), Object.keys(p).join(\",\"), JSON.stringify(q));\n\
+             }}\n"
+        );
+        std::fs::write(&main, src).expect("main");
+    };
+    let moved = "{\"b\":1,\"a\":2} b,a {\"inner\":{\"b\":1,\"a\":2}}\n";
+    let kept = "{\"a\":2,\"b\":1} a,b {\"inner\":{\"a\":2,\"b\":1}}\n";
+    write("{ b: 1, a: 2 }");
+    assert_eq!(run(&dir, &cache), moved);
+    write("{ a: 2, b: 1 }");
+    assert_eq!(run(&dir, &cache), kept);
+    write("{ b: 1, a: 2 }");
+    assert_eq!(run(&dir, &cache), moved);
+}
+
 /// `velt check -v main.velt` in `dir`: how many times the program was checked.
 fn checks(dir: &Path, cache: &Path) -> usize {
     checks_with(dir, cache, false)

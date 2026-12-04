@@ -2,8 +2,9 @@
 //! `console.log`; #1593). JavaScript lists an object's string keys in the order they were added;
 //! a literal adds them in the order it writes them. Sema notes that order for every literal of
 //! such a type (`hir::Program::key_orders`); here the orders of all the program's literals, std's
-//! among them, are merged into one per type, the order every literal agrees with (a key no
-//! literal writes keeps its declaration position among the others).
+//! among them, are merged into one per type, the order every literal agrees with. A key no
+//! literal writes (an optional one) comes last, as JavaScript adds it later, by an assignment or
+//! a parse; when the written keys keep their declaration order, so does the type.
 //!
 //! A type keeps its declaration order (no entry, the code main builds) when:
 //! - its literals disagree (one writes `a, b`, another `b, a`): the order depends on the object;
@@ -105,8 +106,9 @@ fn spread_order(n: usize, spread: &[u32], orders: &FxHashMap<DefId, Vec<u32>>) -
 }
 
 /// The order of `n` fields that every one of `written` (field indices in a literal's order)
-/// keeps, the declaration order breaking ties; `None` when that is the declaration order, when
-/// they disagree, or when one is a spread's (`u32::MAX`).
+/// keeps, the declaration order breaking ties, and the fields none of them writes last; `None`
+/// when that keeps the declaration order of the written fields, when they disagree, or when one
+/// is a spread's (`u32::MAX`).
 fn merged(n: usize, written: &[&[u32]]) -> Option<Vec<u32>> {
     // `before[j]`: how many fields must come before field `j`; `after[i]`: those after `i`.
     let mut before = vec![0u32; n];
@@ -141,7 +143,18 @@ fn merged(n: usize, written: &[&[u32]]) -> Option<Vec<u32>> {
     }
     let declared = out.iter().enumerate().all(|(k, &i)| k as u32 == i);
     // Fewer than `n`: a cycle, literals that disagree.
-    (out.len() == n && !declared).then_some(out)
+    if out.len() != n || declared {
+        return None;
+    }
+    // A field no literal writes is added later (an assignment, a parse): last, as JavaScript
+    // adds it.
+    let mut seen = vec![false; n];
+    for &i in written.iter().flat_map(|o| o.iter()) {
+        seen[i as usize] = true;
+    }
+    let (mut order, later): (Vec<u32>, Vec<u32>) = out.into_iter().partition(|&i| seen[i as usize]);
+    order.extend(later);
+    Some(order)
 }
 
 #[cfg(test)]
@@ -152,8 +165,11 @@ mod tests {
     fn literals_that_agree_give_their_order() {
         assert_eq!(merged(2, &[&[1, 0]]), Some(vec![1, 0]));
         assert_eq!(merged(3, &[&[2, 0], &[0, 1]]), Some(vec![2, 0, 1]));
-        // A field no literal writes keeps its declaration position among the others.
-        assert_eq!(merged(3, &[&[2, 1]]), Some(vec![0, 2, 1]));
+        // A field no literal writes comes last, once the written ones are out of declaration
+        // order; while they keep it, so does the type.
+        assert_eq!(merged(3, &[&[2, 1]]), Some(vec![2, 1, 0]));
+        assert_eq!(merged(3, &[&[2, 0]]), Some(vec![2, 0, 1]));
+        assert_eq!(merged(3, &[&[0, 2]]), None);
         // A literal that writes one key only agrees with any order.
         assert_eq!(merged(2, &[&[1, 0], &[0]]), Some(vec![1, 0]));
     }
