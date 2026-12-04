@@ -2,7 +2,7 @@
 // strings they make (#2196 track K, S4 step 2), in rt_abi.md "Strings"' forms: a string's lone
 // surrogates as its form records them, whether a piece joins the end of a string into one code
 // point, and a new string of up to three pieces of text, inline when short, else in a buffer of
-// its own (buffer_alloc.velt).
+// its own (buffer_alloc.velt); and an inline string with room appended to in its own bytes.
 
 import {
   addressCopy,
@@ -13,13 +13,16 @@ import {
   strDataAddress,
   strFromWords,
   strLen,
+  strStoreWords,
   strWord0,
   strWord1,
   strWord2,
 } from "velt/lang/intrinsics";
+import type { Mut } from "velt/lang/intrinsics/modes";
 import {
   addLone,
   allocBuffer,
+  copyBytes,
   LONE_UNKNOWN,
   loneField,
   setLoneField,
@@ -262,4 +265,39 @@ function inlineText(
   // SAFETY: an inline value (no buffer): `len` bytes of canonical WTF-8, the rest 0, with its
   // unit count in byte 22 when not ASCII (that byte is past the text, so 0) and its tag in byte 23.
   return unsafe { strFromWords(w0, w1, (w2 & 0x00ffffffffffffff) | tag) };
+}
+
+/**
+ * Copies the `n` bytes at `at` after the `len` bytes of text of the inline string `s`, which has
+ * room, and gives it its new tag: `units` code units (an ASCII string's are its bytes) and
+ * `flags` (`INLINE_WIDE`, `INLINE_LONE`; 0 for ASCII).
+ */
+export function appendInline(
+  s: Mut<string>,
+  len: usize,
+  at: usize,
+  n: usize,
+  units: usize,
+  flags: u64,
+): void {
+  const here = strDataAddress(s);
+  // SAFETY: `s` is inline, so `here` is its own 24 bytes, with room for `n` more after its `len`;
+  // a piece that is `s` itself is its first `len` bytes, apart from where it is written.
+  unsafe {
+    copyBytes(here + len, at, n);
+  }
+  // SAFETY: word 0 of `s`'s own 24 bytes, the text now in place.
+  const w0 = unsafe { addressLoad<u64>(here) };
+  // SAFETY: word 1 of them.
+  const w1 = unsafe { addressLoad<u64>(here + 8) };
+  // SAFETY: word 2 of them.
+  const w2 = unsafe { addressLoad<u64>(here + 16) };
+  const len2 = (len + n) as u64;
+  // Byte 22 is text in a 23-byte ASCII string, else 0 or the unit count rewritten here.
+  const keep = flags == 0 ? 0x00ffffffffffffff : 0x0000ffffffffffff;
+  const units2 = flags == 0 ? 0 : (units as u64) << 48;
+  // SAFETY: an inline value (no buffer to hand over): the text and its new tag.
+  unsafe {
+    strStoreWords(s, w0, w1, (w2 & keep) | units2 | (len2 << 56) | INLINE | flags);
+  }
 }
