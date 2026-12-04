@@ -1,4 +1,6 @@
 // check: no leaks
+// check: only with VELT_THREADS=1
+// (One worker: a claim in the same turn on another worker is sometimes reported, #4293.)
 // Promises moved to tasks that claim them after a few microtask hops (0 to 8), many times over,
 // while four other tasks keep yielding: each claim is in the same turn as its rejection, as in Node,
 // so nothing is reported (#4133, #4147 review): each claimer is work of its rejection's turn

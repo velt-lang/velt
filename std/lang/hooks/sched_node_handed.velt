@@ -44,6 +44,31 @@ export const HR_LISTED: u32 = 33554432;
  */
 const BUSY = new Atomic<u64>(0);
 
+/**
+ * 1 from a listing until a decision tried (`tryDecide`) finds no unclaimed entry left: only then
+ * do pops take the turn's work first (sched_turn_order.velt). A rejection every holder claimed in
+ * time has nothing to order.
+ */
+const UNCLAIMED = new Atomic<u64>(0);
+
+/** Is an unclaimed rejection listed (as the last listing or decision tried saw it)? */
+@inline("always")
+export function unclaimed(): bool {
+  return UNCLAIMED.load("relaxed") !== 0;
+}
+
+/** Is any listed node from `n` on unclaimed? Under the list's lock. */
+function anyUnclaimed(n: usize): bool {
+  let at = n;
+  while (at !== 0) {
+    if (!claimed(at)) {
+      return true;
+    }
+    at = m.ld(at + nd.N_UNHANDLED_NEXT);
+  }
+  return false;
+}
+
 /** How long the program's end waits for `BUSY` at most, in milliseconds (a stuck thread). */
 const END_WAIT_MS: f64 = 5000.0;
 
@@ -126,6 +151,8 @@ export function list(n: usize): void {
   m.st(n + nd.N_UNHANDLED_NEXT, m.ld(g + t.E_HR_HEAD));
   m.st(b + x.X_HR_SEQ, seq);
   m.storeRelease(g + t.E_HR_HEAD, n);
+  // Unclaimed when listed: the order matters until a claim (`tryDecide` looks again).
+  UNCLAIMED.store(1);
   tw.listed();
   // The turns under way are the old ones from now on: a turn that comes after this listing (a
   // yield's, a timer's) is a new one and does not hold the decision (#4147 review). A flip that
@@ -169,13 +196,43 @@ function boundarySlow(g: usize): void {
  */
 @noInline
 export function beforeRun(): void {
-  tryDecide(t.main(), t.here());
+  const g = t.main();
+  const self = t.here();
+  tryDecide(g, self);
+  if (m.load(g + t.E_TURN_FLIP) !== 0 && ta.startsLaterTurn(self)) {
+    afterMoves(g, self);
+  }
+}
+
+/**
+ * The decision before a later turn's run on this worker (`self`) still waits: a move of the
+ * monitor's may hold it (`E_MOVING`, or one that landed after the flip, which flips again), and
+ * the run's claim would count then, though Node reports first (#4429). So the run waits until no
+ * move is under way (a few steps on the monitor's thread, which never waits for a worker) and
+ * decides again. Old work elsewhere still holds the decision, and the run goes on: late, never
+ * early (sched_turn_order.velt).
+ */
+@noInline
+function afterMoves(g: usize, self: usize): void {
+  while (m.load(g + t.E_MOVING) !== 0) {
+    m.yieldCore();
+  }
+  // A raced flip flips again (sched_turn_ack.velt `looked`): one look for it, one to decide.
+  tryDecide(g, self);
+  if (m.load(g + t.E_TURN_FLIP) !== 0) {
+    tryDecide(g, self);
+  }
 }
 
 /** Tries the decision (`drained`) under the list's lock (`self`: the worker about to run, or 0). */
 function tryDecide(g: usize, self: usize = 0): void {
   const k = lock(g);
-  const upTo = ta.drained(g, m.ld(g + t.E_HR_HEAD) !== 0, self);
+  const head = m.ld(g + t.E_HR_HEAD);
+  if (UNCLAIMED.load("relaxed") !== 0 && (head === 0 || !anyUnclaimed(head))) {
+    // Every entry claimed (or none left): nothing to order (sched_turn_order.velt).
+    UNCLAIMED.store(0);
+  }
+  const upTo = ta.drained(g, head !== 0, self);
   unlock(g, k);
   decide(g, upTo);
 }

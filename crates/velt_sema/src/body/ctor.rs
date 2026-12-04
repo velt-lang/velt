@@ -248,6 +248,7 @@ impl FnCx<'_, '_> {
             T::Adt(..) => self.cx.class_of(fty).is_some(),
             // A type parameter: tested where it is one of those (velt_vir `field_unset`).
             T::Map(..) | T::FnPtr { .. } | T::Closure(_) | T::Param(_) => true,
+            T::Dyn(..) => crate::ctor_reads::dyn_slot(self.cx, fty),
             _ => false,
         };
         if !slot {

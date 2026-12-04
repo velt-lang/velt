@@ -1,0 +1,25 @@
+// An inline `Promise.all` with an `await` in an element after the first: a call before it that
+// rejects while the function still awaits there is an unhandled rejection, as in Node, which ends
+// the program: the array isn't built, so nothing handles it (#4224).
+async function bad(n: number): Promise<number> {
+  await yieldNow();
+  console.log("throwing", n);
+  throw new Error("bad " + n);
+}
+
+async function slow(n: number): Promise<number> {
+  for (let i = 0; i < 5; i++) {
+    await yieldNow();
+  }
+  console.log("slow done", n);
+  return n;
+}
+
+async function main() {
+  try {
+    const r = await Promise.all([bad(1), slow(await slow(2))]);
+    console.log(r.join(","));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}

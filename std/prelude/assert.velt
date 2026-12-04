@@ -40,7 +40,9 @@ export function assertEq<T>(left: T, right: T, msg: string = "assertEq failed") 
  * Deep (structural) equality, like Node's `util.isDeepStrictEqual`: arrays, structs, object
  * literals and class instances compare their contents, recursively (objects of two classes
  * differ); `Map`, `Set` and `Record` their entries in any order; a `Date` its time, a typed array
- * its elements, a bigint its value; numbers with `Object.is` (`0` doesn't equal `-0`). `==`
+ * its elements, a bigint its value; numbers with `Object.is` (`0` doesn't equal `-0`). A proxy
+ * compares through its traps, as in Node: one with no traps equals its target. A trap that throws
+ * ends the program with its error (Node passes it to the caller; `deepEqual` declares none). `==`
  * compares every object by identity, like JS.
  */
 export function deepEqual<T>(a: T, b: T): bool {

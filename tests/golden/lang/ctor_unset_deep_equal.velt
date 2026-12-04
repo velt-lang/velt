@@ -1,13 +1,28 @@
 // `deepEqual` and `toEqual` of objects whose constructor let `this` escape before assigning a
 // field (#4226): an unset field reads `undefined`, as in Node, so two unset fields are equal and
-// an unset one equals no set one, also inside an array, a `Map` and a subclass's object. Node's
-// output: the twin is ctor_unset_deep_equal.mjs (`util.isDeepStrictEqual`).
+// an unset one equals no set one, also inside an array, a `Map` and a subclass's object, and for
+// an interface field (#4273). Node's output: the twin is ctor_unset_deep_equal.mjs
+// (`util.isDeepStrictEqual`).
 import { expect } from "velt/test";
 
 class Box {
   v: number;
   constructor(v: number) {
     this.v = v;
+  }
+}
+
+interface Shape {
+  area(): number;
+}
+
+class Sq implements Shape {
+  s: number;
+  constructor(s: number) {
+    this.s = s;
+  }
+  area(): number {
+    return this.s;
   }
 }
 
@@ -46,10 +61,12 @@ function probe(a: A): void {
 class A {
   box: Box;
   m: Map<string, Box>;
+  shape: Shape;
   constructor(v: number) {
     probe(this);
     this.box = new Box(v);
     this.m = new Map<string, Box>([["k", new Box(v)]]);
+    this.shape = new Sq(v);
   }
 }
 

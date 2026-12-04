@@ -318,7 +318,7 @@ impl FnCx<'_, '_> {
 
     /// `{ h; value }`; just `value` when evaluating `h` has no effect.
     fn after_effects(&mut self, h: hir::Expr, value: hir::Expr) -> hir::Expr {
-        if crate::body::places::is_place(&h) || matches!(h.kind, H::Lit(_)) {
+        if crate::ctor_reads::folds_away(self.cx, &h) || matches!(h.kind, H::Lit(_)) {
             return value;
         }
         let span = h.span;

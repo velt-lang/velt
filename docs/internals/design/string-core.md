@@ -28,6 +28,14 @@ changes what a program sees; each is measured against its base by cachegrind (ro
   past ASCII** (#4080) are std code.
 - **`u8[]` to strings and back** (#4072, step S1's first part): std/lang/bytes/utf8_text.velt;
   `velt_rt_bytes_from_str` and `velt_rt_bytes_to_str` are gone.
+- **The string of one code unit** (step S5a): `String.fromCharCode` and the lone halves std cuts
+  from a pair. One unit is always inline, so std writes its words (std/lang/string/unit_string.velt,
+  with `strFromWords`); `velt_rt_str_from_char_code` is gone.
+- **The cut of a byte range** (step S5b): std/lang/string/byte_slice.velt `byteSlice` decides a
+  piece's form and writes the static and slice forms (std/lang/string/value_bits.velt); a slice's
+  reference is the runtime's retain moved into its words (`strStoreWords`), and a copy is an empty
+  builder's first text. `velt_rt_str_byte_slice` is gone; the runtime still releases slices, and
+  the breadcrumb table's free and the epoch bump stay in that release until S4.
 
 ## Steps
 
@@ -38,7 +46,7 @@ changes what a program sees; each is measured against its base by cachegrind (ro
 | S2 | the builder (strbuf.rs) as std's StringBuilder's hooks | the `velt_rt_strbuf_*` (13; 11 once #3998 lands) | strings.velt, string_methods*, json rows, template rows of bench/typical, number text rows |
 | S3 | concat, append, join, `from_bool`, `own`, ordering (push.rs, join.rs, order.rs) | `velt_rt_str_concat`, `_append`, `_join`, `_from_bool`, `_own`, `_cmp` | strings.velt, string_methods*, sort rows, template rows |
 | S4 | the buffer (heap.rs, stats.rs, invariants.rs): alloc, retain, release, grow, the header move | `velt_rt_str_clone`, `_drop` | every row: clone and drop are the hottest calls; hello and medium build cost |
-| S5 | slices and characters (slice.rs, str_ops/slice.rs; case mapping went with #4080), the table's free and the epoch (crumbs.rs, recent.rs) | `velt_rt_str_byte_slice`, `_from_char_code` | strings_utf16, string_methods_wide, split/trim rows, regex rows |
+| S5 | slices (slice.rs, str_ops/slice.rs; case mapping went with #4080, `fromCharCode` with S5a, the cut with S5b); the table's free and the epoch (crumbs.rs, recent.rs) go with S4's release | `velt_rt_str_byte_slice` (S5b) | strings_utf16, string_methods_wide, split/trim rows, regex rows |
 
 After S5 velt_rt has no string code, and velt_rt_wasm drops its `#[path]` copies of str/,
 strbuf.rs, bytes.rs and str_array.rs in the steps that delete them.

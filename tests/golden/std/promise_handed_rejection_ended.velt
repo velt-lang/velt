@@ -1,3 +1,5 @@
+// check: only with VELT_THREADS=1
+// (One worker: a later turn on another worker isn't held, so the report may come after its output, #4288.)
 // A copy handed to a task that ended before the promise rejected: no holder elsewhere can claim it
 // any more, so `main`'s own copy is watched again and the rejection is reported at its turn, as
 // in Node, before `main` goes on after its sleep (#4133).

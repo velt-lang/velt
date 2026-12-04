@@ -125,10 +125,10 @@ impl FnLower<'_, '_> {
             TyKind::Option(..) | TyKind::Unit => zero,
             TyKind::Bool => {
                 let p = self.deref_param(data, ty);
-                let x = self.cast_to(Operand::Copy(p), Ty::Bool, Ty::U64);
-                self.fx_combine(zero, x)
+                self.cast_to(Operand::Copy(p), Ty::Bool, Ty::U64)
             }
-            // Numbers of every width hash their value as a float (`1` as `i32` is `1`).
+            // Numbers of every width hash as the `f64` they equal (`1` as `i32` is `1.0`), which
+            // `number_key_hash` hashes as the integer it holds, or else as its bits.
             TyKind::Int(_) | TyKind::Float(_) => {
                 let p = self.deref_param(data, ty);
                 let f = match self.cx.kind(ty) {
@@ -138,8 +138,7 @@ impl FnLower<'_, '_> {
                         self.cast_to(Operand::Copy(p), vt, Ty::F64)
                     }
                 };
-                let x = self.key_float_bits(f, Ty::F64);
-                self.fx_combine(zero, x)
+                self.number_key_hash(f, Ty::F64)
             }
             TyKind::Str => self.str_hash(Operand::Copy(Place::local(data))),
             // A `struct` value: its content, agreeing with `AnySame` (#641). A C struct's is
@@ -163,7 +162,7 @@ impl FnLower<'_, '_> {
             // An object: its pointer (a class object, a counted box, or the `any`'s own box).
             _ if self.cx.is_class(ty) || self.cx.boxed(ty) || self.cx.is_object(ty) => {
                 let x = self.cast_to(Operand::Copy(Place::local(data)), Ty::Ptr, Ty::U64);
-                self.fx_combine(zero, x)
+                self.pointer_hash(x)
             }
             _ => {
                 let p = self.deref_param(data, ty);

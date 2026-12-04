@@ -1,0 +1,266 @@
+// velt/lang/equal (internal): a `Set` or a `Map` held as `any` compared by its members in any
+// order, as Node's `util.isDeepStrictEqual` compares them (generated.velt's `equalDynamic` calls
+// it for sets, maps with keys that are not strings and two maps of two key types). The members
+// are velt/reflect's entries: a set's `"value"` slots, a keyed map's `"key"` and `"value"` slot
+// pairs, a `Map<string, V>`'s entries named by their keys; deleted ones are left out. A primitive
+// member (a number, string, boolean, `null` or `undefined`) of one side is found in a hash index
+// of the other's, as Node's `has` finds it; members that are objects are matched pairwise, as in
+// Node. Only `i64[]`s are made: each other array type is code every program that compares an
+// `any` builds.
+
+import {
+  anyReflectCount,
+  anyReflectHook,
+  anyReflectInfo,
+  anyReflectName,
+  anyReflectValue,
+} from "velt/lang/intrinsics";
+import { strHash } from "velt/lang/hooks/str_key";
+import { equalDynamic } from "velt/lang/equal/generated";
+
+/**
+ * Two sets (`set`) or maps held as `any`: equal when they have as many members, and each member
+ * of `a` equals another of `b` (a map's member: its key, then its value), as `equalDynamic`
+ * compares (`deep`: as `toEqual` does).
+ */
+export function equalCollections(a: any, b: any, set: bool, deep: bool): bool {
+  const na = anyReflectCount(a);
+  const nb = anyReflectCount(b);
+  if (na < 0 || nb < 0) {
+    return false;
+  }
+  // A `Map<string, V>` (`named`) has one entry per member, its key the entry's name.
+  const namedA = !set && !anyReflectInfo(a).startsWith("map|keyed|");
+  const namedB = !set && !anyReflectInfo(b).startsWith("map|keyed|");
+  const pa = members(a, na, set, namedA);
+  const pb = members(b, nb, set, namedB);
+  const n = pa.length as i64;
+  if (n != (pb.length as i64)) {
+    return false;
+  }
+  // `b`'s members: each one's kind (`P_*`, `USED` added once matched), and an index of its
+  // primitive ones by hash.
+  const kinds: i64[] = [];
+  for (let j: i64 = 0; j < n; j++) {
+    kinds.push(keyKind(b, pb[j], namedB));
+  }
+  const slots = primitiveIndex(b, pb, kinds, namedB);
+  for (let i: i64 = 0; i < n; i++) {
+    const e = pa[i];
+    const k = keyKind(a, e, namedA);
+    let j: i64 = -1;
+    if (k != P_OBJECT) {
+      j = findPrimitive(slots, b, pb, kinds, namedB, a, e, namedA, k);
+      if (j < 0 || (!set && !sameValue(a, e, namedA, b, pb[j], namedB, deep))) {
+        return false;
+      }
+    } else {
+      j = objectMatch(a, e, namedA, b, pb, kinds, namedB, i, set, deep);
+      if (j < 0) {
+        return false;
+      }
+    }
+    kinds[j] += USED;
+  }
+  return true;
+}
+
+/**
+ * The entries of `v`'s `n` that start its live members: a set's slots, a keyed map's key slots
+ * (every other entry), a named map's entries; a deleted one is named `""`. A named map's deleted
+ * entry also holds `undefined`, as a live entry of the key `""` can: its live entries' count
+ * (velt_vir's reflection hook, key U+0001 `size`) tells whether that one is live.
+ */
+function members(v: any, n: i64, set: bool, named: bool): i64[] {
+  const out: i64[] = [];
+  const step: i64 = set || named ? 1 : 2;
+  let unsure: i64 = -1;
+  for (let e: i64 = 0; e + step <= n; e += step) {
+    if (anyReflectName(v, e) != "") {
+      out.push(e);
+    } else if (named) {
+      if (typeof anyReflectValue(v, e) !== "undefined") {
+        out.push(e);
+      } else if (unsure < 0) {
+        unsure = e;
+      }
+    }
+  }
+  if (unsure >= 0 && (out.length as f64) < (anyReflectHook(v, "\u0001size") as f64)) {
+    out.push(unsure);
+  }
+  return out;
+}
+
+/**
+ * The string key of the member at entry `e` of `v`: a named map's entry name, else the key held
+ * as `any` (no `string` is boxed for a named map's key).
+ */
+function keyText(v: any, e: i64, named: bool): string {
+  return named ? anyReflectName(v, e) : (anyReflectValue(v, e) as string);
+}
+
+/** Are the values of the map members at entries `ea` of `a` and `eb` of `b` equal? */
+function sameValue(a: any, ea: i64, namedA: bool, b: any, eb: i64, namedB: bool, deep: bool): bool {
+  const x = anyReflectValue(a, namedA ? ea : ea + 1);
+  const y = anyReflectValue(b, namedB ? eb : eb + 1);
+  return equalDynamic(x, y, deep);
+}
+
+/** Kinds of members (`keyKind`): an object (matched pairwise), or a primitive. */
+const P_OBJECT: i64 = 0;
+const P_NUMBER: i64 = 1;
+const P_STRING: i64 = 2;
+const P_TRUE: i64 = 3;
+const P_FALSE: i64 = 4;
+const P_NULL: i64 = 5;
+const P_UNDEFINED: i64 = 6;
+/** Added to the kind of a member of `b` once it is matched. */
+const USED: i64 = 8;
+
+/** The kind of the key of the member at entry `e` of `v` (`P_*`). */
+function keyKind(v: any, e: i64, named: bool): i64 {
+  if (named) {
+    return P_STRING;
+  }
+  const x = anyReflectValue(v, e);
+  const info = anyReflectInfo(x);
+  if (info.startsWith("number|")) {
+    return P_NUMBER;
+  }
+  if (info.startsWith("string|")) {
+    return P_STRING;
+  }
+  if (info.startsWith("boolean|")) {
+    return x ? P_TRUE : P_FALSE;
+  }
+  if (info.startsWith("null|")) {
+    return P_NULL;
+  }
+  return info.startsWith("undefined|") ? P_UNDEFINED : P_OBJECT;
+}
+
+/**
+ * The hash of the primitive key of kind `k` at entry `e` of `v`: a number by its bits as
+ * SameValueZero tells numbers apart (`-0` as `0`, every `NaN` alike), a string by its text.
+ */
+function keyHash(v: any, e: i64, named: bool, k: i64): u64 {
+  if (k == P_NUMBER) {
+    const x = anyReflectValue(v, e) as f64;
+    const bits = x != x ? 0x7ff8000000000000 : x == 0 ? 0 : x.toBits();
+    // splitmix64's finalizer: every bit of the double reaches the low bits the index masks.
+    let z = (bits ^ (bits >> 30)) * 0xbf58476d1ce4e5b9;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111eb;
+    return z ^ (z >> 31);
+  }
+  if (k == P_STRING) {
+    return strHash(named ? anyReflectName(v, e) : (anyReflectValue(v, e) as string));
+  }
+  return k as u64;
+}
+
+/**
+ * Are the primitive keys (of kind `k`) of the members at entries `e` of `v` and `f` of `w` the
+ * same value (SameValueZero)?
+ */
+function sameKey(v: any, e: i64, named: bool, w: any, f: i64, wNamed: bool, k: i64): bool {
+  if (k == P_NUMBER) {
+    const a = anyReflectValue(v, e) as f64;
+    const b = anyReflectValue(w, f) as f64;
+    return a == b || (a != a && b != b);
+  }
+  if (k == P_STRING) {
+    return keyText(v, e, named) == keyText(w, f, wNamed);
+  }
+  return true;
+}
+
+/**
+ * A hash index of the primitive members of `v` (at entries `pos`, of `kinds`): open addressing
+ * (linear probing) in a power of two of slots, at least twice their number, each 0 or a member's
+ * index plus 1.
+ */
+function primitiveIndex(v: any, pos: i64[], kinds: i64[], named: bool): i64[] {
+  const n = pos.length as i64;
+  let size: i64 = 16;
+  while (size < 2 * n) {
+    size *= 2;
+  }
+  const slots: i64[] = [];
+  for (let s: i64 = 0; s < size; s++) {
+    slots.push(0);
+  }
+  const mask = size - 1;
+  for (let j: i64 = 0; j < n; j++) {
+    if (kinds[j] == P_OBJECT) {
+      continue;
+    }
+    let h = (keyHash(v, pos[j], named, kinds[j]) & (mask as u64)) as i64;
+    while (slots[h] != 0) {
+      h = (h + 1) & mask;
+    }
+    slots[h] = j + 1;
+  }
+  return slots;
+}
+
+/**
+ * The index of the member of `b` (at entries `pb`, of `kinds`) not matched yet whose key is the
+ * primitive key (of kind `k`) of the member at entry `e` of `a`, or -1.
+ */
+function findPrimitive(
+  slots: i64[],
+  b: any,
+  pb: i64[],
+  kinds: i64[],
+  namedB: bool,
+  a: any,
+  e: i64,
+  namedA: bool,
+  k: i64,
+): i64 {
+  const mask = (slots.length as i64) - 1;
+  let h = (keyHash(a, e, namedA, k) & (mask as u64)) as i64;
+  while (slots[h] != 0) {
+    const j = slots[h] - 1;
+    if (kinds[j] == k && sameKey(b, pb[j], namedB, a, e, namedA, k)) {
+      return j;
+    }
+    h = (h + 1) & mask;
+  }
+  return -1;
+}
+
+/**
+ * The index of the member of `b` (at entries `pb`, of `kinds`) not matched yet that equals the
+ * member (its key an object) at entry `e` of `a`, tried at index `i` first; -1 for none. A key
+ * that is an object is held by a set or a keyed map, never a named map's entry name.
+ */
+function objectMatch(
+  a: any,
+  e: i64,
+  namedA: bool,
+  b: any,
+  pb: i64[],
+  kinds: i64[],
+  namedB: bool,
+  i: i64,
+  set: bool,
+  deep: bool,
+): i64 {
+  const n = pb.length as i64;
+  const x = anyReflectValue(a, e);
+  for (let t: i64 = -1; t < n; t++) {
+    const j = t < 0 ? i : t;
+    if (j >= n || kinds[j] != P_OBJECT || (t >= 0 && j == i)) {
+      continue;
+    }
+    if (!equalDynamic(x, anyReflectValue(b, pb[j]), deep)) {
+      continue;
+    }
+    if (set || sameValue(a, e, namedA, b, pb[j], namedB, deep)) {
+      return j;
+    }
+  }
+  return -1;
+}

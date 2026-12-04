@@ -230,7 +230,7 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
         }
     }
     unsafe {
-        match rng.below(8) {
+        match rng.below(6) {
             0 => diff(format!("{}.length", show(&s)), rt_length(rs), s.len()),
             1 => {
                 // A piece cut at whole code points with its unit count, as std's `sliceWide`
@@ -245,7 +245,7 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
                 let (piece, units) = {
                     let mut out = MaybeUninit::<VeltStr>::uninit();
                     let (from, to, n) = (pa.0 as u64, pb.0 as u64, (ub - ua) as u64);
-                    velt_rt_str_byte_slice(rs, from, to, n, out.as_mut_ptr());
+                    byte_slice(rs, from, to, n, out.as_mut_ptr());
                     let mut t = out.assume_init();
                     let got = (wtf8_decode(t.as_bytes()), t.units());
                     velt_rt_str_drop(&mut t);
@@ -296,7 +296,7 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
                     [s.clone(), n.clone()].concat(),
                 )
             }
-            5 => {
+            _ => {
                 // A builder fed several pieces, as template literals and `Array.join` use it.
                 let pieces: Vec<Vec<u16>> = (0..1 + rng.below(5))
                     .map(|_| gen_needle(rng, &s, alphabets))
@@ -313,23 +313,6 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
                     pieces.iter().map(|p| show(p)).collect::<Vec<_>>()
                 );
                 diff(op, units(&buf.0), pieces.concat())
-            }
-            _ => {
-                // A code unit of the alphabets, sometimes outside 0..=0xFFFF (`ToUint16`).
-                let mut c = Vec::new();
-                push_any(rng, alphabets, &mut c);
-                let code = c[0] as i64
-                    + if rng.chance(20) {
-                        0x10000 * (rng.below(3) as i64 - 1)
-                    } else {
-                        0
-                    };
-                let got = out_str(|o| velt_rt_str_from_char_code(code, o));
-                diff(
-                    format!("String.fromCharCode({code})"),
-                    got,
-                    model::from_char_code(code),
-                )
             }
         }
     }

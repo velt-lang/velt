@@ -72,7 +72,10 @@ impl FnCx<'_, '_> {
         }
         if inner == sty && self.cx.union_def(sty).is_none() {
             let tag = self.str_lit(self.cx.typeof_tag(sty), span);
-            if is_place(&s) && !self.read_through_view(&s) {
+            if is_place(&s)
+                && !self.read_through_view(&s)
+                && !crate::ctor_reads::kept_field_read(self.cx, &s)
+            {
                 return tag;
             }
             let stmt = hir::Stmt {
