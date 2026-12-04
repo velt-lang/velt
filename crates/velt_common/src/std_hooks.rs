@@ -253,6 +253,9 @@ with_stdout_hooks! {
     /// program (its debug switches read variables): not in the runtime's table.
     env_lock => lang_hooks_process_statics, "ENV_LOCK", process_static, lowered;
     env_own => lang_hooks_process_statics, "ENV_OWN", process_static, lowered;
+    /// The executor's link to the off-task hub (share_off_link.velt), which `velt_main` arms and
+    /// the executor's object on WebAssembly reads: not in the runtime's table.
+    share_off_link => lang_hooks_process_statics, "SHARE_OFF_LINK", process_static, lowered;
 
     // inspect_cycles.velt: `<ref *1>` and `[Circular *1]`, checked only where a live type can hold
     // itself (velt_sema `live_constructs.rs`); lowering tracks no cycle where they are unchecked.
