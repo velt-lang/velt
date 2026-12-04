@@ -549,7 +549,7 @@ fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
         return;
     }
     cx.lazy.sched_hooks = true;
-    if executor_declared(cx) {
+    if hook_stubs::executor_declared(cx) {
         // The process statics the object imports from the program, which defines them
         // (velt_common `std_hooks/prebuilt.rs`, "State"): `performance.now()`'s origin.
         cx.demand_std(velt_common::std_module!(lang_hooks_process_statics));
@@ -567,24 +567,6 @@ fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
         cx.demand_std(velt_common::std_module!(lang_hooks_sched_cells));
         demanded::hooks(cx, SCHED_CELL_HOOKS, found);
     }
-}
-
-/// On WebAssembly, where the build links the executor's prebuilt object (velt_common
-/// `std_hooks/prebuilt.rs` `EXECUTOR`): every hook lowering may call of it, each declared as the
-/// object's entry point (`hook_stubs::declared_lowered`), so the executor's modules are not
-/// loaded. False where any is not: the program loads the executor as without the object.
-fn executor_declared(cx: &mut Ctx) -> bool {
-    if !cx.wasm32 {
-        return false;
-    }
-    let executor = velt_common::std_hooks::prebuilt::EXECUTOR;
-    let hooks: Vec<_> = velt_common::std_hooks::prebuilt::of_object(executor, true)
-        .filter(|(_, h)| h.lowered)
-        .map(|(_, h)| h)
-        .collect();
-    hooks
-        .into_iter()
-        .all(|h| hook_stubs::declared_lowered(cx, h))
 }
 
 /// The hooks of module state in a program without the executor (module_blocks.velt): lowering
