@@ -384,16 +384,28 @@ impl TypeFacts {
     }
 
     /// Learn the facts about the types in function `d`'s body.
-    pub(super) fn learn(&mut self, cx: &mut Ctx, d: DefId) {
+    /// A `new` is walked as the call of its constructor (`Dispatch::as_ctor_call`), with the
+    /// unit type for the call's and the new object as an argument in front of the others.
+    pub(super) fn learn(&mut self, cx: &mut Ctx, dispatch: &super::dispatch::Dispatch, d: DefId) {
         let (mut all, mut calls, mut args) = (vec![], vec![], vec![]);
         let Some(Def::Fn(f)) = cx.defs.get(d.0 as usize).and_then(|x| x.as_ref()) else {
             return;
         };
         crate::visit_ref::exprs(&f.body.block, &mut |e| {
             all.push(e.ty);
-            if let E::Call { args: xs, .. } = &e.kind {
-                calls.push(e.ty);
-                args.extend(xs.iter().map(|x| x.ty));
+            match &e.kind {
+                E::Call { args: xs, .. } => {
+                    calls.push(e.ty);
+                    args.extend(xs.iter().map(|x| x.ty));
+                }
+                E::New { args: xs, .. } => {
+                    if let Some((unit, made)) = dispatch.ctor_call_types(e.span) {
+                        calls.push(unit);
+                        args.push(made);
+                        args.extend(xs.iter().map(|x| x.ty));
+                    }
+                }
+                _ => {}
             }
         });
         for t in all {

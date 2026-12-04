@@ -160,6 +160,13 @@ impl Dispatch {
         self.ctors.get(&span).map(|&(c, this, _)| (c, this))
     }
 
+    /// The types [`Dispatch::as_ctor_call`] gives the `new` at `span` beyond its arguments': the
+    /// call's (the unit type) and the new object's, when a constructor runs.
+    pub(super) fn ctor_call_types(&self, span: Span) -> Option<(TyId, TyId)> {
+        let (&(_, _, ty), unit) = (self.ctors.get(&span)?, self.unit?);
+        Some((unit, ty.unwrap_or(unit)))
+    }
+
     /// `new C(args)` at `span` as the call by name of `C`'s constructor that it is, which every
     /// check follows as it follows any call by name: the callee, and `args` with the new object
     /// for `this` in front when the constructor takes one. That object holds the arguments

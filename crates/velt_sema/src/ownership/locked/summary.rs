@@ -104,7 +104,7 @@ impl Summaries {
         let mut learned = TypeFacts::new(cx);
         for &d in &fns {
             if cx.is_frozen(d) {
-                learned.learn(cx, d);
+                learned.learn(cx, &s.dispatch, d);
             }
         }
         // Passes repeat until one changes no summary. A summary is bounded by the parameter pairs
