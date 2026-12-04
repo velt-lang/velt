@@ -326,9 +326,10 @@ with_stdout_hooks! {
     /// `performance.now()`'s time origin, stamped by `velt_main` first thing (velt_vir `entry.rs`).
     clock_start => lang_hooks_clock, "clockStart", sig(() -> void), lowered, constructs(Clock);
 
-    // mutex.velt: a `Mutex`'s lock (#2196), inline on a native target: a compare-and-swap of its
-    // lock word, the waiting (`mutex_lock_slow`) only when the lock is taken or a thread waits. Not
-    // a `replaces`: a wasm build keeps velt_rt_wasm's `velt_rt_mutex_lock`.
+    // mutex.velt: a `Mutex`'s lock (#2196), inline on every target (the executor in Velt runs them
+    // all): a compare-and-swap of its lock word, the waiting (`mutex_lock_slow`) only when the lock
+    // is taken or a thread waits; on WebAssembly's one thread that slow path stops the program.
+    // Not a `replaces`: a program sema did not walk calls the runtime's `velt_rt_mutex_lock`.
     /// `m.with(f)`'s lock of the word at the address.
     mutex_lock => lang_hooks_mutex, "mutexLock", sig((usize) -> void), lowered,
         bench("mutex_with"), constructs(Mutex);

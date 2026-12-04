@@ -32,7 +32,6 @@ export const ARGS_HOLD: u32 = 0;
 export const ARGS_RELEASE: u32 = 1;
 export const ARGS_PIN: u32 = 4;
 
-
 /**
  * `name`'s bit (`ENV_OWN`), 0 for any other name; `fold`: without regard to ASCII case (Windows). By
  * its bytes, the length first, inline, and the comparison one call compiled once (`namedBit`). A
@@ -79,7 +78,7 @@ export function hiddenVar(name: string, fold: bool): bool {
 
 /** Whether the variable of `bit` is still velt's (`ENV_OWN`). */
 function stillVelts(bit: u32): bool {
-  return (ENV_OWN.load("acquire") & bit) === 0;
+  return (ENV_OWN.load("acquire") & (bit as u64)) === 0;
 }
 
 /**
@@ -90,7 +89,7 @@ function stillVelts(bit: u32): bool {
 export function ownVar(name: string, fold: bool) {
   const bit = bitOf(name, fold);
   if (bit !== 0) {
-    ENV_OWN.or(bit, "acqrel");
+    ENV_OWN.or(bit as u64, "acqrel");
   }
 }
 
