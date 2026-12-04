@@ -26,6 +26,7 @@ mod interrupt;
 pub(crate) mod job;
 mod listeners;
 mod native;
+pub(crate) mod process_statics;
 mod supervisor;
 mod swap;
 mod versions;
@@ -62,7 +63,7 @@ pub fn test_watch(mut run: impl FnMut() -> Result<Outcome, String>) -> ! {
             // Nothing was read (e.g. a bad path); keep watching what worked before.
             Err(msg) => crate::style::error(&msg),
         }
-        eprintln!("velt test: waiting for changes");
+        crate::style::line(format_args!("velt test: waiting for changes"));
         while watcher.poll().is_none() {
             std::thread::sleep(watch::POLL);
         }

@@ -53,6 +53,12 @@ impl FnLower<'_, '_> {
     pub(super) fn mark_program_thread(&mut self) {
         if self.std_sched() && self.sched_hook_live(velt_common::std_hook!(program_thread)) {
             hooks::program_thread(self).emit(self);
+            // A function C calls may share a promise on a C library's own thread, where no task
+            // is: the executor's share goes to the off-task hub there (share_off.velt, #2196 J),
+            // which sema loads only for a program with such a function of its own.
+            if self.sched_hook_live(velt_common::std_hook!(share_off_arm)) {
+                hooks::share_off_arm(self).emit(self);
+            }
         }
     }
 
@@ -149,32 +155,12 @@ impl FnLower<'_, '_> {
         self.std_sched() && self.sched_hook_live(velt_common::std_hook!(sched_share))
     }
 
-    /// The runtime's answer about a promise (`velt_rt_fut_peek`, `velt_rt_fut_id`,
-    /// `velt_rt_fut_share`) where the executor in Velt's hook doesn't give it, on WebAssembly,
-    /// whose runtime has no promises, hubs or aliases (#3905): written to `dest` here, without a
-    /// call. Such a program runs nothing on the executor (`sched_rt`), so the only promise it holds
-    /// is null (tests/golden/lang/any_promise_no_async.velt): `console.log` shows it pending, its
-    /// identity is its address (0), and another holder of it is null. Whether it answered.
-    pub(super) fn no_runtime_promises(
-        &mut self,
-        r: Rt,
-        args: &[Operand],
-        dest: &Option<Place>,
-    ) -> bool {
-        if !super::c_call::wasm32(&self.cx.target) {
-            return false;
+    /// The off-task hub's hooks are live where lowering calls them: sema loads them for every
+    /// program with a promise in live code (velt_sema `lazy_std` `share_off_hooks`).
+    fn share_off_live(&self) {
+        if !self.sched_hook_live(velt_common::std_hook!(share_off)) {
+            super::ice("a promise is shared, but sema loaded no off-task hub (share_off.velt)");
         }
-        let (Some(dest), Some(f)) = (dest, args.first()) else {
-            return false;
-        };
-        let value = match r {
-            Rt::FutPeek => Rvalue::Use(cint(0, Ty::U8)),
-            Rt::FutId => Rvalue::Cast(f.clone(), Ty::U64),
-            Rt::FutShare => Rvalue::Use(f.clone()),
-            _ => return false,
-        };
-        self.assign(dest.clone(), value);
-        true
     }
 
     /// `op` (a pointer or an integer) as a `usize` argument.
@@ -302,7 +288,8 @@ impl FnLower<'_, '_> {
     }
 
     /// `velt_rt_fut_share`'s job (another holder of promise `f`, into `out`): the executor in
-    /// Velt's hub (sched_share.velt, #2854), with the result's size, `share` (a `SharePoll` glue
+    /// Velt's hub (sched_share.velt, #2854), or in a program that runs nothing on the executor the
+    /// off-task hub (share_off.velt, #2196 J), with the result's size, `share` (a `SharePoll` glue
     /// or null) and `drop` (its drop glue or null).
     pub(super) fn sched_share(
         &mut self,
@@ -314,14 +301,17 @@ impl FnLower<'_, '_> {
     ) -> Operand {
         let (f, share, drop) = (self.as_usize(f), self.as_usize(share), self.as_usize(drop));
         let size = cint(size as i128, Ty::U64);
-        let c = hooks::sched_share(
-            self,
-            ty::USize::arg(f),
-            ty::U64::arg(size),
-            ty::USize::arg(share),
-            ty::USize::arg(drop),
-        );
-        let v = c.emit(self).op();
+        let (f, size) = (ty::USize::arg(f), ty::U64::arg(size));
+        let (share, drop) = (ty::USize::arg(share), ty::USize::arg(drop));
+        let v = match self.sched_share_live() {
+            true => hooks::sched_share(self, f, size, share, drop)
+                .emit(self)
+                .op(),
+            false => {
+                self.share_off_live();
+                hooks::share_off(self, f, size, share, drop).emit(self).op()
+            }
+        };
         self.assign(Place::local(out), Rvalue::Cast(v, Ty::Ptr));
         Operand::Copy(Place::local(out))
     }
@@ -386,13 +376,21 @@ impl FnLower<'_, '_> {
             return Ok(());
         }
         // Likewise a promise's identity and its aliases: without the executor no holder of its
-        // hub exists. The runtime keeps only the identity of a holder of its own hub
-        // (`velt_rt_fut_id`), and nothing of a converted promise: with no holder in Velt's hub
-        // there is nothing to alias (#2196 9e).
+        // hub exists. A holder of the off-task hub has its original's identity (share_off.velt,
+        // #2196 J), and a converted promise nothing: with no holder in the executor's hub there
+        // is nothing to alias (#2196 9e).
         if !self.sched_share_live() {
-            match r {
-                Rt::FutId => return Err((args, dest)),
-                Rt::FutAlias | Rt::FutViews => return Ok(()),
+            match (r, args.as_slice()) {
+                (Rt::FutId, [f]) => {
+                    self.share_off_live();
+                    let f = self.as_usize(f.clone());
+                    let v = hooks::share_off_id(self, ty::USize::arg(f)).emit(self).op();
+                    if let Some(d) = dest {
+                        self.assign(d, Rvalue::Use(v));
+                    }
+                    return Ok(());
+                }
+                (Rt::FutAlias | Rt::FutViews, _) => return Ok(()),
                 _ => {}
             }
         }

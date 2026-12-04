@@ -27,6 +27,12 @@ use crate::vir::{Const, Function, Linkage, Operand, Rvalue, Terminator, Ty};
 /// calls into when a program runs on it.
 const SCHED_EXPORTS: &str = "std_sched_";
 
+/// Std's exports that run no task code, so the executor holds nothing around their calls: the
+/// stdout writer's flush at the end of the process or of a thread (std/lang/hooks/out_native.velt
+/// `flushAtExit`) writes bytes and frees blocks. Every native program that prints registers it at
+/// its start, and the hold's release (sched_foreign.velt) reaches the whole executor.
+const UNHELD_EXPORTS: &[&str] = &["std_stdout_flush_at_exit"];
+
 /// The exports of the modules std calls by role (`hookCall`, #2882), which a program loads only
 /// when live code calls them, as std loaded on demand does (the blocking pool's thread function).
 /// Not seeded with the executor's: what starts their threads takes their address
@@ -188,8 +194,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.push_scope(super::ScopeKind::Block);
         // Around the call, the executor in Velt holds the tasks a C library's thread starts, so
         // the call's synchronous run comes first (sched.rs `sched_export_call`). Not for its own
-        // exports, which are the executor's.
-        let held = !e.name.starts_with(SCHED_EXPORTS);
+        // exports, which are the executor's, nor for std's that start no tasks.
+        let held = !e.name.starts_with(SCHED_EXPORTS) && !UNHELD_EXPORTS.contains(&e.name.as_str());
         if held {
             lw.sched_export_call(true);
         }

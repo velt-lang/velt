@@ -4,7 +4,7 @@
 mod common;
 
 use common::programs::{err_src, ok_src};
-use velt_sema::hir::{CTy, IntTy};
+use velt_sema::hir::{CExport, CTy, Def, IntTy, Program};
 
 const HEAD: &str = "import * as ffi from \"velt/ffi\";\nimport { Ptr, export as cExport } from \"velt/ffi\";\ndeclare c type FILE;\n";
 
@@ -14,6 +14,15 @@ fn ok(rest: &str) -> velt_sema::hir::Program {
 
 fn err(rest: &str) -> String {
     err_src(&format!("{HEAD}{rest}\nfunction main() {{}}\n"))
+}
+
+/// The program's own exports: not std's, which the program has too when it reads their modules
+/// (std's writer's `std_stdout_flush_at_exit`, std/lang/hooks/out_native.velt, read up front
+/// here).
+fn own_exports(p: &Program) -> Vec<&CExport> {
+    (p.c_exports.iter())
+        .filter(|e| !matches!(p.def(e.def), Def::Fn(f) if f.name.starts_with("std/")))
+        .collect()
 }
 
 #[test]
@@ -26,7 +35,7 @@ function open(f: Ptr<FILE> | null, g: Ptr<u8>): Ptr<FILE> | null { return f; }
 @cExport("lib_done")
 function done(): void {}
 "#);
-    let got: Vec<(&str, &[CTy], CTy)> = (p.c_exports.iter())
+    let got: Vec<(&str, &[CTy], CTy)> = (own_exports(&p).into_iter())
         .map(|e| (e.name.as_str(), &e.params[..], e.ret))
         .collect();
     assert_eq!(
@@ -54,9 +63,7 @@ function done(): void {}
 
 #[test]
 fn a_program_without_exports_records_none() {
-    assert!(ok("function f(a: i32): i32 { return a; }")
-        .c_exports
-        .is_empty());
+    assert!(own_exports(&ok("function f(a: i32): i32 { return a; }")).is_empty());
 }
 
 #[test]
@@ -150,7 +157,7 @@ fn an_exported_function_throws_nothing() {
 fn the_decorator_is_found_by_its_role_not_its_name() {
     // A program's own decorator named `export` is data, not the C export.
     let p = ok("declare decorator function export(name: string): FunctionDecorator;\n@export(\"lib_z\")\nfunction z(): void {}");
-    assert!(p.c_exports.is_empty());
+    assert!(own_exports(&p).is_empty());
 }
 
 /// `exportedAddress` (std-only: the loader keeps programs out of velt/lang, which this harness
@@ -161,7 +168,7 @@ fn exported_address_takes_an_exported_function() {
     let p = ok(&format!(
         "{intrinsics}@ffi.export(\"lib_e\")\nfunction e(): void {{}}\nfunction g(): usize {{ return unsafe {{ exportedAddress(e) }}; }}"
     ));
-    assert_eq!(p.c_exports.len(), 1);
+    assert_eq!(own_exports(&p).len(), 1);
     let e = err(&format!(
         "{intrinsics}function plain(): void {{}}\nfunction g(): usize {{ return unsafe {{ exportedAddress(plain) }}; }}"
     ));

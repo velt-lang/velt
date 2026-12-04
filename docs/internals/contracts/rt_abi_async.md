@@ -19,9 +19,9 @@ directly awaited calls are embedded state machines.
 functions of §1 and §2 (velt_vir `lower/sched.rs`; the externs std declares are listed in
 velt_common `std_hooks::SCHED_EXTERNS`), and the hooks keep the semantics this file states. The
 executor's workers use the runtime's leaves (§5, §6, §14) through the C waker of §1. On native
-targets velt_rt keeps only the promise functions a program without the executor still calls
-(`velt_rt_fut_share`, `velt_rt_fut_id`); a promise shared outside any task (a
-C library's thread) is refused (#3782).
+targets velt_rt has none of the promise functions: a promise shared outside any task (a C
+library's thread, the program's thread before the executor started) and every share in a program
+without the executor go to std's off-task hub (std/lang/hooks/share_off.velt, #3782, #2196 J).
 Both WebAssembly targets run on the executor in Velt, on their one thread, as a native program
 does (#3905): `wasm32-wasip1` from `velt_main` to its end, `wasm32-unknown-unknown` (a JS host) in
 the turns the host drives (§2.5). velt_rt_wasm has no executor and no async function: std's
@@ -135,8 +135,8 @@ typedef struct VeltCx {                              // what `cx` points to (2 p
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| `velt_rt_fut_share` | `(VeltFut* f, u64 result_size, void (*share)(const void* src, void* dst), void (*result_drop)(void* slot)) -> VeltFut*` | another holder of promise `f` (§1.2): a new handle on `f`, which is now shared; null stays null. `share` writes another reference to a result into a slot (null: the bytes are copied), `result_drop` drops one (null: nothing to drop) |
-| `velt_rt_fut_id` | `(VeltFut* f) -> u64` | the identity of promise `f` (§1.3): what `===` and `Set` / `Map` keys compare and hash for a promise; the same for every holder of a shared promise; null gives 0. Natively only std's `schedFutId` calls it, for a holder of the runtime's hub (a promise shared on a C library's thread, #2196 9e); WebAssembly also follows converted promises (below) |
+| `velt_rt_fut_share` | `(VeltFut* f, u64 result_size, void (*share)(const void* src, void* dst), void (*result_drop)(void* slot)) -> VeltFut*` | No runtime's [velt_rt's removed, #2196 J; velt_rt_wasm's with its executor, #3905: std's `schedShare` on every target, or `shareOff` in a program without the executor]. Another holder of promise `f` (§1.2): a new handle on `f`, which is now shared; null stays null. `share` writes another reference to a result into a slot (null: the bytes are copied), `result_drop` drops one (null: nothing to drop) |
+| `velt_rt_fut_id` | `(VeltFut* f) -> u64` | No runtime's [velt_rt's removed, #2196 J; velt_rt_wasm's with its executor, #3905: std's `schedFutId` on every target, or `shareOffId` in a program without the executor]. The identity of promise `f` (§1.3): what `===` and `Set` / `Map` keys compare and hash for a promise; the same for every holder of a shared promise; null gives 0 |
 | `velt_rt_fut_peek` | `(VeltFut* f) -> u8` | No runtime's [velt_rt's removed, #2196 9f; velt_rt_wasm's with its executor, #3905: std's `schedPeek`, std/lang/hooks/sched_peek.velt, on every target, and `0` with no call in a program without the executor, where nothing is awaited]. What `console.log` shows of a promise its owner holds: `1` when its result is in the slot (+16; a `Result` tag first for a promise that can reject), `0` while pending. Polls, claims and moves nothing. A future that only runs when awaited (a runtime leaf, a join handle, a combinator, a promise created outside a task) reads as pending |
 
 Bounded drop nesting (#543) is std's (std/lang/hooks/drop_queue.velt, #2196): a drop that can nest (glue whose type leads back to itself) counts itself in this thread's state word, std's `STATE` (`ThreadLocal<u32>`), which compiled code reads and writes inline as a `velt_tls_*` value (rt_abi.md "Thread-local values"; velt_vir `tls::DROP_STATE_SLOT`): bits 0..29 count the drops under way, bit 30 says something was queued, bit 31 that the queue is being drained. Per drop: `n = STATE; if (n & 0x3fffffff) >= 128 { dropQueue(value, drop) } else { STATE = n + 1; <drop>; m = STATE - 1; STATE = m; if m == 1 << 30 { dropDrain() } }`. `dropQueue` keeps `value` and its drop glue (a closure env's drop, a field or struct value moved to a heap box, or a box with its last reference) for the end of the outermost drop and sets the queued bit; `dropDrain` drops the queued values, which may queue more, in the order they were queued, then gives the queue's block back and clears the word. A caught panic (std/task/unwind.velt) restores the word and drops what is still queued (`dropRecover`).
@@ -185,7 +185,13 @@ each polled until done, done-flags in the state): no allocation.
 A promise is a shared value (https://veltlang.com/docs/reference/async/ "Promises"): where sema
 shares a promise place (`Intrinsic::Share`, or a clone of a value holding a promise), lowering calls
 `velt_rt_fut_share(f, ...)` and gives the new holder the future it returns. A program that never
-shares a promise never calls it, and its futures are unchanged.
+shares a promise never calls it, and its futures are unchanged. Natively the hubs are std's, and
+they keep these rules: the executor's (`schedShare`, std/lang/hooks/sched_share.velt) for a share
+on a task, and the off-task hub (`shareOff`, std/lang/hooks/share_off.velt, #2196 J) for a share
+where no task is current (a C library's thread, the program's thread before the executor started)
+and for every share in a program without the executor. The off-task hub is behind a lock, so its
+holders may be awaited and dropped on any thread and task; its original is driven by the first
+waiter, as below, and a holder of it shared on a task is another holder of the same hub.
 - The first share moves the original future's header entries to a side record (the hub, found by
   the future's address) and replaces them with the runtime's own. The original pointer stays its
   first holder's. Every share returns a new handle: a small heap future with a result slot at
@@ -246,8 +252,9 @@ shares a promise never calls it, and its futures are unchanged.
 
 JS compares promises by reference (#1682). Each holder of a shared promise is a pointer of its
 own, so lowering compares and hashes promises with `velt_rt_fut_id` (natively std's hook
-`schedFutId`, std/lang/hooks/sched_share.velt, which asks the runtime only about a holder of the
-runtime's hub, #2196 9e): the original future of a shared promise (it stays allocated while any
+`schedFutId`, std/lang/hooks/sched_share.velt, which follows a holder of the off-task hub to its
+original, or `shareOffId` in a program without the executor, std/lang/hooks/share_off.velt): the
+original future of a shared promise (it stays allocated while any
 holder lives), the future itself for an unshared one (the same pointer once it is shared, so a
 hash taken before stays valid). A shared promise that isn't a node of the executor in Velt (a
 join handle, a `sleep` kept as a value, a runtime leaf) keeps its own address too: it becomes
@@ -365,10 +372,10 @@ stored (§13.5).
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| `velt_rt_latch_new` | `() -> u64` | a closed latch |
-| `velt_rt_latch_free` | `(u64 latch)` | releases the handle (a pending wait keeps the latch alive) |
-| `velt_rt_latch_open` | `(u64 latch)` | opens it and resumes every waiter; a no-op when open. A waiter of the task being polled (its root or one of its started promises) is queued in that task's microtask queue now, as Node queues a promise's reactions inside `resolve`; that entry is the waiter's `await` step. Under the executor in Velt, a latch's one waiter that is a started promise of that task, at rest, is not queued but run on at once: the function of a `new Promise` takes its settlement and finishes, so the promise is settled when `velt_rt_latch_open` returns, as in Node, the reactions of those who await it are queued then in the order they started waiting, and whoever awaits it later finds it settled; a function awaiting the promise as its owner stops at its `await`'s step, queued at the back in the entry's place (sched_latch.velt `settleNow`, #3775). Other waiters are woken. |
-| `velt_rt_latch_wait` | `(u64 latch) -> VeltFut*` | completes (unit result) once the latch is open, and for a waiter queued by `velt_rt_latch_open`, once its queue reached that entry |
+| `velt_rt_latch_new` | `() -> u64` | No runtime's [velt_rt's removed, #2196: std's, std/lang/hooks/sched_latch.velt; velt_rt_wasm's with its executor, #3905]. A closed latch |
+| `velt_rt_latch_free` | `(u64 latch)` | No runtime's, as `velt_rt_latch_new`. Releases the handle (a pending wait keeps the latch alive) |
+| `velt_rt_latch_open` | `(u64 latch)` | No runtime's, as `velt_rt_latch_new`. Opens it and resumes every waiter; a no-op when open |
+| `velt_rt_latch_wait` | `(u64 latch) -> VeltFut*` | No runtime's, as `velt_rt_latch_new`. Completes (unit result) once the latch is open |
 
 ### 2.2 Channels (`velt/sync`)
 
@@ -540,7 +547,7 @@ and returns the same `u64`, in argument lists, results and result slots alike.
   (code 16, "handle is closed"), sync accessors return their documented empty value (port 0, pid 0,
   exit code -1, empty address), and releasing again is a no-op; a stale handle never reaches a newer
   object. In-flight operations hold their own `Arc`, so the object lives until they finish.
-- The others are the object's address (`velt_rt::handle::Handle<T>`, `repr(transparent)`): an
+- The others are the object's address (velt_rt_wasm's `handle::Handle<T>`, `repr(transparent)`): an
   `Arc` (JSON nodes) owned by a class whose `dispose()` releases it exactly once. std
   keeps every handle in a `private` field (the standard library may use the private members of
   its own types), so user code can neither build nor read one.
@@ -832,13 +839,21 @@ thread-local lookup or a call.
 
 ## 10. Output with many tasks
 
-`console.log` from tasks uses per-thread stdout buffers; the runtime publishes a thread's buffer
-into the shared stdout buffer after every task poll, so output order follows causality (`log a;
-await x; log b` prints a before b even if the task moved threads) and lines from different tasks
-never interleave mid-line (a full thread buffer is published only through its last newline; only a
-single line longer than 1 MiB may be split). Buffered output reaches the OS when buffers fill, when
-a worker goes idle (so servers logging to a pipe show output promptly), before stderr writes, on
-`velt_rt_flush`, and at exit.
+`console.log` from tasks uses per-thread stdout buffers, std's on a native target
+(std/lang/hooks/stdout_buffer.velt, #2196; the runtime has none): the executor in Velt publishes a
+thread's buffer into the shared stdout buffer at the end of a poll and at every hand-off
+(`publishOutput`), so output order follows causality (`log a; await x; log b` prints a before b
+even if the task moved threads) and lines from different tasks never interleave mid-line (a full
+thread buffer is published only through its last newline; only a single line longer than 1 MiB
+may be split). Buffered output reaches the OS when buffers fill, when a worker goes idle (so
+servers logging to a pipe show output promptly, `flushIdle`), before stderr writes, on
+`flushOutput`, and at every exit Velt code reaches (`flushForExit`, which lowering calls; `velt
+dev`'s stop of a server is one, std/dev/stop.velt). An exit the runtime takes by itself (a fatal
+error inside the runtime's Rust) flushes through the end of the process: std registers its flush
+with the C library's `exit` (`__cxa_atexit`), and on Windows, which ends the process with
+`ExitProcess`, as the exiting thread's fiber-local callback; the runtime's message comes first
+there. The dev JIT registers it too: its code stays mapped for the rest of the process. On
+WebAssembly velt_rt_wasm's single-threaded writer does this (`velt_rt_flush`).
 
 ## 11. Worked example (what lowering emits)
 

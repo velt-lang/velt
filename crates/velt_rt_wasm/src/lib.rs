@@ -33,7 +33,6 @@ pub mod entry;
 #[path = "../../velt_rt/src/freed.rs"]
 pub mod freed;
 pub mod fs;
-#[path = "../../velt_rt/src/handle.rs"]
 pub mod handle;
 pub mod host;
 #[cfg(any(test, all(target_family = "wasm", target_os = "unknown")))]
