@@ -435,6 +435,6 @@ fn a_wasi_build_with_a_std_root_spelled_through_dot_dot_builds() {
         if eager == "1" {
             env.push(("VELT_EAGER_STD", "1"));
         }
-        wasi_vir_with(src, &env);
+        wasm_vir_with(src, "wasm32-wasip1", &env);
     }
 }
