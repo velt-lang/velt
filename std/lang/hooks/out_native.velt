@@ -31,7 +31,10 @@ import {
 } from "velt/lang/intrinsics";
 import { strIsWellFormed } from "velt/lang/string/well_formed";
 
-/** Writes `s` to stdout (`stream` 1) or stderr (2): one U+FFFD per lone surrogate. */
+/**
+ * Writes `s` to stdout (`stream` 1), stderr (2) or stderr at once (3): one U+FFFD per lone
+ * surrogate.
+ */
 @inline("always")
 export function writeStr(stream: u32, s: string): void {
   // Borrowed (the hook's table entry): its bytes as they are unless it holds a lone surrogate.
@@ -42,10 +45,18 @@ export function writeStr(stream: u32, s: string): void {
   }
 }
 
+/**
+ * `stream` 1 to the buffer, 2 to stderr after what stdout holds, 3 (`STDERR_NOW`, stdout.velt) to
+ * stderr at once: one compare on stdout's path.
+ */
 @inline("always")
 function writeBytes(stream: u32, p: usize, n: usize): void {
-  if (stream === 2) {
-    writeErr(p, n);
+  if (stream >= 2) {
+    if (stream === 2) {
+      writeErr(p, n);
+    } else {
+      osWrite(2, p, n);
+    }
   } else {
     buf.append(p, n);
   }
@@ -90,8 +101,8 @@ function writeSpan(stream: u32, p: usize, n: usize): void {
 /** Writes the byte `c` (the space or newline after a `console.log` argument). */
 @inline("always")
 export function writeByte(stream: u32, c: u8): void {
-  if (stream === 2) {
-    writeErrByte(c);
+  if (stream >= 2) {
+    writeErrByte(stream, c);
   } else {
     buf.appendByte(c);
   }
@@ -108,12 +119,12 @@ function writeErr(p: usize, n: usize): void {
 }
 
 @noInline
-function writeErrByte(c: u8): void {
+function writeErrByte(stream: u32, c: u8): void {
   // The byte as a string's inline form (no allocation, no array): the space or newline after a
   // `console.error` argument, or a number's end; any byte but ASCII's is not one of them.
   if (c < 0x80) {
     const one = strAsciiWords(c as u64, 0, 0, 1);
-    writeErr(strDataAddress(one), 1);
+    writeBytes(stream, strDataAddress(one), 1);
   }
 }
 
@@ -132,6 +143,14 @@ export function writeBytesAt(p: usize, n: usize): void {
 /** Writes everything stdout holds to the OS (`readLineSync` before it waits, a panic's report). */
 export function flushOutput(): void {
   buf.flush();
+}
+
+/**
+ * Everything stdout holds to the OS, never waiting forever for the shared lock (a caught panic's
+ * report): after about two seconds this thread's output goes alone.
+ */
+export function flushBounded(): void {
+  buf.flushBounded();
 }
 
 /** Makes this thread's output visible to other threads: the end of a poll, a hand-off. */
@@ -218,13 +237,23 @@ function reportStats(): void {
   const head = "stdout stats: writes=";
   osWrite(2, strDataAddress(head), strByteLen(head));
   const n = shared.WRITES.load("relaxed");
-  let p: u64 = 1;
-  while (n / p >= 10) {
-    p = p * 10;
+  // Divisions by the constant 10 only: a division by a variable carries a check that would
+  // bring the panic's end (`panicExit`) into every program, which this report is part of.
+  let digits: u64 = 1;
+  let rest = n;
+  while (rest >= 10) {
+    rest = rest / 10;
+    digits += 1;
   }
-  while (p > 0) {
-    errByte((n / p) % 10 + 48);
-    p = p / 10;
+  while (digits > 0) {
+    digits -= 1;
+    let d = n;
+    let i: u64 = 0;
+    while (i < digits) {
+      d = d / 10;
+      i += 1;
+    }
+    errByte(d % 10 + 48);
   }
   errByte(10);
 }
