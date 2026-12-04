@@ -636,25 +636,11 @@ no path (`EISDIR: illegal operation on a directory, read`), and a directory open
 
 Native programs' TCP sockets are std's, on the executor's reactor (std/net/tcp_sched.velt); TLS
 is Velt's over them (§14.8), and so is the listener `velt dev`'s supervisor hands over (§13.1).
-velt_rt has no function here. The functions below are WebAssembly only: velt_rt_wasm defines them without a network (crates/velt_rt_wasm/src/net.rs), so that
-programs that reach `fetch` link and run, and std/net/rt.velt declares them for that build.
-Connecting fails with `ENOTSUP` (`fetch failed: WebAssembly programs have no network access`),
-so no stream ever exists: an operation on one fails with `EBADF` (`handle is closed`), as for a
-closed handle. std/net/rt.velt also declares `velt_rt_tcp_listen(addr)`, which no runtime defines:
-a WebAssembly program that listens fails to link, with velt_link's note that it cannot use TCP.
-
-| Symbol | Signature | Result slot / notes |
-|---|---|---|
-| `velt_rt_tcp_connect` | `(const VeltStr* addr) -> VeltFut*` | WebAssembly only. `IoResult<VeltStream>`: ready at once with `ENOTSUP` |
-| `velt_rt_tcp_try_read_into` | `(VeltStream s, const VeltBytes* data, u64 start, u64 end, IoResult<i64>* out)` | WebAssembly only. `readInto`'s probe (`data` is a `u8[]` the caller lends for the call; sema's written-parameter list has it): writes `EBADF` to `out` |
-| `velt_rt_tcp_readable` | `(VeltStream s) -> VeltFut*` | WebAssembly only. `IoStatus`: ready at once with `EBADF` |
-| `velt_rt_tcp_readable_within` | `(VeltStream s, i64 ms, u64 signal) -> VeltFut*` (`IoResult<u8>`) | WebAssembly only. ready at once with `EBADF` |
-| `velt_rt_tcp_write_range` | `(VeltStream s, const VeltBytes* data, u64 start, u64 end) -> VeltFut*` | WebAssembly only. `IoResult<()>`: ready at once with `EBADF` |
-| `velt_rt_tcp_try_write_range` | `(VeltStream s, const VeltBytes* data, u64 start, u64 end) -> u64` | WebAssembly only. 0 (nothing written) |
-| `velt_rt_tcp_abort` | `(VeltStream s)` | WebAssembly only. does nothing |
-| `velt_rt_tcp_close` | `(VeltStream s)` | WebAssembly only. does nothing |
-| `velt_rt_tcp_park` | `(VeltStream s, const VeltStr* key)` | WebAssembly only. does nothing (`fetch`'s keep-alive pool) |
-| `velt_rt_tcp_unpark` | `(const VeltStr* key, u32 settled) -> VeltStream` | WebAssembly only. 0 (no stream parked) |
+WebAssembly programs have no network: std/net/rt_none.velt, `#net-tcp`'s default variant, answers
+with the same names and signatures and calls no runtime function. Connecting and listening fail
+with `ENOTSUP` (`fetch failed: WebAssembly programs have no network access`), so no stream or
+listener ever exists: an operation on one fails with `EBADF` (`handle is closed`), as for a closed
+handle. No runtime has a function here.
 
 ## 7. HTTP (no runtime functions)
 

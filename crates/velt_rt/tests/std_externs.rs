@@ -361,24 +361,6 @@ const EXECUTOR_ONLY: &[&str] = &[
     "velt_rt_latch_wait",
 ];
 
-/// `#net-tcp`'s default variant (std/imports.velt), which no target takes now: native builds take
-/// std/net/tcp_sched.velt, which imports nothing from it (velt dev's listener is std's,
-/// `#dev-handover`), and WebAssembly builds std/net/rt_none.velt. No runtime defines its
-/// declarations (velt_rt_wasm's net.rs went with its executor, #3905).
-const WASM_TCP_BINDINGS: &str = "std/net/rt.velt";
-
-/// Whether `name`, declared in `paths` and not defined by velt_rt, is declared only in
-/// [`WASM_TCP_BINDINGS`].
-fn wasm_tcp_binding(paths: &[PathBuf]) -> bool {
-    let Ok(bindings) = repo().join(WASM_TCP_BINDINGS).canonicalize() else {
-        return false;
-    };
-    !paths.is_empty()
-        && paths
-            .iter()
-            .all(|p| p.canonicalize().is_ok_and(|p| p == bindings))
-}
-
 /// Whether `name`, declared in `paths` and not defined by velt_rt, is a WebAssembly-only leaf:
 /// declared in one file of `WASM_ONLY_BINDINGS` and nowhere else, and defined by velt_rt_wasm (whose check
 /// below verifies its signature). A declaration velt_rt lacks in any other std file is a
@@ -413,9 +395,7 @@ fn std_declarations_match_velt_rt() {
         .filter(|m| {
             let name = m.split_once(':').map_or("", |(n, _)| n);
             let paths = declared_in.get(name).map_or(&[][..], Vec::as_slice);
-            let wasm_only = wasm_only_leaf(name, paths, &wasm)
-                || wasm_tcp_binding(paths)
-                || EXECUTOR_ONLY.contains(&name);
+            let wasm_only = wasm_only_leaf(name, paths, &wasm) || EXECUTOR_ONLY.contains(&name);
             !(m.ends_with(", not defined") && wasm_only)
         })
         .collect();
