@@ -80,7 +80,7 @@ macro_rules! with_iter_hooks {
             any_walk_values => lang_hooks_any_values, "anyValues", sig((move any, bool) -> any);
             /// `const [a, b] = v` of an `any` `v`: a generator's next `n` values, as an array, the
             /// generator closed after them; `v` itself otherwise.
-            any_take => lang_hooks_any_values, "anyTake", sig((any, f64) -> any);
+            any_take => lang_hooks_any_values, "anyTake", sig((move any, f64) -> any);
         }
     };
 }
