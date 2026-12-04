@@ -23,33 +23,23 @@ impl FnCx<'_, '_> {
     /// [`block_narrowed`](Self::block_narrowed), and the facts that still hold at the end of
     /// the block: those assumed at its start that its statements did not undo, and those its
     /// own statements established (`y = "filled";`, `if (y == null) return;`).
-    pub(super) fn block_narrowed_ending(
+    fn block_narrowed_ending(
         &mut self,
         b: &ast::Block,
         narrow: &[Fact],
     ) -> (hir::Block, Vec<Fact>) {
-        self.narrowed_ending(b.span, narrow, |s, out| s.stmts_into(&b.stmts, out))
-    }
-
-    /// The block at `span` of the statements `check` gives, as `block_narrowed_ending` does.
-    pub(super) fn narrowed_ending(
-        &mut self,
-        span: Span,
-        narrow: &[Fact],
-        check: impl FnOnce(&mut Self, &mut Vec<hir::Stmt>),
-    ) -> (hir::Block, Vec<Fact>) {
-        self.push_scope_until(span.hi);
+        self.push_scope_until(b.span.hi);
         for fact in narrow {
             self.narrow(fact);
         }
         let mut stmts = vec![];
-        check(self, &mut stmts);
+        self.stmts_into(&b.stmts, &mut stmts);
         let facts = self.scope_end_facts();
         self.pop_scope();
         let block = hir::Block {
             stmts,
             value: None,
-            span,
+            span: b.span,
         };
         (block, facts)
     }
@@ -209,24 +199,28 @@ impl FnCx<'_, '_> {
     /// that still hold where it falls through (see [`block_narrowed_ending`]).
     ///
     /// [`block_narrowed_ending`]: Self::block_narrowed_ending
-    pub(super) fn stmt_as_block_ending(
-        &mut self,
-        s: &ast::Stmt,
-        narrow: &[Fact],
-    ) -> (hir::Block, Vec<Fact>) {
-        match &s.kind {
-            ast::StmtKind::Block(b) => self.block_narrowed_ending(b, narrow),
-            _ => self.narrowed_ending(s.span, narrow, |cx, out| cx.stmt(s, out)),
+    fn stmt_as_block_ending(&mut self, s: &ast::Stmt, narrow: &[Fact]) -> (hir::Block, Vec<Fact>) {
+        if let ast::StmtKind::Block(b) = &s.kind {
+            return self.block_narrowed_ending(b, narrow);
         }
+        self.push_scope_until(s.span.hi);
+        for fact in narrow {
+            self.narrow(fact);
+        }
+        let mut stmts = vec![];
+        self.stmt(s, &mut stmts);
+        let facts = self.scope_end_facts();
+        self.pop_scope();
+        let block = hir::Block {
+            stmts,
+            value: None,
+            span: s.span,
+        };
+        (block, facts)
     }
 
     /// Expression in statement position (value discarded).
     pub fn expr_stmt(&mut self, e: &ast::Expr) -> hir::Expr {
-        self.dropped(e, false)
-    }
-
-    /// `e` with its value dropped; `void`: by `void e`, which may drop a promise too.
-    pub(super) fn dropped(&mut self, e: &ast::Expr, void: bool) -> hir::Expr {
         let unit = Some(self.cx.ty.unit);
         match &e.kind {
             ast::ExprKind::Update { .. } | ast::ExprKind::Assign { op: Some(_), .. }
@@ -238,12 +232,14 @@ impl FnCx<'_, '_> {
                 self.update(*op, *prefix, target, false, e.span)
             }
             ast::ExprKind::Assign { op, target, value } => self.assign(*op, target, value, e.span),
-            ast::ExprKind::Paren(inner) => self.dropped(inner, void),
-            ast::ExprKind::Cond { .. }
-            | ast::ExprKind::Binary {
-                op: ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Nullish,
-                ..
-            } => self.dropped_branches(e, void),
+            ast::ExprKind::Paren(inner)
+                if matches!(
+                    inner.kind,
+                    ast::ExprKind::Update { .. } | ast::ExprKind::Assign { .. }
+                ) =>
+            {
+                self.expr_stmt(inner)
+            }
             // `await null;`: one step (`expr::await_value`).
             ast::ExprKind::Await(inner)
                 if self.f.is_async && crate::body::expr::await_value::nothing_lit(inner) =>
@@ -254,15 +250,87 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Unary {
                 op: ast::UnaryOp::Void,
                 expr,
-            } => self.dropped(expr, true),
+            } => {
+                self.stmt_yields(expr);
+                let h = self.discarded_expr(expr);
+                self.discard_hand_back(h)
+            }
             _ => {
                 self.stmt_yields(e);
                 let h = self.discarded_expr(e);
-                if !void {
-                    self.check_floating(e, &h);
-                }
+                self.check_floating(e, &h);
                 self.discard_hand_back(h)
             }
+        }
+    }
+
+    fn if_stmt(
+        &mut self,
+        cond: &ast::Expr,
+        then: &ast::Block,
+        els: Option<&ast::Stmt>,
+        span: Span,
+        out: &mut Vec<hir::Stmt>,
+    ) {
+        let (when_true, when_false) = self.narrowing(cond);
+        let c = self.cond(cond);
+        let c = self.primitive_guard(cond, c);
+        let exhausted_before = self.exhausted_union_local();
+        let before = self.narrow_state();
+        let super_before = (self.f.super_called, self.f.before_super);
+        // Each branch starts from the state before the `if` with the condition's facts assumed,
+        // and ends with what still holds there: a branch's own assignments win over the facts it
+        // started from (#1226). Those end states are joined below.
+        // `if (Sha.isSupported())`, `if (typeIs<A, B>())`: what the `then` branch may call.
+        let guards = self.enter_guards(&c);
+        let unmarked = self.instanceof_unmark(cond);
+        let (t, then_facts) = self.block_narrowed_ending(then, &when_true);
+        self.restore_marks(unmarked);
+        self.exit_guards(guards);
+        then_facts.iter().for_each(|f| self.narrow(f));
+        let after_then = self.narrow_state();
+        self.restore_narrowing(&before);
+        // Each branch starts from the state before the `if`: `super(...)` once in each.
+        let super_then = (self.f.super_called, self.f.before_super);
+        (self.f.super_called, self.f.before_super) = super_before;
+        let (e, els_facts) = match els {
+            Some(s) => {
+                let (b, facts) = self.stmt_as_block_ending(s, &when_false);
+                (Some(b), facts)
+            }
+            // No `else`: the false facts hold where the `if` is skipped.
+            None => (None, when_false),
+        };
+        els_facts.iter().for_each(|f| self.narrow(f));
+        self.f.super_called |= super_then.0;
+        self.f.before_super &= super_then.1;
+        let then_div = crate::flow::block_diverges(&t, &self.cx.ty);
+        let els_div = e
+            .as_ref()
+            .is_some_and(|b| crate::flow::block_diverges(b, &self.cx.ty));
+        // Only the branches that fall through decide what still holds after the `if`
+        // (`if (x == null) return;` narrows `x` for the rest of the block).
+        match (then_div, els_div) {
+            (false, false) => self.meet_narrowing(&after_then),
+            (false, true) => self.restore_narrowing(&after_then),
+            _ => {}
+        }
+        Self::push(
+            out,
+            S::If {
+                cond: c,
+                then: t,
+                els: e,
+            },
+            span,
+        );
+        if !exhausted_before && self.exhausted_union_local() {
+            // Every member of a union local was handled by a branch that left: the rest of
+            // the block is unreachable (an `instanceof` / `typeof` chain is exhaustive).
+            let msg = self.str_lit("unreachable: every union member was handled", span);
+            let never = self.cx.ty.never;
+            let p = self.intrinsic(hir::Intrinsic::Panic, vec![msg], never, span);
+            Self::push(out, S::Expr(p), span);
         }
     }
 

@@ -26,7 +26,7 @@ use crate::body::stmt::void_op;
 use crate::body::{FnCx, Frame, LocalKind, Want};
 use crate::collect::fn_placeholder;
 use crate::defs::{BodyState, DefInfo, FnKind, ParamSig};
-use crate::hir::{self, Def, DefId, ExprKind as H, LocalId, PassMode, StmtKind as S, TyId};
+use crate::hir::{self, Def, DefId, ExprKind as H, LocalId, PassMode, StmtKind as S, TyId, TyKind};
 
 /// What [`FnCx::trial_frames`] saves.
 pub(crate) struct TrialFrames {
@@ -157,17 +157,6 @@ impl FnCx<'_, '_> {
                 return self.error_expr(e.span);
             }
         }
-        // An arrow joined with a function that gives nothing, converted after its check
-        // (`void_join`): it takes the other one's parameters, but gives what it gives. (The
-        // conversion checks it again, unmarked, as giving what the other one does.)
-        let converted =
-            self.dropped_results.contains(&e.span) && !self.void_arrows.contains(&e.span);
-        // One that never ends, first in the join: typed as one giving a value is (`void_join`).
-        let exp = exp.or_else(|| self.never_hints.get(&e.span).copied());
-        let exp = match converted {
-            true => exp.and_then(|t| self.params_only(t)),
-            false => exp,
-        };
         // Against a union of function types, the arrow is typed by one member; the caller
         // converts the closure to the union.
         let members = self.arrow_members(exp, *is_async, params.len());
@@ -236,10 +225,6 @@ impl FnCx<'_, '_> {
             .unwrap_or(params.len());
         let ret_ty = match ret {
             Some(t) => Some(self.closure_ret_annotation(t, is_async)),
-            None if self.void_arrows.contains(&e.span) => match is_async {
-                true => Some(self.cx.ty.async_result(self.cx.ty.unit)),
-                false => Some(self.cx.ty.unit),
-            },
             None => exp_ret
                 .map(|r| {
                     if is_async {
@@ -260,12 +245,9 @@ impl FnCx<'_, '_> {
         frame.assign_ends = self.arrow_scans.assignment_ends(e);
         // A future owns everything it uses: async closures always capture by value.
         frame.escaping = escaping || is_async;
-        // A marked async arrow gives `Promise<void>`: it drops its value too (`void_join`).
-        let void_async = is_async && self.void_arrows.contains(&span);
-        frame.discards_value =
-            ret.is_none() && (!is_async && ret_ty == Some(self.cx.ty.unit) || void_async);
+        frame.discards_value = ret.is_none() && !is_async && ret_ty == Some(self.cx.ty.unit);
         frame.asserted_ret = ret.is_none() && self.asserted_fn == Some(e.span);
-        frame.never_end = ret.is_none() && (exp.is_none() || converted || promise_callback);
+        frame.never_end = ret.is_none() && (exp.is_none() || promise_callback);
         frame.is_async = is_async;
         frame.return_site.ret_span = ret.filter(|_| !is_async).map(|t| t.span);
         frame.return_site.closure_at = Some(span);
@@ -503,11 +485,19 @@ impl FnCx<'_, '_> {
                     Some(r) if r == self.cx.ty.unit && void_op(e).is_some() => {
                         self.expr_stmt(void_op(e).unwrap_or(e))
                     }
-                    Some(r) => self.returned(e, r),
+                    Some(r) => {
+                        // A result of `void | undefined` from context takes no length: the `push`
+                        // calls in it give nothing, as in an inferred result. (A `void` result
+                        // drops whatever the body gives.)
+                        let unit = self.cx.ty.unit;
+                        if matches!(self.cx.ty.kind(r), TyKind::Option(x, _) if *x == unit) {
+                            self.inferred_result(e);
+                        }
+                        self.returned(e, r)
+                    }
                     // `() => a` of a constant of widening literals: so is a call's result.
                     None => {
-                        // `(s) => log.push(s)` gives nothing, so joins of it type as they did
-                        // before `push` gave its length.
+                        // `(s) => log.push(s)` gives nothing: no function's type comes from `push`.
                         self.inferred_result(e);
                         let h = self.expr(e, None, Want::Move);
                         self.f.widening_result = self.fresh_depth(e);
@@ -542,7 +532,7 @@ impl FnCx<'_, '_> {
             }
             ast::ArrowBody::Block(b) => {
                 let mut stmts = vec![];
-                self.fn_body_stmts(b, &mut stmts);
+                self.stmts_into(&b.stmts, &mut stmts);
                 let mut block = hir::Block {
                     stmts,
                     value: None,

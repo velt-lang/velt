@@ -45,10 +45,6 @@ pub(crate) struct Frame {
     /// is a promise callback): an end never reached and no `return` give `never`, as in
     /// TypeScript. Inferred for a type argument (`xs.map((x) => { throw e; })`) it stays `void`.
     pub never_end: bool,
-    /// Its result joins functions as before (`void_join`): one it returns never ends, or one is
-    /// no arrow and the body checks that way. A value function returned beside one giving
-    /// nothing keeps its type (`converts`).
-    pub returns_kept: bool,
     /// Body of an `async` function / arrow: `await` is allowed.
     pub is_async: bool,
     /// The program's top-level statements (the root file's generated `async main`): its
@@ -296,7 +292,6 @@ impl Frame {
             discards_value: false,
             asserted_ret: false,
             never_end: false,
-            returns_kept: false,
             is_async: false,
             top_level: false,
             top_level_outer: vec![],

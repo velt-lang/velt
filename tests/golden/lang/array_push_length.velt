@@ -147,11 +147,8 @@ function main() {
   const t = out.length > 0;
   t && out.push(100);
   t || out.push(101);
-  t && log("and");
-  t || log("or");
   t ? out.push(102) : log("else");
   !t ? log("then") : out.push(103);
-  t && (t ? log("nested") : out.push(0));
   (out.push(104));
   each((x) => x > 1 && out.push(x));
   each((x) => (x > 1 ? out.push(x) : log("one")));

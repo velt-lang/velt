@@ -539,7 +539,7 @@ impl FnCx<'_, '_> {
 
     /// `Promise<T, E1>` → `Promise<T, E2>`: the same `T` (the wrapper copies the value as it is),
     /// or a `Promise<never, E1>`, which gives no value, as any `Promise<U, E2>` (`E2` may be
-    /// `never` too), or a `void` a marked function drops its value for (`void_join`); and `E2` allows every error `E1` can reject with (an unrelated error type is
+    /// `never` too); and `E2` allows every error `E1` can reject with (an unrelated error type is
     /// still a mismatch).
     pub(super) fn widens_promise(&mut self, from: TyId, to: TyId) -> bool {
         let (&TyKind::Promise(x, e), &TyKind::Promise(y, f)) =
@@ -549,8 +549,7 @@ impl FnCx<'_, '_> {
         };
         // A `Promise<never, E>` (`Promise.resolve().then(() => { throw e; })`) never gives a
         // value, so it is a promise of any value type, as in TypeScript (#3644).
-        let dropped = self.dropping_result && y == self.cx.ty.unit;
-        let value = x == y || self.cx.ty.is_bottom(x) || dropped;
+        let value = x == y || self.cx.ty.is_bottom(x);
         value && (e != f || x != y) && self.cx.error_outside(Some(f), Some(e)).is_none()
     }
 

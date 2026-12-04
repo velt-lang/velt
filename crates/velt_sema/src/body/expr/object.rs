@@ -38,7 +38,7 @@ impl FnCx<'_, '_> {
     }
 
     /// [`Self::array_lit`] against `exp` from [`Self::array_expected`].
-    pub(super) fn array_lit_checked(
+    pub(super) fn array_lit_in(
         &mut self,
         elems: &[ast::Expr],
         exp: Option<TyId>,
@@ -48,7 +48,7 @@ impl FnCx<'_, '_> {
             return self.tuple_lit(elems, &ts, exp.expect("ICE: tuple"), span);
         }
         let raw_elem = exp.and_then(|t| self.literal_elem(t, elems));
-        let exp_elem = self.known_elem(raw_elem);
+        let exp_elem = raw_elem.filter(|t| !self.cx.ty.has_error(*t));
         // A tuple element type that is only partly known (`[K, V][]` while inferring `K` and
         // `V`) still says the elements are tuples: the first one is checked against it.
         let tuple_shape = raw_elem.filter(|t| matches!(self.cx.ty.kind(*t), TyKind::Tuple(_)));

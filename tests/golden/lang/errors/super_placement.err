@@ -12,7 +12,7 @@ super_placement.velt:67:11: error: 'super' must be called before accessing 'this
 super_placement.velt:73:11: error: 'super' must be called before accessing a property of 'super' in the constructor of a derived class
 super_placement.velt:79:9: error: `super(...)` must be a statement of its own in the constructor's body, not part of an expression
 the base constructor and this class's field initializers run there, exactly once on every path
-super_placement.velt:79:20: error: `super(...)` must be a statement of its own in the constructor's body, not part of an expression
+super_placement.velt:79:20: error: `super(...)` is called once, as a statement of the constructor's body
 the base constructor and this class's field initializers run there, exactly once on every path
 super_placement.velt:85:5: error: `super(...)` is only available in a constructor of a class that `extends` another
 super_placement.velt:90:3: error: the constructor of `Missing` must call `super(...)`

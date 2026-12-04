@@ -277,7 +277,7 @@ pub(crate) fn scan_stmt(st: &ast::Stmt) -> Scan {
 }
 
 /// Does the function body `b` return a value (`return e;` outside nested functions)?
-pub(crate) fn returns_value(b: &ast::Block) -> bool {
+pub(super) fn returns_value(b: &ast::Block) -> bool {
     b.stmts.iter().any(stmt_returns_value)
 }
 

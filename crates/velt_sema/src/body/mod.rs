@@ -38,7 +38,6 @@ mod arrow_scans;
 mod assign_ends;
 mod assign_narrow;
 pub(crate) mod assigned;
-mod branch_stmts;
 mod checked_copies;
 mod closure_assigned;
 pub(crate) mod closure_group;
@@ -251,15 +250,6 @@ pub(crate) const ADOPT_LABEL: &str = "<adopt>";
 pub(crate) enum OptionalSlot {
     Param,
     Field,
-}
-
-/// How the code being checked joins functions that disagree (`expr/void_join.rs`).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum MainJoins {
-    /// Marked where they disagree: the value of one beside one giving nothing is dropped.
-    Off,
-    /// As before marks: a join that checks that way.
-    Unmarked,
 }
 
 pub(crate) struct FnCx<'a, 'm> {
@@ -510,20 +500,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The expression statement being checked, whose value is discarded (`expr_stmt`).
     pub discard_at: Option<Span>,
     /// `push` calls that give nothing, as before `push` gave its length: any in a function's
-    /// inferred result (`void_join::inferred_result_pushes`), a branch of a `?:`, an operand of
-    /// `??`, `||` or `&&`, an awaited one (`void_join::void_push_operands`).
+    /// inferred result, a branch of a `?:`, an operand of `??`, `||` or `&&`, an awaited one
+    /// (`expr/push_rule.rs`).
     pub void_pushes: rustc_hash::FxHashSet<Span>,
-    /// The functions that drop their result, joined with one that gives nothing
-    /// (`expr/void_join.rs`), and the arrows of them checked as giving `void`.
-    pub dropped_results: rustc_hash::FxHashSet<Span>,
-    pub void_arrows: rustc_hash::FxHashSet<Span>,
-    /// Arrows of such joins that never end, and the function type they are checked as.
-    pub never_hints: rustc_hash::FxHashMap<Span, TyId>,
-    /// A `?:`, an array or a function body joining functions that disagree is checked as before
-    /// marks where that checks (`void_join::unmarked_ok`).
-    pub main_joins: MainJoins,
-    /// One of them is being converted: a promise of a value is one of `void`.
-    pub dropping_result: bool,
     /// The member of a recursive closure group whose arrow is about to be checked: group,
     /// member and its definition.
     pub pending_member: Option<(usize, usize, DefId)>,
@@ -633,11 +612,6 @@ impl<'a, 'm> FnCx<'a, 'm> {
             this_defaulted: Default::default(),
             discard_at: None,
             void_pushes: Default::default(),
-            dropped_results: Default::default(),
-            void_arrows: Default::default(),
-            never_hints: Default::default(),
-            main_joins: MainJoins::Off,
-            dropping_result: false,
             pending_member: None,
             adapting: false,
             rest_packs: Default::default(),

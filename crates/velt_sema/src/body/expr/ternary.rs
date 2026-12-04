@@ -7,30 +7,11 @@ use velt_syntax::ast;
 use super::ops::untyped;
 use super::widening_consts::plain_str;
 use crate::body::narrow::{nothing_word, only_nothings};
-use crate::body::{FnCx, MainJoins, Want};
+use crate::body::{FnCx, Want};
 use crate::hir::{self, ExprKind as H, Nothing, TyId};
 
 impl FnCx<'_, '_> {
     pub(crate) fn ternary(
-        &mut self,
-        cond: &ast::Expr,
-        then: &ast::Expr,
-        els: &ast::Expr,
-        exp: Option<TyId>,
-        span: Span,
-    ) -> hir::Expr {
-        // Functions joined with no type from context: as before marks where that checks.
-        let joined = exp.is_none()
-            && self.main_joins == MainJoins::Off
-            && self.nothings_conditional_ty(then, els).is_none();
-        let way = match joined {
-            true => self.mark_void_branches(cond, then, els, span),
-            false => None,
-        };
-        self.joined(way, |s| s.ternary_in(cond, then, els, exp, span))
-    }
-
-    fn ternary_in(
         &mut self,
         cond: &ast::Expr,
         then: &ast::Expr,
@@ -346,14 +327,9 @@ impl FnCx<'_, '_> {
             return (t, f, e);
         }
         let unit = self.cx.ty.unit;
-        let length = |s: &Self, h: &hir::Expr| h.ty == unit || s.is_push_length(h);
-        if (tt == unit || ft == unit) && !(length(self, &t) && length(self, &f)) {
+        if tt == unit || ft == unit {
             self.report_mismatch(tt, &f);
             return (t, f, tt);
-        }
-        if tt == unit || ft == unit {
-            // `c ? xs.push(x) : log(x)`: TypeScript's `number | void`, whose value says nothing.
-            return (self.dropped_value(t), self.dropped_value(f), unit);
         }
         let span = t.span.to(f.span);
         self.union_join(t, f, span)

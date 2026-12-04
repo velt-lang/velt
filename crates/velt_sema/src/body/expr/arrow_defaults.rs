@@ -164,11 +164,7 @@ impl FnCx<'_, '_> {
         args: &[ast::Expr],
         slots: &mut [Option<TyId>],
     ) {
-        if slots.iter().all(Option::is_some) {
-            return;
-        }
-        self.mark_void_args(c, args);
-        if !args.iter().any(|a| as_arrow(a).is_some()) {
+        if slots.iter().all(Option::is_some) || !args.iter().any(|a| as_arrow(a).is_some()) {
             return;
         }
         let mut found: Vec<(usize, TyId, bool)> = vec![];
