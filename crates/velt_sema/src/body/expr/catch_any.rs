@@ -76,6 +76,17 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// Is a dynamic value (`any`, `unknown`, `object`, `Function`) of type `ty` moved out of a
+    /// variable shared instead, in a `try` with a `catch` of a user module? A `try` body that
+    /// moves a variable declared outside it keeps its `catch` from taking the `TypeError` that
+    /// lowering throws there ([`plain_try`]): `ToString`'s of a value put in an array, an object or
+    /// a call's arguments (#4376), as for an argument of a call through `any` (dynamic_member.rs).
+    pub(crate) fn shares_in_catch(&self, ty: TyId) -> bool {
+        self.f.catch_depth > 0
+            && !self.cx.scopes[self.module].is_std
+            && self.cx.dynamic(ty).is_some()
+    }
+
     /// A write of a frozen value's type was made here (`hook_calls::Call::emit_fault`): counted
     /// in user modules only, as a call through `any` is.
     pub(crate) fn note_frozen_fault(&mut self) {

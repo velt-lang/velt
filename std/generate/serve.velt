@@ -62,6 +62,7 @@ function readType(id: i64, v: JsonValue): Type {
   t.repr = str(v.get("repr"));
   t.args = nums(v.get("args"));
   t.arms = nums(v.get("arms"));
+  t.keyOrder = nums(v.get("keyOrder"));
   t.base = num(v.get("base"));
   t.subclasses = nums(v.get("subclasses"));
   t.literal = str(v.get("literal"));
