@@ -1,3 +1,0 @@
-// velt/sync (internal): the runtime functions velt/sync calls.
-
-export declare function velt_rt_thread_yield(): void;

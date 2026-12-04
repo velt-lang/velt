@@ -1,0 +1,9 @@
+// `globalThis.Array.prototype.push` as a value past a local `Array` is the error it is without
+// the local (#4365).
+function a(Array: number): number {
+  const p = globalThis.Array.prototype.push;
+  return Array;
+}
+function main() {
+  a(3);
+}

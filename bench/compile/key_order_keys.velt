@@ -1,0 +1,17 @@
+// Key order (#1593): `Object.keys` alone of a type whose literals write its keys out of
+// declaration order (`Moved`, every key always present): one constant array per type, as for a
+// type that keeps its order. Run row of bench/compile/hooks_ab.sh.
+interface Moved {
+  id: number;
+  name: string;
+  tags: string[];
+}
+
+function main() {
+  let n = 0;
+  for (let i = 0; i < 200000; i++) {
+    const m: Moved = { name: "x", tags: [], id: i };
+    n += Object.keys(m).length;
+  }
+  console.log(n);
+}

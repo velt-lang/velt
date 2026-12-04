@@ -104,7 +104,7 @@ impl FnLower<'_, '_> {
             let (bad, ok) = (self.new_block(), self.new_block());
             self.branch(np, bad, ok);
             self.switch_to(bad);
-            self.panic_msg("TypeError: Cannot convert object to primitive value");
+            self.fault_type_error("Cannot convert object to primitive value");
             self.goto(ok);
             self.switch_to(ok);
         }
