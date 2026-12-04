@@ -36,9 +36,12 @@ mod hook_stubs;
 mod live;
 mod number_text;
 mod record_conversions;
+mod sched_lists;
 mod share_off;
 
 use record_conversions::holds_string_record;
+use sched_lists::SCHED_CELL_HOOKS;
+pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 
 pub(crate) use hook_stubs::{declared as declared_hook, stub as hook_stub};
 
@@ -461,85 +464,12 @@ pub(crate) fn reach(cx: &mut Ctx) {
     }
 }
 
-/// The executor in Velt's hooks (velt_common `std_hooks.rs`, `sched_*`), which lowering calls on a
-/// native target ([`sched_hooks`]).
-pub(crate) const SCHED_HOOKS: &[&str] = &[
-    velt_common::std_hook!(program_thread),
-    velt_common::std_hook!(sched_export_enter),
-    velt_common::std_hook!(sched_export_exit),
-    velt_common::std_hook!(sched_block_on),
-    velt_common::std_hook!(sched_spawn),
-    velt_common::std_hook!(sched_yield),
-    velt_common::std_hook!(sched_yield_fut),
-    velt_common::std_hook!(sched_yield_ready),
-    velt_common::std_hook!(sched_yield_drop),
-    velt_common::std_hook!(sched_finish),
-    velt_common::std_hook!(sched_box),
-    velt_common::std_hook!(sched_start),
-    velt_common::std_hook!(sched_detach),
-    velt_common::std_hook!(sched_transfer),
-    velt_common::std_hook!(sched_share),
-    velt_common::std_hook!(sched_fut_id),
-    velt_common::std_hook!(sched_fut_alias),
-    velt_common::std_hook!(sched_fut_views),
-    velt_common::std_hook!(sched_handled),
-    velt_common::std_hook!(sched_peek),
-    velt_common::std_hook!(sched_await_tick),
-    velt_common::std_hook!(sched_await_ready),
-    velt_common::std_hook!(sched_microtask),
-    velt_common::std_hook!(sched_latch_new),
-    velt_common::std_hook!(sched_latch_free),
-    velt_common::std_hook!(sched_latch_open),
-    velt_common::std_hook!(sched_latch_wait),
-    velt_common::std_hook!(sched_keep_alive_acquire),
-    velt_common::std_hook!(sched_keep_alive_release),
-    velt_common::std_hook!(sched_unref_due),
-    velt_common::std_hook!(sched_tla_at),
-    velt_common::std_hook!(sched_spawn_fut),
-    velt_common::std_hook!(sched_pinned),
-    velt_common::std_hook!(sched_sleep),
-    velt_common::std_hook!(sched_all),
-    velt_common::std_hook!(sched_race),
-    velt_common::std_hook!(sched_timer_new),
-    velt_common::std_hook!(sched_timer_turn),
-    velt_common::std_hook!(sched_timer_again),
-    velt_common::std_hook!(sched_timer_clear),
-    velt_common::std_hook!(sched_timer_free),
-    velt_common::std_hook!(sched_uncaught_now),
-    velt_common::std_hook!(sched_exit),
-    velt_common::std_hook!(sched_quiet),
-    velt_common::std_hook!(sched_module_state),
-    velt_common::std_hook!(sched_module_block),
-    velt_common::std_hook!(sched_module_ready),
-    velt_common::std_hook!(sched_module_touch),
-    velt_common::std_hook!(sched_module_with),
-    velt_common::std_hook!(sched_module_with_end),
-    velt_common::std_hook!(sched_task_id),
-];
-
-/// The debug cell check's hooks under the executor in Velt (sched_cells.velt): only a debug
-/// compiler emits the checks (velt_vir `LowerOptions::cell_checks`), so only it loads them.
-const SCHED_CELL_HOOKS: &[&str] = &[
-    velt_common::std_hook!(sched_cell_new),
-    velt_common::std_hook!(sched_cell_use),
-    velt_common::std_hook!(sched_cell_give),
-    velt_common::std_hook!(sched_cell_copy),
-    velt_common::std_hook!(sched_cell_free),
-];
-
 /// A check by units starts the hooks that wait for what the
 /// program does again: none is live yet.
 pub(super) fn units_restart(cx: &mut Ctx) {
     (cx.lazy.record_hooks, cx.lazy.sched_hooks) = (false, false);
     cx.lazy.share_off_hooks = false;
 }
-
-/// A JS host's turns on the executor in Velt (sched_host.velt), checked with [`SCHED_HOOKS`] on
-/// wasm32 only: lowering calls them only for a JS host.
-pub(crate) const HOST_HOOKS: &[&str] = &[
-    velt_common::std_hook!(sched_host_main),
-    velt_common::std_hook!(sched_host_promise),
-];
 
 /// Adds [`SCHED_HOOKS`] to `found` the first time, on a native target (`Lazy::native_executor`)
 /// when live code runs on it (`live::Live::tasks`: async code, or an extern the executor serves). A
