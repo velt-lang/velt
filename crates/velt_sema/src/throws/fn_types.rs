@@ -155,6 +155,9 @@ pub(crate) struct FnSites {
     /// The late `const`s (by name span) a read of which throws its `ReferenceError` in this
     /// check (`throws::tdz_stops`).
     pub(crate) tdz_thrown: FxHashSet<Span>,
+    /// `ReferenceError`, when this check stopped reads of more late `const`s: the next check
+    /// infers its sets without what those reads threw (`throws::tdz_stops`).
+    pub(super) tdz_strip: Option<DefId>,
     /// Where this check stands on the flag before inference ends (`throws::any_calls`).
     pub(crate) any_now: AnyNow,
     /// Structural matches of a converted value's errors (its type, the sites, the errors),

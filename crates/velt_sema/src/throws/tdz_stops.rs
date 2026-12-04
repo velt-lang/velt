@@ -9,7 +9,6 @@
 use rustc_hash::FxHashSet;
 use velt_common::Span;
 
-use super::fn_types::Portable;
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
 
@@ -24,18 +23,10 @@ impl Ctx<'_> {
         }
         self.fn_sites.grew |= grew;
         if grew {
-            // What this check inferred from those reads' errors goes: the next check infers
-            // the sets again, a `ReferenceError` thrown otherwise included.
-            if let Some(re) = self.prelude_adt("ReferenceError") {
-                let keep = |p: &Portable| !matches!(p, Portable::Def(d, ..) if *d == re);
-                let found = &mut self.fn_sites.found;
-                let sets = (found.sites.values_mut())
-                    .chain(found.hints.values_mut().map(|h| &mut h.1))
-                    .chain(found.slots.values_mut().map(|h| &mut h.1));
-                for set in sets {
-                    set.retain(keep);
-                }
-            }
+            // What this check's sets took from those reads' errors goes when the next check
+            // starts (`FnSites::grown`): it infers them again, a `ReferenceError` thrown
+            // otherwise included.
+            self.fn_sites.tdz_strip = self.prelude_adt("ReferenceError");
         }
         grew && !self.fn_sites.last
     }

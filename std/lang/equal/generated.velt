@@ -114,14 +114,17 @@ function mixedMaps(ta: string, tb: string): bool {
   return tb.startsWith("map|keyed|") && ta.startsWith("map||") && tb.slice(10) == ta.slice(5);
 }
 
-/** The `kind|repr|name` of a runtime type text (`anyReflectInfo`): what tells two types apart. */
-/** Is a value of kind `kind` and one of runtime type `tb` a `Record` and an object (both plain objects in Node)? */
+/**
+ * Is a value of kind `kind` and one of runtime type `tb` a `Record` and an object (both plain
+ * objects in Node)?
+ */
 function plainPair(kind: string, tb: string): bool {
   return (
     (kind == "record" && tb.startsWith("object|")) || (kind == "object" && tb.startsWith("record|"))
   );
 }
 
+/** The `kind|repr|name` of a runtime type text (`anyReflectInfo`): what tells two types apart. */
 function typeFields(info: string): string {
   const kind = info.indexOf("|");
   const repr = info.indexOf("|", kind + 1);

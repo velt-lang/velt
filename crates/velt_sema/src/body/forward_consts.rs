@@ -120,20 +120,39 @@ pub(super) fn find(stmts: &[ast::Stmt]) -> Vec<Forward> {
 /// (`nested_closures`), and the nested functions that stay functions capture nothing.
 fn may_run_between(stmts: &[ast::Stmt], first: usize, decl: usize, name: &str) -> bool {
     use crate::nested_closures::scan::scan_stmt;
+    // Every variable of the block up to the declaration whose value may reach a closure reading
+    // `name`, through any chain of others, wherever it is declared: a closure declared before
+    // the reader that calls it (`const a = () => b(); const b = () => k;`) reaches it too.
+    let refs: Vec<FxHashSet<String>> = stmts[..=decl].iter().map(|s| scan_stmt(s).refs).collect();
     let mut held: FxHashSet<String> = FxHashSet::default();
     held.insert(name.to_string());
-    for s in &stmts[first..=decl] {
-        let reaches = scan_stmt(s).refs.iter().any(|r| held.contains(r));
-        if !reaches {
+    loop {
+        let mut grew = false;
+        for (s, r) in stmts[..=decl].iter().zip(&refs) {
+            let S::Var(v) = &s.kind else { continue };
+            if !r.iter().any(|x| held.contains(x)) {
+                continue;
+            }
+            let mut names = vec![];
+            pattern_names(&v.pattern, &mut names);
+            for n in names {
+                grew |= held.insert(n.name.clone());
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    for (s, r) in stmts[first..=decl].iter().zip(&refs[first..]) {
+        if !r.iter().any(|x| held.contains(x)) {
             continue;
         }
         match &s.kind {
-            S::Var(v) if v.init.as_ref().is_none_or(inert) => match &v.pattern.kind {
-                ast::PatternKind::Ident(n) => {
-                    held.insert(n.name.clone());
+            S::Var(v) if v.init.as_ref().is_none_or(inert) => {
+                if !matches!(v.pattern.kind, ast::PatternKind::Ident(_)) {
+                    return true;
                 }
-                _ => return true,
-            },
+            }
             _ => return true,
         }
     }
