@@ -92,9 +92,10 @@ pub fn process_static(qualified: &str) -> Option<&'static Hook> {
 }
 
 /// The process statics only the executor's object shares with the program, on WebAssembly
-/// ([`EXECUTOR`]): `performance.now()`'s origin, which its timers count from. Natively each is an
-/// ordinary static atomic of the program's, under no symbol.
-const WASM_STATICS: &[&str] = &["clock_origin"];
+/// ([`EXECUTOR`]): `performance.now()`'s origin, which its timers count from, the environment's
+/// lock and own-variable bits, which its debug switches read with, and the off-task hub's link.
+/// Natively each is an ordinary static atomic of the program's, under no symbol.
+const WASM_STATICS: &[&str] = &["clock_origin", "env_lock", "env_own", "share_off_link"];
 
 /// Is process static `h` the program's word under its symbol ([`static_symbol`]) in a build for
 /// WebAssembly (`wasm`) or not: every one on WebAssembly, natively those the runtime or a native
