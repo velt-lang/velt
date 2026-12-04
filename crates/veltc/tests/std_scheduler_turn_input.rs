@@ -128,7 +128,10 @@ fn a_task_the_rejecting_turn_spawns_runs_before_a_later_turns_claim() {
 /// after`.
 ///
 /// The pool's reads end in the order of their sizes only on an idle machine: the window `ordered`
-/// (sched_debug.velt) has them give their results in the order they started. And the monitor's
+/// (sched_debug.velt) has them give their results in the order they started. A worker held back
+/// after its `yieldNow` (a loaded machine) lets a read end before the turn starts, and its task
+/// then runs ahead of the turn, in Node as well: the program says so (`A ended first`), and such a
+/// run is checked against that order (`A ended first`, `caught`, `B`, `C`). And the monitor's
 /// moves are off (`VELT_RESCUE=0`): moving a stalled worker's tasks can reorder its wakes on its
 /// own (#4454).
 #[test]
@@ -172,7 +175,7 @@ fn a_later_turns_task_in_the_slot_keeps_its_place() {
 }
 
 /// Runs `exe` 5 times at each of `threads` workers, the monitor's moves off, under `window`
-/// (`VELT_SCHED_HANDLE_PAUSE`), and adds each run that is not `caught A B C after` to `bad`.
+/// (`VELT_SCHED_HANDLE_PAUSE`), and adds each run not in the order [`in_order`] takes to `bad`.
 fn order_runs(
     exe: &Path,
     threads: &[&str],
@@ -194,7 +197,7 @@ fn order_runs(
             };
             let o = c.output().unwrap();
             let out = String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n");
-            if o.status.code() != Some(0) || out != "caught\nA\nB\nC\nafter\n" {
+            if o.status.code() != Some(0) || !in_order(&out) {
                 bad.push(format!(
                     "{threads} workers, run {i}: exit {:?}, stdout {out:?}, stderr {}",
                     o.status.code(),
@@ -205,11 +208,33 @@ fn order_runs(
     }
 }
 
+/// Whether `out` is `caught A B C after`, or the same order with the first tasks before `caught`
+/// for the reads that ended before the turn began (`A ended first`).
+fn in_order(out: &str) -> bool {
+    let lines: Vec<&str> = out.lines().collect();
+    let early = lines
+        .iter()
+        .take_while(|l| l.ends_with(" ended first"))
+        .count();
+    let names = ["A", "B", "C"];
+    let mut want: Vec<String> = names[..early.min(3)]
+        .iter()
+        .map(|n| format!("{n} ended first"))
+        .collect();
+    want.push("caught".into());
+    want.extend(names[early.min(3)..].iter().map(|n| n.to_string()));
+    want.push("after".into());
+    out.ends_with('\n') && lines == want
+}
+
 /// The program of [`a_later_turns_task_sent_back_keeps_its_place`].
 const THREE_READS: &str = r#"import { readFile, writeFile } from "velt/fs";
 import { tmpdir } from "velt/os";
 
 class Boom extends Error {}
+
+// Set once the rejecting turn has begun.
+const STARTED = new Atomic<i64>(0);
 
 function spin(ms: number): void {
   const end = performance.now() + ms;
@@ -218,7 +243,8 @@ function spin(ms: number): void {
 
 async function rejects(go: Promise<void>): Promise<number> throws Boom {
   await go;
-  // The reads end meanwhile, in the order of their sizes.
+  STARTED.store(1, "seqcst");
+  // The reads end meanwhile; the window gives their results in the order they started.
   spin(200);
   throw new Boom("x");
 }
@@ -227,7 +253,8 @@ async function ticker(path: string, name: string): Promise<void> {
   try {
     await readFile(path);
   } catch (e) {}
-  console.log(name);
+  // A read that ended before the turn (a busy machine held worker 0) ran before it.
+  console.log(STARTED.load("seqcst") === 0 ? `${name} ended first` : name);
 }
 
 async function claim(q: Promise<number>): Promise<void> {
@@ -279,7 +306,7 @@ function spin(ms: number): void {
 
 async function rejects(go: Promise<void>): Promise<number> throws Boom {
   await go;
-  STARTED.store(1);
+  STARTED.store(1, "seqcst");
   // The waker on worker 1 wakes A, B and C meanwhile, in that order.
   spin(200);
   throw new Boom("x");
