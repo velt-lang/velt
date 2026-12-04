@@ -37,6 +37,7 @@ mod live;
 mod number_text;
 mod record_conversions;
 mod share_off;
+mod string_core;
 
 use record_conversions::holds_string_record;
 
@@ -451,7 +452,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         module_hooks(cx, &mut found);
         share_off::share_off_hooks(cx, &mut found);
         cpu_hook(cx, &mut found);
-        string_core(cx, &mut found);
+        string_core::string_core(cx, &mut found);
         let mut checked = false;
         for d in found {
             checked |= live::mark(cx, d);
@@ -612,37 +613,6 @@ fn cpu_hook(cx: &mut Ctx, found: &mut Vec<DefId>) {
     cx.lazy.cpu_hook = true;
     cx.demand_std(velt_common::std_module!(lang_hooks_cpu));
     found.extend(demanded::hook(cx, velt_common::std_hook!(cpu_start)));
-}
-
-/// The hooks of a string's copy and drop (std/lang/hooks/str_core.velt, #2196 track K S4).
-const STRING_CORE: [&str; 2] = ["str_clone", "str_drop"];
-
-/// Declares std's copy and drop of a string the first time: lowering calls them for every copy
-/// and drop of a heap string. Where the build links their module's object, each is declared and
-/// lowering calls the declaration (`hook_stubs::declared_lowered`); otherwise the module is loaded
-/// and both are live.
-fn string_core(cx: &mut Ctx, found: &mut Vec<DefId>) {
-    if cx.lazy.string_core || cx.lazy.live.finishing {
-        return;
-    }
-    cx.lazy.string_core = true;
-    let hooks = STRING_CORE.map(|name| {
-        let h = velt_common::std_hooks::HOOKS
-            .iter()
-            .find(|h| h.name == name);
-        h.expect("ICE: a string core hook missing from the table")
-    });
-    let mut declared = true;
-    for h in hooks {
-        declared &= hook_stubs::declared_lowered(cx, h);
-    }
-    if declared {
-        return;
-    }
-    cx.demand_std(velt_common::std_module!(lang_hooks_str_core));
-    for h in hooks {
-        found.extend(demanded::hook(cx, &h.qualified()));
-    }
 }
 
 /// Check the definition `d` if it is deferred and unchecked: whether it did.
