@@ -341,6 +341,11 @@ impl FnLower<'_, '_> {
             self.mem_copy_dyn(d, s, bytes, false);
             return;
         }
+        if share {
+            // A class of elements shared only here is counted too (else `ICE: a shared type was
+            // not counted`, `const [, ...r] = a.xs` with `a` replaced while `r` lives).
+            self.cx.note_share(elem);
+        }
         let k = self.temp(Ty::U64);
         self.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
         self.count_loop(k, n, |lw, k| {

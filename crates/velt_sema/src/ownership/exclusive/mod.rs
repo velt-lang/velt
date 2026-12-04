@@ -28,10 +28,12 @@
 //! `BorrowMut` or `Owned` one.
 
 mod conflict;
+mod groups;
 mod iteration;
 mod let_borrow;
 mod method_setter;
 mod share_value_reads;
+mod stores;
 mod this_alias;
 mod uses;
 
@@ -49,6 +51,7 @@ use crate::ownership::validate::place_text;
 use crate::visit::{self, VisitMut};
 
 use conflict::first_conflict;
+use groups::alias_groups;
 use uses::{Access, Aliases, Collector, Place, Proj, Use};
 
 use super::closure_names::Closures;
@@ -60,6 +63,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
     // program (`Checker::relaxed_callee`): built once, when the first of them is checked, while
     // every body is in place.
     let mut closures: Option<Closures> = None;
+    let stores = stores::param_stores(cx);
     let value_params = {
         let cx = &*cx;
         let fns = cx.defs.iter().enumerate().filter_map(|(i, d)| match d {
@@ -85,6 +89,9 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
             .iter()
             .map(|l| cx.is_shared_value(l.ty))
             .collect();
+        // A constructor's `this` is a new object, which no param can be.
+        let ctor = cx.fn_info(d).kind == FnKind::Ctor;
+        let groups = alias_groups(cx, &f, !ctor, true);
         let aliases = aliasing_params(cx, d, &f);
         let held = crate::ownership::held_closures(cx, &f.body.block);
         let col = Collector {
@@ -93,6 +100,8 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
             aliases: &aliases,
             held: &held,
             value_params: &value_params,
+            stores: &stores,
+            params: &groups,
         };
         let_borrow::check_body(
             &col,
@@ -113,7 +122,9 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
             closures: closures.as_ref(),
             held: &held,
             value_params: &value_params,
+            stores: &stores,
             soft: &soft,
+            param_groups: &groups,
             errors: vec![],
             shares: vec![],
         };
@@ -361,7 +372,7 @@ fn aliasing_params(cx: &mut Ctx, d: DefId, f: &FnDef) -> Aliases {
     if !as_value(cx, d) {
         return out;
     }
-    for (l, root) in alias_groups(cx, f) {
+    for (l, root) in alias_groups(cx, f, false, false) {
         out.insert(l, Place { root, proj: vec![] });
     }
     out
@@ -370,58 +381,6 @@ fn aliasing_params(cx: &mut Ctx, d: DefId, f: &FnDef) -> Aliases {
 /// Is `d` a closure or a function used as a value?
 fn as_value(cx: &Ctx, d: DefId) -> bool {
     cx.fn_info(d).kind == FnKind::Closure || cx.fn_values.iter().any(|(v, ..)| *v == d)
-}
-
-/// The non-Copy declared params of `f`, each with the first param it may be the same value as
-/// (itself if none).
-fn alias_groups(cx: &mut Ctx, f: &FnDef) -> FxHashMap<LocalId, LocalId> {
-    let mut out = FxHashMap::default();
-    let first = f.captures.len() + usize::from(f.self_ty.is_some());
-    // Params that may be the same value (directly or through another, `any`) are one place.
-    let params: Vec<(LocalId, crate::hir::TyId)> = f.params[first..]
-        .iter()
-        .filter(|p| !cx.is_copy(p.ty))
-        .map(|p| (p.local, p.ty))
-        .collect();
-    let mut set: Vec<usize> = (0..params.len()).collect();
-    fn find(set: &mut [usize], i: usize) -> usize {
-        let mut r = i;
-        while set[r] != r {
-            r = set[r];
-        }
-        set[i] = r;
-        r
-    }
-    for i in 0..params.len() {
-        for j in 0..i {
-            if may_be_same_value(cx, params[i].1, params[j].1) {
-                let (ri, rj) = (find(&mut set, i), find(&mut set, j));
-                set[ri.max(rj)] = ri.min(rj);
-            }
-        }
-    }
-    for i in 0..params.len() {
-        let root = params[find(&mut set, i)].0;
-        out.insert(params[i].0, root);
-    }
-    out
-}
-
-/// Can one value be of type `a` and of type `b` at once (so params of those types may be the
-/// same object)? Not instances of two classes neither of which extends the other, nor an array
-/// and a class instance; anything else (object types, which are structural, interfaces, `any`,
-/// type parameters, unions) may be.
-fn may_be_same_value(cx: &Ctx, a: crate::hir::TyId, b: crate::hir::TyId) -> bool {
-    if a == b {
-        return true;
-    }
-    let class = |t: crate::hir::TyId| cx.class_of(t).map(|(d, _)| d);
-    match (class(a), class(b)) {
-        (Some(x), Some(y)) => cx.class_extends(x, y) || cx.class_extends(y, x),
-        (Some(_), None) => !matches!(cx.ty.kind(b), TyKind::Array(_)),
-        (None, Some(_)) => !matches!(cx.ty.kind(a), TyKind::Array(_)),
-        (None, None) => true,
-    }
 }
 
 struct Checker<'a, 'm> {
@@ -438,6 +397,10 @@ struct Checker<'a, 'm> {
     held: &'a FxHashMap<LocalId, DefId>,
     /// The params of each function that may reach a function value.
     value_params: &'a crate::value_params::ValueParams,
+    /// What each function may replace below its params (`stores`).
+    stores: &'a stores::Stores,
+    /// The declared params that may be the same value, each with the first ([`alias_groups`]).
+    param_groups: &'a FxHashMap<LocalId, LocalId>,
     /// The function's soft moves (`FnInfo::soft_moves`).
     soft: &'a FxHashSet<Span>,
     errors: Vec<Diagnostic>,
@@ -457,6 +420,8 @@ impl Checker<'_, '_> {
             aliases: &self.aliases,
             held: self.held,
             value_params: self.value_params,
+            stores: self.stores,
+            params: self.param_groups,
         }
     }
 

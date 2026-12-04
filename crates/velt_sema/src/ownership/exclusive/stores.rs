@@ -1,0 +1,433 @@
+//! What a function may replace below what it is given (`touch(q)` with `q.c.s = "b"` replaces
+//! `q.c.s`, nothing above it): a part of another param read before a call of one stays valid
+//! when the call replaces nothing on the way to it, so it needs no share (`let_borrow.rs`).
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use super::uses::Proj;
+use crate::ctx::Ctx;
+use crate::hir::{
+    Callee, Def, DefId, Expr, ExprKind as E, FnDef, LocalId, StmtKind as S, TyKind, UseMode,
+};
+use crate::visit_ref::{self, Visit};
+
+/// A path from a param to a place below it.
+pub(super) type Path = Vec<Proj>;
+
+/// For each function whose stores are known: the paths, from any of its params (its captures
+/// too), of the places it may replace: assign a value that is not Copy to, change in place, or
+/// move out of, itself or through the functions it calls. A place none of them is on the way
+/// to stays where it is while the function runs. A function not here may replace anything.
+pub(super) struct Stores {
+    of: FxHashMap<DefId, Vec<Path>>,
+    /// The methods a virtual call of each class's slot may run (the class's and its subclasses').
+    virtuals: FxHashMap<(DefId, u32), Vec<DefId>>,
+}
+
+/// More paths than this, or a longer path, is cut to a shorter one (which covers more).
+const MAX_PATHS: usize = 16;
+const MAX_LEN: usize = 8;
+
+impl Stores {
+    /// The paths a call with `callee` and `args` may replace below each of its arguments, when
+    /// every function it may run is known.
+    pub fn of_call(&self, cx: &Ctx, callee: &Callee, args: &[Expr]) -> Option<Vec<Path>> {
+        let mut paths = vec![];
+        for d in self.callees(cx, callee, args)? {
+            for p in self.of.get(&d)? {
+                add(&mut paths, p.clone());
+            }
+        }
+        Some(paths)
+    }
+
+    /// The paths function `d` may replace below its params, when known.
+    pub fn of_fn(&self, d: DefId) -> Option<&[Path]> {
+        self.of.get(&d).map(|p| p.as_slice())
+    }
+
+    /// The functions a call may run: a known function or closure, or each method a virtual
+    /// call may choose.
+    fn callees(&self, cx: &Ctx, callee: &Callee, args: &[Expr]) -> Option<Vec<DefId>> {
+        match callee {
+            Callee::Def(d, _) => Some(vec![*d]),
+            Callee::Indirect(c) => match c.kind {
+                E::Closure(d) | E::FnRef(d, _) => Some(vec![d]),
+                E::Global(g) => crate::ownership::evidence::global_closure(cx, g).map(|d| vec![d]),
+                _ => None,
+            },
+            Callee::Virtual { slot } => {
+                let (class, _) = cx.class_of(args.first()?.ty)?;
+                self.virtuals.get(&(class, *slot)).cloned()
+            }
+            _ => None,
+        }
+    }
+}
+
+/// [`Stores`] of every function of the program.
+pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
+    let mut stores = Stores {
+        of: FxHashMap::default(),
+        virtuals: virtuals(cx),
+    };
+    let mut calls: FxHashMap<DefId, Vec<Call>> = FxHashMap::default();
+    for i in 0..cx.defs.len() {
+        if !matches!(cx.defs[i], Some(Def::Fn(_))) {
+            continue;
+        }
+        let Some(Def::Fn(f)) = cx.defs[i].take() else {
+            continue;
+        };
+        let found = scan(cx, &stores, &f);
+        cx.defs[i] = Some(Def::Fn(f));
+        if let Some((own, cs)) = found {
+            stores.of.insert(DefId(i as u32), own);
+            calls.insert(DefId(i as u32), cs);
+        }
+    }
+    // What a function replaces through a call: what the callee replaces below each argument.
+    // A function calling one that may replace anything may too. A function is looked at again
+    // only when one it calls changed, so a chain of 150,000 calls takes one pass, not one per
+    // link.
+    let mut callers: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+    for (d, cs) in &calls {
+        for c in cs {
+            for callee in &c.callees {
+                callers.entry(*callee).or_default().push(*d);
+            }
+        }
+    }
+    let mut work: Vec<DefId> = calls.keys().copied().collect();
+    let mut queued: FxHashSet<DefId> = work.iter().copied().collect();
+    while let Some(d) = work.pop() {
+        queued.remove(&d);
+        let Some(mut paths) = stores.of.get(&d).cloned() else {
+            continue;
+        };
+        let mut known = true;
+        let mut changed = false;
+        'calls: for c in &calls[&d] {
+            for callee in &c.callees {
+                let Some(below) = stores.of.get(callee) else {
+                    known = false;
+                    break 'calls;
+                };
+                for at in &c.at {
+                    for p in below {
+                        let mut whole = at.clone().unwrap_or_default();
+                        if at.is_some() {
+                            whole.extend(p);
+                        }
+                        changed |= add(&mut paths, whole);
+                    }
+                }
+            }
+        }
+        match known {
+            true if !changed => continue,
+            true => {
+                stores.of.insert(d, paths);
+            }
+            false => {
+                stores.of.remove(&d);
+            }
+        }
+        for u in callers.get(&d).into_iter().flatten() {
+            if queued.insert(*u) {
+                work.push(*u);
+            }
+        }
+    }
+    stores
+}
+
+/// A call in a body: the functions it may run, and where its arguments (and a called closure's
+/// captures) are below the caller's params (`None`: somewhere unknown).
+struct Call {
+    callees: Vec<DefId>,
+    at: Vec<Option<Path>>,
+}
+
+/// Add `p` to `paths` unless a path there already covers it (is a prefix of it); keep at most
+/// [`MAX_PATHS`] (beyond that, the empty path, which covers everything). True when it changed.
+fn add(paths: &mut Vec<Path>, mut p: Path) -> bool {
+    p.truncate(MAX_LEN);
+    if paths.iter().any(|q| p.starts_with(q)) {
+        return false;
+    }
+    paths.retain(|q| !q.starts_with(&p));
+    paths.push(p);
+    if paths.len() > MAX_PATHS {
+        *paths = vec![vec![]];
+    }
+    true
+}
+
+/// For each class and slot, the methods of the class and of its subclasses there.
+fn virtuals(cx: &Ctx) -> FxHashMap<(DefId, u32), Vec<DefId>> {
+    let mut out: FxHashMap<(DefId, u32), Vec<DefId>> = FxHashMap::default();
+    for i in 0..cx.defs.len() {
+        let d = DefId(i as u32);
+        let Some(table) = cx.adt(d).and(cx.vtable_of(d)) else {
+            continue;
+        };
+        // `d`'s methods run for a call on `d` and on each class above it.
+        let mut cur = Some(d);
+        for _ in 0..64 {
+            let Some(c) = cur else {
+                break;
+            };
+            let n = cx.vtable_of(c).map_or(0, |t| t.len());
+            for (slot, m) in table.iter().enumerate().take(n) {
+                let e = out.entry((c, slot as u32)).or_default();
+                if !e.contains(m) {
+                    e.push(*m);
+                }
+            }
+            cur = (cx.adt(c).and_then(|a| a.base))
+                .and_then(|b| cx.class_of(b))
+                .map(|(b, _)| b);
+        }
+    }
+    out
+}
+
+/// Is `e` a place (a local, or a part of one)?
+fn is_place(e: &Expr) -> bool {
+    matches!(
+        e.kind,
+        E::Local(..)
+            | E::Field { .. }
+            | E::Index { .. }
+            | E::UnwrapSome(..)
+            | E::UnwrapVariant { .. }
+            | E::Downcast(_)
+    )
+}
+
+/// Where a place is.
+enum Root {
+    /// Below a param of the function (or a capture).
+    Param(Path),
+    /// In a value the function made itself.
+    Fresh,
+    /// Anywhere: a local that may refer into a param, or not a place.
+    Unknown,
+}
+
+/// What `f`'s own body replaces, and its calls; `None` when it may replace anything (it awaits,
+/// constructs, or calls a function not known where the call is written).
+fn scan(cx: &mut Ctx, stores: &Stores, f: &FnDef) -> Option<(Vec<Path>, Vec<Call>)> {
+    struct Scan<'a, 'm> {
+        cx: &'a mut Ctx<'m>,
+        stores: &'a Stores,
+        params: FxHashSet<LocalId>,
+        /// Locals never assigned again, holding a value the function made.
+        fresh: FxHashSet<LocalId>,
+        locals: &'a [crate::hir::LocalDef],
+        /// The nodes already accounted for (an assigned place, the bases of a changed place).
+        skip: FxHashSet<*const Expr>,
+        paths: Vec<Path>,
+        calls: Vec<Call>,
+        known: bool,
+    }
+    impl Scan<'_, '_> {
+        fn root(&self, e: &Expr) -> Root {
+            match &e.kind {
+                E::Local(l, _) if self.params.contains(l) => Root::Param(vec![]),
+                E::Local(l, _) if self.fresh.contains(l) => Root::Fresh,
+                E::Field { base, index, .. } => self.below(base, Proj::Field(*index)),
+                E::Index { base, .. } => self.below(base, Proj::Index),
+                E::UnwrapSome(base, _)
+                | E::UnwrapVariant { expr: base, .. }
+                | E::Downcast(base)
+                | E::Upcast(base) => self.root(base),
+                _ => Root::Unknown,
+            }
+        }
+
+        fn below(&self, base: &Expr, step: Proj) -> Root {
+            match self.root(base) {
+                Root::Param(mut p) => {
+                    p.push(step);
+                    Root::Param(p)
+                }
+                r => r,
+            }
+        }
+
+        /// The place `e` may be replaced.
+        fn replaced(&mut self, e: &Expr) {
+            match self.root(e) {
+                Root::Param(p) => {
+                    add(&mut self.paths, p);
+                }
+                Root::Fresh => {}
+                Root::Unknown => {
+                    add(&mut self.paths, vec![]);
+                }
+            }
+            self.skip_bases(e);
+        }
+
+        fn skip_bases(&mut self, e: &Expr) {
+            let mut p = e;
+            loop {
+                self.skip.insert(p as *const Expr);
+                p = match &p.kind {
+                    E::Field { base, .. }
+                    | E::Index { base, .. }
+                    | E::UnwrapSome(base, _)
+                    | E::UnwrapVariant { expr: base, .. }
+                    | E::Downcast(base) => base,
+                    _ => break,
+                };
+            }
+        }
+
+        /// Where argument `a` is, for a callee that may replace something below it.
+        fn at(&mut self, a: &Expr) -> Option<Option<Path>> {
+            let t = a.ty;
+            if self.cx.is_copy(t) || matches!(self.cx.ty.kind(t), TyKind::Str) {
+                return None;
+            }
+            match self.root(a) {
+                Root::Param(p) => Some(Some(p)),
+                Root::Fresh => None,
+                Root::Unknown => Some(None),
+            }
+        }
+    }
+    impl Visit for Scan<'_, '_> {
+        fn stmt(&mut self, s: &crate::hir::Stmt) {
+            if let S::Let {
+                local,
+                init: Some(init),
+            } = &s.kind
+            {
+                let made = matches!(
+                    init.kind,
+                    E::New { .. } | E::AdtLit { .. } | E::ArrayLit(_) | E::Tuple(_) | E::Lit(_)
+                );
+                let def = &self.locals[local.0 as usize];
+                if made && !def.mutable && !def.boxed {
+                    self.fresh.insert(*local);
+                }
+            }
+        }
+
+        fn expr(&mut self, e: &Expr) {
+            if !self.known || self.skip.contains(&(e as *const Expr)) {
+                return;
+            }
+            match &e.kind {
+                E::Assign { place, .. } | E::CompoundAssign { place, .. } => {
+                    let own_local =
+                        matches!(place.kind, E::Local(l, _) if !self.params.contains(&l));
+                    if own_local || self.cx.is_copy(place.ty) {
+                        self.skip_bases(place);
+                    } else {
+                        self.replaced(place);
+                    }
+                }
+                E::Local(l, UseMode::Move) if !self.params.contains(l) => {}
+                E::Local(_, UseMode::BorrowMut | UseMode::Move)
+                | E::Field {
+                    mode: UseMode::BorrowMut | UseMode::Move,
+                    ..
+                }
+                | E::Index {
+                    mode: UseMode::BorrowMut | UseMode::Move,
+                    ..
+                }
+                | E::UnwrapSome(_, UseMode::BorrowMut | UseMode::Move)
+                | E::UnwrapVariant {
+                    mode: UseMode::BorrowMut | UseMode::Move,
+                    ..
+                } => self.replaced(e),
+                E::Await(_) | E::New { .. } => self.known = false,
+                E::Call { callee, args } => {
+                    if let Callee::Intrinsic(_) = callee {
+                        // Given only numbers and strings, an intrinsic changes no object; one
+                        // that changes its argument takes it `BorrowMut` (above).
+                        return;
+                    }
+                    let Some(callees) = self.stores.callees(self.cx, callee, args) else {
+                        self.known = false;
+                        return;
+                    };
+                    let mut at = vec![];
+                    for a in args {
+                        let mut x = a;
+                        while let E::Upcast(y)
+                        | E::WrapSome(y)
+                        | E::ToDyn { expr: y, .. }
+                        | E::Cast(y) = &x.kind
+                        {
+                            x = y;
+                        }
+                        // The callee takes over a moved argument, and may drop it. What it
+                        // changes in one it borrows is what it replaces below its param.
+                        let moved = matches!(
+                            x.kind,
+                            E::Local(_, UseMode::Move)
+                                | E::Field {
+                                    mode: UseMode::Move,
+                                    ..
+                                }
+                                | E::Index {
+                                    mode: UseMode::Move,
+                                    ..
+                                }
+                                | E::UnwrapSome(_, UseMode::Move)
+                                | E::UnwrapVariant {
+                                    mode: UseMode::Move,
+                                    ..
+                                }
+                        );
+                        let own = matches!(x.kind, E::Local(l, _) if !self.params.contains(&l));
+                        match moved && !own {
+                            true => self.replaced(x),
+                            false => {
+                                if is_place(x) {
+                                    self.skip_bases(x);
+                                }
+                                at.extend(self.at(x));
+                            }
+                        }
+                    }
+                    // A called closure replaces below what it captured too.
+                    for c in &callees {
+                        let caps: Vec<LocalId> = match &self.cx.defs[c.0 as usize] {
+                            Some(Def::Fn(g)) => g.captures.iter().map(|k| k.outer).collect(),
+                            _ => vec![],
+                        };
+                        for o in caps {
+                            match () {
+                                _ if self.params.contains(&o) => at.push(Some(vec![])),
+                                _ if self.fresh.contains(&o) => {}
+                                _ => at.push(None),
+                            }
+                        }
+                    }
+                    self.calls.push(Call { callees, at });
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut s = Scan {
+        cx,
+        stores,
+        params: f.params.iter().map(|p| p.local).collect(),
+        fresh: FxHashSet::default(),
+        locals: &f.body.locals,
+        skip: FxHashSet::default(),
+        paths: vec![],
+        calls: vec![],
+        known: true,
+    };
+    visit_ref::block(&f.body.block, &mut s);
+    s.known.then_some((s.paths, s.calls))
+}
