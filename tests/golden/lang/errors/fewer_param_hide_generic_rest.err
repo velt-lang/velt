@@ -1,0 +1,1 @@
+fewer_param_hide_generic_rest.velt:8:32: error: a `() => f64` converts to `(void) => f64` by passing it only the first arguments, and this program makes a `() => f64` from a function taking parameters `() => f64` doesn't list

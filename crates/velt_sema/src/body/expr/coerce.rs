@@ -480,7 +480,9 @@ impl FnCx<'_, '_> {
         if self.drops_void_params(h.ty, exp) {
             // `(value: void) => void` where `() => void` is expected (a `Promise<void>`'s
             // `resolve` stored in a `() => void`): TypeScript lets a trailing `void`
-            // parameter be left out, so a wrapper calls it without the argument.
+            // parameter be left out, so a wrapper calls it without the argument. Not a hide
+            // (`crate::fn_hiding`): a `void` parameter holds nothing Velt keeps, whatever it is
+            // passed.
             return self.adapt_fn(h, exp);
         }
         let h = match self.deferred_convert(h, exp) {
