@@ -235,6 +235,9 @@ pub const DELETED: &[&str] = &[
     "velt_rt_mutex_init",
     "velt_rt_mutex_lock_slow",
     "velt_rt_mutex_unlock_slow",
+    // #2196 M1: the thread yield of `velt/sync`'s `Backoff` (std's `#thread-yield`,
+    // std/sync/yield_*.velt), which only std called.
+    "velt_rt_thread_yield",
     // #2196: the end of a panic (std/lang/hooks/panic.velt `panicExit`); the runtime's own
     // failures end the same way from Rust.
     "velt_rt_panic",
