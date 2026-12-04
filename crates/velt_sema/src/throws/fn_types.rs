@@ -98,6 +98,9 @@ pub(crate) struct FnTypeSeeds {
     /// A check that found the flag while bodies were checked, and the program converting no
     /// throwing function after all: this one finds it after inference only (`Ctx::any_calls_now`).
     pub(super) no_early: bool,
+    /// The late `const`s (by name span) whose reads before the assignment stop the program, as
+    /// an uncaught error does, instead of throwing (`throws::tdz_stops`).
+    pub(crate) tdz_stops: FxHashSet<Span>,
 }
 
 /// Where a check stands on `FnTypeSeeds::any_calls_throw` before inference ends, when its
@@ -149,6 +152,9 @@ pub(crate) struct FnSites {
     /// check, by span, that sort as before: one found to throw `any` is added to the seeds'
     /// `any_sorts` ([`Ctx::any_sort_found`]).
     pub(crate) sort_cmps: FxHashSet<Span>,
+    /// The late `const`s (by name span) a read of which throws its `ReferenceError` in this
+    /// check (`throws::tdz_stops`).
+    pub(crate) tdz_thrown: FxHashSet<Span>,
     /// Where this check stands on the flag before inference ends (`throws::any_calls`).
     pub(crate) any_now: AnyNow,
     /// Structural matches of a converted value's errors (its type, the sites, the errors),

@@ -508,6 +508,9 @@ pub(crate) struct FnCx<'a, 'm> {
     pub adapting: bool,
     /// The spans of the arrays `pack_rest` builds of a call's rest arguments (`expr/spread_param.rs`).
     pub rest_packs: rustc_hash::FxHashSet<Span>,
+    /// The late `const`s (by name span) whose reads in this body throw their `ReferenceError`
+    /// (`throws::tdz_stops`).
+    pub tdz_thrown: rustc_hash::FxHashSet<Span>,
 }
 
 impl<'a, 'm> FnCx<'a, 'm> {
@@ -610,6 +613,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             pending_member: None,
             adapting: false,
             rest_packs: Default::default(),
+            tdz_thrown: Default::default(),
         }
     }
 

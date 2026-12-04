@@ -331,14 +331,36 @@ impl FnCx<'_, '_> {
             return;
         }
         let msg = format!("Cannot access '{name}' before initialization");
-        let stop = if self.f.tdz_kept && self.f.catch_depth == 0 {
+        // Or one checked again with the constant's reads stopping (`throws::tdz_stops`).
+        let decl = self.flag_decl(flag);
+        let stopped = decl.is_some_and(|d| self.cx.tdz_stops(d));
+        let stop = if (self.f.tdz_kept || stopped) && self.f.catch_depth == 0 {
             let msg = self.str_lit(&format!("ReferenceError: {msg}"), span);
             let never = self.cx.ty.never;
             self.intrinsic(hir::Intrinsic::Panic, vec![msg], never, span)
         } else {
+            if let Some(d) = decl {
+                self.tdz_thrown.insert(d);
+                self.cx.fn_sites.tdz_thrown.insert(d);
+            }
             self.throw_reference_error(msg, span)
         };
         self.f.late.checks.push((flag, stop));
+    }
+
+    /// Where the late `const` whose flag this frame reads as `flag` is declared (its name's
+    /// span): the flag's own local in the frame declaring it, through the captures of the
+    /// closures in between.
+    fn flag_decl(&self, flag: LocalId) -> Option<Span> {
+        let mut l = flag;
+        let frames = std::iter::once(&self.f).chain(self.outer.iter().rev());
+        for f in frames {
+            match f.captures.iter().find(|c| c.inner == l) {
+                Some(c) => l = c.outer,
+                None => return f.locals.get(l.0 as usize).map(|d| d.span),
+            }
+        }
+        None
     }
 
     /// Does error type `t` (a closure's function type's) leave out a `ReferenceError`? Not when
