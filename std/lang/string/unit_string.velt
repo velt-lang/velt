@@ -4,10 +4,7 @@
 // inline (rt_abi.md "Strings"): its words are written here, with no call and no allocation.
 
 import { inline, strAsciiWords, strFromWords } from "velt/lang/intrinsics";
-import { INLINE, INLINE_LONE } from "velt/lang/string/well_formed";
-
-/** Bit 62 of `w2` (`0x40` of byte 23): an inline string that is not ASCII. */
-const INLINE_WIDE: u64 = 0x4000000000000000;
+import { INLINE, INLINE_LONE, INLINE_WIDE } from "velt/lang/string/value_bits";
 
 /**
  * The one-unit string of the UTF-16 code unit `code & 0xffff` (JS `ToUint16`): an ASCII unit is

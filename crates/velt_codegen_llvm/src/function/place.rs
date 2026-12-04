@@ -22,7 +22,7 @@ impl Emitter<'_> {
                 // A lane of a vector slot (`lanes`): its own bytes of the slot's alloca.
                 let size = ty.scalar_size().unwrap_or(8);
                 Loc::Mem {
-                    base: format!("%s{s}"),
+                    base: super::numbered("%s", u64::from(s)),
                     offset: u64::from(lane * size),
                     base_align: size,
                     ty,
@@ -31,7 +31,7 @@ impl Emitter<'_> {
                 }
             }
             (ty, None) => Loc::Mem {
-                base: format!("%l{index}"),
+                base: super::numbered("%l", index as u64),
                 offset: 0,
                 base_align: size_align(self.program, ty)?.1,
                 ty,
@@ -150,7 +150,7 @@ impl Emitter<'_> {
                 ..
             } => {
                 // Field offsets stay inside the aggregate object, hence `inbounds`.
-                let ptr = self.inst(format!(
+                let ptr = self.inst(format_args!(
                     "getelementptr inbounds i8, ptr {base}, i64 {offset}"
                 ));
                 Ok((ptr, offset_align(*base_align, *offset)))
@@ -167,7 +167,7 @@ impl Emitter<'_> {
                 let (ptr, align) = self.address(&loc)?;
                 let t = self.memory_type(scalar);
                 let tag = loc.tbaa().map_or("", Access::suffix);
-                let v = self.inst(format!("load {t}, ptr {ptr}, align {align}{tag}"));
+                let v = self.inst(format_args!("load {t}, ptr {ptr}, align {align}{tag}"));
                 Val::Scalar(self.narrow_after_load(v, scalar))
             }
         })
@@ -182,7 +182,7 @@ impl Emitter<'_> {
                 let x = self.widen_for_store(&x, *ty);
                 let (ptr, align) = self.address(&loc)?;
                 let tag = loc.tbaa().map_or("", Access::suffix);
-                self.line(format!("store {t} {x}, ptr {ptr}, align {align}{tag}"));
+                self.line(format_args!("store {t} {x}, ptr {ptr}, align {align}{tag}"));
             }
             (l, _) => bail!("value/place kind mismatch for a place of type {:?}", l.ty()),
         }
@@ -223,7 +223,7 @@ impl Emitter<'_> {
         let name = format!("@llvm.{kind}.p0.p0.i64");
         self.intrinsics
             .need(format!("declare void {name}(ptr, ptr, i64, i1)"));
-        self.line(format!(
+        self.line(format_args!(
             "call void {name}(ptr align {dst_align} {dst}, ptr align {src_align} {src}, i64 {size}, i1 false)"
         ));
     }

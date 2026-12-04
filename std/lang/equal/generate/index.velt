@@ -13,13 +13,12 @@
 // by the fields of their own class (an `instanceof` chain, most derived first: objects of two
 // classes differ), a `Date` by its time, a typed array by its elements, a bigint by its value;
 // `shared` cells, function and promise values by identity. An optional field left out differs
-// from one set to `undefined`. An interface value or a std type whose state is private compares
-// by what its dynamic type lists (`equalDynamic`); in `deepEqual` so does an `any` (`toEqual`
-// compares one by identity). A type whose values can hold themselves is compared under the cycle
-// guard (`beginPair`, std/lang/hooks/deep_eq.velt): for `deepEqual` by Node 22's rule (a pair
-// whose objects are both on the way already is equal, so rings of two lengths are), for
-// `toEqual` by Vitest's (the same pair met again is equal, an object met again with another
-// partner is not).
+// from one set to `undefined`. An interface value, a std type whose state is private and an
+// `any` compare by what their dynamic type lists (`equalDynamic`). A type whose values can hold
+// themselves is compared under the cycle guard (`beginPair`, std/lang/hooks/deep_eq.velt): for
+// `deepEqual` by Node 22's rule (a pair whose objects are both on the way already is equal, so
+// rings of two lengths are), for `toEqual` by Vitest's (the same pair met again is equal, an
+// object met again with another partner is not).
 
 import { InstanceRequest, Model, Output, Type } from "velt/generate";
 import {
@@ -75,7 +74,7 @@ function compare(out: Output, model: Model, id: i64, x: string, y: string, deep:
     return `${x} === ${y}`;
   }
   if (k == "any" || k == "unknown") {
-    return deep ? `${x} === ${y}` : `equalDynamic(${x}, ${y}, false)`;
+    return `equalDynamic(${x}, ${y}, ${d})`;
   }
   if (k == "interface") {
     return `equalDynamic(${x} as any, ${y} as any, ${d})`;

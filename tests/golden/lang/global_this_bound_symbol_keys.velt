@@ -1,0 +1,23 @@
+// In a file that binds the name `globalThis` (here a parameter), `[globalThis.Symbol.iterator]`
+// reads that binding's member: a computed key, not the well-known symbol (#4384).
+
+type Holder = { Symbol: { iterator: string } };
+
+function keys(globalThis: Holder): string[] {
+  const o: Record<string, number> = {};
+  o[globalThis.Symbol.iterator] = 1;
+  return Object.keys(o);
+}
+
+function read(globalThis: Holder, r: Record<string, number>): number {
+  return r[globalThis.Symbol.iterator];
+}
+
+function literal(globalThis: Holder): string[] {
+  const o = { [globalThis.Symbol.iterator]: 1 };
+  return Object.keys(o);
+}
+
+console.log(keys({ Symbol: { iterator: "it" } }));
+console.log(read({ Symbol: { iterator: "k" } }, { k: 7 }));
+console.log(literal({ Symbol: { iterator: "kk" } }));

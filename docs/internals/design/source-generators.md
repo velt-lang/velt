@@ -263,7 +263,10 @@ Generator work is cached in the build cache (`crates/veltc/src/generate/cache.rs
   signature). The first check is offered them; when they cover the demand, the program is
   checked once and no generator runs. An offered module whose instances are no longer demanded
   is dropped, never reported.
-- The generators' files are part of the program's build stamp.
+- The generators' files are part of the program's build stamp: the entries of the host's stamp,
+  or, for a host the JIT runs (no build cache), what its build read, which `velt
+  __generate-host` writes to a file the compiler names (`VELT_GENERATE_INPUTS`) before the
+  host's `main` runs (#4321).
 
 The steady state (an edit that changes no type a generator sees) costs one check and no
 generator run.

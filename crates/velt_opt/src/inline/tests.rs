@@ -169,6 +169,8 @@ fn budget_caps_growth() {
         set_aside_total: 0,
         cycles: FxHashMap::default(),
         brought: FxHashMap::default(),
+        hint_origins: FxHashMap::default(),
+        made_direct: FxHashMap::default(),
     };
     run(&mut p, &mut budget, crate::Served::default());
     assert_valid(&p);
@@ -695,6 +697,7 @@ mod budget;
 mod consts;
 mod nested_static;
 mod rounds;
+mod hints;
 
 #[test]
 fn a_rare_callee_is_inlined_only_where_trivial() {

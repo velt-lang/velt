@@ -55,6 +55,14 @@
 //! along are not counted), so a program whose own functions' wants fit is inlined as first come,
 //! first served would only as far as the estimate is right.
 //!
+//! A call that `heap_sroa`'s known vtables made direct in the round before (`devirt`: the drop or
+//! a getter of an object that would be replaced but for that call, `Budget::made_direct`) is
+//! inlined up to `LOOP_COST` without charging the budget. Inlining it is what lets the next round
+//! replace the object, so whether that happens must not hang on what the code visited before
+//! spent: the glue of a std that grew by a few functions took the last of the budget and kept a
+//! loop's `DataView` on the heap. Only the calls through those objects' vtables qualify, at most
+//! one or two per object.
+//!
 //! Functions that never return normally (panic helpers, and `never` functions that throw) are
 //! never inlined: their calls are cold. A `@cold` function (`Function::rare`), whose calls are
 //! rare but return, is inlined only where it is trivial (`TRIVIAL_COST`), as LLVM's inliner
@@ -83,11 +91,14 @@
 //! Signatures stay scalar-only because parameters simply become caller locals; aggregates keep
 //! travelling by pointer.
 
+mod budget;
 mod consts;
 mod helpers;
+pub(crate) mod hints;
 mod splice;
 mod statics;
 
+pub(crate) use budget::Budget;
 use consts::{any_constant, call_args, keeps_nested, Consts};
 use helpers::GENERATED_STD;
 pub(crate) use helpers::{run_helpers, run_helpers_into, run_helpers_where, std_forwarders};
@@ -200,74 +211,6 @@ pub(crate) fn hot_cost(func: &Function) -> u64 {
     (stmts + hot.count()) as u64
 }
 
-/// Program-wide code growth allowance for inlining, shared by all pipeline rounds.
-pub(crate) struct Budget {
-    remaining: u64,
-    /// Per caller, what is set aside for it this round until it is visited (module docs).
-    set_aside: Vec<u64>,
-    /// The sum of `set_aside`: what callers still to come may spend before any other.
-    set_aside_total: u64,
-    /// Per caller, recursive functions it has a copy of (inlined into it, directly or within
-    /// another callee's body): their cycles are not inlined into it again (module docs).
-    cycles: FxHashMap<FuncId, Vec<FuncId>>,
-    /// Per caller, the callees whose calls came into its loops with an inlined body: in later
-    /// rounds, where every block is the caller's own, their calls keep the nested limit
-    /// (`NESTED_LOOP_COST`, module docs).
-    brought: FxHashMap<FuncId, FxHashSet<FuncId>>,
-}
-
-impl Budget {
-    /// Allow the program to double in size, plus `BUDGET_SLACK`.
-    pub fn for_program(program: &Program) -> Budget {
-        let size: u64 = program.funcs.iter().map(cost).sum();
-        Budget {
-            remaining: size + BUDGET_SLACK,
-            set_aside: vec![],
-            set_aside_total: 0,
-            cycles: FxHashMap::default(),
-            brought: FxHashMap::default(),
-        }
-    }
-
-    /// Whether calls of `callee` came into a loop of `caller` with an inlined body (in an earlier
-    /// round, or inherited from a callee it inlined).
-    fn was_brought(&self, caller: FuncId, callee: FuncId) -> bool {
-        (self.brought.get(&caller)).is_some_and(|b| b.contains(&callee))
-    }
-
-    /// What the caller being visited may still be charged: what no caller still to come has set
-    /// aside.
-    fn room(&self) -> u64 {
-        (self.remaining.checked_sub(self.set_aside_total))
-            .expect("ICE: inline budget set aside more than is left")
-    }
-
-    /// `caller` is visited: what is set aside for it is its to spend.
-    fn visit(&mut self, caller: FuncId) {
-        if let Some(mine) = self.set_aside.get_mut(caller.0 as usize) {
-            self.set_aside_total -= *mine;
-            *mine = 0;
-        }
-    }
-
-    /// Charge the caller being visited `size` (at most [`Budget::room`]).
-    fn charge(&mut self, size: u64) {
-        self.remaining -= size;
-    }
-
-    /// Start a round whose callers want `wants` (one entry per caller): what is set aside for
-    /// each, up to the level that shares what is left among them (module docs).
-    fn share(&mut self, wants: Vec<u64>) {
-        let cap = level(&wants, self.remaining).unwrap_or(u64::MAX);
-        self.set_aside = wants.into_iter().map(|w| w.min(cap)).collect();
-        self.set_aside_total = self.set_aside.iter().sum();
-        // At most what is left: the level is rounded down.
-        debug_assert!(
-            self.set_aside_total <= self.remaining,
-            "ICE: set aside more than is left"
-        );
-    }
-}
 
 /// The level that shares `pool` among callers wanting `wants`: each gets what it wants up to the
 /// level, and what they get adds up to `pool`. `None` when what they want fits.
@@ -294,6 +237,7 @@ fn level(wants: &[u64], pool: u64) -> Option<u64> {
 /// `served` names too, but their bodies get no pass after it (`crate::optimize_served`).
 pub(crate) fn run(program: &mut Program, budget: &mut Budget, served: crate::Served) -> bool {
     let (mut state, sccs) = round(program);
+    state.made_direct = std::mem::take(&mut budget.made_direct);
     let wants = wants(program, &mut state, budget, &sccs);
     budget.share(wants);
     let mut changed = false;
@@ -345,6 +289,7 @@ fn round(program: &Program) -> (State, Vec<Vec<FuncId>>) {
         scc_of,
         call_sites: graph.call_sites.clone(),
         address_taken: graph.address_taken,
+        made_direct: FxHashMap::default(),
     };
     (state, sccs)
 }
@@ -364,6 +309,8 @@ struct State {
     /// Live count of direct call sites per function, updated as bodies are copied.
     call_sites: Vec<u32>,
     address_taken: Vec<bool>,
+    /// This round's [`Budget::made_direct`].
+    made_direct: FxHashMap<FuncId, Vec<FuncId>>,
 }
 
 /// How a call site gets inlined (decides whether the budget is charged).
@@ -434,6 +381,12 @@ fn decide(
     }
     if site.caller_cost + size > CALLER_LIMIT {
         return None;
+    }
+    // A call the round before made direct through a known vtable (an object's drop, a getter):
+    // inlined, the object can be replaced, whatever the rest of the program spent (module docs).
+    let made_direct = (state.made_direct.get(&site.caller)).is_some_and(|c| c.contains(&callee));
+    if made_direct && !recursive && size <= LOOP_COST {
+        return Some(Decision::Free);
     }
     let once = target.linkage == velt_vir::vir::Linkage::Internal
         && !recursive
@@ -624,6 +577,15 @@ fn inline_into(
         brought.extend(budget.brought.get(&callee).into_iter().flatten().copied());
         let resume = splice::resume_extern(&program.externs);
         splice::inline_call(&program.aggs, &mut program.funcs[fi], here, &body, resume);
+        // The callee's call-site hints come with its calls, and what they stand for
+        // (`hints::settle`).
+        for &g in &body.inline_calls {
+            let had = program.funcs[fi].inline_calls.contains(&g);
+            budget.carry_hint(caller, callee, g, had);
+            if !had {
+                program.funcs[fi].inline_calls.push(g);
+            }
+        }
         let grown = program.funcs[fi].blocks.len();
         in_loop.resize(grown, in_loop[here]);
         scan.resize(grown, in_loop[here]);
