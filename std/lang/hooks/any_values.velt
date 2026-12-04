@@ -26,3 +26,24 @@ export function anyValues(x: any, helper: bool): any {
   }
   return x;
 }
+
+/**
+ * What an array pattern of `n` elements reads from `x` (`const [a, b] = x`): a generator's next
+ * `n` values, as an array (shorter when it ends first), the generator then closed as a
+ * destructuring closes it (`return()`, which runs its `finally`); anything else as it is.
+ */
+export function anyTake(x: any, n: f64): any {
+  if (x instanceof Generator) {
+    const out: any[] = [];
+    while (out.length < n) {
+      const r = x.next();
+      if (r.done) {
+        return out;
+      }
+      out.push(r.value);
+    }
+    x.return();
+    return out;
+  }
+  return x;
+}

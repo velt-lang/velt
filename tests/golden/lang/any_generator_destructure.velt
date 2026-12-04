@@ -1,0 +1,37 @@
+// An array pattern on an `any` holding a generator (issue #4466) takes the generator's next values
+// through `next()` and then closes it (`return()`, which runs its `finally`), as JavaScript's
+// destructuring does; one that ends first leaves `undefined`. An `any` holding an array is read
+// by index, as before. Node twin: any_generator_destructure.mjs.
+function* nums(n: number): Generator<number> {
+  for (let i = 0; i < n; i++) {
+    yield i;
+  }
+}
+
+function* closing(): Generator<number> {
+  try {
+    yield 1;
+    yield 2;
+    yield 3;
+  } finally {
+    console.log("closed");
+  }
+}
+
+function main(): void {
+  const h: any = nums(3);
+  const [x, y] = h;
+  console.log(x, y);
+  console.log(h.next().value);
+  const c: any = closing();
+  const [a] = c;
+  console.log(a);
+  const short: any = nums(1);
+  const [p, q] = short;
+  console.log(p, q);
+  const arr: any = [7, 8, 9];
+  const [m, n] = arr;
+  console.log(m, n);
+}
+
+main();

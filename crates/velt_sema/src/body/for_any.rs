@@ -120,6 +120,9 @@ impl FnCx<'_, '_> {
     /// through `any` takes arrays; the iterators these methods returned were arrays before they
     /// were iterators.
     pub(super) fn any_iterator_values(&mut self, h: hir::Expr) -> hir::Expr {
+        if !self.cx.scopes[self.module].is_std {
+            self.cx.method_facts.any_iterated = true;
+        }
         let (ty, span) = (h.ty, h.span);
         let syn = Synth::new(span, self.f.locals.len());
         let name = format!("<any@{}>", self.f.locals.len());

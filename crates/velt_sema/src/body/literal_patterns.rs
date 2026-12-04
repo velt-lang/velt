@@ -193,6 +193,30 @@ impl FnCx<'_, '_> {
         self.read_pattern_decls(kind, pattern, tmp, true, out);
     }
 
+    /// `const <taken> = anyTake(tmp, n)` into `out` (std/lang/hooks/any_values.velt): the name
+    /// of the hidden local to read an array pattern's `n` elements from; `None` where the hook's
+    /// module can't be loaded (a check without a loader).
+    fn any_taken(&mut self, tmp: &Expr, n: usize, out: &mut Vec<hir::Stmt>) -> Option<Expr> {
+        use velt_common::std_hooks::{hook_index as ix, HOOKS};
+        let span = tmp.span;
+        let hook = &HOOKS[ix::any_take];
+        if !self.cx.scopes[self.module].is_std {
+            self.cx.method_facts.any_iterated = true;
+        }
+        let d = self.cx.hook_fn(hook, span)?;
+        let count = mk(
+            E::Lit(ast::Lit::Int {
+                value: n as u128,
+                suffix: None,
+            }),
+            span,
+        );
+        let call = self.fn_call(d, hook.item, &[], &[tmp.clone(), count], None, span);
+        let name = ident(&format!("<taken@{}>", self.f.locals.len()), span);
+        self.hidden_local(name.clone(), call, false, out);
+        Some(mk(E::Ident(name), span))
+    }
+
     /// `kind pattern = tmp`, each element or property read from `tmp` (an index, a member, or
     /// `tmp[k]` for a computed key); `dynamic`: `tmp` is an `any` (module docs).
     fn read_pattern_decls(
@@ -209,6 +233,13 @@ impl FnCx<'_, '_> {
                     let msg = "`...rest` of an `any` value is not supported yet; give the value an array type first";
                     self.unsupported_rest(kind, r, msg, out);
                 }
+                // A generator held as `any` gives its next values through `next()` and is then
+                // closed (`anyTake`), as JavaScript's destructuring does (#4466).
+                let taken = match dynamic && !elems.is_empty() {
+                    true => self.any_taken(tmp, elems.len(), out),
+                    false => None,
+                };
+                let tmp = taken.as_ref().unwrap_or(tmp);
                 elems
                     .iter()
                     .enumerate()
