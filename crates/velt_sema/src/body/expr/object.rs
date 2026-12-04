@@ -113,6 +113,7 @@ impl FnCx<'_, '_> {
                 }
             }
             None if self.cx.class_of(elem).is_some() => self.common_base(elems, &mut out, elem),
+            None if self.promise_fn(elem) => self.common_fn_rejection(elems, &mut out, elem),
             None if self.never_result_fn(elem) => self.never_fn_elem(elems, &mut out, elem),
             _ => elem,
         };

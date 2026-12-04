@@ -1,0 +1,20 @@
+never_end_await.velt:13:16: error: function `a` returns `never`, so it cannot have a reachable end point
+never_end_await.velt:16:16: error: function `b` must return a value of type `f64` on every path
+never_end_await.velt:19:16: error: function `c` must return a value of type `f64` on every path
+never_end_await.velt:36:42: error: mismatched types
+never_end_await.velt:42:16: error: function `s1` must return a value of type `f64` on every path
+never_end_await.velt:50:16: error: function `s2` must return a value of type `f64` on every path
+never_end_await.velt:56:16: error: function `t1` must return a value of type `f64` on every path
+never_end_await.velt:59:16: error: function `t2` must return a value of type `f64` on every path
+never_end_await.velt:62:16: error: function `v1` must return a value of type `f64` on every path
+never_end_await.velt:65:16: error: function `v2` must return a value of type `f64` on every path
+never_end_await.velt:68:16: error: function `n1` returns `never`, so it cannot have a reachable end point
+never_end_await.velt:114:31: error: mismatched types
+never_end_await.velt:115:31: error: mismatched types
+never_end_await.velt:116:46: error: mismatched types
+never_end_await.velt:117:46: error: mismatched types
+never_end_await.velt:118:46: error: mismatched types
+never_end_await.velt:119:46: error: mismatched types
+expected (string) => Promise<never>, found (string) => Promise<void>
+expected Promise<never, Error>, found Promise<void, Error>
+expected (f64) => Promise<never, Error>, found (f64) => Promise<void, Error>

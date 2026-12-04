@@ -1,0 +1,31 @@
+2 2 [ 'a!', 'b!' ]
+caught v
+v!
+v!
+caught v
+q
+2 2 t? [ 'a!', 'b!' ]
+caught all
+race 2
+1 rejected
+caught m
+caught arr
+caught p
+10 2
+1
+caught if-fn
+2
+caught sw-fn
+3
+caught if-arrow
+4
+caught sw-arrow
+5
+caught if-method
+6
+caught sw-method
+7 9 8 10
+caught n
+caught n
+caught n
+caught n
