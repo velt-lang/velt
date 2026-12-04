@@ -44,7 +44,6 @@ pub const RULES: &[&str] = &[
     "decorator",
     "int-division",
     "default-sort",
-    "map-iter-as-array",
     "velt-global",
     "velt-member",
     "catch-unknown",

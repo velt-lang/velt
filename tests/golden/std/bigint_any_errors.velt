@@ -1,0 +1,58 @@
+// A bigint held as `any` (#1088) in an operator TypeScript types `number` stops the program, as
+// a symbol does (a panic, printed here with "(panic)" through `catchPanic`): beside another type
+// with Node's "Cannot mix BigInt and other types", and between bigints, where Node's result is a
+// bigint, which the operator's `number` can't hold; `+a` (`ToNumber`) with Node's "Cannot convert
+// a BigInt value to a number". `JSON.stringify` of one stops with Node's TypeError, as a circular
+// structure does. Other values held as `any` still convert.
+import { catchPanic, PanicError } from "velt/task";
+
+async function report(name: string, body: () => Promise<string, Error>) {
+  try {
+    console.log(name, await catchPanic(body));
+  } catch (e) {
+    if (e instanceof PanicError) {
+      console.log(name, "(panic)", e.message.split(" at ")[0]);
+    } else {
+      console.log(name, `${(e as Error).name}: ${(e as Error).message}`);
+    }
+  }
+}
+
+async function main() {
+  const a: any = BigInt(255);
+  const b: any = BigInt(2);
+  const n: any = 3;
+  await report("a - b", async () => `${a - b}`);
+  await report("a * 2", async () => `${a * 2}`);
+  await report("3 - a", async () => `${3 - a}`);
+  await report("n % a", async () => `${n % a}`);
+  await report("a ** b", async () => `${a ** b}`);
+  await report("a & b", async () => `${a & b}`);
+  await report("a << n", async () => `${a << n}`);
+  await report("-a", async () => `${-a}`);
+  await report("~a", async () => `${~a}`);
+  await report("+a", async () => `${+a}`);
+  await report("a + 1", async () => `${a + 1}`);
+  await report("n + a", async () => `${n + a}`);
+  await report("JSON a", async () => JSON.stringify(a));
+  await report("JSON object", async () => JSON.stringify({ k: a } as any));
+  await report("JSON array", async () => JSON.stringify([1, a] as any[]));
+  await report("n - 1n", async () => `${n - BigInt(1)}`);
+  await report("x *= b", async () => {
+    let x: any = BigInt(5);
+    x *= b;
+    return `${x}`;
+  });
+  await report("x++", async () => {
+    let x: any = BigInt(5);
+    x++;
+    return `${x}`;
+  });
+  await report("x -= 1", async () => {
+    let x: any = BigInt(5);
+    x -= 1;
+    return `${x}`;
+  });
+  const m: any = "4";
+  await report("numbers", async () => `${n - 1} ${m * 2} ${n / m} ${-m} ${~n} ${n ** 2}`);
+}

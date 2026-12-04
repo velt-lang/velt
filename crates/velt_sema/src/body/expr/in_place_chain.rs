@@ -85,7 +85,7 @@ impl FnCx<'_, '_> {
     /// passing its comparator on to `sort`), which a program's comparator types never reach
     /// (std's nullable `cmp` is no comparator found throwing `any`): the check is defensive.
     fn typed_sort_name(&mut self, prop: &ast::Ident, cmp: &ast::Expr) -> Option<ast::Ident> {
-        if !self.cx.fn_sites.seeds.any_calls_throw || self.cx.scopes[self.module].is_std {
+        if self.cx.scopes[self.module].is_std || !self.cx.any_calls_now() {
             return None;
         }
         if !self.throws_any_now(cmp) {
@@ -231,7 +231,7 @@ impl FnCx<'_, '_> {
     /// throw (`throws::any_calls`), the arrow or function expression calls something (a read
     /// through `any` throws nothing there; a named comparator is found by
     /// [`Self::typed_sort_name`]). Any other comparator sorts as before, at its cost.
-    fn may_throw(&self, cmp: &ast::Expr) -> bool {
+    fn may_throw(&mut self, cmp: &ast::Expr) -> bool {
         use velt_syntax::visit::{walk_expr, Visit};
         struct Seen {
             throws: bool,
@@ -263,7 +263,7 @@ impl FnCx<'_, '_> {
         );
         walk_expr(cmp, &mut seen);
         let proxies = self.uses_proxy() && (seen.reads || !arrow);
-        let any_calls = self.cx.fn_sites.seeds.any_calls_throw && literal && seen.calls;
+        let any_calls = literal && seen.calls && self.cx.any_calls_now();
         seen.throws || proxies || any_calls
     }
 

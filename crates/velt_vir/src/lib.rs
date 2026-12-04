@@ -142,6 +142,12 @@ pub mod vir;
 /// count, at most [`MAX_ARRAY_LEN`].
 pub const ARRAY_AGG_NAME: &str = "T[]";
 
+/// The symbol prefix of the functions that append at an array's length (`xs[xs.length] = v`,
+/// lowering's `Work::ArrayAppend`): `(arr: ptr, v)` pushes `v` onto the array at `arr` and
+/// writes nothing else but that array's buffer and header (the reallocator's own memory aside),
+/// so optimizations may treat a call of one as such an append.
+pub const ARRAY_APPEND_PREFIX: &str = "_Garray_append_";
+
 /// The most elements an array holds, and the most bytes its buffer holds: 2^52 - 1 (JS allows
 /// 2^32 - 1 elements; Velt goes further, rt_abi.md "Array length limit"). Generated code checks
 /// it where it chooses a length (`lower/array`), `velt_rt_realloc` where an array grows, and the
@@ -208,6 +214,26 @@ pub mod hook_args {
     pub use crate::lower::hook_calls::args::*;
     pub use crate::lower::hook_calls::{ty, HookTy};
 }
+/// Whether `symbol` names an extern the compiler gives its own meaning (SIMD, velt/arch's
+/// instructions, atomics, field arithmetic, thread-local values, the math operations,
+/// WebAssembly's instructions, the backends' unwinding functions): backends emit or define it,
+/// and the verifier checks its signature against what it means. Only std may declare one; a
+/// package's `declare c` of such a name is refused where it is declared (veltc `native`), which
+/// would otherwise reach the verifier or a backend as an internal error.
+pub fn compiler_symbol(symbol: &str) -> bool {
+    const PREFIXES: [&str; 8] = [
+        "velt_simd_",
+        "velt_arch_",
+        "velt_atomic_",
+        "velt_field_",
+        "velt_tls_",
+        "velt_math_",
+        "velt_wasm_",
+        "velt_eh_",
+    ];
+    PREFIXES.iter().any(|p| symbol.starts_with(p)) || math::MathOp::of_symbol(symbol).is_some()
+}
+
 pub mod mangle;
 pub mod math;
 pub mod parallel;
@@ -215,6 +241,7 @@ pub mod simd;
 pub mod start_up;
 pub mod tls;
 mod verify;
+pub mod wasm;
 
 #[cfg(test)]
 mod tests;
@@ -264,6 +291,92 @@ pub struct LowerOptions<'a> {
     /// release builds for native targets, whose runtime need not see every block (a debug
     /// runtime checking or counting them does). Off, the program is the same without them.
     pub heap_hooks: bool,
+    /// Record what the cycle analysis needs in every pass (closure environments, generator
+    /// frames), for [`lower_with_cycle_sites`]. Off, nothing is recorded that is not needed
+    /// anyway; the program is the same either way.
+    pub cycle_sites: bool,
+}
+
+/// A cycle-capable entry of a program, for the `perf/cycle-capable` lint
+/// (docs/internals/design/cycles.md "The lint"). Additive.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CycleSite {
+    /// The entry as the analysis names it: `class TreeNode`, `TreeNode[]`, `closure
+    /// environments of `() => void``.
+    pub entry: String,
+    /// A class's declaration; `None` for the other entries.
+    pub decl: Option<velt_common::Span>,
+    /// The cyclic component of the ownership graph the entry is in: entries of one component
+    /// share their cycles (a class and the array of it its field holds).
+    pub component: u32,
+    /// A shortest cycle through the entry, as the names of the nodes it passes, the entry first
+    /// and last.
+    pub cycle: Vec<String>,
+    /// The edges out of the entry that stay in its component (each closes a cycle through it)
+    /// as the source writes them, in the order of the entry's fields.
+    pub edges: Vec<CycleEdge>,
+}
+
+/// An edge of an ownership cycle as the source writes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CycleEdge {
+    /// A strong field of a class (the class that declares it, for an inherited one).
+    Field {
+        class: String,
+        class_span: velt_common::Span,
+        field: String,
+        /// The field is a back link (`velt_sema::back_links`: its type is `C | null`, `C` holds
+        /// the field's class through another field, and every write of it is paired with that
+        /// holding), it is neither optional nor out of line, and nothing the program does with
+        /// it stops `weak C | null` from checking.
+        weak_fix: bool,
+        /// A back link that cannot be `weak` as the program stands: why, for the finding.
+        no_fix: Option<NoWeak>,
+    },
+    /// A strong capture of a closure.
+    Capture {
+        closure_span: velt_common::Span,
+        var: String,
+        /// The capture can close a cycle in the function that declares the variable (through
+        /// the closures between, for a capture of a capture): the variable is a local `const` or
+        /// `let` there, not a parameter (whose value is the caller's). When it holds a function
+        /// value, a closure put in it captures, itself or through other locals holding closures,
+        /// a local that holds this closure; otherwise (an array, an object) this closure, or a
+        /// local holding it, is put into its value (`velt_sema::closure_sites`).
+        closes: bool,
+        /// The captured variable holds a function value (`T | null` of one too): two closures
+        /// held by such locals hold each other.
+        function: bool,
+    },
+}
+
+/// Why a back link cannot be `weak` as the program stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoWeak {
+    /// A test narrows a read of it here, which a `weak` field's does not.
+    Narrowed(velt_common::Span),
+    /// It is destructured here, not implemented for a `weak` field.
+    Destructured(velt_common::Span),
+    /// A value of its class crosses to another task, a lock or a copy, which a class with a
+    /// `weak` field cannot.
+    Crossed,
+}
+
+/// [`lower_checked`], also returning the program's cycle-capable entries with the cycles that
+/// make them so (`opts.cycle_sites` is implied).
+pub fn lower_with_cycle_sites(
+    program: &hir::Program,
+    opts: &LowerOptions,
+) -> Result<(vir::Program, Vec<CycleSite>), Vec<velt_common::Diagnostic>> {
+    let opts = LowerOptions {
+        cycle_sites: true,
+        ..*opts
+    };
+    let (p, diags, sites) = lower::lower_program_cycle_sites(program, &opts);
+    match diags.is_empty() {
+        true => Ok((p, sites)),
+        false => Err(diags),
+    }
 }
 
 pub use lower::{CountedSeed, Delta, KeptLowering, Refused};

@@ -10,12 +10,13 @@
 //! runtime leaf (a timer, a signal wait) is cancelled and a started promise keeps running. A
 //! wrapper used as a value starts `inner` instead (`velt_rt_fut_start`), so a widened call runs
 //! when it is created. `inner` is marked handled while wrapped: a combinator that polled the
-//! wrapper and drops it handles the rejection, like JS. A wrapper dropped without ever being
-//! polled (a stored promise nobody awaited) restores `inner`'s report of an unclaimed
-//! rejection.
+//! wrapper, or handled it (`Promise.all` that settles on an earlier input before polling this
+//! one), and drops it handles the rejection, like JS. A wrapper dropped without either (a stored
+//! promise nobody awaited) restores `inner`'s report of an unclaimed rejection (#4158).
 
 use velt_sema::hir::{self, TyId, TyKind};
 
+use crate::lower::hook_calls::{self as hooks, ty, HookTy};
 use crate::lower::operand::proj;
 use crate::lower::rt::Rt;
 use crate::lower::{cfunc, cint, ice, unit, Cx, FnLower, Work};
@@ -29,7 +30,12 @@ impl Cx<'_> {
             return a;
         }
         let slot = self.promise_slot(to);
-        let st = self.ty(slot);
+        // A `Promise<never>` widened to a `Promise<void>` (`[note, stop]`) has no result: a
+        // placeholder byte keeps the fields where the poll and drop functions look (#4357).
+        let st = match self.ty(slot) {
+            Ty::Unit => Ty::U8,
+            st => st,
+        };
         let a = self.new_agg("promise widen".into(), &[st, Ty::Ptr, Ty::U8]);
         self.lay.widen_boxes.insert(to, a);
         a
@@ -40,12 +46,38 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// `p` (a promise of type `p.ty`) as a promise of type `ty` (see module docs); `start`: the
     /// result is used as a value (not awaited or spawned right away), so `p` starts now.
     pub(super) fn promise_widen(&mut self, p: &hir::Expr, ty: TyId, start: bool) -> Operand {
+        let view = std::mem::take(&mut self.view_widen);
         let (from, to) = (self.sub(p.ty), self.sub(ty));
         let fut = self.held_promise(p);
         if self.dead() {
             return unit();
         }
+        if view && self.std_sched() && self.cx.promise_error(from).is_some() {
+            return self.widen_view(fut, from, to);
+        }
         self.widen_fut(fut, from, to, start)
+    }
+
+    /// The owned promise `fut` of type `from`, an operand's before a later one that awaits
+    /// (all_early.rs `converted_early`), in a wrapper of promise type `to` that awaits a view of
+    /// it: `fut` starts (reporting a rejection nobody claims, as a stored promise does) and is
+    /// shared, the wrapper taking a view (`velt_rt_fut_views`), whose take claims nothing, as
+    /// `PromiseSame`'s does (same.rs). A rejection nobody claimed by the checkpoint is the shared
+    /// promise's to report (sched_share_watch.velt); the literal, the call or the combinator
+    /// that takes the wrapper claims it (sched_share_alias.velt `claimed`). The wrapper stays
+    /// lazy: started, its take would wait a microtask step for a promise that settled already,
+    /// and a combinator would see another input first.
+    fn widen_view(&mut self, fut: Operand, from: TyId, to: TyId) -> Operand {
+        let own = self.copy_to_temp(fut, Ty::Ptr);
+        let own = Operand::Copy(Place::local(own));
+        let drop = self.unclaimed_drop_fn(from);
+        self.call_rt(Rt::FutStartRejecting, vec![own.clone(), drop], None);
+        self.call_rt(Rt::FutViews, vec![cint(1, Ty::U8)], None);
+        let view = self.share_value(own.clone(), from);
+        self.call_rt(Rt::FutViews, vec![cint(0, Ty::U8)], None);
+        let view = self.copy_to_temp(view, Ty::Ptr);
+        self.fut_drop_call(vec![own]);
+        self.widen_fut(Operand::Copy(Place::local(view)), from, to, false)
     }
 
     /// The owned promise `fut` of type `from` in a wrapper of promise type `to` (module docs);
@@ -60,23 +92,37 @@ impl<'c, 'h> FnLower<'c, 'h> {
     ) -> Operand {
         let inner = self.temp(Ty::Ptr);
         self.assign(Place::local(inner), Rvalue::Use(fut));
-        if start {
-            let report = self.unclaimed_drop_fn(from);
-            let f = Operand::Copy(Place::local(inner));
-            self.call_rt(Rt::FutStart, vec![f, report], None);
-        }
+        let held = Operand::Copy(Place::local(inner));
         let from_slot = self.cx.promise_slot(from);
         let quiet = self
             .result_drop_fn(from_slot)
             .unwrap_or_else(|| cint(0, Ty::Ptr));
-        let at = self.addr(Place::local(inner));
-        self.call_rt(Rt::FutsHandled, vec![at, cint(1, Ty::U64), quiet], None);
+        // Taken before it starts, on the executor in Velt: it is never watched for a rejection.
+        let first = self.std_sched();
+        if first {
+            self.wrapped_handled(held.clone(), quiet.clone(), false);
+        }
+        if start {
+            let drop = match first {
+                true => quiet.clone(),
+                false => self.unclaimed_drop_fn(from),
+            };
+            // One that can reject is reported, once given back, at the microtask checkpoint, as
+            // Node reports a rejection nobody handled (`_start_rejecting`), not as it settles.
+            let start = match self.cx.promise_error(from) {
+                Some(_) => Rt::FutStartRejecting,
+                None => Rt::FutStart,
+            };
+            self.call_rt(start, vec![held.clone(), drop], None);
+        }
+        if !first {
+            self.wrapped_handled(held.clone(), quiet, false);
+        }
         let wa = self.cx.widen_agg(to);
         let w = self.temp(Ty::Agg(wa));
-        let inner = Operand::Copy(Place::local(inner));
         self.assign(
             proj(&Place::local(w), Proj::Field(1)),
-            Rvalue::Use(inner.clone()),
+            Rvalue::Use(held.clone()),
         );
         let unpolled = Rvalue::Use(cint(0, Ty::U8));
         self.assign(proj(&Place::local(w), Proj::Field(2)), unpolled);
@@ -98,9 +144,30 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let quiet = self
             .result_drop_fn(to_slot)
             .unwrap_or_else(|| cint(0, Ty::Ptr));
-        let alias = vec![Operand::Copy(Place::local(d)), inner, quiet];
+        let alias = vec![Operand::Copy(Place::local(d)), held, quiet];
         self.call_rt(Rt::FutAlias, alias, None);
         self.owned_result(Some(d), to)
+    }
+
+    /// The wrapper takes the promise `fut`, its rejection dropped with `drop`,
+    /// quietly, or gives it back unpolled (`back`; `drop` reports). On the executor in Velt, std's
+    /// `schedWrapped`, which claims no shared promise (a combinator's `velt_rt_futs_handled`
+    /// does), and `schedGivenBack`; elsewhere the runtime's `futs_handled`.
+    fn wrapped_handled(&mut self, fut: Operand, drop: Operand, back: bool) {
+        if !self.std_sched() {
+            let f = self.temp(Ty::Ptr);
+            self.assign(Place::local(f), Rvalue::Use(fut));
+            let at = self.addr(Place::local(f));
+            self.call_rt(Rt::FutsHandled, vec![at, cint(1, Ty::U64), drop], None);
+            return;
+        }
+        let (fut, drop) = (self.as_usize(fut), self.as_usize(drop));
+        let (fut, drop) = (ty::USize::arg(fut), ty::USize::arg(drop));
+        if back {
+            hooks::sched_given_back(self, fut, drop).emit(self);
+        } else {
+            hooks::sched_wrapped(self, fut, drop).emit(self);
+        }
     }
 
     /// The promise `e` as an owned holder for a wrapper that converts it (`PromiseWiden`) or
@@ -182,9 +249,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
             if !never {
                 ice("widened promise without an error type");
             }
+            // A `Promise<void>` has no slot to fill (its placeholder byte, `widen_agg`).
             let vt = self.cx.ty(to_slot);
-            let zero = self.zero_value(vt);
-            self.assign(out.clone(), Rvalue::Use(zero));
+            if vt != Ty::Unit {
+                let zero = self.zero_value(vt);
+                self.assign(out.clone(), Rvalue::Use(zero));
+            }
             return;
         };
         let t1 = match self.cx.kind(from) {
@@ -286,16 +356,23 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let base = proj(&Place::local(st), Proj::Deref(Ty::Agg(wa)));
         let polled = Operand::Copy(proj(&base, Proj::Field(2)));
         let never = lw.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, polled, cint(0, Ty::U8)));
-        let (restore, done) = (lw.new_block(), lw.new_block());
-        lw.branch(never, restore, done);
+        let (check, restore, done) = (lw.new_block(), lw.new_block(), lw.new_block());
+        lw.branch(never, check, done);
+        lw.switch_to(check);
+        if lw.std_sched() {
+            // Not polled, but a combinator handled the wrapper: nothing to give back (#4158).
+            let state = lw.as_usize(Operand::Copy(Place::local(st)));
+            let handled = hooks::sched_box_handled(&mut lw, ty::USize::arg(state))
+                .emit(&mut lw)
+                .op();
+            lw.branch(handled, done, restore);
+        } else {
+            lw.goto(restore);
+        }
         lw.switch_to(restore);
         let report = lw.unclaimed_drop_fn(from);
-        let inner_at = lw.addr(proj(&base, Proj::Field(1)));
-        lw.call_rt(
-            Rt::FutsHandled,
-            vec![inner_at, cint(1, Ty::U64), report],
-            None,
-        );
+        let inner = Operand::Copy(proj(&base, Proj::Field(1)));
+        lw.wrapped_handled(inner, report, true);
         lw.goto(done);
         lw.switch_to(done);
         let inner = Operand::Copy(proj(&base, Proj::Field(1)));

@@ -1,0 +1,16 @@
+// velt/process (internal): the working directory under a JS host (`#cwd-sys`' default variant,
+// std/imports.velt), which has none: reading or changing it fails with `ENOTSUP`, the code and
+// message the runtime gave there. WASI's is the C library's (std/process/cwd_wasi.velt, over
+// wasi-libc's `getcwd` and `chdir`).
+
+import { IoError } from "velt/io/error";
+
+const MESSAGE = "operation not supported on this platform";
+
+export function cwd(): string {
+  throw new IoError("ENOTSUP", MESSAGE);
+}
+
+export function changeDir(path: string) {
+  throw new IoError("ENOTSUP", MESSAGE);
+}

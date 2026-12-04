@@ -534,6 +534,11 @@ impl FnCx<'_, '_> {
             },
         };
         for m in rest {
+            // An `any` part way (`holder.inner.k.constructor` of a field `k: any`): the rest of
+            // the path is read through it (#4071).
+            if self.cx.dynamic(t).is_some() {
+                return Some(t);
+            }
             t = self.field_of(t, &m.name)?.1;
         }
         Some(t)

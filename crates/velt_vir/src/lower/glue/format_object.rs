@@ -143,6 +143,12 @@ impl FnLower<'_, '_> {
             .filter(|(_, ((_, _, hidden), _))| !hidden)
             .map(|(i, ((n, private, _), t))| (i as u32, n, t, private))
             .collect();
+        // In the order the program's literals add the keys in (key_order.rs).
+        let mut all = all;
+        if let Some(order) = self.cx.key_order(d) {
+            let at: Vec<usize> = order.iter().map(|&i| i as usize).collect();
+            all.sort_by_key(|(i, ..)| at.iter().position(|&k| k == *i as usize));
+        }
         // An object literal's accessor fields show as the property each stands for.
         let shown: Vec<(u32, String, TyId)> = all
             .into_iter()
@@ -209,7 +215,13 @@ impl FnLower<'_, '_> {
                 }
                 None => {
                     let fp = self.field_place(place, ty, *index);
+                    // A field a constructor let escape unset shows `undefined`, as in Node
+                    // (unset_reads.rs).
+                    let after = self.when_unset(&fp, ty, *index, |lw| {
+                        lw.push_text(buf, "undefined");
+                    });
                     self.format_nested(buf, &fp, *t, child);
+                    self.unset_join(after);
                 }
             }
         }
@@ -282,7 +294,13 @@ impl FnLower<'_, '_> {
                         let vp = self.cell_value_place(&fp, *t, cell);
                         self.format_nested(buf, &vp, value, child);
                     }
-                    None => self.format_nested(buf, &fp, *t, child),
+                    None => {
+                        let after = self.when_unset(&fp, ty, *index, |lw| {
+                            lw.push_text(buf, "undefined");
+                        });
+                        self.format_nested(buf, &fp, *t, child);
+                        self.unset_join(after);
+                    }
                 },
             }
             self.goto(skip);

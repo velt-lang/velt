@@ -6,14 +6,15 @@
 // As in Node, `undefined`, a function and a symbol are left out as an object member and written
 // as `null` as an array element; `JSON.stringify` of one itself is a `TypeError` (Velt's
 // returns a string). An object, an array, a tuple or a `shared` cell seen again while it is
-// being written is Node's `TypeError: Converting circular structure to JSON`, and one nested
-// deeper than the stack has room for its `RangeError: Maximum call stack size exceeded`.
+// being written is Node's `TypeError: Converting circular structure to JSON`, one nested deeper
+// than the stack has room for its `RangeError: Maximum call stack size exceeded`, and a bigint
+// its `TypeError: Do not know how to serialize a BigInt`, which stops the program.
 
 import { StringBuilder } from "velt/text/string_builder";
 import { appendJsonNumber, appendJsonString, appendJsonUint } from "velt/encoding/json/append";
 import { jsonWriteDepth, jsonWritersEnd } from "velt/encoding/json/deep";
 import { JsonValue } from "velt/prelude/json/json_value";
-import { anyIsPromise } from "velt/lang/intrinsics";
+import { anyIsPromise, stdUsed } from "velt/lang/intrinsics";
 import {
   beginVisit,
   callToJSON,
@@ -49,6 +50,12 @@ function circular(): never {
   panic("TypeError: Converting circular structure to JSON");
 }
 
+/** A bigint has no JSON form (#1088): Node's `TypeError`, a stop as `circular()`'s is. */
+function bigintValue(): never {
+  jsonWritersEnd();
+  panic("TypeError: Do not know how to serialize a BigInt");
+}
+
 /**
  * Appends the dynamic value `v`, whose key in its parent is `key` (what a `toJSON(key)` gets),
  * to `w`: `null` for a value without a JSON form.
@@ -57,6 +64,9 @@ export function writeJsonAny(w: StringBuilder, v: any, key: string): void {
   if (!jsonPresent(v)) {
     w.append("null");
     return;
+  }
+  if (stdUsed("anyBigint") && typeof v === "bigint") {
+    bigintValue();
   }
   const t = typeOf(v);
   const kind = t.kind;
@@ -175,12 +185,6 @@ function writeElements(w: StringBuilder, v: any): void {
 function writeMembers(w: StringBuilder, v: any, order: i64[] | null): void {
   const n = entryCount(v);
   if (n < 0) {
-    // std's `WeakMap` and `WeakSet` keep their entries out of sight: `{}`, as in Node.
-    const name = typeOf(v).name;
-    if (name == "WeakMap" || name == "WeakSet") {
-      w.append("{}");
-      return;
-    }
     unsupported();
   }
   w.append("{");

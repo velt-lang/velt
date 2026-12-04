@@ -286,8 +286,11 @@ fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> V
         // instructions (`velt_arch_*`) are LLVM's too, one per row of `velt_vir::arch`'s table,
         // whose tests check the declarations. The field operations (`velt_field_*`, rt_abi.md
         // "Field arithmetic") are inline as well; the verifier checks them against
-        // `velt_vir::field`.
+        // `velt_vir::field`. WebAssembly's instructions (`velt_wasm_*`, rt_abi.md "WebAssembly's
+        // instructions") are LLVM's on that target, checked by the verifier against
+        // `velt_vir::wasm`.
         if name.starts_with("velt_simd_")
+            || name.starts_with("velt_wasm_")
             || name.starts_with("velt_field_")
             || name.starts_with("velt_arch_")
             || name.starts_with("velt_math_")
@@ -323,10 +326,8 @@ fn mismatches(defs: &BTreeMap<String, Vec<(Sig, PathBuf)>>, required: bool) -> V
 /// The std files whose declarations velt_rt may lack, bindings WebAssembly builds use:
 /// std/fs/rt.velt (`#fs-rt`), whose async leaves are velt_rt_wasm's alone (a native build
 /// imports only the file's `*_sync` twins and runs them on the executor's blocking pool), and
-/// std/process/tty_wasm.velt, env_wasm.velt, cwd_wasm.velt and memory_wasm.velt (`#tty`'s,
-/// `#env-sys`', `#cwd-sys`' and `#memory-sys`'s default variants: native builds ask the OS
-/// from std), std/task/catch_rt.velt (`#task-catch`'s default variant: native builds catch
-/// panics on the executor in Velt, catch_sched.velt), std/task/signal_rt.velt
+/// std/process/tty_wasm.velt (`#tty`'s default variant: native builds ask the OS from std),
+/// std/task/signal_rt.velt
 /// (`#task-signal`'s default variant: native builds keep abort signals in std),
 /// std/host/rt.velt (`#host-rt`'s default variant: a native program has no JS host,
 /// std/host/rt_native.velt), std/task/rt.velt (the workers of `#task-workers`' and
@@ -338,13 +339,9 @@ const WASM_ONLY_BINDINGS: &[&str] = &[
     "std/fs/rt.velt",
     "std/host/rt.velt",
     "std/task/rt.velt",
-    "std/task/catch_rt.velt",
     "std/task/signal_rt.velt",
     "std/lang/hooks/out_rt.velt",
     "std/process/tty_wasm.velt",
-    "std/process/env_wasm.velt",
-    "std/process/cwd_wasm.velt",
-    "std/process/memory_wasm.velt",
 ];
 
 /// The externs std declares that only the executor in Velt serves on native targets (velt_common
@@ -364,13 +361,19 @@ const EXECUTOR_ONLY: &[&str] = &[
     "velt_rt_keep_alive_acquire",
     "velt_rt_keep_alive_release",
     "velt_rt_timer_unref_due",
+    // `new Promise`'s and the async generator queue's latches, since velt_rt's went (#2196).
+    "velt_rt_latch_new",
+    "velt_rt_latch_free",
+    "velt_rt_latch_open",
+    "velt_rt_latch_wait",
 ];
 
 /// `#net-tcp`'s default variant (std/imports.velt), which only WebAssembly builds compile: native
-/// builds take std/net/tcp_sched.velt, which imports from it only `velt_rt_tcp_listen` (velt dev's
-/// listener, which velt_rt defines). Its other declarations are velt_rt_wasm's where it has them,
-/// and otherwise undefined there on purpose: a WebAssembly program that uses TCP fails to link,
-/// with velt_link's note that it cannot (crates/velt_link/src/wasm.rs `explain_missing_symbols`).
+/// builds take std/net/tcp_sched.velt, which imports nothing from it (velt dev's listener is
+/// std's, `#dev-handover`). Its declarations are velt_rt_wasm's where it has them, and otherwise
+/// undefined there on purpose (`velt_rt_tcp_listen` among them): a WebAssembly program that uses
+/// TCP fails to link, with velt_link's note that it cannot (crates/velt_link/src/wasm.rs
+/// `explain_missing_symbols`).
 const WASM_TCP_BINDINGS: &str = "std/net/rt.velt";
 
 /// Whether `name`, declared in `paths` and not defined by velt_rt, is declared only in
@@ -559,8 +562,8 @@ fn the_parsers_see_the_whole_abi() {
     );
     // A floor that shows the parser reads the sources, not the size of the ABI: velt_rt shrinks
     // as std takes its functions over (#2196, #2563): 199 when this was written, 148 on
-    // 2026-11-28. Lower it again when the runtime crosses it; it must stay above what a parser
-    // that misreads the files would find (none or a handful).
+    // 2026-11-28, 49 with the stdout writer in std. Lower it again when the runtime crosses it; it
+    // must stay above what a parser that misreads the files would find (none or a handful).
     let defs = rust_definitions(&runtime_sources("velt_rt"));
-    assert!(defs.len() > 50, "found only {} definitions", defs.len());
+    assert!(defs.len() > 30, "found only {} definitions", defs.len());
 }

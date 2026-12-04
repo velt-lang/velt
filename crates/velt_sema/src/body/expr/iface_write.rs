@@ -142,6 +142,7 @@ impl FnCx<'_, '_> {
                 span: prop.span,
                 dynamic: false,
                 checkable: false,
+                view: false,
             });
         // Read for adapters (`iface_adapt`) and for values converted to `f.iface`
         // (`Ctx::writes_through_upcasts`).
@@ -161,6 +162,7 @@ impl FnCx<'_, '_> {
                 span: prop.span,
                 dynamic: false,
                 checkable: false,
+                view: false,
             });
         self.cx.mark_part_written(f.iface, f.index, prop.span)
     }

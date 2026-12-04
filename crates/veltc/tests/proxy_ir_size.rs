@@ -46,9 +46,18 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// since a proxy of a function is callable (#3978): the proxy's apply slot, its `call` / `apply`
 /// / `bind` keys and the walk to the `apply` trap or the target (velt/lang/proxy/calls, about
 /// 3,100 lines), which a program with a proxy can reach whenever it calls a value held as `any`
-/// (the proxy's own member calls do). A real need can raise the budget; a new dependency of
-/// `Proxy` on the array algorithms or on `sort` can't get past it.
-const READ_BUDGET: usize = 60_500;
+/// (the proxy's own member calls do). About 2,100 more since a string's byte slice is std's
+/// (#2196): the same string reads of `Reflect.get` (and `cutWide` of velt/lang/string/positions)
+/// cut their piece with velt/lang/string/byte_slice's `byteSlice` (about 1,600 lines), which
+/// counts the piece's units with unit_count's `countUnits` (about 360) and the SIMD helpers both
+/// use (about 130), where a runtime call took one line. About 9,000 more on Windows since std
+/// writes stdout and stderr (#2196): the writer moved from the runtime into the program
+/// (std/lang/hooks/out_native, stdout_buffer, stdout_block and the OS's file, out_win32 there,
+/// about 9,200 lines there and fewer elsewhere), and a number's text goes to it inlined. A real
+/// need can raise the budget; a new dependency of `Proxy` on the array algorithms or on `sort`
+/// can't get past it, nor can the executor (about 180,000 lines), which a program that runs no
+/// task never reaches.
+const READ_BUDGET: usize = 71_800;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
@@ -69,8 +78,14 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// inspect_layout_pieces and inspect_layout. A real build links it prebuilt
 /// (velt/lang/hooks/inspect_layout_text), but `--emit llvm` compiles it in. A program that
 /// prints only numbers, strings and booleans has none of it
-/// ([`one_proxy_stays_within_its_budget`]).
-const PRINTS_ANY_BUDGET: usize = 45_000;
+/// ([`one_proxy_stays_within_its_budget`]). About 1,000 more since the layout is kept between
+/// values (#3986: `Layout.reuse` and `release`, inspect_layout_cache's `giveLayout` and
+/// `firstSlot`, in place of the constructor), which saves its allocations for every value printed.
+/// About 2,100 more since a string's byte slice is std's (#2196): the layout's pieces
+/// (inspect_layout's `replaceTail`, inspect_layout_parse's entries) are cut by `byteSlice`, with
+/// the same `countUnits` and SIMD helpers as [`READ_BUDGET`]'s. About 7,400 more on Windows
+/// since std writes stdout and stderr (#2196): the writer, as for `READ`.
+const PRINTS_ANY_BUDGET: usize = 55_600;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {

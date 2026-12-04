@@ -1,7 +1,7 @@
 // velt/lang/string (internal): the breadcrumb tables of long non-ASCII heap strings, which Velt
-// code and the runtime (velt_rt `str/crumbs.rs`) both read, build and extend: one table per
-// buffer, in the buffer's header, the same bytes and the same protocol on both sides
-// (rt_abi.md "Breadcrumbs", #2198).
+// code reads, builds and extends, and the runtime frees with the buffer (velt_rt
+// `str/crumbs.rs`): one table per buffer, in the buffer's header, laid out as rt_abi.md
+// "Breadcrumbs" says (#2198).
 //
 // - A non-ASCII heap buffer is `[crumbs][lone: u64][count: u64][text]`: `crumbs` (an address in
 //   8 bytes on every target, 24 bytes before the text) is null, `REMEMBERED` (1: no table, but a

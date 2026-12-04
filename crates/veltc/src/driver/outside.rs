@@ -203,7 +203,10 @@ pub(crate) fn reaches(program: &Program) -> String {
     let files = harness_files(program);
     if files == 0 {
         return describe(program, &|symbol| {
-            is_test_runner(symbol) || is_cpu_start(symbol) || is_output_writer(symbol)
+            is_test_runner(symbol)
+                || is_cpu_start(symbol)
+                || is_output_writer(symbol)
+                || is_lock_wait(symbol)
         });
     }
     let each: Vec<String> = (0..files)
@@ -219,6 +222,7 @@ pub(crate) fn reaches(program: &Program) -> String {
                     is_test_runner(symbol)
                         || is_cpu_start(symbol)
                         || is_output_writer(symbol)
+                        || is_lock_wait(symbol)
                         || harness_file(symbol).is_some_and(|j| j != i)
                 }),
             }
@@ -308,6 +312,7 @@ pub(crate) fn generator_reaches(program: &Program) -> String {
             || symbol.starts_with("std_sched_")
             || is_cpu_start(symbol)
             || is_output_writer(symbol)
+            || is_lock_wait(symbol)
     })
 }
 
@@ -334,7 +339,7 @@ fn is_cpu_start(symbol: &str) -> bool {
 fn is_output_writer(symbol: &str) -> bool {
     /// The writer's files as their symbols name them, through the `N` before the item: the
     /// mangling doubles an underscore, and the length counts it doubled.
-    const FILES: [&str; 11] = [
+    const FILES: [&str; 13] = [
         "6stdoutN",
         "11out__nativeN",
         "11out__hookedN",
@@ -343,7 +348,9 @@ fn is_output_writer(symbol: &str) -> bool {
         "11out__darwinN",
         "10out__linuxN",
         "10out__win32N",
+        "16out__exit__win32N",
         "14stdout__bufferN",
+        "14stdout__sharedN",
         "13stdout__blockN",
         "12stdout__lockN",
     ];
@@ -353,6 +360,18 @@ fn is_output_writer(symbol: &str) -> bool {
     symbol
         .strip_prefix("_V3stdP4langP5hooksP")
         .is_some_and(|rest| FILES.iter().any(|f| rest.starts_with(f)))
+}
+
+/// A lock's waits (std/lang/hooks/mutex_slow.velt, park_table.velt and the `#word-wait` file
+/// they sleep through: `WaitOnAddress`, a futex, `__ulock_wait`, and the clock its fairness
+/// reads): when a thread waits for another, never what any thread computes, so they don't count,
+/// as the runtime's mutex (`velt_rt_mutex_*`) didn't. A generator or a test that takes a `Mutex`
+/// reaches nothing by it.
+fn is_lock_wait(symbol: &str) -> bool {
+    let Some(module) = symbol.strip_prefix("_V3stdP4langP5hooks") else {
+        return false;
+    };
+    module.starts_with("P11mutex__slowN") || module.starts_with("P11park__tableN")
 }
 
 /// The C functions std reads the clocks through (`Date.now()`, `performance.now()`:
@@ -414,6 +433,11 @@ fn reason(symbol: &str) -> Option<String> {
             None => format!("a runtime function `{symbol}`"),
         });
     }
+    // WebAssembly's instructions (velt_vir::wasm): the linear memory's size, which the host
+    // and the allocator change.
+    if velt_vir::wasm::WasmCall::of_symbol(symbol).is_some() {
+        return Some("the environment".into());
+    }
     if rest.contains("__") {
         return Some(format!("a C function `{symbol}`"));
     }
@@ -466,6 +490,7 @@ mod tests {
             cold: false,
             rare: false,
             inline: velt_vir::vir::Inline::Default,
+            inline_calls: vec![],
             stops_unwind: false,
         }
     }
@@ -534,6 +559,33 @@ mod tests {
             assert!(
                 (program.externs.iter()).any(|e| e.symbol == "getenv"),
                 "{target}: the check reads its variables"
+            );
+            assert_eq!(reaches(&program), "-", "{target}");
+            assert_eq!(super::generator_reaches(&program), "-", "{target}");
+        }
+    }
+
+    /// A `Mutex`'s slow path sleeps through each OS's C functions (`__ulock_wait` and
+    /// `clock_gettime_nsec_np`, `WaitOnAddress` and `clock`): a program that takes one reaches
+    /// nothing by it, for `velt test`'s results and for a source generator, as with the runtime's
+    /// mutex before.
+    #[test]
+    fn a_lock_is_no_input() {
+        let source = "function main() {\n  const m = shared(new Mutex<number>(0));\n  \
+                      console.log(m.with((v) => v + 1));\n}\n";
+        for target in ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"] {
+            let opts = crate::driver::BuildOptions {
+                input: "main.velt".into(),
+                root_source: Some(source.into()),
+                target: Some(target.into()),
+                ..Default::default()
+            };
+            let mut sess = crate::driver::Session::new();
+            let program = crate::driver::compile(&mut sess, &opts)
+                .unwrap_or_else(|_| panic!("{}", sess.render_diagnostics()));
+            assert!(
+                (program.funcs.iter()).any(|f| f.symbol.contains("P11park__tableN")),
+                "{target}: the lock can park"
             );
             assert_eq!(reaches(&program), "-", "{target}");
             assert_eq!(super::generator_reaches(&program), "-", "{target}");
@@ -635,7 +687,7 @@ mod tests {
         assert_eq!(outside("getrandom"), "random numbers");
         assert_eq!(outside("getentropy"), "random numbers");
         assert_eq!(outside("BCryptGenRandom"), "random numbers");
-        assert_eq!(outside("velt_rt_memory_rss"), "the environment");
+        assert_eq!(outside("velt_wasm_memory_size"), "the environment");
         assert_eq!(outside("velt_rt_isatty"), "the environment");
         assert_eq!(outside("velt_rt_worker_count"), "the environment");
         // C functions (also those named like Velt's own prefixes), and runtime functions not
@@ -698,7 +750,9 @@ mod tests {
             "out_darwin",
             "out_linux",
             "out_win32",
+            "out_exit_win32",
             "stdout_buffer",
+            "stdout_shared",
             "stdout_block",
             "stdout_lock",
         ] {

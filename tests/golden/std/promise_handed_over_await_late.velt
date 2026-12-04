@@ -1,0 +1,46 @@
+// check: no leaks
+// check: also with VELT_SCHED_AWAIT_PAUSE=2000 VELT_THREADS=8
+// The other order of `promise_handed_over_await_race` (#4108, #4148 review): the await reads the
+// count while a waker of the promise is still out, and the promise's task gives its reference
+// back and swaps the word, finding nothing, before the await stores its waker. Then only the
+// count read after the store (sched_node_await.velt `awaitNode`) finds the promise with no waker
+// left, and takes the waker back. Each sender computes after the hand-over, so the monitor moves
+// its receiver to another worker; the second run holds each such await before its store until the
+// count is down (`VELT_SCHED_AWAIT_PAUSE`).
+function never(): Promise<number> {
+  return new Promise<number>((_res) => {});
+}
+
+async function later(): Promise<number> {
+  // timing: the promise dies after the hand-over, which is what is tested.
+  await sleep(1);
+  return await never();
+}
+
+async function one(p: Promise<number>): Promise<number> {
+  return await p;
+}
+
+function work(ms: number): void {
+  const until = performance.now() + ms;
+  while (performance.now() < until) {}
+}
+
+async function a(i: number): Promise<number> {
+  const p = one(later());
+  void spawn(one(p));
+  // timing: the work is what is tested: the monitor moves the receiver off this stalled worker.
+  work(4);
+  return await never();
+}
+
+async function main(): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    void spawn(a(i));
+  }
+  // timing: main waits until every task got as far as it can.
+  await sleep(300);
+  console.log("done");
+}
+
+await main();

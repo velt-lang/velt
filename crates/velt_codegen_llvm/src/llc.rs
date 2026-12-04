@@ -38,10 +38,16 @@ pub type ZigSource = fn() -> Result<PathBuf, String>;
 
 static ZIG: OnceLock<ZigSource> = OnceLock::new();
 
-/// Registers how to get the pinned zig, for compiling WebAssembly when no `llc` and `opt` are
-/// found. Called once by the command, before code generation; later calls are ignored.
+/// Registers how to get the pinned zig, whose clang compiles native IR (`clang_zig`) and
+/// WebAssembly when no `llc` and `opt` are found. Called once by the command, before code
+/// generation; later calls are ignored.
 pub fn set_zig(source: ZigSource) {
     let _ = ZIG.set(source);
+}
+
+/// How to get the pinned zig, if the command registered it.
+pub(crate) fn zig_source() -> Option<ZigSource> {
+    ZIG.get().copied()
 }
 
 /// The LLVM tools used for WebAssembly targets, if any were found.

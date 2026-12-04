@@ -167,6 +167,9 @@ impl FnCx<'_, '_> {
                 None
             }
         };
+        if let Some(p) = &place {
+            self.note_optional_write(p);
+        }
         place.map(AssignTarget::Place)
     }
 
@@ -257,7 +260,7 @@ impl FnCx<'_, '_> {
 
     /// [`Self::assign`]; with `as_value`, an accessor's read-modify-write also gives the value
     /// (returned `true`); a destructuring target is `assign_pattern`'s.
-    pub(super) fn assign_as(
+    pub(in crate::body) fn assign_as(
         &mut self,
         op: Option<ast::BinaryOp>,
         target: &ast::Expr,
@@ -265,6 +268,9 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> (hir::Expr, bool) {
+        if let Some(r) = self.ctor_logical(op, target, value, as_value, span) {
+            return r;
+        }
         // The target's hidden statements (`assign_receiver`) run before the assignment.
         let rmw = !matches!(
             op,

@@ -6,16 +6,15 @@
 //! Since phase 2b of #377 every operation counts code units, so the runtime agrees with the model
 //! on every alphabet: ASCII, BMP, supplementary characters and lone surrogates. Every runtime
 //! string the checks touch must also carry its model length as its unit count and be canonical
-//! WTF-8, and the position translation ([`VeltStr::unit_to_byte`], [`VeltStr::byte_to_unit`]) and
-//! the code-unit order ([`cmp_utf16`]) are checked on their own too.
+//! WTF-8, and the code-unit order ([`cmp_utf16`]) is checked on its own too. Positions are
+//! translated by std (std/lang/string/positions.velt, #2816), so a slice here is cut at the
+//! model's byte offsets.
 //!
 //! `VELT_UTF16_SEED` replays a failing run (the failure message prints the seed);
 //! `VELT_UTF16_CASES` changes the number of operations.
 
 use super::utf16_model::{self as model, show, wtf8_decode, wtf8_encode};
-use crate::str::{
-    cmp_utf16, velt_rt_str_cmp, velt_rt_str_concat, velt_rt_str_drop, wtf8, BytePos, VeltStr,
-};
+use crate::str::{cmp_utf16, velt_rt_str_cmp, velt_rt_str_concat, velt_rt_str_drop, wtf8, VeltStr};
 use crate::str_ops::slice::*;
 use crate::strbuf::{velt_rt_strbuf_new, velt_rt_strbuf_push_str};
 use std::mem::MaybeUninit;
@@ -231,7 +230,7 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
         }
     }
     unsafe {
-        match rng.below(11) {
+        match rng.below(6) {
             0 => diff(format!("{}.length", show(&s)), rt_length(rs), s.len()),
             1 => {
                 // A piece cut at whole code points with its unit count, as std's `sliceWide`
@@ -239,14 +238,14 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
                 let (a, b) = (gen_pos(rng, s.len()), gen_pos(rng, s.len()));
                 let clamp = |i: i64| i.clamp(0, s.len() as i64) as usize;
                 let (ua, ub) = (clamp(a), clamp(b).max(clamp(a)));
-                let (pa, pb) = (rs.unit_to_byte(ua), rs.unit_to_byte(ub));
-                if pa.low_half || pb.low_half {
+                let (pa, pb) = (model_byte_pos(&s, ua), model_byte_pos(&s, ub));
+                if pa.1 || pb.1 {
                     return Ok(());
                 }
                 let (piece, units) = {
                     let mut out = MaybeUninit::<VeltStr>::uninit();
-                    let (from, to, n) = (pa.byte as u64, pb.byte as u64, (ub - ua) as u64);
-                    velt_rt_str_byte_slice(rs, from, to, n, out.as_mut_ptr());
+                    let (from, to, n) = (pa.0 as u64, pb.0 as u64, (ub - ua) as u64);
+                    byte_slice(rs, from, to, n, out.as_mut_ptr());
                     let mut t = out.assume_init();
                     let got = (wtf8_decode(t.as_bytes()), t.units());
                     velt_rt_str_drop(&mut t);
@@ -259,40 +258,6 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
                 )
             }
             2 => {
-                let i = gen_pos(rng, s.len());
-                let got = crate::str_ops::slice::char_code_at(rs, i);
-                diff(
-                    format!("{}.charCodeAt({i})", show(&s)),
-                    got,
-                    model::char_code_at(&s, i),
-                )
-            }
-            3..=5 => {
-                // The runtime's position translation: a unit's byte offset (the pair's when it is
-                // the low half of one) and back.
-                let u = rng.below(s.len() + 1);
-                let low = u > 0
-                    && u < s.len()
-                    && (0xD800..0xDC00).contains(&s[u - 1])
-                    && (0xDC00..0xE000).contains(&s[u]);
-                let start = u - low as usize;
-                let want = (wtf8_encode(&s[..start]).len() as u64) << 1 | low as u64;
-                let op = format!("{} unit {u}", show(&s));
-                diff(
-                    format!("{op} to byte"),
-                    {
-                        let pos = (*rs).unit_to_byte(u);
-                        (pos.byte as u64) << 1 | pos.low_half as u64
-                    },
-                    want,
-                )?;
-                diff(
-                    format!("{op} and back"),
-                    (*rs).byte_to_unit((want >> 1) as usize) as u64,
-                    start as u64,
-                )
-            }
-            6 => {
                 // Compare with a near neighbour as often as with an unrelated string.
                 let t = if rng.chance(50) {
                     gen_string(rng, alphabets)
@@ -307,7 +272,7 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
                     model::cmp(&s, &t),
                 )
             }
-            7 => {
+            3 => {
                 // Equal text built two ways (whole, and concatenated halves) has the same bytes,
                 // which std's `==` and key hash read (std/lang/hooks/str_key.velt).
                 let cut = rng.below(s.len() + 1);
@@ -323,7 +288,7 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
                     joined.0.as_bytes().to_vec(),
                 )
             }
-            8 => {
+            4 => {
                 let got = out_str(|o| velt_rt_str_concat(rs, rn, o));
                 diff(
                     format!("{} + {}", show(&s), show(&n)),
@@ -331,7 +296,7 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
                     [s.clone(), n.clone()].concat(),
                 )
             }
-            9 => {
+            _ => {
                 // A builder fed several pieces, as template literals and `Array.join` use it.
                 let pieces: Vec<Vec<u16>> = (0..1 + rng.below(5))
                     .map(|_| gen_needle(rng, &s, alphabets))
@@ -348,23 +313,6 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
                     pieces.iter().map(|p| show(p)).collect::<Vec<_>>()
                 );
                 diff(op, units(&buf.0), pieces.concat())
-            }
-            _ => {
-                // A code unit of the alphabets, sometimes outside 0..=0xFFFF (`ToUint16`).
-                let mut c = Vec::new();
-                push_any(rng, alphabets, &mut c);
-                let code = c[0] as i64
-                    + if rng.chance(20) {
-                        0x10000 * (rng.below(3) as i64 - 1)
-                    } else {
-                        0
-                    };
-                let got = out_str(|o| velt_rt_str_from_char_code(code, o));
-                diff(
-                    format!("String.fromCharCode({code})"),
-                    got,
-                    model::from_char_code(code),
-                )
             }
         }
     }
@@ -414,13 +362,6 @@ fn runtime_matches_model() {
 }
 
 #[test]
-fn text_ops_match_the_model() {
-    run("text ops", ALL_ALPHABETS, 20_000, |rng| {
-        check_text_ops(rng, ALL_ALPHABETS)
-    });
-}
-
-#[test]
 fn concatenation_matches_the_model_on_every_alphabet() {
     run("exact ops", ALL_ALPHABETS, 20_000, |rng| {
         let s = gen_string(rng, ALL_ALPHABETS);
@@ -447,85 +388,12 @@ fn concatenation_matches_the_model_on_every_alphabet() {
     });
 }
 
-/// The operations that build text without positions in the model's sense (case mapping): every
-/// result is checked for canonical form by [`units`].
-fn check_text_ops(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
-    use crate::str_ops::case::*;
-    let s = gen_string(rng, alphabets);
-    let rs = to_rt(rng, &s);
-    unsafe {
-        units(&Rt(out_str_rt(|o| velt_rt_str_to_upper(&rs.0, o))).0);
-        units(&Rt(out_str_rt(|o| velt_rt_str_to_lower(&rs.0, o))).0);
-    }
-    Ok(())
-}
-
-fn out_str_rt(f: impl FnOnce(*mut VeltStr)) -> VeltStr {
-    let mut out = MaybeUninit::<VeltStr>::uninit();
-    f(out.as_mut_ptr());
-    unsafe { out.assume_init() }
-}
-
-/// The byte position of unit `u` in the model string `s` (see [`BytePos`]).
-fn model_byte_pos(s: &[u16], u: usize) -> BytePos {
+/// The byte offset of unit `u` in the model string `s` (the pair's when `u` is its low half), and
+/// whether it is the low half of a pair.
+fn model_byte_pos(s: &[u16], u: usize) -> (usize, bool) {
     let inside = u > 0 && u < s.len() && model::is_high(s[u - 1]) && model::is_low(s[u]);
     let start = if inside { u - 1 } else { u };
-    BytePos {
-        byte: wtf8_encode(&s[..start]).len(),
-        low_half: inside,
-    }
-}
-
-#[test]
-fn position_translation_matches_the_model() {
-    run("position translation", ALL_ALPHABETS, 3_000, |rng| {
-        let s = gen_string(rng, ALL_ALPHABETS);
-        let r = to_rt(rng, &s);
-        // Sometimes shared, so a table is published for other readers (compare-and-swap).
-        let other = rng.chance(30).then(|| Rt(unsafe { r.0.share() }));
-        for u in 0..=s.len() + 1 {
-            let want = model_byte_pos(&s, u.min(s.len()));
-            let got = unsafe { r.0.unit_to_byte(u) };
-            if got != want {
-                return Err(format!("{} unit {u}: {got:?}, model {want:?}", show(&s)));
-            }
-            if !want.low_half {
-                let back = unsafe { r.0.byte_to_unit(want.byte) };
-                if back != u.min(s.len()) {
-                    return Err(format!("{} byte {}: unit {back}", show(&s), want.byte));
-                }
-            }
-        }
-        drop(other);
-        Ok(())
-    });
-}
-
-#[test]
-fn appended_strings_extend_their_breadcrumbs() {
-    run("breadcrumbs after appends", ALL_ALPHABETS, 300, |rng| {
-        let mut s: Vec<u16> = Vec::new();
-        let mut r = Rt(VeltStr::empty());
-        for _ in 0..1 + rng.below(6) {
-            let piece = gen_string(rng, ALL_ALPHABETS);
-            let rp = to_rt(rng, &piece);
-            unsafe { crate::str::velt_rt_str_append(&mut r.0, &rp.0) };
-            s.extend_from_slice(&piece);
-            // Shared between appends now and then: the next append copies, and a translation
-            // of the shared value publishes a longer table.
-            let keep = rng.chance(20).then(|| Rt(unsafe { r.0.share() }));
-            for _ in 0..8 {
-                let u = rng.below(s.len() + 1);
-                let got = unsafe { r.0.unit_to_byte(u) };
-                if got != model_byte_pos(&s, u) {
-                    return Err(format!("{} unit {u}: {got:?}", show(&s)));
-                }
-            }
-            drop(keep);
-        }
-        units(&r.0);
-        Ok(())
-    });
+    (wtf8_encode(&s[..start]).len(), inside)
 }
 
 #[test]

@@ -67,7 +67,10 @@ export function flushIdle(): void {
   sys.flushIdle();
 }
 
-/** The program's start: asks once whether stdout is a terminal. */
+/**
+ * The program's start, and the start of each thread that runs its code: asks once whether stdout
+ * is a terminal, and has an exit from this thread write what stdout holds.
+ */
 export function initOutput(): void {
   sys.initOutput();
 }

@@ -40,25 +40,39 @@ export function unreadable(f: Field): bool {
   );
 }
 
-/** Is `t` compared by its fields (`deep`: as `toEqual` compares, which looks into classes)? */
-export function byFields(t: Type, deep: bool): bool {
-  return t.kind == "object" || t.kind == "struct" || (deep && t.kind == "class");
+/** Is `t` compared by its fields (a class too, as `deepEqual` and `toEqual` both look into one)? */
+export function byFields(t: Type): bool {
+  return t.kind == "object" || t.kind == "struct" || t.kind == "class";
+}
+
+/**
+ * What a std type that keeps its state private (`opaque` to the model) is compared as: a bigint
+ * (velt/math's `BigInt`) by its value, `===` (#1088); a typed array by its elements; "" for any
+ * other.
+ */
+export function opaqueKind(t: Type): string {
+  if (t.kind != "opaque") {
+    return "";
+  }
+  const q = t.qualifiedName;
+  if (q == "std/math/bigint::BigInt") {
+    return "bigint";
+  }
+  return q.startsWith("std/lang/typed_array/") && q.endsWith("Array") ? "typed" : "";
 }
 
 /** The types whose values a comparison of a `t` compares by content. */
-function parts(model: Model, t: Type, deep: bool): i64[] {
+function parts(model: Model, t: Type): i64[] {
   const k = t.kind;
-  if (k == "object" || k == "struct" || (deep && k == "class")) {
+  if (k == "object" || k == "struct" || k == "class") {
     const out: i64[] = [];
     for (const f of t.fields) {
       if (!unreadable(f)) {
         out.push(f.type);
       }
     }
-    if (deep) {
-      for (const s of t.subclasses) {
-        out.push(s);
-      }
+    for (const s of t.subclasses) {
+      out.push(s);
     }
     return out;
   }
@@ -68,7 +82,7 @@ function parts(model: Model, t: Type, deep: bool): i64[] {
   if (k == "array" || k == "tuple" || k == "option" || k == "map") {
     return t.args;
   }
-  if (k == "record" || (deep && k == "set")) {
+  if (k == "record" || k == "set") {
     return t.args;
   }
   return [];
@@ -79,9 +93,9 @@ function parts(model: Model, t: Type, deep: bool): i64[] {
  * follows? Only such values can hold themselves, so only they are compared under the cycle
  * guard.
  */
-export function canHoldItself(model: Model, t: Type, deep: bool): bool {
+export function canHoldItself(model: Model, t: Type): bool {
   const seen: i64[] = [];
-  const work: i64[] = parts(model, t, deep).slice();
+  const work: i64[] = parts(model, t).slice();
   while (work.length > 0) {
     const id = work.pop()!;
     if (id == t.id) {
@@ -89,7 +103,7 @@ export function canHoldItself(model: Model, t: Type, deep: bool): bool {
     }
     if (!seen.includes(id)) {
       seen.push(id);
-      for (const p of parts(model, model.type(id), deep)) {
+      for (const p of parts(model, model.type(id))) {
         work.push(p);
       }
     }
@@ -139,20 +153,20 @@ export function numberClass(t: Type): string {
 
 /**
  * Whether two values of number members of a union, `x` (class `cx`) and `y` (class `cy`),
- * hold the same number, exactly (`deep`: telling `-0` from `0`).
+ * hold the same number, exactly, telling `-0` from `0` as `Object.is` does (Node's
+ * `util.isDeepStrictEqual` and `toEqual` both do).
  */
-export function numbersEqual(cx: string, x: string, cy: string, y: string, deep: bool): string {
-  const d = deep ? "true" : "false";
+export function numbersEqual(cx: string, x: string, cy: string, y: string): string {
   if (cx == "f" && cy == "f") {
-    return `floatEqual(${x} as f64, ${y} as f64, ${d})`;
+    return `floatEqual(${x} as f64, ${y} as f64, true)`;
   }
   if (cx == "f") {
-    return numbersEqual(cy, y, cx, x, deep);
+    return numbersEqual(cy, y, cx, x);
   }
   if (cy == "f") {
     return cx == "i"
-      ? `intFloatEqual(${x} as i64, ${y} as f64, ${d})`
-      : `uintFloatEqual(${x} as u64, ${y} as f64, ${d})`;
+      ? `intFloatEqual(${x} as i64, ${y} as f64, true)`
+      : `uintFloatEqual(${x} as u64, ${y} as f64, true)`;
   }
   if (cx == cy) {
     const r = cx == "i" ? "i64" : "u64";
@@ -171,4 +185,49 @@ export function numbersEqual(cx: string, x: string, cy: string, y: string, deep:
 export function presence(out: Output, name: string, a: string, b: string): string {
   const key = out.literal(name);
   return `((${key} in ${a}) == (${key} in ${b}))`;
+}
+
+/**
+ * May field `f` of `t` be left unset by a constructor that lets `this` escape before assigning it
+ * (the language's unset fields, #4226)? Only a class's field of a type without an empty value: a
+ * class instance, a `Map`, a function or an interface value (an interface, `object` or `Function`,
+ * the model's `interface` kind; #4273). The code compares such a field with `fieldLeftUnset`,
+ * which is a constant `false` where no constructor leaves it unset.
+ */
+export function mayBeLeftUnset(model: Model, t: Type, f: Field): bool {
+  // A class's getters aren't fields of the model (only an object literal type's are), so each
+  // field here is a slot.
+  if (t.kind != "class") {
+    return false;
+  }
+  const k = model.type(f.type).kind;
+  return k == "class" || k == "map" || k == "function" || k == "interface";
+}
+
+/**
+ * Compares a field a constructor may leave unset (`mayBeLeftUnset`): read, it is `undefined`
+ * while unset, as in JavaScript, so two unset fields are equal and an unset one equals no set one;
+ * two set ones compare as `c`. `fieldLeftUnset` is a constant `false` where no constructor leaves
+ * the field unset, so the test folds away.
+ */
+export function unsetOr(xa: string, xb: string, c: string): string {
+  const ua = `fieldLeftUnset(${xa})`;
+  const ub = `fieldLeftUnset(${xb})`;
+  return `(!(${ua} || ${ub}) ? ${c} : (${ua} == ${ub}))`;
+}
+
+/** Is `t` an object or struct of a few plain fields (numbers, strings, booleans, enums)? */
+export function inlineable(model: Model, t: Type): bool {
+  if (!(t.kind == "object" || t.kind == "struct") || t.fields.length > 8) {
+    return false;
+  }
+  for (const fld of t.fields) {
+    const ft = model.type(fld.type);
+    const plain =
+      ft.kind == "number" || ft.kind == "string" || ft.kind == "boolean" || ft.kind == "enum";
+    if (!plain || fld.optional || unreadable(fld) || fld.isGetter) {
+      return false;
+    }
+  }
+  return true;
 }

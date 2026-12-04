@@ -40,11 +40,11 @@
 //! hashes). Only thread-local values: their static atomics would be copies, and stay refused.
 //!
 //! Std's process statics (a `process_static` entry, #2779) are the exception to the first rule:
-//! every program defines their words and hands the runtime their addresses (`velt_vir`
-//! `static_atomic.rs`), so the program's word is the one the runtime bumps. An object reaching
-//! one keeps no copy: it imports the program's word under [`static_symbol`], which every
-//! program exports, and its manifest lists each (`static` lines), which a program linking it
-//! defines.
+//! the program defines their words, and hands the runtime the address of the one it reads
+//! (`velt_vir` `static_atomic.rs`), so the program's word is the one the runtime bumps. An object
+//! reaching one keeps no copy: it imports the program's word under [`static_symbol`], and its
+//! manifest lists each (`static` lines), which a program linking it defines where its own code
+//! reaches none (veltc `std_cache/prebuilt.rs`).
 //!
 //! **Calls out.** State that belongs to the program, such as the buffers of stdout and stderr,
 //! stays in the program: an object reaches it only through the hooks of [`calls_out`], which its
@@ -108,12 +108,14 @@ const PRIVATE: &[(&str, &[&str])] = &[
         ],
     ),
     // `console.log`'s line breaking (#3508): the custom inspect pieces of the value being printed,
-    // which lowering reports and the layout reads through the hooks alone.
+    // which lowering reports and the layout reads through the hooks alone, and the layout kept
+    // for the next value (#3986).
     (
         "lang_hooks_inspect_layout_text",
         &[
             "std/lang/hooks/inspect_layout_text",
             "std/lang/hooks/inspect_layout_atoms",
+            "std/lang/hooks/inspect_layout_cache",
         ],
     ),
     // The blocks of module state and their table (#2196 9c): the executor's module lock
@@ -131,6 +133,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
         &[
             "std/lang/hooks/out_native",
             "std/lang/hooks/stdout_buffer",
+            "std/lang/hooks/stdout_shared",
             "std/lang/hooks/stdout_block",
             "std/lang/hooks/stdout_lock",
             "std/lang/hooks/out_atexit",
@@ -138,6 +141,28 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/out_darwin",
             "std/lang/hooks/out_linux",
             "std/lang/hooks/out_win32",
+            "std/lang/hooks/out_exit_win32",
+        ],
+    ),
+    // A `Mutex`'s waiting: the parked threads' table, and on Windows the constant words a sleep
+    // compares with; an `RwLock`'s reads, writes and read mode, whose writers' lock parks there
+    // too, with every thread's reader slots and the key or index whose call gives a thread's back
+    // when it ends (#2196 C3, #4086).
+    (
+        "lang_hooks_mutex_slow",
+        &[
+            "std/lang/hooks/mutex_slow",
+            "std/lang/hooks/park_table",
+            "std/lang/hooks/word_wait_win32",
+            "std/lang/hooks/rw_lock",
+            "std/lang/hooks/rw_read",
+            "std/lang/hooks/rw_write",
+            "std/lang/hooks/rw_reader",
+            "std/lang/hooks/rw_end",
+            "std/lang/hooks/read_mode",
+            "std/lang/hooks/thread_end_darwin",
+            "std/lang/hooks/thread_end_linux",
+            "std/lang/hooks/thread_end_win32",
         ],
     ),
 ];
@@ -148,6 +173,18 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     // `charCodeAt`'s translation (#2816): the per-thread cache of the last translations, an entry
     // valid under `STR_EPOCH` alone (rt_abi.md "Breadcrumbs").
     ("lang_string_positions", &["std/lang/string/positions"]),
+    // A `Mutex`'s waiting on Linux and an `RwLock`'s waiting writers and readers everywhere read
+    // the clock (`#clock`): the thread's buffer for it; and each thread's record of `RwLock`
+    // readers, which the executor and the blocking pool read.
+    (
+        "lang_hooks_mutex_slow",
+        &[
+            "std/lang/hooks/clock_darwin",
+            "std/lang/hooks/clock_linux",
+            "std/lang/hooks/clock_win32",
+            "std/lang/hooks/rw_self",
+        ],
+    ),
 ];
 
 /// The modules whose thread-local values the object of prebuilt module `module_entry` uses as the

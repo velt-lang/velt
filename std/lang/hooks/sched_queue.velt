@@ -21,10 +21,15 @@
 // monitor read): there it counts tasks spawned not yet run, an estimate (sched_tick.velt
 // `interval`), and a fair pass counts the queue when it starts.
 
-import { inline, noInline } from "velt/lang/intrinsics";
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as gb from "./sched_gather";
+import * as hr from "./sched_node_handed";
 import * as m from "./sched_mem";
 import * as t from "./sched_task";
+import * as ta from "./sched_turn_ack";
+import * as to from "./sched_turn_order";
+import * as tt from "./sched_turn_transit";
+import * as tw from "./sched_turn_work";
 import * as wk from "./sched_wake";
 
 /** How long the second queue may wait behind the first before a fair pass (nanoseconds). */
@@ -32,7 +37,7 @@ const FAIR: usize = 10000000;
 /** One task in this many comes from the second queue while both hold tasks. */
 const TRICKLE: usize = 61;
 /** Tasks in a row from the slot for the next task, before the queue gets a turn. */
-const NEXT_RUNS: usize = 3;
+export const NEXT_RUNS: usize = 3;
 
 /** Takes worker `e`'s queue lock when queues are shared (`mode`: its `E_MODE`). */
 @inline("always")
@@ -214,6 +219,15 @@ export function pop(e: usize, mode: u32): usize {
   return popRest(e, mode);
 }
 
+/**
+ * Does a decision wait with an unclaimed rejection listed, so that pops take the turn's work first
+ * (sched_turn_order.velt)? Two relaxed loads, on the slow path only.
+ */
+@inline("always")
+function ordered(): bool {
+  return stdUsed("handedRejections") && tw.waiting() && hr.unclaimed();
+}
+
 /** The next task of the two queues: input, but every `TRICKLE`th from the second. */
 @inline("always")
 function popPlain(e: usize, mode: u32): usize {
@@ -237,6 +251,13 @@ function popPlain(e: usize, mode: u32): usize {
  */
 @noInline
 function popSlow(e: usize, mode: u32): usize {
+  if (ordered()) {
+    // The turn's work first (sched_turn_order.velt).
+    const old = to.oldFirst(e, mode);
+    if (old !== 0) {
+      return old;
+    }
+  }
   const left = m.ld(e + t.E_FAIR_LEFT);
   if (left > 0) {
     m.st(e + t.E_FAIR_LEFT, left - 1);
@@ -275,8 +296,8 @@ function popSlow(e: usize, mode: u32): usize {
       pushIo(e, next);
     }
   }
-  if (m.ld(e + t.E_IHEAD) === 0 && m.ld(e + t.E_FAIR_LEFT) === 0) {
-    // Back to the fast path: nothing in the slot, no input, no fair pass.
+  if (m.ld(e + t.E_IHEAD) === 0 && m.ld(e + t.E_FAIR_LEFT) === 0 && !ordered()) {
+    // Back to the fast path: nothing in the slot, no input, no fair pass, nothing to order.
     m.st(e + t.E_QSLOW, 0);
     m.st(e + t.E_SINCE_REST, 0);
   }
@@ -355,6 +376,8 @@ export function any(e: usize): bool {
  * input queue (the queue locked).
  */
 export function takeInbox(e: usize): void {
+  // The turn's work (sched_turn_work.velt).
+  tw.takingInbox(e);
   let k = m.takeStack(e + t.E_INBOX);
   // The stack is last in first out.
   let rev: usize = 0;
@@ -384,16 +407,21 @@ export function takeInbox(e: usize): void {
 /** `takeInbox` on idle worker `e`: the tasks of chain `k` that may go back to worker 0 (`g`) go. */
 @noInline
 function gather(e: usize, g: usize, k: usize): void {
+  // The turn's work (sched_turn_ack.velt): its own inbox, so its acknowledgement can't change.
+  const moving = ta.leaving();
   let gave = false;
+  k = tt.away(tt.taking(e), k);
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
-    if (gb.give(e, g, k)) {
+    if (gb.give(e, g, k, moving)) {
       gave = true;
     } else {
+      tt.kept(k);
       pushIo(e, k);
     }
     k = next;
   }
+  ta.landed(moving);
   if (gave) {
     wk.unpark(g);
   }

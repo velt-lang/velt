@@ -75,7 +75,7 @@ function main() {
   both("Obj diff", { a: { v: 1 } } as Obj, { a: { v: 2 } } as Obj);
   both("Obj null", { a: null } as Obj, { a: { v: 1 } } as Obj);
   both("nested", [{ b: 1 } as N], [{ a: null, b: 1 } as N]);
-  // A class: `deepEqual` compares its instances by identity, `toEqual` by their fields. A
+  // A class: `deepEqual` and `toEqual` compare its instances by their fields (#4006). A
   // declared field is defined on every instance (`undefined` until set), so left out and
   // `undefined` are one state there, as in JavaScript.
   const states = ["absent", "undefined", "null", "1"];

@@ -262,6 +262,11 @@ whether it is implemented, partly implemented, accepted or proposed.
 
 **Standard library and engines**
 
+- [The string core in std](design/string-core.md): the plan that moves velt_rt's strings
+  (buffers, builder, `u8[]` conversions) into std, S0 to S5 (#2196)
+- [The end of the Rust runtime](design/runtime-end.md): what is left of velt_rt, velt_rt_host,
+  velt_rt_shared and velt_rt_wasm, the entry and statics in std, and what executables and
+  `velt dev` link without them (#2196)
 - [Standard library layout](design/std-layout.md): `velt/<area>` imports and the rules
   `std-lint` enforces.
 - [Standard library checked and loaded on demand](design/lazy-std.md).

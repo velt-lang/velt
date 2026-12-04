@@ -125,10 +125,10 @@ impl FnLower<'_, '_> {
             TyKind::Option(..) | TyKind::Unit => zero,
             TyKind::Bool => {
                 let p = self.deref_param(data, ty);
-                let x = self.cast_to(Operand::Copy(p), Ty::Bool, Ty::U64);
-                self.fx_combine(zero, x)
+                self.cast_to(Operand::Copy(p), Ty::Bool, Ty::U64)
             }
-            // Numbers of every width hash their value as a float (`1` as `i32` is `1`).
+            // Numbers of every width hash as the `f64` they equal (`1` as `i32` is `1.0`), which
+            // `number_key_hash` hashes as the integer it holds, or else as its bits.
             TyKind::Int(_) | TyKind::Float(_) => {
                 let p = self.deref_param(data, ty);
                 let f = match self.cx.kind(ty) {
@@ -138,8 +138,7 @@ impl FnLower<'_, '_> {
                         self.cast_to(Operand::Copy(p), vt, Ty::F64)
                     }
                 };
-                let x = self.key_float_bits(f, Ty::F64);
-                self.fx_combine(zero, x)
+                self.number_key_hash(f, Ty::F64)
             }
             TyKind::Str => self.str_hash(Operand::Copy(Place::local(data))),
             // A `struct` value: its content, agreeing with `AnySame` (#641). A C struct's is
@@ -158,10 +157,12 @@ impl FnLower<'_, '_> {
                 let p = self.deref_param(data, ty);
                 self.hash_value(&p, ty)
             }
+            // A bigint: its value, agreeing with `AnySame` (any.rs, bigint_eq.rs).
+            _ if self.is_bigint(ty) => self.bigint_hash(&Place::local(data), ty),
             // An object: its pointer (a class object, a counted box, or the `any`'s own box).
             _ if self.cx.is_class(ty) || self.cx.boxed(ty) || self.cx.is_object(ty) => {
                 let x = self.cast_to(Operand::Copy(Place::local(data)), Ty::Ptr, Ty::U64);
-                self.fx_combine(zero, x)
+                self.pointer_hash(x)
             }
             _ => {
                 let p = self.deref_param(data, ty);
@@ -303,6 +304,20 @@ impl FnLower<'_, '_> {
         let (objs_bb, not_objs_bb) = (self.new_block(), self.new_block());
         self.branch(objs, objs_bb, not_objs_bb);
         self.switch_to(objs_bb);
+        // A bigint (an object here) `==` an object: the object's `ToPrimitive`, compared with
+        // the bigint by value (`2n == [2]`, `anyLooseEq`).
+        if let Some(big) = (loose && objects)
+            .then(|| self.either_bigint(&xa, &xb))
+            .flatten()
+        {
+            let (big_bb, plain_bb) = (self.new_block(), self.new_block());
+            self.branch(big, big_bb, plain_bb);
+            self.switch_to(big_bb);
+            let (pa, pb) = (self.any_from_parts(&da, &xa), self.any_from_parts(&db, &xb));
+            let r = self.any_loose_object(&pa, &pb);
+            set(self, r);
+            self.switch_to(plain_bb);
+        }
         if self.cx.boxing.any_promise_types {
             // Two promise types (a cast's and the promise it converts, any_promise_cast.rs):
             // the promises each holder stands for (`velt_rt_fut_id`).

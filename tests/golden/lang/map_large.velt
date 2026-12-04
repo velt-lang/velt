@@ -34,7 +34,7 @@ function main() {
   for (let i = 0; i < n; i += 3) {
     expected.push(((i * 7919) % n) * 1000);
   }
-  console.log("after delete", m.size, ok, orderChecksum(m.keys()) == orderChecksum(expected));
+  console.log("after delete", m.size, ok, orderChecksum([...m.keys()]) == orderChecksum(expected));
 
   // Re-insert some deleted keys (they go to the end) and overwrite surviving ones (they stay).
   for (let i = 1; i < n; i += 3) {
@@ -48,10 +48,10 @@ function main() {
   m.forEach((v, k) => {
     sum += v;
   });
-  console.log("reinserted", m.size, orderChecksum(m.keys()) == orderChecksum(expected), sum);
+  console.log("reinserted", m.size, orderChecksum([...m.keys()]) == orderChecksum(expected), sum);
 
   m.clear();
-  console.log("cleared", m.size, m.get(0) ?? -1, m.keys().length);
+  console.log("cleared", m.size, m.get(0) ?? -1, [...m.keys()].length);
   for (let i = 0; i < 1000; i++) {
     m.set(i, i);
   }
@@ -71,7 +71,7 @@ function main() {
   for (let i = 0; i < 50000; i += 2) {
     words.delete(`word-${i}`);
   }
-  const ks = words.keys();
+  const ks = [...words.keys()];
   console.log("words", found, words.size, ks[0], ks[ks.length - 1], words.get("word-49999") ?? -1);
 
   // Drain a big map down to a few survivors (the index shrinks while compacting), then grow it
@@ -95,5 +95,5 @@ function main() {
       xs++;
     }
   });
-  console.log("regrown", d.size, xs, d.keys()[3], d.keys()[4]);
+  console.log("regrown", d.size, xs, [...d.keys()][3], [...d.keys()][4]);
 }

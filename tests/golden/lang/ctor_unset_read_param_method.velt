@@ -1,0 +1,24 @@
+// A field of type `T`, instantiated with a class, read through a method the constructor calls
+// before it assigns the field (#4082): the read stops with a TypeError, as Node throws one.
+// Node's output: the TypeScript twin is ctor_unset_read_param_method.mjs.
+class Box {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+class G<T> {
+  v: T;
+  constructor(a: T, show: (t: T) => string) {
+    console.log("before");
+    console.log(show(this.get()));
+    this.v = a;
+  }
+  get(): T {
+    return this.v;
+  }
+}
+
+new G<Box>(new Box(1), (b: Box): string => "box" + b.v);
+console.log("not reached");

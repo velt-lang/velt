@@ -11,9 +11,18 @@
 // completed line is written at once (line buffering, like C's stdio).
 
 import { Ptr } from "velt/ffi/ptr";
-import { osWrite, stdoutIsTerminal, unwatchThreadExit, watchThreadExit } from "#stdout-os";
-import { lockForExit, lockShared, unlockShared } from "./stdout_lock";
-import { HEADER, freeBlock, grow, lenOf, newBlock, put, setLen, sizeOf } from "./stdout_block";
+import { coverThreadExit, stdoutIsTerminal, unwatchThreadExit, watchThreadExit } from "#stdout-os";
+import { lockShared, unlockShared } from "./stdout_lock";
+import { HEADER, freeBlock, lenOf, newBlock, put, setLen, sizeOf } from "./stdout_block";
+import * as shared from "./stdout_shared";
+import {
+  CAP,
+  osOut,
+  publish,
+  writeShared,
+  writeSharedIfDirty,
+  writeSharedLocked,
+} from "./stdout_shared";
 import {
   addressLoad,
   addressStore,
@@ -36,8 +45,6 @@ declare c("c") function memmove$out(
 ): Ptr<u8> | null;
 declare c("c") function memchr$out(p: Ptr<u8> | null, c: i32, n: usize): Ptr<u8> | null;
 
-/** The size at which bytes move on: a thread's buffer to the shared one, that one to the OS. */
-export const CAP: usize = 65536;
 /**
  * A thread's buffer holding a partial line is published anyway at this size: memory stays
  * bounded, at the price that such an enormous line may interleave with other threads' output.
@@ -50,16 +57,10 @@ const LOCAL = new ThreadLocal<u64>(0);
 /** Whether this thread's buffer may hold bytes: the hand-offs' cheap check. */
 const BUFFERED = new ThreadLocal<bool>(false);
 
-/** The shared buffer (a block's address), 0 before the first publish. Changed under the lock (stdout_lock.velt). */
-const SHARED = new Atomic<u64>(0);
-/** Set while the shared buffer holds bytes not yet written (the idle flush's cheap check). */
-const DIRTY = new Atomic<bool>(false);
 /** 0: not asked yet; 1: block buffering (a pipe or a file); 2: line buffering (a terminal). */
 const MODE = new Atomic<u32>(0);
 /** Set by a flush on the way out (`flushForExit`): the process ends now. */
 const EXITING = new Atomic<bool>(false);
-/** The OS writes of stdout so far (`VELT_STDOUT_STATS`, stdout.velt). */
-export const WRITES = new Atomic<u64>(0);
 
 /** Whether stdout is a terminal: asked once (on Windows asking may take tens of milliseconds). */
 function lineBuffered(): bool {
@@ -72,68 +73,21 @@ function lineBuffered(): bool {
 
 @noInline
 function askMode(): bool {
-  const tty = isTerminalOut();
+  const tty = stdoutIsTerminal();
   MODE.store(tty ? 2 : 1, "relaxed");
   return tty;
 }
 
-/** Asks for the mode now (the program's start), so that no task's first write waits for it. */
+/**
+ * Asks for the mode now, so that no task's first write waits for it, and has an exit from this
+ * thread write what stdout holds although the thread printed nothing (Windows): the program's
+ * start, and the start of every thread that runs its code.
+ */
 export function initMode(): void {
   lineBuffered();
-}
-
-/** Writes the `n` bytes at `p` to the OS's stdout, counted. */
-function osOut(p: usize, n: usize): void {
-  if (n > 0) {
-    WRITES.add(1, "relaxed");
-    osWrite(1, p, n);
+  if (LOCAL.get() === 0) {
+    coverThreadExit();
   }
-}
-
-/** The bytes the shared buffer holds (for the tests, stdout_thread.test.velt). */
-export function sharedLen(): usize {
-  lockShared();
-  const s = SHARED.load("relaxed") as usize;
-  const n = s === 0 ? 0 : lenOf(s);
-  unlockShared();
-  return n;
-}
-
-/** Writes the shared buffer to the OS and empties it (the lock held). */
-function writeShared(): void {
-  const s = SHARED.load("relaxed") as usize;
-  if (s !== 0) {
-    osOut(s + HEADER, lenOf(s));
-    setLen(s, 0);
-  }
-  DIRTY.store(false, "relaxed");
-}
-
-/** Moves the `n` bytes at `p` into the shared buffer, or straight to the OS when they are many. */
-function publish(p: usize, n: usize): void {
-  lockShared();
-  let s = SHARED.load("relaxed") as usize;
-  if (s === 0) {
-    s = newBlock(CAP + 64);
-    SHARED.store(s as u64, "relaxed");
-  }
-  if (s === 0 || (lenOf(s) === 0 && n >= CAP)) {
-    osOut(p, n);
-  } else {
-    const moved = put(s, p, n);
-    if (moved === 0) {
-      writeShared();
-      osOut(p, n);
-    } else {
-      SHARED.store(moved as u64, "relaxed");
-      if (lenOf(moved) >= CAP) {
-        writeShared();
-      } else {
-        DIRTY.store(true, "relaxed");
-      }
-    }
-  }
-  unlockShared();
 }
 
 /** This thread's buffer, made at its first write; 0 when the allocator has no room. */
@@ -210,9 +164,7 @@ function appendSlow(p: usize, n: usize): void {
     publishCompleteLines(to, start);
   } else if (lineBuffered() && hasNewline(p, n)) {
     publishAll(to);
-    lockShared();
-    writeShared();
-    unlockShared();
+    writeSharedLocked();
   }
 }
 
@@ -257,9 +209,7 @@ function appendByteRules(c: u8): void {
     publishCompleteLines(b, len);
   } else if (c === 10 && lineBuffered()) {
     publishAll(b);
-    lockShared();
-    writeShared();
-    unlockShared();
+    writeSharedLocked();
   }
 }
 
@@ -354,7 +304,7 @@ export function releaseLocal(): void {
 export function endThread(b: usize): void {
   if (lenOf(b) > 0) {
     if (EXITING.load("relaxed")) {
-      writeLast(b);
+      writeLast(b, false);
     } else {
       publish(b + HEADER, lenOf(b));
     }
@@ -374,12 +324,17 @@ export function publishIfBuffered(): void {
   }
 }
 
-/** Writes this thread's buffer and the shared one to the OS. */
+/**
+ * Writes this thread's buffer and the shared one to the OS; after the exit's flush (a stop's report
+ * on stderr) without an endless wait for another thread's write.
+ */
 export function flush(): void {
+  if (EXITING.load("relaxed")) {
+    writeLast(LOCAL.get() as usize, false);
+    return;
+  }
   publishLocal();
-  lockShared();
-  writeShared();
-  unlockShared();
+  writeSharedLocked();
 }
 
 /**
@@ -400,11 +355,7 @@ export function writeThrough(p: usize, n: usize): void {
  */
 export function flushIdle(): void {
   publishIfBuffered();
-  if (DIRTY.load("relaxed")) {
-    lockShared();
-    writeShared();
-    unlockShared();
-  }
+  writeSharedIfDirty();
 }
 
 /**
@@ -416,7 +367,7 @@ export function flushIdle(): void {
  */
 export function flushForExit(): void {
   EXITING.store(true, "relaxed");
-  writeLast(LOCAL.get() as usize);
+  writeLast(LOCAL.get() as usize, true);
 }
 
 /**
@@ -424,34 +375,21 @@ export function flushForExit(): void {
  * for a thread blocked in a write (into a pipe nobody reads) while it holds the shared lock.
  */
 export function flushBounded(): void {
-  writeLast(LOCAL.get() as usize);
+  writeLast(LOCAL.get() as usize, false);
 }
 
 /**
- * Writes the shared buffer, then the thread buffer at `b` (none when 0), with no endless wait for
- * the shared lock.
+ * The process's end on Windows: what stdout holds written without waiting for a lock an ended
+ * thread held (stdout_shared.velt `writeAtProcessEnd`).
  */
-@noInline
-export function writeLast(b: usize): void {
-  const locked = lockForExit(2000);
-  if (locked) {
-    writeShared();
-  }
-  if (b !== 0) {
-    osOut(b + HEADER, lenOf(b));
-    setLen(b, 0);
-  }
+export function writeAtProcessEnd(b: usize): void {
+  shared.writeAtProcessEnd(b);
   BUFFERED.set(false);
-  if (locked) {
-    unlockShared();
-  }
 }
 
-/** Whether a flush on the way out ran: the process is ending. */
-export function exiting(): bool {
-  return EXITING.load("relaxed");
-}
-
-function isTerminalOut(): bool {
-  return stdoutIsTerminal();
+/** The shared buffer, then the thread buffer at `b`, with a bounded wait (stdout_shared.velt). */
+@noInline
+function writeLast(b: usize, last: bool): void {
+  shared.writeLast(b, last);
+  BUFFERED.set(false);
 }

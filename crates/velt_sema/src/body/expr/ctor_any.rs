@@ -5,12 +5,14 @@
 //! The classes are found as `x === C` finds them (`ctor_objects.rs`): each class declared at
 //! the top level of a module of the program (not the standard library's) is one test of the
 //! value against its object, at each such `new`. The arguments are passed to the class's
-//! constructor as `any`s are to any call, converted to its parameters' types: only when each of
-//! those types takes an `any` (`any` and `unknown`, a primitive, a literal or a type parameter,
-//! optional or not, and a rest parameter of them). A class that can't be constructed with them
-//! (a parameter of another type, such as the entries of a subclass of `Map`, an abstract class,
-//! a constructor taking more arguments than given) throws a `TypeError` saying it is not
-//! supported yet (the hook `anyNewClass`). With a
+//! constructor as `any`s are to any call, converted to its parameters' types, once each is tested
+//! to fit its parameter when the program runs (ctor_any_fits.rs: `typeof`, `===` of a literal,
+//! `instanceof` of a class, `Array.isArray` and each element's test, one member's test of a
+//! union), so that a conversion never stops the program. A class that can't be constructed with
+//! them (an argument that doesn't fit, a parameter type without such a test, such as a tuple of
+//! the entries of a subclass of `Map`, an abstract class, a constructor taking more arguments
+//! than given) throws a `TypeError` saying it is not supported yet (the hook `anyNewClass`,
+//! #4041). With a
 //! spread (`new k(a, ...xs)`), the arguments are one array, whose elements the constructor takes
 //! in order, one per parameter, the rest for a rest parameter; what the array is short of are
 //! arguments not given (a default applies), by its length when the program runs. A variable
@@ -98,6 +100,7 @@ impl FnCx<'_, '_> {
         let mut stmts = vec![];
         self.push_scope();
         let mut reads = vec![];
+        let mut temps = vec![];
         for (i, a) in (self.dynamic_args(args, any, false).unwrap_or_default())
             .into_iter()
             .enumerate()
@@ -109,6 +112,7 @@ impl FnCx<'_, '_> {
                 scope.names.insert(name.clone(), t);
             }
             reads.push(synth(ast::ExprKind::Ident(ast::Ident { name, span }), span));
+            temps.push(t);
         }
         let fv = self.mk(hir::ExprKind::Local(held, hir::UseMode::Borrow), any, span);
         let text = self.str_lit(&text, span);
@@ -121,7 +125,7 @@ impl FnCx<'_, '_> {
             };
             let made = match spread {
                 true => self.construct_spread(c, &reads[0], any, span),
-                false => self.construct_any(c, &reads, any, span),
+                false => self.construct_any(c, &reads, &temps, any, span),
             };
             let kind = H::If {
                 cond: Box::new(test),
@@ -176,6 +180,11 @@ impl FnCx<'_, '_> {
             let new = |s: &mut Self| s.new_class(c, slots.clone(), (span, None), args, None, span);
             if self.attempt(|s| drop(new(s))) {
                 let h = new(self);
+                // A type argument inferred from nothing the arguments give (an `any[]` spread's
+                // element for a generic class's `T[]`) is no type: try the next slots.
+                if self.has_error_type(&h) {
+                    continue;
+                }
                 return Some(self.coerce(h, any));
             }
             if n == 0 {
@@ -183,6 +192,13 @@ impl FnCx<'_, '_> {
             }
         }
         None
+    }
+
+    /// Does `h` or a part of it have an error type (no type)?
+    fn has_error_type(&self, h: &hir::Expr) -> bool {
+        let mut bad = false;
+        crate::visit_ref::exprs_in(h, &mut |x| bad |= self.cx.ty.has_error(x.ty));
+        bad
     }
 
     /// The classes `new` of an `any` constructs (module docs), in declaration order.
@@ -200,35 +216,90 @@ impl FnCx<'_, '_> {
 
     /// `new C(...reads)` of class `c`, as an `any` (`any`), the arguments past the last its
     /// constructor takes left out, as JavaScript ignores them; `anyNewClass`'s `TypeError` when
-    /// that doesn't check (module docs).
-    fn construct_any(&mut self, c: DefId, reads: &[ast::Expr], any: TyId, span: Span) -> hir::Expr {
+    /// that doesn't check, or, when the program runs, when an argument (in `temps`) doesn't fit
+    /// its parameter (module docs, ctor_any_fits.rs).
+    fn construct_any(
+        &mut self,
+        c: DefId,
+        reads: &[ast::Expr],
+        temps: &[hir::LocalId],
+        any: TyId,
+        span: Span,
+    ) -> hir::Expr {
         let taken = match self.cx.adt(c).and_then(|a| a.ctor) {
             Some(f) if crate::body::defaults::has_rest(self.cx, f) => reads.len(),
             Some(f) => self.cx.fn_info(f).params.len(),
             None => 0,
         };
-        let reads = &reads[..taken.min(reads.len())];
-        if !self.takes_anys(c, reads.len()) {
+        let k = taken.min(reads.len());
+        let Some(fits) = self.args_fit(c, &temps[..k], span) else {
             return self.not_constructed(c, any, span);
-        }
-        match self.construct_typed(c, reads, any, span) {
-            Some(h) => h,
-            None => self.not_constructed(c, any, span),
-        }
+        };
+        let Some(made) = self.construct_typed(c, &reads[..k], any, span) else {
+            return self.not_constructed(c, any, span);
+        };
+        self.when_fits(fits, made, c, any, span)
     }
 
-    /// Can the first `n` parameters of class `c`'s constructor (its rest parameter included) each
-    /// take an `any` argument, converted when the program runs without stopping it on a value of
-    /// the right shape? `any` and `unknown`, a primitive, a literal, a type parameter of the class
-    /// (an `any` then), or `undefined` or `null` with one of those, and a rest parameter of them.
-    /// The rest (a tuple, an array, a class: `new Map(entries)` of a subclass of `Map`) is not
-    /// constructed (module docs).
-    fn takes_anys(&mut self, c: DefId, n: usize) -> bool {
+    /// `fits ? made : anyNewClass(c)`, or `made` when nothing is tested.
+    fn when_fits(
+        &mut self,
+        fits: hir::Expr,
+        made: hir::Expr,
+        c: DefId,
+        any: TyId,
+        span: Span,
+    ) -> hir::Expr {
+        if matches!(fits.kind, H::Lit(hir::Lit::Bool(true))) {
+            return made;
+        }
+        let els = self.not_constructed(c, any, span);
+        let kind = H::If {
+            cond: Box::new(fits),
+            then: Box::new(made),
+            els: Box::new(els),
+        };
+        self.mk(kind, any, span)
+    }
+
+    /// The test that the `any`s in `temps`, passed to class `c`'s constructor in order (a rest
+    /// parameter taking those past the others), each fit their parameter (ctor_any_fits.rs);
+    /// `None` when a parameter's type has no such test.
+    fn args_fit(&mut self, c: DefId, temps: &[hir::LocalId], span: Span) -> Option<hir::Expr> {
+        let params = self.ctor_params(c);
+        let mut tests = vec![];
+        for (i, &t) in temps.iter().enumerate() {
+            let p = self.param_at(&params, i)?;
+            let test = self.any_fits(t, p, span)?;
+            if !matches!(test.kind, H::Lit(hir::Lit::Bool(true))) {
+                tests.push(test);
+            }
+        }
+        let b = self.cx.ty.bool_;
+        let mut it = tests.into_iter();
+        let Some(first) = it.next() else {
+            return Some(self.mk(H::Lit(hir::Lit::Bool(true)), b, span));
+        };
+        Some(it.fold(first, |lhs, rhs| {
+            self.mk(
+                H::Logical {
+                    op: hir::LogicOp::And,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                },
+                b,
+                span,
+            )
+        }))
+    }
+
+    /// The parameter types of class `c`'s constructor in the class's terms (an inherited
+    /// constructor takes what its base class gets), and whether the last is a rest parameter.
+    fn ctor_params(&mut self, c: DefId) -> (Vec<TyId>, bool) {
         let Some(f) = self.cx.adt(c).and_then(|a| a.ctor) else {
-            return true;
+            return (vec![], false);
         };
         let rest = crate::body::defaults::has_rest(self.cx, f);
-        // In the class's terms: an inherited constructor takes what its base class gets.
         let generics = self.cx.adt(c).map_or(0, |a| a.generics.len());
         let self_ty = crate::collect::self_type(self.cx, c, generics);
         let owner = self.cx.fn_info(f).owner.unwrap_or(c);
@@ -238,32 +309,20 @@ impl FnCx<'_, '_> {
             _ => vec![],
         };
         let params: Vec<TyId> = self.cx.fn_info(f).params.iter().map(|p| p.ty).collect();
-        let fixed = params.len() - usize::from(rest);
-        params.iter().enumerate().all(|(i, &t)| {
-            let t = self.cx.subst(t, &oargs);
-            match (i < fixed, i < n) {
-                (true, false) => true,
-                (true, true) => self.takes_any(t, false),
-                (false, _) => self.takes_any(t, true),
-            }
-        })
+        let params = params.iter().map(|&t| self.cx.subst(t, &oargs)).collect();
+        (params, rest)
     }
 
-    /// [`Self::takes_anys`] of one parameter type `t` (`rest`: a rest parameter's array).
-    fn takes_any(&self, t: TyId, rest: bool) -> bool {
-        if self.cx.dynamic(t).is_some() {
-            return true;
+    /// The type of the `i`th argument's parameter: the rest parameter's element past the
+    /// others. `None` past the last parameter.
+    fn param_at(&self, (params, rest): &(Vec<TyId>, bool), i: usize) -> Option<TyId> {
+        let fixed = params.len() - usize::from(*rest);
+        if i < fixed {
+            return Some(params[i]);
         }
-        match self.cx.ty.kind(t) {
-            TyKind::Array(e) if rest => self.takes_any(*e, false),
-            TyKind::Option(inner, _) if !rest => self.takes_any(*inner, false),
-            TyKind::Int(_)
-            | TyKind::Float(_)
-            | TyKind::Bool
-            | TyKind::Str
-            | TyKind::Literal(_)
-            | TyKind::Param(_) => !rest,
-            _ => false,
+        match (rest, params.last().map(|&t| self.cx.ty.kind(t))) {
+            (true, Some(TyKind::Array(e))) => Some(*e),
+            _ => None,
         }
     }
 
@@ -337,7 +396,14 @@ impl FnCx<'_, '_> {
                     ));
                 }
                 made = self.construct_typed(c, &reads, any, span);
-                if made.is_some() {
+                if let Some(h) = made.take() {
+                    // Each element passed, tested against its parameter (ctor_any_fits.rs).
+                    made = Some(
+                        match self.new_spread_fits(c, arr, k, k == fixed && rest, span) {
+                            Some(fits) => self.when_fits(fits, h, c, any, span),
+                            None => self.not_constructed(c, any, span),
+                        },
+                    );
                     break;
                 }
             }
@@ -372,6 +438,54 @@ impl FnCx<'_, '_> {
             });
         }
         h.expect("ICE: one construction at least")
+    }
+}
+
+impl FnCx<'_, '_> {
+    /// The test that the first `k` elements of the `any[]` `arr` fit class `c`'s first `k`
+    /// parameters, and, `rest`, those past them its rest parameter's elements
+    /// (ctor_any_fits.rs); `None` when a parameter's type has no such test.
+    fn new_spread_fits(
+        &mut self,
+        c: DefId,
+        arr: &ast::Expr,
+        k: usize,
+        rest: bool,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let params = self.ctor_params(c);
+        let mut tests = vec![];
+        for i in 0..k {
+            let p = self.param_at(&params, i)?;
+            let index = ast::Lit::Int {
+                value: i as u128,
+                suffix: None,
+            };
+            let read = synth(
+                ast::ExprKind::Index {
+                    object: Box::new(arr.clone()),
+                    index: Box::new(synth(ast::ExprKind::Lit(index), span)),
+                    more: vec![],
+                    optional: false,
+                },
+                span,
+            );
+            let v = self.expr(&read, None, Want::Borrow);
+            let v = self.share_if_place(v);
+            let e = self.new_local("<elem>", v.ty, false, span, crate::body::LocalKind::Temp);
+            tests.push(self.fit_with(e, v, p, span)?);
+        }
+        if rest {
+            let p = self.param_at(&params, k)?;
+            let a = self.expr(arr, None, Want::Borrow);
+            let a = self.share_if_place(a);
+            let any = self.any_ty()?;
+            let a = self.coerce(a, any);
+            let held = self.new_local("<rest>", any, false, span, crate::body::LocalKind::Temp);
+            let test = self.fit_elements_from(held, p, k, span)?;
+            tests.push(self.fit_let(held, a, test, span));
+        }
+        Some(self.fit_all(tests, span))
     }
 }
 

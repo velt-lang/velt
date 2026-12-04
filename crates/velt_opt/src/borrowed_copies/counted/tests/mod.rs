@@ -6,6 +6,7 @@ use crate::testkit::builder::*;
 use crate::testkit::validate::assert_valid;
 use velt_vir::vir::{AggId, BasicBlock, ExternId, FuncId};
 
+mod cut;
 mod owned;
 mod rules;
 
@@ -43,6 +44,8 @@ enum Between {
     ClosureCall,
     /// A string runtime function (an error message built): frees no counted object.
     StringExtern,
+    /// A string's own copy (`velt_rt_str_own`, std's `byteSlice`): allocates or shares only.
+    OwnExtern,
     /// A math operation (`f64.fromBits`), a statement.
     MathOperation,
     /// A byte array's bytes (`data` itself) appended to a string builder.
@@ -65,6 +68,7 @@ struct Kit {
     panic: ExternId,
     concat: ExternId,
     range: ExternId,
+    own: ExternId,
     quiet: FuncId,
     freeing: FuncId,
     stuck: FuncId,
@@ -93,6 +97,7 @@ fn kit() -> Kit {
     pb.ext("velt_rt_math_bits_f64", &[Ty::U64], Ty::F64, false);
     let range_params = [Ty::Ptr, Ty::Ptr, Ty::U64, Ty::U64];
     let range = pb.ext("velt_rt_strbuf_push_u8s", &range_params, Ty::Unit, false);
+    let own = pb.ext("velt_rt_str_own", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     // quiet(a) = a.len
     let mut fb = FuncBuilder::internal("quiet", &[Ty::Ptr], Ty::U64);
     let (a, b) = (fb.param(0), fb.block());
@@ -131,6 +136,7 @@ fn kit() -> Kit {
         panic,
         concat,
         range,
+        own,
         quiet,
         freeing,
         stuck,
@@ -209,6 +215,10 @@ fn program(between: Between) -> (Program, FuncId) {
         Between::StringExtern => {
             let args = vec![copy_local(this), copy_local(this), copy_local(this)];
             b = call(&mut fb, b, Callee::Extern(k.concat), args)
+        }
+        Between::OwnExtern => {
+            let args = vec![copy_local(this), copy_local(this)];
+            b = call(&mut fb, b, Callee::Extern(k.own), args)
         }
         Between::MathOperation => {
             // `f = math.bits_f64(7)`, a statement (its extern `k.bits` stays declared).
@@ -378,6 +388,7 @@ fn a_copy_only_read_borrows() {
         Between::NoReturn,
         Between::NoReturnFreeing,
         Between::StringExtern,
+        Between::OwnExtern,
         Between::MathOperation,
         Between::BytesRangeExtern,
         Between::InteriorPointer,

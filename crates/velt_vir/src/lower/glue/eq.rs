@@ -5,7 +5,8 @@
 //! reference semantics: an interface value by its data pointer, a function value by its code
 //! and environment), everything else by content. The hash agrees with the key comparison, `Intrinsic::KeyEq` (same.rs): objects (class
 //! instances, object types, arrays, interface and function values, promises) hash their identity, a type
-//! declared with `struct` its fields, the rest by value. Hashes combine parts FxHash-style: `h = (rotl(h, 5) ^ part) * 0x517cc1b727220a95`;
+//! declared with `struct` its fields, the rest by value. A key of one word hashes as hash_words.rs
+//! says (an integer as itself, other words mixed); hashes combine parts FxHash-style: `h = (rotl(h, 5) ^ part) * 0x517cc1b727220a95`;
 //! strings hash their bytes with std's `strHash` (std/lang/hooks/str_key.velt). Values that may hold themselves compare
 //! under a cycle guard (eq_cycles.rs).
 //!
@@ -49,19 +50,14 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, eq, nans))
     }
 
-    /// SameValue of two floats (`Object.is`): `x == y && (x != 0 || bits(x) == bits(y))`, or
-    /// both `NaN`.
+    /// SameValue of two floats (`Object.is`): `bits(x) == bits(y)` (one value; `0` and `-0`
+    /// differ), or both `NaN` (which may differ in their payload bits).
     pub(in crate::lower) fn same_value(&mut self, x: Operand, y: Operand, vt: Ty) -> Operand {
-        let eq = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, x.clone(), y.clone()));
-        let zero = Operand::Const(Const::Float(0.0), vt);
-        let nonzero = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, x.clone(), zero));
         let (bx, by) = (
             self.float_bits(x.clone(), vt),
             self.float_bits(y.clone(), vt),
         );
-        let signs = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, bx, by));
-        let not_zeros = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, nonzero, signs));
-        let equal = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, eq, not_zeros));
+        let equal = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, bx, by));
         let nx = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, x.clone(), x));
         let ny = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, y.clone(), y));
         let nans = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, nx, ny));
@@ -145,11 +141,8 @@ impl FnLower<'_, '_> {
             }
             TyKind::Unit | TyKind::Never | TyKind::Literal(_) => cint(0, Ty::U64),
             TyKind::Dyn(..) if self.cx.is_dynamic(ty) => self.any_hash(place),
-            // Agreeing with `promise_identity`.
-            TyKind::Promise(..) => {
-                let id = self.promise_id(place);
-                self.fx_combine(cint(0, Ty::U64), id)
-            }
+            // Agreeing with `promise_identity`: a counter, so as itself (hash_words.rs).
+            TyKind::Promise(..) => self.promise_id(place),
             // A C struct key hashes its content, as `KeyEq` compares it (same.rs); inside a
             // `struct`, by its bits as below.
             _ if self.cx.c_struct(ty) && !self.bits_mode => {
@@ -163,8 +156,10 @@ impl FnLower<'_, '_> {
             }
             _ if self.bits_mode && vt.is_float() => {
                 let x = self.float_bits(Operand::Copy(place.clone()), vt);
-                self.fx_combine(cint(0, Ty::U64), x)
+                self.word_hash(x)
             }
+            // A bigint by its value, as `KeyEq` compares it (bigint_eq.rs).
+            _ if self.is_bigint(ty) => self.bigint_hash(place, ty),
             _ if self.cx.is_object(ty) && !self.cx.is_fn_or_dyn(ty) => {
                 self.identity_hash(place, ty)
             }
@@ -173,7 +168,7 @@ impl FnLower<'_, '_> {
                 self.note_fn_compared(ty);
                 let env = self.boxed_env(place);
                 let env = self.cast_to(env, Ty::Ptr, Ty::U64);
-                self.fx_combine(cint(0, Ty::U64), env)
+                self.pointer_hash(env)
             }
             TyKind::Dyn(..) => {
                 self.cx.note_identity(ty);
@@ -181,7 +176,7 @@ impl FnLower<'_, '_> {
                 let place = self.through_adapters(place, ty);
                 let p = Operand::Copy(proj(&place, Proj::Field(0)));
                 let x = self.cast_to(p.clone(), Ty::Ptr, Ty::U64);
-                let h = self.fx_combine(cint(0, Ty::U64), x);
+                let h = self.pointer_hash(x);
                 self.dyn_value_hash(&place, ty, p, h)
             }
             TyKind::FnPtr { .. } | TyKind::Closure(_) => {
@@ -190,29 +185,28 @@ impl FnLower<'_, '_> {
                 let place = &self.fn_root_out_of_line(place);
                 let code = Operand::Copy(proj(place, Proj::Field(0)));
                 let code = self.cast_to(code, Ty::Ptr, Ty::U64);
-                let h = self.fx_combine(cint(0, Ty::U64), code);
+                let h = self.pointer_hash(code);
                 let env = Operand::Copy(proj(place, Proj::Field(1)));
                 let env = self.cast_to(env, Ty::Ptr, Ty::U64);
+                let env = self.pointer_hash(env);
                 self.fx_combine(h, env)
             }
-            // By value, as the key equality above: the widened `f32`'s key bits.
+            // By value, as the key equality above: the widened `f32` hashes as a number
+            // (`number_key_hash`: the integer it holds, else its bits; hash_words.rs).
             TyKind::Float(f) if f.is_storage() && !self.bits_mode => {
                 let w = self.widen_half(Operand::Copy(place.clone()), f);
-                let x = self.key_float_bits(w, Ty::F32);
-                self.fx_combine(cint(0, Ty::U64), x)
+                self.number_key_hash(w, Ty::F32)
             }
-            _ if vt.is_float() => {
-                let x = self.key_float_bits(Operand::Copy(place.clone()), vt);
-                self.fx_combine(cint(0, Ty::U64), x)
-            }
+            _ if vt.is_float() => self.number_key_hash(Operand::Copy(place.clone()), vt),
             TyKind::Simd(_) => {
                 let [low, high] = self.simd_halves(Operand::Copy(place.clone()));
-                let h = self.fx_combine(cint(0, Ty::U64), low);
+                let h = self.word_hash(low);
                 self.fx_combine(h, high)
             }
+            // An integer (or `bool`, a char) as itself: `Map`'s Fibonacci hashing spreads
+            // integers best alone (hash_words.rs).
             _ if vt.is_scalar() && !self.boxed_content(ty) => {
-                let x = self.cast_to(Operand::Copy(place.clone()), vt, Ty::U64);
-                self.fx_combine(cint(0, Ty::U64), x)
+                self.cast_to(Operand::Copy(place.clone()), vt, Ty::U64)
             }
             _ => {
                 let a = self.addr(place.clone());
@@ -268,7 +262,7 @@ impl FnLower<'_, '_> {
             _ => self.addr(place.clone()),
         };
         let x = self.cast_to(x, Ty::Ptr, Ty::U64);
-        self.fx_combine(cint(0, Ty::U64), x)
+        self.pointer_hash(x)
     }
 
     /// A pointer-sized value that still compares and hashes by content: a boxed array / object
@@ -308,7 +302,7 @@ impl FnLower<'_, '_> {
     }
 
     /// All ones for `true`, all zeros for `false` (a `select` mask).
-    fn bool_mask(&mut self, b: Operand) -> Operand {
+    pub(super) fn bool_mask(&mut self, b: Operand) -> Operand {
         let one = self.cast_to(b, Ty::Bool, Ty::U64);
         let top = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Shl, one, cint(63, Ty::U64)));
         let signed = self.rvalue_temp(Ty::I64, Rvalue::Cast(top, Ty::I64));

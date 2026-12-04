@@ -235,6 +235,11 @@ impl FnCx<'_, '_> {
                 })
                 .filter(|r| !self.cx.ty.has_error(*r)),
         };
+        // A context expecting a result that never arrives (the other arm of `c ? stop :
+        // async (s) => { … }`, `stop` an `async` function typed `Promise<never>`) leaves the
+        // result to the body: one that ends gives `void`, and the arms join as that (#4357).
+        let never_ctx = ret.is_none() && ret_ty.is_some_and(|r| self.cx.ty.is_bottom(r));
+        let ret_ty = ret_ty.filter(|_| !never_ctx);
         let def = match member {
             Some((_, _, d)) => d,
             None => self.alloc_closure(span),
@@ -247,7 +252,8 @@ impl FnCx<'_, '_> {
         frame.escaping = escaping || is_async;
         frame.discards_value = ret.is_none() && !is_async && ret_ty == Some(self.cx.ty.unit);
         frame.asserted_ret = ret.is_none() && self.asserted_fn == Some(e.span);
-        frame.never_end = ret.is_none() && (exp.is_none() || promise_callback);
+        frame.never_end = ret.is_none() && (exp.is_none() || promise_callback || never_ctx);
+        frame.never_ctx = never_ctx;
         frame.is_async = is_async;
         frame.return_site.ret_span = ret.filter(|_| !is_async).map(|t| t.span);
         frame.return_site.closure_at = Some(span);
@@ -370,7 +376,10 @@ impl FnCx<'_, '_> {
         if declared_err.is_none() {
             self.provisional_slot(span, &frame.uncaught);
         }
+        // What it throws may check the bodies of the functions it calls, which run when it does.
+        self.cx.fn_value_depth += 1;
         let err = self.closure_error(def, declared_err, &frame, clause);
+        self.cx.fn_value_depth -= 1;
         if rest {
             self.cx.fn_sites.rest_closures.insert(def);
         }
@@ -404,7 +413,21 @@ impl FnCx<'_, '_> {
     /// `let p = <default>;` for an arrow parameter that is never passed (see `closure`).
     fn defaulted_local(&mut self, p: &ast::ArrowParam, ty: TyId) -> hir::Stmt {
         let e = p.default.as_ref().expect("ICE: a defaulted parameter");
-        let init = self.expr_coerce(e, ty, Want::Move);
+        // A `T | undefined` parameter whose default the arrow applies itself is a `T` once it
+        // is applied (`default_prologue`), unless the default may be `undefined`.
+        let inner = crate::body::defaults::undefined_only(self.cx, ty)
+            .filter(|_| crate::body::defaults::in_callee(self.cx, e, ty) && !p.optional);
+        let (init, ty) = match inner {
+            Some(inner) => {
+                let d = self.expr(e, Some(ty), Want::Move);
+                let undef = (self.cx.ty.nothing_of(d.ty)).is_some_and(|n| n.has_undefined());
+                match undef || self.cx.dynamic(d.ty).is_some() {
+                    true => (self.coerce(d, ty), ty),
+                    false => (self.coerce(d, inner), inner),
+                }
+            }
+            None => (self.expr_coerce(e, ty, Want::Move), ty),
+        };
         let local = self.declare_local_mut(&p.name, ty, LocalKind::Let, true);
         hir::Stmt {
             kind: S::Let {

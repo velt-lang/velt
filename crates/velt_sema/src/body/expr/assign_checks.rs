@@ -128,6 +128,7 @@ impl FnCx<'_, '_> {
                 span: prop.span,
                 dynamic: false,
                 checkable: true,
+                view: false,
             });
     }
 

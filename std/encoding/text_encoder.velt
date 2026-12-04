@@ -2,8 +2,8 @@
 
 import { Uint8Array } from "velt/lang/typed_array/uint8_array";
 import { TextEncoderEncodeIntoResult } from "velt/encoding/encode_into_result";
-import { velt_rt_bytes_from_str } from "velt/encoding/rt";
 import { writeUtf8 } from "velt/lang/bytes/copy";
+import { utf8Bytes } from "velt/lang/bytes/encodings";
 
 /**
  * The WHATWG `TextEncoder` (a global, as in Node): strings to UTF-8 bytes, in a `Uint8Array`.
@@ -14,7 +14,7 @@ export class TextEncoder {
 
   /** The UTF-8 bytes of `input` (a lone surrogate is written as U+FFFD, as in JS). */
   encode(input: string = ""): Uint8Array {
-    return Uint8Array.wrap(velt_rt_bytes_from_str(input));
+    return Uint8Array.wrap(utf8Bytes(input));
   }
 
   /**
@@ -28,7 +28,7 @@ export class TextEncoder {
       const written = writeUtf8(destination.buf.bytes, source, destination.off);
       return { read: source.length as number, written: written as number };
     }
-    const bytes = velt_rt_bytes_from_str(source);
+    const bytes = utf8Bytes(source);
     let written: usize = 0;
     let read: usize = 0;
     let i: usize = 0;

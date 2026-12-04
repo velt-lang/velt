@@ -21,6 +21,8 @@
 // task (`handedOver`); its entries take their references back then (`unlisted`).
 
 import { inline, noInline } from "velt/lang/intrinsics";
+import * as sw from "./sched_share_sweep";
+import * as jd from "./sched_join_dead";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
 import * as lost from "./sched_node_lost";
@@ -93,12 +95,25 @@ export function list(task: usize, n: usize): void {
     return;
   }
   const h = m.ld(n + sh.N_HUB);
-  const hf = m.load32(h + sh.H_FLAGS);
-  if ((hf & (sh.DONE | sh.AWAY)) !== 0 || (hf & (sh.ORIG_OUT | sh.ORIG_GONE)) === sh.ORIG_OUT) {
+  if (!open(h)) {
     return;
   }
   nd.setFlags(n, lt.LISTED);
   lt.list(task, n);
+  sweep(task, h);
+}
+
+/** May the node of hub `h` be listed: not settled, nor away, nor its original handed over? */
+function open(h: usize): bool {
+  const hf = m.load32(h + sh.H_FLAGS);
+  return (hf & (sh.DONE | sh.AWAY)) === 0 && (hf & (sh.ORIG_OUT | sh.ORIG_GONE)) !== sh.ORIG_OUT;
+}
+
+/**
+ * The entries of hub `h`, whose node is listed on task `task`: its task's own wakers give back
+ * their references, its waiting promises and joins are looked at.
+ */
+export function sweep(task: usize, h: usize): void {
   const len = m.ld(h + sh.H_WLEN);
   for (let i: usize = 0; i < len; i++) {
     const at = wt.entry(h, i);
@@ -107,20 +122,12 @@ export function list(task: usize, n: usize): void {
       m.st(at + 8, w | UNCOUNTED);
       // Not the last: the node holds one.
       wk.release(task);
+    } else if ((w & UNCOUNTED) !== 0) {
+      continue;
     } else if (nd.ownNode(task, w)) {
       waiting(task, h, at, w);
-    }
-  }
-}
-
-/** The entries of hub `h`, whose node is listed on task `task`, for its waiting promises. */
-function sweep(task: usize, h: usize): void {
-  const len = m.ld(h + sh.H_WLEN);
-  for (let i: usize = 0; i < len; i++) {
-    const at = wt.entry(h, i);
-    const w = m.ld(at + 8);
-    if ((w & UNCOUNTED) === 0 && w !== task && nd.ownNode(task, w)) {
-      waiting(task, h, at, w);
+    } else if (lost.joinOf(w, task)) {
+      held(at, w);
     }
   }
 }
@@ -131,17 +138,30 @@ function sweep(task: usize, h: usize): void {
  * its task's and this entry's its references) and it is idle, nothing else can run it either, so
  * the entry holds it without a reference and `w` is listed owner-only as well. A promise running,
  * or waiting in two places, keeps its entry counted (it stays unlisted). Unlisting the hub's node
- * gives the reference back and takes `w` off the list (`unlisted`).
+ * gives the reference back and takes `w` off the list (`unlisted`). One whose run is waiting here
+ * right now (its first, say) is looked at again once that run is over (sched_share_sweep.velt
+ * `SWEEP`).
  */
 @noInline
-function waiting(task: usize, h: usize, at: usize, w: usize): void {
+export function waiting(task: usize, h: usize, at: usize, w: usize): void {
   const fl = m.load32(w + nd.N_FLAGS);
   const busy =
     nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.DETACHED | nd.CATCHES | nd.PANICKED | nd.ADOPTED;
-  // Not a promise handed to another task (a proxy too): its owner may drop it there; nor a shared
-  // one, whose own hub `list` takes care of.
-  const out = tr.HANDED_OVER | sh.HUB_HERE;
-  if ((fl & (nd.STARTED | busy | out | lt.LISTED)) !== nd.STARTED || m.load(w + nd.N_REFS) !== 3) {
+  // Not a promise handed to another task (a proxy too): its owner may drop it there. A shared one
+  // (`Promise.allSettled`'s inputs are) is listed with its own hub, as `list` lists one.
+  const out = tr.HANDED_OVER;
+  const lone = m.load(w + nd.N_REFS) === 3;
+  if (
+    (fl & (nd.STARTED | busy | out | lt.LISTED | sw.SWEEP)) === (nd.STARTED | nd.RUNNING) && lone
+  ) {
+    sw.later(w, h);
+    return;
+  }
+  if ((fl & (nd.STARTED | busy | out | lt.LISTED)) !== nd.STARTED || !lone) {
+    return;
+  }
+  const shared = (fl & sh.HUB_HERE) !== 0;
+  if (shared && !open(m.ld(w + sh.N_HUB))) {
     return;
   }
   m.st(at + 8, w | UNCOUNTED);
@@ -150,6 +170,26 @@ function waiting(task: usize, h: usize, at: usize, w: usize): void {
   m.st(x.make(w) + x.X_WAITS, h);
   nd.setFlags(w, lt.LISTED | WAITS);
   lt.list(task, w);
+  if (shared) {
+    sweep(task, m.ld(w + sh.N_HUB));
+  }
+  // `w` may be a dead child of a join (sched_join_dead.velt).
+  jd.waited(w);
+}
+
+/**
+ * The entry at `at` of a hub whose node `list` just listed holds `w`, a clone of a join's record
+ * (sched_all.velt): a holder of the promise is a child of a join that a promise of the same task
+ * waits on, or its root (`Promise.race([p, p])`, or a holder beside a promise waiting on `p`).
+ * Nothing wakes the join through it while the node is listed, so the entry holds it without a
+ * reference, and the join may be one nothing can wake now (sched_join_dead.velt). Unlisting the
+ * hub's node gives the reference back (`unlisted`).
+ */
+function held(at: usize, w: usize): void {
+  m.st(at + 8, w | UNCOUNTED);
+  // Not the last: the join holds one.
+  m.wakerDrop(w);
+  jd.heldIn(w);
 }
 
 /**
@@ -173,8 +213,9 @@ export function relist(h: usize): void {
   relistSlow(n);
 }
 
+/** `relist`'s node `n` (shared here, not listed, its hub's and its task's references only). */
 @noInline
-function relistSlow(n: usize): void {
+export function relistSlow(n: usize): void {
   const task = m.ld(n + nd.N_TASK);
   const e = t.here();
   if (e !== 0 && m.ld(e + t.E_CURRENT) === task) {
@@ -203,7 +244,7 @@ export function unlisted(task: usize, n: usize, fl: u32): void {
     if ((w & UNCOUNTED) !== 0) {
       const p = w & ~UNCOUNTED;
       m.st(at + 8, m.wakerClone(p));
-      if (p !== task) {
+      if (p !== task && m.ld(p) === t.main() + t.E_NODE_VT) {
         // A promise of the task waiting here, listed with it (`waiting`), or listed again since as
         // a shared promise (#3487 review): with a counted waker it can be woken, so not listed.
         const pf = m.load32(p + nd.N_FLAGS);
@@ -343,9 +384,12 @@ export function checkHub(k: usize, n: usize, fl: u32): void {
   for (let i: usize = 0; i < len; i++) {
     const w = m.ld(wt.entry(h, i) + 8);
     const p = w & ~UNCOUNTED;
-    // Uncounted: the task's own waker, or a promise of the task listed waiting here (`waiting`).
+    // Uncounted: the task's own waker, a promise of the task listed waiting here (`waiting`), or a
+    // join's record (`held`).
     const listedHere =
-      p === k || (nd.ownNode(k, p) && (m.load32(p + nd.N_FLAGS) & lt.LISTED) !== 0);
+      p === k ||
+      (nd.ownNode(k, p) && (m.load32(p + nd.N_FLAGS) & lt.LISTED) !== 0) ||
+      m.ld(p) === t.main() + t.E_ALL_VT;
     if (w === k || ((w & UNCOUNTED) !== 0 && !listedHere)) {
       panic("ICE: a listed shared promise's hub holds a waker its task's park did not count");
     }

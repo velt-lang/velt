@@ -70,6 +70,9 @@ Velt against the runtime's Rust, the same compiler and runtime with only the std
   unrolled twice, with one widening `mul` and an `adc` chain per limb and no bounds check.
 - `bigint_mul`, `bigint_div` and `bigint_text`: `velt/math`'s `BigInt` (Velt code on 64-bit limbs)
   against `dashu-int`: products, quotients, and decimal and hex text at 3, 25, 248 and 991 limbs.
+- `bigint_keys`: a `Map<bigint, number>` keyed by bigints past 2^53 and past 2^1024, also ones
+  that differ only above their lowest limb (no Rust port): a row that catches a key hash that
+  can't tell such bigints apart (#1088).
 - `prng` (`Math.random()`'s wyrand generator, Velt code): 820M instructions against the Rust
   port's 1,300M built with `rustc -C opt-level=3`, 0.63 (release, Linux, cachegrind, 2026-11-08,
   commit 74125fdf6).

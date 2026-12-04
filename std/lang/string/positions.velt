@@ -1,6 +1,6 @@
-// velt/lang/string (internal): UTF-16 positions ↔ WTF-8 byte offsets in Velt (#2198), as the
-// runtime translates them (velt_rt `str/crumbs.rs`, `str/recent.rs`), over the same breadcrumb
-// tables (crumbs.velt) and the same epoch (std's `STR_EPOCH`, velt/lang/hooks/process_statics).
+// velt/lang/string (internal): UTF-16 positions ↔ WTF-8 byte offsets (#2198, #2816), over the
+// breadcrumb tables of crumbs.velt and the epoch std's `STR_EPOCH` keeps
+// (velt/lang/hooks/process_statics), which the runtime bumps when it frees or moves a buffer.
 //
 // - ASCII (`strLen == strByteLen`): the same number.
 // - A non-ASCII string of at most `STRIDE` units, or one without breadcrumbs of its own (static,
@@ -17,15 +17,15 @@
 //   static string's entry never expires.
 //
 // `charCodeAt` and `slice` (with `substring`, `charAt` and `at`) of non-ASCII text are the
-// translation's callers here (#2816): a slice cuts a byte range, which the runtime shares or
-// copies knowing the piece's unit count.
+// translation's callers here (#2816): a slice cuts a byte range, which `byteSlice`
+// (byte_slice.velt) shares, borrows or copies knowing the piece's unit count.
 
+import { byteSlice } from "velt/lang/string/byte_slice";
 import {
   noInline,
   strByteAt,
   strByteLen,
   strLen,
-  strLoadU8x16,
   strWord0,
   strWord1,
   strWord2,
@@ -41,22 +41,13 @@ import {
   STRIDE,
   tableLen,
 } from "velt/lang/string/crumbs";
-import { unitAt } from "velt/lang/string/code_units";
-
-declare function velt_rt_str_byte_slice(s: string, start: u64, end: u64, units: u64): string;
-declare function velt_rt_str_from_char_code(code: i64): string;
-declare function velt_simd_u8x16_splat(x: u8): u8x16;
-declare function velt_simd_u8x16_and(a: u8x16, b: u8x16): u8x16;
-declare function velt_simd_u8x16_eq(a: u8x16, b: u8x16): mask8x16;
-declare function velt_simd_u8x16_lt(a: u8x16, b: u8x16): mask8x16;
-declare function velt_simd_mask8x16_bitmask(m: mask8x16): u64;
+import { nextUnit, unitAt } from "velt/lang/string/code_units";
+import { countUnits } from "velt/lang/string/unit_count";
+import { unitString } from "velt/lang/string/unit_string";
+import { FIELD, OFFSET_SHIFT, SLICE } from "velt/lang/string/value_bits";
 
 /** How far before the last translated unit a translation steps back from it. */
 const BACK_STEPS: usize = 8;
-/** The bits of a slice's `w2` (velt_rt `str/slice.rs`): the form bit, and its buffer's offset. */
-const SLICE: u64 = 1 << 62;
-const OFFSET_SHIFT: u64 = 31;
-const FIELD: u64 = (1 << 30) - 1;
 
 // This thread's two last translations, the newer first: the key (`w0`, `w1` with the static form
 // in bit 63), the epoch it was taken under, the unit, and its position (`byte << 1 | low half`).
@@ -129,33 +120,6 @@ function markSliceRemembered(s: string): void {
   if ((w2 as i64) > 0 && (w2 & SLICE) != 0) {
     markRemembered((strWord0(s) - ((w2 >> OFFSET_SHIFT) & FIELD)) as usize);
   }
-}
-
-/** Units of `s`'s bytes `from..to` (code point boundaries): one per lead byte, two for four.
- * Sixteen bytes at a time: those that are no continuation byte, plus the four-byte leads. */
-function countUnits(s: string, from: usize, to: usize): usize {
-  let n: usize = 0;
-  let i = from;
-  if (to - from >= 16) {
-    const top = velt_simd_u8x16_splat(0xc0);
-    const cont = velt_simd_u8x16_splat(0x80);
-    const three = velt_simd_u8x16_splat(0xef);
-    while (i + 16 <= to) {
-      const v = strLoadU8x16(s, i as u64);
-      const tails = velt_simd_u8x16_eq(velt_simd_u8x16_and(v, top), cont);
-      const fours = velt_simd_u8x16_lt(three, v);
-      n += 16 - (velt_simd_mask8x16_bitmask(tails).countOnes() as usize);
-      n += velt_simd_mask8x16_bitmask(fours).countOnes() as usize;
-      i += 16;
-    }
-  }
-  for (; i < to; i++) {
-    const b = strByteAt(s, i as u64);
-    if ((b & 0xc0) != 0x80) {
-      n += b >= 0xf0 ? 2 : 1;
-    }
-  }
-  return n;
 }
 
 /** From the code point boundary `byte` of `s`, whose first unit is `unit`, back to unit
@@ -278,12 +242,57 @@ function byteToUnitWide(s: string, n: usize, units: usize, b: usize): usize {
 
 /** `s.charCodeAt(i)` past lowering's inline read of an ASCII string (velt_vir `lower/strings.rs`,
  * the `string_char_code_at` hook, #2816): the UTF-16 code unit at `i` (the high or the low half
- * of a pair), or -1 out of range (JS: NaN). */
+ * of a pair), or -1 out of range (JS: NaN). `charCodeAtFrom` without a cursor to step from;
+ * `@noInline` keeps the call for velt_opt's `char_cursor`, which gives the calls in a loop one. */
+@noInline
 export function charCodeAtWide(s: string, i: i64): i64 {
-  if (i < 0 || (i as u64) >= (strLen(s) as u64)) {
-    return -1;
+  return (charCodeAtFrom(s, i, NO_UNIT, NO_POS) as i64) >> 32;
+}
+
+/** No position: what a read outside a loop starts from, and `charCodeAtFrom`'s for a string of
+ * `CURSOR_BYTES` or more. Never a position of a shorter string. */
+const NO_POS: u64 = 0xffffffff;
+/** No unit to step from (a unit is never above 2^62). */
+const NO_UNIT: i64 = -2;
+/** `charCodeAtFrom`'s answer for a unit out of range: -1 in its upper half. */
+const OUT_OF_RANGE: u64 = 0xffffffffffffffff;
+/** Strings this long or longer have no cursor, so that a position (`byte << 1 | low`) of one that
+ * has stays below `NO_POS`. */
+const CURSOR_BYTES: usize = 1 << 30;
+
+/**
+ * `s.charCodeAt(i)` and where its unit is: `unit << 32 | p`, `p` the unit's position
+ * (`unitToByte`; `NO_POS` in a string of `CURSOR_BYTES` or more), or `OUT_OF_RANGE` (-1 as an
+ * `i64`, then shifted). One step from the position `p` of unit `at` of the same string when `i`
+ * is `at` or the unit after it; a translation otherwise. velt_opt's `char_cursor` passes a call in
+ * a loop the unit and the position the loop's last call read, so `s.charCodeAt(i)` for `i` = 0,
+ * 1, 2, … decodes one character a step. A prebuilt hook as well as `charCodeAtWide` (the
+ * `string_char_code_at_from` entry), so that a loop over a program's string steps where the
+ * translation comes from the build cache's object.
+ */
+@noInline
+export function charCodeAtFrom(s: string, i: i64, at: i64, p: u64): u64 {
+  let q = NO_POS;
+  if (p != NO_POS) {
+    if (at == i) {
+      q = p;
+    } else if (at + 1 == i) {
+      // `p` was in range: the next position is too, unless it is the end.
+      q = nextUnit(s, p);
+      if (q >> 1 >= (strByteLen(s) as u64)) {
+        return OUT_OF_RANGE;
+      }
+    }
   }
-  return unitAt(s, unitToByte(s, i as usize)) as i64;
+  if (q == NO_POS) {
+    if (i < 0 || (i as u64) >= (strLen(s) as u64)) {
+      return OUT_OF_RANGE;
+    }
+    const t = unitToByte(s, i as usize);
+    q = strByteLen(s) < CURSOR_BYTES ? t : NO_POS;
+    return (unitAt(s, t) as u64) << 32 | q;
+  }
+  return (unitAt(s, q) as u64) << 32 | q;
 }
 
 /**
@@ -311,7 +320,7 @@ export function sliceWide(s: string, start: i64, end: i64): string {
     return "";
   }
   if (units == (strByteLen(s) as u64)) {
-    return velt_rt_str_byte_slice(s, a, b, b - a);
+    return byteSlice(s, a, b, b - a);
   }
   return cutWide(s, a as usize, b as usize);
 }
@@ -332,13 +341,13 @@ function cutWide(s: string, a: usize, b: usize): string {
   const ba = pa >> 1;
   const bb = pb >> 1;
   if (((pa | pb) & 1) == 0) {
-    return velt_rt_str_byte_slice(s, ba, bb, (b - a) as u64);
+    return byteSlice(s, ba, bb, (b - a) as u64);
   }
   // A pair's low half first, its high half last: the pieces join to no pair (a high half would
   // have to come before a low one).
   const low = (pa & 1) != 0;
   const from = low ? ba + 4 : ba;
-  const middle = velt_rt_str_byte_slice(s, from, bb, ((b - a) as u64) - (pa & 1) - (pb & 1));
-  const head = low ? velt_rt_str_from_char_code(unitAt(s, pa) as i64) + middle : middle;
-  return (pb & 1) != 0 ? head + velt_rt_str_from_char_code(unitAt(s, pb - 1) as i64) : head;
+  const middle = byteSlice(s, from, bb, ((b - a) as u64) - (pa & 1) - (pb & 1));
+  const head = low ? unitString(unitAt(s, pa) as i64) + middle : middle;
+  return (pb & 1) != 0 ? head + unitString(unitAt(s, pb - 1) as i64) : head;
 }

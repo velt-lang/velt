@@ -70,13 +70,15 @@ impl FnCx<'_, '_> {
                 self.forward_declare(stmts, &forward, i, out);
             }
             if let ast::StmtKind::Var(v) = &s.kind {
-                if v.kind == ast::VarKind::AwaitUsing {
-                    // The rest of the block runs in a `try` whose `finally` awaits the cleanup.
-                    self.await_using(v, s.span, &stmts[i + 1..], out);
-                    return;
+                if let Some(src) = super::for_map_held::loop_only_source(v, &stmts[i + 1..]) {
+                    self.f.loop_only_iters.insert(src);
+                }
+                if matches!(v.kind, ast::VarKind::Using | ast::VarKind::AwaitUsing) {
+                    // The rest of the block runs in a `try` whose `finally` disposes (using.rs).
+                    return self.using_decl(v, s.span, &stmts[i + 1..], out);
                 }
                 // `const f = fn as T; f.a = …;`: the cast may take the writes (#921).
-                if let Some(pending) = callable_writes(v, &stmts[i + 1..]) {
+                if let Some(pending) = super::expr::callable_writes(v, &stmts[i + 1..]) {
                     let outer = self.f.callable_writes.replace(pending);
                     self.stmt(s, out);
                     let done = std::mem::replace(&mut self.f.callable_writes, outer);
@@ -569,7 +571,9 @@ impl FnCx<'_, '_> {
                 name.span,
             );
             let note = v.init.as_ref().zip(init.as_ref());
-            if let Some(note) = note.and_then(|(e, h)| self.in_place_note(e, h)) {
+            let note = note
+                .and_then(|(e, h)| self.in_place_note(e, h).or_else(|| self.void_await_note(h)));
+            if let Some(note) = note {
                 d = d.with_note(note);
             }
             self.cx.error(d);
@@ -597,6 +601,9 @@ impl FnCx<'_, '_> {
             self.note_readonly_init(local, e, h);
         }
         self.note_as_const_array(local, v.init.as_ref());
+        if let (LocalKind::Const, Some(e), Some(h)) = (kind, &v.init, &init) {
+            self.note_held_iter(local, e, h);
+        }
         if v.kind == ast::VarKind::AwaitUsing {
             self.f.await_using.insert(local);
         }
@@ -775,26 +782,4 @@ pub(crate) fn closure_def(h: &hir::Expr) -> Option<crate::hir::DefId> {
         hir::ExprKind::Block(b) => b.value.as_deref().and_then(closure_def),
         _ => None,
     }
-}
-
-/// The property writes after declaration `v` (`const f = <cast>;`) that a cast of a function
-/// to a callable object type may take (`expr::callables`), or `None`.
-fn callable_writes(v: &ast::VarDecl, rest: &[ast::Stmt]) -> Option<super::expr::PendingWrites> {
-    let ast::PatternKind::Ident(name) = &v.pattern.kind else {
-        return None;
-    };
-    let init = v.init.as_ref()?;
-    let mut e = init;
-    while let ast::ExprKind::Paren(x) = &e.kind {
-        e = x;
-    }
-    if !matches!(e.kind, ast::ExprKind::Cast { .. }) {
-        return None;
-    }
-    let writes = super::expr::property_writes(&name.name, rest);
-    (!writes.is_empty()).then(|| super::expr::PendingWrites {
-        cast: e.span,
-        writes,
-        used: vec![],
-    })
 }

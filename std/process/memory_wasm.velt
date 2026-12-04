@@ -1,11 +1,17 @@
 // velt/process (internal): `process.memoryUsage()` in a WebAssembly build (`#memory-sys`'
-// default variant, std/imports.velt): the WebAssembly runtime answers both with the size of the
-// module's linear memory, as there is no OS process to ask.
+// default variant, std/imports.velt): there is no OS process to ask, so both figures are the size
+// of the module's linear memory, which only grows (freed blocks stay in it). The size is
+// WebAssembly's `memory.size` instruction, which the compiler emits in place of the call
+// (velt_vir `wasm`, rt_abi.md "WebAssembly's instructions").
 
-declare function velt_rt_memory_rss(): i64;
-declare function velt_rt_memory_heap(): i64;
+declare function velt_wasm_memory_size(): u32;
+
+/** A page of linear memory: 64 KiB. */
+const PAGE_BYTES: i64 = 65536;
 
 /** `[rss, heapUsed]`: the linear memory's size in bytes, twice. */
 export function memoryFigures(): [i64, i64] {
-  return [velt_rt_memory_rss(), velt_rt_memory_heap()];
+  // In i64: 65536 pages (4 GiB) overflow a 32-bit size.
+  const bytes = (velt_wasm_memory_size() as i64) * PAGE_BYTES;
+  return [bytes, bytes];
 }

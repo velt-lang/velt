@@ -1,0 +1,61 @@
+// pingpong_pinned.velt with velt/sync's one-shot `HandOff<i64>` as the reply instead of
+// Promise.withResolvers, and `Map.upsert` for the count: the same algorithm as the Rust program
+// (tokio oneshot, `HashMap::entry`). 4 owner tasks each keep a Map; 64 callers make 5000
+// request/reply calls each to the owner of their key. The caller awaits `park()` and then
+// takes the value with `claim()`: awaiting `park()` runs inline, where `await wait()` boxes and
+// starts a promise (#4196).
+import { channel, Channel, HandOff } from "velt/sync";
+
+type Call = { key: string; reply: shared<HandOff<i64>> };
+
+async function owner(inbox: Channel<Call>): Promise<void> {
+  const counts = new Map<string, i64>();
+  while (true) {
+    const c = await inbox.receive();
+    if (c == null) {
+      return;
+    }
+    let n: i64 = 1;
+    counts.upsert(c.key, 1, (v) => {
+      n = v + 1;
+      return n;
+    });
+    c.reply.give(n);
+  }
+}
+
+async function caller(inbox: Channel<Call>, key: string, calls: i64): Promise<i64> {
+  let sum: i64 = 0;
+  for (let i: i64 = 0; i < calls; i++) {
+    const h = shared(new HandOff<i64>());
+    inbox.trySend({ key: key, reply: h.clone() });
+    await h.park();
+    sum += h.claim() ?? 0;
+  }
+  return sum;
+}
+
+async function main() {
+  const owners = 4;
+  const inboxes: Channel<Call>[] = [];
+  const running: Promise<void>[] = [];
+  for (let i = 0; i < owners; i++) {
+    const inbox = channel<Call>();
+    inboxes.push(inbox);
+    running.push(spawn(owner(inbox)));
+  }
+  const callers: Promise<i64>[] = [];
+  for (let c = 0; c < 64; c++) {
+    // Key k always belongs to owner k % 4 (16 keys).
+    callers.push(spawn(caller(inboxes[c % owners], `k${c % 16}`, 5000)));
+  }
+  let total: i64 = 0;
+  for (const r of await Promise.all(callers)) {
+    total += r;
+  }
+  for (const inbox of inboxes) {
+    inbox.close();
+  }
+  await Promise.all(running);
+  console.log(total);
+}

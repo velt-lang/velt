@@ -62,6 +62,16 @@ export const imports: Imports = {
     default: "./lang/hooks/reactor_none.velt",
   },
   /**
+   * A thread's sleep on a word of memory, and its wake, for a `Mutex`'s slow path
+   * (std/lang/hooks/mutex_slow.velt), which native programs alone reach.
+   */
+  "#word-wait": {
+    darwin: "./lang/hooks/word_wait_darwin.velt",
+    linux: "./lang/hooks/word_wait_linux.velt",
+    win32: "./lang/hooks/word_wait_win32.velt",
+    default: "./lang/hooks/word_wait_none.velt",
+  },
+  /**
    * The two OS calls the executor in Velt's core makes whatever its reactor (std/lang/hooks/
    * sched_mem.velt, sched_io_wait.velt): `sched_yield` and `clock_gettime`, or on Windows
    * `SwitchToThread` and the performance counter.
@@ -140,10 +150,31 @@ export const imports: Imports = {
    * on macOS and Linux, `CreateThread` on Windows; elsewhere none (one worker).
    */
   "#sched-thread": {
-    darwin: "./lang/hooks/thread_posix.velt",
-    linux: "./lang/hooks/thread_posix.velt",
     win32: "./lang/hooks/thread_win32.velt",
+    native: "./lang/hooks/thread_posix.velt",
     default: "./lang/hooks/thread_none.velt",
+  },
+  /**
+   * A C function called when a thread ends (std/lang/hooks/rw_end.velt: a thread's `RwLock`
+   * record goes back): a `pthread_key_create` key's destructor on macOS and Linux, an `FlsAlloc`
+   * callback on Windows; elsewhere none.
+   */
+  "#thread-end": {
+    darwin: "./lang/hooks/thread_end_darwin.velt",
+    linux: "./lang/hooks/thread_end_linux.velt",
+    win32: "./lang/hooks/thread_end_win32.velt",
+    default: "./lang/hooks/thread_end_none.velt",
+  },
+  /**
+   * The C function a thread's end calls to give its `RwLock` record back (rw_end.velt, an
+   * `@export`), on the targets with `#thread-end`'s call; elsewhere, WebAssembly included, no
+   * call and no export (rw_end_none.velt).
+   */
+  "#rw-end": {
+    darwin: "./lang/hooks/rw_end.velt",
+    linux: "./lang/hooks/rw_end.velt",
+    win32: "./lang/hooks/rw_end.velt",
+    default: "./lang/hooks/rw_end_none.velt",
   },
   /**
    * What starting a child differs in between macOS and Linux (std/process/child/spawn_posix.velt,
@@ -186,11 +217,7 @@ export const imports: Imports = {
    * waker's table, and the C functions of their heap futures, by the size of a pointer
    * (WebAssembly's take 4 bytes).
    */
-  "#sync-chan-word": {
-    wasi: "./sync/channel_word_wasm.velt",
-    js: "./sync/channel_word_wasm.velt",
-    default: "./sync/channel_word.velt",
-  },
+  "#sync-chan-word": { wasm: "./sync/channel_word_wasm.velt", default: "./sync/channel_word.velt" },
   /**
    * velt/lang/bytes's raw moves and zeroing (std/lang/bytes/raw.velt): the C library's `memmove`
    * and `memset`, or a Velt loop on the JS host, which has no C library.
@@ -201,18 +228,12 @@ export const imports: Imports = {
    * WebAssembly, none natively.
    */
   "#bytes-limit": {
-    wasi: "./lang/bytes/limit_wasm.velt",
-    js: "./lang/bytes/limit_wasm.velt",
+    wasm: "./lang/bytes/limit_wasm.velt",
     default: "./lang/bytes/limit_native.velt",
   },
-  "#sync-output": {
-    wasi: "./sync/output_wasm.velt",
-    js: "./sync/output_wasm.velt",
-    default: "./sync/output.velt",
-  },
+  "#sync-output": { wasm: "./sync/output_wasm.velt", default: "./sync/output.velt" },
   "#sync-chan-entry": {
-    wasi: "./sync/channel_entry_wasm.velt",
-    js: "./sync/channel_entry_wasm.velt",
+    wasm: "./sync/channel_entry_wasm.velt",
     default: "./sync/channel_entry.velt",
   },
   /**
@@ -298,9 +319,8 @@ export const imports: Imports = {
    * (WebAssembly) none: it fails with `ENOTSUP`.
    */
   "#exec-sync": {
-    darwin: "./process/child/exec_sync_posix.velt",
-    linux: "./process/child/exec_sync_posix.velt",
     win32: "./process/child/exec_sync_win32.velt",
+    native: "./process/child/exec_sync_posix.velt",
     default: "./process/child/exec_sync.velt",
   },
   /**
@@ -312,8 +332,8 @@ export const imports: Imports = {
     default: "./net/http/fetch/client/dial_rt.velt",
   },
   /**
-   * velt/task's `catchPanic` catch: the runtime's (velt_rt_catch_*), or under the executor in
-   * Velt (`VELT_SCHEDULER=std`) its own, with `catchUnwind` (std/task/catch_sched.velt).
+   * velt/task's `catchPanic` catch: under the executor in Velt (`VELT_SCHEDULER=std`) its own,
+   * with `catchUnwind` (std/task/catch_sched.velt); on WebAssembly none (std/task/catch_rt.velt).
    */
   "#task-catch": { "std-scheduler": "./task/catch_sched.velt", default: "./task/catch_rt.velt" },
   /**
@@ -369,14 +389,15 @@ export const imports: Imports = {
    * channel on Windows.
    */
   "#dev-stop": { win32: "./dev/stop_win32.velt", default: "./dev/stop_posix.velt" },
+  /** The listener `velt dev`'s supervisor hands over (std/net/tcp_sched.velt): pipe or socket. */
+  "#dev-handover": { win32: "./dev/handover_win32.velt", default: "./dev/handover_posix.velt" },
   /**
    * What a `MappedFile` is made of (velt/fs): a mapping of the file (`mmap` through
    * `#fd-system`, Win32's file mappings on Windows), the file read into memory on WebAssembly.
    */
   "#mapped-source": {
     win32: "./fs/mapped_win32.velt",
-    wasi: "./fs/mapped_buffer.velt",
-    js: "./fs/mapped_buffer.velt",
+    wasm: "./fs/mapped_buffer.velt",
     default: "./fs/mapped_posix.velt",
   },
   /**
@@ -411,9 +432,8 @@ export const imports: Imports = {
    * of the builtin `process`, which every program loads, imports the variant.
    */
   "#process-pid": {
-    darwin: "./lang/hooks/pid_posix.velt",
-    linux: "./lang/hooks/pid_posix.velt",
     win32: "./lang/hooks/pid_win32.velt",
+    native: "./lang/hooks/pid_posix.velt",
     default: "./lang/hooks/pid_none.velt",
   },
   /**
@@ -465,14 +485,15 @@ export const imports: Imports = {
   },
   /**
    * The environment's variables: the C library's on macOS and Linux (each with its own way to
-   * `environ`), Win32's on Windows, the WebAssembly runtime's there. Nothing in them throws: the
-   * executor reads variables.
+   * `environ`), Win32's on Windows, wasi-libc's under WASI, the glue's `velt:env` table under a
+   * JS host. Nothing in them throws: the executor reads variables.
    */
   "#env-sys": {
     darwin: "./process/env_darwin.velt",
     linux: "./process/env_linux.velt",
     win32: "./process/env_win32.velt",
-    default: "./process/env_wasm.velt",
+    wasi: "./process/env_wasi.velt",
+    default: "./process/env_js.velt",
   },
   /**
    * The command-line arguments as the OS keeps them, and where std keeps them once read
@@ -492,7 +513,16 @@ export const imports: Imports = {
   "#cwd-sys": {
     win32: "./process/cwd_win32.velt",
     native: "./process/cwd_posix.velt",
-    default: "./process/cwd_wasm.velt",
+    wasi: "./process/cwd_wasi.velt",
+    default: "./process/cwd_js.velt",
+  },
+  /**
+   * Whether `console.log`'s line breaking keeps its layout between values: not with the debug
+   * runtime's block counters on, which only native targets have (#3986).
+   */
+  "#inspect-layout-keep": {
+    native: "./lang/hooks/inspect_layout_keep_native.velt",
+    default: "./lang/hooks/inspect_layout_keep_wasm.velt",
   },
   /** Winsock for velt/os' `hostname()` on Windows, started once per process; nothing elsewhere. */
   "#os-winsock": { win32: "./os/winsock_win32.velt", default: "./os/winsock_none.velt" },

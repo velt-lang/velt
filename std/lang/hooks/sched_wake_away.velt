@@ -11,13 +11,17 @@
 import { inline, noInline } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as tk from "./sched_task";
+import * as tf from "./sched_turn_fresh";
+import * as tw from "./sched_turn_work";
 import * as wk from "./sched_wake";
 import * as wp from "./sched_wake_pause";
 
 /**
  * A bit of a task's state word, with `SCHEDULED` only: the wake that queued it handed its
- * reference to the task's next poll (`wakeAway`). While a task is `SCHEDULED` nobody but its next
- * poll writes the state (a wake that finds it so takes `locked`), so the bit stays until then.
+ * reference to the task's next poll (`wakeAway`). While a task is `SCHEDULED` only its next poll
+ * and, in a program that hands promises over, a task's wake that takes `S_FRESH` off with a
+ * compare-and-swap that keeps this bit (sched_turn_fresh.velt `merged`) write the state (a wake
+ * that finds it so here takes `locked`), so the bit stays until that poll.
  */
 export const CARRY: u32 = 8;
 
@@ -29,7 +33,9 @@ export const CARRY: u32 = 8;
 export function wakeAway(k: usize): void {
   let s = m.load32(k + tk.T_STATE);
   while (s === tk.IDLE) {
-    const was = m.cas32(k + tk.T_STATE, tk.IDLE, tk.SCHEDULED | CARRY);
+    // As `wake` marks (sched_turn_work.velt).
+    tw.woken(k);
+    const was = m.cas32(k + tk.T_STATE, tk.IDLE, tf.wokenState() | CARRY);
     if (was === tk.IDLE) {
       wk.schedule(k);
       wp.afterWake();
@@ -38,7 +44,9 @@ export function wakeAway(k: usize): void {
     s = was;
   }
   if (s === tk.DONE) {
-    // It ended: no park to count the reference, and nothing to wake.
+    // It ended: no park to count the reference, and nothing to wake (a mark goes first,
+    // sched_turn_work.velt).
+    tw.wokeOn(k);
     wk.release(k);
     return;
   }

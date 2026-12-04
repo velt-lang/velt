@@ -73,7 +73,7 @@ function tooBig(): RangeError {
 
 /** An arbitrary-precision integer (JS `BigInt`); see the module comment. */
 export class BigInt implements Comparable<BigInt> {
-  // The number's block; never reassigned, so in-place operations don't modify the object.
+  /** The number's block; never reassigned, so in-place operations don't modify the object. */
   #handle: usize;
 
   /** JS `BigInt(n)` / `10n`. */
@@ -166,10 +166,9 @@ export class BigInt implements Comparable<BigInt> {
     return BigInt.of(!signOf(h), r);
   }
 
-  /** `this ** e` (JS: a negative exponent is a RangeError). */
+  /** `this ** e` (JS: a negative exponent is a RangeError, with V8's message word for word). */
   pow(e: i64): BigInt {
     if (e < 0) {
-      // V8's message, word for word.
       throw new RangeError("undefined must be positive");
     }
     const h = this.#handle;
@@ -219,14 +218,6 @@ export class BigInt implements Comparable<BigInt> {
     this.adopt(this.rem(other));
   }
 
-  addIntAssign(k: i64) {
-    this.addAssign(new BigInt(k));
-  }
-
-  subIntAssign(k: i64) {
-    this.subAssign(new BigInt(k));
-  }
-
   /** `this *= k`, in place; V8 sizes the product as this one's length plus one limb for `k`. */
   mulIntAssign(k: i64) {
     const h = this.#handle;
@@ -238,10 +229,6 @@ export class BigInt implements Comparable<BigInt> {
     }
     limbsPut(h, a);
     fits(ok);
-  }
-
-  divIntAssign(k: i64) {
-    this.adopt(this.div(new BigInt(k)));
   }
 
   shlAssign(n: i64) {
@@ -300,8 +287,36 @@ export class BigInt implements Comparable<BigInt> {
     return c;
   }
 
-  equals(other: BigInt): bool {
-    return this.compareTo(other) == 0;
+  /**
+   * -1, 0 or 1 as this is less than, equal to or greater than the number `x`, as JS compares a
+   * bigint with a number (by value: `10n < 10.5`); `NaN` for a `NaN` (no ordering holds).
+   * `t` below is an integer, so it is `fromNumber(t)` without the check (this can't throw).
+   */
+  compareNumber(x: number): number {
+    if (x != x || x == Infinity || x == -Infinity) {
+      return x != x ? NaN : x > 0 ? -1 : 1;
+    }
+    const t = Math.trunc(x);
+    const c = this.compareTo(BigInt.of(t < 0, natFromF64(t)));
+    if (c != 0) {
+      return c as number;
+    }
+    return t == x ? 0 : x > t ? -1 : 1;
+  }
+
+  /**
+   * A hash of the sign and every limb, the same for equal bigints: what a `Map` or `Set` key
+   * hashes (velt_vir bigint_eq.rs), which tells apart any two that differ.
+   */
+  hashKey(): u64 {
+    const h = this.#handle;
+    const a = limbsTake(h);
+    let x: u64 = signOf(h) ? 0x9e3779b97f4a7c15 : 0xcbf29ce484222325;
+    for (const w of a) {
+      x = (x ^ w) * 0x100000001b3;
+    }
+    limbsPut(h, a);
+    return x;
   }
 
   /** The nearest number (JS `Number(big)`), ties to even. */
@@ -322,13 +337,17 @@ export class BigInt implements Comparable<BigInt> {
     return (signOf(h) ? 0 - low : low) as i64;
   }
 
-  /** Digits in `radix` (2 to 36), lowercase, with a leading `-` when negative. */
-  toString(radix: i64 = 10): string {
-    // A radix out of range is refused by `toStringRadix`, which `b.toString(r)` calls (sema):
-    // this one is also the hook `String(b)` calls, which can't throw.
+  /**
+   * Digits in `radix` (2 to 36, 10 when absent), lowercase, with a leading `-` when negative.
+   * A radix out of range is refused by `toStringRadix`, which `b.toString(r)` calls (sema):
+   * this one is also the hook `String(b)` calls, which can't throw. The radix is optional
+   * rather than defaulted, as a call through `any` passes `undefined`.
+   */
+  toString(radix?: i64): string {
+    const r = radix ?? 10;
     const h = this.#handle;
     const a = limbsTake(h);
-    const digits = natToString(a, radix < 2 || radix > 36 ? 10 : radix as u64);
+    const digits = natToString(a, r < 2 || r > 36 ? 10 : r as u64);
     limbsPut(h, a);
     return signOf(h) ? "-" + digits : digits;
   }
@@ -348,21 +367,23 @@ export class BigInt implements Comparable<BigInt> {
     storeFree(this.#handle);
   }
 
-  // A BigInt of sign and magnitude.
+  /** A BigInt of sign and magnitude. */
   private static of(negative: bool, limbs: u64[]): BigInt {
     const out = new BigInt();
     storeReplace(out.#handle, negative, limbs);
     return out;
   }
 
-  // JS's RangeError for a divisor of zero.
+  /** JS's RangeError for a divisor of zero. */
   private divisor(other: BigInt): void throws RangeError {
     if (limbCount(other.#handle) == 0) {
       throw new RangeError("Division by zero");
     }
   }
 
-  // `this op other` for a binary operation of bigint_signed.velt; `x op x` reads one magnitude.
+  /**
+   * `this op other` for a binary operation of bigint_signed.velt; `x op x` reads one magnitude.
+   */
   private binary(other: BigInt, op: u32): BigInt {
     const h = this.#handle;
     const g = other.#handle;
@@ -381,7 +402,7 @@ export class BigInt implements Comparable<BigInt> {
     return out;
   }
 
-  // `this += other`, or `-=` when `negate`, in place.
+  /** `this += other`, or `-=` when `negate`, in place. */
   private addSigned(other: BigInt, negate: bool) {
     const h = this.#handle;
     const g = other.#handle;
@@ -397,7 +418,7 @@ export class BigInt implements Comparable<BigInt> {
     signSet(h, sign == 1);
   }
 
-  // Takes `v`'s number, leaving it this one's old number (which `v`'s drop frees).
+  /** Takes `v`'s number, leaving it this one's old number (which `v`'s drop frees). */
   private adopt(v: BigInt) {
     const h = this.#handle;
     const g = v.#handle;
@@ -418,7 +439,7 @@ export class BigInt implements Comparable<BigInt> {
     return out;
   }
 
-  // JS's asIntN / asUintN: `x mod 2^bits`, as a signed `bits`-bit value when `signed`.
+  /** JS's asIntN / asUintN: `x mod 2^bits`, as a signed `bits`-bit value when `signed`. */
   private wrapped(bits: i64, signed: bool): BigInt {
     if (bits < 0 || bits > 9007199254740991) {
       throw new RangeError("Invalid value: not (convertible to) a safe integer");

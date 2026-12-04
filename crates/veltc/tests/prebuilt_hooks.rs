@@ -122,6 +122,13 @@ fn std_in(dir: &Path) -> PathBuf {
 /// `velt <args> <file>` in `dir`, whose `src` is written to `file`, with the copied std, the build
 /// cache `dir/cache` and the stats of the std cache; `env` adds variables.
 fn velt(dir: &Path, file: &str, src: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
+    let out = velt_output(dir, file, src, args, env);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    out
+}
+
+/// [`velt`], whose run may fail.
+fn velt_output(dir: &Path, file: &str, src: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
     runtime_support::build_native_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     std::fs::write(dir.join(file), src).unwrap();
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
@@ -139,9 +146,7 @@ fn velt(dir: &Path, file: &str, src: &str, args: &[&str], env: &[(&str, &str)]) 
     for (k, v) in env {
         cmd.env(k, v);
     }
-    let out = cmd.output().unwrap();
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    out
+    cmd.output().unwrap()
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -261,6 +266,39 @@ fn a_program_with_a_lock_set_links_the_objects() {
     }
 }
 
+/// A hook that may panic is one entry point (lowering gives it no instance per call site, as other
+/// std code that panics gets): its object is built, and a panic in it reports the hook's own site,
+/// as the module loaded in its place does.
+#[test]
+fn a_hook_that_may_panic_has_an_object_and_reports_its_own_site() {
+    let src = r#"import { value } from "velt/zz_prebuilt";
+
+function main() {
+  const s = "12";
+  console.log(value(s, 0, 2));
+  console.log(value(s, 0, 3));
+}
+"#;
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let mut outs = vec![];
+    for env in [&[FILL][..], &[]] {
+        let o = velt_output(dir, "p.velt", src, &["run", "--release"], env);
+        let err = text(&o.stderr);
+        let panic = (err.lines())
+            .find(|l| l.contains("the end is past the string"))
+            .unwrap_or_else(|| panic!("{err}"))
+            .to_string();
+        assert!(panic.contains("prebuilt_probe.velt:"), "{err}");
+        outs.push((found(&o), o.status.code(), text(&o.stdout), panic));
+    }
+    assert_eq!((outs[0].0, outs[1].0), ("module", "object"), "{outs:#?}");
+    assert_eq!(outs[0].1, outs[1].1);
+    assert_eq!(outs[0].2, "12\n");
+    assert_eq!(outs[0].2, outs[1].2);
+    assert_eq!(outs[0].3, outs[1].3);
+}
+
 /// The object's key holds no program facts: the object stored for one program serves another
 /// whose own code changes how `u8[]` and `string` are compiled.
 #[test]
@@ -325,6 +363,144 @@ fn an_edited_std_file_retires_the_object() {
 fn cache_warm_stores_every_prebuilt_module() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
+    warm(dir);
+    for mode in [
+        &["run"][..],
+        &["run", "--release"],
+        &["run", "--release", "--cpu", "native"],
+    ] {
+        let served = velt(dir, "a.velt", FIRST, mode, &[]);
+        assert_eq!(
+            (found(&served), text(&served.stdout).as_str()),
+            ("object", FIRST_OUT),
+            "{mode:?}"
+        );
+    }
+}
+
+/// Per native module with prebuilt hooks, a program that runs nothing on the executor, reads no
+/// clock and reaches that module's object, and what it prints. An object may need what the
+/// program's own code doesn't reach (a process static it imports).
+const ALONE: &[(&str, &str, &str)] = &[
+    (
+        "lang_hooks_inspect_layout_text",
+        "const a = [1, 2, 3, 4, 5, 6, 7, 8];\n  console.log(a.map((x) => x * 100));",
+        "[\n  100, 200, 300,\n  400, 500, 600,\n  700, 800\n]\n",
+    ),
+    (
+        "lang_hooks_module_blocks",
+        "count += 1;\n  console.log(count);",
+        "4\n",
+    ),
+    (
+        "lang_hooks_mutex_slow",
+        "const m = new Mutex<i32>(1);\n  m.with((v) => {\n    v += 1;\n  });\n  \
+         console.log(m.with((v) => v));",
+        "2\n",
+    ),
+    (
+        "lang_hooks_mutex_slow",
+        "const l = new RwLock<i32>(1);\n  l.write((v) => {\n    v += 1;\n  });\n  \
+         console.log(l.read((v) => v));",
+        "2\n",
+    ),
+    (
+        "lang_hooks_number_digits",
+        "console.log((text.length / 8).toFixed(1));",
+        "0.4\n",
+    ),
+    (
+        "lang_hooks_number_parse",
+        "console.log(Number([\"0.1234567890\", \"1234567890123\"].join(\"\")) > 0.1);",
+        "true\n",
+    ),
+    (
+        "lang_hooks_number_shortest",
+        "const xs = [0.1, 2.5];\n  console.log(xs[xs.length - 1]);",
+        "2.5\n",
+    ),
+    ("lang_hooks_out_native", "console.log(text);", "été\n"),
+    (
+        "lang_hooks_process_argv",
+        "console.log(args().length);",
+        "0\n",
+    ),
+    (
+        "lang_hooks_weak",
+        "const k = { a: 1 };\n  const w = new WeakMap<object, number>();\n  w.set(k, 7);\n  \
+         console.log(w.get(k));",
+        "7\n",
+    ),
+    (
+        "lang_string_case",
+        "console.log(text.toUpperCase());",
+        "ÉTÉ\n",
+    ),
+    (
+        "lang_string_fill",
+        "console.log(text.padStart(5, \"-\"));",
+        "--été\n",
+    ),
+    (
+        "lang_string_positions",
+        "console.log(text.charCodeAt(2));",
+        "233\n",
+    ),
+    (
+        "lang_string_replace",
+        "console.log(text.replaceAll(\"t\", \"-\"));",
+        "é-é\n",
+    ),
+    (
+        "lang_string_trim",
+        "console.log(` ${text} `.trim());",
+        "été\n",
+    ),
+];
+
+/// A program that reaches one module's object links it, and needs nothing else of std.
+#[test]
+fn a_program_reaching_one_module_links_its_object() {
+    use velt_common::std_hooks::HOOKS;
+    let tested = |m: &str| m == "lang_hooks_prebuilt_probe" || ALONE.iter().any(|(t, ..)| *t == m);
+    for h in HOOKS.iter().filter(|h| h.prebuilt) {
+        assert!(tested(h.module_entry), "add {} to ALONE", h.module_entry);
+    }
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    warm(dir);
+    for (n, (module, body, out)) in ALONE.iter().enumerate() {
+        let name = module.trim_start_matches("lang_hooks_");
+        let name = name.trim_start_matches("lang_string_");
+        let import = match *module {
+            "lang_hooks_process_argv" => "import { args } from \"velt/process\";\n",
+            "lang_hooks_module_blocks" => "let count = Number(\"3\");\n",
+            _ => "",
+        };
+        let src = format!(
+            "{import}function word(): string {{\n  return [\"é\", \"t\", \"é\"].join(\"\");\n}}\n\
+             function main() {{\n  const text = word();\n  {body}\n}}\n"
+        );
+        let both = *module == "lang_hooks_mutex_slow";
+        for mode in [&["run"][..], &["run", "--release"]] {
+            if mode.len() > 1 && !both {
+                continue;
+            }
+            let o = velt(dir, &format!("p{n}.velt"), &src, mode, &[]);
+            let err = text(&o.stderr);
+            let has = format!("/{name}: object found");
+            assert!(err.contains(&has), "{module} {mode:?}: {src}{err}");
+            assert!(
+                err.contains("objects linked"),
+                "{module} {mode:?}: {src}{err}"
+            );
+            assert_eq!(text(&o.stdout), *out, "{module} {mode:?}: {src}");
+        }
+    }
+}
+
+/// `velt cache warm` with the copied std and the build cache `dir/cache`.
+fn warm(dir: &Path) {
     let share = dir.join("share");
     std::fs::create_dir_all(share.join("warm")).unwrap();
     std::fs::write(
@@ -345,18 +521,6 @@ fn cache_warm_stores_every_prebuilt_module() {
         .output()
         .unwrap();
     assert!(warm.status.success(), "{}", text(&warm.stderr));
-    for mode in [
-        &["run"][..],
-        &["run", "--release"],
-        &["run", "--release", "--cpu", "native"],
-    ] {
-        let served = velt(dir, "a.velt", FIRST, mode, &[]);
-        assert_eq!(
-            (found(&served), text(&served.stdout).as_str()),
-            ("object", FIRST_OUT),
-            "{mode:?}"
-        );
-    }
 }
 
 /// An object reading a process static imports the program's word: it sees each bump, in debug and
@@ -482,6 +646,27 @@ fn slice_calls_the_positions_object() {
             "{err}"
         );
         assert_eq!(text(&served.stdout), SLICES_OUT, "{mode:?}");
+    }
+}
+
+/// An async function loads std/lang/string/positions after `codePointAt` declared its prebuilt
+/// hook (`charCodeAtWide`): lowering then calls the module's function, which sema checks (#4215:
+/// `charCodeAtWide was left unchecked`). Node prints 233.
+#[test]
+fn a_module_loaded_after_its_hook_was_declared_is_checked() {
+    let src = "async function work(): Promise<void> {}
+function main(): void {
+  console.log(\"é\".repeat(5).codePointAt(2));
+}
+main();
+";
+    for mode in [&["run", "--release"][..], &["run"]] {
+        let tmp = test_dir::TestDir::new();
+        let dir = tmp.path();
+        let filled = velt(dir, "p.velt", src, mode, &[FILL]);
+        assert_eq!(text(&filled.stdout), "233\n", "{mode:?}");
+        let served = velt(dir, "p.velt", src, mode, &[]);
+        assert_eq!(text(&served.stdout), "233\n", "{mode:?}");
     }
 }
 

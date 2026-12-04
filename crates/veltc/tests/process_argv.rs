@@ -325,9 +325,9 @@ fn arguments_are_read_once() {
 }
 
 /// The arguments are the ones velt passed even when the program first changes velt's two
-/// variables (std/process/env_posix.velt, env_win32.velt and env_wasm.velt `beforeChange`): the
+/// variables (std/process/env_posix.velt and env_win32.velt `beforeChange`): the
 /// readers take them without the environment's lock, so std's `setEnv` and `removeEnv` of one of
-/// them keep their values for the later read (`argsChange`'s `PIN`; WebAssembly reads first),
+/// them keep their values for the later read (`argsChange`'s `PIN`),
 /// and a change of any other variable keeps the read out while it runs, then lets it run
 /// (`HOLD`, `RELEASE`: a hold left in place would leave the read below waiting). A program that
 /// sets or removes the variables before it reads its arguments still sees its own. And once it

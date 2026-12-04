@@ -2,57 +2,10 @@
 //! crates/velt_rt/scripts/gen_str_table.js (then `cargo fmt`); regenerate instead of editing.
 //! String inputs of index-based cases are ASCII, where byte offsets and UTF-16 indexes agree.
 
-pub const CASE: &[(&str, &str, &str)] = &[
-    ("hello", "HELLO", "hello"),
-    ("Stra\u{df}e", "STRASSE", "stra\u{df}e"),
-    ("\u{1c5}", "\u{1c4}", "\u{1c6}"),
-    (
-        "\u{391}\u{3a3} \u{39f}\u{394}\u{39f}\u{3a3}",
-        "\u{391}\u{3a3} \u{39f}\u{394}\u{39f}\u{3a3}",
-        "\u{3b1}\u{3c2} \u{3bf}\u{3b4}\u{3bf}\u{3c2}",
-    ),
-    ("\u{130}stanbul", "\u{130}STANBUL", "i\u{307}stanbul"),
-    ("\u{fb01}", "FI", "\u{fb01}"),
-    ("\u{149}", "\u{2bc}N", "\u{149}"),
-    ("\u{390}", "\u{399}\u{308}\u{301}", "\u{390}"),
-    ("\u{3a3}", "\u{3a3}", "\u{3c3}"),
-    ("a\u{3a3}", "A\u{3a3}", "a\u{3c2}"),
-    (
-        "\u{c0}\u{c9}\u{ce}",
-        "\u{c0}\u{c9}\u{ce}",
-        "\u{e0}\u{e9}\u{ee}",
-    ),
-    ("\u{1c6}", "\u{1c4}", "\u{1c6}"),
-    ("MiXeD 123", "MIXED 123", "mixed 123"),
-    ("", "", ""),
-    (
-        "\u{1f48}\u{394}\u{3a5}\u{3a3}\u{3a3}\u{395}\u{38e}\u{3a3}",
-        "\u{1f48}\u{394}\u{3a5}\u{3a3}\u{3a3}\u{395}\u{38e}\u{3a3}",
-        "\u{1f40}\u{3b4}\u{3c5}\u{3c3}\u{3c3}\u{3b5}\u{3cd}\u{3c2}",
-    ),
-    ("\u{1f0}", "J\u{30c}", "\u{1f0}"),
-    ("\u{3a9}mega", "\u{3a9}MEGA", "\u{3c9}mega"),
-    ("\u{df}", "SS", "\u{df}"),
-];
 pub const CHAR_CODE_AT: &[(&str, i64, i64)] = &[
     ("Az~", -1, -1),
     ("Az~", 0, 65),
     ("Az~", 1, 122),
     ("Az~", 2, 126),
     ("Az~", 3, -1),
-];
-pub const FROM_CHAR_CODE: &[(i64, &str)] = &[
-    (65, "A"),
-    (0, "\u{0}"),
-    (127, "\u{7f}"),
-    (128, "\u{80}"),
-    (233, "\u{e9}"),
-    (8364, "\u{20ac}"),
-    (55296, "\u{fffd}"),
-    (56320, "\u{fffd}"),
-    (65601, "A"),
-    (-1, "\u{ffff}"),
-    (65533, "\u{fffd}"),
-    (65601, "A"),
-    (4294967393, "a"),
 ];

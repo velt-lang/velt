@@ -13,7 +13,10 @@ import {
   generatorReturn,
   generatorThrow,
   generatorValue,
+  share,
 } from "velt/lang/intrinsics";
+import { MAP_CURSOR } from "velt/lang/hooks/keys";
+import { entryWalk } from "velt/lang/map/walk";
 
 /**
  * One step of an iterator: `{ value, done: false }` for the next value, `{ done: true }` once it
@@ -130,11 +133,11 @@ extend<T> Array<T> {
 
 extend<K, V> Map<K, V> {
   /**
-   * An iterator over the entries, as `for...of` over the map visits them: the entries when it
-   * is made (`entries()`), in insertion order. JS's map iterator is a live view instead.
+   * An iterator over the entries in insertion order, as `entries()`: it walks the map live, as
+   * JS's does. It reads the map itself, never a subclass's `entries`, as in JS.
    */
   [Symbol.iterator](): Iterator<[K, V]> {
-    return new ArrayIterator<[K, V]>(this.entries());
+    return new MapIterator<[K, V]>(entryWalk(share(this)), this[MAP_CURSOR]());
   }
 }
 

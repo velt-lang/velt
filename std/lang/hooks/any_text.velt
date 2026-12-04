@@ -119,6 +119,11 @@ export function anyText(v: any, at: string): string {
   if (t === "symbol") {
     return String(v as symbol);
   }
+  if (t === "bigint") {
+    // velt/math's `BigInt`, its digits (its own `toString()`, through the `any`).
+    const digits: string = v.toString();
+    return digits;
+  }
   if (v === null) {
     return "null";
   }

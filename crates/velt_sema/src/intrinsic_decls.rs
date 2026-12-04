@@ -63,6 +63,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("arraySwapNested", Op(I::ArraySwapNested)),
     ("arrayTruncate", Op(I::ArrayTruncate)),
     ("arrayWithCapacity", Op(I::ArrayWithCapacity)),
+    ("arrayZeroed", Op(I::ArrayZeroed)),
     // atomic.velt
     ("atomicAddress", Op(I::AtomicAddress)),
     ("atomicCas", Op(I::AtomicCas)),
@@ -159,6 +160,8 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     // string.velt
     ("strAsciiWords", Op(I::StrAsciiWords)),
     ("strBorrowedWords", Op(I::StrBorrowedWords)),
+    ("strFromWords", Op(I::StrFromWords)),
+    ("strStoreWords", Op(I::StrStoreWords)),
     ("strByteAt", Op(I::StrByteAt)),
     ("strByteLen", Op(I::StrByteLen)),
     ("strCharCodeAt", Op(I::StrCharCodeAt)),
@@ -182,8 +185,13 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     // thread_local.velt
     ("threadLocalGet", Op(I::ThreadLocalGet)),
     ("threadLocalSet", Op(I::ThreadLocalSet)),
+    // async_context.velt
+    ("contextEnter", Op(I::ContextEnter)),
+    ("contextFrame", Op(I::ContextFrame)),
+    ("contextLeave", Op(I::ContextLeave)),
     // types.velt
     ("fnCapturesNothing", Op(I::FnCapturesNothing)),
+    ("fieldLeftUnset", Op(I::FieldLeftUnset)),
     ("holdsNull", Op(I::HoldsNull)),
     ("isExactClass", Op(I::IsExactClass)),
     ("speciesNew", SpeciesNew),

@@ -56,6 +56,8 @@ pub mod ty {
     // The std classes in the hooks' signatures.
     markers!(
         AbortSignal,
+        BigInt,
+        AnyWalk,
         ArrayView,
         RecordViewSource,
         TupleElements,
@@ -64,18 +66,23 @@ pub mod ty {
         ClassMarker,
         CommandSpec,
         Error,
+        Function,
         HostRef,
         HostSettled,
         IoResult,
         IoStatus,
+        Iterable,
+        IteratorHelper,
         Map,
+        MapIterator,
         ObjectPrototype,
         Ptr,
         RawOutput,
         Record,
         RegExp,
         RegExpMatch,
-        Set
+        Set,
+        SetIterator
     );
     pub struct Array<E>(PhantomData<E>);
     pub struct OrNull<E>(PhantomData<E>);
@@ -301,13 +308,26 @@ fn debug_check(cx: &Ctx<'_>, d: DefId, name: &str, targs: &[TyId], args: &[hir::
     );
 }
 
+/// The hook `name`'s definition; `None` when its module was demanded in a check given no load
+/// callback (the editor's and `velt check --perf`'s, `ide::check_for_ide`), which adds no module
+/// the program did not load: that hook is not checked, as `ON_DEMAND_MODULES` says. std without
+/// it anywhere else is an ICE.
+fn hook_or_missed(cx: &Ctx<'_>, name: &str) -> Option<DefId> {
+    match cx.prelude_fn(name) {
+        Some(d) => Some(d),
+        None if cx.std_missed => None,
+        None => panic!("ICE: the prelude without `{name}`"),
+    }
+}
+
 impl<R> Call<R, hir::Expr> {
     /// The call, of type `ret`; it throws what the hook throws, as any call does. std without
-    /// the hook is an ICE.
+    /// the hook is an ICE, except in a check that could not load it ([`hook_or_missed`]).
     #[inline]
     pub(crate) fn emit(self, cx: &mut FnCx<'_, '_>, ret: TyId, span: Span) -> hir::Expr {
-        let d = (cx.cx.prelude_fn(self.name))
-            .unwrap_or_else(|| panic!("ICE: the prelude without `{}`", self.name));
+        let Some(d) = hook_or_missed(cx.cx, self.name) else {
+            return cx.error_expr(span);
+        };
         debug_check(cx.cx, d, self.name, &self.targs, &self.args, ret);
         cx.call_throws(d, &self.targs, ret, span);
         let kind = H::Call {
@@ -324,8 +344,9 @@ impl<R> Call<R, hir::Expr> {
     /// holds no function (`catch_any.rs`, whose `catch` typing it shares).
     #[inline]
     pub(crate) fn emit_fault(self, cx: &mut FnCx<'_, '_>, ret: TyId, span: Span) -> hir::Expr {
-        let d = (cx.cx.prelude_fn(self.name))
-            .unwrap_or_else(|| panic!("ICE: the prelude without `{}`", self.name));
+        let Some(d) = hook_or_missed(cx.cx, self.name) else {
+            return cx.error_expr(span);
+        };
         debug_check(cx.cx, d, self.name, &self.targs, &self.args, ret);
         cx.note_frozen_fault();
         let kind = H::Call {
@@ -369,12 +390,15 @@ macro_rules! builders {
     (@emit $name:ident [sig(<$g0:ident, $g1:ident> $($sig:tt)*)]) => {
         builders!(@sig $name [targs: E::TyArgs<2>,] [E::ty_args(targs)] $($sig)*);
     };
+    (@emit $name:ident [sig(<$g0:ident, $g1:ident, $g2:ident> $($sig:tt)*)]) => {
+        builders!(@sig $name [targs: E::TyArgs<3>,] [E::ty_args(targs)] $($sig)*);
+    };
     (@emit $name:ident [sig($($sig:tt)*)]) => {
         builders!(@sig $name [] [Default::default()] $($sig)*);
     };
     (@sig $name:ident $decl:tt $targs:tt ( $($p:tt)* ) -> $r:tt
         $(($($ra:tt)*))? $(throws $($e:tt)*)?) => {
-        builders!(@params $name [$r $(($($ra)*))?] $targs $decl [] [] [a0 a1 a2 a3 a4 a5 a6 a7]
+        builders!(@params $name [$r $(($($ra)*))?] $targs $decl [] [] [a0 a1 a2 a3 a4 a5 a6 a7 a8]
             $($p)*);
     };
     // The parameters, each named from the list; HIR carries its passing mode itself.

@@ -10,6 +10,7 @@
 //! (`lower/console_format.rs`). A format string that is not a literal is printed as it is,
 //! followed by the other arguments: Node would read its specifiers.
 
+use velt_common::std_hooks::{hook_index as ix, Hook, HOOKS};
 use velt_common::Span;
 use velt_syntax::ast;
 
@@ -20,17 +21,17 @@ use crate::console_format::{literal_text, split, Piece, BUILTIN_CLASSES};
 use crate::hir::{self, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
 
 /// std's `%s` of an `any` (std/prelude/console_format.velt).
-const STRING_FN: &str = "consoleString";
+const STRING_FN: &Hook = &HOOKS[ix::console_string];
 /// std's `%d` of an `any`: `Number(x)`, `NaN` for a symbol.
-const NUMBER_FN: &str = "consoleNumber";
+const NUMBER_FN: &Hook = &HOOKS[ix::console_number];
 /// std's `%i` and `%f` of a number: `parseInt(String(n))`, `parseFloat(String(n))`.
-const INTEGER_FN: &str = "consoleInteger";
-const FLOAT_FN: &str = "consoleFloat";
+const INTEGER_FN: &Hook = &HOOKS[ix::console_integer];
+const FLOAT_FN: &Hook = &HOOKS[ix::console_float];
 /// std's `JSON.stringify` by its path (std/prelude/json/json.velt), loaded for a `%j`
 /// (velt_loader `globals/console_json.rs`).
-const JSON_FN: &str = "std/prelude/json/json::jsonText";
+const JSON_FN: &Hook = &HOOKS[ix::json_text];
 /// std's `%j` of an `any`: `undefined` for what `JSON.stringify` gives it for.
-const JSON_ANY_FN: &str = "std/prelude/json/json_any::jsonAny";
+const JSON_ANY_FN: &Hook = &HOOKS[ix::json_any];
 
 /// A line's arguments after the format string: each one's specifier (`None`: left over) and
 /// expression.
@@ -260,7 +261,8 @@ impl FnCx<'_, '_> {
             }
             Some(b'f') if self.is_bigint(t) => {
                 let text = self.js_text(h, "a `%f` argument");
-                self.std_call("parseFloat", text, span)
+                let d = self.cx.prelude_fn("parseFloat");
+                self.first_arg_call(d, "parseFloat", text, span)
             }
             // An integer is its own value for all three.
             Some(b'd' | b'i' | b'f') if int => h,
@@ -285,7 +287,8 @@ impl FnCx<'_, '_> {
             Some(c @ (b'i' | b'f')) => {
                 let name = if c == b'i' { "parseInt" } else { "parseFloat" };
                 let text = self.js_text(h, "a `%i` or `%f` argument");
-                self.std_call(name, text, span)
+                let d = self.cx.prelude_fn(name);
+                self.first_arg_call(d, name, text, span)
             }
             _ => h,
         };
@@ -479,11 +482,24 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// A call of std's function `f` (a prelude name or a `module::name` path) on the value `h`.
+    /// A call of std's function of table row `f` on the value `h` (`Ctx::hook_fn`).
     /// A direct call (no temporary): the other parameters take their defaults, a type parameter
     /// the value's type.
-    fn std_call(&mut self, f: &str, h: hir::Expr, span: Span) -> hir::Expr {
-        if let Some(d) = self.cx.prelude_fn(f) {
+    fn std_call(&mut self, f: &'static Hook, h: hir::Expr, span: Span) -> hir::Expr {
+        let d = self.cx.hook_fn(f, span);
+        self.first_arg_call(d, f.item, h, span)
+    }
+
+    /// The call of std's function `d` (`name`) with `h` and its parameters' defaults; without
+    /// `d`, the call by name, which reports what is missing.
+    fn first_arg_call(
+        &mut self,
+        d: Option<DefId>,
+        name: &str,
+        h: hir::Expr,
+        span: Span,
+    ) -> hir::Expr {
+        if let Some(d) = d {
             crate::body::param_defaults(self.cx, d);
             let info = self.cx.fn_info(d);
             let generic = !info.generics.names.is_empty();
@@ -507,7 +523,14 @@ impl FnCx<'_, '_> {
             }
         }
         self.with_temp("#value", h, span, span, |lw, v| {
-            lw.prelude_call(f, "`console.log`", &[], std::slice::from_ref(v), None, span)
+            lw.prelude_call(
+                name,
+                "`console.log`",
+                &[],
+                std::slice::from_ref(v),
+                None,
+                span,
+            )
         })
     }
 

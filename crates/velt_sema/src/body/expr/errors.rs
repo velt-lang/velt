@@ -66,7 +66,12 @@ impl FnCx<'_, '_> {
         self.f.catch_depth -= catches;
         let srcs = self.f.tries.pop().expect("ICE: try stack");
         let calls_any = (calls_any, crate::flow::block_diverges(&b, &self.cx.ty));
-        let c = match catch {
+        // A `try` of a `using` declaration's desugaring (`body/using.rs`) whose body throws
+        // nothing has no handler: its dead `throw new SuppressedError(…)` would count as one of
+        // the function's errors.
+        let dead =
+            catch.is_some() && self.f.using_tries.contains(&span) && self.catches_nothing(&srcs);
+        let c = match catch.filter(|_| !dead) {
             Some((pat, blk)) => Some(self.catch_clause(srcs, pat.as_ref(), blk, calls_any, span)),
             None => {
                 srcs.into_iter().for_each(|s| self.throw_src(s));
@@ -153,8 +158,15 @@ impl FnCx<'_, '_> {
         srcs.into_iter().for_each(|s| self.throw_src(s));
     }
 
+    /// Do `srcs` throw nothing, as known now?
+    fn catches_nothing(&mut self, srcs: &[ThrowSrc]) -> bool {
+        let t = crate::throws::srcs_now(self.cx, srcs);
+        let t = self.cx.assume_vars_known(t);
+        t.is_none_or(|t| t == self.cx.ty.never)
+    }
+
     /// The union of what `srcs` throw (`never` when nothing), re-checked after inference.
-    fn catch_type(&mut self, srcs: Vec<ThrowSrc>, span: Span) -> TyId {
+    pub(super) fn catch_type(&mut self, srcs: Vec<ThrowSrc>, span: Span) -> TyId {
         let t = crate::body::returns::srcs_now(self.cx, &srcs);
         // The error-set variables in it have the sets known now (`throws::var_known`).
         let t = self.cx.assume_vars_known(t);

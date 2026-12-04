@@ -1,0 +1,46 @@
+// check: no leaks
+// velt/async_context: a promise left waiting forever inside a `run` is freed when nothing can
+// settle it any more (#3126), and its cancel path runs in its own context: the `dispose` of what
+// it holds sees that `run`'s value, and the frame it kept is released (the leak check). Velt
+// only: Node has no dispose at collection. The last line is the same in Node: an async function
+// without an `await` runs in the context of its call, whether it is started inside a `run`, a
+// member of `Promise.all` or called outside any.
+import { AsyncLocalStorage } from "velt/async_context";
+
+const id = new AsyncLocalStorage<string>();
+
+class Held {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+  [Symbol.dispose]() {
+    console.log(`freed ${this.name} in ${id.getStore() ?? "-"}`);
+  }
+}
+
+async function waits(h: Held, never: Promise<number>): Promise<number> {
+  const v = await never;
+  return v + h.name.length;
+}
+
+async function noAwait(tag: string): Promise<string> {
+  return `${tag}:${id.getStore() ?? "-"}`;
+}
+
+async function main() {
+  id.run("A", () => {
+    const p = waits(new Held("one"), new Promise<number>((resolve) => {}));
+  });
+  await null;
+  await null;
+  await id.run("B", async () => {
+    const p = waits(new Held("two"), new Promise<number>((resolve) => {}));
+    await null;
+    await null;
+  });
+  console.log(`after ${id.getStore() ?? "-"}`);
+  const started = id.run("C", () => noAwait("kept"));
+  const all = await Promise.all([noAwait("inline"), id.run("D", () => noAwait("member"))]);
+  console.log(`${await started} ${all.join(" ")}`);
+}

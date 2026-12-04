@@ -40,7 +40,7 @@
 // home's reactor. Only the thread polling a task changes its flags; the join slot is guarded by a
 // lock bit in its own word (`T_JOIN_STATE`), so a handle may be polled and dropped on any thread.
 
-import { inline } from "velt/lang/intrinsics";
+import { inline, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 
 /** Worker 0's block, which holds what is process-wide (0 until the executor starts). */
@@ -322,7 +322,45 @@ export const E_SPIN: usize = 1016;
  * (sched_queue.velt `takeInbox`, sched_gather.velt).
  */
 export const E_IDLE_RUN: usize = 1024;
-export const E_SIZE: usize = 1032;
+/**
+ * The run this worker is in, as the turn's work goes (sched_turn_work.velt `OLD`): a run begun
+ * before the worker acknowledged a flip (0, or the state its task was queued in), a marked run, a
+ * run of a task a yield queued, a new turn's (the gate it began at); between runs, 0 or `LOOKING`.
+ */
+export const E_TURN: usize = 1032;
+/**
+ * On the executor's block (`main()`): the list of rejections handed to another task, its lock, its
+ * last number (sched_node_handed.velt).
+ */
+export const E_HR_HEAD: usize = 1040;
+export const E_HR_LOCK: usize = 1048;
+export const E_HR_SEQ: usize = 1056;
+/**
+ * The worker's turn work (sched_turn_work.velt), written by its own thread only: the marks it set
+ * and the marked runs it ended (and the marks of done tasks it took off), which only grow; the
+ * gate at its last acknowledged flip, and the gate its last spawn or wake saw while one waited.
+ */
+export const E_TURN_M: usize = 1064;
+export const E_TURN_E: usize = 1072;
+export const E_TURN_ACK: usize = 1096;
+export const E_TURN_SEEN: usize = 1080;
+/**
+ * On the executor's block: the last number listed before the flip whose turn's work is draining
+ * (0: none waits), and, counted atomically, the marks that ended off the workers, the tasks
+ * marked off the workers (the monitor's moves), the pushes and moves that raced a flip, and those
+ * counted when the flip was made.
+ */
+export const E_TURN_FLIP: usize = 1088;
+export const E_TURN_X: usize = 1104;
+export const E_TURN_XM: usize = 1128;
+export const E_TURN_RACED: usize = 1112;
+export const E_TURN_FLIP_RACED: usize = 1120;
+/**
+ * The gate when this worker's thread first took tasks for another worker since the move's end
+ * (`landed`) or its last acknowledgement, plus 2 (0: none): sched_turn_transit.velt `taking`.
+ */
+export const E_TURN_TOOK: usize = 1136;
+export const E_SIZE: usize = 1144;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */
@@ -377,12 +415,21 @@ export const T_JOIN_STATE: usize = 160;
  * A look at Node's timer order found the task busy (`SK_SKIPPED`: one of its timers was passed
  * over while it was in a poll on another worker), and its poll is ending (`SK_ENDING`): a 32-bit
  * word after the join slot's (zeroed with it at the spawn), changed only by atomic operations,
- * and only in programs with Node timers (sched_order_pass.velt `busy`, sched_run.velt `run`).
+ * and only in programs with Node timers (sched_order_pass.velt `busy`, sched_run.velt `run`) or
+ * that hand promises over. There, its bit 16 is the task's mark as a turn's work, bit 32 a wake
+ * while its root was yielded, and, with debug counters on, bit 4 a move between workers under
+ * way and bits 8 up the worker that holds it (sched_turn_work.velt `TURN`, `WOKE`;
+ * sched_turn_transit.velt `IN_TRANSIT`; sched_turn_ack.velt `HOLDER`, `EPOCH`).
  */
 export const T_SKIPPED: usize = 164;
 export const SK_SKIPPED: u32 = 1;
 export const SK_ENDING: u32 = 2;
-/** The result's transfer glue (0: none), run as the root finishes (sched_run.velt `rootDone`). */
+/**
+ * The result's transfer glue (0: none), run as the root finishes (sched_run_done.velt
+ * `rootDone`), which nothing reads after that: a task that can reject (`J_REJECTS`) then keeps
+ * there where its error was thrown on the thread it finished on (0: none) when its result is an
+ * error, which its join makes the joiner's thread's (sched_join.velt `joinPollAs`, #4128).
+ */
 export const T_TRANSFER: usize = 168;
 /** The task's id for `velt_rt_task_id` (0 until first asked for; sched_id.velt). */
 export const T_ID: usize = 176;
@@ -503,6 +550,12 @@ export const CANCEL: u32 = 2097152;
  * with the block counters on (sched_task_lost.velt `list`).
  */
 export const LINKED: u32 = 4194304;
+/**
+ * Its root awaits a started promise of another task that nothing can wake (sched_node_await.velt
+ * `awaitedIdle`, #4108), whose waker it took back: the park looks at it with no promise listed
+ * (sched_task_lost.velt `counts`). Set with `LOST`, on the task's thread.
+ */
+export const AWAITS_AWAY: u32 = 16777216;
 
 /**
  * The join slot's word (`T_JOIN_STATE`): its lock (guards `T_JOINER`), the root is done (the
@@ -523,6 +576,11 @@ export const J_FOREIGN: u32 = 64;
  * `parks`): the handle's drop wakes it, so its next park finds it can never be woken again.
  */
 export const J_PARKED: u32 = 128;
+/**
+ * The task's result is a `Result` (its root can reject): set by its spawn, never changed. Its
+ * root's end keeps where an error was thrown (`T_TRANSFER`).
+ */
+export const J_REJECTS: u32 = 256;
 
 /**
  * This thread's worker block; off the workers (a thread of the runtime's, a C library's),
@@ -574,6 +632,41 @@ export function onWorker(): bool {
 @inline("always")
 export function here(): usize {
   return WORKER.get() as usize;
+}
+
+/**
+ * Wakes waker `w` (`owned`: giving its reference) as input (`D_INPUT`), as a reactor turn's wakes
+ * are: a blocking pool's result, found by a poll on this thread (std/sync/hand_off.velt), is an
+ * I/O event, so the run it brings is a new turn's (sched_turn_work.velt `woken`), as in Node.
+ */
+@inline("always")
+export function wakeAsInput(w: usize, owned: bool): void {
+  // Only the turn's work of handed rejections tells input apart; others wake as before.
+  if (!stdUsed("handedRejections")) {
+    if (owned) {
+      m.wakeOwned(w);
+    } else {
+      m.wakeByRef(w);
+    }
+    return;
+  }
+  wakeInputSlow(w, owned);
+}
+
+function wakeInputSlow(w: usize, owned: bool): void {
+  const e = here();
+  const d = e !== 0 ? m.ld32(e + E_DISPATCH) : 0;
+  if (e !== 0) {
+    m.st32(e + E_DISPATCH, D_INPUT);
+  }
+  if (owned) {
+    m.wakeOwned(w);
+  } else {
+    m.wakeByRef(w);
+  }
+  if (e !== 0) {
+    m.st32(e + E_DISPATCH, d);
+  }
 }
 
 /** Worker `i`'s block. */

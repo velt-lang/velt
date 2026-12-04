@@ -1,0 +1,54 @@
+// velt/lang/hooks (internal): the drop of `Promise.all`'s join (sched_all.velt). Its unfinished
+// children are given up, the results it holds in the caller's buffer and hasn't handed on are
+// dropped, then its reference goes (#4229).
+
+import { stateDrop } from "velt/lang/intrinsics";
+import * as al from "./sched_all";
+import * as m from "./sched_mem";
+
+/**
+ * The drop of join `j`: unfinished children and the results not handed on go (a join that
+ * completed but whose awaiter was dropped before its step still holds them), then its reference.
+ */
+export function joinDrop(j: usize): void {
+  const state = m.ld(j + al.J_STATE);
+  if (state === al.RUNNING) {
+    al.giveUpAll(j);
+  }
+  if (state === al.RUNNING || state === al.COMPLETE) {
+    dropHeld(j, state === al.COMPLETE);
+  }
+  m.st(j + al.J_STATE, al.DROPPED);
+  al.dropAwaiter(j, m.swap(j + al.J_WAKER, 0));
+  al.release(j);
+}
+
+/**
+ * The results join `j` holds in the caller's buffer, dropped: each finished child's; when it
+ * `complete`d with a rejection (no child is left marked finished then), the one in slot 0.
+ */
+function dropHeld(j: usize, complete: bool): void {
+  const rdrop = m.ld(j + al.J_RDROP);
+  if (rdrop === 0) {
+    return;
+  }
+  const size = m.ld(j + al.J_SIZE);
+  const results = m.ld(j + al.J_RESULTS);
+  const n = m.ld(j + al.J_N);
+  let any = false;
+  for (let k: usize = 0; k < n; k++) {
+    if (m.ld(al.kid(j, k) + al.C_DONE) !== 0) {
+      any = true;
+      // SAFETY: slot `k` holds child `k`'s result; the join was dropped before handing it on.
+      unsafe {
+        stateDrop(rdrop, results + k * size);
+      }
+    }
+  }
+  if (complete && !any && n !== 0 && m.ld(j + al.J_REJECT) !== 0) {
+    // SAFETY: a rejection moved to slot 0 (`rejectWith`), not handed on.
+    unsafe {
+      stateDrop(rdrop, results);
+    }
+  }
+}

@@ -45,6 +45,10 @@ pub(crate) struct Frame {
     /// is a promise callback): an end never reached and no `return` give `never`, as in
     /// TypeScript. Inferred for a type argument (`xs.map((x) => { throw e; })`) it stays `void`.
     pub never_end: bool,
+    /// An arrow without a written result type whose context expects a result that never
+    /// arrives (`never`, an `async` one's `Promise<never>`): its result is inferred from its
+    /// body instead, `never` (`Promise<never>`) only when its end is never reached (#4357).
+    pub never_ctx: bool,
     /// Body of an `async` function / arrow: `await` is allowed.
     pub is_async: bool,
     /// The program's top-level statements (the root file's generated `async main`): its
@@ -103,6 +107,19 @@ pub(crate) struct Frame {
     /// The span of `m as C`, a downcast of a `using` local `m` that initializes a `const`
     /// (`stmt.rs` `using_alias`): the `const` is another name for `m`, which stays its own.
     pub using_alias: Option<Span>,
+    /// The cleanup of a `using` local (`using.rs` `sync_using`): the span of the
+    /// `x[Symbol.dispose]()` call its desugaring writes, which calls the hook as a method (its
+    /// error goes to the enclosing code) and then drops `x` without it (`dispose_call.rs`).
+    pub using_disposes: Vec<(Span, LocalId)>,
+    /// The span of the `x[Symbol.dispose]()` call an `await using` cleanup of a class with both
+    /// hooks writes after the async one (`using.rs` `async_then_drop`): the drop of `x` without
+    /// its sync hook, which TS does not run (`dispose_call.rs`).
+    pub using_drops: Vec<(Span, LocalId)>,
+    /// The spans of the `try` statements of `using` desugarings: one whose body throws nothing
+    /// gets no handler (`errors.rs` `try_stmt`).
+    pub using_tries: Vec<Span>,
+    /// Checking the hook call of such a cleanup: `[Symbol.dispose]()` is called as a method.
+    pub using_hook: bool,
     /// Marks of locals: [`READONLY`] for one declared with a read-only array or collection type,
     /// which the body may not write to (`readonly_arrays.rs`), [`NUMBER_RECORD`] for one declared
     /// with a number-keyed record type (`expr::number_records`).
@@ -134,9 +151,19 @@ pub(crate) struct Frame {
     /// `const c = [2, "y"] as const` (literals of different types): its elements, which an
     /// array pattern taking `c` apart reads as the literal (`literal_patterns`).
     pub as_const_tuples: FxHashMap<LocalId, Vec<velt_syntax::ast::Expr>>,
+    /// `const it = m.keys()` (`values()`, `entries()`, a set's) on a map that cannot change:
+    /// what a loop over `it` walks directly (`for_map.rs`).
+    pub held_iters: FxHashMap<LocalId, super::for_map_held::HeldIter>,
+    /// The sources of loops that are the only readers of their held iterator
+    /// (`for_map_held::loop_only_source`).
+    pub loop_only_iters: rustc_hash::FxHashSet<velt_common::Span>,
     /// `const f = (…) => …`: the closure each such local holds, whose parameter defaults a
     /// call `f(…)` fills in.
     pub closure_consts: rustc_hash::FxHashMap<LocalId, DefId>,
+    /// The hidden local of a wrapper (`adapt_fn`, `callback::wrap`) holding a named function, with
+    /// its type arguments: a call through it throws what a call of that function does, not what
+    /// any function of its type may (`ThrowSrc::Indirect`, #3041).
+    pub fn_consts: rustc_hash::FxHashMap<LocalId, (DefId, Vec<crate::hir::TyId>)>,
     /// `const g: G = id`: the named generic function each such local holds, instantiated where
     /// the local is used as a function of fixed types (`expr::generic_conversions`).
     pub named_fns: rustc_hash::FxHashMap<LocalId, DefId>,
@@ -179,6 +206,12 @@ pub(crate) struct Frame {
     /// constructor: root-level ones, and those in `if` / `else` branches that each call it
     /// once (`ctor::super_sites`).
     pub super_sites: Vec<Span>,
+    /// A constructor's `this.f ??= v` / `||=` targets that run before anything may assign `f`,
+    /// checked as `this.f = v` (`ctor_first_write`), and all of them: target and field.
+    pub first_writes: Vec<Span>,
+    pub logical_targets: Vec<(Span, String, bool)>,
+    /// The target whose logical assignment `ctor_logical` checks as written (no slot test).
+    pub logical_plain: Option<Span>,
     /// `super(...);` statements in branches already reported as one error (`ctor`).
     pub super_silent: Vec<Span>,
     /// A derived class's constructor before its `super(...)` call: `this` and `super.x` are
@@ -280,6 +313,7 @@ impl Frame {
             discards_value: false,
             asserted_ret: false,
             never_end: false,
+            never_ctx: false,
             is_async: false,
             top_level: false,
             top_level_outer: vec![],
@@ -301,6 +335,10 @@ impl Frame {
             using_shares: vec![],
             await_using: Default::default(),
             using_alias: None,
+            using_disposes: vec![],
+            using_drops: vec![],
+            using_hook: false,
+            using_tries: vec![],
             local_marks: Default::default(),
             assign_hint: None,
             record_reads: Default::default(),
@@ -311,7 +349,10 @@ impl Frame {
             readonly_cast_recv: false,
             browser_locals: Default::default(),
             as_const_tuples: Default::default(),
+            held_iters: Default::default(),
+            loop_only_iters: Default::default(),
             closure_consts: Default::default(),
+            fn_consts: Default::default(),
             named_fns: Default::default(),
             callable_writes: None,
             assign_targets: vec![],
@@ -327,6 +368,9 @@ impl Frame {
             super_ok: false,
             super_called: false,
             super_sites: vec![],
+            first_writes: vec![],
+            logical_targets: vec![],
+            logical_plain: None,
             super_silent: vec![],
             before_super: false,
             stmt_depth: 0,

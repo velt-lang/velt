@@ -1,0 +1,84 @@
+// check: no leaks
+// A `using` declaration's `[Symbol.dispose]()` that throws throws to the enclosing code, as in
+// TS (#3902): at the end of the block, after the `using` values declared after it (reverse
+// order), and on `return`, `break` and `continue`. A function that declares no `throws` infers
+// the hook's error. When the block is left by an error and a hook throws too, the error leaving
+// is a `SuppressedError` (`error`: the hook's, `suppressed`: the block's), and the other values
+// are still disposed.
+class Res {
+  name: string;
+  fail: boolean;
+  constructor(name: string, fail: boolean) {
+    this.name = name;
+    this.fail = fail;
+  }
+  [Symbol.dispose]() {
+    console.log(`dispose ${this.name}`);
+    if (this.fail) {
+      throw new Error(`close ${this.name} failed`);
+    }
+  }
+}
+
+function work(): void {
+  using r = new Res("a", true);
+  console.log("in");
+}
+
+function two(): void {
+  using a = new Res("a", false);
+  using b = new Res("b", true);
+  using c = new Res("c", false);
+  console.log("body");
+}
+
+function bodyThrows(): void {
+  using a = new Res("a", true);
+  using b = new Res("b", false);
+  throw new Error("body failed");
+}
+
+function early(n: number): number {
+  using a = new Res("early", false);
+  if (n > 0) {
+    return n * 2;
+  }
+  return 0;
+}
+
+function loop(): void {
+  for (let i = 0; i < 3; i++) {
+    using r = new Res(`loop${i}`, false);
+    if (i == 0) {
+      continue;
+    }
+    if (i == 2) {
+      break;
+    }
+    console.log(`iteration ${i}`);
+  }
+}
+
+function main() {
+  try {
+    work();
+  } catch (e) {
+    console.log(`caught ${(e as Error).message}`);
+  }
+  try {
+    two();
+  } catch (e) {
+    console.log(`caught ${(e as Error).message}`);
+  }
+  try {
+    bodyThrows();
+  } catch (e) {
+    const s: any = e;
+    console.log(`caught ${s.name}: ${s.message}`);
+    console.log(`error ${(s.error as Error).message}`);
+    console.log(`suppressed ${(s.suppressed as Error).message}`);
+  }
+  console.log(early(4));
+  loop();
+  console.log("after");
+}

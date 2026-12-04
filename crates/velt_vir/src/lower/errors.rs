@@ -77,6 +77,14 @@ impl FnLower<'_, '_> {
             Ty::Unit => Place::local(self.temp(Ty::U8)),
             _ => Place::local(self.copy_to_temp(err, vt)),
         };
+        // A frozen write's error: the report is out of line (frozen_mark.rs `frozen_fault`).
+        if self.uncaught_glue {
+            let at = self.addr(p);
+            let f = self
+                .cx
+                .func(super::Work::Glue(super::glue::Glue::Uncaught, from));
+            return self.call(vir::Callee::Func(f), vec![at], None, true);
+        }
         self.report_uncaught(&p, from);
         if vt != Ty::Unit {
             self.drop_glue(p, from);
@@ -115,9 +123,34 @@ impl FnLower<'_, '_> {
             }
             return unit();
         }
-        self.record_throw_loc();
+        if !self.hands_on_error(inner) {
+            self.record_throw_loc();
+        }
         self.route_error(v, from);
         unit()
+    }
+
+    /// Is `inner` (a `throw`'s operand) the error a call's guard caught from a default of an
+    /// async function (velt_sema `async_defaults.rs`, the local `<default error>`)? Its `throw`
+    /// hands that error on to the call's promise: the location the default's own throw recorded
+    /// stays, so an uncaught report names it, as it names a body's throw.
+    fn hands_on_error(&self, inner: &hir::Expr) -> bool {
+        // The value thrown, or a share of it (a capture the closure only reads).
+        let inner = match &inner.kind {
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
+                args,
+            } if args.len() == 1 => &args[0],
+            _ => inner,
+        };
+        let hir::ExprKind::Local(l, _) = inner.kind else {
+            return false;
+        };
+        let name = (self.info.get(l.0 as usize))
+            .and_then(|i| i.vir)
+            .and_then(|v| self.locals.get(v.0 as usize))
+            .and_then(|d| d.name.as_deref());
+        name == Some("<default error>")
     }
 
     /// Remember where the error being thrown now came from, for an `Uncaught …` report
@@ -163,6 +196,47 @@ impl FnLower<'_, '_> {
                 self.call_rt(Rt::SetThrowLoc, vec![Operand::Copy(Place::local(p))], None);
             }
         }
+    }
+
+    /// Where the error just claimed from a promise was thrown (its claim made it this thread's
+    /// location), held in a local for [`FnLower::raise_held_loc`] while the error waits to be
+    /// raised: other code may throw on this thread meanwhile, or the task go on on another one.
+    /// `None` without source locations.
+    pub(super) fn hold_throw_loc(&mut self) -> Option<vir::Local> {
+        if self.cx.locs.is_none() || self.dead() {
+            return None;
+        }
+        let p = self.temp(Ty::Ptr);
+        self.call_rt(Rt::ThrowLoc, vec![], Some(Place::local(p)));
+        Some(p)
+    }
+
+    /// Before raising the error whose location [`FnLower::hold_throw_loc`] held: that location
+    /// again, or this site's when it held none (as [`FnLower::record_throw_loc`]).
+    pub(super) fn raise_held_loc(&mut self, held: Option<vir::Local>) {
+        let Some(p) = held else {
+            return self.record_throw_loc();
+        };
+        if self.dead() {
+            return;
+        }
+        let none = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(
+                vir::BinOp::Eq,
+                Operand::Copy(Place::local(p)),
+                cint(0, Ty::Ptr),
+            ),
+        );
+        let (site, kept, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(none, site, kept);
+        self.switch_to(site);
+        self.record_throw_loc();
+        self.goto(done);
+        self.switch_to(kept);
+        self.call_rt(Rt::SetThrowLoc, vec![Operand::Copy(Place::local(p))], None);
+        self.goto(done);
+        self.switch_to(done);
     }
 
     /// On the error path of a call in user code: if the error came out of the standard library

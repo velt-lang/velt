@@ -70,6 +70,10 @@ mod decorator_hooks;
 #[macro_use]
 mod drop_hooks;
 #[macro_use]
+mod prelude_hooks;
+#[macro_use]
+pub mod iter_hooks;
+#[macro_use]
 mod promise_hooks;
 #[macro_use]
 mod tls_hooks;
@@ -78,6 +82,10 @@ mod any_hooks;
 #[macro_use]
 mod stdout_hooks;
 pub use module_hooks::BLOCKS_MODULE_ENTRY;
+
+/// The off-task hub's module (std/lang/hooks/share_off.velt): its hooks are live only once the
+/// program holds a promise (velt_sema `lazy_std` `share_off_hooks`), wherever std is loaded.
+pub const SHARE_OFF_MODULE_ENTRY: &str = "lang_hooks_share_off";
 
 // The table: these rows, then each `*_hooks.rs` file's (the `with_*_hooks!` chain), to `hooks!`.
 with_stdout_hooks! {
@@ -234,6 +242,9 @@ with_stdout_hooks! {
     /// `str/recent.rs`): bumped by the runtime when a string buffer it may have remembered is
     /// freed or moved.
     str_epoch => lang_hooks_process_statics, "STR_EPOCH", process_static, lowered;
+    /// The performance counter's frequency on Windows (clock_win32.velt), which the Mutex hooks'
+    /// object reads with the program: not in the runtime's table.
+    clock_frequency => lang_hooks_process_statics, "CLOCK_FREQUENCY", process_static, lowered;
 
     // inspect_cycles.velt: `<ref *1>` and `[Circular *1]`, checked only where a live type can hold
     // itself (velt_sema `live_constructs.rs`); lowering tracks no cycle where they are unchecked.
@@ -278,6 +289,9 @@ with_stdout_hooks! {
     process_write => lang_hooks_process, "processWrite", sig((u32, &string) -> bool);
     /// `process.env.NAME` / `process.env[name]`.
     process_env => lang_hooks_process, "processEnv", sig((&string) -> or_undefined(string));
+    /// The variable `name` as the OS's environment module gives it (`#env-sys`), by role from
+    /// `processEnv`, so that the module loads only where live code reads a variable.
+    process_env_read => lang_hooks_process_env, "envRead", sig((&string) -> or_undefined(string));
     /// `process.argv`.
     process_argv => lang_hooks_process, "processArgv", sig(() -> [string]);
     /// `process.pid`.
@@ -302,8 +316,8 @@ with_stdout_hooks! {
     clock_start => lang_hooks_clock, "clockStart", sig(() -> void), lowered, constructs(Clock);
 
     // mutex.velt: a `Mutex`'s lock (#2196), inline on a native target: a compare-and-swap of its
-    // lock word, the runtime's parking only when the lock is taken or a thread waits. Not a
-    // `replaces`: a wasm build keeps velt_rt_wasm's `velt_rt_mutex_lock` and executor.
+    // lock word, the waiting (`mutex_lock_slow`) only when the lock is taken or a thread waits. Not
+    // a `replaces`: a wasm build keeps velt_rt_wasm's `velt_rt_mutex_lock` and executor.
     /// `m.with(f)`'s lock of the word at the address.
     mutex_lock => lang_hooks_mutex, "mutexLock", sig((usize) -> void), lowered,
         bench("mutex_with"), constructs(Mutex);
@@ -334,6 +348,9 @@ with_stdout_hooks! {
     heap_realloc => lang_hooks_heap, "heapRealloc", sig((u64, u64, u64, u64) -> u64), lowered;
     /// `velt_rt_free`'s: `(p, size, align)`.
     heap_free => lang_hooks_heap, "heapFree", sig((u64, u64, u64) -> void), lowered;
+    /// The buffer of `arrayZeroed` (`Buffer.alloc`, typed arrays): `(size, align)`, the address of
+    /// `size` zero bytes from mimalloc's zeroed allocation. Lowering calls it itself.
+    heap_alloc_zeroed => lang_hooks_heap, "heapAllocZeroed", sig((u64, u64) -> u64), lowered;
     /// cpu.velt, after the statics (`entry.rs`, #3222): the CPU word, the `--cpu` check.
     cpu_start => lang_hooks_cpu, "cpuStart", sig(() -> void), lowered, replaces("velt_rt_check_cpu");
     // sched.velt: the executor in Velt (#2649), with `VELT_SCHEDULER=std` ([`std_scheduler`]).
@@ -347,8 +364,9 @@ with_stdout_hooks! {
     sched_export_exit => lang_hooks_sched, "schedExportExit", sig(() -> void), lowered;
     /// `velt_rt_block_on`'s job: `(poll, state)`.
     sched_block_on => lang_hooks_sched, "schedBlockOn", sig((usize, usize, u64) -> void), lowered;
-    /// `velt_rt_spawn`'s: `(poll, drop, state, size, align, result_size, result_drop)`, the handle.
-    sched_spawn => lang_hooks_sched_spawn, "schedSpawn", sig((usize, usize, usize, u64, u64, u64, usize, usize) -> usize), lowered;
+    /// `velt_rt_spawn`'s: `(poll, drop, state, size, align, result_size, result_drop, transfer)`,
+    /// then whether the result is a `Result` (the root can reject); the handle.
+    sched_spawn => lang_hooks_sched_spawn, "schedSpawn", sig((usize, usize, usize, u64, u64, u64, usize, usize, bool) -> usize), lowered;
     // The yields' rows: yield_hooks.rs.
     /// The end of `velt_main` with its exit code (0: the tasks left run).
     sched_finish => lang_hooks_sched, "schedFinish", sig((i32) -> void), lowered;
@@ -366,6 +384,20 @@ with_stdout_hooks! {
     /// `velt_rt_fut_alias`'s: `(w, inner, quiet)`; `velt_rt_fut_views`' `(on)` (#2854).
     sched_fut_alias => lang_hooks_sched_share_alias, "schedFutAlias", sig((usize, usize, usize) -> void), lowered;
     sched_fut_views => lang_hooks_sched_share_alias, "schedFutViews", sig((u8) -> void), lowered;
+    /// `velt_rt_fut_share`'s in a program that runs nothing on the executor: `(f, result_size,
+    /// share_poll, result_drop)`, another holder in the off-task hub (#2196 J).
+    share_off => lang_hooks_share_off, "shareOff", sig((usize, u64, usize, usize) -> usize), lowered;
+    /// `velt_rt_fut_id`'s there: `(f)`, the promise's identity (#2196 J).
+    share_off_id => lang_hooks_share_off, "shareOffId", sig((usize) -> u64), lowered;
+    /// `velt_main`'s, in a program with a function C calls: the executor's link to the off-task
+    /// hub, for a share on a C library's own thread (#2196 J).
+    share_off_arm => lang_hooks_share_off, "shareOffArm", sig(() -> void), lowered;
+    /// The wrapper of a converted promise takes the promise it wraps, `(fut, quiet_drop)`, and
+    /// gives it back unpolled, `(fut, report_drop)`; whether a combinator handled the boxed promise
+    /// whose state is at `(state)` (velt_vir `async_fn/widen.rs`, #4158).
+    sched_wrapped => lang_hooks_sched_share_alias, "schedWrapped", sig((usize, usize) -> void), lowered;
+    sched_given_back => lang_hooks_sched_share_alias, "schedGivenBack", sig((usize, usize) -> void), lowered;
+    sched_box_handled => lang_hooks_sched_share_alias, "schedBoxHandled", sig((usize) -> bool), lowered;
     /// `velt_rt_futs_handled`'s: `(futs, n, quiet_drop)`.
     sched_handled => lang_hooks_sched, "schedHandled", sig((usize, u64, usize) -> void), lowered;
     /// `velt_rt_all`'s, `_with_drop`'s and `_or_reject`'s: `(futs, n, result_size, results,
@@ -394,9 +426,10 @@ with_stdout_hooks! {
     sched_keep_alive_release => lang_hooks_sched, "schedKeepAliveRelease", sig(() -> void), lowered;
     sched_unref_due => lang_hooks_sched, "schedUnrefDue", sig(() -> usize), lowered;
     sched_tla_at => lang_hooks_sched, "schedTlaAt", sig((&string) -> void), lowered;
-    /// `velt_rt_spawn_fut`'s: `(f, result_size, result_drop)`, the handle; then
+    /// `velt_rt_spawn_fut`'s: `(f, result_size, result_drop)`, then whether the result is a
+    /// `Result` (the root can reject), the handle; then
     /// `velt_rt_spawn_target`'s (`(worker)`: the next spawn is pinned to that worker).
-    sched_spawn_fut => lang_hooks_sched_spawn, "schedSpawnFut", sig((usize, u64, usize) -> usize), lowered;
+    sched_spawn_fut => lang_hooks_sched_spawn, "schedSpawnFut", sig((usize, u64, usize, bool) -> usize), lowered;
     sched_pinned => lang_hooks_sched, "schedPinned", sig((i64) -> void), lowered;
     /// `velt_rt_sleep`'s: `(ms)`, a heap future; then the Node timer order's `velt_rt_timer_new`,
     /// `_turn`, `_again`, `_clear`, `_free`, then `velt_rt_uncaught_now`.
@@ -447,6 +480,9 @@ with_stdout_hooks! {
     sched_child_output => process_child_reactor, "velt_rt_child_output", sig(async (move CommandSpec, move string) -> IoResult(RawOutput));
     /// The exit after an uncaught error's report (`velt_rt_exit(code)` there): `(code)`.
     sched_exit => lang_hooks_sched, "schedExit", sig((i32) -> never), lowered;
+    /// Whether an unclaimed rejection being dropped now goes quietly (`_Gunclaimed_` asks before
+    /// it reports): its promise was handled, as by an awaiter dropped while it waited (#4247).
+    sched_quiet => lang_hooks_sched_node_report, "schedQuiet", sig(() -> bool), lowered;
     /// Module state's `velt_rt_module_state` (`(desc, slot)`), `_block` and `_ready` (workers).
     sched_module_state => lang_hooks_sched, "schedModuleState", sig((usize, u64) -> usize), lowered;
     sched_module_block => lang_hooks_sched, "schedModuleBlock", sig((usize) -> usize), lowered;
@@ -542,6 +578,9 @@ with_stdout_hooks! {
 
     // proxy.velt: the operations on `any` that ask a proxy, used once a program has loaded `Proxy`
     // (std/prelude/global/proxy.velt).
+    /// `deepEqual` / `toEqual` of a pair where one side is a proxy, through its traps (#4274;
+    /// std/lang/hooks/proxy_equal.velt), from std/lang/equal/generated.velt's `equalDynamic`.
+    deep_eq_proxy => lang_hooks_proxy_equal, "deepEqProxy", sig((&any, &any, bool) -> bool);
     /// `delete o.k` / `delete o[k]` of an `any`: a proxy's `deleteProperty` trap (`proxy.rs`).
     any_delete_proxy => lang_hooks_proxy, "anyDeleteProxy", sig((&any, move any) -> bool);
     /// `delete o[KEY]` of an `any` with a symbol constant `KEY` (`velt_sema` `proxy.rs`).

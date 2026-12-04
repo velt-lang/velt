@@ -31,7 +31,14 @@
 //! as before, and buffers of [`SLICE_MAX_CAP`] or more are never sliced (the offset and capacity
 //! have 30 bits each).
 
-use super::{fits_inline, heap, invariants, pack, wtf8, Summary, VeltStr};
+//!
+//! The layout is docs/internals/contracts/rt_abi.md "Strings". std makes slices
+//! (std/lang/string/byte_slice.velt, with its copy of these bits in value_bits.velt); the runtime
+//! reads them here to release a slice's buffer until the buffer code moves into std (#2196 S4).
+
+#[cfg(test)]
+use super::{fits_inline, invariants, pack, Summary};
+use super::{heap, wtf8, VeltStr};
 
 /// Bit 62 of `w2`: a slice (bit 63 clear: not inline).
 pub(super) const SLICE: u64 = 1 << 62;
@@ -45,8 +52,10 @@ const OFFSET_SHIFT: u32 = 31;
 /// Width of the offset and capacity fields.
 const FIELD: u64 = (1 << 30) - 1;
 /// Buffers this large or larger are not sliced.
+#[cfg(test)]
 pub(super) const SLICE_MAX_CAP: usize = 1 << 30;
 /// A piece is shared when it is at least 1/`SHARE_DIVISOR` of its buffer's capacity.
+#[cfg(test)]
 pub(super) const SHARE_DIVISOR: usize = 4;
 
 impl VeltStr {
@@ -116,13 +125,14 @@ impl VeltStr {
         }
     }
 
-    /// Before a slice's position is first remembered (`recent.rs`): mark its buffer, so freeing
-    /// it bumps the epoch that expires the entry. Nothing for other strings.
+    /// Mark the buffer of a slice as std does before it first remembers a position in it, so
+    /// freeing it bumps the epoch that expires the entry; for the runtime's tests. Nothing for
+    /// other strings.
     ///
     /// # Safety
     /// `self` must be valid and not ASCII (a non-ASCII slice's buffer has a header).
-    #[inline]
-    pub(super) unsafe fn mark_remembered(&self) {
+    #[cfg(test)]
+    pub(crate) unsafe fn mark_remembered(&self) {
         if self.is_slice() {
             heap::mark_remembered(self.buffer());
         }
@@ -137,7 +147,12 @@ impl VeltStr {
         let (cap, header) = self.buffer_kind();
         heap::release(self.buffer(), cap, header);
     }
+}
 
+/// The runtime's own cut of a byte range, for its tests: std's `byteSlice`
+/// (std/lang/string/byte_slice.velt) makes these forms in programs.
+#[cfg(test)]
+impl VeltStr {
     /// Bytes `start..end` as a string: a borrowed sub-range of a static string, the whole string
     /// shared (count +1), a slice sharing a heap buffer when the piece is a large enough part of
     /// it (module docs), else a copy (inline when short). A piece of an ASCII string is ASCII, so

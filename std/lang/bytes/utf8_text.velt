@@ -1,0 +1,90 @@
+// velt/lang/bytes (internal): UTF-8 bytes as a string, strictly, and the bytes a string keeps
+// (#2196), for velt/encoding (a strict `TextDecoder`, `utf8Decode`, binary strings), the URL code
+// and UUIDs. A file of its own, so that those programs compile neither the other text encodings
+// (encodings.velt, whose `utf8Bytes` is Node's `Buffer.from(s)`) nor the replacing decoder
+// (range_text.velt).
+
+import { scanValid, validRun } from "velt/encoding/utf8_run";
+import { arraySetLen, arrayWithCapacity, noInline, strByteLen } from "velt/lang/intrinsics";
+import { copyText } from "velt/lang/bytes/text";
+
+declare function velt_rt_strbuf_new(cap: u64, out: string);
+declare function velt_rt_strbuf_push_u8s(buf: string, bytes: u8[], len: u64, units: u64);
+
+/**
+ * The bytes `s` keeps: `utf8Bytes` with a lone surrogate as its three WTF-8 bytes, for decoders
+ * that refuse every byte that is not ASCII. Out of line: their loops over the bytes keep their
+ * registers.
+ */
+@noInline
+export function storedBytes(s: string): u8[] {
+  const n = strByteLen(s);
+  const out: u8[] = arrayWithCapacity(n);
+  arraySetLen(out, n);
+  if (n > 0) {
+    copyText(out, s, 0, n);
+  }
+  return out;
+}
+
+/** The bytes `b`, ASCII (an encoder's output), as a string. */
+@noInline
+export function asciiText(b: u8[]): string {
+  return countedText(b, b.length as u64);
+}
+
+/**
+ * The bytes `b` as a string, or null when they are not valid UTF-8 (the encoding of a surrogate,
+ * `ED A0..BF xx`, is not): one pass that checks them and counts their UTF-16 units, then one copy
+ * of them all. Out of line: the callers are small decoders, inlined where they are called.
+ */
+@noInline
+export function strictText(b: u8[]): string | null {
+  const n = b.length;
+  if (n == 0) {
+    return "";
+  }
+  let units: usize = 0;
+  let i: usize = 0;
+  // Sixteen bytes at a time from three bytes in (`validRun` reads the three before a block), and
+  // a character at a time around the blocks.
+  while (i < n) {
+    if (i >= 3 && i + 16 < n) {
+      const r = validRun(b, i, n);
+      if (r.end > i) {
+        units += r.units;
+        i = r.end;
+        continue;
+      }
+      // An invalid sequence is in this block: `scanValid` stops at it.
+    }
+    const limit = i < 3 && n > 19 ? 3 : n;
+    const s = scanValid(b, i, limit, n);
+    if (s.end < limit) {
+      return null;
+    }
+    units += s.units;
+    i = s.end;
+  }
+  return countedText(b, units as u64);
+}
+
+/**
+ * `strictText` of short text, read a character at a time: for the URL code, which doesn't compile
+ * the blocks for it.
+ */
+@noInline
+export function strictShortText(b: u8[]): string | null {
+  const n = b.length;
+  const s = scanValid(b, 0, n, n);
+  return s.end < n ? null : countedText(b, s.units as u64);
+}
+
+/** The bytes `b`, valid UTF-8 of `units` UTF-16 units, as a string. */
+function countedText(b: u8[], units: u64): string {
+  const n = b.length as u64;
+  let out = "";
+  velt_rt_strbuf_new(0, out);
+  velt_rt_strbuf_push_u8s(out, b, n, units);
+  return out;
+}

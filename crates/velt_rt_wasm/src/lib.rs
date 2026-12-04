@@ -15,7 +15,7 @@
 //! - **own**: `platform` (host services per target), `host` (what host functions and `HostRef`
 //!   need of the JS glue), `host_promise` and `host_turn` (async host functions, and the turns a
 //!   JS host drives), `entry`, `io`,
-//!   `memory_usage`, `panic`, `process`, `shared`, `net` and the current-thread executor in
+//!   `panic`, `shared`, `net` and the current-thread executor in
 //!   `task` (no tokio, no threads). Every
 //!   function has exactly the signature `std/*.velt` declares (WebAssembly links only exact
 //!   matches; crates/velt_rt/tests/std_externs.rs checks both runtimes).
@@ -32,7 +32,6 @@ pub mod entry;
 #[path = "../../velt_rt/src/freed.rs"]
 pub mod freed;
 pub mod fs;
-#[path = "../../velt_rt/src/handle.rs"]
 pub mod handle;
 pub mod host;
 #[cfg(any(test, all(target_family = "wasm", target_os = "unknown")))]
@@ -44,11 +43,9 @@ pub mod inspect;
 pub mod io;
 #[path = "../../velt_rt/src/mem.rs"]
 pub mod mem;
-pub mod memory_usage;
 pub mod net;
 pub mod panic;
 pub mod platform;
-pub mod process;
 #[path = "../../velt_rt/src/result.rs"]
 pub mod result;
 pub mod shared;

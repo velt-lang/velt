@@ -48,6 +48,7 @@ import * as dbg from "./sched_debug";
 import * as fr from "./sched_fut_root";
 import * as lk from "./sched_lock";
 import * as mk from "./sched_make";
+import * as jd from "./sched_join_dead";
 import * as m from "./sched_mem";
 import * as mod from "./sched_module";
 import * as nd from "./sched_node";
@@ -186,7 +187,7 @@ function parksHeld(k: usize): bool {
 @inline("always")
 function counts(k: usize): bool {
   const l = m.ld(k + t.T_LISTED);
-  if (l === 0 || l !== m.ld(k + t.T_LOCALS)) {
+  if (l !== m.ld(k + t.T_LOCALS) || (l === 0 && !t.has(k, t.AWAITS_AWAY))) {
     return false;
   }
   // The slot's word before the count: the handle's drop gives its reference back before it
@@ -261,8 +262,9 @@ function checkListDead(k: usize, l: usize): void {
   let seen: usize = 0;
   let n = m.ld(k + t.T_LOST);
   while (n !== 0) {
-    const refs = m.load(n + nd.N_REFS);
     const fl = m.load32(n + nd.N_FLAGS);
+    // A join's record may hold one more (sched_join_dead.velt `hide`).
+    const refs = m.load(n + nd.N_REFS) - jd.held(fl);
     checkListed(k, n, refs, fl);
     ls.checkHub(k, n, fl);
     const state = fl & (quiet | busy | nd.DETACHED);
@@ -362,7 +364,7 @@ function checkLink(task: usize, n: usize): void {
   const fl = m.load32(n + nd.N_FLAGS);
   const not = nd.FINISHED | nd.RUNNING | nd.QUEUED;
   const is = nd.STARTED | LISTED;
-  if ((fl & (is | not)) !== is || m.load(n + nd.N_REFS) !== 2) {
+  if ((fl & (is | not)) !== is || m.load(n + nd.N_REFS) - jd.held(fl) !== 2) {
     panic("ICE: a promise listed as owner-only is not suspended with two references");
   }
 }

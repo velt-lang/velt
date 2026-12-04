@@ -1,0 +1,24 @@
+once arr ok 1 | rej a1
+once tup ok 1 | rej t1
+once inner ok 1 | ok s | rej i2
+once col1 ok 1 | ok 2 / ok 3 | rej c3
+once cols ok 1 / ok 2 | rej s1
+once boxes ok 1 | rej b1
+once grid ok 1 / rej g1
+arr 0 rej a0 | ok 2
+arr 1 ok 1 | rej a1
+grid 0 rej g0 | ok 2 / ok 3
+grid 1 ok 1 / ok 2 | rej g1
+tup 0 rej t0 | ok s
+tup 1 ok s | rej t1
+tup both rej x | rej y
+inner 0 rej i0 | ok 2 | ok c
+inner 1 ok 1 | rej i1 | ok c
+inner 2 ok 1 | ok 2 | rej i2
+col1 row 0 rej r0 | ok 2 / ok 3 | ok 4
+col1 row 1 ok 1 | ok 2 / ok 3 | rej r1
+col1 both ok 1 | rej r2 / rej r3 | ok 4
+cols 0 rej s0 / ok b
+cols 1 ok 1 | ok 2 / rej s1
+boxes 0 rej b0 | ok 2
+boxes 1 ok 1 | rej b1

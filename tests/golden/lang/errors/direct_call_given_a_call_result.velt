@@ -1,0 +1,48 @@
+// A named function changing what it is given, given a call's result (`s.m.get(k)!`, a method's
+// result): the change is one to `s` (#4177). A `with` callback cannot give the locked value to an
+// async function making such a call, and a value read out of a `shared` cannot be given to a
+// function making one (std/shared_reads_direct_call_result.velt: reading through them is allowed).
+class Item {
+  nums: number[] = [];
+}
+
+class St {
+  m: Map<string, Item> = new Map<string, Item>();
+  constructor() {
+    this.m.set("a", new Item());
+  }
+  first(): Item {
+    return this.m.get("a")!;
+  }
+}
+
+function bump(i: Item): void {
+  i.nums.push(1);
+}
+
+async function add(s: St): Promise<void> {
+  bump(s.m.get("a")!);
+}
+
+async function addFirst(s: St): Promise<void> {
+  bump(s.first());
+}
+
+function addSync(s: St): void {
+  bump(s.m.get("a")!);
+}
+
+function addSyncFirst(s: St): void {
+  bump(s.first());
+}
+
+async function main() {
+  const mx = shared(new Mutex<St>(new St()));
+  await mx.with((s) => add(s));
+  await mx.with((s) => addFirst(s));
+  console.log(mx.with((s) => s.m.get("a")!.nums.length));
+  const st = shared(new St());
+  addSync(st);
+  addSyncFirst(st);
+  console.log(st.m.get("a")!.nums.length);
+}

@@ -55,12 +55,12 @@ macro_rules! with_string_hooks {
             string_replace_all => lang_string_replace, "replaceAll",
                 sig((&string, &string, &string) -> string),
                 replaces("velt_rt_str_replace_all"), bench("string_methods"), prebuilt;
-            /// `s.toUpperCase()`: ASCII text in Velt, other text through the runtime's Unicode mapping.
+            /// `s.toUpperCase()`: full Unicode default case mapping.
             string_to_upper => lang_string_case, "toUpperCase", sig((&string) -> string),
-                bench("string_methods"), prebuilt;
+                replaces("velt_rt_str_to_upper"), bench("string_methods"), prebuilt;
             /// `s.toLowerCase()`, as `string_to_upper`.
             string_to_lower => lang_string_case, "toLowerCase", sig((&string) -> string),
-                bench("string_methods"), prebuilt;
+                replaces("velt_rt_str_to_lower"), bench("string_methods"), prebuilt;
 
             // velt/lang/string/positions: a code unit of a string that is not ASCII, which lowering
             // calls past `strCharCodeAt`'s inline ASCII read (#2816). Prebuilt: the translation's
@@ -69,6 +69,12 @@ macro_rules! with_string_hooks {
             /// `s.charCodeAt(i)` of a string that is not ASCII: the code unit, or -1 out of range.
             string_char_code_at => lang_string_positions, "charCodeAtWide", sig((&string, i64) -> i64),
                 lowered, constructs(CharCode), replaces("velt_rt_str_char_code_at"),
+                bench("string_methods"), prebuilt;
+            /// `s.charCodeAt(i)` stepping from the unit `at` read at position `p` before:
+            /// `unit << 32 | position`, or all ones out of range. velt_opt's `char_cursor` calls it
+            /// in place of `string_char_code_at` in a loop, which keeps `at` and `p` (#4099).
+            string_char_code_at_from => lang_string_positions, "charCodeAtFrom",
+                sig((&string, i64, i64, u64) -> u64), lowered, constructs(CharCode),
                 bench("string_methods"), prebuilt;
             /// `s.slice(start, end)` of a string that is not ASCII (the prelude's `sliceOf` and
             /// `charAt` past their inline ASCII paths; `substring` and `at` through them).
@@ -101,10 +107,7 @@ macro_rules! with_string_hooks {
             process_arg_count => lang_hooks_process_argv, "argCount", sig((u32) -> u64), prebuilt;
             /// Argument `i` of the list `process_arg_count` counts; "" past the last.
             process_arg_at => lang_hooks_process_argv, "argAt", sig((u32, u64) -> string), prebuilt;
-            /// Before std changes one of velt's two variables on WebAssembly: the first read of the
-            /// arguments, which takes them from the environment without its lock, done.
-            process_args_ready => lang_hooks_process_argv, "argsReady", sig(() -> void), prebuilt;
-            /// Around a change of the environment by std on a native target (`step`): before a
+            /// Around a change of the environment by std (`step`; not under a JS host): before a
             /// change of any other variable no first read of the arguments runs (0) until after
             /// it (1); before a change of one of velt's two variables (4, with bit 1 for
             /// `VELT_ARGV` set, 2 for `VELT_SCRIPT`) their values, the strings, kept for the

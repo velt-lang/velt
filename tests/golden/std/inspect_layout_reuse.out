@@ -1,0 +1,196 @@
+{
+  name: '日本語のテキストとても長い名前です',
+  emoji: '😀😀😀😀😀😀😀😀',
+  more: 'éééééééééééééé'
+}
+Point {
+  x: 1,
+  y: 2,
+  label: 'a label that is fairly long, and then some more text'
+}
+{
+  text: 'a line of the text\n' +
+    'a line of the text\n' +
+    'a line of the text\n' +
+    'a line of the text\n' +
+    'a line of the text\n',
+  after: 'y'
+}
+{
+  short: [ 1, 2, 3 ],
+  text: 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy'
+}
+[
+    0,   7,  14,  21,  28,  35,  42,  49,  56,
+   63,  70,  77,  84,  91,  98, 105, 112, 119,
+  126, 133, 140, 147, 154, 161, 168, 175, 182,
+  189, 196, 203, 210, 217, 224, 231, 238, 245,
+  252, 259, 266, 273
+]
+{
+  a: {
+    b: { c: [Array], d: 'dddddddddddddddddddddddddddddd' },
+    e: 'eeeeeeeeeeeeeeeeeeee'
+  }
+}
+3000 [
+   0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11,
+  12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+  24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
+  36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47,
+  48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59,
+  60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71,
+  72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83,
+  84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95,
+  96, 97, 98, 99,
+  ... 2900 more items
+]
+{ a: 1 } [
+  1, 2, 3, 4,
+  5, 6, 7, 8
+]
+[
+  'w0',  'w1',  'w2',  'w3',  'w4',
+  'w5',  'w6',  'w7',  'w8',  'w9',
+  'w10', 'w11', 'w12', 'w13', 'w14',
+  'w15', 'w16', 'w17', 'w18', 'w19',
+  'w20', 'w21', 'w22', 'w23', 'w24',
+  'w25', 'w26', 'w27', 'w28', 'w29'
+]
+Map(8) {
+  'key0' => 0,
+  'key1' => 1,
+  'key2' => 2,
+  'key3' => 3,
+  'key4' => 4,
+  'key5' => 5,
+  'key6' => 6,
+  'key7' => 7
+}
+Set(7) { 'alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta' }
+<ref *1> Ring { name: 'a', next: [Circular *1] }
+Point {
+  x: 1,
+  y: 2,
+  label: 'a label that is fairly long, and then some more text'
+} and {
+  alpha: 'aaaaaaaaaaaaaaaaaaaa',
+  beta: 'bbbbbbbbbbbbbbbbbbbb',
+  n: [Array]
+}
+{
+  name: '日本語のテキストとても長い名前です',
+  emoji: '😀😀😀😀😀😀😀😀',
+  more: 'éééééééééééééé'
+}
+Point {
+  x: 1,
+  y: 2,
+  label: 'a label that is fairly long, and then some more text'
+}
+{
+  text: 'a line of the text\n' +
+    'a line of the text\n' +
+    'a line of the text\n' +
+    'a line of the text\n' +
+    'a line of the text\n',
+  after: 'y'
+}
+{
+  short: [ 1, 2, 3 ],
+  text: 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy'
+}
+[
+    0,   7,  14,  21,  28,  35,  42,  49,  56,
+   63,  70,  77,  84,  91,  98, 105, 112, 119,
+  126, 133, 140, 147, 154, 161, 168, 175, 182,
+  189, 196, 203, 210, 217, 224, 231, 238, 245,
+  252, 259, 266, 273
+]
+{
+  a: {
+    b: { c: [Array], d: 'dddddddddddddddddddddddddddddd' },
+    e: 'eeeeeeeeeeeeeeeeeeee'
+  }
+}
+3000 [
+   0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11,
+  12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+  24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
+  36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47,
+  48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59,
+  60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71,
+  72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83,
+  84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95,
+  96, 97, 98, 99,
+  ... 2900 more items
+]
+{ a: 1 } [
+  1, 2, 3, 4,
+  5, 6, 7, 8
+]
+[
+  'w0',  'w1',  'w2',  'w3',  'w4',
+  'w5',  'w6',  'w7',  'w8',  'w9',
+  'w10', 'w11', 'w12', 'w13', 'w14',
+  'w15', 'w16', 'w17', 'w18', 'w19',
+  'w20', 'w21', 'w22', 'w23', 'w24',
+  'w25', 'w26', 'w27', 'w28', 'w29'
+]
+Map(8) {
+  'key0' => 0,
+  'key1' => 1,
+  'key2' => 2,
+  'key3' => 3,
+  'key4' => 4,
+  'key5' => 5,
+  'key6' => 6,
+  'key7' => 7
+}
+Set(7) { 'alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta' }
+<ref *1> Ring { name: 'a', next: [Circular *1] }
+Point {
+  x: 1,
+  y: 2,
+  label: 'a label that is fairly long, and then some more text'
+} and {
+  alpha: 'aaaaaaaaaaaaaaaaaaaa',
+  beta: 'bbbbbbbbbbbbbbbbbbbb',
+  n: [Array]
+}
+1 {
+  id: 1,
+  label: 'task 1 step 0 with a long enough label',
+  v: [
+    0, 1, 2, 3,
+    4, 5, 6, 7
+  ]
+}
+1 {
+  id: 1,
+  label: 'task 1 step 1 with a long enough label',
+  v: [
+    0, 1, 2, 3,
+    4, 5, 6, 7
+  ]
+}
+2 {
+  id: 2,
+  label: 'task 2 step 0 with a long enough label',
+  v: [
+     0,  2,  4,  6, 8,
+    10, 12, 14, 16
+  ]
+}
+2 {
+  id: 2,
+  label: 'task 2 step 1 with a long enough label',
+  v: [
+     0,  2,  4,  6, 8,
+    10, 12, 14, 16
+  ]
+}
+{
+  last: 'after the tasks',
+  wide: 'üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü'
+}

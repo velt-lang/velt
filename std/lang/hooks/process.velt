@@ -15,7 +15,6 @@ import {
   inline,
   noInline,
 } from "velt/lang/intrinsics";
-import { getEnv } from "#env-sys";
 import { writeStr } from "./stdout";
 // The end of a panic (`panicExit`), which every program may reach: loaded with this module.
 import "./panic";
@@ -106,9 +105,13 @@ export function processWrite(stream: u32, s: string): bool {
   return true;
 }
 
-/** The value of environment variable `name`, or `undefined` if it is unset. */
+/**
+ * The value of environment variable `name`, or `undefined` if it is unset. By role
+ * (std/lang/hooks/process_env.velt): the environment's module loads only where live code reads a
+ * variable.
+ */
 export function processEnv(name: string): string | undefined {
-  return getEnv(name);
+  return hookCall("process_env_read", name);
 }
 
 /**

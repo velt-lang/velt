@@ -18,8 +18,10 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         union_shapes,           // "type tables"
         counted_objects,        // "counted types"
         assigned_objects,       // "declarations" (a flag sema infers from every body)
+        unset_fields,           // "declarations" (with `assigned_objects`)
         freezable,              // "declarations" (with `assigned_objects`)
         changes_held: _,        // Per function (`Hashing::function`).
+        weak_crossed: _,        // The lint's, read by no lowering.
         glue_bodies: _,         // Bodies, which summaries leave to the per-function hashes.
         null_proto_records,     // "flags"
         record_fills,           // "flags"
@@ -54,6 +56,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         generated,              // "generated instances"
         decorators,             // "decorators"
         c_exports,              // "decorators"
+        key_orders,             // "type tables"
         fn_wrappers: _,         // Per function.
     } = h.p;
     let declarations = (defs.iter()).filter_map(|d| h.declaration(d)).collect();
@@ -61,7 +64,12 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     // of the program (#2943), and a change of it still changes the declarations.
     let assigned = h.sorted_names(assigned_objects.iter().copied());
     let freezable = h.sorted_names(freezable.iter().copied());
-    let declarations = finish((unordered(declarations), assigned, freezable));
+    // The fields whose reads test their slot, by class name and field index.
+    let mut unset: Vec<(String, u32)> = (unset_fields.iter())
+        .map(|&(c, f)| (h.name(c).to_string(), f))
+        .collect();
+    unset.sort_unstable();
+    let declarations = finish((unordered(declarations), assigned, freezable, unset));
     // An implementation stands for itself by its content: its index moves.
     let imp = |h: &mut Hashing, i: u32| -> u64 {
         let Some(hir::ImplDef {
@@ -130,7 +138,12 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         .collect();
     let mut ops: Vec<_> = type_ops.iter().map(|(a, b)| (h.ty(*a), h.ty(*b))).collect();
     ops.sort_unstable();
-    let type_tables = finish((unordered(anon), unordered(unions), ops));
+    // The orders the literals write keys in, by type name: how lowering lists the keys.
+    let mut keys: Vec<_> = (key_orders.iter())
+        .map(|(d, order)| (h.name(*d).to_string(), order))
+        .collect();
+    keys.sort_unstable();
+    let type_tables = finish((unordered(anon), unordered(unions), ops, keys));
 
     let mut counted = h.tys(counted_objects);
     counted.sort_unstable();

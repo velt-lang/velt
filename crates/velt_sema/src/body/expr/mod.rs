@@ -13,6 +13,7 @@ mod any_text;
 mod arg_order;
 mod args;
 mod array_ctor;
+mod array_elems;
 mod arrow_defaults;
 mod asserted_rmw;
 mod assign;
@@ -20,6 +21,7 @@ mod assign_checks;
 mod assign_local;
 pub(crate) mod assign_paths;
 mod assign_pattern;
+mod async_defaults;
 mod atomic;
 mod bigint_call;
 mod bound_values;
@@ -60,6 +62,7 @@ mod constraints;
 mod construct;
 mod conversions;
 mod ctor_any;
+mod ctor_any_fits;
 pub(crate) mod ctor_locals;
 mod ctor_name;
 mod ctor_objects;
@@ -152,10 +155,12 @@ mod json_callbacks;
 mod json_layout;
 pub(crate) mod jsx;
 mod key_index;
+mod key_order_sites;
 mod late_let_update;
 mod lit;
 mod literal_iface;
 mod literal_keys;
+mod literal_reserved_keys;
 mod literal_this;
 mod literal_this_result;
 mod species;
@@ -177,6 +182,7 @@ mod mixed_array;
 mod names;
 mod namespaces;
 mod narrowing_casts;
+mod never_fns;
 mod never_null;
 mod nothing_slot;
 mod num_array;
@@ -209,6 +215,7 @@ mod param_member;
 mod per_use;
 mod primitive_statics;
 mod process;
+mod promise_array;
 mod promise_new;
 mod promise_same;
 mod promise_then;
@@ -241,6 +248,7 @@ mod spread_array;
 mod spread_cond;
 mod spread_optional;
 mod spread_param;
+mod spread_posts;
 pub(crate) mod static_copy;
 mod struct_lit_removed;
 mod structured_clone;
@@ -284,10 +292,12 @@ use velt_syntax::ast;
 use super::{FnCx, Want};
 use crate::hir::{self, TyId};
 pub(crate) use args::deferred;
+pub(crate) use async_defaults::set_throw_srcs;
 pub(crate) use atomic::static_atomic_init;
 pub(crate) use call_apply::{is_member_read, read_root};
-pub(crate) use callables::{property_writes, PendingWrites};
+pub(crate) use callables::{callable_writes, PendingWrites};
 pub(crate) use cast_member::{is_cast_member, CastTest};
+pub(crate) use optional_chain::in_optional_chain;
 
 impl FnCx<'_, '_> {
     /// Check `e` against `exp`, converting (`WrapSome`/`Upcast`/`ToDyn`) or reporting a mismatch.
@@ -472,7 +482,10 @@ impl FnCx<'_, '_> {
                 optional,
             } => match self.prototype_read(object, prop, *optional, span) {
                 Some(h) => h,
-                None => match self.ctor_name_read(object, prop, span) {
+                None => match self
+                    .ctor_name_read(object, prop, span)
+                    .or_else(|| self.ctor_value_read(object, prop, span))
+                {
                     Some(h) => h,
                     None if prop.name.starts_with("[Symbol.") => {
                         match self.symbol_record_member(object, prop, span) {

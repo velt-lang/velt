@@ -141,8 +141,14 @@ impl FnLower<'_, '_> {
     /// `strBorrowedWords(ptr, w1)`: the static (borrowed) string `{ptr, w1, 0}` (rt_abi.md
     /// "Strings"); std makes it only from a sub-range of a static string. No call.
     pub(super) fn str_borrowed_words(&mut self, ptr: Operand, w1: Operand, ty: TyId) -> Operand {
+        self.str_from_words([ptr, w1, cint(0, Ty::U64)], ty)
+    }
+
+    /// `strFromWords(w0, w1, w2)`: the owned string value made of the three words (rt_abi.md
+    /// "Strings"), in whatever form they are. No call.
+    pub(super) fn str_from_words(&mut self, words: [Operand; 3], ty: TyId) -> Operand {
         let out = self.temp(Ty::Agg(STR_AGG));
-        for (i, v) in [ptr, w1, cint(0, Ty::U64)].into_iter().enumerate() {
+        for (i, v) in words.into_iter().enumerate() {
             self.assign(
                 proj(&Place::local(out), Proj::Field(i as u32)),
                 Rvalue::Use(v),
@@ -150,6 +156,14 @@ impl FnLower<'_, '_> {
         }
         self.own_temp(out, ty);
         Operand::Copy(Place::local(out))
+    }
+
+    /// `strStoreWords(s, w0, w1, w2)`: the three words stored as the string at `p`, in place;
+    /// what it held is not dropped (the caller gave its reference back or moved it on). No call.
+    pub(super) fn str_store_words(&mut self, p: &Place, words: [Operand; 3]) {
+        for (i, v) in words.into_iter().enumerate() {
+            self.assign(proj(p, Proj::Field(i as u32)), Rvalue::Use(v));
+        }
     }
 
     /// `strbufPushAsciiWords(buf, w0, w1, w2, len)`: append the first `len` (at most 24) bytes
@@ -440,10 +454,22 @@ impl FnLower<'_, '_> {
         Some(super::unit())
     }
 
+    /// A call of a builder extern that std code makes and lowering appends itself: a one-byte
+    /// append ([`Self::strbuf_push_byte_inline`]) or a literal one ([`Self::strbuf_push_literal`]).
+    /// `None`: not such a call.
+    pub(super) fn strbuf_extern(
+        &mut self,
+        symbol: &str,
+        args: &[velt_sema::hir::Expr],
+    ) -> Option<Operand> {
+        self.strbuf_push_byte_inline(symbol, args)
+            .or_else(|| self.strbuf_push_literal(symbol, args))
+    }
+
     /// `velt_rt_strbuf_push_str(buf, "text")` in std code (std/lang/hooks/inspect.velt): the
     /// literal's bytes appended as lowering appends its own constant text, without making a
     /// string of them first. `None`: not such a call.
-    pub(super) fn strbuf_push_literal(
+    fn strbuf_push_literal(
         &mut self,
         symbol: &str,
         args: &[velt_sema::hir::Expr],
@@ -467,6 +493,58 @@ impl FnLower<'_, '_> {
         );
         let b = argv.into_iter().next()?;
         self.push_text(&b, &text);
+        Some(super::unit())
+    }
+
+    /// `velt_rt_strbuf_push_byte(buf, b)` in std code with a constant ASCII byte (the JSON writer's
+    /// quotes, signs and points): the byte stored after the text of a plain heap builder with
+    /// room, and its length raised by one byte and one unit, without a call
+    /// ([`Self::push_ascii_inline`] says why the bytes after a builder's text are its own); any
+    /// other builder, and any other byte, calls the runtime. std passes this extern
+    /// only builders. `None`: not such a call.
+    fn strbuf_push_byte_inline(
+        &mut self,
+        symbol: &str,
+        args: &[velt_sema::hir::Expr],
+    ) -> Option<Operand> {
+        if symbol != "velt_rt_strbuf_push_byte" || args.len() != 2 {
+            return None;
+        }
+        use velt_sema::hir::PassMode;
+        let argv = self.lower_args(
+            args,
+            &[PassMode::Borrow, PassMode::Copy],
+            super::call::Stabilize::No,
+            None,
+            0,
+        );
+        let [b, byte] = <[Operand; 2]>::try_from(argv).ok()?;
+        if self.dead() {
+            return Some(super::unit());
+        }
+        let call = |lw: &mut Self, b: &Operand, byte: &Operand| {
+            lw.call_rt(Rt::StrbufPushByte, vec![b.clone(), byte.clone()], None)
+        };
+        // Only a constant ASCII byte (the writers' punctuation): a byte known only at run time is
+        // cold code (the start-up CPU check's names, the inspect hooks' digits), which the call
+        // keeps small.
+        if !matches!(byte, Operand::Const(Const::Int(v), _) if (0..0x80).contains(&v)) {
+            call(self, &b, &byte);
+            return Some(super::unit());
+        }
+        let (b2, byte2, byte3) = (b.clone(), byte.clone(), byte.clone());
+        self.push_ascii_inline(
+            &b,
+            1,
+            |lw, dst| {
+                let at = Place {
+                    local: lw.copy_to_temp(dst, Ty::Ptr),
+                    proj: vec![Proj::Deref(Ty::U8)],
+                };
+                lw.assign(at, Rvalue::Use(byte2));
+            },
+            |lw| call(lw, &b2, &byte3),
+        );
         Some(super::unit())
     }
 

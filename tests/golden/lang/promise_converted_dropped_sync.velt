@@ -1,0 +1,47 @@
+// check: also with VELT_THREADS=1
+// A converted promise that rejected as it was called, dropped unawaited in the same turn, reports
+// its rejection at the microtask checkpoint, as Node does (after "sync"): converted twice, the
+// wrappers give it back (#4158). The Node twin is promise_converted_dropped_sync.mjs.
+class Failed extends Error {}
+class Other extends Error {}
+
+async function c(name: string, x: i64, hops: i64): Promise<i64> throws Failed {
+  for (let i = 0; i < hops; i++) {
+    await Promise.resolve(0);
+  }
+  if (x < 0) {
+    throw new Failed(name);
+  }
+  return x;
+}
+
+async function o(name: string, x: i64, hops: i64): Promise<i64> throws Other {
+  for (let i = 0; i < hops; i++) {
+    await Promise.resolve(0);
+  }
+  if (x < 0) {
+    throw new Other(name);
+  }
+  return x;
+}
+
+class Third extends Error {}
+
+function keep(w: Promise<i64, Failed | Other | Third>): i64 {
+  return 1;
+}
+
+function widen(w: Promise<i64, Failed | Other>): i64 {
+  return keep(w);
+}
+
+async function main() {
+  console.log(widen(o("b", -1, 0)));
+  console.log("sync");
+  for (let i = 0; i < 8; i++) {
+    await Promise.resolve(0);
+  }
+  console.log("end");
+}
+
+main();

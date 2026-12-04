@@ -22,13 +22,30 @@ mkdir -p "$OUT"
 echo "building velt (release) and the runtime..." >&2
 cargo build --release -q -p veltc -p velt_rt --manifest-path "$ROOT/Cargo.toml"
 "$TARGET/release/velt" build --release --backend llvm "$HERE/btree.velt" -o "$OUT/btree-velt"
-# The user-code copy: std's map as the program's own modules, imports made relative.
+# The user-code copy: std's map as the program's own modules, imports made relative, and imports
+# of other modules' internal files made imports of those modules, as a program writes them
+# (`velt/mem/blank` → `velt/mem`), like crates/veltc/tests/btree_as_package.rs.
 USER="$OUT/user"
 rm -rf "$USER" && mkdir -p "$USER/btree"
 sed 's#"velt/collections/btree/#"./btree/#g' "$ROOT/std/collections/btree_map.velt" >"$USER/btree_map.velt"
 for f in "$ROOT"/std/collections/btree/*.velt; do
   sed 's#"velt/collections/btree/#"./#g' "$f" >"$USER/btree/$(basename "$f")"
 done
+# The module that owns std file `velt/<rel>`: the nearest folder at or above it with an index.velt.
+owner() {
+  local rel=$1
+  while [[ "$rel" == */* && ! -f "$ROOT/std/$rel/index.velt" ]]; do rel=${rel%/*}; done
+  echo "$rel"
+}
+for f in "$USER"/btree_map.velt "$USER"/btree/*.velt; do
+  for spec in $(grep -o '"velt/[^"]*"' "$f" | tr -d '"' | sort -u); do
+    module=$(owner "${spec#velt/}")
+    # Only to a module that exists (the test also keeps an import with no module above it).
+    [[ "velt/$module" == "$spec" || ! -f "$ROOT/std/$module/index.velt" ]] ||
+      sed -i.bak "s#\"$spec\"#\"velt/$module\"#g" "$f"
+  done
+done
+rm -f "$USER"/*.bak "$USER"/btree/*.bak
 sed 's#"velt/collections"#"./btree_map"#' "$HERE/btree.velt" >"$USER/main.velt"
 "$TARGET/release/velt" build --release --backend llvm "$USER/main.velt" -o "$OUT/btree-velt-user"
 (cd "$HERE/rust" && cargo build --release -q --target-dir "$OUT/rust")

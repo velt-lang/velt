@@ -168,6 +168,7 @@ fn budget_caps_growth() {
         set_aside: vec![],
         set_aside_total: 0,
         cycles: FxHashMap::default(),
+        made_direct: FxHashMap::default(),
     };
     run(&mut p, &mut budget, crate::Served::default());
     assert_valid(&p);
@@ -521,6 +522,45 @@ fn a_leaf_counts_as_small_up_to_the_leaf_limit() {
 }
 
 #[test]
+fn a_call_of_an_append_keeps_a_leaf_a_leaf() {
+    // `xs[i] = v` calls the append at an array's length on its rare path (#4037): a callee of
+    // leaf size with that call is inlined at both calls, one calling another function is not.
+    for (name, calls) in [
+        (format!("{}t", velt_vir::ARRAY_APPEND_PREFIX), 0),
+        ("g".into(), 2),
+    ] {
+        let mut pb = ProgramBuilder::new();
+        let mut g = adder(&name, 1, Linkage::Internal);
+        g.inline = Inline::Never;
+        let g = pb.add(g);
+        let mut calling = adder("calling", LEAF_COST as usize - 4, Linkage::Internal);
+        let last = calling.blocks.len() - 1;
+        let ret = std::mem::replace(&mut calling.blocks[last].term, Terminator::Unreachable);
+        calling.blocks.push(velt_vir::vir::BasicBlock {
+            stmts: vec![],
+            term: ret,
+        });
+        calling.blocks[last].term = Terminator::Call {
+            callee: Callee::Func(g),
+            args: vec![copy_local(velt_vir::vir::Local(0))],
+            dest: Some(velt_vir::vir::Place::local(velt_vir::vir::Local(0))),
+            next: velt_vir::vir::BlockId(last as u32 + 1),
+            unwind: None,
+        };
+        calling.locs = vec![];
+        let calling = pb.add(calling);
+        let main = pb.add(caller(&[calling], 2));
+        let mut p = pb.finish();
+        inline(&mut p);
+        assert_eq!(
+            calls_to(&p.funcs[main.0 as usize], calling),
+            calls,
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn debug_builds_inline_std_forwarders_only() {
     // Trivial std functions become helpers; a user's stays a function, and so does a std
     // forwarder that calls another helper (helpers do not call each other).
@@ -552,20 +592,37 @@ fn debug_builds_inline_std_forwarders_only() {
     assert!(helpers[pair.0 as usize]);
 }
 
-/// A callee between `SMALL_COST` and `LEAF_COST`: `adds` additions, then (`math`) the square
-/// root of the result as a math statement (`Rvalue::Intrinsic`).
-fn math_callee(math: bool) -> Program {
+/// What [`math_callee`]'s `f` computes besides its additions.
+#[derive(PartialEq)]
+enum Op {
+    Nothing,
+    Sqrt,
+    /// A number key's truncation (`Intrinsic::TruncI64`), no math operation.
+    Trunc,
+}
+
+/// A callee between `SMALL_COST` and `LEAF_COST`: 60 additions, then `op` on the result.
+fn math_callee(op: Op) -> Program {
     let mut pb = ProgramBuilder::new();
     pb.ext("velt_rt_math_sqrt", &[Ty::F64], Ty::F64, false);
     let mut fb = FuncBuilder::new("f", &[Ty::F64], Ty::F64, Linkage::Internal);
     let x = fb.param(0);
+    let i = fb.local(Ty::I64);
     let b = fb.block();
     for _ in 0..60 {
         fb.assign(b, x, bin(BinOp::Add, copy_local(x), float(1.0, Ty::F64)));
     }
-    if math {
-        let sqrt = velt_vir::vir::Intrinsic::Math(velt_vir::math::MathOp::Sqrt);
-        fb.assign(b, x, Rvalue::Intrinsic(sqrt, vec![copy_local(x)]));
+    match op {
+        Op::Nothing => {}
+        Op::Sqrt => {
+            let sqrt = velt_vir::vir::Intrinsic::Math(velt_vir::math::MathOp::Sqrt);
+            fb.assign(b, x, Rvalue::Intrinsic(sqrt, vec![copy_local(x)]));
+        }
+        Op::Trunc => {
+            let trunc = velt_vir::vir::Intrinsic::TruncI64 { f32: false };
+            fb.assign(b, i, Rvalue::Intrinsic(trunc, vec![copy_local(x)]));
+            fb.assign(b, x, Rvalue::Cast(copy_local(i), Ty::F64));
+        }
     }
     fb.ret(b, copy_local(x));
     let f = pb.add(fb.finish());
@@ -583,13 +640,18 @@ fn math_callee(math: bool) -> Program {
 #[test]
 fn math_statements_keep_a_callee_from_being_a_leaf() {
     // Without math, `f` is a leaf of cost above `SMALL_COST`: inlined at both calls.
-    let mut p = math_callee(false);
+    let mut p = math_callee(Op::Nothing);
     inline(&mut p);
     assert_eq!(calls_to(&p.funcs[1], FuncId(0)), 0);
     // A math operation counts as the call it was lowered from: `f` stays a call.
-    let mut p = math_callee(true);
+    let mut p = math_callee(Op::Sqrt);
     inline(&mut p);
     assert_eq!(calls_to(&p.funcs[1], FuncId(0)), 2);
+    // A number key's truncation was a cast before it was an intrinsic (#4315), never a call:
+    // `f` stays a leaf.
+    let mut p = math_callee(Op::Trunc);
+    inline(&mut p);
+    assert_eq!(calls_to(&p.funcs[1], FuncId(0)), 0);
 }
 
 #[test]

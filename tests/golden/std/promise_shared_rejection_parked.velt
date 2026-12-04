@@ -1,0 +1,20 @@
+// A rejection of a shared promise (copies by `clone`) that no holder waits for, in a task that
+// waits for good, is reported as uncaught once the microtasks are drained, as in Node: the
+// process ends there, before `main` goes on after its sleep. Before, it was never reported: the
+// task kept by the rejection was never found parked (#4126).
+class Boom extends Error {}
+function never(): Promise<number> { return new Promise<number>((_res) => {}); }
+async function rejects(): Promise<number> throws Boom { await sleep(1); throw new Boom("nobody"); }
+async function holder(): Promise<number> {
+  const p = rejects();
+  const q = p.clone();
+  const r = q.clone();
+  return await never();
+}
+async function main(): Promise<void> {
+  void spawn(holder());
+  await sleep(30);
+  console.log("not reached");
+}
+await main();
+// timing: what is tested is the turn the rejection is reported in: before the sleep that follows it ends.

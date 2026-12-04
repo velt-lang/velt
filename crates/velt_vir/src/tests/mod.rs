@@ -2,6 +2,8 @@
 //! lowered, verified, and executed by a VIR interpreter with an emulated runtime (interp/), which
 //! checks outputs against the goldens and fails on leaks, double frees and backend traps.
 
+mod all_word;
+mod array_drop_owner;
 mod builder;
 mod builder_m2;
 mod builder_m3;
@@ -16,18 +18,22 @@ mod const_arrays;
 mod control;
 mod counted_seed;
 mod cpu_checks;
+mod ctor_name_const;
 mod drop_chain;
 mod drop_struct_fields;
 mod drops;
 mod fingerprint;
 mod for_of_consume;
 mod frame_envs;
+mod frozen_uncaught;
 mod fut_header;
 mod goldens;
 mod hook_demand;
 mod hybrid;
+mod inline_hint;
 mod interp;
 mod is_unique;
+mod keeps_walk;
 mod keys;
 mod live_superset;
 mod m2_arrays;
@@ -49,8 +55,11 @@ mod mutex_held;
 mod numeric;
 mod param_attrs;
 mod programs_m3;
+mod rc_inline;
+mod read_own_called;
 mod shape_dicts;
 mod shape_guard;
+mod spread_update;
 mod srclocs;
 mod start_up_allocs;
 mod std_defs;

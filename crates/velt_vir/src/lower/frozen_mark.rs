@@ -8,8 +8,9 @@
 //! `Object.freeze` is given a value of (#3513) is one too (`Boxing::frozen_arrays`): counted from
 //! the next lowering pass on, its box's count word carrying the mark.
 
+use super::operand::proj;
 use super::{cint, FnLower, ScopeKind};
-use crate::vir::{BinOp, Operand, Rvalue, Ty};
+use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 use velt_sema::hir::{self, TyId, TyKind};
 
 /// The start of the names of std/lang/hooks/frozen.velt's functions, the errors of a write to a
@@ -132,9 +133,26 @@ impl FnLower<'_, '_> {
             return call(self);
         }
         self.push_scope(ScopeKind::Uncaught);
+        let outlined = std::mem::replace(&mut self.uncaught_glue, true);
         let v = call(self);
+        self.uncaught_glue = outlined;
         self.scopes.pop();
         v
+    }
+
+    /// The body of `Glue::Uncaught` for an error of type `ty` at `*err`: the report
+    /// `errors.rs` `uncaught_error` makes inline, made once per error type.
+    pub(super) fn uncaught_body(&mut self, err: vir::Local, ty: TyId) {
+        let vt = self.cx.ty(ty);
+        let ep = proj(&Place::local(err), Proj::Deref(vt));
+        self.report_uncaught(&ep, ty);
+        if vt != Ty::Unit {
+            self.drop_glue(ep, ty);
+        }
+        self.exit_uncaught();
+        if !self.dead() {
+            self.terminate(vir::Terminator::Unreachable);
+        }
     }
 
     /// The frozen bit of the counted object `from`, copied onto `to` (the transfer glue's copy of

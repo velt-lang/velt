@@ -71,7 +71,7 @@ function mixed() {
   const m2 = new Map<string, Record<string, i64>>();
   m2.set("r", r2);
   console.log(deepEqual([m1], [m2]), deepEqual([m1], [new Map()]));
-  // Class instances compare by identity; the maps they hold compare by content.
+  // Class instances compare by their fields (#4006), so by the maps they hold, by content.
   const x = new Box();
   const y = new Box();
   x.m.set("a", 1);

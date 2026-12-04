@@ -15,39 +15,10 @@ mod access;
 mod classes;
 pub(crate) mod def_table;
 mod extension_lookup;
+mod new;
 mod slots;
 
 pub(crate) use def_table::DefTable;
-
-impl Ctx<'_> {
-    /// Freeze every definition there is now: a finished unit's (`crate::units`).
-    pub(crate) fn freeze_defs(&mut self) {
-        self.defs.freeze();
-        self.info.freeze();
-        self.def_spans.freeze();
-    }
-
-    /// Is `d` a finished unit's definition (`crate::units`), which nothing writes any more?
-    pub(crate) fn is_frozen(&self, d: DefId) -> bool {
-        self.info.is_frozen(d.0 as usize)
-    }
-
-    /// The checked functions of the unit being checked (from [`Ctx::unit_base`] on): what a
-    /// pass over function bodies after the bodies' check goes through.
-    pub(crate) fn unit_fns(&self) -> Vec<DefId> {
-        (self.fn_defs.iter().copied())
-            .filter(|d| d.0 >= self.unit_base)
-            .filter(|d| self.fn_info(*d).state == crate::defs::BodyState::Done)
-            .collect()
-    }
-
-    /// Lift the freeze: the passes that still run over every unit at once.
-    pub(crate) fn thaw_defs(&mut self) {
-        self.defs.thaw();
-        self.info.thaw();
-        self.def_spans.thaw();
-    }
-}
 
 /// A name visible at module level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -249,10 +220,15 @@ pub(crate) struct Ctx<'m> {
     /// lowering counts them from its first pass (`hir::Program::counted_objects`).
     pub counted_objects: Vec<TyId>,
     pub assigned_objects: FxHashSet<DefId>, // `hir::Program::assigned_objects` (finalize.rs)
-    pub changes_held: FxHashSet<DefId>,     // `hir::Program::changes_held` (local_async/record.rs)
-    pub glue_bodies: FxHashSet<DefId>,      // `hir::Program::glue_bodies` (body/expr/object_own.rs)
-    pub replaced_unions: FxHashSet<DefId>,  // union defs readonly erasure replaced (union_layouts)
-    pub module_slots: Vec<DefId>, // module state, in initialization order (module_state.rs)
+    pub weak_crossed: FxHashSet<DefId>,     // `hir::Program::weak_crossed` (known_weak.rs)
+    pub crossing_seen: FxHashSet<TyId>,     // the types `Ctx::note_crossing` walked
+    pub unset_fields: FxHashSet<(DefId, u32)>, // `hir::Program::unset_fields` (ctor_reads)
+    /// The method calls on `this` constructors make with fields not yet assigned (ctor_reads.rs).
+    pub ctor_this_calls: Vec<crate::ctor_reads::ThisCall>,
+    pub changes_held: FxHashSet<DefId>, // `hir::Program::changes_held` (local_async/record.rs)
+    pub glue_bodies: FxHashSet<DefId>,  // `hir::Program::glue_bodies` (body/expr/object_own.rs)
+    pub replaced_unions: FxHashSet<DefId>, // union defs readonly erasure replaced (union_layouts)
+    pub module_slots: Vec<DefId>,       // module state, in initialization order (module_state.rs)
     pub lock_free_callbacks: FxHashSet<DefId>, // locked_props.rs
     pub module_scripts: Vec<DefId>, // imported modules' top-level statements (module_scripts.rs)
     pub promoted_consts: FxHashSet<Span>, // `const`s kept in module state (module_chunks.rs)
@@ -322,6 +298,9 @@ pub(crate) struct Ctx<'m> {
     pub fn_defs: Vec<DefId>,
     /// Named functions used as values (`FnRef`) with type arguments, checked after ownership.
     pub fn_values: Vec<(DefId, Vec<TyId>, Span)>,
+    /// The entry each function with defaults its callers fill in is used through as a value
+    /// (`any_defaults::value_entry`), one per function.
+    pub value_entries: FxHashMap<DefId, DefId>,
     /// Declarations of the `for…of` bindings over a value read out of a `shared` (or what a
     /// method of one returns): the ownership pass refuses changing them
     /// (`ownership::finish::frozen_bindings`).
@@ -331,7 +310,7 @@ pub(crate) struct Ctx<'m> {
     /// loop's bindings are not bound into its source, `ownership::evidence`).
     pub loop_roots: FxHashMap<Span, LocalId>,
     /// Some body reads a `shared` like its `T` (`Intrinsic::SharedRead`): only then does the
-    /// ownership pass track `FnInfo::modified_params`.
+    /// ownership pass check what bodies change of values read out of one.
     pub frozen_reads: bool,
     /// Gated functions found so far (`body::gated`), for `hir::Program::cpu_targets`.
     pub cpu_targets: FxHashMap<DefId, crate::hir::CpuTargets>,
@@ -381,6 +360,9 @@ pub(crate) struct Ctx<'m> {
     pub decorator_uses: FxHashMap<crate::hir::DecoratorTarget, Vec<crate::hir::Decorator>>,
     /// The functions C calls (`@export`, `crate::decorators::export`) checked so far.
     pub c_exports: Vec<crate::hir::CExport>,
+    /// The order each object literal of a struct or object type checked so far writes its keys
+    /// in (`hir::Program::key_orders`, #1593).
+    pub key_orders: Vec<(DefId, Vec<u32>)>,
     /// For each item nested in a method (or constructor) of a class or struct: that type. Its
     /// body is inside the type's body, for `private` and `#x` (TypeScript).
     pub enclosing_class: FxHashMap<DefId, DefId>,
@@ -570,231 +552,4 @@ pub(crate) struct Ctx<'m> {
     pub recursive_union_instances: usize,
     /// The ranges of definitions added with them, which count as collected (`Ctx::collected`).
     pub added_defs: Vec<(u32, u32)>,
-}
-
-impl<'m> Ctx<'m> {
-    pub fn new(modules: &'m [SourceModule], root: usize) -> Self {
-        Self::over(modules.iter().collect(), root)
-    }
-
-    /// A context over `modules`, in this order (a decoded unit's, `units::codec`).
-    pub(crate) fn over(modules: Vec<&'m SourceModule>, root: usize) -> Self {
-        let import_targets = crate::collect::exports::import_targets(&modules);
-        let scopes = (modules.iter())
-            .map(|m| ModuleScope {
-                is_std: m.is_std,
-                is_library: m.is_std || m.is_dependency,
-                ..Default::default()
-            })
-            .collect();
-        Ctx {
-            modules,
-            fn_shapes: Default::default(),
-            root,
-            gen: Default::default(),
-            export_memo: Default::default(),
-            import_targets,
-            loads: None,
-            loads_added: 0,
-            recursive_union_instances: 0,
-            added_defs: vec![],
-            ty: Types::new(),
-            defs: DefTable::default(),
-            info: DefTable::default(),
-            def_spans: DefTable::default(),
-            units: false,
-            unit_base: 0,
-            unit_sums: Default::default(),
-            units_stage: crate::units::Stage::Both,
-            wasm32: false,
-            scopes,
-            prelude: FxHashMap::default(),
-            prelude_type_keys: false,
-            aliases: vec![],
-            marked_aliases: Default::default(),
-            bad_key_sites: vec![],
-            extensions: vec![],
-            ext_lookup: Default::default(),
-            impls: vec![],
-            iface_writes: Default::default(),
-            method_writes: Default::default(),
-            part_ifaces: Default::default(),
-            synth_ifaces: Default::default(),
-            generic_fns: Default::default(),
-            generic_called: Default::default(),
-            closure_constraints: None,
-            adapter_uses: vec![],
-            union_views: Default::default(),
-            any: None,
-            impl_index: Default::default(),
-            ext_impls: FxHashMap::default(),
-            ext_by_iface: FxHashMap::default(),
-            ext_memo: Default::default(),
-            ext_exists_memo: Default::default(),
-            ext_memo_impls: 0,
-            in_blanket: false,
-            impl_scope: vec![],
-            anon: FxHashMap::default(),
-            readonly_twins: FxHashMap::default(),
-            array_twins: FxHashMap::default(),
-            readonly_widening: vec![],
-            any_unknown_views: false,
-            objects: Default::default(),
-            brands: FxHashMap::default(),
-            brand_keys: FxHashMap::default(),
-            generic_brands: FxHashSet::default(),
-            unique_symbols: FxHashMap::default(),
-            record_views: FxHashMap::default(),
-            field_only: FxHashMap::default(),
-            field_only_of: FxHashMap::default(),
-            narrowed_fields: vec![],
-            shapes_done: false,
-            query_locals: vec![],
-            bodies_ok: false,
-            sigq: Default::default(),
-            checking_unused_aliases: false,
-            primitive_guards: false,
-            type_level: Default::default(),
-            writes_undefined: false,
-            nothing_slots: false,
-            shaped: FxHashSet::default(),
-            shaping: vec![],
-            laid_out: FxHashSet::default(),
-            canon_memo: FxHashMap::default(),
-            canon_errors: FxHashMap::default(),
-            counted_objects: Vec::new(),
-            assigned_objects: FxHashSet::default(),
-            changes_held: FxHashSet::default(),
-            glue_bodies: FxHashSet::default(),
-            replaced_unions: FxHashSet::default(),
-            module_slots: Vec::new(),
-            lock_free_callbacks: FxHashSet::default(),
-            module_scripts: Vec::new(),
-            promoted_consts: FxHashSet::default(),
-            asserted_rmw: FxHashSet::default(),
-            state_refused: Vec::new(),
-            lazy: crate::body::lazy_std::Lazy::new(),
-            global_props: Default::default(),
-            global_cycles: 0,
-            fn_value_depth: 0,
-            thread_local_uses: Vec::new(),
-            typing_globals: Vec::new(),
-            unions: FxHashMap::default(),
-            canon_keys: FxHashMap::default(),
-            recursive_unions: FxHashMap::default(),
-            generic_recursive: FxHashMap::default(),
-            recursive_union_insts: FxHashMap::default(),
-            alias_names: FxHashMap::default(),
-            generic_overrides: vec![],
-            getter_only_setters: FxHashSet::default(),
-            primitive_statics: None,
-            abstract_methods: FxHashSet::default(),
-            defined_setters: FxHashSet::default(),
-            display_params: vec![],
-            defaults_checked: FxHashSet::default(),
-            classes_below: FxHashMap::default(),
-            fills: FxHashMap::default(),
-            default_throws: FxHashMap::default(),
-            object_impls: Default::default(),
-            hook_adapters: FxHashMap::default(),
-            field_defaults_checked: FxHashSet::default(),
-            closure_counts: FxHashMap::default(),
-            dropped_closures: FxHashMap::default(),
-            fn_defs: vec![],
-            fn_values: vec![],
-            frozen_elems: FxHashSet::default(),
-            loop_roots: FxHashMap::default(),
-            frozen_reads: false,
-            cpu_targets: FxHashMap::default(),
-            groups: None,
-            literal_hosts: Default::default(),
-            provisional_slots: vec![],
-            literal_ifaces: Default::default(),
-            literal_structs: Default::default(),
-            literal_display: Default::default(),
-            iface_adapters: FxHashMap::default(),
-            dyn_iface_targets: vec![],
-            fn_views: Default::default(),
-            throw_checks: vec![],
-            fn_sites: Default::default(),
-            collected_defs: 0,
-            iface_generators: vec![],
-            promise_forwarders: vec![],
-            nested: vec![],
-            nested_locals: FxHashMap::default(),
-            decorator_uses: FxHashMap::default(),
-            c_exports: vec![],
-            enclosing_class: FxHashMap::default(),
-            static_this: FxHashMap::default(),
-            static_copies: FxHashMap::default(),
-            static_copy_of: FxHashMap::default(),
-            copy_diags: vec![],
-            copy_uses: vec![],
-            unwraps: vec![],
-            generic_arrow_fns: FxHashSet::default(),
-            unsafe_arrow_fns: FxHashSet::default(),
-            kept_nested: FxHashSet::default(),
-            late_consts: FxHashSet::default(),
-            generator_values: FxHashMap::default(),
-            closure_groups: vec![],
-            group_names: FxHashMap::default(),
-            group_defs: FxHashSet::default(),
-            generic_arrow_all: FxHashSet::default(),
-            alias_blocked: Default::default(),
-            has_overloads: false,
-            overload_sets: false,
-            gen_throw: false,
-            overloaded_methods: FxHashSet::default(),
-            jsx_providers: FxHashMap::default(),
-            jsx_refusals: FxHashMap::default(),
-            callback_wrappers: Default::default(),
-            reported_captures: vec![],
-            reported_mutations: vec![],
-            in_shared: vec![],
-            crossing_callbacks: vec![],
-            ide: None,
-            recovered: FxHashMap::default(),
-            poisoned: FxHashSet::default(),
-            shared_memo: FxHashMap::default(),
-            kept_fns: Default::default(),
-            pure_fns: FxHashMap::default(),
-            kept_consts: vec![],
-            subclasses: None,
-            symbol_keys: Default::default(),
-            matching_context: false,
-            checking: vec![],
-            ret_checks: vec![],
-            rec: Default::default(),
-            overridden: FxHashSet::default(),
-            stack_base: crate::stack_address(),
-            stack_budget: crate::SEMA_STACK_BUDGET,
-            held_borrows: true,
-            ns_private: vec![],
-            global_namespaces: Default::default(),
-            held_borrows_used: false,
-            moved_consts: Default::default(),
-            borrow_pass_errors: false,
-            fresh_checks: vec![],
-            object_copies: Default::default(),
-            method_facts: Default::default(),
-            param_field_writes: vec![],
-            param_proxy_targets: vec![],
-            super_calls: Default::default(),
-            type_defaults: Default::default(),
-            deferred_ts_returns: vec![],
-            diags: vec![],
-            rechecks: vec![],
-            body_records: None,
-            source_facts: None,
-            std_missed: false,
-            kept_demand: None,
-            closure_defs: vec![],
-            widening_values: Default::default(),
-            js_api_modules: std::cell::OnceCell::new(),
-            native_libraries: std::cell::OnceCell::new(),
-            decorator_scopes: Default::default(),
-            literal_types: FxHashMap::default(),
-            literal_found: FxHashMap::default(),
-        }
-    }
 }

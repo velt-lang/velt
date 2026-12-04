@@ -84,7 +84,6 @@ const CLAIMS: &[(&str, Claim)] = &[
         ),
     ),
     ("default-sort", Claim::Behaviour),
-    ("map-iter-as-array", Claim::Rejected),
     ("velt-global", Claim::Rejected),
     ("velt-member", Claim::Rejected),
     ("catch-unknown", Claim::Rejected),

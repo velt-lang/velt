@@ -299,6 +299,19 @@ impl FnLower<'_, '_> {
             Nothing::Undefined
         };
         let t = self.cx.intern(TyKind::Option(b, n));
+        if n == Nothing::Undefined {
+            // One immortal box for every `undefined` (`Cx::undefined_box`): no allocation, and
+            // its drop frees nothing.
+            let imp = self.cx.hir.any_impl.unwrap_or(0);
+            let data = Operand::Const(Const::Static(self.cx.undefined_box()), Ty::Ptr);
+            let desc = self.vtable_addr(VtableKey::Impl(imp, t));
+            let any = self.cx.any_ty();
+            let Ty::Agg(a) = self.cx.ty(any) else {
+                ice("an `any` is an aggregate")
+            };
+            self.assign(out.clone(), Rvalue::Aggregate(a, vec![data, desc]));
+            return;
+        }
         let none = self.none_value(t);
         self.any_box_raw(none, t, out);
     }
@@ -700,18 +713,15 @@ impl FnLower<'_, '_> {
         };
         let out = self.temp(avt);
         let oa = self.addr(Place::local(out));
-        // `f(args)` of a proxy whose `apply` trap may throw: the trap called directly, so its
-        // error reaches the caller's `catch` (proxy_apply.rs).
-        let routed = match (&ka, this.is_none()) {
-            (None, true) => self.proxy_apply_route((&data, &desc), (&argv, &argc, &oa)),
-            _ => None,
+        // `f(args)` / `o[k](args)` of a proxy whose `apply` trap may throw: the trap called
+        // directly (with `o` as `this`), so its error reaches the caller's `catch` (proxy_apply.rs).
+        let routed = match &ka {
+            None => self.proxy_apply_route((&data, &desc, this.as_ref()), (&argv, &argc, &oa)),
+            Some(_) => None,
         };
         let st = match &ka {
-            Some(ka) => {
-                let a = vec![data, ka.clone(), argv, argc, oa];
-                let p = vec![Ty::Ptr, Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
-                self.any_slot(desc, SLOT_CALL, a, p)
-            }
+            // The slot call; a proxy member whose trap may throw is called here (proxy_apply.rs).
+            Some(ka) => self.member_call_slot((&data, &desc, ka), (&argv, &argc, out)),
             None => {
                 let via_this = match this {
                     Some(t) => {

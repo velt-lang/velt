@@ -30,12 +30,30 @@ use super::AsyncInfo;
 use crate::lower::cleanup::Awaited;
 use crate::lower::operand::proj;
 use crate::lower::rt::Rt;
+use crate::lower::sequence::Later;
 use crate::lower::{cint, unit, FnLower, Work};
 use crate::vir::{self, BinOp, BlockId, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
-    /// `await inner` (a promise-typed expression).
+    /// `await inner` (a promise-typed expression). A promise that never gives a value
+    /// (`Promise<never>`: `await stop()`) only rejects: nothing after the `await` runs on its
+    /// value's path, as after a call of a `never` function, so a join's other arm alone gives
+    /// the value (`ok ? 3 : await stop()`, `v ?? await stop()`; #4357).
     pub(in crate::lower) fn await_expr(&mut self, inner: &hir::Expr) -> Operand {
+        let v = self.await_value(inner);
+        if self.dead() {
+            return v;
+        }
+        let pty = self.sub(inner.ty);
+        let never = matches!(self.cx.kind(pty), TyKind::Promise(t, _) if self.cx.is_never(t));
+        if never {
+            self.terminate(Terminator::Unreachable);
+            return unit();
+        }
+        v
+    }
+
+    fn await_value(&mut self, inner: &hir::Expr) -> Operand {
         if self.dead() {
             return unit();
         }
@@ -69,6 +87,10 @@ impl FnLower<'_, '_> {
                             return self.await_all_inline(es, pty);
                         }
                     }
+                    if let [ps] = args.as_slice() {
+                        let pty = self.sub(inner.ty);
+                        return self.await_all_runtime(ps, pty);
+                    }
                 }
                 _ => {}
             }
@@ -93,7 +115,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The cancel block of suspension `k`: `drop_child`, then every scope's drops.
-    fn cancel_block(&mut self, k: i128, drop_child: impl FnOnce(&mut Self)) {
+    fn cancel_block(&mut self, k: i128, drop_child: Awaited) {
         let saved = self.cur;
         let d = self.new_block();
         self.live[d.0 as usize] = true;
@@ -103,6 +125,7 @@ impl FnLower<'_, '_> {
         self.finish_cancel();
         self.switch_to(saved);
         self.cancel_cases(k, d);
+        self.poll_started_first(k, drop_child);
     }
 
     /// A call to the prelude's `topLevelAwaitAt(site)` (or to the `velt_rt_tla_at` it forwards
@@ -126,7 +149,13 @@ impl FnLower<'_, '_> {
     }
 
     /// After polling the child (`r`: u32): suspend if pending, else continue when ready.
-    pub(super) fn after_poll(&mut self, k: i128, r: Operand, drop_child: impl FnOnce(&mut Self)) {
+    pub(super) fn after_poll(
+        &mut self,
+        k: i128,
+        r: Operand,
+        drop_child: impl for<'a, 'b, 'c> Fn(&'c mut FnLower<'a, 'b>) + 'static,
+    ) {
+        let drop_child: Awaited = Rc::new(drop_child);
         let (pend, ready) = (self.new_block(), self.new_block());
         let pending = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, r, cint(0, Ty::U32)));
         self.branch(pending, pend, ready);
@@ -145,10 +174,29 @@ impl FnLower<'_, '_> {
         args: &[hir::Expr],
         modes: &[PassMode],
     ) -> Vec<Option<Operand>> {
+        let mut pending: Vec<Place> = vec![];
+        let out = self.async_args_held(args, modes, Later::default(), &mut pending);
+        // The call's state takes them now.
+        for p in pending {
+            self.take_temp(&p);
+        }
+        out
+    }
+
+    /// `async_args` with `after` what code evaluated after the call may do (a later element of an
+    /// inline `Promise.all`): the owned values stay the scope's, in `pending`, until the caller
+    /// takes them, so a throw before then drops them.
+    pub(super) fn async_args_held(
+        &mut self,
+        args: &[hir::Expr],
+        modes: &[PassMode],
+        after: Later,
+        pending: &mut Vec<Place>,
+    ) -> Vec<Option<Operand>> {
         let mut out = vec![];
         let later = self.later_each(args);
-        let mut pending: Vec<Place> = vec![];
-        for ((a, mode), later) in args.iter().zip(modes).zip(later) {
+        for (i, ((a, mode), later)) in args.iter().zip(modes).zip(later).enumerate() {
+            let later = later.or(after);
             let t = self.vty(a.ty);
             let v = match (t, mode) {
                 (Ty::Unit, _) => {
@@ -168,23 +216,20 @@ impl FnLower<'_, '_> {
                     let v = self.maybe_transfer(v, a.ty);
                     let tmp = Place::local(self.copy_to_temp(v, t));
                     if *mode == PassMode::Owned {
-                        self.pending_owned(tmp.clone(), a.ty, later, &mut pending);
+                        self.pending_owned(tmp.clone(), a.ty, later, pending);
                     }
                     Some(Operand::Copy(tmp))
                 }
                 (_, PassMode::Owned) => {
-                    let v = self.consume(a);
+                    let view = self.converted_early(a, &args[i + 1..]);
+                    let v = self.view_widened(view, |lw| lw.consume(a));
                     let v = self.hold_owned(v, a.ty, later);
                     let v = self.maybe_transfer(v, a.ty);
-                    Some(self.pending_scalar(v, a.ty, later, &mut pending))
+                    Some(self.pending_scalar(v, a.ty, later, pending))
                 }
                 _ => Some(self.expr_held(a, later)),
             };
             out.push(v);
-        }
-        // The call's state takes them now.
-        for p in pending {
-            self.take_temp(&p);
         }
         out
     }
@@ -220,12 +265,12 @@ impl FnLower<'_, '_> {
         self.awaiting(drop_child.clone(), |lw| {
             lw.call(callee, vec![sp.clone(), cx], Some(Place::local(r)), false);
         });
-        self.after_poll(k, Operand::Copy(Place::local(r)), |lw| drop_child(lw));
+        self.after_poll(k, Operand::Copy(Place::local(r)), move |lw| drop_child(lw));
         let ret = self.cx.async_result(f);
         let ret = self.cx.subst(ret, &targs);
         let throws = self.cx.fn_throws(f, &targs);
         // The child's promise settled: one step before the caller goes on, as in Node.
-        let stepped = self.await_step(|lw| {
+        let stepped = self.await_step(move |lw| {
             let held = match throws {
                 Some(e) => lw.cx.intern(TyKind::Result(ret, e)),
                 None => ret,
@@ -254,7 +299,10 @@ impl FnLower<'_, '_> {
     /// itself (std/prelude/promise.velt). Nor does a program in which nothing can make the word
     /// non-0 (await_order.rs): it is lowered again without any step code.
     /// Returns whether step code was emitted.
-    pub(super) fn await_step(&mut self, drop_held: impl FnOnce(&mut Self)) -> bool {
+    pub(super) fn await_step(
+        &mut self,
+        drop_held: impl for<'a, 'b, 'c> Fn(&'c mut FnLower<'a, 'b>) + 'static,
+    ) -> bool {
         if self.in_std() {
             return false;
         }
@@ -263,8 +311,11 @@ impl FnLower<'_, '_> {
 
     /// The step itself ([`await_step`](Self::await_step)), in std code too: async generators
     /// take Node's steps in every caller (generator.rs).
-    pub(super) fn step(&mut self, drop_held: impl FnOnce(&mut Self)) -> bool {
-        if self.dead() || self.cx.no_await_steps {
+    pub(super) fn step(
+        &mut self,
+        drop_held: impl for<'a, 'b, 'c> Fn(&'c mut FnLower<'a, 'b>) + 'static,
+    ) -> bool {
+        if self.dead() || self.cx.no_await_steps || self.entry_no_steps {
             return false;
         }
         let cx = self.poll_cx();
@@ -349,11 +400,12 @@ impl FnLower<'_, '_> {
         self.switch_to(suspend);
         self.set_tag(k);
         self.terminate(Terminator::Return(cint(0, Ty::U32)));
-        self.cancel_block(k, |lw| {
+        let drop_yield: Awaited = Rc::new(move |lw| {
             if let Some(token) = token {
                 lw.sched_yield_drop(Operand::Copy(Place::local(token)));
             }
         });
+        self.cancel_block(k, drop_yield);
         self.switch_to(resume);
         if let Some(token) = token {
             let cx = self.poll_cx();
@@ -424,7 +476,7 @@ impl FnLower<'_, '_> {
         self.awaiting(drop_child.clone(), |lw| {
             lw.fut_poll_call(vec![fp.clone(), cx], Place::local(r));
         });
-        self.after_poll(k, Operand::Copy(Place::local(r)), |lw| drop_child(lw));
+        self.after_poll(k, Operand::Copy(Place::local(r)), move |lw| drop_child(lw));
         let slot_ty = self.cx.promise_slot(pty);
         let vt = self.cx.ty(slot_ty);
         let res = (vt != Ty::Unit).then(|| {
@@ -437,7 +489,7 @@ impl FnLower<'_, '_> {
         });
         self.fut_drop_call(vec![fp]);
         // The promise settled: one step before the code after the `await` runs, as in Node.
-        self.await_step(|lw| {
+        self.await_step(move |lw| {
             if let Some(r) = res {
                 lw.drop_glue(Place::local(r), slot_ty);
             }

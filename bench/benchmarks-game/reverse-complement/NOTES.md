@@ -15,6 +15,7 @@ official 10 KB `revcomp-input.txt`, and `expected-quick.txt` is the official
 | `main_st.go` | [Go #2](https://benchmarksgame-team.pages.debian.net/benchmarksgame/program/revcomp-go-2.html) (fastest single-threaded Go) | K P anonymous, Andrew Martin | 1 |
 | `main.js` | [Node #2](https://benchmarksgame-team.pages.debian.net/benchmarksgame/program/revcomp-node-2.html) (fastest Node with correct output) | Joe Farro, Jos Hirth, 10iii | 1 |
 | `main.velt` | idiomatic Velt with Node Buffer idioms: all of stdin read with `readAllBytesSync`, headers found with `indexOf`, each sequence written backwards (complemented, 60-column lines) into one `Buffer.alloc` output, sent with one `stdout.write` | | 1 |
+| `main_opt.velt` | Rust #1's algorithm (its scalar `reverse_chunks`, as on arm64): each sequence reversed and complemented in place from both ends inward, line by line, so the newlines stay put; all of stdin read with `readAllBytesSync`, one `stdout.write` | | 1 |
 | `main_mt.velt` | stdin read in chunks (`openRead`), each sequence's output in 16384-line blocks, each block a spawned task over its own slice of the sequence | | all cores |
 
 Deviations: Rust #1 uses the `memchr` crate, which the bench project does not depend on
@@ -30,7 +31,10 @@ Timings are in [../RESULTS.md](../RESULTS.md). `main.velt` takes about 1.5× the
 on one thread.
 
 - **Memory.** `main.velt` holds the whole input and the whole output (2 × 250 MB, about 580 MB
-  peak); Rust #1 reverses in place in its read buffer (125 MB).
+  peak); Rust #1 reverses in place in its read buffer (125 MB). `main_opt.velt` reverses in
+  place too and uses fewer cycles than Rust #1 on one thread on an M4 (0.51G against 0.55G), but
+  still peaks at about 513 MB: Rust #1 reads one sequence at a time, and `readAllBytesSync`
+  itself peaks at twice the input (#4171).
 - **Bulk byte operations.** Like Rust #1 and Go #2, `main.velt` finds line ends with a byte
   search instead of scanning one byte at a time: `u8[]`'s `indexOf` is a 16-byte SIMD search in
   Velt (`std/lang/bytes/search.velt`).

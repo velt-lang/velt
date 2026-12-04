@@ -389,13 +389,17 @@ pub fn ok_src(src: &str) -> hir::Program {
 /// and checks none of that printing, and a value printed checks none of the layout.
 pub fn ok_src_prebuilt(src: &str) -> hir::Program {
     use velt_common::std_hooks::HOOKS;
-    let mut l = load_src(src);
+    // This check's loader serves nothing, where a build's serves on demand what the walks
+    // through `any` in std's own code need (a missing walk is an internal error).
+    let walks = "import \"velt/lang/hooks/any_walk\";\nimport \"velt/lang/hooks/any_values\";\n";
+    let mut l = load_src(&format!("{walks}{src}"));
     // Their modules are not loaded: the build links the objects instead (std's float printing,
     // and `console.log`'s line breaking with its private state).
-    const OBJECTS: [&str; 3] = [
+    const OBJECTS: [&str; 4] = [
         "std/lang/hooks/number_shortest",
         "std/lang/hooks/inspect_layout_text",
         "std/lang/hooks/inspect_layout_atoms",
+        "std/lang/hooks/inspect_layout_cache",
     ];
     l.modules.retain(|m| !OBJECTS.contains(&m.path.as_str()));
     let none = |_: &[String]| None;

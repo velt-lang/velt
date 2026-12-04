@@ -39,6 +39,7 @@ mod clang;
 mod clang_probe;
 mod clang_run;
 mod clang_search;
+mod clang_zig;
 mod debug;
 mod eh;
 mod field;
@@ -68,6 +69,7 @@ pub use clang_probe::{ask_every_clang, set_probe_memo};
 pub use clang_search::{
     available, clang_version, describe_clang, find_clang, no_clang_compiles, rejected_clang,
 };
+pub use clang_zig::{set_installed_zig, set_pinned_llvm, InstalledZig};
 pub use llc::{find_wasm_tools, set_zig, LlvmTools, ZigSource};
 pub use target::{calls_outline_atomics, is_wasm};
 /// Options for [`emit_object`]: the same struct as the Cranelift backend's, so the driver can
@@ -229,6 +231,18 @@ fn parallel<T: Sync, R: Send>(
 pub fn emit_ir(program: &vir::Program, target: &str) -> Result<String, String> {
     let triple = target::normalize(target)?;
     checked_ir(program, &triple, false)
+}
+
+/// [`emit_ir`] for `cpu` with the lane slots (`function::lanes`) on or off, to compare.
+#[cfg(test)]
+pub(crate) fn emit_ir_lanes(
+    program: &vir::Program,
+    target: &str,
+    cpu: Option<&str>,
+    lanes: bool,
+) -> CodegenResult<String> {
+    let triple = target::normalize(target)?.with_cpu(cpu)?;
+    checked_ir(program, &target::Target { lanes, ..triple }, false)
 }
 
 /// The program as textual LLVM IR for `opts.target` and `opts.cpu`, as clang compiles it for an

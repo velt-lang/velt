@@ -221,8 +221,9 @@ impl FnCx<'_, '_> {
         let key = (object, self.cx.ty.fn_ptr(vec![], tag));
         if kind != "Number" {
             let msg = format!("TypeError: calling `{kind}` through the `constructor` of a value is not supported yet (#926)");
-            let (printed, msg) = class_object_args(&format!("[Function: {kind}]"), msg, span);
-            let init = hooks::class_object(printed, msg).ast(span);
+            let (printed, msg, name) =
+                class_object_args(&format!("[Function: {kind}]"), msg, kind, span);
+            let init = hooks::class_object(printed, msg, name).ast(span);
             return self.ctor_global(key, object, init, None, Want::Move, span);
         }
         // `(s: string, ...m: ClassMarker<number>[]): any => Number(s)`: callable as `Number`,
@@ -301,10 +302,20 @@ impl FnCx<'_, '_> {
                 }
             }
         };
-        let (printed, msg) = class_object_args(&printed, msg, span);
+        // Node's `name`: the class's own (`""` for an anonymous one).
+        let js_name = match self.class_ctor_name(d) {
+            Some(n) => n,
+            None => shown.clone(),
+        };
+        let js_name = if js_name == "(anonymous)" {
+            String::new()
+        } else {
+            js_name
+        };
+        let (printed, msg, name) = class_object_args(&printed, msg, &js_name, span);
         let init = match statics && !std {
-            true => hooks::class_object_statics(printed, msg).ast(span),
-            false => hooks::class_object(printed, msg).ast(span),
+            true => hooks::class_object_statics(printed, msg, name).ast(span),
+            false => hooks::class_object(printed, msg, name).ast(span),
         };
         self.ctor_global(key, d, init, None, want, span)
     }
@@ -370,10 +381,10 @@ impl FnCx<'_, '_> {
 /// `maker(printed, msg)` (the hook `classObject` or `classObjectStatics`): a class's
 /// (or kind's) object, printed as `printed` and stopping with `msg` when called. One closure
 /// for all, so one type and one `any` descriptor whatever the number of classes.
-/// The arguments of `classObject(printed, msg)` / `classObjectStatics(printed, msg)`.
-fn class_object_args(printed: &str, msg: String, span: Span) -> (Str, Str) {
+/// The arguments of `classObject(printed, msg, name)` / `classObjectStatics(printed, msg, name)`.
+fn class_object_args(printed: &str, msg: String, name: &str, span: Span) -> (Str, Str, Str) {
     let lit = |s: String| ty::Str::of(synth(ast::ExprKind::Lit(ast::Lit::Str(s)), span));
-    (lit(printed.to_string()), lit(msg))
+    (lit(printed.to_string()), lit(msg), lit(name.to_string()))
 }
 
 type Str = crate::hook_calls::Arg<ty::Str, ast::Expr>;

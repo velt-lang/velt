@@ -9,7 +9,7 @@
 import { Ptr } from "velt/ffi/ptr";
 import { errno } from "velt/ffi/errno";
 import { noInline } from "velt/lang/intrinsics";
-import { newKey, nowMs, setKey } from "#out-libc";
+import * as libc from "#out-libc";
 
 export { registerAtExit } from "./out_atexit";
 
@@ -37,6 +37,16 @@ export function yieldThread(): void {
   }
 }
 
+/** Sleeps while the `u32` at `word` is `expected` (the writer's lock); it may return early. */
+export function wordWait(word: usize, expected: u32): void {
+  libc.wordWait(word, expected);
+}
+
+/** Wakes one thread sleeping on the `u32` at `word`, if any. */
+export function wordWake(word: usize): void {
+  libc.wordWake(word);
+}
+
 /**
  * Whether standard output is a terminal: asked once by the writer, which keeps the answer (not
  * velt/process/tty's cache, state the writer's prebuilt object would share with the program).
@@ -52,17 +62,30 @@ export function stdoutIsTerminal(): bool {
  * wakes late), so a count of calls would wait that many times as long as asked.
  */
 export function pauseMs(): u32 {
-  const from = nowMs();
+  const from = libc.nowMs();
   // SAFETY: no precondition.
   unsafe {
     usleep$out(1000);
   }
-  const ms = nowMs() - from;
+  const ms = libc.nowMs() - from;
   return ms < 1 ? 1 : ms as u32;
 }
 
-/** Whether a thread's end may be the process's, whose last output it writes: never here. */
-export const END_WRITES: bool = false;
+/**
+ * Whether the end-of-thread callback running now is the process's end, which writes the last
+ * output: never here (`exit` runs the flush itself, with no buffer).
+ */
+export function endIsExit(): bool {
+  return false;
+}
+
+/** A write of standard output's buffer begins: nothing to note, `exit` ends no thread first. */
+export function writeStarts(): void {}
+
+/** How far that write got: only the process's end on Windows asks (`endIsExit`). */
+export function writeReached(): u32 {
+  return 2;
+}
 
 /** The thread key whose values are the threads' buffers (`registerThreadEnd`), plus one: 0 is none. */
 const END_KEY = new Atomic<u64>(0);
@@ -75,7 +98,7 @@ const END_KEY = new Atomic<u64>(0);
 @noInline
 export function registerThreadEnd(f: usize): void {
   if (END_KEY.load("acquire") === 0) {
-    END_KEY.store(newKey(f), "release");
+    END_KEY.store(libc.newKey(f), "release");
   }
 }
 
@@ -87,9 +110,12 @@ export function registerThreadEnd(f: usize): void {
 export function watchThreadExit(b: usize): void {
   const key = END_KEY.load("acquire");
   if (key !== 0) {
-    setKey(key, b);
+    libc.setKey(key, b);
   }
 }
+
+/** A thread that runs the program's code starts: `exit` runs the flush from any thread. */
+export function coverThreadExit(): void {}
 
 /** This thread gave its buffer back (`threadEnd`): its end has nothing to do. */
 export function unwatchThreadExit(): void {

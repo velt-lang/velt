@@ -698,6 +698,20 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
 - `Intrinsic::Attempt` (`attempt(f)`): see `hir/intrinsic.rs`; lowering calls `f` with the Result
   ABI and converts `Ok(v)` / `Err(e)` into the call's type by widening (`T | E`), or `null` / the
   error for `E | null`.
+- `using x = e; rest` of a class value with a `[Symbol.dispose]()` hook (outside generators) is
+  desugared by sema (`body/using.rs`, #3902): `rest` is a `Try` whose `catch` keeps the error
+  leaving it (rethrown with its own type, or wrapped with the hook's as a `SuppressedError`, of
+  std/lang/suppressed_error, which the parser imports as `__SuppressedError` into a module outside
+  std with a `using` declaration) and whose `finally` disposes when nothing was caught. The
+  cleanup is `if (isUnique(x)) { try { x[Symbol.dispose]() } finally { dropDisposed(x) } }`:
+  the hook is an ordinary method call (`Direct` or `Virtual`), so its error is the enclosing
+  code's, then `Intrinsic::DropDisposed` (additive), which drops the object without the hook and
+  leaves `x` `null` (the `catch` and the `finally` each hold a cleanup, so it borrows `x`). An
+  object another reference holds keeps its hook for its last drop (the drop glue, whose error is
+  uncaught), except one of a class whose hook may keep `this` (lowering's `keeps_this`): there
+  `isUnique` lowers to `true`, so the hook runs at the scope's end, and `dropDisposed` leaves the
+  object another reference holds with a drop that doesn't run the hook again. `await using` has
+  the same shape around `await x[Symbol.asyncDispose]()`.
 - Uncaught errors in `main` (or a detached task) print `Uncaught `, the error's text (what
   `Intrinsic::ErrorText` gives: `Bad [Error]: bad 3` for an error class, a string raw, another
   value as `console.log` shows it) and the throw's location to stderr, and exit 1.
@@ -740,6 +754,29 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   `Intrinsic::ModuleStateUsed()` (std only, additive, #2744): a constant `bool`, whether the
   program has module state (`Program::module_state`) or writes through `any` (a function's
   properties are module state), so that its tasks may take the module lock.
+  `Intrinsic::ArrayZeroed(n)` (std only, additive, #2196 track K): `arrayZeroed<T>(n: usize)`,
+  `T` a number type: an owned array of `n` zero elements, length and capacity `n`, which
+  generated code grows and frees as any array. Past the length limit it stops as
+  `ArrayWithCapacity` does. In a build whose generated code allocates through std's heap hooks
+  its buffer is std's zeroed allocation (the lowered hook `heapAllocZeroed`, mimalloc's
+  `mi_zalloc`, whose fresh pages need no write); elsewhere the runtime's allocation and a
+  `MemSet`. `Buffer.alloc` and every typed array's buffer are made with it.
+  `Intrinsic::StrFromWords(w0, w1, w2)` (std only, unsafe, additive, #2196 track K):
+  `strFromWords(w0: u64, w1: u64, w2: u64)`, the owned string whose value is the three words, in
+  any form (rt_abi.md "Strings"): a heap or slice form takes over one reference to its buffer,
+  which its drop gives back. Lowering assigns the words to a fresh owned temporary; no call.
+  `Intrinsic::StrStoreWords(s, w0, w1, w2)` (std only, unsafe, additive, #2196 track K):
+  `strStoreWords(s: Mut<string>, w0, w1, w2)`, the words stored as `s`'s value in place, the old
+  value not dropped (the caller gave its reference back or moved it into the words). The words
+  are evaluated first and `s`'s place taken last, as for `StrbufPushAsciiWords`; no call. std's
+  string core makes and updates heap strings with these two (a builder's length after a copy,
+  its buffer after growth).
+  `Intrinsic::FieldLeftUnset(f)` (std only, additive, #4226): `fieldLeftUnset(x.f)`, `f` a field
+  read (sema refuses anything else): a `bool`, whether the field is one a constructor may leave
+  unset (`Program::unset_fields`, as lowering tests its reads) and its slot holds nothing (its
+  first word is zero, as `Intrinsic::FieldUnset` tests it). The field is not read. For every other
+  field it is a constant `false` and nothing is emitted. The code velt/lang/equal generates
+  compares such fields with it, so `deepEqual` and `toEqual` read an unset field as `undefined`.
   `Intrinsic::FrameAddress()` (std only, additive, #4040): a `usize`, an address in the calling
   function's stack frame (in its caller's when inlined). Lowering takes a fresh local, stores 0
   in it and casts its `AddrOf` to the result, so the local lives in memory in that frame; no
@@ -797,6 +834,19 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   type is shared as one counted object, others may be shared by copying their fields. A fact of
   the whole program, so it is a table of the program, not a flag on the definition: a
   definition's checked form doesn't depend on what other code does (#2943).
+- `Program::unset_fields` (additive, #4082): the class fields `(class, field index)` that may
+  hold nothing when read, because a constructor lets `this` escape its straight-line code (a
+  closure made there, a method called on it, `this` handed on) before assigning them, or is a
+  base constructor that does so while a subclass's own fields are unassigned. Only fields of a
+  class instance, `Map`, function, interface value whose data pointer is never 0 once set (an
+  interface, `object` or `Function`; #4273), `any` or `unknown` (#4285) or type parameter; each
+  subclass's entry is listed too.
+  Lowering tests the slot (its first word is zero, as `Intrinsic::FieldUnset` does; for an
+  `any` or `unknown` its descriptor word, as its first word may hold a primitive) at every
+  read of such a field, each place formed through it and each destructuring of it, but not at
+  a store to it, and stops with the `TypeError` JavaScript throws there; an `any` or `unknown`
+  slot that holds nothing is given `undefined` instead, which the read goes on with; a type
+  parameter's field only where it is instantiated with one of those types.
 - `Program::freezable` (additive, #2623): the object types (without type parameters) whose values
   may be frozen at run time: a type `Object.freeze` is given a value of that the program writes,
   or whose values reach `Object.isFrozen`, closed over the types sharing its storage (the same
@@ -885,6 +935,12 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   `Intrinsic::SameValue` (`Object.is`) by SameValue, and `Intrinsic::KeyEq`,
   `Intrinsic::IncludesEq` and `Intrinsic::Hash` by SameValueZero, also when an `any` holds it.
   It is Copy when its fields are (they always are).
+- `AdtDef::c_type` (additive): the type is declared with `declare c type` (design/c-ffi.md,
+  a type that exists only behind `Ptr<T>`). Its kind is `Class`, but it is never an object
+  with a class header: it gets no class id (`velt_vir` `class_test.rs`), no arm in a dispatch
+  over the program's classes (sema's `dynamic_class_match`) and no case in a subclass
+  dispatch, so a C binding std loads (a `timespec` in a clock module) changes no program's
+  class ids or dispatches, whether std is read up front or on demand (#4125).
 - `AdtDef::to_string`, `to_json`, `inspect` (additive): a class's `toString()`, `toJSON()` and
   `[util.inspect.custom]()` methods, own or inherited (sema's `hooks.rs`), as functions glue can
   call: instance methods with no type parameters of their own, neither async nor generators, that
@@ -1036,6 +1092,26 @@ mode (rt_abi_async.md §9.1).
 whose receiver is always `Global(d)` of a module `const` initialized by such an `AdtLit` (sema
 `thread_locals` reports any other). Lowering never evaluates the receiver: `d` names the value
 (`velt_tls_*` externs, rt_abi.md "Thread-local values") and the literal is its starting value.
+
+## Async context (velt/async_context; additive)
+
+`AsyncLocalStorage` (std/async_context) keeps the current frame of the async context, an
+immutable std `Frame` object, behind three std-only intrinsics:
+- `Call { Intrinsic(ContextFrame), [] }` of type `F | null` (`F` the frame class): another
+  reference to the current frame, `null` for the empty context;
+- `Call { Intrinsic(ContextEnter), [f] }` of type `u64`, `f: F | null` borrowed: `f` becomes the
+  current frame, not counted (the caller keeps it alive), and the word it replaces is the result;
+- `Call { Intrinsic(ContextLeave), [prev] }`: the word `prev` is current again.
+
+The current frame is one word of thread-local storage (`velt_tls_*`, named as a
+`ThreadLocal<u64>` constant `velt/async_context::frame` would be). In a program that lowers a
+`ContextFrame`, every async function's state (not a generator's, nor one whose body has no `await`:
+it never suspends, so its one poll runs where it is made) holds another reference to the frame
+current where the state is made, the empty context for a spawned call, whose task may run on
+another thread. Its poll makes that frame current at the start of each dispatch case and gives the
+replaced word back before each return and at the end of an unwind, and the machine releases the
+frame where it ends (done, threw, cancelled, unwound). The word therefore never crosses threads.
+A program with no `ContextFrame` lowers as before.
 
 ## `Atomic<T>` (docs/internals/design/atomics.md; additive)
 

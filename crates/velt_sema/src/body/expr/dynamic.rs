@@ -64,6 +64,18 @@ impl FnCx<'_, '_> {
         if to.is_some() && from.is_none() && self.reject_frozen_array_dynamic(&h, exp) {
             return Ok(self.error_expr(h.span));
         }
+        // An `any` (`unknown`, `object`) as a record of `unknown` values is a view of its object,
+        // as one of `any` values is (record_view_cast.rs): lowering sees `Record<string, any>`.
+        // Not in std, whose conversions make no views (velt_vir lower/record_view.rs).
+        if from.is_some() && to.is_none() && !self.cx.scopes[self.module].is_std {
+            if self.record_of_unknown(exp) {
+                self.cx.any_unknown_views = true;
+            }
+            // A record a write through which may reach an object (`Write::view`).
+            if self.record_of_dynamic(exp) {
+                self.cx.object_copies.dynamic_records = true;
+            }
+        }
         match (from, to) {
             (None, None) => Err(h),
             (None, Some(d)) if !self.takes_static(d, h.ty) => Err(h),
@@ -289,6 +301,10 @@ impl FnCx<'_, '_> {
             return Err(h);
         };
         self.cx.note_dyn_object_source(h.ty);
+        if !self.cx.scopes[self.module].is_std {
+            self.cx.note_any_held(h.ty);
+            self.note_held_text(h.ty);
+        }
         let mut h = h;
         self.force_move(&mut h);
         Ok(self.mk(
