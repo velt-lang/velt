@@ -475,6 +475,11 @@ impl FnCx<'_, '_> {
     pub(super) fn place_text(&self, h: &hir::Expr) -> Option<String> {
         match &h.kind {
             H::Local(l, _) => Some(self.f.locals[l.0 as usize].name.clone()),
+            // A nullable or union local narrowed to one of its types (`let t: [A, B] | null`
+            // after `if (t)`) reads as itself.
+            H::UnwrapSome(inner, _) | H::UnwrapVariant { expr: inner, .. } => {
+                self.place_text(inner)
+            }
             H::Field { base, index, .. } => {
                 let TyKind::Adt(d, _) = self.cx.ty.kind(base.ty) else {
                     return None;

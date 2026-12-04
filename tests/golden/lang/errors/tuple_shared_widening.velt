@@ -26,3 +26,16 @@ class Dog extends Animal {}
 const dogs: [Dog, number] = [new Dog(), 1];
 const animals: [Animal, number] = dogs;
 console.log(animals[1]);
+
+// A nullable local narrowed to its tuple, as in sigx's jsx-runtime.ts: the error names it.
+function narrowed(b: unknown, p: Processor): boolean {
+  let tuple: [object, string] | null = null;
+  if (Array.isArray(b)) {
+    tuple = b as [object, string];
+  }
+  if (tuple) {
+    return p(tuple);
+  }
+  return false;
+}
+console.log(narrowed([o, "k"], (b) => b[1] === "k"));
