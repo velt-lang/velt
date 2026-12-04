@@ -167,12 +167,48 @@ function fifth() {
   console.log(m.size, m.has("k"));
 }
 
+// An element of a `void` array past its end is `undefined` too (the index is tested, the element
+// isn't read), and a destructuring default over a `void` field or element always applies.
+function defaultK() {
+  const o = { k: log("k") };
+  const { k = 5 } = o;
+  return k;
+}
+
+function sixth() {
+  const xs = [log("1"), log("2")];
+  console.log(xs[0] === undefined, xs[5] === undefined, xs[5] == null, xs[5] === null);
+  let i = 0;
+  while (xs[i] === undefined && i < xs.length) {
+    i++;
+  }
+  let n = 0;
+  for (let j = 0; j < 4; j++) {
+    if (xs[j] !== undefined) {
+      n++;
+    }
+  }
+  console.log(i, n, xs[i + 3] != null);
+  const { d = "dd" } = { d: log("d") };
+  console.log(d, defaultK());
+  for (const { v = 1 } of [{ v: log("v") }]) {
+    console.log(v);
+  }
+  console.log([{ v: log("m") }].map(({ v = 2 }) => v).join(","));
+  const [{ w = 3 }] = [{ w: log("w") }];
+  const {
+    a: { b = 4 },
+  } = { a: { b: log("b") } };
+  console.log(w, b);
+}
+
 async function all() {
   await main();
   await more();
   await third();
   await fourth();
   fifth();
+  sixth();
 }
 
 all();
