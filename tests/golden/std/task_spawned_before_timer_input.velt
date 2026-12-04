@@ -1,0 +1,39 @@
+// check: also with VELT_THREADS=4
+// A task spawned in a poll starts before a task that a timer woke by the end of that poll, as in
+// Node, where the spawned function starts in the poll itself (issue #4455). Each round spawns
+// `started` after `timed`'s sleep is due; in the rounds whose poll ends at a reactor turn, the
+// timer's wake was input and ran first.
+// Node twin: task_spawned_before_timer_input.mjs.
+function spin(ms: number): void {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {}
+}
+
+const order: string[] = [];
+
+async function timed(i: number): Promise<void> {
+  // timing: the timer's wake is the input this checks; it is due before `started` is spawned.
+  await sleep(1);
+  order.push(`t${i}`);
+}
+
+async function started(i: number): Promise<void> {
+  order.push(`s${i}`);
+}
+
+async function main(): Promise<void> {
+  let first = 0;
+  const rounds = 130;
+  for (let i = 0; i < rounds; i++) {
+    const t = spawn(timed(i));
+    await yieldNow();
+    spin(2);
+    const s = spawn(started(i));
+    await t;
+    await s;
+    if (order[order.length - 2] === `s${i}`) {
+      first++;
+    }
+  }
+  console.log(`spawned first in ${first} of ${rounds}`);
+}
