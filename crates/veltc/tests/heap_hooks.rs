@@ -18,6 +18,8 @@ use std::path::Path;
 use std::process::Output;
 
 mod no_window;
+#[allow(dead_code)] // its in-process `release_ir` and `values`: the IR here comes from `velt`
+mod optimized_ir;
 mod rc_stats;
 mod test_dir;
 
@@ -430,33 +432,72 @@ const NO_ESCAPE: &str = "interface Shape {\n  area(): number;\n}\n\n\
     t += it.weight();\n  }\n  return t;\n}\n\n\
     function main() {\n  console.log(run(1000));\n}\n";
 
+/// `velt build --release --emit <emit> shapes.velt` of [`NO_ESCAPE`] with the probe std, the build
+/// cache off and the heap hooks on: its stdout, after checking that it built.
+fn no_escape_build(dir: &test_dir::TestDir, emit: &str, out: Option<&Path>) -> Vec<u8> {
+    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    cmd.args(["build", "--release", "--emit", emit, "shapes.velt"]);
+    if let Some(out) = out {
+        cmd.arg("-o").arg(out);
+    }
+    cmd.env("VELT_STD", dir.path().join("std"))
+        .env("VELT_BUILD_CACHE", "off")
+        .env("VELT_HEAP_HOOKS", "1")
+        .env_remove("VELT_RC_STATS")
+        .env_remove("VELT_RT_DEBUG_ALLOC")
+        .current_dir(dir.path());
+    let built = cmd.output().unwrap();
+    assert!(built.status.success(), "{}", text("build", &built));
+    built.stdout
+}
+
+/// The allocators a function of the program could call: mimalloc's, the heap hooks' (velt_opt
+/// `heap_calls`) and the runtime's.
+const ALLOCATORS: [&str; 4] = ["mi_malloc", "velt.heap.alloc", "allocLarge", "velt_rt_alloc"];
+
 /// mimalloc's functions carry the runtime's `allockind` and `alloc-family` (#4104): LLVM deletes
 /// the allocation and free of an object that doesn't escape, as it did with the runtime's
-/// functions, so the release object of [`NO_ESCAPE`] allocates nothing. (It may name `mi_free`:
-/// std's `strDrop`, compiled in without the build cache, frees a string buffer with it, #2196.)
+/// functions, so after clang's optimizer (as a release build runs it) the program's own code of
+/// [`NO_ESCAPE`], `run` and the `main` it is inlined into, calls no allocator. The object as a
+/// whole may: without the build cache std's string core is compiled into it, whose buffers come
+/// from mimalloc (#2196: `strDrop` frees with `mi_free`; `strConcat`, which the messages of an
+/// index out of bounds and of a failed allocation are built with, allocates with `mi_malloc`).
+/// The runtime's allocator it never names.
 #[test]
 fn an_object_that_does_not_escape_is_not_allocated() {
     let dir = test_dir::TestDir::new();
     probe_std(&dir);
     std::fs::write(dir.path().join("shapes.velt"), NO_ESCAPE).unwrap();
     let obj = dir.path().join("shapes.o");
-    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
-    cmd.args(["build", "--release", "--emit", "obj", "shapes.velt", "-o"])
-        .arg(&obj)
-        .env("VELT_STD", dir.path().join("std"))
-        .env("VELT_BUILD_CACHE", "off")
-        .env("VELT_HEAP_HOOKS", "1")
-        .env_remove("VELT_RC_STATS")
-        .env_remove("VELT_RT_DEBUG_ALLOC")
-        .current_dir(dir.path());
-    let out = cmd.output().unwrap();
-    assert!(out.status.success(), "{}", text("build", &out));
+    no_escape_build(&dir, "obj", Some(&obj));
     let bytes = std::fs::read(&obj).unwrap();
     let names = |s: &[u8]| bytes.windows(s.len()).any(|w| w == s);
-    for name in [&b"mi_malloc"[..], b"velt_rt_alloc", b"velt_rt_free"] {
+    for name in [&b"velt_rt_alloc"[..], b"velt_rt_free"] {
         let shown = String::from_utf8_lossy(name);
         assert!(!names(name), "the object still calls {shown}");
     }
+    let Some(clang) = velt_codegen_llvm::find_clang() else {
+        eprintln!("note: clang not available; skipping the optimized IR");
+        return;
+    };
+    let ir = String::from_utf8(no_escape_build(&dir, "llvm", None)).unwrap();
+    let host = velt_codegen_llvm::host_triple();
+    let ir = optimized_ir::optimized(&clang, ir, &host).expect("clang has the host target");
+    // Names as clang prints them, quoted or not.
+    let ours = ["@_V3run(", "@_V4main(", "@velt_main("];
+    let mut seen = 0;
+    for function in ir.split("\ndefine ").skip(1) {
+        let head = function.lines().next().unwrap_or_default().replace('"', "");
+        if !ours.iter().any(|n| head.contains(n)) {
+            continue;
+        }
+        seen += 1;
+        for a in ALLOCATORS {
+            let calls = function.lines().any(|l| l.contains("call ") && l.contains(a));
+            assert!(!calls, "{head} still calls {a}:\n{function}");
+        }
+    }
+    assert!(seen > 0, "none of {ours:?} in the optimized IR");
 }
 
 const COUNTED: &str = r#"
