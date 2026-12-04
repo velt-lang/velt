@@ -33,6 +33,10 @@ impl FnLower<'_, '_> {
                     if let Some(v) = self.builder_append_literal(&f.name, args) {
                         return v;
                     }
+                    // `join` of symbols in a `try` (template/symbol_join.rs).
+                    if let Some(v) = self.symbol_join(&f.name, args, ty) {
+                        return v;
+                    }
                     // A frozen write's error or `ToString`'s, outside typed throw sets
                     // (frozen_mark.rs).
                     if self.fault_call(&f.name) {

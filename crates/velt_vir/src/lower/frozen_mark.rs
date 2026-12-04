@@ -9,7 +9,7 @@
 //! the next lowering pass on, its box's count word carrying the mark.
 
 use super::operand::proj;
-use super::{cint, FnLower, ScopeKind};
+use super::{cint, ice, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 use velt_sema::hir::{self, TyId, TyKind};
 
@@ -151,8 +151,21 @@ impl FnLower<'_, '_> {
         let outlined = std::mem::replace(&mut self.uncaught_glue, true);
         let v = call(self);
         self.uncaught_glue = outlined;
-        self.scopes.pop();
+        self.pop_uncaught();
         v
+    }
+
+    /// Ends the `ScopeKind::Uncaught` scope around a call: what it owns (the call's result and
+    /// argument temporaries) is the enclosing scope's to drop, as if the scope had not been there.
+    pub(super) fn pop_uncaught(&mut self) {
+        let Some(s) = self.scopes.pop() else {
+            ice("an uncaught scope's end without the scope");
+        };
+        match self.scopes.last_mut() {
+            Some(outer) => outer.drops.extend(s.drops),
+            None if s.drops.is_empty() => {}
+            None => ice("an uncaught scope owning temporaries with no scope around it"),
+        }
     }
 
     /// The body of `Glue::Uncaught` for an error of type `ty` at `*err`: the report

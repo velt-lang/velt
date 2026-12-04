@@ -366,10 +366,12 @@ impl FnCx<'_, '_> {
         }
         if self.cx.scopes[f.module].is_std
             && velt_common::std_hooks::is_text_fault(&f.name)
-            && !velt_common::std_hooks::is_text_fault(&self.fn_name)
+            && (!velt_common::std_hooks::is_text_fault(&self.fn_name) || !self.outer.is_empty())
         {
             // `ToString`'s `TypeError`, a runtime fault (velt_common `std_hooks::text_faults`):
-            // its `catch` is typed as for a call through `any` (catch_any.rs).
+            // its `catch` is typed as for a call through `any` (catch_any.rs). A closure in one of
+            // those functions (the `ToPrimitive` dispatch's `() => any` steps, any_prim.rs) is a
+            // function of its own, which lowering faults in (velt_vir `fault_call`).
             self.note_any_call();
             return;
         }

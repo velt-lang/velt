@@ -2,6 +2,7 @@
 // symbol written as text, an object whose `toString` and `valueOf` both return objects. A
 // `catch` of the same function catches it, in each of the ways a program writes the
 // conversion; its `finally` runs, and the function goes on after it.
+// check: no leaks
 
 function show(what: string, e: unknown): void {
   console.log(what, e instanceof TypeError, (e as Error).message);

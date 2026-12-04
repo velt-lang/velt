@@ -92,6 +92,7 @@ pub(super) fn flatten<'e>(
 }
 
 mod js_list;
+mod symbol_join;
 mod symbol_text;
 
 use symbol_text::SYMBOL_TO_STRING;
