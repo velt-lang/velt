@@ -62,7 +62,7 @@ fn table_covers_the_documented_abi() {
         "velt_rt_exit",
         "velt_rt_alloc",
         "velt_rt_str_concat",
-        "velt_rt_thread_yield",
+        "velt_rt_strbuf_new",
     ] {
         assert!(
             documented.contains(known),
