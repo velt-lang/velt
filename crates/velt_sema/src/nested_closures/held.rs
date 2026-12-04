@@ -13,11 +13,11 @@ use super::{group_misfit, Cand};
 
 /// Mark in `conv` the candidates to convert: those already marked, the held ones (`held`), and
 /// the ones using a marked one. A held one stays a declaration when converting it would make a
-/// recursive group that doesn't fit (`group_misfit`), would convert a decorated one, or one
-/// that a nested function staying a declaration (a generic one, an overloaded one, one using
-/// `this`) uses (`pinned`: the names those use), as it couldn't see a closure constant: those
-/// are reported as not supported where they capture a local, and a held declaration that
-/// captures nothing compiles as before.
+/// recursive group that doesn't fit (`group_misfit`), would convert a decorated one or one with
+/// a parameter initializer, or one that a nested function staying a declaration (a generic one,
+/// an overloaded one, one using `this`) uses (`pinned`: the names those use), as it couldn't see
+/// a closure constant: those are reported as not supported where they capture a local, and a
+/// held declaration that captures nothing compiles as before.
 pub(super) fn mark(
     stmts: &[ast::Stmt],
     cands: &[Cand],
@@ -61,11 +61,12 @@ fn spread(cands: &[Cand], conv: &mut [bool]) {
     }
 }
 
-/// Do the candidates `trial` adds to `before` convert without a new error: none decorated, and
-/// every recursive group holding one of them fits.
+/// Do the candidates `trial` adds to `before` convert without a new error or a lost default:
+/// none decorated, none with a parameter initializer (`Cand::inits`: a closure constant drops
+/// them), and every recursive group holding one of them fits.
 fn fits(stmts: &[ast::Stmt], cands: &[Cand], before: &[bool], trial: &[bool]) -> bool {
     let added = |a: usize| trial[a] && !before[a];
-    if (0..cands.len()).any(|a| added(a) && cands[a].decorated.is_some()) {
+    if (0..cands.len()).any(|a| added(a) && (cands[a].decorated.is_some() || cands[a].inits)) {
         return false;
     }
     let idx: Vec<usize> = (0..cands.len()).filter(|&a| trial[a]).collect();

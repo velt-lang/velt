@@ -360,6 +360,22 @@ pub(super) fn body_holds(decl: &ast::Stmt, names: &[&str]) -> bool {
     names.iter().any(|n| s.held.contains(*n))
 }
 
+/// Does a parameter in `ps` have an initializer: a default, `?` (a `null` default), or a
+/// default inside a destructured parameter (`{ a = 1 }`, `[x = 0]`)?
+pub(super) fn param_inits(ps: &[ast::Param]) -> bool {
+    fn pat(p: &ast::Pattern) -> bool {
+        use ast::PatternKind as P;
+        match &p.kind {
+            P::Ident(_) | P::Wildcard => false,
+            P::Object { fields, .. } => fields.iter().any(|(_, sub)| pat(sub)),
+            P::Array { elems, .. } => elems.iter().any(pat),
+            P::Default { .. } => true,
+        }
+    }
+    ps.iter()
+        .any(|p| p.default.is_some() || p.optional || p.pattern.as_ref().is_some_and(pat))
+}
+
 pub(crate) fn scan_stmt(st: &ast::Stmt) -> Scan {
     let mut s = Scan::default();
     s.stmt(st);

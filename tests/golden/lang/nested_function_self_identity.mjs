@@ -228,3 +228,56 @@ function viaArray() {
 
 console.log("passed on", viaArg(), viaPush(), viaNew(), viaMap(), viaSort());
 console.log("spread, array", viaSpread(), viaArray());
+
+// A held nested function with a parameter initializer stays a declaration: called without
+// the argument, typed and through `any`, and a default reading the function itself or
+// calling another nested function.
+function mkDefault() {
+  function inner(n, m = 3) {
+    return n + m;
+  }
+  return inner;
+}
+
+function typedDefault() {
+  function inner(n, m = 3) {
+    return n + m;
+  }
+  const k = inner;
+  return inner(1) + k(1);
+}
+
+function selfDefault() {
+  function r(n, self = r) {
+    return n === 0 ? self : r(n - 1);
+  }
+  const k = r;
+  return r(2) === k;
+}
+
+function callDefault() {
+  function base() {
+    return 7;
+  }
+  function inner(n, m = base()) {
+    return n + m;
+  }
+  const k = inner;
+  return inner(1) + k(2) + k(1, 1);
+}
+
+function optionalAndPattern() {
+  function opt(n, m) {
+    return `${n}:${m ?? "none"}`;
+  }
+  function pat({ a = 5 }) {
+    return a;
+  }
+  const o = opt;
+  const p = pat;
+  return `${o(1)} ${opt(1, 2)} ${p({})} ${pat({ a: 6 })}`;
+}
+
+const fd = mkDefault();
+console.log("defaults", fd(1), fd(1, 5), typedDefault());
+console.log("default reads", selfDefault(), callDefault(), optionalAndPattern());

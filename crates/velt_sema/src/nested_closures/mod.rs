@@ -150,6 +150,9 @@ struct Cand {
     encloses: bool,
     /// The span of its first decorator: a closure constant takes none.
     decorated: Option<Span>,
+    /// Does a parameter have an initializer (`m = 3`, `m?`, `{ a = 1 }`)? A closure constant
+    /// drops them, so one held only for its identity stays a declaration, as before.
+    inits: bool,
 }
 
 /// The entry of `locals` standing for class `name` declared in an enclosing function (no
@@ -327,6 +330,7 @@ impl Rw {
                 free,
                 encloses,
                 decorated: f.sig.decorators.first().map(|d| d.span),
+                inits: scan::param_inits(&f.sig.params),
             });
         }
         // Those capturing a local, then those using one of those (a closure constant).
