@@ -1,16 +1,28 @@
 // velt/lang/hooks (internal): a spread through `any` (`velt_sema` `for_any.rs`
 // `any_iterator_values`), out of the program's code; a program with no spread through `any` does
-// not load this module.
+// not load this module. Its calls through `any` (a generator's `next()`) are the program's: what
+// they throw reaches the spread's `catch` (`velt_common::std_modules::ANY_CALL_MODULES`).
 
 /**
  * What a spread of `x` takes: the values a `Map`'s or a `Set`'s iterator or a helper (`helper`,
  * which the caller tests, as only a program that makes helpers has their class) has left, as an
- * array, in one pass (their `toArray()`, leaving them done); anything else as it is (the spread
+ * array, in one pass (their `toArray()`, leaving them done); a generator's, from its `next()`
+ * until it is done (what its body throws leaves the spread); anything else as it is (the spread
  * takes arrays).
  */
 export function anyValues(x: any, helper: bool): any {
   if (x instanceof MapIterator || x instanceof SetIterator || helper) {
     return x.toArray();
+  }
+  if (x instanceof Generator) {
+    const out: any[] = [];
+    while (true) {
+      const r = x.next();
+      if (r.done) {
+        return out;
+      }
+      out.push(r.value);
+    }
   }
   return x;
 }

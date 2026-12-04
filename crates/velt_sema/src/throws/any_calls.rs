@@ -401,6 +401,9 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
             // methods are its own and don't set the flag (when another value sets it, their
             // errors are carried back too). An object type is the shape of the program's values
             // wherever it was first written.
+            // A generator runs the program's body: its `next()` throws what the body throws (`E`),
+            // and its `throw(e)` throws `e` back unless the body catches it, whatever `E` is.
+            TyKind::Adt(d, _) if cx.generator_class() == Some(*d) => return true,
             TyKind::Adt(d, args) if std_class(cx, *d) => {
                 todo.extend(args.iter().copied());
                 continue;

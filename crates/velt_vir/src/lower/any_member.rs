@@ -185,16 +185,25 @@ impl Cx<'_> {
             TyKind::Adt(d, args) => match self.hir.def(*d) {
                 hir::Def::Adt(_) => true,
                 // A union whose members are boxable (`string | symbol`, an element of the keys
-                // `Reflect.ownKeys` lists): boxed as the member it holds.
+                // `Reflect.ownKeys` lists): boxed as the member it holds. A generic one
+                // (`IteratorResult<T>`, what a generator's `next()` returns) too: a member that is
+                // a type parameter is judged by its argument, and the box takes the member's
+                // type with the arguments in (`variant_tys`).
                 hir::Def::Enum(e) => {
                     e.is_union
-                        && args.is_empty()
                         && e.variants.iter().all(|v| match v.payload.as_slice() {
-                            // A promise member is boxed as it is (any_await.rs).
                             [p] => {
-                                !self.is_dynamic(*p)
-                                    && (self.any_boxable_plain(*p)
-                                        || matches!(self.raw_kind(*p), TyKind::Promise(..)))
+                                let p = match self.raw_kind(*p) {
+                                    TyKind::Param(k) => match args.get(*k as usize) {
+                                        Some(&a) => a,
+                                        None => return false,
+                                    },
+                                    _ => *p,
+                                };
+                                // A promise member is boxed as it is (any_await.rs).
+                                !self.is_dynamic(p)
+                                    && (self.any_boxable_plain(p)
+                                        || matches!(self.raw_kind(p), TyKind::Promise(..)))
                             }
                             _ => false,
                         })
