@@ -220,6 +220,19 @@ impl FnCx<'_, '_> {
                     if let Some(h) = self.static_field(c, prop, want, span) {
                         return h;
                     }
+                    // `Number.parseFloat` and `Number.parseInt` are the global functions
+                    // themselves (`Number.parseInt === parseInt` in JavaScript).
+                    if id.name == "Number"
+                        && matches!(prop.name.as_str(), "parseFloat" | "parseInt")
+                    {
+                        if let Some(d) = self.cx.prelude_fn(&prop.name) {
+                            return self.def_value(d, prop, exp, want);
+                        }
+                    }
+                    // A static method held as a value (`const pf = Number.parseFloat`).
+                    if let Some(h) = self.static_method_value(c, c, prop, exp, span) {
+                        return h;
+                    }
                 }
                 if let Some(Item::Def(d)) = item {
                     if self.cx.enum_info(d).is_some() {

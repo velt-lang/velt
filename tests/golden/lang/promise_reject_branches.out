@@ -1,0 +1,22 @@
+once stored ok 1
+once passed ok 1
+once tuple ok 1 | ok s
+once stored rej u1
+once passed rej u2
+once tuple ok 2 | rej u5
+first branch rejects rej u8
+second branch rejects ok 1
+both call rej e1
+nested ok 1
+nested first rej u6
+tuple 0 rej t0 | ok s
+tuple 1 ok 1 | ok 5
+elements ok 1 | ok 3
+first branch rejects ok 2
+second branch rejects rej u9
+both call rej e2
+nested rej u4
+nested first ok 1
+tuple 0 ok 2 | ok t
+tuple 1 ok 2 | rej t1
+elements rej x | ok 3

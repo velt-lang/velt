@@ -15,7 +15,12 @@ import * as wp from "./sched_wake_pause";
 @noInline
 export function dropPaused(n: usize, fl: u32): void {
   wp.taskRead();
-  dropStarted(n, fl, aw.ownSide(n, fl));
+  const own = aw.ownSide(n, fl);
+  if (!own) {
+    // Held for a finish that lets go of its task (sched_wake_pause.velt `VELT_SCHED_DROP_PAUSE`).
+    wp.beforeDrop(n);
+  }
+  dropStarted(n, fl, own);
 }
 
 /**
