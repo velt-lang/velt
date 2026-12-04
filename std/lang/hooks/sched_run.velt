@@ -135,11 +135,17 @@ function ended(e: usize, k: usize, mode: u32, yields: bool): void {
     }
     // Woken during its poll, or its root yielded (a later turn, sched_turn_work.velt).
     tf.queuedAfter(k, was);
-    if (again(e, mode)) {
+    // On the input when only input woke it (`requeueAfter`).
+    const input = tf.inputWoke(was) && mode !== t.M_LAZY;
+    if (!input && again(e, mode)) {
       m.st(e + t.E_AGAIN, k);
     } else {
       q.lock(e, mode);
-      q.pushRest(e, k, mode);
+      if (input) {
+        q.pushIo(e, k);
+      } else {
+        q.pushRest(e, k, mode);
+      }
       q.unlock(e, mode);
     }
   }
@@ -341,8 +347,7 @@ function runEnd(e: usize, k: usize, mode: u32): void {
   } else if (m.load(k + t.T_WOKEN) !== 0) {
     // Promises woken during this poll run in its next one, a later turn when only input woke them
     // (sched_turn_fresh.velt `wokenAgain`).
-    tf.wokenAgain(k);
-    requeue(e, k, mode);
+    requeueAfter(e, k, mode, tf.wokenAgain(k));
   } else if (lt.parks(k)) {
     // Parked for ever: one more poll, which drops its root (sched_task_lost.velt `cancel`).
     m.store32(k + t.T_STATE, t.SCHEDULED);
@@ -352,7 +357,7 @@ function runEnd(e: usize, k: usize, mode: u32): void {
     if (was !== t.RUNNING) {
       // Woken during its poll, or its root yielded (a later turn, sched_turn_work.velt).
       tf.queuedAfter(k, was);
-      requeue(e, k, mode);
+      requeueAfter(e, k, mode, tf.inputWoke(was));
     }
   }
 }
@@ -378,6 +383,23 @@ function requeue(e: usize, k: usize, mode: u32): void {
     m.st(e + t.E_AGAIN, k);
   } else {
     wk.push(e, k);
+  }
+}
+
+/**
+ * `requeue` of task `k` woken during its poll: on the input when only input woke it (`input`,
+ * sched_turn_fresh.velt `inputWoke`), as a wake of an idle task by that input is, ahead of input
+ * still in the inbox (#4453); a lazy worker 0 runs it next (`E_AGAIN`) unless something is queued.
+ */
+function requeueAfter(e: usize, k: usize, mode: u32, input: bool): void {
+  if (input && mode !== t.M_LAZY) {
+    // The worker's mode now, as `wk.push` reads it: a rescue may have changed it during the poll.
+    const now = m.load32Relaxed(e + t.E_MODE);
+    q.lock(e, now);
+    q.pushIo(e, k);
+    q.unlock(e, now);
+  } else {
+    requeue(e, k, mode);
   }
 }
 

@@ -1,0 +1,83 @@
+// velt/lang/hooks (tests): a task woken by input during its own poll is queued on the input at the
+// poll's end, in a program that hands no promises over too (sched_turn_fresh.velt `inputWoke`,
+// sched_run.velt `requeueAfter`, #4453), run by `velt test std/`. A wake from off the workers (a
+// blocking pool's thread) marks the running task (`NOTIFIED` with `S_FRESH`); a wake from a task's
+// run does not. Hand-made task blocks stand in for the poll.
+import { describe, expect, it } from "velt/test";
+import { Ptr, export as cExport } from "velt/ffi";
+import { addressAtomicLoad, addressAtomicStore, exportedAddress } from "velt/lang/intrinsics";
+import * as th from "#sched-thread";
+import * as mr from "velt/lang/hooks/mem_raw";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as t from "velt/lang/hooks/sched_task";
+import * as tf from "velt/lang/hooks/sched_turn_fresh";
+import * as tw from "velt/lang/hooks/sched_turn_work";
+import * as sw from "velt/lang/hooks/sched_wake";
+
+/** Bytes of a hand-made task block: past every field these read or write. */
+const TASK: usize = 256;
+
+/** A task block in state `s`. */
+function task(s: u32): usize {
+  const k = m.zeroed(TASK);
+  m.st32(k + t.T_STATE, s);
+  return k;
+}
+
+describe("a wake of a running task, in a program that hands no promises over (#4453)", () => {
+  it("marks it woken by input from off the workers, and not from a task's run", () => {
+    const k = task(t.RUNNING);
+    const out = m.zeroed(16);
+    m.storeRelease(out + 8, k);
+    // SAFETY: an `@export`ed `void* f(void*)`, what the thread runs.
+    expect(th.startDetached(unsafe { exportedAddress(wakeOffWorkers) }, out)).toBe(true);
+    const start = performance.now();
+    while (loadWord(out) === 0 && performance.now() - start < 10000) {}
+    expect(loadWord(out)).toBe(1);
+    const s = m.ld32(k + t.T_STATE);
+    expect(s).toBe(t.NOTIFIED | tw.S_FRESH);
+    expect(tf.inputWoke(s)).toBe(true);
+    // From this test's run, a task's: no cause.
+    m.st32(k + t.T_STATE, t.RUNNING);
+    sw.wake(k);
+    expect(m.ld32(k + t.T_STATE)).toBe(t.NOTIFIED);
+    expect(tf.inputWoke(t.NOTIFIED)).toBe(false);
+    m.release(k, TASK);
+    if (loadWord(out) !== 0) {
+      m.release(out, 16);
+    }
+  });
+
+  it("is queued again plain, and says so after a poll that woke promises", () => {
+    const k = task(t.NOTIFIED | tw.S_FRESH);
+    expect(tf.wokenAgain(k)).toBe(true);
+    expect(m.ld32(k + t.T_STATE)).toBe(t.SCHEDULED);
+    m.st32(k + t.T_STATE, t.NOTIFIED);
+    expect(tf.wokenAgain(k)).toBe(false);
+    m.st32(k + t.T_STATE, t.NOTIFIED | tw.S_FRESH);
+    tf.queuedAfter(k, t.NOTIFIED | tw.S_FRESH);
+    expect(m.ld32(k + t.T_STATE)).toBe(t.SCHEDULED);
+    m.release(k, TASK);
+  });
+});
+
+/**
+ * A thread the C library runs (`startDetached`), as a blocking pool's is: wakes the running task
+ * whose block is the word at `out + 8` (sched_wake.velt `wake`), then stores 1 at `out`.
+ */
+@cExport("std_test_wake_input_off_workers")
+function wakeOffWorkers(out: Ptr<u8> | null): Ptr<u8> | null {
+  const a = mr.addr(out);
+  sw.wake(loadWord(a + 8));
+  // SAFETY: `out` is the test's word, which it reads until this is there.
+  unsafe {
+    addressAtomicStore<usize>(a, 1, "release");
+  }
+  return null;
+}
+
+/** The word at `a`, read with acquire ordering. */
+function loadWord(a: usize): usize {
+  // SAFETY: `a` is a live block of the test's.
+  return unsafe { addressAtomicLoad<usize>(a, "acquire") };
+}

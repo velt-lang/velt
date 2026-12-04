@@ -1,0 +1,57 @@
+// requires: unix
+// check: also with VELT_THREADS=4 VELT_RESCUE=0
+// check: also with VELT_THREADS=8 VELT_RESCUE=0
+// A task woken by input during its own poll runs in the order of that input, as in Node (issue
+// #4453). Task B reads a FIFO; then task A's poll starts a small read, runs on until it has
+// ended, writes the FIFO, so that B's read ends, and runs on again. A's result came in first. The
+// poll's end queued A behind the worker's own work, and B's wake, through the inbox, went to the
+// input, which runs first: `B A`. The monitor's moves are off: the long poll is a stall to it,
+// and a move may reorder wakes (#4454).
+// timing: the first spin lets A's read end before B's; the second keeps A's poll running until
+// B's read has ended too.
+// Node twin: task_woken_by_input_in_its_poll.mjs.
+import { readFile, remove, writeFile, writeFileSync } from "velt/fs";
+import { tmpdir } from "velt/os";
+import { execSync } from "velt/process/child";
+import { uuidv4 } from "velt/random/uuid";
+
+function spin(ms: number): void {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {}
+}
+
+async function readB(fifo: string): Promise<void> {
+  await readFile(fifo);
+  console.log("B");
+}
+
+async function readA(path: string, fifo: string): Promise<void> {
+  const p = readFile(path);
+  spin(250);
+  // B's read ends once this is written.
+  writeFileSync(fifo, "b");
+  spin(150);
+  await p;
+  console.log("A");
+}
+
+async function run(path: string, fifo: string): Promise<void> {
+  const tb = spawn(readB(fifo), { worker: 0 });
+  // B starts its read; then A's poll.
+  await yieldNow();
+  const ta = spawn(readA(path, fifo), { worker: 0 });
+  await ta;
+  await tb;
+}
+
+async function main(): Promise<void> {
+  const base = `${tmpdir()}/velt-input-order-${uuidv4()}`;
+  const path = `${base}.a`;
+  const fifo = `${base}.fifo`;
+  await writeFile(path, "a");
+  execSync("mkfifo", [fifo]);
+  await spawn(run(path, fifo), { worker: 0 });
+  await remove(path);
+  await remove(fifo);
+  console.log("after");
+}
