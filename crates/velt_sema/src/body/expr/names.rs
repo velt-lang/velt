@@ -635,6 +635,13 @@ impl FnCx<'_, '_> {
         let is_async = self.cx.fn_info(d).is_async;
         let promise = match is_async {
             true => self.async_call_ret(d, ret),
+            // A generator's errors are its result's `E`, as `fn_value_type` gives them.
+            false if self.is_generator_fn(d) => {
+                let at = self.cx.fn_info(d).name_span;
+                let never = self.cx.ty.never;
+                let e = crate::body::returns::throws_now(self.cx, d, &[], at).unwrap_or(never);
+                self.cx.with_generator_error(ret, e)
+            }
             false => ret,
         };
         let entry = crate::any_defaults::value_entry(self.cx, d, promise);
