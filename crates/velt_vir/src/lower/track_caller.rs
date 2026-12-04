@@ -67,7 +67,7 @@ impl Cx<'_> {
                     && !f.is_generator
                     && f.captures.is_empty()
                     && !untracked(&f.name)
-                    && !prebuilt_hook(&f.name) =>
+                    && !prebuilt_hook(&f.name, super::c_call::wasm32(&self.target)) =>
             {
                 let mut exact = |t: hir::TyId| match self.kind(t) {
                     hir::TyKind::Adt(d, _) if self.adt_def(d).kind == hir::AdtKind::Class => {
@@ -133,15 +133,24 @@ fn untracked(name: &str) -> bool {
 /// fixes: no instance of it can take a call site, and a program that links the object calls that
 /// one function from every site. So it does not track its caller, and its panics report where
 /// they are, whether the program links the object or loads the module (where its world calls
-/// it, `prebuilt_object.rs`, an instance per site would leave the entry point unlowered).
-fn prebuilt_hook(name: &str) -> bool {
-    static PREBUILT: std::sync::OnceLock<std::collections::HashSet<String>> =
-        std::sync::OnceLock::new();
-    PREBUILT
+/// it, `prebuilt_object.rs`, an instance per site would leave the entry point unlowered). The
+/// executor's hooks are entry points only on WebAssembly (`prebuilt::for_target`): natively, where
+/// no object serves them, they track their callers as other std functions do.
+fn prebuilt_hook(name: &str, wasm: bool) -> bool {
+    type Names = std::sync::OnceLock<std::collections::HashSet<String>>;
+    static WASM: Names = std::sync::OnceLock::new();
+    static NATIVE: Names = std::sync::OnceLock::new();
+    use velt_common::std_hooks::{prebuilt, Hook, HOOKS};
+    let names = match wasm {
+        true => &WASM,
+        false => &NATIVE,
+    };
+    let executor = |h: &Hook| prebuilt::object_of(h.module_entry, true) == prebuilt::EXECUTOR;
+    names
         .get_or_init(|| {
-            (velt_common::std_hooks::HOOKS.iter())
-                .filter(|h| h.prebuilt)
-                .map(velt_common::std_hooks::Hook::qualified)
+            (HOOKS.iter())
+                .filter(|h| h.prebuilt && (wasm || !executor(h)))
+                .map(Hook::qualified)
                 .collect()
         })
         .contains(name)
