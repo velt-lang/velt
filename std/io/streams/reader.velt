@@ -23,7 +23,10 @@ export class ReadableStreamDefaultReader<R> {
     this.ctl = c;
   }
 
-  /** The next chunk (`{ value, done: false }`), or `{ done: true }` once the stream is closed. */
+  /**
+   * The next chunk (`{ value, done: false }`), or `{ value: undefined, done: true }` once the
+   * stream is closed.
+   */
   read(): Promise<ReadableStreamReadResult<R>, unknown> {
     const c = this.ctl;
     if (c == null) {

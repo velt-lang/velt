@@ -211,7 +211,6 @@ pub(crate) fn hot_cost(func: &Function) -> u64 {
     (stmts + hot.count()) as u64
 }
 
-
 /// The level that shares `pool` among callers wanting `wants`: each gets what it wants up to the
 /// level, and what they get adds up to `pool`. `None` when what they want fits.
 fn level(wants: &[u64], pool: u64) -> Option<u64> {

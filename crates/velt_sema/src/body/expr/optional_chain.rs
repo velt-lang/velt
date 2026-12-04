@@ -37,6 +37,9 @@ impl FnCx<'_, '_> {
         f: impl FnOnce(&mut Self, hir::Expr) -> hir::Expr,
     ) -> hir::Expr {
         let s = self.flatten_chain(s);
+        if self.always_nothing(&s, None) {
+            return self.error_expr(span);
+        }
         // `any`, and `object` / `Function`, which hold `null` / `undefined` too (issue #926).
         if self
             .cx

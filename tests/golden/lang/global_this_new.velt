@@ -1,0 +1,25 @@
+// `new globalThis.X(…)` creates the global class `X`, also where the module declares a class of
+// that name or a local of that name is visible (#4369).
+class Error {
+  message: string = "own";
+}
+
+function made(Map: number): string {
+  const m = new globalThis.Map<string, number>();
+  m.set("k", Map);
+  return `${m.size} ${m.get("k")}`;
+}
+
+function main() {
+  const m = new globalThis.Map<string, number>();
+  const e = new globalThis.Error("m");
+  const d = new globalThis.Date(0);
+  console.log(m.size, e.message, d.getTime());
+  console.log(new Error().message, e instanceof globalThis.Error);
+  const s = new globalThis.Set<number>([1, 2, 2]);
+  console.log(s.size, made(7));
+  const xs = new globalThis.Array<number>(3).fill(0);
+  console.log(xs.length, new globalThis.Uint8Array(2).length);
+  const p = new globalThis.Promise<number>((resolve) => resolve(5));
+  p.then((v) => console.log("promise", v));
+}

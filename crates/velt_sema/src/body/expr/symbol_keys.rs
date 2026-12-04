@@ -33,9 +33,8 @@ impl FnCx<'_, '_> {
                 optional: false,
             } => match &object.kind {
                 ast::ExprKind::Ident(s)
-                    if s.name == "Symbol"
-                        && !self.local_hides("Symbol")
-                        && self.cx.names_global_symbol(self.module)
+                    if !self.local_hides(&s.name)
+                        && self.cx.names_global_symbol(self.module, &s.name)
                         && velt_syntax::is_well_known_symbol(&prop.name) =>
                 {
                     Some(format!("[Symbol.{}]", prop.name))

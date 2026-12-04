@@ -695,9 +695,9 @@ fn a_callee_called_once_is_inlined_whatever_its_cleanup_pads_add() {
 
 mod budget;
 mod consts;
+mod hints;
 mod nested_static;
 mod rounds;
-mod hints;
 
 #[test]
 fn a_rare_callee_is_inlined_only_where_trivial() {
