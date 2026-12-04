@@ -49,6 +49,11 @@ pub(crate) struct Frame {
     /// arrives (`never`, an `async` one's `Promise<never>`): its result is inferred from its
     /// body instead, `never` (`Promise<never>`) only when its end is never reached (#4357).
     pub never_ctx: bool,
+    /// A `never` expression statement TypeScript doesn't take as ending its path: a call through
+    /// a value (`const fail = (): never => …`, no written type on `fail`; conservatively also one
+    /// with a written type) or a parenthesized one (`(fail());`). An `async` arrow with one isn't
+    /// inferred `Promise<never>` (#4382).
+    pub loose_never_call: bool,
     /// Body of an `async` function / arrow: `await` is allowed.
     pub is_async: bool,
     /// The program's top-level statements (the root file's generated `async main`): its
@@ -318,6 +323,7 @@ impl Frame {
             asserted_ret: false,
             never_end: false,
             never_ctx: false,
+            loose_never_call: false,
             is_async: false,
             top_level: false,
             top_level_outer: vec![],

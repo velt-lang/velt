@@ -122,6 +122,7 @@ impl FnCx<'_, '_> {
                 // `assertIsT(x);` (`asserts v is T`) narrows `x` after it (`predicates.rs`).
                 let facts = self.assertion_facts(e);
                 let h = self.expr_stmt(e);
+                self.f.loose_never_call |= self.loose_never_stmt(e, &h);
                 Self::push(out, S::Expr(h), span);
                 if let Some(p) = facts {
                     self.assertion_checked(p, span, out);
