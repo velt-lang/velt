@@ -167,6 +167,9 @@ impl FnCx<'_, '_> {
                 None
             }
         };
+        if let Some(p) = &place {
+            self.note_optional_write(p);
+        }
         place.map(AssignTarget::Place)
     }
 

@@ -1,0 +1,193 @@
+// velt/lang/hooks (internal): standard output's shared buffer (stdout_buffer.velt publishes the
+// threads' buffers into it), its writes to the OS under its lock (stdout_lock.velt), and the
+// writes of what it holds when the process ends.
+
+import { osWrite, writeReached, writeStarts } from "#stdout-os";
+import {
+  closeForExit,
+  closedHere,
+  heldElsewhere,
+  lockForExit,
+  lockShared,
+  unlockShared,
+} from "./stdout_lock";
+import { HEADER, grow, lenOf, newBlock, put, setLen, sizeOf } from "./stdout_block";
+import { noInline } from "velt/lang/intrinsics";
+
+/** The size at which bytes move on: a thread's buffer to the shared one, that one to the OS. */
+export const CAP: usize = 65536;
+
+/** The shared buffer (a block's address), 0 before the first publish. Changed under the lock (stdout_lock.velt). */
+const SHARED = new Atomic<u64>(0);
+/** Set while the shared buffer holds bytes not yet written (the idle flush's cheap check). */
+const DIRTY = new Atomic<bool>(false);
+/**
+ * What the holder of the shared lock does with the shared buffer: `OUT` from just before its write
+ * to the OS until it is emptied (`writeShared`), `MOVES` while it grows (`room`), else 0. The
+ * process's end on Windows reads it when the thread was ended under the lock (`writeAtProcessEnd`).
+ */
+const SHARED_BUSY = new Atomic<u32>(0);
+const OUT: u32 = 1;
+const MOVES: u32 = 2;
+/** The OS writes of stdout so far (`VELT_STDOUT_STATS`, stdout.velt). */
+export const WRITES = new Atomic<u64>(0);
+
+/** Writes the `n` bytes at `p` to the OS's stdout, counted; not after the exit closed it here. */
+export function osOut(p: usize, n: usize): void {
+  if (n > 0 && !closedHere()) {
+    WRITES.add(1, "relaxed");
+    osWrite(1, p, n);
+  }
+}
+
+/** The bytes the shared buffer holds (for the tests, stdout_thread.test.velt). */
+export function sharedLen(): usize {
+  lockShared();
+  const s = SHARED.load("relaxed") as usize;
+  const n = s === 0 ? 0 : lenOf(s);
+  unlockShared();
+  return n;
+}
+
+/**
+ * Writes the shared buffer to the OS and empties it (the lock held); after the exit closed stdout
+ * to this thread, leaves it to the exiting one.
+ */
+@noInline
+export function writeShared(): void {
+  if (closedHere()) {
+    return;
+  }
+  const s = SHARED.load("relaxed") as usize;
+  if (s !== 0) {
+    // In this order: once `SHARED_BUSY` is `OUT`, `writeReached` tells of this write, not the last.
+    writeStarts();
+    SHARED_BUSY.store(OUT, "release");
+    osOut(s + HEADER, lenOf(s));
+    setLen(s, 0);
+    SHARED_BUSY.store(0, "release");
+  }
+  DIRTY.store(false, "relaxed");
+}
+
+/** `writeShared` under the lock. */
+export function writeSharedLocked(): void {
+  lockShared();
+  writeShared();
+  unlockShared();
+}
+
+/** `writeSharedLocked` if the shared buffer holds anything: a worker about to wait for work. */
+export function writeSharedIfDirty(): void {
+  if (DIRTY.load("relaxed")) {
+    writeSharedLocked();
+  }
+}
+
+/** Moves the `n` bytes at `p` into the shared buffer, or straight to the OS when they are many. */
+export function publish(p: usize, n: usize): void {
+  lockShared();
+  if (closedHere()) {
+    unlockShared();
+    return;
+  }
+  let s = SHARED.load("relaxed") as usize;
+  if (s === 0) {
+    s = newBlock(CAP + 64);
+    SHARED.store(s as u64, "relaxed");
+  }
+  if (s === 0 || (lenOf(s) === 0 && n >= CAP)) {
+    osOut(p, n);
+  } else {
+    const to = room(s, n);
+    if (to === 0) {
+      writeShared();
+      osOut(p, n);
+    } else {
+      put(to, p, n);
+      if (lenOf(to) >= CAP) {
+        writeShared();
+      } else {
+        DIRTY.store(true, "relaxed");
+      }
+    }
+  }
+  unlockShared();
+}
+
+/**
+ * The shared buffer at `s` with room for `n` more bytes (the lock held): grown, perhaps moved, and
+ * then where `SHARED` says, or 0 when the allocator has no room (`s` stays). While it moves the
+ * old block may be gone before `SHARED` names the new one: the process's end on Windows, should
+ * it end this thread there, skips the buffer (`writeAtProcessEnd`).
+ */
+function room(s: usize, n: usize): usize {
+  if (lenOf(s) + n <= sizeOf(s)) {
+    return s;
+  }
+  SHARED_BUSY.store(MOVES, "release");
+  const to = grow(s, lenOf(s) + n);
+  if (to !== 0) {
+    SHARED.store(to as u64, "release");
+  }
+  SHARED_BUSY.store(0, "release");
+  return to;
+}
+
+/**
+ * Writes the shared buffer, then the thread buffer at `b` (none when 0), with no endless wait for
+ * the shared lock. `last`: the process's end, which closes stdout to the other threads before it
+ * lets the lock go (`closeForExit`): none starts a write the end could cut.
+ */
+@noInline
+export function writeLast(b: usize, last: bool): void {
+  const locked = lockForExit(2000);
+  writeEnd(b, last, locked, locked);
+}
+
+/**
+ * The shared buffer when `shared`, then the thread buffer at `b`, then for the `last` stdout
+ * closed to the other threads, and the lock let go when this thread `locked` it.
+ */
+@noInline
+function writeEnd(b: usize, last: bool, shared: bool, locked: bool): void {
+  if (shared) {
+    writeShared();
+  }
+  if (b !== 0) {
+    osOut(b + HEADER, lenOf(b));
+    setLen(b, 0);
+  }
+  if (last) {
+    closeForExit();
+  }
+  if (locked) {
+    unlockShared();
+  }
+}
+
+/**
+ * The process's end on Windows (`ExitProcess`, `endIsExit`): the shared buffer, then the thread
+ * buffer at `b` (none when 0), as `writeLast`, except that a lock another thread holds is not
+ * waited for. That thread was ended wherever it was and never lets it go: waiting would only give
+ * up after two seconds and drop what stdout holds (a fatal error in the runtime while a worker
+ * wrote its output).
+ */
+@noInline
+export function writeAtProcessEnd(b: usize): void {
+  if (!heldElsewhere()) {
+    writeLast(b, true);
+    return;
+  }
+  // The holder is gone and nothing else runs: the shared buffer is this thread's now. A write of
+  // it the holder had begun went out if its call to the OS started (`writeReached`): the end of a
+  // thread in a call comes when the call returns. One ended while the buffer moved left no
+  // address of it to read.
+  const busy = SHARED_BUSY.load("acquire");
+  if (busy === MOVES) {
+    SHARED.store(0, "relaxed");
+  } else if (busy === OUT && writeReached() !== 0) {
+    setLen(SHARED.load("acquire") as usize, 0);
+  }
+  writeEnd(b, true, true, false);
+}
