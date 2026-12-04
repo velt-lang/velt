@@ -237,13 +237,23 @@ function reportStats(): void {
   const head = "stdout stats: writes=";
   osWrite(2, strDataAddress(head), strByteLen(head));
   const n = shared.WRITES.load("relaxed");
-  let p: u64 = 1;
-  while (n / p >= 10) {
-    p = p * 10;
+  // Divisions by the constant 10 only: a division by a variable carries a check that would
+  // bring the panic's end (`panicExit`) into every program, which this report is part of.
+  let digits: u64 = 1;
+  let rest = n;
+  while (rest >= 10) {
+    rest = rest / 10;
+    digits += 1;
   }
-  while (p > 0) {
-    errByte((n / p) % 10 + 48);
-    p = p / 10;
+  while (digits > 0) {
+    digits -= 1;
+    let d = n;
+    let i: u64 = 0;
+    while (i < digits) {
+      d = d / 10;
+      i += 1;
+    }
+    errByte(d % 10 + 48);
   }
   errByte(10);
 }
