@@ -199,7 +199,10 @@ impl Stores<'_, '_, '_, '_> {
         let mut flows = flows;
         // The flows that store (the others give the method a copy it only reads).
         let stores = flows.len();
-        if let (Callee::Def(g, _), Some(recv)) = (callee, args.first()) {
+        // A constructor's `this` is the object its `new` makes, not one of the caller's.
+        let made = (self.s.dispatch.ctor(span))
+            .is_some_and(|c| matches!(callee, Callee::Def(g, _) if *g == c.0));
+        if let (Callee::Def(g, _), Some(recv), false) = (callee, args.first(), made) {
             let method = matches!(
                 &self.cx.defs[g.0 as usize],
                 Some(Def::Fn(gf)) if gf.self_ty.is_some()
@@ -619,8 +622,10 @@ impl VisitMut for Stores<'_, '_, '_, '_> {
             }
             // A `new` is the call by name of its constructor (`Dispatch::as_ctor_call`).
             E::New { args, .. } => {
-                let d = &self.s.dispatch;
-                d.with_ctor_call(span, args, |c, all| self.call(span, c, all));
+                let s = self.s;
+                let held = s.held(span, args.len());
+                s.dispatch
+                    .with_ctor_call(span, args, &held, |c, all| self.call(span, c, all));
             }
             E::Match { scrutinee, arms } if !self.rewrite => {
                 let b = self.mentions(scrutinee);

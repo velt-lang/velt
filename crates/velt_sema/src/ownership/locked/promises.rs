@@ -257,8 +257,10 @@ impl VisitMut for Promises<'_, '_, '_, '_> {
                 // a call that makes no promise of its own.
                 if let (E::New { .. }, Some(unit)) = (&e.kind, self.s.dispatch.unit()) {
                     let probe = Expr { ty: unit, ..probe };
-                    let d = &self.s.dispatch;
-                    d.with_ctor_call(e.span, &mut args, |c, all| self.call(&probe, c, all));
+                    let (s, span) = (self.s, e.span);
+                    let held = s.held(span, args.len());
+                    let d = &s.dispatch;
+                    d.with_ctor_call(span, &mut args, &held, |c, all| self.call(&probe, c, all));
                 }
                 if let E::Call { args: a, .. } | E::New { args: a, .. } = &mut e.kind {
                     *a = args;

@@ -192,6 +192,34 @@ impl Summaries {
         }
     }
 
+    /// The arguments (indices among the `n` of the `new` at `span`) the object it makes holds:
+    /// those its constructor stores into `this`, directly or through another argument stored
+    /// there; every one when the constructor has no summary (yet), as an unknown callee may.
+    pub(super) fn held(&self, span: Span, n: usize) -> Vec<usize> {
+        let Some((c, this)) = self.dispatch.ctor(span) else {
+            return vec![];
+        };
+        let Some(sum) = self.get(c) else {
+            return (0..n).collect();
+        };
+        let mut into: u64 = (0..this).fold(0, |b, p| b | bit(p));
+        loop {
+            let more = sum
+                .flows
+                .iter()
+                .filter(|&&(_, q)| into & bit(q) != 0)
+                .fold(into, |b, &(p, _)| b | bit(p));
+            if more == into {
+                break;
+            }
+            into = more;
+        }
+        bits_of(into)
+            .filter_map(|p| p.checked_sub(this))
+            .filter(|&a| a < n)
+            .collect()
+    }
+
     /// The variables closure `n` captures.
     pub(super) fn captured(&self, n: DefId) -> Vec<LocalId> {
         self.captures.get(&n).cloned().unwrap_or_default()
@@ -440,6 +468,26 @@ pub(super) fn call_flows(
 ) -> Vec<(usize, Option<usize>)> {
     if let Callee::Def(g, _) = callee {
         if let Some(sum) = s.get(*g) {
+            // A constructor `new` runs (`Dispatch::as_ctor_call`): its `this` is the object the
+            // `new` makes, holding the arguments stored into it (no flow into it adds to that),
+            // so a store of `this` is a store of each of those.
+            if let Some((_, this)) = s.dispatch.ctor(span).filter(|c| c.0 == *g) {
+                let held = s.held(span, args.len().saturating_sub(this));
+                let mut out = vec![];
+                for &(a, b) in sum.flows.iter().filter(|f| f.1 >= this && f.1 < args.len()) {
+                    if a >= this {
+                        out.extend((a < args.len()).then_some((a, Some(b))));
+                    } else {
+                        out.extend(
+                            held.iter()
+                                .map(|h| h + this)
+                                .filter(|&h| h != b)
+                                .map(|h| (h, Some(b))),
+                        );
+                    }
+                }
+                return out;
+            }
             return sum
                 .flows
                 .iter()
@@ -545,9 +593,11 @@ impl<F: Facts + ?Sized> Visit for Walk<'_, '_, F> {
             // A `new` is the call by name of its constructor (`Dispatch::as_ctor_call`).
             E::New { args, .. } => {
                 let unit = self.s.dispatch.unit();
-                if let (Ok((callee, all)), Some(unit)) =
-                    (self.s.dispatch.as_ctor_call(e.span, args.clone()), unit)
-                {
+                let held = self.s.held(e.span, args.len());
+                if let (Ok((callee, all)), Some(unit)) = (
+                    self.s.dispatch.as_ctor_call(e.span, args.clone(), &held),
+                    unit,
+                ) {
                     self.call(unit, e.span, &callee, &all);
                 }
             }
