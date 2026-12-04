@@ -190,6 +190,7 @@ fn wants_of(p: &Program) -> Vec<u64> {
         set_aside: vec![],
         set_aside_total: 0,
         cycles: FxHashMap::default(),
+        hint_origins: FxHashMap::default(),
         made_direct: FxHashMap::default(),
     };
     wants(p, &mut state, &budget, &sccs)
