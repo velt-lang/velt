@@ -5,6 +5,8 @@
 //! nothing else holds yet, and builds the wider value instead of reinterpreting it (an interface
 //! value or a union is laid out differently from a `C`):
 //! - an array is consumed into a new array, each element converted;
+//! - a tuple becomes a new tuple of shares of its elements, each converted as a single value is
+//!   (an element stays the same value: a class instance, an `object` viewed as a record);
 //! - an object type or a generic class without base class, subclasses or drop hook becomes a new
 //!   object whose fields are shares of the old one's, each converted;
 //! - elements of an object type convert to an object type with some of their fields, or the
@@ -58,6 +60,11 @@ impl FnCx<'_, '_> {
         if to == self.cx.ty.str_ && self.is_string_enum(from) {
             return true;
         }
+        // An `object` where a `Record<string, any>` is expected (`coerce_dynamic`, #3055).
+        if self.cx.dynamic(from) == Some(crate::any::Dynamic::Object) && self.string_any_record(to)
+        {
+            return true;
+        }
         if let TyKind::Dyn(iface, args) = self.cx.ty.kind(to).clone() {
             return self
                 .cx
@@ -95,6 +102,12 @@ impl FnCx<'_, '_> {
                     || self.widens_promise(a, b)
             }
             (TyKind::Adt(..), TyKind::Adt(..)) => self.widened_fields(from, to).is_some(),
+            // A tuple is an array in JavaScript: a fresh one is rebuilt from shares of its
+            // elements, each converted as a single value is (`[object, string]` →
+            // `[Record<string, any>, string]`, #3055), so an element is still the same value.
+            (TyKind::Tuple(xs), TyKind::Tuple(ys)) if xs.len() == ys.len() => {
+                (xs.into_iter().zip(ys)).all(|(a, b)| self.converts_to(a, b))
+            }
             _ => false,
         }
     }
@@ -257,8 +270,39 @@ impl FnCx<'_, '_> {
     fn widen_owned(&mut self, h: hir::Expr, exp: TyId) -> hir::Expr {
         match self.cx.ty.kind(exp).clone() {
             TyKind::Array(b) => self.widen_array(h, exp, b),
+            TyKind::Tuple(ys) => self.widen_tuple(h, exp, ys),
             _ => self.widen_object(h, exp),
         }
+    }
+
+    /// `{ let src = h; [<src[0]>, <src[1]>, …] }`: each element shared out of the fresh tuple
+    /// and converted.
+    fn widen_tuple(&mut self, h: hir::Expr, exp: TyId, to: Vec<TyId>) -> hir::Expr {
+        let span = h.span;
+        let TyKind::Tuple(from) = self.cx.ty.kind(h.ty).clone() else {
+            panic!("ICE: widen_tuple of a non-tuple");
+        };
+        let mut lets = vec![];
+        let src = self.let_temp("<widen>", h, false, &mut lets);
+        let src_ty = self.local_ty(src);
+        let mut values = vec![];
+        for (i, (f, t)) in from.into_iter().zip(to).enumerate() {
+            let base = self.mk(H::Local(src, UseMode::Borrow), src_ty, span);
+            let copy = self.cx.is_copy(f);
+            let mode = if copy { UseMode::Copy } else { UseMode::Borrow };
+            let kind = H::Field {
+                base: Box::new(base),
+                index: i as u32,
+                mode,
+            };
+            let mut v = self.mk(kind, f, span);
+            if !copy {
+                v = self.intrinsic(Intrinsic::Share, vec![v], f, span);
+            }
+            values.push(self.coerce(v, t));
+        }
+        let tuple = self.mk(H::Tuple(values), exp, span);
+        self.with_lets(lets, tuple)
     }
 
     /// `{ let src = h; let out = with_capacity(src.length); for (e of src) out.push(<e>); out }`
@@ -527,6 +571,19 @@ impl FnCx<'_, '_> {
     fn widening_fix(&mut self, found: &hir::Expr, expected: TyId, array: bool) -> String {
         let e = self.cx.display(expected);
         let name = self.place_text(found);
+        if let TyKind::Tuple(ts) = self.cx.ty.kind(expected).clone() {
+            return match name {
+                Some(name) => {
+                    let elems: Vec<String> =
+                        (0..ts.len()).map(|i| format!("{name}[{i}]")).collect();
+                    format!(
+                        "convert a copy instead: `[{}]` (a new `{e}`)",
+                        elems.join(", ")
+                    )
+                }
+                None => format!("create a new `{e}` from its elements instead"),
+            };
+        }
         match (self.cx.ty.array_elem(expected).filter(|_| array), name) {
             (Some(el), Some(name)) => {
                 let el = self.cx.display(el);
