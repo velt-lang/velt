@@ -18,6 +18,7 @@ use std::collections::BTreeSet;
 
 use velt_common::Span;
 
+use super::dispatch::{dispatched, Dispatch};
 use super::regions::{pat_locals, reach, Facts, TypeFacts};
 use crate::body::places::{is_place, place_root};
 use crate::ctx::Ctx;
@@ -37,7 +38,8 @@ pub(super) struct Summary {
     pub(super) promises: u64,
 }
 
-/// The summaries of the program's functions (not of closures, which are called as values).
+/// The summaries of the program's functions (not of closures, which are called as values, but
+/// for an object literal's functions a dispatched call may run).
 pub(super) struct Summaries {
     sums: FxHashMap<DefId, Summary>,
     /// The variables each closure of the program captures (in the body making it).
@@ -45,17 +47,20 @@ pub(super) struct Summaries {
     /// Object types with a field assigned somewhere (`Program::assigned_objects`, known only once
     /// sema is done): a copy of such a value can drift from the original.
     pub(super) assigned: FxHashSet<DefId>,
+    /// The methods each dispatched call may run (`super::dispatch`).
+    pub(super) dispatch: Dispatch,
     /// The functions summarized when restricted (`compute`'s `asked` and their callees).
     wanted: Option<FxHashSet<DefId>>,
 }
 
 impl Summaries {
     /// `asked`: the functions whose summaries the checks may read, or `None` for all of them.
-    /// Only those and the functions they call by name, directly or not, are summarized: a
+    /// Only those, the functions they call by name and those their dispatched calls may run
+    /// (`Dispatch::reach`), directly or not, are summarized: a
     /// summary depends only on its callees' (`Walk::callees`), and the passes visit them in the
     /// same order as among all functions, so each comes out as it would among all of them.
     pub(super) fn compute(cx: &mut Ctx, asked: Option<FxHashSet<DefId>>) -> Self {
-        let wanted = asked.map(|a| called_from(cx, a));
+        let (wanted, dispatch) = Dispatch::reach(cx, asked);
         let fns: Vec<DefId> = cx
             .fn_defs
             .iter()
@@ -63,7 +68,8 @@ impl Summaries {
             .filter(|d| wanted.as_ref().is_none_or(|w| w.contains(d)))
             .filter(|d| {
                 let info = cx.fn_info(*d);
-                info.state == BodyState::Done && info.kind != FnKind::Closure
+                info.state == BodyState::Done
+                    && (info.kind != FnKind::Closure || dispatch.runs_closure(*d))
             })
             .collect();
         let captures = (0..cx.defs.len())
@@ -79,6 +85,7 @@ impl Summaries {
             sums: FxHashMap::default(),
             captures,
             assigned: crate::assigned_fields::assigned_objects(cx),
+            dispatch,
             wanted,
         };
         // A body's summary depends only on the summaries of the functions it calls by name
@@ -166,34 +173,69 @@ impl Summaries {
         self.sums.get(&d)
     }
 
+    /// The arguments (indices into the call's) a promise of the call at `span` of `callee` may
+    /// use: its callee's summary, or the union of the summaries of the methods a dispatched call
+    /// may run.
+    pub(super) fn promised(&self, callee: &Callee, span: Span) -> u64 {
+        match callee {
+            Callee::Def(g, _) => self.get(*g).map_or(0, |s| s.promises),
+            _ if dispatched(callee) => {
+                let mut out = 0;
+                for &t in self.dispatch.targets(span) {
+                    let Some(s) = self.get(t.0) else { continue };
+                    let args = bits_of(s.promises).filter_map(|p| self.dispatch.arg_of(t, p));
+                    out |= args.fold(0, |b, a| b | bit(a));
+                }
+                out
+            }
+            _ => 0,
+        }
+    }
+
+    /// The arguments (indices among the `n` of the `new` at `span`) the object it makes holds:
+    /// those its constructor stores into `this`, directly or through another argument stored
+    /// there; every one when the constructor has no summary (yet), as an unknown callee may.
+    pub(super) fn held(&self, span: Span, n: usize) -> Vec<usize> {
+        let Some((c, this)) = self.dispatch.ctor(span) else {
+            return vec![];
+        };
+        let Some(sum) = self.get(c) else {
+            return (0..n).collect();
+        };
+        let mut into: u64 = (0..this).fold(0, |b, p| b | bit(p));
+        loop {
+            let more = sum
+                .flows
+                .iter()
+                .filter(|&&(_, q)| into & bit(q) != 0)
+                .fold(into, |b, &(p, _)| b | bit(p));
+            if more == into {
+                break;
+            }
+            into = more;
+        }
+        bits_of(into)
+            .filter_map(|p| p.checked_sub(this))
+            .filter(|&a| a < n)
+            .collect()
+    }
+
     /// The variables closure `n` captures.
     pub(super) fn captured(&self, n: DefId) -> Vec<LocalId> {
         self.captures.get(&n).cloned().unwrap_or_default()
     }
 }
 
-/// `from` and every function they call by name, directly or through other functions: every
-/// call `Walk::call` reads a summary for, and more (a skipped intrinsic's arguments).
-fn called_from(cx: &Ctx, from: FxHashSet<DefId>) -> FxHashSet<DefId> {
-    let mut todo: Vec<DefId> = from.iter().copied().collect();
-    let mut seen = from;
-    while let Some(d) = todo.pop() {
-        let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
-            continue;
-        };
-        visit::exprs(&f.body.block, &mut |e| {
-            if let E::Call {
-                callee: Callee::Def(g, _),
-                ..
-            } = &e.kind
-            {
-                if seen.insert(*g) {
-                    todo.push(*g);
-                }
-            }
-        });
-    }
-    seen
+/// The named functions argument `a` passes as values: itself (`f`), or held inside it (`[f]`,
+/// `{ cb: f }`, `k ? f : g`). A function a closure there calls is the closure's, not passed.
+pub(super) fn passed_fns(a: &Expr) -> Vec<DefId> {
+    let mut out = vec![];
+    visit::exprs_in(a, &mut |e| {
+        if let E::FnRef(g, _) = &e.kind {
+            out.push(*g);
+        }
+    });
+    out
 }
 
 /// The parameter bit of the parameter at `i` (parameters past 63 share the last bit).
@@ -364,13 +406,16 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
         }
         if let Callee::Def(g, _) = callee {
             self.callees.insert(*g);
+        } else if dispatched(callee) {
+            let targets = self.s.dispatch.targets(span);
+            self.callees.extend(targets.iter().map(|t| t.0));
         }
         let spawned = self.spawned.contains(&span);
         if self.facts.holds_promise(ty) && !spawned {
             let all = bits.iter().fold(fn_bits, |b, x| b | x);
             self.promise(all);
         }
-        for (a, b) in call_flows(self.s, callee, args) {
+        for (a, b) in call_flows(self.s, callee, span, args) {
             match b {
                 // A call changes what is inside an argument; one whose type holds no shared
                 // value (`u8[]`, `i64[]`, a struct of numbers) keeps nothing of another (as
@@ -380,10 +425,21 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
                 None => self.store_into_fn(fn_bits, bits[a]),
             }
         }
-        if let (Callee::Def(g, _), false) = (callee, spawned) {
-            let p = self.s.get(*g).map_or(0, |s| s.promises);
+        if !spawned {
+            let p = self.s.promised(callee, span);
             let used = bits_of(p).filter_map(|a| bits.get(a)).fold(0, |b, x| b | x);
             self.promise(used);
+            // A named function passed as a value, or inside one (`[f]`, `{ cb: f }`), is given
+            // what the other arguments reach (`super::promises`).
+            for (i, a) in args.iter().enumerate() {
+                for g in passed_fns(a) {
+                    if self.s.get(g).is_some_and(|s| s.promises != 0) {
+                        self.callees.insert(g);
+                        let others = bits.iter().enumerate().filter(|&(j, _)| j != i);
+                        self.promise(others.fold(0, |b, (_, x)| b | x));
+                    }
+                }
+            }
         }
     }
 
@@ -400,16 +456,38 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
     }
 }
 
-/// The flows of a call: `(argument, destination)` pairs, the destination an argument index or
-/// `None` for the function value called. A known callee follows its summary; any other may
-/// store any argument into any argument it modifies, or keep it in the function value.
+/// The flows of the call at `span`: `(argument, destination)` pairs, the destination an argument
+/// index or `None` for the function value called. A known callee follows its summary; any other
+/// may store any argument into any argument it modifies, or keep it in the function value; a
+/// dispatched call also does what the methods it may run do (`dispatched_flows`).
 pub(super) fn call_flows(
     s: &Summaries,
     callee: &Callee,
+    span: Span,
     args: &[Expr],
 ) -> Vec<(usize, Option<usize>)> {
     if let Callee::Def(g, _) = callee {
         if let Some(sum) = s.get(*g) {
+            // A constructor `new` runs (`Dispatch::as_ctor_call`): its `this` is the object the
+            // `new` makes, holding the arguments stored into it (no flow into it adds to that),
+            // so a store of `this` is a store of each of those.
+            if let Some((_, this)) = s.dispatch.ctor(span).filter(|c| c.0 == *g) {
+                let held = s.held(span, args.len().saturating_sub(this));
+                let mut out = vec![];
+                for &(a, b) in sum.flows.iter().filter(|f| f.1 >= this && f.1 < args.len()) {
+                    if a >= this {
+                        out.extend((a < args.len()).then_some((a, Some(b))));
+                    } else {
+                        out.extend(
+                            held.iter()
+                                .map(|h| h + this)
+                                .filter(|&h| h != b)
+                                .map(|h| (h, Some(b))),
+                        );
+                    }
+                }
+                return out;
+            }
             return sum
                 .flows
                 .iter()
@@ -418,6 +496,12 @@ pub(super) fn call_flows(
                 .collect();
         }
     }
+    dispatched_flows(s, callee, span, args).unwrap_or_else(|| unknown_flows(callee, args))
+}
+
+/// The flows of a call whose callee is not known: any argument into any argument it may modify,
+/// and into a function value it calls.
+fn unknown_flows(callee: &Callee, args: &[Expr]) -> Vec<(usize, Option<usize>)> {
     let mut out = vec![];
     for (b, d) in args.iter().enumerate() {
         if is_place(d) && outer_mode(d) == Some(UseMode::BorrowMut) {
@@ -428,6 +512,36 @@ pub(super) fn call_flows(
         out.extend((0..args.len()).map(|a| (a, None)));
     }
     out
+}
+
+/// The flows of a dispatched call whose targets are summarized: what the methods it may run
+/// store (an argument into another, as `b.item = o`), and for targets found by name, what an
+/// unknown callee may do. `None` for a call with no targets, or one not summarized.
+fn dispatched_flows(
+    s: &Summaries,
+    callee: &Callee,
+    span: Span,
+    args: &[Expr],
+) -> Option<Vec<(usize, Option<usize>)>> {
+    let targets = s.dispatch.targets(span);
+    if !dispatched(callee) || targets.is_empty() {
+        return None;
+    }
+    let mut out = vec![];
+    for &t in targets {
+        for &(a, b) in &s.get(t.0)?.flows {
+            let arg = |p| s.dispatch.arg_of(t, p).filter(|&x| x < args.len());
+            if let (Some(a), Some(b)) = (arg(a), arg(b)) {
+                out.push((a, Some(b)));
+            }
+        }
+    }
+    // Targets found by name may not be all the call runs: it may do what any callee may as well.
+    // Known targets do only what their summaries say, as a call by name does.
+    if s.dispatch.by_name(span) {
+        out.extend(unknown_flows(callee, args));
+    }
+    Some(out)
 }
 
 /// The use mode of a place's outermost node.
@@ -476,6 +590,17 @@ impl<F: Facts + ?Sized> Visit for Walk<'_, '_, F> {
                 }
             }
             E::Call { callee, args } => self.call(e.ty, e.span, callee, args),
+            // A `new` is the call by name of its constructor (`Dispatch::as_ctor_call`).
+            E::New { args, .. } => {
+                let unit = self.s.dispatch.unit();
+                let held = self.s.held(e.span, args.len());
+                if let (Ok((callee, all)), Some(unit)) = (
+                    self.s.dispatch.as_ctor_call(e.span, args.clone(), &held),
+                    unit,
+                ) {
+                    self.call(unit, e.span, &callee, &all);
+                }
+            }
             E::Match { scrutinee, arms } => {
                 let b = self.mentions(scrutinee);
                 for a in arms {
