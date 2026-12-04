@@ -26,7 +26,7 @@ import { iteratorDone } from "velt/lang/iterator/done";
  */
 export class AsyncGenerator<T, E = never> implements AsyncIterator<T, E>, AsyncIterable<T, E>, AsyncIterableIterator<T, E> {
   #state: u64 = 0;
-  // The call queue (see `takeTurn`): whether a call is running, the runtime latch the running
+  // The call queue (see `takeTurn`): whether a call is running, the latch the running
   // call opens when it finishes if it started alone, and the latch the last call in line opens
   // (0: none).
   #running: u64 = 0;

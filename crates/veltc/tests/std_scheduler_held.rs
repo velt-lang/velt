@@ -249,6 +249,23 @@ fn a_shared_promise_whose_first_waiter_leaves_after_it_finished_still_wakes_the_
     check_paused("away_first_leaves", AWAY_FIRST_LEAVES, "got 30\n", 3);
 }
 
+/// #4420: a promise of a task whose root is done, handed to worker 2 while pending and dropped
+/// there as it finishes and lets go of its task (`VELT_SCHED_DROP_PAUSE` orders the two:
+/// sched_wake_pause.velt). The drop read the task before the count, and so handed the promise back
+/// to the task it had let go of, which had ended and been freed meanwhile.
+#[test]
+fn a_promise_dropped_off_its_task_as_it_lets_go_of_the_task_is_not_handed_back() {
+    check_at(
+        "dropped_away",
+        DROPPED_AWAY,
+        "dropped 20\n",
+        3,
+        &["4", "8"],
+        true,
+        &[("VELT_SCHED_DROP_PAUSE", "20000")],
+    );
+}
+
 /// #3845: with fewer cores than workers each turn a pause gives away (`VELT_SCHED_TASK_PAUSE`,
 /// sched_wake_pause.velt) hands the core to another thread for far longer than on an idle machine,
 /// and this program pauses 240 times: 2000 turns each took it past the minute on a loaded 3-core
@@ -869,5 +886,61 @@ async function main() {
     await spawn(maker(i), { worker: 1 });
   }
   console.log(`got ${GOT.load()}`);
+}
+"#;
+
+/// The program of [`a_promise_dropped_off_its_task_as_it_lets_go_of_the_task_is_not_handed_back`].
+const DROPPED_AWAY: &str = r#"// #4420: a promise of a task whose root is done, handed to a task on worker 2 while pending, which
+// drops it as it finishes. With `VELT_SCHED_DROP_PAUSE` the finish reads the flags before the drop
+// sets `DETACHED`, the drop then waits for the count to come down to its own reference, and the
+// task, its root done, ends meanwhile: the drop must not hand the promise back to it.
+
+class Box {
+  v: i64;
+  constructor(v: i64) {
+    this.v = v;
+  }
+}
+
+const GATE = new Atomic<i64>(0);
+const DROPPED = new Atomic<i64>(0);
+
+async function opener(i: i64): Promise<number> {
+  while (GATE.load() < i) {
+    await yieldNow();
+  }
+  return 1;
+}
+
+// On its maker's task: waits for a task on worker 3, which waits for its gate.
+async function slow(i: i64): Promise<Box> {
+  const v = await spawn(opener(i), { worker: 3 });
+  return new Box(v as i64);
+}
+
+// Opens the gate, and drops the promise unawaited.
+async function dropper(p: Promise<Box>, i: i64): Promise<void> {
+  GATE.store(i);
+  DROPPED.add(1);
+}
+
+// Its root ends at once; the promise keeps the task.
+async function maker(i: i64): Promise<void> {
+  const p = slow(i);
+  spawn(dropper(p, i), { worker: 2 });
+}
+
+async function main() {
+  const n: i64 = 20;
+  for (let i: i64 = 1; i <= n; i++) {
+    await spawn(maker(i), { worker: 1 });
+    while (DROPPED.load() < i) {
+      await yieldNow();
+    }
+  }
+  for (let y = 0; y < 100; y++) {
+    await yieldNow();
+  }
+  console.log(`dropped ${DROPPED.load()}`);
 }
 "#;

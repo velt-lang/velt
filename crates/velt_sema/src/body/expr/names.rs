@@ -91,6 +91,10 @@ impl FnCx<'_, '_> {
         }
         if payload.is_none() && member.is_none() {
             let mode = self.use_mode(ty, want);
+            if mode == UseMode::Move && self.shares_in_catch(ty) {
+                let e = self.mk(H::Local(l, UseMode::Borrow), ty, span);
+                return self.intrinsic(hir::Intrinsic::Share, vec![e], ty, span);
+            }
             let e = self.mk(H::Local(l, mode), ty, span);
             return self.downcast_narrowed(l, e);
         }
@@ -412,7 +416,13 @@ impl FnCx<'_, '_> {
                 .is_some_and(|d| self.cx.kept_nested.contains(&self.cx.fn_info(d).name_span))
     }
 
-    fn def_value(&mut self, d: DefId, id: &ast::Ident, exp: Option<TyId>, want: Want) -> hir::Expr {
+    pub(super) fn def_value(
+        &mut self,
+        d: DefId,
+        id: &ast::Ident,
+        exp: Option<TyId>,
+        want: Want,
+    ) -> hir::Expr {
         let span = id.span;
         match &self.cx.info[d.0 as usize] {
             DefInfo::Fn(_) => {

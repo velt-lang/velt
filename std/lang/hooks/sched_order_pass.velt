@@ -116,7 +116,7 @@ function busyTask(b: usize, k: usize): bool {
     panic("ICE: a queued timer names a freed task");
   }
   const s = m.load32(k + t.T_STATE);
-  if (s !== t.RUNNING && s !== t.NOTIFIED && s !== t.YIELDED) {
+  if (s !== t.RUNNING && !t.notified(s) && s !== t.YIELDED) {
     return false;
   }
   if (!skip(k)) {

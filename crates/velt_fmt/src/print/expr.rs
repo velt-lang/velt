@@ -85,7 +85,7 @@ impl<'a> Printer<'a> {
                 optional,
             } => {
                 let object = self.expr(object);
-                cat![object, member_suffix(prop, *optional)]
+                cat![object, member_suffix(self.src, prop, *optional)]
             }
             ExprKind::Index {
                 object,

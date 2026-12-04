@@ -54,6 +54,7 @@ mod c_memory;
 mod call_sigs;
 mod callables;
 mod check_work;
+pub mod closure_sites;
 mod collect;
 mod copy_flow;
 mod copy_types;
@@ -90,6 +91,7 @@ mod hasher_tests;
 mod holds_promise;
 mod hook_calls;
 mod hooks;
+pub mod key_order;
 pub mod transfer_starts;
 pub mod value_params;
 #[doc(hidden)]
