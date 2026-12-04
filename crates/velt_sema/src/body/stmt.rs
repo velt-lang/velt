@@ -565,15 +565,19 @@ impl FnCx<'_, '_> {
             }
             init => (ty, init),
         };
+        // `const r = log("x")`: `undefined`, as in TypeScript (void_local.rs).
+        let (ty, init) = match init {
+            Some(h) if ty == self.cx.ty.unit && ann.is_none() => {
+                let h = self.void_as_undefined(h);
+                (h.ty, Some(h))
+            }
+            init => (ty, init),
+        };
         if ty == self.cx.ty.unit {
-            let mut d = Diagnostic::error(
+            self.cx.error(Diagnostic::error(
                 format!("variable `{}` cannot have type `void`", name.name),
                 name.span,
-            );
-            if let Some(note) = init.as_ref().and_then(|h| self.void_await_note(h)) {
-                d = d.with_note(note);
-            }
-            self.cx.error(d);
+            ));
         }
         let kind = match v.kind {
             ast::VarKind::Const | ast::VarKind::Let if alias.is_some() => LocalKind::Using,

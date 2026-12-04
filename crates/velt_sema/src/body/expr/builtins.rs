@@ -26,7 +26,8 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
-        let name = id.name.as_str();
+        // `globalThis.X(…)` where a local `X` hides the global (`global_this::GLOBAL_READ`).
+        let name = crate::global_this::global_spelling(&id.name);
         match name {
             super::overload_arg::OVERLOAD_ARG => self.overload_arg(type_args, args, span),
             "panic" => self.simple_intrinsic(Intrinsic::Panic, "`panic`", args, exp, span),
@@ -72,7 +73,8 @@ impl FnCx<'_, '_> {
                     self.check_args_loose(args);
                     return h;
                 }
-                if !self.unknown_namespace_member(name, id.span)
+                if !self.hidden_global_unsupported(id)
+                    && !self.unknown_namespace_member(name, id.span)
                     && !self.fn_expr_self_ref(name, id.span)
                 {
                     let msg = format!("cannot find `{name}` in this scope");
@@ -251,12 +253,15 @@ impl FnCx<'_, '_> {
     ) -> Option<hir::Expr> {
         // `Promise.all(ps)` and the others take any iterable, as in TypeScript: a `Map`'s or a
         // `Set`'s iterator (or a generator) is collected into the array they take.
-        if ns.name == "Promise"
+        if crate::global_this::global_spelling(&ns.name) == "Promise"
             && matches!(prop.name.as_str(), "all" | "race" | "allSettled" | "any")
         {
             self.collect_iterable_args = true;
         }
-        let simple = match (ns.name.as_str(), prop.name.as_str()) {
+        let simple = match (
+            crate::global_this::global_spelling(&ns.name),
+            prop.name.as_str(),
+        ) {
             // A program's own exit goes through the prelude, which tells the leak counters'
             // report that live frames keep what they hold (std/prelude/process.velt
             // `processExit`); std's exits, and a program without that prelude, are the intrinsic.
@@ -290,10 +295,17 @@ impl FnCx<'_, '_> {
         if let Some((i, what)) = simple {
             return Some(self.simple_intrinsic(i, what, args, exp, span));
         }
-        if (ns.name.as_str(), prop.name.as_str()) == ("Array", "from") {
+        if (
+            crate::global_this::global_spelling(&ns.name),
+            prop.name.as_str(),
+        ) == ("Array", "from")
+        {
             return Some(self.array_from(args, exp, span));
         }
-        let intr = match (ns.name.as_str(), prop.name.as_str()) {
+        let intr = match (
+            crate::global_this::global_spelling(&ns.name),
+            prop.name.as_str(),
+        ) {
             // Node writes `log`, `info` and `debug` to stdout, `error` and `warn` to stderr.
             ("console", "log" | "info" | "debug") => Intrinsic::Print,
             ("console", "error" | "warn") => Intrinsic::PrintErr,

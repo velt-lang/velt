@@ -9,6 +9,7 @@ import { Request } from "velt/net/http/fetch/request";
 import { Response } from "velt/net/http/fetch/response";
 import { ReadableStream } from "velt/io/streams/streams";
 import { Uint8Array } from "velt/lang/typed_array/uint8_array";
+import { iteratorDone } from "velt/lang/iterator/done";
 
 extend Response {
   /**
@@ -60,13 +61,13 @@ class ByteChunks implements AsyncIterator<Uint8Array, Error> {
   async next(): Promise<IteratorResult<Uint8Array>, Error> {
     const r = await this.chunks.next();
     if (r.done) {
-      return { done: true };
+      return iteratorDone();
     }
     return { value: Uint8Array.wrap(r.value), done: false };
   }
 
   async return(): Promise<IteratorResult<Uint8Array>> {
     await this.chunks.return();
-    return { done: true };
+    return iteratorDone();
   }
 }

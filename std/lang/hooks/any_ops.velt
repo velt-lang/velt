@@ -130,7 +130,7 @@ export function anyPrimitivePlain(v: any, hint: string, at: string): any {
     if (hint === "string" && anyOwnFn(v, "valueOf")) {
       return anyPrimKeep(v.valueOf(), at);
     }
-    panic(`TypeError: Cannot convert object to primitive value at ${at}`);
+    throw new TypeError("Cannot convert object to primitive value");
   }
   return anyText(v, at);
 }
@@ -138,7 +138,7 @@ export function anyPrimitivePlain(v: any, hint: string, at: string): any {
 /** What a `valueOf()`, `toString()` or `[Symbol.toPrimitive]` returned, which must be a primitive. */
 export function anyPrimKeep(r: any, at: string): any {
   if (anyHoldsObject(r)) {
-    panic(`TypeError: Cannot convert object to primitive value at ${at}`);
+    throw new TypeError("Cannot convert object to primitive value");
   }
   return r;
 }
@@ -151,12 +151,19 @@ export function anyPrimThen(r: any, next: () => any): any {
   return r;
 }
 
+/** Node's `TypeError` for `ToNumber` of a symbol. */
+const SYMBOL_NUMBER = "Cannot convert a Symbol value to a number";
+
 /**
- * `ToNumber` of an object or a function an `any` holds, for an operator on it (`-`, `*`, `<`,
- * `+x`): `ToPrimitive` with hint `"number"`, then `ToNumber` (`[5]` is 5, `[]` 0, `{}` NaN, a
- * `Date` its time, an object its `valueOf()`).
+ * `ToNumber` of an object, a function or a symbol an `any` holds, for an operator on it (`-`,
+ * `*`, `<`, `+x`): `ToPrimitive` with hint `"number"`, then `ToNumber` (`[5]` is 5, `[]` 0, `{}`
+ * NaN, a `Date` its time, an object its `valueOf()`); a symbol throws Node's `TypeError`, which a
+ * `catch` of the caller's takes (velt_common `std_hooks::text_faults`, #4376).
  */
 export function anyObjectNumber(v: any, at: string): number {
+  if (typeof v === "symbol") {
+    throw new TypeError(SYMBOL_NUMBER);
+  }
   if (stdUsed("anyBigint") && typeof v === "bigint") {
     panic(TO_NUMBER);
   }
@@ -191,6 +198,9 @@ function anyNumberOfBig(v: any, at: string): number {
  * (`anyBigNumber`).
  */
 export function anyOperandNumber(v: any, other: any, at: string): number {
+  if (typeof v === "symbol") {
+    throw new TypeError(SYMBOL_NUMBER);
+  }
   if (stdUsed("anyBigint") && typeof v === "bigint") {
     anyBigNumber(other);
   }

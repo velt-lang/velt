@@ -1,2 +1,1 @@
-TypeError: Cannot convert object to primitive value at
-any_to_primitive_object_class.velt:12:
+Uncaught TypeError: Cannot convert object to primitive value

@@ -83,7 +83,7 @@ impl Parser<'_> {
             }
         }
         body.sort_by_key(|s| s.span.lo);
-        let is_async = self.awaits(&body);
+        let is_async = awaits(&body);
         let last = body.iter().map(|s| s.span.hi).max().unwrap_or(first.hi);
         // From the first variable that moved in, when it stands above the first statement, so
         // the body's span holds all of its code (closures find what they capture by it).
@@ -203,9 +203,7 @@ impl Parser<'_> {
             // A destructuring pattern, a `let` without an initializer and an awaiting initializer
             // cannot stay at module level (yet): such a variable stays in `main`.
             let simple = matches!(v.pattern.kind, PatternKind::Ident(_))
-                && v.init
-                    .as_ref()
-                    .is_some_and(|e| !self.mentions(e.span, "await"));
+                && v.init.as_ref().is_some_and(|e| !mentions_await(e));
             if !simple {
                 continue;
             }
@@ -263,58 +261,76 @@ impl Parser<'_> {
             }
         }
     }
+}
 
-    /// Does one of `stmts` await at their own level (`await`, `for await`, `await using`), not
-    /// only in a function they make (an arrow, a function expression, a method, a nested
-    /// declaration), which may run later (#1859)?
-    fn awaits(&self, stmts: &[Stmt]) -> bool {
-        struct Nested(Vec<Span>);
-        impl<'a> crate::visit::Visit<'a> for Nested {
-            fn item(&mut self, item: &'a Item) {
-                self.0.push(item.span);
-            }
-            fn function(&mut self, _sig: &'a FnSig, body: &'a Block) {
-                self.0.push(body.span);
-            }
-            fn expr(&mut self, e: &'a Expr) {
-                if matches!(e.kind, ExprKind::Arrow { .. } | ExprKind::Function(_)) {
-                    self.0.push(e.span);
+/// Does one of `stmts` await at their own level (`await`, `for await`, `await using`), not
+/// only in a function they make (an arrow, a function expression, a method, a nested
+/// declaration), which may run later (#1859)?
+fn awaits(stmts: &[Stmt]) -> bool {
+    let mut sites = AwaitSites::default();
+    for s in stmts {
+        crate::visit::walk_stmt(s, &mut sites);
+    }
+    let inside = |at: u32| sites.nested.iter().any(|n| n.lo <= at && at < n.hi);
+    sites.at.iter().any(|&at| !inside(at))
+}
+
+/// Does `e` await anywhere, also in a function it makes?
+fn mentions_await(e: &Expr) -> bool {
+    let mut sites = AwaitSites::default();
+    crate::visit::walk_expr(e, &mut sites);
+    !sites.at.is_empty()
+}
+
+/// Where code awaits (an `await` expression, `for await`, `await using`), and the functions it
+/// makes (an arrow, a function expression, a method, a nested declaration). From the syntax
+/// tree, so the word in a string, a template's text or a comment is not an `await` (#4368).
+#[derive(Default)]
+struct AwaitSites {
+    at: Vec<u32>,
+    nested: Vec<Span>,
+}
+
+impl<'a> crate::visit::Visit<'a> for AwaitSites {
+    fn item(&mut self, item: &'a Item) {
+        self.nested.push(item.span);
+    }
+    fn function(&mut self, _sig: &'a FnSig, body: &'a Block) {
+        self.nested.push(body.span);
+    }
+    fn stmt(&mut self, s: &'a Stmt) {
+        match &s.kind {
+            StmtKind::ForOf {
+                kind,
+                pattern,
+                is_await,
+                ..
+            } => {
+                if *is_await || *kind == VarKind::AwaitUsing {
+                    self.at.push(s.span.lo);
                 }
+                crate::visit::walk_pattern(pattern, self);
             }
+            StmtKind::Try {
+                catch: Some((Some(p), _)),
+                ..
+            } => crate::visit::walk_pattern(p, self),
+            _ => {}
         }
-        let mut nested = Nested(vec![]);
-        for s in stmts {
-            crate::visit::walk_stmt(s, &mut nested);
+    }
+    fn var_decl(&mut self, v: &'a VarDecl) {
+        if v.kind == VarKind::AwaitUsing {
+            self.at.push(v.span.lo);
         }
-        let inside = |at: u32| nested.0.iter().any(|n| n.lo <= at && at < n.hi);
-        stmts.iter().any(|s| {
-            self.mention_offsets(s.span, "await")
-                .any(|at| !inside(s.span.lo + at as u32))
-        })
+        // The visitor leaves out the default values of a destructuring pattern.
+        crate::visit::walk_pattern(&v.pattern, self);
     }
-
-    /// Does the source text in `span` contain `word` as a whole identifier, not after a `.`
-    /// (`x.word` is a member, not a reference)?
-    fn mentions(&self, span: Span, word: &str) -> bool {
-        self.mention_offsets(span, word).next().is_some()
-    }
-
-    /// Where `word` stands as a word in the text of `span`, relative to its start.
-    fn mention_offsets<'s>(
-        &'s self,
-        span: Span,
-        word: &'s str,
-    ) -> impl Iterator<Item = usize> + 's {
-        let text = &self.src[span.lo as usize..span.hi as usize];
-        let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
-        text.match_indices(word)
-            .filter(move |(at, _)| {
-                let before = text[..*at].trim_end().chars().next_back();
-                let touching = text[..*at].chars().next_back().is_some_and(ident);
-                let after = text[at + word.len()..].chars().next();
-                !touching && before != Some('.') && !after.is_some_and(ident)
-            })
-            .map(|(at, _)| at)
+    fn expr(&mut self, e: &'a Expr) {
+        match e.kind {
+            ExprKind::Arrow { .. } | ExprKind::Function(_) => self.nested.push(e.span),
+            ExprKind::Await(_) => self.at.push(e.span.lo),
+            _ => {}
+        }
     }
 }
 
