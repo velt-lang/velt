@@ -40,3 +40,11 @@ export const ENV_LOCK = new Atomic<u32>(0);
  * `ownVar`): bit 1 `VELT_SCRIPT`, 2 `VELT_ARGV`. A process static for the reason `ENV_LOCK` is.
  */
 export const ENV_OWN = new Atomic<u32>(0);
+
+/**
+ * The executor's link to the off-task hub (std/lang/hooks/share_off_link.velt): the address of
+ * its block of `L_*` words, 0 until `velt_main` arms it (share_off.velt `shareOffArm`), then for
+ * the life of the process. A process static so that the executor's object on WebAssembly and the
+ * program, which arms it, read one word (velt_common `std_hooks/prebuilt.rs`, "State").
+ */
+export const SHARE_OFF_LINK = new Atomic<u64>(0);
