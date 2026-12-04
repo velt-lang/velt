@@ -68,6 +68,19 @@ impl FnCx<'_, '_> {
             };
             return self.negated(e, !is_eq, span);
         }
+        // A `void` result (a field `{ k: log() }.k`, an element `[log()][0]`) is `undefined`
+        // at run time, as in JavaScript: `=== undefined` and `== null` hold, `=== null` doesn't.
+        if s.ty == self.cx.ty.unit {
+            let holds = !(strict && word == "null");
+            // So is an element past the end (`xs[5]`): the array and the index are evaluated,
+            // the element isn't read.
+            if let Some((stmts, cond, _)) = self.element_test(other) {
+                let c = self.expr(&cond, Some(self.cx.ty.bool_), Want::Move);
+                let e = self.constant_test(c, holds == is_eq, span);
+                return self.with_temps_value(stmts, e);
+            }
+            return self.constant_test(s, holds == is_eq, span);
+        }
         if self.never_nullish(s.ty) {
             if self.may_hold_nothing(s.ty) {
                 let b = self.cx.ty.bool_;

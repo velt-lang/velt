@@ -114,6 +114,7 @@ mod unsafe_code;
 pub(crate) use unsafe_code::unsafe_fn;
 mod untyped_let;
 pub(crate) mod using;
+mod void_local;
 mod written_type;
 mod yield_infer;
 
