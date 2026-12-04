@@ -557,7 +557,7 @@ fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
         return;
     }
     cx.lazy.sched_hooks = true;
-    if executor_declared(cx) {
+    if hook_stubs::executor_declared(cx) {
         // The process statics the object imports from the program, which defines them
         // (velt_common `std_hooks/prebuilt.rs`, "State"): `performance.now()`'s origin.
         cx.demand_std(velt_common::std_module!(lang_hooks_process_statics));
@@ -582,26 +582,6 @@ fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
         cx.demand_std(velt_common::std_module!(lang_hooks_sched_cells));
         demanded::hooks(cx, SCHED_CELL_HOOKS, found);
     }
-}
-
-/// On WebAssembly, where the build links the executor's prebuilt object (velt_common
-/// `std_hooks/prebuilt.rs` `EXECUTOR`): every hook lowering may call of it declared as its entry
-/// point (`hook_stubs::declared_lowered`), and no executor module loaded; else false.
-fn executor_declared(cx: &mut Ctx) -> bool {
-    if !cx.wasm32 {
-        return false;
-    }
-    use velt_common::std_hooks::prebuilt::{of_object, EXECUTOR, HOST_MODULES};
-    let hooks: Vec<_> = (of_object(EXECUTOR, true, true).map(|(_, h)| h))
-        .filter(|h| h.lowered)
-        .collect();
-    // A JS host's turns (`HOST_MODULES`): declared where the build links them, needed nowhere
-    // else (lowering calls them only for a JS host).
-    let mut all = true;
-    for h in hooks {
-        all &= hook_stubs::declared_lowered(cx, h) || HOST_MODULES.contains(&h.module_entry);
-    }
-    all
 }
 
 /// The hooks of module state in a program without the executor (module_blocks.velt): lowering
