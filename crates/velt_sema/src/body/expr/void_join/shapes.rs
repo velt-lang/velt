@@ -112,6 +112,13 @@ pub(super) fn may_give_nothing(b: &ast::ArrowBody) -> bool {
 }
 
 fn expr_may_give_nothing(e: &ast::Expr) -> bool {
+    // A `push` in it gives nothing (`inferred_result_pushes`): `[xs.push(s)][0]` is told by its
+    // type, as it may be `void`.
+    let mut pushes = vec![];
+    inferred_result_pushes(e, &mut pushes);
+    if !pushes.is_empty() {
+        return true;
+    }
     match &e.kind {
         ast::ExprKind::Paren(x) | ast::ExprKind::Await(x) => expr_may_give_nothing(x),
         ast::ExprKind::Cond { then, els, .. } => {
@@ -193,6 +200,43 @@ pub(crate) fn push_calls(e: &ast::Expr, out: &mut Vec<Span>) {
         }
         _ => {}
     }
+}
+
+/// The `push` calls (told by their name) anywhere in `e`, a function's inferred result, outside
+/// the functions written in it: an inferred result never comes from `push`, so each gives
+/// nothing there (`[xs.push(s)][0]` too), and the result's type is the one it had before `push`
+/// gave its length.
+pub(crate) fn inferred_result_pushes(e: &ast::Expr, out: &mut Vec<Span>) {
+    use ast::ExprKind as E;
+    #[derive(Default)]
+    struct Find {
+        pushes: Vec<Span>,
+        fns: Vec<Span>,
+    }
+    impl<'a> velt_syntax::visit::Visit<'a> for Find {
+        fn expr(&mut self, e: &'a ast::Expr) {
+            match &e.kind {
+                E::Arrow { .. } | E::Function(_) => self.fns.push(e.span),
+                E::Call { callee, .. } => {
+                    if matches!(&callee.kind, E::Member { prop, .. } if prop.name == "push") {
+                        self.pushes.push(e.span);
+                    }
+                }
+                E::Object(props) => {
+                    for p in props {
+                        if let ast::ObjectProp::Method(f) = p {
+                            self.fns.push(f.body.span);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut find = Find::default();
+    velt_syntax::visit::walk_expr(e, &mut find);
+    let inside = |p: &Span, f: &Span| f.lo <= p.lo && p.hi <= f.hi;
+    out.extend((find.pushes.into_iter()).filter(|p| !find.fns.iter().any(|f| inside(p, f))));
 }
 
 /// The operands of `e` where a `push` call gives nothing (`push_calls`): the branches of a `?:`,

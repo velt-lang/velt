@@ -417,6 +417,50 @@ async function nullJoins(ok: boolean) {
   console.log(qlog.join(","));
 }
 
+// Every `push` in a function's inferred result gives nothing (`[log.push(s)][0]` too), so such
+// an arrow is `void` as before `push` gave its length, beside a `?:` with `null` or `undefined`
+// or a `push ?? 0`, in nested arrays, objects, `Map` entries, arrays and `return`s.
+function pickQ(c: boolean) {
+  if (c) {
+    return (s: string) => (qok ? qlog.push(s) : null);
+  }
+  return (s: string) => [qlog.push(s)][0];
+}
+function pickN(c: boolean) {
+  if (c) {
+    return (s: string) => qlog.push(s) ?? 0;
+  }
+  return noteQ;
+}
+function indexJoins(ok: boolean) {
+  qlog.length = 0;
+  const a = [[(s: string) => (ok ? qlog.push(s) : null)], [(s: string) => [qlog.push(s)][0]]];
+  a[0][0]("a");
+  a[1][0]("a2");
+  const o = [{ f: (s: string) => (ok ? qlog.push(s) : undefined) }, { f: (s: string) => [qlog.push(s)][0] }];
+  o[0].f("o");
+  o[1].f("o2");
+  const m = new Map([["m", (s: string) => (!ok ? null : qlog.push(s))], ["m2", (s: string) => [qlog.push(s)][0]]]);
+  for (const [k, f] of m) {
+    f(k);
+  }
+  pickQ(ok)("r");
+  pickQ(!ok)("r2");
+  const n = [[(s: string) => qlog.push(s) ?? 0], [noteQ]];
+  n[0][0]("n");
+  const no = [{ f: (s: string) => qlog.push(s) ?? 0 }, { f: noteQ }];
+  no[0].f("no");
+  const ni = [(s: string) => qlog.push(s) ?? 0, (s: string) => [qlog.push(s)][0]];
+  ni[0]("ni");
+  ni[1]("ni2");
+  pickN(ok)("p");
+  pickN(!ok)("p2");
+  const d = [(s: string) => (ok ? qlog.push(s) : null), (s: string) => qlog.push(s) ?? 0];
+  d[0]("d");
+  d[1]("d2");
+  console.log(qlog.join(","));
+}
+
 async function main() {
   const ok = process.argv.length < 99;
   held(ok);
@@ -424,6 +468,7 @@ async function main() {
   await undefBranches();
   inPlace(ok);
   await nullJoins(ok);
+  indexJoins(ok);
   const k = new K();
   const r3 = await sel3(!ok, !ok)("c");
   const r3r = await sel3r(!ok, !ok)("c");

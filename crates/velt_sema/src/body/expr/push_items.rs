@@ -99,11 +99,11 @@ impl FnCx<'_, '_> {
     }
 
     /// `e` is a function's inferred result: an inferred result never comes from `push`, so the
-    /// `push` calls that give `e`'s value (`super::void_join::push_calls`) give nothing, and a
-    /// function's type is the one it had before `push` gave its length.
+    /// `push` calls in `e`, outside the functions written in it (`void_join::inferred_result_pushes`),
+    /// give nothing, and a function's type is the one it had before `push` gave its length.
     pub(crate) fn inferred_result(&mut self, e: &ast::Expr) {
         let mut calls = vec![];
-        super::void_join::push_calls(e, &mut calls);
+        super::void_join::inferred_result_pushes(e, &mut calls);
         self.void_pushes.extend(calls);
     }
 
