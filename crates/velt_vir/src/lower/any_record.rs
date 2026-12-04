@@ -201,6 +201,9 @@ impl FnLower<'_, '_> {
         self.proxy_routes = routes;
         self.record_fill_order(&data, rec, &names, &present);
         ops.extend(flags);
+        // The record's keys are the fields' in order (`record_fill_order`): the declaration
+        // order, when `ty`'s objects carry their own (key_order_word.rs).
+        ops.extend(self.order_operand(ty, None));
         self.drop_glue(p.clone(), from);
         let agg = match self.cx.boxed(ty) {
             true => self.cx.payload_ty(ty),

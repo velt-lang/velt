@@ -393,3 +393,94 @@ impl FnLower<'_, '_> {
         Some(Operand::Copy(Place::local(out)))
     }
 }
+
+impl FnLower<'_, '_> {
+    /// The word of an object of `ty` built from the members of the object an `any` holds
+    /// (`data`, `desc`; any_object_fill.rs), when `ty`'s objects carry their own order: the
+    /// fields in the order that object lists its keys (`Object.keys` through the descriptor), as
+    /// Node keeps the object, then the ones it lacks in declaration order. `names`: `ty`'s
+    /// fields.
+    pub(super) fn fill_order_word(
+        &mut self,
+        (data, desc): (&Operand, &Operand),
+        ty: TyId,
+        names: &[String],
+    ) -> Option<Operand> {
+        self.cx.order_slot(ty)?;
+        self.cx.note_any_keys();
+        let str_ = self.cx.str_ty();
+        let sa = self.cx.intern(TyKind::Array(str_));
+        let kt = self.cx.ty(sa);
+        let keys = Place::local(self.temp(kt));
+        let ka = self.addr(keys.clone());
+        let st = self.any_slot(
+            desc.clone(),
+            super::any_keys::SLOT_KEYS,
+            vec![data.clone(), ka],
+            vec![Ty::Ptr; 2],
+        );
+        // `out` gathers nibbles from bit 4 on, `at` is the next one's shift, `seen` the fields
+        // placed.
+        let (out, at, seen) = (self.temp(Ty::U64), self.temp(Ty::U64), self.temp(Ty::U64));
+        self.assign(Place::local(out), Rvalue::Use(cint(0, Ty::U64)));
+        self.assign(Place::local(at), Rvalue::Use(cint(4, Ty::U64)));
+        self.assign(Place::local(seen), Rvalue::Use(cint(0, Ty::U64)));
+        let ok = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Eq, st, cint(super::any_member::ST_OK, Ty::U8)),
+        );
+        let (listed, rest) = (self.new_block(), self.new_block());
+        self.branch(ok, listed, rest);
+        self.switch_to(listed);
+        let arr = self.content(&keys, sa);
+        let len = Operand::Copy(proj(&arr, Proj::Field(1)));
+        let j = self.temp(Ty::U64);
+        self.assign(Place::local(j), Rvalue::Use(cint(0, Ty::U64)));
+        self.count_loop(j, len, |lw, jv| {
+            let key = lw.elem_place(&arr, jv, str_);
+            let next = lw.new_block();
+            for (i, name) in names.iter().enumerate() {
+                let lit = lw.str_lit(name);
+                let (a, b) = (
+                    lw.addr(key.clone()),
+                    lw.operand_addr(lit, Ty::Agg(crate::vir::STR_AGG)),
+                );
+                let same = lw.str_eq(a, b);
+                let (hit, miss) = (lw.new_block(), lw.new_block());
+                lw.branch(same, hit, miss);
+                lw.switch_to(hit);
+                lw.or_nibble(out, at, cint(i as i128, Ty::U64));
+                let sv = Operand::Copy(Place::local(seen));
+                let bit = cint(1i128 << i, Ty::U64);
+                let s = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitOr, sv, bit));
+                lw.assign(Place::local(seen), Rvalue::Use(s));
+                lw.goto(next);
+                lw.switch_to(miss);
+            }
+            lw.goto(next);
+            lw.switch_to(next);
+        });
+        self.drop_glue(keys, sa);
+        self.goto(rest);
+        // The fields the object lacks, in declaration order.
+        self.switch_to(rest);
+        for i in 0..names.len() {
+            let sv = Operand::Copy(Place::local(seen));
+            let m = self.rvalue_temp(
+                Ty::U64,
+                Rvalue::Binary(BinOp::BitAnd, sv, cint(1i128 << i, Ty::U64)),
+            );
+            let missing =
+                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, m, cint(0, Ty::U64)));
+            let (add, next) = (self.new_block(), self.new_block());
+            self.branch(missing, add, next);
+            self.switch_to(add);
+            self.or_nibble(out, at, cint(i as i128, Ty::U64));
+            self.goto(next);
+            self.switch_to(next);
+        }
+        let n = cint(names.len() as i128, Ty::U64);
+        let o = Operand::Copy(Place::local(out));
+        Some(self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitOr, o, n)))
+    }
+}

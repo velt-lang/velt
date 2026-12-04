@@ -140,6 +140,9 @@ impl FnLower<'_, '_> {
         self.record_fill = filling;
         self.proxy_routes = routes;
         ops.extend(flags);
+        // The object's key order, when `ty`'s objects carry one (key_order_word.rs).
+        let names: Vec<String> = fields.iter().map(|(n, _)| n.clone()).collect();
+        ops.extend(self.fill_order_word((&data, &desc), ty, &names));
         self.drop_glue(p.clone(), from);
         let agg = match self.cx.boxed(ty) {
             true => self.cx.payload_ty(ty),
