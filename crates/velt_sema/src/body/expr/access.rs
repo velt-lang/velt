@@ -344,6 +344,8 @@ impl FnCx<'_, '_> {
     /// The class holding the static members of prelude function `name` (`NumberConstructor`
     /// for `Number`), if `item` is that prelude function and not a user item shadowing it.
     pub(crate) fn companion_class(&self, name: &str, item: crate::ctx::Item) -> Option<DefId> {
+        // `globalThis.Number` where a local `Number` hides the global (`GLOBAL_READ`).
+        let name = crate::global_this::global_spelling(name);
         if self.cx.prelude.get(name) != Some(&item) {
             return None;
         }

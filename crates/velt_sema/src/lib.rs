@@ -196,6 +196,12 @@ mod written_types;
 use velt_common::{Diagnostic, Diagnostics, Span};
 
 pub use body::lazy_std::{ANY_BIGINT, ANY_COLLECTIONS};
+
+/// The names of Node's globals `globalThis.<name>` reads (for tests).
+#[doc(hidden)]
+pub fn node_global_names() -> impl Iterator<Item = &'static str> {
+    body::expr::NODE_GLOBALS.iter().map(|(n, _)| *n)
+}
 pub use check_work::{check_work, CheckWork};
 pub use dispatch::{instantiation_work, InstantiationWork};
 pub use generating::{check_generating, check_generating_kept, Checked};
