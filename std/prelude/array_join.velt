@@ -1,10 +1,10 @@
 // Prelude: `join` on arrays of strings, numbers and `bool` (array.velt has the generic one):
-// std joins strings (std/lang/string/join.velt); the other element types are converted as JS
-// converts them.
+// std joins strings (std/lang/string/join.velt, by role: a program loads it only when live code
+// joins strings); the other element types are converted as JS converts them.
 
 // Doc comments adapted from TypeScript's lib.*.d.ts (Apache-2.0, © Microsoft); see NOTICE.
 
-import { joinParts } from "velt/lang/string/join";
+import { hookCall } from "velt/lang/intrinsics";
 
 extend Array<string> {
   /**
@@ -12,7 +12,7 @@ extend Array<string> {
    * of exactly that size.
    */
   join(sep: string = ","): string {
-    return joinParts(this, sep);
+    return hookCall("string_join", this, sep);
   }
 }
 
