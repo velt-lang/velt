@@ -231,6 +231,26 @@ pub(super) fn declared_lowered(cx: &mut Ctx, h: &velt_common::std_hooks::Hook) -
     declared
 }
 
+/// On WebAssembly, where the build links the executor's prebuilt object (velt_common
+/// `std_hooks/prebuilt.rs` `EXECUTOR`): every hook lowering may call of it declared as its entry
+/// point ([`declared_lowered`]), and no executor module loaded; else false.
+pub(super) fn executor_declared(cx: &mut Ctx) -> bool {
+    if !cx.wasm32 {
+        return false;
+    }
+    use velt_common::std_hooks::prebuilt::{of_object, EXECUTOR, HOST_MODULES};
+    let hooks: Vec<_> = (of_object(EXECUTOR, true, true).map(|(_, h)| h))
+        .filter(|h| h.lowered)
+        .collect();
+    // A JS host's turns (`HOST_MODULES`): declared where the build links them, needed nowhere
+    // else (lowering calls them only for a JS host).
+    let mut all = true;
+    for h in hooks {
+        all &= declared_lowered(cx, h) || HOST_MODULES.contains(&h.module_entry);
+    }
+    all
+}
+
 /// The lowered prebuilt hooks declared for their constructs ([`declared_lowered`]) whose module
 /// live code loaded since (async code loads std/lang/string/positions, `charCodeAt`'s): lowering
 /// calls a loaded hook's own function (`velt_vir` `hook_calls.rs`), so each is marked live and
