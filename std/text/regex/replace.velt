@@ -22,6 +22,7 @@ import {
   velt_rt_strbuf_push_str,
 } from "velt/text/regex/rt";
 
+import { RegExpMatch } from "velt/text/regex/regexp_match";
 import { Search } from "velt/text/regex/search";
 
 /** The text of capture group `g` of the match whose slots start at `slots[at]`, `""` when it
@@ -268,6 +269,23 @@ export function splitMatches(prog: Program, s: string, limit: usize): string[] {
   }
   parts.push(textOf(s, last, len));
   return parts;
+}
+
+/** `s` with each of `found`, matches in order that don't overlap, replaced by `f` of it. */
+export function replaceEachMatch<E>(
+  s: string,
+  found: RegExpMatch[],
+  f: (m: RegExpMatch, s: string) => string throws E,
+): string throws E {
+  let out = "";
+  let last: number = 0;
+  for (const m of found) {
+    out += s.slice(last as i64, m.index as i64);
+    out += f(m, s);
+    last = m.end;
+  }
+  out += s.slice(last as i64);
+  return out;
 }
 
 /** `s` with every character that means something in a pattern escaped with a backslash. */
