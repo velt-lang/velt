@@ -160,7 +160,7 @@ impl Interp<'_> {
     /// Call runtime function `sym`; `Err(code)` means the process exited.
     pub(super) fn rt(&mut self, sym: &str, a: &[u64]) -> Result<u64, i32> {
         match sym {
-            "velt_rt_str_concat" => {
+            "velt_hook_str_concat" => {
                 let mut b = self.str_bytes(a[0]);
                 b.extend(self.str_bytes(a[1]));
                 self.new_str(a[2], &b);

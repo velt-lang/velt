@@ -959,13 +959,13 @@ buffer).
 Appending to a variable or field (`s += x`, `s = s + x`, `` s = `${s}${x}` ``, where the old
 value of `s` is dead after the assignment) uses the same in-place path on `s` itself: the text
 after the leading `s` is pushed straight onto `s` when no part of it can throw, else built into
-a builder of its own and appended with `velt_rt_str_append` (rt_abi.md), so a throwing part
+a builder of its own and appended with std's `strAppend` (rt_abi.md), so a throwing part
 leaves `s` unchanged. When the text may change `s` (it reads `s`, or calls code that could reach
 it), lowering shares the old value before evaluating it and puts it back afterwards, which
-leaves the count at 1 again unless the text kept a copy. Every push ends in the one append
-routine of the runtime (`VeltStr::push_wtf8`, rt_abi.md "Strings"), which keeps the string's
+leaves the count at 1 again unless the text kept a copy. Every push ends in one append
+routine (std's `append` for `s += t`, the runtime's `VeltStr::push_wtf8` for the builder, rt_abi.md "Strings"), which keeps the string's
 UTF-16 unit count, lone-surrogate count and form up to date per append in O(1) (the appended
-text's counts come from its value when it is a string, as in `velt_rt_str_append`).
+text's counts come from its value when it is a string, as in std's `strAppend`).
 Appended text lying in the target's own buffer (the target itself, a share, an uncounted copy or
 a static-form view of it) is copied out before the buffer grows, moves behind a header or has a
 surrogate pair joined at its end.

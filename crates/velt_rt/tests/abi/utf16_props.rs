@@ -14,7 +14,7 @@
 //! `VELT_UTF16_CASES` changes the number of operations.
 
 use super::utf16_model::{self as model, show, wtf8_decode, wtf8_encode};
-use crate::str::{cmp_utf16, str_drop, velt_rt_str_cmp, velt_rt_str_concat, wtf8, VeltStr};
+use crate::str::{cmp_utf16, str_concat, str_drop, velt_rt_str_cmp, wtf8, VeltStr};
 use crate::str_ops::slice::*;
 use crate::strbuf::{velt_rt_strbuf_new, velt_rt_strbuf_push_str};
 use std::mem::MaybeUninit;
@@ -278,7 +278,7 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
                 let cut = rng.below(s.len() + 1);
                 let (a, b) = (to_rt(rng, &s[..cut]), to_rt(rng, &s[cut..]));
                 let mut joined = MaybeUninit::<VeltStr>::uninit();
-                velt_rt_str_concat(&a.0, &b.0, joined.as_mut_ptr());
+                str_concat(&a.0, &b.0, joined.as_mut_ptr());
                 let joined = Rt(joined.assume_init());
                 let op = format!("{} split at {cut} and joined", show(&s));
                 diff(format!("{op}: text"), units(&joined.0), s.clone())?;
@@ -289,7 +289,7 @@ fn check_one(rng: &mut Rng, alphabets: &[Alphabet]) -> Result<(), String> {
                 )
             }
             4 => {
-                let got = out_str(|o| velt_rt_str_concat(rs, rn, o));
+                let got = out_str(|o| str_concat(rs, rn, o));
                 diff(
                     format!("{} + {}", show(&s), show(&n)),
                     got,
@@ -369,7 +369,7 @@ fn concatenation_matches_the_model_on_every_alphabet() {
         let (rs, rn) = (to_rt(rng, &s), to_rt(rng, &n));
         let m = format!("{} / {}", show(&s), show(&n));
         unsafe {
-            let got = out_str(|o| velt_rt_str_concat(&rs.0, &rn.0, o));
+            let got = out_str(|o| str_concat(&rs.0, &rn.0, o));
             if got != [s.clone(), n.clone()].concat() {
                 return Err(format!("concat {m}: {}", show(&got)));
             }

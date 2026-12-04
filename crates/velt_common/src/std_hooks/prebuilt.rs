@@ -19,6 +19,8 @@
 //! - a `bool`: by value, as both backends pass it, a zero-extended byte (as a `u8`);
 //! - a `&string` parameter: the address of the caller's string value (24 bytes), borrowed for
 //!   the call: the callee neither keeps nor releases it;
+//! - a `&mut string` parameter: the address of the caller's string value, which the callee may
+//!   rewrite in place, giving up the reference it held (`strAppend`, `s += t` in place);
 //! - a `string` result: through a trailing out-pointer to 24 bytes the caller provides, which
 //!   the callee fills with a string the caller then owns (and releases);
 //! - a `void` result: none.
@@ -225,8 +227,8 @@ pub fn of_module(module_entry: &str) -> impl Iterator<Item = (usize, &'static Ho
 }
 
 /// Can a hook of signature `sig` be prebuilt: a function, neither generic, `async` nor
-/// throwing, whose parameters are numbers and `bool`s (by value) and `&string`s, and whose
-/// result is a number, a `bool`, a `string` or `void` (module docs)?
+/// throwing, whose parameters are numbers and `bool`s (by value), `&string`s and `&mut string`s,
+/// and whose result is a number, a `bool`, a `string` or `void` (module docs)?
 pub const fn scalar(sig: &Sig) -> bool {
     let Sig::Fn(f) = sig else {
         return false;
@@ -240,7 +242,9 @@ pub const fn scalar(sig: &Sig) -> bool {
         let ok = match p.mode {
             Mode::Value => number(&p.ty),
             Mode::Borrow => matches!(p.ty, T::Str),
-            Mode::BorrowMut | Mode::Owned => false,
+            // A string the callee may rewrite in place (`strAppend`), by the caller's address.
+            Mode::BorrowMut => matches!(p.ty, T::Str),
+            Mode::Owned => false,
         };
         if !ok {
             return false;
@@ -310,6 +314,12 @@ mod tests {
         assert!(scalar(&sig(&[], T::Void)));
         assert!(scalar(&sig(&[value(T::U8)], T::I32)));
         assert!(scalar(&sig(&[value(T::Bool), value(T::U32)], T::Bool)));
+        // A string rewritten in place (`strAppend`).
+        let rewritten = Param {
+            mode: Mode::BorrowMut,
+            ty: T::Str,
+        };
+        assert!(scalar(&sig(&[rewritten, borrow(T::Str)], T::Void)));
     }
 
     /// Anything a program's facts could change the layout or ownership of is refused: the
@@ -329,7 +339,7 @@ mod tests {
             sig(
                 &[Param {
                     mode: Mode::BorrowMut,
-                    ty: T::Str,
+                    ty: BYTES,
                 }],
                 T::Void,
             ),

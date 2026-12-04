@@ -510,19 +510,20 @@ impl Interp<'_> {
     }
 }
 
-/// The hook extern `symbol` stands for when it is std's `strClone` or `strDrop`, or an instance.
+/// The hook extern `symbol` stands for when it is std's `strClone`, `strDrop`, `strAppend` or
+/// `strConcat`, or an instance.
 fn str_core_hook(symbol: &str) -> Option<&'static str> {
-    static NAMES: std::sync::LazyLock<[(String, &str); 2]> = std::sync::LazyLock::new(|| {
+    static NAMES: std::sync::LazyLock<[(String, &str); 4]> = std::sync::LazyLock::new(|| {
         [
-            (
-                crate::mangle::mangle("std/lang/hooks/str_core::strClone"),
-                "velt_hook_str_clone",
-            ),
-            (
-                crate::mangle::mangle("std/lang/hooks/str_core::strDrop"),
-                "velt_hook_str_drop",
-            ),
+            ("strClone", "velt_hook_str_clone"),
+            ("strDrop", "velt_hook_str_drop"),
+            ("strAppend", "velt_hook_str_append"),
+            ("strConcat", "velt_hook_str_concat"),
         ]
+        .map(|(item, hook)| {
+            let name = format!("std/lang/hooks/str_core::{item}");
+            (crate::mangle::mangle(&name), hook)
+        })
     });
     NAMES.iter().find_map(|(mangled, hook)| {
         let tail = symbol.strip_prefix(mangled.as_str())?;

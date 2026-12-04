@@ -42,7 +42,7 @@ enum Between {
     NoReturnWithData,
     /// A call through a function pointer (a closure), before the read.
     ClosureCall,
-    /// A string runtime function (an error message built): frees no counted object.
+    /// std's concatenation's prebuilt entry (an error message built): frees no counted object.
     StringExtern,
     /// A string's own copy (`velt_rt_str_own`, std's `byteSlice`): allocates or shares only.
     OwnExtern,
@@ -85,11 +85,11 @@ fn kit() -> Kit {
         Ty::Unit,
         false,
     );
-    let other = pb.ext("velt_rt_str_append", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
+    let other = pb.ext("velt_rt_str_join", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     let alloc = pb.ext("velt_rt_alloc", &[Ty::U64, Ty::U64], Ty::Ptr, false);
     let panic = pb.ext("velt_rt_panic", &[Ty::Ptr], Ty::Unit, true);
     let concat = pb.ext(
-        "velt_rt_str_concat",
+        "velt_hook_str_concat",
         &[Ty::Ptr, Ty::Ptr, Ty::Ptr],
         Ty::Unit,
         false,

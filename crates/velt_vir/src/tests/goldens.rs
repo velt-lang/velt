@@ -478,9 +478,9 @@ fn snapshot_greet() {
   bb1:
     call extern#1 velt_rt_strbuf_push_bytes(_16, static#15, 30064771079_u64) -> bb2
   bb2:
-    call extern#6 velt_rt_strbuf_push_str(_16, _0) -> bb3
+    call extern#5 velt_rt_strbuf_push_str(_16, _0) -> bb3
   bb3:
-    call extern#7 velt_rt_strbuf_push_byte(_16, 33_u8) -> bb4
+    call extern#6 velt_rt_strbuf_push_byte(_16, 33_u8) -> bb4
   bb4:
     (*_1 as agg#0) = _15
     return ()

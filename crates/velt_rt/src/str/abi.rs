@@ -5,12 +5,12 @@ use super::{write_out, VeltStr};
 use crate::str_array::VeltStrArray;
 use std::cmp::Ordering;
 
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_str_concat(
-    a: *const VeltStr,
-    b: *const VeltStr,
-    out: *mut VeltStr,
-) {
+/// `a + b` (an empty operand: the other one, shared). The runtime's own, for its tests: programs
+/// concatenate with std's `strConcat` (std/lang/string/append.velt).
+///
+/// # Safety
+/// `a` and `b` must be valid strings and `out` writable.
+pub unsafe fn str_concat(a: *const VeltStr, b: *const VeltStr, out: *mut VeltStr) {
     let (a, b) = (&*a, &*b);
     let s = if b.is_empty() {
         a.share()
@@ -26,9 +26,12 @@ pub unsafe extern "C" fn velt_rt_str_concat(
 /// place when `*s` is inline with room or the only reference to its heap buffer, which grows
 /// geometrically; a shared or static `*s` is copied once into a buffer of its own. So a loop of
 /// appends costs O(total length). The one runtime path for every append the compiler lowers in
-/// place, so a per-string header has a single place to be kept up to date.
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_str_append(s: *mut VeltStr, t: *const VeltStr) {
+/// place, so a per-string header has a single place to be kept up to date. The runtime's own, for
+/// its tests: programs append with std's `strAppend` (std/lang/string/append.velt).
+///
+/// # Safety
+/// `s` must be a valid owned string and `t` a valid one.
+pub unsafe fn str_append(s: *mut VeltStr, t: *const VeltStr) {
     if std::ptr::eq(s, t) {
         // `s += s`: copy the text out first (the append may grow and move it).
         let sum = (*t).summary();
@@ -177,7 +180,7 @@ mod tests {
         let mut s = VeltStr::empty();
         let (mut grows, mut cap) = (0, 0);
         for _ in 0..10_000 {
-            unsafe { velt_rt_str_append(&mut s, &piece) };
+            unsafe { str_append(&mut s, &piece) };
             if s.w2 != cap {
                 (grows, cap) = (grows + 1, s.w2);
             }
@@ -186,7 +189,7 @@ mod tests {
         assert!(grows < 20, "{grows} regrowths for 10000 appends");
         // A shared buffer is copied once; the other copy keeps its text.
         let mut other = unsafe { s.share() };
-        unsafe { velt_rt_str_append(&mut s, &piece) };
+        unsafe { str_append(&mut s, &piece) };
         assert_ne!(data(&s), data(&other));
         assert_eq!(other.len(), 10_000 * piece.len());
         assert_eq!(s.len(), 10_001 * piece.len());
@@ -205,13 +208,13 @@ mod tests {
             w1: s.w1,
             w2: s.w2,
         };
-        unsafe { velt_rt_str_append(&mut s, &view) };
+        unsafe { str_append(&mut s, &view) };
         assert_eq!(text(&s), format!("{LONG}{LONG}"));
         let sp: *mut VeltStr = &mut s;
-        unsafe { velt_rt_str_append(sp, sp) };
+        unsafe { str_append(sp, sp) };
         assert_eq!(text(&s), LONG.repeat(4));
         let tail = unsafe { VeltStr::borrowed(s.ptr().add(LONG.len()), LONG.len()) };
-        unsafe { velt_rt_str_append(&mut s, &tail) };
+        unsafe { str_append(&mut s, &tail) };
         assert_eq!(text(&s), LONG.repeat(5));
         unsafe { s.release() };
     }
@@ -234,13 +237,13 @@ mod tests {
     fn concat_shares_and_copies() {
         let a = VeltStr::from_static(b"hello, ");
         let b = VeltStr::from_static("wörld".as_bytes());
-        let mut c = call(|o| unsafe { velt_rt_str_concat(&a, &b, o) });
+        let mut c = call(|o| unsafe { str_concat(&a, &b, o) });
         assert!(c.is_inline() && text(&c) == "hello, wörld");
         let long = VeltStr::from_static(LONG.as_bytes());
-        let mut l = call(|o| unsafe { velt_rt_str_concat(&c, &long, o) });
+        let mut l = call(|o| unsafe { str_concat(&c, &long, o) });
         assert!(l.is_heap());
         // Concatenating with "" shares the other operand.
-        let mut same = call(|o| unsafe { velt_rt_str_concat(&l, &VeltStr::empty(), o) });
+        let mut same = call(|o| unsafe { str_concat(&l, &VeltStr::empty(), o) });
         assert_eq!(data(&same), data(&l));
         unsafe {
             same.release();

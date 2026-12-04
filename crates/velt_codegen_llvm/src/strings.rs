@@ -220,7 +220,12 @@ mod tests {
     fn only_the_expected_signatures_take_a_fast_path() {
         assert!(fast_path("velt_hook_str_drop", &[Ty::Ptr], Ty::Unit).is_some());
         assert!(fast_path("velt_hook_str_drop", &[Ty::Ptr, Ty::Ptr], Ty::Unit).is_none());
-        assert!(fast_path("velt_rt_str_concat", &[Ty::Ptr, Ty::Ptr, Ty::Ptr], Ty::Unit).is_none());
+        assert!(fast_path(
+            "velt_hook_str_concat",
+            &[Ty::Ptr, Ty::Ptr, Ty::Ptr],
+            Ty::Unit
+        )
+        .is_none());
         // std's `==` and hash, by their mangled names, with their signatures only.
         let (eq, hash) = hook_symbols();
         assert_eq!(eq, "_V3stdP4langP5hooksP8str__keyN9strEquals");

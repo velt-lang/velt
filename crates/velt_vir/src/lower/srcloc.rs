@@ -14,6 +14,7 @@
 
 use velt_common::{SourceMap, Span};
 
+use super::hook_calls::{self as hooks, ty, HookTy};
 use super::FnLower;
 use crate::vir::{self, Operand, SrcLoc, Ty};
 
@@ -261,9 +262,9 @@ impl FnLower<'_, '_> {
         // Not `concat`: no scope drops the text (a panic block may be built after the body's
         // scopes closed, as the division-by-zero ones are).
         let joined = self.temp(str_agg);
-        let out = self.addr(vir::Place::local(joined));
-        self.call_rt(super::rt::Rt::StrConcat, vec![head, at, out.clone()], None);
-        out
+        let (h, a) = (ty::Str::arg(head), ty::Str::arg(at));
+        hooks::str_concat(self, h, a).emit_to(self, vir::Place::local(joined));
+        self.addr(vir::Place::local(joined))
     }
 }
 
