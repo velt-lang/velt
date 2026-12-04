@@ -29,9 +29,8 @@
 //! link into a program (vir.rs invariant 5), so the manifest lists their externs (`tls` lines) and
 //! a build that links the object adds them to its program ([`link`]), whose unit defining
 //! `velt_main` defines their storage. Where a debug build's backend has no thread-local storage
-//! an object shares ([`shares_thread_locals`]: Cranelift's natively; WebAssembly's are the
-//! program's globals, which an object shares), an object with any is a miss, in the cache or
-//! a toolchain's.
+//! an object shares ([`shares_thread_locals`]: Cranelift's natively; WebAssembly's are globals
+//! an object shares), an object with any is a miss, in the cache or a toolchain's.
 //!
 //! **Process statics.** The object imports the words of std's process statics it uses from the
 //! program (`prebuilt.rs` "State"): the manifest lists them (`static` lines), and [`link`] defines
@@ -43,11 +42,10 @@
 //! `velt clean --cache` between the check and the link cannot fail the build. An object that
 //! cannot be pinned is a miss, and the build loads the module.
 //!
-//! **Which builds.** Executables built with the std cache on (`std_cache::wanted`, so not for
-//! WebAssembly, whose programs load the module as before, nor `VELT_STD_OBJECT=0`), and `velt
-//! check`, which looks the object up as a debug build would and links nothing. `velt dev`'s JIT
-//! looks them up as a debug build would too, and calls them in a shared library it loads
-//! ([`jit`]). Not a source generator host.
+//! **Which builds.** Executables built with the std cache on (`std_cache::wanted`, not with
+//! `VELT_STD_OBJECT=0`) or for WebAssembly (the executor's object, `prebuilt::for_target`), and
+//! `velt check` and `velt dev`'s JIT, which look the objects up as a debug build would and link
+//! nothing; the JIT calls them in a shared library it loads ([`jit`]). Not a source generator host.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -111,8 +109,7 @@ pub(crate) struct Finder {
     cpu: Option<String>,
     /// The build links what it finds: each object is pinned as it is found ([`pin`]).
     linking: bool,
-    /// Per object (the table entry naming it, `prebuilt::object_of`): what was found, `None` for
-    /// a miss.
+    /// Per object (its table entry, `prebuilt::object_of`): what was found, `None` for a miss.
     seen: Mutex<HashMap<&'static str, Option<Found>>>,
     /// `velt dev`'s JIT: it calls the objects in the library it loads ([`jit`]).
     jit: Option<jit::Library>,
@@ -626,10 +623,9 @@ pub(crate) struct Linked {
     pub statics: Vec<String>,
 }
 
-/// After lowering: the objects of the prebuilt hooks `program` calls (for WebAssembly: `wasm`),
-/// which `found` (what
-/// the check found) has. Each extern of a prebuilt hook must have the signature its object's
-/// entry point was compiled with; anything else is a compiler bug.
+/// After lowering: the objects of the prebuilt hooks `program` calls (for WebAssembly: `wasm`)
+/// that `found` (what the check found) has. Each extern of a prebuilt hook must have the
+/// signature its object's entry point was compiled with; anything else is a compiler bug.
 pub(crate) fn linked_objects(
     program: &vir::Program,
     found: &[(&'static str, Found)],
