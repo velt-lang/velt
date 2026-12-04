@@ -453,7 +453,12 @@ fn no_escape_build(dir: &test_dir::TestDir, emit: &str, out: Option<&Path>) -> V
 
 /// The allocators a function of the program could call: mimalloc's, the heap hooks' (velt_opt
 /// `heap_calls`) and the runtime's.
-const ALLOCATORS: [&str; 4] = ["mi_malloc", "velt.heap.alloc", "allocLarge", "velt_rt_alloc"];
+const ALLOCATORS: [&str; 4] = [
+    "mi_malloc",
+    "velt.heap.alloc",
+    "allocLarge",
+    "velt_rt_alloc",
+];
 
 /// mimalloc's functions carry the runtime's `allockind` and `alloc-family` (#4104): LLVM deletes
 /// the allocation and free of an object that doesn't escape, as it did with the runtime's
@@ -493,7 +498,9 @@ fn an_object_that_does_not_escape_is_not_allocated() {
         }
         seen += 1;
         for a in ALLOCATORS {
-            let calls = function.lines().any(|l| l.contains("call ") && l.contains(a));
+            let calls = function
+                .lines()
+                .any(|l| l.contains("call ") && l.contains(a));
             assert!(!calls, "{head} still calls {a}:\n{function}");
         }
     }
