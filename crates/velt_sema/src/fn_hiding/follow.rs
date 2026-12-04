@@ -5,7 +5,7 @@
 use velt_common::Span;
 
 use crate::ctx::Ctx;
-use crate::hir::{DefId, LocalId};
+use crate::hir::{DefId, Intrinsic, LocalId};
 
 /// What a widened value may be (`values`).
 #[derive(Clone, Copy, PartialEq)]
@@ -103,6 +103,14 @@ pub(super) fn values(
     if w.other {
         return vec![Val::Unknown];
     }
+    // A closure's capture is the local of the body that makes the closure it reads; what this
+    // body writes to it is a write there too (`written_in`).
+    if let Some(x) = f.captures.iter().find(|x| x.inner == l) {
+        return match calls.parent.get(&d) {
+            Some(&p) => values(cx, p, x.outer, calls, stack),
+            None => vec![Val::Unknown],
+        };
+    }
     // Declared by one `let`, or a parameter of a function every call of which names it: no
     // value, no method a call through a vtable or an interface may run (`Calls::methods`).
     match f.params.iter().position(|p| p.local == l) {
@@ -121,10 +129,9 @@ pub(super) fn values(
         }
         _ => return vec![Val::Unknown],
     }
-    let captured = w.closures.iter().any(|c| {
-        matches!(cx.defs.get(c.0 as usize), Some(Some(crate::hir::Def::Fn(c))) if c.captures.iter().any(|x| x.outer == l))
-    });
-    if captured {
+    // A closure that captures the local may write it: then it isn't followed. One that only
+    // reads it sees what this body writes.
+    if w.closures.iter().any(|c| written_in(cx, *c, l, 0)) {
         return vec![Val::Unknown];
     }
     stack.on.push((d, l));
@@ -138,6 +145,60 @@ pub(super) fn values(
     }
     stack.on.pop();
     out
+}
+
+/// Does closure `c` capture local `l` of the body that makes it and write it: assign it, bind
+/// it by a pattern or a `catch`, or capture it in a closure of its own that does?
+fn written_in(cx: &Ctx, c: DefId, l: LocalId, depth: usize) -> bool {
+    struct Writes {
+        l: LocalId,
+        written: bool,
+        closures: Vec<DefId>,
+    }
+    impl crate::visit_ref::Visit for Writes {
+        fn stmt(&mut self, s: &crate::hir::Stmt) {
+            if let crate::hir::StmtKind::Try {
+                catch: Some((Some(c), _)),
+                ..
+            } = &s.kind
+            {
+                self.written |= *c == self.l;
+            }
+        }
+        fn pat(&mut self, p: &crate::hir::Pat) {
+            use crate::hir::PatKind as P;
+            if let P::Binding(x, _) | P::Array { rest: Some(x), .. } = &p.kind {
+                self.written |= *x == self.l;
+            }
+        }
+        fn expr(&mut self, e: &crate::hir::Expr) {
+            use crate::hir::ExprKind as E;
+            let l = self.l;
+            match &e.kind {
+                E::Assign { place, .. } | E::CompoundAssign { place, .. } => {
+                    self.written |= matches!(place.kind, E::Local(x, _) if x == l);
+                }
+                E::Closure(c) => self.closures.push(*c),
+                _ => {}
+            }
+        }
+    }
+    let Some(Some(crate::hir::Def::Fn(f))) = cx.defs.get(c.0 as usize) else {
+        return false;
+    };
+    let Some(x) = f.captures.iter().find(|x| x.outer == l) else {
+        return false;
+    };
+    if depth >= MAX_FOLLOWED {
+        return true;
+    }
+    let mut w = Writes {
+        l: x.inner,
+        written: false,
+        closures: vec![],
+    };
+    crate::visit_ref::block(&f.body.block, &mut w);
+    w.written || (w.closures.iter()).any(|n| written_in(cx, *n, x.inner, depth + 1))
 }
 
 /// What `values` follows for one widening.
@@ -258,7 +319,8 @@ pub(super) enum Arg {
 
 /// The values expression `e` of body `d` may be, as written, into `out`: a literal holds no
 /// function; a conditional holds what its branches do, a `match` what its arms do (an
-/// optional's payload what the optional holds), a block its value. So a parameter's default
+/// optional's payload what the optional holds), a block its value, a share or a copy what it
+/// copies (a closure's capture read by value). So a parameter's default
 /// the function applies itself (`cb ?? default`, a passed `null` for it) is followed.
 fn args_of(
     cx: &Ctx,
@@ -283,6 +345,14 @@ fn args_of(
             },
             _,
         ) => out.push(Arg::Ret(*g, e.span)),
+        // Another reference to the value, or a copy of it: the same function.
+        (
+            E::Call {
+                callee: crate::hir::Callee::Intrinsic(Intrinsic::Share | Intrinsic::Clone),
+                args,
+            },
+            _,
+        ) if args.len() == 1 => args_of(cx, &args[0], d, hidden, out),
         (E::WrapSome(x), _) => args_of(cx, x, d, hidden, out),
         (E::If { then, els, .. }, _) => {
             args_of(cx, then, d, hidden, out);
@@ -317,6 +387,8 @@ pub(super) struct Calls {
     args: rustc_hash::FxHashMap<DefId, Vec<Vec<Vec<Arg>>>>,
     /// The functions used as values (called through them, by what they are passed to).
     escaped: rustc_hash::FxHashSet<DefId>,
+    /// Per closure, the body that makes it (whose locals its captures read).
+    parent: rustc_hash::FxHashMap<DefId, DefId>,
     /// The methods only a call naming them runs: in no vtable (nothing overrides them), named
     /// as no interface's method (no interface call reaches them).
     methods: rustc_hash::FxHashSet<DefId>,
@@ -333,6 +405,7 @@ impl Calls {
         let mut c = Calls {
             args: Default::default(),
             escaped: Default::default(),
+            parent: Default::default(),
             methods: methods_named_only(cx),
             at: Default::default(),
             hidden: hidden.clone(),
@@ -360,8 +433,14 @@ impl Calls {
                 }
             }
             // A function value, and a closure, which is called through its value.
-            E::FnRef(g, _) | E::Closure(g) => {
+            E::FnRef(g, _) => {
                 c.escaped.insert(*g);
+            }
+            E::Closure(g) => {
+                c.escaped.insert(*g);
+                if let Some(b) = body {
+                    c.parent.insert(*g, b);
+                }
             }
             _ => {}
         };

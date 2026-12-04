@@ -48,3 +48,24 @@ function orElse(cb?: () => void): void {
 }
 orElse();
 orElse(() => console.log("passed"));
+
+// A `const` or a parameter a closure captures without writing it.
+const kc = (): void => console.log("kc");
+const runKc = (): void => kc();
+runKc();
+each(kc);
+function go(): void {
+  const kg = (): void => console.log("kg");
+  const r = (): void => kg();
+  r();
+  each(kg);
+}
+go();
+const kp = (): void => console.log("kp");
+const passOn = (): void => each(kp);
+passOn();
+function goParam(cb: () => void): void {
+  const r = (): void => each(cb);
+  r();
+}
+goParam(() => console.log("gp"));

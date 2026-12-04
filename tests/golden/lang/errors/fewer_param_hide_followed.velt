@@ -92,6 +92,37 @@ function lift<T>(f: () => T): (x: string) => T {
 }
 console.log(lift(opt)("five"));
 
+// Captured: a closure passing on a captured hide, and one writing a hide to a captured `let`.
+const kh: () => void = tick;
+function thrice(cb: () => void): void {
+  [1, 2, 3].forEach(cb);
+}
+const passHide = (): void => thrice(kh);
+passHide();
+let kl = (): void => console.log("kl");
+const setKl = (): void => {
+  kl = (): void => tick();
+};
+setKl();
+const inner = (): void => {
+  const deeper = (): void => {
+    kl = kh;
+  };
+  deeper();
+};
+inner();
+[10].forEach(kl);
+// The same inside a function body, where `kf` is a local of `keepLocal`.
+function keepLocal(): void {
+  let kf = (): void => console.log("kf");
+  const setKf = (): void => {
+    kf = kh;
+  };
+  setKf();
+  [11].forEach(kf);
+}
+keepLocal();
+
 const any: any = (x?: number) => x ?? -1;
 const fromAny: () => number = any;
 console.log([5].map(fromAny).join());
