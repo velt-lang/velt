@@ -392,6 +392,7 @@ function rescueOf(g: usize, w: usize, now: usize): void {
     }
     k = next;
   }
+  dbg.handlePause(dbg.LANDING);
   ta.rescueEnds(g, moving);
 }
 

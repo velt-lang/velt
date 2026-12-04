@@ -38,7 +38,6 @@ velt_rt velt_rt_strbuf_push_inspect_str
 velt_rt velt_rt_strbuf_push_str
 velt_rt velt_rt_strbuf_push_u8s
 velt_rt velt_rt_strbuf_push_words
-velt_rt velt_rt_thread_yield
 velt_rt velt_rt_throw_loc
 velt_rt velt_rt_tla_at
 velt_rt velt_rt_uncaught_report
@@ -162,7 +161,6 @@ velt_rt_wasm velt_rt_tcp_try_read_into
 velt_rt_wasm velt_rt_tcp_try_write_range
 velt_rt_wasm velt_rt_tcp_unpark
 velt_rt_wasm velt_rt_tcp_write_range
-velt_rt_wasm velt_rt_thread_yield
 velt_rt_wasm velt_rt_throw_loc
 velt_rt_wasm velt_rt_timer_again
 velt_rt_wasm velt_rt_timer_clear
