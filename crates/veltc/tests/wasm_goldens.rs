@@ -24,6 +24,9 @@ mod work_dir;
 /// The command-line arguments on both WebAssembly targets.
 #[path = "wasm_goldens/args.rs"]
 mod args;
+/// A lock taken again by its holder stops the program on WebAssembly.
+#[path = "wasm_goldens/deadlock.rs"]
+mod deadlock;
 /// The environment and working directory under a JS host, `process.memoryUsage()` on both.
 #[path = "wasm_goldens/env.rs"]
 mod env;
