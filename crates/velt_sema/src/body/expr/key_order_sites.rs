@@ -75,6 +75,15 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// A spread into struct or object type `d` (`n` fields): the keys it adds come in its
+    /// source's order, so the type keeps its declaration order (`crate::key_order::SPREAD_FILL`).
+    pub(super) fn note_spread_fill(&mut self, d: DefId, n: usize) {
+        if n > 1 && !self.in_generated_code() {
+            let fill = crate::key_order::SPREAD_FILL.to_vec();
+            self.cx.key_orders.push((d, fill));
+        }
+    }
+
     /// An assignment of an optional field of a struct or object type (`b.p = 2`, a `delete`):
     /// an absent key that becomes present goes last, so the type keeps its declaration order
     /// (`hir::Program::key_orders`, #1593). Code the compiler makes (a spread's presence
@@ -107,9 +116,19 @@ impl FnCx<'_, '_> {
 
     /// The order a literal of struct or object type `d` (`n` fields) writes its keys in, as
     /// field indices (`written`): lowering lists the type's keys in the order its literals
-    /// agree on.
-    pub(super) fn note_literal_order(&mut self, d: DefId, n: usize, written: Vec<u32>) {
+    /// agree on, and a literal at `at` of a type whose objects carry their own order stores its
+    /// own (`hir::Program::literal_orders`) when that is not the declaration order of all `n`.
+    pub(super) fn note_literal_order(
+        &mut self,
+        d: DefId,
+        n: usize,
+        written: Vec<u32>,
+        at: Option<velt_common::Span>,
+    ) {
         if n > 1 && !self.in_generated_code() {
+            if let Some(at) = at.filter(|_| written.len() < n || !written.is_sorted()) {
+                self.cx.literal_orders.push((at, written.clone()));
+            }
             self.cx.key_orders.push((d, written));
         }
     }

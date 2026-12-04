@@ -449,9 +449,29 @@ impl FnLower<'_, '_> {
             Entries::Fields(d, fields) => {
                 let blocks: Vec<vir::BlockId> = fields.iter().map(|_| self.new_block()).collect();
                 let none = self.new_block();
-                let cases = (blocks.iter().enumerate())
-                    .map(|(k, b)| (k as i128, *b))
-                    .collect();
+                // An object with its own key order: entry `i` is the field its word lists there
+                // (key_order_word.rs); else the type's `i`-th.
+                let own = match self.cx.order_slot(ty) {
+                    Some(_) => {
+                        let tv = self.any_value_place(data, ty);
+                        self.listed_field_at(&tv, ty, fields, i.clone())
+                    }
+                    None => None,
+                };
+                let (i, cases) = match own {
+                    Some(f) => (
+                        f,
+                        (fields.iter().zip(&blocks))
+                            .map(|(&f, b)| (i128::from(f), *b))
+                            .collect(),
+                    ),
+                    None => (
+                        i,
+                        (blocks.iter().enumerate())
+                            .map(|(k, b)| (k as i128, *b))
+                            .collect(),
+                    ),
+                };
                 self.terminate(Terminator::Switch {
                     value: i,
                     cases,

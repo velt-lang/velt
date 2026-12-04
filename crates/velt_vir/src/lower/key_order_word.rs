@@ -1,0 +1,395 @@
+//! The key order an object of a per-object type carries (velt_sema `key_order`, #1593): a `u64`
+//! after its presence flags (`Cx::order_slot`). Bits 0..4 hold the number of fields `n`; nibble
+//! `k` (bits `4 + 4k`) the field index of the `k`-th key. The word lists every field of the type
+//! once, the keys the object was made with first; a field that is absent stays in it, and the
+//! readers skip it as they skip an absent field of any type. A write that makes an absent field
+//! present moves its index last ([`FnLower::order_written`]), as JavaScript adds the key again.
+
+use velt_sema::hir::{self, TyId, TyKind};
+
+use super::operand::proj;
+use super::{cint, FnLower};
+use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
+
+/// What [`FnLower::order_written`] needs after a write of an optional field: the object's word,
+/// whether the field was present before the write, the field's index.
+pub(super) struct OrderWrite {
+    wp: Place,
+    was: Operand,
+    index: u32,
+}
+
+/// The word of an object whose keys come in the order `fields` (every field index of its type
+/// once, `fields.len() <= 15`).
+pub(super) fn order_word(fields: &[u32]) -> u64 {
+    let mut w = fields.len() as u64;
+    for (k, &i) in fields.iter().enumerate() {
+        w |= u64::from(i) << (4 + 4 * k);
+    }
+    w
+}
+
+impl<'c, 'h> FnLower<'c, 'h> {
+    /// The key order word of the value at `vp` of type `ty`, when its type's order is each
+    /// object's own.
+    pub(super) fn order_place(&mut self, vp: &Place, ty: TyId) -> Option<Place> {
+        let slot = self.cx.order_slot(ty)?;
+        // As `field_place` reads a field: never through a `Proxy`.
+        if self.cx.proxiable(ty) {
+            self.proxy_guard(vp);
+        }
+        let value = self.content(vp, ty);
+        Some(proj(&value, Proj::Field(slot)))
+    }
+
+    /// The word of a new object of `ty` that lists its keys in the order `written` (field
+    /// indices), the fields it leaves out after them in declaration order: `None` when `ty`'s
+    /// order is not each object's own.
+    pub(super) fn order_operand(&mut self, ty: TyId, written: Option<&[u32]>) -> Option<Operand> {
+        self.cx.order_slot(ty)?;
+        let n = self.cx.adt_field_tys(ty).len() as u32;
+        let mut fields: Vec<u32> = written.map(<[u32]>::to_vec).unwrap_or_default();
+        fields.retain(|&i| i < n);
+        fields.extend((0..n).filter(|i| !fields.contains(i)).collect::<Vec<_>>());
+        Some(cint(order_word(&fields) as i128, Ty::U64))
+    }
+
+    /// [`Self::order_before_write`] of the assignment of the HIR `place` (at VIR place `p`): an
+    /// optional field that becomes present goes last in an object's own key order.
+    pub(super) fn order_before_assign(
+        &mut self,
+        place: &hir::Expr,
+        p: &Place,
+    ) -> Option<OrderWrite> {
+        let hir::ExprKind::Field { base, index, .. } = &place.kind else {
+            return None;
+        };
+        let bt = self.sub(base.ty);
+        self.order_before_write(p, bt, *index)
+    }
+
+    /// Before a write of field `index` (at `fp`) of a value of `ty`: when the field is optional
+    /// and the object carries its own key order, the word's place and whether the field is
+    /// present now, for [`Self::order_written`] after the write.
+    pub(super) fn order_before_write(
+        &mut self,
+        fp: &Place,
+        ty: TyId,
+        index: u32,
+    ) -> Option<OrderWrite> {
+        let slot = self.cx.order_slot(ty)?;
+        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
+            return None;
+        };
+        if self.cx.in_generated_code() {
+            return None;
+        }
+        let f = self.cx.adt_def(d).fields.get(index as usize)?;
+        if !f.optional || f.cell {
+            return None;
+        }
+        let mut wp = fp.clone();
+        match wp.proj.last_mut() {
+            Some(Proj::Field(x)) => *x = slot,
+            _ => return None,
+        }
+        let t = self.cx.member_ty(ty, index);
+        let present = self.field_present(fp, ty, index, t);
+        let was = self.rvalue_temp(Ty::Bool, Rvalue::Use(present));
+        Some(OrderWrite { wp, was, index })
+    }
+
+    /// After a write that made a field present ([`Self::order_before_write`]): when it was
+    /// absent, its index moves last in the object's word (module docs).
+    pub(super) fn order_written(&mut self, before: Option<OrderWrite>) {
+        let Some(OrderWrite { wp, was, index }) = before else {
+            return;
+        };
+        let (check, moved, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(was, done, check);
+        // Already the last key (a literal that left the field out lists it after the others):
+        // nothing moves. The last nibble is at bits `4n`.
+        self.switch_to(check);
+        let w = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(wp.clone())));
+        let n = self.rvalue_temp(
+            Ty::U64,
+            Rvalue::Binary(BinOp::BitAnd, w.clone(), cint(15, Ty::U64)),
+        );
+        let at = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Shl, n, cint(2, Ty::U64)));
+        let x = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::UShr, w, at));
+        let last = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitAnd, x, cint(15, Ty::U64)));
+        let i = cint(i128::from(index), Ty::U64);
+        let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, last, i));
+        self.branch(same, done, moved);
+        self.switch_to(moved);
+        let f = self.cx.func(super::work::Work::KeyOrderMove);
+        let w = Operand::Copy(wp.clone());
+        let out = self.temp(Ty::U64);
+        let i = cint(i128::from(index), Ty::U64);
+        self.call(
+            vir::Callee::Func(f),
+            vec![w, i],
+            Some(Place::local(out)),
+            false,
+        );
+        self.assign(wp, Rvalue::Use(Operand::Copy(Place::local(out))));
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// `(w: u64, i: u64) -> u64`: key order word `w` with field index `i` moved last (module
+    /// docs).
+    pub(in crate::lower) fn build_key_order_move(cx: &'c mut super::Cx<'h>) -> vir::Function {
+        let mut lw = FnLower::bare(cx, vec![]);
+        let w = lw.new_local(Ty::U64, Some("w".into()));
+        let i = lw.new_local(Ty::U64, Some("i".into()));
+        let (wv, iv) = (
+            Operand::Copy(Place::local(w)),
+            Operand::Copy(Place::local(i)),
+        );
+        let n = lw.rvalue_temp(
+            Ty::U64,
+            Rvalue::Binary(BinOp::BitAnd, wv.clone(), cint(15, Ty::U64)),
+        );
+        let out = lw.temp(Ty::U64);
+        lw.assign(Place::local(out), Rvalue::Use(n.clone()));
+        // The shift of the next nibble written.
+        let at = lw.temp(Ty::U64);
+        lw.assign(Place::local(at), Rvalue::Use(cint(4, Ty::U64)));
+        let k = lw.temp(Ty::U64);
+        lw.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
+        lw.count_loop(k, n, |lw, kv| {
+            let x = lw.nibble(&wv, kv);
+            let other = lw.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, x.clone(), iv.clone()));
+            let (keep, next) = (lw.new_block(), lw.new_block());
+            lw.branch(other, keep, next);
+            lw.switch_to(keep);
+            lw.or_nibble(out, at, x);
+            lw.goto(next);
+            lw.switch_to(next);
+        });
+        lw.or_nibble(out, at, iv);
+        lw.terminate(Terminator::Return(Operand::Copy(Place::local(out))));
+        let mut f = lw.finish("_Gkey_order_move".into(), vec![Ty::U64, Ty::U64], Ty::U64);
+        f.inline = vir::Inline::Never;
+        f
+    }
+
+    /// Nibble `k` (an operand) of key order word `w`: the field index of the `k`-th key.
+    fn nibble(&mut self, w: &Operand, k: Operand) -> Operand {
+        let four = cint(4, Ty::U64);
+        let k4 = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Mul, k, four.clone()));
+        let sh = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, k4, four));
+        let x = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::UShr, w.clone(), sh));
+        self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitAnd, x, cint(15, Ty::U64)))
+    }
+
+    /// `out |= x << at; at += 4`.
+    fn or_nibble(&mut self, out: vir::Local, at: vir::Local, x: Operand) {
+        let atv = Operand::Copy(Place::local(at));
+        let shifted = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Shl, x, atv.clone()));
+        let o = Operand::Copy(Place::local(out));
+        let v = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitOr, o, shifted));
+        self.assign(Place::local(out), Rvalue::Use(v));
+        let next = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, atv, cint(4, Ty::U64)));
+        self.assign(Place::local(at), Rvalue::Use(next));
+    }
+
+    /// Calls `body` with each of `items` (a field index and what the caller needs of it, in
+    /// JavaScript's key order for the type), in the order the object at `vp` (of `ty`) lists
+    /// its keys: when its type's order is each object's own, the string keys in the order of
+    /// its word (a loop over it, one case per item), the array-index keys before them and the
+    /// symbol keys after them as given; else all as given.
+    pub(super) fn each_key_in_order<T>(
+        &mut self,
+        vp: &Place,
+        ty: TyId,
+        items: &[(u32, T)],
+        mut body: impl FnMut(&mut Self, &T),
+    ) {
+        let Some(wp) = self.order_place(vp, ty) else {
+            for (_, t) in items {
+                body(self, t);
+            }
+            return;
+        };
+        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
+            return;
+        };
+        // 0: an array index, 1: a string key, 2: a symbol key.
+        let group = |lw: &Self, i: u32| {
+            let name = &lw.cx.adt_def(d).fields[i as usize].name;
+            let prop = lw.field_prop(d, name).unwrap_or_else(|| name.clone());
+            match velt_sema::property_order::array_index(&prop) {
+                Some(_) => 0,
+                None if velt_sema::property_order::symbol_key(&prop).is_some() => 2,
+                None => 1,
+            }
+        };
+        let groups: Vec<u8> = items.iter().map(|(i, _)| group(self, *i)).collect();
+        for ((_, t), _) in items.iter().zip(&groups).filter(|(_, g)| **g == 0) {
+            body(self, t);
+        }
+        let rest: Vec<&(u32, T)> = (items.iter().zip(&groups))
+            .filter(|(_, g)| **g == 1)
+            .map(|(x, _)| x)
+            .collect();
+        if !rest.is_empty() {
+            self.word_cases(wp, &rest, &mut body);
+        }
+        for ((_, t), _) in items.iter().zip(&groups).filter(|(_, g)| **g == 2) {
+            body(self, t);
+        }
+    }
+
+    /// The loop of [`Self::each_key_in_order`] over the word at `wp`: `body` of the item whose
+    /// field index each nibble holds.
+    fn word_cases<T>(
+        &mut self,
+        wp: Place,
+        rest: &[&(u32, T)],
+        body: &mut impl FnMut(&mut Self, &T),
+    ) {
+        let w = self.temp(Ty::U64);
+        self.assign(Place::local(w), Rvalue::Use(Operand::Copy(wp)));
+        let wv = Operand::Copy(Place::local(w));
+        let n = self.rvalue_temp(
+            Ty::U64,
+            Rvalue::Binary(BinOp::BitAnd, wv.clone(), cint(15, Ty::U64)),
+        );
+        let k = self.temp(Ty::U64);
+        self.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
+        self.count_loop(k, n, |lw, kv| {
+            let x = lw.nibble(&wv, kv);
+            let next = lw.new_block();
+            let cases: Vec<(i128, vir::BlockId)> = rest
+                .iter()
+                .map(|x| (i128::from(x.0), lw.new_block()))
+                .collect();
+            lw.terminate(Terminator::Switch {
+                value: x,
+                cases: cases.clone(),
+                default: next,
+            });
+            for ((_, t), (_, b)) in rest.iter().map(|x| (&x.0, &x.1)).zip(cases) {
+                lw.switch_to(b);
+                body(lw, t);
+                lw.goto(next);
+            }
+            lw.switch_to(next);
+        });
+    }
+}
+
+impl FnLower<'_, '_> {
+    /// `KeyOrderWord`: the key order word of `x` (module docs); its type's declaration order
+    /// when its objects carry none.
+    pub(super) fn key_order_word(&mut self, x: &velt_sema::hir::Expr) -> Operand {
+        let t = self.sub(x.ty);
+        if self.cx.order_slot(t).is_none() {
+            let n = self.cx.adt_field_tys(t).len().min(15) as u32;
+            return cint(order_word(&(0..n).collect::<Vec<_>>()) as i128, Ty::U64);
+        }
+        let xp = self.place_expr(x);
+        if self.dead() {
+            return cint(0, Ty::U64);
+        }
+        let wp = self
+            .order_place(&xp, t)
+            .unwrap_or_else(|| super::ice("key order of a value"));
+        self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(wp)))
+    }
+
+    /// The field index (`u64`) of entry `k` of the object at `vp` (of `ty`) among the fields
+    /// `listed` (field indices in JavaScript's key order for the type), when its type's order is
+    /// each object's own: its array-index keys first, then its string keys in the order of its
+    /// word. 16 (no field) past the last; `None` for a type whose order is the type's.
+    pub(super) fn listed_field_at(
+        &mut self,
+        vp: &Place,
+        ty: TyId,
+        listed: &[u32],
+        k: Operand,
+    ) -> Option<Operand> {
+        let wp = self.order_place(vp, ty)?;
+        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
+            return None;
+        };
+        let index_key = |lw: &Self, i: u32| {
+            let name = &lw.cx.adt_def(d).fields[i as usize].name;
+            let prop = lw.field_prop(d, name).unwrap_or_else(|| name.clone());
+            velt_sema::property_order::array_index(&prop).is_some()
+        };
+        let first: Vec<u32> = (listed.iter().copied())
+            .filter(|&i| index_key(self, i))
+            .collect();
+        let mask = (listed.iter())
+            .filter(|&&i| !index_key(self, i))
+            .fold(0u64, |m, &i| m | 1 << i);
+        let out = self.temp(Ty::U64);
+        self.assign(Place::local(out), Rvalue::Use(cint(16, Ty::U64)));
+        let n0 = cint(first.len() as i128, Ty::U64);
+        let early = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, k.clone(), n0.clone()));
+        let (fixed, word, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(early, fixed, word);
+        // An array-index key: the type's order.
+        self.switch_to(fixed);
+        let cases: Vec<(i128, vir::BlockId)> = (0..first.len())
+            .map(|j| (j as i128, self.new_block()))
+            .collect();
+        self.terminate(Terminator::Switch {
+            value: k.clone(),
+            cases: cases.clone(),
+            default: done,
+        });
+        for (&f, (_, b)) in first.iter().zip(cases) {
+            self.switch_to(b);
+            self.assign(Place::local(out), Rvalue::Use(cint(i128::from(f), Ty::U64)));
+            self.goto(done);
+        }
+        // A string key: the `k - n0`-th nibble of the word among the listed fields.
+        self.switch_to(word);
+        let want = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Sub, k, n0));
+        let w = self.temp(Ty::U64);
+        self.assign(Place::local(w), Rvalue::Use(Operand::Copy(wp)));
+        let wv = Operand::Copy(Place::local(w));
+        let n = self.rvalue_temp(
+            Ty::U64,
+            Rvalue::Binary(BinOp::BitAnd, wv.clone(), cint(15, Ty::U64)),
+        );
+        let seen = self.temp(Ty::U64);
+        self.assign(Place::local(seen), Rvalue::Use(cint(0, Ty::U64)));
+        let j = self.temp(Ty::U64);
+        self.assign(Place::local(j), Rvalue::Use(cint(0, Ty::U64)));
+        self.count_loop(j, n, |lw, jv| {
+            let x = lw.nibble(&wv, jv);
+            let m = lw.rvalue_temp(
+                Ty::U64,
+                Rvalue::Binary(BinOp::UShr, cint(i128::from(mask), Ty::U64), x.clone()),
+            );
+            let bit = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitAnd, m, cint(1, Ty::U64)));
+            let is = lw.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, bit, cint(0, Ty::U64)));
+            let (yes, next) = (lw.new_block(), lw.new_block());
+            lw.branch(is, yes, next);
+            lw.switch_to(yes);
+            let sv = Operand::Copy(Place::local(seen));
+            let hit = lw.rvalue_temp(
+                Ty::Bool,
+                Rvalue::Binary(BinOp::Eq, sv.clone(), want.clone()),
+            );
+            let (take, count) = (lw.new_block(), lw.new_block());
+            lw.branch(hit, take, count);
+            lw.switch_to(take);
+            lw.assign(Place::local(out), Rvalue::Use(x));
+            lw.goto(count);
+            lw.switch_to(count);
+            let more = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, sv, cint(1, Ty::U64)));
+            lw.assign(Place::local(seen), Rvalue::Use(more));
+            lw.goto(next);
+            lw.switch_to(next);
+        });
+        self.goto(done);
+        self.switch_to(done);
+        Some(Operand::Copy(Place::local(out)))
+    }
+}
