@@ -12,6 +12,7 @@
 
 import { CLOSED, ERRORED, ReadableStreamDefaultController } from "velt/io/streams/controller";
 import { ReadableStreamReadResult } from "velt/io/streams/types";
+import { iteratorDone } from "velt/lang/iterator/done";
 
 /**
  * Set by the controller when it answers a `for await` read: `answered` for any answer, and
@@ -49,7 +50,7 @@ export function readFor<R>(
   }
   if (c.state == CLOSED) {
     readAnswered(c, flags, true);
-    resolve({ done: true });
+    resolve(iteratorDone());
     return;
   }
   c.requests.push({ resolve: resolve, reject: reject, flags: flags });

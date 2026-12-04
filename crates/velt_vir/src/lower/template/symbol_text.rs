@@ -1,15 +1,16 @@
 //! JS's `ToString` of a value that may be a symbol, where it throws (`TemplateToString`, a
 //! template literal part whose type parameter is `symbol` or a union holding one; elements of
-//! an array being joined use [`SYMBOL_TO_STRING`] too): Velt panics with JS's `TypeError`.
+//! an array being joined use [`SYMBOL_TO_STRING`] too): JS's `TypeError`, a runtime fault (any_not_fn.rs
+//! `fault_type_error`, #4376).
 
 use velt_sema::hir::{TyId, TyKind};
 
 use super::super::FnLower;
 use crate::vir::{Operand, Place};
 
-/// The panic of a symbol converted to a string implicitly (an element of an array being joined,
+/// The `TypeError` of a symbol converted to a string implicitly (an element of an array being joined,
 /// a generic template part), JS's `TypeError` message.
-pub(super) const SYMBOL_TO_STRING: &str = "TypeError: Cannot convert a Symbol value to a string";
+pub(super) const SYMBOL_TO_STRING: &str = "Cannot convert a Symbol value to a string";
 
 impl FnLower<'_, '_> {
     /// JS's `ToString` of the value at `place` when `ty` may hold a symbol: `symbol` itself (it
@@ -50,7 +51,7 @@ impl FnLower<'_, '_> {
     /// member.
     fn push_implicit_text(&mut self, buf: &Operand, place: &Place, ty: TyId) {
         match self.cx.kind(ty) {
-            TyKind::Symbol => self.panic_msg(SYMBOL_TO_STRING),
+            TyKind::Symbol => self.fault_type_error(SYMBOL_TO_STRING),
             TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool => {
                 self.push_scalar(buf, Operand::Copy(place.clone()), ty)
             }

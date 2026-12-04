@@ -1,0 +1,67 @@
+// `JSON.stringify` of a typed value writes its keys in the order `Object.keys` lists them: the
+// order the program's object literals write them in, when they all agree on one (#1593), array
+// indexes first; a type whose literals disagree keeps its declaration order.
+// Node twin: key_order_json.mjs.
+interface A {
+  x?: number | null;
+  y: string;
+}
+
+interface Item {
+  id: number;
+  name: string;
+  tags: string[];
+}
+
+interface Opt {
+  a: number;
+  note?: string;
+  b: number;
+}
+
+interface Numbered {
+  "2": string;
+  z: number;
+  "10": string;
+}
+
+interface Row {
+  id: number;
+  item: Item;
+}
+
+type Point = {
+  x: number;
+  y: number;
+};
+
+function make(n: number): Item {
+  return { name: "p" + n, id: n, tags: ["t"] };
+}
+
+function opt(withNote: boolean): Opt {
+  return withNote ? { b: 1, a: 2, note: "n" } : { b: 3, a: 4 };
+}
+
+function point(): Point {
+  return { y: 2, x: 1 };
+}
+
+function main() {
+  const a: A = { y: "2", x: null };
+  console.log(JSON.stringify(a));
+  console.log(JSON.stringify(make(1)));
+  console.log(JSON.stringify(opt(true)));
+  console.log(JSON.stringify(opt(false)));
+  const n: Numbered = { z: 1, "10": "ten", "2": "two" };
+  console.log(JSON.stringify(n));
+  const rows: Row[] = [{ item: make(2), id: 2 }];
+  console.log(JSON.stringify(rows));
+  console.log(JSON.stringify(point()));
+  // The same text as the value held as `any` writes, in the order `Object.keys` lists.
+  const p = point();
+  console.log(JSON.stringify(p) == JSON.stringify(p as any), Object.keys(p).join(","));
+  // With an indent, and with a replacer.
+  console.log(JSON.stringify(make(3), null, 2));
+  console.log(JSON.stringify(make(4), (k: string, v: any): any => (k == "tags" ? undefined : v)));
+}

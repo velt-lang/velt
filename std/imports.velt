@@ -134,6 +134,17 @@ export const imports: Imports = {
     default: "./lang/hooks/weak_os_posix.velt",
   },
   /**
+   * Letting another thread run, for `Backoff.snooze` (std/sync/backoff.velt) once spinning stops
+   * paying off: `sched_yield`, on Windows `SwitchToThread`, and nothing on WebAssembly's one
+   * thread.
+   */
+  "#thread-yield": {
+    win32: "./sync/yield_win32.velt",
+    wasi: "./sync/yield_none.velt",
+    js: "./sync/yield_none.velt",
+    default: "./sync/yield_posix.velt",
+  },
+  /**
    * The layout of `sigaction` for the executor in Velt's signals (std/lang/hooks/
    * sched_signal.velt): per OS; elsewhere none.
    */

@@ -8,6 +8,7 @@ use super::any_text::Hint;
 use crate::any::Dynamic;
 use crate::body::{FnCx, LocalKind};
 use crate::hir::{self, BinOp, ExprKind as H, Intrinsic, StmtKind as S, TyId, UseMode};
+use crate::hook_calls::{self as hooks, ty, HookTy};
 
 impl FnCx<'_, '_> {
     /// `l + r` with an `any` or `object` operand: when the other operand is a string, the
@@ -61,7 +62,7 @@ impl FnCx<'_, '_> {
 
     /// The text of the `any` (or, in `+`, `object`) `h` in a template literal or a string `+` /
     /// `+=` (`what`; `hint`: `Hint::String` or `Hint::Default`), as JavaScript's
-    /// `ToString(ToPrimitive(h, hint))` writes it: a symbol stops with Node's `TypeError:
+    /// `ToString(ToPrimitive(h, hint))` writes it: a symbol throws Node's `TypeError:
     /// Cannot convert a Symbol value to a string` (only `String(s)` writes a symbol, as
     /// `Symbol(desc)`).
     pub(crate) fn implicit_any_text(&mut self, h: hir::Expr, what: &str, hint: Hint) -> hir::Expr {
@@ -83,7 +84,7 @@ impl FnCx<'_, '_> {
             return self.js_text(h, what);
         }
         let (span, dty) = (h.span, h.ty);
-        let (str_, bool_, never) = (self.cx.ty.str_, self.cx.ty.bool_, self.cx.ty.never);
+        let (str_, bool_) = (self.cx.ty.str_, self.cx.ty.bool_);
         // A variable is read twice, another value once into a temporary.
         let (init, tmp) = match &h.kind {
             H::Local(l, UseMode::Borrow) => (None, *l),
@@ -102,8 +103,13 @@ impl FnCx<'_, '_> {
             rhs: Box::new(want),
         };
         let is_symbol = self.mk(kind, bool_, span);
-        let msg = self.str_lit("TypeError: Cannot convert a Symbol value to a string", span);
-        let stop = self.intrinsic(Intrinsic::Panic, vec![msg], never, span);
+        // `ToString` of a symbol: Node's `TypeError`, a runtime fault (`anyConcatPlain`'s, which
+        // throws it for any symbol: velt_common `std_hooks::text_faults`, #4376).
+        let sym = self.mk(H::Local(tmp, UseMode::Borrow), dty, span);
+        let sym = self.share_if_place(sym);
+        let site = self.text_site(span);
+        let stop =
+            hooks::any_concat_plain(ty::Any::of(sym), ty::Str::of(site)).emit(self, str_, span);
         let read = self.mk(H::Local(tmp, UseMode::Borrow), dty, span);
         let text = match self.writes_dynamic_text() {
             true => self.dynamic_text_as(read, span, hint),

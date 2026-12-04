@@ -168,6 +168,7 @@ fn budget_caps_growth() {
         set_aside: vec![],
         set_aside_total: 0,
         cycles: FxHashMap::default(),
+        hint_origins: FxHashMap::default(),
         made_direct: FxHashMap::default(),
     };
     run(&mut p, &mut budget, crate::Served::default());
@@ -778,6 +779,7 @@ fn a_callee_called_once_is_inlined_whatever_its_cleanup_pads_add() {
 }
 
 mod budget;
+mod hints;
 
 #[test]
 fn a_rare_callee_is_inlined_only_where_trivial() {
