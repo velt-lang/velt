@@ -53,11 +53,16 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// use (about 130), where a runtime call took one line. About 9,000 more on Windows since std
 /// writes stdout and stderr (#2196): the writer moved from the runtime into the program
 /// (std/lang/hooks/out_native, stdout_buffer, stdout_block and the OS's file, out_win32 there,
-/// about 9,200 lines there and fewer elsewhere), and a number's text goes to it inlined. A real
-/// need can raise the budget; a new dependency of `Proxy` on the array algorithms or on `sort`
+/// about 9,200 lines there and fewer elsewhere), and a number's text goes to it inlined. About
+/// 450 more (71,805 on Windows) since std copies and drops a heap string (#2196): lowering calls
+/// std/lang/hooks/str_core's `strClone` (73 lines) and `strDrop` (159, with `dropSlice`, 86, out
+/// of line) and velt/lang/string/buffer_count's `free` (182) where `velt.str_drop` (11) called
+/// the runtime. They are separate functions already; a real build links them prebuilt
+/// (velt/lang/hooks/str_core), but `--emit llvm` compiles them in. A real need can raise the
+/// budget; a new dependency of `Proxy` on the array algorithms or on `sort`
 /// can't get past it, nor can the executor (about 180,000 lines), which a program that runs no
 /// task never reaches.
-const READ_BUDGET: usize = 71_800;
+const READ_BUDGET: usize = 72_300;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
@@ -84,8 +89,10 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// About 2,100 more since a string's byte slice is std's (#2196): the layout's pieces
 /// (inspect_layout's `replaceTail`, inspect_layout_parse's entries) are cut by `byteSlice`, with
 /// the same `countUnits` and SIMD helpers as [`READ_BUDGET`]'s. About 7,400 more on Windows
-/// since std writes stdout and stderr (#2196): the writer, as for `READ`.
-const PRINTS_ANY_BUDGET: usize = 55_600;
+/// since std writes stdout and stderr (#2196): the writer, as for `READ`. About 450 more (55,801
+/// on Windows) since std copies and drops a heap string (#2196): str_core's `strClone` and
+/// `strDrop`, as for `READ`.
+const PRINTS_ANY_BUDGET: usize = 56_300;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {
