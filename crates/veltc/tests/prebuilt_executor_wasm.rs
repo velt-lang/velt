@@ -15,7 +15,9 @@ mod test_dir;
 mod wasm_tools;
 
 /// Tasks, timers and module state: async functions awaited together and in turn, a timer's
-/// promise, a module `let` and a module map written from the tasks.
+/// promise, a module `let` and a module map written from the tasks. The timers are 30 ms or more
+/// apart: each `setTimeout` reads the clock (Node reads its loop's, once a turn), so a debug module
+/// slowed by a busy machine can reorder timers a few milliseconds apart.
 const TASKS: &str = r#"let done = 0;
 const byName = new Map<string, number>();
 
@@ -33,7 +35,7 @@ async function work(name: string, ms: number): Promise<number> {
 }
 
 async function main() {
-  const all = await Promise.all([work("a", 20), work("b", 5), work("c", 10)]);
+  const all = await Promise.all([work("a", 80), work("b", 10), work("c", 40)]);
   console.log(all, done);
   const last = await work("d", 1);
   console.log(last, byName.get("b"), byName.get("c"), byName.get("a"), byName.get("d"));
@@ -49,7 +51,7 @@ async function main() {
 "#;
 
 const TASKS_OUT: &str =
-    "[ 40, 10, 20 ] 3\n2 1 2 3 4\nmicrotask\nthen 6\nawait 6\nfulfilled,rejected\nend\n";
+    "[ 160, 20, 80 ] 3\n2 1 2 3 4\nmicrotask\nthen 6\nawait 6\nfulfilled,rejected\nend\n";
 
 /// The same with an `AbortSignal`, whose module imports the executor's internals.
 const SIGNAL: &str = r#"function sleep(ms: number): Promise<void> {
