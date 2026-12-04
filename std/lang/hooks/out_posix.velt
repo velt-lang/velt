@@ -79,6 +79,14 @@ export function endIsExit(): bool {
   return false;
 }
 
+/** A write of standard output's buffer begins: nothing to note, `exit` ends no thread first. */
+export function writeStarts(): void {}
+
+/** How far that write got: only the process's end on Windows asks (`endIsExit`). */
+export function writeReached(): u32 {
+  return 2;
+}
+
 /** The thread key whose values are the threads' buffers (`registerThreadEnd`), plus one: 0 is none. */
 const END_KEY = new Atomic<u64>(0);
 

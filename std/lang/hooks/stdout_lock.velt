@@ -14,7 +14,8 @@ import {
 /**
  * The shared buffer's lock: free, held, or held while threads may be asleep on the word. A word
  * of its own rather than a `Mutex`'s (velt/lang/hooks/mutex): those park in one table, which the
- * writer's prebuilt object would hold a copy of.
+ * writer's prebuilt object would hold a copy of. It is not fair: a thread that comes along may
+ * take it before one an unlock woke, which a writer that holds it for one buffer's write allows.
  */
 const LOCK = new Atomic<u32>(0);
 const HELD: u32 = 1;
@@ -53,6 +54,14 @@ export function closeForExit(): void {
 @inline("always")
 export function closedHere(): bool {
   return CLOSED.load("relaxed") && !CLOSER.get();
+}
+
+/**
+ * Whether another thread holds the shared buffer's lock: at the process's end on Windows that
+ * thread is gone and never lets it go (stdout_buffer.velt `writeAtProcessEnd`).
+ */
+export function heldElsewhere(): bool {
+  return LOCK.load("acquire") !== 0 && !HOLDS_SHARED.get();
 }
 
 /** Makes the lock word `to` if it is `from`; what it was. */

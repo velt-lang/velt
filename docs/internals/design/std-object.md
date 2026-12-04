@@ -227,7 +227,7 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
 - **The writer itself.** Behind those hooks, std's writer on a native target is a prebuilt
   module of its own (std/lang/hooks/out_native.velt, its entries `out_write_str` and the rest in
   velt_common `std_hooks/stdout_hooks.rs`): its buffers, lock and counts are its private
-  modules' (stdout_buffer.velt, stdout_block.velt, `#stdout-os`' and `#out-libc`'s), and stdout.velt's hooks reach
+  modules' (stdout_buffer.velt, stdout_shared.velt, stdout_block.velt, `#stdout-os`' and `#out-libc`'s), and stdout.velt's hooks reach
   it through out_hooked.velt's `hookCall`s alone. Every program has stdout.velt's few lines; a
   build that links the writer's object neither loads nor compiles the writer, which otherwise
   every program would, and the program defines the object's thread-local values as for any

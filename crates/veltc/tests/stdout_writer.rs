@@ -181,6 +181,91 @@ fn the_lock_s_exit_keeps_the_program_order() {
     assert!(!out.contains("not reached"), "{out:?}");
 }
 
+/// The locks' stops while eight tasks print to a pipe nobody reads, so one blocks in its write with
+/// the writer's lock: a write to a value an `RwLock` holds inside its `read` callback, and a
+/// `Mutex`'s `with` there. Each stop flushes stdout on its way out, with the exit's bounded wait.
+const LOCK_STOP_BESIDE_A_STUCK_WRITE: &str = r#"class Item {
+  name: string = "a";
+}
+
+class Store {
+  items: Item[] = [new Item()];
+}
+
+async function printer(): Promise<void> {
+  while (true) {
+    console.log("a line that fills the pipe ".repeat(8));
+    await yieldNow();
+  }
+}
+
+// Called outside a `read` callback too: its `with` is checked when it runs.
+function bump(m: shared<Mutex<number>>): void {
+  m.with((n) => {
+    n += 1;
+  });
+}
+
+function main() {
+  for (let i = 0; i < 8; i++) {
+    void spawn(printer());
+  }
+  const end = performance.now() + 2000;
+  while (performance.now() < end) {}
+  const rw = shared(new RwLock<Store>(new Store()));
+  const m = shared(new Mutex<number>(0));
+  bump(m);
+  rw.read((v) => {
+    if (process.argv[2] == "with") {
+      bump(m);
+    } else {
+      const mine: Item[] = [];
+      mine.push(v.items[0]);
+      mine[0].name = "x";
+    }
+  });
+}
+"#;
+
+/// Each stop ends the program with its message (the deadline only bounds a hang). Without its
+/// flush the message's write waits for the stuck writer.
+#[test]
+fn a_lock_s_stop_does_not_wait_for_a_stuck_write() {
+    use std::io::Read;
+    let dir = test_dir::TestDir::new();
+    let exe = build(dir.path(), "lock_stuck", LOCK_STOP_BESIDE_A_STUCK_WRITE);
+    for (how, says) in [
+        ("write", "panic: cannot modify a value an `RwLock` holds"),
+        ("with", "panic: `with` cannot run inside a `read` callback"),
+    ] {
+        let mut child = command(&exe)
+            .arg(how)
+            .env("VELT_THREADS", "4")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break Some(status);
+            }
+            if start.elapsed() > std::time::Duration::from_secs(60) {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let status = status.unwrap_or_else(|| panic!("{how}: it hangs"));
+        assert_eq!(status.code(), Some(101), "{how}: {status}");
+        let mut err = String::new();
+        let mut pipe = child.stderr.take().unwrap();
+        pipe.read_to_string(&mut err).unwrap();
+        assert!(err.contains(says), "{how}: {err:?}");
+    }
+}
+
 /// An exit the runtime takes by itself: a `join` of more text than a string holds, of pieces that
 /// share one buffer.
 const RUNTIME_EXIT: &str = r#"function main() {
