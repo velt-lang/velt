@@ -1,0 +1,16 @@
+// A `new Promise` executor calling a forward closure that reads a later `const` (a type that allows
+// no `ReferenceError`): the read before the `const` is set stops the program there, as before
+// the reads threw, and the program compiles (#4408). Node throws a catchable `ReferenceError`.
+async function main(): Promise<void> {
+  const f = (): number => k + 1;
+  try {
+    const p = new Promise<number>((res) => res(f()));
+    console.log("p " + (await p));
+  } catch (e) {
+    console.log("caught " + (e as Error).name);
+  }
+  const k = 1;
+  const q = new Promise<number>((res) => res(f()));
+  console.log("q " + (await q));
+}
+main();

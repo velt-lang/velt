@@ -7,11 +7,14 @@
 //! type a trial check of the initializer gives), left unassigned, and assigned once the
 //! initializer has run. A closure that keeps the capture assigns it after the capture, so the
 //! variable lives in a shared cell (`crate::ownership::cells`), which the closure reads when it
-//! runs, as in JavaScript. A hidden flag (`<ready x>`, also captured) is set after the
-//! assignment; a closure reading the constant checks it and panics with JavaScript's message
-//! (`ReferenceError: Cannot access 'x' before initialization`) while the initializer is still
-//! running (the temporal dead zone): a value read right before it, a use in place at the start
-//! of its statement (of an expression-bodied arrow's body). Closures created inside such a
+//! runs, as in JavaScript. When the initializer may run code (a call: `make(() => x)`), a hidden
+//! flag (`<ready x>`, also captured) is set after the assignment; a closure reading the constant
+//! checks it and throws JavaScript's `ReferenceError` (`Cannot access 'x' before
+//! initialization`, which a `catch` takes) while the initializer is still running (the temporal
+//! dead zone): a value read right before it, a use in place at the start of its statement (of an
+//! expression-bodied arrow's body). An initializer that only creates values (the closure itself,
+//! an object literal: `forward_consts::inert`) runs none of them early, and has no flag, so the
+//! closures throw nothing for it. Closures created inside such a
 //! closure capture the cells by value too (`FnCx::capture_modes`, `crate::moves`), so they all
 //! share them. Closures created once the constant is assigned capture its value as usual.
 //!
@@ -37,8 +40,8 @@ pub(crate) struct LateFrame {
     /// frame's capture of the flag.
     pub caps: FxHashMap<LocalId, Option<LocalId>>,
     /// The flags the statement being checked reads a late `const` through (checked before it),
-    /// with the constant's name.
-    pub checks: Vec<(LocalId, String)>,
+    /// with what a read before the assignment does: throw the `ReferenceError`, or stop with it.
+    pub checks: Vec<(LocalId, hir::Expr)>,
     /// The constants declared before their declaration (`forward_consts`), with their flags,
     /// by name span.
     pub forward: FxHashMap<Span, (LocalId, Option<LocalId>)>,
@@ -107,7 +110,10 @@ impl FnCx<'_, '_> {
             Some(t) => t,
             None => self.late_trial_ty(name, e),
         };
-        let (local, flag) = self.declare_late(name, ty, (span, LocalKind::Const), true, out);
+        // An initializer that only creates values (`() => … self …`, an object literal) runs no
+        // closure before the assignment: no flag, and no check at the reads.
+        let flagged = !super::forward_consts::inert(e);
+        let (local, flag) = self.declare_late(name, ty, (span, LocalKind::Const), flagged, out);
         let h = self.expr_coerce(e, ty, Want::Move);
         self.f.late.pending.remove(&local);
         self.assign_late(local, flag, ty, h, name.span, span, out);
@@ -251,7 +257,7 @@ impl FnCx<'_, '_> {
     ) {
         if let Some(&flag) = self.f.late.caps.get(&inner) {
             if let Some(flag) = flag {
-                self.late_check(flag, name);
+                self.late_check(flag, name, span);
             }
             return;
         }
@@ -292,7 +298,7 @@ impl FnCx<'_, '_> {
         self.cx.late_consts.extend(spans);
         self.f.late.caps.insert(inner, flag);
         if let Some(flag) = flag {
-            self.late_check(flag, name);
+            self.late_check(flag, name, span);
         }
     }
 
@@ -315,23 +321,71 @@ impl FnCx<'_, '_> {
         self.mk(H::Block(block), ty, span)
     }
 
-    fn late_check(&mut self, flag: LocalId, name: &str) {
-        if !self.f.late.checks.iter().any(|(f, _)| *f == flag) {
-            self.f.late.checks.push((flag, name.to_string()));
+    /// A check of `flag` for the statement being checked, which reads late `const` `name` at
+    /// `span`. The `throw` is checked here, in the frame and `try` the read is in, so the
+    /// function throws the `ReferenceError` and a `catch` around the read takes it. In a closure
+    /// whose function type allows no `ReferenceError`, outside a `catch` of its own, the error
+    /// could only be uncaught: the check stops the program with it there.
+    fn late_check(&mut self, flag: LocalId, name: &str, span: Span) {
+        if self.f.late.checks.iter().any(|(f, _)| *f == flag) {
+            return;
         }
+        let msg = format!("Cannot access '{name}' before initialization");
+        // Or one checked again with the constant's reads stopping (`throws::tdz_stops`).
+        let decl = self.flag_decl(flag);
+        let stopped = decl.is_some_and(|d| self.cx.tdz_stops(d));
+        let stop = if (self.f.tdz_kept || stopped) && self.f.catch_depth == 0 {
+            let msg = self.str_lit(&format!("ReferenceError: {msg}"), span);
+            let never = self.cx.ty.never;
+            self.intrinsic(hir::Intrinsic::Panic, vec![msg], never, span)
+        } else {
+            if let Some(d) = decl {
+                self.tdz_thrown.insert(d);
+                self.cx.fn_sites.tdz_thrown.insert(d);
+            }
+            self.throw_reference_error(msg, span)
+        };
+        self.f.late.checks.push((flag, stop));
+    }
+
+    /// Where the late `const` whose flag this frame reads as `flag` is declared (its name's
+    /// span): the flag's own local in the frame declaring it, through the captures of the
+    /// closures in between.
+    fn flag_decl(&self, flag: LocalId) -> Option<Span> {
+        let mut l = flag;
+        let frames = std::iter::once(&self.f).chain(self.outer.iter().rev());
+        for f in frames {
+            match f.captures.iter().find(|c| c.inner == l) {
+                Some(c) => l = c.outer,
+                None => return f.locals.get(l.0 as usize).map(|d| d.span),
+            }
+        }
+        None
+    }
+
+    /// Does error type `t` (a closure's function type's) leave out a `ReferenceError`? Not when
+    /// it is inferred from what is stored into it.
+    pub(crate) fn allows_no_reference_error(&mut self, t: TyId) -> bool {
+        if self.cx.mentions_err_var(t) {
+            return false;
+        }
+        let Some(d) = self.cx.prelude_adt("ReferenceError") else {
+            return false;
+        };
+        let re = self.cx.ty.intern(hir::TyKind::Adt(d, vec![]));
+        self.cx.error_outside(Some(t), Some(re)).is_some()
     }
 
     /// The checks of `checks` as statements (module docs).
     pub(crate) fn late_check_stmts(
         &self,
-        checks: Vec<(LocalId, String)>,
+        checks: Vec<(LocalId, hir::Expr)>,
         span: Span,
     ) -> Vec<hir::Stmt> {
         let bool_ = self.cx.ty.bool_;
-        let never = self.cx.ty.never;
         checks
             .into_iter()
-            .map(|(flag, name)| {
+            .map(|(flag, throw)| {
                 let r = self.mk(H::Local(flag, UseMode::Copy), bool_, span);
                 let cond = self.mk(
                     H::Unary {
@@ -341,12 +395,9 @@ impl FnCx<'_, '_> {
                     bool_,
                     span,
                 );
-                let msg = format!("ReferenceError: Cannot access '{name}' before initialization");
-                let msg = self.str_lit(&msg, span);
-                let panic = self.intrinsic(hir::Intrinsic::Panic, vec![msg], never, span);
                 let then = hir::Block {
                     stmts: vec![hir::Stmt {
-                        kind: S::Expr(panic),
+                        kind: S::Expr(throw),
                         span,
                     }],
                     value: None,

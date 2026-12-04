@@ -74,6 +74,10 @@ pub(crate) struct Frame {
     /// `sort`, a callback stored as `(x: T) => void`): a call through `any` in it throws only
     /// to a `catch` in it (`throws::any_calls`).
     pub any_calls_kept: bool,
+    /// Body of a closure whose function type allows no `ReferenceError` (a callback stored as
+    /// `(x: T) => void`): a read of a `const` before its declaration ran stops the program
+    /// there, as an uncaught error would, unless a `catch` in the body takes it (`late_consts`).
+    pub tdz_kept: bool,
     /// Body of a named generator function expression: its name (not in scope there).
     pub fn_expr_name: Option<String>,
     /// Nesting depth of the `finally` blocks being checked (`yield` is not allowed in them).
@@ -322,6 +326,7 @@ impl Frame {
             next_ty: None,
             catch_depth: 0,
             any_calls_kept: false,
+            tdz_kept: false,
             fn_expr_name: None,
             finally_depth: 0,
             adopted: vec![],
