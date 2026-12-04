@@ -1,11 +1,12 @@
 //! Arithmetic, bitwise and unary operators with an `any` operand (#924), as JavaScript runs
 //! them: each operand is evaluated, then converted with `ToNumber` (`ToPrimitive` first for an
 //! object). The conversion of a primitive is one call through its descriptor
-//! (`Intrinsic::AnyToNumber`); an object or a function held goes to the prelude's
-//! `anyObjectNumber` (`[5]` is 5, `{}` NaN, a `Date` its time). `-`, `*`, `/`, `%`, `**` and
-//! the bitwise operators give a number, as in TypeScript; `+` adds numbers when neither operand
-//! holds a string, an object or a symbol (a test of the descriptors' tags), else it is the
-//! prelude's `anyAdd` (string concatenation after `ToPrimitive`), and gives an `any`.
+//! (`Intrinsic::AnyToNumber`); an object, a function or a symbol held goes to the prelude's
+//! `anyObjectNumber` (`[5]` is 5, `{}` NaN, a `Date` its time; a symbol throws a `TypeError` a
+//! `catch` takes). `-`, `*`, `/`, `%`, `**` and the bitwise operators give a number, as in
+//! TypeScript; `+` adds numbers when neither operand holds a string, an object or a symbol (a
+//! test of the descriptors' tags), else it is the prelude's `anyAdd` (string concatenation after
+//! `ToPrimitive`), and gives an `any`.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -18,8 +19,10 @@ use crate::hook_calls::{self as hooks, ty, Call, HookTy};
 /// `Intrinsic::AnyTag` of a number; tags up to it (`undefined`, `null`, booleans, numbers) add
 /// as numbers.
 pub(crate) const TAG_NUMBER: u128 = 3;
-/// `Intrinsic::AnyTag` of a function; it and objects convert with `ToPrimitive`.
-pub(crate) const TAG_FUNCTION: u128 = 6;
+/// `Intrinsic::AnyTag` of a symbol. It and the tags above it (functions and objects, which
+/// convert with `ToPrimitive`) go to the prelude's hooks, which throw `ToNumber`'s `TypeError` for
+/// a symbol to a `catch` that takes it (#4376).
+pub(crate) const TAG_SYMBOL: u128 = 5;
 
 /// How [`FnCx::number_of_sum`] converts an `anyAdd` result (a bigint sum among them).
 #[derive(Clone, Copy)]
@@ -179,7 +182,7 @@ impl FnCx<'_, '_> {
             Side::Num(t) => return self.mk(H::Local(t, UseMode::Copy), f64_, span),
             Side::Dyn(t, d) => (t, d),
         };
-        let is_obj = self.tag_test(t, d, BinOp::GtEq, TAG_FUNCTION, span);
+        let is_obj = self.tag_test(t, d, BinOp::GtEq, TAG_SYMBOL, span);
         let read = self.side_any(t, d, span);
         let site = self.text_site(span);
         let call = match how {

@@ -250,6 +250,9 @@ impl FnCx<'_, '_> {
             }
             return self.coerce(h, ret);
         }
+        if let Some(h) = self.undefined_returned(e, ret) {
+            return h;
+        }
         if self.f.is_async && self.f.yield_ty.is_none() && self.adopts_promise(ret) {
             return self.async_returned(e, ret);
         }

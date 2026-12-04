@@ -808,8 +808,8 @@ read-modify-write calls an `__aarch64_*` helper (libgcc's or compiler-rt's, the 
 `velt_rt` included) that uses LSE when the CPU has it; `max` and `min` have no helper and stay
 LL/SC loops, as in Rust. Cranelift's atomics are all sequentially consistent, which is correct
 for every ordering. On wasm without threads they are plain loads and stores.
-`velt_rt_thread_yield()` (a real runtime function, rt_abi_async.md §9) is what `velt/sync`'s
-`Backoff` (std/sync/backoff.velt) yields with.
+`velt/sync`'s `Backoff` (std/sync/backoff.velt) yields the thread with std's `#thread-yield`:
+`sched_yield`, on Windows `SwitchToThread`, and nothing on WebAssembly's one thread.
 
 ## Thread-local values
 

@@ -1,2 +1,0 @@
-never_join_void_kept.velt:15:9: error: variable `r` cannot have type `void`
-the awaited call gives no value: drop the variable (`await f(…);`), or make every function the call may reach give a value

@@ -55,6 +55,22 @@ impl FnLower<'_, '_> {
         true
     }
 
+    /// `throw new TypeError(msg)` as a runtime fault (frozen_mark.rs `frozen_fault`): to the
+    /// `catch` of this function that takes it, else Node's `Uncaught TypeError: …` report. Ends
+    /// the block. The report is written from the message: a program whose own code makes no
+    /// `TypeError` has its class's constructor unchecked.
+    pub(super) fn fault_type_error(&mut self, msg: &str) {
+        if self.dead() || self.throw_type_error(msg) {
+            return;
+        }
+        self.record_throw_loc();
+        self.report_uncaught_text(&format!("TypeError: {msg}"));
+        self.exit_uncaught();
+        if !self.dead() {
+            self.terminate(Terminator::Unreachable);
+        }
+    }
+
     /// The prelude's `TypeError` class and type, when the innermost `catch` of this function
     /// can hold one as it is typed. A module state initializer's scope, or none, stops the
     /// search: the error would leave the function, which it never does (module docs). So does
