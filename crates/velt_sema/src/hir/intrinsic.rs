@@ -401,6 +401,9 @@ pub enum Intrinsic {
     /// std only: `addressStore<T>(address: usize, v: T)`, `T` a number type or `bool` (sema checks
     /// it): `v` written at `address`, unchecked (intrinsics.md). Additive.
     AddressStore,
+    /// std only, unsafe: `addressCopy(dst: usize, src: usize, n: usize)`: `n` bytes copied from
+    /// `src` to `dst` (a memcpy: the ranges must not overlap), unchecked. Additive.
+    AddressCopy,
     /// std only: `addressArray<T>(address: usize, length: usize) -> T[]`, `T` a number type or
     /// `bool` (sema checks it): an array over memory it does not own (`cap == 0`, velt_vir
     /// `lower/array`): dropping it frees nothing, a copy is an ordinary array. Unchecked, never
@@ -498,6 +501,9 @@ pub enum Intrinsic {
     RawAlloc,
     /// std only: `rawFree(p: usize, n: usize)`: `velt_rt_free` of a `rawAlloc(n)` result. Additive.
     RawFree,
+    /// std only, unsafe: `rawRealloc(p: usize, old: usize, n: usize) -> usize`: `velt_rt_realloc` of a
+    /// `rawAlloc(old)` result to `n` bytes, the block's new address (the old one is freed). Additive.
+    RawRealloc,
     /// `(s, i: u64)` → u8: byte `i` of the UTF-8 bytes of `s`, unchecked (std checks the range
     /// against `StrByteLen`). The bytes are read where the string keeps them.
     StrByteAt,

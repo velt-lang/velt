@@ -24,6 +24,19 @@ impl FnLower<'_, '_> {
         unit()
     }
 
+    /// `addressCopy(d, s, n)`: `n` bytes from address `s` to address `d`, a memcpy (std's callers
+    /// never pass overlapping ranges).
+    pub(super) fn address_copy(&mut self, d: &hir::Expr, s: &hir::Expr, n: &hir::Expr) -> Operand {
+        let d = self.expr(d);
+        let d = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(d, Ty::Ptr));
+        let s = self.expr(s);
+        let s = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(s, Ty::Ptr));
+        let n = self.expr(n);
+        let n = self.rvalue_temp(Ty::U64, Rvalue::Cast(n, Ty::U64));
+        self.mem_copy_dyn(d, s, n, false);
+        unit()
+    }
+
     /// `atomicAddress(a)`: the address of the word of `a` (sema checked that it cannot move), as
     /// a value of type `ty` (`usize`).
     pub(super) fn atomic_address(&mut self, a: &hir::Expr, ty: TyId) -> Operand {

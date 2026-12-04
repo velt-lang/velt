@@ -47,13 +47,11 @@
 //! - A golden whose first lines contain `// check: unfreed blocks at most N` is checked the same
 //!   way, but may leave up to N blocks unfreed: for programs that keep memory on purpose until
 //!   they exit.
-//! - A golden whose first lines contain `// check: heap strings at most N` allocates at most N
-//!   heap string buffers in its debug run (`alloc=` of the same report): a count that does not
-//!   depend on timing, for programs that must not copy a string per step (e.g. appends).
 //! - A golden whose first lines contain `// check: heap blocks at most N` allocates at most N
 //!   heap blocks in its debug run (`blocks=A/F` of the same report, A <= N): for programs that
-//!   must not allocate per step (e.g. a callback per call).
-//! - A golden with either budget runs on four workers in both modes (`VELT_THREADS=4`, unless a
+//!   must not allocate per step (e.g. a callback per call, or a copy of a string per append:
+//!   std's string buffers are blocks, which the runtime's `alloc=` string count doesn't see).
+//! - A golden with a budget runs on four workers in both modes (`VELT_THREADS=4`, unless a
 //!   `// check: also with` line sets its own): a worker may allocate blocks of its own, and a
 //!   budget must not depend on the cores of the machine it runs on (#3869).
 //! - A golden whose first lines contain `// check: only with NAME=VALUE` sets those variables in
@@ -90,10 +88,7 @@ use std::process::Command;
 
 mod golden_checks;
 mod rc_stats;
-use golden_checks::{
-    heap_block_limit, heap_string_limit, leak_allowance, leaked_blocks, too_many_blocks,
-    too_many_strings,
-};
+use golden_checks::{heap_block_limit, leak_allowance, leaked_blocks, too_many_blocks};
 mod known_failing;
 mod no_window;
 mod process_tree;
@@ -402,7 +397,7 @@ fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
         // Checked in both modes: the block counts of a release build are its own.
         let leak_check = leak_allowance(f);
         // A golden with a heap budget runs on a fixed number of workers, in both modes.
-        let budgeted = heap_string_limit(f).is_some() || heap_block_limit(f).is_some();
+        let budgeted = heap_block_limit(f).is_some();
         for (mode, env) in runs {
             // Separate output dirs per mode: on Windows a just-built exe can stay locked briefly
             // (Defender scan), so the release link must not overwrite the debug executable.
@@ -454,7 +449,6 @@ fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
                 }
             };
             cmd.current_dir(&dir);
-            let str_limit = mode.is_none().then(|| heap_string_limit(f)).flatten();
             let block_limit = mode.is_none().then(|| heap_block_limit(f)).flatten();
             for (name, value) in run_env(env.as_ref(), budgeted) {
                 cmd.env(name, value);
@@ -464,7 +458,7 @@ fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
             if mode.is_none() && std::env::var_os("VELT_RT_DEBUG_ALLOC").is_none() {
                 cmd.env("VELT_RT_DEBUG_ALLOC", "1");
             }
-            if leak_check.is_some() || str_limit.is_some() || block_limit.is_some() {
+            if leak_check.is_some() || block_limit.is_some() {
                 cmd.env("VELT_RC_STATS", "1");
             }
             let o = run_with_timeout(cmd);
@@ -472,11 +466,6 @@ fn check_file(velt: &str, f: &Path, rel: &str, work: &Path) -> Vec<String> {
             if let Some(allowed) = leak_check {
                 if let Some(leak) = leaked_blocks(&String::from_utf8_lossy(&o.stderr), allowed) {
                     failures.push(format!("{rel} [{}]: {leak}", mode.unwrap_or("debug")));
-                }
-            }
-            if let Some(limit) = str_limit {
-                if let Some(e) = too_many_strings(&String::from_utf8_lossy(&o.stderr), limit) {
-                    failures.push(format!("{rel} [debug]: {e}"));
                 }
             }
             if let Some(limit) = block_limit {

@@ -125,8 +125,8 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
 - A buffer with count > 1 is never written. The builder (§12.1 of rt_abi_async.md) appends in
   place only to an inline string with room or a plain heap string (not a slice) whose buffer has
   count 1 (of the right layout).
-- Bytes enter a string through one runtime function (`VeltStr::push_wtf8`; every append,
-  including `velt_rt_str_append` and the builder's pushes, ends there), which keeps the unit
+- Bytes enter a string through one append routine (std's `append`, std/lang/string/append.velt,
+  for `s += t`; the runtime's `VeltStr::push_wtf8` for the builder's pushes until they move), which keeps the unit
   count, the lone count and the form in step in O(1) per append (geometric growth), and joins a
   high surrogate ending the string with a low one starting the appended text into the pair's
   4-byte code point (only when both sides have lone surrogates: units are unchanged, bytes and
@@ -217,8 +217,8 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| `velt_rt_str_concat` | `(const VeltStr* a, const VeltStr* b, VeltStr* out)` | new string (an empty operand: the other one, shared) |
-| `velt_rt_str_append` | `(VeltStr* s, const VeltStr* t)` | `s += t` on the owned string `*s`, whose old value is dead: in place when `*s` is inline with room or holds the only reference to its heap buffer (which grows geometrically); a static or shared `*s` is first copied into a buffer of its own. `t` may be `s` or lie in `*s`'s buffer. Emitted for `s += x`, `s = s + x` and `` s = `${s}${x}` `` on variables and fields (rt_abi_async.md §12.1) |
+| `velt_hook_str_concat` | `(const VeltStr* a, const VeltStr* b, VeltStr* out)` | std's `strConcat` (std/lang/hooks/str_core.velt; the prebuilt entry, or the function compiled in): a new string of exactly its size (an empty operand: the other one, shared) |
+| `velt_hook_str_append` | `(VeltStr* s, const VeltStr* t)` | std's `strAppend` (as `strConcat`; its `&mut string` crosses as the caller's address): `s += t` on the owned string `*s`, whose old value is dead: in place when `*s` is inline with room or holds the only reference to its heap buffer (which grows geometrically); a static or shared `*s` is first copied into a buffer of its own. `t` may be `s` or lie in `*s`'s buffer. Emitted for `s += x`, `s = s + x` and `` s = `${s}${x}` `` on variables and fields (rt_abi_async.md §12.1) |
 | `velt_rt_str_from_bool` | `(uint8_t v, VeltStr* out)` | `true`/`false` (static) |
 | `velt_hook_str_clone` | `(const VeltStr* s, VeltStr* out)` | std's `strClone` (std/lang/hooks/str_core.velt; the prebuilt entry, or the function compiled in): a copy, bitwise, plus count +1 for heap strings (never a deep copy); generated code calls it for heap strings only (`(int64_t)w2 > 0`) and copies the three words of any other |
 | `velt_rt_str_own` | `(const VeltStr* s, VeltStr* out)` | like `str_clone`, but a static-form string (which may borrow memory, e.g. a JSON key pointing into the parsed text) is copied into an inline or heap string |

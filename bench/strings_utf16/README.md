@@ -17,6 +17,8 @@ generated with the same LCG in both, so runs are deterministic; each prints one 
 | `csv` | 100k lines with non-ASCII fields: `join("\n")`, `split("\n")`, `split(",")` per line, re-joined with `";"` and `"\n"` |
 | `json` | `JSON.stringify` and `JSON.parse<Item[]>` (Node: `JSON.parse`) of 50k objects whose strings hold accents, CJK and emoji, 3 rounds |
 | `append` | 20 strings of about 190k characters, each built by 100k `s += piece` appends of non-ASCII pieces, with a strided `charCodeAt` checksum (the in-place append of #381) |
+| `append_char` | 1M one-character `s += "x"` appends onto one string (a tokenizer's or escaper's loop), with a strided checksum |
+| `append_halves` | 100k `s += hi; s += lo` pairs of surrogate halves, each low half joining the high one before it into one code point in place, with a strided checksum |
 
 ## Running
 
