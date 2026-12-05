@@ -15,6 +15,8 @@ generic { b: 'y', a: 2 } b,a {"b":"y","a":2}
 absent first b,a {"b":2,"a":1}
 present first a,b {"a":1,"b":1}
 absent then key b,a {"b":1,"a":3}
+call after { b: 'v', a: 9 } b,a {"b":"v","a":9}
+call before { a: 5, b: 'w', c: true } a,b,c {"a":5,"b":"w","c":true}
 in a closure { a: 2, b: 'y' } a,b {"a":2,"b":"y"}
 anon { b: 'y', a: 2, z: 1 } b,a,z {"b":"y","a":2,"z":1}
 in b

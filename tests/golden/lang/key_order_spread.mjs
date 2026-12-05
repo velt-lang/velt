@@ -11,6 +11,11 @@ function copy(t) {
   return { ...t };
 }
 
+function mark(p) {
+  p.c = true;
+  return 9;
+}
+
 function keys(o) {
   return Object.keys(o).join(",") + " " + JSON.stringify(o);
 }
@@ -39,6 +44,10 @@ function main() {
   console.log("absent first", keys({ ...r1, ...r2 }));
   console.log("present first", keys({ ...r2, ...r1 }));
   console.log("absent then key", keys({ ...r1, a: 3 }));
+  const p4 = { b: "v", a: 4 };
+  show("call after", { ...p4, a: mark(p4) });
+  const p5 = { b: "w", a: 5 };
+  show("call before", { a: mark(p5), ...p5 });
   const f = () => ({ ...p1, ...p2 });
   show("in a closure", f());
   const anon = { ...p2, z: 1 };
