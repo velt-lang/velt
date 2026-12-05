@@ -8,8 +8,10 @@
 use velt_sema::hir::{self, AdtKind, DefId, PassMode, TyId, TyKind};
 
 use super::glue::SLOT_TO_STRING;
+use rustc_hash::{FxHashMap, FxHashSet};
+
 use super::{ice, FnLower};
-use crate::vir::{self, Operand, Place, Rvalue, Ty};
+use crate::vir::{self, Const, Operand, Place, Rvalue, Ty};
 
 /// Which hook of a class.
 #[derive(Clone, Copy)]
@@ -106,33 +108,35 @@ impl FnLower<'_, '_> {
         (Place::local(d), ret)
     }
 
-    /// Does a class that extends the class type `ty` declare a `toString()`, while `ty` has none
-    /// (an override of one it has dispatches through the vtable)?
-    fn subclass_to_string(&mut self, ty: TyId) -> bool {
+    /// May the object of class type `ty` be of a subclass whose `String(x)` with `hint` (`true`:
+    /// `"default"`, a `ConcatToString`) its table's `SLOT_TO_STRING` entry writes: one declaring
+    /// a `toString()` that `ty` lacks, or for `"default"` one declaring a `valueOf()` (#4494)?
+    /// An override of a hook `ty` has dispatches through the vtable.
+    fn subclass_text(&mut self, ty: TyId, hint: bool) -> bool {
         let TyKind::Adt(d, _) = self.cx.kind(ty) else {
             return false;
         };
-        if !self.cx.is_class(ty) || self.hook(ty, Hook::ToString).is_some() {
+        if !self.cx.is_class(ty) || (!hint && self.hook(ty, Hook::ToString).is_some()) {
             return false;
         }
         if !self.cx.has_subclasses(d) || !self.cx.has_header(d) || self.cx.proxiable(ty) {
             return false;
         }
-        if self.cx.lay.to_string_bases.is_none() {
-            let bases = self.cx.to_string_bases();
-            self.cx.lay.to_string_bases = Some(bases);
+        if self.cx.lay.text_bases.is_none() {
+            let bases = self.cx.text_bases();
+            self.cx.lay.text_bases = Some(bases);
         }
-        self.cx
-            .lay
-            .to_string_bases
-            .as_ref()
-            .is_some_and(|b| b.contains(&d))
+        let Some((to_string, value_of)) = self.cx.lay.text_bases.as_ref() else {
+            return false;
+        };
+        to_string.contains(&d) || (hint && value_of.contains(&d))
     }
 
-    /// `String(x)` of the class object at `place` (of type `ty`, without a `toString()`) when a
-    /// subclass declares one: the object's class's, through its table (`SLOT_TO_STRING`, #4494),
-    /// else `fallback` (`[object Object]`, or `console.log`'s inspection). False (nothing
-    /// written) when no subclass declares one.
+    /// `String(x)` of the class object at `place` (of type `ty`) when a subclass may write it
+    /// otherwise ([`Self::subclass_text`]): the object's class's, through its table
+    /// (`SLOT_TO_STRING`, #4494) with the hint `"default"` under a `ConcatToString`
+    /// (`concat_hint`), else `fallback` (what `ty` writes: its `toString()`, `[object Object]`,
+    /// or `console.log`'s inspection). False (nothing written) when no subclass may.
     pub(super) fn push_sub_to_string(
         &mut self,
         buf: &Operand,
@@ -140,7 +144,8 @@ impl FnLower<'_, '_> {
         ty: TyId,
         fallback: impl FnOnce(&mut Self),
     ) -> bool {
-        if !self.subclass_to_string(ty) {
+        let hint = std::mem::take(&mut self.concat_hint);
+        if !self.subclass_text(ty, hint) {
             return false;
         }
         let (own, other, done) = (self.new_block(), self.new_block(), self.new_block());
@@ -148,9 +153,14 @@ impl FnLower<'_, '_> {
         let vt = self.obj_vtable(obj.clone(), ty);
         let f = self.dispatch_class_glue(vt, SLOT_TO_STRING, ty);
         let has = self.non_null(f.clone());
-        self.branch(has, own, other);
+        let called = self.new_block();
+        self.branch(has, called, other);
+        self.switch_to(called);
+        let h = Operand::Const(Const::Bool(hint), Ty::Bool);
+        let params = vec![Ty::Ptr, Ty::Ptr, Ty::Bool];
+        let wrote = self.call_entry(f, vec![buf.clone(), obj, h], params, Ty::Bool);
+        self.branch(wrote, own, other);
         self.switch_to(own);
-        self.call_entry(f, vec![buf.clone(), obj], vec![Ty::Ptr, Ty::Ptr], Ty::Unit);
         self.goto(done);
         self.switch_to(other);
         fallback(self);
@@ -159,38 +169,169 @@ impl FnLower<'_, '_> {
         true
     }
 
-    /// `Glue::ObjToString`: append `String(obj)` of the class object `obj` (of type `ty`, which
-    /// has a `toString()`) to the string builder at `buf`.
-    pub(super) fn obj_to_string_body(&mut self, buf: Operand, obj: vir::Local, ty: TyId) {
-        if !self.push_to_string(&buf, &Place::local(obj), ty) {
-            ice("String(x) glue of a class without a toString()");
+    /// `Glue::ObjToString`: append `String(obj)` of the class object `obj` (of type `ty`) to the
+    /// string builder at `buf`, with the hint `"default"` when `hint` is true: what its
+    /// `valueOf()` returns when it has one, else its `toString()`'s; with `"string"`, its
+    /// `toString()`'s. Returns false, with nothing written, when it has no such hook (`"string"`
+    /// of a class with only a `valueOf()`).
+    pub(super) fn obj_to_string_body(
+        &mut self,
+        buf: Operand,
+        obj: vir::Local,
+        hint: Operand,
+        ty: TyId,
+    ) {
+        let place = Place::local(obj);
+        let yes = Operand::Const(Const::Bool(true), Ty::Bool);
+        let no = Operand::Const(Const::Bool(false), Ty::Bool);
+        let to_string = self.hook(ty, Hook::ToString).is_some();
+        if let Some(m) = self.value_of(ty) {
+            let (by_value, other) = (self.new_block(), self.new_block());
+            self.branch(hint, by_value, other);
+            self.switch_to(by_value);
+            self.push_value_of(&buf, &place, ty, m);
+            self.terminate(vir::Terminator::Return(yes.clone()));
+            self.switch_to(other);
         }
-        self.terminate(vir::Terminator::Return(super::unit()));
+        let wrote = match to_string {
+            true => self.push_to_string(&buf, &place, ty),
+            false => false,
+        };
+        self.terminate(vir::Terminator::Return(if wrote { yes } else { no }));
+    }
+
+    /// The `valueOf()` of class type `ty`, its own or inherited, when it returns a number, a
+    /// boolean or a string and takes nothing but `this`.
+    pub(super) fn value_of(&mut self, ty: TyId) -> Option<DefId> {
+        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
+            return None;
+        };
+        let m = self.cx.value_of_method(d)?;
+        let ret = self.hook_result(m, ty);
+        matches!(
+            self.cx.kind(ret),
+            TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str
+        )
+        .then_some(m)
+    }
+
+    /// Append the text of what `valueOf()` `m` of the object at `place` (of type `ty`) returns.
+    fn push_value_of(&mut self, buf: &Operand, place: &Place, ty: TyId, m: DefId) {
+        let (res, rty) = self.call_hook(m, Operand::Copy(place.clone()), ty, None);
+        match self.cx.kind(rty) {
+            TyKind::Str => {
+                let s = self.addr(res.clone());
+                self.push_str(buf, s);
+                self.drop_glue(res, rty);
+            }
+            _ => self.push_scalar(buf, Operand::Copy(res), rty),
+        }
     }
 }
 
 impl super::Cx<'_> {
-    /// The classes some class of the program extending them declares a `toString()` in, the
-    /// classes whose `String(x)` may dispatch to a subclass's (`SLOT_TO_STRING`).
-    fn to_string_bases(&self) -> rustc_hash::FxHashSet<DefId> {
-        let mut bases = rustc_hash::FxHashSet::default();
-        for def in &self.hir.defs {
-            let hir::Def::Adt(a) = def else { continue };
-            if a.kind != AdtKind::Class || a.to_string.is_none() {
+    /// The classes some class of the program extending them declares a `toString()` in, and
+    /// those some class extending them declares a `valueOf()` in: the classes whose `String(x)`,
+    /// and whose `String(x)` with the hint `"default"`, may dispatch to a subclass's
+    /// (`SLOT_TO_STRING`).
+    fn text_bases(&mut self) -> (FxHashSet<DefId>, FxHashSet<DefId>) {
+        let (mut to_string, mut value_of) = (FxHashSet::default(), FxHashSet::default());
+        for i in 0..self.hir.defs.len() {
+            let c = DefId(i as u32);
+            let hir::Def::Adt(a) = self.hir.def(c) else {
+                continue;
+            };
+            if a.kind != AdtKind::Class {
                 continue;
             }
-            let mut cur = a.base;
-            // Bounded like the other walks up a class's bases.
-            for _ in 0..64 {
-                let Some(TyKind::Adt(b, _)) = cur.map(|t| self.kind(t)) else {
-                    break;
-                };
-                if !bases.insert(b) {
-                    break;
+            let own_value_of = self.value_of_fns().contains_key(&c);
+            for (set, has) in [
+                (&mut to_string, a.to_string.is_some()),
+                (&mut value_of, own_value_of),
+            ] {
+                if !has {
+                    continue;
                 }
-                cur = self.adt_def(b).base;
+                let mut cur = self.adt_def(c).base;
+                // Bounded like the other walks up a class's bases.
+                for _ in 0..64 {
+                    let Some(TyKind::Adt(b, _)) = cur.map(|t| self.kind(t)) else {
+                        break;
+                    };
+                    if !set.insert(b) {
+                        break;
+                    }
+                    cur = self.adt_def(b).base;
+                }
             }
         }
-        bases
+        (to_string, value_of)
+    }
+
+    /// The `valueOf()` methods the program's classes declare (taking nothing but `this`), by
+    /// class (built once).
+    fn value_of_fns(&mut self) -> &FxHashMap<DefId, DefId> {
+        if self.lay.value_of_fns.is_none() {
+            let mut fns = FxHashMap::default();
+            for i in 0..self.hir.defs.len() {
+                let m = DefId(i as u32);
+                let hir::Def::Fn(f) = self.hir.def(m) else {
+                    continue;
+                };
+                let Some(TyKind::Adt(c, _)) = f.self_ty.map(|t| self.kind(t)) else {
+                    continue;
+                };
+                let class_generics = self.adt_def(c).generics;
+                if f.name.ends_with(".valueOf")
+                    && f.params.len() == 1
+                    && f.generics == class_generics
+                    && !(f.is_async || f.is_generator)
+                    && f.throws
+                        .is_none_or(|t| matches!(self.kind(t), TyKind::Never))
+                {
+                    fns.insert(c, m);
+                }
+            }
+            self.lay.value_of_fns = Some(fns);
+        }
+        self.lay.value_of_fns.get_or_insert_with(FxHashMap::default)
+    }
+
+    /// The `valueOf()` of class `d` (taking nothing but `this`), its own or the nearest base
+    /// class's.
+    pub(super) fn value_of_method(&mut self, d: DefId) -> Option<DefId> {
+        let mut cur = Some(d);
+        // Bounded like the other walks up a class's bases.
+        for _ in 0..64 {
+            let c = cur?;
+            if let Some(&m) = self.value_of_fns().get(&c) {
+                return Some(m);
+            }
+            cur = match self.adt_def(c).base.map(|t| self.kind(t)) {
+                Some(TyKind::Adt(b, _)) => Some(b),
+                _ => None,
+            };
+        }
+        None
+    }
+}
+
+impl super::Cx<'_> {
+    /// Has class `d` (as the concrete class `cls`) a `valueOf()` returning a number, a boolean
+    /// or a string, which the root of its hierarchy lacks, so a `+` of a base class may dispatch
+    /// to it (`SLOT_TO_STRING`)?
+    pub(super) fn value_of_below_base(&mut self, d: DefId, cls: TyId) -> bool {
+        let Some(m) = self.value_of_method(d) else {
+            return false;
+        };
+        if self.value_of_method(self.class_root(d)).is_some() {
+            return false;
+        }
+        let targs = self.method_targs(m, cls);
+        let ret = self.subst(self.fn_def(m).ret, &targs);
+        matches!(
+            self.kind(ret),
+            TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str
+        )
     }
 }

@@ -15,6 +15,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::ErrorText
         | I::Inspect
         | I::TemplateToString
+        | I::ConcatToString
         | I::Clone
         | I::Transfer
         | I::Spawn

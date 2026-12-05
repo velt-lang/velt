@@ -3,27 +3,22 @@
 //! `"default"`, so JS calls the object's `valueOf()` before its `toString()`, and the object's
 //! class decides which runs. `a + ""` of an `a: A` holding a `class V extends A { valueOf() {
 //! return 42 } }` is `"42"`, while `String(a)` and `${a}` (hint `"string"`) call `toString()`
-//! first (`velt_vir` `hooks.rs`, `push_sub_to_string`).
+//! first.
 //!
-//! The operand is tested for each such subclass, highest first: `tmp instanceof V ?
-//! String(tmp.valueOf()) : ... : String(tmp)`. Only the highest class of each chain declaring
-//! one is tested: its `valueOf()` is a virtual call, which reaches an override below it.
+//! The operand becomes an `Intrinsic::ConcatToString`, which lowering writes as `ToString` does,
+//! except that an object goes through its class's `String(x)` entry with the
+//! hint `"default"` (`velt_vir` `hooks.rs`), which each class declaring or inheriting a
+//! `valueOf()` (and each instantiation of a generic one) has. Where no subclass declares one,
+//! the operand stays a plain `ToString`.
 
 use crate::body::FnCx;
-use crate::body::LocalKind;
-use crate::hir::{self, AdtKind, DefId, ExprKind as H, Intrinsic, TyId, TyKind, UseMode};
-
-use super::downcast::Instance;
+use crate::hir::{self, AdtKind, DefId, Intrinsic, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// [`Self::concat_value_of`] for a class (`h`'s type) without a `valueOf()` of its own or
     /// inherited, by the subclasses that declare one (module docs). `Err` gives `h` back when
     /// none does.
-    pub(crate) fn concat_sub_value_of(
-        &mut self,
-        h: hir::Expr,
-        what: &str,
-    ) -> Result<hir::Expr, hir::Expr> {
+    pub(crate) fn concat_sub_value_of(&mut self, h: hir::Expr) -> Result<hir::Expr, hir::Expr> {
         // Also a class or `null` (`a: A | null`), whose `null` is written as `String(null)`.
         let class_ty = match self.cx.ty.kind(h.ty) {
             TyKind::Option(inner, _) => *inner,
@@ -32,75 +27,36 @@ impl FnCx<'_, '_> {
         let Some((c, _)) = self.cx.class_of(class_ty) else {
             return Err(h);
         };
-        if self.primitive_hooks(c).is_some() {
+        let candidates = self.value_of_classes();
+        if candidates.is_empty() || self.primitive_hooks(c).is_some() {
             return Err(h);
         }
-        let mut arms: Vec<(DefId, TyId)> = vec![];
-        for i in 0..self.cx.info.len() as u32 {
-            let d = DefId(i);
-            if d == c
-                || !self.cx.adt(d).is_some_and(|a| a.kind == AdtKind::Class)
-                || !self.cx.class_extends(d, c)
-                || self.primitive_hooks(d) != Some(true)
-            {
-                continue;
-            }
-            // The highest class declaring one: its base has none.
-            let base = self.cx.adt(d).and_then(|a| a.base);
-            let base = base.and_then(|b| self.cx.class_of(b)).map(|(b, _)| b);
-            if base.is_some_and(|b| self.primitive_hooks(b).is_some()) {
-                continue;
-            }
-            // A subclass whose type arguments do not follow from `h`'s type is left out.
-            if let Ok(Instance::Maybe(narrowed)) = self.instance_kind(class_ty, d) {
-                arms.push((d, narrowed));
-            }
-        }
-        if arms.is_empty() {
+        let below = candidates.into_iter().any(|d| {
+            d != c && self.cx.class_extends(d, c) && self.primitive_hooks(d) == Some(true)
+        });
+        if !below {
             return Err(h);
         }
-        // A library body with a dispatch over the program's classes is the program's glue.
-        if self.cx.scopes[self.module].is_library {
-            if let Some(d) = self.body_def {
-                self.cx.glue_bodies.insert(d);
-            }
+        let (str_, span) = (self.cx.ty.str_, h.span);
+        Ok(self.intrinsic(Intrinsic::ConcatToString, vec![h], str_, span))
+    }
+
+    /// The classes of the program that declare a `valueOf()` of their own, found again when
+    /// definitions were added since (`Ctx::value_of_classes`).
+    fn value_of_classes(&mut self) -> Vec<DefId> {
+        let n = self.cx.info.len();
+        if self.cx.value_of_classes.0 != n {
+            let found: Vec<DefId> = (0..n as u32)
+                .map(DefId)
+                .filter(|&d| {
+                    self.cx.adt(d).is_some_and(|a| {
+                        a.kind == AdtKind::Class && a.methods.contains_key("valueOf")
+                    })
+                })
+                .collect();
+            self.cx.value_of_classes = (n, found);
         }
-        let (span, str_) = (h.span, self.cx.ty.str_);
-        let value = self.share_if_place(h);
-        let ty = value.ty;
-        let tmp = self.new_local("<concat>", ty, false, span, LocalKind::Temp);
-        let stmt = hir::Stmt {
-            kind: hir::StmtKind::Let {
-                local: tmp,
-                init: Some(value),
-            },
-            span,
-        };
-        let read = |s: &mut Self| s.mk(H::Local(tmp, UseMode::Borrow), ty, span);
-        let rest = read(self);
-        let mut text = self.js_text(rest, what);
-        for (d, narrowed) in arms.into_iter().rev() {
-            let test = read(self);
-            let Some(cond) = self.class_test(test, d, span) else {
-                continue;
-            };
-            let down = read(self);
-            let down = self.mk(H::Downcast(Box::new(down)), narrowed, span);
-            let Some(call) = self.method_call_hir(down, "valueOf", span) else {
-                continue;
-            };
-            let then = match call.ty == str_ {
-                true => call,
-                false => self.intrinsic(Intrinsic::ToString, vec![call], str_, span),
-            };
-            let kind = H::If {
-                cond: Box::new(cond),
-                then: Box::new(then),
-                els: Box::new(text),
-            };
-            text = self.mk(kind, str_, span);
-        }
-        Ok(self.with_temps_value(vec![stmt], text))
+        self.cx.value_of_classes.1.clone()
     }
 
     /// Does class `d` (its own methods or inherited ones) convert to a primitive by a hook:

@@ -5,6 +5,7 @@ use velt_sema::hir::{self, Intrinsic, TyId};
 use super::async_fn::BoxHold;
 use super::operand::proj;
 use super::rt::Rt;
+use super::template::Fmt;
 use super::{ice, unit, FnLower};
 use crate::vir::{Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
@@ -151,7 +152,8 @@ impl FnLower<'_, '_> {
                 }
             }
             (I::PrintErr, _) => self.print(2, args),
-            (I::ToString, [a]) => self.stringify(a, ty, false),
+            (I::ToString, [a]) => self.stringify(a, ty, Fmt::Plain),
+            (I::ConcatToString, [a]) => self.stringify(a, ty, Fmt::Concat),
             (I::ErrorText, [a]) => self.text_of(a, ty, Self::push_error_text),
             (I::Inspect, [a]) => self.text_of(a, ty, Self::format_top_inspect),
             (I::InspectNested, [buf, v, depth]) => {
@@ -169,7 +171,7 @@ impl FnLower<'_, '_> {
                 self.push_throw_loc(&buf);
                 self.finish_text(buf, ty)
             }
-            (I::TemplateToString, [a]) => self.stringify(a, ty, true),
+            (I::TemplateToString, [a]) => self.stringify(a, ty, Fmt::Template),
             (I::StrConcat, [a, b]) => self.str_concat(a, b, ty),
             (I::StrLen, [a]) => {
                 let v = self.projection_base(a, BoxHold::No);
