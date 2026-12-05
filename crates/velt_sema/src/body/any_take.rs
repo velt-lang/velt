@@ -190,7 +190,7 @@ impl FnCx<'_, '_> {
         let Some(d) = self.cx.hook_fn(hook, span) else {
             return false;
         };
-        let call = self.fn_call(d, hook.item, &[], &[tmp.clone()], None, span);
+        let call = self.fn_call(d, hook.item, &[], std::slice::from_ref(tmp), None, span);
         let base = self.f.locals.len();
         let mut t = Take {
             syn: Synth::new(span, base),
@@ -316,8 +316,8 @@ impl FnCx<'_, '_> {
                 t.guarded(&inner, body, out);
                 // Its bindings, declared in its `try`, again for the defaults after it.
                 if t.defaults {
-                    for (x, h) in t.bound[before..].to_vec() {
-                        out.push(t.decl(t.kind, binding(&x), None, t.syn.name(&h)));
+                    for (x, h) in &t.bound[before..] {
+                        out.push(t.decl(t.kind, binding(x), None, t.syn.name(h)));
                     }
                 }
             }
