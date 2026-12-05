@@ -16,8 +16,8 @@
 
 use velt_sema::hir::{self, DefId, FnDef, PassMode, TyId, TyKind};
 
+use super::cells::CellCheck;
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cfunc, cint, FnLower, LInfo, LState, LkMode, ThunkKind, Work};
 use crate::vir::{BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -470,7 +470,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 self.assign(Place::local(l), ptr);
                 // A call of a closure that assigns a captured cell uses it (cells.rs).
                 if cell && f.body.locals[c.inner.0 as usize].mutable {
-                    self.cell_check(Rt::CellUse, vec![Operand::Copy(Place::local(l))]);
+                    self.cell_check(CellCheck::Use, vec![Operand::Copy(Place::local(l))]);
                 }
                 l
             });

@@ -1,0 +1,60 @@
+// An object whose function field takes fewer parameters converts to an object type whose field
+// takes more, as TypeScript allows (#3038): the result is a copy whose function calls the
+// object's own with the first arguments. Fields, a callable object's call, a nested object,
+// array elements, a return value and an argument; the original function runs each time.
+type O = { f: () => number; k: string };
+type P = { f: (x: string) => number; k: string };
+
+function widen(o: O): P {
+  return o;
+}
+
+function use(p: P): number {
+  return p.f("x") + p.k.length;
+}
+
+interface A {
+  (): number;
+  k: string;
+}
+type B<TArgs extends unknown[]> = ((...args: TArgs) => number) & { k: string };
+
+function widenA(a: A): B<[string]> {
+  return a;
+}
+
+type N1 = { inner: O; n: number };
+type N2 = { inner: P; n: number };
+
+function nested(o: N1): N2 {
+  return o;
+}
+
+function main() {
+  let calls = 0;
+  const o: O = {
+    f: () => {
+      calls++;
+      return 7;
+    },
+    k: "ab",
+  };
+  const p = widen(o);
+  console.log("field " + p.f("hello") + " " + p.k + " " + calls);
+  console.log("argument " + use(o) + " " + calls);
+  const a = (() => 3) as A;
+  a.k = "a";
+  const b = widenA(a);
+  console.log("callable " + b("s") + " " + b.k);
+  const n = nested({ inner: o, n: 2 });
+  console.log("nested " + n.inner.f("y") + " " + n.n + " " + calls);
+  const ps: P[] = [o, { f: (x: string) => x.length, k: "c" }];
+  let sum = 0;
+  for (const q of ps) sum += q.f("four");
+  console.log("array " + sum + " " + calls);
+  const os: O[] = [o];
+  const qs: P[] = os.map((x) => x);
+  console.log("mapped " + qs[0].f("z") + " " + calls);
+}
+
+main();

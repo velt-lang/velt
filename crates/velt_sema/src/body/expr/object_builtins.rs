@@ -315,7 +315,7 @@ impl FnCx<'_, '_> {
         }
         let s = self.expr(arg, None, Want::Borrow);
         if self.cx.ty.is_bottom(s.ty) {
-            return self.error_expr(span);
+            return self.bottom_operand(vec![], s, span);
         }
         let b = self.cx.ty.bool_;
         if self.cx.dynamic(s.ty).is_some() {
@@ -382,8 +382,11 @@ impl FnCx<'_, '_> {
             return self.expr(&eq, None, Want::Move);
         }
         let (l, r) = self.operands(a, b, None, Want::Borrow);
-        if self.cx.ty.is_bottom(l.ty) || self.cx.ty.is_bottom(r.ty) {
-            return self.error_expr(span);
+        if self.cx.ty.is_bottom(l.ty) {
+            return self.bottom_operand(vec![], l, span);
+        }
+        if self.cx.ty.is_bottom(r.ty) {
+            return self.bottom_operand(vec![l], r, span);
         }
         crate::body::pure_init::check_identity(self.cx, [&l, &r]);
         let (l, r) = (self.unbrand(l), self.unbrand(r));
@@ -441,7 +444,7 @@ impl FnCx<'_, '_> {
             .filter(|&t| fresh && self.cx.is_object_type(t));
         let h = self.expr(arg, hint, Want::Move);
         if self.cx.ty.is_bottom(h.ty) {
-            return self.error_expr(span);
+            return self.bottom_operand(vec![], h, span);
         }
         // An array: its frozen mark (`frozen_array.rs`, #3513).
         if self.cx.ty.array_elem(h.ty).is_some() {

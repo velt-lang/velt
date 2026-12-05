@@ -1,0 +1,24 @@
+// A `toJSON(key)` whose other parameters are optional or have defaults is called by the typed
+// `JSON.stringify` as by the one through `any`, with the key alone, as JS calls it (found in
+// #4355's review: the typed writer wrote the object's fields instead). At the top (key `""`), as
+// members, in an array and in a record. The Node twin is json_tojson_defaulted_params.mjs.
+
+class C {
+  x = 1;
+  toJSON(key: string, extra?: number): string[] {
+    return [key, extra === undefined ? "x" : "extra"];
+  }
+}
+class D {
+  y = 2;
+  toJSON(key: string, n: number = 3): string {
+    return key + n;
+  }
+}
+console.log(JSON.stringify(new C()), JSON.stringify(new C() as any));
+console.log(JSON.stringify({ c: new C(), d: new D() }), JSON.stringify({ c: new C(), d: new D() } as any));
+console.log(JSON.stringify([new D(), new C()]), JSON.stringify([new D(), new C()] as any));
+const r: Record<string, D> = { k: new D() };
+console.log(JSON.stringify(r), JSON.stringify(r as any));
+// With a replacer function, which sees what the `toJSON` returned.
+console.log(JSON.stringify({ c: new C() }, (k: string, v: JsonValue): JsonValue => v));

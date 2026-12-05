@@ -100,10 +100,13 @@ pub(crate) struct FnTypeSeeds {
     /// throwing function after all: this one finds it after inference only (`Ctx::any_calls_now`).
     pub(super) no_early: bool,
     /// A value the program converts to `any` may hold a generator (`Ctx::any_generators`): an
-    /// array pattern on an `any` takes a generator's values through std's `anyTake` hook
-    /// (`body/literal_patterns.rs`). Without it, one known only after inference, the pattern
+    /// array pattern on an `any` takes a generator's values one at a time through std's
+    /// `AnyTake` (`body/any_take.rs`). Without it, one known only after inference, the pattern
     /// reads by index, as it reads an array, and a program found to hold one is checked again.
     pub(crate) any_generators: bool,
+    /// The late `const`s (by name span) whose reads before the assignment stop the program, as
+    /// an uncaught error does, instead of throwing (`throws::tdz_stops`).
+    pub(crate) tdz_stops: FxHashSet<Span>,
 }
 
 /// Where a check stands on `FnTypeSeeds::any_calls_throw` before inference ends, when its
@@ -155,6 +158,12 @@ pub(crate) struct FnSites {
     /// check, by span, that sort as before: one found to throw `any` is added to the seeds'
     /// `any_sorts` ([`Ctx::any_sort_found`]).
     pub(crate) sort_cmps: FxHashSet<Span>,
+    /// The late `const`s (by name span) a read of which throws its `ReferenceError` in this
+    /// check (`throws::tdz_stops`).
+    pub(crate) tdz_thrown: FxHashSet<Span>,
+    /// `ReferenceError`, when this check stopped reads of more late `const`s: the next check
+    /// infers its sets without what those reads threw (`throws::tdz_stops`).
+    pub(super) tdz_strip: Option<DefId>,
     /// Where this check stands on the flag before inference ends (`throws::any_calls`).
     pub(crate) any_now: AnyNow,
     /// An array pattern on an `any` read by index, this check not knowing of a generator held
@@ -358,13 +367,30 @@ impl Ctx<'_> {
         let inferred = inferred && err.is_some() && !gets_var;
         let err = err.unwrap_or(never);
         let plain_ret = ret;
-        // A function returning a promise or a generator rejects with its errors there.
+        // A function returning a promise or a generator rejects with its errors there. A call of
+        // a generator function value throws only what its defaults throw, before the generator
+        // exists, as in JavaScript (#4470): written without `throws`, a function type returning
+        // a generator has a second site for those, at `call_site`, which only the functions
+        // stored into it whose calls throw fill (`seed_fn_sites`, through `var_site`).
+        let call = match self.rejection_error(ret) {
+            Some(_)
+                if throws_clause.is_none() && !matches!(self.ty.kind(ret), TyKind::Promise(..)) =>
+            {
+                let key = call_site(span);
+                match gets_var {
+                    true => self.site_var(key, env.module),
+                    false => self.site_error(key, env.module),
+                }
+            }
+            _ => None,
+        };
         let throws = match self.rejection_error(ret) {
             Some(e) if err != never => {
                 let e = self.join_errors(Some(e), Some(err)).unwrap_or(never);
                 ret = self.with_rejection_error(ret, e);
-                never
+                call.unwrap_or(never)
             }
+            Some(_) => call.unwrap_or(never),
             _ => err,
         };
         let t = self.ty.intern(TyKind::FnPtr {
@@ -738,4 +764,20 @@ fn promise_payload_written(t: &ast::TypeExpr) -> Option<&ast::TypeExpr> {
         }
         _ => None,
     }
+}
+
+/// The key of the second site of the function type written at `span` returning a generator:
+/// what its calls throw (the defaults of a generator function stored into it). The span with its
+/// ends swapped, which no source span is (a written type is never empty).
+pub(crate) fn call_site(span: Span) -> Span {
+    Span {
+        lo: span.hi,
+        hi: span.lo,
+        ..span
+    }
+}
+
+/// Is `s` a [`call_site`] key?
+pub(crate) fn is_call_site(s: Span) -> bool {
+    s.lo > s.hi
 }

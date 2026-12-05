@@ -32,6 +32,7 @@ mod promise_vars;
 mod recheck;
 mod sets;
 mod std_values;
+mod tdz_stops;
 mod traps;
 mod union_names;
 mod var_known;

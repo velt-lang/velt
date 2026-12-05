@@ -134,6 +134,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         decorators,
         c_exports,
         key_orders,
+        literal_orders,
         fn_wrappers,
     } = p;
     let n = types.len() as u32;
@@ -183,6 +184,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("decorators", set(decorators)),
         ("c_exports", one(c_exports)),
         ("key_orders", one(key_orders)),
+        ("literal_orders", one(literal_orders)),
         ("fn_wrappers", set(fn_wrappers)),
     ]
 }
@@ -291,6 +293,12 @@ fn build(
             k.sort_unstable();
             k.dedup();
             k
+        },
+        literal_orders: {
+            let mut l = std::mem::take(&mut cx.literal_orders);
+            l.sort_unstable_by_key(|(s, _)| (s.file.0, s.lo, s.hi));
+            l.dedup();
+            l
         },
     };
     (program, diags)

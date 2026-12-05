@@ -177,6 +177,25 @@ impl PB {
             let body = vec![se(call(ext, vec![f.cp(stream), arg], self.t.unit))];
             self.add_fn(f.build(body));
         }
+        // The end of a panic (std/lang/hooks/panic.velt `panicExit`), forwarding its message to
+        // an extern the interpreter reports as a panic (`velt_test_panic`).
+        let ext = self.declare();
+        self.defs[ext.0 as usize] = Some(Def::ExternFn(ExternFnDef {
+            name: "velt_test_panic".into(),
+            symbol: "velt_test_panic".into(),
+            params: vec![self.t.str],
+            ret: self.t.never,
+            is_async: false,
+            host: None,
+            c: None,
+            is_decorator: false,
+            span: SP,
+        }));
+        let mut f = FB::new(velt_common::std_hook!(panic_exit), self.t.never);
+        let msg = f.param("msg", self.t.str, PassMode::Borrow);
+        f.param("flush", self.t.bool, PassMode::Copy);
+        let body = vec![se(call(ext, vec![f.bw(msg)], self.t.never))];
+        self.add_fn(f.build(body));
         for hook in [
             velt_common::std_hook!(flush_for_exit),
             velt_common::std_hook!(init_output),
@@ -231,6 +250,50 @@ impl PB {
             let body = vec![se(call(ext, vec![f.bm(buf), f.cp(x)], t.unit))];
             self.add_fn(f.build(body));
         }
+    }
+
+    /// Where an error was thrown and the uncaught report (velt_common `std_hooks.rs`
+    /// `set_thrown_at`, `thrown_at`, `uncaught_report`), which a hand-built program has no std
+    /// for: the slot forwards to externs the interpreter keeps it with
+    /// (`velt_test_set_thrown_at`, `velt_test_thrown_at`); the report has nothing to wait for
+    /// on one thread. Tests of the hooks themselves are goldens (lang/uncaught_*).
+    fn uncaught_hooks(&mut self) {
+        let t = self.t;
+        let u8 = self.types.intern(TyKind::Int(IntTy::U8));
+        let ptr = self.types.intern(TyKind::Ptr(u8));
+        let extern_fn = |pb: &mut Self, symbol: &str, params: Vec<TyId>, ret: TyId| {
+            let ext = pb.declare();
+            pb.defs[ext.0 as usize] = Some(Def::ExternFn(ExternFnDef {
+                name: symbol.into(),
+                symbol: symbol.into(),
+                params,
+                ret,
+                is_async: false,
+                host: None,
+                c: None,
+                is_decorator: false,
+                span: SP,
+            }));
+            ext
+        };
+        let set = extern_fn(self, "velt_test_set_thrown_at", vec![ptr], t.unit);
+        let mut f = FB::new(velt_common::std_hook!(set_thrown_at), t.unit);
+        let loc = f.param("loc", ptr, PassMode::Copy);
+        let body = vec![se(call(set, vec![f.cp(loc)], t.unit))];
+        self.add_fn(f.build(body));
+        let get = extern_fn(self, "velt_test_thrown_at", vec![], ptr);
+        let f = FB::new(velt_common::std_hook!(thrown_at), ptr);
+        let body = vec![ret(Some(call(get, vec![], ptr)))];
+        self.add_fn(f.build(body));
+        let f = FB::new(velt_common::std_hook!(uncaught_report), t.unit);
+        self.add_fn(f.build(vec![]));
+        let u32 = self.types.intern(TyKind::Int(IntTy::U32));
+        let write = extern_fn(self, "velt_test_write_str", vec![u32, t.str], t.unit);
+        let mut f = FB::new(velt_common::std_hook!(uncaught_write), t.unit);
+        let text = f.param("text", t.str, PassMode::Borrow);
+        let stream = int(2, u32);
+        let body = vec![se(call(write, vec![stream, f.bw(text)], t.unit))];
+        self.add_fn(f.build(body));
     }
 
     /// A string's `==` and key hash (velt_common `std_hooks.rs` `str_equals`, `str_hash`), which a
@@ -328,6 +391,7 @@ impl PB {
         self.float_hooks();
         self.inspect_hooks();
         self.str_key_hooks();
+        self.uncaught_hooks();
         let unchecked = self.unchecked_fallbacks();
         // Sema demands the writers of a program that prints a number; a hand-built program says
         // so here, for the hooks it defines above.
@@ -366,6 +430,7 @@ impl PB {
             changes_held: Default::default(),
             weak_crossed: Default::default(),
             key_orders: Default::default(),
+            literal_orders: Default::default(),
             glue_bodies: Default::default(),
             null_proto_records: false,
             fn_shapes: Default::default(),

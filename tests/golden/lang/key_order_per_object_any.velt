@@ -1,0 +1,40 @@
+// An `any` converted to a struct or object type whose objects carry their own key order
+// (#1593): the object keeps the order of the object the `any` holds, as in Node, also when it
+// is built from an object of another type, through an `any[]` view of an array and a write
+// through that view.
+// Node twin: key_order_per_object_any.mjs.
+interface P {
+  a: number;
+  b: string;
+  c?: boolean;
+}
+
+interface Q {
+  a: number;
+  b: string;
+}
+
+function main() {
+  const x: P = { b: "1", a: 1 };
+  const y: P = { a: 2, b: "2" };
+  const u: any = x;
+  console.log(u as P, y);
+  const p: P = u;
+  console.log(Object.keys(p).join(","), JSON.stringify(p));
+  const w: any = { c: true, b: "w", a: 5 };
+  const pw = w as P;
+  console.log(pw, Object.keys(pw).join(","), JSON.stringify(pw));
+  const qx: Q = { b: "1", a: 1 };
+  const qy: Q = { a: 2, b: "2" };
+  const qu: any = qx;
+  console.log(qu as Q, qy);
+  const qs: Q[] = [qx, qy];
+  const view: any[] = qs;
+  console.log(JSON.stringify(view));
+  view[1] = { b: "3", a: 3 };
+  view.push(qx);
+  console.log(JSON.stringify(view), qs.length);
+  for (const q of qs) {
+    console.log(Object.keys(q).join(","), q);
+  }
+}

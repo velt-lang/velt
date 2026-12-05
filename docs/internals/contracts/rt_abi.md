@@ -267,30 +267,25 @@ stores, whole stores, fills and copies, as its header lists.
 lives in a counted *cell* (`LocalDef::boxed`), which must never be used by two tasks: the
 transfer glue gives a value crossing to another task cells of its own, and sema rejects the
 shapes that would share one. Debug programs built by a debug compiler (as every debug
-golden run is; `LowerOptions::cell_checks`) also report each cell to the debug runtime, which
-records its owning **task** (its task id) in a side table keyed by the cell's address. The
+golden run is; `LowerOptions::cell_checks`) also report each cell to the executor in Velt's
+check (std/lang/hooks/sched_cells.velt), which records its owning **task** (its task id) in a side
+table keyed by the cell's address. The
 owner is a task, not an OS thread: a task (with its local promises) may resume on another worker,
 which is not a race. The first use by a task other than the owner prints ``velt debug-cells:
 captured variable `<name>` was used by two tasks: …`` (both tasks and their threads, and the fix:
-`shared(...)`) to stderr and aborts. A cell made outside any task is claimed by the first task
-that uses it; uses outside any task (runtime clean-up, an HTTP request's set-up) are not
-checked. A cell reached through module state (a closure stored in a module-level variable) is
-the exception: a use by another task while that task holds the module lock (below) makes the
-cell *guarded*, and from then on every use must hold the module lock; one that does not prints
-``velt debug-cells: captured variable `<name>` is shared through module state, and task …
-used it without the module lock`` and aborts. Release builds emit none of these calls and the
-cell layout is the same; the release runtime keeps the symbols as empty functions (and so does
-the WebAssembly runtime, which has one thread). Implemented in std/lang/hooks/sched_cells.velt
-under the executor in Velt, and in `velt_rt` `cell_owner.rs` for the runtime's own tasks, which
-have no module lock (no cell is guarded there).
-
-| Symbol | Signature | Emitted |
-|---|---|---|
-| `velt_rt_cell_new` | `(void* cell, const VeltStr* name)` | a new cell of variable `name`: owned by the current task (unowned outside a task) |
-| `velt_rt_cell_use` | `(void* cell)` | before each count change of a cell, and on entry to a closure that assigns the captured variable: claims an unowned cell, aborts if another task owns it |
-| `velt_rt_cell_give` | `(void* cell)` | the transfer glue moves the only reference to another task: unowned until the receiver uses it |
-| `velt_rt_cell_copy` | `(void* cell, void* from)` | the transfer glue's fresh copy of the shared cell `from`: unowned |
-| `velt_rt_cell_free` | `(void* cell)` | before the cell's last reference frees it |
+`shared(...)`) to stderr and aborts. A cell made outside any task is claimed by the
+first task that uses it; uses outside any task are not checked. A cell reached through module
+state (a closure stored in a module-level variable) is the exception: a use by another task while
+that task holds the module lock (below) makes the cell *guarded*, and from then on every use must
+hold the module lock; one that does not prints ``velt debug-cells: captured variable `<name>` is
+shared through module state, and task … used it without the module lock`` and aborts.
+Lowering calls the check's hooks directly (`schedCellNew`, `schedCellUse`, `schedCellGive`,
+`schedCellCopy`, `schedCellFree`; velt_vir `lower/cells.rs`): a new cell, each count change and
+each entry to a closure that assigns the captured variable, the transfer glue's hand-over of the
+only reference and its fresh copy of a shared cell, and the last reference's free. A program that
+runs nothing on the executor (it doesn't load it) has no task to tell apart and reports nothing,
+nor does a WebAssembly program (one thread); release builds report nothing either, and the cell
+layout is the same. The runtimes have no cell entries.
 
 ## Weak references
 std's weak core (`std/lang/hooks/weak*.velt`) does this work. Lowering (`velt_vir`
@@ -1161,7 +1156,7 @@ Standard output and standard error are std's (std/lang/hooks/stdout.velt, #2196)
 its hooks `writeStr(stream, s)`, `writeBool(stream, v)` and `writeByte(stream, b)` (`stream`: 1 =
 stdout, buffered; 2 = stderr, written after what stdout holds), `initOutput()` first thing in
 `velt_main`, and `flushForExit()` before every exit Velt code reaches: each return of
-`velt_main`, `velt_rt_exit` (`process.exit`, an uncaught error's exit) and `velt_rt_panic`. On a
+`velt_main`, `velt_rt_exit` (`process.exit`, an uncaught error's exit) and a panic's end. On a
 native target the writer is std's own (out_native.velt) and velt_rt has no output functions; an
 exit the runtime takes by itself (a fatal runtime error) flushes through the end of the process,
 where `registerExitFlush()` (called at `velt_main`'s start, the dev JIT's too) registered std's
@@ -1264,13 +1259,37 @@ message). Allocation sites are not recorded. The first violation prints `velt de
 ## Control
 | Symbol | Signature | Notes |
 |---|---|---|
-| `velt_rt_panic` | `(const VeltStr* msg) -> noreturn` | flush stdout, print `panic: <msg>\n` to stderr, exit 101; inside a promise that catches panics, unwind to it instead (`extern "C-unwind"`, rt_abi_async.md §1.5) |
 | `velt_rt_exit` | `(int32_t code) -> noreturn` | flush stdout, exit |
-| `velt_rt_uncaught_report` | `(void)` | called before an `Uncaught …` report is written (the report then ends the process): returns on the first thread to report (and on it again); any other thread waits until the process ends, so one report is printed |
-| `velt_rt_set_throw_loc` | `(const VeltStr* loc)` | per-thread slot: where the error being thrown comes from (static ` at <path>:<line>:<col>` string, or null) |
-| `velt_rt_throw_loc` | `(void) -> const VeltStr*` | the slot's value (null if never set); appended to `Uncaught …` reports |
 
-Division by zero: lowering emits a check that calls `velt_rt_panic` with message `division by zero`.
+Where the last error was thrown on a thread and the report of an uncaught error are std's
+(std/lang/hooks/uncaught.velt). At each `throw` compiled code calls `setThrownAt(loc)` with a
+static ` at <path>:<line>:<col>` string's address, or null; `velt dev` leaves that argument out of
+a function's fingerprint, so `loc` is the call's own operand. A report starts with
+`uncaughtReport()`, which returns on the first thread to report (and on it again) and makes any
+other thread wait until the process ends, so one report is printed; it appends the string at
+`thrownAt()` (null: none) and is written whole by `uncaughtWrite(text)`: a bounded flush of stdout,
+then stderr straight to the OS, as a panic's line. The slot is a `ThreadLocal` natively. On
+WebAssembly (`#thrown-at`) it is velt_rt_wasm's (`velt_rt_set_throw_loc(const VeltStr*)`,
+`velt_rt_throw_loc() -> const VeltStr*`), whose executor reads it.
+
+A panic (`panic(msg)`, and every check lowering emits: an index out of range, a division by zero,
+a failed cast) calls std's `panicExit(msg, flush)` (std/lang/hooks/panic.velt): it flushes stdout
+(`flush` is false only in the writer's own code; the flush waits about two seconds at most for a
+thread that holds the writer's lock), writes `panic: <msg>\n` to stderr straight to the OS, past
+the writer's lock and buffers (stream 3, `STDERR_NOW`, std/lang/hooks/stdout.velt: another thread
+blocked in a stdout write may hold the lock), and ends the process with `velt_rt_exit(101)`; a
+panic while that runs on the same thread exits with 101 at once. A member key naming a symbol
+shows as `Symbol(desc)`, as Node's messages do, without its U+FFFF: lowering leaves it out of a
+message known when compiling (`panic_lit`), std's `panicKeyText` out of a key known at run time.
+Since the end is `velt_rt_exit`'s, a panic ends as any exit does: with `VELT_RC_STATS=1` the
+debug runtime prints its `rc stats:` line, and its quarantine check runs.
+In a program that calls `catchUnwind` the panic
+calls `panicRaise` (docs/internals/design/unwinding.md) first, which calls `panicExit` where no
+catch is running; with a catch running it writes the line the same way, after a flush that waits
+for another thread's write about two seconds at most (`flushBounded`). The runtimes have no panic entry; their own failures (a Rust panic inside them,
+an allocation they cannot make) print the same way and exit 101 from Rust.
+
+Division by zero: lowering emits a check that panics with message `division by zero`.
 With source locations (`lower_with`), compiler-emitted panic messages end in
 ` at <path>:<line>:<col>` (e.g. `division by zero at examples/foo.velt:12:7`).
 

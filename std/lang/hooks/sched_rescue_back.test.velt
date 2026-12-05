@@ -1,0 +1,104 @@
+// velt/lang/hooks (tests): the tasks the monitor gives back to a worker go back to its inbox in the
+// order they came, ahead of a task woken there since the take (sched_rescue_back.velt
+// `sendBackAll`, #4454). Hand-made task and worker blocks stand in for the worker; the take and the
+// return run between `leaving` and `landed`, as a worker's own move does (sched_queue.velt
+// `gather`).
+import { describe, expect, it } from "velt/test";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as q from "velt/lang/hooks/sched_queue";
+import * as rb from "velt/lang/hooks/sched_rescue_back";
+import * as t from "velt/lang/hooks/sched_task";
+import * as ta from "velt/lang/hooks/sched_turn_ack";
+
+/** Bytes of a hand-made task block: past every field these read or write. */
+const TASK: usize = 256;
+
+/** A worker block in shared mode with nothing queued, awake. */
+function worker(): usize {
+  const e = m.zeroed(t.E_SIZE);
+  m.st32(e + t.E_MODE, t.M_SHARED);
+  return e;
+}
+
+/** `n` task blocks. */
+function tasks(n: usize): usize[] {
+  const out: usize[] = [];
+  for (let i: usize = 0; i < n; i++) {
+    out.push(m.zeroed(TASK));
+  }
+  return out;
+}
+
+/** Chain of `ks` newest first, as the inbox stack holds them (`ks` oldest first). */
+function stackOf(ks: usize[]): usize {
+  let head: usize = 0;
+  for (const k of ks) {
+    m.st(k + t.T_NEXT, head);
+    head = k;
+  }
+  return head;
+}
+
+/** The indices in `ks` of worker `e`'s inbox, in the order the worker takes it (oldest first). */
+function inboxOrder(e: usize, ks: usize[]): number[] {
+  const out: number[] = [];
+  let k = q.reverse(m.takeStack(e + t.E_INBOX));
+  while (k !== 0) {
+    out.push(ks.indexOf(k) as number);
+    k = m.ld(k + t.T_NEXT);
+  }
+  return out;
+}
+
+/** `sendBackAll` of `back` (oldest first) to worker `e`, as a move does. */
+function giveBack(e: usize, back: usize[]): void {
+  const moving = ta.leaving();
+  rb.sendBackAll(e, stackOf(back), moving);
+  ta.landed(moving);
+}
+
+describe("tasks given back to a worker's inbox (#4454)", () => {
+  it("go back in the order they came", () => {
+    const e = worker();
+    const ks = tasks(3);
+    try {
+      giveBack(e, ks);
+      expect(inboxOrder(e, ks)).toEqual([0, 1, 2]);
+    } finally {
+      for (const k of ks) {
+        m.release(k, TASK);
+      }
+      m.release(e, t.E_SIZE);
+    }
+  });
+
+  it("go ahead of the tasks woken since the take, which keep their order", () => {
+    const e = worker();
+    const ks = tasks(5);
+    try {
+      // Tasks 3 and 4 were woken after the take of 0, 1 and 2, in that order.
+      m.pushStack(e + t.E_INBOX, ks[3], t.T_NEXT);
+      m.pushStack(e + t.E_INBOX, ks[4], t.T_NEXT);
+      giveBack(e, [ks[0], ks[1], ks[2]]);
+      expect(inboxOrder(e, ks)).toEqual([0, 1, 2, 3, 4]);
+    } finally {
+      for (const k of ks) {
+        m.release(k, TASK);
+      }
+      m.release(e, t.E_SIZE);
+    }
+  });
+
+  it("give nothing back for an empty chain", () => {
+    const e = worker();
+    const ks = tasks(1);
+    try {
+      m.pushStack(e + t.E_INBOX, ks[0], t.T_NEXT);
+      giveBack(e, []);
+      expect(inboxOrder(e, ks)).toEqual([0]);
+    } finally {
+      m.release(ks[0], TASK);
+      m.release(e, t.E_SIZE);
+    }
+  });
+});

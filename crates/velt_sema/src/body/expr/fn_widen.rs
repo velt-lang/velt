@@ -17,6 +17,7 @@ use super::callback::Wrap;
 use super::callback_wrap::{Arg, Plan, Shape};
 use crate::body::recheck::Mark;
 use crate::body::{FnCx, LocalKind};
+use crate::fn_hiding::Origin;
 use crate::hir::{self, ExprKind as H, LocalId, TyId, TyKind, UseMode};
 
 impl FnCx<'_, '_> {
@@ -83,8 +84,19 @@ impl FnCx<'_, '_> {
         let frames = self.trial_frames();
         let diags = self.cx.diags.len();
         let keep = h.clone();
+        let (from, span, exact) = (h.ty, h.span, self.exact_fn(&h));
         match self.adapt_fn(h, exp) {
-            Ok(w) if self.cx.diags.len() == diags && w.ty == exp => Ok(w),
+            Ok(w) if self.cx.diags.len() == diags && w.ty == exp => {
+                // A rest parameter taking only `exp`'s arguments hides the others; a function
+                // taking fewer parameters is widened (`crate::fn_hiding`).
+                if matches!(self.cx.ty.kind(from), TyKind::FnPtr { rest: true, .. })
+                    && matches!(self.cx.ty.kind(exp), TyKind::FnPtr { rest: false, .. })
+                {
+                    self.cx.note_hide(exp, span, true);
+                }
+                self.cx.note_fn_widen(from, exp, span, exact);
+                Ok(w)
+            }
             _ => {
                 mark.rollback(self.cx);
                 self.restore_trial_frames(frames);
@@ -206,12 +218,39 @@ impl FnCx<'_, '_> {
         ok
     }
 
+    /// What `h` is known to be (`crate::fn_hiding`): an arrow or a declared function, whose
+    /// type lists all its parameters; a local of the body being checked (not a closure's),
+    /// whose writes (and a parameter's arguments) the pass reads; or, in a closure, a `const`
+    /// holding a closure (which the pass doesn't take to be that closure when it is a wrapper).
+    pub(super) fn exact_fn(&self, h: &hir::Expr) -> Origin {
+        match &h.kind {
+            H::Closure(d) | H::FnRef(d, _) => Origin::Closure(*d),
+            H::Call {
+                callee: hir::Callee::Def(g, _),
+                ..
+            } => Origin::Returned(*g),
+            H::Local(l, _) => match (self.cx.checking.last(), self.f.closure_consts.get(l)) {
+                (Some(d), _) if self.outer.is_empty() => Origin::Local(*d, *l),
+                (_, Some(c)) => Origin::Closure(*c),
+                _ => Origin::Unknown,
+            },
+            _ => Origin::Unknown,
+        }
+    }
+
     /// Does a function field of type `from` convert to `to` for an object copy
-    /// (`object_copy`): a wrapper of the shapes [`Self::fn_widens`] takes (not one with fewer
-    /// parameters) whose conversions check, tried on a hidden local?
+    /// (`object_copy`): a wrapper of the shapes [`Self::fn_widens`] takes, one taking fewer
+    /// parameters included (the copy's function passes the first ones, as a function value's
+    /// wrapper does; #3038), whose conversions check, tried on a hidden local? Also a nullable
+    /// function (`(() => T) | null` as `((x: A) => T) | null`), which converts as such a value
+    /// does: `null` as it is, a function through the wrapper.
     pub(super) fn fn_field_widens(&mut self, from: TyId, to: TyId) -> bool {
+        let (f, t) = match (self.cx.ty.opt_payload(from), self.cx.ty.opt_payload(to)) {
+            (Some(f), Some(t)) => (f, t),
+            _ => (from, to),
+        };
         !self.frameless()
-            && self.fn_widens(from, to, false)
+            && self.fn_widens(f, t, true)
             && self.passed_converts(from, to, velt_common::Span::default())
     }
 

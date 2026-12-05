@@ -349,6 +349,12 @@ pub struct Program {
     /// (`Intrinsic::KeysInOrder`, `console.log`), as JavaScript lists an object's keys in the
     /// order they were added (#1593). Additive.
     pub key_orders: Vec<(DefId, Vec<u32>)>,
+    /// The object literals of struct and object types that write their keys in an order other
+    /// than their declaration's or leave one out: `(the literal's span, field indices in written
+    /// order)`, sorted.
+    /// A literal of a type whose objects each carry their own key order (velt_sema `key_order`)
+    /// stores the order it writes (#1593). Additive.
+    pub literal_orders: Vec<(Span, Vec<u32>)>,
 }
 
 impl Program {

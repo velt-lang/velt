@@ -23,7 +23,7 @@ import {
 } from "velt/lang/intrinsics";
 import { recordEntriesOf } from "velt/lang/hooks/record";
 import { equalCollections } from "velt/lang/equal/collections";
-import { strHash } from "velt/lang/hooks/str_key";
+import { equalByName } from "velt/lang/equal/by_name";
 
 /**
  * Deep equality as `deepEqual` and `assertEq` compare (Node's `util.isDeepStrictEqual`): arrays,
@@ -114,6 +114,16 @@ function mixedMaps(ta: string, tb: string): bool {
   return tb.startsWith("map|keyed|") && ta.startsWith("map||") && tb.slice(10) == ta.slice(5);
 }
 
+/**
+ * Is a value of kind `kind` and one of runtime type `tb` a `Record` and an object (both plain
+ * objects in Node)?
+ */
+function plainPair(kind: string, tb: string): bool {
+  return (
+    (kind == "record" && tb.startsWith("object|")) || (kind == "object" && tb.startsWith("record|"))
+  );
+}
+
 /** The `kind|repr|name` of a runtime type text (`anyReflectInfo`): what tells two types apart. */
 function typeFields(info: string): string {
   const kind = info.indexOf("|");
@@ -169,7 +179,9 @@ export function equalDynamic(a: any, b: any, deep: bool): bool {
   if (stdUsed("proxy") && (ta.startsWith("proxy|") || tb.startsWith("proxy|"))) {
     return equalProxied(a, b, deep);
   }
-  if (typeFields(ta) != typeFields(tb)) {
+  const kind = ta.slice(0, ta.indexOf("|"));
+  // A `Record` and an object are both plain objects in Node: by their keys, below.
+  if (typeFields(ta) != typeFields(tb) && !plainPair(kind, tb)) {
     // A `Map<string, V>` and a `keyed` map (of other keys) of one class: by their members. Only a
     // program with a set or a keyed map compiles it (velt_sema `ANY_COLLECTIONS`), as below.
     if (stdUsed("anyCollections") && mixedMaps(ta, tb)) {
@@ -177,7 +189,6 @@ export function equalDynamic(a: any, b: any, deep: bool): bool {
     }
     return false;
   }
-  const kind = ta.slice(0, ta.indexOf("|"));
   if (kind == "number" && (ta.startsWith("number|f64|") || ta.startsWith("number|f32|"))) {
     return floatEqual(a as f64, b as f64, true);
   }
@@ -234,7 +245,7 @@ export function equalDynamic(a: any, b: any, deep: bool): bool {
   }
   let r = true;
   if (byName) {
-    r = equalByName(a, b, deep);
+    r = equalByName(a, b, kind != "object", !tb.startsWith("object|"), deep);
   } else {
     for (let i: i64 = 0; i < n; i++) {
       const same = anyReflectName(a, i) == anyReflectName(b, i);
@@ -269,119 +280,6 @@ function guardedCollections(a: any, b: any, set: bool, deep: bool): bool {
     endPair(!deep);
   }
   return r;
-}
-
-/**
- * Two object values, `Record`s or `Map`s with string keys held as `any`, by their entries' names
- * (keys) in any order, as Node compares an object's own keys and a map's entries. A deleted entry
- * of a `Map` or a `Record` lists as `""` holding `undefined`, and counts for nothing.
- */
-function equalByName(a: any, b: any, deep: bool): bool {
-  const n = anyReflectCount(a);
-  const m = anyReflectCount(b);
-  if (m < 0) {
-    return false;
-  }
-  // `b`'s entry of each name: tried at the same index first, so entries in one order cost one
-  // read each; else found by a scan of a small `b`, or in a hash index of a large one, made once
-  // (`namesOf`: an array of slots, not a `Map<string, i64>`, whose code costs every program that
-  // compares an `any` to build).
-  let names: string[] | null = null;
-  let index: i64[] | null = null;
-  let live: i64 = 0;
-  for (let i: i64 = 0; i < n; i++) {
-    const name = anyReflectName(a, i);
-    const value = anyReflectValue(a, i);
-    if (deleted(name, value)) {
-      continue;
-    }
-    live += 1;
-    let j: i64 = -1;
-    if (i < m && hasName(b, i, name)) {
-      j = i;
-    } else if (m <= NAME_SCAN) {
-      for (let k: i64 = 0; k < m; k++) {
-        if (hasName(b, k, name)) {
-          j = k;
-          break;
-        }
-      }
-    } else {
-      if (index == null || names == null) {
-        const ns: string[] = [];
-        index = namesOf(b, m, ns);
-        names = ns;
-      }
-      j = findName(index, names, name);
-    }
-    if (j < 0 || !equalDynamic(value, anyReflectValue(b, j), deep)) {
-      return false;
-    }
-  }
-  let liveB: i64 = 0;
-  for (let j: i64 = 0; j < m; j++) {
-    if (!deleted(anyReflectName(b, j), anyReflectValue(b, j))) {
-      liveB += 1;
-    }
-  }
-  return live == liveB;
-}
-
-/** Up to how many entries `equalByName` scans for a name out of place, past which it indexes. */
-const NAME_SCAN: i64 = 32;
-
-/**
- * A hash index of the names of the live entries among `v`'s `m` (its entry count, deleted ones
- * included and left out of the index): open addressing (linear probing) in a power of two of
- * slots, at least twice `m`, each 0 or an entry's position plus 1. Each entry's name goes to
- * `names`, which `findName` compares with.
- */
-function namesOf(v: any, m: i64, names: string[]): i64[] {
-  let size: i64 = 64;
-  while (size < 2 * m) {
-    size *= 2;
-  }
-  const slots: i64[] = [];
-  for (let k: i64 = 0; k < size; k++) {
-    slots.push(0);
-  }
-  const mask = size - 1;
-  for (let j: i64 = 0; j < m; j++) {
-    const name = anyReflectName(v, j);
-    names.push(name);
-    if (!deleted(name, anyReflectValue(v, j))) {
-      let h = (strHash(name) & (mask as u64)) as i64;
-      while (slots[h] != 0) {
-        h = (h + 1) & mask;
-      }
-      slots[h] = j + 1;
-    }
-  }
-  return slots;
-}
-
-/** The position of the live entry named `name` in an index of `namesOf`, or -1. */
-function findName(slots: i64[], names: string[], name: string): i64 {
-  const mask = (slots.length as i64) - 1;
-  let h = (strHash(name) & (mask as u64)) as i64;
-  while (slots[h] != 0) {
-    const at = slots[h] - 1;
-    if (names[at] == name) {
-      return at;
-    }
-    h = (h + 1) & mask;
-  }
-  return -1;
-}
-
-/** Is entry `k` of `v` a live entry named `name` (a deleted one lists as `""` too)? */
-function hasName(v: any, k: i64, name: string): bool {
-  return anyReflectName(v, k) == name && (name != "" || !deleted(name, anyReflectValue(v, k)));
-}
-
-/** Is an entry listed as `name` holding `value` a deleted entry of a `Map` or a `Record`? */
-function deleted(name: string, value: any): bool {
-  return name == "" && typeof value === "undefined";
 }
 
 /**

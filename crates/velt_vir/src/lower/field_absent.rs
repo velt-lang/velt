@@ -5,7 +5,7 @@
 use velt_sema::hir::{self, TyId};
 
 use super::FnLower;
-use crate::vir::{Const, Operand, Place, Rvalue, Ty};
+use crate::vir::{Const, Operand, Place, Proj, Rvalue, Ty};
 
 /// Is `value` `Intrinsic::FieldAbsent`?
 fn is_field_absent(value: &hir::Expr) -> bool {
@@ -43,5 +43,20 @@ impl FnLower<'_, '_> {
                 Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool)),
             );
         }
+    }
+
+    /// The presence flag of the `presence` field the HIR `place` (at VIR place `p`) names.
+    pub(super) fn presence_place(&mut self, place: &hir::Expr, p: &Place) -> Option<Place> {
+        let hir::ExprKind::Field { base, index, .. } = &place.kind else {
+            return None;
+        };
+        let bt = self.sub(base.ty);
+        let slot = self.cx.presence_slot(bt, *index)?;
+        let mut fp = p.clone();
+        match fp.proj.last_mut() {
+            Some(Proj::Field(f)) => *f = slot,
+            _ => super::ice("presence of a field place without a field projection"),
+        }
+        Some(fp)
     }
 }

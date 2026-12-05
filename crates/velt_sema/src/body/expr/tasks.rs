@@ -18,6 +18,10 @@ use crate::throws::ThrowCheck;
 impl FnCx<'_, '_> {
     /// `await h`, `h` the checked operand (`async_defaults.rs` `await_expr`).
     pub(super) fn await_checked(&mut self, h: hir::Expr, span: Span) -> hir::Expr {
+        // `await boom()`: the operand never gives a value to await (never_operand.rs).
+        if h.ty == self.cx.ty.never {
+            return h;
+        }
         self.awaited_using_shares(&h);
         let awaited = self.await_union_with(h, span, &mut |s, read, p| s.awaiting(read, p, span));
         let h = match awaited {
@@ -79,9 +83,6 @@ impl FnCx<'_, '_> {
     /// returned at once, as `return 5` adds no steps in JS.
     pub(crate) fn async_returned(&mut self, e: &ast::Expr, ret: TyId) -> hir::Expr {
         let h = self.expr(e, Some(ret), Want::Move);
-        if self.in_place_misuse(e, &h, ret) {
-            return self.error_expr(e.span);
-        }
         let span = h.span;
         // The promise is awaited after the enclosing `try` statements are left: what it
         // rejects with is thrown from the function, not into their `catch` blocks.

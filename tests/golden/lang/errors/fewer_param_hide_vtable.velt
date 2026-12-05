@@ -1,0 +1,17 @@
+// An overriding method reached only through the vtable (#3038): a call naming the base's
+// method doesn't say what the override is passed, so its parameter is not followed.
+function tick(label?: unknown): void {
+  console.log("tick", label ?? "-");
+}
+class Quiet {
+  fire(cb: () => void): void {
+    cb();
+  }
+}
+class Loud extends Quiet {
+  override fire(cb: () => void): void {
+    [8].forEach(cb);
+  }
+}
+const q: Quiet = new Loud();
+q.fire(tick);
