@@ -1,7 +1,8 @@
-// velt/lang/hooks (internal): `#out-libc` where the target has neither macOS's nor Linux's C
-// library (WebAssembly). No build there runs std's writer of stdout and stderr (`#stdout-sys`' default
-// is the runtime's, out_rt.velt), so nothing calls these; they give `velt check --std` a variant to
-// check out_posix.velt with: no thread key, no clock, no sleep at the writer's lock.
+// velt/lang/hooks (internal): `#out-libc` on WebAssembly, which has neither macOS's nor Linux's C
+// library. No build there runs std's writer of stdout and stderr (`#stdout-sys`' default is the
+// runtime's, out_rt.velt), so nothing calls these; they give `velt check --std` a variant to check
+// out_posix.velt with: no thread key, no clock, no sleep at the writer's lock. A native target
+// with another C library has no variant (an error), not these.
 
 /** A thread's sleep at the writer's lock, and its wake: one thread, nothing sleeps. */
 export { wordWait, wordWake } from "./word_wait_none";

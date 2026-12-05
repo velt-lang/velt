@@ -83,7 +83,7 @@ export const imports: Imports = {
   "#out-libc": {
     darwin: "./lang/hooks/out_darwin.velt",
     linux: "./lang/hooks/out_linux.velt",
-    default: "./lang/hooks/out_none.velt",
+    wasm: "./lang/hooks/out_none.velt",
   },
   /**
    * The memory of the symbol records made at run time: `Symbol.for`'s one at a time
