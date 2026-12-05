@@ -266,30 +266,25 @@ stores, whole stores, fills and copies, as its header lists.
 lives in a counted *cell* (`LocalDef::boxed`), which must never be used by two tasks: the
 transfer glue gives a value crossing to another task cells of its own, and sema rejects the
 shapes that would share one. Debug programs built by a debug compiler (as every debug
-golden run is; `LowerOptions::cell_checks`) also report each cell to the debug runtime, which
-records its owning **task** (its task id) in a side table keyed by the cell's address. The
+golden run is; `LowerOptions::cell_checks`) also report each cell to the executor in Velt's
+check (std/lang/hooks/sched_cells.velt), which records its owning **task** (its task id) in a side
+table keyed by the cell's address. The
 owner is a task, not an OS thread: a task (with its local promises) may resume on another worker,
 which is not a race. The first use by a task other than the owner prints ``velt debug-cells:
 captured variable `<name>` was used by two tasks: …`` (both tasks and their threads, and the fix:
-`shared(...)`) to stderr and aborts. A cell made outside any task is claimed by the first task
-that uses it; uses outside any task (runtime clean-up, an HTTP request's set-up) are not
-checked. A cell reached through module state (a closure stored in a module-level variable) is
-the exception: a use by another task while that task holds the module lock (below) makes the
-cell *guarded*, and from then on every use must hold the module lock; one that does not prints
-``velt debug-cells: captured variable `<name>` is shared through module state, and task …
-used it without the module lock`` and aborts. Release builds emit none of these calls and the
-cell layout is the same; the release runtime keeps the symbols as empty functions (and so does
-the WebAssembly runtime, which has one thread). Implemented in std/lang/hooks/sched_cells.velt
-under the executor in Velt, and in `velt_rt` `cell_owner.rs` for the runtime's own tasks, which
-have no module lock (no cell is guarded there).
-
-| Symbol | Signature | Emitted |
-|---|---|---|
-| `velt_rt_cell_new` | `(void* cell, const VeltStr* name)` | a new cell of variable `name`: owned by the current task (unowned outside a task) |
-| `velt_rt_cell_use` | `(void* cell)` | before each count change of a cell, and on entry to a closure that assigns the captured variable: claims an unowned cell, aborts if another task owns it |
-| `velt_rt_cell_give` | `(void* cell)` | the transfer glue moves the only reference to another task: unowned until the receiver uses it |
-| `velt_rt_cell_copy` | `(void* cell, void* from)` | the transfer glue's fresh copy of the shared cell `from`: unowned |
-| `velt_rt_cell_free` | `(void* cell)` | before the cell's last reference frees it |
+`shared(...)`) to stderr and aborts. A cell made outside any task is claimed by the
+first task that uses it; uses outside any task are not checked. A cell reached through module
+state (a closure stored in a module-level variable) is the exception: a use by another task while
+that task holds the module lock (below) makes the cell *guarded*, and from then on every use must
+hold the module lock; one that does not prints ``velt debug-cells: captured variable `<name>` is
+shared through module state, and task … used it without the module lock`` and aborts.
+Lowering calls the check's hooks directly (`schedCellNew`, `schedCellUse`, `schedCellGive`,
+`schedCellCopy`, `schedCellFree`; velt_vir `lower/cells.rs`): a new cell, each count change and
+each entry to a closure that assigns the captured variable, the transfer glue's hand-over of the
+only reference and its fresh copy of a shared cell, and the last reference's free. A program that
+runs nothing on the executor (it doesn't load it) has no task to tell apart and reports nothing,
+nor does a WebAssembly program (one thread); release builds report nothing either, and the cell
+layout is the same. The runtimes have no cell entries.
 
 ## Weak references
 std's weak core (`std/lang/hooks/weak*.velt`) does this work. Lowering (`velt_vir`

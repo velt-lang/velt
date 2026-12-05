@@ -57,7 +57,7 @@ pub(crate) struct Frame {
     /// Body of an `async` function / arrow: `await` is allowed.
     pub is_async: bool,
     /// The program's top-level statements (the root file's generated `async main`): its
-    /// `await`s tell the runtime where they wait (`expr/top_level_await.rs`); the top-level
+    /// `await`s tell the executor where they wait (`expr/top_level_await.rs`); the top-level
     /// `await`s whose operand is being checked (innermost last).
     pub top_level: bool,
     pub top_level_outer: Vec<Span>,

@@ -451,7 +451,7 @@ impl Builder {
                 }
                 if kind == AdtKind::Class {
                     for name in [hooks::TO_JSON, hooks::TO_STRING, hooks::INSPECT] {
-                        let Some((def, _)) = hooks::hook(cx, d, args, name) else {
+                        let Some((def, _)) = hooks::model_hook(cx, d, args, name) else {
                             continue;
                         };
                         // A result the body gives is known once the body is checked: checked now
@@ -459,7 +459,7 @@ impl Builder {
                         // fingerprints it gives, are the same whenever they are taken.
                         let at = cx.fn_info(def).name_span;
                         crate::body::returns::ret_of(cx, def, at);
-                        let Some((def, ret)) = hooks::hook(cx, d, args, name) else {
+                        let Some((def, ret)) = hooks::model_hook(cx, d, args, name) else {
                             continue;
                         };
                         let params = cx.fn_info(def).params.len() as u32;
