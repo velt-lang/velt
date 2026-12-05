@@ -182,8 +182,8 @@ impl Interp<'_> {
                 }
                 self.write_bytes(a[0], &[0; 24]);
             }
-            "velt_rt_str_cmp" => {
-                // Code-unit order, as the runtime's (#377 phase 2b).
+            "velt_test_str_cmp" => {
+                // Code-unit order, as std's `strCompare` (#377 phase 2b).
                 let (x, y) = (self.str_text(a[0]), self.str_text(a[1]));
                 return Ok(x.encode_utf16().cmp(y.encode_utf16()) as i32 as u32 as u64);
             }
