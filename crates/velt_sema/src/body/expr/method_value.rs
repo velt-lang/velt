@@ -345,6 +345,10 @@ impl FnCx<'_, '_> {
         let (params, n, defaults, ret) = match expected {
             Some((ps, r)) if !ps.iter().any(|p| self.cx.ty.has_error(*p)) => {
                 let n = ps.len().min(sig.params.len());
+                // The method's parameters past the expected type's (`crate::fn_hiding`).
+                if let Some(e) = exp.filter(|_| sig.params.len() > ps.len()) {
+                    self.cx.note_hide(e, span, true);
+                }
                 let ret = if r == unit { unit } else { sig.ret };
                 (ps, n, vec![], ret)
             }

@@ -277,7 +277,7 @@ function popSlow(e: usize, mode: u32): usize {
   const next = m.ld(e + t.E_NEXT);
   if (next !== 0) {
     m.st(e + t.E_NEXT, 0);
-    const runs = m.ld(e + t.E_NEXT_RUNS);
+    const runs = to.slotRuns(m.ld(e + t.E_NEXT_RUNS), NEXT_RUNS);
     if (runs < NEXT_RUNS) {
       m.st(e + t.E_NEXT_RUNS, runs + 1);
       return next;

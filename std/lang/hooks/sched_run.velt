@@ -30,6 +30,7 @@ import * as yl from "./sched_yield";
 import * as ls from "./sched_yield_list";
 import * as tn from "./sched_yield_turn";
 import * as tf from "./sched_turn_fresh";
+import * as to from "./sched_turn_order";
 import * as tw from "./sched_turn_work";
 import * as hr from "./sched_node_handed";
 
@@ -57,8 +58,10 @@ export function run(e: usize, k: usize, mode: u32): void {
     tf.pollStarts(k);
     // The state it was queued in, taken with the change (a yield's), and its turn
     // (sched_turn_work.velt): a decision may come before this run.
-    if (tw.running(e, k, m.swap32(k + t.T_STATE, t.RUNNING), mode)) {
-      hr.beforeRun();
+    const before = tw.running(e, k, m.swap32(k + t.T_STATE, t.RUNNING), mode);
+    if (before !== tw.RUN && (before === tw.DEFER || hr.beforeRun())) {
+      deferred(e, k, mode);
+      return;
     }
   } else {
     m.store32(k + t.T_STATE, t.RUNNING);
@@ -381,6 +384,23 @@ function timersAfter(e: usize, k: usize): void {
   if ((m.or32(k + t.T_SKIPPED, t.SK_ENDING) & t.SK_SKIPPED) !== 0 && !t.has(k, t.HOLDS)) {
     order.busyEnded(e, k);
   }
+}
+
+/**
+ * Task `k`, a later turn's, was taken before old work worker `e` holds, which its pops now take
+ * first (sched_turn_work.velt `DEFER`, sched_node_handed.velt `afterMoves`): it goes back
+ * unpolled, behind that work but at the front of the input queue (`to.sentBack`), ahead of the
+ * later turns' tasks queued after it, which run after it as in Node (#4429); queued by no turn
+ * (`S_FRESH`), or by one if a turn's wake came since the pop (sched_turn_fresh.velt
+ * `queuedAfter`). Its reference a wake handed went back already (`wa.polled`), so `CARRY` stays
+ * off.
+ */
+@noInline
+function deferred(e: usize, k: usize, mode: u32): void {
+  tf.queuedAfter(k, t.RUNNING);
+  q.lock(e, mode);
+  to.sentBack(e, k);
+  q.unlock(e, mode);
 }
 
 /** Queues task `k` again after its poll (`mode` as `run`'s), or leaves it in `E_AGAIN`. */

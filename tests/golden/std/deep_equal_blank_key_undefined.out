@@ -1,0 +1,23 @@
+map blank vs empty false
+empty vs map blank false
+map blank vs blank true
+map blank vs one false
+map one vs one true
+deleted vs empty true
+deleted and blank vs blank true
+deleted and blank vs deleted false
+deleted vs deleted and blank false
+blank out of place true
+big blank vs big false
+big vs big blank false
+big blank vs big blank true
+record blank vs {} false
+record deleted vs {} true
+record blank vs deleted false
+record blank, deleted vs blank true
+object blank vs {} false
+object blank vs blank true
+record vs object true
+object vs record true
+record vs other object false
+empty record vs {} true

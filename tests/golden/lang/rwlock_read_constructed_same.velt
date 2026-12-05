@@ -1,0 +1,37 @@
+// A `new` in a `read` callback whose constructor keeps a container of the caller's is given the
+// lock's value, or a part of it, twice: both arguments are the same object, as in JavaScript.
+// The new object is not one of the caller's, so its arguments are not copied for it (#4363).
+class It {
+  id: number = 1;
+}
+class Box {
+  items: It[] = [new It()];
+}
+class KeepPart {
+  a: number[];
+  same: boolean;
+  constructor(a: number[], it: It, x: Box) {
+    this.a = a;
+    this.same = it === x.items[0];
+  }
+}
+class KeepBoth {
+  a: number[];
+  same: boolean;
+  constructor(a: number[], x: Box, y: Box) {
+    this.a = a;
+    this.same = x === y;
+  }
+}
+function main() {
+  const rw = new RwLock(new Box());
+  const outs: number[] = [];
+  rw.read((x) => {
+    const k = new KeepPart(outs, x.items[0], x);
+    console.log("same", k.same);
+  });
+  rw.read((x) => {
+    const k = new KeepBoth(outs, x, x);
+    console.log("same", k.same);
+  });
+}

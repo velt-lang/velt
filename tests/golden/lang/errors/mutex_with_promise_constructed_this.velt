@@ -1,0 +1,160 @@
+// `with` callbacks whose `new` makes an object holding the locked value (its constructor stores it
+// into `this`) that then starts a promise with it: through a method the constructor calls, an
+// async method, a parameter property, a method a subclass overrides, and through the object
+// stored into a box (directly, through `super`, and inside a function the callback calls) or
+// pushed into an array the callback reads, and through another argument stored into `this`
+// (#4363). The allowed shapes are in `lang/mutex_with_constructed_this.velt`.
+class Item {
+  n: i64 = 0;
+}
+
+async function bump(o: Item): Promise<i64> {
+  await yieldNow();
+  o.n += 1;
+  return o.n;
+}
+
+function asyncCaller(o: Item) {
+  const p = bump(o);
+}
+
+class Going {
+  o: Item;
+  constructor(o: Item) {
+    this.o = o;
+    this.go();
+  }
+  go() {
+    const p = bump(this.o);
+  }
+}
+
+class Later {
+  o: Item;
+  constructor(o: Item) {
+    this.o = o;
+    const p = this.later();
+  }
+  async later(): Promise<i64> {
+    await yieldNow();
+    this.o.n += 1;
+    return this.o.n;
+  }
+}
+
+class Prop {
+  constructor(public o: Item) {
+    asyncCaller(this.o);
+  }
+}
+
+class Base {
+  o: Item;
+  constructor(o: Item) {
+    this.o = o;
+    this.start();
+  }
+  start() {}
+}
+
+class Started extends Base {
+  constructor(o: Item) {
+    super(o);
+  }
+  override start() {
+    asyncCaller(this.o);
+  }
+}
+
+class Holder {
+  o: Item;
+  constructor(o: Item, b: HBox) {
+    this.o = o;
+    b.s = this;
+  }
+}
+
+class HBox {
+  s: Holder | null = null;
+}
+
+class SubHolder extends Holder {
+  constructor(o: Item, b: HBox) {
+    super(o, b);
+  }
+}
+
+class Pushed {
+  o: Item;
+  constructor(o: Item, a: Pushed[]) {
+    this.o = o;
+    a.push(this);
+  }
+}
+
+// Holds the value through another argument it stores into `this`.
+class Wrapping {
+  b: HBox2;
+  constructor(o: Item, b: HBox2) {
+    b.item = o;
+    this.b = b;
+    this.go();
+  }
+  go() {
+    const i = this.b.item;
+    if (i != null) {
+      asyncCaller(i);
+    }
+  }
+}
+
+class HBox2 {
+  item: Item | null = null;
+}
+
+function viaBox(o: Item) {
+  const b = new HBox();
+  const h = new Holder(o, b);
+  if (b.s != null) {
+    asyncCaller(b.s.o);
+  }
+}
+
+function main() {
+  const m = shared(new Mutex<Item>(new Item()));
+  m.with((v) => {
+    const s = new Going(v);
+  });
+  m.with((v) => {
+    const s = new Later(v);
+  });
+  m.with((v) => {
+    const s = new Prop(v);
+  });
+  m.with((v) => {
+    const s = new Started(v);
+  });
+  m.with((v) => {
+    const b = new HBox();
+    const h = new Holder(v, b);
+    if (b.s != null) {
+      asyncCaller(b.s.o);
+    }
+  });
+  m.with((v) => {
+    const b = new HBox();
+    const h = new SubHolder(v, b);
+    if (b.s != null) {
+      asyncCaller(b.s.o);
+    }
+  });
+  m.with((v) => viaBox(v));
+  m.with((v) => {
+    const a: Pushed[] = [];
+    const x = new Pushed(v, a);
+    asyncCaller(a[0].o);
+  });
+  m.with((v) => {
+    const w = new Wrapping(v, new HBox2());
+  });
+}
