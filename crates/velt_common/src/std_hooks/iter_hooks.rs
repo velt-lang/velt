@@ -78,6 +78,9 @@ macro_rules! with_iter_hooks {
             any_walk => lang_hooks_any_walk, "anyWalk", sig((move any, bool) -> AnyWalk);
             /// `[...v]` of an `any` `v`: an iterator's values left, as an array, or `v` itself.
             any_walk_values => lang_hooks_any_values, "anyValues", sig((move any, bool) -> any);
+            /// `const [a, b] = v` of an `any` `v`: the reads of the pattern's elements, one at a
+            /// time from a generator (closed after the last), by index from anything else.
+            any_take => lang_hooks_any_values, "anyTake", sig((move any) -> AnyTake);
         }
     };
 }
