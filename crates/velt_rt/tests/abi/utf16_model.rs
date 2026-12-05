@@ -78,11 +78,6 @@ pub fn ends_with(s: &[u16], suffix: &[u16]) -> bool {
     s.ends_with(suffix)
 }
 
-/// `a < b` and friends: code-unit order, as -1 / 0 / 1.
-pub fn cmp(a: &[u16], b: &[u16]) -> i32 {
-    a.cmp(b) as i32
-}
-
 /// `s.split(sep)` (no limit).
 pub fn split(s: &[u16], sep: &[u16]) -> Vec<Vec<u16>> {
     if sep.is_empty() {
@@ -354,11 +349,6 @@ mod tests {
             assert_eq!(includes(s, n), inc, "includes {m}");
             assert_eq!(starts_with(s, n), starts, "startsWith {m}");
             assert_eq!(ends_with(s, n), ends, "endsWith {m}");
-        }
-        for &(a, want) in js::CMP {
-            for (b, &want) in want.iter().enumerate() {
-                assert_eq!(cmp(t(a), t(b)), want, "{} vs {}", show(t(a)), show(t(b)));
-            }
         }
         for &(s, sep, want) in js::SPLIT {
             let got = split(t(s), t(sep));

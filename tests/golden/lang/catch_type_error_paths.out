@@ -1,0 +1,27 @@
+assign true Cannot convert object to primitive value
+[]
+counter 1 true Cannot convert object to primitive value
+closure true Cannot convert object to primitive value
+W 0 true Cannot convert object to primitive value
+R 0 true Cannot convert object to primitive value
+L 0 true Cannot convert object to primitive value
+L 1 true Cannot convert object to primitive value
+X 0 true Cannot convert a Symbol value to a string
+N 1 true Cannot convert a Symbol value to a number
+Z 0 true Cannot convert object to primitive value
+not fn true o.foo is not a function
+[]
+const field 5 true o.foo is not a function
+late try true o.foo is not a function
+narrow true o.foo is not a function
+3
+before true o.foo is not a function
+2
+ret true o.foo is not a function
+2
+loop return Cannot convert object to primitive value
+break true Cannot convert object to primitive value
+continue true Cannot convert object to primitive value
+early true Cannot convert object to primitive value
+0 0 0 5 0
+done
