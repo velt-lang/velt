@@ -437,6 +437,8 @@ impl FnCx<'_, '_> {
                     .find(|t| *t != never)
             })
             .flatten();
+        // `return log.push(s)` gives nothing here.
+        self.inferred_result(e);
         let outer = std::mem::replace(&mut self.cx.rec.in_return, true);
         let h = self.expr(e, hint, Want::Move);
         self.cx.rec.in_return = outer;
@@ -539,14 +541,18 @@ impl FnCx<'_, '_> {
             return error;
         }
         if tys.is_empty() && r.nulls.is_empty() {
-            let diverges = crate::flow::block_diverges(block, &self.cx.ty);
+            // As TypeScript sees it: an `await` of a never-settling promise doesn't end the
+            // body (`async () => { await stop(); }` gives `Promise<void>`, #4382).
+            let diverges = crate::flow::block_ends_tsc(block, &self.cx.ty, &self.f.locals);
             // An arrow or function expression whose end is never reached and that returns
             // nothing (`(e) => { throw e; }`) gives `never`, as in TypeScript (a declared
-            // function's is `void`).
-            // An `async` one too where its context expects `Promise<never>` (`never_ctx`).
+            // function's is `void`); an `async` one `Promise<never>` (#4382), unless a `never`
+            // statement TypeScript doesn't take as an end (a call through an unannotated binding,
+            // a parenthesized call) is in its body: conservatively `Promise<void>` then, as before.
+            let loose = self.f.is_async && !self.f.never_ctx && self.f.loose_never_call;
             let closure = self.f.kind == crate::defs::FnKind::Closure
                 && self.f.never_end
-                && (!self.f.is_async || self.f.never_ctx)
+                && !loose
                 && self.f.yield_ty.is_none();
             let never_only = r.bare.is_empty() && diverges && (!r.values.is_empty() || closure);
             return if never_only { never } else { unit };
@@ -641,10 +647,11 @@ impl FnCx<'_, '_> {
         block: &hir::Block,
     ) -> bool {
         // An `async` one too (`Promise<never>`, `ret` its value type): awaited, it is taken as
-        // never settling, so code after the `await` is unreachable (#4357).
+        // never settling, so code after the `await` is unreachable (#4357). As in TypeScript, an
+        // `await` of another never-settling promise doesn't end the body (#4382).
         let reachable = ret == self.cx.ty.never
             && self.f.yield_ty.is_none()
-            && !crate::flow::block_diverges(block, &self.cx.ty);
+            && !crate::flow::block_ends_tsc(block, &self.cx.ty, &self.f.locals);
         if reachable {
             let short = name.rsplit("::").next().unwrap_or(name);
             self.cx.error(

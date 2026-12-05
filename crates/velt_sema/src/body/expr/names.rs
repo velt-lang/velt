@@ -336,7 +336,7 @@ impl FnCx<'_, '_> {
             );
             return self.error_expr(id.span);
         }
-        match id.name.as_str() {
+        match crate::global_this::global_spelling(&id.name) {
             "console" | "process" | "panic" | "Math" | "spawn" | "sleep" | "yieldNow"
             | "Promise" | "performance" | "Date" => {
                 self.cx.err(
@@ -369,6 +369,9 @@ impl FnCx<'_, '_> {
     pub(crate) fn unknown_name(&mut self, id: &ast::Ident) {
         if id.name.starts_with(crate::global_this::PREFIX) {
             return; // a property of `globalThis` no site gives a type: reported by the rewrite
+        }
+        if self.hidden_global_unsupported(id) {
+            return;
         }
         if self.unknown_namespace_member(&id.name, id.span) {
             return;
@@ -632,6 +635,13 @@ impl FnCx<'_, '_> {
         let is_async = self.cx.fn_info(d).is_async;
         let promise = match is_async {
             true => self.async_call_ret(d, ret),
+            // A generator's errors are its result's `E`, as `fn_value_type` gives them.
+            false if self.is_generator_fn(d) => {
+                let at = self.cx.fn_info(d).name_span;
+                let never = self.cx.ty.never;
+                let e = crate::body::returns::throws_now(self.cx, d, &[], at).unwrap_or(never);
+                self.cx.with_generator_error(ret, e)
+            }
             false => ret,
         };
         let entry = crate::any_defaults::value_entry(self.cx, d, promise);

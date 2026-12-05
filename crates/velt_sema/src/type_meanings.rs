@@ -219,7 +219,11 @@ impl Ctx<'_> {
     /// `globalThis.T` in a type: the global type `T` past the module's own declarations of that
     /// name, as `tsc` reads it (a module that declares a value `Comment` still names lib.dom's
     /// interface as `globalThis.Comment`). A module's own namespace `globalThis` wins.
-    fn global_this_type(&self, module: usize, path: &[velt_syntax::ast::Ident]) -> Option<Item> {
+    pub(crate) fn global_this_type(
+        &self,
+        module: usize,
+        path: &[velt_syntax::ast::Ident],
+    ) -> Option<Item> {
         let [ns, name] = path else { return None };
         let scope = &self.scopes[module];
         if ns.name != "globalThis" || scope.namespaces.contains_key("globalThis") {

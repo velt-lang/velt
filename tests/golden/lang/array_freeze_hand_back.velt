@@ -1,0 +1,97 @@
+// check: no leaks
+// `sort`, `reverse`, `fill` and `copyWithin` of a frozen array return the array, as in Node:
+// chained (`xs.sort().join()`), kept (`const t = xs.fill(0)`) or returned, the frozen array's
+// test runs first and fails where Node's algorithm writes; where it writes nothing, the call
+// gives the array back. The arguments are evaluated once, and a comparator runs before the
+// error, as in Node.
+function note(what: string, v: number): number {
+  console.log("evaluated", what);
+  return v;
+}
+
+const xs: number[] = [3, 1, 2];
+Object.freeze(xs);
+try {
+  console.log(xs.sort().join(","));
+} catch (e) {
+  console.log("sort chained", e instanceof TypeError, (e as Error).message);
+}
+try {
+  console.log(xs.fill(note("fill value", 0)).length);
+} catch (e) {
+  console.log("fill chained", (e as Error).message);
+}
+// (A closure written in a `try` makes its `catch` take no `TypeError`: catch_any.rs.)
+const calls = { n: 0 };
+const byValue = (a: number, b: number): number => {
+  calls.n++;
+  return a - b;
+};
+try {
+  console.log(xs.sort(byValue).join(","));
+} catch (e) {
+  console.log("comparator first", calls.n > 0, (e as Error).message);
+}
+console.log(JSON.stringify(xs));
+
+// Frozen and empty: nothing is written, and the array comes back.
+const empty: number[] = [];
+Object.freeze(empty);
+console.log(empty.sort().length, empty.reverse().length);
+console.log(empty.fill(note("empty fill", 7)).length);
+console.log(empty.fill(1, note("start", 0), note("end", 0)).join("|"));
+console.log(empty.copyWithin(note("target", 0), note("from", 1)).length);
+const kept = empty.sort();
+console.log(kept.length, Object.isFrozen(kept));
+
+// One element: sort and reverse write nothing either.
+const one: number[] = [5];
+Object.freeze(one);
+console.log(one.sort().join(","), one.reverse().concat([6]).join(","));
+console.log(one.fill(9, 1).join(","), one.copyWithin(0, 1).join(","));
+
+function sorted(ys: number[]): number[] {
+  return ys.sort();
+}
+console.log(sorted(one).length);
+// (A caller's `catch` doesn't take the error yet, #3955: the `try` is the function's own.)
+function keptText(ys: number[]): string {
+  try {
+    const kept = ys.sort();
+    return kept.join(",");
+  } catch (e) {
+    return "kept " + (e as Error).message;
+  }
+}
+console.log(keptText(one), keptText(xs));
+
+// A field: the same.
+class Bag {
+  items: number[] = [2, 1];
+  joined(): string {
+    try {
+      return this.items.sort().join(",");
+    } catch (e) {
+      return "field " + (e as Error).message;
+    }
+  }
+}
+const bag = new Bag();
+console.log(bag.joined());
+Object.freeze(bag.items);
+console.log(bag.joined());
+
+// A mutator called on what another hands back: the chain's array, tested once the calls before
+// it ran.
+try {
+  console.log(xs.reverse().fill(note("chained fill", 0)).length);
+} catch (e) {
+  console.log("chained mutators", (e as Error).message);
+}
+console.log(empty.reverse().fill(1).copyWithin(0, 1).length, one.sort().fill(8, 1).join(","));
+const twice: number[] = [2, 1];
+console.log(twice.sort().reverse().fill(0, 1).join(","));
+
+// Not frozen: the same type, sorted as before.
+const open: number[] = [3, 1, 2];
+console.log(open.sort().join(","), open.reverse().fill(0, 2).join(","));

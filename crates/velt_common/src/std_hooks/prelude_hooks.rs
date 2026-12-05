@@ -1,7 +1,7 @@
 //! The rows of the hook table for the prelude's internal functions sema calls by role (#2197):
 //! `console.log`'s format specifiers of an `any` (std/prelude/console_format.velt, `%j` through
-//! std/prelude/json), `JSON.stringify` with a replacer that is a `Function` or returns `any`
-//! (std/prelude/json/this_walk.velt, layout.velt) and a comparison of a `BigInt` with a number
+//! std/prelude/json), `JSON.stringify` with a replacer or `space`, and a replacer that returns
+//! `any` (std/prelude/json/this_walk.velt, layout.velt) and a comparison of a `BigInt` with a number
 //! (std/prelude/bigint/convert.velt). They are prelude functions no program can name, not
 //! exported; sema finds each by its row (`velt_sema` `console_format.rs`, `json_layout.rs`,
 //! `bigint_call.rs`), so renaming or changing one in std fails `velt_sema`'s test of the table.
@@ -26,9 +26,18 @@ macro_rules! with_prelude_hooks {
             json_text => prelude_json, "jsonText", sig(<A>(&A) -> string);
             /// `%j` of an `any`: `undefined` where `JSON.stringify` gives it.
             json_any => prelude_json_any, "jsonAny", sig((&any) -> string);
-            /// `JSON.stringify(value, f)` with a replacer `f` of type `Function`, called with the
-            /// object holding the member as `this` (#3943).
-            json_stringify_this => prelude_json_this_walk, "jsonStringifyThis", sig((move any, &Function) -> string throws union(RangeError, TypeError));
+            /// `JSON.stringify(value, null, space)`: the value's text laid out with `space` (its
+            /// gap and whether it has one), the arguments evaluated before the value is written.
+            json_stringify_spaced => prelude_json_layout, "jsonStringifySpaced", sig(<A>(&A, &tuple(string, bool)) -> string);
+            /// `JSON.stringify(value, keys, space)` with a replacer array (its JSON text): the
+            /// value written while the list applies (#3767), laid out with it and `space`.
+            json_stringify_listed => prelude_json_layout, "jsonStringifyListed", sig(<A>(&A, move string, &tuple(string, bool)) -> string);
+            /// `JSON.stringify(value, f, space)` with a replacer function: its walk
+            /// (`jsonStringifyReplaced`, #3774), laid out with `space`.
+            json_stringify_replaced_spaced => prelude_json_layout, "jsonStringifyReplacedSpaced", sig(<A>(&mut A, &Fn((string, JsonValue) -> or_undefined(JsonValue)), &tuple(string, bool)) -> string throws union(RangeError, TypeError));
+            /// `JSON.stringify(value, f, space)` with a replacer `f` of type `Function`, called
+            /// with the object holding the member as `this` (#3943), laid out with `space`.
+            json_stringify_this_spaced => prelude_json_this_walk, "jsonStringifyThisSpaced", sig((move any, &Function, &tuple(string, bool)) -> string throws union(RangeError, TypeError));
             /// A replacer returning `any` as a `JsonReplacer` (#3871).
             json_replacer_of_any => prelude_json_layout, "jsonReplacerOfAny", sig((move Fn((string, any) -> any)) -> Fn((string, JsonValue) -> or_undefined(JsonValue)));
             /// `b < x` and the other comparisons of a `BigInt` with a number.

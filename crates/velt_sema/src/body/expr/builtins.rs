@@ -26,7 +26,8 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
-        let name = id.name.as_str();
+        // `globalThis.X(…)` where a local `X` hides the global (`global_this::GLOBAL_READ`).
+        let name = crate::global_this::global_spelling(&id.name);
         match name {
             super::overload_arg::OVERLOAD_ARG => self.overload_arg(type_args, args, span),
             "panic" => self.simple_intrinsic(Intrinsic::Panic, "`panic`", args, exp, span),
@@ -72,7 +73,8 @@ impl FnCx<'_, '_> {
                     self.check_args_loose(args);
                     return h;
                 }
-                if !self.unknown_namespace_member(name, id.span)
+                if !self.hidden_global_unsupported(id)
+                    && !self.unknown_namespace_member(name, id.span)
                     && !self.fn_expr_self_ref(name, id.span)
                 {
                     let msg = format!("cannot find `{name}` in this scope");
@@ -251,12 +253,15 @@ impl FnCx<'_, '_> {
     ) -> Option<hir::Expr> {
         // `Promise.all(ps)` and the others take any iterable, as in TypeScript: a `Map`'s or a
         // `Set`'s iterator (or a generator) is collected into the array they take.
-        if ns.name == "Promise"
+        if crate::global_this::global_spelling(&ns.name) == "Promise"
             && matches!(prop.name.as_str(), "all" | "race" | "allSettled" | "any")
         {
             self.collect_iterable_args = true;
         }
-        let simple = match (ns.name.as_str(), prop.name.as_str()) {
+        let simple = match (
+            crate::global_this::global_spelling(&ns.name),
+            prop.name.as_str(),
+        ) {
             // A program's own exit goes through the prelude, which tells the leak counters'
             // report that live frames keep what they hold (std/prelude/process.velt
             // `processExit`); std's exits, and a program without that prelude, are the intrinsic.
@@ -290,10 +295,17 @@ impl FnCx<'_, '_> {
         if let Some((i, what)) = simple {
             return Some(self.simple_intrinsic(i, what, args, exp, span));
         }
-        if (ns.name.as_str(), prop.name.as_str()) == ("Array", "from") {
+        if (
+            crate::global_this::global_spelling(&ns.name),
+            prop.name.as_str(),
+        ) == ("Array", "from")
+        {
             return Some(self.array_from(args, exp, span));
         }
-        let intr = match (ns.name.as_str(), prop.name.as_str()) {
+        let intr = match (
+            crate::global_this::global_spelling(&ns.name),
+            prop.name.as_str(),
+        ) {
             // Node writes `log`, `info` and `debug` to stdout, `error` and `warn` to stderr.
             ("console", "log" | "info" | "debug") => Intrinsic::Print,
             ("console", "error" | "warn") => Intrinsic::PrintErr,
@@ -338,7 +350,7 @@ impl FnCx<'_, '_> {
     /// the lowering's inspect calls it, as for a value inside a container: `%o`, `%O`).
     pub(super) fn print_value_with(
         &mut self,
-        a: &ast::Expr,
+        _a: &ast::Expr,
         h: hir::Expr,
         inspect_hook: bool,
     ) -> hir::Expr {
@@ -377,9 +389,6 @@ impl FnCx<'_, '_> {
         if !self.printable(h.ty) {
             let tn = self.cx.display(h.ty);
             let mut d = Diagnostic::error(format!("cannot print a value of type `{tn}`"), h.span);
-            if let Some(note) = self.in_place_note(a, &h) {
-                d = d.with_note(note);
-            }
             if matches!(self.cx.ty.kind(h.ty), TyKind::Simd(_)) {
                 d = d.with_note("print its lanes (`v.lane(0)`), or a mask's `bitmask()`");
             }
@@ -457,7 +466,7 @@ impl FnCx<'_, '_> {
                 .iter()
                 .any(|a| matches!(a.kind, ast::ExprKind::Spread(_)));
         if b == BuiltinMethod::Push && many && self.cx.ty.array_elem(recv.ty).is_some() {
-            return self.push_items(recv, args, span);
+            return self.push_items(recv, args, exp, span);
         }
         if b == BuiltinMethod::ToString && !args.is_empty() && self.cx.ty.is_numeric(recv.ty) {
             return self.number_to_string_radix(recv, args, exp, span);
@@ -513,7 +522,12 @@ impl FnCx<'_, '_> {
         }
         let mut all = vec![recv];
         all.extend(ck.args);
-        self.intrinsic(i, all, ck.ret, span)
+        // The new length, where it is used: a dropped one is no code at all.
+        let ret = match i == Intrinsic::ArrayPush && !self.push_dropped(exp, span) {
+            true => self.cx.ty.usize,
+            false => ck.ret,
+        };
+        self.intrinsic(i, all, ret, span)
     }
     /// `n.toString(radix)` on a number: a call of std's hook `f64ToString`, `i64ToString`
     /// or `u64ToString` (by the receiver's type), with the receiver converted to its parameter.

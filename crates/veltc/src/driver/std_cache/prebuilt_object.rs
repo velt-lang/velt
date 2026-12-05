@@ -273,7 +273,8 @@ pub(super) fn declare_calls_out(program: &mut vir::Program) -> Result<Vec<String
             symbol: symbol.clone(),
             params: f.params.clone(),
             ret: f.ret,
-            noreturn: false,
+            // The end of a panic (`panic_exit`): its callers' blocks end where it is called.
+            noreturn: sig.ret == T::Never,
             host: None,
             c_decl: None,
             variadic: false,
@@ -355,7 +356,7 @@ fn crosses(sig: &velt_common::hook_sig::FnSig, params: &[Ty], ret: Ty) -> bool {
     });
     let result = match sig.ret {
         T::Str => params.last() == Some(&Ty::Ptr) && ret == Ty::Unit,
-        T::Void => ret == Ty::Unit,
+        T::Void | T::Never => ret == Ty::Unit,
         _ => scalar(&sig.ret, ret),
     };
     each && result

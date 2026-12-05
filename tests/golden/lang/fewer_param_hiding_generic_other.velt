@@ -1,0 +1,27 @@
+// Generic bodies hiding a function into `() => T`, instantiated only at types other than the
+// `() => number` widened elsewhere (#3038): an arrow with a defaulted parameter, and a function
+// taking a rest parameter widened by a `void` one.
+function mk<T>(d: T): () => T {
+  return (x: T = d) => x;
+}
+
+function fix<T>(f: (...xs: unknown[]) => T): () => T {
+  return f;
+}
+
+function pick(k: () => number): number {
+  const w: (x: number) => number = k;
+  return w(5);
+}
+
+function pickVoid(k: () => number): number {
+  const w: (x: void) => number = k;
+  return w(console.log("call"));
+}
+
+const h = mk<string>("a");
+console.log(h());
+console.log(pick(() => 3));
+const r = fix<string>((...xs: unknown[]) => "n" + xs.length);
+console.log(r());
+console.log(pickVoid(() => 4));

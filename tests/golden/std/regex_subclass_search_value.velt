@@ -1,0 +1,17 @@
+// `s.search(re)` returns what the regex's `[Symbol.search]` returns, a class's own as it is
+// (#3823): a fraction or a negative number is not truncated. A regex no class's own
+// `[Symbol.search]` may answer for still gives an `i64` position.
+// Expected output: node of regex_subclass_search_value.mjs.
+class Half extends RegExp {
+  [Symbol.search](s: string): number {
+    return s.length / 2;
+  }
+}
+
+class Below extends Half {}
+
+const held: RegExp = new Below("x");
+console.log("abc".search(new Half("x")), "abcd".search(held), "a".search(held) + 1);
+console.log("xabc".search(/b/), "xabc".search(/z/), "xabc".search(new Half("b")) * 2);
+const at: i64 = "hello".search(/l/);
+console.log(at, "hello".slice(at));

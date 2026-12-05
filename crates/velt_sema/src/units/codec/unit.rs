@@ -98,7 +98,7 @@ unit_fields! {
         frozen_reads,
         cpu_targets, provisional_slots, literal_ifaces, literal_structs, iface_adapters,
         dyn_iface_targets, fn_views, fn_sites, promise_forwarders, nested, nested_locals,
-        decorator_uses, c_exports, key_orders, enclosing_class, static_this, static_copies,
+        decorator_uses, c_exports, key_orders, literal_orders, enclosing_class, static_this, static_copies,
         static_copy_of,
         generator_values, overload_sets, callback_wrappers, kept_fns, kept_consts, symbol_keys,
         held_borrows_used, object_copies, method_facts, super_calls, type_defaults, diags,
@@ -139,7 +139,7 @@ unit_fields! {
         literal_hosts, literal_display,
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
         in_shared, crossing_callbacks, matching_context, checking, ret_checks, overridden,
-        moved_consts, borrow_pass_errors, fresh_checks, param_field_writes,
+        moved_consts, borrow_pass_errors, fresh_checks, fn_hiding, param_field_writes,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
         literal_found, late_consts, group_defs, readonly_widening,
         // The app's alone: empty in std's unit.

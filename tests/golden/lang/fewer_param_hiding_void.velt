@@ -1,0 +1,9 @@
+// A function widened to one more parameter of type `void` (#3038): the argument holds nothing,
+// so a function hiding a parameter elsewhere in the program doesn't matter. Runs as in Node.
+const opt: () => number = (x?: number) => x ?? -1;
+console.log(opt());
+function pickVoid(k: () => number): number {
+  const w: (x: void) => number = k;
+  return w(console.log("call"));
+}
+console.log(pickVoid(opt));
