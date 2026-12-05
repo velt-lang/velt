@@ -1950,6 +1950,26 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   or a view sent to another task is a plain record (field 4 zero).
   Identity: the runtime's object view table (rt_abi.md "Views"), keyed by the source object's
   address with bit 0 set; the view's drop removes its entry and releases the source.
+- Tuple views (#3055, velt_vir `lower/tuple_view.rs`, std/lang/hooks/tuple_view.velt;
+  additive): the tuple types that `AnyTo` targets in the program's own code, and the tuple types
+  among their elements, are boxed *tuple view types*. Sema writes an existing tuple used where a
+  tuple of other element types is expected (`body/expr/tuple_view_cast.rs`
+  `dynamic_tuple_view`: a place, or a call whose callee returns a type parameter, each element
+  type converting to the target's; a union with one tuple member takes it as that member) as
+  `AnyTo(U, t as any)`, so a write through either name is seen through the other, as in Node. A
+  call's fresh result is rebuilt as before (a new tuple). The tuple types such an `AnyTo` reads
+  from are boxed too (VIR fact `tuple_view_sources`), so a write through the view reaches a tuple
+  original. A view type's box has one word before the elements: 0 for a plain tuple, else the
+  hook object `TupleView` (`target`: the original as an `any`) tagged with bit 0. The elements
+  are the view's mirror. A read of element `i` of a view first brings it up to date
+  (`tupleViewAt`, converted unless `tupleViewKeeps` finds the same value). A write writes the
+  element, then the original (`tupleViewSet`, a `TypeError` when the original cannot hold the
+  value, as for array views). Any other access to the contents brings every element up to date.
+  The runtime's table of array views (rt_abi.md "Views") holds tuple views too, keyed by the
+  original's data pointer and the view type, so two conversions of one value give one box. A
+  view converts to `any` as its `target`. It drops its elements, the view object and its table
+  entry. It deep-copies or transfers as a plain tuple of its elements brought up to date. A
+  program with no such conversion has no tuple view types, and its VIR is unchanged.
 - Object conversions (#650, #651; sema `body/expr/object_copy.rs`): an object type converted to
   another object type whose fields it has (in another order, or only some of them) is an
   `AdtLit` of the expected type with `converted: Conversion::Copy`, whose fields each read the
