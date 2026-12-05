@@ -23,7 +23,7 @@ struct Variant {
     noalias: bool,
     /// The bytes of a static at the far end of a cycle of statics `f` uses.
     far: &'static [u8],
-    /// Whether `velt_rt_panic`, which `f` calls and names in a static, is declared `noreturn`.
+    /// Whether `velt_test_panic`, which `f` calls and names in a static, is declared `noreturn`.
     noreturn: bool,
     /// `f`'s gated target.
     target: crate::simd::ExtSet,
@@ -47,7 +47,7 @@ const BASE: Variant = Variant {
 
 /// `f(p: Ptr)`: a local of its state aggregate (holding a `Point`), a read of `Point`'s second
 /// field through `p`, `velt_rt_set_throw_loc(loc)`, `g(constant)`, the address of a static in a
-/// cycle (`a` → `b` → `a`, `b` also pointing at `velt_rt_panic`) and a call to `velt_rt_panic`;
+/// cycle (`a` → `b` → `a`, `b` also pointing at `velt_test_panic`) and a call to `velt_test_panic`;
 /// plus `g` and `h`. Returns `f`'s fingerprint.
 fn f_fingerprint(v: &Variant, mode: Mode) -> Fingerprint {
     let mut aggs = vec![
@@ -123,7 +123,7 @@ fn f_fingerprint(v: &Variant, mode: Mode) -> Fingerprint {
             c_abi: None,
         },
         ExternFn {
-            symbol: "velt_rt_panic".into(),
+            symbol: "velt_test_panic".into(),
             params: vec![],
             ret: Ty::Unit,
             noreturn: v.noreturn,

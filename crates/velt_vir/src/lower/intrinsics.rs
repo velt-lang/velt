@@ -330,7 +330,11 @@ impl FnLower<'_, '_> {
                 unit()
             }
             (I::Panic, [a]) => {
-                let v = self.expr(a);
+                // A literal message shows a symbol key as Node does (`panic_lit`).
+                let v = match &a.kind {
+                    hir::ExprKind::Lit(hir::Lit::Str(s)) => self.panic_lit(s),
+                    _ => self.expr(a),
+                };
                 let mut p = self.operand_addr(v, STR);
                 let tracked = self.panic_loc() == Some(super::srcloc::ARG_LOC);
                 if tracked || !self.panic_suffix().is_empty() {
@@ -340,7 +344,7 @@ impl FnLower<'_, '_> {
                     let msg = self.concat(p, at, str_ty);
                     p = self.operand_addr(msg, STR);
                 }
-                self.call_rt(Rt::Panic, vec![p], None);
+                self.panic_call(p);
                 unit()
             }
             (
