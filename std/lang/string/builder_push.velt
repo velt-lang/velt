@@ -13,6 +13,7 @@ import {
   arrayReadAddress,
   inline,
   noInline,
+  strByteLen,
   strDataAddress,
   strFromWords,
   strStoreWords,
@@ -159,8 +160,8 @@ function pushInline(buf: Mut<string>, w0: u64, w1: u64, w2: u64, k: usize): void
 
 /**
  * Appends one byte: ASCII punctuation in generated glue, or a byte of a UTF-8 sequence std code
- * writes a byte at a time (a lead byte counts its units, a continuation none; `ED`, which may
- * start a surrogate, leaves the lone count unknown).
+ * writes a byte at a time (a lead byte counts its units, a continuation none; the byte after an
+ * `ED` that makes a surrogate leaves the lone count unknown).
  */
 export function pushByte(buf: Mut<string>, b: u8): void {
   if (b >= 0x80) {
@@ -209,8 +210,20 @@ function pushWideByte(buf: Mut<string>, b: u8): void {
   // SAFETY: an inline value holding the byte, read only for its address below.
   const t = unsafe { strFromWords(b as u64, 0, INLINE | (1 << 56)) };
   const units: usize = (b & 0xc0) == 0x80 ? 0 : b >= 0xf0 ? 2 : 1;
-  // One byte joins nothing: a low surrogate's bytes are three.
-  appendText(buf, strDataAddress(t), 1, units, b == 0xed ? LONE_UNKNOWN : 0);
+  // A surrogate is `ED` and a byte from `A0` to `BF`, then one more: the second byte tells, not
+  // the lead. A lead byte is one byte and one unit, as ASCII is, so it may go into an ASCII
+  // buffer, which has no lone field; the continuation byte after it is no ASCII and moves that
+  // buffer behind a header first. One byte joins nothing: a low surrogate's bytes are three.
+  let lone: u64 = 0;
+  const len = strByteLen(buf);
+  if (b >= 0xa0 && b < 0xc0 && len != 0) {
+    // SAFETY: the last byte of `buf`'s text, which has `len` bytes.
+    const last = unsafe { addressLoad<u8>(strDataAddress(buf) + len - 1) };
+    if (last == 0xed) {
+      lone = LONE_UNKNOWN;
+    }
+  }
+  appendText(buf, strDataAddress(t), 1, units, lone);
 }
 
 /**

@@ -17,7 +17,8 @@ import {
   strWord2,
 } from "velt/lang/intrinsics";
 import type { Mut } from "velt/lang/intrinsics/modes";
-import { loneField } from "velt/lang/string/buffer_alloc";
+import { LONE_UNKNOWN, loneField } from "velt/lang/string/buffer_alloc";
+import { append } from "velt/lang/string/append";
 import { adoptBuilder, commitBuilder, finishBuilder, newBuilder } from "velt/lang/string/builder";
 import {
   countUnits,
@@ -176,6 +177,39 @@ describe("pushes", () => {
     expect(s.length).toBe(5);
   });
 
+  it("records a surrogate pushed a byte at a time, inline and into an ASCII buffer", () => {
+    // Its lead `ED` goes in as one unit, as ASCII would; the next byte tells whether it is a
+    // surrogate (`A0` to `BF`) and moves an ASCII buffer behind a header, whose count it marks
+    // unknown. `ED 9F BF` is U+D7FF, no surrogate: a buffer that knows it has none.
+    for (const hint of [0, 100] as u64[]) {
+      let b = newBuilder(hint);
+      pushKnown(b, "ab");
+      pushByte(b, 0xed);
+      pushByte(b, 0xa0);
+      pushByte(b, 0x80);
+      expect(strLen(b)).toBe(3);
+      if (hint == 0) {
+        expect((strWord2(b) & INLINE_LONE) != 0).toBe(true);
+      } else {
+        expect(loneField(strWord0(b) as usize)).toBe(LONE_UNKNOWN);
+      }
+      const s = finishBuilder(b);
+      expect((strWord2(s) & INLINE_LONE) != 0).toBe(true);
+      expect(s.charCodeAt(2)).toBe(0xd800);
+      let c = newBuilder(hint);
+      pushKnown(c, "ab");
+      pushByte(c, 0xed);
+      pushByte(c, 0x9f);
+      pushByte(c, 0xbf);
+      if (hint != 0) {
+        expect(loneField(strWord0(c) as usize)).toBe(0);
+      }
+      const t = finishBuilder(c);
+      expect((strWord2(t) & INLINE_LONE) == 0).toBe(true);
+      expect(t.charCodeAt(2)).toBe(0xd7ff);
+    }
+  });
+
   it("pushes ASCII bytes in place inline, into a buffer with room, and past both", () => {
     // Inline up to 23 bytes, then a buffer that grows, each length and unit count right.
     let b = newBuilder(0);
@@ -273,6 +307,28 @@ describe("finishBuilder", () => {
     expect((strWord2(s) & INLINE_LONE) != 0).toBe(true);
     expect(s.length).toBe(3);
   });
+
+  it("counts the lone surrogates of a short result whose buffer doesn't know them", () => {
+    // A surrogate pushed a byte at a time, and a static piece (which records no count), leave the
+    // count unknown: the finish counts the bytes, a lone high surrogate, then `é`, which is none.
+    for (const lone of [true, false]) {
+      let b = newBuilder(100);
+      pushKnown(b, "ab");
+      if (lone) {
+        pushByte(b, 0xed);
+        pushByte(b, 0xa0);
+        pushByte(b, 0x80);
+      } else {
+        append(b, "é");
+      }
+      expect(loneField(strWord0(b) as usize)).toBe(LONE_UNKNOWN);
+      const s = finishBuilder(b);
+      expect((strWord2(s) & INLINE) != 0).toBe(true);
+      expect((strWord2(s) & INLINE_LONE) != 0).toBe(lone);
+      expect(s.length).toBe(3);
+      expect(s.charCodeAt(2)).toBe(lone ? 0xd800 : 0xe9);
+    }
+  });
 });
 
 describe("adoptBuilder", () => {
@@ -285,6 +341,19 @@ describe("adoptBuilder", () => {
     expect(strWord0(out)).toBe(at);
     expect(out).toBe("<<" + "ab".repeat(20));
     expect(finishBuilder(out)).toBe("<<" + "ab".repeat(20));
+  });
+
+  it("moves a part whose length is no multiple of 8 up whole, its last bytes too", () => {
+    // 45 and 42 bytes: the move copies words from the end, then 5 and 2 bytes one at a time.
+    let part = built("0123456789abcde", 3);
+    let out = "";
+    expect(adoptBuilder(part, "<<", 0, out)).toBe(true);
+    expect(finishBuilder(out)).toBe("<<" + "0123456789abcde".repeat(3));
+    let wide = built("éa", 14);
+    let w = "";
+    expect(adoptBuilder(wide, "€", 0, w)).toBe(true);
+    expect(w.length).toBe(29);
+    expect(finishBuilder(w)).toBe("€" + "éa".repeat(14));
   });
 
   it("grows the part to the hint and keeps its units", () => {
