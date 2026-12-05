@@ -1,7 +1,7 @@
 //! May the program hold a generator as `any` (#4466)? An array pattern on an `any` then takes a
-//! generator's values through std's `anyTake` hook and closes it, as JavaScript's destructuring
-//! does (`body/literal_patterns.rs`); in a program that holds none, the pattern reads by index,
-//! as it reads an array, and costs what it did before generators could be held as `any`.
+//! generator's values one at a time through std's `AnyTake` and closes it, as JavaScript's
+//! destructuring does (`body/any_take.rs`); in a program that holds none, the pattern reads by
+//! index, as it reads an array, and costs what it did before generators could be held as `any`.
 //!
 //! The types converted to `any` are known in full only after inference: a pattern checked before
 //! the conversion that makes it a generator's is read by index, and the program is checked again
