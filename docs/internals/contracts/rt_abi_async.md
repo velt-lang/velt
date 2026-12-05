@@ -302,7 +302,7 @@ rejection's name and message as strings) and forgets the promise. Dropped before
 
 ### 1.5 Promises that catch panics (`catchPanic`)
 
-`velt_rt_panic` (rt_abi.md) ends the process unless the thread is polling a started promise that
+A panic (std's `panicExit`, rt_abi.md "Control") ends the process unless the thread is polling a started promise that
 catches panics. Then it prints the message as usual and unwinds (a Rust unwind with a private
 payload) through the compiled frames to the runtime's poll of the nearest such promise. Compiled
 functions therefore have unwind tables and are not `nounwind` (LLVM; Cranelift always emits unwind
@@ -311,8 +311,7 @@ nothing in an unwound frame is dropped. In one that does, a call in a frame that
 cleanup pad (vir.rs invariant 14; docs/internals/design/unwinding.md "Cleanup in unwound frames"),
 and the frame's personality lands there only for Velt's own exception: this Rust unwind is a foreign
 class to it and passes those frames in both phases, so their pads don't run and what the frames own
-leaks. Every runtime function an unwind can pass through is `extern "C-unwind"`: `velt_rt_panic`,
-the task ABI (§1, §2: `PollFn`, `DropFn` and the functions that poll promises) and the futures
+leaks. Every runtime function an unwind can pass through is `extern "C-unwind"`: the task ABI (§1, §2: `PollFn`, `DropFn` and the functions that poll promises) and the futures
 behind it. The others stay `extern "C"`; a callback they run (drop, transfer, trace glue) runs no
 user code.
 
@@ -346,7 +345,7 @@ of the runtime's task functions, which are gone (#2196), and so does a WebAssemb
 
 | Symbol | Signature | Notes |
 |---|---|---|
-| `velt_rt_tla_at` | `(const VeltStr* site)` | a top-level `await` (std/prelude/process.velt `topLevelAwaitAt`) at `site` (`path:line:col`, a string literal) suspends: called on the suspending path only (an `await` that goes on at once calls nothing), two atomic stores of the literal's bytes, no lock, no allocation. When the root can never finish, the site stored last makes the program write `Warning: Detected unsettled top-level await at <path>:<line>` and exit with 13, as Node does; with none stored it exits with 0 (`top_level_await.rs`, both runtimes) |
+| `velt_rt_tla_at` | `(const VeltStr* site)` | WebAssembly only (velt_rt_wasm); natively lowering calls the executor in Velt's `schedTlaAt` (std/lang/hooks/sched.velt) instead, which keeps the site the same way. A top-level `await` (std/lang/hooks/process.velt `topLevelAwaitAt`) at `site` (`path:line:col`, a string literal) suspends: called on the suspending path only (an `await` that goes on at once calls nothing), two atomic stores of the literal's bytes, no lock, no allocation. When the root can never finish, the site stored last makes the program write `Warning: Detected unsettled top-level await at <path>:<line>` and exit with 13, as Node does; with none stored it exits with 0 (velt_rt_wasm `top_level_await.rs`; natively std/lang/hooks/sched_end.velt) |
 | `velt_rt_keep_alive_acquire` | `()` | No runtime defines it: lowering calls the executor in Velt's hook on every target (std/lang/hooks/sched_end.velt `keepAcquire`). Takes a keep-alive reference: a ref'd timer is pending (std/prelude/timers.velt). |
 | `velt_rt_keep_alive_release` | `()` | No runtime defines it, as `velt_rt_keep_alive_acquire` (`keepRelease`). Releases one reference taken with `velt_rt_keep_alive_acquire`; the caller keeps them balanced. |
 | `velt_rt_timer_unref_due` | `() -> VeltFut*` (result `bool`) | No runtime defines it: lowering calls the executor in Velt's hook on every target (std/lang/hooks/sched_end.velt `unrefDue`): a due `unref()`'d timer asks whether to drop its callback, true once the process was seen with nothing left that can happen, as Node exits without running it (std/prelude/timers.velt). |

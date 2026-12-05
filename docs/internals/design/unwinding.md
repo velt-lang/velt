@@ -28,8 +28,8 @@ Rust frame involved:
   returns 0.
 
 A program whose live code never calls `catchUnwind` is unaffected: it panics through
-`velt_rt_panic` (print, exit 101), and its code has no `velt_eh_try`, no landing pads and no
-cleanup pads.
+std's `panicExit` (print, exit 101; std/lang/hooks/panic.velt), and its code has no
+`velt_eh_try`, no landing pads and no cleanup pads.
 
 ## Motivation
 
@@ -46,7 +46,7 @@ raises and catches an exception of its own.
 ### What is raised, and by whom
 
 The raise is std code (`std/lang/hooks/unwind.velt`, `panicRaise`). In a program that catches,
-lowering calls this hook at every panic site where it would otherwise call `velt_rt_panic`.
+lowering calls this hook at every panic site where it would otherwise call `panicExit`.
 
 ```text
 panicRaise(msg):
@@ -57,7 +57,7 @@ panicRaise(msg):
     raise(msg)            // claimed by the innermost live velt_eh_try; returns only if not
     UNWINDING = false
     exit 101              // fallback, as an uncaught panic
-  velt_rt_panic(msg)      // print, exit 101
+  panicExit(msg, true)    // flush, print, exit 101
 ```
 
 **Per target.** The raise is chosen by std's conditional import `#unwind-raise`
@@ -70,7 +70,7 @@ with a landing pad is live on this thread's stack. `enterCatch` first asks the b
 `velt_eh_catches()` (`velt_vir::eh::CATCHES`, a constant function the backend defines next to
 `velt_eh_try`) is 1 in objects for Itanium targets and Windows x64, and 0 in the JIT (`velt dev`,
 generator hosts), on Windows on arm64 and on WebAssembly. Where it is 0, `catchVeltPanic` calls
-`f` plainly and does not count, so a panic takes `velt_rt_panic` instead of raising an exception
+`f` plainly and does not count, so a panic takes `panicExit` instead of raising an exception
 nothing would claim.
 
 The count exists for two reasons. On Itanium targets a Rust `catch_unwind` claims every exception
@@ -545,5 +545,5 @@ and cost nothing in programs that do not catch.
   promise, once std can get a promise's address before its start.
 - **The runtime's catch is deleted**: `velt_rt::panic::catch`, `task/local/catch.rs` and
   `VeltPanic` went with the native executor, and WebAssembly's `velt_rt_catch_*` stubs with
-  `std/task/catch_rt.velt` answering in Velt (#2196). `velt_rt_panic` reduced to print and exit
-  101 can move to std (#4134).
+  `std/task/catch_rt.velt` answering in Velt (#2196). The end of a panic itself is std's since
+  #2196: std/lang/hooks/panic.velt.

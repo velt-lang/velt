@@ -319,7 +319,8 @@ pub(super) fn declare_calls_out(program: &mut vir::Program) -> Result<Vec<String
             symbol: symbol.clone(),
             params: f.params.clone(),
             ret: f.ret,
-            noreturn: false,
+            // The end of a panic (`panic_exit`): its callers' blocks end where it is called.
+            noreturn: sig.ret == T::Never,
             host: None,
             c_decl: None,
             variadic: false,

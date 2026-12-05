@@ -1,0 +1,20 @@
+// The string methods that take a regex, in a loop (std/text/regex/string_methods.velt, #3823):
+// `split`, `match`, `matchAll`, `search` and `replace` / `replaceAll` with a string and with a
+// function, on a `RegExp` (no subclass), each over a short line.
+function main() {
+  const line = "alpha=1, beta=22; gamma=333, delta=4444; epsilon=55555";
+  const sep = /\s*[,;]\s*/;
+  const pair = /(\w+)=(\d+)/g;
+  const digits = /\d+/g;
+  let n = 0;
+  for (let i = 0; i < 20000; i++) {
+    n += line.split(sep).length;
+    n += line.match(digits)?.length ?? 0;
+    n += [...line.matchAll(pair)].length;
+    n += line.search(/gamma/) as number;
+    n += line.replace(pair, "$2=$1").length;
+    n += line.replaceAll(digits, "#").length;
+    n += line.replace(pair, (m, k) => k.toUpperCase()).length;
+  }
+  console.log(n);
+}

@@ -1,0 +1,161 @@
+// velt/lang/equal (internal): object values, and `Record`s and `Map`s with string keys held as
+// `any`, compared by their entries' names (keys) in any order, as Node compares an object's own
+// keys and a map's entries (generated.velt's `equalDynamic` calls it).
+//
+// velt/reflect lists a deleted entry of a `Map` or a `Record` as `""` holding `undefined`, as it
+// lists a live entry of the key `""` holding `undefined`. A map holds at most one live entry of
+// that key: it has one when the map's live entries' count (velt_vir's reflection hook, key U+0001
+// `size`) is more than its other entries. The entries listed so are counted while the entries are
+// compared, and only a side listing one asks for its count. Such an entry holds `undefined` on
+// both sides, so two sides match on it when both have one or neither has.
+
+import {
+  anyReflectCount,
+  anyReflectHook,
+  anyReflectName,
+  anyReflectValue,
+  noteStdUse,
+} from "velt/lang/intrinsics";
+import { strHash } from "velt/lang/hooks/str_key";
+import { equalDynamic } from "velt/lang/equal/generated";
+
+/**
+ * Two object values, `Record`s or `Map`s with string keys held as `any` (`deletesA`, `deletesB`:
+ * that side is a `Record` or a `Map`, whose deleted entries list as `""` holding `undefined` and
+ * count for nothing), by their entries' names in any order, each pair of values compared as
+ * `equalDynamic` compares (`deep`: as `toEqual` does).
+ */
+export function equalByName(a: any, b: any, deletesA: bool, deletesB: bool, deep: bool): bool {
+  const n = anyReflectCount(a);
+  const m = anyReflectCount(b);
+  if (m < 0) {
+    return false;
+  }
+  // `b`'s entry of each name: tried at the same index first, so entries in one order cost one
+  // read each; else found by a scan of a small `b`, or in a hash index of a large one, made once
+  // (`namesOf`: an array of slots, not a `Map<string, i64>`, whose code costs every program that
+  // compares an `any` to build).
+  let names: string[] | null = null;
+  let index: i64[] | null = null;
+  // The entries of each side other than those listed as `""` holding `undefined`, and those.
+  let live: i64 = 0;
+  let blanks: i64 = 0;
+  for (let i: i64 = 0; i < n; i++) {
+    const name = anyReflectName(a, i);
+    const value = anyReflectValue(a, i);
+    if (listedBlank(name, value)) {
+      blanks += 1;
+      continue;
+    }
+    live += 1;
+    let j: i64 = -1;
+    if (i < m && hasName(b, i, name)) {
+      j = i;
+    } else if (m <= NAME_SCAN) {
+      for (let k: i64 = 0; k < m; k++) {
+        if (hasName(b, k, name)) {
+          j = k;
+          break;
+        }
+      }
+    } else {
+      if (index == null || names == null) {
+        const ns: string[] = [];
+        index = namesOf(b, m, ns);
+        names = ns;
+      }
+      j = findName(index, names, name);
+    }
+    if (j < 0 || !equalDynamic(value, anyReflectValue(b, j), deep)) {
+      return false;
+    }
+  }
+  let liveB: i64 = 0;
+  let blanksB: i64 = 0;
+  for (let j: i64 = 0; j < m; j++) {
+    if (listedBlank(anyReflectName(b, j), anyReflectValue(b, j))) {
+      blanksB += 1;
+    } else {
+      liveB += 1;
+    }
+  }
+  return (
+    live == liveB && blankLive(a, deletesA, blanks, live) == blankLive(b, deletesB, blanksB, liveB)
+  );
+}
+
+/** Up to how many entries `equalByName` scans for a name out of place, past which it indexes. */
+const NAME_SCAN: i64 = 32;
+
+/**
+ * Has `v`, which lists `blanks` entries as `""` holding `undefined` besides its `other` entries,
+ * a live entry of the key `""` holding `undefined`? An object (`deletes` false) deletes no entry,
+ * so its one such entry is; a `Record` or a `Map` has one when it has more live entries than
+ * `other` (module docs).
+ */
+function blankLive(v: any, deletes: bool, blanks: i64, other: i64): bool {
+  if (blanks == 0) {
+    return false;
+  }
+  if (!deletes) {
+    return true;
+  }
+  // Asked only here: a program that compares no such map builds no answer (velt_vir).
+  noteStdUse("namedSize");
+  const size = anyReflectHook(v, "\u0001size");
+  return typeof size === "number" && (other as f64) < (size as f64);
+}
+
+/**
+ * A hash index of the names of the entries among `v`'s `m` that are not listed as `""` holding
+ * `undefined`: open addressing (linear probing) in a power of two of slots, at least twice `m`,
+ * each 0 or an entry's position plus 1. Each entry's name goes to `names`, which `findName`
+ * compares with.
+ */
+function namesOf(v: any, m: i64, names: string[]): i64[] {
+  let size: i64 = 64;
+  while (size < 2 * m) {
+    size *= 2;
+  }
+  const slots: i64[] = [];
+  for (let k: i64 = 0; k < size; k++) {
+    slots.push(0);
+  }
+  const mask = size - 1;
+  for (let j: i64 = 0; j < m; j++) {
+    const name = anyReflectName(v, j);
+    names.push(name);
+    if (!listedBlank(name, anyReflectValue(v, j))) {
+      let h = (strHash(name) & (mask as u64)) as i64;
+      while (slots[h] != 0) {
+        h = (h + 1) & mask;
+      }
+      slots[h] = j + 1;
+    }
+  }
+  return slots;
+}
+
+/** The position of the entry named `name` in an index of `namesOf`, or -1. */
+function findName(slots: i64[], names: string[], name: string): i64 {
+  const mask = (slots.length as i64) - 1;
+  let h = (strHash(name) & (mask as u64)) as i64;
+  while (slots[h] != 0) {
+    const at = slots[h] - 1;
+    if (names[at] == name) {
+      return at;
+    }
+    h = (h + 1) & mask;
+  }
+  return -1;
+}
+
+/** Is entry `k` of `v` named `name` and not listed as `""` holding `undefined`? */
+function hasName(v: any, k: i64, name: string): bool {
+  return anyReflectName(v, k) == name && (name != "" || !listedBlank(name, anyReflectValue(v, k)));
+}
+
+/** Is an entry listed as `name` holding `value` listed as a deleted one would be? */
+function listedBlank(name: string, value: any): bool {
+  return name == "" && typeof value === "undefined";
+}

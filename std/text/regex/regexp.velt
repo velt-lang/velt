@@ -9,30 +9,40 @@
 // without a start (`exec(s)`), a `g` or `y` regex starts at `lastIndex` and updates it, as in JS;
 // `exec(s, from)` takes the start explicitly and leaves `lastIndex` alone.
 //
-// The string methods that take a regex (`s.replace(re, …)`, `match`, `matchAll`, `search`,
-// `split`, `replaceAll`) are the functions of velt/text/regex/string_methods, loaded with this
-// file: the compiler calls them when the first argument is a `RegExp` (velt_sema's
-// `regex_args`), and they call this class's methods keyed by velt/text/regex/keys.
-//
 // A `RegExp`'s program never changes once compiled, and `lastIndex` is an `Atomic` in a shared
 // object of the regex's own, so no method needs a receiver it may change.
 //
-// An object of a class that extends `RegExp` may have an `exec` of its own, which JavaScript's
-// methods call: where `isExactClass(this)` is false they take the steps of exec_calls.velt.
+// The string methods that take a regex (velt/text/regex/string_methods, loaded with this file)
+// call this class's `[Symbol.split]` and the others, a subclass's own when it declares one. A
+// subclass may also have an `exec` of its own, which JavaScript's methods call: where
+// `isExactClass(this)` is false they take the steps of exec_calls.velt.
 
 import { Pattern } from "velt/text/regex/pattern";
 import { compileRegExp, sharesProgram } from "velt/text/regex/regexp_compile";
-import { foundByExec, replaceFound, splitting } from "velt/text/regex/exec_calls";
+import {
+  foundByExec,
+  matchAllByExec,
+  matchByExec,
+  replaceFound,
+  searchByExec,
+  splitByExec,
+  splitting,
+} from "velt/text/regex/exec_calls";
 import { find, findAll } from "velt/text/regex/find";
-import { CURSOR, MATCH, MATCH_ALL, REPLACE_CALLING, SEARCH, SPLIT } from "velt/text/regex/keys";
+import { CURSOR, REPLACE_CALLING } from "velt/text/regex/keys";
 import { past, positionOf, textOf } from "velt/text/regex/offsets";
-import { matchOf } from "velt/text/regex/match_of";
+import { groupTexts, matchOf } from "velt/text/regex/match_of";
 import { Program } from "velt/text/regex/program";
 import { RegExpMatch } from "velt/text/regex/regexp_match";
 import { own } from "velt/lang/intrinsics/decorators";
 import { INSPECT } from "velt/lang/hooks/keys";
 import { flagsText, sourceText } from "velt/text/regex/source_text";
-import { escapePattern, replaceMatches, splitMatches } from "velt/text/regex/replace";
+import {
+  escapePattern,
+  replaceEachMatch,
+  replaceMatches,
+  splitMatches,
+} from "velt/text/regex/replace";
 import { lookExec, lookTest, YES } from "velt/text/regex/quick";
 import { Cursor, cursorCopy, keepTables, memoryOf } from "velt/text/regex/cursor";
 import { Search } from "velt/text/regex/search";
@@ -196,15 +206,7 @@ export class RegExp implements Pattern {
     if (!this.sticky) {
       return replaceMatches(this.#prog, this.#names, s, replacement, this.global);
     }
-    let out = "";
-    let last: number = 0;
-    for (const m of this.replaced(s)) {
-      out += s.slice(last as i64, m.index as i64);
-      out += m.substitute(s, replacement);
-      last = m.end;
-    }
-    out += s.slice(last as i64);
-    return out;
+    return replaceEachMatch(s, this.replaced(s), (m, s) => m.substitute(s, replacement));
   }
 
   /** Replaces every match, whatever the flags (JS `replaceAll`). */
@@ -220,15 +222,17 @@ export class RegExp implements Pattern {
     if (!isExactClass(this)) {
       return replaceFound(s, foundByExec(this, s), (m, _s) => f(m));
     }
-    let out = "";
-    let last: number = 0;
-    for (const m of this.replaced(s)) {
-      out += s.slice(last as i64, m.index as i64);
-      out += f(m);
-      last = m.end;
-    }
-    out += s.slice(last as i64);
-    return out;
+    return replaceEachMatch(s, this.replaced(s), (m, _s) => f(m));
+  }
+
+  /**
+   * JS `re[Symbol.replace](s, replacement)`, which `s.replace(re, replacement)` and
+   * `s.replaceAll(re, replacement)` call with a string replacement (`replace`). Velt has no
+   * overloads, so a replacer function goes to `RegExp`'s own steps instead, which call `exec`;
+   * a call passing one to a regex whose class declares its own `[Symbol.replace]` is refused.
+   */
+  [Symbol.replace](s: string, replacement: string): string {
+    return this.replace(s, replacement);
   }
 
   /** `replaceWith` for `s.replace(re, (match, ...groups) => …)`: `f` gets the subject too. */
@@ -236,40 +240,39 @@ export class RegExp implements Pattern {
     if (!isExactClass(this)) {
       return replaceFound(s, foundByExec(this, s), f);
     }
-    let out = "";
-    let last: number = 0;
-    for (const m of this.replaced(s)) {
-      out += s.slice(last as i64, m.index as i64);
-      out += f(m, s);
-      last = m.end;
-    }
-    out += s.slice(last as i64);
-    return out;
+    return replaceEachMatch(s, this.replaced(s), f);
   }
 
-  /** JS `s.match(re)`: every match's text with `g` (null if none), else `exec`'s groups. */
-  [MATCH](s: string): string[] | null {
+  /**
+   * JS `re[Symbol.match](s)`, which `s.match(re)` calls: every match's text with `g` (null if
+   * none), else `exec`'s groups. A class's own `exec` is called as JavaScript calls it.
+   */
+  [Symbol.match](s: string): string[] | null {
+    if (!isExactClass(this) && this.global) {
+      return matchByExec(this, s);
+    }
     if (!this.global) {
       const m = this.exec(s);
-      if (m == null) {
-        return null;
-      }
-      const out: string[] = arrayWithCapacity(m.captures.length + 1);
-      out.push(m.value.clone());
-      for (const c of m.captures) {
-        out.push(c ?? "");
-      }
-      return out;
+      return m == null ? null : groupTexts(m);
     }
     this.#cursor.at.store(0);
     const found = this.sticky ? this.stickyTexts(s) : this.matches(s);
     return found.length == 0 ? null : found;
   }
 
-  /** JS `s.matchAll(re)` (a `g` regex): every match from `lastIndex` on, which stays as is. */
-  [MATCH_ALL](s: string): RegExpMatch[] {
+  /**
+   * JS `re[Symbol.matchAll](s)`, which `s.matchAll(re)` calls (after checking for `g`): every
+   * match from `lastIndex` on, which stays as is; without `g`, the one `exec` gives.
+   */
+  [Symbol.matchAll](s: string): RegExpMatch[] {
     if (!this.global) {
-      panic("TypeError: String.prototype.matchAll called with a non-global RegExp argument");
+      const saved = this.#cursor.at.load();
+      const m = this.exec(s);
+      this.#cursor.at.store(saved);
+      return m == null ? [] : [m];
+    }
+    if (!isExactClass(this)) {
+      return matchAllByExec(this, s);
     }
     if (this.lastIndex == 0 && !this.sticky) {
       return this.matchAll(s);
@@ -290,14 +293,23 @@ export class RegExp implements Pattern {
     return out;
   }
 
-  /** JS `s.search(re)`: where the first match from 0 starts, or -1; `lastIndex` stays. */
-  [SEARCH](s: string): i64 {
+  /**
+   * JS `re[Symbol.search](s)`, which `s.search(re)` calls: where the first match from 0 starts,
+   * or -1; `lastIndex` stays.
+   */
+  [Symbol.search](s: string): number {
+    if (!isExactClass(this)) {
+      return searchByExec(this, s) as number;
+    }
     const m = this.execAt(s, 0);
-    return m == null ? -1 : m.index as i64;
+    return m == null ? -1 : m.index;
   }
 
-  /** JS `s.split(re, limit)`: no limit when null, `[]` for 0. */
-  [SPLIT](s: string, limit: number | null | undefined): string[] {
+  /** JS `re[Symbol.split](s, limit)`, which `s.split(re, limit)` calls: `[]` for 0. */
+  [Symbol.split](s: string, limit?: number): string[] {
+    if (!isExactClass(this)) {
+      return splitByExec(this, s, limit);
+    }
     const n = limit == null ? -1 : limit as i64;
     return n == 0 ? [] : splitMatches(this.#prog, s, n > 0 ? n as usize : 0);
   }

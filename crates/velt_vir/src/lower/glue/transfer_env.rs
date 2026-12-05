@@ -6,6 +6,7 @@
 use velt_sema::hir::{DefId, LocalId, PassMode, TyId};
 
 use super::transfer::NO_TRANSFER;
+use crate::lower::cells::CellCheck;
 use crate::lower::closure::closure_name;
 use crate::lower::operand::proj;
 use crate::lower::rt::Rt;
@@ -521,13 +522,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let fp = lw.operand_place(fresh.clone(), Ty::Ptr);
             let copy = lw.thread_copy(Operand::Copy(value.clone()), ty);
             lw.store(proj(&fp, Proj::Deref(vt)), copy);
-            lw.cell_check(Rt::CellCopy, vec![fresh.clone(), cell.clone()]);
+            lw.cell_check(CellCheck::Copy, vec![fresh.clone(), cell.clone()]);
             fresh
         });
         self.assign(slot, Rvalue::Use(new));
         self.goto(done);
         self.switch_to(unique);
-        self.cell_check(Rt::CellGive, vec![cell.clone()]);
+        self.cell_check(CellCheck::Give, vec![cell.clone()]);
         let cp = self.operand_place(cell, Ty::Ptr);
         self.transfer_in_place(proj(&cp, Proj::Deref(vt)), ty);
         self.goto(done);

@@ -1,0 +1,9 @@
+// A generic body hides an arrow with a defaulted parameter into `() => T`; the program
+// instantiates it at `number` and widens a `() => number` back (#3038).
+function mk<T>(d: T): () => T {
+  return (x: T = d) => x;
+}
+
+const h = mk<number>(7);
+const w: (x: number) => number = h;
+console.log(w(5));

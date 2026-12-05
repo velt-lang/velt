@@ -143,7 +143,10 @@ impl FnLower<'_, '_> {
                 (false, false) => self.any_take_own(&tmp, fty),
             };
             let fp = self.field_place(vp, ty, i);
+            // An optional key that becomes present goes last (key_order_word.rs).
+            let order = self.order_before_write(&fp, ty, i);
             self.any_replace(fp, val, fty);
+            self.order_written(order);
             self.ret_status(ST_OK);
             self.switch_to(other);
             if dynamic || literal {

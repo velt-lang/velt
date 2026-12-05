@@ -27,7 +27,6 @@
 
 #[path = "../../velt_rt/src/bytes.rs"]
 pub mod bytes;
-pub mod cell_owner;
 pub mod entry;
 #[path = "../../velt_rt/src/freed.rs"]
 pub mod freed;
@@ -55,7 +54,6 @@ pub mod str_array;
 pub mod str_ops;
 #[path = "../../velt_rt/src/strbuf.rs"]
 pub mod strbuf;
-#[path = "../../velt_rt/src/top_level_await.rs"]
 pub mod top_level_await;
 #[path = "../../velt_rt/src/view.rs"]
 pub mod view;
