@@ -229,6 +229,50 @@ function memberAndBack(v) {
   console.log(typeof x === "string" ? x.length : x + 1);
 }
 
+function closureClears(v) {
+  let s = "a";
+  const clear = () => {
+    s = null;
+  };
+  try {
+    s = "bb";
+    clear();
+    console.log(`x ${v}`);
+  } catch (e) {
+    show("c " + s, e);
+  }
+  console.log(s);
+}
+
+function closureClearsInTry(v) {
+  let s = "a";
+  try {
+    s = "bb";
+    const clear = () => {
+      s = null;
+    };
+    clear();
+    console.log(`x ${v}`);
+  } catch (e) {
+    show("c " + s, e);
+  }
+  console.log(s);
+}
+
+function callbackClears(v) {
+  let s = "a";
+  try {
+    s = "bb";
+    [1].forEach(() => {
+      s = null;
+    });
+    console.log(`x ${v}`);
+  } catch (e) {
+    show("c " + s, e);
+  }
+  console.log(s);
+}
+
 async function main() {
   globalInTry();
   console.log(g, hits);
@@ -251,6 +295,11 @@ async function main() {
   assignedInTry(bad());
   memberAndBack("ok");
   memberAndBack(bad());
+  closureClears("ok");
+  closureClears(bad());
+  closureClearsInTry("ok");
+  callbackClears("ok");
+  callbackClears(bad());
 }
 
 main();

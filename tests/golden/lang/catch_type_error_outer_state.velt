@@ -2,7 +2,8 @@
 // or the `catch` changes state declared outside them that has a value on every path: a
 // module-level `let`, a field of a method's `this`, a destructured binding, an outer variable
 // assigned in the `catch` (also after an `await`), a variable a closure made in the `try`
-// assigns or changes, and a `try` whose `switch` returns from every case. Last, a `catch` that
+// assigns or changes, a `try` whose `switch` returns from every case, and a `try` calling a
+// closure that assigns a variable the `try` assigns too. Last, a `catch` that
 // keeps `never`: it narrows a variable otherwise than the `try` does.
 // check: no leaks
 
@@ -241,6 +242,53 @@ function memberAndBack(v: any): void {
   console.log(typeof x === "string" ? x.length : x + 1);
 }
 
+// A variable a closure also assigns: a call of the closure in the `try` may set it after the
+// `try`'s own assignment, so the `catch` and the code after the `try` read the union.
+function closureClears(v: any): void {
+  let s: string | null = "a";
+  const clear = (): void => {
+    s = null;
+  };
+  try {
+    s = "bb";
+    clear();
+    console.log(`x ${v}`);
+  } catch (e) {
+    show("c " + s, e);
+  }
+  console.log(s);
+}
+
+// Made in the `try`: the read after the `try` is the union too.
+function closureClearsInTry(v: any): void {
+  let s: string | null = "a";
+  try {
+    s = "bb";
+    const clear = (): void => {
+      s = null;
+    };
+    clear();
+    console.log(`x ${v}`);
+  } catch (e) {
+    show("c " + s, e);
+  }
+  console.log(s);
+}
+
+function callbackClears(v: any): void {
+  let s: string | null = "a";
+  try {
+    s = "bb";
+    [1].forEach(() => {
+      s = null;
+    });
+    console.log(`x ${v}`);
+  } catch (e) {
+    show("c " + s, e);
+  }
+  console.log(s);
+}
+
 async function main(): Promise<void> {
   globalInTry();
   console.log(g, hits);
@@ -263,4 +311,9 @@ async function main(): Promise<void> {
   assignedInTry(bad());
   memberAndBack("ok");
   memberAndBack(bad());
+  closureClears("ok");
+  closureClears(bad());
+  closureClearsInTry("ok");
+  callbackClears("ok");
+  callbackClears(bad());
 }

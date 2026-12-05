@@ -93,17 +93,21 @@ impl FnCx<'_, '_> {
     }
 
     /// Local `l` was assigned and narrowed to its new value: in each `try` body around it that it
-    /// is declared outside of, kept when that narrowing implies the one the body started with.
+    /// is declared outside of, kept when that narrowing implies the one the body started with and
+    /// no closure assigns `l`.
     pub(crate) fn assigned_in_try(&mut self, l: LocalId) {
         if self.f.try_kept.is_empty() {
             return;
         }
         let now = self.narrow_state();
+        // A closure that assigns `l` may run in the body after this assignment (a call of it):
+        // what the body ends with is not this narrowing.
+        let by_closure = self.closure_assignment(l).is_some();
         for t in &mut self.f.try_kept {
             if (l.0 as usize) >= t.outer {
                 continue;
             }
-            let list = match implies(&now, &t.before, l) {
+            let list = match !by_closure && implies(&now, &t.before, l) {
                 true => &mut t.kept,
                 false => &mut t.widened,
             };
