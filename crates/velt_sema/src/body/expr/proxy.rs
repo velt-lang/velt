@@ -134,7 +134,23 @@ impl FnCx<'_, '_> {
         if self.f.proxy_kept && self.f.catch_depth == 0 {
             return;
         }
-        if self.cx.is_generated_module(m) || !self.may_be_typed_proxy(t) {
+        let off_in = &self.cx.fn_sites.seeds.proxy_fields_off_in;
+        if !off_in.is_empty()
+            && (self.cx.checking.last())
+                .is_some_and(|d| off_in.contains(&self.cx.def_spans[d.0 as usize]))
+        {
+            return;
+        }
+        if self.cx.is_generated_module(m) {
+            return;
+        }
+        // A type parameter's value whose field is read (`T extends { name: string }`) may be one
+        // in any program that makes proxies.
+        let may = match self.cx.ty.kind(t) {
+            hir::TyKind::Param(_) => self.program_makes_proxies(),
+            _ => self.may_be_typed_proxy(t),
+        };
+        if !may {
             return;
         }
         self.cx.fn_sites.proxy_fields = true;
@@ -143,6 +159,20 @@ impl FnCx<'_, '_> {
         }
         if !write || self.f.update_target {
             self.proxy_trap_src(hir::Intrinsic::AnyGet, span);
+        }
+    }
+
+    /// Function value `h` refused where a function type allows what it throws: when `h` names a
+    /// function, kept by its declaration span, so that a program whose typed proxy's field reads
+    /// counted errors is checked again with that function's reads throwing nothing
+    /// (`Ctx::without_proxy_fields`).
+    pub(crate) fn proxy_fn_refused(&mut self, h: &hir::Expr) {
+        if self.cx.scopes[self.module].is_std {
+            return;
+        }
+        if let hir::ExprKind::FnRef(d, _) = h.kind {
+            let span = self.cx.def_spans[d.0 as usize];
+            self.cx.fn_sites.proxy_refused.insert(span);
         }
     }
 

@@ -1,3 +1,4 @@
+// check: no leaks
 // A field read or write through a value typed as an object type that is a `Proxy` throws what
 // its trap throws, to the caller's `catch` or `.catch`, as in Node (#4396). The read was taken
 // as throwing nothing, so a function that only read the field threw nothing, and the trap's

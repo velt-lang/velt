@@ -6,7 +6,7 @@
 //! grew with it (`proxy_field_src`). Elsewhere (no trap throws, the standard library, glue) the
 //! glue runs as before, and a trap's error ends the process as uncaught.
 
-use velt_sema::hir::TyId;
+use velt_sema::hir::{self, DefId, TyId};
 
 use super::any_proxy::ProxyKey;
 use super::{FnLower, ScopeKind};
@@ -62,6 +62,54 @@ impl FnLower<'_, '_> {
         let vp = self.addr(boxed);
         self.proxy_set_direct((obj, pty, &r), ProxyKey::Str(key), vp);
         true
+    }
+
+    /// A generic read of the field behind slot `slot` of interface `iface` (`x.name` with
+    /// `T extends { name: string }`) on `recv`, of the proxiable `recv_ty` at this instance: read
+    /// as `recv.name` is, so that the `get` trap's error is routed (the field's accessor, a
+    /// function of its own, can't pass it on). `None`: not such a read, or this body doesn't
+    /// route the trap's errors (the accessor is called).
+    pub(super) fn param_field_routed(
+        &mut self,
+        (iface, slot): (DefId, u32),
+        recv: &hir::Expr,
+        (recv_ty, want): (TyId, TyId),
+    ) -> Option<Operand> {
+        if !self.cx.proxiable(recv_ty) {
+            return None;
+        }
+        let (_, r) = self.proxy_route(velt_common::std_key!(proxy_get))?;
+        if !self.trap_error_goes(r.throws) {
+            return None;
+        }
+        let hir::Def::Interface(i) = self.cx.hir.def(iface) else {
+            return None;
+        };
+        let name = i.methods.get(slot as usize)?.name.clone();
+        let field = name.strip_prefix('<')?.strip_suffix('>')?;
+        if field.starts_with("set ") {
+            return None;
+        }
+        let index = self.field_named(recv_ty, field)?;
+        if self.is_unit_field(recv_ty, index) {
+            return None;
+        }
+        // An accessor that reads the field as it is, or as an option holding it (a required
+        // field read through an optional one); one that converts it otherwise (a `string` as a
+        // `string | number`) is called.
+        let fty = self.cx.member_ty(recv_ty, index);
+        let some = match self.cx.kind(want) {
+            hir::TyKind::Option(p, _) if fty != want => p == fty,
+            _ => false,
+        };
+        if fty != want && !some {
+            return None;
+        }
+        let v = self.proxy_field_read(recv, recv_ty, index, hir::UseMode::Move);
+        if !some || self.dead() {
+            return Some(v);
+        }
+        Some(self.wrap_some_value(v, fty, want))
     }
 
     /// Can a trap's error of type `err` (`None`: none) leave from here: to the innermost `try`

@@ -239,7 +239,7 @@ impl Ctx<'_> {
         if again {
             crate::timings::mark("mark: any_calls started over without the flag");
         }
-        again.then(|| super::FnTypeSeeds::without_any_calls(sites.seeds.proxy_fields_off))
+        again.then(|| super::FnTypeSeeds::without_any_calls(&sites.seeds))
     }
 }
 
@@ -267,8 +267,7 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
     if !throwing {
         if cx.fn_sites.any_now.live {
             // What this check found rests on the types committed with the `any`.
-            cx.fn_sites.found =
-                super::FnTypeSeeds::without_early(cx.fn_sites.seeds.proxy_fields_off);
+            cx.fn_sites.found = super::FnTypeSeeds::without_early(&cx.fn_sites.seeds);
             cx.fn_sites.grew = true;
             crate::timings::mark("mark: any_calls found early, wrongly");
         }
@@ -298,7 +297,7 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
     // theirs where it reports one: the program is checked again as one without the flag,
     // finding it after inference only, as before.
     if cx.fn_sites.any_now.unclear && !cx.fn_sites.is_last() {
-        cx.fn_sites.found = super::FnTypeSeeds::without_early(cx.fn_sites.seeds.proxy_fields_off);
+        cx.fn_sites.found = super::FnTypeSeeds::without_early(&cx.fn_sites.seeds);
         cx.fn_sites.grew = true;
         crate::timings::mark("mark: any_calls checked again (an unclear report)");
         return false;

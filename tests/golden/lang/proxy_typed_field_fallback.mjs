@@ -1,11 +1,13 @@
 // Node twin of tests/golden/lang/proxy_typed_field_fallback.velt.
 class SigxError extends Error {}
 
+let failing = "nope";
+
 const state = new Proxy(
   { name: "a" },
   {
     get(t, k, r) {
-      if (k === "nope") {
+      if (k === failing) {
         throw new SigxError("read " + String(k));
       }
       return Reflect.get(t, k, r);
@@ -34,3 +36,14 @@ console.log(pts.map((p) => p.x).join(","));
 const named = [state, { name: "0" }];
 named.sort(byName);
 console.log(named.map((p) => p.name).join(","));
+
+function read() {
+  return named[1].name;
+}
+
+failing = "name";
+try {
+  console.log(read());
+} catch (e) {
+  console.log("caught", e instanceof SigxError, e.message);
+}

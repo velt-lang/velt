@@ -5,21 +5,39 @@
 //! used where a function type allows no throw (a named function passed as a `sort` comparator):
 //! a program the check without these errors accepts would be refused. So they are never a compile
 //! error: a check that counted one and reports errors checks the program again with the reads
-//! throwing nothing ([`Ctx::without_proxy_fields`]), where a trap's error ends the process as
-//! uncaught, as before.
+//! of the functions it refused as values throwing nothing, where a trap's error ends the process
+//! as uncaught, as before; the other reads keep their errors. When that is not enough (no such
+//! function, or the errors stay), the reads throw nothing anywhere
+//! ([`Ctx::without_proxy_fields`]).
+
+use rustc_hash::FxHashSet;
+use velt_common::Span;
 
 use crate::ctx::Ctx;
 
 impl Ctx<'_> {
     /// The seeds to check the program with again when this check counted a typed proxy's field
-    /// read as throwing and reports errors: the reads throw nothing there (module docs). What the
-    /// checks so far found may rest on their errors, so the next check starts over.
+    /// read as throwing and reports errors (module docs): the reads throw nothing in the
+    /// functions refused as values not turned off yet, or else anywhere. What the checks so far
+    /// found may rest on their errors, so the next check starts over.
     pub(crate) fn without_proxy_fields(&self) -> Option<super::FnTypeSeeds> {
         let s = &self.fn_sites;
         let again = s.proxy_fields && !s.seeds.proxy_fields_off && crate::error_count(self) > 0;
-        if again {
-            crate::timings::mark("mark: proxy field reads started over without their errors");
+        if !again {
+            return None;
         }
-        again.then(|| super::FnTypeSeeds::without_proxy_fields(s.seeds.any_calls_off))
+        let off = &s.seeds.proxy_fields_off_in;
+        let more = s.proxy_refused.iter().any(|f| !off.contains(f));
+        let off_in = more.then(|| {
+            let all: FxHashSet<Span> = off.iter().chain(&s.proxy_refused).copied().collect();
+            all
+        });
+        crate::timings::mark(match off_in {
+            Some(_) => {
+                "mark: proxy field reads started over without their errors in some functions"
+            }
+            None => "mark: proxy field reads started over without their errors",
+        });
+        Some(super::FnTypeSeeds::without_proxy_fields(&s.seeds, off_in))
     }
 }

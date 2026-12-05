@@ -17,6 +17,8 @@ impl FnSites {
         self.grew = false;
         self.sites_grew = false;
         self.quiet.clear();
+        // What this round refuses (`FnCx::proxy_fn_refused`) is this round's.
+        self.proxy_refused.clear();
         self.indirect.clear();
         self.indirect_sites.clear();
         // What the variables solved to is this round's: a type solved in an earlier round (a
@@ -29,32 +31,47 @@ impl FnSites {
 
 impl FnTypeSeeds {
     /// The seeds of a check that starts over without `any_calls_throw`
-    /// (`Ctx::without_any_calls`), keeping `proxy_fields_off`.
-    pub(in crate::throws) fn without_any_calls(proxy_fields_off: bool) -> Self {
+    /// (`Ctx::without_any_calls`), keeping where `now` (the current seeds) turns a typed proxy's
+    /// field errors off.
+    pub(in crate::throws) fn without_any_calls(now: &FnTypeSeeds) -> Self {
         FnTypeSeeds {
             any_calls_off: true,
-            proxy_fields_off,
-            ..Default::default()
+            ..Self::proxy_fields_of(now)
         }
     }
 
     /// The seeds of a check that starts over finding the flag of calls through `any` after
     /// inference only (`any_calls::note`): what the checks so far found may rest on the types
-    /// committed with it while bodies were checked. Keeps `proxy_fields_off`.
-    pub(in crate::throws) fn without_early(proxy_fields_off: bool) -> Self {
+    /// committed with it while bodies were checked. Keeps where `now` turns a typed proxy's
+    /// field errors off.
+    pub(in crate::throws) fn without_early(now: &FnTypeSeeds) -> Self {
         FnTypeSeeds {
             no_early: true,
-            proxy_fields_off,
-            ..Default::default()
+            ..Self::proxy_fields_of(now)
         }
     }
 
     /// The seeds of a check that starts over with a typed proxy's field reads throwing nothing
+    /// in the functions of `off_in` (by declaration span), or anywhere when `off_in` is `None`
     /// (`Ctx::without_proxy_fields`), keeping `any_calls_off`.
-    pub(in crate::throws) fn without_proxy_fields(any_calls_off: bool) -> Self {
+    pub(in crate::throws) fn without_proxy_fields(
+        now: &FnTypeSeeds,
+        off_in: Option<FxHashSet<Span>>,
+    ) -> Self {
+        let mut s = Self::proxy_fields_of(now);
+        s.any_calls_off = now.any_calls_off;
+        match off_in {
+            Some(fns) => s.proxy_fields_off_in = fns,
+            None => s.proxy_fields_off = true,
+        }
+        s
+    }
+
+    /// Fresh seeds that keep only where `now` turns a typed proxy's field errors off.
+    fn proxy_fields_of(now: &FnTypeSeeds) -> Self {
         FnTypeSeeds {
-            proxy_fields_off: true,
-            any_calls_off,
+            proxy_fields_off: now.proxy_fields_off,
+            proxy_fields_off_in: now.proxy_fields_off_in.clone(),
             ..Default::default()
         }
     }
