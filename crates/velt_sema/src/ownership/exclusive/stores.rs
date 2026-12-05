@@ -49,6 +49,11 @@ impl Stores {
         self.of.get(&d).map(|p| p.as_slice())
     }
 
+    /// May function `d` run code not known where it is called (`runs_code.rs`)?
+    pub fn runs_code_fn(&self, d: DefId) -> bool {
+        self.runs_code.contains(&d)
+    }
+
     /// May a call with `callee` run code not known where it is written (`runs_code.rs`)?
     pub fn runs_code(&self, cx: &Ctx, callee: &Callee, args: &[Expr]) -> bool {
         match self.callees(cx, callee, args) {
@@ -206,16 +211,24 @@ fn virtuals(cx: &Ctx) -> FxHashMap<(DefId, u32), Vec<DefId>> {
     out
 }
 
-/// May intrinsic `i` run a method of the program on its argument `a`: a conversion to text or a
-/// loose comparison of a value that may be an object (its `toString` or `valueOf`), or any
-/// operation on an `any` or `unknown` (its getters, methods and conversions)?
+/// May intrinsic `i` run a method of the program on its argument `a`: a conversion to text, a
+/// loose comparison or a print of a value that may be an object (its `toString`, `valueOf` or
+/// inspect hook: `console.log(q)`, `util.inspect(q)`), or any operation on an `any` or
+/// `unknown` (its getters, methods and conversions)?
 pub(super) fn runs_methods(cx: &Ctx, i: Intrinsic, a: &Expr) -> bool {
     if primitive(cx, a.ty) {
         return false;
     }
     let converts = matches!(
         i,
-        Intrinsic::ToString | Intrinsic::TemplateToString | Intrinsic::LooseEq
+        Intrinsic::ToString
+            | Intrinsic::TemplateToString
+            | Intrinsic::LooseEq
+            | Intrinsic::Print
+            | Intrinsic::PrintErr
+            | Intrinsic::Inspect
+            | Intrinsic::InspectNested
+            | Intrinsic::ErrorText
     );
     converts || matches!(cx.ty.kind(a.ty), TyKind::Dyn(..))
 }

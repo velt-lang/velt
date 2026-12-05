@@ -133,7 +133,7 @@ fn check_let(
     col.nested_stmts(rest, value.as_deref_mut(), &mut uses);
     // The arguments that are places, read (`S(q)` gives `q` to a `q: T` it only reads), are
     // uses too: the call may replace below them all the same.
-    let (arg_stores, reads, generic_reads) = call_arg_stores(col, rest, value.as_deref_mut());
+    let (arg_stores, reads, hook_reads) = call_arg_stores(col, rest, value.as_deref_mut());
     uses.extend(reads);
     // A change through another param that may be the same value as the place's root (`f(a, a)`
     // of `f(w, q)`, with `const x = w.c; KK(q)`) changes the place too, unless the call replaces
@@ -154,14 +154,15 @@ fn check_let(
     // An argument the call only reads changes the place when the call may replace something on
     // the way to it all the same: through a conversion or method its param's type does not
     // name (`S<T>(q)` with `${q}` running a `toString` that replaces `q.c`), or as `stores.rs`
-    // records. A generic callee may run only the conversion hooks of the objects on the way from
-    // the argument to the place (`const wins = p.batchWindows; p.innerSlot(..)` keeps the
-    // reference: a `Pool` has none).
+    // records. A conversion, a print or a callee running code not known here (not given the
+    // value as `any`) may run only the hooks of the objects on the way from the argument to the
+    // place (`const wins = p.batchWindows; p.innerSlot(..)` keeps the reference: a `Pool` has
+    // none).
     let read_replaced = |u: &Use| {
         let Some(paths) = arg_stores.get(&u.span) else {
             return false;
         };
-        if generic_reads.contains(&u.span) && !hooks_on_the_way(col, init, u.place.proj.len()) {
+        if hook_reads.contains(&u.span) && !hooks_on_the_way(col, init, u.place.proj.len()) {
             return false;
         }
         let as_root = Place {
@@ -234,7 +235,7 @@ fn call_arg_stores(
     value: Option<&mut Expr>,
 ) -> (FxHashMap<Span, Vec<Path>>, Vec<Use>, FxHashSet<Span>) {
     /// The collector; where each argument is, with the paths the call may replace below it; the
-    /// read uses; and those of them a generic callee makes (it may only convert the value).
+    /// read uses; and those of them that may only convert or print the value (through hooks).
     struct Args<'c, 'a, 'm>(
         &'c Collector<'a, 'm>,
         FxHashMap<Span, Vec<Path>>,
@@ -261,46 +262,75 @@ fn call_arg_stores(
     }
     impl VisitMut for Args<'_, '_, '_> {
         fn expr(&mut self, e: &mut Expr) {
-            let E::Call { callee, args } = &e.kind else {
-                return;
+            let stores = self.0.stores;
+            // `new C(..)` calls `C`'s constructor (none: field initializers, which see no
+            // argument).
+            let (known, runs, args) = match &e.kind {
+                E::New { def, args, .. } => {
+                    let ctor = self.0.cx.adt(*def).and_then(|a| a.ctor);
+                    let known = ctor.and_then(|c| stores.of_fn(c)).map(<[Path]>::to_vec);
+                    (known, ctor.is_some_and(|c| stores.runs_code_fn(c)), args)
+                }
+                E::Call { callee, args } => {
+                    let runs = match callee {
+                        Callee::Intrinsic(_) => false,
+                        _ => stores.runs_code(self.0.cx, callee, args),
+                    };
+                    (None, runs, args)
+                }
+                _ => return,
             };
-            let known = match callee {
-                Callee::Intrinsic(i) => {
+            let known = match &e.kind {
+                E::New { .. } => known,
+                E::Call {
+                    callee: Callee::Intrinsic(i),
+                    ..
+                } => {
                     // One that may run a method of the program on an argument may replace
-                    // anything below it.
+                    // anything below it: a conversion or print only through the hooks of the
+                    // objects on the way (`hooks_on_the_way`), an operation on an `any` through
+                    // anything.
                     for a in args {
                         if super::stores::runs_methods(self.0.cx, *i, a) {
+                            if !matches!(self.0.cx.ty.kind(a.ty), TyKind::Dyn(..)) {
+                                self.3.insert(a.span);
+                            }
                             self.record(a, vec![vec![]]);
                         }
                     }
                     return;
                 }
-                _ => self.0.stores.of_call(self.0.cx, callee, args),
+                E::Call { callee, .. } => stores.of_call(self.0.cx, callee, args),
+                _ => return,
             };
-            // A function not known here, given a value as a type parameter, `any`, `unknown` or
-            // an interface, may convert it or call its methods (`${q}` with `q: T`), which may
-            // replace anything below it. Given it as its own class, it calls the methods by
-            // name, and a method that replaces takes it `BorrowMut`.
-            // A generic one that runs no such code (`runs_code.rs`) changes what it is given only
-            // where it takes it `BorrowMut`.
-            let generic = matches!(callee, Callee::Def(_, targs) if !targs.is_empty())
-                && self.0.stores.runs_code(self.0.cx, callee, args);
+            // A function not known here that may run code not known where it is called
+            // (`runs_code.rs`: a conversion of a type parameter's value, `${q}` with `q: T`, in it
+            // or in anything it calls, generic or not) may convert what it is given, which may
+            // replace anything below it through the hooks on the way. Given a value as `any`,
+            // `unknown` or an interface, it may call any of its methods. One that runs no such
+            // code changes what it is given only where it takes it `BorrowMut`.
             for a in args {
                 let mut x = a;
                 let mut at = vec![x.span];
                 let mut dyn_ = matches!(x.kind, E::ToDyn { .. });
-                while let E::Upcast(y) | E::WrapSome(y) | E::ToDyn { expr: y, .. } | E::Cast(y) =
-                    &x.kind
-                {
-                    x = y;
+                // Through the conversions to the param's type: a supertype, `| null`, `any`, a
+                // union (`wrap(q)` with `wrap(q: A2 | B2)`).
+                loop {
+                    x = match &x.kind {
+                        E::Upcast(y) | E::WrapSome(y) | E::ToDyn { expr: y, .. } | E::Cast(y) => y,
+                        E::Variant { args, .. } if args.len() == 1 => &args[0],
+                        _ => break,
+                    };
                     at.push(x.span);
                     dyn_ |= matches!(x.kind, E::ToDyn { .. });
                 }
                 // A known callee that changes an argument takes it `BorrowMut`, a use of its
-                // own; only one that may run code not known here makes a read a use.
+                // own; only one that may run code not known here makes a read a use. The read use
+                // of a value given as `any`, `unknown` or an interface is defensive: such a value
+                // is moved or shared into it today, so no program reaches it.
                 let (paths, read) = match &known {
                     Some(p) => (p.clone(), false),
-                    None if generic || dyn_ => (vec![vec![]], !primitive(self.0.cx, x.ty)),
+                    None if runs || dyn_ => (vec![vec![]], !primitive(self.0.cx, x.ty)),
                     None => continue,
                 };
                 at.pop();
