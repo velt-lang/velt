@@ -34,8 +34,15 @@ mod test_dir;
 /// drops of the writer and the start-up check call std/lang/hooks/str_core's `strDrop` (159
 /// lines, with `dropSlice`, 86, out of line) and velt/lang/string/buffer_count's `free` (182)
 /// where `velt.str_drop` (11) called the runtime. A real build links them prebuilt
-/// (velt/lang/hooks/str_core), but `--emit llvm` compiles them in.
-const HELLO_BUDGET: usize = 12_000;
+/// (velt/lang/hooks/str_core), but `--emit llvm` compiles them in. 20,990 on x86-64 Linux (20,764
+/// to 20,841 on arm64, 17,232 on Windows) since lowering's string builder is std's (#2196): the
+/// templates of the start-up check's and the writer's messages push through str_core's builder
+/// hooks (about 390 lines) and velt/lang/string/builder_push (about 1,400), whose slow path is
+/// append.velt's `appendText` and `appendSlow`; on Linux and macOS the end of a panic's line
+/// (std/lang/hooks/panic.velt `panicLine`) pushes a string piece, which is `strAppend` and what
+/// it reaches (append.velt, about 7,200 lines, concat.velt and text_parts, about 1,700) where
+/// `velt_rt_strbuf_push_str` took one line. All of it is prebuilt in a real build.
+const HELLO_BUDGET: usize = 21_500;
 
 #[test]
 fn hello_world_with_the_start_up_check_stays_within_its_budget() {
