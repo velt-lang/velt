@@ -201,6 +201,34 @@ function narrowedFirst(v) {
   console.log(s === null ? "null" : s.length);
 }
 
+function assignedInTry(v) {
+  let n = 1;
+  let s = "a";
+  let x = 1;
+  try {
+    s = s + "b";
+    n = 2;
+    console.log(`x ${v}`);
+    x = 3;
+  } catch (e) {
+    show("assigned " + s.length, e);
+  }
+  console.log(n, s.length, x);
+}
+
+function memberAndBack(v) {
+  let x = 1;
+  try {
+    x = "s";
+    console.log(`x ${v}`);
+    x = 2;
+  } catch (e) {
+    show("member", e);
+    console.log(typeof x, x);
+  }
+  console.log(typeof x === "string" ? x.length : x + 1);
+}
+
 async function main() {
   globalInTry();
   console.log(g, hits);
@@ -219,6 +247,10 @@ async function main() {
   narrowedInCatch("ok");
   narrowedFirst("ok");
   narrowedFirst(bad());
+  assignedInTry("ok");
+  assignedInTry(bad());
+  memberAndBack("ok");
+  memberAndBack(bad());
 }
 
 main();

@@ -25,3 +25,12 @@ x ok
 1
 narrowed first true Cannot convert object to primitive value
 null
+x ok
+2 2 3
+assigned 2 true Cannot convert object to primitive value
+2 2 1
+x ok
+3
+member true Cannot convert object to primitive value
+string s
+1

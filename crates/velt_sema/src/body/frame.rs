@@ -73,6 +73,9 @@ pub(crate) struct Frame {
     /// Nesting depth of the `try` blocks with a `catch` being checked: in a program that calls
     /// a generator's `throw()`, a `yield` in one may throw (`generators.rs`).
     pub catch_depth: u32,
+    /// The `try` bodies with a `catch` being checked: what each assignment in them does to the
+    /// narrowing of a variable declared outside them (`expr::catch_kept`).
+    pub try_kept: Vec<super::expr::catch_kept::TryKept>,
     /// Body of a closure whose function type allows no `any` error (a comparator of a typed
     /// `sort`, a callback stored as `(x: T) => void`): a call through `any` in it throws only
     /// to a `catch` in it (`throws::any_calls`).
@@ -325,6 +328,7 @@ impl Frame {
             infer_yields: None,
             next_ty: None,
             catch_depth: 0,
+            try_kept: vec![],
             any_calls_kept: false,
             fn_expr_name: None,
             finally_depth: 0,

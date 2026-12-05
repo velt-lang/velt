@@ -207,6 +207,40 @@ function narrowedFirst(v: any): void {
   console.log(s === null ? "null" : s.length);
 }
 
+// A `let` with a union type and a value that the `try` assigns only values of the narrowing it
+// had before (#4457): the `catch` takes the `TypeError`, and each variable keeps that narrowing
+// in the `catch` and after the `try`, wherever the error is raised.
+function assignedInTry(v: any): void {
+  let n: number | null = 1;
+  let s: string | null = "a";
+  let x: string | number = 1;
+  try {
+    s = s + "b";
+    n = 2;
+    console.log(`x ${v}`);
+    x = 3;
+  } catch (e) {
+    show("assigned " + s.length, e);
+  }
+  console.log(n, s.length, x);
+}
+
+// A `try` that assigns another member of a variable's union and then assigns back (#4474): the
+// `catch` takes the `TypeError` and reads the variable as the union, as the code after the
+// `try` does: it may be entered between the two assignments.
+function memberAndBack(v: any): void {
+  let x: string | number = 1;
+  try {
+    x = "s";
+    console.log(`x ${v}`);
+    x = 2;
+  } catch (e) {
+    show("member", e);
+    console.log(typeof x, x);
+  }
+  console.log(typeof x === "string" ? x.length : x + 1);
+}
+
 async function main(): Promise<void> {
   globalInTry();
   console.log(g, hits);
@@ -225,4 +259,8 @@ async function main(): Promise<void> {
   narrowedInCatch("ok");
   narrowedFirst("ok");
   narrowedFirst(bad());
+  assignedInTry("ok");
+  assignedInTry(bad());
+  memberAndBack("ok");
+  memberAndBack(bad());
 }

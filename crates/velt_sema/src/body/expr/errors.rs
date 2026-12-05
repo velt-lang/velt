@@ -40,7 +40,13 @@ impl FnCx<'_, '_> {
         self.f.catch_depth += catches;
         let (any_calls, faults) = (self.f.any_calls, self.f.frozen_faults);
         let (outer, before) = (self.f.locals.len(), self.narrow_state());
+        if catch.is_some() {
+            self.open_try_kept(outer, before.clone());
+        }
         let b = self.block(body);
+        if catch.is_some() {
+            self.close_try_kept();
+        }
         // A member read may meet a view of a nothing (`null!` in a `Foo` slot), whose
         // `TypeError` lowering throws to this `catch` as it does for a call through `any`.
         let called_any = self.f.any_calls != any_calls;
@@ -61,7 +67,9 @@ impl FnCx<'_, '_> {
         };
         let calls_any = match calls_any || faulted {
             false => super::catch_any::AnyTry::No,
-            true if before == self.narrow_state() && plain(self) => super::catch_any::AnyTry::Plain,
+            true if super::catch_kept::only_lost(&before, &self.narrow_state()) && plain(self) => {
+                super::catch_any::AnyTry::Plain
+            }
             true => super::catch_any::AnyTry::Changes,
         };
         self.f.catch_depth -= catches;
