@@ -27,6 +27,7 @@ mod bigint_call;
 mod bound_values;
 mod catch_any;
 pub(crate) mod catch_kept;
+mod concat_hint;
 mod lit_members;
 mod never_write;
 mod raw_memory;

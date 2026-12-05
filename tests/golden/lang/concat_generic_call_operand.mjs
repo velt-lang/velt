@@ -1,8 +1,8 @@
 // The Node twin of tests/golden/lang/concat_generic_call_operand.velt (the same program without its
 // types).
-// A generic call as an operand of a string `+` (`"s" + xs.reduce(f, 0)`): the string gives the
-// call no type to infer, so its type parameters come from its arguments, as in TypeScript
-// (#4506).
+// A generic call as an operand of a string `+` (`"s" + xs.reduce(f, 0)`): the call's type
+// parameters come from its arguments, as in TypeScript; the string only types a call that has
+// nothing else (concat_generic_call_string_typed) (#4506).
 function first(xs) {
   return xs[0];
 }
