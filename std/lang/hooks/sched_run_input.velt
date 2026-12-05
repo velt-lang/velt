@@ -2,7 +2,8 @@
 // during it (sched_run.velt `ended`, `runEnd`; #4453): the task is queued on the input, as a wake
 // of an idle task by that input is, ahead of input still in the inbox, and after the tasks a poll
 // on that worker spawned since input was last taken, as any input that comes in after a spawn is
-// (sched_spawn_first.velt, #4455). Every other poll end queues the task in line, as before.
+// (sched_spawn_first.velt, #4455). Every other poll end queues the task in line, as before
+// (`requeue`).
 
 import { inline, noInline } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
@@ -10,6 +11,7 @@ import * as q from "./sched_queue";
 import * as sf from "./sched_spawn_first";
 import * as t from "./sched_task";
 import * as tf from "./sched_turn_fresh";
+import * as wk from "./sched_wake";
 
 /**
  * Task `k`'s poll on worker `e` (`mode`: its `E_MODE` at the poll's start) ended in state `was`, not
@@ -50,4 +52,28 @@ export function inputRequeue(e: usize, k: usize): void {
   }
   q.pushIo(e, k);
   q.unlock(e, now);
+}
+
+/**
+ * Queues task `k` again in line after its poll on worker `e` (`mode` as sched_run.velt `run`'s),
+ * or leaves it in `E_AGAIN` (`again`).
+ */
+export function requeue(e: usize, k: usize, mode: u32): void {
+  if (again(e, mode)) {
+    m.st(e + t.E_AGAIN, k);
+  } else {
+    wk.push(e, k);
+  }
+}
+
+/**
+ * Does the task worker `e` polled, woken during its poll, wait in `E_AGAIN` rather than queue
+ * (`mode` as `run`'s)? On a lazy worker 0, until the look after the poll; on a shared worker
+ * with its queues empty, it runs next from there with no lock, a push or a pop (sched_loop.velt
+ * `turnShared` queues it once anything else is queued first). What it printed was published at
+ * its poll's end all the same (sched_run.velt `run`).
+ */
+@inline("always")
+export function again(e: usize, mode: u32): bool {
+  return mode === t.M_LAZY || (mode !== 0 && q.ownEmpty(e));
 }
