@@ -1,8 +1,9 @@
 //! A typed proxy's field read routes its `get` trap's error only in a program where velt_sema
 //! counted such a read (`Program::proxy_field_errors`, #4396): a program whose proxies all have
-//! an empty handler reads through the glue, as before, even where a `catch` would take the
-//! error of the `Proxy` method (here it throws `any`, the program converting a throwing accessor
-//! to `any` through `Object.defineProperty`).
+//! an empty handler reads through the glue, as before, even in a function whose error type
+//! takes the error of the `Proxy` method (here both are `any`: the program converts a throwing
+//! accessor to `any` through `Object.defineProperty`, and `show` reads a member of the proxy
+//! through `any`, which throws what the `Proxy` method throws).
 
 use super::*;
 use crate::vir::{Callee, Terminator};
@@ -24,23 +25,20 @@ function make<T>(get: () => T, set?: (v: T) => void): Rw<T> {
 const c = make(() => stored * 2, (v) => { stored = v; });
 const p = new Proxy({ n: 1 }, HANDLER);
 function show(): void {
-  try {
-    console.log(c.value);
-  } catch (e) {
-    console.log(\"caught\");
-  }
+  console.log(p.n);
+  console.log(c.value);
 }
 show();
-console.log(p.n);
 ";
 
-/// Does `name` call the `Proxy` class's `get` method directly (a routed read)?
-fn calls_proxy_get(v: &vir::Program, name: &str) -> bool {
+/// Does `name` read a typed proxy's field through the glue (`_Gproxyget_…`), which can return
+/// no error? A routed read calls the `Proxy` class's `get` method instead.
+fn calls_get_glue(v: &vir::Program, name: &str) -> bool {
     user_fn(v, name).blocks.iter().any(|b| match &b.term {
         Terminator::Call {
             callee: Callee::Func(f),
             ..
-        } => v.funcs[f.0 as usize].symbol.contains("proxyGet"),
+        } => v.funcs[f.0 as usize].symbol.starts_with("_Gproxyget_"),
         _ => false,
     })
 }
@@ -48,11 +46,11 @@ fn calls_proxy_get(v: &vir::Program, name: &str) -> bool {
 #[test]
 fn an_empty_handler_keeps_the_glue_and_a_trap_routes() {
     let v = lower_src(&SRC.replace("HANDLER", "{}"));
-    assert!(!calls_proxy_get(&v, "show"), "`show` routes the read:\n{v}");
+    assert!(calls_get_glue(&v, "show"), "`show` routes the read:\n{v}");
     let trap = "{ get(t: any, k: any, r: any): any { return Reflect.get(t, k, r); } }";
     let v = lower_src(&SRC.replace("HANDLER", trap));
     assert!(
-        calls_proxy_get(&v, "show"),
+        !calls_get_glue(&v, "show"),
         "`show` reads through the glue:\n{v}"
     );
 }
