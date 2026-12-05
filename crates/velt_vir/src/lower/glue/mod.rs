@@ -17,6 +17,7 @@
 //! | QueuedDrop | `(b: ptr)`                        | drop the value in heap box `b` and free it, or the boxed value `b` (drop_depth.rs) |
 //! | ObjClone  | `(obj: ptr) -> ptr`                | deep copy of a class object              |
 //! | ObjFormat | `(buf: ptr, obj: ptr, depth: u32)` | append `Name { field: value, … }`        |
+//! | ObjToString | `(buf: ptr, obj: ptr)`           | append `String(obj)` through the class's `toString()` (hooks.rs) |
 //! | DynDrop/DynClone/DynFormat | as Obj*, on the data pointer of an interface value |
 //! | DynShare  | `(data: ptr) -> ptr`               | data of another reference (share.rs)     |
 //! | Transfer  | `(p: ptr)`                         | make `*p` safe for another thread, in place (transfer.rs) |
@@ -118,6 +119,9 @@ pub(crate) enum Glue {
     QueuedDrop,
     ObjClone,
     ObjFormat,
+    /// `(buf, obj)`: `String(obj)` of a class with a `toString()`, in its table, for a base
+    /// class without one (`SLOT_TO_STRING`, hooks.rs).
+    ObjToString,
     DynDrop,
     DynClone,
     DynFormat,
@@ -203,6 +207,9 @@ pub(super) const SLOT_DROP: i128 = -1;
 pub(super) const SLOT_CLONE: i128 = -2;
 pub(super) const SLOT_FORMAT: i128 = -3;
 pub(super) const SLOT_SHARE: i128 = -4;
+/// A class's `Glue::ObjToString`, in its class table only (interface tables hold `SLOT_SHARE`
+/// there): for a class with a `toString()`, 0 for one without (hooks.rs `push_sub_to_string`).
+pub(in crate::lower) const SLOT_TO_STRING: i128 = -4;
 /// A class's name, as a static string object (not a function): `Uncaught <Class>` reports the
 /// dynamic class of an error typed as one of its bases.
 pub(in crate::lower) const SLOT_NAME: i128 = -5;
@@ -230,6 +237,7 @@ impl Glue {
             Glue::QueuedDrop => "queueddrop",
             Glue::ObjClone => "objclone",
             Glue::ObjFormat => "objformat",
+            Glue::ObjToString => "objtostring",
             Glue::DynDrop => "dyndrop",
             Glue::DynClone => "dynclone",
             Glue::DynFormat => "dynformat",
@@ -340,7 +348,7 @@ impl Glue {
                 (vec![Ptr, Ptr, Ptr], Unit)
             }
             Glue::AnyNumberError | Glue::Uncaught => (vec![Ptr], Unit),
-            Glue::JsText => (vec![Ptr, Ptr], Unit),
+            Glue::JsText | Glue::ObjToString => (vec![Ptr, Ptr], Unit),
         }
     }
 }
@@ -371,6 +379,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::QueuedDrop => lw.queued_drop_body(args[0], ty),
             Glue::ObjClone => lw.obj_clone_body(args[0], ty),
             Glue::ObjFormat => lw.obj_format_body(a(0), args[1], a(2), ty),
+            Glue::ObjToString => lw.obj_to_string_body(a(0), args[1], ty),
             Glue::DynDrop => lw.dyn_drop_body(args[0], ty),
             Glue::DynClone => lw.dyn_clone_body(args[0], ty),
             Glue::DynFormat => lw.dyn_format_body(a(0), args[1], a(2), ty),

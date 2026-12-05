@@ -676,6 +676,9 @@ impl FnLower<'_, '_> {
             return;
         }
         if let Some(tag) = self.object_tag(ty) {
+            if self.push_sub_to_string(buf, place, ty, |lw| lw.push_text(buf, tag)) {
+                return;
+            }
             return self.push_text(buf, tag);
         }
         match self.cx.kind(ty) {

@@ -1,0 +1,109 @@
+// A value typed as a class without `valueOf()` that holds a subclass with one: `a + ""`,
+// `"" + a` and `+=` call the subclass's first (the hint "default"), while `${a}`, `String(a)`
+// and `join` call `toString()` first, as Node does (#4494). Also `| null`, optional
+// parameters, fields, call results, generic classes, an override of the subclass's
+// `valueOf()` and a subclass of `Error`.
+class A {
+  n = 1;
+}
+
+class V extends A {
+  valueOf(): number {
+    return 42;
+  }
+  toString(): string {
+    return "V!";
+  }
+}
+
+class V2 extends A {
+  valueOf(): number {
+    return 7;
+  }
+}
+
+class V3 extends V2 {
+  toString(): string {
+    return "V3";
+  }
+}
+
+class V4 extends V {
+  override valueOf(): number {
+    return 4;
+  }
+}
+
+class T extends A {
+  toString(): string {
+    return "T";
+  }
+}
+
+class E extends Error {
+  valueOf(): number {
+    return 5;
+  }
+}
+
+function f(a: A) {
+  console.log(`${a}`, String(a), a + "", "" + a, [a].join());
+}
+
+function g<X>(x: X): string {
+  return "" + x;
+}
+
+function h(a: A | null): string {
+  return "<" + a;
+}
+
+f(new V());
+f(new V2());
+f(new V3());
+f(new V4());
+f(new T());
+f(new A());
+console.log(g<A>(new V()), g<A>(new V2()), g<A>(new T()));
+console.log(h(new V()), h(null), h(new T()));
+let s = "x";
+const a: A = new V2();
+s += a;
+console.log(s);
+const e: Error = new E("m");
+console.log("" + e, `${e}`);
+
+function u(a?: A): string {
+  return a + "|";
+}
+
+console.log(u(new V()), u(), u(new A()));
+
+class Box {
+  a: A = new V2();
+}
+
+const b = new Box();
+console.log(b.a + "!", "" + b.a);
+
+function mk(): A {
+  return new V();
+}
+
+console.log(mk() + "", [new V(), new A(), new V2()].map((x: A) => x + "").join(" "));
+
+class G<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+}
+
+class GV<T> extends G<T> {
+  valueOf(): number {
+    return 9;
+  }
+}
+
+const gg: G<string> = new GV<string>("s");
+console.log(gg + "", `${gg}`);
