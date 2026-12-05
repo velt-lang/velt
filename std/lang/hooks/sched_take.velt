@@ -30,6 +30,7 @@ function take(e: usize, head: usize, n: usize, into: usize, carry: bool): usize 
   while (i < n && k !== 0) {
     const next = m.ld(k + t.T_NEXT);
     if (t.movable(k) || (carry && t.carryable(k))) {
+      q.left(e, k);
       m.st(k + t.T_NEXT, chain);
       chain = k;
       taken++;
@@ -135,6 +136,7 @@ export function takeFresh(e: usize, within: usize, max: usize): usize {
   while (k !== 0 && i < within && taken < max) {
     const next = m.ld(k + t.T_NEXT);
     if (t.fresh(k) && t.movable(k)) {
+      q.left(e, k);
       if (prev === 0) {
         m.st(e + t.E_HEAD, next);
       } else {
@@ -181,6 +183,7 @@ export function takeLazy(e: usize, head: usize, tail: usize, chain: usize): usiz
   while (want > 0) {
     const next = m.ld(k + t.T_NEXT);
     if (t.movable(k)) {
+      q.left(e, k);
       m.st(k + t.T_NEXT, chain);
       chain = k;
     } else {

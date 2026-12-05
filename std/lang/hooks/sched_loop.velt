@@ -15,12 +15,14 @@ import * as pk from "./sched_park";
 import * as q from "./sched_queue";
 import * as rx from "./sched_relax";
 import * as run from "./sched_run";
+import * as sf from "./sched_spawn_first";
 import * as sp from "./sched_spread";
 import * as tq from "./sched_take";
 import * as t from "./sched_task";
 import * as tick from "./sched_tick";
 import * as tw from "./sched_turn_work";
 import * as wk from "./sched_wake";
+import * as yr from "./sched_yield_round";
 
 /**
  * One step of the worker: take the inbox, run the next ready task (sched_queue.velt), or, with
@@ -213,6 +215,8 @@ export function turnLazy(e: usize): bool {
   if (!alone(e)) {
     return false;
   }
+  // The poll's spawns joined the second queue (`alone`): input queued before runs after them.
+  sf.polled(e, 0);
   ioCountdown(e, 0);
   // The task woken during its poll (`E_AGAIN`) queues behind what is queued; with nothing queued it
   // stays there and runs next, without a push and a pop.
@@ -332,12 +336,16 @@ function runLocal(e: usize, mode: u32, first: usize): void {
 
 /**
  * One word for the I/O, counting down: it reaches 0 every `IO_INTERVAL` polls of a busy worker,
- * or after this one when the poll queued bytes with `writeLater` (sched_io.velt `due` set it to 1).
+ * or after this one when the poll queued bytes with `writeLater` (sched_io.velt `due` set it to 1)
+ * or the second queue reached a round of yields (sched_yield_round.velt `roundDue`).
  * Whether it reached 0 (the I/O ran).
  */
 @inline("always")
 function ioCountdown(e: usize, mode: u32): bool {
-  const n = m.ld(e + t.E_TICK) - 1;
+  let n = m.ld(e + t.E_TICK) - 1;
+  if (m.ld(e + t.E_YROUND) !== 0) {
+    n = yr.roundDue(e, n);
+  }
   m.st(e + t.E_TICK, n);
   if (n === 0) {
     tick.ioDue(e, mode);

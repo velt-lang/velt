@@ -187,12 +187,26 @@ export function popRest(e: usize, mode: u32): usize {
     m.st(e + t.E_HEAD, next);
     if (next === 0) {
       m.st(e + t.E_TAIL, 0);
+      // Every task it held ran: the fair pass's wait (`tick`) ends (#4459).
+      m.st(e + t.E_FAIR_DUE, 0);
     }
     if (mode !== 0) {
       m.st(e + t.E_RLEN, m.ld(e + t.E_RLEN) - 1);
     }
+    left(e, k);
   }
   return k;
+}
+
+/**
+ * Task `k` left worker `e`'s second queue (to run, or taken by another worker; the queue locked):
+ * when it is the last task spawned, input taken later waits for no spawn (sched_spawn_first.velt).
+ */
+@inline("always")
+export function left(e: usize, k: usize): void {
+  if (k === m.ld(e + t.E_SPAWNED)) {
+    m.st(e + t.E_SPAWNED, 0);
+  }
 }
 
 /** Takes the first task of the input queue (0: none). */
@@ -307,8 +321,9 @@ function popSlow(e: usize, mode: u32): usize {
 
 /**
  * At each reactor turn (its time in `E_NOW`): the second queue's wait starts when the turn finds
- * both queues holding tasks, ends when it finds the second empty, and once it reached `FAIR` a
- * fair pass starts.
+ * both queues holding tasks, ends when the second empties (`popRest`) or the turn finds it empty,
+ * and once it reached `FAIR` a fair pass starts. (A wait the queue's emptying between two turns
+ * did not end gave a yield queued just now a pass ahead of the timers due: #4459.)
  */
 export function tick(e: usize, mode: u32): void {
   if (m.ld(e + t.E_HEAD) === 0) {

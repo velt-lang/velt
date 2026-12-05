@@ -31,6 +31,8 @@ export function ioDue(e: usize, mode: u32): void {
     m.st(e + t.E_LOOKS, m.ld(e + t.E_LOOKS) + 1);
   }
   m.st(e + t.E_TICK, interval(e, mode));
+  // The timers due are looked at now: the next yield starts the next round (sched_yield_round).
+  m.st(e + t.E_YROUND, 0);
   ioTick(e, m.ld(e + t.E_IO));
 }
 

@@ -361,11 +361,17 @@ export const E_TURN_FLIP_RACED: usize = 1120;
  */
 export const E_TURN_TOOK: usize = 1136;
 /**
- * Whether a poll on this worker spawned a task on it since input was last taken (1; 0: none):
- * the input taken next runs behind the second queue (sched_queue.velt `spawnsFirst`).
+ * The last task a poll on this worker spawned on it since input was last taken, until it leaves
+ * the second queue (0: none): the input taken next runs behind the second queue up to it
+ * (sched_spawn_first.velt `spawnsFirst`).
  */
 export const E_SPAWNED: usize = 1144;
-export const E_SIZE: usize = 1152;
+/**
+ * The first task of the next round of yields on this worker (0: none), while timers are set: the
+ * I/O tick comes when the second queue reaches it (sched_spawn_first.velt `yielded`, `roundDue`).
+ */
+export const E_YROUND: usize = 1152;
+export const E_SIZE: usize = 1160;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */

@@ -1,0 +1,164 @@
+// velt/lang/hooks (tests): input waits for the second queue up to the last spawned task
+// (sched_spawn_first.velt `spawnsFirst`, `polled`; sched_queue.velt `left`, #4459). Hand-made task
+// and worker blocks stand in for the polls and the worker.
+import { describe, expect, it } from "velt/test";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as q from "velt/lang/hooks/sched_queue";
+import * as sf from "velt/lang/hooks/sched_spawn_first";
+import * as t from "velt/lang/hooks/sched_task";
+
+/** Bytes of a hand-made task block: past every field these read or write. */
+const TASK: usize = 256;
+
+/** A worker block in shared mode whose second queue holds `ks`, in order, and one input task. */
+function worker(ks: usize[], input: usize): usize {
+  const e = m.zeroed(t.E_SIZE);
+  m.st32(e + t.E_MODE, t.M_SHARED);
+  let last: usize = 0;
+  for (const k of ks) {
+    m.st(k + t.T_NEXT, 0);
+    if (last === 0) {
+      m.st(e + t.E_HEAD, k);
+    } else {
+      m.st(last + t.T_NEXT, k);
+    }
+    last = k;
+  }
+  m.st(e + t.E_TAIL, last);
+  m.st(e + t.E_RLEN, ks.length as usize);
+  if (input !== 0) {
+    m.st(input + t.T_NEXT, 0);
+    m.st(e + t.E_IHEAD, input);
+    m.st(e + t.E_ITAIL, input);
+    m.st(e + t.E_ILEN, 1);
+  }
+  return e;
+}
+
+/** `n` task blocks. */
+function tasks(n: number): usize[] {
+  const ks: usize[] = [];
+  for (let i = 0; i < n; i++) {
+    ks.push(m.zeroed(TASK));
+  }
+  return ks;
+}
+
+function free(e: usize, ks: usize[]): void {
+  m.release(e, t.E_SIZE);
+  for (const k of ks) {
+    m.release(k, TASK);
+  }
+}
+
+describe("input after a spawn (#4459)", () => {
+  it("waits for the second queue up to the last spawned task, not behind it", () => {
+    const ks = tasks(4);
+    // a, the spawned b, then c queued behind it (a yield's); x is input.
+    const e = worker([ks[0], ks[1], ks[2]], ks[3]);
+    try {
+      m.st(e + t.E_SPAWNED, ks[1]);
+      q.lock(e, t.M_SHARED);
+      sf.spawnsFirst(e);
+      q.unlock(e, t.M_SHARED);
+      expect(m.ld(e + t.E_FAIR_LEFT)).toBe(2);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(0);
+    } finally {
+      free(e, ks);
+    }
+  });
+
+  it("waits for the whole second queue when the spawned task is not there", () => {
+    const ks = tasks(4);
+    const e = worker([ks[0], ks[1]], ks[3]);
+    try {
+      m.st(e + t.E_SPAWNED, ks[2]);
+      q.lock(e, t.M_SHARED);
+      sf.spawnsFirst(e);
+      q.unlock(e, t.M_SHARED);
+      expect(m.ld(e + t.E_FAIR_LEFT)).toBe(2);
+    } finally {
+      free(e, ks);
+    }
+  });
+
+  it("keeps a fair pass under way as it is", () => {
+    const ks = tasks(3);
+    const e = worker([ks[0], ks[1]], ks[2]);
+    try {
+      m.st(e + t.E_SPAWNED, ks[0]);
+      m.st(e + t.E_FAIR_LEFT, 2);
+      q.lock(e, t.M_SHARED);
+      sf.spawnsFirst(e);
+      q.unlock(e, t.M_SHARED);
+      expect(m.ld(e + t.E_FAIR_LEFT)).toBe(2);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(0);
+    } finally {
+      free(e, ks);
+    }
+  });
+
+  it("forgets the spawn once its task leaves the second queue, and only then", () => {
+    const ks = tasks(2);
+    const e = worker([ks[0], ks[1]], 0);
+    try {
+      m.st(e + t.E_SPAWNED, ks[1]);
+      q.lock(e, t.M_SHARED);
+      expect(q.popRest(e, t.M_SHARED)).toBe(ks[0]);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(ks[1]);
+      expect(q.popRest(e, t.M_SHARED)).toBe(ks[1]);
+      q.unlock(e, t.M_SHARED);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(0);
+    } finally {
+      free(e, ks);
+    }
+  });
+
+  it("ends the fair pass's wait when the second queue empties", () => {
+    const ks = tasks(2);
+    const e = worker([ks[0], ks[1]], 0);
+    try {
+      m.st(e + t.E_FAIR_DUE, 5);
+      q.lock(e, t.M_SHARED);
+      q.popRest(e, t.M_SHARED);
+      expect(m.ld(e + t.E_FAIR_DUE)).toBe(5);
+      q.popRest(e, t.M_SHARED);
+      q.unlock(e, t.M_SHARED);
+      expect(m.ld(e + t.E_FAIR_DUE)).toBe(0);
+    } finally {
+      free(e, ks);
+    }
+  });
+
+  it("runs the spawns before input already queued when the spawning poll ends", () => {
+    const ks = tasks(3);
+    const e = worker([ks[0], ks[1]], ks[2]);
+    try {
+      m.st(e + t.E_SPAWNED, ks[0]);
+      sf.polled(e, t.M_SHARED);
+      expect(m.ld(e + t.E_FAIR_LEFT)).toBe(1);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(0);
+    } finally {
+      free(e, ks);
+    }
+  });
+
+  it("leaves the mark for the input to come when none is queued, and on a lazy worker 0", () => {
+    const ks = tasks(3);
+    const e = worker([ks[0]], 0);
+    const lazy = worker([ks[1]], ks[2]);
+    try {
+      m.st(e + t.E_SPAWNED, ks[0]);
+      sf.polled(e, t.M_SHARED);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(ks[0]);
+      expect(m.ld(e + t.E_FAIR_LEFT)).toBe(0);
+      // A lazy worker 0's spawns join its queue at the look after the poll, which calls it then.
+      m.st(lazy + t.E_SPAWNED, ks[1]);
+      sf.polled(lazy, t.M_LAZY);
+      expect(m.ld(lazy + t.E_SPAWNED)).toBe(ks[1]);
+    } finally {
+      m.release(lazy, t.E_SIZE);
+      free(e, ks);
+    }
+  });
+});

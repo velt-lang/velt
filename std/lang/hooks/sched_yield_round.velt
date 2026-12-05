@@ -1,0 +1,52 @@
+// velt/lang/hooks (internal): a round of yields runs after the timers due before it (#4459). Node
+// runs the `setImmediate` callbacks queued before its check phase began, all of them, then the
+// timers due by then, then the next round of callbacks. Here a yield queues its task at the end of
+// the worker's second queue, and the reactor's look (sched_tick.velt `ioTick`, which fires the due
+// timers into the input) came every `IO_INTERVAL` polls: a yield resumed before the timers due when
+// it yielded.
+//
+// So the first task that yields while timers are set marks the worker with itself
+// (sched_task.velt `E_YROUND`): it and the yields behind it are the next round. When the second
+// queue reaches it (it is at the head, or waits to run again at once: `E_AGAIN`), the look comes
+// right after that poll (`roundDue`, through sched_loop.velt `ioCountdown`, as for a
+// `writeLater`), and the timers' wakes, input, run before it. A round of several yielders gets one
+// look, after its last poll; a lone yielder one after each of its polls, as Node's loop turns once
+// per round. Every look clears the mark (sched_tick.velt `ioDue`): the timers due were looked at,
+// and a task that left the second queue another way (taken, queued on the input, done) holds it
+// for an I/O interval at most. Nothing changes while no timer is set; each poll's end reads one
+// word.
+
+import { inline } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as pk from "./sched_park";
+import * as t from "./sched_task";
+import * as tw from "./sched_turn_work";
+
+/**
+ * Task `k` on worker `e` yielded, and its poll ends (before it is queued again): it starts the
+ * next round while timers are set and no round is marked.
+ */
+@inline("always")
+export function yielded(e: usize, k: usize): void {
+  if (m.ld(e + t.E_YROUND) === 0 && pk.timersAny(e)) {
+    m.st(e + t.E_YROUND, k);
+  }
+}
+
+/** The poll of task `k` on worker `e` ended in state `was`: when its root yielded, `yielded`. */
+@inline("always")
+export function endedIn(e: usize, k: usize, was: u32): void {
+  if ((was & ~tw.S_FRESH) === t.YIELDED) {
+    yielded(e, k);
+  }
+}
+
+/**
+ * The I/O countdown `n` after a poll on worker `e` with a round marked: 0, the look now, when the
+ * second queue reached the round's first task, which then runs after the timers due.
+ */
+@inline("always")
+export function roundDue(e: usize, n: usize): usize {
+  const r = m.ld(e + t.E_YROUND);
+  return m.loadRelaxed(e + t.E_HEAD) === r || m.ld(e + t.E_AGAIN) === r ? 0 : n;
+}

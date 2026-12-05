@@ -1,0 +1,62 @@
+// velt/lang/hooks (tests): a round of yields gets one look at the timers, when the second queue
+// reaches it (sched_yield_round.velt, #4459). Hand-made task and worker blocks stand in for the
+// polls and the worker; a nonzero `E_TIMERS` stands in for a sleep (it is never followed here).
+import { describe, expect, it } from "velt/test";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as pk from "velt/lang/hooks/sched_park";
+import * as t from "velt/lang/hooks/sched_task";
+import * as yr from "velt/lang/hooks/sched_yield_round";
+
+/** Bytes of a hand-made task block: past every field these read or write. */
+const TASK: usize = 256;
+
+describe("a round of yields (#4459)", () => {
+  it("starts with the first task that yields while timers are set", () => {
+    const e = m.zeroed(t.E_SIZE);
+    const a = m.zeroed(TASK);
+    const b = m.zeroed(TASK);
+    try {
+      yr.yielded(e, a);
+      // No timer: no round (the program's Node timer order may be set by another test).
+      expect(m.ld(e + t.E_YROUND)).toBe(pk.timersAny(e) ? a : 0);
+      m.st(e + t.E_YROUND, 0);
+      m.st(e + t.E_TIMERS, 1);
+      yr.yielded(e, a);
+      yr.yielded(e, b);
+      expect(m.ld(e + t.E_YROUND)).toBe(a);
+      // Only a yield's end counts.
+      m.st(e + t.E_YROUND, 0);
+      yr.endedIn(e, b, t.NOTIFIED);
+      expect(m.ld(e + t.E_YROUND)).toBe(0);
+      yr.endedIn(e, b, t.YIELDED);
+      expect(m.ld(e + t.E_YROUND)).toBe(b);
+    } finally {
+      m.st(e + t.E_TIMERS, 0);
+      m.release(e, t.E_SIZE);
+      m.release(a, TASK);
+      m.release(b, TASK);
+    }
+  });
+
+  it("looks at the timers once the second queue reaches the round", () => {
+    const e = m.zeroed(t.E_SIZE);
+    const a = m.zeroed(TASK);
+    const b = m.zeroed(TASK);
+    try {
+      m.st(e + t.E_YROUND, a);
+      // b first: the round's look waits.
+      m.st(e + t.E_HEAD, b);
+      expect(yr.roundDue(e, 7)).toBe(7);
+      m.st(e + t.E_HEAD, a);
+      expect(yr.roundDue(e, 7)).toBe(0);
+      // A lone yielder runs again from `E_AGAIN`, the queue empty.
+      m.st(e + t.E_HEAD, 0);
+      m.st(e + t.E_AGAIN, a);
+      expect(yr.roundDue(e, 7)).toBe(0);
+    } finally {
+      m.release(e, t.E_SIZE);
+      m.release(a, TASK);
+      m.release(b, TASK);
+    }
+  });
+});
