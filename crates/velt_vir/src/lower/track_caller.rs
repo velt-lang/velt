@@ -123,9 +123,19 @@ const UNTRACKED: [&str; 12] = [
     velt_common::std_hook!(any_prim_keep),
 ];
 
-/// Is the function named `name` (its full name) one of [`UNTRACKED`]?
+/// The record view hooks that stop a write or delete a fixed shape can't take (std/lang/hooks/
+/// any_record.velt, #4472): lowering calls them from std's `Record` methods (record_view.rs),
+/// where no call site of the program's is at hand, so their stops report none rather than a line
+/// of std's.
+const SITELESS: [&str; 3] = [
+    velt_common::std_hook!(record_view_try_set_one),
+    velt_common::std_hook!(record_view_delete_one),
+    velt_common::std_hook!(record_view_flush_check),
+];
+
+/// Is the function named `name` (its full name) one of [`UNTRACKED`] or [`SITELESS`]?
 fn untracked(name: &str) -> bool {
-    UNTRACKED.contains(&name)
+    UNTRACKED.contains(&name) || SITELESS.contains(&name)
 }
 
 /// Is the function named `name` (its full name) a prebuilt hook (velt_common
@@ -148,8 +158,8 @@ fn prebuilt_hook(name: &str) -> bool {
 }
 
 impl Cx<'_> {
-    /// Whether `def` is a standard-library function of [`UNTRACKED`], whose stops report the
-    /// call site passed to it (its panics get no ` at …` suffix).
+    /// Whether `def` is a standard-library function of [`UNTRACKED`] or [`SITELESS`], whose stops
+    /// report the call site passed to it, or none (its panics get no ` at …` suffix).
     pub(super) fn reports_own_site(&self, def: DefId) -> bool {
         match (self.hir.def(def), self.locs.as_ref()) {
             (hir::Def::Fn(f), Some(m)) => m.is_std(f.span) && untracked(&f.name),

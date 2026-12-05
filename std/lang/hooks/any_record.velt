@@ -43,15 +43,17 @@ function anyEntry(o: any, k: string): any {
 // record, sends a keyed read or write to the source (`recordViewGetOne` and the others) and
 // rebuilds the mirror before a read of the whole record (`recordViewSyncAll`), through `any`. A key
 // an object of a fixed shape (a class instance, an object type's value, an array) has no field
-// for can't be added to it, nor a key deleted from it. Then the view becomes a plain record of its
-// mirror, the copy the conversion made before views, and the key goes there, where Node adds or
-// deletes it on the object itself: `recordViewTrySetOne` writes the mirror instead of the source
-// and says so, and lowering asks before a delete or the write of a spread's keys
-// (`recordViewDeleteCopies`, `recordViewFlushCopies`). So does a write of a class instance's or
-// object type's key that no member takes the value for (velt_vir's `AnyTrySet` decides): a value
-// the field's type can't hold (a string or `null` for a `number` field, an object literal for a
-// class field), a method, `constructor`, a `readonly` field, a getter alone. Node stores such a
-// value in the object; here the object keeps its own, and the view holds the value.
+// for can't be added to it, nor one of its fields deleted. Node adds or deletes it on the object
+// itself; here the write, the delete or a spread's write of such keys stops the program with
+// Node's strict-mode `TypeError` for an object that takes no new keys (#4472, owner decisions
+// q206 and q212): "Cannot add property k, object is not extensible" (`addError`), "Cannot
+// delete property 'k' of #<Object>" (`deleteError`). A delete of a key the source doesn't have
+// deletes nothing, as in Node. A write of a key the shape has that no member takes the value for
+// (velt_vir's `AnyTrySet` decides: a value the field's type can't hold, a string or `null` for a
+// `number` field, an object literal for a class field; a method, `constructor`, a `readonly`
+// field, a getter alone) makes the view a plain record of its mirror, the copy the conversion
+// made before views, and the value goes there: `recordViewTrySetOne` writes the mirror instead
+// of the source and says so. Node stores such a value in the object itself.
 
 /** The source of a record view: the object an `any` held when it was converted. */
 export class RecordViewSource {
@@ -182,10 +184,10 @@ export function recordViewSetOne(s: RecordViewSource, k: string, v: any) {
 /**
  * `v` written to the source of `s` under `k`, as `recordViewSetOne` writes it, where the source's
  * own write (velt_vir lower/any_try_set.rs, tried first) didn't take it: 1. `status` is what that
- * write answered (-1: not tried). Where the fixed shape has no member that takes `v` under `k`
- * (`KIND`: a method, a key it lacks, a value its type can't hold) or no room for `k`, `v` goes to
- * `m`, the view's mirror, brought up to date first: 0, and the view is that copy from here on
- * (module docs). Node stores such a value in the object itself.
+ * write answered (-1: not tried). A key the fixed shape has no room for stops the program with
+ * Node's `TypeError` (module docs). Where its member under `k` doesn't take `v` (`KIND`: a
+ * method, a value its type can't hold), `v` goes to `m`, the view's mirror, brought up to date
+ * first: 0, and the view is that copy from here on. Node stores such a value in the object itself.
  */
 export function recordViewTrySetOne(
   s: RecordViewSource,
@@ -200,33 +202,29 @@ export function recordViewTrySetOne(
     t[k] = v;
     return 1;
   }
+  const kind = viewShape(s);
+  if (kind != OPEN && !fieldOf(s, kind, k)) {
+    panic(addError(k));
+  }
   if (status == KIND) {
     return copyWith(t, m, k, v);
   }
-  const kind = viewShape(s);
-  if (kind == OPEN) {
-    // A record takes any key and value, and keeps taking it.
-    t[k] = v;
-    return 1;
-  }
   if (kind == ARRAY) {
     const i = arrayIndex(k);
-    if (k === "length" || (i >= 0 && i < (t.length as number) && !clash(t[i], v))) {
-      if (i >= 0) {
-        t[i] = v;
-      } else {
-        t[k] = v;
-      }
-      return 1;
+    if (i >= 0 && clash(t[i], v)) {
+      return copyWith(t, m, k, v);
     }
-  } else if (viewFields(s).includes(k)) {
-    // A field, where the source's own write wasn't tried (a generic subclass): written as
-    // without a view. (No `in` here or below: a program's first `in` through `any` gives every
-    // `any` table that slot.)
-    t[k] = v;
+    if (i >= 0) {
+      t[i] = v;
+    } else {
+      t[k] = v;
+    }
     return 1;
   }
-  return copyWith(t, m, k, v);
+  // A record takes any key and value, and keeps taking it; a field, where the source's own write
+  // wasn't tried (a generic subclass), is written as without a view.
+  t[k] = v;
+  return 1;
 }
 
 /** The source's own write's answers (velt_vir lower/any_try_set.rs `ST_KIND`, `ST_SLOW`). */
@@ -241,6 +239,33 @@ function copyWith(t: any, m: Map<string, any>, k: string, v: any): i32 {
   }
   m.set(k.slice(0), v);
   return 0;
+}
+
+// The hooks stop with these messages themselves (`panic` in a helper would report the helper's
+// call site in this file as the stop's location).
+
+/** Node's `TypeError` for a new key `k` on an object that takes none. */
+function addError(k: string): string {
+  return `TypeError: Cannot add property ${k}, object is not extensible`;
+}
+
+/** Node's `TypeError` for a delete of the key `k` of `t` (of shape `kind`). */
+function deleteError(t: any, kind: i32, k: string): string {
+  return `TypeError: Cannot delete property '${k}' of ${described(t, kind)}`;
+}
+
+/** `t` as Node's messages name it: `#<P>` for an instance of class `P`, else `#<Object>`. */
+function described(t: any, kind: i32): string {
+  if (kind == ARRAY) {
+    return "[object Array]";
+  }
+  const info = anyReflectInfo(t);
+  if (info.startsWith("class|")) {
+    const name = info.split("|")[2];
+    const short = name.split("::").pop();
+    return `#<${short == undefined ? name : short}>`;
+  }
+  return "#<Object>";
 }
 
 /**
@@ -262,14 +287,19 @@ function clash(cur: any, v: any): bool {
   return false;
 }
 
-/** Whether a delete through the view of `s` makes it a copy first: the source's shape is fixed. */
-export function recordViewDeleteCopies(s: RecordViewSource): bool {
-  return viewShape(s) != OPEN;
-}
-
-/** The key `k` deleted from the source. */
+/**
+ * The key `k` deleted from the source: of a fixed shape, one it doesn't have is deleted already
+ * (as in Node), and one it has stops the program with Node's `TypeError` (module docs).
+ */
 export function recordViewDeleteOne(s: RecordViewSource, k: string) {
   const t = s.target;
+  const kind = viewShape(s);
+  if (kind != OPEN) {
+    if (Object.hasOwn(t, k)) {
+      panic(deleteError(t, kind, k));
+    }
+    return;
+  }
   delete t[k];
 }
 
@@ -296,30 +326,32 @@ function fieldOf(s: RecordViewSource, kind: i32, k: string): bool {
     const i = arrayIndex(k);
     return k === "length" || (i >= 0 && i < (t.length as number));
   }
-  // A field (a setter is written through by `recordViewTrySetOne`, key by key).
-  return viewFields(s).includes(k);
+  // A field, present or an absent optional one, or another member of the object's (a field of a
+  // function type, which reflection leaves out, a method, an accessor, `constructor`): a value
+  // none of these takes makes the view a copy, as before (module docs). A setter is written
+  // through by `recordViewTrySetOne` before it asks.
+  return viewFields(s).includes(k) || k in t;
 }
 
 /**
- * Whether writing the keys of `keys` (what a spread wrote) to the source of `s` makes the view a
- * copy first (module docs).
+ * Before the keys of `keys` (what a spread wrote) are written to the source of `s`: the program
+ * stops with Node's `TypeError` at the first one its fixed shape has no room for (module docs).
  */
-export function recordViewFlushCopies(s: RecordViewSource, keys: Map<string, any>): bool {
+export function recordViewFlushCheck(s: RecordViewSource, keys: Map<string, any>) {
   const kind = viewShape(s);
   if (kind == OPEN) {
-    return false;
+    return;
   }
   // The spread wrote to the mirror at once only when the source had no keys, so no field holds a
   // value its kind could clash with (`recordViewTrySetOne` tests the others, one by one).
+  let missing: string | null = null;
   for (const k of keys.keys()) {
     if (!fieldOf(s, kind, k)) {
-      return true;
+      missing = k;
+      break;
     }
   }
-  return false;
-}
-
-/** The key `k` deleted from `m`, the mirror of a view made a copy (module docs). */
-export function recordViewCopyDelete(m: Map<string, any>, k: string) {
-  m.delete(k);
+  if (missing != null) {
+    panic(addError(missing));
+  }
 }
