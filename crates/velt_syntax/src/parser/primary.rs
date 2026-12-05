@@ -158,12 +158,16 @@ impl<'a> Parser<'a> {
     }
 
     /// `super` is contextual (not in the keyword list); it is only meaningful as `super(args)` or
-    /// `super.method`, so anything else is reported here rather than as an unknown name later.
+    /// `super.method` (or `super[Symbol.split]`, a symbol-keyed method), so anything else is
+    /// reported here rather than as an unknown name later.
     fn parse_super(&mut self) -> ExprKind {
         let span = self.cur_span();
         self.bump();
-        if !matches!(self.peek(), Tok::LParen | Tok::Dot) {
-            self.error("`super` must be followed by `(...)` or `.name`", span);
+        if !matches!(self.peek(), Tok::LParen | Tok::Dot | Tok::LBracket) {
+            self.error(
+                "`super` must be followed by `(...)`, `.name` or `[key]`",
+                span,
+            );
         }
         ExprKind::Super
     }
