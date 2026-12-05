@@ -115,8 +115,20 @@ impl FnCx<'_, '_> {
     /// the value may be a typed proxy, the body throws what its `get` (and `set`) trap throws,
     /// as an `any`'s member does, so a caller's `catch` takes a trap's error as in JavaScript
     /// (#4396). Nothing in a program that makes no proxy, or whose traps throw nothing.
+    ///
+    /// Only where the error goes: to a `try` of this body, or to the callers of a function that
+    /// is no closure. What a closure throws must fit the function type it is used as, which a
+    /// callback's (a `then` handler, a `sort` comparator) doesn't allow, so a read in one would
+    /// turn a program that compiles into one that doesn't. There a trap's error ends the process
+    /// as uncaught, as before (velt_vir `trap_error_goes` keeps the glue). Neither in code a
+    /// generator wrote (a JSON writer of the type), whose declaration lists what it throws.
     pub(crate) fn proxy_field_src(&mut self, t: hir::TyId, write: bool, span: Span) {
-        if self.cx.scopes[self.module].is_std || !self.may_be_typed_proxy(t) {
+        let m = self.module;
+        if self.cx.scopes[m].is_std || self.cx.is_generated_module(m) || !self.may_be_typed_proxy(t)
+        {
+            return;
+        }
+        if self.f.tries.is_empty() && !self.outer.is_empty() {
             return;
         }
         if write {

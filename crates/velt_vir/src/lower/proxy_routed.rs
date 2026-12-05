@@ -15,7 +15,12 @@ use crate::vir::{Operand, Place, Ty};
 impl FnLower<'_, '_> {
     /// Field `name` of the proxy `u` through its `get` trap, called directly: the field's value
     /// (owned) as an `fty`. `None`: this body doesn't route the trap's errors.
-    pub(super) fn proxy_get_routed(&mut self, u: &Operand, name: &str, fty: TyId) -> Option<Operand> {
+    pub(super) fn proxy_get_routed(
+        &mut self,
+        u: &Operand,
+        name: &str,
+        fty: TyId,
+    ) -> Option<Operand> {
         let (pty, r) = self.proxy_route(velt_common::std_key!(proxy_get))?;
         if !self.trap_error_goes(r.throws) {
             return None;
