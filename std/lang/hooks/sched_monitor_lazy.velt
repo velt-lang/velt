@@ -11,6 +11,7 @@ import * as mon from "./sched_monitor";
 import * as q from "./sched_queue";
 import * as r from "#reactor";
 import * as rx from "./sched_relax";
+import * as sf from "./sched_spawn_first";
 import * as st from "./sched_stats";
 import * as tq from "./sched_take";
 import * as t from "./sched_task";
@@ -206,6 +207,7 @@ function lazyRescue(g: usize, now: usize): void {
   dbg.handlePause(7);
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
+    sf.movedAway(g, k);
     if (helper !== 0 && t.movable(k)) {
       mon.handOver(helper, k, moving);
     } else {

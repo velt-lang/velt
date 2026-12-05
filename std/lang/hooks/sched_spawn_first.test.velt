@@ -128,6 +128,25 @@ describe("input after a spawn (#4459)", () => {
     }
   });
 
+  it("forgets a spawn a rescue moved away, and keeps a newer one", () => {
+    const ks = tasks(3);
+    // A lazy worker 0's spawn k, moved by a rescue; its block then queued again (reused) before b,
+    // with input x.
+    const e = worker([ks[0], ks[1]], ks[2]);
+    try {
+      m.st(e + t.E_SPAWNED, ks[0]);
+      sf.movedAway(e, ks[1]);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(ks[0]);
+      sf.movedAway(e, ks[0]);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(0);
+      // Input taken now waits for no spawn: no pass stops at the reused block.
+      sf.joined(e);
+      expect(m.ld(e + t.E_FAIR_LEFT)).toBe(0);
+    } finally {
+      free(e, ks);
+    }
+  });
+
   it("ends the fair pass's wait when the second queue empties", () => {
     const ks = tasks(2);
     const e = worker([ks[0], ks[1]], 0);

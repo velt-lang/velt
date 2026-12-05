@@ -92,6 +92,19 @@ export function started(e: usize, k: usize): void {
   }
 }
 
+/**
+ * Task `k`, which a rescue took off lazy worker 0 `g` (sched_monitor_lazy.velt `lazyRescue`), went
+ * elsewhere: when it is the mark (a spawn of the poll under way, taken from `E_PREST`, which no
+ * `left` sees), the mark goes, or it would outlive the task, whose block a later task may reuse
+ * (input would then wait for that task, or its first poll would drop a newer spawn's mark). A
+ * compare and swap: `g`'s poll may store a newer spawn meanwhile, which stays.
+ */
+export function movedAway(g: usize, k: usize): void {
+  if (m.load(g + t.E_SPAWNED) === k) {
+    m.cas(g + t.E_SPAWNED, k, 0);
+  }
+}
+
 /** The poll of task `k` on worker `e`, marked by `markPoll`, ends: `spawnedInPoll`. */
 @noInline
 export function polledSpawned(e: usize, k: usize): void {
