@@ -16,15 +16,24 @@ use crate::hir::{self, AdtKind, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
 pub(crate) enum PlanItem {
     /// A key written (`k: v`, `k`).
     Key(String),
-    /// A source's keys, with the index of the source field each reads, and the variable it
-    /// is when it is one (`hir::LocalId`).
-    Source(DefId, Option<u32>, Vec<(String, u32)>),
+    /// A source's keys, with the index of the source field each reads, and where the source is.
+    Source(DefId, SourceAt, Vec<(String, u32)>),
+}
+
+/// Where a spread's source is, when it is a variable or a field of one (`h.p.q`): the
+/// variable (`hir::LocalId`, `key_order::NO_LOCAL` otherwise) and the fields read from it, each
+/// `(type, field index)`, so lowering reads the source's own order even when a later source
+/// of its type gives every key (`{ ...h.p, ...h.q }`).
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct SourceAt {
+    pub local: u32,
+    pub path: Vec<[u32; 2]>,
 }
 
 impl FnCx<'_, '_> {
     /// The struct or object type field `h` reads (a spread's read of its source), as
-    /// `(type, field index, the variable read when the base is one)`.
-    pub(super) fn source_field(&self, h: &hir::Expr) -> Option<(DefId, u32, Option<u32>)> {
+    /// `(type, field index, where its base is)`.
+    pub(super) fn source_field(&self, h: &hir::Expr) -> Option<(DefId, u32, SourceAt)> {
         let h = match &h.kind {
             // A borrowed field is shared (`field_read`).
             H::Call {
@@ -40,28 +49,49 @@ impl FnCx<'_, '_> {
             return None;
         };
         let a = self.cx.adt(*d)?;
-        let local = match &base.kind {
-            H::Local(id, _) => Some(id.0),
-            _ => None,
-        };
-        (a.kind != AdtKind::Class).then_some((*d, *index, local))
+        (a.kind != AdtKind::Class).then(|| (*d, *index, self.source_at(base)))
+    }
+
+    /// Where the place `e` is ([`SourceAt`]).
+    fn source_at(&self, e: &hir::Expr) -> SourceAt {
+        let mut path = vec![];
+        let mut e = e;
+        loop {
+            match &e.kind {
+                H::Local(id, _) => {
+                    path.reverse();
+                    return SourceAt { local: id.0, path };
+                }
+                H::Field { base, index, .. } => match self.cx.ty.kind(base.ty) {
+                    TyKind::Adt(d, _) => {
+                        path.push([d.0, *index]);
+                        e = base;
+                    }
+                    _ => break,
+                },
+                _ => break,
+            }
+        }
+        let local = crate::key_order::NO_LOCAL;
+        SourceAt { local, path: vec![] }
     }
 
     /// The plan's parts a spread's `fields` (key, value, source) give: per source, its keys and
-    /// the index of the source field each reads, and its variable when it is one; a key whose
-    /// value is not such a read (a class's field, a source that may be `undefined`) in its
-    /// place, in the order the spread gives the keys.
+    /// the index of the source field each reads, and where it is; a key whose value is not such
+    /// a read (a class's field, a source that may be `undefined`) in its place, in the order
+    /// the spread gives the keys.
     pub(super) fn plan_sources<T>(&self, fields: &[(String, hir::Expr, T)]) -> Vec<PlanItem> {
         let mut out: Vec<PlanItem> = vec![];
         for (n, h, _) in fields {
-            let Some((d, j, local)) = self.source_field(h) else {
+            let Some((d, j, at)) = self.source_field(h) else {
                 out.push(PlanItem::Key(n.clone()));
                 continue;
             };
-            let same = |p: &&mut PlanItem| matches!(p, PlanItem::Source(s, l, _) if *s == d && *l == local);
+            let same =
+                |p: &&mut PlanItem| matches!(p, PlanItem::Source(s, a, _) if *s == d && *a == at);
             match out.iter_mut().find(same) {
                 Some(PlanItem::Source(_, _, keys)) => keys.push((n.clone(), j)),
-                _ => out.push(PlanItem::Source(d, local, vec![(n.clone(), j)])),
+                _ => out.push(PlanItem::Source(d, at, vec![(n.clone(), j)])),
             }
         }
         out
@@ -72,9 +102,11 @@ impl FnCx<'_, '_> {
     /// place, a key added again keeping the place it was added at, as in JavaScript (#1593). A
     /// `crate::key_order::SPREAD_PLAN` entry for the type (whose order follows its sources', or
     /// is each object's own when a source's is), and the same for the literal at `span`, from
-    /// which lowering builds the word of an object that carries its own.
+    /// which lowering builds the word of an object that carries its own. A key an earlier source
+    /// may lack and a later part adds goes where it is first present: the type's objects then
+    /// each carry their own order (an `OPTIONAL_WRITE` entry).
     pub(super) fn note_spread_plan(&mut self, ty: TyId, plan: &[PlanItem], span: Span) {
-        use crate::key_order::{NO_LOCAL, PLAN_SOURCE, SPREAD_PLAN};
+        use crate::key_order::{OPTIONAL_WRITE, PLAN_SOURCE, SPREAD_PLAN};
         if self.in_generated_code() {
             return;
         }
@@ -90,17 +122,35 @@ impl FnCx<'_, '_> {
         }
         let at = |name: &str| fields.iter().position(|f| f.name == name).map(|i| i as u32);
         let mut out = vec![SPREAD_PLAN];
+        // The keys added so far, and those an earlier source may lack.
+        let (mut added, mut maybe): (Vec<&str>, Vec<&str>) = (vec![], vec![]);
+        let mut varies = false;
         for item in plan {
             match item {
-                PlanItem::Key(n) => out.extend(at(n)),
-                PlanItem::Source(d, local, keys) => {
+                PlanItem::Key(n) => {
+                    varies |= maybe.contains(&n.as_str());
+                    added.push(n);
+                    out.extend(at(n));
+                }
+                PlanItem::Source(d, src, keys) => {
                     let pairs: Vec<u32> = (keys.iter())
                         .filter_map(|(n, j)| Some([at(n)?, *j]))
                         .flatten()
                         .collect();
+                    for (n, j) in keys {
+                        varies |= maybe.contains(&n.as_str());
+                        let optional = (self.cx.adt(*d))
+                            .and_then(|a| a.fields.get(*j as usize))
+                            .is_some_and(|f| f.optional);
+                        if optional && !added.contains(&n.as_str()) {
+                            maybe.push(n);
+                        }
+                        added.push(n);
+                    }
                     if !pairs.is_empty() {
-                        let local = local.unwrap_or(NO_LOCAL);
-                        out.extend([PLAN_SOURCE, d.0, local, pairs.len() as u32 / 2]);
+                        out.extend([PLAN_SOURCE, d.0, src.local, src.path.len() as u32]);
+                        out.extend(src.path.iter().flatten());
+                        out.extend([pairs.len() as u32 / 2]);
                         out.extend(pairs);
                     }
                 }
@@ -108,6 +158,9 @@ impl FnCx<'_, '_> {
         }
         self.cx.literal_orders.push((span, out.clone()));
         self.cx.key_orders.push((r, out));
+        if varies {
+            self.cx.key_orders.push((r, OPTIONAL_WRITE.to_vec()));
+        }
     }
 
     /// An assignment of an optional field of a struct or object type (`b.p = 2`, a `delete`):

@@ -208,9 +208,10 @@ pub fn key_orders(
 /// The first element of a spread's entry in `hir::Program::key_orders` (and, after the result
 /// type, in `hir::Program::literal_orders`, where lowering builds a per-object result's word):
 /// the keys the spread literal adds, in order, each a field index of the result, or
-/// [`PLAN_SOURCE`], a source type, the source's variable ([`NO_LOCAL`] when it is not one), a
-/// count and that many `(index in the result, index in the source)` pairs: a source's keys,
-/// added in the order its object lists them.
+/// [`PLAN_SOURCE`], a source type, the source's variable ([`NO_LOCAL`] when it is not one), the
+/// number of fields read from it to the source and that many `(type, field index)` pairs (`h.p`:
+/// one), a count and that many `(index in the result, index in the source)` pairs: a source's
+/// keys, added in the order its object lists them.
 pub const SPREAD_PLAN: u32 = u32::MAX - 2;
 
 /// A source in a [`SPREAD_PLAN`].
@@ -227,18 +228,32 @@ pub const NO_LOCAL: u32 = u32::MAX;
 /// The parts of a spread plan (after [`SPREAD_PLAN`]): a key, or a source with its pairs.
 pub enum PlanPart<'p> {
     Key(u32),
-    Source(DefId, u32, &'p [[u32; 2]]),
+    Source {
+        def: DefId,
+        /// The variable the source is or is read from ([`NO_LOCAL`] when none).
+        local: u32,
+        /// The fields read from `local` to the source, each `(type, field index)`.
+        path: &'p [[u32; 2]],
+        /// `(index in the result, index in the source)`.
+        pairs: &'p [[u32; 2]],
+    },
 }
 
 /// The parts of `plan` (after [`SPREAD_PLAN`]); a malformed rest ends them.
 pub fn plan_parts(mut plan: &[u32]) -> impl Iterator<Item = PlanPart<'_>> {
     std::iter::from_fn(move || match plan {
         [] => None,
-        [m, source, local, count, rest @ ..] if *m == PLAN_SOURCE => {
+        [m, source, local, steps, rest @ ..] if *m == PLAN_SOURCE => {
+            let s = 2 * *steps as usize;
+            let [count, rest @ ..] = rest.get(s..)? else {
+                return None;
+            };
+            let (path, _) = plan[4..4 + s].as_chunks::<2>();
             let n = (*count as usize).min(rest.len() / 2);
             let (pairs, _) = rest[..2 * n].as_chunks::<2>();
             plan = &rest[2 * n..];
-            Some(PlanPart::Source(DefId(*source), *local, pairs))
+            let (def, local) = (DefId(*source), *local);
+            Some(PlanPart::Source { def, local, path, pairs })
         }
         [m, ..] if *m == PLAN_SOURCE => None,
         [i, rest @ ..] => {
@@ -251,7 +266,7 @@ pub fn plan_parts(mut plan: &[u32]) -> impl Iterator<Item = PlanPart<'_>> {
 /// The source types of `plan`.
 fn plan_sources(plan: &[u32]) -> impl Iterator<Item = DefId> + '_ {
     plan_parts(plan).filter_map(|p| match p {
-        PlanPart::Source(d, _, _) => Some(d),
+        PlanPart::Source { def, .. } => Some(def),
         PlanPart::Key(_) => None,
     })
 }
@@ -277,7 +292,7 @@ fn plan_order(
     for part in plan_parts(plan) {
         match part {
             PlanPart::Key(i) => put(i, &mut out),
-            PlanPart::Source(d, _, pairs) => {
+            PlanPart::Source { def: d, pairs, .. } => {
                 let declared: Vec<u32> = (0..fields(d) as u32).collect();
                 for j in orders.get(&d).unwrap_or(&declared) {
                     for p in pairs.iter().filter(|p| p[1] == *j) {
@@ -409,16 +424,24 @@ mod tests {
 
     #[test]
     fn plan_parts_reads_keys_and_sources() {
-        let p = [1, PLAN_SOURCE, 7, 3, 2, 0, 1, 1, 0, 0];
-        let parts: Vec<String> = plan_parts(&p)
-            .map(|part| match part {
-                PlanPart::Key(i) => format!("k{i}"),
-                PlanPart::Source(d, l, pairs) => format!("s{}@{l}:{pairs:?}", d.0),
-            })
-            .collect();
-        assert_eq!(parts, ["k1", "s7@3:[[0, 1], [1, 0]]", "k0"]);
+        let show = |p: &[u32]| -> Vec<String> {
+            plan_parts(p)
+                .map(|part| match part {
+                    PlanPart::Key(i) => format!("k{i}"),
+                    PlanPart::Source { def, local, path, pairs } => {
+                        format!("s{}@{local}{path:?}:{pairs:?}", def.0)
+                    }
+                })
+                .collect()
+        };
+        let p = [1, PLAN_SOURCE, 7, 3, 0, 2, 0, 1, 1, 0, 0];
+        assert_eq!(show(&p), ["k1", "s7@3[]:[[0, 1], [1, 0]]", "k0"]);
+        // A source read through a field of a variable (`h.p`, field 2 of type 5).
+        let p = [PLAN_SOURCE, 7, 3, 1, 5, 2, 1, 1, 0, 0];
+        assert_eq!(show(&p), ["s7@3[[5, 2]]:[[1, 0]]", "k0"]);
         // A source cut short ends the parts.
-        assert_eq!(plan_parts(&[0, PLAN_SOURCE, 7]).count(), 1);
+        assert_eq!(show(&[0, PLAN_SOURCE, 7]), ["k0"]);
+        assert_eq!(show(&[0, PLAN_SOURCE, 7, 3, 2, 5]), ["k0"]);
     }
 
     #[test]
@@ -426,13 +449,13 @@ mod tests {
         // Type 1 (fields a, b) is written `b, a`; type 2 copies it with `{ ...x }` (pairs
         // `(result, source)`): its keys come in the source's order.
         let (src, res) = (DefId(1), DefId(2));
-        let copy = plan(&[PLAN_SOURCE, 1, NO_LOCAL, 2, 0, 0, 1, 1]);
+        let copy = plan(&[PLAN_SOURCE, 1, NO_LOCAL, 0, 2, 0, 0, 1, 1]);
         let entries = vec![(src, vec![1, 0]), (res, copy.clone())];
         let ko = key_orders(&entries, |_| 2, |_| true);
         assert_eq!(ko.of(res), Some(&[1, 0][..]));
         assert!(!ko.per_object(res));
         // A key written before the spread goes first: `{ b: 1, ...x }` with x's `a, b`.
-        let first = plan(&[1, PLAN_SOURCE, 1, NO_LOCAL, 2, 0, 0, 1, 1]);
+        let first = plan(&[1, PLAN_SOURCE, 1, NO_LOCAL, 0, 2, 0, 0, 1, 1]);
         let entries = vec![(res, first)];
         let ko = key_orders(&entries, |_| 2, |_| true);
         assert_eq!(ko.of(res), Some(&[1, 0][..]));
@@ -447,7 +470,7 @@ mod tests {
     fn spread_results_settle_through_chains() {
         // 3 copies 2, which copies 1 (written `b, a`): the order reaches 3 whatever the order
         // the results are visited in.
-        let copy = |from: u32| plan(&[PLAN_SOURCE, from, NO_LOCAL, 2, 0, 0, 1, 1]);
+        let copy = |from: u32| plan(&[PLAN_SOURCE, from, NO_LOCAL, 0, 2, 0, 0, 1, 1]);
         let entries = vec![
             (DefId(3), copy(2)),
             (DefId(2), copy(1)),

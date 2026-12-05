@@ -267,7 +267,7 @@ pub(crate) fn twin_orders(
             [m, plan @ ..] if *m == crate::key_order::SPREAD_PLAN => {
                 use crate::key_order::{plan_parts, PlanPart, PLAN_SOURCE};
                 let twinned = |p: &PlanPart| match p {
-                    PlanPart::Source(src, _, _) => twin_of(*src).is_some(),
+                    PlanPart::Source { def, .. } => twin_of(*def).is_some(),
                     PlanPart::Key(_) => false,
                 };
                 if twin_of(*d).is_none() && !plan_parts(plan).any(|p| twinned(&p)) {
@@ -278,14 +278,18 @@ pub(crate) fn twin_orders(
                 for part in plan_parts(plan) {
                     match part {
                         PlanPart::Key(i) => o.extend(index(cx, *d, i, r)),
-                        PlanPart::Source(src, local, pairs) => {
+                        PlanPart::Source { def: src, local, path, pairs } => {
                             let s = twin_of(src).unwrap_or(src);
                             let mapped: Vec<[u32; 2]> = (pairs.iter())
                                 .filter_map(|p| {
                                     Some([index(cx, *d, p[0], r)?, index(cx, src, p[1], s)?])
                                 })
                                 .collect();
-                            o.extend([PLAN_SOURCE, s.0, local, mapped.len() as u32]);
+                            // The path's types are the program's: lowering finds each field
+                            // by name.
+                            o.extend([PLAN_SOURCE, s.0, local, path.len() as u32]);
+                            o.extend(path.iter().flatten());
+                            o.extend([mapped.len() as u32]);
                             o.extend(mapped.into_iter().flatten());
                         }
                     }

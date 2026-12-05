@@ -7,6 +7,14 @@ function made(n) {
   return { b: "m", a: n };
 }
 
+function copy(t) {
+  return { ...t };
+}
+
+function keys(o) {
+  return Object.keys(o).join(",") + " " + JSON.stringify(o);
+}
+
 function main() {
   const p1 = { a: 1, b: "x" };
   const p2 = { b: "y", a: 2 };
@@ -22,8 +30,15 @@ function main() {
   show("optional first", { ...p3, ...p1 });
   show("optional last", { ...p1, ...p3 });
   show("from a call", { ...made(7), c: false });
-  const h = { p: p2 };
+  const h = { p: p2, q: p1 };
   show("from a field", { ...h.p });
+  show("two fields", { ...h.p, ...h.q });
+  show("generic", copy(p2));
+  const r1 = { b: 1 };
+  const r2 = { a: 1, b: 2 };
+  console.log("absent first", keys({ ...r1, ...r2 }));
+  console.log("present first", keys({ ...r2, ...r1 }));
+  console.log("absent then key", keys({ ...r1, a: 3 }));
   const f = () => ({ ...p1, ...p2 });
   show("in a closure", f());
   const anon = { ...p2, z: 1 };

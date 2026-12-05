@@ -10,6 +10,11 @@ optional first { c: true, a: 1, b: 'x' } c,a,b {"c":true,"a":1,"b":"x"}
 optional last { a: 0, b: 'z', c: true } a,b,c {"a":0,"b":"z","c":true}
 from a call { b: 'm', a: 7, c: false } b,a,c {"b":"m","a":7,"c":false}
 from a field { b: 'y', a: 2 } b,a {"b":"y","a":2}
+two fields { b: 'x', a: 1 } b,a {"b":"x","a":1}
+generic { b: 'y', a: 2 } b,a {"b":"y","a":2}
+absent first b,a {"b":2,"a":1}
+present first a,b {"a":1,"b":1}
+absent then key b,a {"b":1,"a":3}
 in a closure { a: 2, b: 'y' } a,b {"a":2,"b":"y"}
 anon { b: 'y', a: 2, z: 1 } b,a,z {"b":"y","a":2,"z":1}
 in b

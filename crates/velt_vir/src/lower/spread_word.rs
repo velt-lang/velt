@@ -53,65 +53,132 @@ impl FnLower<'_, '_> {
     /// builds from `fields` (module docs), computed before the fields are consumed.
     pub(super) fn spread_word(&mut self, plan: &[u32], fields: &[hir::Expr], ty: TyId) -> Operand {
         let n = self.cx.adt_field_tys(ty).len() as u32;
-        // `out` gathers nibbles from bit 4 on, `at` is the next one's shift, `seen` the fields
-        // placed.
-        let (out, at, seen) = (self.temp(Ty::U64), self.temp(Ty::U64), self.temp(Ty::U64));
-        self.assign(Place::local(out), Rvalue::Use(cint(0, Ty::U64)));
-        self.assign(Place::local(at), Rvalue::Use(cint(4, Ty::U64)));
-        self.assign(Place::local(seen), Rvalue::Use(cint(0, Ty::U64)));
-        let words = (out, at, seen);
+        let words = self.word_start();
         for part in plan_parts(plan) {
             match part {
                 PlanPart::Key(i) if i < n => self.place_key(words, cint(i.into(), Ty::U64), None),
                 PlanPart::Key(_) => {}
-                PlanPart::Source(d, local, pairs) => {
-                    self.place_source(words, (d, local), pairs, fields, n)
+                PlanPart::Source {
+                    def,
+                    local,
+                    path,
+                    pairs,
+                } => {
+                    let pairs: Vec<[u32; 2]> =
+                        pairs.iter().copied().filter(|p| p[0] < n).collect();
+                    let var = self.source_local(local, path);
+                    let base = var.as_ref().or_else(|| {
+                        (pairs.iter())
+                            .find_map(|p| self.source_read(fields.get(p[0] as usize)?, p[1]))
+                    });
+                    match base {
+                        Some(base) => {
+                            let st = self.sub(base.ty);
+                            let bp = self.place_expr(base);
+                            if !self.dead() {
+                                let pairs = self.source_pairs(def, st, pairs);
+                                self.place_source(words, &bp, st, &pairs);
+                            }
+                        }
+                        // Not found: its keys in its type's order, each as if present.
+                        None => {
+                            for j in self.static_order(def) {
+                                for p in pairs.iter().filter(|p| p[1] == j) {
+                                    self.place_key(words, cint(p[0].into(), Ty::U64), None);
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
+        self.word_end(words, n)
+    }
+
+    /// The word of an object of `ty` a spread of values known per instantiation builds
+    /// (`{ ...t, k: v }` in a generic body, spread_object.rs): each part's keys in the order its
+    /// object lists them, a key added again keeping its first place.
+    pub(super) fn parts_word(&mut self, parts: &[(Place, TyId)], ty: TyId) -> Operand {
+        let n = self.cx.adt_field_tys(ty).len() as u32;
+        let TyKind::Adt(rd, _) = self.cx.kind(ty) else {
+            return cint(0, Ty::U64);
+        };
+        let names: Vec<String> = (self.cx.adt_def(rd).fields.iter())
+            .map(|f| f.name.clone())
+            .collect();
+        let words = self.word_start();
+        for (place, st) in parts {
+            let TyKind::Adt(sd, _) = self.cx.kind(*st) else {
+                continue;
+            };
+            let pairs: Vec<[u32; 2]> = (self.cx.adt_def(sd).fields.iter().enumerate())
+                .filter_map(|(j, f)| {
+                    let i = names.iter().position(|x| *x == f.name)?;
+                    Some([i as u32, j as u32])
+                })
+                .collect();
+            self.place_source(words, place, *st, &pairs);
+        }
+        self.word_end(words, n)
+    }
+
+    /// A word being built: `out` gathers nibbles from bit 4 on, `at` is the next one's shift,
+    /// `seen` the fields placed.
+    fn word_start(&mut self) -> (vir::Local, vir::Local, vir::Local) {
+        let (out, at, seen) = (self.temp(Ty::U64), self.temp(Ty::U64), self.temp(Ty::U64));
+        self.assign(Place::local(out), Rvalue::Use(cint(0, Ty::U64)));
+        self.assign(Place::local(at), Rvalue::Use(cint(4, Ty::U64)));
+        self.assign(Place::local(seen), Rvalue::Use(cint(0, Ty::U64)));
+        (out, at, seen)
+    }
+
+    /// The word, the `n` fields never placed after the others in declaration order.
+    fn word_end(&mut self, words: (vir::Local, vir::Local, vir::Local), n: u32) -> Operand {
         for i in 0..n {
             self.place_key(words, cint(i.into(), Ty::U64), None);
         }
-        let o = Operand::Copy(Place::local(out));
+        let o = Operand::Copy(Place::local(words.0));
         self.rvalue_temp(
             Ty::U64,
             Rvalue::Binary(BinOp::BitOr, o, cint(n.into(), Ty::U64)),
         )
     }
 
-    /// The keys of a source of type `d` (`pairs`: index in the result, index in the source), in
-    /// the order its object lists them; the source is variable `local` when sema knew it
-    /// (`key_order::NO_LOCAL` otherwise), else the base of a read of it in `fields`.
+    /// `pairs` (index in the result, index in a source of type `d`) for the source's type at
+    /// lowering, `st` (a read-only twin lists its fields in an order of its own): each source
+    /// field found by name.
+    fn source_pairs(&self, d: DefId, st: TyId, pairs: Vec<[u32; 2]>) -> Vec<[u32; 2]> {
+        let TyKind::Adt(sd, _) = self.cx.kind(st) else {
+            return pairs;
+        };
+        if sd == d {
+            return pairs;
+        }
+        let hir::Def::Adt(a) = self.cx.hir.def(d) else {
+            return pairs;
+        };
+        let fields = &self.cx.adt_def(sd).fields;
+        (pairs.into_iter())
+            .filter_map(|[i, j]| {
+                let name = &a.fields.get(j as usize)?.name;
+                let k = fields.iter().position(|f| f.name == *name)?;
+                Some([i, k as u32])
+            })
+            .collect()
+    }
+
+    /// The keys of a source at `bp` of type `st` (`pairs`: index in the result, index in the
+    /// source), in the order its object lists them, each only while the source has it.
     fn place_source(
         &mut self,
         words: (vir::Local, vir::Local, vir::Local),
-        (d, local): (DefId, u32),
+        bp: &Place,
+        st: TyId,
         pairs: &[[u32; 2]],
-        fields: &[hir::Expr],
-        n: u32,
     ) {
-        let pairs: Vec<[u32; 2]> = pairs.iter().copied().filter(|p| p[0] < n).collect();
-        let var = self.source_local(local);
-        let base = var.as_ref().or_else(|| {
-            (pairs.iter()).find_map(|p| self.source_read(fields.get(p[0] as usize)?, p[1]))
-        });
-        let Some(base) = base else {
-            // Not found: its keys in its type's order, each as if present.
-            for j in self.static_order(d) {
-                for p in pairs.iter().filter(|p| p[1] == j) {
-                    self.place_key(words, cint(p[0].into(), Ty::U64), None);
-                }
-            }
-            return;
-        };
-        let st = self.sub(base.ty);
-        let bp = self.place_expr(base);
-        if self.dead() {
-            return;
-        }
         // Whether the source has each optional field it gives, read before the fields move.
         let mut has: Vec<(u32, Option<Operand>)> = vec![];
-        for p in &pairs {
+        for p in pairs {
             if has.iter().any(|(j, _)| *j == p[1]) {
                 continue;
             }
@@ -120,7 +187,7 @@ impl FnLower<'_, '_> {
             let present = match optional {
                 true => {
                     let t = self.cx.member_ty(st, p[1]);
-                    let fp = self.field_place(&bp, st, p[1]);
+                    let fp = self.field_place(bp, st, p[1]);
                     let v = self.field_present(&fp, st, p[1], t);
                     Some(self.rvalue_temp(Ty::Bool, Rvalue::Use(v)))
                 }
@@ -128,7 +195,7 @@ impl FnLower<'_, '_> {
             };
             has.push((p[1], present));
         }
-        match self.order_place(&bp, st) {
+        match self.order_place(bp, st) {
             // Its own word: the keys in its order, at run time.
             Some(wp) => {
                 let w = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(wp)));
@@ -150,7 +217,7 @@ impl FnLower<'_, '_> {
                     let shifted =
                         lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::UShr, r, cint(4, Ty::U64)));
                     lw.assign(Place::local(rest), Rvalue::Use(shifted));
-                    for p in &pairs {
+                    for p in pairs {
                         let same = lw.rvalue_temp(
                             Ty::Bool,
                             Rvalue::Binary(BinOp::Eq, j.clone(), cint(p[1].into(), Ty::U64)),
@@ -170,9 +237,8 @@ impl FnLower<'_, '_> {
             }
             // Its type's order.
             None => {
-                let sd = match self.cx.kind(st) {
-                    TyKind::Adt(x, _) => x,
-                    _ => d,
+                let TyKind::Adt(sd, _) = self.cx.kind(st) else {
+                    return;
                 };
                 for j in self.static_order(sd) {
                     for p in pairs.iter().filter(|p| p[1] == j) {
@@ -184,17 +250,44 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// A read of spread source variable `local` (`key_order::NO_LOCAL` when it is not one): two
-    /// sources of one type (`{ ...p1, ...p2 }`) are told apart by it, as the literal's fields
-    /// read only the last one's keys.
-    fn source_local(&self, local: u32) -> Option<hir::Expr> {
+    /// The source at variable `local` (`key_order::NO_LOCAL` when it is none) and the fields
+    /// `path` reads from it, each `(type, field index)` as sema saw it and found here by name:
+    /// two sources of one type (`{ ...p1, ...p2 }`) are told apart by it, as the literal's
+    /// fields read only the last one's keys.
+    fn source_local(&mut self, local: u32, path: &[[u32; 2]]) -> Option<hir::Expr> {
         let info = self.info.get(local as usize)?;
-        let object = matches!(self.cx.kind(info.ty), TyKind::Adt(..));
-        (object && info.vir.is_some()).then(|| hir::Expr {
+        info.vir?;
+        let ty = info.ty;
+        let mut e = hir::Expr {
             kind: H::Local(hir::LocalId(local), hir::UseMode::Borrow),
-            ty: info.ty,
+            ty,
             span: velt_common::Span::default(),
-        })
+        };
+        for &[d, j] in path {
+            let hir::Def::Adt(a) = self.cx.hir.def(DefId(d)) else {
+                return None;
+            };
+            let name = a.fields.get(j as usize)?.name.clone();
+            let bt = self.sub(e.ty);
+            let TyKind::Adt(bd, _) = self.cx.kind(bt) else {
+                return None;
+            };
+            let fields = &self.cx.adt_def(bd).fields;
+            let k = fields.iter().position(|f| f.name == *name)? as u32;
+            let ty = self.cx.member_ty(bt, k);
+            let kind = H::Field {
+                base: Box::new(e),
+                index: k,
+                mode: hir::UseMode::Borrow,
+            };
+            e = hir::Expr {
+                kind,
+                ty,
+                span: velt_common::Span::default(),
+            };
+        }
+        let t = self.sub(e.ty);
+        matches!(self.cx.kind(t), TyKind::Adt(..)).then_some(e)
     }
 
     /// The field indices of `d` in the order its objects list their keys when they share one
