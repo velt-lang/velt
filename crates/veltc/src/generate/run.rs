@@ -524,6 +524,7 @@ fn model_json(m: &velt_sema::generated::model::Model) -> Value {
                         "via": f.via.map_or(-1, i64::from),
                         "at": f.at,
                     })).collect::<Vec<_>>(),
+                    "keyOrder": t.key_order,
                     "base": opt(t.base),
                     "subclasses": t.subclasses,
                     "members": t.members.iter().map(|m| json!({

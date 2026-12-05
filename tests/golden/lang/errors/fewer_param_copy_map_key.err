@@ -1,0 +1,1 @@
+fewer_param_copy_map_key.velt:7:34: error: a value of type `O` converts to `P` by copying its fields, and this program uses `P` values as keys compared by identity: two copies of one object are different keys

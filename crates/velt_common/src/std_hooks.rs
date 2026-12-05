@@ -421,7 +421,8 @@ with_stdout_hooks! {
     sched_latch_open => lang_hooks_sched, "schedLatchOpen", sig((u64) -> void), lowered;
     sched_latch_wait => lang_hooks_sched, "schedLatchWait", sig((u64) -> usize), lowered;
     /// The process lifetime's: `velt_rt_keep_alive_acquire`'s and `_release`'s (a ref'd timer),
-    /// `velt_rt_timer_unref_due`'s (a heap future), `velt_rt_tla_at`'s (the top-level `await`).
+    /// `velt_rt_timer_unref_due`'s (a heap future), and where the top-level `await` waits (lowering's
+    /// `velt_rt_tla_at` natively; velt_vir `async_fn/suspend.rs`).
     sched_keep_alive_acquire => lang_hooks_sched, "schedKeepAliveAcquire", sig(() -> void), lowered;
     sched_keep_alive_release => lang_hooks_sched, "schedKeepAliveRelease", sig(() -> void), lowered;
     sched_unref_due => lang_hooks_sched, "schedUnrefDue", sig(() -> usize), lowered;
@@ -444,8 +445,8 @@ with_stdout_hooks! {
     /// polled, 0 outside a task.
     sched_task_id => lang_hooks_sched, "schedTaskId", sig(() -> u64), lowered;
     // sched_cells.velt: the debug cell check under the executor in Velt (debug builds).
-    /// `velt_rt_cell_new`'s (`(cell, name)`), `_use`'s, `_give`'s (`(cell)`), `_copy`'s
-    /// (`(cell, from)`) and `_free`'s.
+    /// A new cell (`(cell, name)`), a use, a hand-over to another task (`(cell)`), a fresh copy
+    /// for another task (`(cell, from)`) and a free (velt_vir `lower/cells.rs`).
     sched_cell_new => lang_hooks_sched_cells, "schedCellNew", sig((usize, &string) -> void), lowered;
     sched_cell_use => lang_hooks_sched_cells, "schedCellUse", sig((usize) -> void), lowered;
     sched_cell_give => lang_hooks_sched_cells, "schedCellGive", sig((usize) -> void), lowered;
@@ -672,6 +673,8 @@ with_stdout_hooks! {
     match_all_reg_exp => text_regex_string_methods, "matchAllRegExp", sig((&string, &RegExp) -> [RegExpMatch]);
     /// `s.search(re)`.
     search_reg_exp => text_regex_string_methods, "searchRegExp", sig((&string, &RegExp) -> i64);
+    /// `s.search(re)` with a regex whose class may declare its own `[Symbol.search]`.
+    search_reg_exp_value => text_regex_string_methods, "searchRegExpValue", sig((&string, &RegExp) -> f64);
     /// `s.split(re, limit)`.
     split_reg_exp => text_regex_string_methods, "splitRegExp", sig((&string, &RegExp, or_undefined(f64)) -> [string]);
 
@@ -740,7 +743,9 @@ mod lookup;
 pub use lookup::{find, is_lowered};
 mod on_demand;
 pub mod prebuilt;
+mod text_faults;
 pub use on_demand::*;
+pub use text_faults::{is_text_fault, TEXT_FAULTS};
 
 #[cfg(test)]
 #[path = "std_hooks_tests.rs"]

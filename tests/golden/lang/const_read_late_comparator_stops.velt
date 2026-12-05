@@ -1,0 +1,15 @@
+// A forward closure reading a later `const`, given to `sort` as its comparator (a type that allows
+// no `ReferenceError`): the read before the `const` is set stops the program there, as before
+// the reads threw, and the program compiles (#4408). Node throws a catchable `ReferenceError`.
+// Node: catchable ReferenceError ("caught ReferenceError"); base: stops at run time.
+function main(): void {
+  const cmp = (a: number, b: number): number => a - b + k;
+  try {
+    console.log([3, 1, 2].sort(cmp).join(","));
+  } catch (e) {
+    console.log("caught " + (e as Error).name);
+  }
+  const k = 0;
+  console.log([3, 1, 2].sort(cmp).join(","));
+}
+main();

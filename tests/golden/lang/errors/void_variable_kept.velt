@@ -1,0 +1,33 @@
+// A variable may hold a `void` result only without a type annotation (#4400): written `: void`
+// it stays an error (#1428) and a `void` result doesn't destructure. A variable holding the
+// result of an array method that changes the array in place holds the array (#3760), as in
+// TypeScript, also when a `let` is assigned later (`sorted`, `s`, `sortedG`: no error).
+// A variable holding a `void` result is always `undefined`: reading a property, `?.` and
+// destructuring are errors that say so, without `?.` or `null` advice, and so is a method call
+// through `?.` (`rr?.toString()`), which used to crash.
+function log(s: string): void {
+  console.log(s);
+}
+
+const a: void = log("a");
+const [b] = log("b");
+const xs = [3, 1, 2];
+const sorted = xs.sort();
+let s;
+s = xs.reverse();
+const rr = log("rr");
+console.log(rr.length);
+console.log(rr?.length);
+const [y] = rr;
+const { z } = rr;
+const ys = [2, 1];
+const sortedG = ys.sort();
+function useG() {
+  return sortedG;
+}
+console.log(rr.toString());
+console.log(rr?.toString());
+console.log(rr?.toFixed(2));
+const holder = { a: rr };
+console.log(holder.a?.toString());
+console.log(rr?.length.toFixed(1));

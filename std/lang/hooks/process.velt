@@ -143,13 +143,10 @@ export function processPid(): number {
   return processId() as number;
 }
 
-declare function velt_rt_tla_at(site: string);
-
 /**
  * Compiler-internal: marks the top-level `await`s after it as at `site` (`path:line:col`, a
- * string literal). The compiler lowers a call to `velt_rt_tla_at(site)` where they suspend
- * instead of this call; a program that ends there writes Node's warning and exits with code 13.
+ * string literal). The compiler lowers a call of it to nothing, and tells the executor where the
+ * top level waits on the paths where those `await`s suspend (sched.velt `schedTlaAt`); a program
+ * that ends there writes Node's warning and exits with code 13.
  */
-export function topLevelAwaitAt(site: string) {
-  velt_rt_tla_at(site);
-}
+export function topLevelAwaitAt(site: string) {}

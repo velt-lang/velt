@@ -98,7 +98,7 @@ impl<'h> Cx<'h> {
             fn_writes: None,
             prelude_error: None,
             prelude_type_error: None,
-            tla_marks: None,
+            tla_mark: None,
             static_map: FxHashMap::default(),
             tables: FxHashMap::default(),
             funcs: vec![],
