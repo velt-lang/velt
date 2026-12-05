@@ -34,8 +34,8 @@ mod test_dir;
 /// drops of the writer and the start-up check call std/lang/hooks/str_core's `strDrop` (159
 /// lines, with `dropSlice`, 86, out of line) and velt/lang/string/buffer_count's `free` (182)
 /// where `velt.str_drop` (11) called the runtime. A real build links them prebuilt
-/// (velt/lang/hooks/str_core), but `--emit llvm` compiles them in. 20,990 on x86-64 Linux (20,764
-/// to 20,841 on arm64, 17,232 on Windows) since lowering's string builder is std's (#2196): the
+/// (velt/lang/hooks/str_core), but `--emit llvm` compiles them in. 21,136 on x86-64 Linux (20,910
+/// to 20,987 on arm64, 17,378 on Windows) since lowering's string builder is std's (#2196): the
 /// templates of the start-up check's and the writer's messages push through str_core's builder
 /// hooks (about 390 lines) and velt/lang/string/builder_push (about 1,400), whose slow path is
 /// append.velt's `appendText` and `appendSlow`; on Linux and macOS the end of a panic's line
