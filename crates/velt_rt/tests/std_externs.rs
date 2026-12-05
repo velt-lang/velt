@@ -588,10 +588,17 @@ fn velt_rt_wasm_defines_what_mirrored_directories_export() {
 fn the_parsers_see_the_whole_abi() {
     let decls = velt_declarations();
     assert!(decls.len() > 50, "found only {} declarations", decls.len());
-    let (params, ret) = &decls["velt_rt_tcp_connect"].0;
+    // An async declaration returns its future's pointer; a string result is written through an
+    // out pointer after the arguments.
+    let (params, ret) = &decls["velt_rt_latch_wait"].0;
     assert_eq!(
         (params.as_slice(), ret.as_str()),
-        (&["ptr".to_string()][..], "ptr")
+        (&["u64".to_string()][..], "ptr")
+    );
+    let (params, ret) = &decls["velt_rt_str_own"].0;
+    assert_eq!(
+        (params.as_slice(), ret.as_str()),
+        (&["ptr".to_string(), "ptr".to_string()][..], "void")
     );
     // A floor that shows the parser reads the sources, not the size of the ABI: velt_rt shrinks
     // as std takes its functions over (#2196, #2563): 199 when this was written, 148 on
