@@ -634,16 +634,36 @@ impl FnCx<'_, '_> {
             return Err(h);
         }
         // An existing tuple is one value, as in Node: the result is its view
-        // (tuple_view_cast.rs), not a copy. One held in a variable or a field has its elements
-        // checked first (borrowed); any other (an element, a call's result) is evaluated once,
-        // and the view's conversion checks its elements. Only a tuple literal is built anew.
-        let h = match !is_path(&h) && !matches!(h.kind, H::Tuple(_)) {
-            true => match self.tuple_assertion_view(h, target) {
-                Ok(v) => return Ok(v),
-                Err(h) => h,
-            },
-            false => h,
-        };
+        // (tuple_view_cast.rs), not a copy, once its elements are checked as the assertion
+        // checks them. Any other expression than a variable or a field path (an element, a
+        // call's result) is evaluated once into a temporary first. Only a tuple literal is
+        // built anew. Where the view can be made: a trial on a copy of the expression (the
+        // types alone decide it, so the temporary's view below is made too).
+        let viewable = !is_path(&h)
+            && !matches!(h.kind, H::Tuple(_))
+            && self.views_by_assertion(h.ty, target)
+            && self.tuple_assertion_view(h.clone(), target).is_ok();
+        if viewable {
+            let ty = h.ty;
+            let tmp = self.new_local("<asserted>", ty, false, span, LocalKind::Temp);
+            let init = hir::Stmt {
+                span,
+                kind: hir::StmtKind::Let {
+                    local: tmp,
+                    init: Some(h),
+                },
+            };
+            let mode = match self.cx.is_copy(ty) {
+                true => UseMode::Copy,
+                false => UseMode::Move,
+            };
+            let held = self.mk(H::Local(tmp, mode), ty, span);
+            let Ok(v) = self.tuple_assertion(held, target, span) else {
+                panic!("ICE: a tuple asserted as its view, then not viewable from a temporary");
+            };
+            let b = super::accessor_rmw::block(vec![init], Some(v), span);
+            return Ok(self.mk(H::Block(b), target, span));
+        }
         let view = match is_path(&h) {
             true => self.tuple_assertion_view(h.clone(), target).ok(),
             false => None,

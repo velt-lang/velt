@@ -1959,11 +1959,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `AnyTo(U, t as any)`, so a write through either name is seen through the other, as in Node. A
   tuple asserted with `as` to a tuple type whose elements are narrower or wider
   (`v as [St, string]` of a `v: [object, string]`, `body/expr/narrowing_casts.rs`
-  `tuple_assertion`) is the same `AnyTo(U, v as any)`: a variable or field path has its elements
-  checked as the assertion checks them first; any other expression but a tuple literal (an
-  element, a call's result) is evaluated once and checked by the view's conversion. A call's
-  fresh result used where the other tuple type is expected is rebuilt as before (a new tuple),
-  and so is a tuple literal asserted. In a program with tuple view types,
+  `tuple_assertion`) is the same `AnyTo(U, v as any)`, its elements checked first as the
+  assertion checks them (its message and location): any expression but a variable or field path
+  (an element, a call's result) is first evaluated once into a temporary. A tuple literal
+  asserted is rebuilt, and so is a call's fresh result used where the other tuple type is
+  expected (a new tuple, as before). In a program with tuple view types,
   the tuple types such an `AnyTo` reads from, and every tuple type converted to `any`, are boxed
   too (VIR fact `tuple_view_sources`), so the `any` holds the tuple itself: a write through a
   view reaches a tuple original whichever way its `any` came, and so does `AnySetIndex` of an

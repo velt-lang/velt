@@ -1,0 +1,2 @@
+panic: TypeError: type assertion failed: the value is not of type `f64` at
+as_tuple_call_panics.velt:11:15
