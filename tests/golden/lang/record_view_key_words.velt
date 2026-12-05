@@ -4,7 +4,9 @@
 // Two keys of one length sharing their first eight bytes (inline strings); and in many views, a
 // long key the instance has, then one of the same length it doesn't, read back after the first
 // one's buffer was freed (heap strings: the allocator hands that buffer out again). Writing a key
-// the instance doesn't have stops the program (#4472): record_view_key_words_stop.
+// the instance doesn't have stops the program (#4472): record_view_key_words_stop (an inline
+// key) and record_view_key_words_heap (a long key built after the field key's buffer was freed).
+// Node twin: record_view_key_words.mjs (the instances sealed).
 class P {
   field_alpha = 0;
   a_rather_long_field_name_one = 0;
