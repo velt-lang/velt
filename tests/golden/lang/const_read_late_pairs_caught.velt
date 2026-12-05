@@ -1,0 +1,73 @@
+// Closures written before the `const` they read, in more than one group of a block: two pairs
+// of mutually recursive closures, two chains in a typed array literal, two pairs pushed into a
+// typed array. The `ReferenceError` of a call before the declaration is caught, and every
+// call after it runs, as in Node (#4487): the second group's types are not the ones the first
+// group's trial saw.
+function pairs(): string {
+  const even0 = (n: number): number => (n == 0 ? k : odd0(n - 1));
+  const odd0 = (n: number): number => (n == 0 ? 0 : even0(n - 1));
+  const even1 = (n: number): number => (n == 0 ? k : odd1(n - 1));
+  const odd1 = (n: number): number => (n == 0 ? 0 : even1(n - 1));
+  let s = "";
+  try {
+    s += even0(2);
+  } catch (e) {
+    s += "early";
+  }
+  const k = 1;
+  return s + " " + even0(4) + " " + even1(4);
+}
+
+function chainsInArray(): string {
+  const a0 = (): number => b0();
+  const b0 = (): number => k;
+  const a1 = (): number => b1();
+  const b1 = (): number => k + 1;
+  const all: (() => number)[] = [a0, a1];
+  let s = "";
+  try {
+    s += all[1]();
+  } catch (e) {
+    s += "early";
+  }
+  const k = 1;
+  return s + " " + all.map((g) => g()).join(",");
+}
+
+function pairsPushed(): string {
+  const fs: ((n: number) => number)[] = [];
+  const even0 = (n: number): number => (n == 0 ? k : odd0(n - 1));
+  const odd0 = (n: number): number => (n == 0 ? 0 : even0(n - 1));
+  fs.push(even0);
+  const even1 = (n: number): number => (n == 0 ? k : odd1(n - 1));
+  const odd1 = (n: number): number => (n == 0 ? 0 : even1(n - 1));
+  fs.push(even1);
+  let s = "";
+  try {
+    s += fs[1](2);
+  } catch (e) {
+    s += "early";
+  }
+  const k = 1;
+  return s + " " + fs.map((f) => f(4)).join(",");
+}
+
+// The second group reads a value the first group's trial declares from its stand-in.
+function throughLocal(): string {
+  const a = (): number => k;
+  const b = (): number => c();
+  const c = (): number => a();
+  let s = "";
+  try {
+    s += b();
+  } catch (e) {
+    s += "early";
+  }
+  const k = 5;
+  return s + " " + b();
+}
+
+console.log(pairs());
+console.log(chainsInArray());
+console.log(pairsPushed());
+console.log(throughLocal());
