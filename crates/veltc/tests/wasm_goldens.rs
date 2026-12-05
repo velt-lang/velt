@@ -66,6 +66,10 @@ const UNSUPPORTED: &[&str] = &[
     "promise_identity_defer_twice",
     "promise_identity_rejection",
     "promise_widen_compare",
+    // The same: its `callbacks` case puts a second waiter (`p.then`) on an async function's
+    // promise that the conversion awaits, and wasm runs that waiter after the later steps
+    // (`xc xd`), with or without the conversion.
+    "promise_convert_order",
     // The combinators of the executor in Velt settle in the microtask Node runs for their
     // deciding input, and a promise `resolve` settled resumes its one waiter in the microtask
     // `resolve` queued; wasm's executor is still the runtime's, which keeps the steps it had.
