@@ -1,8 +1,9 @@
 // velt/lang/hooks (tests): the wake of a timer's turn Node's timer order grants
 // (sched_order.velt `wakeGranted`, which `step` and `stepAlone` call; #4271 review R3, #4294
-// review), run by `velt test std/`. It is input (`D_INPUT`), as a reactor turn's wakes are: a
-// promise it wakes on the polling thread is a later turn's (sched_turn_fresh.velt `nodeWokenHere`),
-// and the run it brings waits for a decision of handed-over rejections. A hand-made waker records
+// review), run by `velt test std/`. It is input (`D_GRANT`, `D_INPUT` set), as a reactor turn's
+// wakes are: a promise it wakes on the polling thread is a later turn's (sched_turn_fresh.velt
+// `nodeWokenHere`), and the run it brings waits for a decision of handed-over rejections; no input
+// to the queue a running task's poll end takes (`N_TIMED`). A hand-made waker records
 // how the thread wakes when its wake runs; the grant comes from the worker that polled, or from
 // another one.
 import { fnAddress } from "velt/lang/intrinsics";
@@ -12,6 +13,8 @@ import * as m from "velt/lang/hooks/sched_mem";
 import * as hr from "velt/lang/hooks/sched_node_handed";
 import { wakeGranted } from "velt/lang/hooks/sched_order";
 import * as t from "velt/lang/hooks/sched_task";
+import * as tf from "velt/lang/hooks/sched_turn_fresh";
+import * as tw from "velt/lang/hooks/sched_turn_work";
 
 /** What the thread's wakes were (`E_DISPATCH`) when the last hand-made waker woke (99: none). */
 const SEEN = new Atomic<u64>(99);
@@ -46,7 +49,7 @@ function wakeWith(wake: (w: usize) => void): [u64, u64] {
 
 describe("a granted timer's turn", () => {
   it("wakes as input, and leaves the thread's wakes as they were", () => {
-    expect(wakeWith(wakeGranted)).toEqual([t.D_INPUT as u64, 0]);
+    expect(wakeWith(wakeGranted)).toEqual([t.D_GRANT as u64, 0]);
   });
 
   it("wakes as input from another worker too", async () => {
@@ -54,10 +57,40 @@ describe("a granted timer's turn", () => {
       return;
     }
     const seen = await spawn(async () => wakeWith(wakeGranted), { worker: 1 });
-    expect(seen).toEqual([t.D_INPUT as u64, 0]);
+    expect(seen).toEqual([t.D_GRANT as u64, 0]);
   });
 
   it("differs from a wake of the thread's own, which a turn causes", () => {
     expect(wakeWith(m.wakeOwned)).toEqual([0, 0]);
+  });
+
+  it("marks a running task it wakes as no input to the queue its poll's end takes", () => {
+    hr.used();
+    const e = t.here();
+    const k = m.zeroed(256);
+    m.st32(k + t.T_STATE, t.RUNNING);
+    const d = m.ld32(e + t.E_DISPATCH);
+    try {
+      m.st32(e + t.E_DISPATCH, t.D_GRANT);
+      // A later turn's run, as input's, but `N_TIMED`: not queued on the input.
+      expect(tf.notifiedCause(k)).toBe(tw.S_FRESH);
+      expect(m.ld32(k + t.T_SKIPPED) & tf.N_TIMED).toBe(tf.N_TIMED);
+      expect(tf.inputWokeHere(k, t.NOTIFIED | tw.S_FRESH)).toBe(false);
+      m.st32(e + t.E_DISPATCH, t.D_INPUT);
+      m.st32(k + t.T_SKIPPED, 0);
+      expect(tf.notifiedCause(k)).toBe(tw.S_FRESH);
+      expect(m.ld32(k + t.T_SKIPPED)).toBe(0);
+      expect(tf.inputWokeHere(k, t.NOTIFIED | tw.S_FRESH)).toBe(true);
+      // Its promises' wakes by the grant, the same (`wokenAgain`).
+      m.st32(k + t.T_SKIPPED, tf.N_INPUT | tf.N_TIMED);
+      expect(tf.wokenAgain(k)).toBe(false);
+      expect(m.ld32(k + t.T_SKIPPED)).toBe(0);
+      m.st32(k + t.T_STATE, t.RUNNING);
+      m.st32(k + t.T_SKIPPED, tf.N_INPUT);
+      expect(tf.wokenAgain(k)).toBe(true);
+    } finally {
+      m.st32(e + t.E_DISPATCH, d);
+      m.release(k, 256);
+    }
   });
 });
