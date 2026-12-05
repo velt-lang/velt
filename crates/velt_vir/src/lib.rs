@@ -261,9 +261,9 @@ pub struct LowerOptions<'a> {
     /// (`unwrap`, `assert`, …) report the call site instead of their own location.
     pub std_root: Option<&'a Path>,
     /// Debug builds against a debug runtime: report the creation, count changes and transfers
-    /// of captured variables' cells, and calls of closures assigning them, to the runtime
-    /// (`velt_rt_cell_*`, rt_abi.md "Counted objects"), which aborts when two tasks use one
-    /// cell (#916). Off, the generated code is unchanged.
+    /// of captured variables' cells, and calls of closures assigning them, to the executor in
+    /// Velt's check (std/lang/hooks/sched_cells.velt, rt_abi.md "Counted objects"), which stops
+    /// the program when two tasks use one cell (#916). Off, the generated code is unchanged.
     pub cell_checks: bool,
     /// Describe source variables for debuggers (`Program::debug_types`, `LocalDecl::debug`;
     /// vir/debug.rs). Needs `source_map`. Off, the program is the same without them.
