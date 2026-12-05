@@ -283,7 +283,11 @@ impl FnLower<'_, '_> {
                         let next = lw.new_block();
                         lw.switch_to(next);
                     }
-                    [(pp, pt)] => lw.any_box_into(Operand::Copy(pp.clone()), *pt, out),
+                    // A generic union's object member: as its `any` instance (any_generator.rs).
+                    [(pp, pt)] => match lw.shared_member(t, v, *pt) {
+                        Some(shared) => lw.any_box_shared(pp, *pt, shared, out),
+                        None => lw.any_box_into(Operand::Copy(pp.clone()), *pt, out),
+                    },
                     // A zero-sized member (`undefined`, a literal type such as `"a"`): the value
                     // its type names.
                     [] => match lw.cx.variant_tys(t, v).as_slice() {

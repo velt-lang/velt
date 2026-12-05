@@ -2,11 +2,12 @@
 //! slot) don't support yet, and what a program that holds none as `any` leaves out.
 
 use rustc_hash::FxHashSet;
-use velt_sema::hir::{self, DefId, TyKind};
+use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::any_member::ST_UNSUPPORTED;
-use super::{cint, Cx, FnLower};
-use crate::vir::{self, BinOp, Operand, Place, Rvalue, Ty};
+use super::operand::proj;
+use super::{cint, ice, Cx, FnLower};
+use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
     /// In a call slot, before member `name` of class `d` is called with the `argc` arguments at
@@ -88,5 +89,94 @@ impl Cx<'_> {
             out
         });
         unions.contains(&d)
+    }
+}
+
+impl FnLower<'_, '_> {
+    /// The type member `v` of the generic union `t`, of the type `pt`, is boxed for `any` as: an
+    /// object type whose fields are the union's type parameters or hold none (`{ value: T;
+    /// done: false }`, a member of `IteratorResult<T>`) is boxed as its `any` instance (`{ value:
+    /// any; done: false }`), one shape, and so one `any` table, for every `T`
+    /// (`any_box_shared`), with which fields to box; `None`: as `pt` itself. JavaScript makes a
+    /// new result object on each call, so no identity is lost.
+    pub(super) fn shared_member(&mut self, t: TyId, v: u32, pt: TyId) -> Option<(TyId, Vec<bool>)> {
+        let TyKind::Adt(u, uargs) = self.cx.kind(t) else {
+            return None;
+        };
+        let [gp] = self.cx.enum_def(u).variants.get(v as usize)?.payload[..] else {
+            return None;
+        };
+        let TyKind::Adt(d, dargs) = self.cx.raw_kind(gp).clone() else {
+            return None;
+        };
+        let hir::Def::Adt(a) = self.cx.hir.def(d) else {
+            return None;
+        };
+        if uargs.is_empty() || a.kind == hir::AdtKind::Class || a.fields.iter().any(|f| f.presence)
+        {
+            return None;
+        }
+        let any = self.cx.any_ty();
+        let anys = vec![any; uargs.len()];
+        let mut params = vec![];
+        for f in &a.fields {
+            let ft = self.cx.subst_raw(f.ty, &dargs);
+            let param = matches!(self.cx.raw_kind(ft), TyKind::Param(_));
+            if !param && self.cx.subst(ft, &uargs) != self.cx.subst(ft, &anys) {
+                return None;
+            }
+            params.push(param);
+        }
+        let shared = self.cx.subst(gp, &anys);
+        // A member that is a counted box (the program writes through `any`) stays itself, as does
+        // one whose value is no plain box (an interface's, read as its class through the
+        // member's own table).
+        if shared == pt || self.cx.boxed(pt) {
+            return None;
+        }
+        let from = self.cx.adt_field_tys(pt);
+        if from.len() != params.len()
+            || (params.iter().zip(&from)).any(|(&p, &ft)| p && !self.cx.any_boxable(ft))
+        {
+            return None;
+        }
+        Some((shared, params))
+    }
+
+    /// Box the member at `pp` of type `pt` as `shared` (`shared_member`) into `out`: each field
+    /// that is a type parameter (`params`) boxed into an `any`, the others moved as they are.
+    pub(super) fn any_box_shared(
+        &mut self,
+        pp: &Place,
+        pt: TyId,
+        (shared, params): (TyId, Vec<bool>),
+        out: &Place,
+    ) {
+        let from = self.cx.adt_field_tys(pt);
+        let to = self.cx.adt_field_tys(shared);
+        if from.len() != params.len() || to.len() != params.len() {
+            ice("a shared member of another shape than its union's")
+        }
+        // The inline value; a new counted box holding it where the shared type is one.
+        let st = match self.cx.boxed(shared) {
+            true => self.cx.payload_ty(shared),
+            false => self.cx.ty(shared),
+        };
+        let tmp = Place::local(self.temp(st));
+        for (i, ((&param, &ft), &tt)) in params.iter().zip(&from).zip(&to).enumerate() {
+            // A zero-sized field (`done: false`) takes no room in either.
+            if self.cx.ty(tt) == Ty::Unit {
+                continue;
+            }
+            let src = self.field_place(pp, pt, i as u32);
+            let dst = proj(&tmp, Proj::Field(self.cx.vir_field(shared, i as u32)));
+            if param {
+                self.any_box_into(Operand::Copy(src), ft, &dst);
+            } else {
+                self.assign(dst, Rvalue::Use(Operand::Copy(src)));
+            }
+        }
+        let v = self.box_value(Operand::Copy(tmp), shared);
+        self.any_box_into(v, shared, out);
     }
 }
