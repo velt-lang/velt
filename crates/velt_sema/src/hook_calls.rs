@@ -58,6 +58,7 @@ pub mod ty {
         AbortSignal,
         BigInt,
         AnyWalk,
+        AnyTake,
         ArrayView,
         RecordViewSource,
         TupleElements,

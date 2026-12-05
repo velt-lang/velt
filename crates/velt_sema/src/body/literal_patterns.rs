@@ -193,36 +193,6 @@ impl FnCx<'_, '_> {
         self.read_pattern_decls(kind, pattern, tmp, true, out);
     }
 
-    /// `const <taken> = anyTake(tmp, n)` into `out` (std/lang/hooks/any_values.velt): the name
-    /// of the hidden local to read an array pattern's `n` elements from; `None` where the hook's
-    /// module can't be loaded (a check without a loader) or the program holds no generator as
-    /// `any`.
-    fn any_taken(&mut self, tmp: &Expr, n: usize, out: &mut Vec<hir::Stmt>) -> Option<Expr> {
-        use velt_common::std_hooks::{hook_index as ix, HOOKS};
-        let span = tmp.span;
-        let hook = &HOOKS[ix::any_take];
-        if !self.cx.scopes[self.module].is_std {
-            self.cx.method_facts.any_iterated = true;
-        }
-        // A program that holds no generator as `any` reads the pattern by index (module docs of
-        // `throws/any_generators.rs`).
-        if !self.cx.any_patterns_take() {
-            return None;
-        }
-        let d = self.cx.hook_fn(hook, span)?;
-        let count = mk(
-            E::Lit(ast::Lit::Int {
-                value: n as u128,
-                suffix: None,
-            }),
-            span,
-        );
-        let call = self.fn_call(d, hook.item, &[], &[tmp.clone(), count], None, span);
-        let name = ident(&format!("<taken@{}>", self.f.locals.len()), span);
-        self.hidden_local(name.clone(), call, false, out);
-        Some(mk(E::Ident(name), span))
-    }
-
     /// `kind pattern = tmp`, each element or property read from `tmp` (an index, a member, or
     /// `tmp[k]` for a computed key); `dynamic`: `tmp` is an `any` (module docs).
     fn read_pattern_decls(
@@ -233,20 +203,16 @@ impl FnCx<'_, '_> {
         dynamic: bool,
         out: &mut Vec<hir::Stmt>,
     ) {
+        // An `any` that may hold a generator: read one element at a time (`any_take.rs`).
+        if dynamic && self.any_take_decls(kind, pattern, tmp, out) {
+            return;
+        }
         let reads: Vec<(&ast::Pattern, Expr)> = match &pattern.kind {
             P::Array { elems, rest } => {
                 if let Some(r) = rest {
                     let msg = "`...rest` of an `any` value is not supported yet; give the value an array type first";
                     self.unsupported_rest(kind, r, msg, out);
                 }
-                // A generator held as `any` gives its next values through `next()` and is then
-                // closed (`anyTake`), as JavaScript's destructuring does (#4466); an empty
-                // pattern takes nothing and closes it.
-                let taken = match dynamic {
-                    true => self.any_taken(tmp, elems.len(), out),
-                    false => None,
-                };
-                let tmp = taken.as_ref().unwrap_or(tmp);
                 elems
                     .iter()
                     .enumerate()
@@ -276,21 +242,7 @@ impl FnCx<'_, '_> {
                 }
                 let mut reads = vec![];
                 for (key, p) in fields {
-                    let read = match self.key_read(key) {
-                        KeyRead::Index(k) => E::Index {
-                            object: Box::new(tmp.clone()),
-                            index: Box::new(mk(E::Ident(k), key.span)),
-                            optional: false,
-                            more: Vec::new(),
-                        },
-                        KeyRead::Member(k) => E::Member {
-                            object: Box::new(tmp.clone()),
-                            prop: k,
-                            optional: false,
-                        },
-                        KeyRead::Reported => E::Ident(ident(crate::body::REPORTED, key.span)),
-                    };
-                    reads.push((p, mk(read, key.span)));
+                    reads.push((p, self.pattern_key_read(tmp, key)));
                 }
                 reads
             }
@@ -383,6 +335,37 @@ impl FnCx<'_, '_> {
         tmp: &Expr,
         out: &mut Vec<hir::Stmt>,
     ) {
+        let call = self.any_rest_call(fields, r, tmp);
+        self.decl_with_defaults(kind, &pat(P::Ident(r.clone()), r.span), call, out);
+    }
+
+    /// The read of the property `key` names from `tmp`: `tmp.name`, or `tmp[k]` for a computed
+    /// key naming a variable (an error expression where the key was reported).
+    pub(super) fn pattern_key_read(&mut self, tmp: &Expr, key: &ast::Ident) -> Expr {
+        let read = match self.key_read(key) {
+            KeyRead::Index(k) => E::Index {
+                object: Box::new(tmp.clone()),
+                index: Box::new(mk(E::Ident(k), key.span)),
+                optional: false,
+                more: Vec::new(),
+            },
+            KeyRead::Member(k) => E::Member {
+                object: Box::new(tmp.clone()),
+                prop: k,
+                optional: false,
+            },
+            KeyRead::Reported => E::Ident(ident(crate::body::REPORTED, key.span)),
+        };
+        mk(read, key.span)
+    }
+
+    /// The value of `...r` of an object pattern on the `any` in `tmp` (`any_object_rest`).
+    pub(super) fn any_rest_call(
+        &mut self,
+        fields: &[(ast::Ident, ast::Pattern)],
+        r: &ast::Ident,
+        tmp: &Expr,
+    ) -> Expr {
         let span = r.span;
         let any = |expr: Expr, array: bool| {
             let named = ast::TypeExpr {
@@ -415,10 +398,9 @@ impl FnCx<'_, '_> {
             true => hooks::rest_any_proxy(ty::Any::of(tmp.clone()), taken),
             false => hooks::rest_any(ty::Any::of(tmp.clone()), taken),
         };
-        let call = call.ast(span);
         // The keys and values are read through the value's descriptor.
         self.note_dyn_members();
-        self.decl_with_defaults(kind, &pat(P::Ident(r.clone()), span), call, out);
+        call.ast(span)
     }
 }
 

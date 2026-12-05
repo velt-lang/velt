@@ -118,6 +118,11 @@ pub(crate) struct Frame {
     /// The spans of the `try` statements of `using` desugarings: one whose body throws nothing
     /// gets no handler (`errors.rs` `try_stmt`).
     pub using_tries: Vec<Span>,
+    /// The places of the destructuring assignments being lowered, by the hidden name their
+    /// pattern binds (`expr/assign_pattern.rs`), with their defaults: a pattern taking a
+    /// generator held as `any` apart assigns each in its turn (`any_take.rs`).
+    pub any_places:
+        rustc_hash::FxHashMap<String, (velt_syntax::ast::Expr, Option<velt_syntax::ast::Expr>)>,
     /// Checking the hook call of such a cleanup: `[Symbol.dispose]()` is called as a method.
     pub using_hook: bool,
     /// Marks of locals: [`READONLY`] for one declared with a read-only array or collection type,
@@ -339,6 +344,7 @@ impl Frame {
             using_drops: vec![],
             using_hook: false,
             using_tries: vec![],
+            any_places: Default::default(),
             local_marks: Default::default(),
             assign_hint: None,
             record_reads: Default::default(),
