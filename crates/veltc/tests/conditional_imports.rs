@@ -154,3 +154,17 @@ fn std_variants_a_file_program_reaches_check_on_every_target() {
         assert!(o.status.success(), "{target:?}: {err}");
     }
 }
+
+/// `velt check --std` checks every std file for the target given, those no build of that target
+/// loads too: each `#name` they import needs a variant there. On WebAssembly std/lang/hooks/
+/// out_posix.velt (`#stdout-os`' default) reaches `#out-libc`, which had macOS's and Linux's only.
+#[test]
+fn std_checks_on_the_webassembly_targets() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    for target in ["wasm32-wasip1", "wasm32-unknown-unknown"] {
+        let o = velt(dir, &["check", "--std", "--target", target]);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.success(), "{target}: {err}");
+    }
+}
