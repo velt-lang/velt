@@ -135,6 +135,17 @@ impl Cx<'_> {
 }
 
 impl FnLower<'_, '_> {
+    /// `target_barrier` of an assignment whose target is field `index` of the tuple at `bp` (of
+    /// type `bty`): a tuple view writes back only that element, since the others in its mirror
+    /// may be stale (written since through the original or through another view).
+    pub(super) fn field_target_barrier(&mut self, bp: &Place, bty: TyId, index: u32) {
+        let mark = self.view_writes_mark();
+        self.target_barrier(bp, bty);
+        if self.cx.tuple_view(bty) {
+            self.view_write_at(mark, bty, cint(i128::from(index), Ty::U64));
+        }
+    }
+
     /// The type `TupleView`.
     fn tuple_view_class(&mut self) -> TyId {
         let d = self.cx.std_hook(VIEW_CLASS);
