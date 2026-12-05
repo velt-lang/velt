@@ -8,4 +8,8 @@ array made
 array 6
 array caught body threw
 arrow caught default threw
+arrow2 call caught default threw
 async caught default threw
+once arrow call caught default threw
+once expression made
+once expression next caught expression body threw

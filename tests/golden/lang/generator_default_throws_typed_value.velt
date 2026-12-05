@@ -41,6 +41,24 @@ function run(f: (n: number, step?: number) => Generator<number>, label: string):
   }
 }
 
+// A function type only an arrow and a generator function expression are stored into.
+function once(f: (n: number) => Generator<number>, label: string): void {
+  let g: Generator<number> | null = null;
+  try {
+    g = f(1);
+    console.log(label + " made");
+  } catch (e) {
+    console.log(label + " call caught " + (e as Error).message);
+  }
+  try {
+    if (g != null) {
+      console.log(label + " " + [...g].join(","));
+    }
+  } catch (e) {
+    console.log(label + " next caught " + (e as Error).message);
+  }
+}
+
 async function main(): Promise<void> {
   // The default's error is the call's: the `try` around the call catches it.
   const t: (n: number, step?: number) => Generator<number, Bad> = gd;
@@ -73,6 +91,8 @@ async function main(): Promise<void> {
   } catch (e) {
     console.log("arrow caught " + (e as Error).message);
   }
+  // The same through a callback parameter: the call's `try` catches it, not the iteration's.
+  run((n: number, step?: number) => gd(n, (step ?? 0) + thrower()), "arrow2");
   // An async generator's default throws at the call too.
   const a: (n: number, step?: number) => AsyncGenerator<number> = agd;
   try {
@@ -82,6 +102,13 @@ async function main(): Promise<void> {
   } catch (e) {
     console.log("async caught " + (e as Error).message);
   }
+  // The arrow's call throws: the call's `try` catches it. The generator function expression's
+  // body throws: that error is the generator's, from the iteration.
+  once((n: number) => gd(n, thrower()), "once arrow");
+  once(function* (n: number): Generator<number> {
+    yield n;
+    throw new Late("expression body threw");
+  }, "once expression");
 }
 
 main();

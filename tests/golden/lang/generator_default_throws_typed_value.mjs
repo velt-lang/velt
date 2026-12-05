@@ -34,6 +34,8 @@ function run(f, label) {
   }
 }
 
+const once = run;
+
 async function main() {
   // The default's error is the call's: the `try` around the call catches it.
   const t = gd;
@@ -64,6 +66,8 @@ async function main() {
   } catch (e) {
     console.log("arrow caught " + e.message);
   }
+  // The same through a callback parameter: the call's `try` catches it, not the iteration's.
+  run((n, step) => gd(n, (step ?? 0) + thrower()), "arrow2");
   // An async generator's default throws at the call too.
   const a = agd;
   try {
@@ -73,6 +77,11 @@ async function main() {
   } catch (e) {
     console.log("async caught " + e.message);
   }
+  once((n) => gd(n, thrower()), "once arrow");
+  once(function* (n) {
+    yield n;
+    throw new Late("expression body threw");
+  }, "once expression");
 }
 
 main();
