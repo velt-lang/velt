@@ -1091,9 +1091,11 @@ the view's view object (the `ArrayView`, untagged) and removes the entry if it i
 view: if the entry's box header holds `object | 1`. So the view's own box is never an argument,
 and the backend need not assume that a call may change a box of a view type.
 
-A view's header is told apart by bit 0 of its data pointer, so an array the runtime hands to
-generated code never has an odd data pointer: an empty one has an even dangling pointer
-(`velt_rt::bytes::empty_data`, not Rust's `NonNull::dangling()`, which is 1 for bytes).
+A view's header is told apart by bit 0 of its data pointer **and** a length and capacity of 0
+(`len | cap == 0`): an array with elements, or one with a capacity, is never a view, whatever
+its data pointer. So an empty array the runtime hands to generated code never has an odd data
+pointer: it has an even dangling pointer (`velt_rt::bytes::empty_data`, not Rust's
+`NonNull::dangling()`, which is 1 for bytes).
 
 `viewCold()` does nothing a program sees. The test before a loop versioned for a box
 (`lower/view_unswitch.rs`) calls it when the box is a view, on the way into the loop's

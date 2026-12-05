@@ -1907,7 +1907,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   view's own header has length 0, so an `Index` read or target below the header's length, a
   `for...of` step below it and a `push` with room are a plain array's, with no test; past the length
   (a view always is), for `ArrayLen` when the header's length is 0, before a `push` grows the array,
-  and for every other access to the contents (`content`), bit 0 of `data` is tested. A view first
+  and for every other access to the contents (`content`), the header is tested: a view's is bit 0
+  of `data` set **and** `len | cap == 0` (bit 0 alone is not enough: an array over memory it
+  doesn't own, `addressArray`, starts wherever that memory does, at an odd address for a string's
+  bytes, and has elements; an empty one has bit 0 of its address cleared where it is made, and an
+  owned one, `addressArrayOwned`, has a capacity). A view first
   syncs the mirror as far as the access needs (`arrayViewSyncAt` for an `Index` or a `for...of`
   step, `arrayViewSyncLen` before a `push` / `pop` / `truncate`, `arrayViewSync` for the rest: an
   element still `===` the original's is kept, others are converted again; elements are converted in
@@ -2083,6 +2087,12 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
 - `Intrinsic::KeyOrderWord(x)` (additive, #1593), `(borrow T) -> u64`: generated code's
   `__keyOrder(x)` (docs/internals/design/source-generators.md), the word of `x` described under
   `Program::key_orders`; the declaration order for a type whose objects carry none.
+- `Intrinsic::KeyOrderSet(x, w)` (additive, #1593), `(borrow T, u64) -> void`: generated code's
+  `__setKeyOrder(x, w)`, which stores `w` as the word of `x` (encoded as `KeyOrderWord` gives
+  it); nothing for a type whose objects carry none. `JSON.parse<T>`'s reader sets the order of
+  the keys of the text. The types the reader builds carry a word: sema notes a
+  `[u32::MAX; 3]` entry in `Program::key_orders` (`key_order::PARSED`) for each object and
+  struct type `T` holds, before the generators' models are made.
 
 ## Functions with properties (issue #921)
 
