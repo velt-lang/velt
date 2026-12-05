@@ -1,0 +1,7 @@
+threw
+ran 8
+caught ReferenceError: Cannot access 'x' before initialization
+caught Cannot access 'later' before initialization (finally), then 42
+inner finally
+outer caught Cannot access 'late' before initialization
+caught Cannot access 'g' before initialization

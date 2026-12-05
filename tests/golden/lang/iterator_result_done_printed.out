@@ -1,0 +1,12 @@
+{ value: 1, done: false }
+{ value: undefined, done: true }
+true {"done":true} true
+{ value: undefined, done: true }
+{ value: undefined, done: true }
+{ value: 'x', done: false } { value: undefined, done: true }
+{ value: undefined, done: true } undefined
+{ value: 1, done: false } { done: true }
+false {"done":true} undefined
+{ value: undefined, done: true } true
+{ value: undefined, done: true } true
+{ value: 1, done: false } { value: undefined, done: true } { value: undefined, done: true }

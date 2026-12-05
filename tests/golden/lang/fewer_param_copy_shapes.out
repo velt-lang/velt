@@ -1,0 +1,9 @@
+method 3
+optional 4
+optional absent -1 none
+nullable 5
+nullable null true
+async 6
+generic got t
+first parameter 42
+variable 2

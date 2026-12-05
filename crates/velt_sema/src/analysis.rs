@@ -167,6 +167,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     cx.objects.layouts.sealed = true;
     layout_merge::check_looks(cx);
     timings::pass("object_copies::check", || object_copies::check(cx));
+    timings::pass("fn_hiding::check", || crate::fn_hiding::check(cx));
     timings::pass("replaced_holders::check", || replaced_holders::check(cx));
     cx.module_slots = module_state::order(cx);
     timings::pass("module_state::check_locked_access", || {

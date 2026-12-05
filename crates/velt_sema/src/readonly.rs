@@ -244,12 +244,22 @@ fn erase_instances(
 /// The orders the program's literals write keys in (`hir::Program::key_orders`), also for the
 /// twins that replace their types here, the field indices matched by name (#1593).
 fn follow_twins(cx: &mut Ctx, twins: &FxHashMap<DefId, (DefId, Option<Vec<TyId>>)>) {
+    let more = twin_orders(cx, |x| twins.get(&x).map(|t| t.0));
+    cx.key_orders.extend(more);
+}
+
+/// The key orders (`Ctx::key_orders`) the twins (`twin_of`) of the types they are noted for
+/// take, the field indices matched by name: the entries [`follow_twins`] adds, which the model
+/// generators see also needs before the types are erased (`generated::model`).
+pub(crate) fn twin_orders(
+    cx: &Ctx,
+    twin_of: impl Fn(DefId) -> Option<DefId>,
+) -> Vec<(DefId, Vec<u32>)> {
     let index = |cx: &Ctx, d: DefId, i: u32, to: DefId| -> Option<u32> {
         let name = &cx.adt(d)?.fields.get(i as usize)?.name;
         let at = cx.adt(to)?.fields.iter().position(|f| f.name == *name)?;
         Some(at as u32)
     };
-    let twin_of = |x: DefId| twins.get(&x).map(|t| t.0);
     let mut more = vec![];
     for (d, order) in &cx.key_orders {
         match order.as_slice() {
@@ -283,7 +293,7 @@ fn follow_twins(cx: &mut Ctx, twins: &FxHashMap<DefId, (DefId, Option<Vec<TyId>>
             }
         }
     }
-    cx.key_orders.extend(more);
+    more
 }
 
 pub(crate) fn erase_ty(

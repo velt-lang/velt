@@ -42,6 +42,11 @@ pub struct ModelType {
     pub arms: Vec<u32>,
     /// Fields of `object`, `class` and `struct` types, inherited ones first.
     pub fields: Vec<ModelField>,
+    /// The indices of the declared `fields` of an `object` or `struct` type in the order
+    /// JavaScript lists its keys when that is not the declaration's: the order the program's
+    /// literals write them in when they agree (`crate::key_order`, #1593). Empty: the order of
+    /// `fields`.
+    pub key_order: Vec<u32>,
     /// A class's base class and the classes of the program that extend it, also those that
     /// extend a `Map` or a `Set`, directly or not. A generic subclass is listed when each of its
     /// type parameters is solved from the base type's arguments; one with a parameter that does
@@ -121,6 +126,9 @@ pub(crate) struct Builder {
     /// The sema type of each model type.
     tys: Vec<TyId>,
     queue: Vec<TyId>,
+    /// The program's key orders (`crate::key_order`), with the number of noted orders they were
+    /// merged from: merged again when generated code notes more.
+    key_orders: Option<(usize, crate::key_order::KeyOrders)>,
 }
 
 impl Builder {
@@ -130,7 +138,56 @@ impl Builder {
             ids: FxHashMap::default(),
             tys: vec![],
             queue: vec![],
+            key_orders: None,
         }
+    }
+
+    /// The order the keys of struct or object type `d` are listed in, as lowering lists them
+    /// (`ModelType::key_order`): the program's literals' orders, merged for the type `d` is
+    /// erased to (velt_sema `readonly`), whose fields are `d`'s by name.
+    fn key_order(&mut self, cx: &Ctx, d: DefId) -> Vec<u32> {
+        if cx.key_orders.is_empty() {
+            return vec![];
+        }
+        // The twin `readonly::erase` gives `d`, also one holding read-only arrays.
+        let twin_of = |x: DefId| {
+            let t = cx.readonly_twins.get(&x).map(|t| t.0);
+            let t = t.map(|t| cx.array_twins.get(&t).copied().unwrap_or(t));
+            t.or_else(|| cx.array_twins.get(&x).copied())
+        };
+        let n = cx.key_orders.len();
+        if self.key_orders.as_ref().is_none_or(|(m, _)| *m != n) {
+            let mut entries = cx.key_orders.clone();
+            entries.extend(crate::readonly::twin_orders(cx, twin_of));
+            let fields = |x: DefId| cx.adt(x).map_or(0, |a| a.fields.len());
+            self.key_orders = Some((n, crate::key_order::key_orders(&entries, fields)));
+        }
+        let Some((_, orders)) = &self.key_orders else {
+            return vec![];
+        };
+        let t = twin_of(d).unwrap_or(d);
+        let Some(order) = orders.of(t) else {
+            return vec![];
+        };
+        if t == d {
+            return order.to_vec();
+        }
+        // The twin's indices, as `d`'s fields by name.
+        let (Some(a), Some(b)) = (cx.adt(d), cx.adt(t)) else {
+            return vec![];
+        };
+        let mapped: Option<Vec<u32>> = (order.iter())
+            .map(|&i| {
+                let name = &b.fields.get(i as usize)?.name;
+                a.fields
+                    .iter()
+                    .position(|f| f.name == *name)
+                    .map(|k| k as u32)
+            })
+            .collect();
+        mapped
+            .filter(|m| m.len() == a.fields.len())
+            .unwrap_or_default()
     }
 
     /// The id of `t`, describing it (and what it reaches) when it is new.
@@ -334,6 +391,7 @@ impl Builder {
                     })
                     .collect();
                 let (kind, base, span) = (a.kind, a.base, a.span);
+                let decl_c_struct = a.decl.is_some_and(|t| t.c_struct);
                 m.factories = cx.factory_names(d);
                 m.ctor_access = match cx.ctor_visibility(d) {
                     velt_syntax::ast::CtorVisibility::Public => "",
@@ -355,6 +413,9 @@ impl Builder {
                     let handle = fields.iter().find(|f| f.7 .1).map(|f| f.0.clone());
                     m.private_field = handle.unwrap_or_default();
                 } else {
+                    if kind != AdtKind::Class && !decl_c_struct {
+                        m.key_order = self.key_order(cx, d);
+                    }
                     for (name, declared, optional, readonly, private, has_default, at, extra) in
                         fields
                     {
@@ -390,7 +451,7 @@ impl Builder {
                 }
                 if kind == AdtKind::Class {
                     for name in [hooks::TO_JSON, hooks::TO_STRING, hooks::INSPECT] {
-                        let Some((def, _)) = hooks::hook(cx, d, args, name) else {
+                        let Some((def, _)) = hooks::model_hook(cx, d, args, name) else {
                             continue;
                         };
                         // A result the body gives is known once the body is checked: checked now
@@ -398,7 +459,7 @@ impl Builder {
                         // fingerprints it gives, are the same whenever they are taken.
                         let at = cx.fn_info(def).name_span;
                         crate::body::returns::ret_of(cx, def, at);
-                        let Some((def, ret)) = hooks::hook(cx, d, args, name) else {
+                        let Some((def, ret)) = hooks::model_hook(cx, d, args, name) else {
                             continue;
                         };
                         let params = cx.fn_info(def).params.len() as u32;
@@ -603,6 +664,11 @@ impl Model {
             }
             h.str("b");
             h.u32(t.base.map_or(0, |b| n(b).wrapping_add(1)));
+            h.str("k");
+            h.u32(t.key_order.len() as u32);
+            for &i in &t.key_order {
+                h.u32(i);
+            }
             h.u32(t.fields.len() as u32);
             for f in &t.fields {
                 h.str(&f.name);

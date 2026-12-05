@@ -113,6 +113,7 @@ impl FnCx<'_, '_> {
                 }
             }
             None if self.cx.class_of(elem).is_some() => self.common_base(elems, &mut out, elem),
+            None if self.promise_fn(elem) => self.common_fn_rejection(elems, &mut out, elem),
             None if self.never_result_fn(elem) => self.never_fn_elem(elems, &mut out, elem),
             _ => elem,
         };
@@ -671,10 +672,10 @@ impl FnCx<'_, '_> {
         values
     }
 
-    /// `value: undefined` in a literal of a finished iterator result (`{ done: true }`, an object
-    /// type with a field `done: true` and no `value`): TypeScript's `IteratorReturnResult`
-    /// carries the value, Velt's finished result has none, so the property is left out (issue
-    /// #930). Only the `undefined` literal is left out: it has no effect.
+    /// `value: undefined` in a literal of a finished iterator result without a `value` (an object
+    /// type with a field `done: true` and no `value`, as a program may declare one): TS's
+    /// `IteratorReturnResult` carries it, so the property is left out (issue #930). Only the
+    /// `undefined` literal is left out: it has no effect.
     fn finished_result_value(
         &mut self,
         fields: &[FieldInfo],

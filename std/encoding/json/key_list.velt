@@ -1,0 +1,98 @@
+// velt/encoding/json (internal): the property list of `JSON.stringify(value, keys)` (an array
+// replacer) while the value is written, so that a member it leaves out is not read: as in JS,
+// neither its getter nor its `toJSON` runs (#3767). The text is still laid out again with the
+// list (relayout.velt), which drops such a member; the writers only skip reading it (the
+// generated ones through `jsonKeyLeftOut`, any.velt's too), in a program that calls
+// `JSON.stringify` with a key list (`stdUsed("jsonKeyList")`).
+//
+// The list is this thread's: a block of words (`[count, string × count]`, each string's three
+// words, rt_abi.md "Strings") whose address a thread-local holds, 0 when no list applies. The
+// writers set it aside around the program's code they call (a `toJSON`, a getter, a proxy's
+// traps), so that what it writes, with `JSON.stringify` or `writeJson`, is written without it.
+
+import {
+  addressLoad,
+  addressStore,
+  rawAlloc,
+  rawFree,
+  slotPut,
+  slotTake,
+  strAt,
+} from "velt/lang/intrinsics";
+
+/** The address of this thread's property list (module docs), 0 when none applies. */
+const KEY_LIST = new ThreadLocal<u64>(0);
+
+/** The bytes a string takes in the block: its three words. */
+const STR_BYTES: usize = 24;
+
+/**
+ * Makes `keys` this thread's property list while a value is written (null: none applies);
+ * returns the list it replaces, for `jsonKeyListEnd`.
+ */
+export function jsonKeyListBegin(keys: string[] | null): u64 {
+  const prev = KEY_LIST.get();
+  if (keys == null) {
+    KEY_LIST.set(0);
+    return prev;
+  }
+  const n = keys.length as usize;
+  const p = rawAlloc(8 + n * STR_BYTES);
+  // SAFETY: `p` came from `rawAlloc` with room for the count and `n` strings, holding none yet.
+  unsafe {
+    addressStore<u64>(p, n as u64);
+    for (let i: usize = 0; i < n; i++) {
+      slotPut<string>(p + 8 + i * STR_BYTES, keys[i as i64]);
+    }
+  }
+  KEY_LIST.set(p as u64);
+  return prev;
+}
+
+/** Ends what `jsonKeyListBegin` started: its list is dropped, and `prev` applies again. */
+export function jsonKeyListEnd(prev: u64): void {
+  const p = KEY_LIST.get() as usize;
+  KEY_LIST.set(prev);
+  if (p == 0) {
+    return;
+  }
+  // SAFETY: `p` is a block `jsonKeyListBegin` filled, which nothing reads any more.
+  unsafe {
+    const n = addressLoad<u64>(p) as usize;
+    for (let i: usize = 0; i < n; i++) {
+      slotTake<string>(p + 8 + i * STR_BYTES);
+    }
+    rawFree(p, 8 + n * STR_BYTES);
+  }
+}
+
+/** Sets this thread's property list aside while the program's code runs; returns it. */
+export function jsonKeyListPause(): u64 {
+  const p = KEY_LIST.get();
+  KEY_LIST.set(0);
+  return p;
+}
+
+/** Puts back the list `jsonKeyListPause` set aside. */
+export function jsonKeyListResume(p: u64): void {
+  KEY_LIST.set(p);
+}
+
+/** Does this thread's property list leave out the member named `name`? */
+export function jsonKeyLeftOut(name: string): bool {
+  const p = KEY_LIST.get() as usize;
+  if (p == 0) {
+    return false;
+  }
+  // SAFETY: `p` is the block `jsonKeyListBegin` filled, alive until `jsonKeyListEnd`.
+  const n = unsafe { addressLoad<u64>(p) } as usize;
+  for (let i: usize = 0; i < n; i++) {
+    const at = p + 8 + i * STR_BYTES;
+    // SAFETY: string `i` of that block.
+    const key = unsafe { strAt(at) };
+    if (key == name) {
+      return false;
+    }
+  }
+  return true;
+}
