@@ -1,9 +1,9 @@
 //! A variable without a type annotation that holds the result of a call giving nothing
 //! (`const r = log("x")`, `const r = await note("x")`): as in TypeScript, it holds `undefined`
 //! (#4400). The variable's type is `undefined`, and its initializer runs, then gives
-//! `undefined`. A variable written `: void` stays an error (#1428), and so does one holding the
-//! result of an array method that changes the array in place (`const sorted = xs.sort()`),
-//! which returns the array in TypeScript and nothing in Velt (`stmt.rs`'s `in_place_note`).
+//! `undefined`. A variable written `: void` stays an error (#1428). The array
+//! methods that change the array in place return it (#3760), so `const sorted = xs.sort()`
+//! holds the array.
 
 use velt_common::Diagnostic;
 use velt_syntax::ast;
@@ -26,19 +26,12 @@ impl FnCx<'_, '_> {
     }
 
     /// The initializer `h` (of `e`) of a module-level variable without a type: as a local's
-    /// (`stmt.rs`), a `void` result is `undefined`, and the result of an array method that
-    /// changes the array in place stays an error.
-    pub(crate) fn void_global(&mut self, e: &ast::Expr, h: hir::Expr) -> hir::Expr {
-        if h.ty != self.cx.ty.unit {
-            return h;
+    /// (`stmt.rs`), a `void` result is `undefined`.
+    pub(crate) fn void_global(&mut self, h: hir::Expr) -> hir::Expr {
+        match h.ty == self.cx.ty.unit {
+            true => self.void_as_undefined(h),
+            false => h,
         }
-        let Some(note) = self.in_place_note(e, &h) else {
-            return self.void_as_undefined(h);
-        };
-        let name = self.fn_name.rsplit("::").next().unwrap_or("").to_string();
-        let d = Diagnostic::error(format!("variable `{name}` cannot have type `void`"), e.span);
-        self.cx.error(d.with_note(note));
-        h
     }
 
     /// `return r` with `r` an `undefined` (a variable holding a `void` result) from a function

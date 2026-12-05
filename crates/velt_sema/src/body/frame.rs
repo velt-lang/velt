@@ -49,10 +49,15 @@ pub(crate) struct Frame {
     /// arrives (`never`, an `async` one's `Promise<never>`): its result is inferred from its
     /// body instead, `never` (`Promise<never>`) only when its end is never reached (#4357).
     pub never_ctx: bool,
+    /// A `never` expression statement TypeScript doesn't take as ending its path: a call through
+    /// a value (`const fail = (): never => …`, no written type on `fail`; conservatively also one
+    /// with a written type) or a parenthesized one (`(fail());`). An `async` arrow with one isn't
+    /// inferred `Promise<never>` (#4382).
+    pub loose_never_call: bool,
     /// Body of an `async` function / arrow: `await` is allowed.
     pub is_async: bool,
     /// The program's top-level statements (the root file's generated `async main`): its
-    /// `await`s tell the runtime where they wait (`expr/top_level_await.rs`); the top-level
+    /// `await`s tell the executor where they wait (`expr/top_level_await.rs`); the top-level
     /// `await`s whose operand is being checked (innermost last).
     pub top_level: bool,
     pub top_level_outer: Vec<Span>,
@@ -74,6 +79,10 @@ pub(crate) struct Frame {
     /// `sort`, a callback stored as `(x: T) => void`): a call through `any` in it throws only
     /// to a `catch` in it (`throws::any_calls`).
     pub any_calls_kept: bool,
+    /// Body of a closure whose function type allows no `ReferenceError` (a callback stored as
+    /// `(x: T) => void`): a read of a `const` before its declaration ran stops the program
+    /// there, as an uncaught error would, unless a `catch` in the body takes it (`late_consts`).
+    pub tdz_kept: bool,
     /// Body of a named generator function expression: its name (not in scope there).
     pub fn_expr_name: Option<String>,
     /// Nesting depth of the `finally` blocks being checked (`yield` is not allowed in them).
@@ -268,6 +277,9 @@ pub(crate) struct Frame {
     /// `const re = /…/` (or `new RegExp` of literals, or another such local): the number of
     /// capturing groups and the flags of the regex each such local holds (`regex_args`).
     pub regex_consts: FxHashMap<LocalId, (usize, String)>,
+    /// `const re = new C(…)` (a regex literal is `new RegExp(…)`): the class `C` of the value
+    /// each such local holds, exactly, which no class below it can be (regex_overrides.rs).
+    pub new_consts: FxHashMap<LocalId, TyId>,
     /// `let x;` without a type or initializer, not assigned yet: where each is declared. The
     /// first assignment gives it its type (`untyped_let`).
     pub untyped_lets: FxHashMap<LocalId, Span>,
@@ -314,6 +326,7 @@ impl Frame {
             asserted_ret: false,
             never_end: false,
             never_ctx: false,
+            loose_never_call: false,
             is_async: false,
             top_level: false,
             top_level_outer: vec![],
@@ -322,6 +335,7 @@ impl Frame {
             next_ty: None,
             catch_depth: 0,
             any_calls_kept: false,
+            tdz_kept: false,
             fn_expr_name: None,
             finally_depth: 0,
             adopted: vec![],
@@ -394,6 +408,7 @@ impl Frame {
             widening_fn_locals: Default::default(),
             built_locals: Default::default(),
             regex_consts: FxHashMap::default(),
+            new_consts: FxHashMap::default(),
             untyped_lets: FxHashMap::default(),
             late_lets: Default::default(),
             destructured_discriminants: FxHashMap::default(),

@@ -18,7 +18,7 @@ use super::values::{fits, ValueIndex};
 
 /// A method a call may run, and how many of the call's arguments it does not take first (1
 /// for a literal's function, which takes no `this`).
-pub(super) type Target = (DefId, usize);
+pub(in crate::ownership) type Target = (DefId, usize);
 
 /// [`method_targets`] found so far, per kind of call, interface or class, and slot.
 type TargetCache = FxHashMap<(u8, u32, u32), Option<Vec<Target>>>;
@@ -42,7 +42,7 @@ pub(super) enum Read {
 /// The functions the literals of each object type store in each field: `None` when one stores
 /// a value that is not a closure or a named function, or a spread makes such an object.
 #[derive(Default)]
-pub(super) struct Literals {
+pub(in crate::ownership) struct Literals {
     fields: FxHashMap<(DefId, u32), Option<Vec<DefId>>>,
     /// Object types a spread makes: their fields hold what was copied.
     spread: Vec<DefId>,
@@ -105,7 +105,7 @@ impl Literals {
     }
 
     /// Scan the program's bodies (before any is taken out of `cx.defs`).
-    pub(super) fn scan(cx: &Ctx) -> Literals {
+    pub(in crate::ownership) fn scan(cx: &Ctx) -> Literals {
         let mut out = Literals::default();
         for (i, d) in cx.defs.iter().enumerate() {
             let def = DefId(i as u32);
@@ -297,7 +297,7 @@ pub(super) fn method_targets(
 }
 
 /// [`method_targets`] of a call whose receiver (`args[0]`) has type `recv`.
-pub(super) fn targets_for(
+pub(in crate::ownership) fn targets_for(
     cx: &Ctx,
     lits: &Literals,
     callee: &Callee,
@@ -565,5 +565,90 @@ crate::units::codec::enums! {
         0 => Typed,
         1 => Untyped,
         2 => FromAny,
+    }
+}
+
+/// For a dispatched call whose targets are not known completely ([`targets_for`] gives `None`:
+/// an `any` converted to the interface, a literal storing a value that is not a function): what
+/// it may run by its method's name, the program's methods of that name and the functions its
+/// object literals store in a field of that name, and when one stores another value there (a
+/// parameter), every function value the program makes that fits the field's function type
+/// (every one when the field is not of a function type). `None` when the name is not known
+/// either.
+pub(in crate::ownership) fn targets_by_name(
+    cx: &Ctx,
+    lits: &Literals,
+    callee: &Callee,
+    recv: Option<TyId>,
+) -> Option<Vec<Target>> {
+    let (_, name) = method_name(cx, callee, recv)?;
+    let mut out: Vec<Target> = vec![];
+    for &d in &cx.fn_defs {
+        let info = cx.fn_info(d);
+        let named = info.name.rsplit_once('.').is_some_and(|(_, m)| m == name);
+        if info.this.is_some() && named && !cx.scopes[info.module].is_std {
+            out.push((d, 0));
+        }
+    }
+    // The function types of the fields whose literals store another value (a parameter:
+    // `{ fire: c }`): such a field may hold any function value of the program that fits it.
+    let mut unknown: Vec<Vec<TyId>> = vec![];
+    let mut any_shape = false;
+    for (&(d, k), fns) in &lits.fields {
+        let field = cx.adt(d).and_then(|a| a.fields.get(k as usize));
+        match (field, fns) {
+            (Some(f), Some(fns)) if f.name == name => out.extend(fns.iter().map(|&g| (g, 1))),
+            (Some(f), None) if f.name == name => match cx.ty.kind(f.ty) {
+                TyKind::FnPtr { params, .. } => unknown.push(params.clone()),
+                // Not a function type (an `any`): a function of any shape.
+                _ => any_shape = true,
+            },
+            _ => {}
+        }
+    }
+    if any_shape {
+        let values = lits.values().iter().copied();
+        let ours = values.filter(|&g| !cx.scopes[cx.fn_info(g).module].is_std);
+        out.extend(ours.map(|g| (g, 1)));
+    }
+    for want in &unknown {
+        let fit = find_values(cx, lits, want, &[], Read::Untyped).unwrap_or_default();
+        let ours = fit
+            .into_iter()
+            .filter(|&(g, _)| !cx.scopes[cx.fn_info(g).module].is_std);
+        out.extend(ours.map(|(g, _)| (g, 1)));
+    }
+    out.sort_by_key(|t| t.0 .0);
+    out.dedup();
+    (!out.is_empty()).then_some(out)
+}
+
+/// The name of the method a dispatched call runs, with the name of the interface or class it
+/// belongs to: `("Firer", "fire")`. `None` when the receiver's type does not say.
+pub(in crate::ownership) fn method_name(
+    cx: &Ctx,
+    callee: &Callee,
+    recv: Option<TyId>,
+) -> Option<(String, String)> {
+    let receiver = || recv.map(|t| cx.ty.kind(t).clone());
+    let iface_method = |iface: DefId, slot: u32| {
+        let i = cx.iface(iface)?;
+        Some((i.name.clone(), i.methods.get(slot as usize)?.name.clone()))
+    };
+    match callee {
+        Callee::ParamMethod { iface, slot, .. } => iface_method(*iface, *slot),
+        Callee::Dyn { slot, .. } => match receiver() {
+            Some(TyKind::Dyn(iface, _)) => iface_method(iface, *slot),
+            _ => None,
+        },
+        Callee::Virtual { slot } => match receiver() {
+            Some(TyKind::Adt(class, _)) => {
+                let m = *cx.vtable_of(class)?.get(*slot as usize)?;
+                let (owner, name) = cx.fn_info(m).name.rsplit_once('.')?;
+                Some((owner.to_string(), name.to_string()))
+            }
+            _ => None,
+        },
+        _ => None,
     }
 }

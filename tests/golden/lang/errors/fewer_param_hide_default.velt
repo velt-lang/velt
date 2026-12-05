@@ -1,0 +1,33 @@
+// A function hidden into a parameter's type by the parameter's default (#3038): the default is
+// a wrapper of the function, whether the call fills it in or the function applies it, so a
+// widening of the parameter may reach it.
+function h(x?: number): number {
+  return x ?? -1;
+}
+function widened(cb: () => number = h): number {
+  const w: (x: number) => number = cb;
+  return w(5);
+}
+console.log(widened());
+
+function mapped(cb: () => number = h): number[] {
+  return [5].map(cb);
+}
+console.log(mapped(() => 7).join());
+console.log(mapped().join());
+
+class C {
+  each(cb: () => number = h): number[] {
+    return [6].map(cb);
+  }
+}
+console.log(new C().each().join());
+
+function tick(label?: unknown): void {
+  console.log("tick", label ?? "-");
+}
+function each(cb: () => void = tick): void {
+  [1, 2].forEach(cb);
+}
+each(() => console.log("e"));
+each();
