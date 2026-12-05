@@ -3,6 +3,7 @@
 // check: also with VELT_THREADS=2 VELT_RESCUE=0
 // check: also with VELT_THREADS=4 VELT_RESCUE=0
 // check: also with VELT_THREADS=8 VELT_RESCUE=0
+// timing: what this checks is where a timer due by the clock runs among rounds of yields that spin by the clock.
 // Node timers run between rounds of yields, never between two yielders of one round (issue
 // #4459): Node runs the `setImmediate` callbacks queued before its check phase began, then the
 // timers due, then the next round. Each phase spawns yielders on worker 0, one of them spinning
