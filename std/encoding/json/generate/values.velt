@@ -353,20 +353,32 @@ function writeOwnOrder(out: Output, model: Model, t: Type, v: string, raw: bool)
     }
   }
   if (looped.length > 0) {
+    // A `number` member's case appends its key and picks the number; one `appendJsonNumber`
+    // after the `switch` writes it. Its digits are worked out where it is written: as a value
+    // of the object, the same each time round, the optimizer worked them out ahead of the loop
+    // for every `number` member, written or not (#4503).
+    const numbers = looped.some((f) => isFloat(model, memberType(model, f)));
     // The word shifted along: the next key's field index is in its low 4 bits.
     out.line(`const order = __keyOrder(${v});`);
     out.line(`let rest = order >> 4;`);
     out.line(`for (let k: u64 = order & 15; k > 0; k--) {`);
     out.line(`const at = rest & 15;`);
     out.line(`rest = rest >> 4;`);
+    if (numbers) {
+      out.line(`let num: f64 = 0;`);
+      out.line(`let isNum = false;`);
+    }
     out.line(`switch (at) {`);
     for (const f of looped) {
       out.line(`case ${fieldIndex(t, f)}: {`);
-      writeMember(out, model, f, v, raw);
+      writeMember(out, model, f, v, raw, numbers);
       out.line(`break;`);
       out.line(`}`);
     }
     out.line(`}`);
+    if (numbers) {
+      out.line(`if (isNum) { appendJsonNumber(w, num); }`);
+    }
     out.line(`}`);
   }
   for (const f of after) {
@@ -386,8 +398,19 @@ function fieldIndex(t: Type, f: Field): i64 {
   return -1;
 }
 
-/** Member `f` of the object in `v`, its key after a `,` when `sep` says a member was written. */
-function writeMember(out: Output, model: Model, f: Field, v: string, raw: bool): void {
+/**
+ * Member `f` of the object in `v`, its key after a `,` when `sep` says a member was written.
+ * `shared`: a `number` value goes to `num` (`isNum` set), for the loop's one write of it
+ * (`writeOwnOrder`).
+ */
+function writeMember(
+  out: Output,
+  model: Model,
+  f: Field,
+  v: string,
+  raw: bool,
+  shared: bool = false,
+): void {
   const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
   const name = out.literal(f.name);
   const key = jsonQuote(f.name) + ":";
@@ -399,14 +422,32 @@ function writeMember(out: Output, model: Model, f: Field, v: string, raw: bool):
   }
   out.line(`if (sep) { w.append(${after}); } else { w.append(${k}); }`);
   out.line(`sep = true;`);
-  if (test.length == 0) {
-    writeValue(out, model, f.type, x, name, raw);
-  } else if (wid < 0) {
+  const id = test.length == 0 ? f.type : wid;
+  if (shared && isFloat(model, id)) {
+    out.line(`num = ${x} as f64;`);
+    out.line(`isNum = true;`);
+  } else if (id < 0) {
     out.line(`${any}(w, ${x}, ${name});`);
   } else {
-    writeValue(out, model, wid, x, name, raw);
+    writeValue(out, model, id, x, name, raw);
   }
   if (test.length > 0) {
     out.line(`}`);
   }
+}
+
+/** Is model type `id` a `number` that `writeValue` writes with `appendJsonNumber`? */
+function isFloat(model: Model, id: i64): bool {
+  if (id < 0) {
+    return false;
+  }
+  const t = model.type(id);
+  const r = t.repr;
+  return t.kind == "number" && (r == "f64" || r == "f32" || r == "f16" || r == "bf16");
+}
+
+/** The type field `f`'s value is written as when it is there: an optional one's payload. */
+function memberType(model: Model, f: Field): i64 {
+  const t = model.type(f.type);
+  return t.kind == "option" ? t.args[0] : f.type;
 }
