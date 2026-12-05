@@ -338,7 +338,8 @@ fn calls_nothing_else(program: &vir::Program, calls: &[String]) -> Result<(), St
 }
 
 /// Was a hook of signature `sig` lowered as `prebuilt.rs` says it crosses: each number or `bool`
-/// a scalar, each `&string` a pointer, a `string` result through a trailing out-pointer?
+/// a scalar, each `&string` and `&mut string` the caller's address, a `string` result through a
+/// trailing out-pointer?
 fn crosses(sig: &velt_common::hook_sig::FnSig, params: &[Ty], ret: Ty) -> bool {
     let out = sig.ret == T::Str;
     if params.len() != sig.params.len() + usize::from(out) {
@@ -350,7 +351,7 @@ fn crosses(sig: &velt_common::hook_sig::FnSig, params: &[Ty], ret: Ty) -> bool {
         _ => !matches!(t, Ty::Ptr | Ty::Unit | Ty::V128 | Ty::Agg(_) | Ty::Bool),
     };
     let each = sig.params.iter().zip(params).all(|(p, &t)| match p.mode {
-        Mode::Borrow => t == Ty::Ptr,
+        Mode::Borrow | Mode::BorrowMut => t == Ty::Ptr,
         _ => scalar(&p.ty, t),
     });
     let result = match sig.ret {

@@ -19,21 +19,6 @@ pub fn leak_allowance(file: &Path) -> Option<u64> {
     })
 }
 
-/// The N of a `// check: heap strings at most N` line among the golden's first lines.
-pub fn heap_string_limit(file: &Path) -> Option<u64> {
-    let src = std::fs::read_to_string(file).ok()?;
-    let limit = src
-        .lines()
-        .take(10)
-        .find_map(|l| l.trim().strip_prefix("// check: heap strings at most "))?;
-    Some(
-        limit
-            .trim()
-            .parse()
-            .expect("a number after `heap strings at most`"),
-    )
-}
-
 /// The N of a `// check: heap blocks at most N` line among the golden's first lines.
 pub fn heap_block_limit(file: &Path) -> Option<u64> {
     let src = std::fs::read_to_string(file).ok()?;
@@ -65,24 +50,6 @@ pub fn too_many_blocks(stderr: &str, limit: u64) -> Option<String> {
             "{n} heap blocks allocated, at most {limit} expected"
         )),
         None => Some("heap block check: no `rc stats` report on stderr".into()),
-    }
-}
-
-/// More heap string buffers allocated than `limit` in a `rc stats: ... alloc=N` report, or no
-/// report.
-pub fn too_many_strings(stderr: &str, limit: u64) -> Option<String> {
-    let allocs = stderr
-        .lines()
-        .rev()
-        .find(|l| l.starts_with("rc stats:"))
-        .and_then(|l| l.split_whitespace().find_map(|w| w.strip_prefix("alloc=")))
-        .and_then(|n| n.parse::<u64>().ok());
-    match allocs {
-        Some(n) if n <= limit => None,
-        Some(n) => Some(format!(
-            "{n} heap strings allocated, at most {limit} expected"
-        )),
-        None => Some("heap string check: no `rc stats` report on stderr".into()),
     }
 }
 

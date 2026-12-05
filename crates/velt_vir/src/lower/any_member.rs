@@ -27,7 +27,6 @@ use super::any::{SLOT_NUMBER, TAG_NULL, TAG_NUMBER, TAG_STRING, TAG_UNDEFINED};
 use super::any_proxy::ProxyKey;
 use super::glue::{Glue, VtableKey};
 use super::operand::proj;
-use super::rt::Rt;
 use super::{cint, ice, Cx, FnLower, Work};
 use crate::vir::{
     self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG,
@@ -466,12 +465,14 @@ impl FnLower<'_, '_> {
         let a = self.operand_addr(a, s);
         let ab = self.temp(s);
         let abp = self.addr(Place::local(ab));
-        self.call_rt(Rt::StrConcat, vec![a, key.clone(), abp.clone()], None);
+        let key = ty::Str::arg(key.clone());
+        hooks::str_concat(self, ty::Str::arg(a), key).emit_to(self, Place::local(ab));
         let c = self.str_lit(after);
         let c = self.operand_addr(c, s);
         let all = self.temp(s);
         let allp = self.addr(Place::local(all));
-        self.call_rt(Rt::StrConcat, vec![abp, c, allp.clone()], None);
+        hooks::str_concat(self, ty::Str::arg(abp), ty::Str::arg(c))
+            .emit_to(self, Place::local(all));
         self.panic_call(allp);
     }
 

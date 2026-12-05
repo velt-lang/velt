@@ -69,11 +69,16 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// lowering calls std/lang/hooks/str_core's `strClone` (73 lines) and `strDrop` (159, with
 /// `dropSlice`, 86, out of line) and velt/lang/string/buffer_count's `free` (182) where
 /// `velt.str_drop` (11) called the runtime. They are separate functions already; a real build
-/// links them prebuilt (velt/lang/hooks/str_core), but `--emit llvm` compiles them in. A real
-/// need can raise the budget; a new dependency of `Proxy` on the array algorithms or on `sort`
-/// can't get past it, nor can the executor (about 180,000 lines), which a program that runs no
-/// task never reaches.
-const READ_BUDGET: usize = 72_800;
+/// links them prebuilt (velt/lang/hooks/str_core), but `--emit llvm` compiles them in. About
+/// 2,950 more (75,244 on Windows) since a string's `a + b` is std's (#2196): the messages of
+/// `Reflect.get`, the traps and an index out of bounds call str_core's `strConcat` (about 1,700
+/// lines, concat.velt's work inlined into it), which builds its result with text_parts'
+/// `joinedText` (620) and `loneOf` (530). Its one cold path, the join of a surrogate pair across
+/// the two pieces, out of line is no fewer lines (+93 in all), and these are prebuilt in a real
+/// build as above. A real need can raise the budget; a new dependency of `Proxy` on the array
+/// algorithms or on `sort` can't get past it, nor can the executor (about 180,000 lines), which
+/// a program that runs no task never reaches.
+const READ_BUDGET: usize = 75_700;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
@@ -104,8 +109,10 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// the end of a panic is std's (#2196): a member read through `any` can panic, as for `READ`
 /// (std/lang/hooks/panic's `panicKeyText` 391 lines, `panicExit` 152, on Windows): 55,882 on
 /// Windows then. About 460 more (56,339 on Windows) since std copies and drops a heap string
-/// (#2196): str_core's `strClone` and `strDrop`, as for `READ`.
-const PRINTS_ANY_BUDGET: usize = 56_800;
+/// (#2196): str_core's `strClone` and `strDrop`, as for `READ`. About 2,900 more (59,234 on
+/// Windows) since a string's `a + b` is std's (#2196): `strConcat`, `joinedText` and `loneOf`, as
+/// for `READ`, called by messages inlined into its main function and an index out of bounds.
+const PRINTS_ANY_BUDGET: usize = 59_700;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {

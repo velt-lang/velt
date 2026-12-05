@@ -70,20 +70,21 @@ use velt_vir::vir::{
 use crate::callgraph::CallGraph;
 use crate::locals::Usage;
 
-/// std's copy and drop of a string (`crate::str_hooks`), prebuilt or compiled in: they free only
-/// string buffers, never a counted object, and run no code of the program.
+/// std's copy, drop, append and concatenation of a string (`crate::str_hooks`), prebuilt or
+/// compiled in: they free only string buffers, never a counted object, and run no code of the
+/// program.
 fn string_core(symbol: &str) -> bool {
-    crate::str_hooks::is_clone_symbol(symbol) || crate::str_hooks::is_drop_symbol(symbol)
+    use crate::str_hooks::{is_append_symbol, is_clone_symbol, is_drop_symbol};
+    is_clone_symbol(symbol) || is_drop_symbol(symbol) || is_append_symbol(symbol)
 }
 
 /// Runtime functions that free no counted object, besides those that write no memory compiled
 /// code reads (`velt_vir::math::effects`): allocation, and the string functions, which free
 /// only string buffers (never a counted object) and run no code of the program (an error's
 /// message built for a throw: `corrupt(\`page ${n}\`)`).
-const NO_FREE: [&str; 14] = [
+const NO_FREE: [&str; 13] = [
     "velt_rt_alloc",
     "velt_rt_realloc",
-    "velt_rt_str_concat",
     // A string's own copy (std's `byteSlice` of a long ASCII piece): allocates or shares only.
     "velt_rt_str_own",
     "velt_rt_set_throw_loc",

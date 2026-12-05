@@ -1,0 +1,359 @@
+// velt/lang/string (internal): white-box tests of append.velt, buffer_alloc.velt and
+// text_parts.velt (#2196 track K, S4 step 2), run by `velt test std/`: which form `s += t` and
+// `a + b` leave, read from the words: in place in a unique buffer with room, a full one grown, an
+// ASCII buffer moved behind a header for its first other text, a shared one copied; the piece read
+// from `s` itself; inline boundaries; lone surrogates counted and joined; and the raw copy and
+// resize the buffer code uses.
+import { describe, expect, it } from "velt/test";
+import {
+  addressCopy,
+  addressLoad,
+  addressStore,
+  rawAlloc,
+  rawFree,
+  rawRealloc,
+  strBorrowedWords,
+  strWord0,
+  strWord1,
+  strWord2,
+} from "velt/lang/intrinsics";
+import { copyBytes, LONE_UNKNOWN, loneField } from "velt/lang/string/buffer_alloc";
+import { COUNT } from "velt/lang/string/prefix";
+import { StringBuilder } from "velt/text/string_builder";
+import { INLINE, INLINE_LONE, INLINE_WIDE } from "velt/lang/string/value_bits";
+
+/** `n` copies of `piece`, appended one by one (a heap string past 23 bytes). */
+function built(piece: string, n: i64): string {
+  let s = "";
+  for (let i: i64 = 0; i < n; i++) {
+    s += piece;
+  }
+  return s;
+}
+
+/** The count of the buffer of the plain heap string `s`. */
+function countOf(s: string): u64 {
+  // SAFETY: a live buffer's count, 8 bytes before its text.
+  return unsafe { addressLoad<u64>((strWord0(s) as usize) - COUNT) };
+}
+
+/** `s` with `t` appended, in a function of its own (the parameter is the caller's copy). */
+function appended(s: string, t: string): string {
+  let r = s;
+  r += t;
+  return r;
+}
+
+describe("s += t", () => {
+  it("writes in place into a unique buffer with room, and grows a full one", () => {
+    let s = built("ab", 20);
+    const at = strWord0(s);
+    const cap = strWord2(s);
+    expect(cap >= 40).toBe(true);
+    while ((strWord1(s) & 0xffffffff) < cap) {
+      const before = strWord0(s);
+      s += "c";
+      expect(strWord0(s)).toBe(before);
+    }
+    expect(strWord0(s)).toBe(at);
+    s += "d";
+    expect(strWord2(s)).toBe(cap * 2);
+    expect(s.length as u64).toBe(cap + 1);
+    expect(s.slice(-2)).toBe("cd");
+  });
+
+  it("moves an ASCII buffer behind a header for its first other text", () => {
+    let s = built("x", 30);
+    s += built("é", 1);
+    expect(s.length).toBe(31);
+    expect(strWord1(s) >> 32).toBe(31);
+    expect(strWord1(s) & 0xffffffff).toBe(32);
+    expect(loneField(strWord0(s) as usize)).toBe(0);
+    s += "日本😀";
+    expect(s.slice(30)).toBe("é日本😀");
+  });
+
+  it("copies a shared string and leaves the other reference as it was", () => {
+    const s = built("q", 40);
+    const keeps = [s];
+    expect(countOf(s)).toBe(2);
+    const t = appended(s, "!");
+    expect(keeps[0].length).toBe(40);
+    expect(t.length).toBe(41);
+    expect(strWord0(t) != strWord0(s)).toBe(true);
+    expect(countOf(s)).toBe(2);
+  });
+
+  it("appends a string to itself, in place and when the buffer grows", () => {
+    let s = built("ab", 16);
+    s += s;
+    expect(s).toBe(built("ab", 32));
+    let t = "xyz";
+    for (let i = 0; i < 6; i++) {
+      t += t;
+    }
+    expect(t.length).toBe(192);
+    expect(t.slice(189)).toBe("xyz");
+    let w = built("é", 12);
+    w += w;
+    expect(w).toBe(built("é", 24));
+  });
+
+  it("copies a piece out of the unique buffer before the buffer grows under it", () => {
+    let s = built("mn", 24);
+    expect(strWord2(s)).toBe(48);
+    // An uncounted view of `s`'s own text, as optimized code may hand the append.
+    // SAFETY: a static-form view of `s`'s 48 bytes, read only by the append below, which copies
+    // them before it moves `s`'s buffer.
+    const view = unsafe { strBorrowedWords(strWord0(s), strWord1(s)) };
+    s += view;
+    expect(s).toBe(built("mn", 48));
+  });
+
+  it("leaves a string as it was for an empty piece, and copies odd lengths", () => {
+    let s = built("abc", 9);
+    const at = strWord0(s);
+    s += "";
+    expect(strWord0(s)).toBe(at);
+    expect(s.length).toBe(27);
+    for (let n = 1; n < 40; n += 3) {
+      s += built("k", n);
+    }
+    expect(s.length).toBe(27 + 1 + 4 + 7 + 10 + 13 + 16 + 19 + 22 + 25 + 28 + 31 + 34 + 37);
+  });
+
+  it("copies a piece of each length from 1 to 21 bytes, in place and inline", () => {
+    const text = "abcdefghijklmnopqrstu";
+    for (let n = 1; n <= 21; n++) {
+      // ASCII, `n` bytes; and `n` bytes of other text ("é" is two) from 2 on.
+      const ascii = text.slice(0, n);
+      let s = built("0123456789", 4);
+      const at = strWord0(s);
+      const room = strWord2(s) >= 40 + (n as u64);
+      s += ascii;
+      expect(s).toBe(built("0123456789", 4) + ascii);
+      expect(strWord0(s) == at).toBe(room);
+      let i = "AB";
+      i += ascii;
+      expect(i).toBe("AB" + ascii);
+      if (n >= 2) {
+        const wide = "é" + text.slice(0, n - 2);
+        let w = built("é", 20);
+        const wat = strWord0(w);
+        const wroom = strWord2(w) >= 40 + (n as u64);
+        w += wide;
+        expect(w).toBe(built("é", 20) + wide);
+        expect(strWord0(w) == wat).toBe(wroom);
+        if (n <= 20) {
+          let v = "é";
+          v += wide;
+          expect(v).toBe("é" + wide);
+          expect((strWord2(v) & INLINE) != 0).toBe(true);
+        }
+      }
+    }
+    for (let n = 1; n <= 11; n++) {
+      let s = text.slice(0, n);
+      s += s;
+      expect(s).toBe(text.slice(0, n) + text.slice(0, n));
+    }
+  });
+
+  it("keeps a string inline up to 23 ASCII bytes or 22 others", () => {
+    let s = "12345678901234567890";
+    s += "abc";
+    expect((strWord2(s) & INLINE) != 0).toBe(true);
+    expect(s).toBe("12345678901234567890abc");
+    s += "d";
+    expect((strWord2(s) & INLINE) == 0).toBe(true);
+    let w = "é123456789012345678";
+    w += "xy";
+    expect((strWord2(w) & (INLINE | INLINE_WIDE)) == (INLINE | INLINE_WIDE)).toBe(true);
+    expect(w.length).toBe(21);
+    w += "z";
+    expect((strWord2(w) & INLINE) == 0).toBe(true);
+    expect(w).toBe("é123456789012345678xyz");
+  });
+
+  it("counts lone surrogates and joins a pair across the seam", () => {
+    const hi = String.fromCharCode(0xd83d);
+    const lo = String.fromCharCode(0xde00);
+    let s = built("a", 30);
+    s += hi;
+    s += "-";
+    s += hi;
+    expect(loneField(strWord0(s) as usize)).toBe(2);
+    s += lo;
+    expect(loneField(strWord0(s) as usize)).toBe(1);
+    expect(s.length).toBe(34);
+    expect(s.codePointAt(32)).toBe(0x1f600);
+    let i = "x";
+    i += hi;
+    expect((strWord2(i) & INLINE_LONE) != 0).toBe(true);
+    i += lo;
+    expect(i).toBe("x😀");
+  });
+
+  it("makes the empty string the piece: a heap one shared, a static one copied", () => {
+    const h = built("ab", 20);
+    const s = appended(built("x", 0), h);
+    expect(strWord0(s)).toBe(strWord0(h));
+    expect(countOf(h)).toBe(2);
+    // A static piece may be a borrowed view: copied, inline when short, else at its size.
+    const t = appended(built("x", 0), "日本");
+    expect(strWord2(t) >> 56).toBe(0xe6);
+    const u = appended(built("x", 0), "abcdefghijklmnopqrstuvwxyz");
+    expect(strWord2(u)).toBe(26);
+    expect(u).toBe("abcdefghijklmnopqrstuvwxyz");
+  });
+
+  it("appends a static piece to an inline string, flagged when it may hold lone surrogates", () => {
+    const a = appended(built("x", 1), "é");
+    expect(strWord2(a) >> 56).toBe(0xe3);
+    // (0xE3: inline, not ASCII, may hold lone surrogates as a static piece's are unknown, 3 bytes)
+    expect(a).toBe("xé");
+    // A short heap piece (a builder's buffer of 64 bytes) starting with a low half joins the high
+    // one ending an inline string.
+    const hi = String.fromCharCode(0xd83d);
+    const lo = String.fromCharCode(0xde00);
+    const sb = new StringBuilder(64);
+    sb.append(lo);
+    sb.append("abcdefg");
+    const p = sb.toString();
+    expect(strWord2(p)).toBe(64);
+    const b = appended(appended(built("x", 1), hi), p);
+    expect(b).toBe("x😀abcdefg");
+    expect(b.length).toBe(10);
+  });
+
+  it("counts a heap or static piece's lone surrogates in place", () => {
+    const hi = String.fromCharCode(0xd83d);
+    // 24 bytes in a buffer of 48, none of them lone (from an inline `é`: a static literal's lone
+    // surrogates are unknown), and a heap piece of 24 bytes with one lone surrogate.
+    let s = built(String.fromCharCode(0xe9), 12);
+    expect(strWord2(s)).toBe(48);
+    const data = strWord0(s);
+    expect(loneField(data as usize)).toBe(0);
+    const piece = built("b", 21) + hi;
+    expect((strWord2(piece) & INLINE) == 0).toBe(true);
+    s += piece;
+    expect(strWord0(s)).toBe(data);
+    expect(loneField(data as usize)).toBe(1);
+    expect(s).toBe("é".repeat(12) + "b".repeat(21) + hi);
+    // A static piece that is not ASCII: its lone surrogates are unknown.
+    let u = built("é", 12);
+    u += "日本";
+    expect(loneField(strWord0(u) as usize)).toBe(LONE_UNKNOWN);
+  });
+
+  it("joins a pair in the unique buffer, from its own text, with room and when full", () => {
+    const hi = String.fromCharCode(0xd83d);
+    const lo = String.fromCharCode(0xde00);
+    let s = built("a", 30);
+    s += hi;
+    const data = strWord0(s);
+    s += lo;
+    expect(strWord0(s)).toBe(data);
+    expect(loneField(strWord0(s) as usize)).toBe(0);
+    expect(s).toBe("a".repeat(30) + "😀");
+    // 24 bytes in a buffer of 48: `r += r` joins in place, reading its own text.
+    let r = lo;
+    for (let k = 0; k < 18; k++) {
+      r += "a";
+    }
+    r += hi;
+    expect(strWord2(r)).toBe(48);
+    const at = strWord0(r);
+    expect(loneField(at as usize)).toBe(2);
+    r += r;
+    expect(strWord0(r)).toBe(at);
+    expect(loneField(at as usize)).toBe(2);
+    expect(r).toBe(lo + "a".repeat(18) + "😀" + "a".repeat(18) + hi);
+    // Full: the piece is copied out and the buffer grows, still joining.
+    r += r;
+    expect(strWord2(r)).toBe(96);
+    expect(loneField(strWord0(r) as usize)).toBe(2);
+    expect(r.length).toBe(80);
+    expect(r.codePointAt(39)).toBe(0x1f600);
+  });
+});
+
+describe("a + b", () => {
+  it("is one string of exactly its size, or an operand when the other is empty", () => {
+    const a = built("ab", 15);
+    const b = built("cd", 15);
+    const c = a + b;
+    expect(strWord2(c)).toBe(60);
+    expect(c.length).toBe(60);
+    const same = a + "";
+    expect(strWord0(same)).toBe(strWord0(a));
+    expect(countOf(a)).toBe(2);
+    const hi = String.fromCharCode(0xd83d);
+    const lo = String.fromCharCode(0xde00);
+    const joined = (a + hi) + (lo + b);
+    expect(joined.length).toBe(62);
+    expect(joined.codePointAt(30)).toBe(0x1f600);
+  });
+});
+
+describe("the raw copy and resize", () => {
+  it("copies nothing for 0 bytes and every byte of odd lengths", () => {
+    const a = rawAlloc(64);
+    const b = rawAlloc(64);
+    // SAFETY: two blocks of 64 bytes, freed once at the end.
+    unsafe {
+      for (let i: usize = 0; i < 64; i++) {
+        addressStore<u8>(a + i, i as u8);
+        addressStore<u8>(b + i, 0xff);
+      }
+      addressCopy(b, a, 0);
+      expect(addressLoad<u8>(b)).toBe(0xff);
+      addressCopy(b + 1, a + 3, 13);
+      expect(addressLoad<u8>(b)).toBe(0xff);
+      expect(addressLoad<u8>(b + 1)).toBe(3);
+      expect(addressLoad<u8>(b + 13)).toBe(15);
+      expect(addressLoad<u8>(b + 14)).toBe(0xff);
+      rawFree(a, 64);
+      rawFree(b, 64);
+    }
+  });
+
+  it("copies 0 to 20 bytes with copyBytes, between odd addresses, and nothing around them", () => {
+    const a = rawAlloc(64);
+    const b = rawAlloc(64);
+    // SAFETY: two blocks of 64 bytes, freed once at the end; every copy is within them.
+    unsafe {
+      for (let i: usize = 0; i < 64; i++) {
+        addressStore<u8>(a + i, (i + 1) as u8);
+      }
+      for (let n: usize = 0; n <= 20; n++) {
+        for (let i: usize = 0; i < 64; i++) {
+          addressStore<u8>(b + i, 0xff);
+        }
+        copyBytes(b + 3, a + 5, n);
+        expect(addressLoad<u8>(b + 2)).toBe(0xff);
+        for (let k: usize = 0; k < n; k++) {
+          expect(addressLoad<u8>(b + 3 + k)).toBe((k + 6) as u8);
+        }
+        expect(addressLoad<u8>(b + 3 + n)).toBe(0xff);
+      }
+      rawFree(a, 64);
+      rawFree(b, 64);
+    }
+  });
+
+  it("keeps a block's bytes when it grows", () => {
+    // SAFETY: one block, resized and freed once at its new size.
+    unsafe {
+      const a = rawAlloc(24);
+      for (let i: usize = 0; i < 24; i++) {
+        addressStore<u8>(a + i, (i * 7) as u8);
+      }
+      const b = rawRealloc(a, 24, 4096);
+      for (let i: usize = 0; i < 24; i++) {
+        expect(addressLoad<u8>(b + i)).toBe((i * 7) as u8);
+      }
+      rawFree(b, 4096);
+    }
+  });
+});

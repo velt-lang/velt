@@ -433,7 +433,7 @@ impl<R> Call<R> {
         };
         let argv = (args.into_iter())
             .map(|Passed(how, mode)| match (how, mode) {
-                (How::As(op), Mode::Value | Mode::Borrow) => op,
+                (How::As(op), Mode::Value | Mode::Borrow | Mode::BorrowMut) => op,
                 _ => ice("a prebuilt hook's argument neither a number nor a borrowed string"),
             })
             .collect();

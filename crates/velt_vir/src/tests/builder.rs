@@ -287,19 +287,25 @@ impl PB {
         self.add_fn(f.build(body));
     }
 
-    /// A string's copy and drop (std/lang/hooks/str_core.velt) as a build that links their
-    /// prebuilt object declares them (velt_sema `hook_stubs::declared`): externs named by their
-    /// prebuilt symbols, which the interpreter runs.
+    /// A string's copy, drop, append and concatenation (std/lang/hooks/str_core.velt) as a build
+    /// that links their prebuilt object declares them (velt_sema `hook_stubs::declared`): externs
+    /// named by their prebuilt symbols, which the interpreter runs.
     fn str_core_hooks(&mut self) {
         let t = self.t;
-        for (name, ret) in [("str_clone", t.str), ("str_drop", t.unit)] {
+        let hooks = [
+            ("str_clone", vec![t.str], t.str),
+            ("str_drop", vec![t.str], t.unit),
+            ("str_append", vec![t.str, t.str], t.unit),
+            ("str_concat", vec![t.str, t.str], t.str),
+        ];
+        for (name, params, ret) in hooks {
             let hook = (velt_common::std_hooks::HOOKS.iter()).find(|h| h.name == name);
             let symbol = velt_common::std_hooks::prebuilt::symbol(hook.expect("str_core hook"));
             let ext = self.declare();
             self.defs[ext.0 as usize] = Some(Def::ExternFn(ExternFnDef {
                 name: symbol.clone(),
                 symbol,
-                params: vec![t.str],
+                params,
                 ret,
                 is_async: false,
                 host: None,
@@ -390,6 +396,8 @@ impl PB {
             velt_common::std_hooks::hook_index::inspect_restore,
             velt_common::std_hooks::hook_index::str_clone,
             velt_common::std_hooks::hook_index::str_drop,
+            velt_common::std_hooks::hook_index::str_append,
+            velt_common::std_hooks::hook_index::str_concat,
         ] {
             hooks_demanded.insert(i);
         }
