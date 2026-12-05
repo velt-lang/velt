@@ -33,7 +33,9 @@ impl FnCx<'_, '_> {
             }
             _ => return lit,
         };
-        let l = self.new_local("<spread>", ty, true, span, LocalKind::Temp);
+        // Its writes keep the key order its plan gives (`key_order::SPREAD_RESULT`).
+        let name = crate::key_order::SPREAD_RESULT;
+        let l = self.new_local(name, ty, true, span, LocalKind::Temp);
         lets.push(hir::Stmt {
             kind: S::Let {
                 local: l,
