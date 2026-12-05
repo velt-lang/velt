@@ -2,6 +2,7 @@
 // anything is allocated for it (#2196): 4,097 empty parts and a 1 MiB separator, 4 GiB in all.
 // Node throws `RangeError: Invalid string length` there; Velt's string limit is a fatal error,
 // as for any other string that would pass it. On wasm32 a buffer up to the limit would not fit.
+// The stop is in std's `joinAt`, a prebuilt hook, which reports where it is, not the call site.
 function main() {
   const sep = "-".repeat(1 << 20);
   const parts: string[] = [];
