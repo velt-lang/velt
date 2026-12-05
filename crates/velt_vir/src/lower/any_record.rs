@@ -213,11 +213,12 @@ impl FnLower<'_, '_> {
     /// JavaScript's order) against the object type `ty` with fields `names`, the record holding
     /// those `present`, and gives the word of `ty`'s objects when they carry their own order.
     /// A key `ty` lacks is a `TypeError` (docs/internals/design/deferred-types.md "Values of
-    /// deferred types in a generic body"). When `ty`'s objects carry their own order (sema makes
-    /// every type a record fill converts to one that can, `velt_sema::key_order`), the object
-    /// takes the record's order, as Node's object keeps the order the keys were set in, and the
-    /// fields the record lacks come after them in declaration order. Otherwise the object has
-    /// its type's fields in declaration order, so keys in another order are a `TypeError` too.
+    /// deferred types in a generic body"). When `ty`'s objects carry their own order (its
+    /// literals disagree on it, velt_sema `key_order`), the object takes the record's order, as
+    /// Node's object keeps the order the keys were set in, and the fields the record lacks come
+    /// after them in declaration order. Otherwise the object lists its keys in its type's order,
+    /// so the record's keys must come in declaration order or in that listing order, and keys
+    /// in another order are a `TypeError` too.
     fn record_fill_order(
         &mut self,
         data: &Operand,
@@ -251,7 +252,27 @@ impl FnLower<'_, '_> {
         let word = match self.cx.order_slot(ty) {
             Some(_) => Some(self.record_keys_word(&arr, len, names, bad)),
             None => {
-                self.record_keys_declared(&arr, len, names, present, bad);
+                // The type's listing order, when it is not the declaration's (key_order.rs).
+                let listed = self.plain_adt(ty).and_then(|(d, _)| self.cx.key_order(d));
+                let listed = listed.filter(|o| {
+                    o.len() == names.len()
+                        && o.iter().all(|&i| (i as usize) < names.len())
+                        && o.iter().enumerate().any(|(j, &i)| i as usize != j)
+                });
+                let declared: Vec<u32> = (0..names.len() as u32).collect();
+                let other = match listed {
+                    Some(_) => self.new_block(),
+                    None => bad,
+                };
+                self.record_keys_in(&arr, len.clone(), (names, present), &declared, other);
+                if let Some(listed) = listed {
+                    let ok = self.new_block();
+                    self.goto(ok);
+                    self.switch_to(other);
+                    self.record_keys_in(&arr, len, (names, present), &listed, bad);
+                    self.goto(ok);
+                    self.switch_to(ok);
+                }
                 None
             }
         };
@@ -268,19 +289,20 @@ impl FnLower<'_, '_> {
     }
 
     /// The keys `arr` (`len` of them) are the names of the fields the record holds (`present`),
-    /// in declaration order; else to `bad`.
-    fn record_keys_declared(
+    /// in the order `order` gives (field indices); else to `bad`.
+    fn record_keys_in(
         &mut self,
         arr: &Place,
         len: Operand,
-        names: &[String],
-        present: &[Operand],
+        (names, present): (&[String], &[Operand]),
+        order: &[u32],
         bad: crate::vir::BlockId,
     ) {
         let str_ = self.cx.str_ty();
         let j = Place::local(self.temp(Ty::U64));
         self.assign(j.clone(), Rvalue::Use(cint(0, Ty::U64)));
-        for (name, has) in names.iter().zip(present) {
+        for &i in order {
+            let (name, has) = (&names[i as usize], &present[i as usize]);
             let (check, next) = (self.new_block(), self.new_block());
             self.branch(has.clone(), check, next);
             self.switch_to(check);

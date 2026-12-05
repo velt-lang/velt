@@ -68,36 +68,6 @@ pub(crate) fn may_carry_order_in(cx: &crate::ctx::Ctx, d: DefId) -> bool {
     a.kind != crate::hir::AdtKind::Class && !declared_struct && !c_struct
 }
 
-/// The object types a record built in a generic body is converted to (`{} as Pick<T, K>`
-/// filled through `r[k] = o[k]`; docs/internals/design/deferred-types.md "Values of deferred
-/// types in a generic body"), as each instantiation makes them: the object has its keys in the
-/// order the program set them, as Node's does, so each such type that can carry its own order
-/// does (an [`OPTIONAL_WRITE`] entry, which makes it vary), and lowering gives the object the
-/// record's order (velt_vir `any_record.rs`). Noted before generated code is made, whose
-/// writers list a type's keys in its order.
-pub(crate) fn note_record_fills(cx: &mut crate::ctx::Ctx) {
-    use crate::hir::{TyKind, TyOp};
-    if !cx.objects.record_fills {
-        return;
-    }
-    let mut keep = |cx: &mut crate::ctx::Ctx, t: crate::hir::TyId| {
-        matches!(
-            cx.ty.kind(t),
-            TyKind::Op(TyOp::Inline(_) | TyOp::Alias(_), _)
-        )
-    };
-    for t in crate::any_iface_sites::instantiated_targets(cx, &mut keep) {
-        let t = cx.reduce_op(t);
-        let TyKind::Adt(d, _) = *cx.ty.kind(t) else {
-            continue;
-        };
-        let n = cx.adt(d).map_or(0, |a| a.fields.len());
-        if (2..=MAX_PER_OBJECT_KEYS).contains(&n) && may_carry_order_in(cx, d) {
-            cx.key_orders.push((d, OPTIONAL_WRITE.to_vec()));
-        }
-    }
-}
-
 /// The key orders of the types of `entries` (`hir::Program::key_orders`, module docs), `fields`
 /// giving a type's number of fields and `eligible` whether its objects can carry their own order
 /// (lowering adds the word to the layout): used by lowering, and by the model generators see

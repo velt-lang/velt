@@ -94,10 +94,6 @@ fn analyze_after_bodies(cx: &mut ctx::Ctx) {
 
 /// The generated code collected, checked and bound ([`generated::phase`]).
 fn generated_phase(cx: &mut ctx::Ctx) {
-    // Before generated code, whose writers list a type's keys in its order.
-    timings::pass("key_order::note_record_fills", || {
-        crate::key_order::note_record_fills(cx)
-    });
     // Code is generated for a program (`crate::units`): std's unit holds no generated module
     // (`generating::install` adds the ones the driver hands in to the app's copies), so it does not depend
     // on the check's generator; the app's stage generates for std's demands too.
