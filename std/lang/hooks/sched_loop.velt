@@ -359,8 +359,7 @@ function ioCountdown(e: usize, mode: u32): bool {
     if (yr.marked(e) && !yr.lookNow(e)) {
       return false;
     }
-    tick.ioDue(e, mode);
-    return true;
+    return tick.ioDue(e, mode);
   }
   return false;
 }

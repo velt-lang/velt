@@ -39,7 +39,7 @@ function parkable(e: usize): bool {
   // Idle: what its tasks printed reaches the OS before the worker sleeps, as the runtime's
   // workers do. A reader of a pipe waits for it, maybe for as long as the sleep (#2873).
   wk.handOffOutput();
-  if (e !== g) {
+  if (e !== g || io.anyDue(m.ld(e + t.E_IO))) {
     // A test holds another worker here too, its park word up and worker 0 not told
     // (`VELT_SCHED_HANDLE_PAUSE=end`).
     dbg.holdPark(g);
@@ -193,6 +193,55 @@ export function timersAny(e: usize): bool {
     return order.any(e);
   }
   return m.ld(e + t.E_TIMERS) !== 0;
+}
+
+/**
+ * The look of a round of yields is due on worker `e` (sched_tick.velt `ioDue`, after
+ * sched_yield_round.velt `lookNow`): true when the round's look would find nothing to fire, so it is left out: nothing came from
+ * another thread (the inbox, which the round held back: sched_loop.velt `turnShared`), no sleep
+ * is due, and one read of the clock is before the first sleep's deadline and the time Node's timer
+ * order waits for (`O_WAKE_AT`, which sched_order.velt `quiet` reads too: a look would only fire
+ * this worker's sleeps). The worker is armed again, and the I/O countdown goes on from the polls
+ * kept in `E_YTICK`, as between two looks without a round. Node's loop too reads the clock once
+ * per turn and compares it with its timers' first expiry. Programs that hand promises over look
+ * each round (the turn's boundary: sched_tick.velt `ioTick`).
+ */
+@inline("always")
+export function roundIdle(e: usize): bool {
+  if (
+    stdUsed("handedRejections") ||
+    m.load(e + t.E_INBOX) !== 0 ||
+    io.anyDue(m.ld(e + t.E_IO))
+  ) {
+    return false;
+  }
+  const n = m.ld(e + t.E_YTICK) - 1;
+  if (n === 0) {
+    return false;
+  }
+  let at: u64 = 0;
+  const wb = m.ld(e + t.E_TIMERS);
+  if (wb !== 0) {
+    if (sl.due(wb)) {
+      return false;
+    }
+    at = sl.nextDeadline(wb);
+  }
+  if (stdUsed("nodeTimers")) {
+    const w = order.waitsFor();
+    if (w === 0) {
+      return false;
+    }
+    if (at === 0 || w < at) {
+      at = w;
+    }
+  }
+  if (at === 0 || at === order.NONE_WAITS || sl.clock() >= at) {
+    return false;
+  }
+  m.st(e + t.E_YROUND, t.YROUND_ARMED);
+  m.st(e + t.E_TICK, n);
+  return true;
 }
 
 /** A busy worker's look at its timers (`timersAny`): due sleeps fire, Node's loop moves on. */

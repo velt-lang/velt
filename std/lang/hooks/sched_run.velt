@@ -139,7 +139,7 @@ function ended(e: usize, k: usize, mode: u32, yields: bool): void {
     yr.yielded(e, k);
     ri.requeue(e, k, mode);
   } else if ((end & (t.LOCALS | t.ROOT_DONE | t.HOLDS | t.TOUCHED | t.SPAWN_FIRST)) !== 0) {
-    runEnd(e, k, mode);
+    runEnd(e, k, mode, end);
   } else {
     const was = m.cas32(k + t.T_STATE, t.RUNNING, t.IDLE);
     if (was === t.RUNNING) {
@@ -316,16 +316,17 @@ function leftLocals(k: usize): void {
  * spawned with input queued (`SPAWN_FIRST`).
  */
 @noInline
-function runEnd(e: usize, k: usize, mode: u32): void {
-  if (t.has(k, t.SPAWN_FIRST)) {
-    // It spawned with input queued (sched_spawn_first.velt `markPoll`).
-    sf.polledSpawned(e, k);
-  }
-  if (t.has(k, t.TOUCHED)) {
-    mod.leave();
-  }
-  if (stdUsed("nodeTimers")) {
-    if (t.has(k, t.HOLDS)) {
+function runEnd(e: usize, k: usize, mode: u32, end: u32): void {
+  // The flags as the poll left them (`ended`): one test for the three.
+  if ((end & (t.SPAWN_FIRST | t.TOUCHED | t.HOLDS)) !== 0) {
+    if ((end & t.SPAWN_FIRST) !== 0) {
+      // It spawned with input queued (sched_spawn_first.velt `markPoll`).
+      sf.polledSpawned(e, k);
+    }
+    if ((end & t.TOUCHED) !== 0) {
+      mod.leave();
+    }
+    if (stdUsed("nodeTimers") && (end & t.HOLDS) !== 0) {
       order.released(e, k);
     }
   }

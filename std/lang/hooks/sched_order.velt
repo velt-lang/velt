@@ -458,6 +458,19 @@ function quiet(b: usize, now: u64): bool {
   return w !== 0 && now < w;
 }
 
+/**
+ * The time before which a look finds nothing in the order to move (`quiet`): `O_WAKE_AT`, 0 when
+ * a look may find something now; `NONE_WAITS` with no order yet. Read without the lock, as `quiet`.
+ */
+@inline("always")
+export function waitsFor(): u64 {
+  const b = l.order();
+  return b === 0 ? NONE_WAITS : (m.load(b + l.O_WAKE_AT) as u64);
+}
+
+/** `waitsFor` with no order: no time. */
+export const NONE_WAITS: u64 = 18446744073709551615;
+
 /** A busy worker's look (every I/O tick): due sleeps fire, and the loop moves on. */
 @noInline
 export function tick(e: usize): void {
