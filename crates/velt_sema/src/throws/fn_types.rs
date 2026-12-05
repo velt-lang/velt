@@ -363,13 +363,30 @@ impl Ctx<'_> {
         let inferred = inferred && err.is_some() && !gets_var;
         let err = err.unwrap_or(never);
         let plain_ret = ret;
-        // A function returning a promise or a generator rejects with its errors there.
+        // A function returning a promise or a generator rejects with its errors there. A call of
+        // a generator function value throws only what its defaults throw, before the generator
+        // exists, as in JavaScript (#4470): written without `throws`, a function type returning
+        // a generator has a second site for those, at `call_site`, which only the functions
+        // stored into it whose calls throw fill (`seed_fn_sites`, through `var_site`).
+        let call = match self.rejection_error(ret) {
+            Some(_)
+                if throws_clause.is_none() && !matches!(self.ty.kind(ret), TyKind::Promise(..)) =>
+            {
+                let key = call_site(span);
+                match gets_var {
+                    true => self.site_var(key, env.module),
+                    false => self.site_error(key, env.module),
+                }
+            }
+            _ => None,
+        };
         let throws = match self.rejection_error(ret) {
             Some(e) if err != never => {
                 let e = self.join_errors(Some(e), Some(err)).unwrap_or(never);
                 ret = self.with_rejection_error(ret, e);
-                never
+                call.unwrap_or(never)
             }
+            Some(_) => call.unwrap_or(never),
             _ => err,
         };
         let t = self.ty.intern(TyKind::FnPtr {
@@ -743,4 +760,20 @@ fn promise_payload_written(t: &ast::TypeExpr) -> Option<&ast::TypeExpr> {
         }
         _ => None,
     }
+}
+
+/// The key of the second site of the function type written at `span` returning a generator:
+/// what its calls throw (the defaults of a generator function stored into it). The span with its
+/// ends swapped, which no source span is (a written type is never empty).
+pub(crate) fn call_site(span: Span) -> Span {
+    Span {
+        lo: span.hi,
+        hi: span.lo,
+        ..span
+    }
+}
+
+/// Is `s` a [`call_site`] key?
+pub(crate) fn is_call_site(s: Span) -> bool {
+    s.lo > s.hi
 }

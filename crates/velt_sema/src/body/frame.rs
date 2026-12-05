@@ -21,6 +21,9 @@ pub(crate) struct Frame {
     pub locals: Vec<LocalDef>,
     /// The `const`s initialized with an arrow (`expr/literal_this.rs` `stored_value`).
     pub arrow_consts: rustc_hash::FxHashSet<LocalId>,
+    /// The `let`s declared without a value (`let x;`): read before an assignment they are
+    /// unassigned (`crate::moves`), which a `catch` of a `TypeError` may reach (`expr::catch_any`).
+    pub unset_lets: rustc_hash::FxHashSet<LocalId>,
     pub kinds: Vec<LocalKind>,
     pub scopes: Vec<Scope>,
     pub loops: Vec<LoopCx>,
@@ -75,6 +78,9 @@ pub(crate) struct Frame {
     /// Nesting depth of the `try` blocks with a `catch` being checked: in a program that calls
     /// a generator's `throw()`, a `yield` in one may throw (`generators.rs`).
     pub catch_depth: u32,
+    /// The `try` bodies with a `catch` being checked: what each assignment in them does to the
+    /// narrowing of a variable declared outside them (`expr::catch_kept`).
+    pub try_kept: Vec<super::expr::catch_kept::TryKept>,
     /// Body of a closure whose function type allows no `any` error (a comparator of a typed
     /// `sort`, a callback stored as `(x: T) => void`): a call through `any` in it throws only
     /// to a `catch` in it (`throws::any_calls`).
@@ -313,6 +319,7 @@ impl Frame {
             type_guards: vec![],
             locals: vec![],
             arrow_consts: Default::default(),
+            unset_lets: Default::default(),
             kinds: vec![],
             scopes: vec![Scope::default()],
             loops: vec![],
@@ -334,6 +341,7 @@ impl Frame {
             infer_yields: None,
             next_ty: None,
             catch_depth: 0,
+            try_kept: vec![],
             any_calls_kept: false,
             tdz_kept: false,
             fn_expr_name: None,

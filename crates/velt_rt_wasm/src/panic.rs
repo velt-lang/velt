@@ -1,5 +1,6 @@
-//! Panics and exit (rt_abi.md "Control"): `velt_rt_panic`, `velt_rt_exit`, the throw-location
-//! slot, and the hook that reports internal Rust panics as `panic: <msg>` with exit code 101.
+//! Exit (rt_abi.md "Control"): `velt_rt_exit`, the throw-location slot, and the hook that reports
+//! internal Rust panics as `panic: <msg>` with exit code 101, as a Velt panic ends
+//! (std/lang/hooks/panic.velt `panicExit`).
 //! Same messages and codes as velt_rt, routed through [`crate::platform`].
 
 use std::cell::Cell;
@@ -46,15 +47,6 @@ pub fn install_hook() {
         };
         die(msg.as_bytes())
     }));
-}
-
-/// `panic(msg)` and compiler-emitted checks: flush stdout, print `panic: <msg>`, exit 101.
-#[no_mangle]
-pub unsafe extern "C" fn velt_rt_panic(msg: *const VeltStr) -> ! {
-    if msg.is_null() {
-        die(b"")
-    }
-    die((*msg).text_lossy().as_bytes())
 }
 
 /// An uncaught error is about to be reported: one thread, so nothing can report at the same

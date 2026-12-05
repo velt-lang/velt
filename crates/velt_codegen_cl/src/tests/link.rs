@@ -34,7 +34,7 @@ fn out(b: &[u8]) { std::io::stdout().write_all(b).unwrap(); }
         std::process::exit(99);
     }
 }
-#[no_mangle] pub extern "C" fn velt_rt_panic(m: *const VeltStr) -> ! {
+#[no_mangle] pub extern "C" fn velt_test_panic(m: *const VeltStr) -> ! {
     eprintln!("panic: {}", String::from_utf8_lossy(unsafe { bytes(m) })); std::process::exit(101)
 }
 #[no_mangle] pub extern "C" fn velt_rt_exit(c: i32) -> ! { std::process::exit(c) }
