@@ -379,6 +379,7 @@ impl PB {
             generator_throw: false,
             nothing_slots: false,
             any_calls_throw: false,
+            proxy_field_errors: false,
             object: None,
             function: None,
             unknown: None,

@@ -117,8 +117,10 @@ impl FnLower<'_, '_> {
     /// both by the read's error where it counts the read as throwing; a read it does not (a
     /// place whose function type throws nothing) keeps the glue, where the error ends the
     /// process as uncaught (owner decision (c) on #1174, kept there by #4396).
+    /// Never in a program where velt_sema counted no such read (`Program::proxy_field_errors`:
+    /// its proxies all have an empty handler, or it makes none).
     fn trap_error_goes(&mut self, err: Option<TyId>) -> bool {
-        let Some(err) = err else {
+        let Some(err) = err.filter(|_| self.cx.hir.proxy_field_errors) else {
             return false;
         };
         let handler = (self.scopes.iter().enumerate().rev())

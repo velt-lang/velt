@@ -1,0 +1,139 @@
+//! Where a typed proxy's field reads count its traps' errors (#4396, `FnCx::proxy_field_src`).
+//!
+//! Only in a program whose own code makes a proxy with a handler that may have traps: one made
+//! with an empty handler (`new Proxy(target, {})`) reads and writes its target as a plain object
+//! does, so its reads count nothing and compile as before (`program_has_traps`).
+//!
+//! Not in the functions a check refused as values (`throws::proxy_fields`). A function is
+//! refused where a function type allows no throw (a `sort` comparator) as whatever value holds
+//! it: a named function, a closure, or a `const` holding either (`const byRank = (a, b) => …`,
+//! `const byRank = function (…) {…}`, `const cmp = byRank`). Each is kept by the declaration
+//! span of the function behind the value, so the next check turns the reads off in that
+//! function only, and the program's other reads keep their errors.
+
+use velt_common::Span;
+use velt_syntax::ast;
+
+use crate::body::stmt::closure_def;
+use crate::body::FnCx;
+use crate::defs::DefInfo;
+use crate::hir::{self, DefId};
+
+impl FnCx<'_, '_> {
+    /// Does the program's own code make a proxy whose handler is not an empty object literal
+    /// (module docs)? Asked once per check.
+    pub(crate) fn program_has_traps(&mut self) -> bool {
+        if let Some(b) = self.cx.object_copies.trap_proxies {
+            return b;
+        }
+        let b = self.program_makes_proxies() && {
+            struct Find(bool);
+            impl<'a> velt_syntax::visit::Visit<'a> for Find {
+                fn expr(&mut self, e: &'a ast::Expr) {
+                    if let ast::ExprKind::New { class, args } = &e.kind {
+                        if let ast::TypeExprKind::Named { path, .. } = &class.kind {
+                            let proxy = path.len() == 1 && path[0].name == "Proxy";
+                            self.0 |= proxy && !args.get(1).is_some_and(empty_object);
+                        }
+                    }
+                }
+            }
+            let mut f = Find(false);
+            for m in self.cx.modules.iter().filter(|m| !m.is_std) {
+                velt_syntax::visit::walk_module(&m.ast, &mut f);
+            }
+            f.0
+        };
+        self.cx.object_copies.trap_proxies = Some(b);
+        b
+    }
+
+    /// Function value `h` refused where a function type allows what it throws: the function
+    /// behind it (`held_fn_def`), kept by its declaration span, so that a program whose typed
+    /// proxy's field reads counted errors is checked again with that function's reads throwing
+    /// nothing (`Ctx::without_proxy_fields`).
+    pub(crate) fn proxy_fn_refused(&mut self, h: &hir::Expr) {
+        if self.cx.scopes[self.module].is_std {
+            return;
+        }
+        if let Some(d) = self.held_fn_def(h) {
+            let span = self.cx.def_spans[d.0 as usize];
+            self.cx.fn_sites.proxy_refused.insert(span);
+        }
+    }
+
+    /// The function value `h` is: a named function, a closure, a local holding one
+    /// (`Frame::fn_values`) or a module-level `const` holding one.
+    fn held_fn_def(&self, h: &hir::Expr) -> Option<DefId> {
+        match &unconverted(h).kind {
+            hir::ExprKind::FnRef(d, _) => Some(*d),
+            hir::ExprKind::Local(l, _) => self.f.fn_values.get(l).copied(),
+            hir::ExprKind::Global(g) => self.global_fn_def(*g),
+            _ => closure_def(unconverted(h)),
+        }
+    }
+
+    /// The function module-level `const` `g` holds: its initializer's, through the constants
+    /// it copies (`const cmp = byRank`).
+    fn global_fn_def(&self, mut g: DefId) -> Option<DefId> {
+        for _ in 0..16 {
+            let DefInfo::Global(info) = &self.cx.info[g.0 as usize] else {
+                return None;
+            };
+            if info.mutable {
+                return None;
+            }
+            let init = unconverted(info.init.as_ref()?);
+            match &init.kind {
+                hir::ExprKind::FnRef(d, _) => return Some(*d),
+                hir::ExprKind::Global(next) => g = *next,
+                _ => return closure_def(init),
+            }
+        }
+        None
+    }
+
+    /// `const local = h`: when `h` is a function value (`held_fn_def`), `local` holds that
+    /// function (`Frame::fn_values`).
+    pub(crate) fn note_fn_value(&mut self, local: hir::LocalId, h: &hir::Expr) {
+        if let Some(d) = self.held_fn_def(h) {
+            self.f.fn_values.insert(local, d);
+        }
+    }
+
+    /// Are the typed proxy field reads being checked in a function refused as a value by an
+    /// earlier check (`FnTypeSeeds::proxy_fields_off_in`): the declaration being checked, or a
+    /// closure it is in?
+    pub(crate) fn proxy_fields_off_here(&self) -> bool {
+        let off_in = &self.cx.fn_sites.seeds.proxy_fields_off_in;
+        if off_in.is_empty() {
+            return false;
+        }
+        let off = |s: Option<Span>| s.is_some_and(|s| off_in.contains(&s));
+        let def = self
+            .cx
+            .checking
+            .last()
+            .map(|d| self.cx.def_spans[d.0 as usize]);
+        off(def)
+            || off(self.f.return_site.closure_at)
+            || self.outer.iter().any(|f| off(f.return_site.closure_at))
+    }
+}
+
+/// `h` without the conversions that keep its value (`Upcast`, `Cast`).
+fn unconverted(mut h: &hir::Expr) -> &hir::Expr {
+    while let hir::ExprKind::Upcast(x) | hir::ExprKind::Cast(x) = &h.kind {
+        h = x;
+    }
+    h
+}
+
+/// Is `e` an object literal with no properties (`{}`)?
+fn empty_object(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Paren(x) => empty_object(x),
+        ast::ExprKind::Object(props) => props.is_empty(),
+        _ => false,
+    }
+}

@@ -56,6 +56,7 @@ mod mutex_held;
 mod numeric;
 mod param_attrs;
 mod programs_m3;
+mod proxy_field_routes;
 mod rc_inline;
 mod read_own_called;
 mod shape_dicts;

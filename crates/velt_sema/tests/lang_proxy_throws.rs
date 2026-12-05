@@ -71,3 +71,55 @@ fn without_a_throwing_trap_operations_on_any_throw_nothing() {
     );
     assert!(func(&p, "read").throws.is_none());
 }
+
+/// A typed proxy whose `get` trap throws, and a typed field read of what may be one (#4396).
+const TYPED: &str = "class TrapError extends Error {}
+     const state: { n: number } = new Proxy({ n: 1 }, {
+       get(t: any, k: any, r: any): any { if (k === \"bad\") { throw new TrapError(\"get\"); } return Reflect.get(t, k, r); },
+     });
+     function read(x: { n: number }): number { return x.n; }";
+
+#[test]
+fn a_typed_proxys_field_reads_count_its_traps_errors_only_with_a_handler() {
+    let p = ok_src(&format!(
+        "{TYPED}
+         function main() {{ try {{ console.log(read(state)); }} catch (e) {{ console.log(e instanceof TrapError); }} }}"
+    ));
+    assert!(
+        func(&p, "read").throws.is_some(),
+        "the read runs the `get` trap"
+    );
+    assert!(p.proxy_field_errors);
+    // An empty handler has no trap to run: the reads compile as in a program without proxies.
+    let p = ok_src(
+        "const state: { n: number } = new Proxy({ n: 1 }, {});
+         function read(x: { n: number }): number { return x.n; }
+         function main() { console.log(read(state)); }",
+    );
+    assert!(func(&p, "read").throws.is_none());
+    assert!(!p.proxy_field_errors);
+}
+
+#[test]
+fn a_refused_comparator_held_in_a_const_keeps_the_other_reads_errors() {
+    // A comparator reading fields, held as a `const` arrow, a `const` function expression and an
+    // alias of a named function, refused as a `sort` comparator (a function type that allows no
+    // throw): only its own reads lose their errors.
+    for cmp in [
+        "const byN = (a: { n: number }, b: { n: number }): number => a.n - b.n;",
+        "const byN = function (a: { n: number }, b: { n: number }): number { return a.n - b.n; };",
+        "function byM(a: { n: number }, b: { n: number }): number { return a.n - b.n; }\n const byN = byM;",
+    ] {
+        let p = ok_src(&format!(
+            "{TYPED}
+             {cmp}
+             function main() {{
+               const xs = [state, {{ n: 0 }}];
+               xs.sort(byN);
+               try {{ console.log(read(state)); }} catch (e) {{ console.log(e instanceof TrapError); }}
+             }}"
+        ));
+        assert!(func(&p, "read").throws.is_some(), "{cmp}");
+        assert!(p.proxy_field_errors, "{cmp}");
+    }
+}

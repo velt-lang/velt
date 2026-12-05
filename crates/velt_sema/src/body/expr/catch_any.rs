@@ -12,7 +12,8 @@
 //!
 //! - it checks without a diagnostic and throws the same (a `throw e` would make the function
 //!   throw a `TypeError`; `throw new Error(…)` throws what it threw before; the members of a
-//!   `TypeError` are standard library calls that throw nothing), leaves the same narrowing,
+//!   `TypeError` are standard library calls that throw nothing; a typed proxy's field read
+//!   counts nothing here, its error never being a compile error), leaves the same narrowing,
 //!   and, when the `try` body ends every path, ends (`flow::block_diverges`) the same way;
 //! - the code that now runs after the variable's use is checked against nothing a `never`
 //!   variable left unchecked ([`fits_handler`]): of the variables declared outside the `catch`
@@ -227,7 +228,11 @@ impl FnCx<'_, '_> {
             let quiet = std_call
                 && crate::body::returns::srcs_now(self.cx, std::slice::from_ref(s))
                     .is_none_or(|t| t == never);
-            if !quiet {
+            // A typed proxy's field read reached after the variable's use: its error is never
+            // a compile error (`FnCx::proxy_field_src`).
+            let proxy_field = matches!(s, ThrowSrc::Call(_, a, at)
+                if a.is_empty() && self.proxy_field_spans.contains(at));
+            if !quiet && !proxy_field {
                 return false;
             }
         }

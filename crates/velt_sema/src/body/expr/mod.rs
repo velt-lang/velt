@@ -222,6 +222,7 @@ mod promise_then;
 mod promise_union;
 mod prop_values;
 pub(crate) mod proxy;
+mod proxy_field_errors;
 pub(crate) mod proxy_method_values;
 mod push_items;
 mod record;

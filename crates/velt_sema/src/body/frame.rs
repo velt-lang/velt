@@ -180,6 +180,9 @@ pub(crate) struct Frame {
     /// `const g: G = id`: the named generic function each such local holds, instantiated where
     /// the local is used as a function of fixed types (`expr::generic_conversions`).
     pub named_fns: rustc_hash::FxHashMap<LocalId, DefId>,
+    /// `const f = g`: the function (named or a closure) each such local holds, by way of the
+    /// `const`s it was copied from (`expr::proxy_field_errors`).
+    pub fn_values: rustc_hash::FxHashMap<LocalId, DefId>,
     /// The property writes after the declaration being checked, which a cast of a function to
     /// a callable object type there takes as members (`expr::callables`, #921).
     pub callable_writes: Option<expr::PendingWrites>,
@@ -373,6 +376,7 @@ impl Frame {
             closure_consts: Default::default(),
             fn_consts: Default::default(),
             named_fns: Default::default(),
+            fn_values: Default::default(),
             callable_writes: None,
             assign_targets: vec![],
             method_values: Default::default(),
