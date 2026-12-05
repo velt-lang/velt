@@ -1,0 +1,8 @@
+// A function converted from a dynamic value is one the program boxed (#3038): no boxed
+// function takes more parameters than `() => number`, so a widening of it is no hidden one,
+// though the program hides a function into `() => number` elsewhere.
+const opt: () => number = (x?: number) => x ?? -1;
+console.log(opt());
+const a: any = () => 3;
+const g: () => number = a;
+console.log([5].map(g).join(","));

@@ -9,6 +9,7 @@ import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
 import * as mon from "./sched_monitor";
 import * as q from "./sched_queue";
+import * as rb from "./sched_rescue_back";
 import * as r from "#reactor";
 import * as rx from "./sched_relax";
 import * as st from "./sched_stats";
@@ -187,7 +188,7 @@ function lazyRescue(g: usize, now: usize): void {
     let late = q.reverse(tt.takeAway(g, t.E_PREST));
     while (late !== 0) {
       const next = m.ld(late + t.T_NEXT);
-      mon.sendBack(g, late, moving);
+      rb.sendBack(g, late, moving);
       late = next;
     }
   }
@@ -204,17 +205,22 @@ function lazyRescue(g: usize, now: usize): void {
     st.rescued();
   }
   dbg.handlePause(7);
+  // Those that stay go back at once, in order, ahead of what woke meanwhile and of the newer half
+  // of the spawned stack sent back above (sched_rescue_back.velt): `back` is newest first.
+  let back: usize = 0;
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
     if (helper !== 0 && t.movable(k)) {
-      mon.handOver(helper, k, moving);
+      rb.handOver(helper, k, moving);
     } else {
-      mon.sendBack(g, k, moving);
+      m.st(k + t.T_NEXT, back);
+      back = k;
     }
     k = next;
   }
+  rb.sendBackAll(g, back, moving);
   // A test's window (sched_debug.velt `landing`): the tasks queued again, the move not over.
-  dbg.handlePause(dbg.LANDING);
+  dbg.landingPause();
   ta.landed(moving);
   m.dec(g + t.E_MOVING);
 }

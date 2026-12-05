@@ -13,7 +13,6 @@
 pub mod abi_symbols;
 pub mod build_profile;
 pub mod bytes;
-pub mod cell_owner;
 #[cfg(all(debug_assertions, not(velt_rt_host)))]
 pub mod debug_alloc;
 pub mod entry;
@@ -28,7 +27,6 @@ pub mod str_array;
 pub mod str_ops;
 pub mod strbuf;
 pub mod task;
-pub mod top_level_await;
 pub mod view;
 
 pub use crate::str::VeltStr;

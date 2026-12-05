@@ -40,7 +40,13 @@ impl FnCx<'_, '_> {
         self.f.catch_depth += catches;
         let (any_calls, faults) = (self.f.any_calls, self.f.frozen_faults);
         let (outer, before) = (self.f.locals.len(), self.narrow_state());
+        if catch.is_some() {
+            self.open_try_kept(outer, before.clone());
+        }
         let b = self.block(body);
+        if catch.is_some() {
+            self.close_try_kept();
+        }
         // A member read may meet a view of a nothing (`null!` in a `Foo` slot), whose
         // `TypeError` lowering throws to this `catch` as it does for a call through `any`.
         let called_any = self.f.any_calls != any_calls;
@@ -49,23 +55,25 @@ impl FnCx<'_, '_> {
         // writes it guards (a member's or an element's) don't make the `try` any less plain.
         let faulted = self.f.frozen_faults != faults;
         let fault_defs = (faulted && !called_any).then(|| self.frozen_fault_defs());
+        let plain = |cx: &mut Self| {
+            let closures = super::catch_any::plain_try(
+                &b,
+                outer,
+                cx.cx.ty.never,
+                fault_defs.as_deref(),
+                &|l| cx.late_local(l),
+            );
+            closures.is_some_and(|ds| ds.into_iter().all(|d| cx.keeps_outer(d)))
+        };
         let calls_any = match calls_any || faulted {
             false => super::catch_any::AnyTry::No,
-            true if before == self.narrow_state()
-                && super::catch_any::plain_try(
-                    &b,
-                    outer,
-                    self.cx.ty.never,
-                    fault_defs.as_deref(),
-                ) =>
-            {
+            true if super::catch_kept::only_lost(&before, &self.narrow_state()) && plain(self) => {
                 super::catch_any::AnyTry::Plain
             }
             true => super::catch_any::AnyTry::Changes,
         };
         self.f.catch_depth -= catches;
         let srcs = self.f.tries.pop().expect("ICE: try stack");
-        let calls_any = (calls_any, crate::flow::block_diverges(&b, &self.cx.ty));
         // A `try` of a `using` declaration's desugaring (`body/using.rs`) whose body throws
         // nothing has no handler: its dead `throw new SuppressedError(…)` would count as one of
         // the function's errors.
@@ -94,7 +102,7 @@ impl FnCx<'_, '_> {
         srcs: Vec<ThrowSrc>,
         pat: Option<&ast::Pattern>,
         blk: &ast::Block,
-        calls_any: (super::catch_any::AnyTry, bool),
+        calls_any: super::catch_any::AnyTry,
         span: Span,
     ) -> (Option<LocalId>, hir::Block) {
         let ety = self.catch_type(srcs.clone(), span);

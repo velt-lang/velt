@@ -143,9 +143,14 @@ intrinsics (`Uppercase`, `Lowercase`, `Capitalize`, `Uncapitalize`) are in
   allowed: it is a new record of `any` values, its keys are set through it (`r[k] = o[k]`), and
   converting it to `D` builds `D` from its entries at each instantiation, each value checked
   (`crates/velt_vir/src/lower/any_record.rs`). A missing required key is a `TypeError` that names
-  it. Keys set in another order than `D`'s fields, or a key `D` lacks, are a `TypeError` too,
-  since printing, serializing or listing the keys would differ from Node's object, which keeps
-  the order the keys were set in.
+  it, and so is a key `D` lacks. When `D`'s objects each carry their own key order (its
+  literals disagree on it, `crates/velt_sema/src/key_order.rs`), the object takes the order the
+  keys were set in, as Node's does. Otherwise the keys must be set in `D`'s declaration order or
+  in the order `D`'s objects list their keys (its literals'), and the object lists them in the
+  latter; keys set in another order are a `TypeError`, since printing, serializing or listing
+  the keys would differ from Node's object, which keeps the order the keys were set in. (A fill
+  in declaration order of a type its literals list in another order lists the literals' order,
+  where Node's object keeps the declaration order.)
 
 ### Errors at instantiation
 

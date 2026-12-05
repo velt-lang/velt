@@ -150,7 +150,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             acc = lw.concat(a, b, str_ty);
         }
         let msg = lw.operand_addr(acc, str_vt);
-        lw.call_rt(Rt::Panic, vec![msg], None);
+        lw.panic_call(msg);
         lw.scopes.clear();
         let sym = if signed { "_Goob_i64" } else { "_Goob_u64" };
         lw.finish(sym.into(), vec![Ty::U64, ity, Ty::Ptr], Ty::Unit)

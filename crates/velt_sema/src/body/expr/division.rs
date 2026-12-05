@@ -58,7 +58,10 @@ impl FnCx<'_, '_> {
         else {
             return None;
         };
-        if m.name != "Math" || prop.name != "trunc" || self.is_local_name("Math") {
+        if crate::global_this::global_spelling(&m.name) != "Math"
+            || prop.name != "trunc"
+            || self.is_local_name(&m.name)
+        {
             return None;
         }
         let math = self.cx.prelude_adt("Math")?;

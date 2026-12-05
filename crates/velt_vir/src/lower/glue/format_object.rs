@@ -43,7 +43,10 @@ impl FnLower<'_, '_> {
         }
         let optional = self.optional_fields(ty, &shown);
         let cut = format!("[{}]", name.as_deref().unwrap_or("Object"));
-        let fields = |lw: &mut Self, name, child: &Operand| match optional.iter().any(|o| *o) {
+        // An object with its own key order places its separators at run time too.
+        let own = self.cx.order_slot(ty).is_some();
+        let fields = |lw: &mut Self, name, child: &Operand| match own || optional.iter().any(|o| *o)
+        {
             true => lw.format_fields_optional(buf, name, place, ty, &shown, &optional, child),
             false => lw.format_fields(buf, name, place, ty, &shown, child),
         };
@@ -268,44 +271,48 @@ impl FnLower<'_, '_> {
         let written = self.temp(Ty::Bool);
         let no = Operand::Const(vir::Const::Bool(false), Ty::Bool);
         self.assign(Place::local(written), Rvalue::Use(no));
-        for ((index, n, t), opt) in shown.iter().zip(optional) {
-            let fp = self.field_place(place, ty, *index);
-            let skip = self.new_block();
-            if *opt {
-                let present = self.field_present(&fp, ty, *index, *t);
-                let print = self.new_block();
-                self.branch(present, print, skip);
-                self.switch_to(print);
+        // In the object's own order when its type's is each object's own (key_order_word.rs).
+        let items: Vec<_> = (shown.iter().zip(optional))
+            .map(|((index, n, t), opt)| (*index, (*index, n.as_str(), *t, *opt)))
+            .collect();
+        self.each_key_in_order(place, ty, &items, |lw, &(index, n, t, opt)| {
+            let fp = lw.field_place(place, ty, index);
+            let skip = lw.new_block();
+            if opt {
+                let present = lw.field_present(&fp, ty, index, t);
+                let print = lw.new_block();
+                lw.branch(present, print, skip);
+                lw.switch_to(print);
             }
-            let (first, rest, join) = (self.new_block(), self.new_block(), self.new_block());
-            self.branch(Operand::Copy(Place::local(written)), rest, first);
-            self.switch_to(first);
-            self.push_key(buf, &open, n);
-            self.goto(join);
-            self.switch_to(rest);
-            self.push_key(buf, ", ", n);
-            self.goto(join);
-            self.switch_to(join);
-            self.assign(Place::local(written), Rvalue::Use(FnLower::ctrue()));
-            match self.accessor_label(ty, *index) {
-                Some(label) => self.push_text(buf, label),
-                None => match self.cx.cell_field(ty, *index) {
+            let (first, rest, join) = (lw.new_block(), lw.new_block(), lw.new_block());
+            lw.branch(Operand::Copy(Place::local(written)), rest, first);
+            lw.switch_to(first);
+            lw.push_key(buf, &open, n);
+            lw.goto(join);
+            lw.switch_to(rest);
+            lw.push_key(buf, ", ", n);
+            lw.goto(join);
+            lw.switch_to(join);
+            lw.assign(Place::local(written), Rvalue::Use(FnLower::ctrue()));
+            match lw.accessor_label(ty, index) {
+                Some(label) => lw.push_text(buf, label),
+                None => match lw.cx.cell_field(ty, index) {
                     Some((cell, value)) => {
-                        let vp = self.cell_value_place(&fp, *t, cell);
-                        self.format_nested(buf, &vp, value, child);
+                        let vp = lw.cell_value_place(&fp, t, cell);
+                        lw.format_nested(buf, &vp, value, child);
                     }
                     None => {
-                        let after = self.when_unset(&fp, ty, *index, |lw| {
+                        let after = lw.when_unset(&fp, ty, index, |lw| {
                             lw.push_text(buf, "undefined");
                         });
-                        self.format_nested(buf, &fp, *t, child);
-                        self.unset_join(after);
+                        lw.format_nested(buf, &fp, t, child);
+                        lw.unset_join(after);
                     }
                 },
             }
-            self.goto(skip);
-            self.switch_to(skip);
-        }
+            lw.goto(skip);
+            lw.switch_to(skip);
+        });
         let (some, none, done) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(Operand::Copy(Place::local(written)), some, none);
         self.switch_to(some);
@@ -324,7 +331,13 @@ impl FnLower<'_, '_> {
     /// Whether optional field `index` (at `fp`, of type `t`) of `ty` is present: its presence
     /// flag for `a?: T | null` (a present `null` shows), else whether it is not `null` (`undefined`
     /// for an `a?: any`).
-    fn field_present(&mut self, fp: &Place, ty: TyId, index: u32, t: TyId) -> Operand {
+    pub(in crate::lower) fn field_present(
+        &mut self,
+        fp: &Place,
+        ty: TyId,
+        index: u32,
+        t: TyId,
+    ) -> Operand {
         match self.cx.presence_slot(ty, index) {
             Some(slot) => {
                 let mut f = fp.clone();

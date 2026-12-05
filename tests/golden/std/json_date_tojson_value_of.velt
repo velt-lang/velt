@@ -1,0 +1,32 @@
+// `Date.prototype.toJSON` reads the time through `valueOf()`, which a subclass may override, and
+// is `null` when that is not finite, else `toISOString()` (#3652): a `valueOf` of `NaN` or
+// `Infinity` on a valid date gives `null`, a finite one on an invalid date the overridden
+// `toISOString`. Plain dates, valid and invalid, are unchanged. Typed, as members, and through
+// `any`. The Node twin is json_date_tojson_value_of.mjs.
+
+class NanDate extends Date {
+  override valueOf(): number {
+    return NaN;
+  }
+  override toISOString(): string {
+    return "ISO";
+  }
+}
+class FiveDate extends Date {
+  override valueOf(): number {
+    return 5;
+  }
+  override toISOString(): string {
+    return "ISO";
+  }
+}
+class InfDate extends Date {
+  override valueOf(): number {
+    return Infinity;
+  }
+}
+console.log(JSON.stringify(new NanDate(0)), JSON.stringify(new FiveDate(NaN)));
+console.log(JSON.stringify(new InfDate(0)), JSON.stringify(new FiveDate(NaN).toJSON()));
+console.log(JSON.stringify({ d: new NanDate(0), f: new FiveDate(NaN) }));
+console.log(JSON.stringify({ d: new NanDate(0) } as any), JSON.stringify([new InfDate(0)] as any));
+console.log(JSON.stringify(new Date(0)), JSON.stringify(new Date(NaN)), new Date(NaN).toJSON());

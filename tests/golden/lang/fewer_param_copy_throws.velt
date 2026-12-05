@@ -1,0 +1,20 @@
+// A copy whose function field takes fewer parameters (#3038) throws what the object's own
+// function throws: the copy's wrapper passes the error on to the `catch`.
+type O = { f: () => number; k: string };
+type P = { f: (x: string) => number; k: string };
+
+function thrower(): number {
+  throw new Error("boom");
+}
+
+function main() {
+  const t: O = { f: thrower, k: "t" };
+  const tp: P = t;
+  try {
+    tp.f("x");
+  } catch (e) {
+    console.log("caught " + (e as Error).message + " " + tp.k);
+  }
+}
+
+main();

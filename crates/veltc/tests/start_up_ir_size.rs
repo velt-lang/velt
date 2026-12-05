@@ -25,11 +25,15 @@ mod test_dir;
 /// (from 11,045; 10,442 to 10,681 on x86-64 Linux) with the process's end on Windows writing
 /// stdout without waiting for a lock a thread it ended held (std/lang/hooks/stdout_shared.velt
 /// `writeAtProcessEnd`, 145, and `writeEnd`, 183), the shared buffer's growth noting it moves
-/// (`publish`, +187) and the Windows writes noting how far a call got (`osWrite`, +69). 11,914
-/// there (10,848 to 11,078 elsewhere) since std drops a heap string (#2196): the drops of the
-/// writer and the start-up check call std/lang/hooks/str_core's `strDrop` (159 lines, with
-/// `dropSlice`, 86, out of line) and velt/lang/string/buffer_count's `free` (182) where
-/// `velt.str_drop` (11) called the runtime. A real build links them prebuilt
+/// (`publish`, +187) and the Windows writes noting how far a call got (`osWrite`, +69). 11,715
+/// there with a panic's end in std rather than the runtime (std/lang/hooks/panic.velt
+/// `panicExit`, 152), which the report of `VELT_STDOUT_STATS` reached through the check of its
+/// division by a variable; 11,511 with that report dividing by 10 only, and 11,496 since the
+/// inlined stderr writers no longer tell stream 2 from 3 themselves (9,173 to 9,326 on the other
+/// targets). 11,897 there (9,497 to 9,723 elsewhere) since std drops a heap string (#2196): the
+/// drops of the writer and the start-up check call std/lang/hooks/str_core's `strDrop` (159
+/// lines, with `dropSlice`, 86, out of line) and velt/lang/string/buffer_count's `free` (182)
+/// where `velt.str_drop` (11) called the runtime. A real build links them prebuilt
 /// (velt/lang/hooks/str_core), but `--emit llvm` compiles them in.
 const HELLO_BUDGET: usize = 12_000;
 

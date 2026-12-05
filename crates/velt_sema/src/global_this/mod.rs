@@ -45,6 +45,19 @@ use crate::SourceModule;
 /// The prefix of the variable standing for a property of `globalThis`.
 pub(crate) const PREFIX: &str = "globalThis.";
 
+/// The prefix of the name standing for a Node global read through `globalThis` where a local
+/// of the global's name is visible (`const Symbol = …; globalThis.Symbol(d)`, #1605): it names
+/// the prelude's item, which no local or module item hides (`Ctx::lookup_item`).
+pub(crate) const GLOBAL_READ: &str = "globalThis:";
+
+/// The global an identifier spells: `name` itself, or `X` for the name a global read through
+/// `globalThis` gets where a local `X` is visible (`GLOBAL_READ`). Every check that knows a
+/// global by its name compares this, so `globalThis.X` past a local works wherever `X` does.
+/// A check that `X` isn't shadowed keeps asking about `name` itself, which no local has.
+pub(crate) fn global_spelling(name: &str) -> &str {
+    name.strip_prefix(GLOBAL_READ).unwrap_or(name)
+}
+
 /// One place a program uses a property of `globalThis`.
 #[derive(Clone, Debug)]
 pub(crate) struct Site {
@@ -354,8 +367,23 @@ pub(crate) fn check_sites(cx: &mut Ctx) {
     cx.global_props.sites = sites;
 }
 
-/// Drop the errors reported inside a site whose key was wrong, but the key's own.
+/// Drop the errors reported inside a site whose key was wrong, but the key's own. A read of a
+/// global a local hides (`GLOBAL_READ`) is named by the global's own name in every message.
 pub(crate) fn drop_site_errors(cx: &mut Ctx) {
+    for d in &mut cx.diags {
+        if d.message.contains(GLOBAL_READ) {
+            d.message = d.message.replace(GLOBAL_READ, "");
+        }
+        for text in d
+            .notes
+            .iter_mut()
+            .chain(d.labels.iter_mut().map(|l| &mut l.message))
+        {
+            if text.contains(GLOBAL_READ) {
+                *text = text.replace(GLOBAL_READ, "");
+            }
+        }
+    }
     if cx.global_props.sites.is_empty() {
         return;
     }

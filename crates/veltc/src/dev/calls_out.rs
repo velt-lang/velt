@@ -1,5 +1,6 @@
 //! The hooks std's prebuilt objects call out to (velt_common `prebuilt::calls_out`: the writer of
-//! stdout and stderr, whose buffers are the program's) in a `velt dev` host. A program that links
+//! stdout and stderr, whose buffers are the program's, and the end of a panic) in a `velt dev`
+//! host. A program that links
 //! the objects defines and exports them; the hook library `velt dev` loads them from
 //! (`std_cache/prebuilt_jit.rs`) can't reach the program's, which are in the JIT's memory, and
 //! the loader resolves nothing there. So `velt` defines each under the hook's symbol, exported as
@@ -23,15 +24,18 @@ static WRITE_STR: AtomicUsize = AtomicUsize::new(0);
 static WRITE_BYTE: AtomicUsize = AtomicUsize::new(0);
 /// `flushForExit()`'s.
 static FLUSH_FOR_EXIT: AtomicUsize = AtomicUsize::new(0);
+/// `panicExit(message, flush)`'s.
+static PANIC_EXIT: AtomicUsize = AtomicUsize::new(0);
 
 /// Each hook's symbol (velt_vir `mangle` of its qualified name) and the word of its entry.
-const HOOKS: [(&str, &AtomicUsize); 3] = [
+const HOOKS: [(&str, &AtomicUsize); 4] = [
     ("_V3stdP4langP5hooksP6stdoutN8writeStr", &WRITE_STR),
     ("_V3stdP4langP5hooksP6stdoutN9writeByte", &WRITE_BYTE),
     (
         "_V3stdP4langP5hooksP6stdoutN12flushForExit",
         &FLUSH_FOR_EXIT,
     ),
+    ("_V3stdP4langP5hooksP5panicN9panicExit", &PANIC_EXIT),
 ];
 
 /// `session.load_timed(program, timings)` (the host's load), then the forwards point at the
@@ -99,6 +103,15 @@ extern "C" fn flush_for_exit() {
     // SAFETY: the program's `flushForExit`, `()`, as above.
     let f: extern "C" fn() = unsafe { std::mem::transmute(entry) };
     f()
+}
+
+#[export_name = "_V3stdP4langP5hooksP5panicN9panicExit"]
+extern "C" fn panic_exit(message: *const u8, flush: bool) -> ! {
+    let entry = entry(&PANIC_EXIT, HOOKS[3].0);
+    // SAFETY: the program's `panicExit`, `(&string, bool) -> never`, as above; it ends the
+    // process.
+    let f: extern "C" fn(*const u8, bool) -> ! = unsafe { std::mem::transmute(entry) };
+    f(message, flush)
 }
 
 #[cfg(test)]
