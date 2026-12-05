@@ -1,7 +1,8 @@
 //! A generator held as `any` (#4466): what its methods called through `any` (any_glue.rs's call
 //! slot) don't support yet, and what a program that holds none as `any` leaves out.
 
-use velt_sema::hir::DefId;
+use rustc_hash::FxHashSet;
+use velt_sema::hir::{self, DefId, TyKind};
 
 use super::any_member::ST_UNSUPPORTED;
 use super::{cint, Cx, FnLower};
@@ -48,13 +49,44 @@ impl FnLower<'_, '_> {
 }
 
 impl Cx<'_> {
-    /// Is a generic union (`IteratorResult<T>`, what every std iterator's `next()` returns, or the
-    /// program's `Maybe<T>`) boxed for `any`? Only where a call through `any` may return one: the
-    /// program calls a method through `any` by name (`Program::any_call_names`), or may hold a
-    /// generator as `any` (`Program::any_generators`: std's hooks call its `next()` on the
-    /// program's behalf). Elsewhere its instances would only add glue, as in a program whose
-    /// proxies open every method but call none by name.
-    pub(super) fn generic_union_boxed(&self) -> bool {
-        self.hir.any_generators || !self.hir.any_call_names.is_empty()
+    /// Is the generic union `d` (`IteratorResult<T>`, what every std iterator's `next()`
+    /// returns, or the program's `Maybe<T>`) boxed for `any`? Only where a call through `any`
+    /// may return one: the program may hold a generator as `any` (`Program::any_generators`:
+    /// std's hooks call its `next()` on the program's behalf), or a method the program calls
+    /// through `any` by name (`Program::any_call_names`) returns it. Elsewhere its instances
+    /// would only add glue, as in a program whose proxies open every method but call none by
+    /// name, or one that calls a `sort` through `any` and iterates arrays.
+    pub(super) fn generic_union_boxed(&self, d: DefId) -> bool {
+        if self.hir.any_generators {
+            return true;
+        }
+        let unions = self.any_call_unions.get_or_init(|| {
+            let mut out = FxHashSet::default();
+            if self.hir.any_call_names.is_empty() {
+                return out;
+            }
+            for def in &self.hir.defs {
+                let hir::Def::Fn(f) = def else { continue };
+                if f.self_ty.is_none() {
+                    continue;
+                }
+                let short = f.name.rsplit('.').next().unwrap_or(&f.name);
+                if !self.hir.any_call_names.iter().any(|n| n == short) {
+                    continue;
+                }
+                // An async method's result is boxed as the promise it is.
+                let ret = match self.raw_kind(f.ret) {
+                    TyKind::Promise(t, ..) => *t,
+                    _ => f.ret,
+                };
+                if let TyKind::Adt(u, args) = self.raw_kind(ret) {
+                    if !args.is_empty() {
+                        out.insert(*u);
+                    }
+                }
+            }
+            out
+        });
+        unions.contains(&d)
     }
 }

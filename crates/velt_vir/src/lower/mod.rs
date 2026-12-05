@@ -303,6 +303,9 @@ struct Cx<'h> {
     /// The classes declaring a `[Symbol.toPrimitive]` method, built on first use (`%s` of one,
     /// console_format.rs `own_to_primitive`).
     to_primitive_classes: std::cell::OnceCell<FxHashSet<DefId>>,
+    /// The generic unions a method called through `any` by name returns, built on first use
+    /// (any_generator.rs `generic_union_boxed`).
+    any_call_unions: std::cell::OnceCell<FxHashSet<DefId>>,
     /// Report every use of a captured variable's cell to the debug runtime (cells.rs,
     /// `LowerOptions::cell_checks`).
     cell_checks: bool,
