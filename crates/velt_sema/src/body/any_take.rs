@@ -22,9 +22,10 @@
 //! const a = <a>; const b = <b>; const c = <c>;
 //! ```
 //!
-//! The bindings are assigned hidden variables declared before the `try`, so they stay in the
-//! declaration's scope (where a default may read one before it, `[a, b = a]`, each is also
-//! declared in the `try` once assigned); a destructuring assignment assigns its places instead
+//! A `let` declares its bindings before the `try` and assigns them there; a `const`'s
+//! are assigned hidden variables declared before the `try` and declared after it, so they stay
+//! in the declaration's scope (where a default may read one before it, `[a, b = a]`, each is
+//! also declared in the `try` once assigned); a destructuring assignment assigns its places instead
 //! (`expr/assign_pattern.rs`, [`super::frame`]'s `any_places`). The `try` has no `finally`, so
 //! the pattern is allowed in a generator; one whose body throws nothing has no handler
 //! (`using_tries`). A hole reads a value from a generator too. Only a program that may hold a
@@ -45,13 +46,18 @@ struct Take {
     n: usize,
     /// What makes this pattern's hidden names unique in the function.
     base: usize,
-    /// The names the declaration binds, each with the hidden variable assigned in its turn.
+    /// The names the declaration binds, each with the variable assigned in its turn: the binding
+    /// itself where it is declared before the `try` (`direct`), else a hidden one.
     bound: Vec<(ast::Ident, String)>,
     /// The declaration's kind, and whether a default may read a binding before it (the pattern
-    /// has one): each binding is then declared in the `try` too, after its hidden variable is
-    /// assigned, so a later default (or a closure in it) reads it by its name.
+    /// has one): a `const`'s binding is then declared in the `try` too, after its hidden variable
+    /// is assigned, so a later default (or a closure in it) reads it by its name; it never
+    /// changes, so that copy is the binding's value.
     kind: VarKind,
     defaults: bool,
+    /// A `let`: each binding is declared before the `try` under its own name and
+    /// assigned there, so a closure in a default reads and writes the one binding.
+    direct: bool,
 }
 
 impl Take {
@@ -199,19 +205,23 @@ impl FnCx<'_, '_> {
             bound: vec![],
             kind,
             defaults: has_default(pattern),
+            direct: kind == VarKind::Let,
         };
         let take = t.fresh("take");
         self.hidden_local(t.syn.ident(&take), call, false, out);
         let mut body = vec![];
         self.take_elems(&mut t, &take, elems, &mut body);
         let mut stmts = vec![];
-        for (_, h) in &t.bound {
+        for (name, h) in &t.bound {
             let undefined = t.syn.expr(E::Lit(ast::Lit::Undefined));
             let any = Some(t.syn.named_type("any"));
-            stmts.push(t.decl(VarKind::Let, t.syn.ident_pat(h), any, undefined));
+            stmts.push(match t.direct {
+                true => t.decl(kind, binding(name), any, undefined),
+                false => t.decl(VarKind::Let, t.syn.ident_pat(h), any, undefined),
+            });
         }
         t.guarded(&take, body, &mut stmts);
-        for (name, h) in &t.bound {
+        for (name, h) in t.bound.iter().filter(|_| !t.direct) {
             stmts.push(t.decl(kind, binding(name), None, t.syn.name(h)));
         }
         // Each `try` here: no handler where its body throws nothing.
@@ -272,6 +282,10 @@ impl FnCx<'_, '_> {
                     };
                     out.push(t.assign(place, value));
                 }
+                None if t.direct => {
+                    t.bound.push((x.clone(), x.name.clone()));
+                    out.push(t.assign(t.syn.name(&x.name), src));
+                }
                 None => {
                     let h = t.fresh("bound");
                     t.bound.push((x.clone(), h.clone()));
@@ -315,7 +329,7 @@ impl FnCx<'_, '_> {
                 self.take_elems(t, &inner, elems, &mut body);
                 t.guarded(&inner, body, out);
                 // Its bindings, declared in its `try`, again for the defaults after it.
-                if t.defaults {
+                if t.defaults && !t.direct {
                     for (x, h) in &t.bound[before..] {
                         out.push(t.decl(t.kind, binding(x), None, t.syn.name(h)));
                     }

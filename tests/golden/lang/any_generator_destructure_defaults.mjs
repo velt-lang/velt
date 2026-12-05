@@ -30,5 +30,17 @@ function main() {
   const k = two();
   [x, y = x] = k;
   console.log(x, y);
+  // A closure in a default of a `let` pattern reads and writes the one binding.
+  const lh = g();
+  let [la, lf = () => la] = lh;
+  la = 5;
+  console.log("f", lf());
+  const lk = two();
+  let [lb, lw = () => {
+    lb = 7;
+    return 0;
+  }] = lk;
+  lw();
+  console.log("b", lb);
 }
 main();

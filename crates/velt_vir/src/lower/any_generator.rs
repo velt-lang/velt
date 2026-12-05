@@ -128,10 +128,9 @@ impl FnLower<'_, '_> {
             params.push(param);
         }
         let shared = self.cx.subst(gp, &anys);
-        // A member that is a counted box (the program writes through `any`) stays itself, as does
-        // one whose value is no plain box (an interface's, read as its class through the
-        // member's own table).
-        if shared == pt || self.cx.boxed(pt) {
+        // A member whose value is no plain box (an interface's, read as its class through the
+        // member's own table) stays itself.
+        if shared == pt {
             return None;
         }
         let from = self.cx.adt_field_tys(pt);
@@ -144,7 +143,9 @@ impl FnLower<'_, '_> {
     }
 
     /// Box the member at `pp` of type `pt` as `shared` (`shared_member`) into `out`: each field
-    /// that is a type parameter (`params`) boxed into an `any`, the others moved as they are.
+    /// that is a type parameter (`params`) boxed into an `any`, the others moved as they are. A
+    /// member that is a counted box (the program writes through `any` to its type) may be shared:
+    /// its fields are copied and the member dropped.
     pub(super) fn any_box_shared(
         &mut self,
         pp: &Place,
@@ -163,6 +164,7 @@ impl FnLower<'_, '_> {
             false => self.cx.ty(shared),
         };
         let tmp = Place::local(self.temp(st));
+        let counted = self.cx.boxed(pt);
         for (i, ((&param, &ft), &tt)) in params.iter().zip(&from).zip(&to).enumerate() {
             // A zero-sized field (`done: false`) takes no room in either.
             if self.cx.ty(tt) == Ty::Unit {
@@ -170,11 +172,18 @@ impl FnLower<'_, '_> {
             }
             let src = self.field_place(pp, pt, i as u32);
             let dst = proj(&tmp, Proj::Field(self.cx.vir_field(shared, i as u32)));
+            let v = match counted {
+                true => self.clone_value(Operand::Copy(src), ft),
+                false => Operand::Copy(src),
+            };
             if param {
-                self.any_box_into(Operand::Copy(src), ft, &dst);
+                self.any_box_into(v, ft, &dst);
             } else {
-                self.assign(dst, Rvalue::Use(Operand::Copy(src)));
+                self.assign(dst, Rvalue::Use(v));
             }
+        }
+        if counted {
+            self.drop_glue(pp.clone(), pt);
         }
         let v = self.box_value(Operand::Copy(tmp), shared);
         self.any_box_into(v, shared, out);
