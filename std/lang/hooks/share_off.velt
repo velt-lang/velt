@@ -42,6 +42,7 @@ import {
 } from "velt/lang/intrinsics";
 import * as m from "./mem_raw";
 import * as link from "./share_off_link";
+import { SHARE_OFF_LINK } from "./process_statics";
 import * as table from "./share_off_table";
 import * as wt from "./share_off_waiters";
 import * as os from "#weak-os";
@@ -105,7 +106,7 @@ export function shareOff(p: usize, size: u64, share: usize, rdrop: usize): usize
  * program with a function C calls, which may share a promise on a C library's own thread.
  */
 export function shareOffArm(): void {
-  if (link.LINK.load("acquire") !== 0) {
+  if (SHARE_OFF_LINK.load("acquire") !== 0) {
     return;
   }
   // The C library's: it lives as long as the process, outside the leak counters.
@@ -115,7 +116,7 @@ export function shareOffArm(): void {
   m.st(b + link.L_HANDLE, fnAddress(handlePoll));
   m.st(b + link.L_ORIG, fnAddress(origPoll));
   m.st(b + link.L_TRANSFER, fnAddress(transferAt));
-  link.LINK.store(b as u64, "release");
+  SHARE_OFF_LINK.store(b as u64, "release");
 }
 
 /** [`shareOff`] of the block of its arguments at `a`, as the link calls it. */
