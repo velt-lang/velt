@@ -23,8 +23,6 @@ pub(super) struct Stores {
     of: FxHashMap<DefId, Vec<Path>>,
     /// The methods a virtual call of each class's slot may run (the class's and its subclasses').
     virtuals: FxHashMap<(DefId, u32), Vec<DefId>>,
-    /// The functions that may run code not known where they are called (`runs_code.rs`).
-    runs_code: FxHashSet<DefId>,
 }
 
 /// More paths than this, or a longer path, is cut to a shorter one (which covers more).
@@ -49,10 +47,15 @@ impl Stores {
         self.of.get(&d).map(|p| p.as_slice())
     }
 
+    /// May function `d` run code not known where it is called (`runs_code.rs`)?
+    pub fn runs_code_fn(cx: &Ctx, d: DefId) -> bool {
+        cx.runs_code.contains(&d)
+    }
+
     /// May a call with `callee` run code not known where it is written (`runs_code.rs`)?
     pub fn runs_code(&self, cx: &Ctx, callee: &Callee, args: &[Expr]) -> bool {
         match self.callees(cx, callee, args) {
-            Some(cs) => cs.iter().any(|d| self.runs_code.contains(d)),
+            Some(cs) => cs.iter().any(|d| cx.runs_code.contains(d)),
             None => true,
         }
     }
@@ -78,10 +81,10 @@ impl Stores {
 
 /// [`Stores`] of every function of the program.
 pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
+    cx.hooked_classes = super::runs_code::hooked_classes(cx);
     let mut stores = Stores {
         of: FxHashMap::default(),
         virtuals: virtuals(cx),
-        runs_code: FxHashSet::default(),
     };
     let mut calls: FxHashMap<DefId, Vec<Call>> = FxHashMap::default();
     for i in 0..cx.defs.len() {
@@ -151,7 +154,7 @@ pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
             }
         }
     }
-    stores.runs_code = super::runs_code::runs_code(cx, &stores);
+    cx.runs_code = super::runs_code::runs_code(cx, &stores);
     stores
 }
 
@@ -206,18 +209,17 @@ fn virtuals(cx: &Ctx) -> FxHashMap<(DefId, u32), Vec<DefId>> {
     out
 }
 
-/// May intrinsic `i` run a method of the program on its argument `a`: a conversion to text or a
-/// loose comparison of a value that may be an object (its `toString` or `valueOf`), or any
-/// operation on an `any` or `unknown` (its getters, methods and conversions)?
+/// May intrinsic `i` run a method of the program on its argument `a`: a conversion to text, a
+/// loose comparison or a print of a value that may be an object (its `toString`, `valueOf` or
+/// inspect hook: `console.log(q)`, `util.inspect(q)`), a call of code it is given
+/// (`intrinsic_code.rs`), or any operation on an `any` or `unknown` (its getters, methods and
+/// conversions)?
 pub(super) fn runs_methods(cx: &Ctx, i: Intrinsic, a: &Expr) -> bool {
     if primitive(cx, a.ty) {
         return false;
     }
-    let converts = matches!(
-        i,
-        Intrinsic::ToString | Intrinsic::TemplateToString | Intrinsic::LooseEq
-    );
-    converts || matches!(cx.ty.kind(a.ty), TyKind::Dyn(..))
+    use super::intrinsic_code::{runs_program_code, Code};
+    runs_program_code(i) != Code::None || matches!(cx.ty.kind(a.ty), TyKind::Dyn(..))
 }
 
 /// Can a value of type `t` hold no object (a number, a boolean, a string, ...)?

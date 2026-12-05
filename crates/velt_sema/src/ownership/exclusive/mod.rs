@@ -29,6 +29,7 @@
 
 mod conflict;
 mod groups;
+mod intrinsic_code;
 mod iteration;
 mod let_borrow;
 mod method_setter;

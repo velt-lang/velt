@@ -15,16 +15,9 @@ use crate::visit_ref::{self, Visit};
 
 /// May converting a value of type `t` (to text, to a number, to JSON, for `console.log`) run a
 /// method of the program on it: a class, one of its base classes or one of its subclasses with
-/// such a hook, or a type that may hold any value (a type parameter, `any`, an interface, a
-/// union)? An array or tuple converts its elements, which are below it.
+/// such a hook ([`hooked_classes`]), or a type that may hold any value (a type parameter, `any`,
+/// an interface, a union)? An array or tuple converts its elements, which are below it.
 pub(super) fn converts_with_hooks(cx: &Ctx, t: TyId) -> bool {
-    let hooks = |d: DefId| {
-        cx.adt(d).is_some_and(|a| {
-            (crate::hooks::NAMES.iter())
-                .chain(&["valueOf", "[Symbol.toPrimitive]"])
-                .any(|m| a.methods.contains_key(*m))
-        })
-    };
     if primitive(cx, t) {
         return false;
     }
@@ -32,17 +25,55 @@ pub(super) fn converts_with_hooks(cx: &Ctx, t: TyId) -> bool {
         TyKind::Array(_) | TyKind::Tuple(_) => false,
         TyKind::Option(inner, _) => converts_with_hooks(cx, *inner),
         // A class or struct; an enum may be a union of classes.
-        TyKind::Adt(d, _) if cx.adt(*d).is_some() => {
-            let d = *d;
-            (0..cx.info.len()).any(|i| {
-                let c = DefId(i as u32);
-                cx.adt(c).is_some()
-                    && (cx.class_extends(c, d) || cx.class_extends(d, c))
-                    && hooks(c)
-            })
-        }
+        TyKind::Adt(d, _) if cx.adt(*d).is_some() => cx.hooked_classes.contains(d),
         _ => true,
     }
+}
+
+/// The classes and structs whose conversion to text, a number or JSON may run a hook of the
+/// program (`toString`, `valueOf`, `[Symbol.toPrimitive]`, `toJSON`, the inspect hook): one
+/// declares it, or a base class or a subclass of it does (the object may be of any subclass).
+/// Kept in `Ctx::hooked_classes`, for [`converts_with_hooks`] and for lowering.
+pub(super) fn hooked_classes(cx: &Ctx) -> FxHashSet<DefId> {
+    let hooks = |d: DefId| {
+        cx.adt(d).is_some_and(|a| {
+            (crate::hooks::NAMES.iter())
+                .chain(&["valueOf", "[Symbol.toPrimitive]"])
+                .any(|m| a.methods.contains_key(*m))
+        })
+    };
+    let base_of = |d: DefId| {
+        (cx.adt(d).and_then(|a| a.base))
+            .and_then(|b| cx.class_of(b))
+            .map(|(b, _)| b)
+    };
+    let mut out = FxHashSet::default();
+    for i in 0..cx.info.len() as u32 {
+        let d = DefId(i);
+        if cx.adt(d).is_none() {
+            continue;
+        }
+        // `d` or a class above it declares a hook (bounded like `Ctx::class_extends`).
+        let mut cur = Some(d);
+        for _ in 0..64 {
+            let Some(c) = cur else { break };
+            if hooks(c) {
+                out.insert(d);
+                break;
+            }
+            cur = base_of(c);
+        }
+        // `d` declares one: so may an object typed as any class above it.
+        if hooks(d) {
+            let mut cur = base_of(d);
+            for _ in 0..64 {
+                let Some(c) = cur else { break };
+                out.insert(c);
+                cur = base_of(c);
+            }
+        }
+    }
+    out
 }
 
 /// Every function that may run code not known where it is called.

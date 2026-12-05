@@ -104,6 +104,8 @@ impl<'m> Ctx<'m> {
             unset_fields: FxHashSet::default(),
             ctor_this_calls: Vec::new(),
             changes_held: FxHashSet::default(),
+            runs_code: FxHashSet::default(),
+            hooked_classes: FxHashSet::default(),
             glue_bodies: FxHashSet::default(),
             replaced_unions: FxHashSet::default(),
             module_slots: Vec::new(),
