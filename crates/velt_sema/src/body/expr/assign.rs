@@ -476,7 +476,7 @@ impl FnCx<'_, '_> {
             self.unnarrow_fields(target);
             if let H::Local(l, _) = place.kind {
                 self.check_capture_assign(l, target.span);
-                self.unnarrow(l);
+                self.unnarrow_assigned(l);
             }
             self.narrow_after_assign(&place, target, value, &v);
             let (mut place, mut stmts) = (place, Vec::new());

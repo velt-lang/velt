@@ -1,0 +1,12 @@
+// A copy whose function field takes fewer parameters (#3038) is refused where the program
+// could tell it from the original: a field written on the copy: Node writes the original, which prints `b`.
+type O = { f: () => number; k: string };
+type P = { f: (x: string) => number; k: string };
+interface A { (): number; k: string }
+type B = ((x: string) => number) & { k: string };
+function widen(o: O): P { return o; }
+function widenA(a: A): B { return a; }
+const o: O = { f: () => 1, k: "a" };
+const p = widen(o);
+p.k = "b";
+console.log(o.k);

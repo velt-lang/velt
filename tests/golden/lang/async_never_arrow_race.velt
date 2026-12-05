@@ -1,0 +1,26 @@
+// An `async` arrow that always throws (`Promise<never>`, #4382) in `Promise.race` with an `async`
+// function giving a number: the race's type is `Promise<number>`, the function's result wins,
+// and the arrow's later rejection is handled by the race, as in Node. The Node twin is
+// async_never_arrow_race.mjs.
+const stopA = async (s: string) => {
+  throw new Error(s);
+};
+async function len(s: string): Promise<number> {
+  return s.length;
+}
+
+async function main() {
+  try {
+    const n: number = await Promise.race([len("ab"), stopA("race")]);
+    console.log("race", n);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  try {
+    console.log("race", await Promise.race([stopA("first"), len("abc")]));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}
+
+await main();

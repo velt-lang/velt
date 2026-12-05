@@ -350,7 +350,7 @@ impl FnCx<'_, '_> {
     /// the lowering's inspect calls it, as for a value inside a container: `%o`, `%O`).
     pub(super) fn print_value_with(
         &mut self,
-        a: &ast::Expr,
+        _a: &ast::Expr,
         h: hir::Expr,
         inspect_hook: bool,
     ) -> hir::Expr {
@@ -389,9 +389,6 @@ impl FnCx<'_, '_> {
         if !self.printable(h.ty) {
             let tn = self.cx.display(h.ty);
             let mut d = Diagnostic::error(format!("cannot print a value of type `{tn}`"), h.span);
-            if let Some(note) = self.in_place_note(a, &h) {
-                d = d.with_note(note);
-            }
             if matches!(self.cx.ty.kind(h.ty), TyKind::Simd(_)) {
                 d = d.with_note("print its lanes (`v.lane(0)`), or a mask's `bitmask()`");
             }
@@ -469,7 +466,7 @@ impl FnCx<'_, '_> {
                 .iter()
                 .any(|a| matches!(a.kind, ast::ExprKind::Spread(_)));
         if b == BuiltinMethod::Push && many && self.cx.ty.array_elem(recv.ty).is_some() {
-            return self.push_items(recv, args, span);
+            return self.push_items(recv, args, exp, span);
         }
         if b == BuiltinMethod::ToString && !args.is_empty() && self.cx.ty.is_numeric(recv.ty) {
             return self.number_to_string_radix(recv, args, exp, span);
@@ -525,7 +522,12 @@ impl FnCx<'_, '_> {
         }
         let mut all = vec![recv];
         all.extend(ck.args);
-        self.intrinsic(i, all, ck.ret, span)
+        // The new length, where it is used: a dropped one is no code at all.
+        let ret = match i == Intrinsic::ArrayPush && !self.push_dropped(exp, span) {
+            true => self.cx.ty.usize,
+            false => ck.ret,
+        };
+        self.intrinsic(i, all, ret, span)
     }
     /// `n.toString(radix)` on a number: a call of std's hook `f64ToString`, `i64ToString`
     /// or `u64ToString` (by the receiver's type), with the receiver converted to its parameter.

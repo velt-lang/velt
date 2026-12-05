@@ -1,0 +1,19 @@
+// A nullable function field converts as a nullable function value does (#3038): `null` as it
+// is, a function through a wrapper taking the new parameters (here a narrower one).
+type F0 = () => number;
+type F1 = (x: string) => number;
+
+function plain(f: F0 | null): F1 | null {
+  return f;
+}
+
+type W0 = { f: ((x: string) => number) | null };
+type W1 = { f: ((x: "a") => number) | null };
+
+function wider(o: W0): W1 {
+  return o;
+}
+
+console.log(plain(() => 1)?.("s"), plain(null) === null);
+const w = wider({ f: (x: string) => x.length });
+console.log(w.f !== null ? w.f("a") : -1);

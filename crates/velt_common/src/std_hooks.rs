@@ -339,9 +339,18 @@ with_stdout_hooks! {
 
     // unwind.velt: the panic path in std (docs/internals/design/unwinding.md), in a program that
     // calls `catchUnwind`; its module is loaded on demand.
-    /// Every panic (`velt_rt_panic`'s job when a catch is active): `(message)`. It raises Velt's
-    /// exception when a `catchUnwind` is active on the thread, and calls `velt_rt_panic` otherwise.
+    /// Every panic of such a program: `(message)`. It raises Velt's exception when a
+    /// `catchUnwind` is active on the thread, and calls `panicExit` otherwise.
     panic_raise => lang_hooks_unwind, "panicRaise", sig((&string) -> never), lowered, constructs(CatchUnwind);
+    // panic.velt: the end of every other panic (#2196); process.velt imports the module, so
+    // every program loads it.
+    /// `(message, flush)`: stdout flushed unless the panic is the writer's own, `panic: <message>`
+    /// to stderr, exit code 101 (`velt_vir` `lower/cfg.rs` `panic_exit`).
+    panic_exit => lang_hooks_panic, "panicExit", sig((&string, bool) -> never), lowered,
+        replaces("velt_rt_panic");
+    /// `(key)`: a member key known only at run time as a panic's message shows it, a symbol's
+    /// without its U+FFFF (`velt_vir` `lower/any_member.rs` `panic_with_key`).
+    panic_key_text => lang_hooks_panic, "panicKeyText", sig((&string) -> string), lowered;
     // heap.velt: a release build's allocator, mimalloc through `declare c` (#2196). velt_opt's
     // last step (`heap_calls`) turns the runtime allocator calls lowering emits into these.
     /// `velt_rt_alloc`'s job: `(size, align)`, the block's address.
@@ -424,7 +433,8 @@ with_stdout_hooks! {
     sched_latch_open => lang_hooks_sched, "schedLatchOpen", sig((u64) -> void), lowered, prebuilt;
     sched_latch_wait => lang_hooks_sched, "schedLatchWait", sig((u64) -> usize), lowered, prebuilt;
     /// The process lifetime's: `velt_rt_keep_alive_acquire`'s and `_release`'s (a ref'd timer),
-    /// `velt_rt_timer_unref_due`'s (a heap future), `velt_rt_tla_at`'s (the top-level `await`).
+    /// `velt_rt_timer_unref_due`'s (a heap future), and where the top-level `await` waits (lowering's
+    /// `velt_rt_tla_at` natively; velt_vir `async_fn/suspend.rs`).
     sched_keep_alive_acquire => lang_hooks_sched, "schedKeepAliveAcquire", sig(() -> void), lowered, prebuilt;
     sched_keep_alive_release => lang_hooks_sched, "schedKeepAliveRelease", sig(() -> void), lowered, prebuilt;
     sched_unref_due => lang_hooks_sched, "schedUnrefDue", sig(() -> usize), lowered, prebuilt;
@@ -447,8 +457,8 @@ with_stdout_hooks! {
     /// polled, 0 outside a task.
     sched_task_id => lang_hooks_sched, "schedTaskId", sig(() -> u64), lowered, prebuilt;
     // sched_cells.velt: the debug cell check under the executor in Velt (debug builds).
-    /// `velt_rt_cell_new`'s (`(cell, name)`), `_use`'s, `_give`'s (`(cell)`), `_copy`'s
-    /// (`(cell, from)`) and `_free`'s.
+    /// A new cell (`(cell, name)`), a use, a hand-over to another task (`(cell)`), a fresh copy
+    /// for another task (`(cell, from)`) and a free (velt_vir `lower/cells.rs`).
     sched_cell_new => lang_hooks_sched_cells, "schedCellNew", sig((usize, &string) -> void), lowered, prebuilt;
     sched_cell_use => lang_hooks_sched_cells, "schedCellUse", sig((usize) -> void), lowered, prebuilt;
     sched_cell_give => lang_hooks_sched_cells, "schedCellGive", sig((usize) -> void), lowered, prebuilt;
@@ -675,6 +685,8 @@ with_stdout_hooks! {
     match_all_reg_exp => text_regex_string_methods, "matchAllRegExp", sig((&string, &RegExp) -> [RegExpMatch]);
     /// `s.search(re)`.
     search_reg_exp => text_regex_string_methods, "searchRegExp", sig((&string, &RegExp) -> i64);
+    /// `s.search(re)` with a regex whose class may declare its own `[Symbol.search]`.
+    search_reg_exp_value => text_regex_string_methods, "searchRegExpValue", sig((&string, &RegExp) -> f64);
     /// `s.split(re, limit)`.
     split_reg_exp => text_regex_string_methods, "splitRegExp", sig((&string, &RegExp, or_undefined(f64)) -> [string]);
 

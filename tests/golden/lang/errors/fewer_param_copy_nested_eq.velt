@@ -1,0 +1,13 @@
+// A copy whose function field takes fewer parameters (#3038) is refused where the program
+// could tell it from the original: nested copies compared with `===`: Node prints `true`.
+type O = { f: () => number; k: string };
+type P = { f: (x: string) => number; k: string };
+interface A { (): number; k: string }
+type B = ((x: string) => number) & { k: string };
+function widen(o: O): P { return o; }
+function widenA(a: A): B { return a; }
+type N1 = { inner: O };
+type N2 = { inner: P };
+function nest(n: N1): N2 { return n; }
+const n: N1 = { inner: { f: () => 1, k: "a" } };
+console.log(nest(n).inner === nest(n).inner);
