@@ -1007,8 +1007,9 @@ glue of printing and `JSON.stringify` call std's `strbufNew`, `strbufAdopt`, `st
 std/lang/string/builder.velt and builder_push.velt), `strAppend` for a string piece and
 `strDrop` for an abandoned builder. Each takes the arguments of the extern below that does the
 same work, the builder by its address, and gives a string result through the trailing
-out-pointer; the words go in as an inline string of their own. The externs below remain for
-std's own builder calls until those move to std's builder too.
+out-pointer; the words go in as an inline string of their own. A boolean is one of the two
+literals. The externs below remain for std's own builder calls until those move to std's
+builder too.
 
 | Symbol | Signature | Notes |
 |---|---|---|
@@ -1019,7 +1020,6 @@ std's own builder calls until those move to std's builder too.
 | `velt_rt_strbuf_push_u8s` | `(VeltStrBuf* b, const VeltBytes* bytes, u64 len, u64 units)` | the first `len` bytes of a `u8[]` (canonical WTF-8 Velt code built, e.g. std/encoding/json/writer.velt); `units == len`: ASCII, not scanned; otherwise counted |
 | `velt_rt_strbuf_push_inspect_str` | `(VeltStrBuf* b, const VeltStr* s)` | a string as `console.log` shows it inside a container (node `util.inspect` quoting and escaping) |
 | `velt_rt_strbuf_push_inspect_key` | `(VeltStrBuf* b, const VeltStr* s)` | an object key as `console.log` shows it: bare if it matches `[A-Za-z_][A-Za-z0-9_]*` (node quotes `$`), else quoted like `push_inspect_str` |
-| `velt_rt_strbuf_push_bool` | `(VeltStrBuf* b, u8 v)` | `true`/`false` |
 | `velt_rt_strbuf_push_byte` | `(VeltStrBuf* b, u8 c)` | punctuation in generated glue |
 | `velt_rt_strbuf_finish` | `(VeltStrBuf* b, VeltStr* out)` | moves the text to `*out`; `*b` becomes empty (reusable, nothing to free) |
 | `velt_rt_strbuf_commit` | `(VeltStrBuf* b, u64 n, u8 ascii)` | the `n` bytes written after the text, in the builder's spare room (a unique heap buffer), become part of it: UTF-8, ASCII when `ascii` is 1 (not counted then) |

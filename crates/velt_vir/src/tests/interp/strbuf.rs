@@ -62,10 +62,6 @@ impl Interp<'_> {
                 }
                 self.write_bytes(a[0], &[0; 24]);
             }
-            "velt_rt_strbuf_push_bool" => {
-                let text: &[u8] = if a[1] & 1 == 1 { b"true" } else { b"false" };
-                self.buf_push(a[0], text);
-            }
             "velt_rt_strbuf_push_byte" | "velt_hook_str_push_byte" => {
                 self.buf_push(a[0], &[a[1] as u8])
             }

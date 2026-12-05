@@ -21,7 +21,6 @@ velt_rt velt_rt_strbuf_commit
 velt_rt velt_rt_strbuf_drop
 velt_rt velt_rt_strbuf_finish
 velt_rt velt_rt_strbuf_new
-velt_rt velt_rt_strbuf_push_bool
 velt_rt velt_rt_strbuf_push_byte
 velt_rt velt_rt_strbuf_push_bytes
 velt_rt velt_rt_strbuf_push_inspect_key
