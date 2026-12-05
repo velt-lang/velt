@@ -19,6 +19,7 @@ impl FnSites {
         self.quiet.clear();
         // What this round refuses (`FnCx::proxy_fn_refused`) is this round's.
         self.proxy_refused.clear();
+        self.proxy_refused_unknown = false;
         self.indirect.clear();
         self.indirect_sites.clear();
         // What the variables solved to is this round's: a type solved in an earlier round (a

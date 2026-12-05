@@ -5,13 +5,10 @@
 //! used where a function type allows no throw (a named function passed as a `sort` comparator):
 //! a program the check without these errors accepts would be refused. So they are never a compile
 //! error: a check that counted one and reports errors checks the program again with the reads
-//! of the functions it refused as values throwing nothing, where a trap's error ends the process
-//! as uncaught, as before; the other reads keep their errors. When that is not enough (no such
-//! function, or the errors stay), the reads throw nothing anywhere
+//! of the functions it refused as values, and of those they name, throwing nothing, where a
+//! trap's error ends the process as uncaught, as before; the other reads keep their errors
+//! (`proxy_field_fns` has the rule). When that is not enough, the reads throw nothing anywhere
 //! ([`Ctx::without_proxy_fields`]).
-
-use rustc_hash::FxHashSet;
-use velt_common::Span;
 
 use crate::ctx::Ctx;
 
@@ -27,11 +24,7 @@ impl Ctx<'_> {
             return None;
         }
         let off = &s.seeds.proxy_fields_off_in;
-        let more = s.proxy_refused.iter().any(|f| !off.contains(f));
-        let off_in = more.then(|| {
-            let all: FxHashSet<Span> = off.iter().chain(&s.proxy_refused).copied().collect();
-            all
-        });
+        let off_in = self.proxy_fields_off_fns(off, &s.proxy_refused, s.proxy_refused_unknown);
         crate::timings::mark(match off_in {
             Some(_) => {
                 "mark: proxy field reads started over without their errors in some functions"

@@ -134,7 +134,9 @@ impl FnCx<'_, '_> {
         if self.f.proxy_kept && self.f.catch_depth == 0 {
             return;
         }
-        if self.proxy_fields_off_here() {
+        // In a function refused as a value, a read in a `catch` of its own still counts: the
+        // error goes to that `catch`, not out of the function (`throws::proxy_field_fns`).
+        if self.f.catch_depth == 0 && self.proxy_fields_off_here() {
             return;
         }
         if self.cx.is_generated_module(m) || !self.program_has_traps() {

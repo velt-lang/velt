@@ -1,8 +1,9 @@
 //! Where a typed proxy's field reads count its traps' errors (#4396, `FnCx::proxy_field_src`).
 //!
-//! Only in a program whose own code makes a proxy with a handler that may have traps: one made
-//! with an empty handler (`new Proxy(target, {})`) reads and writes its target as a plain object
-//! does, so its reads count nothing and compile as before (`program_has_traps`).
+//! Only in a program whose own code makes a proxy with a handler that may have a `get` or `set`
+//! trap (q191): one made with an empty handler (`new Proxy(target, {})`), or with only other
+//! traps (an `apply` or a `has` trap), reads and writes its target as a plain object does, so
+//! its reads count nothing and compile as before (`program_has_traps`).
 //!
 //! Not in the functions a check refused as values (`throws::proxy_fields`). A function is
 //! refused where a function type allows no throw (a `sort` comparator) as whatever value holds
@@ -20,29 +21,53 @@ use crate::defs::DefInfo;
 use crate::hir::{self, DefId};
 
 impl FnCx<'_, '_> {
-    /// Does the program's own code make a proxy whose handler is not an empty object literal
+    /// Does the program's own code make a proxy whose handler may have a `get` or `set` trap
     /// (module docs)? Asked once per check.
     pub(crate) fn program_has_traps(&mut self) -> bool {
         if let Some(b) = self.cx.object_copies.trap_proxies {
             return b;
         }
         let b = self.program_makes_proxies() && {
-            struct Find(bool);
-            impl<'a> velt_syntax::visit::Visit<'a> for Find {
+            #[derive(Default)]
+            struct Find<'a> {
+                handlers: Vec<&'a ast::Expr>,
+                inits: rustc_hash::FxHashMap<&'a str, Vec<&'a ast::Expr>>,
+            }
+            impl<'a> velt_syntax::visit::Visit<'a> for Find<'a> {
                 fn expr(&mut self, e: &'a ast::Expr) {
+                    // `h.get = …`, `h[k] = …`: `h` may get a trap after its declaration.
+                    if let ast::ExprKind::Assign { target, .. } = &e.kind {
+                        if let ast::ExprKind::Member { object, .. }
+                        | ast::ExprKind::Index { object, .. } = &target.kind
+                        {
+                            if let ast::ExprKind::Ident(n) = &object.kind {
+                                self.inits.entry(n.name.as_str()).or_default().push(e);
+                            }
+                        }
+                    }
                     if let ast::ExprKind::New { class, args } = &e.kind {
                         if let ast::TypeExprKind::Named { path, .. } = &class.kind {
-                            let proxy = path.len() == 1 && path[0].name == "Proxy";
-                            self.0 |= proxy && !args.get(1).is_some_and(empty_object);
+                            if path.len() == 1 && path[0].name == "Proxy" {
+                                // No handler written: one passed on (`new Proxy(...args)`).
+                                match args.get(1) {
+                                    Some(h) => self.handlers.push(h),
+                                    None => self.handlers.push(e),
+                                }
+                            }
                         }
                     }
                 }
+                fn var_decl(&mut self, v: &'a ast::VarDecl) {
+                    if let (ast::PatternKind::Ident(n), Some(init)) = (&v.pattern.kind, &v.init) {
+                        self.inits.entry(n.name.as_str()).or_default().push(init);
+                    }
+                }
             }
-            let mut f = Find(false);
+            let mut f = Find::default();
             for m in self.cx.modules.iter().filter(|m| !m.is_std) {
                 velt_syntax::visit::walk_module(&m.ast, &mut f);
             }
-            f.0
+            f.handlers.iter().any(|h| may_trap_fields(h, &f.inits))
         };
         self.cx.object_copies.trap_proxies = Some(b);
         b
@@ -56,9 +81,12 @@ impl FnCx<'_, '_> {
         if self.cx.scopes[self.module].is_std {
             return;
         }
-        if let Some(d) = self.held_fn_def(h) {
-            let span = self.cx.def_spans[d.0 as usize];
-            self.cx.fn_sites.proxy_refused.insert(span);
+        match self.held_fn_def(h) {
+            Some(d) => {
+                let span = self.cx.def_spans[d.0 as usize];
+                self.cx.fn_sites.proxy_refused.insert(span);
+            }
+            None => self.cx.fn_sites.proxy_refused_unknown = true,
         }
     }
 
@@ -129,11 +157,26 @@ fn unconverted(mut h: &hir::Expr) -> &hir::Expr {
     h
 }
 
-/// Is `e` an object literal with no properties (`{}`)?
-fn empty_object(e: &ast::Expr) -> bool {
+/// May a proxy made with handler `e` have a `get` or `set` trap, the traps behind a field read
+/// or write? An object literal without either key has none (`{}`, `{ apply(…) {…} }`), as has a
+/// name every declaration of which holds one and whose members are never assigned (`inits`, by
+/// name: declarations and member assignments). Anything else may.
+fn may_trap_fields(e: &ast::Expr, inits: &rustc_hash::FxHashMap<&str, Vec<&ast::Expr>>) -> bool {
+    let field_trap = |k: &str| k == "get" || k == "set";
     match &e.kind {
-        ast::ExprKind::Paren(x) => empty_object(x),
-        ast::ExprKind::Object(props) => props.is_empty(),
-        _ => false,
+        ast::ExprKind::Paren(x) => may_trap_fields(x, inits),
+        ast::ExprKind::Object(props) => props.iter().any(|p| match p {
+            ast::ObjectProp::KeyValue(k, _) | ast::ObjectProp::Shorthand(k) => field_trap(&k.name),
+            ast::ObjectProp::Method(f) => field_trap(&f.sig.name.name),
+            ast::ObjectProp::Spread(_) => true,
+        }),
+        ast::ExprKind::Ident(n) => match inits.get(n.name.as_str()) {
+            Some(es) => es.iter().any(|x| match &x.kind {
+                ast::ExprKind::Object(_) => may_trap_fields(x, inits),
+                _ => true,
+            }),
+            None => true,
+        },
+        _ => true,
     }
 }

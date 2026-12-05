@@ -54,3 +54,48 @@ fn an_empty_handler_keeps_the_glue_and_a_trap_routes() {
         "`show` reads through the glue:\n{v}"
     );
 }
+
+/// A typed class read, in a program whose only throwing trap is `apply` (or `has`), and that
+/// catches the trap's error through `any`.
+const APPLY: &str = "class Item { name: string = \"i\"; }
+const f = (a: number): number => a;
+const traced: any = new Proxy(f, HANDLER);
+function show(it: Item): string { return it.name; }
+try { traced(1); } catch (e) { console.log(\"caught\", (e as Error).message); }
+console.log(show(new Item()));
+";
+
+#[test]
+fn a_handler_without_get_or_set_traps_keeps_field_reads_as_without_traps() {
+    // q191: a program pays for typed field reads only when a `get` or `set` trap may throw.
+    let show = |handler: &str| {
+        let v = lower_src(&APPLY.replace("HANDLER", handler));
+        without_ids(&format!("{:?}", user_fn(&v, "show")))
+    };
+    let plain = show("{}");
+    for handler in [
+        "{ apply(t: any, th: any, args: any[]): any { throw new Error(\"boom\"); } }",
+        "{ has(t: any, k: any): boolean { throw new Error(\"boom\"); } }",
+    ] {
+        assert_eq!(show(handler), plain, "{handler}");
+    }
+    let get = "{ get(t: any, k: any, r: any): any { throw new Error(\"boom\"); } }";
+    assert_ne!(show(get), plain, "a throwing `get` trap counts the read");
+}
+
+/// `s` with the numbers of the program-wide ids (`AggId(25)`, `FuncId(3)`) left out: the other
+/// functions of each program number them differently.
+fn without_ids(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut in_id = false;
+    for c in s.chars() {
+        if in_id && c.is_ascii_digit() {
+            continue;
+        }
+        in_id = out.ends_with("Id(") && c.is_ascii_digit();
+        if !in_id {
+            out.push(c);
+        }
+    }
+    out
+}

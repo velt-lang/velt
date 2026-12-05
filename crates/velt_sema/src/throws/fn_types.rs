@@ -160,6 +160,9 @@ pub(crate) struct FnSites {
     /// The functions (by declaration span) refused as values where a function type allows no
     /// throw (`FnCx::proxy_fn_refused`).
     pub(crate) proxy_refused: FxHashSet<Span>,
+    /// A value refused where a function type allows no throw that `FnCx::proxy_fn_refused`
+    /// could not trace to its function (a parameter, a property, a call's result).
+    pub(crate) proxy_refused_unknown: bool,
     /// The comparators of typed arrays' `sort` / `toSorted` calls in user modules of this
     /// check, by span, that sort as before: one found to throw `any` is added to the seeds'
     /// `any_sorts` ([`Ctx::any_sort_found`]).
