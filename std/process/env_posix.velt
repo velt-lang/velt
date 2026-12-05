@@ -17,6 +17,7 @@
 import { hookCall, ptrFromAddress } from "velt/lang/intrinsics";
 import { ARGS_HOLD, ARGS_PIN, ARGS_RELEASE, ARGV_VAR, SCRIPT_VAR, passedName } from "./env_hidden";
 import { tablePairs } from "./env_table";
+import { ENV_LOCK } from "velt/lang/hooks/process_statics";
 import { Ptr } from "velt/ffi/ptr";
 import { readCString } from "velt/ffi/read";
 import { strBytesOf } from "velt/ffi/str_bytes";
@@ -56,17 +57,15 @@ function cBytes(s: string): u8[] {
   return bytes;
 }
 
-/** The environment's lock: 0 free, 1 held. */
-const LOCK = new Atomic<u32>(0);
-
+/** Takes the environment's lock (`ENV_LOCK`, a process static): 0 free, 1 held. */
 function lock() {
-  while (LOCK.compareExchange(0, 1, "acquire", "relaxed") !== 0) {
+  while (ENV_LOCK.compareExchange(0, 1, "acquire", "relaxed") !== 0) {
     // Another thread is reading or setting a variable, which takes microseconds.
   }
 }
 
 function unlock() {
-  LOCK.store(0, "release");
+  ENV_LOCK.store(0, "release");
 }
 
 /**
