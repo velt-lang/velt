@@ -1,10 +1,12 @@
 // velt/lang/hooks (internal): the OS calls the executor in Velt's core makes whatever its reactor
 // (`#sched-os`, sched_mem.velt, sched_io_wait.velt and sched_debug.velt): giving the core away in
 // a spin lock, the monotonic clock and a write to stderr. macOS and Linux: `sched_yield`,
-// `clock_gettime`, `write`.
+// `clock_gettime`, `write`. Its memory helpers are mem_raw.velt's, which keep no state: the locks
+// (rw_read.velt, rw_write.velt) load this file where the executor is not compiled in (its
+// prebuilt object on WebAssembly), and sched_mem.velt's counters would be in two copies.
 
 import { Ptr } from "velt/ffi/ptr";
-import * as m from "./sched_mem";
+import * as m from "./mem_raw";
 
 declare c("c") function sched_yield$sched(): i32;
 /** C's `struct timespec`, which `clock_gettime` fills. */

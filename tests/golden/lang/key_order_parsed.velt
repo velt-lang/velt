@@ -1,0 +1,41 @@
+// An object `JSON.parse<T>` reads lists its keys in the order of the text, as Node's does
+// (#1593): each object of a type the program parses carries its own key order. Also nested
+// objects, array elements and union members, a repeated key (its first place), an optional key
+// left out (it goes last once assigned), and the text written back by `JSON.stringify`.
+// Node twin: key_order_parsed.mjs.
+interface P {
+  a: number;
+  b: string;
+  c?: boolean;
+}
+
+interface Box {
+  name: string;
+  inner: P;
+  list: P[];
+}
+
+type Shape = { kind: "circle"; r: number } | { kind: "rect"; w: number; h: number };
+
+function main() {
+  const text = '[{"a":1,"b":"x"},{"b":"y","a":2},{"c":true,"b":"z","a":3},{"a":4,"b":"w","a":5}]';
+  const xs = JSON.parse<P[]>(text);
+  for (const x of xs) {
+    console.log(x, Object.keys(x).join(","), JSON.stringify(x));
+  }
+  for (const k in xs[2]) {
+    console.log(k);
+  }
+  const y = xs[1];
+  y.c = true;
+  console.log(y, Object.keys(y).join(","));
+  const bt = '{"list":[{"b":"q","a":7}],"inner":{"c":false,"a":6,"b":"i"},"name":"n"}';
+  const bx = JSON.parse<Box>(bt);
+  console.log(bx, JSON.stringify(bx) == bt);
+  console.log(Object.keys(bx).join(","), Object.keys(bx.inner).join(","));
+  const shapes = JSON.parse<Shape[]>('[{"r":1.5,"kind":"circle"},{"kind":"rect","h":2,"w":3}]');
+  console.log(shapes, JSON.stringify(shapes));
+  // A literal of a parsed type keeps its own order.
+  const lit: P = { b: "l", a: 9 };
+  console.log(lit, JSON.stringify([lit, xs[0]]));
+}

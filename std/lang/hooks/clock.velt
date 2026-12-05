@@ -6,21 +6,19 @@
 // module is imported here.
 
 import { monotonicNs, monotonicNsAt, realtimeNs } from "#clock";
-
-/** `performance.now()`'s origin on the monotonic clock, in nanoseconds; 0 until stamped. */
-const ORIGIN = new Atomic<u64>(0);
+import { CLOCK_ORIGIN } from "./process_statics";
 
 /** Stamps the time origin, once: `velt_main`'s first step in a program that reads a clock. */
 export function clockStart(): void {
-  ORIGIN.compareExchange(0, monotonicNs(), "relaxed", "relaxed");
+  CLOCK_ORIGIN.compareExchange(0, monotonicNs(), "relaxed", "relaxed");
 }
 
 /** `performance.now()`: milliseconds since the time origin, with their fraction. */
 export function perfNow(): f64 {
-  let origin = ORIGIN.load("relaxed");
+  let origin = CLOCK_ORIGIN.load("relaxed");
   if (origin === 0) {
     clockStart();
-    origin = ORIGIN.load("relaxed");
+    origin = CLOCK_ORIGIN.load("relaxed");
   }
   // A clock that couldn't be read (0) reads as the origin, never as a wrapped difference.
   const now = monotonicNs();
@@ -32,10 +30,10 @@ export function perfNow(): f64 {
  * (sched_sleep.velt `clock`), read once per round of yields while a timer is set.
  */
 export function sinceOriginNs(): u64 {
-  let origin = ORIGIN.load("relaxed");
+  let origin = CLOCK_ORIGIN.load("relaxed");
   if (origin === 0) {
     clockStart();
-    origin = ORIGIN.load("relaxed");
+    origin = CLOCK_ORIGIN.load("relaxed");
   }
   const now = monotonicNs();
   return now > origin ? now - origin : 0;
@@ -46,10 +44,10 @@ export function sinceOriginNs(): u64 {
  * executor's worker block, sched_clock_at.velt `clockAt`), with no thread's buffer to find.
  */
 export function sinceOriginNsAt(p: usize): u64 {
-  let origin = ORIGIN.load("relaxed");
+  let origin = CLOCK_ORIGIN.load("relaxed");
   if (origin === 0) {
     clockStart();
-    origin = ORIGIN.load("relaxed");
+    origin = CLOCK_ORIGIN.load("relaxed");
   }
   const now = monotonicNsAt(p);
   return now > origin ? now - origin : 0;

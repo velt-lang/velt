@@ -91,6 +91,10 @@ pub(crate) fn run(cx: &mut Ctx) {
             Some(k) => k,
             None => {
                 let found = crate::timings::pass("generated::demand", || demand::compute(cx));
+                // Before the models are made: the types `JSON.parse<T>` reads carry their own
+                // key order.
+                let reached: Vec<_> = found.iter().map(|(d, a, _)| (*d, a.clone())).collect();
+                crate::key_order::note_parsed(cx, &reached);
                 // Only a check that keeps itself compares it (`kept`): no copy otherwise.
                 if cx.body_records.is_some() {
                     cx.gen.binding.last_found = Some(

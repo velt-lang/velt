@@ -2,10 +2,7 @@
 // which only a program with a function C calls (`@export`) needs: a share on a C library's own
 // thread. `velt_main` arms it in such a program (`shareOffArm`), and the executor's share and
 // identity (sched_share.velt) go through these addresses, so a program without one loads none
-// of the hub.
-
-/** The link block (`L_*` words), 0 until the hub is armed: then for the life of the process. */
-export const LINK = new Atomic<u64>(0);
+// of the hub. The link block's address is `SHARE_OFF_LINK` (process_statics.velt).
 
 /** `shareOff` taking its arguments as one block `[promise, size, share glue, drop glue]`. */
 export const L_SHARE: usize = 0;
