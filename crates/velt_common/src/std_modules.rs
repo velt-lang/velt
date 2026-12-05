@@ -164,6 +164,7 @@ table! {
     lang_hooks_sched_spawn => "lang/hooks/sched_spawn",
     lang_hooks_sched_yield => "lang/hooks/sched_yield",
     lang_hooks_str_key => "lang/hooks/str_key",
+    lang_hooks_panic => "lang/hooks/panic",
     lang_hooks_string => "lang/hooks/string",
     lang_hooks_string_number => "lang/hooks/string_number",
     lang_hooks_syntax => "lang/hooks/syntax",

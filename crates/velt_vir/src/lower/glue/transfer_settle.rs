@@ -4,7 +4,6 @@
 
 use velt_sema::hir::TyId;
 
-use crate::lower::rt::Rt;
 use crate::lower::{cint, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, Operand, Place, Rvalue, Ty};
 
@@ -32,7 +31,7 @@ impl FnLower<'_, '_> {
             // panic leaks nothing.
             let p = self.operand_place(new.clone(), Ty::Ptr);
             self.drop_glue(p, ty);
-            self.call_rt(Rt::Panic, vec![at], None);
+            self.panic_call(at);
             self.goto(ok);
             self.switch_to(ok);
         }

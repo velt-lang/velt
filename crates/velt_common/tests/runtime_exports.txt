@@ -8,7 +8,6 @@ velt_rt velt_rt_array_view_remove
 velt_rt velt_rt_clear_throw_loc
 velt_rt velt_rt_exit
 velt_rt velt_rt_free
-velt_rt velt_rt_panic
 velt_rt velt_rt_realloc
 velt_rt velt_rt_set_throw_loc
 velt_rt velt_rt_start
@@ -111,7 +110,6 @@ velt_rt_wasm velt_rt_module_state
 velt_rt_wasm velt_rt_mutex_lock
 velt_rt_wasm velt_rt_mutex_lock_checked
 velt_rt_wasm velt_rt_mutex_unlock
-velt_rt_wasm velt_rt_panic
 velt_rt_wasm velt_rt_race
 velt_rt_wasm velt_rt_race_ok
 velt_rt_wasm velt_rt_rwlock_init

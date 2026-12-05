@@ -6,12 +6,25 @@ use super::builder::*;
 use super::{lower_ok, run};
 use crate::vir::{self, Callee, Terminator};
 
-fn contains_panic_call(f: &vir::Function, p: &vir::Program) -> bool {
+/// Does `f` call extern `symbol`?
+fn calls_extern(f: &vir::Function, p: &vir::Program, symbol: &str) -> bool {
     f.blocks.iter().any(|b| match &b.term {
         Terminator::Call {
             callee: Callee::Extern(e),
             ..
-        } => p.externs[e.0 as usize].symbol == "velt_rt_panic",
+        } => p.externs[e.0 as usize].symbol == symbol,
+        _ => false,
+    })
+}
+
+/// Does `f` call the end of a panic (std's `panicExit`: the builder's stub, which calls
+/// `velt_test_panic`)?
+fn contains_panic_call(f: &vir::Function, p: &vir::Program) -> bool {
+    f.blocks.iter().any(|b| match &b.term {
+        Terminator::Call {
+            callee: Callee::Func(g),
+            ..
+        } => calls_extern(&p.funcs[g.0 as usize], p, "velt_test_panic"),
         _ => false,
     })
 }
@@ -29,10 +42,15 @@ fn division_by_zero_panics() {
         se(print(vec![s("after", t)], t)),
     ];
     pb.add_main(f.build(body));
-    let out = run(&pb.finish());
+    let program = pb.finish();
+    let out = run(&program);
     assert_eq!(out.stdout, "before\n");
     assert_eq!(out.stderr, "panic: division by zero\n");
     assert_eq!(out.code, 101);
+    // The check ends in std's `panicExit` (the runtime has no panic entry).
+    let v = lower_ok(&program);
+    let main = v.funcs.iter().find(|f| f.symbol == "_V4main").unwrap();
+    assert!(contains_panic_call(main, &v), "{v}");
 }
 
 #[test]

@@ -13,6 +13,7 @@
 //! it as a parameter (`ARG_LOC`; see track_caller.rs).
 
 use velt_common::{SourceMap, Span};
+use velt_sema::property_order::SYMBOL_KEY_PREFIX;
 
 use super::FnLower;
 use crate::vir::{self, Operand, SrcLoc, Ty};
@@ -252,10 +253,10 @@ impl FnLower<'_, '_> {
         let str_agg = Ty::Agg(vir::STR_AGG);
         if self.panic_loc() != Some(ARG_LOC) {
             let text = format!("{msg}{}", self.panic_suffix());
-            let lit = self.str_lit(&text);
+            let lit = self.panic_lit(&text);
             return self.operand_addr(lit, str_agg);
         }
-        let lit = self.str_lit(msg);
+        let lit = self.panic_lit(msg);
         let head = self.operand_addr(lit, str_agg);
         let at = self.panic_at();
         // Not `concat`: no scope drops the text (a panic block may be built after the body's
@@ -264,6 +265,20 @@ impl FnLower<'_, '_> {
         let out = self.addr(vir::Place::local(joined));
         self.call_rt(super::rt::Rt::StrConcat, vec![head, at, out.clone()], None);
         out
+    }
+
+    /// The literal of a panic's message known when compiling: a member key naming a symbol is
+    /// U+FFFF and `Symbol(desc)` (`SYMBOL_KEY_PREFIX`), and the message shows `Symbol(desc)`, as
+    /// Node's does. Every literal message goes through this (`panic_text`, `panic_msg`, `panic`'s
+    /// literal argument); a key known only at run time goes through std's `panicKeyText`
+    /// (`panic_with_key`).
+    pub(super) fn panic_lit(&mut self, msg: &str) -> Operand {
+        let key = format!("{SYMBOL_KEY_PREFIX}Symbol(");
+        if msg.contains(&key) {
+            self.str_lit(&msg.replace(&key, "Symbol("))
+        } else {
+            self.str_lit(msg)
+        }
     }
 }
 

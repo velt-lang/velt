@@ -155,6 +155,7 @@ impl FnCx<'_, '_> {
         let local = self.declare_local(name, ty, kind);
         self.cx.late_consts.insert(name.span);
         self.f.late.pending.insert(local, flag);
+        self.f.unset_lets.insert(local);
         Self::push(out, S::Let { local, init: None }, span);
         (local, flag)
     }

@@ -287,7 +287,7 @@ fn root_module_symbols() {
         "_V3libP1mN7_23main",
         "_Gdrop_5Point",
         "velt_main",
-        "velt_rt_panic",
+        "velt_test_panic",
         "_V9broken",
     ] {
         assert!(!is_root_module(other), "{other} is not the root module's");
