@@ -31,6 +31,36 @@ impl FnCx<'_, '_> {
         {
             return Err(h);
         }
+        let orig = h.clone();
+        let v = self.tuple_view_through_any(h, tup)?;
+        if tup == exp {
+            return Ok(v);
+        }
+        self.try_coerce(v, exp).map_err(|_| orig)
+    }
+
+    /// `h as target` of an existing tuple as a tuple type whose elements are each narrower or
+    /// wider than its own (`v as [St, string]` of a `v: [object, string]`): a view of it, as
+    /// `h as unknown as target` is, never a copy: TypeScript keeps the one array. The caller
+    /// (narrowing_casts.rs `tuple_assertion`) checks the elements first. `Err(h)` otherwise.
+    pub(super) fn tuple_assertion_view(
+        &mut self,
+        h: hir::Expr,
+        target: TyId,
+    ) -> Result<hir::Expr, hir::Expr> {
+        if h.ty == target
+            || self.cx.has_type_params(h.ty)
+            || self.cx.has_type_params(target)
+            || self.cx.holds_lock(h.ty)
+            || !self.asserts_as(h.ty, target)
+        {
+            return Err(h);
+        }
+        self.tuple_view_through_any(h, target)
+    }
+
+    /// `AnyTo(tup, h as any)`: the view of the tuple `h` as the tuple type `tup`.
+    fn tuple_view_through_any(&mut self, h: hir::Expr, tup: TyId) -> Result<hir::Expr, hir::Expr> {
         let Some(any) = self.any_ty() else {
             return Err(h);
         };
@@ -38,13 +68,21 @@ impl FnCx<'_, '_> {
         let Ok(a) = self.try_coerce(h, any) else {
             return Err(orig);
         };
-        let Ok(v) = self.coerce_dynamic(a, tup, true) else {
-            return Err(orig);
+        self.coerce_dynamic(a, tup, true).map_err(|_| orig)
+    }
+
+    /// May a tuple of type `from` be asserted to the tuple type `to` as a view: each element
+    /// converts one way or the other, or is a tuple that may?
+    fn asserts_as(&mut self, from: TyId, to: TyId) -> bool {
+        let (TyKind::Tuple(xs), TyKind::Tuple(ys)) =
+            (self.cx.ty.kind(from).clone(), self.cx.ty.kind(to).clone())
+        else {
+            return false;
         };
-        if tup == exp {
-            return Ok(v);
-        }
-        self.try_coerce(v, exp).map_err(|_| orig)
+        xs.len() == ys.len()
+            && (xs.into_iter().zip(ys)).all(|(a, b)| {
+                self.converts_to(a, b) || self.converts_to(b, a) || self.asserts_as(a, b)
+            })
     }
 
     /// A call's result where a tuple of other element types is expected, when the callee returns
