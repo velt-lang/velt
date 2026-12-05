@@ -52,11 +52,7 @@ export function writeStr(stream: u32, s: string): void {
 @inline("always")
 function writeBytes(stream: u32, p: usize, n: usize): void {
   if (stream >= 2) {
-    if (stream === 2) {
-      writeErr(p, n);
-    } else {
-      osWrite(2, p, n);
-    }
+    writeErr(stream, p, n);
   } else {
     buf.append(p, n);
   }
@@ -109,12 +105,15 @@ export function writeByte(stream: u32, c: u8): void {
 }
 
 /**
- * Writes the `n` bytes at `p` to stderr, after what stdout holds; on the way out (an exit's report
- * after its flush) without an endless wait for another thread's write of stdout.
+ * Writes the `n` bytes at `p` to stderr: `stream` 2 after what stdout holds, 3 (`STDERR_NOW`) at
+ * once. On the way out (an exit's report after its flush) without an endless wait for another
+ * thread's write of stdout. The one place that tells 2 from 3, so the inlined writers don't.
  */
 @noInline
-function writeErr(p: usize, n: usize): void {
-  buf.flush();
+function writeErr(stream: u32, p: usize, n: usize): void {
+  if (stream === 2) {
+    buf.flush();
+  }
   osWrite(2, p, n);
 }
 
@@ -124,7 +123,8 @@ function writeErrByte(stream: u32, c: u8): void {
   // `console.error` argument, or a number's end; any byte but ASCII's is not one of them.
   if (c < 0x80) {
     const one = strAsciiWords(c as u64, 0, 0, 1);
-    writeBytes(stream, strDataAddress(one), 1);
+    // Not `writeBytes`: `stream` is 2 or 3 here, and its stdout branch would be inlined unused.
+    writeErr(stream, strDataAddress(one), 1);
   }
 }
 

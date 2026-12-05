@@ -53,8 +53,11 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// use (about 130), where a runtime call took one line. About 9,000 more on Windows since std
 /// writes stdout and stderr (#2196): the writer moved from the runtime into the program
 /// (std/lang/hooks/out_native, stdout_buffer, stdout_block and the OS's file, out_win32 there,
-/// about 9,200 lines there and fewer elsewhere), and a number's text goes to it inlined. A real
-/// need can raise the budget; a new dependency of `Proxy` on the array algorithms or on `sort`
+/// about 9,200 lines there and fewer elsewhere), and a number's text goes to it inlined. About
+/// 450 more since the end of a panic is std's (#2196): a member read of `undefined` or `null`
+/// through `any` (`Reflect.get` has 16) can panic, which reaches std/lang/hooks/panic's
+/// `panicExit` (about 150) and `panicKeyText` (about 350, the key without a symbol's U+FFFF),
+/// where a runtime call took one line: 71,797 on Windows then. A real need can raise the budget; a new dependency of `Proxy` on the array algorithms or on `sort`
 /// can't get past it, nor can the executor (about 180,000 lines), which a program that runs no
 /// task never reaches.
 const READ_BUDGET: usize = 71_800;
