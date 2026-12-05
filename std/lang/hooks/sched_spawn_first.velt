@@ -1,0 +1,45 @@
+// velt/lang/hooks (internal): input that comes in after a poll spawned waits for the spawned tasks
+// (#4455). Node runs a spawned task's start in the poll that spawns it, before any later I/O
+// callback, timer or task woken from elsewhere. Here a spawn queues the task at the end of the
+// worker's second queue, and input (tasks woken by I/O, timers or other threads, sched_queue.velt)
+// runs first: tasks woken on another worker during a long poll, taken from the inbox after it,
+// ran before the poll's own spawn.
+//
+// So a spawn on a worker's own queue marks the worker (sched_task.velt `E_SPAWNED`, one store),
+// and the next take of input (the inbox's take, sched_queue.velt `takeInbox`; a reactor turn that
+// woke tasks, sched_tick.velt `ioTick`) starts a fair pass over the second queue as it stands: the
+// spawned tasks, and what was queued before them, run before that input. Older second-queue tasks
+// come first too, as Node's continuations queued before them would. A pass that is under way
+// already covers them. Nothing changes for input while no spawn waits: the take reads one word.
+
+import { noInline } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as t from "./sched_task";
+
+/**
+ * A poll on worker `e` spawned a task on it since input was last taken (`E_SPAWNED`), and input
+ * comes in now (its queue locked): the second queue as it stands runs first, a fair pass.
+ */
+@noInline
+export function spawnsFirst(e: usize): void {
+  m.st(e + t.E_SPAWNED, 0);
+  if (m.ld(e + t.E_FAIR_LEFT) !== 0) {
+    return;
+  }
+  const n = m.ld32(e + t.E_MODE) !== 0 ? m.ld(e + t.E_RLEN) : countRest(e);
+  if (n !== 0) {
+    m.st(e + t.E_FAIR_LEFT, n);
+    m.st(e + t.E_QSLOW, 1);
+  }
+}
+
+/** The tasks in worker `e`'s second queue, counted (one worker: it keeps no count). */
+export function countRest(e: usize): usize {
+  let n: usize = 0;
+  let k = m.ld(e + t.E_HEAD);
+  while (k !== 0) {
+    n++;
+    k = m.ld(k + t.T_NEXT);
+  }
+  return n;
+}

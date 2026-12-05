@@ -1,0 +1,84 @@
+// velt/lang/hooks (internal): the end of a panic (#2196): `panic(msg)`, a failed check the
+// compiler emits (an index out of range, a division by zero, a failed cast) and std's own panics
+// call `panicExit`, which writes `panic: <msg>` to stderr after what stdout holds and ends the
+// process with code 101, as Rust does. A program that calls `catchUnwind` goes through
+// `panicRaise` first (unwind.velt), which calls this where no catch is running. The runtime's own
+// failures (a Rust panic inside it, an allocation it cannot make) end the process the same way
+// from Rust (velt_rt `panic.rs`).
+
+import {
+  addressLoad,
+  noInline,
+  strBorrowedWords,
+  strByteLen,
+  strLen,
+  strDataAddress,
+} from "velt/lang/intrinsics";
+import { flushForExit, STDERR_NOW, writeStrCold } from "./stdout";
+
+declare function velt_rt_exit(code: i32): never;
+declare function velt_rt_str_own(s: string): string;
+
+/**
+ * Whether this thread is ending the process for a panic: a panic while it does (in the flush, or
+ * in the writer the message goes to) would start again forever, so it exits at once.
+ */
+const EXITING = new ThreadLocal<bool>(false);
+
+/** The line a panic with message `msg` writes: `panic: <msg>`. */
+export function panicLine(msg: string): string {
+  return "panic: " + msg + "\n";
+}
+
+/**
+ * Member key `key` as a panic's message shows it: a key naming a symbol the program made is
+ * U+FFFF and `Symbol(desc)` (the compiler's spelling, UTF-8 `EF BF BF` first), and the message
+ * shows `Symbol(desc)`, as Node's does. Lowering calls this for a key known only at run time
+ * (`velt_vir` `lower/any_member.rs` `panic_with_key`); a message known when compiling loses its
+ * U+FFFF there. A string key keeps a U+FFFF of its own, as Node shows it: only one at the start
+ * names a symbol.
+ *
+ * The text is a copy of a view of `key` (`strBorrowedWords`) without the U+FFFF: not the view
+ * itself, since a short key's bytes are inline in the parameter, which ends with the call. Every
+ * program that reads a member of an `any` has such checks, so this is small (one copy, no loop:
+ * the units are `key`'s less the U+FFFF's one) and one function, not inlined into each. Read with
+ * intrinsics: every program loads this module, so it uses none of std's string methods.
+ */
+@noInline
+export function panicKeyText(key: string): string {
+  const n = strByteLen(key) as u64;
+  const at = strDataAddress(key);
+  // `EF BF BF` first, read byte by byte: a string's text has no alignment (a literal's).
+  const symbol = n >= 3 && byteAt(at) == 0xef && byteAt(at + 1) == 0xbf && byteAt(at + 2) == 0xbf;
+  // The U+FFFF is 3 bytes and 1 UTF-16 unit.
+  const skip: u64 = symbol ? 3 : 0;
+  const units = (strLen(key) as u64) - (symbol ? 1 : 0);
+  // A copy, made here while `key` is alive: a short key's bytes are inline in `key` itself, this
+  // function's parameter, so a view of them would outlive them.
+  return velt_rt_str_own(strBorrowedWords((at as u64) + skip, (units << 32) | (n - skip)));
+}
+
+/** The byte at address `at`, one of `panicKeyText`'s key's. */
+function byteAt(at: usize): u8 {
+  // SAFETY: the caller reads only the first 3 bytes of a key of at least 3, which it holds.
+  return unsafe { addressLoad<u8>(at) };
+}
+
+/**
+ * Every panic that ends the process: what stdout holds goes to the OS first (unless the panic is
+ * the writer's own, `flush` false), then `panic: <msg>` to stderr in one write straight to the OS
+ * (`STDERR_NOW`: not through the writer's lock, which a blocked thread may hold), then the exit
+ * with code 101.
+ */
+@noInline
+export function panicExit(msg: string, flush: bool): never {
+  if (EXITING.get()) {
+    velt_rt_exit(101);
+  }
+  EXITING.set(true);
+  if (flush) {
+    flushForExit();
+  }
+  writeStrCold(STDERR_NOW, panicLine(msg));
+  velt_rt_exit(101);
+}

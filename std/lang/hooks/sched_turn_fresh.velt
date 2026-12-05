@@ -27,7 +27,13 @@
 // handed over at all, so none of this sees it (#4254).
 //
 // Only programs that hand promises over carry this (`stdUsed("handedRejections")`); the turn's
-// work is sched_turn_work.velt's.
+// work is sched_turn_work.velt's. Every program marks a wake of a running task by input
+// (`notifiedCause`), and every program that can have one (handed rejections, a blocking pool's
+// result found by a poll as input: sched_task.velt `wakeAsInput`) a wake of its promises on its
+// thread (`nodeWokenHere`): the poll's end queues a task only input woke on the input
+// (`inputWokeHere`, `wokenAgain`, #4453), after the tasks a poll on that worker spawned before
+// (sched_spawn_first.velt). A timer's turn granted (`D_GRANT`) is not input to that queue: Node
+// runs timers in a phase of their own (`N_TIMED`); without handed rejections it is a plain wake.
 
 import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
@@ -87,50 +93,82 @@ export function queuedAfter(k: usize, was: u32): void {
 /**
  * `T_SKIPPED`'s bits: a promise of the task was woken during its poll, on its thread, by input
  * (`N_INPUT`) or by a turn (`N_TURN`) (`nodeWokenHere`); read and cleared at the poll's end
- * (`wokenAgain`).
+ * (`wokenAgain`). `N_TIMED`, with handed rejections: a timer's turn granted woke the task or a
+ * promise of it during its poll (`D_GRANT`), so its poll's end queues it on the second queue as a
+ * timer's wake of an idle task would be (`inputWokeHere`, `wokenAgain`); cleared at the poll's
+ * start (`pollStarts`) and by `wokenAgain`.
  */
 export const N_INPUT: u32 = 64;
 export const N_TURN: u32 = 128;
+export const N_TIMED: u32 = 8;
 
-/** A promise of task `k` was woken during `k`'s poll on this thread (sched_node_wake.velt). */
+/**
+ * A promise of task `k` was woken during `k`'s poll on this thread (sched_node_wake.velt), in a
+ * program that can have such wakes by input: the poll's end queues a task whose promises only input
+ * woke on the input (`wokenAgain`).
+ */
 @noInline
 export function nodeWokenHere(k: usize): void {
-  m.or32(k + t.T_SKIPPED, freshWake() ? N_INPUT : N_TURN);
+  m.or32(k + t.T_SKIPPED, freshWake() ? N_INPUT | timed() : N_TURN);
+}
+
+/** `N_TIMED` when a wake from this thread is a timer's turn granted (`D_GRANT`), else 0. */
+@inline("always")
+function timed(): u32 {
+  if (!stdUsed("handedRejections")) {
+    return 0;
+  }
+  const w = t.here();
+  return w !== 0 && m.ld32(w + t.E_DISPATCH) === t.D_GRANT ? N_TIMED : 0;
 }
 
 /**
- * Task `k`'s poll woke promises of it (`T_WOKEN`, sched_run.velt `runEnd`): it is queued again,
- * `S_FRESH` when only input woke them on its thread (`nodeWokenHere`) and nothing woke the task
- * itself but input (`NOTIFIED` with `S_FRESH`, `notifiedCause`). The fresh state replaces the one
- * read with a compare-and-swap: a wake from another thread that changed it meanwhile (`NOTIFIED`
- * with no cause) makes the run old, so its turn's work is waited for (#4294 review).
+ * Task `k`'s poll woke promises of it (`T_WOKEN`, sched_run.velt `runEnd`): it is queued again;
+ * returns whether only input woke them and the task (its promises on its thread, `nodeWokenHere`:
+ * a blocking pool's result its poll found, sched_task.velt `wakeAsInput`; the task itself, if at
+ * all, `NOTIFIED` with `S_FRESH`: `notifiedCause`), so that it is queued on the input (#4453).
+ * With handed rejections, also `S_FRESH` then. The fresh state replaces the one read with a
+ * compare-and-swap: a wake from another thread that changed it meanwhile (`NOTIFIED` with no
+ * cause) makes the run old, so its turn's work is waited for (#4294 review). The bits are taken
+ * off here; one left by a poll that ended another way only joins a later poll's own, never making
+ * a turn's wake look like input's (that poll's wakes add their bits, and a wake from another
+ * thread changes the state), so a program without handed rejections clears them at no poll's
+ * start (`pollStarts`).
  */
 @inline("always")
-export function wokenAgain(k: usize): void {
-  if (stdUsed("handedRejections")) {
-    const sk = m.and32(k + t.T_SKIPPED, ~(N_INPUT | N_TURN)) & (N_INPUT | N_TURN);
-    if (sk === N_INPUT) {
-      let s = m.load32(k + t.T_STATE);
-      while (s === t.RUNNING || s === (t.NOTIFIED | tw.S_FRESH)) {
-        const was = m.cas32(k + t.T_STATE, s, t.SCHEDULED | tw.S_FRESH);
-        if (was === s) {
-          return;
-        }
-        s = was;
+export function wokenAgain(k: usize): bool {
+  const bits = N_INPUT | N_TURN | N_TIMED;
+  let sk: u32 = 0;
+  if ((m.load32(k + t.T_SKIPPED) & bits) !== 0) {
+    sk = m.and32(k + t.T_SKIPPED, ~bits) & bits;
+  }
+  // A timer's turn granted woke it: its class as input's, its queue the second (`N_TIMED`).
+  const queue = (sk & N_TIMED) === 0;
+  sk = sk & (N_INPUT | N_TURN);
+  if (stdUsed("handedRejections") && sk === N_INPUT) {
+    let s = m.load32(k + t.T_STATE);
+    while (s === t.RUNNING || s === (t.NOTIFIED | tw.S_FRESH)) {
+      const was = m.cas32(k + t.T_STATE, s, t.SCHEDULED | tw.S_FRESH);
+      if (was === s) {
+        return queue;
       }
+      s = was;
     }
   }
-  m.store32(k + t.T_STATE, t.SCHEDULED);
+  const was = m.swap32(k + t.T_STATE, t.SCHEDULED);
+  return (
+    queue && (sk & N_TURN) === 0 && (inputWoke(was) || (was === t.RUNNING && sk === N_INPUT))
+  );
 }
 
 /**
- * Task `k`'s poll starts (sched_run.velt `run`): what woke its promises in an earlier poll
- * (`N_INPUT`, `N_TURN`) is no cause for this one's end.
+ * Task `k`'s poll starts (sched_run.velt `run`): what woke it or its promises in an earlier poll
+ * (`N_INPUT`, `N_TURN`, `N_TIMED`) is no cause for this one's end.
  */
 @inline("always")
 export function pollStarts(k: usize): void {
-  if ((m.ld32(k + t.T_SKIPPED) & (N_INPUT | N_TURN)) !== 0) {
-    m.and32(k + t.T_SKIPPED, ~(N_INPUT | N_TURN));
+  if ((m.ld32(k + t.T_SKIPPED) & (N_INPUT | N_TURN | N_TIMED)) !== 0) {
+    m.and32(k + t.T_SKIPPED, ~(N_INPUT | N_TURN | N_TIMED));
   }
 }
 
@@ -164,25 +202,68 @@ export function freshQueued(k: usize, s: u32): bool {
 
 /**
  * Is a wake from this thread one no turn causes: input (`D_INPUT`: a reactor turn, timers, a
- * blocking pool's result found by a poll), or from off the workers?
+ * blocking pool's result found by a poll; `D_GRANT`), or from off the workers?
  */
 @inline("always")
 export function freshWake(): bool {
   const w = t.here();
-  return w === 0 || m.ld32(w + t.E_DISPATCH) === t.D_INPUT;
+  return w === 0 || (m.ld32(w + t.E_DISPATCH) & t.D_INPUT) !== 0;
 }
 
 /**
- * What a wake from this thread adds to `NOTIFIED` when it finds the task running (sched_wake.velt
+ * What a wake from this thread adds to `NOTIFIED` when it finds task `k` running (sched_wake.velt
  * `wake`): `S_FRESH` for a fresh wake (`freshWake`), which its poll's end keeps (`queuedAfter`)
- * unless a wake that is not fresh takes it off first (`merged`).
+ * unless a wake that is not fresh takes it off first (`merged`). In every program, not only those
+ * handing promises over: the poll's end queues a task only input woke on the input
+ * (`inputWokeHere`; a timer's turn granted marks it `N_TIMED`, which keeps it off).
  */
 @inline("always")
-export function notifiedCause(): u32 {
-  if (stdUsed("handedRejections") && freshWake()) {
-    return tw.S_FRESH;
+export function notifiedCause(k: usize): u32 {
+  if (!freshWake()) {
+    return 0;
   }
-  return 0;
+  const tm = timed();
+  if (tm !== 0) {
+    m.or32(k + t.T_SKIPPED, tm);
+  }
+  return tw.S_FRESH;
+}
+
+/**
+ * Did only input wake the task whose poll ended in state `was` during that poll (`NOTIFIED` with
+ * `S_FRESH`: an I/O's end, a blocking pool's result, a wake from off the workers)?
+ */
+@inline("always")
+export function inputWoke(was: u32): bool {
+  return was === (t.NOTIFIED | tw.S_FRESH);
+}
+
+/**
+ * `inputWoke` for task `k`, and no timer's turn granted woke it (`N_TIMED`): it is then queued on
+ * the input, as a wake of an idle task by the same input is, not on the second queue behind the
+ * worker's own work: a wake by later input, through the inbox, ran first (#4453).
+ */
+@inline("always")
+export function inputWokeHere(k: usize, was: u32): bool {
+  if (!inputWoke(was)) {
+    return false;
+  }
+  return !stdUsed("handedRejections") || (m.load32(k + t.T_SKIPPED) & N_TIMED) === 0;
+}
+
+/**
+ * Wakes the waker `w` (owned) of a timer's turn granted (sched_order.velt `wakeGranted`), on any
+ * thread. With handed rejections it is input to the turn's work, a later turn than the poll that
+ * granted it, but no input to the queue a running task's poll end takes (`D_GRANT`, `N_TIMED`);
+ * without them, a plain wake.
+ */
+@inline("always")
+export function grantWake(w: usize): void {
+  if (!stdUsed("handedRejections")) {
+    m.wakeOwned(w);
+    return;
+  }
+  t.wakeAs(w, true, t.D_GRANT);
 }
 
 /** The state a wake from this thread queues an idle task in (module docs: `S_FRESH`). */

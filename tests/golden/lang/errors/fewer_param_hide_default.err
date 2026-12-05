@@ -1,0 +1,4 @@
+fewer_param_hide_default.velt:8:36: error: a `() => f64` converts to `(f64) => f64` by passing it only the first arguments, and this program makes a `() => f64` from a function taking parameters `() => f64` doesn't list
+fewer_param_hide_default.velt:14:18: error: a `() => f64` converts to `(f64, i64) => f64` by passing it only the first arguments, and this program makes a `() => f64` from a function taking parameters `() => f64` doesn't list
+fewer_param_hide_default.velt:30:18: error: a `() => void` converts to `(f64, i64) => void` by passing it only the first arguments, and this program makes a `() => void` from a function taking parameters `() => void` doesn't list
+fewer_param_hide_default.velt:21:20: error: a `() => f64` converts to `(f64, i64) => f64` by passing it only the first arguments, and this program makes a `() => f64` from a function taking parameters `() => f64` doesn't list

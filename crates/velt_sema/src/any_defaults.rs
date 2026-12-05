@@ -87,7 +87,8 @@ pub(crate) fn default_entry(cx: &mut Ctx, def: DefId, called: bool) -> DefId {
 /// value that leaves the argument out, typed or through `any`, gets the default; a direct call
 /// still calls `def`. A static method is one too (it has no receiver). An async function's
 /// entry returns its promise (`ret`: the promise type); the defaults are filled in before it
-/// starts, as a typed call's are (#4084). A generator keeps its value (not supported yet).
+/// starts, as a typed call's are (#4084). So does a generator's (`ret`: the generator with its
+/// errors), before the generator object exists, as in JavaScript (#4449).
 pub(crate) fn value_entry(cx: &mut Ctx, def: DefId, ret: TyId) -> DefId {
     if let Some(&e) = cx.value_entries.get(&def) {
         return e;
@@ -96,8 +97,10 @@ pub(crate) fn value_entry(cx: &mut Ctx, def: DefId, ret: TyId) -> DefId {
     crate::body::defaults::param_defaults(cx, def);
     let filled = filled_params(cx, def);
     let f = cx.fn_info(def);
-    let plain = f.this.is_none() && !f.is_async_gen && !f.is_generator;
-    let is_async = f.is_async;
+    let plain = f.this.is_none();
+    // An async function's errors reject its promise and a generator's are its result's: the
+    // call throws none of them.
+    let errors_in_result = f.is_async || f.is_generator || f.is_async_gen;
     if filled.is_empty() || !plain {
         return def;
     }
@@ -125,8 +128,7 @@ pub(crate) fn value_entry(cx: &mut Ctx, def: DefId, ret: TyId) -> DefId {
         .iter()
         .map(|_| crate::body::LocalKind::Param)
         .collect();
-    // An async function's errors reject its promise: the call throws none.
-    info.throw_srcs = match is_async {
+    info.throw_srcs = match errors_in_result {
         true => vec![],
         false => vec![crate::defs::ThrowSrc::Call(def, targs.clone(), span)],
     };
@@ -208,6 +210,17 @@ pub(crate) fn value_target(cx: &Ctx, d: DefId) -> DefId {
 
 fn targs_len(cx: &Ctx, d: DefId) -> u32 {
     cx.fn_info(d).generics.len() as u32
+}
+
+/// The parameter types of function `def` as a value whose calls fill in its defaults: those of
+/// its [`value_entry`] (a defaulted parameter takes `undefined`), the generator wrappers'
+/// too (`FnCx::generator_value`).
+pub(crate) fn value_param_types(cx: &mut Ctx, def: DefId) -> Vec<TyId> {
+    crate::body::defaults::param_defaults(cx, def);
+    let filled = filled_params(cx, def);
+    let params = cx.fn_info(def).params.clone();
+    let (params, _) = entry_params(cx, params, &filled);
+    params.iter().map(|p| p.ty).collect()
 }
 
 /// The parameters of `def` whose defaults its callers fill in (module docs): not one of a

@@ -1,8 +1,7 @@
-// velt/lang/hooks (internal): the debug cell check of the executor in Velt (#2649 P2c, #2832):
-// `velt_rt_cell_new` / `_use` / `_give` / `_copy` / `_free`'s jobs, which lowering routes here
-// in debug builds under `VELT_SCHEDULER=std` (the runtime's check keys a cell's owner by the
-// runtime's task id, which is 0 for every task of this executor). The rules are the runtime's
-// (velt_rt cell_owner.rs, #916, #2830), keyed by `taskId()`:
+// velt/lang/hooks (internal): the debug cell check of the executor in Velt (#2649 P2c, #2832,
+// #916, #2830): lowering calls these hooks in debug builds of a program that runs on the executor
+// (velt_vir `lower/cells.rs`; a program that runs nothing on it has no task to tell apart and
+// reports nothing). The rules, keyed by `taskId()`:
 // - `new` records the task making the cell as its owner (none outside a task: unowned);
 // - `use` (a count change, or the call of a closure that assigns the variable) from a task claims
 //   an unowned cell, and stops the program when another task owns it; outside a task nothing is
@@ -265,12 +264,12 @@ function taskText(id: usize): string {
   return `runtime task ${n}`;
 }
 
-/** `velt_rt_cell_new`: a new cell at `cell`, holding variable `name`, owned by this task. */
+/** A new cell at `cell`, holding variable `name`, owned by this task. */
 export function schedCellNew(cell: usize, name: string): void {
   cellNew(cell, name, taskId() as usize);
 }
 
-/** `velt_rt_cell_use`: this task uses `cell` (changes its count, or calls a closure assigning it). */
+/** This task uses `cell` (changes its count, or calls a closure assigning it). */
 export function schedCellUse(cell: usize): void {
   const me = taskId() as usize;
   const owner = cellUse(cell, me, mod.held());
@@ -349,7 +348,7 @@ export function cellName(cell: usize): string {
   return text;
 }
 
-/** `velt_rt_cell_give`: the only reference to `cell` moves to another task: unowned until used. */
+/** The only reference to `cell` moves to another task: unowned until used. */
 export function schedCellGive(cell: usize): void {
   const h = table();
   lock(h);
@@ -360,7 +359,7 @@ export function schedCellGive(cell: usize): void {
   unlock(h);
 }
 
-/** `velt_rt_cell_copy`: `cell` is a fresh copy of `from` for another task: unowned until used. */
+/** `cell` is a fresh copy of `from` for another task: unowned until used. */
 export function schedCellCopy(cell: usize, from: usize): void {
   const h = table();
   lock(h);
@@ -380,7 +379,7 @@ export function schedCellCopy(cell: usize, from: usize): void {
   unlock(h);
 }
 
-/** `velt_rt_cell_free`: `cell` is about to be freed: forget it. */
+/** `cell` is about to be freed: forget it. */
 export function schedCellFree(cell: usize): void {
   const h = table();
   lock(h);
@@ -394,7 +393,7 @@ export function schedCellFree(cell: usize): void {
 }
 
 /**
- * Two tasks used one cell: the runtime's message (cell_owner.rs `report`), with tasks and where
+ * Two tasks used one cell: the message, with tasks and where
  * they ran as this executor knows them ([`taskText`], [`placeText`]), then stop.
  */
 function report(name: string, owner: usize, at: usize, me: usize): void {
@@ -405,7 +404,7 @@ function report(name: string, owner: usize, at: usize, me: usize): void {
   abortProcess();
 }
 
-/** A guarded cell used without the module lock (cell_owner.rs `report_unlocked`), then stop. */
+/** A guarded cell used without the module lock: the message, then stop. */
 function reportUnlocked(name: string, me: usize): void {
   console.error(
     `velt debug-cells: captured variable \`${name}\` is shared through module state, and ${taskText(me)} (on ${placeText(worker())}) used it without the module lock, so it may change at the same time as another task's use. A closure that assigns a variable it captured was given to a task that does not use module state instead of copied.`,
