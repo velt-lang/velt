@@ -27,6 +27,20 @@ export function perfNow(): f64 {
   return now > origin ? ((now - origin) as f64) / 1000000.0 : 0.0;
 }
 
+/**
+ * `perfNow` in whole nanoseconds, without the float: the clock the executor's timers count by
+ * (sched_sleep.velt `clock`), read once per round of yields while a timer is set.
+ */
+export function sinceOriginNs(): u64 {
+  let origin = ORIGIN.load("relaxed");
+  if (origin === 0) {
+    clockStart();
+    origin = ORIGIN.load("relaxed");
+  }
+  const now = monotonicNs();
+  return now > origin ? now - origin : 0;
+}
+
 /** `Date.now()`: whole milliseconds since the Unix epoch, rounded down (before it too). */
 export function dateNow(): i64 {
   const ns = realtimeNs();

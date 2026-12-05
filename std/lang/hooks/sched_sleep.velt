@@ -27,6 +27,7 @@
 // A pending sleep keeps the process alive (sched_end.velt `busy`).
 
 import { fnAddress, inline, noInline } from "velt/lang/intrinsics";
+import { sinceOriginNs } from "./clock";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
 import * as mv from "./sched_sleep_move";
@@ -98,7 +99,7 @@ export const GONE: usize = 6;
 
 /** The clock timers count by: nanoseconds since the process started (`performance.now()`). */
 export function clock(): u64 {
-  return (performance.now() * 1000000.0) as u64;
+  return sinceOriginNs();
 }
 
 /** Executor `e`'s timer block, made on first use. */
