@@ -209,11 +209,7 @@ export function timersAny(e: usize): bool {
  */
 @inline("always")
 export function roundIdle(e: usize): bool {
-  if (
-    stdUsed("handedRejections") ||
-    m.load(e + t.E_INBOX) !== 0 ||
-    io.anyDue(m.ld(e + t.E_IO))
-  ) {
+  if (stdUsed("handedRejections") || m.load(e + t.E_INBOX) !== 0 || io.anyDue(m.ld(e + t.E_IO))) {
     return false;
   }
   const n = m.ld(e + t.E_YTICK) - 1;
