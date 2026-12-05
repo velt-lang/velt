@@ -90,7 +90,7 @@ pairs() {
 }
 
 progs=()
-for n in 200 800 1600; do
+for n in 200 400 800 1600; do
   chain "$n" > "$work/chain$n.velt"
   progs+=("$work/chain$n.velt")
 done
