@@ -246,7 +246,7 @@ export function quietNow(e: usize): bool {
       at = w;
     }
   }
-  return at !== 0 && at !== ws.NONE_WAITS && ca.clockAt(e) < at;
+  return at !== 0 && at !== ws.NONE_WAITS && ca.clockBefore(e, at);
 }
 
 /**
@@ -254,9 +254,10 @@ export function quietNow(e: usize): bool {
  * `mark` tests that): it is the whole round, whose look would come right after this poll
  * (sched_yield_round.velt `due`). True when that look would find nothing (`quietNow`): the round
  * is left unmarked, and the I/O countdown goes on as between two looks, with no mark, no
- * countdown at 1 and no look asked for after the poll.
+ * countdown at 1 and no look asked for after the poll. In line: out of line, its call and the
+ * registers it saves cost a lone yield 18 instructions (#4510).
  */
-@noInline
+@inline("always")
 export function loneRoundIdle(e: usize): bool {
   return quietNow(e);
 }

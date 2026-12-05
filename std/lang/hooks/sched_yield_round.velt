@@ -28,7 +28,6 @@ import { inline } from "velt/lang/intrinsics";
 import * as io from "./sched_io";
 import * as m from "./sched_mem";
 import * as pk from "./sched_park";
-import * as q from "./sched_queue";
 import * as t from "./sched_task";
 import * as tw from "./sched_turn_work";
 
@@ -61,9 +60,16 @@ export function endedIn(e: usize, k: usize, was: u32): void {
  */
 @inline("always")
 function mark(e: usize, k: usize): void {
-  if (q.ownEmpty(e) && m.ld(e + t.E_AGAIN) === 0 && pk.loneRoundIdle(e)) {
-    // Nothing else queued: `k` alone is the round, and its look would find nothing
-    // (sched_park.velt).
+  // Nothing else queued (sched_queue.velt `ownEmpty`'s three words, the second queue's head
+  // first and on its own: the first yield of a round of several finds the others there, one load)
+  // and none waiting to run again: `k` alone is the round, and its look would find nothing
+  // (sched_park.velt).
+  if (
+    m.loadRelaxed(e + t.E_HEAD) === 0 &&
+    (m.loadRelaxed(e + t.E_IHEAD) | m.loadRelaxed(e + t.E_NEXT)) === 0 &&
+    m.ld(e + t.E_AGAIN) === 0 &&
+    pk.loneRoundIdle(e)
+  ) {
     return;
   }
   m.st(e + t.E_YROUND, k);

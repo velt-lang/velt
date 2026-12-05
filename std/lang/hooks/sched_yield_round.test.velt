@@ -2,9 +2,12 @@
 // reaches it (sched_yield_round.velt, #4459). Hand-made task and worker blocks stand in for the
 // polls and the worker; a nonzero `E_TIMERS` stands in for a sleep (it is never followed here).
 import { describe, expect, it } from "velt/test";
+import { stdUsed } from "velt/lang/intrinsics";
 import * as io from "velt/lang/hooks/sched_io";
 import * as m from "velt/lang/hooks/sched_mem";
 import * as pk from "velt/lang/hooks/sched_park";
+import * as sl from "velt/lang/hooks/sched_sleep";
+import * as ws from "velt/lang/hooks/sched_order_waits";
 import * as t from "velt/lang/hooks/sched_task";
 import * as yr from "velt/lang/hooks/sched_yield_round";
 
@@ -87,6 +90,45 @@ describe("a round of yields (#4459)", () => {
       m.release(iob, IO_BLOCK);
       m.release(a, TASK);
       m.release(b, TASK);
+    }
+  });
+
+  it("leaves a lone yield's round unmarked until its sleep's deadline (#4510)", () => {
+    const e = m.zeroed(t.E_SIZE);
+    const iob = m.zeroed(IO_BLOCK);
+    const tb = m.zeroed(sl.TM_SIZE);
+    const f = m.zeroed(TASK);
+    const a = m.zeroed(TASK);
+    try {
+      m.st(e + t.E_IO, iob);
+      m.st(e + t.E_TIMERS, tb);
+      m.st(tb + sl.TM_FIRST, f);
+      // The deadline decides only while the order waits for nothing before it (a Node timer
+      // another test set) and no handed-over promise asks for each look (several test files in
+      // one program: sched_park.velt `quietNow`).
+      const order = ws.waitsFor();
+      const decides = order !== 0 && !stdUsed("handedRejections");
+      // The first sleep's deadline a minute away: the look would find nothing, no round.
+      m.st(f + sl.S_DEADLINE, (sl.clock() + 60000000000) as usize);
+      m.st(e + t.E_YROUND, t.YROUND_ARMED);
+      yr.yielded(e, a);
+      if (decides && order > sl.clock()) {
+        expect(m.ld(e + t.E_YROUND)).toBe(t.YROUND_ARMED);
+      }
+      // Its deadline passed: the look after the poll fires it, the round is marked.
+      m.st(f + sl.S_DEADLINE, sl.clock() as usize);
+      m.st(e + t.E_TICK, 9);
+      m.st(e + t.E_YROUND, t.YROUND_ARMED);
+      yr.yielded(e, a);
+      expect(m.ld(e + t.E_YROUND)).toBe(a);
+      expect(m.ld(e + t.E_TICK)).toBe(1);
+    } finally {
+      m.st(e + t.E_TIMERS, 0);
+      m.release(e, t.E_SIZE);
+      m.release(iob, IO_BLOCK);
+      m.release(tb, sl.TM_SIZE);
+      m.release(f, TASK);
+      m.release(a, TASK);
     }
   });
 
