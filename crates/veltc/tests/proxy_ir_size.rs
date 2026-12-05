@@ -112,7 +112,7 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// writer's lock waits on a word (std/lang/hooks/stdout_lock and word_wait_win32).
 /// About 540 more since the end of a panic is std's (#2196): a member read through `any` can
 /// panic, as for `READ` (std/lang/hooks/panic's `panicKeyText` 391 lines, `panicExit` 152, on
-/// Windows): 55,882 on Windows then, 59,366 with the quoting (57,320 on Linux).
+/// Windows): 55,882 on Windows then, 59,450 with the quoting (57,404 on Linux).
 const PRINTS_ANY_BUDGET: usize = 59_800;
 
 #[test]
