@@ -16,7 +16,7 @@
 
 import { Ptr } from "velt/ffi";
 import { inline, noInline } from "velt/lang/intrinsics";
-import { flushForExit, writeStrCold } from "./stdout";
+import { flushForExit, STDERR_NOW, writeStrCold } from "./stdout";
 
 // Not checked against a header (native/headers/std_check.rs lists no file of mimalloc's): the C
 // library's headers don't declare them, mimalloc.h does, which the runtime's build has.
@@ -188,7 +188,7 @@ export function heapFree(p: u64, size: u64, align: u64): void {
 @noInline
 export function outOfMemory(size: u64): never {
   flushForExit();
-  writeStrCold(2, "panic: memory allocation of " + decimal(size) + " bytes failed\n");
+  writeStrCold(STDERR_NOW, "panic: memory allocation of " + decimal(size) + " bytes failed\n");
   velt_rt_exit(101);
 }
 

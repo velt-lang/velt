@@ -344,6 +344,20 @@ impl FnCx<'_, '_> {
                 return self.adapt_fn(h, exp);
             }
         }
+        // The same for an `async` one (`Promise<never>`, an `async` arrow that always throws)
+        // as a function of another promise (`[stopA]` as `Array<(s: string) => Promise<void>>`).
+        if let Some(mid) = self
+            .never_promise_fn(h.ty, exp)
+            .filter(|_| !self.frameless())
+        {
+            // Its value first, its errors kept (`(s: string) => Promise<void, Error>`), then
+            // that function as any whose errors the written type doesn't say.
+            let h = self.adapt_fn(h, mid)?;
+            return match mid == exp {
+                true => Ok(h),
+                false => self.try_coerce(h, exp),
+            };
+        }
         if self.converts_by_state(h.ty, exp) {
             return self.coerce_hidden_nothings(h, exp);
         }
@@ -480,7 +494,9 @@ impl FnCx<'_, '_> {
         if self.drops_void_params(h.ty, exp) {
             // `(value: void) => void` where `() => void` is expected (a `Promise<void>`'s
             // `resolve` stored in a `() => void`): TypeScript lets a trailing `void`
-            // parameter be left out, so a wrapper calls it without the argument.
+            // parameter be left out, so a wrapper calls it without the argument. Not a hide
+            // (`crate::fn_hiding`): a `void` parameter holds nothing Velt keeps, whatever it is
+            // passed.
             return self.adapt_fn(h, exp);
         }
         let h = match self.deferred_convert(h, exp) {

@@ -339,10 +339,10 @@ function main() {
     }
 }
 
-/// A program that never calls `catchUnwind` keeps calling the runtime's panic directly: the
-/// std panic path isn't even compiled in.
+/// A program that never calls `catchUnwind` ends a panic with std's `panicExit` directly: the
+/// unwinding path isn't even compiled in.
 #[test]
-fn a_program_without_catch_keeps_the_runtime_panic() {
+fn a_program_without_catch_ends_a_panic_directly() {
     let dir = test_dir::TestDir::new();
     let out = velt(
         &dir,
@@ -350,7 +350,7 @@ fn a_program_without_catch_keeps_the_runtime_panic() {
         &["build", "--emit", "vir"],
     );
     let vir = String::from_utf8_lossy(&out.stdout);
-    assert!(vir.contains("velt_rt_panic"), "{vir}");
+    assert!(vir.contains("panicExit"), "{vir}");
     assert!(
         !vir.contains("panicRaise") && !vir.contains("velt_eh_try"),
         "{vir}"

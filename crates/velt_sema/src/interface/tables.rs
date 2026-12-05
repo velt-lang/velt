@@ -57,6 +57,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         decorators,             // "decorators"
         c_exports,              // "decorators"
         key_orders,             // "type tables"
+        literal_orders: _,      // Per function.
         fn_wrappers: _,         // Per function.
     } = h.p;
     let declarations = (defs.iter()).filter_map(|d| h.declaration(d)).collect();
