@@ -316,3 +316,22 @@ fn is_ice(e: &hir::Expr) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// The record-view hooks' stops (Node's `TypeError` for a key a fixed shape has no room for)
+    /// print no ` at std/…` suffix: the goldens match stderr by substring, so they can't tell.
+    #[test]
+    fn record_view_stops_report_no_site() {
+        for hook in [
+            velt_common::std_hook!(record_view_try_set_one),
+            velt_common::std_hook!(record_view_delete_one),
+            velt_common::std_hook!(record_view_flush_check),
+        ] {
+            assert!(
+                super::untracked(hook),
+                "{hook} would report a line of std's"
+            );
+        }
+    }
+}

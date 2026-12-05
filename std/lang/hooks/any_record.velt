@@ -202,12 +202,15 @@ export function recordViewTrySetOne(
     t[k] = v;
     return 1;
   }
+  if (status == ABSENT || status == KIND) {
+    if (status == ABSENT) {
+      panic(addError(k));
+    }
+    return copyWith(t, m, k, v);
+  }
   const kind = viewShape(s);
   if (kind != OPEN && !fieldOf(s, kind, k)) {
     panic(addError(k));
-  }
-  if (status == KIND) {
-    return copyWith(t, m, k, v);
   }
   if (kind == ARRAY) {
     const i = arrayIndex(k);
@@ -227,9 +230,13 @@ export function recordViewTrySetOne(
   return 1;
 }
 
-/** The source's own write's answers (velt_vir lower/any_try_set.rs `ST_KIND`, `ST_SLOW`). */
+/**
+ * The source's own write's answers (velt_vir lower/any_try_set.rs `ST_KIND`, `ST_SLOW`,
+ * `ST_ABSENT`).
+ */
 const KIND: i32 = 4;
 const SLOW: i32 = 5;
+const ABSENT: i32 = 6;
 
 /** `m` brought up to the entries of `t`, then `v` under `k` there: 0 (the view is that copy). */
 function copyWith(t: any, m: Map<string, any>, k: string, v: any): i32 {
@@ -326,11 +333,12 @@ function fieldOf(s: RecordViewSource, kind: i32, k: string): bool {
     const i = arrayIndex(k);
     return k === "length" || (i >= 0 && i < (t.length as number));
   }
-  // A field, present or an absent optional one, or another member of the object's (a field of a
-  // function type, which reflection leaves out, a method, an accessor, `constructor`): a value
-  // none of these takes makes the view a copy, as before (module docs). A setter is written
-  // through by `recordViewTrySetOne` before it asks.
-  return viewFields(s).includes(k) || k in t;
+  // A field, present or an absent optional one. The source's own write tells a member that is no
+  // field (a method, an accessor, `constructor`) from a key the shape lacks before this is asked;
+  // where it isn't tried (a generic subclass), such a key is new to the object itself, as Node
+  // sees one its prototype has. (No `in` here: a program's first `in` through `any` gives every
+  // `any` table that slot.)
+  return viewFields(s).includes(k);
 }
 
 /**
