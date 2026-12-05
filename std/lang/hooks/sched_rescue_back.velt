@@ -16,7 +16,15 @@ import * as wk from "./sched_wake";
  * Pushed one at a time, a task woken meanwhile would come first: the worker takes its inbox in the
  * order of the pushes, and would run I/O callbacks in another order than their I/O ended. So the
  * chain goes on in one compare-and-swap, onto an empty inbox; the tasks found there instead are
- * taken and go on after it, in the same swap.
+ * taken and go on after it, in the same swap. That covers what is still in the inbox at the swap
+ * only: when `w` takes its own inbox between the monitor's take and the swap (its poll ended just
+ * then, or this thread lost its core between the two), it runs what was woken meanwhile ahead of
+ * the chain.
+ * The tasks taken back here go through `takeAway` on this thread, which marks those not queued
+ * fresh as the old turns' work while a decision waits, whatever `w` acknowledged
+ * (sched_turn_transit.velt `takingOnce`'s `MARKS | OFF`), and they travel with this move's
+ * `moving` token, not one of their own, as `rescueOf`'s own take of the inbox does: a decision
+ * may only come later for it, never too soon.
  */
 export function sendBackAll(w: usize, k: usize, moving: usize): void {
   if (k === 0) {
