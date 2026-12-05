@@ -3,20 +3,29 @@
 // words, one byte, and the bytes std code builds in a `u8[]`. Each records what it knows of the
 // text (its UTF-16 units, and no lone surrogates in ASCII or in text of a known count), so later
 // slices of the result count nothing; text known by its bytes alone is counted here. A string
-// piece is append.velt's `append`, as `s += t`.
+// piece is append.velt's `append`, as `s += t`. ASCII text goes into a unique heap buffer with
+// room with nothing called, else through one shared call (`appendAscii`): the hooks stay small,
+// and the wide paths of an append are reached only by text that is not ASCII.
 
 import {
   addressLoad,
+  addressStore,
   arrayReadAddress,
+  inline,
   noInline,
   strDataAddress,
   strFromWords,
+  strStoreWords,
+  strWord0,
+  strWord1,
+  strWord2,
 } from "velt/lang/intrinsics";
 import type { Mut } from "velt/lang/intrinsics/modes";
-import { append, appendBytes } from "velt/lang/string/append";
-import { LONE_UNKNOWN } from "velt/lang/string/buffer_alloc";
-import { countLone } from "velt/lang/string/text_parts";
-import { INLINE } from "velt/lang/string/value_bits";
+import { appendBytes, appendText } from "velt/lang/string/append";
+import { writeUnique } from "velt/lang/string/append_write";
+import { isOnly, LONE_UNKNOWN } from "velt/lang/string/buffer_alloc";
+import { appendInline, countLone } from "velt/lang/string/text_parts";
+import { INLINE, INLINE_MAX, INLINE_WIDE, SLICE } from "velt/lang/string/value_bits";
 
 /** UTF-16 code units of the `n` bytes of WTF-8 at `at`: one per lead byte, two for a 4-byte one. */
 export function countUnits(at: usize, n: usize): usize {
@@ -42,10 +51,63 @@ export function countUnits(at: usize, n: usize): usize {
 export function pushText(buf: Mut<string>, at: u64, len: u64): void {
   const n = (len & 0xffffffff) as usize;
   if ((len >> 32) as usize == n) {
-    appendBytes(buf, at as usize, n, n, 0);
+    pushAscii(buf, at as usize, n);
     return;
   }
   pushCounted(buf, at as usize, n);
+}
+
+/**
+ * Appends the `n` bytes of ASCII at `at` (which may lie in `buf`'s buffer): written here when
+ * `buf` holds the only reference to a plain heap buffer with room (either kind takes ASCII) or is
+ * an inline ASCII string with room (a short template's builder), else through `appendAscii`.
+ */
+@inline("always")
+function pushAscii(buf: Mut<string>, at: usize, n: usize): void {
+  const w2 = strWord2(buf);
+  if (w2 != 0 && w2 < SLICE) {
+    const w1 = strWord1(buf);
+    const len = (w1 & 0xffffffff) as usize;
+    const data = strWord0(buf) as usize;
+    if (len + n <= (w2 as usize) && isOnly(data)) {
+      writeUnique(buf, data, len, w1, w2, at, n, n);
+      return;
+    }
+  } else if ((w2 & (INLINE | INLINE_WIDE)) == INLINE) {
+    const len = ((w2 >> 56) & 0x1f) as usize;
+    if (len + n <= (INLINE_MAX as usize)) {
+      appendInline(buf, len, at, n, len + n, 0);
+      return;
+    }
+  }
+  appendAscii(buf, at, n);
+}
+
+/** `pushAscii` past its fast path: append.velt's `appendText` (inline, grown, moved or new). */
+@noInline
+function appendAscii(buf: Mut<string>, at: usize, n: usize): void {
+  appendText(buf, at, n, n, 0);
+}
+
+/**
+ * Appends lowering's literal text at `at` (static data): `len & 0xffffffff` bytes and, above them,
+ * its units, which lowering always knows. A literal holds no lone surrogate (Velt rejects one), so
+ * it joins nothing and adds none: ASCII goes through `pushAscii`, other text through `appendKnown`.
+ */
+export function pushLiteral(buf: Mut<string>, at: u64, len: u64): void {
+  const n = (len & 0xffffffff) as usize;
+  const units = (len >> 32) as usize;
+  if (units == n) {
+    pushAscii(buf, at as usize, n);
+    return;
+  }
+  appendKnown(buf, at as usize, n, units);
+}
+
+/** Appends `n` bytes of `units` units with no lone surrogates, which therefore join nothing. */
+@noInline
+function appendKnown(buf: Mut<string>, at: usize, n: usize, units: usize): void {
+  appendText(buf, at, n, units, 0);
 }
 
 /** Appends the `n` bytes at `at`, whose units and lone surrogates are counted here. */
@@ -67,7 +129,7 @@ function firstBytes(w: u64, k: usize): u64 {
  * Appends the first `n` (at most 24) bytes of the words `w0`, `w1`, `w2`, ASCII text with byte `i`
  * in bits `8 * (i % 8)` of word `i / 8`: the slow path of lowering's `strbufPushAsciiWords`, whose
  * words come by value, so the caller needs no stack for them. The text is an inline string of its
- * own, which `append` writes with its inline and heap fast paths; 24 bytes go as 16 and 8.
+ * own, whose bytes `pushAscii` appends; 24 bytes go as 16 and 8.
  */
 export function pushWords(buf: Mut<string>, w0: u64, w1: u64, w2: u64, n: u64): void {
   const k = (n > 24 ? 24 : n) as usize;
@@ -92,7 +154,7 @@ export function pushWords(buf: Mut<string>, w0: u64, w1: u64, w2: u64, n: u64): 
 function pushInline(buf: Mut<string>, w0: u64, w1: u64, w2: u64, k: usize): void {
   // SAFETY: an inline value (no buffer): `k` bytes of ASCII, the rest 0, and its tag in byte 23.
   const t = unsafe { strFromWords(w0, w1, w2 | INLINE | ((k as u64) << 56)) };
-  append(buf, t);
+  pushAscii(buf, strDataAddress(t), k);
 }
 
 /**
@@ -101,11 +163,44 @@ function pushInline(buf: Mut<string>, w0: u64, w1: u64, w2: u64, k: usize): void
  * start a surrogate, leaves the lone count unknown).
  */
 export function pushByte(buf: Mut<string>, b: u8): void {
-  if (b < 0x80) {
-    pushInline(buf, b as u64, 0, 0, 1);
+  if (b >= 0x80) {
+    pushWideByte(buf, b);
     return;
   }
-  pushWideByte(buf, b);
+  const w2 = strWord2(buf);
+  if (w2 != 0 && w2 < SLICE) {
+    const w1 = strWord1(buf);
+    const len = (w1 & 0xffffffff) as usize;
+    const data = strWord0(buf) as usize;
+    if (len < (w2 as usize) && isOnly(data)) {
+      // SAFETY: the only reference to a heap buffer with room for one more byte, which takes
+      // ASCII of either kind: one byte and one unit longer, then the byte after the text.
+      unsafe {
+        strStoreWords(buf, data as u64, w1 + ((1 << 32) | 1), w2);
+        addressStore<u8>(data + len, b);
+      }
+      return;
+    }
+  } else if ((w2 & (INLINE | INLINE_WIDE)) == INLINE) {
+    const len = ((w2 >> 56) & 0x1f) as usize;
+    if (len < (INLINE_MAX as usize)) {
+      const here = strDataAddress(buf);
+      // SAFETY: `buf`'s own 24 bytes, inline ASCII with room: the byte after its `len` (0 until
+      // now), then byte 23, the tag, with the new length (as `appendInline`).
+      unsafe {
+        addressStore<u8>(here + len, b);
+        addressStore<u8>(here + 23, (0x80 | (len + 1)) as u8);
+      }
+      return;
+    }
+  }
+  pushAsciiByte(buf, b);
+}
+
+/** `pushByte` of an ASCII byte past its fast path: `appendAscii` of an inline string of it. */
+@noInline
+function pushAsciiByte(buf: Mut<string>, b: u8): void {
+  pushInline(buf, b as u64, 0, 0, 1);
 }
 
 /** `pushByte` of a byte that is not ASCII. */
@@ -114,7 +209,8 @@ function pushWideByte(buf: Mut<string>, b: u8): void {
   // SAFETY: an inline value holding the byte, read only for its address below.
   const t = unsafe { strFromWords(b as u64, 0, INLINE | (1 << 56)) };
   const units: usize = (b & 0xc0) == 0x80 ? 0 : b >= 0xf0 ? 2 : 1;
-  appendBytes(buf, strDataAddress(t), 1, units, b == 0xed ? LONE_UNKNOWN : 0);
+  // One byte joins nothing: a low surrogate's bytes are three.
+  appendText(buf, strDataAddress(t), 1, units, b == 0xed ? LONE_UNKNOWN : 0);
 }
 
 /**

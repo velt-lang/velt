@@ -98,6 +98,13 @@ export function append(s: Mut<string>, t: string): void {
           writeUnique(s, data, len, w1, w2, strDataAddress(t), n, units);
           return;
         }
+      } else if (!inl || (tw2 & INLINE_LONE) == 0) {
+        // An ASCII buffer's first other text, which joins nothing (ASCII ends in no surrogate)
+        // and lies outside it (its text is all ASCII).
+        const lone = inl ? 0 : wideLone(strWord0(t), tw2);
+        const at = inl ? strDataAddress(t) : strWord0(t) as usize;
+        appendMoved(s, data, len, w1, w2, at, n, units, lone);
+        return;
       }
     }
   } else if ((w2 & INLINE) != 0 && (!inl || (tw2 & INLINE_LONE) == 0)) {
@@ -144,6 +151,31 @@ function appendWide(s: Mut<string>, t: string, n: usize, units: usize): void {
     setLoneField(data, lone == LONE_UNKNOWN ? lone : addLone(loneField(data), lone));
   }
   writeUnique(s, data, len, strWord1(s), strWord2(s), at, n, units);
+}
+
+/**
+ * `append` of the first text that is not ASCII (`n` bytes at `at`, `units` units, `lone` lone
+ * surrogates) to the unique ASCII buffer of `s`, which has room: the buffer moves behind a header
+ * at its size (a builder's hint), as `appendSlow`'s, with the piece then written in place.
+ */
+@noInline
+function appendMoved(
+  s: Mut<string>,
+  data: usize,
+  len: usize,
+  w1: u64,
+  w2: u64,
+  at: usize,
+  n: usize,
+  units: usize,
+  lone: u64,
+): void {
+  const moved = addHeader(data, w2 as usize, len, w2 as usize);
+  if (lone != 0) {
+    // A new header's count is 0: the piece's own is the buffer's.
+    setLoneField(moved, lone);
+  }
+  writeUnique(s, moved, len, w1, w2, at, n, units);
 }
 
 /** `append` for every other case: `t` is `n` bytes, `units` code units, inline when `inl`. */
@@ -198,7 +230,7 @@ export function appendBytes(s: Mut<string>, at: usize, n: usize, units: usize, l
  * Appends the `n` bytes at `at` (`units` code units, `lone` lone surrogates, joining nothing) to
  * `s`: in place when there is room, else through `appendSlow`.
  */
-function appendText(s: Mut<string>, at: usize, n: usize, units: usize, lone: u64): void {
+export function appendText(s: Mut<string>, at: usize, n: usize, units: usize, lone: u64): void {
   const w2 = strWord2(s);
   if ((w2 & INLINE) == 0) {
     // A plain heap string (`w2`, its capacity, from 1 to below the slice bit).

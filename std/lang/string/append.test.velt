@@ -73,6 +73,29 @@ describe("s += t", () => {
     expect(s.slice(30)).toBe("é日本😀");
   });
 
+  it("moves an ASCII buffer with room behind a header at its size, for every piece's form", () => {
+    const hi = String.fromCharCode(0xd800);
+    // Heap pieces of 30 bytes with 6 lone surrogates and of 28 (the buffer takes its count), a
+    // static one (its count unknown), an inline one, and an inline one flagged for lone
+    // surrogates (counted).
+    const wide = built("é", 14);
+    const pieces = [built(hi + "é", 6), wide, "日本", built("ñ", 2), built(hi, 2)];
+    const lones = [6, loneField(strWord0(wide) as usize), LONE_UNKNOWN, 0, 2] as u64[];
+    for (let i = 0; i < pieces.length; i++) {
+      const t = pieces[i];
+      // 32 bytes of ASCII in a unique buffer of 64.
+      let s = built("x", 20);
+      s += "abcdefghijkl";
+      expect(strWord2(s)).toBe(64);
+      expect(strWord1(s)).toBe((32 << 32) | 32);
+      s += t;
+      expect(s).toBe("x".repeat(20) + "abcdefghijkl" + t);
+      expect(s.length).toBe(32 + t.length);
+      expect(strWord2(s)).toBe(64);
+      expect(`${i} ${loneField(strWord0(s) as usize)}`).toBe(`${i} ${lones[i]}`);
+    }
+  });
+
   it("copies a shared string and leaves the other reference as it was", () => {
     const s = built("q", 40);
     const keeps = [s];
