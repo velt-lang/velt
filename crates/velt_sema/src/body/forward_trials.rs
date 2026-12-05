@@ -124,7 +124,7 @@ impl FnCx<'_, '_> {
         if order.is_empty() {
             return;
         }
-        // What the statements from `i` up to each first use declare, and who reads it.
+        let hidden = Hidden::new(stmts, forward, i);
         for k in order {
             let f = &forward[k];
             let S::Var(v) = &stmts[f.decl].kind else {
@@ -135,34 +135,57 @@ impl FnCx<'_, '_> {
             else {
                 continue;
             };
-            if self.forward.tys.contains_key(&name.span) || !self.forward_alone(stmts, forward, i, f)
-            {
+            if self.forward.tys.contains_key(&name.span) || !hidden.alone(stmts, f) {
                 continue;
             }
             self.forward_trial_ty((stmts, forward), (f.first, f.decl), name, init);
         }
     }
+}
 
-    /// Does the trial of `f` see nothing of the statements of `stmts` from `i` to its first use
-    /// ([`Self::forward_prewarm`])?
-    fn forward_alone(&self, stmts: &[ast::Stmt], forward: &[Forward], i: usize, f: &Forward) -> bool {
-        use crate::nested_closures::scan::scan_stmt;
-        let mut hidden: FxHashSet<&str> = FxHashSet::default();
-        for s in &stmts[i..f.first] {
-            let S::Var(v) = &s.kind else { return false };
-            let (ast::PatternKind::Ident(n), Some(e)) = (&v.pattern.kind, &v.init) else {
-                return false;
+/// What the statements of a block from `i` on declare, for [`FnCx::forward_prewarm`].
+struct Hidden<'a> {
+    /// The first statement from `i` that is not a declaration of a value (code may run there).
+    stop: usize,
+    /// The statement declaring each name, from `i` to `stop`, and the first use of each
+    /// variable used before its declaration from `i` on.
+    at: FxHashMap<&'a str, usize>,
+}
+
+impl<'a> Hidden<'a> {
+    fn new(stmts: &'a [ast::Stmt], forward: &'a [Forward], i: usize) -> Self {
+        let mut at: FxHashMap<&str, usize> = FxHashMap::default();
+        let mut stop = stmts.len();
+        for (j, s) in stmts.iter().enumerate().skip(i) {
+            let declared = match &s.kind {
+                S::Var(v) => match (&v.pattern.kind, &v.init) {
+                    (ast::PatternKind::Ident(n), Some(e)) if inert(e) => Some(n.name.as_str()),
+                    _ => None,
+                },
+                _ => None,
             };
-            if !inert(e) {
-                return false;
-            }
-            hidden.insert(n.name.as_str());
+            let Some(n) = declared else {
+                stop = j;
+                break;
+            };
+            at.insert(n, j);
         }
-        for g in forward.iter().take_while(|g| g.first < f.first) {
-            if g.first >= i {
-                hidden.insert(g.name.as_str());
-            }
+        for g in forward.iter().filter(|g| g.first >= i) {
+            let e = at.entry(g.name.as_str()).or_insert(g.first);
+            *e = (*e).min(g.first);
         }
-        (f.first..=f.decl).all(|j| scan_stmt(&stmts[j]).refs.iter().all(|r| !hidden.contains(r.as_str())))
+        Hidden { stop, at }
+    }
+
+    /// Does the trial of `f` see nothing of the statements before its first use: they only
+    /// declare values, and its statements and its initializer read none of them, nor a
+    /// variable first used there?
+    fn alone(&self, stmts: &[ast::Stmt], f: &Forward) -> bool {
+        use crate::nested_closures::scan::scan_stmt;
+        f.first <= self.stop
+            && (f.first..=f.decl).all(|j| {
+                (scan_stmt(&stmts[j]).refs.iter())
+                    .all(|r| self.at.get(r.as_str()).is_none_or(|&d| d >= f.first))
+            })
     }
 }

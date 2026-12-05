@@ -228,7 +228,8 @@ impl FnCx<'_, '_> {
             .find(|&j| frame_lookup(&self.outer[j], name).is_some())?;
         let prev = frame_lookup(&self.outer[j], name).expect("ICE: found");
         if self.forward.running() {
-            self.forward.read(self.outer[j].locals[prev.0 as usize].span);
+            self.forward
+                .read(self.outer[j].locals[prev.0 as usize].span);
         }
         // A member of a recursive closure group, inside the group: the member's hidden local.
         let (j, mut prev) = match self.group_peer(j, prev, name, span) {
