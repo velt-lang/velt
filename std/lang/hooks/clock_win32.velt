@@ -52,7 +52,7 @@ export function monotonicNs(): u64 {
 
 /**
  * The performance counter in nanoseconds, read into `p` (8 bytes, 8-aligned, the caller's for this
- * call): no thread's buffer to find (the executor's worker block holds one: sched_sleep.velt
+ * call): no thread's buffer to find (the executor's worker block holds one: sched_clock_at.velt
  * `clockAt`).
  */
 export function monotonicNsAt(p: usize): u64 {

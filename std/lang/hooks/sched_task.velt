@@ -382,7 +382,7 @@ export const YROUND_ARMED: usize = 1;
  */
 export const E_YTICK: usize = 1160;
 /**
- * 16 bytes the worker's own thread reads the clock into (sched_sleep.velt `clockAt`): a
+ * 16 bytes the worker's own thread reads the clock into (sched_clock_at.velt `clockAt`): a
  * `struct timespec` on Linux and macOS, with no thread-local buffer to find.
  */
 export const E_CLOCK: usize = 1168;

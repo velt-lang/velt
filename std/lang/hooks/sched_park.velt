@@ -16,6 +16,7 @@ import * as ow from "./sched_order_wait";
 import * as ws from "./sched_order_waits";
 import * as q from "./sched_queue";
 import * as rx from "./sched_relax";
+import * as ca from "./sched_clock_at";
 import * as sl from "./sched_sleep";
 import * as mv from "./sched_sleep_move";
 import * as sn from "./sched_spin";
@@ -233,7 +234,7 @@ export function roundIdle(e: usize): bool {
       at = w;
     }
   }
-  if (at === 0 || at === ws.NONE_WAITS || sl.clockAt(e) >= at) {
+  if (at === 0 || at === ws.NONE_WAITS || ca.clockAt(e) >= at) {
     return false;
   }
   m.st(e + t.E_YROUND, t.YROUND_ARMED);

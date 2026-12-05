@@ -43,7 +43,7 @@ export function sinceOriginNs(): u64 {
 
 /**
  * `sinceOriginNs`, the clock read into `p` (16 bytes, 8-aligned, the caller's for this call: the
- * executor's worker block, sched_sleep.velt `clockAt`), with no thread's buffer to find.
+ * executor's worker block, sched_clock_at.velt `clockAt`), with no thread's buffer to find.
  */
 export function sinceOriginNsAt(p: usize): u64 {
   let origin = ORIGIN.load("relaxed");
