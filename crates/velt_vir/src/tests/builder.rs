@@ -296,10 +296,11 @@ impl PB {
         self.add_fn(f.build(body));
     }
 
-    /// A string's `==` and key hash (velt_common `std_hooks.rs` `str_equals`, `str_hash`), which a
-    /// hand-built program has no std for: each forwards to an extern the interpreter compares or
-    /// hashes the bytes with (`velt_test_str_eq`, `velt_test_str_hash`). Tests of the hooks
-    /// themselves load the real std (std/lang/hooks/str_key.test.velt).
+    /// A string's `==`, key hash and order (velt_common `std_hooks.rs` `str_equals`, `str_hash`,
+    /// `str_compare`), which a hand-built program has no std for: each forwards to an extern the
+    /// interpreter compares or hashes the bytes with (`velt_test_str_eq`, `velt_test_str_hash`,
+    /// `velt_test_str_cmp`). Tests of the hooks
+    /// themselves load the real std (std/lang/hooks/str_key.test.velt, str_order.test.velt).
     fn str_key_hooks(&mut self) {
         let t = self.t;
         let u64 = self.types.intern(TyKind::Int(IntTy::U64));
@@ -328,6 +329,13 @@ impl PB {
         let mut f = FB::new(velt_common::std_hook!(str_hash), u64);
         let s = f.param("s", t.str, PassMode::Borrow);
         let body = vec![ret(Some(call(hash, vec![f.bw(s)], u64)))];
+        self.add_fn(f.build(body));
+        let i32 = self.types.intern(TyKind::Int(IntTy::I32));
+        let cmp = extern_fn(self, "velt_test_str_cmp", vec![t.str, t.str], i32);
+        let mut f = FB::new(velt_common::std_hook!(str_compare), i32);
+        let a = f.param("a", t.str, PassMode::Borrow);
+        let b = f.param("b", t.str, PassMode::Borrow);
+        let body = vec![ret(Some(call(cmp, vec![f.bw(a), f.bw(b)], i32)))];
         self.add_fn(f.build(body));
     }
 
@@ -409,6 +417,7 @@ impl PB {
             velt_common::std_hooks::hook_index::inspect_more,
             velt_common::std_hooks::hook_index::inspect_save,
             velt_common::std_hooks::hook_index::inspect_restore,
+            velt_common::std_hooks::hook_index::str_compare,
         ] {
             hooks_demanded.insert(i);
         }
