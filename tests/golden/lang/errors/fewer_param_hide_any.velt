@@ -1,0 +1,6 @@
+// A function taking an optional parameter, through `any` as one taking none, widened back
+// (#3038).
+const a: any = (x?: number) => x ?? -1;
+const f = a as () => number;
+const g: (x: number) => number = f;
+console.log(g(5));

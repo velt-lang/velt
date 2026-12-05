@@ -1,0 +1,30 @@
+// A caught panic's message shows a symbol key as `Symbol(desc)`, as an uncaught panic's does and
+// as Node's TypeError does (#2196): std's panic path (std/lang/hooks/panic.velt) prints both.
+import { catchPanic, PanicError } from "velt/task";
+
+const VNODE: unique symbol = Symbol("sigx:vnode");
+// The uncaught panic names another key: each expected line is checked on its own.
+const ELM: unique symbol = Symbol("sigx:elm");
+
+function brand(x: unknown): unknown {
+  return (x as any)[VNODE];
+}
+
+function elm(x: unknown): unknown {
+  return (x as any)[ELM];
+}
+
+async function reads(): Promise<string> {
+  await yieldNow();
+  return `${brand(null)}`;
+}
+
+async function main() {
+  try {
+    console.log(await catchPanic(() => reads()));
+  } catch (e) {
+    console.log("PanicError:", e instanceof PanicError);
+  }
+  console.log("uncaught next");
+  console.log(elm(null));
+}

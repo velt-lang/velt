@@ -177,6 +177,25 @@ impl PB {
             let body = vec![se(call(ext, vec![f.cp(stream), arg], self.t.unit))];
             self.add_fn(f.build(body));
         }
+        // The end of a panic (std/lang/hooks/panic.velt `panicExit`), forwarding its message to
+        // an extern the interpreter reports as a panic (`velt_test_panic`).
+        let ext = self.declare();
+        self.defs[ext.0 as usize] = Some(Def::ExternFn(ExternFnDef {
+            name: "velt_test_panic".into(),
+            symbol: "velt_test_panic".into(),
+            params: vec![self.t.str],
+            ret: self.t.never,
+            is_async: false,
+            host: None,
+            c: None,
+            is_decorator: false,
+            span: SP,
+        }));
+        let mut f = FB::new(velt_common::std_hook!(panic_exit), self.t.never);
+        let msg = f.param("msg", self.t.str, PassMode::Borrow);
+        f.param("flush", self.t.bool, PassMode::Copy);
+        let body = vec![se(call(ext, vec![f.bw(msg)], self.t.never))];
+        self.add_fn(f.build(body));
         for hook in [
             velt_common::std_hook!(flush_for_exit),
             velt_common::std_hook!(init_output),
@@ -400,6 +419,7 @@ impl PB {
             changes_held: Default::default(),
             weak_crossed: Default::default(),
             key_orders: Default::default(),
+            literal_orders: Default::default(),
             glue_bodies: Default::default(),
             null_proto_records: false,
             fn_shapes: Default::default(),

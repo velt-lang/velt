@@ -87,7 +87,7 @@ fn kit() -> Kit {
     );
     let other = pb.ext("velt_rt_str_join", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
     let alloc = pb.ext("velt_rt_alloc", &[Ty::U64, Ty::U64], Ty::Ptr, false);
-    let panic = pb.ext("velt_rt_panic", &[Ty::Ptr], Ty::Unit, true);
+    let panic = pb.ext("velt_test_panic", &[Ty::Ptr], Ty::Unit, true);
     let concat = pb.ext(
         "velt_hook_str_concat",
         &[Ty::Ptr, Ty::Ptr, Ty::Ptr],

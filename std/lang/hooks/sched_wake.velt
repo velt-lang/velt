@@ -132,7 +132,7 @@ export function wake(t: usize): void {
       }
       s = was;
     } else if (s === tk.RUNNING) {
-      const was = m.cas32(t + tk.T_STATE, tk.RUNNING, tk.NOTIFIED | tf.notifiedCause());
+      const was = m.cas32(t + tk.T_STATE, tk.RUNNING, tk.NOTIFIED | tf.notifiedCause(t));
       if (was === tk.RUNNING) {
         // After the change (sched_turn_work.velt).
         tw.wokeOn(t);
@@ -224,7 +224,7 @@ export function schedule(t: usize): void {
   const w = tk.here();
   if (w !== 0 && m.ld32(w + tk.E_SOLO) !== 0) {
     // The only thread at the executor (its home): input during a reactor turn, else the second queue.
-    if (m.ld32(w + tk.E_DISPATCH) === tk.D_INPUT) {
+    if ((m.ld32(w + tk.E_DISPATCH) & tk.D_INPUT) !== 0) {
       q.pushIo(w, t);
     } else {
       q.pushRest(w, t, 0);
@@ -261,7 +261,7 @@ export function schedule(t: usize): void {
       }
     }
     q.lock(w, mode);
-    if (d === tk.D_INPUT) {
+    if ((d & tk.D_INPUT) !== 0) {
       q.pushIo(w, t);
     } else {
       q.pushRest(w, t, mode);
@@ -299,6 +299,7 @@ export function scheduleNew(w: usize, t: usize): void {
     // The only thread at the executor: no lock, its spawns counted (sched_tick.velt `interval`).
     q.pushRest(w, t, 0);
     tk.bump(w + tk.E_RLEN, 1);
+    m.st(w + tk.E_SPAWNED, 1);
     return;
   }
   const h = m.ld(t + tk.T_HOME);
@@ -323,6 +324,7 @@ export function scheduleNew(w: usize, t: usize): void {
         pendStacked(h, t);
       }
       tk.bump(h + tk.E_RLEN, 1);
+      m.st(h + tk.E_SPAWNED, 1);
       return;
     }
     if (mode !== 0) {
@@ -336,6 +338,8 @@ export function scheduleNew(w: usize, t: usize): void {
       // One worker's count of tasks spawned not yet run (sched_tick.velt `interval`).
       tk.bump(h + tk.E_RLEN, 1);
     }
+    // Input taken from now on comes after it (sched_queue.velt `spawnsFirst`).
+    m.st(h + tk.E_SPAWNED, 1);
     return;
   }
   toInbox(h, t);
@@ -354,7 +358,7 @@ function pend(w: usize, t: usize, d: u32): void {
   }
   // Woken past the first: not part of a fan-out (sched_monitor_lazy.velt `fanOutOnly`).
   m.st(w + tk.E_PANY, m.ld(w + tk.E_PANY) | tk.PANY_MORE | tk.PANY_WOKE);
-  pendOn(w, t, d === tk.D_INPUT ? tk.E_PIO : tk.E_PREST);
+  pendOn(w, t, (d & tk.D_INPUT) !== 0 ? tk.E_PIO : tk.E_PREST);
 }
 
 /**

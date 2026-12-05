@@ -1,0 +1,52 @@
+// An object built from a record in a generic body (`{} as Pick<T, K>`, `{} as Partial<T>`
+// filled through `r[k] = o[k]`) of a type whose literals list its keys in another order than
+// its declaration: the keys may be set in declaration order or in the order the literals list
+// them, and the object has the values set (#1593). The order the object then lists its keys in
+// is the type's, not always Node's (#4482): this prints only what does not depend on it.
+// `JSON.parse` into such a type lists the keys in the literals' order, as Node lists the text's.
+// Node twin: key_order_record_fill.mjs.
+interface User {
+  id: number;
+  name: string;
+  email: string;
+}
+
+interface R {
+  a: number;
+  b: string;
+  c?: boolean;
+}
+
+function pick<T, K extends keyof T>(o: T, ks: K[]): Pick<T, K> {
+  const r = {} as Pick<T, K>;
+  for (const k of ks) r[k] = o[k];
+  return r;
+}
+
+function part<T>(o: T, ks: (keyof T)[]): Partial<T> {
+  const r = {} as Partial<T>;
+  for (const k of ks) r[k] = o[k];
+  return r;
+}
+
+function main() {
+  const u: User = { id: 1, name: "n", email: "e" };
+  const lit: Pick<User, "id" | "name"> = { name: "m", id: 2 };
+  const p = pick(u, ["id", "name"]);
+  const q = pick(u, ["name", "id"]);
+  console.log(p.id, p.name, q.id, q.name, lit.id, lit.name);
+  console.log(Object.keys(p).sort().join(","), Object.keys(q).sort().join(","));
+  const y: R = { a: 2, b: "2", c: true };
+  const rl: Partial<R> = { b: "x", a: 1 };
+  const ab = part(y, ["a", "b"]);
+  const ba = part(y, ["b", "a"]);
+  const abc = part(y, ["a", "b", "c"]);
+  const none = part(y, []);
+  for (const x of [ab, ba, abc, none, rl]) {
+    console.log(x.a, x.b, x.c, Object.keys(x).sort().join(","));
+  }
+  const parsed = JSON.parse<Pick<User, "id" | "name">>('{"name":"a","id":1}');
+  console.log(lit, parsed, JSON.stringify(parsed));
+  const rs = JSON.parse<Partial<R>[]>('[{"b":"y","a":2},{"b":"z","a":3,"c":true}]');
+  console.log(rs, JSON.stringify(rs));
+}

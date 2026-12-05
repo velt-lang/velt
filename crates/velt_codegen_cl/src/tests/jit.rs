@@ -149,7 +149,7 @@ pub(super) fn stub_symbols() -> [(&'static str, *const u8); 23] {
         ("velt_rt_write_bool", rt_write_bool as *const u8),
         ("velt_rt_write_byte", rt_write_byte as *const u8),
         ("velt_rt_flush", rt_flush as *const u8),
-        ("velt_rt_panic", rt_panic as *const u8),
+        ("velt_test_panic", rt_panic as *const u8),
         ("velt_rt_exit", rt_exit as *const u8),
         ("velt_rt_alloc", rt_alloc as *const u8),
         ("velt_rt_free", rt_free as *const u8),

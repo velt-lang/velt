@@ -55,7 +55,7 @@
 //! object may call nothing else outside itself but the runtime.
 
 use super::{Hook, HOOKS};
-use crate::hook_sig::{Mode, Sig, T};
+use crate::hook_sig::{FnSig, Mode, Sig, T};
 
 /// What every prebuilt hook's symbol starts with.
 pub const PREFIX: &str = "velt_hook_";
@@ -202,9 +202,10 @@ pub fn thread_shared(module_entry: &str) -> &'static [&'static str] {
 
 /// The hooks an object may call in the program that links it (module docs, "Calls out"): the
 /// writer of stdout and stderr (#2196), whose buffers are the program's state, which the number
-/// writers, the allocator's and the panics' reports reach. Each is a lowered hook no construct
-/// lists, of a module every program loads, so every program defines it.
-const CALLS_OUT: &[&str] = &["write_str", "write_byte", "flush_for_exit"];
+/// writers, the allocator's and the panics' reports reach; and the end of a panic, whose mark of
+/// a thread that is already ending the process is the program's. Each is a lowered hook no
+/// construct lists, of a module every program loads, so every program defines it.
+const CALLS_OUT: &[&str] = &["write_str", "write_byte", "flush_for_exit", "panic_exit"];
 
 /// The hooks of [`CALLS_OUT`]: in an object's world each is a declaration, called under the
 /// hook's own symbol (`velt_vir` `mangle` of [`Hook::qualified`]), which every program that links
@@ -233,6 +234,11 @@ pub const fn scalar(sig: &Sig) -> bool {
     let Sig::Fn(f) = sig else {
         return false;
     };
+    scalar_params(f) && (number(&f.ret) || matches!(f.ret, T::Str | T::Void))
+}
+
+/// [`scalar`] whatever the result.
+const fn scalar_params(f: &FnSig) -> bool {
     if f.generics != 0 || f.is_async || f.throws.is_some() {
         return false;
     }
@@ -251,7 +257,7 @@ pub const fn scalar(sig: &Sig) -> bool {
         }
         i += 1;
     }
-    number(&f.ret) || matches!(f.ret, T::Str | T::Void)
+    true
 }
 
 /// Is `t` a number type or `bool`, which cross by value?
@@ -399,14 +405,16 @@ mod tests {
         assert_eq!(of_symbol("velt_hook_f64_to_string"), None);
     }
 
-    /// Each hook an object may call out to crosses as a prebuilt hook's entry does, is no
-    /// prebuilt hook itself, and is live in every program that loads its module: lowered, listed
-    /// by no construct (`velt_sema` `live_roots.rs` `seed_hooks`).
+    /// Each hook an object may call out to crosses as a prebuilt hook's entry does (the end of a
+    /// panic, which never returns, gives back nothing, as `void`), is no prebuilt hook itself, and
+    /// is live in every program that loads its module: lowered, listed by no construct (`velt_sema`
+    /// `live_roots.rs` `seed_hooks`).
     #[test]
     fn calls_out_are_always_live_hooks_that_cross() {
         assert_eq!(calls_out().count(), CALLS_OUT.len(), "{CALLS_OUT:?}");
         for h in calls_out() {
-            assert!(scalar(&h.sig), "{}", h.name);
+            let ends = matches!(&h.sig, Sig::Fn(f) if f.ret == T::Never && scalar_params(f));
+            assert!(scalar(&h.sig) || ends, "{}", h.name);
             assert!(
                 !h.prebuilt && h.lowered && h.constructs.is_empty(),
                 "{}",

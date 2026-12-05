@@ -1,0 +1,120 @@
+// As in TypeScript, an `await` of a promise that never settles doesn't end a function's body
+// (#4382): one declared `Promise<never>` that ends with it has a reachable end (TS2534), one
+// declared to give a value doesn't return on that path (TS2355, TS2366), and an arrow ending
+// with it gives `Promise<void>`. Calling a `never` function, `return await`, and `throw` end it;
+// a `switch` ends when every clause does, and a `?:` or an initializer never ends a path.
+async function stop(s: string): Promise<never> {
+  console.log("stop " + s);
+  process.exit(0);
+}
+function fail(): never {
+  throw new Error("f");
+}
+async function a(): Promise<never> {
+  await stop("x");
+}
+async function b(): Promise<number> {
+  await stop("x");
+}
+async function c(ok: boolean): Promise<number> {
+  if (ok) return 1;
+  await stop("x");
+}
+async function d(): Promise<never> {
+  fail();
+}
+async function e(): Promise<never> {
+  return await stop("x");
+}
+async function f2(): Promise<never> {
+  throw new Error("t");
+}
+async function g(): Promise<string> {
+  const v: string = await stop("x");
+  return v;
+}
+const h: (s: string) => Promise<never> = async (s) => {
+  await stop(s);
+};
+
+// A `switch` ends only when every clause does; a `?:` and a declaration's initializer never
+// end a path, whatever their type; a call of a `never` function as a statement does.
+async function s1(k: number): Promise<number> {
+  switch (k) {
+    case 1:
+      return 1;
+    default:
+      await stop("d");
+  }
+}
+async function s2(k: number): Promise<number> {
+  switch (k) {
+    default:
+      await stop("d");
+  }
+}
+async function t1(k: number): Promise<number> {
+  k > 0 ? fail() : await stop("x");
+}
+async function t2(k: number): Promise<number> {
+  k > 0 ? await stop("a") : await stop("b");
+}
+async function v1(k: number): Promise<number> {
+  const v = fail();
+}
+async function v2(k: number): Promise<number> {
+  const w = k > 0 ? fail() : fail();
+}
+async function n1(k: number): Promise<never> {
+  const v = fail();
+}
+const a1 = async (k: number) => {
+  const v = fail();
+};
+const a2 = async function (k: number) {
+  const v = fail();
+};
+async function ok1(k: number): Promise<number> {
+  switch (k) {
+    case 1:
+      return 1;
+    default:
+      fail();
+  }
+}
+type U = "a" | "b";
+function ok2(u: U): number {
+  switch (u) {
+    case "a":
+      return 1;
+    case "b":
+      return 2;
+  }
+}
+
+// A `never` call statement ends a path for TypeScript only when it calls a declared function or
+// method, not in parentheses: these give `Promise<void>`.
+const failC = (): never => {
+  throw new Error("c");
+};
+const c1 = async (k: number) => {
+  failC();
+};
+const c2 = async function (k: number) {
+  failC();
+};
+const c3 = async (k: number) => {
+  (fail());
+};
+const c4 = async function (k: number) {
+  (fail());
+};
+
+async function main() {
+  const pa1: Promise<never> = a1(1);
+  const pa2: Promise<never> = a2(1);
+  const pc1: (k: number) => Promise<never> = c1;
+  const pc2: (k: number) => Promise<never> = c2;
+  const pc3: (k: number) => Promise<never> = c3;
+  const pc4: (k: number) => Promise<never> = c4;
+}

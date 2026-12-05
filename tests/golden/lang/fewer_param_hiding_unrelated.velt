@@ -1,0 +1,75 @@
+// Function values widened where they can never be a function that hides a parameter (#3038):
+// parameters passed only arrows, a `Promise<void>`'s `resolve` kept as a `() => void`, a
+// generic function's parameter. They run as in Node.
+function tick(label?: string): void {
+  console.log("tick " + (label ?? "none"));
+}
+function run(f: () => void): void {
+  f();
+}
+function each(cb: () => void): void {
+  [1, 2].forEach(cb);
+}
+run(tick);
+each(() => console.log("each"));
+
+function twice(f: () => number): number[] {
+  return [1, 2].map(f);
+}
+console.log(twice(() => 7).join());
+
+function later(f: () => void): Promise<void> {
+  return Promise.resolve().then(f);
+}
+
+function lift<T>(f: () => T): (x: number) => T {
+  return f;
+}
+const opt: () => string = (x?: string) => x ?? "none";
+console.log(opt());
+console.log(lift(() => "lifted")(3));
+
+class Emitter {
+  handlers: ((x: number) => void)[] = [];
+  on(cb: (x: number) => void): void {
+    this.handlers.push(cb);
+  }
+  emit(x: number): void {
+    for (const h of this.handlers) h(x);
+  }
+}
+function listen(e: Emitter, cb: () => void): void {
+  e.on(cb);
+}
+const em = new Emitter();
+listen(em, () => console.log("heard"));
+em.emit(1);
+
+// A `const` arrow in a method, passed where a callback takes more parameters, while the
+// program keeps a hidden `() => string` elsewhere.
+const kept: (() => string)[] = [];
+kept.push((label?: string) => "kept " + (label ?? "none"));
+function onEach(cb: (x: number) => string): void {
+  console.log(cb(1));
+}
+const topic = {
+  subscribe(): void {
+    const unsubscribe = (): string => "unsubscribed";
+    onEach(unsubscribe);
+  },
+};
+topic.subscribe();
+for (const k of kept) console.log(k());
+
+async function main(): Promise<void> {
+  let done: () => void = () => {};
+  const p = new Promise<void>((resolve) => {
+    done = resolve;
+  });
+  setTimeout(() => done(), 1);
+  await p;
+  const hs: (() => void)[] = [() => console.log("h")];
+  for (const h of hs) [1].forEach(h);
+  await later(() => console.log("later"));
+}
+main();

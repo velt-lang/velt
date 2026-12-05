@@ -85,7 +85,10 @@ impl FnCx<'_, '_> {
         if prop.name.starts_with("getOwnPropertyDescriptor") {
             self.note_descriptor_read();
         }
-        if ns.name == "Reflect" && prop.name == "ownKeys" && !self.is_local_name("Reflect") {
+        if crate::global_this::global_spelling(&ns.name) == "Reflect"
+            && prop.name == "ownKeys"
+            && !self.is_local_name(&ns.name)
+        {
             // `Reflect.ownKeys(r)` of a record: its string keys, then its symbol keys.
             if let Some(h) =
                 self.record_own_keys(args, velt_common::std_key!(record_own_keys), span)
@@ -93,7 +96,7 @@ impl FnCx<'_, '_> {
                 return Some(h);
             }
         }
-        if ns.name == "Array" && prop.name == "isArray" && self.builtin_array(ns) {
+        if prop.name == "isArray" && self.builtin_array(ns) {
             // An `any` / `unknown` argument is `dynamic_narrow`'s, checked before.
             return Some(self.array_is_array(args, span));
         }
@@ -195,23 +198,24 @@ impl FnCx<'_, '_> {
 
     /// Does `ns` name the prelude's `Object` (not shadowed)?
     pub(crate) fn is_prelude_object(&mut self, ns: &ast::Ident) -> bool {
-        if ns.name != "Object" || self.is_local_name("Object") {
+        if crate::global_this::global_spelling(&ns.name) != "Object" || self.is_local_name(&ns.name)
+        {
             return false;
         }
         let prelude = self.cx.prelude_adt("Object");
         matches!(
-            self.cx.lookup_item_at(self.module, "Object", ns.span),
+            self.cx.lookup_item_at(self.module, &ns.name, ns.span),
             Some(Item::Def(d)) if Some(d) == prelude
         )
     }
 
     /// Does `ns` name the built-in `Array` (no local, function or class of that name)?
     pub(super) fn builtin_array(&mut self, ns: &ast::Ident) -> bool {
-        ns.name == "Array"
-            && !self.is_local_name("Array")
+        crate::global_this::global_spelling(&ns.name) == "Array"
+            && !self.is_local_name(&ns.name)
             && self
                 .cx
-                .lookup_item_at(self.module, "Array", ns.span)
+                .lookup_item_at(self.module, &ns.name, ns.span)
                 .is_none()
     }
 

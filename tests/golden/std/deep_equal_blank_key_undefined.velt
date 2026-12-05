@@ -1,0 +1,69 @@
+// `deepEqual` of a `Map` or a `Record` held as `any` with a live entry of the key `""` holding
+// `undefined`: a live entry, not a deleted one (#4346), next to deleted entries, in large maps
+// (compared through an index) and in an object; a `Record` against an object literal.
+
+function mapOf(entries: [string, any][]): any {
+  return new Map<string, any>(entries) as any;
+}
+
+function big(blank: boolean): any {
+  const m = new Map<string, any>();
+  for (let i = 0; i < 40; i++) {
+    m.set("k" + i, i);
+  }
+  if (blank) {
+    m.set("", undefined);
+  }
+  return m as any;
+}
+
+const empty = mapOf([]);
+console.log("map blank vs empty", deepEqual(mapOf([["", undefined]]), empty));
+console.log("empty vs map blank", deepEqual(empty, mapOf([["", undefined]])));
+console.log("map blank vs blank", deepEqual(mapOf([["", undefined]]), mapOf([["", undefined]])));
+console.log("map blank vs one", deepEqual(mapOf([["", undefined]]), mapOf([["", 1]])));
+console.log("map one vs one", deepEqual(mapOf([["", 1]]), mapOf([["", 1]])));
+
+const deletedOnly = new Map<string, any>([["x", 1]]);
+deletedOnly.delete("x");
+console.log("deleted vs empty", deepEqual(deletedOnly as any, empty));
+
+const both = new Map<string, any>([["x", 1], ["", undefined], ["y", 2]]);
+both.delete("x");
+both.delete("y");
+console.log("deleted and blank vs blank", deepEqual(both as any, mapOf([["", undefined]])));
+console.log("deleted and blank vs deleted", deepEqual(both as any, deletedOnly as any));
+console.log("deleted vs deleted and blank", deepEqual(deletedOnly as any, both as any));
+
+const ordered = new Map<string, any>([["a", 1], ["", undefined]]);
+const reordered = new Map<string, any>([["x", 0], ["", undefined], ["a", 1]]);
+reordered.delete("x");
+console.log("blank out of place", deepEqual(ordered as any, reordered as any));
+
+console.log("big blank vs big", deepEqual(big(true), big(false)));
+console.log("big vs big blank", deepEqual(big(false), big(true)));
+console.log("big blank vs big blank", deepEqual(big(true), big(true)));
+
+const r: Record<string, any> = {};
+r[""] = undefined;
+console.log("record blank vs {}", deepEqual(r as any, {} as any));
+const rd: Record<string, any> = { gone: 1 };
+delete rd["gone"];
+console.log("record deleted vs {}", deepEqual(rd as any, {} as any));
+console.log("record blank vs deleted", deepEqual(r as any, rd as any));
+const r2: Record<string, any> = { gone: 1 };
+r2[""] = undefined;
+delete r2["gone"];
+console.log("record blank, deleted vs blank", deepEqual(r2 as any, r as any));
+
+const o: any = { "": undefined };
+console.log("object blank vs {}", deepEqual(o, {} as any));
+console.log("object blank vs blank", deepEqual(o, { "": undefined } as any));
+
+// A `Record` and an object literal are both plain objects: compared by their keys.
+const rec: Record<string, any> = { a: 1 };
+console.log("record vs object", deepEqual(rec as any, { a: 1 } as any));
+console.log("object vs record", deepEqual({ a: 1 } as any, rec as any));
+console.log("record vs other object", deepEqual(rec as any, { a: 2 } as any));
+const recEmpty: Record<string, any> = {};
+console.log("empty record vs {}", deepEqual(recEmpty as any, {} as any));
