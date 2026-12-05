@@ -1,0 +1,4 @@
+caught Cannot access 'k' before initialization
+caught Cannot access 'k' before initialization
+caller caught Cannot access 'k' before initialization
+ran 41
