@@ -371,6 +371,14 @@ export function flushForExit(): void {
 }
 
 /**
+ * `flushForExit` for a program that goes on: a caught panic's report, which must not wait forever
+ * for a thread blocked in a write (into a pipe nobody reads) while it holds the shared lock.
+ */
+export function flushBounded(): void {
+  writeLast(LOCAL.get() as usize, false);
+}
+
+/**
  * The process's end on Windows: what stdout holds written without waiting for a lock an ended
  * thread held (stdout_shared.velt `writeAtProcessEnd`).
  */

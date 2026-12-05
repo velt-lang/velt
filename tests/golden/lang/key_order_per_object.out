@@ -1,0 +1,20 @@
+a,b a,b { a: 1, b: 'x' } {"a":1,"b":"x"}
+b,a b,a { b: 'y', a: 2 } {"b":"y","a":2}
+b,a b,a { b: 'z', a: 3 } {"b":"z","a":3}
+[ { a: 1, b: 'x' }, { b: 'y', a: 2 }, { b: 'z', a: 3 } ]
+[{"a":1,"b":"x"},{"b":"y","a":2},{"b":"z","a":3}]
+b,a b,a { b: 'y', a: 2 } {"b":"y","a":2}
+x,y,z { x: 1, y: 2, z: 3 } {"x":1,"y":2,"z":3}
+z,x,y { z: 6, x: 4, y: 5 } {"z":6,"x":4,"y":5}
+11
+a,b { a: 1, b: 2 } {"a":1,"b":2} a,b {"a":1,"b":2}
+a,b,note { a: 1, b: 2, note: 'n' } {"a":1,"b":2,"note":"n"} a,b,note {"a":1,"b":2,"note":"n"}
+a,b,note { a: 1, b: 2, note: 'm' } {"a":1,"b":2,"note":"m"} a,b,note {"a":1,"b":2,"note":"m"}
+a,b { a: 1, b: 2 } {"a":1,"b":2} a,b {"a":1,"b":2}
+a,b,note { a: 1, b: 2, note: 'again' } {"a":1,"b":2,"note":"again"} a,b,note {"a":1,"b":2,"note":"again"}
+note,b,a { note: 'first', b: 4, a: 3 } {"note":"first","b":4,"a":3} note,b,a {"note":"first","b":4,"a":3}
+b,a,note { b: 4, a: 3, note: 'back' } {"b":4,"a":3,"note":"back"} b,a,note {"b":4,"a":3,"note":"back"}
+a,b,note { a: 7, b: 8, note: 'through any' } {"a":7,"b":8,"note":"through any"}
+a,note,b { a: 5, note: 'p', b: 6 } {"a":5,"note":"p","b":6} a,note,b {"a":5,"note":"p","b":6}
+k1,k2,k3,k4,k5,k6,k7,k8,k9,k10,k11,k12,k13,k14,k15,last
+{"k1":1,"k2":2,"k3":3,"k4":4,"k5":5,"k6":6,"k7":7,"k8":8,"k9":9,"k10":10,"k11":11,"k12":12,"k13":13,"k14":14,"k15":15,"last":16}

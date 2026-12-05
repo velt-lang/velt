@@ -358,6 +358,7 @@ fn snapshot_hello() {
 static#0 align=1 "Hello, Velt!"
 extern#0 velt_test_write_str(u32, ptr) -> unit
 extern#1 velt_test_write_byte(u32, u8) -> unit
+extern#2 velt_test_panic(ptr) -> unit noreturn
 
 fn#0 internal _V4main() -> unit {
   let _0: u64
@@ -399,30 +400,39 @@ fn#3 internal _V3stdP4langP5hooksP6stdoutN9writeByte(u32, u8) -> unit {
     return ()
 }
 
-fn#4 internal _V3stdP4langP5hooksP6stdoutN12flushForExit() -> unit {
+fn#4 internal _V3stdP4langP5hooksP5panicN9panicExit(ptr, bool) -> unit cold {
+  param _0: ptr [nonnull dereferenceable(24)] // msg
+  param _1: bool // flush
+  bb0:
+    call extern#2 velt_test_panic(_0) -> bb1
+  bb1:
+    unreachable
+}
+
+fn#5 internal _V3stdP4langP5hooksP6stdoutN12flushForExit() -> unit {
   bb0:
     return ()
 }
 
-fn#5 export velt_main() -> i32 {
+fn#6 export velt_main() -> i32 {
   bb0:
-    call fn#6 _V3stdP4langP5hooksP6stdoutN10initOutput() -> bb1
+    call fn#7 _V3stdP4langP5hooksP6stdoutN10initOutput() -> bb1
   bb1:
-    call fn#7 _V3stdP4langP5hooksP6stdoutN17registerExitFlush() -> bb2
+    call fn#8 _V3stdP4langP5hooksP6stdoutN17registerExitFlush() -> bb2
   bb2:
     call fn#0 _V4main() -> bb3
   bb3:
-    call fn#4 _V3stdP4langP5hooksP6stdoutN12flushForExit() -> bb4
+    call fn#5 _V3stdP4langP5hooksP6stdoutN12flushForExit() -> bb4
   bb4:
     return 0_i32
 }
 
-fn#6 internal _V3stdP4langP5hooksP6stdoutN10initOutput() -> unit {
+fn#7 internal _V3stdP4langP5hooksP6stdoutN10initOutput() -> unit {
   bb0:
     return ()
 }
 
-fn#7 internal _V3stdP4langP5hooksP6stdoutN17registerExitFlush() -> unit {
+fn#8 internal _V3stdP4langP5hooksP6stdoutN17registerExitFlush() -> unit {
   bb0:
     return ()
 }

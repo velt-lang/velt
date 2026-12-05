@@ -297,6 +297,10 @@ impl FnCx<'_, '_> {
         self.cx
             .demand_std(velt_common::std_module!(lang_hooks_frozen));
         let (bool_, f64_, ret) = (self.cx.ty.bool_, self.cx.ty.f64, call.ty);
+        // The new length (`push`, `unshift`): the test stands before the call, which stays the
+        // value, a number in the program (`numbers.rs`).
+        let length = !returns && self.is_std_api_value(&call);
+        let then_ty = if length { self.cx.ty.unit } else { ret };
         let x = self.expr(object, None, Want::Borrow);
         let cond = self.intrinsic(Intrinsic::IsFrozen, vec![x], bool_, span);
         // The arguments, in order (Node evaluates them before the method runs): the numbers the
@@ -400,16 +404,25 @@ impl FnCx<'_, '_> {
                     ty::F64::of(argc),
                 )
                 .emit_fault(self, never, span);
-                self.coerce(fail, ret)
+                self.coerce(fail, then_ty)
             }
         };
         let then = self.with_lets(lets, value);
+        let (els, after) = match length {
+            true => (self.unit_expr(span), Some(call)),
+            false => (call, None),
+        };
         let kind = H::If {
             cond: Box::new(cond),
             then: Box::new(then),
-            els: Box::new(call),
+            els: Box::new(els),
         };
-        self.mk(kind, ret, span)
+        let test = self.mk(kind, then_ty, span);
+        let Some(call) = after else {
+            return test;
+        };
+        let kind = hir::StmtKind::Expr(test);
+        self.with_lets(vec![hir::Stmt { kind, span }], call)
     }
 
     /// `if (object.length >= 2) object.slice().sort(cmp)`: the comparator's calls (and errors)

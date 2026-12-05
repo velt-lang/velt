@@ -176,7 +176,7 @@ impl ProgramBuilder {
             write_bool: pb.ext("velt_rt_write_bool", &[U32, Bool], Unit, false),
             write_byte: pb.ext("velt_rt_write_byte", &[U32, U8], Unit, false),
             flush: pb.ext("velt_rt_flush", &[], Unit, false),
-            panic: pb.ext("velt_rt_panic", &[Ptr], Unit, true),
+            panic: pb.ext("velt_test_panic", &[Ptr], Unit, true),
             exit: pb.ext("velt_rt_exit", &[I32], Unit, true),
             alloc: pb.ext("velt_rt_alloc", &[U64, U64], Ptr, false),
             free: pb.ext("velt_rt_free", &[Ptr, U64, U64], Unit, false),

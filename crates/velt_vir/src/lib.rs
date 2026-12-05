@@ -59,7 +59,7 @@
 //!
 //! # Other lowering conventions
 //! * Integer `/` and `%` check the divisor for zero (branch to a per-function block that calls
-//!   `velt_rt_panic("division by zero")`); signed `x / -1` is lowered as wrapping negation and
+//!   std's `panicExit("division by zero")`); signed `x / -1` is lowered as wrapping negation and
 //!   `x % -1` as `0`, so backends never see the `MIN / -1` trap. Float `%` is emitted as
 //!   `BinOp::Rem` on floats with C `fmod` semantics (codegen calls libm `fmod`/`fmodf`).
 //! * `**` calls std's `powI64` hook on integers and its `powF64` hook on floats (operands widened

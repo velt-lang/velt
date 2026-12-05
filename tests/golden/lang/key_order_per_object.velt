@@ -1,0 +1,122 @@
+// Each object of a struct or object type lists its keys in its own order when the type's
+// literals write them in different orders, or code assigns an optional key later (#1593):
+// `Object.keys`, `for...in`, `console.log`, `JSON.stringify` and a value held as `any` all list
+// the keys in the order they were added, as JavaScript does. A key deleted and assigned again
+// goes last. A type of more than 15 keys keeps one order for all its objects.
+// Node twin: key_order_per_object.mjs.
+interface P {
+  a: number;
+  b: string;
+}
+
+interface V {
+  x: number;
+  y: number;
+  z: number;
+}
+
+interface L {
+  a: number;
+  note?: string;
+  b: number;
+}
+
+interface Big {
+  k1: number;
+  k2: number;
+  k3: number;
+  k4: number;
+  k5: number;
+  k6: number;
+  k7: number;
+  k8: number;
+  k9: number;
+  k10: number;
+  k11: number;
+  k12: number;
+  k13: number;
+  k14: number;
+  k15: number;
+  last?: number;
+}
+
+function walk(o: any): string {
+  const ks: string[] = [];
+  for (const k in o) {
+    ks.push(k);
+  }
+  return ks.join(",");
+}
+
+function showP(p: P): void {
+  const ks: string[] = [];
+  for (const k in p) {
+    ks.push(k);
+  }
+  console.log(Object.keys(p).join(","), ks.join(","), p, JSON.stringify(p));
+}
+
+function showV(v: V): void {
+  console.log(Object.keys(v).join(","), v, JSON.stringify(v));
+}
+
+function showL(l: L): void {
+  const h: any = l;
+  console.log(Object.keys(l).join(","), l, JSON.stringify(l), walk(h), JSON.stringify(h));
+}
+
+function p1(): P {
+  return { a: 1, b: "x" };
+}
+
+function p2(): P {
+  return { b: "y", a: 2 };
+}
+
+function main() {
+  // Literals that disagree.
+  const ps: P[] = [p1(), p2(), { b: "z", a: 3 }];
+  for (const p of ps) {
+    showP(p);
+  }
+  console.log(ps);
+  console.log(JSON.stringify(ps));
+  const h: any = ps[1];
+  console.log(Object.keys(h).join(","), walk(h), h, JSON.stringify(h));
+  // An all-number type.
+  const v1: V = { x: 1, y: 2, z: 3 };
+  const v2: V = { z: 6, x: 4, y: 5 };
+  showV(v1);
+  showV(v2);
+  console.log(v1.x + v2.x + v2.z);
+  // An optional key assigned later goes last; deleted and assigned again, last again.
+  const l: L = { a: 1, b: 2 };
+  showL(l);
+  l.note = "n";
+  showL(l);
+  l.note = "m";
+  showL(l);
+  delete l.note;
+  showL(l);
+  l.note = "again";
+  showL(l);
+  const m: L = { note: "first", b: 4, a: 3 };
+  showL(m);
+  delete m.note;
+  m.note = "back";
+  showL(m);
+  const la: any = { a: 7, b: 8 } as L;
+  la.note = "through any";
+  console.log(Object.keys(la).join(","), la, JSON.stringify(la));
+  // An object `JSON.parse` builds lists the keys it read.
+  const q = JSON.parse<L>(`{"a":5,"note":"p","b":6}`);
+  showL(q);
+  // More than 15 keys: the type's order.
+  const big: Big = {
+    k1: 1, k2: 2, k3: 3, k4: 4, k5: 5, k6: 6, k7: 7, k8: 8,
+    k9: 9, k10: 10, k11: 11, k12: 12, k13: 13, k14: 14, k15: 15,
+  };
+  big.last = 16;
+  console.log(Object.keys(big).join(","));
+  console.log(JSON.stringify(big));
+}
