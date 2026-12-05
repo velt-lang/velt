@@ -1957,14 +1957,17 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `dynamic_tuple_view`: a place, or a call whose callee returns a type parameter, each element
   type converting to the target's; a union with one tuple member takes it as that member) as
   `AnyTo(U, t as any)`, so a write through either name is seen through the other, as in Node. A
-  call's fresh result is rebuilt as before (a new tuple). The tuple types such an `AnyTo` reads
-  from are boxed too (VIR fact `tuple_view_sources`), so a write through the view reaches a tuple
-  original. A view type's box has one word before the elements: 0 for a plain tuple, else the
+  call's fresh result is rebuilt as before (a new tuple). In a program with tuple view types,
+  the tuple types such an `AnyTo` reads from, and every tuple type converted to `any`, are boxed
+  too (VIR fact `tuple_view_sources`), so the `any` holds the tuple itself: a write through a
+  view reaches a tuple original whichever way its `any` came, and so does `AnySetIndex` of an
+  element. In a program without them that write stops with a `TypeError` (the `any` holds a
+  copy). A view type's box has one word before the elements: 0 for a plain tuple, else the
   hook object `TupleView` (`target`: the original as an `any`) tagged with bit 0. The elements
   are the view's mirror. A read of element `i` of a view first brings it up to date
   (`tupleViewAt`, converted unless `tupleViewKeeps` finds the same value). A write writes the
-  element, then the original (`tupleViewSet`, a `TypeError` when the original cannot hold the
-  value, as for array views). Any other access to the contents brings every element up to date.
+  element, then that element only to the original (`tupleViewSet`, a `TypeError` when the
+  original cannot hold the value, as for array views): the mirror's other elements may be stale. Any other access to the contents brings every element up to date.
   The runtime's table of array views (rt_abi.md "Views") holds tuple views too, keyed by the
   original's data pointer and the view type, so two conversions of one value give one box. A
   view converts to `any` as its `target`. It drops its elements, the view object and its table
