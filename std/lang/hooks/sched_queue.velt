@@ -467,19 +467,3 @@ export function reverse(k: usize): usize {
   }
   return rev;
 }
-
-/**
- * Wakes waker `w` (giving its reference back) as output: a writer woken by room to write queues
- * behind input, as the work tasks make (above).
- */
-export function wakeOutput(w: usize): void {
-  const e = t.here();
-  if (e === 0) {
-    m.wakeOwned(w);
-    return;
-  }
-  const was = m.ld32(e + t.E_DISPATCH);
-  m.st32(e + t.E_DISPATCH, t.D_OUTPUT);
-  m.wakeOwned(w);
-  m.st32(e + t.E_DISPATCH, was);
-}

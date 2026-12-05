@@ -13,6 +13,7 @@ import * as hr from "./sched_node_handed";
 import * as mon from "./sched_monitor";
 import * as order from "./sched_order";
 import * as ow from "./sched_order_wait";
+import * as ws from "./sched_order_waits";
 import * as q from "./sched_queue";
 import * as rx from "./sched_relax";
 import * as sl from "./sched_sleep";
@@ -197,14 +198,14 @@ export function timersAny(e: usize): bool {
 
 /**
  * The look of a round of yields is due on worker `e` (sched_tick.velt `ioDue`, after
- * sched_yield_round.velt `lookNow`): true when the round's look would find nothing to fire, so it is left out: nothing came from
- * another thread (the inbox, which the round held back: sched_loop.velt `turnShared`), no sleep
- * is due, and one read of the clock is before the first sleep's deadline and the time Node's timer
- * order waits for (`O_WAKE_AT`, which sched_order.velt `quiet` reads too: a look would only fire
- * this worker's sleeps). The worker is armed again, and the I/O countdown goes on from the polls
- * kept in `E_YTICK`, as between two looks without a round. Node's loop too reads the clock once
- * per turn and compares it with its timers' first expiry. Programs that hand promises over look
- * each round (the turn's boundary: sched_tick.velt `ioTick`).
+ * sched_yield_round.velt `lookNow`): true when the round's look would find nothing to fire, so it
+ * is left out: nothing came from another thread (the inbox, which the round held back:
+ * sched_loop.velt `turnShared`), no sleep is due, and one read of the clock is before the first
+ * sleep's deadline and the time Node's timer order waits for (`O_WAKE_AT`, which sched_order.velt
+ * `quiet` reads too: a look would only fire this worker's sleeps). The worker is armed again, and
+ * the I/O countdown goes on from the polls kept in `E_YTICK`, as between two looks without a round.
+ * Node's loop too reads the clock once per turn and compares it with its timers' first expiry.
+ * Programs that hand promises over look each round (the turn's boundary: sched_tick.velt `ioTick`).
  */
 @inline("always")
 export function roundIdle(e: usize): bool {
@@ -228,7 +229,7 @@ export function roundIdle(e: usize): bool {
     at = sl.nextDeadline(wb);
   }
   if (stdUsed("nodeTimers")) {
-    const w = order.waitsFor();
+    const w = ws.waitsFor();
     if (w === 0) {
       return false;
     }
@@ -236,7 +237,7 @@ export function roundIdle(e: usize): bool {
       at = w;
     }
   }
-  if (at === 0 || at === order.NONE_WAITS || sl.clock() >= at) {
+  if (at === 0 || at === ws.NONE_WAITS || sl.clock() >= at) {
     return false;
   }
   m.st(e + t.E_YROUND, t.YROUND_ARMED);
