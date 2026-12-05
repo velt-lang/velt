@@ -1,0 +1,20 @@
+// velt/lang/hooks (internal): `#out-libc` where the target has neither macOS's nor Linux's C
+// library (WebAssembly). No build there runs std's writer of stdout and stderr (`#stdout-sys`' default
+// is the runtime's, out_rt.velt), so nothing calls these; they give `velt check --std` a variant to
+// check out_posix.velt with: no thread key, no clock, no sleep at the writer's lock.
+
+/** A thread's sleep at the writer's lock, and its wake: one thread, nothing sleeps. */
+export { wordWait, wordWake } from "./word_wait_none";
+
+/** No thread key (0: none left). */
+export function newKey(end: usize): u64 {
+  return 0;
+}
+
+/** No thread key to set. */
+export function setKey(key: u64, value: usize): void {}
+
+/** No monotonic clock: 0, as when the allocator has no room. */
+export function nowMs(): u64 {
+  return 0;
+}
