@@ -113,6 +113,7 @@ impl FnCx<'_, '_> {
                 }
             }
             None if self.cx.class_of(elem).is_some() => self.common_base(elems, &mut out, elem),
+            None if self.promise_fn(elem) => self.common_fn_rejection(elems, &mut out, elem),
             None if self.never_result_fn(elem) => self.never_fn_elem(elems, &mut out, elem),
             _ => elem,
         };
@@ -335,7 +336,7 @@ impl FnCx<'_, '_> {
         self.note_anon_written(def, ps.iter().map(|(_, v)| *v));
         // Its own order, the declaration's: a field-only interface of these fields shares this
         // type after erasure, and its literals' orders must not decide this one's (#1593).
-        self.note_literal_order(def, fields.len(), (0..fields.len() as u32).collect());
+        self.note_literal_order(def, fields.len(), (0..fields.len() as u32).collect(), None);
         let ty = self.cx.ty.intern(TyKind::Adt(def, type_args.clone()));
         let kind = H::AdtLit {
             def,
@@ -490,7 +491,10 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let fields = self.cx.adt(d).expect("ICE: struct").fields.clone();
         let sname = self.literal_name(d);
-        let mut values = self.struct_values(d, &sname, &fields, (&mut slots, hints), props);
+        let (mut values, written) =
+            self.struct_values(d, &sname, &fields, (&mut slots, hints), props);
+        // The order JavaScript adds these keys in (#1593).
+        self.note_literal_order(d, fields.len(), written, Some(span));
         let lets = self.bind_in_written_order(&mut values, &fields, props);
         let lit = self.finish_struct(d, slots, values, exp, span);
         self.with_lets(lets, lit)
@@ -610,7 +614,7 @@ impl FnCx<'_, '_> {
         fields: &[FieldInfo],
         (slots, hints): (&mut [Option<TyId>], &[Option<TyId>]),
         props: &[ast::ObjectProp],
-    ) -> Vec<Option<hir::Expr>> {
+    ) -> (Vec<Option<hir::Expr>>, Vec<u32>) {
         let ps = self.props(props);
         let mut values: Vec<Option<hir::Expr>> = fields.iter().map(|_| None).collect();
         let mut written: Vec<u32> = vec![];
@@ -666,9 +670,7 @@ impl FnCx<'_, '_> {
             values[i] = Some(h);
             written.push(i as u32);
         }
-        // The order JavaScript adds these keys in (#1593).
-        self.note_literal_order(d, fields.len(), written);
-        values
+        (values, written)
     }
 
     /// `value: undefined` in a literal of a finished iterator result without a `value` (an object

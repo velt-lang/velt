@@ -198,6 +198,14 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
     if kind != FnKind::Closure && cx.any_call_report(span, m, allowed) {
         return;
     }
+    // A `ReferenceError` of a `const` read before its declaration: checked again with those
+    // reads stopping the program instead (`tdz_stops`).
+    if cx.is_reference_error(m) {
+        let decls = cx.fn_sites.tdz_thrown.clone();
+        if cx.seed_tdz_stops(&decls) {
+            return;
+        }
+    }
     let at = site_of(cx, d, m);
     let mn = cx.display(m);
     let f = cx.fn_info(d);
@@ -305,6 +313,11 @@ pub(super) fn seed_stored(cx: &mut Ctx, fns: &[DefId]) -> bool {
 /// (`Ctx::closure_sites_for`), or with none known to the sites `used_as` matches
 /// (`Ctx::seed_fn_sites`). True when a site takes them.
 fn seed_sites(cx: &mut Ctx, used_as: TyId, own: TyId, sites: &[Span]) -> bool {
+    // What the call of a function returning a generator throws goes to the call's site of a
+    // function type written without `throws` (#4470).
+    if let Some(call) = cx.call_var_site(used_as) {
+        return cx.seed_fn_sites(used_as, own, Some(call), None);
+    }
     if sites.is_empty() {
         return cx.seed_fn_sites(used_as, own, None, None);
     }

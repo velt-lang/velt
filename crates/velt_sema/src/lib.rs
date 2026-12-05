@@ -75,6 +75,7 @@ mod expansive_types;
 mod ffi_ptr;
 mod finalize;
 mod flow;
+mod fn_hiding;
 mod fn_types;
 mod freezable;
 mod fresh_returns;

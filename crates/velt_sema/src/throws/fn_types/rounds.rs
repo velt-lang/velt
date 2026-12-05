@@ -67,7 +67,19 @@ impl FnSites {
 
     /// The sets to check the program with again, when this check added to them.
     pub fn grown(&self) -> Option<FnTypeSeeds> {
-        (self.grew && !self.last).then(|| self.found.clone())
+        let mut seeds = (self.grew && !self.last).then(|| self.found.clone())?;
+        // Reads of more late `const`s stop now: what the sets took from their `ReferenceError`
+        // goes, and the next check infers them again (`throws::tdz_stops`).
+        if let Some(re) = self.tdz_strip {
+            let keep = |p: &Portable| !matches!(p, Portable::Def(d, ..) if *d == re);
+            let sets = (seeds.sites.values_mut())
+                .chain(seeds.hints.values_mut().map(|h| &mut h.1))
+                .chain(seeds.slots.values_mut().map(|h| &mut h.1));
+            for set in sets {
+                set.retain(keep);
+            }
+        }
+        Some(seeds)
     }
 
     /// The variables could not express what this check found: check again with their solved

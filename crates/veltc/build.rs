@@ -38,10 +38,11 @@ fn export_runtime() {
     }
 }
 
-/// Export, besides the runtime's symbols, `velt`'s forwards of the stdout writer's hooks that
-/// std's prebuilt objects call out to (src/dev/calls_out.rs): the hook library `velt dev` loads
-/// calls them for the program's (`_V3stdP4langP5hooksP6stdoutN*`, the hooks' symbols). A list
-/// of its own, which the linker takes with the runtime's.
+/// Export, besides the runtime's symbols, `velt`'s forwards of the hooks that std's prebuilt
+/// objects call out to (src/dev/calls_out.rs): the hook library `velt dev` loads calls them for
+/// the program's (`_V3stdP4langP5hooksP6stdoutN*`, the stdout writer's symbols, and
+/// `_V3stdP4langP5hooksP5panicN9panicExit`, the end of a panic). A list of its own, which the
+/// linker takes with the runtime's.
 fn export_calls_out() {
     let Some(out) = std::env::var_os("OUT_DIR") else {
         return;
@@ -50,12 +51,12 @@ fn export_calls_out() {
     let (file, text, flag) = match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
         Ok("linux") => (
             "calls_out.dynlist",
-            "{\n  _V3stdP4langP5hooksP6stdoutN*;\n};\n",
+            "{\n  _V3stdP4langP5hooksP6stdoutN*;\n  _V3stdP4langP5hooksP5panicN9panicExit;\n};\n",
             "--dynamic-list=",
         ),
         Ok("macos") => (
             "calls_out.exports",
-            "__V3stdP4langP5hooksP6stdoutN*\n",
+            "__V3stdP4langP5hooksP6stdoutN*\n__V3stdP4langP5hooksP5panicN9panicExit\n",
             "-exported_symbols_list,",
         ),
         _ => return,

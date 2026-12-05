@@ -299,6 +299,48 @@ function main() {
     assert_eq!(outs[0].3, outs[1].3);
 }
 
+/// Two threads panicking in the object at once: the object calls the program's end of a panic
+/// (`prebuilt::calls_out`), whose guard is the program's value per thread, so each thread reports
+/// its own panic at most once, after what stdout holds, and the process ends with code 101, as
+/// with the module loaded in the object's place.
+#[test]
+fn two_threads_panicking_in_an_object_end_the_process() {
+    let src = r#"import { value } from "velt/zz_prebuilt";
+import { workerCount } from "velt/task";
+
+async function hit(s: string): Promise<f64> {
+  return value(s, 0, 3);
+}
+
+async function main() {
+  console.log("before");
+  const a = spawn(hit("12"), { worker: workerCount() > 1 ? 1 : 0 });
+  const b = spawn(hit("34"), { worker: 0 });
+  console.log(await a, await b);
+}
+"#;
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let threads = ("VELT_THREADS", "2");
+    let mut found_in = vec![];
+    for env in [&[FILL, threads][..], &[threads]] {
+        let o = velt_output(dir, "t.velt", src, &["run", "--release"], env);
+        let err = text(&o.stderr);
+        let reports: Vec<&str> = (err.lines())
+            .filter(|l| l.contains("the end is past the string"))
+            .collect();
+        assert!(matches!(reports.len(), 1 | 2), "{err}");
+        assert!(
+            reports.iter().all(|l| l.contains("prebuilt_probe.velt:")),
+            "{err}"
+        );
+        assert_eq!(o.status.code(), Some(101), "{err}");
+        assert_eq!(text(&o.stdout), "before\n", "{err}");
+        found_in.push(found(&o));
+    }
+    assert_eq!(found_in, ["module", "object"]);
+}
+
 /// The object's key holds no program facts: the object stored for one program serves another
 /// whose own code changes how `u8[]` and `string` are compiled.
 #[test]
