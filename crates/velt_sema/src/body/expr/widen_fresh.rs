@@ -161,6 +161,10 @@ impl FnCx<'_, '_> {
             Ok(w) => return Ok(w),
             Err(h) => h,
         };
+        let h = match self.generic_result_view(h, exp) {
+            Ok(v) => return Ok(v),
+            Err(h) => h,
+        };
         if !self.widens(h.ty, exp) {
             return Err(h);
         }

@@ -23,11 +23,11 @@ impl FnCx<'_, '_> {
             return Err(h);
         };
         // A tuple of a type parameter's values converts per instantiation: not a view.
+        // Any existing tuple, a place or a call's result (`id(t)`), is one value: its view.
         if tup == h.ty
-            || !crate::body::places::is_place(&h)
             || self.cx.has_type_params(h.ty)
             || self.cx.holds_lock(h.ty)
-            || !self.widens(h.ty, tup)
+            || !self.views_as(h.ty, tup)
         {
             return Err(h);
         }
@@ -45,6 +45,47 @@ impl FnCx<'_, '_> {
             return Ok(v);
         }
         self.try_coerce(v, exp).map_err(|_| orig)
+    }
+
+    /// A call's result where a tuple of other element types is expected, when the callee returns
+    /// a value of a type parameter (`id(t)`): a value its caller gave it, never a new one, so the
+    /// result is viewed as [`Self::dynamic_tuple_view`] views a place. Any other call's result
+    /// is rebuilt when the callee returns new tuples, which a write of another element type
+    /// needs (`[number, string]` from `numPair()` as `[number | string, string]`, then a string
+    /// written), and refused otherwise (`fresh_returns`): which one is known only once every body
+    /// is checked. `Err(h)` for anything but such a call.
+    pub(super) fn generic_result_view(
+        &mut self,
+        h: hir::Expr,
+        exp: TyId,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let generic = match &h.kind {
+            hir::ExprKind::Call {
+                callee: hir::Callee::Def(d, _),
+                ..
+            } => {
+                self.cx.adt(*d).is_none()
+                    && matches!(self.cx.ty.kind(self.cx.fn_info(*d).ret), TyKind::Param(_))
+            }
+            _ => false,
+        };
+        if !generic {
+            return Err(h);
+        }
+        self.dynamic_tuple_view(h, exp)
+    }
+
+    /// Does a tuple of type `from` view as the tuple type `to`: each element converts as a single
+    /// value does, or is a tuple that views as the target's element (a view of it)?
+    fn views_as(&mut self, from: TyId, to: TyId) -> bool {
+        let (TyKind::Tuple(xs), TyKind::Tuple(ys)) =
+            (self.cx.ty.kind(from).clone(), self.cx.ty.kind(to).clone())
+        else {
+            return false;
+        };
+        xs.len() == ys.len()
+            && from != to
+            && (xs.into_iter().zip(ys)).all(|(a, b)| self.converts_to(a, b) || self.views_as(a, b))
     }
 
     /// A conversion of an `any` to `t` here: when `t` holds a tuple, the view it may make reads

@@ -1,0 +1,16 @@
+// A call's result where a tuple of other element types is expected: a new tuple is rebuilt
+// (writes of another element type need that), and a tuple something else holds is refused, since
+// the rebuilt one would not be it (#3055). Which one a callee returns is known once every body
+// is checked; a callee that returns a type parameter's value gives a view (tuple_view_shared).
+const o: object = { k: 1 };
+
+class Holder {
+  pair: [object, string] = [o, "k"];
+  get(): [object, string] {
+    return this.pair;
+  }
+}
+const h = new Holder();
+const held: [Record<string, any>, string] = h.get();
+held[1] = "m";
+console.log(held[1], h.pair[1]);

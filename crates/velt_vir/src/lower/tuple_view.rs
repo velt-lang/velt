@@ -48,18 +48,42 @@ impl Cx<'_> {
     }
 
     /// Record an `AnyTo` to the tuple type `t` (not counted in the standard library).
+    /// A view's element of a tuple type is converted from `any` too, so it is a view type as well
+    /// (`[[number, string], string]` viewed as `[[number | string, string], string]`).
     pub(super) fn note_tuple_view(&mut self, t: TyId) {
         if self.counts_tuple_view(t) {
-            self.facts.tuple_view_targets.insert(t);
+            for e in self.nested_tuples(t) {
+                self.facts.tuple_view_targets.insert(e);
+            }
         }
     }
 
     /// Record the tuple type `t` of a value converted to a tuple type through `any` (a view's
-    /// original), boxed so that the view writes to the tuple itself.
+    /// original), boxed so that the view writes to the tuple itself, and its elements of tuple
+    /// types (the originals of the view's elements).
     pub(super) fn note_tuple_view_source(&mut self, t: TyId) {
         if self.counts_tuple_view(t) {
-            self.facts.tuple_view_sources.insert(t);
+            for e in self.nested_tuples(t) {
+                self.facts.tuple_view_sources.insert(e);
+            }
         }
+    }
+
+    /// The tuple type `t` and the tuple types of its elements, at any depth.
+    fn nested_tuples(&self, t: TyId) -> Vec<TyId> {
+        let mut out = vec![t];
+        let mut i = 0;
+        while i < out.len() {
+            if let TyKind::Tuple(es) = self.raw_kind(out[i]) {
+                for &e in es {
+                    if matches!(self.raw_kind(e), TyKind::Tuple(_)) && !out.contains(&e) {
+                        out.push(e);
+                    }
+                }
+            }
+            i += 1;
+        }
+        out
     }
 
     /// Is `t` a tuple type, met outside the standard library's bodies?
