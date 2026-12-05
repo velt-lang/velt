@@ -295,7 +295,7 @@ impl FnCx<'_, '_> {
             return Ok(self.error_expr(span));
         }
         if self.cx.ty.is_bottom(k.ty) {
-            return Ok(self.error_expr(span));
+            return Ok(self.bottom_operand(vec![obj], k, span));
         }
         let str_ = self.cx.ty.str_;
         let f64_ = self.cx.ty.f64;

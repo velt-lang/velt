@@ -1259,9 +1259,17 @@ message). Allocation sites are not recorded. The first violation prints `velt de
 | Symbol | Signature | Notes |
 |---|---|---|
 | `velt_rt_exit` | `(int32_t code) -> noreturn` | flush stdout, exit |
-| `velt_rt_uncaught_report` | `(void)` | called before an `Uncaught …` report is written (the report then ends the process): returns on the first thread to report (and on it again); any other thread waits until the process ends, so one report is printed |
-| `velt_rt_set_throw_loc` | `(const VeltStr* loc)` | per-thread slot: where the error being thrown comes from (static ` at <path>:<line>:<col>` string, or null) |
-| `velt_rt_throw_loc` | `(void) -> const VeltStr*` | the slot's value (null if never set); appended to `Uncaught …` reports |
+
+Where the last error was thrown on a thread and the report of an uncaught error are std's
+(std/lang/hooks/uncaught.velt). At each `throw` compiled code calls `setThrownAt(loc)` with a
+static ` at <path>:<line>:<col>` string's address, or null; `velt dev` leaves that argument out of
+a function's fingerprint, so `loc` is the call's own operand. A report starts with
+`uncaughtReport()`, which returns on the first thread to report (and on it again) and makes any
+other thread wait until the process ends, so one report is printed; it appends the string at
+`thrownAt()` (null: none) and is written whole by `uncaughtWrite(text)`: a bounded flush of stdout,
+then stderr straight to the OS, as a panic's line. The slot is a `ThreadLocal` natively. On
+WebAssembly (`#thrown-at`) it is velt_rt_wasm's (`velt_rt_set_throw_loc(const VeltStr*)`,
+`velt_rt_throw_loc() -> const VeltStr*`), whose executor reads it.
 
 A panic (`panic(msg)`, and every check lowering emits: an index out of range, a division by zero,
 a failed cast) calls std's `panicExit(msg, flush)` (std/lang/hooks/panic.velt): it flushes stdout
