@@ -14,6 +14,7 @@ velt_rt velt_rt_str_append
 velt_rt velt_rt_str_clone
 velt_rt velt_rt_str_concat
 velt_rt velt_rt_str_drop
+velt_rt velt_rt_str_own
 velt_rt velt_rt_strbuf_adopt
 velt_rt velt_rt_strbuf_commit
 velt_rt velt_rt_strbuf_drop

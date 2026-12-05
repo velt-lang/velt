@@ -32,7 +32,9 @@ changes what a program sees; each is measured against its base by cachegrind (ro
   array's address and length) sums the pieces' lengths, then writes ASCII text of up to 23 bytes
   into an inline string, longer ASCII text into a builder of its size at once, and other text
   piece by piece into such a builder, whose appends join halves of a pair at a seam; the case
-  mapping copies a borrowed string itself. `velt_rt_str_from_bool`, `_join` and `_own` are gone.
+  mapping copies a borrowed string itself. `velt_rt_str_from_bool` and `_join` are gone;
+  `velt_rt_str_own` stays for the byte cut (`byteSlice`) and a panic's key text, which copy any
+  borrowed string, until std's buffer can (S4).
 - **`u8[]` to strings and back** (#4072, step S1's first part): std/lang/bytes/utf8_text.velt;
   `velt_rt_bytes_from_str` and `velt_rt_bytes_to_str` are gone.
 - **The string of one code unit** (step S5a): `String.fromCharCode` and the lone halves std cuts
@@ -51,7 +53,7 @@ changes what a program sees; each is measured against its base by cachegrind (ro
 | S0 | the runtime's position translation (str/crumbs.rs `unit_to_byte`, `byte_to_unit`, their tests); the table's layout and its free stay | none (no exports) | none: dead code |
 | S1 | `u8[]` and strings (bytes.rs, except what str/ needs): the conversions went with #4072; left the zeroed buffer | `velt_rt_bytes_zeroed` | stdport bytes_utf8, utf8_decode, utf8_valid, base64, hex |
 | S2 | the builder (strbuf.rs) as std's StringBuilder's hooks | the `velt_rt_strbuf_*` (13; 11 once #3998 lands) | strings.velt, string_methods*, json rows, template rows of bench/typical, number text rows |
-| S3 | concat, append (push.rs; the order went with #4222; join, `from_bool` and `own` with S3a) | `velt_rt_str_concat`, `_append` | strings.velt, string_methods*, template rows |
+| S3 | concat, append, `own` (push.rs; the order went with #4222; join and `from_bool` with S3a) | `velt_rt_str_concat`, `_append`, `_own` | strings.velt, string_methods*, template rows |
 | S4 | the buffer (heap.rs, stats.rs, invariants.rs): alloc, retain, release, grow, the header move | `velt_rt_str_clone`, `_drop` | every row: clone and drop are the hottest calls; hello and medium build cost |
 | S5 | slices (slice.rs, str_ops/slice.rs; case mapping went with #4080, `fromCharCode` with S5a, the cut with S5b); the table's free and the epoch (crumbs.rs, recent.rs) go with S4's release | `velt_rt_str_byte_slice` (S5b) | strings_utf16, string_methods_wide, split/trim rows, regex rows |
 
