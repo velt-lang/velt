@@ -186,6 +186,7 @@ mod namespaces;
 mod narrowing_casts;
 mod never_fns;
 mod never_null;
+mod never_operand;
 mod nothing_slot;
 mod num_array;
 mod number_records;

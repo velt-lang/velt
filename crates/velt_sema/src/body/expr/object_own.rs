@@ -395,7 +395,7 @@ impl FnCx<'_, '_> {
         };
         let s = self.expr(v, None, Want::Borrow);
         if self.cx.ty.is_bottom(s.ty) {
-            return self.error_expr(span);
+            return self.bottom_operand(vec![], s, span);
         }
         let sty = s.ty;
         if self.spreads_dynamic(sty) && self.cx.ty.opt_payload(sty).is_none() {

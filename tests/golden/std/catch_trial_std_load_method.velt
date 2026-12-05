@@ -1,0 +1,23 @@
+// A class's async method returns from its catch.
+// A trial check of a `catch` body (does it take the `TypeError` of a write to a frozen array?)
+// loaded std's scheduler modules on demand; undoing the trial took their functions off the
+// list of the program's functions while the modules stayed, so a body of theirs checked later
+// had its moves of shared values left hard, and std failed to compile ("use of moved value
+// `site`", std/lang/hooks/sched_end.velt) (#4476). A Proxy with a `set` trap in the program
+// is what put the load inside the trial.
+// Plain TypeScript: Node prints the same.
+const px: any = new Proxy({ a: 1 } as any, {
+  set(t: any, k: any, v: any): boolean {
+    throw new TypeError("trap " + String(k));
+  },
+});
+const fz: number[] = [1];
+Object.freeze(fz);
+let acc = 0;
+class Runner {
+  async run(): Promise<number> {
+    try { fz.push(2); } catch (e) { return 9; }
+    return 0;
+  }
+}
+new Runner().run().then((v) => console.log("r", v));

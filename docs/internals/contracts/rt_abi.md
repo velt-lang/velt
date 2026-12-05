@@ -223,7 +223,6 @@ Three forms, told apart by **byte 23** (the top byte of `w2`) and `w2`:
 | `velt_rt_str_clone` | `(const VeltStr* s, VeltStr* out)` | a copy: bitwise, plus count +1 for heap strings (never a deep copy); generated code calls it for heap strings only (`(int64_t)w2 > 0`) and copies the three words of any other |
 | `velt_rt_str_own` | `(const VeltStr* s, VeltStr* out)` | like `str_clone`, but a static-form string (which may borrow memory, e.g. a JSON key pointing into the parsed text) is copied into an inline or heap string |
 | `velt_rt_str_drop` | `(VeltStr* s)` | count −1 for heap strings (frees at 0), then zeroes `*s`; generated code calls it for heap strings only and zeroes any other itself |
-| `velt_rt_str_cmp` | `(const VeltStr* a, const VeltStr* b) -> int32_t` | -1 / 0 / 1 in UTF-16 code-unit order (`<`, `sort()`): `memcmp` for two ASCII strings, else byte order corrected where it differs from code-unit order (design/strings.md "The ordering rule") |
 
 A number has no text here: an integer's is std's `intText` / `uintText` (velt/lang/hooks/number_text), a float's std's `numberText` / `floatText` over velt/lang/number/format (std/lang/hooks/number_shortest's `shortestText` where the printer isn't loaded).
 
@@ -1094,9 +1093,11 @@ into a plain array in place. `velt_rt_array_view_remove` takes the view's view o
 header holds `object | 1`. So the view's own box never reaches the runtime, and the backend
 need not assume that a call may change a box of a view type.
 
-A view's header is told apart by bit 0 of its data pointer, so an array the runtime hands to
-generated code never has an odd data pointer: an empty one has an even dangling pointer
-(`velt_rt::bytes::empty_data`, not Rust's `NonNull::dangling()`, which is 1 for bytes).
+A view's header is told apart by bit 0 of its data pointer **and** a length and capacity of 0
+(`len | cap == 0`): an array with elements, or one with a capacity, is never a view, whatever
+its data pointer. So an empty array the runtime hands to generated code never has an odd data
+pointer: it has an even dangling pointer (`velt_rt::bytes::empty_data`, not Rust's
+`NonNull::dangling()`, which is 1 for bytes).
 
 `velt_rt_array_view_cold()` does nothing. The test before a loop versioned for a box
 (`lower/view_unswitch.rs`) calls it when the box is a view, on the way into the loop's
@@ -1260,9 +1261,17 @@ message). Allocation sites are not recorded. The first violation prints `velt de
 | Symbol | Signature | Notes |
 |---|---|---|
 | `velt_rt_exit` | `(int32_t code) -> noreturn` | flush stdout, exit |
-| `velt_rt_uncaught_report` | `(void)` | called before an `Uncaught …` report is written (the report then ends the process): returns on the first thread to report (and on it again); any other thread waits until the process ends, so one report is printed |
-| `velt_rt_set_throw_loc` | `(const VeltStr* loc)` | per-thread slot: where the error being thrown comes from (static ` at <path>:<line>:<col>` string, or null) |
-| `velt_rt_throw_loc` | `(void) -> const VeltStr*` | the slot's value (null if never set); appended to `Uncaught …` reports |
+
+Where the last error was thrown on a thread and the report of an uncaught error are std's
+(std/lang/hooks/uncaught.velt). At each `throw` compiled code calls `setThrownAt(loc)` with a
+static ` at <path>:<line>:<col>` string's address, or null; `velt dev` leaves that argument out of
+a function's fingerprint, so `loc` is the call's own operand. A report starts with
+`uncaughtReport()`, which returns on the first thread to report (and on it again) and makes any
+other thread wait until the process ends, so one report is printed; it appends the string at
+`thrownAt()` (null: none) and is written whole by `uncaughtWrite(text)`: a bounded flush of stdout,
+then stderr straight to the OS, as a panic's line. The slot is a `ThreadLocal` natively. On
+WebAssembly (`#thrown-at`) it is velt_rt_wasm's (`velt_rt_set_throw_loc(const VeltStr*)`,
+`velt_rt_throw_loc() -> const VeltStr*`), whose executor reads it.
 
 A panic (`panic(msg)`, and every check lowering emits: an index out of range, a division by zero,
 a failed cast) calls std's `panicExit(msg, flush)` (std/lang/hooks/panic.velt): it flushes stdout
