@@ -423,7 +423,7 @@ impl FnCx<'_, '_> {
             Err(h) => h,
         };
         // An object of a subclass declaring a `valueOf()` its class lacks: that one (#4494).
-        let h = match self.concat_sub_value_of(h, "a string concatenation") {
+        let h = match self.concat_sub_value_of(h) {
             Ok(text) => return text,
             Err(h) => h,
         };
@@ -703,7 +703,11 @@ impl FnCx<'_, '_> {
             first.kind,
             H::Lit(_)
                 | H::Call {
-                    callee: Callee::Intrinsic(Intrinsic::ToString | Intrinsic::TemplateToString),
+                    callee: Callee::Intrinsic(
+                        Intrinsic::ToString
+                            | Intrinsic::TemplateToString
+                            | Intrinsic::ConcatToString,
+                    ),
                     ..
                 }
         ) || self.fresh_dynamic_text(&first)

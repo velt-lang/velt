@@ -319,6 +319,13 @@ pub enum Intrinsic {
     /// active member of a union or `T | null`: a run-time test) stops with JS's `TypeError: Cannot
     /// convert a Symbol value to a string` (`String(x)` gives `Symbol(d)`; sema rejects the rest).
     TemplateToString,
+    /// Compiler-internal (no source syntax): `ToString` of a class value (or a class or `null`)
+    /// that is an operand of a string `+` (or `+=`), whose class has no `valueOf()` while a
+    /// subclass declares one returning a primitive. `+` asks for the primitive with the hint
+    /// `"default"`, so the object's own `valueOf()` runs first, else its `toString()`, as in JS
+    /// (#4494). Sema emits it only there; everywhere else, and where no subclass declares a
+    /// `valueOf()`, a `+` operand is a plain `ToString`.
+    ConcatToString,
     /// Compiler-internal (no source syntax): `p: Promise<T, E1>` as a `Promise<T, E2>` whose errors
     /// include `E1`'s (implicit conversion, `coerce.rs`): a lazy wrapper widening the rejection.
     PromiseWiden,

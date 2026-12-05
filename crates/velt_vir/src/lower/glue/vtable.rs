@@ -292,8 +292,10 @@ impl Cx<'_> {
             entries.push((SLOT_FORMAT, self.func(Work::Glue(Glue::ObjFormat, cls))));
         }
         entries.push((SLOT_TRANSFER, self.func(Work::Glue(Glue::ObjTransfer, cls))));
-        // `String(x)` of a base class without a `toString()` calls this class's (#4494).
-        if self.adt_def(d).to_string.is_some() && self.base_without_to_string(d) {
+        // `String(x)` of a base class without a `toString()` calls this class's, and a `+` of a
+        // base class without a `valueOf()` this class's `valueOf()` (#4494).
+        let to_string = self.adt_def(d).to_string.is_some() && self.base_without_to_string(d);
+        if to_string || self.value_of_below_base(d, cls) {
             let f = self.func(Work::Glue(Glue::ObjToString, cls));
             entries.push((SLOT_TO_STRING, f));
         }
