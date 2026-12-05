@@ -215,6 +215,7 @@ export function turnLazy(e: usize): bool {
   }
   run.run(e, k, t.M_LAZY);
   if (!alone(e)) {
+    adopted(e);
     return false;
   }
   ioCountdown(e, 0);
@@ -226,6 +227,18 @@ export function turnLazy(e: usize): bool {
     q.pushRest(e, again, 0);
   }
   return true;
+}
+
+/**
+ * Lazy worker 0 `e` took on the shared mode after a poll (`alone`): with a round of yields marked,
+ * that poll's end still counts down to the round's look, which would come after it
+ * (sched_yield_round.velt `lookNow`), as the shared turns' polls count down from here.
+ */
+@noInline
+function adopted(e: usize): void {
+  if (yr.marked(e)) {
+    ioCountdown(e, m.ld32(e + t.E_MODE));
+  }
 }
 
 /** The queue ran out: the inbox's tasks, the first of them (0: none). */

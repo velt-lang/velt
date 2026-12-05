@@ -14,12 +14,13 @@
 // gets one look, after its last poll; a lone yielder one after each of its polls, as Node's loop
 // turns once per round. A task another thread wakes during a round (a Node timer's turn granted on
 // the order's waiter or by the monitor) waits in the inbox for that look (sched_loop.velt
-// `turnShared`), as the timers the look fires. Every look arms the worker again while timers are set (`looked`, from
-// sched_tick.velt `ioDue`): the timers due were looked at, and a task that left the second queue
-// another way (taken, queued on the input, done) holds the mark for an I/O interval at most. The
-// first timer arms its worker at once (sched_task.velt `timersMade`); a worker whose thread made
-// none is armed by its next look. Nothing changes while no timer is set: a yield's end reads one
-// word, and the other polls nothing.
+// `turnShared`), as the timers the look fires; a lazy worker 0 that takes on the shared mode after
+// a poll still counts that poll toward the look (sched_loop.velt `adopted`). Every look arms the
+// worker again while timers are set (`looked`, from sched_tick.velt `ioDue`): the timers due were
+// looked at, and a task that left the second queue another way (taken, queued on the input, done)
+// holds the mark for an I/O interval at most. The first timer arms its worker at once
+// (sched_task.velt `timersMade`); a worker whose thread made none is armed by its next look.
+// Nothing changes while no timer is set: a yield's end reads one word, and the other polls nothing.
 
 import { inline } from "velt/lang/intrinsics";
 import * as io from "./sched_io";
