@@ -129,7 +129,9 @@ impl FnCx<'_, '_> {
             ("bigIntOfString", ty.str_)
         } else if t == ty.bool_ {
             ("bigIntOfBoolean", ty.bool_)
-        } else if ty.is_numeric(t) || ty.is_storage_float(t) {
+        } else if ty.is_numeric(t) || ty.is_storage_float(t) || t == ty.never {
+            // `BigInt(f())` of an `f()` that never returns takes the number path: the call is
+            // evaluated, and the conversion is never reached (#4476).
             ("bigIntOfNumber", ty.f64)
         } else {
             if t != self.cx.ty.error {

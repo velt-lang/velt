@@ -448,19 +448,20 @@ impl FnCx<'_, '_> {
     /// expression's value: `x op= v` is `x op v` (an `any` for `+`, else a number boxed), whose
     /// value is the new one (`None`: read it back); `++x` / `x--` the number plus or minus one,
     /// whose value is the new number (prefix) or the old one converted (postfix).
+    /// `Err(Some(v))`: `v` is a value that never comes (`x += boom()`), `Err(None)` an error.
     pub(crate) fn dynamic_rmw_value(
         &mut self,
         cur: hir::Expr,
         rmw: DynRmw<'_>,
         stmts: &mut Vec<hir::Stmt>,
         span: Span,
-    ) -> Option<(hir::Expr, Option<hir::Expr>)> {
-        let any = self.any_ty()?;
+    ) -> Result<(hir::Expr, Option<hir::Expr>), Option<hir::Expr>> {
+        let any = self.any_ty().ok_or(None)?;
         match rmw {
             DynRmw::Assign(op, value) => {
                 let v = self.expr(value, None, crate::body::Want::Borrow);
                 if self.cx.ty.is_bottom(v.ty) {
-                    return None;
+                    return Err(Some(v));
                 }
                 let r = if op == ast::BinaryOp::Add {
                     self.dynamic_concat(cur, v, span)
@@ -476,10 +477,10 @@ impl FnCx<'_, '_> {
                         Err(lr) => self.dynamic_arith(op, lr.0, lr.1, span),
                     }
                 };
-                Some((self.coerce(r, any), None))
+                Ok((self.coerce(r, any), None))
             }
             DynRmw::Update(op, prefix) => {
-                let side = self.op_side(cur, stmts)?;
+                let side = self.op_side(cur, stmts).ok_or(None)?;
                 let f64_ = self.cx.ty.f64;
                 // `b++` of a bigint gives a bigint in Node.
                 let n = self.op_number_as(side, ToNum::Beside(side), span);
@@ -515,7 +516,7 @@ impl FnCx<'_, '_> {
                 } else {
                     self.mk(H::Local(old, UseMode::Copy), f64_, span)
                 };
-                Some((new, Some(value)))
+                Ok((new, Some(value)))
             }
         }
     }
