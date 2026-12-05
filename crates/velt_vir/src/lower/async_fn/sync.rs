@@ -21,7 +21,7 @@ use crate::atomic::{AtomicCall, Order, Rmw};
 use crate::lower::hook_calls::{self as hooks, Construct};
 use crate::lower::module_state::Access;
 use crate::lower::operand::proj;
-use crate::lower::rw_calls::Lock;
+use crate::lower::rw_calls::LockCall;
 use crate::lower::{cint, ice, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
@@ -328,11 +328,11 @@ impl FnLower<'_, '_> {
             // Code that may run in a `read` callback, where a `with` stops the program (std's
             // `mutexLockChecked`); code only run outside one locks as before.
             (false, _) if self.mode != crate::lower::LkMode::Plain => {
-                (Lock::MutexLockChecked, Lock::MutexUnlock)
+                (LockCall::MutexLockChecked, LockCall::MutexUnlock)
             }
-            (false, _) => (Lock::MutexLock, Lock::MutexUnlock),
-            (true, true) => (Lock::RwLockRead, Lock::RwLockReadUnlock),
-            (true, false) => (Lock::RwLockWrite, Lock::RwLockWriteUnlock),
+            (false, _) => (LockCall::MutexLock, LockCall::MutexUnlock),
+            (true, true) => (LockCall::RwLockRead, LockCall::RwLockReadUnlock),
+            (true, false) => (LockCall::RwLockWrite, LockCall::RwLockWriteUnlock),
         };
         let lock = self.field_place(&mplace, mutex, 0);
         let lock = self.addr(lock);

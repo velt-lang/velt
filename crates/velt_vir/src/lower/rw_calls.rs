@@ -3,7 +3,7 @@
 //! rw_write.velt, read_mode.velt), which sema demanded for a program that locks a `Mutex`
 //! (`Construct::Mutex`) or makes an `RwLock` (`Construct::RwLock`). No runtime has a copy: on
 //! WebAssembly's one thread std's slow paths end in a deadlock's panic (`#word-wait`). Each call
-//! site names the call it lowers ([`Lock`]), and this picks the hook: their arguments are the
+//! site names the call it lowers ([`LockCall`]), and this picks the hook: their arguments are the
 //! old runtime functions', an address passed as a `usize`.
 
 use crate::lower::hook_calls::{self as hooks, ty, Call, Construct, HookTy};
@@ -14,7 +14,7 @@ use velt_common::std_hooks::hook_index;
 /// A lock or read-mode call lowering makes, by the hook it becomes (read_mode.velt names each
 /// after the runtime function it replaced).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Lock {
+pub(super) enum LockCall {
     /// `mutexLock`: a `with`'s lock outside read mode.
     MutexLock,
     /// `mutexLockChecked`: a `with`'s lock in code that may run in a `read` callback.
@@ -42,10 +42,10 @@ pub(super) enum Lock {
 
 impl FnLower<'_, '_> {
     /// The call `r` with `args`, its result to `dest`.
-    pub(super) fn rw_call(&mut self, r: Lock, args: Vec<Operand>, dest: Option<Place>) {
+    pub(super) fn rw_call(&mut self, r: LockCall, args: Vec<Operand>, dest: Option<Place>) {
         if matches!(
             r,
-            Lock::MutexLock | Lock::MutexLockChecked | Lock::MutexUnlock
+            LockCall::MutexLock | LockCall::MutexLockChecked | LockCall::MutexUnlock
         ) {
             return self.mutex_call(r, args);
         }
@@ -61,42 +61,42 @@ impl FnLower<'_, '_> {
             ty::USize::arg(lw.as_usize(op))
         };
         match r {
-            Lock::RwLockRead => {
+            LockCall::RwLockRead => {
                 let (p, how) = (word(self), word(self));
                 let call = hooks::rw_read(self, c, p, how);
                 put(self, call, dest);
             }
-            Lock::RwLockWrite => {
+            LockCall::RwLockWrite => {
                 let (p, reader) = (word(self), word(self));
                 let call = hooks::rw_write(self, c, p, reader);
                 put(self, call, dest);
             }
-            Lock::RwLockReadUnlock => {
+            LockCall::RwLockReadUnlock => {
                 let (p, how) = (word(self), word(self));
                 hooks::rw_read_unlock(self, c, p, how).emit(self);
             }
-            Lock::RwLockWriteUnlock => {
+            LockCall::RwLockWriteUnlock => {
                 let (p, reader) = (word(self), word(self));
                 hooks::rw_write_unlock(self, c, p, reader).emit(self);
             }
-            Lock::LkKeptAgain => {
+            LockCall::LkKeptAgain => {
                 let o = word(self);
                 let call = hooks::lk_kept_again(self, c, o);
                 put(self, call, dest);
             }
-            Lock::LkKeptBefore => {
+            LockCall::LkKeptBefore => {
                 let o = word(self);
                 let call = hooks::lk_kept_before(self, c, o);
                 put(self, call, dest);
             }
-            Lock::LkLeaveTo => {
+            LockCall::LkLeaveTo => {
                 let levels = a
                     .next()
                     .unwrap_or_else(|| ice("lkLeaveTo without its levels"));
                 let call = hooks::lk_leave_to(self, c, ty::U64::arg(levels));
                 put(self, call, dest);
             }
-            Lock::LkMode => {
+            LockCall::LkMode => {
                 let call = hooks::lk_mode(self, c);
                 put(self, call, dest);
             }
@@ -109,7 +109,7 @@ impl FnLower<'_, '_> {
     /// checked lock (mutex_slow.velt), which refuses it in read mode first. Sema demands them for
     /// every program that locks a `Mutex`: one it did not (a hand-built program) is an internal
     /// error, as no runtime has a lock.
-    fn mutex_call(&mut self, r: Lock, args: Vec<Operand>) {
+    fn mutex_call(&mut self, r: LockCall, args: Vec<Operand>) {
         if !self.cx.hir.hooks_demanded.contains(hook_index::mutex_lock) {
             ice("a Mutex lock in a program sema demanded no Mutex hooks for");
         }
@@ -118,8 +118,8 @@ impl FnLower<'_, '_> {
         let p = ty::USize::arg(self.as_usize(lock));
         let c = Construct::Mutex;
         match r {
-            Lock::MutexLock => hooks::mutex_lock(self, c, p).emit(self),
-            Lock::MutexLockChecked => hooks::mutex_lock_checked(self, c, p).emit(self),
+            LockCall::MutexLock => hooks::mutex_lock(self, c, p).emit(self),
+            LockCall::MutexLockChecked => hooks::mutex_lock_checked(self, c, p).emit(self),
             _ => hooks::mutex_unlock(self, c, p).emit(self),
         };
     }
@@ -129,16 +129,16 @@ impl FnLower<'_, '_> {
     /// outside it: nothing, `lkMode` and the kept answers 0, `lkLeaveTo` the levels it is given
     /// (what its caller puts back). A read or write there is an internal error: only an `RwLock`
     /// reaches one, and no runtime has one.
-    fn rw_without_lock(&mut self, r: Lock, args: Vec<Operand>, dest: Option<Place>) {
+    fn rw_without_lock(&mut self, r: LockCall, args: Vec<Operand>, dest: Option<Place>) {
         let value = match r {
-            Lock::RwLockRead
-            | Lock::RwLockWrite
-            | Lock::RwLockReadUnlock
-            | Lock::RwLockWriteUnlock => {
+            LockCall::RwLockRead
+            | LockCall::RwLockWrite
+            | LockCall::RwLockReadUnlock
+            | LockCall::RwLockWriteUnlock => {
                 ice("an RwLock read or write in a program sema demanded no RwLock hooks for")
             }
-            Lock::LkMode | Lock::LkKeptAgain | Lock::LkKeptBefore => cint(0, Ty::U8),
-            Lock::LkLeaveTo => {
+            LockCall::LkMode | LockCall::LkKeptAgain | LockCall::LkKeptBefore => cint(0, Ty::U8),
+            LockCall::LkLeaveTo => {
                 (args.into_iter().next()).unwrap_or_else(|| ice("lkLeaveTo without its levels"))
             }
             _ => return,
@@ -149,7 +149,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The read-mode calls without a result.
-    fn rw_call_void(&mut self, r: Lock, args: Vec<Operand>) {
+    fn rw_call_void(&mut self, r: LockCall, args: Vec<Operand>) {
         let c = Construct::RwLock;
         let mut a = args.into_iter();
         let mut next = || {
@@ -157,11 +157,11 @@ impl FnLower<'_, '_> {
                 .unwrap_or_else(|| ice("a read-mode call without its arguments"))
         };
         let (x, y, z, w) = match r {
-            Lock::LkWrite | Lock::LkKeepMade => (Some(next()), None, None, None),
-            Lock::FreeAfterReads => (Some(next()), Some(next()), None, None),
-            Lock::LkShareMade => (Some(next()), Some(next()), Some(next()), None),
-            Lock::LkLeave => (Some(next()), Some(next()), Some(next()), Some(next())),
-            Lock::XferKeepShared => (None, None, None, Some(next())),
+            LockCall::LkWrite | LockCall::LkKeepMade => (Some(next()), None, None, None),
+            LockCall::FreeAfterReads => (Some(next()), Some(next()), None, None),
+            LockCall::LkShareMade => (Some(next()), Some(next()), Some(next()), None),
+            LockCall::LkLeave => (Some(next()), Some(next()), Some(next()), Some(next())),
+            LockCall::XferKeepShared => (None, None, None, Some(next())),
             _ => ice("rw_call of a call that is no RwLock or read-mode call"),
         };
         let u = |lw: &mut Self, op: Option<Operand>| {
@@ -169,23 +169,23 @@ impl FnLower<'_, '_> {
             ty::USize::arg(lw.as_usize(op))
         };
         match r {
-            Lock::LkWrite => {
+            LockCall::LkWrite => {
                 let p = u(self, x);
                 hooks::lk_write(self, c, p).emit(self);
             }
-            Lock::LkKeepMade => {
+            LockCall::LkKeepMade => {
                 let p = u(self, x);
                 hooks::lk_keep_made(self, c, p).emit(self);
             }
-            Lock::FreeAfterReads => {
+            LockCall::FreeAfterReads => {
                 let (p, glue) = (u(self, x), u(self, y));
                 hooks::free_after_reads(self, c, p, glue).emit(self);
             }
-            Lock::LkShareMade => {
+            LockCall::LkShareMade => {
                 let (p, o, glue) = (u(self, x), u(self, y), u(self, z));
                 hooks::lk_share_made(self, c, p, o, glue).emit(self);
             }
-            Lock::LkLeave => {
+            LockCall::LkLeave => {
                 let (p, o, glue) = (u(self, x), u(self, y), u(self, z));
                 let keeps = w.unwrap_or_else(|| ice("lkLeave without keeps"));
                 hooks::lk_leave(self, c, p, o, glue, ty::U8::arg(keeps)).emit(self);

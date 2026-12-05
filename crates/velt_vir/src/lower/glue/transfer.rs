@@ -14,7 +14,7 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 use super::{Glue, SLOT_TRANSFER};
 use crate::lower::operand::proj;
 use crate::lower::rt::Rt;
-use crate::lower::rw_calls::Lock;
+use crate::lower::rw_calls::LockCall;
 use crate::lower::{cfunc, cint, unit, FnLower, Work};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -411,7 +411,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             true => {
                 self.unless_kept_again(o.clone(), done);
                 let c = self.count_addr(o);
-                self.rw_call(Lock::LkKeepMade, vec![c], None);
+                self.rw_call(LockCall::LkKeepMade, vec![c], None);
                 self.enter_kept(entered);
                 self.goto(unique);
             }
@@ -435,14 +435,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let (leave, out) = (self.new_block(), self.new_block());
         self.branch(was, leave, out);
         self.switch_to(leave);
-        self.rw_call(Lock::XferKeepShared, vec![cint(0, Ty::U8)], None);
+        self.rw_call(LockCall::XferKeepShared, vec![cint(0, Ty::U8)], None);
         self.goto(out);
         self.switch_to(out);
     }
 
     /// The parts of the object being kept go on under an object the reader still references.
     fn enter_kept(&mut self, entered: vir::Local) {
-        self.rw_call(Lock::XferKeepShared, vec![cint(1, Ty::U8)], None);
+        self.rw_call(LockCall::XferKeepShared, vec![cint(1, Ty::U8)], None);
         self.assign(Place::local(entered), Rvalue::Use(cint(1, Ty::U8)));
     }
 
@@ -504,7 +504,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(ask);
         self.lk_split(
             |_| {},
-            |lw| lw.rw_call(Lock::LkKeptBefore, vec![o], Some(Place::local(kept))),
+            |lw| lw.rw_call(LockCall::LkKeptBefore, vec![o], Some(Place::local(kept))),
         );
         self.goto(join);
         self.switch_to(join);
@@ -525,7 +525,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// kept then, and are not counted again (`lkKeptAgain`).
     fn unless_kept_again(&mut self, o: Operand, done: vir::BlockId) {
         let again = self.temp(Ty::U8);
-        self.rw_call(Lock::LkKeptAgain, vec![o], Some(Place::local(again)));
+        self.rw_call(LockCall::LkKeptAgain, vec![o], Some(Place::local(again)));
         let seen = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(
@@ -595,7 +595,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(first);
         let c = self.count_addr(o.clone());
         let glue = cfunc(self.cx.func(Work::Glue(Glue::Drop, ty)));
-        self.rw_call(Lock::LkShareMade, vec![c, o.clone(), glue], None);
+        self.rw_call(LockCall::LkShareMade, vec![c, o.clone(), glue], None);
         self.xfer_record(o.clone(), o);
         self.goto(unique);
     }

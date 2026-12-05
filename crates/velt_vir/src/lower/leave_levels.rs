@@ -16,7 +16,7 @@ use velt_sema::hir::{self, DefId, ExprKind as K, Intrinsic, LocalId, TyId};
 
 use super::caller_aliases::binds;
 use super::frozen::place_root;
-use super::rw_calls::Lock;
+use super::rw_calls::LockCall;
 use super::{cfunc, cint, FnLower, LkMode, Work};
 use crate::vir::{BinOp, Callee, FuncId, Local, Operand, Place, Rvalue, Terminator, Ty};
 
@@ -44,11 +44,11 @@ impl FnLower<'_, '_> {
         }
         let was = self.temp(Ty::U64);
         let to = vec![cint(i128::from(levels), Ty::U64)];
-        self.rw_call(Lock::LkLeaveTo, to, Some(Place::local(was)));
+        self.rw_call(LockCall::LkLeaveTo, to, Some(Place::local(was)));
         let v = self.share_stored(v, ty, share);
         let back = vec![Operand::Copy(Place::local(was))];
         let ignored = self.temp(Ty::U64);
-        self.rw_call(Lock::LkLeaveTo, back, Some(Place::local(ignored)));
+        self.rw_call(LockCall::LkLeaveTo, back, Some(Place::local(ignored)));
         v
     }
 
@@ -249,11 +249,11 @@ impl FnLower<'_, '_> {
         }
         let was = self.temp(Ty::U64);
         let to = vec![cint(i128::from(OUTSIDE), Ty::U64)];
-        self.rw_call(Lock::LkLeaveTo, to, Some(Place::local(was)));
+        self.rw_call(LockCall::LkLeaveTo, to, Some(Place::local(was)));
         f(self);
         let back = vec![Operand::Copy(Place::local(was))];
         let ignored = self.temp(Ty::U64);
-        self.rw_call(Lock::LkLeaveTo, back, Some(Place::local(ignored)));
+        self.rw_call(LockCall::LkLeaveTo, back, Some(Place::local(ignored)));
     }
 
     /// Are the arguments `xs` of a call whose result a `read` callback stores into the caller's
