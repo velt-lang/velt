@@ -9,7 +9,14 @@ use super::{cint, ice, unit, FnLower, VtableKey};
 use crate::vir::{Const, Operand, Place, Proj, Rvalue, Stmt, Ty};
 
 impl FnLower<'_, '_> {
-    pub(super) fn adt_lit(&mut self, ty: TyId, fields: &[hir::Expr]) -> Operand {
+    /// `at`: the literal's span, which `hir::Program::literal_orders` gives the order it writes
+    /// its keys in by (key_order_word.rs).
+    pub(super) fn adt_lit(
+        &mut self,
+        ty: TyId,
+        fields: &[hir::Expr],
+        at: Option<velt_common::Span>,
+    ) -> Operand {
         let ty = self.sub(ty);
         if self.cx.is_class(ty) {
             let obj = self.alloc_object(ty);
@@ -50,6 +57,11 @@ impl FnLower<'_, '_> {
                 ops.push(Operand::Const(Const::Bool(!absent), Ty::Bool));
             }
         }
+        // The order this literal writes its keys in, when each object of its type has its own.
+        let written = at.and_then(|at| self.cx.literal_order(at));
+        if let Some(w) = self.order_operand(ty, written.as_deref()) {
+            ops.push(w);
+        }
         self.build_agg(ty, ops)
     }
 
@@ -70,6 +82,14 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return unit();
         }
+        // An object of a type whose objects each carry their own key order, built without one
+        // (a spread): its keys in declaration order (key_order_word.rs). The fills from an
+        // `any` build theirs with [`Self::filled_object`].
+        let mut ops = ops;
+        if self.cx.order_slot(ty).is_some() && ops.len() + 1 == self.cx.part_types(ty).len() {
+            let w = self.order_operand(ty, None).unwrap_or_else(unit);
+            ops.push(w);
+        }
         let ops = self.stored_fields(ty, ops);
         let t = self.temp(Ty::Agg(a));
         self.assign(Place::local(t), Rvalue::Aggregate(a, ops));
@@ -79,6 +99,30 @@ impl FnLower<'_, '_> {
         }
         self.own_temp(t, ty);
         Operand::Copy(Place::local(t))
+    }
+
+    /// The value (boxed when `ty`'s objects are) of an object of `ty` filled from an `any`
+    /// (any_object_fill.rs, any_record.rs), from its stored operands in its aggregate's order:
+    /// the stored fields', the presence flags and, when `ty`'s objects each carry their own key
+    /// order, the order word; not registered as a temporary.
+    pub(super) fn filled_object(&mut self, ty: TyId, ops: Vec<Operand>) -> Operand {
+        let Ty::Agg(a) = (match self.cx.boxed(ty) {
+            true => self.cx.payload_ty(ty),
+            false => self.cx.ty(ty),
+        }) else {
+            ice("an object type that is no aggregate")
+        };
+        if let Some(slot) = self.cx.order_slot(ty) {
+            if ops.len() != slot as usize + 1 {
+                ice("an object of a type with per-object key order filled without its word")
+            }
+        }
+        let t = self.temp(Ty::Agg(a));
+        self.assign(Place::local(t), Rvalue::Aggregate(a, ops));
+        match self.cx.boxed(ty) {
+            true => self.box_value(Operand::Copy(Place::local(t)), ty),
+            false => Operand::Copy(Place::local(t)),
+        }
     }
 
     /// The field operands of a struct/tuple literal that have storage (`void` fields have none).

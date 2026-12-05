@@ -269,7 +269,7 @@ impl FnLower<'_, '_> {
         };
         let msg = self.narrowed_read_error(inner, word);
         let a = self.panic_text(&msg);
-        self.call_rt(super::rt::Rt::Panic, vec![a], None);
+        self.panic_call(a);
         self.switch_to(ok);
     }
 
@@ -290,7 +290,7 @@ impl FnLower<'_, '_> {
         self.switch_to(fail);
         let msg = self.narrowed_read_error(inner, "a value of another type");
         let a = self.panic_text(&msg);
-        self.call_rt(super::rt::Rt::Panic, vec![a], None);
+        self.panic_call(a);
         self.switch_to(ok);
     }
 
@@ -643,7 +643,9 @@ impl FnLower<'_, '_> {
             self.mode = super::LkMode::Deferred;
         }
         let undefined = drops && self.starts_undefined(place);
+        let order = self.order_before_assign(place, &p);
         self.store_assigned_in(flag, p, v, ty, shared, (drops, undefined));
+        self.order_written(order);
         self.mode = mode;
     }
 
@@ -679,21 +681,6 @@ impl FnLower<'_, '_> {
         if let Some(fp) = flag {
             self.assign(fp, Rvalue::Use(FnLower::ctrue()));
         }
-    }
-
-    /// The presence flag of the `presence` field the HIR `place` (at VIR place `p`) names.
-    pub(super) fn presence_place(&mut self, place: &hir::Expr, p: &Place) -> Option<Place> {
-        let hir::ExprKind::Field { base, index, .. } = &place.kind else {
-            return None;
-        };
-        let bt = self.sub(base.ty);
-        let slot = self.cx.presence_slot(bt, *index)?;
-        let mut fp = p.clone();
-        match fp.proj.last_mut() {
-            Some(Proj::Field(f)) => *f = slot,
-            _ => ice("presence of a field place without a field projection"),
-        }
-        Some(fp)
     }
 
     /// Assigning a field that was moved out of a local re-initializes it (nothing to drop).

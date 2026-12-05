@@ -67,6 +67,9 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // Deep equality's cycle guard (#2196): `==` on what may be an aggregate
     // (`Construct::DeepEq`), and `deepEqual` / `toEqual` through std's generated code by role.
     "std/lang/hooks/deep_eq",
+    // The order of strings (#2196): an ordering of what may be strings (`Construct::StrOrder`), and
+    // the prelude's `compareTo` by role.
+    "std/lang/hooks/str_order",
     // Tuple views (#3055), demanded where the program's code may make one
     // (`Construct::TupleView`).
     "std/lang/hooks/tuple_view",

@@ -1,0 +1,15 @@
+{|  "a": 1,|  "b": 1|} value,space,toJSON,toJSON
+{|--"a": 1,|--"b": 1|} value,space,toJSON,toJSON
+{|  "a": 1,|  "b": 1|} value,space,toJSON,toJSON
+{|  "a": 1,|  "b": 1|} value,replacer,space,rep:,toJSON,rep:a,toJSON,rep:b
+{|--"a": 1,|--"b": 1|} value,replacer,space,rep:,toJSON,rep:a,toJSON,rep:b
+{|  "a": 1,|  "b": 1|} value,space,this:,toJSON,this:a,toJSON,this:b
+{|"a": 1,|"b": 1|} value,toJSON,toJSON
+{|"a": 1|} value,toJSON
+{"a":1,"b":1} value,toJSON,toJSON
+{"a":1,"b":1} value,replacer,rep:,toJSON,rep:a,toJSON,rep:b
+{|  "a": 1,|  "b": 1|} value,space,toJSON,toJSON
+{|--"a": 1,|--"b": 1|} value,space,toJSON,toJSON
+{|  "a": 1,|  "b": 1|} value,space,toJSON,toJSON
+{|--"a": 1,|--"b": 1|} value,space,toJSON,toJSON
+{"a":1,"b":1} value,toJSON,toJSON

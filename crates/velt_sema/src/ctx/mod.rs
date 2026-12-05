@@ -363,6 +363,9 @@ pub(crate) struct Ctx<'m> {
     /// The order each object literal of a struct or object type checked so far writes its keys
     /// in (`hir::Program::key_orders`, #1593).
     pub key_orders: Vec<(DefId, Vec<u32>)>,
+    /// The literals checked so far that write their keys out of declaration order
+    /// (`hir::Program::literal_orders`, #1593).
+    pub literal_orders: Vec<(velt_common::Span, Vec<u32>)>,
     /// For each item nested in a method (or constructor) of a class or struct: that type. Its
     /// body is inside the type's body, for `private` and `#x` (TypeScript).
     pub enclosing_class: FxHashMap<DefId, DefId>,

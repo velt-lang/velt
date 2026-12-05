@@ -190,11 +190,10 @@ impl FnLower<'_, '_> {
         self.proxy_hot_place(v, cls, i as u32)
     }
 
-    /// Is the header at `hdr` a view's (bit 0 of its data pointer)?
+    /// Is the header at `hdr` a view's?
     pub(super) fn view_tagged(&mut self, hdr: &Place) -> Operand {
-        let is = self.proxy_tagged(Operand::Copy(proj(hdr, Proj::Field(0))));
-        self.note_view_test(hdr, &is);
-        is
+        let d = Operand::Copy(proj(hdr, Proj::Field(0)));
+        self.view_test(hdr, d)
     }
 
     /// The view object of the header at `hdr` when it is a view: `(is_view, untagged)`.
@@ -203,9 +202,26 @@ impl FnLower<'_, '_> {
             Ty::Ptr,
             Rvalue::Use(Operand::Copy(proj(hdr, Proj::Field(0)))),
         );
-        let is = self.proxy_tagged(d.clone());
-        self.note_view_test(hdr, &is);
+        let is = self.view_test(hdr, d.clone());
         (is, self.proxy_untag(d))
+    }
+
+    /// Whether the header at `hdr`, whose data pointer is `d`, is a view's: a view's header is
+    /// its tagged view object (bit 0 set) with length and capacity 0 (`array_view_new`). Bit 0
+    /// alone is not enough: an array over memory it doesn't own (`addressArray`, a constant
+    /// table) starts where that memory does, at an odd address for a string's bytes (an inline
+    /// string's, a literal's the linker packs byte by byte), and has elements; an empty one at an
+    /// odd address has its bit 0 cleared where it is made (`addressArray`'s lowering), and an
+    /// owned one has a capacity (`addressArrayOwned`'s owner).
+    fn view_test(&mut self, hdr: &Place, d: Operand) -> Operand {
+        let tagged = self.proxy_tagged(d);
+        let len = Operand::Copy(proj(hdr, Proj::Field(1)));
+        let cap = Operand::Copy(proj(hdr, Proj::Field(2)));
+        let both = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitOr, len, cap));
+        let empty = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, both, cint(0, Ty::U64)));
+        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, tagged, empty));
+        self.note_view_test(hdr, &is);
+        is
     }
 
     /// In `AnyTo` to the view type `ty`, of the `any` at `p` (owned) holding no `ty`: when it

@@ -476,7 +476,7 @@ impl FnCx<'_, '_> {
             self.unnarrow_fields(target);
             if let H::Local(l, _) = place.kind {
                 self.check_capture_assign(l, target.span);
-                self.unnarrow(l);
+                self.unnarrow_assigned(l);
             }
             self.narrow_after_assign(&place, target, value, &v);
             let (mut place, mut stmts) = (place, Vec::new());
@@ -719,11 +719,11 @@ impl FnCx<'_, '_> {
             return self.with_temps(stmts, ca);
         }
         if !self.cx.ty.is_numeric(lty) {
-            if !self.cx.ty.is_bottom(lty) {
-                let tn = self.cx.display(lty);
-                self.cx
-                    .err(format!("cannot apply `{opname}` to type `{tn}`"), span);
-            }
+            let Some(tn) = (!self.cx.ty.is_bottom(lty)).then(|| self.cx.display(lty)) else {
+                return self.bottom_place(&place, span);
+            };
+            self.cx
+                .err(format!("cannot apply `{opname}` to type `{tn}`"), span);
             return self.error_expr(span);
         }
         let one = if self.cx.ty.is_float(lty) {
