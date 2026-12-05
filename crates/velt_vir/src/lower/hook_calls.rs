@@ -69,7 +69,8 @@ pub mod ty {
         Map,
         Ptr,
         Record,
-        Set
+        Set,
+        TupleView
     );
     pub struct Array<E>(PhantomData<E>);
     pub struct OrNull<E>(PhantomData<E>);
