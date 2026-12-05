@@ -249,11 +249,21 @@ impl FnLower<'_, '_> {
         }
         let s = self.copy_to_temp(v, vt);
         let sp = Place::local(s);
+        // A counted value is released whole (bindings out of it are shares, `drop_rest`): owned
+        // while the pattern binds too, so that an error leaving it (a typed proxy's `get` trap
+        // throwing, #4396) releases it.
+        let whole = self.cx.counted(ty);
+        if whole {
+            self.own_place(sp.clone(), ty);
+        }
         let outer = std::mem::replace(&mut self.stable_binds, stable);
         let outer_copy = std::mem::replace(&mut self.binds_copy, true);
         self.bind_pat(pat, &sp, ty, true);
         self.binds_copy = outer_copy;
         self.stable_binds = outer;
+        if whole {
+            self.take_temp(&sp);
+        }
         self.own_rest(sp, ty, Rc::new(pat.clone()));
     }
 }

@@ -28,6 +28,7 @@ mod inits;
 mod method_sites;
 mod promise_sites;
 mod promise_vars;
+mod proxy_fields;
 mod recheck;
 mod sets;
 mod std_values;

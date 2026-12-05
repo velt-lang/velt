@@ -79,6 +79,10 @@ pub(crate) struct Frame {
     /// `sort`, a callback stored as `(x: T) => void`): a call through `any` in it throws only
     /// to a `catch` in it (`throws::any_calls`).
     pub any_calls_kept: bool,
+    /// Body of a closure checked against a function type (a `then` handler, a `sort`
+    /// comparator): a typed proxy's field read in it throws its trap's error only to a `catch`
+    /// in it (`proxy_field_src`).
+    pub proxy_kept: bool,
     /// Body of a closure whose function type allows no `ReferenceError` (a callback stored as
     /// `(x: T) => void`): a read of a `const` before its declaration ran stops the program
     /// there, as an uncaught error would, unless a `catch` in the body takes it (`late_consts`).
@@ -335,6 +339,7 @@ impl Frame {
             next_ty: None,
             catch_depth: 0,
             any_calls_kept: false,
+            proxy_kept: false,
             tdz_kept: false,
             fn_expr_name: None,
             finally_depth: 0,

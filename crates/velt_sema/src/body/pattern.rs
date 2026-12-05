@@ -131,6 +131,8 @@ impl FnCx<'_, '_> {
             let (idx, fty) = match found {
                 Some(x) => {
                     self.check_field_private(ty, x.0, name);
+                    // A typed proxy's field is read through its `get` trap (#4396).
+                    self.proxy_field_src(ty, false, name.span);
                     if let Some((d, _)) = self.adt_of(ty) {
                         self.cx
                             .rec_ref(name.span, crate::ide::record::Target::Field(d, x.0));

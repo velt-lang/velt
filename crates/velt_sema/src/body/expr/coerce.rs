@@ -320,6 +320,9 @@ impl FnCx<'_, '_> {
             return Err(h);
         }
         if let Some(widens) = self.cx.fn_throws_differ(h.ty, exp) {
+            if !widens {
+                self.proxy_fn_refused(&h);
+            }
             return match widens {
                 true => self.adapt_fn(h, exp),
                 false => Err(h),

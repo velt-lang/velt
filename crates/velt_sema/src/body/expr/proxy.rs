@@ -90,19 +90,90 @@ impl FnCx<'_, '_> {
             }
         }
         if !std || PROXY_MODULES.contains(&self.cx.modules[self.module].path.as_str()) {
-            let m = Self::proxy_method_of(i).and_then(|name| {
-                let p = self.cx.prelude_adt("Proxy")?;
-                let a = self.cx.adt(p)?;
-                a.methods.get(name).filter(|m| !m.is_static).map(|m| m.def)
-            });
-            // One source per method in each list: the operations of a body throw the same set.
-            let list = self.f.tries.last().unwrap_or(&self.f.uncaught);
-            let seen = |s: &crate::defs::ThrowSrc| matches!(s, crate::defs::ThrowSrc::Call(d, a, _) if Some(*d) == m && a.is_empty());
-            if let (Some(m), false) = (m, list.iter().any(seen)) {
-                self.throw_src(crate::defs::ThrowSrc::Call(m, vec![], span));
-            }
+            self.proxy_trap_src(i, span);
         }
         self.intrinsic(i, args, ty, span)
+    }
+
+    /// The body throws what the `Proxy` method behind operation `i` throws (what the handler's
+    /// traps throw; nothing when no trap throws), once per method in each list: the operations
+    /// of a body throw the same set.
+    pub(crate) fn proxy_trap_src(&mut self, i: hir::Intrinsic, span: Span) {
+        let m = Self::proxy_method_of(i).and_then(|name| {
+            let p = self.cx.prelude_adt("Proxy")?;
+            let a = self.cx.adt(p)?;
+            a.methods.get(name).filter(|m| !m.is_static).map(|m| m.def)
+        });
+        let list = self.f.tries.last().unwrap_or(&self.f.uncaught);
+        let seen = |s: &crate::defs::ThrowSrc| matches!(s, crate::defs::ThrowSrc::Call(d, a, _) if Some(*d) == m && a.is_empty());
+        if let (Some(m), false) = (m, list.iter().any(seen)) {
+            self.throw_src(crate::defs::ThrowSrc::Call(m, vec![], span));
+        }
+    }
+
+    /// A field of a value of type `t` read (and written, with `write`) in a user module: when
+    /// the value may be a typed proxy, the body throws what its `get` (and `set`) trap throws,
+    /// as an `any`'s member does, so a caller's `catch` takes a trap's error as in JavaScript
+    /// (#4396). Nothing in a program that makes no proxy, or whose traps throw nothing.
+    ///
+    /// What a closure throws must fit the function type it is checked against, which a
+    /// callback's (a `then` handler, a `sort` comparator) doesn't allow: in one, the read throws
+    /// only to a `catch` of its body (`Frame::proxy_kept`), as a call through `any` does.
+    /// Elsewhere the trap's error ends the process as uncaught, as before (velt_vir
+    /// `trap_error_goes` keeps the glue). Neither in code a generator wrote (a JSON writer of the
+    /// type), whose declaration lists what it throws.
+    ///
+    /// These errors are never a compile error: a check that counted them and reports errors
+    /// (a function reading a field passed where a function type allows no throw) checks the
+    /// program again without them (`Ctx::without_proxy_fields`).
+    pub(crate) fn proxy_field_src(&mut self, t: hir::TyId, write: bool, span: Span) {
+        let m = self.module;
+        if self.cx.fn_sites.seeds.proxy_fields_off || self.cx.scopes[m].is_std {
+            return;
+        }
+        if self.f.proxy_kept && self.f.catch_depth == 0 {
+            return;
+        }
+        let off_in = &self.cx.fn_sites.seeds.proxy_fields_off_in;
+        if !off_in.is_empty()
+            && (self.cx.checking.last())
+                .is_some_and(|d| off_in.contains(&self.cx.def_spans[d.0 as usize]))
+        {
+            return;
+        }
+        if self.cx.is_generated_module(m) {
+            return;
+        }
+        // A type parameter's value whose field is read (`T extends { name: string }`) may be one
+        // in any program that makes proxies.
+        let may = match self.cx.ty.kind(t) {
+            hir::TyKind::Param(_) => self.program_makes_proxies(),
+            _ => self.may_be_typed_proxy(t),
+        };
+        if !may {
+            return;
+        }
+        self.cx.fn_sites.proxy_fields = true;
+        if write {
+            self.proxy_trap_src(hir::Intrinsic::AnySet, span);
+        }
+        if !write || self.f.update_target {
+            self.proxy_trap_src(hir::Intrinsic::AnyGet, span);
+        }
+    }
+
+    /// Function value `h` refused where a function type allows what it throws: when `h` names a
+    /// function, kept by its declaration span, so that a program whose typed proxy's field reads
+    /// counted errors is checked again with that function's reads throwing nothing
+    /// (`Ctx::without_proxy_fields`).
+    pub(crate) fn proxy_fn_refused(&mut self, h: &hir::Expr) {
+        if self.cx.scopes[self.module].is_std {
+            return;
+        }
+        if let hir::ExprKind::FnRef(d, _) = h.kind {
+            let span = self.cx.def_spans[d.0 as usize];
+            self.cx.fn_sites.proxy_refused.insert(span);
+        }
     }
 
     /// Is `d` the prelude's `Proxy` class, used outside the standard library?
