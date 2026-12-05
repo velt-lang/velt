@@ -41,7 +41,12 @@ pub(super) fn runs_program_code(i: I) -> Code {
         => Code::Hooks,
         // Calls of code they are given or resumes of it: a callback (a lock's, `attempt`,
         // `catchUnwind`), a C function by address, a future's or state machine's poll, a
-        // generator's body; and a `yield`, where the generator's consumer runs.
+        // generator's body; and a `yield`, where the generator's consumer runs. `runs_methods`
+        // (stores.rs) asks only for an argument that may hold an object, so the ones given
+        // handles (`FutPoll`, `StatePoll`, the `AddressCall`s, `CatchUnwindAt`: addresses, which
+        // are integers) never count. They are std's executor, waker and weak-reference glue code;
+        // a program runs a future's body through an `await`, which `runs_code.rs` counts as
+        // running anything.
         I::MutexWith
         | I::LockRead
         | I::CatchUnwind
@@ -81,9 +86,15 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::AnyToNumber
         | I::AnyReflectValue
         | I::AnyReflectHook
+        // A record view's reads and writes reach its source through `any`, as `AnyGet` and
+        // `AnySet` do.
+        | I::RecordViewGet
+        | I::RecordViewIn
+        | I::RecordViewSet
+        | I::RecordViewDelete
         => Code::Calls,
         // No code of the program: text, numbers, arrays, strings, memory, locks, atomics, weak
-        // references and record views over the values they are given; promise and task
+        // references and a record view's mirror over the values they are given; promise and task
         // handles (a spawned task runs on its own values; an `await` is not an intrinsic);
         // drops (`DropDisposed` drops without the dispose hook); tests and reads of an `any`
         // that call no hook (`typeof`, strict equality, a checked conversion).
@@ -254,11 +265,7 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::WeakRefDrop
         | I::RecordViewSync
         | I::RecordViewIs
-        | I::RecordViewGet
         | I::RecordViewHas
-        | I::RecordViewIn
-        | I::RecordViewSet
-        | I::RecordViewDelete
         | I::RecordViewFlush
         | I::AnyTo
         | I::AnyToExact
