@@ -55,7 +55,7 @@ impl FnCx<'_, '_> {
             return s;
         }
         if self.cx.ty.is_bottom(sty) {
-            return self.error_expr(span);
+            return self.bottom_operand(vec![], s, span);
         }
         if self.cx.dynamic(sty).is_some() {
             return self.intrinsic(hir::Intrinsic::AnyTypeof, vec![s], str_, span);

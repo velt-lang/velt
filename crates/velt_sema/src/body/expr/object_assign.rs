@@ -159,9 +159,27 @@ impl FnCx<'_, '_> {
             Some(_) => t,
             None => self.named_temp(&tname, t, &mut lets),
         };
-        for (i, src) in sources.iter().enumerate() {
-            let exp = record.then_some(tty);
-            let s = self.expr(src, exp, Want::Borrow);
+        let exp = record.then_some(tty);
+        let checked: Vec<hir::Expr> = (sources.iter())
+            .map(|src| self.expr(src, exp, Want::Borrow))
+            .collect();
+        let never = self.cx.ty.never;
+        if let Some(at) = checked.iter().position(|s| s.ty == never) {
+            // `Object.assign(t, a, boom())`: the arguments are evaluated before anything is
+            // copied, up to the one that never comes; the ones after it never run.
+            let mut checked = checked;
+            checked.truncate(at + 1);
+            let h = checked.pop().expect("ICE: the source that never comes");
+            let mut stmts = std::mem::take(&mut lets);
+            stmts.extend(checked.into_iter().map(|b| hir::Stmt {
+                span: b.span,
+                kind: hir::StmtKind::Expr(b),
+            }));
+            let h = self.bottom_after(stmts, h, span);
+            self.pop_scope();
+            return h;
+        }
+        for ((i, src), s) in sources.iter().enumerate().zip(checked) {
             if self.cx.ty.is_bottom(s.ty) {
                 continue;
             }

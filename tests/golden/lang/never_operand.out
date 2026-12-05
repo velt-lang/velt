@@ -60,9 +60,31 @@ switch boom 59 []
 throw boom 60 []
 is a
 assertNever returned
-await boom 61
-await middle boom 62
-await add boom 63
-await template boom 64
-await let boom 65
-done 65
+any key boom 61 []
+any key typeof boom 62 []
+any key write boom 63 []
+any key write value boom 64 []
+any key compound boom 65 []
+any key update boom 66 []
+any key nullish boom 67 []
+any member compound boom 68 []
+any key compound value boom 69 [k]
+any variable compound boom 70 []
+any element compound boom 71 []
+Array.from boom 72 []
+Array.from f boom 73 []
+Array.from of f boom 74 [x]
+defineProperty boom 75 []
+defineProperty key boom 76 []
+assign boom 77 []
+t 1 2
+assign source boom 78 []
+assign in args boom 79 [x]
+never update boom 80 []
+never update value boom 81 []
+await boom 82
+await middle boom 83
+await add boom 84
+await template boom 85
+await let boom 86
+done 86

@@ -288,6 +288,115 @@ function statements() {
         }
     });
 }
+
+function dynamics() {
+    const o = {
+        a: 1
+    };
+    run("any key", ()=>{
+        console.log(o[boom()]);
+    });
+    run("any key typeof", ()=>{
+        console.log(typeof o[boom()]);
+    });
+    run("any key write", ()=>{
+        o[boom()] = 1;
+    });
+    run("any key write value", ()=>{
+        console.log(o[boom()] = 1);
+    });
+    run("any key compound", ()=>{
+        o[boom()] += 1;
+    });
+    run("any key update", ()=>{
+        console.log(o[boom()]++);
+    });
+    run("any key nullish", ()=>{
+        o[boom()] ??= 1;
+    });
+    run("any member compound", ()=>{
+        o.a += boom();
+    });
+    run("any key compound value", ()=>{
+        console.log(o[tick("k")] += boom());
+    });
+    run("any variable compound", ()=>{
+        let x = 1;
+        x -= boom();
+        console.log(x);
+    });
+    run("any element compound", ()=>{
+        const xs = [
+            1
+        ];
+        xs[0] *= boom();
+        console.log(xs);
+    });
+    const a = [
+        1,
+        2
+    ];
+    run("Array.from", ()=>{
+        console.log(Array.from(boom()));
+    });
+    run("Array.from f", ()=>{
+        console.log(Array.from(boom(), (x)=>x + 1));
+    });
+    run("Array.from of f", ()=>{
+        console.log(tick("x"), Array.from(a, boom()), tick("z"));
+    });
+    run("defineProperty", ()=>{
+        console.log(Object.defineProperty(boom(), "x", {
+            value: 1
+        }));
+    });
+    run("defineProperty key", ()=>{
+        console.log(Object.defineProperty({
+            a: 1
+        }, boom(), {
+            value: 1
+        }));
+    });
+    const t = {
+        a: 1,
+        b: 2
+    };
+    run("assign", ()=>{
+        console.log(Object.assign(boom(), {
+            a: 1
+        }));
+    });
+    run("assign source", ()=>{
+        try {
+            Object.assign(t, {
+                a: 3
+            }, boom(), {
+                b: 4
+            });
+        } finally{
+            console.log("t", t.a, t.b);
+        }
+    });
+    run("assign in args", ()=>{
+        console.log(tick("x"), Object.assign(t, boom()), tick("z"));
+    });
+    const inc = (x)=>{
+        tick("inc");
+        x++;
+        tick("after");
+    };
+    run("never update", ()=>{
+        inc(boom());
+    });
+    const dec = (x)=>{
+        tick("dec");
+        console.log(--x);
+    };
+    run("never update value", ()=>{
+        dec(boom());
+    });
+}
+
 async function awaits() {
     const s = "ab";
     try {
@@ -323,4 +432,5 @@ calls();
 literals();
 conversions();
 statements();
+dynamics();
 awaits().then(()=>console.log("done", n));

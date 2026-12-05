@@ -158,11 +158,13 @@ impl FnLower<'_, '_> {
         let prev = self.enter_span(e.span);
         let site = self.enter_site(e.span);
         // An operand of type `never` ends the expression (never_operand.rs).
-        let v = if self.never_operand(e) {
+        let clean = self.never_clean_added.len();
+        let v = if self.never_operand_or_clean(e) {
             unit()
         } else {
             self.expr_at(e)
         };
+        self.forget_clean(clean);
         self.note_alloc_site(e);
         self.restore_loc(prev);
         self.cx.user_site = site;

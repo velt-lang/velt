@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Compile rows of #4476 by instructions (cachegrind, VELT_THREADS=1, build cache off): `velt check`,
-# `velt build --release` and the built program's run, of tests/golden/m1/hello.velt and of an app
-# of 10,000 lines (bench/compile/scale/app.py), at each ref. Each ref gets its own source tree and
+# `velt build --release` and the built program's run, of tests/golden/m1/hello.velt, of an app
+# of 10,000 lines (bench/compile/scale/app.py) and of one expression of 1,000 and of 4,000 `+`
+# terms (chain.py: lowering stays linear in an expression's depth), at each ref. Each ref gets its own source tree and
 # release compiler and runtime in WORKDIR, and the VIR of each program (`--emit vir`) is written
 # next to them to compare with cmp.
 #   bench/never_args/rows_ab.sh WORKDIR REF...
@@ -11,6 +12,9 @@ shift
 root=$(git rev-parse --show-toplevel)
 mkdir -p "$W"
 [ -d "$W/app10k" ] || python3 "$root/bench/compile/scale/app.py" 10000 "$W/app10k" > /dev/null
+for t in 1000 4000; do
+  [ -f "$W/chain$t.velt" ] || python3 "$root/bench/never_args/chain.py" "$t" "$W/chain$t.velt"
+done
 count() {
   local s=$1
   shift
@@ -27,7 +31,8 @@ for r in "$@"; do
   (cd "$W/src-$s" && CARGO_TARGET_DIR="$W/target-$s" cargo build -q --release -p veltc --bin velt &&
     CARGO_TARGET_DIR="$W/target-$s" cargo build -q --release -p velt_rt -p velt_rt_shared) || exit 1
   v="$W/target-$s/release/velt"
-  for p in hello:"$W/src-$s/tests/golden/m1/hello.velt" app10k:"$W/app10k/main.velt"; do
+  for p in hello:"$W/src-$s/tests/golden/m1/hello.velt" app10k:"$W/app10k/main.velt" \
+    chain1000:"$W/chain1000.velt" chain4000:"$W/chain4000.velt"; do
     n=${p%%:*} f=${p#*:}
     echo "$s check $n $(count "$s" "$v" check "$f")"
     echo "$s build $n $(count "$s" "$v" build --release "$f" -o "$W/$n-$s")"

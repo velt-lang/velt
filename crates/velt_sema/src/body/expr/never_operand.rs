@@ -21,21 +21,67 @@ impl FnCx<'_, '_> {
         h: hir::Expr,
         span: Span,
     ) -> hir::Expr {
-        let never = self.cx.ty.never;
-        if h.ty != never {
-            return self.error_expr(span);
-        }
-        if before.is_empty() {
-            return h;
-        }
         let stmts = (before.into_iter())
             .map(|b| hir::Stmt {
                 span: b.span,
                 kind: S::Expr(b),
             })
             .collect();
+        self.bottom_after(stmts, h, span)
+    }
+
+    /// `x++` of a place of a bottom type (a `never` parameter): its read is where it stops.
+    pub(crate) fn bottom_place(&mut self, place: &hir::Expr, span: Span) -> hir::Expr {
+        let read = self.place_read(place, Want::Borrow);
+        self.bottom_operand(vec![], read, span)
+    }
+
+    /// As `bottom_operand`, with what comes before `h` already statements (temporaries the
+    /// construct bound for its receiver, key or current value, `o[k] += boom()`).
+    pub(crate) fn bottom_after(
+        &mut self,
+        stmts: Vec<hir::Stmt>,
+        h: hir::Expr,
+        span: Span,
+    ) -> hir::Expr {
+        let never = self.cx.ty.never;
+        if h.ty != never {
+            return self.error_expr(span);
+        }
+        if stmts.is_empty() {
+            return h;
+        }
         let b = super::accessor_rmw::block(stmts, Some(h), span);
         self.mk(H::Block(b), never, span)
+    }
+
+    /// The arguments of a builtin that has rules of its own for them
+    /// (`Object.defineProperty(boom(), "x", d)`) when one is of type `never`: the arguments
+    /// before it, then it; the ones after it are checked, and never run. `None` when none is.
+    pub(crate) fn never_arg(&mut self, args: &[&ast::Expr], span: Span) -> Option<hir::Expr> {
+        let never = self.cx.ty.never;
+        // A literal, an object, an array or a function is a value: only the others are tried.
+        let value = |a: &ast::Expr| {
+            use ast::ExprKind as A;
+            matches!(
+                a.kind,
+                A::Lit(_)
+                    | A::Template { .. }
+                    | A::Object(_)
+                    | A::Array(_)
+                    | A::Arrow { .. }
+                    | A::Function(_)
+            )
+        };
+        let at = (args.iter()).position(|a| !value(a) && self.trial_type(a) == Some(never))?;
+        let before = (args[..at].iter())
+            .map(|a| self.expr(a, None, Want::Move))
+            .collect();
+        let h = self.expr(args[at], None, Want::Borrow);
+        for a in &args[at + 1..] {
+            self.expr(a, None, Want::Borrow);
+        }
+        Some(self.bottom_operand(before, h, span))
     }
 
     /// An array literal whose spreads give no element type, the first of them (`elems[at]`)

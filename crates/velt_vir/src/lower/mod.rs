@@ -768,4 +768,9 @@ struct FnLower<'c, 'h> {
     record_fill: u32,
     /// The cleanup pads of this function (cleanup.rs).
     pads: cleanup::Pads,
+    /// The operands of the expressions being lowered that are known not to diverge, by the
+    /// address of their HIR expression, and the order they were added in, to remove them when
+    /// their expression is done (never_operand.rs): each operand is looked through once.
+    never_clean: rustc_hash::FxHashSet<usize>,
+    never_clean_added: Vec<usize>,
 }

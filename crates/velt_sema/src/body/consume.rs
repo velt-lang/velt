@@ -375,18 +375,31 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Option<hir::Expr> {
         let mut h = self.expr(src, None, Want::Borrow);
+        if self.cx.ty.is_bottom(h.ty) {
+            // `Array.from(boom(), f)`: `f` is checked, and never evaluated.
+            if let Some(f) = f {
+                self.expr(f, None, Want::Borrow);
+            }
+            return Some(self.bottom_operand(vec![], h, span));
+        }
+        // `Array.from(a, boom())`: `a`, then the callback, which never comes.
+        if let Some(f) = f.filter(|f| as_arrow(f).is_none()) {
+            if self.trial_type(f) == Some(self.cx.ty.never) {
+                let fh = self.expr(f, None, Want::Borrow);
+                return Some(self.bottom_operand(vec![h], fh, span));
+            }
+        }
         if f.is_none() {
             h = match self.drained(h) {
                 Ok(values) => return Some(values),
                 Err(h) => h,
             };
         }
-        let ty = h.ty;
         let Some(c) = self.consumable(h) else {
             if let Some(f) = f {
                 self.expr(f, None, Want::Borrow);
             }
-            return self.cx.ty.is_bottom(ty).then(|| self.error_expr(span));
+            return None;
         };
         let Some(f) = f else {
             return Some(self.collect(c, None));
@@ -416,7 +429,7 @@ impl FnCx<'_, '_> {
         };
         let ret = match self.cx.ty.kind(fh.ty) {
             TyKind::FnPtr { ret, .. } => *ret,
-            _ if self.cx.ty.is_bottom(fh.ty) => return self.error_expr(span),
+            _ if self.cx.ty.is_bottom(fh.ty) => return self.bottom_operand(vec![], fh, span),
             _ => {
                 let tn = self.cx.display(fh.ty);
                 self.cx.err(
