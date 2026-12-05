@@ -3,6 +3,7 @@
 // Hand-made task and worker blocks stand in for the polls and the worker.
 import { describe, expect, it } from "velt/test";
 import * as m from "velt/lang/hooks/sched_mem";
+import * as ml from "velt/lang/hooks/sched_monitor_lazy";
 import * as q from "velt/lang/hooks/sched_queue";
 import * as sf from "velt/lang/hooks/sched_spawn_first";
 import * as t from "velt/lang/hooks/sched_task";
@@ -144,6 +145,31 @@ describe("input after a spawn (#4459)", () => {
       expect(m.ld(e + t.E_FAIR_LEFT)).toBe(0);
     } finally {
       free(e, ks);
+    }
+  });
+
+  it("forgets the spawn a rescue's hand-over moves, and keeps one it doesn't", () => {
+    const ks = tasks(3);
+    const g = worker([], 0);
+    try {
+      // The rescue took a and the spawn b off g; no helper: both go back to g's inbox.
+      m.st(ks[0] + t.T_NEXT, ks[1]);
+      m.st(ks[1] + t.T_NEXT, 0);
+      m.st(g + t.E_SPAWNED, ks[1]);
+      ml.handOverAll(g, ks[0], 0, 0);
+      expect(m.ld(g + t.E_SPAWNED)).toBe(0);
+      // Both in the inbox (a stack: the last pushed first).
+      expect(m.ld(g + t.E_INBOX)).toBe(ks[1]);
+      expect(m.ld(ks[1] + t.T_NEXT)).toBe(ks[0]);
+      // A spawn the hand-over doesn't carry keeps its mark.
+      m.st(g + t.E_INBOX, 0);
+      m.st(ks[0] + t.T_NEXT, 0);
+      m.st(g + t.E_SPAWNED, ks[2]);
+      ml.handOverAll(g, ks[0], 0, 0);
+      expect(m.ld(g + t.E_SPAWNED)).toBe(ks[2]);
+    } finally {
+      m.st(g + t.E_INBOX, 0);
+      free(g, ks);
     }
   });
 

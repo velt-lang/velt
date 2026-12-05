@@ -205,6 +205,19 @@ function lazyRescue(g: usize, now: usize): void {
     st.rescued();
   }
   dbg.handlePause(7);
+  handOverAll(g, k, helper, moving);
+  // A test's window (sched_debug.velt `landing`): the tasks queued again, the move not over.
+  dbg.landingPause();
+  ta.landed(moving);
+  m.dec(g + t.E_MOVING);
+}
+
+/**
+ * `lazyRescue`'s hand-over of chain `k`, taken off lazy worker 0 `g`: each task goes to `helper`
+ * when it may move (0: no helper), else back to `g`'s inbox (`moving`: the turn's work token), and
+ * none stays `g`'s mark of its last spawn (sched_spawn_first.velt `movedAway`).
+ */
+export function handOverAll(g: usize, k: usize, helper: usize, moving: usize): void {
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
     sf.movedAway(g, k);
@@ -215,10 +228,6 @@ function lazyRescue(g: usize, now: usize): void {
     }
     k = next;
   }
-  // A test's window (sched_debug.velt `landing`): the tasks queued again, the move not over.
-  dbg.landingPause();
-  ta.landed(moving);
-  m.dec(g + t.E_MOVING);
 }
 
 /**
