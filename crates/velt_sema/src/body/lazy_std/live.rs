@@ -537,10 +537,8 @@ fn open(cx: &mut Ctx) {
 fn dynamic_classes(cx: &mut Ctx) {
     if !std::mem::replace(&mut cx.lazy.live.dynamic_classes, true) {
         let view = hook_class(cx, hook_index::array_view);
-        let tuple_view = hook_class(cx, hook_index::tuple_view);
         let error = cx.prelude_adt("Error");
         live_classes(cx, view);
-        live_classes(cx, tuple_view);
         live_classes(cx, error);
     }
 }

@@ -96,13 +96,30 @@ impl Cx<'_> {
                     .starts_with(velt_common::std_modules::CANONICAL_PREFIX),
                 _ => false,
             });
-        !std && matches!(self.raw_kind(t), TyKind::Tuple(_))
+        // The glue of a type's `any` table (no definition of its own) converts for whichever
+        // code put a value of that type into an `any`: the program's only where sema found such
+        // a conversion in its code (velt_sema `tuple_conversions.rs`); else std's, which doesn't
+        // count.
+        let glue_for_std = self.cur_def.is_none()
+            && !(self.hir.hooks_demanded)
+                .contains(velt_common::std_hooks::hook_index::tuple_view_new);
+        !std && !glue_for_std && matches!(self.raw_kind(t), TyKind::Tuple(_))
     }
 
     /// The view types implied by this pass's facts: the targets, each boxed, and the types of
     /// the tuples they view, boxed so that the `any` a view holds is the tuple itself.
     pub(super) fn close_tuple_views(&mut self, next: &mut Boxing) {
-        if self.facts.tuple_view_targets.is_empty() || self.std_hook_if_loaded(VIEW_NEW).is_none() {
+        if self.facts.tuple_view_targets.is_empty() {
+            return;
+        }
+        // Sema demands the hooks where the program's code may make a view (velt_sema
+        // `tuple_conversions.rs`); a view type it missed would be a copy, never a view.
+        let demanded =
+            (self.hir.hooks_demanded).contains(velt_common::std_hooks::hook_index::tuple_view_new);
+        if !demanded {
+            ice("a tuple view type in a program sema demanded no tuple view hooks for");
+        }
+        if self.std_hook_if_loaded(VIEW_NEW).is_none() {
             return;
         }
         for &t in &self.facts.tuple_view_targets {
@@ -224,7 +241,8 @@ impl FnLower<'_, '_> {
         self.switch_to(miss);
         let arg = self.addr(p.clone());
         let r = self.temp(Ty::Ptr);
-        hooks::tuple_view_new(self, ty::Any::moved(arg)).emit_to(self, Place::local(r));
+        hooks::tuple_view_new(self, hooks::Construct::TupleView, ty::Any::moved(arg))
+            .emit_to(self, Place::local(r));
         let v = Operand::Copy(Place::local(r));
         let mut parts = vec![self.proxy_tag(v.clone())];
         for (i, e) in self.tuple_elems(ty).into_iter().enumerate() {
@@ -253,8 +271,13 @@ impl FnLower<'_, '_> {
         let avt = self.cx.ty(any);
         let cur = Place::local(self.temp(avt));
         let at = cint(i as i128, Ty::U64);
-        hooks::tuple_view_at(self, ty::TupleView::arg(v.clone()), ty::USize::arg(at))
-            .emit_to(self, cur.clone());
+        hooks::tuple_view_at(
+            self,
+            hooks::Construct::TupleView,
+            ty::TupleView::arg(v.clone()),
+            ty::USize::arg(at),
+        )
+        .emit_to(self, cur.clone());
         cur
     }
 
@@ -312,8 +335,14 @@ impl FnLower<'_, '_> {
         let fp = proj(hdr, Proj::Field(self.cx.vir_field(t, i as u32)));
         let keeps = Place::local(self.temp(Ty::Bool));
         let cur_at = self.addr(cur.clone());
-        hooks::tuple_view_keeps(self, [e], ty::Gen::shared(fp.clone()), ty::Any::arg(cur_at))
-            .emit_to(self, keeps.clone());
+        hooks::tuple_view_keeps(
+            self,
+            hooks::Construct::TupleView,
+            [e],
+            ty::Gen::shared(fp.clone()),
+            ty::Any::arg(cur_at),
+        )
+        .emit_to(self, keeps.clone());
         let (keep, take, join) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(Operand::Copy(keeps), keep, take);
         self.switch_to(keep);
@@ -367,6 +396,7 @@ impl FnLower<'_, '_> {
             let xa = self.addr(x);
             _ = hooks::tuple_view_set(
                 self,
+                hooks::Construct::TupleView,
                 ty::TupleView::arg(v.clone()),
                 ty::USize::arg(at),
                 ty::Any::moved(xa),
